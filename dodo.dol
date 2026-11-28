@@ -504,7 +504,8 @@ def build_pages wasm_spec
 # bootstrap interpreter's `args` has it. `common:` becomes a dict of keyed
 # parameters. The positional `- arg: args` would collide with `args.with`'s own
 # `args:`, so it needs another key (with `meta: ARGS`), and the handlers reading
-# `args.args` follow the rename
+# `args.args` follow the rename. In the same cutover, `return $` becomes
+# `dodo.rules $` (#1957)
 return $
   common:
     - opt: target
