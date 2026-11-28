@@ -1730,6 +1730,40 @@ impl Report for PatternWithoutPack {
     }
 }
 
+/// A keyed `...` pattern, not yet supported
+struct KeyedMapping(Span);
+
+impl Report for KeyedMapping {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "a keyed `...` pattern isn't supported yet")
+    }
+
+    fn span(&self) -> Span {
+        self.0
+    }
+}
+
+/// A `...` pattern mapped inside another, which isn't supported
+struct NestedPattern(Span);
+
+impl Report for NestedPattern {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "a `...` pattern can't be mapped inside another")
+    }
+
+    fn span(&self) -> Span {
+        self.0
+    }
+}
+
 /// A declaration of `std` with a designated name but the wrong kind of declaration
 struct MisdeclaredIntrinsic {
     span: Span,

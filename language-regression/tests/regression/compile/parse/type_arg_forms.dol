@@ -15,8 +15,3 @@ let _keyed @ Dict[...Str: Int] = nil
 # LL | let _keyed @ Dict[...Str: Int] = nil
 #    |                   ^^^
 let _compound @ Dict[...Tuple[Int]: Int] = nil
-# error: a keyed item cannot be included
-#   --> type_arg_forms.dol:LL:LL
-#    |
-# LL | let _compound @ Dict[...Tuple[Int]: Int] = nil
-#    |                      ^^^

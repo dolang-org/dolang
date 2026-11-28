@@ -46,7 +46,8 @@ def fork[*Rs] *blocks @ ...(() -> Rs) -> Tuple[...Rs]
   ...
 ```
 
-The mapping marker is accepted only on rest bindings.
+A schema item maps a type the same way; see
+[Inclusions](./schemas.md#inclusions).
 
 A `*` rest collects only positional arguments and a `**` rest only key
 arguments, so a schema annotating one, or each schema binder its mapping names,

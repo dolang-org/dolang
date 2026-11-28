@@ -1,0 +1,51 @@
+# A type included among schema items is a `...` pattern, mapped over the packs
+# it names.
+
+pub class Box[T]
+  pub field item @ T = ...
+pub class Table[S @ {*, **}]
+# warning: unused binder
+#   --> m.dol:LL:LL
+#    |
+# LL | pub class Table[S @ {*, **}]
+#    |                 ^
+
+pub def mapped[*Us] x @ Tuple[...Box[Us]]
+  x
+
+# One naming no pack is a type where a schema is expected
+pub def leafless x @ Tuple[...Box[Int]]
+  # error: expected a schema, found a type
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub def leafless x @ Tuple[...Box[Int]]
+  #    |                               ^^^^^^^^
+  #    |
+  #    = help: for any number of the type, write `*Box[Int]`
+  x
+
+# A keyed pattern maps its key too
+pub def keyed[*K, *V] x @ Table[{...(K): Box[V]}]
+  # error: a keyed `...` pattern isn't supported yet
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub def keyed[*K, *V] x @ Table[{...(K): Box[V]}]
+  #    |                                     ^^^
+  x
+
+pub def keyless x @ Table[{...(Sym): Int}]
+  # error: `...` pattern names no pack to expand over
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub def keyless x @ Table[{...(Sym): Int}]
+  #    |                               ^^^^^
+  x
+
+# A pattern can't map another
+pub def nested[*Us] ...xs @ ...Table[{...Box[Us]}]
+  # error: a `...` pattern can't be mapped inside another
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub def nested[*Us] ...xs @ ...Table[{...Box[Us]}]
+  #    |                                          ^^^^^^^
+  xs

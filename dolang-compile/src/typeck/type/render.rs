@@ -569,8 +569,7 @@ impl<'a> Renderer<'a> {
                                 }
                                 // A pack that isn't written out, such as a binder,
                                 // expands into the arguments
-                                out.push_str("...");
-                                self.render_into(*ty, naming, &mut out)
+                                self.expansion(*ty, naming, &mut out)
                             }
                             _ if schema == Some(index)
                                 && let Some(element) = self.repeated(*ty) =>
@@ -602,8 +601,7 @@ impl<'a> Renderer<'a> {
                                 shown_args.extend(self.arguments(&items, invariant, naming));
                                 continue;
                             }
-                            out.push_str("...");
-                            self.render_into(*ty, naming, &mut out);
+                            self.expansion(*ty, naming, &mut out);
                         }
                     }
                     shown_args.push(out);
@@ -945,6 +943,15 @@ impl<'a> Renderer<'a> {
                 Some(item.element.clone())
             }
             _ => None,
+        }
+    }
+
+    /// A schema expanded among type arguments: a mapping as its pattern
+    fn expansion(&self, ty: TypeId, naming: Naming<'_>, out: &mut String) {
+        out.push_str("...");
+        match self.db.ty(ty) {
+            Type::Map { packs, pattern } => self.pattern(packs, *pattern, naming, out),
+            _ => self.render_into(ty, naming, out),
         }
     }
 

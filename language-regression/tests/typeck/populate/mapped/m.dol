@@ -70,3 +70,49 @@ pub def partly[*Us] *values @ ...Pair[Us, Nope]
   # LL | pub def partly[*Us] *values @ ...Pair[Us, Nope]
   #    |                                           ^^^^
   values
+
+# A schema item including a type is the same pattern, mapped over the packs it
+# names, wherever a schema is written
+pub class Rec[...Ts]
+  pub field items @ Phantom[...Ts] = ...
+pub class Table[S @ {*, **}]
+  pub field rows @ Phantom[...S] = ...
+# error: this does not satisfy `...Ts @ {*, *(Sym): Value}`
+#   --> m.dol:LL:LL
+#    |
+# LL |   pub field rows @ Phantom[...S] = ...
+#    |                               ^
+
+pub def record[...Us] x @ Rec[...Box[Us]]
+  #     ^~~~~~: decl [Us, in -, out -] (m.Rec[...m.Box[Us]], <in, >out) -> Unknown
+  x
+
+pub def table[...Us] x @ Table[{...Box[Us]}]
+  #     ^~~~~: decl [Us, in -, out -] (m.Table[{...m.Box[Us]}], <in, >out) -> Unknown
+  x
+
+pub def zipped[*As, *Bs] x @ Tuple[...Pair[As, Bs]]
+  #     ^~~~~~: decl [As, Bs, in -, out -] (m.Tuple[...m.Pair[As, Bs]], <in, >out) -> Unknown
+  x
+
+pub def result[*Rs] *values @ ...Rs -> Tuple[...Box[Rs]]
+  #     ^~~~~~: decl [Rs, in -, out -] (...Rs, <in, >out) -> m.Tuple[...m.Box[Rs]]
+  ...
+
+# Once its packs are known, a mapping is their items' patterns
+let boxed = (result 1 "a")
+#   ^~~~~: flow m.Tuple[m.Box[std.Int], m.Box[std.Str]]
+# warning: unused variable
+#   --> m.dol:LL:LL
+#    |
+# LL | let boxed = (result 1 "a")
+#    |     ^^^^^
+
+pub def keyed -> Rec[...Box[Known]]
+  #     ^~~~~: decl [in -, out -] (<in, >out) -> m.Rec[...m.Box[m.Known]]
+  ...
+
+# Including a pack is plain inclusion
+pub def included[*Us] x @ Tuple[...Us]
+  #     ^~~~~~~~: decl [Us, in -, out -] (m.Tuple[...Us], <in, >out) -> Unknown
+  x

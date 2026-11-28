@@ -12,9 +12,9 @@ use std::mem;
 use rustc_hash::FxHashMap;
 
 use super::{
-    BinderRef, Designated, Head, KindMismatch, KindOf, NotAType, NotGeneric, PatternWithoutPack,
-    Referent, Role, SchemaUse, ShorthandItem, Site, Tables, TooManyTypeArgs, UnfilledSchema,
-    UnknownTypeKeyword,
+    BinderRef, Designated, Head, KeyedMapping, KindMismatch, KindOf, NestedPattern, NotAType,
+    NotGeneric, PatternWithoutPack, Referent, Role, SchemaUse, ShorthandItem, Site, Tables,
+    TooManyTypeArgs, UnfilledSchema, UnknownTypeKeyword,
     surface::{Binder, BinderKind, Ref, Super, Symbol, TypeExpr, TypeKey, TypeParam, TypeQuant},
 };
 use crate::{
@@ -287,9 +287,7 @@ impl<'t> Check<'_, 't, '_> {
             Role::Type => self.check(&site.ty, Some(Kind::Type)),
             Role::Rest | Role::Alias(_) => self.check(&site.ty, None),
             Role::Pattern => {
-                self.packs = Some(0);
-                self.check(&site.ty, Some(Kind::Type));
-                if self.packs.take() == Some(0) {
+                if self.leaves(|check| check.check(&site.ty, Some(Kind::Type))) == 0 {
                     self.diag(PatternWithoutPack(site.ty.span()));
                 }
             }
@@ -537,6 +535,35 @@ impl<'t> Check<'_, 't, '_> {
         }
     }
 
+    /// Run `check` over a `...` pattern, returning how many packs it names. Each
+    /// schema name standing for a type is the current item of its pack.
+    fn leaves(&mut self, check: impl FnOnce(&mut Self)) -> usize {
+        let outer = self.packs.replace(0);
+        check(self);
+        mem::replace(&mut self.packs, outer).expect("in a pattern")
+    }
+
+    /// Check an included type as a pattern mapped over the packs it names, and
+    /// whether it is one. One that names none is a type where a schema is expected,
+    /// left to the caller to report.
+    fn mapping(&mut self, ty: &'t TypeExpr) -> bool {
+        if self.tables.kind_of(ty) != Some(Kind::Type) {
+            return false;
+        }
+        let mark = self.diags.len();
+        let leaves = self.leaves(|check| check.check(ty, Some(Kind::Type)));
+        if leaves == 0 {
+            self.diags.truncate(mark);
+            return false;
+        }
+        // An outer pattern names the packs too, so it isn't also reported
+        if let Some(outer) = &mut self.packs {
+            *outer += leaves;
+            self.diag(NestedPattern(ty.span()));
+        }
+        true
+    }
+
     /// Check the items of a schema or parameter list.
     fn items(&mut self, params: &'t [TypeParam]) {
         for param in params {
@@ -544,7 +571,36 @@ impl<'t> Check<'_, 't, '_> {
                 TypeParam::Pos {
                     quant: Some(TypeQuant::Include),
                     ty,
-                } => self.check(ty, Some(Kind::Schema)),
+                } => {
+                    if !self.mapping(ty) {
+                        self.check(ty, Some(Kind::Schema));
+                    }
+                }
+                // A keyed inclusion maps its key and value over the packs they name
+                TypeParam::Key {
+                    quant: Some(TypeQuant::Include),
+                    key,
+                    ty,
+                } => {
+                    let span = match key {
+                        TypeKey::Type(key) => key.span(),
+                        TypeKey::Sym(name) => name.span,
+                    };
+                    let leaves = self.leaves(|check| {
+                        if let TypeKey::Type(key) = key {
+                            check.check(key, Some(Kind::Type));
+                        }
+                        check.check(ty, Some(Kind::Type));
+                    });
+                    match (leaves, &mut self.packs) {
+                        (0, _) => self.diag(PatternWithoutPack(span)),
+                        (_, Some(outer)) => {
+                            *outer += leaves;
+                            self.diag(NestedPattern(span));
+                        }
+                        (_, None) => self.diag(KeyedMapping(span)),
+                    }
+                }
                 TypeParam::Pos { ty, .. } | TypeParam::AnyKey(_, Some(ty)) => {
                     self.check(ty, Some(Kind::Type))
                 }
@@ -591,6 +647,9 @@ impl<'t> Check<'_, 't, '_> {
                 ty,
             } => {
                 let ty = ty.ungrouped();
+                if self.mapping(ty) {
+                    return;
+                }
                 let written = self.tables.print(self.unit, ty);
                 let outer = self.repeat.replace((ty.span(), written));
                 self.check(ty, Some(Kind::Schema));
