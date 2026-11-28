@@ -153,13 +153,12 @@ pub def comprehension_nesting xs @ Array[Int]
   let _ = r
   #       ^: flow std.Array[((<Unknown, >Unknown) -> std.Int) | std.Array[std.Int] | std.Int | std.Str]
 
-# Keyed items, pairs and spreads in a call's comprehension
+# Keyed items and spreads in a call's comprehension
 pub def comprehension_call xs @ Array[Int] a @ (Int | nil) b @ Int
   let g = (do |...rest| rest)
   g (a || b)
     for x = xs
-      k: 1
-      (:j:): (x && a)
+      k: (x && a)
       ...xs
 
 # A pattern's defaults are joined after it binds

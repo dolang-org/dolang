@@ -23,9 +23,9 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
-    AccessorChannel, BadRecursion, BoundViolation, DeclNode, Designated, Diag, Fill, Head,
-    KeyedPatternPacks, NegativeCount, ParameterKeys, QuantifiedArgument, Referent, RestLanes, Role,
-    SettledCycle, SettledValue, Tables, UnitDiag, UnquotableResult, interface,
+    AccessorChannel, BadRecursion, BinderRef, BoundViolation, DeclNode, Designated, Diag, Fill,
+    Head, KeyedPatternPacks, NegativeCount, ParameterKeys, QuantifiedArgument, Referent, RestLanes,
+    Role, SettledCycle, SettledValue, Tables, UnitDiag, UnquotableResult, interface,
     quote::Unquotable,
     sig::{self, Form},
     surface::{Class, Interned, ParamKind, Ref, TypeExpr, TypeKey, TypeParam, TypeQuant},
@@ -791,8 +791,9 @@ impl Check<'_, '_> {
     /// Check recursion among transparent aliases: every cycle must pass through a
     /// reference guarded by a nominal application's arguments, a function type or
     /// a schema's items (contractive), and each reference within a cycle must pass
-    /// the referring alias's binders unchanged (regular). Returns the aliases
-    /// with a reference diagnosed.
+    /// the referring alias's binders unchanged (regular). An argument to an alias
+    /// is guarded when the alias's body puts the binder it fills only under a
+    /// guard. Returns the aliases with a reference diagnosed.
     fn recursion(&mut self) -> Vec<DeclId> {
         let mut rejected = Vec::new();
         let mut aliases: Vec<DeclId> = self
@@ -818,7 +819,9 @@ impl Check<'_, '_> {
                 });
             }
         }
-        for component in components(&aliases, &edges) {
+        let sccs = components(&aliases, &edges);
+        let unguarded = self.unguarded_binders(&aliases, &sccs);
+        for component in sccs {
             let cyclic = component.len() > 1
                 || edges
                     .get(&component[0])
@@ -831,7 +834,11 @@ impl Check<'_, '_> {
             for &id in &component {
                 let decl = self.tables.decl(id);
                 if let Some(body) = alias_body(self.tables, &decl.node) {
-                    self.guarded(decl.unit, id, &members, body, false, &mut found);
+                    self.walk(body, false, &unguarded, &mut |head, span, app, guarded| {
+                        self.reference(
+                            decl.unit, id, &members, head, span, app, guarded, &mut found,
+                        );
+                    });
                 }
             }
             // A cycle needs one guard, so an unguarded reference is only wrong on a
@@ -875,48 +882,113 @@ impl Check<'_, '_> {
         rejected
     }
 
-    /// Walk a recursive alias's body for references to its cycle, adding each to
-    /// `found`
-    fn guarded(
+    /// For each alias, its own binders that its body names outside a guard.
+    /// A binder the body never names is guarded, since nothing filling it
+    /// recurs. Aliases in a cycle start with every binder unguarded and shed
+    /// them until nothing changes, so that the cycle grants itself no guard;
+    /// `components` come dependencies first.
+    fn unguarded_binders(
         &self,
-        unit: UnitId,
-        alias: DeclId,
-        members: &FxHashSet<DeclId>,
-        ty: &TypeExpr,
-        guarded: bool,
-        found: &mut Vec<Recursive>,
-    ) {
-        match ty {
-            TypeExpr::Const { .. } | TypeExpr::Error { .. } => {}
-            TypeExpr::Group { ty, .. } => self.guarded(unit, alias, members, ty, guarded, found),
-            TypeExpr::Union { members: union, .. } => {
-                for member in union {
-                    self.guarded(unit, alias, members, member, guarded, found);
+        aliases: &[DeclId],
+        components: &[Vec<DeclId>],
+    ) -> FxHashMap<DeclId, FxHashSet<BinderRef>> {
+        let mut unguarded: FxHashMap<DeclId, FxHashSet<BinderRef>> = aliases
+            .iter()
+            .map(|&id| (id, self.own_binders(id).collect()))
+            .collect();
+        for component in components {
+            loop {
+                let mut changed = false;
+                for &id in component {
+                    let decl = self.tables.decl(id);
+                    let Some(body) = alias_body(self.tables, &decl.node) else {
+                        continue;
+                    };
+                    let mut named = FxHashSet::default();
+                    self.walk(body, false, &unguarded, &mut |head, _, _, guarded| {
+                        if !guarded
+                            && let Some(&Referent::Binder(binder)) = self.tables.linked(head.link)
+                            && binder.decl == id
+                        {
+                            named.insert(binder);
+                        }
+                    });
+                    if named != unguarded[&id] {
+                        unguarded.insert(id, named);
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
                 }
             }
-            TypeExpr::Name(head) => {
-                self.reference(unit, alias, members, head, ty.span(), None, guarded, found);
+        }
+        unguarded
+    }
+
+    /// The binders a declaration declares itself, not those it's lifted over,
+    /// in order
+    fn own_binders(&self, decl: DeclId) -> impl Iterator<Item = BinderRef> {
+        self.tables
+            .group((decl, 0))
+            .into_iter()
+            .flatten()
+            .filter(move |binder| binder.decl == decl)
+            .copied()
+    }
+
+    /// Walk an alias's body, calling `visit` with each name heading a type,
+    /// the application it heads if any, and whether it's guarded
+    fn walk<F>(
+        &self,
+        ty: &TypeExpr,
+        guarded: bool,
+        unguarded: &FxHashMap<DeclId, FxHashSet<BinderRef>>,
+        visit: &mut F,
+    ) where
+        F: FnMut(&Ref, Span, Option<&TypeExpr>, bool),
+    {
+        match ty {
+            TypeExpr::Const { .. } | TypeExpr::Error { .. } => {}
+            TypeExpr::Group { ty, .. } => self.walk(ty, guarded, unguarded, visit),
+            TypeExpr::Union { members: union, .. } => {
+                for member in union {
+                    self.walk(member, guarded, unguarded, visit);
+                }
             }
+            TypeExpr::Name(head) => visit(head, ty.span(), None, guarded),
             TypeExpr::App { base, args, .. } => {
                 let TypeExpr::Name(head) = base.ungrouped() else {
                     return;
                 };
-                let target = self.reference(
-                    unit,
-                    alias,
-                    members,
-                    head,
-                    ty.span(),
-                    Some(ty),
-                    guarded,
-                    found,
-                );
+                visit(head, ty.span(), Some(ty), guarded);
+                let target = match self.tables.linked(head.link) {
+                    Some(&Referent::Decl(target)) => Some(target),
+                    _ => None,
+                };
                 let nominal = target.is_some_and(|target| {
                     !self.tables.alias(target).is_some()
                         && self.db.declaration(target).source.kind.nominal()
                 });
-                for ty in args.iter().flat_map(TypeParam::tys) {
-                    self.guarded(unit, alias, members, ty, guarded || nominal, found);
+                // An alias's positional argument fills its binder in order, and
+                // is guarded if the alias guards that binder
+                let positional = args
+                    .iter()
+                    .all(|arg| matches!(arg, TypeParam::Pos { quant: None, .. }));
+                let alias = target.and_then(|target| Some((target, unguarded.get(&target)?)));
+                let filled: Vec<bool> = match alias {
+                    Some((target, names)) if positional => {
+                        let own: Vec<BinderRef> = self.own_binders(target).collect();
+                        (0..args.len())
+                            .map(|i| own.get(i).is_some_and(|binder| !names.contains(binder)))
+                            .collect()
+                    }
+                    _ => vec![false; args.len()],
+                };
+                for (arg, filled) in args.iter().zip(filled) {
+                    for ty in arg.tys() {
+                        self.walk(ty, guarded || nominal || filled, unguarded, visit);
+                    }
                 }
             }
             TypeExpr::Schema { params, .. } => {
@@ -931,19 +1003,17 @@ impl Check<'_, '_> {
                             }
                         );
                     for ty in param.tys() {
-                        self.guarded(unit, alias, members, ty, guarded, found);
+                        self.walk(ty, guarded, unguarded, visit);
                     }
                 }
             }
             // These forms apply a class, which guards them as any nominal type does
             TypeExpr::Tuple { params, .. } | TypeExpr::Pack { params, .. } => {
                 for ty in params.iter().flat_map(TypeParam::tys) {
-                    self.guarded(unit, alias, members, ty, true, found);
+                    self.walk(ty, true, unguarded, visit);
                 }
             }
-            TypeExpr::Quantified { func, .. } => {
-                self.guarded(unit, alias, members, func, guarded, found)
-            }
+            TypeExpr::Quantified { func, .. } => self.walk(func, guarded, unguarded, visit),
             TypeExpr::Func {
                 params,
                 input,
@@ -952,18 +1022,18 @@ impl Check<'_, '_> {
                 ..
             } => {
                 for ty in params.iter().flat_map(TypeParam::tys) {
-                    self.guarded(unit, alias, members, ty, true, found);
+                    self.walk(ty, true, unguarded, visit);
                 }
                 for ty in [input, output].into_iter().flatten() {
-                    self.guarded(unit, alias, members, ty, true, found);
+                    self.walk(ty, true, unguarded, visit);
                 }
-                self.guarded(unit, alias, members, ret, true, found);
+                self.walk(ret, true, unguarded, visit);
             }
         }
     }
 
     /// Note a name in a recursive alias's body, applied as `app` if it is, if it
-    /// refers to the cycle. Returns the declaration it names.
+    /// refers to the cycle
     #[allow(clippy::too_many_arguments)]
     fn reference(
         &self,
@@ -975,9 +1045,9 @@ impl Check<'_, '_> {
         app: Option<&TypeExpr>,
         guarded: bool,
         found: &mut Vec<Recursive>,
-    ) -> Option<DeclId> {
+    ) {
         let Some(&Referent::Decl(target)) = self.tables.linked(head.link) else {
-            return None;
+            return;
         };
         if members.contains(&target) {
             found.push(Recursive {
@@ -990,7 +1060,6 @@ impl Check<'_, '_> {
                 regular: self.regular(alias, target, app),
             });
         }
-        Some(target)
     }
 
     /// Whether a reference to `target` passes the referring alias's binders

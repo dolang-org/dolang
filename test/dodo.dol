@@ -22,7 +22,7 @@ def run_reuses_loaded_rules_when_reentered()
 
       fs.append "loads" x
 
-      return $
+      dodo.rules $
         inner:
           do |_args| nil
         outer:
@@ -30,6 +30,81 @@ def run_reuses_loaded_rules_when_reentered()
 
     cd $dir do dodo.run outer
     assert_eq $marker.read_str() x
+
+#[test]
+def rules_registers_verbatim_task_names()
+  with_temp_dir do |dir|
+    (dir / "dodo.dol").write r|
+      import dodo fs
+
+      dodo.rules $
+        default: run-me
+        "run-me":
+          do |_args| fs.append "ran" x
+
+    let ran = (dir / "ran")
+    cd $dir do dodo.run()
+    assert_eq $ran.read_str() x
+
+#[test]
+def rules_calls_accumulate()
+  with_temp_dir do |dir|
+    (dir / "dodo.dol").write r|
+      import dodo fs
+
+      dodo.rules $
+        first:
+          do |_args| fs.append "ran" a
+      dodo.rules $
+        second:
+          do |_args| fs.append "ran" b
+
+    cd $dir do
+      dodo.run first
+      dodo.run second
+    let ran = (dir / "ran")
+    assert_eq $ran.read_str() ab
+
+#[test]
+def rules_rejects_a_task_registered_twice()
+  with_temp_dir do |dir|
+    (dir / "dodo.dol").write r|
+      import dodo
+
+      dodo.rules $
+        build:
+          do |_args| nil
+      dodo.rules $
+        "build":
+          do |_args| nil
+
+    cd $dir do
+      assert_throws $ValueError do dodo.run build
+
+#[test]
+def task_file_returning_tasks_is_an_error()
+  with_temp_dir do |dir|
+    (dir / "dodo.dol").write r|
+      return $
+        build:
+          do |_args| nil
+
+    cd $dir do
+      let err = assert_throws $std.TypeError do dodo.run build
+      assert (str(err).contains("dodo.rules"))
+
+#[test]
+def task_file_registering_nothing_is_an_error()
+  with_temp_dir do |dir|
+    (dir / "dodo.dol").write "nil\n"
+    cd $dir do
+      let err = assert_throws $RuntimeError do dodo.run build
+      assert (str(err).contains("dodo.rules"))
+
+#[test]
+def rules_outside_a_load_throws()
+  assert_throws $RuntimeError do
+    dodo.rules $ {build: do |_args| nil}
 
 # Builds `out` from `in`, counting runs in `runs`; returns the context, or nil
 # when the block didn't run.

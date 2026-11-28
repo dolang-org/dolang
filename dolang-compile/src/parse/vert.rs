@@ -655,6 +655,41 @@ impl Parser<'_> {
         }
     }
 
+    /// Report each key in a call's vertical arguments that isn't an
+    /// identifier, looking through `for`, `if` and `match`. Such a key, as in
+    /// `"a-b": 1`, makes a dict item in vertical data, but a key argument is
+    /// named by an identifier.
+    pub(super) fn reject_dynamic_keys(&mut self, args: &[Arg]) {
+        for arg in args {
+            match arg {
+                Arg::Pos(..) | Arg::Expand(..) | Arg::Key(..) => {}
+                Arg::DynamicKey(Pair { key, .. }) => {
+                    self.fail = true;
+                    self.diags.push(SyntaxDiag::new(
+                        key.span(),
+                        "a key argument is named by an identifier; for a dict with this key, \
+                         pass vertical data after `$`",
+                    ));
+                }
+                Arg::For(For { body, .. }) => self.reject_dynamic_keys(&body.elems),
+                Arg::If(node) => {
+                    self.reject_dynamic_keys(&node.tbranch.body.elems);
+                    for (branch, _) in &node.elif_branches {
+                        self.reject_dynamic_keys(&branch.body.elems);
+                    }
+                    if let Some((body, _)) = &node.else_branch {
+                        self.reject_dynamic_keys(&body.elems);
+                    }
+                }
+                Arg::Match(node) => {
+                    for body in node.branches() {
+                        self.reject_dynamic_keys(&body.elems);
+                    }
+                }
+            }
+        }
+    }
+
     /// Whether `args` have a key, looking through `for`, `if` and `match`
     pub(super) fn args_have_key(args: &[Arg]) -> bool {
         for arg in args {

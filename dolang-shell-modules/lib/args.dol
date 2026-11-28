@@ -103,7 +103,7 @@ pub @let ParamSpec = (FlagSpec | OptSpec | ArgSpec)
 # The arguments of any command, as the parent of a subcommand's.
 pub @let Ancestor[R, I, O] = $
   | TopArgs[R, I, O]
-  | Args[{*(Sym): Value}, R, I, O, Parent: Ancestor[R, I, O]]
+  | SubArgs[R, I, O, Ancestor[R, I, O]]
 
 # A subcommand.
 #

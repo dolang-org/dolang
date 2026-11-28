@@ -6,20 +6,20 @@ import args exec strand term proc fs digest json
     - BaseRecord
 
 # A task's handler, which runs with the channels of `dodo`'s caller
-@let Handler = args.Handler[Value, Iter[Value], Sink[Value]]
+pub @let Handler = args.Handler[Value, Iter[Value], Sink[Value]]
 
 # A subcommand of a task
-@let Command = args.CmdSpec[Value, Iter[Value], Sink[Value]]
+pub @let Command = args.CmdSpec[Value, Iter[Value], Sink[Value]]
 
 # The keys of a task's arguments
-@let SpecKeys = $
+pub @let SpecKeys = $
   # Description shown in `--help` output and the task list
   ?help: Str
   # Replacement for the generated `Usage:` line
   ?usage: Str
 
 # The items of a task's arguments, as [`args.with`](args.with) takes them
-@let SpecItems = $
+pub @let SpecItems = $
   ...SpecKeys
   # Subcommands and, optionally, the handler
   *(Command | Handler)
@@ -28,23 +28,25 @@ import args exec strand term proc fs digest json
 
 # A task's arguments: a record with subcommands or a handler, or a dict
 # without them. `dispatch` tells a spec from a handler by its class.
-@let Spec = (BaseRecord[...SpecItems] | BaseDict[{...SpecKeys, *(Sym): args.ParamSpec}])
+pub @let Spec = (BaseRecord[...SpecItems] | BaseDict[{...SpecKeys, *(Sym): args.ParamSpec}])
 
 # A task's subcommands and, optionally, its handler, without a description
-@let Items = BaseArray[Command | Handler]
+pub @let Items = BaseArray[Command | Handler]
 
 # A task in `dodo.dol`: its spec, its handler, or the name of another task
-@let Rule = (Spec | Items | Handler | Str)
+pub @let Rule = (Spec | Items | Handler | Str)
 
 # Options, flags, and positional arguments every task takes
-@let Common = BaseDict[{*(Sym): args.ParamSpec}]
+pub @let Common = BaseDict[{*(Sym): args.ParamSpec}]
 
-# The tasks `dodo.dol` returns
-@let Rules = BaseDict $
+# The tasks a task file registers with [`rules`](dodo.rules)
+pub @let Rules = BaseDict $
   ?common: Common
   *(Str | Sym): Rule
 
 let rules_key @ strand.Key[Rules | nil] = strand.Key()
+# The tasks [`rules`](dodo.rules) registers while a task file loads
+let registry_key @ strand.Key[Dict[Str | Sym, Value] | nil] = strand.Key()
 # The directory `dodo.dol` was loaded from, which holds `.dodo/`
 let root_key @ strand.Key[fs.Path | nil] = strand.Key()
 # Lock files held by enclosing `make` calls
@@ -75,11 +77,64 @@ do -> Value
   let items = (spec !@ BaseRecord[...])
   with args: $argv ...common ...items
 
+# Registers the tasks of the task file `dodo` is loading.
+#
+# Each key names a task, verbatim: `build:` and `"test-asan":` are run as
+# `dodo build` and `dodo test-asan`. Two keys that print the same name, such as
+# `build:` and `"build":`, are the same task. A task is a spec for
+# [`args.with`](args.with), its handler alone, or the name of another task to
+# run instead. The `common` key gives parameters every task takes, and `default`
+# names the task run when none is given. Several calls add to the same set of
+# tasks, and `--list` shows them in the order they were registered.
+#
+# ## Errors
+#
+# | Exception | Condition |
+# | --- | --- |
+# | [`RuntimeError`](std.RuntimeError) | No task file is loading. |
+# | [`ValueError`](std.ValueError) | A task is already registered. |
+#
+# ## Example
+#
+# ```
+# import dodo
+#
+# dodo.rules $
+#   common:
+#     release:
+#       kind: :FLAG:
+#       help: build with optimizations
+#   default: build
+#   build:
+#     help: build main artifacts
+#     do |p|
+#       if p.release
+#         dodo.show cargo build --release
+#       else
+#         dodo.show cargo build
+#   "test-all": do |_p| dodo.show cargo test
+# ```
+pub def rules tasks @ Rules
+  let registry = registry_key.value
+  if (registry == nil)
+    throw std.RuntimeError "dodo.rules called outside loading a task file"
+  let names = Set $ registry.keys().map(str)
+  for k v = tasks
+    let name = str $k
+    if names.contains $name
+      throw std.ValueError "task registered twice: $name"
+    names.add $name
+    registry[k] = v
+  nil
+
 def load_rules path@Str <strand.ScriptInput >strand.ScriptOutput -> Rules
-  let rules = exec.run $path
-  if !(type rules Dict)
-    throw std.TypeError "$path must return a Dict of tasks"
-  (rules !@ Rules)
+  let registry @ Dict[Str | Sym, Value] = {}
+  let result = registry_key.with $registry do exec.run $path
+  if (type result Dict)
+    throw std.TypeError "$path returns its tasks; register them with dodo.rules"
+  if (registry.len == 0)
+    throw std.RuntimeError "$path registered no tasks; call dodo.rules"
+  (registry !@ Rules)
 
 def with_rules[R]
   path @ Str

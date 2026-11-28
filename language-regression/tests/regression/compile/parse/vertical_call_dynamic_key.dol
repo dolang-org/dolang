@@ -1,0 +1,43 @@
+# A call's vertical arguments take only identifier keys
+def f *a **k => nil
+let x = :a:
+
+f
+  "a-b": 1
+# error: a key argument is named by an identifier; for a dict with this key, pass vertical data after `$`
+#   --> vertical_call_dynamic_key.dol:LL:LL
+#    |
+# LL |   "a-b": 1
+#    |   ^^^^^
+
+f
+  1: 2
+# error: a key argument is named by an identifier; for a dict with this key, pass vertical data after `$`
+#   --> vertical_call_dynamic_key.dol:LL:LL
+#    |
+# LL |   1: 2
+#    |   ^
+
+f
+  (x): 2
+# error: a key argument is named by an identifier; for a dict with this key, pass vertical data after `$`
+#   --> vertical_call_dynamic_key.dol:LL:LL
+#    |
+# LL |   (x): 2
+#    |   ^^^
+
+f
+  for k = [:a:]
+    (k): 1
+# error: a key argument is named by an identifier; for a dict with this key, pass vertical data after `$`
+#   --> vertical_call_dynamic_key.dol:LL:LL
+#    |
+# LL |     (k): 1
+#    |     ^^^
+
+# A dash item's value, and `$` data, may be dicts with any keys
+f
+  name: 1
+  - "a-b": 1
+  data: $
+    "c-d": 2

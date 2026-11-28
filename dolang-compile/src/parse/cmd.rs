@@ -352,6 +352,7 @@ impl Parser<'_> {
                 if ctx.allows_trailing() {
                     self.advance();
                     self.parse_cmd_vert_args(scope, args, true)?;
+                    self.reject_dynamic_keys(args);
                 }
                 Ok(true)
             }

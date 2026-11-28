@@ -50,6 +50,20 @@ pub @let Worse = (nil | Id[Worse])
 # LL | pub @let Worse = (nil | Id[Worse])
 #    |                            ^^^^^
 
+# An alias guards an argument if its body names the binder only under a guard
+pub @let Under[X] = Box[X]
+pub @let Tree = (nil | Under[Tree])
+pub @let Under2[X] = Under[X]
+pub @let Tree2 = (nil | Under2[Tree2])
+
+pub @let Either[X] = (X | Box[X])
+pub @let Mixed = (nil | Either[Mixed])
+# error: recursive reference to `Mixed` must be inside a class's arguments, a function type or a schema
+#   --> m.dol:LL:LL
+#    |
+# LL | pub @let Mixed = (nil | Either[Mixed])
+#    |                                ^^^^^
+
 pub @let Loop = {Int, ...Loop}
 # error: recursive reference to `Loop` must be inside a class's arguments, a function type or a schema
 #   --> m.dol:LL:LL

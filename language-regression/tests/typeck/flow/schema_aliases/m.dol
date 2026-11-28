@@ -79,3 +79,14 @@ pub def rest_entries **steps @ Steps
 #    |
 # LL |     let _ @ Str = value
 #    |                   ^^^^^
+
+pub @let Described = $
+  ?help: Str
+
+# An inclusion beside a keyed domain splices into the schema rather than
+# taking the keyed items as a rest, so a literal's lambda takes its parameter
+# from the repeated item
+pub let handlers @ Record[...Described, *((Int) -> Int), *(Sym): Int] = $
+  help: x
+  do |p| p
+  #   ^: flow std.Int
