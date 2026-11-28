@@ -5,7 +5,7 @@
 # redirecting the script into the CI VM when one has been provisioned for the
 # job. `--host` runs on the runner regardless.
 
-import args proc shell
+import args libvirt proc shell
 
 # Flags every step script is compiled with.
 let PRELUDE = $
@@ -31,6 +31,27 @@ def vm_args domain
       --env $name
     $domain
 
+# Prints the CI VM's kernel message buffer and swap usage after a step fails
+# there.
+#
+# A process the guest kills — FreeBSD's OOM killer, say — reaches the runner
+# only as a bare `signal: 9`, and the guest's console is not in the log. The
+# kernel's own account of why (`pid N (cargo) ... was killed: failed to reclaim
+# memory`) is in `dmesg`, which needs no privileges to read.
+#
+# Best effort: a guest too far gone to answer must not replace the step's own
+# failure with this one.
+def dump_guest domain
+  try
+    let vm = libvirt.attach $domain
+    vm.with do
+      echo "guest kernel messages:"
+      run dmesg
+      echo "guest swap:"
+      run swapinfo -h
+  catch err
+    echo "could not collect guest diagnostics: $err"
+
 # FIXME: move to the keyed spec form of #1956 (`name:` with `kind:`) once the
 # bootstrap interpreter's `args` has it
 args.with
@@ -53,4 +74,6 @@ args.with
     try
       run dolang ...PRELUDE ...target $p.script ...p.script_args
     catch proc.Error: err
+      if domain
+        dump_guest $domain
       shell.exit (err.rc || 1)

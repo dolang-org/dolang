@@ -191,6 +191,30 @@ def create_vm()
     # a disk meant to outlive the run; see `gold.build`.
     cache: :UNSAFE:
 
+# Swap file added to the CI VM beside the image's 1 GiB swap partition.
+#
+# The dist build links the core crates at `codegen-units = 1` with LTO, several
+# at once, and that peak outgrew the guest's 12 GiB: FreeBSD's OOM killer took
+# cargo mid-build. More RAM is not on offer, since the runner itself has only
+# 16 GB, but disk is.
+#
+# Added per job rather than baked into the gold image, which would change the
+# recipe and send every cache through a re-mint for what is a sizing decision,
+# as `create_vm` says of memory. The cost is writing it: the domain disk has
+# `detect_zeroes="unmap"`, so the zeroes only allocate in the guest's UFS and
+# never reach the host's storage. Written out in full rather than as a sparse
+# file, which swap must not be.
+let VM_SWAP_FILE = "/usr/swap0"
+let VM_SWAP_MIB = 8192
+
+def add_swap vm
+  vm.with do
+    sudo.with do
+      run dd if=/dev/zero of=$VM_SWAP_FILE bs=1m count=$VM_SWAP_MIB status=none
+      fs.update_metadata mode: 0o600 $VM_SWAP_FILE
+      let md = sub do run mdconfig -a -t vnode -f $VM_SWAP_FILE
+      run swapon /dev/$(md.trim())
+
 # Installs the Rust toolchain into the guest.
 #
 # Separate from `create_vm` so that a restored build cache can skip it: the
@@ -299,6 +323,9 @@ do
           do 
             vm = create_vm()
             export DOLANG_CI_VM $VM_NAME
+        - name: "add guest swap"
+          icon: 💽
+          do add_swap $vm
         - name: "upload workspace"
           icon: ⬆️
           do upload_workspace $vm
