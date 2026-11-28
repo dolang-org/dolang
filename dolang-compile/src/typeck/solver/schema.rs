@@ -1230,6 +1230,18 @@ impl Solver<'_> {
                 }
             })
         };
+        // Whether an item may take keyed items beside a literal key's, as a
+        // domain or an inclusion may
+        let keyed = |item: &SchemaItem| -> Result<bool, Issue> {
+            Ok(match item.element {
+                Element::Positional(_) => false,
+                Element::Keyed { key, .. } => !self.literal(view.child(key))?,
+                Element::Include(_) | Element::Map(_) => {
+                    let schema = included(item).expect("an inclusion");
+                    self.lanes(view.child(schema), 1)? != Rest::Positional
+                }
+            })
+        };
         for (index, item) in items.iter().enumerate() {
             if item.multiplicity == Multiplicity::Required
                 && let Some(schema) = included(item)
@@ -1244,15 +1256,23 @@ impl Solver<'_> {
                     (true, true) => Some(Rest::All),
                     (false, false) => None,
                 };
-                // A positional rest ends its lane
+                // A positional rest ends its lane, and a keyed rest is the only
+                // item besides literal keys to take keyed items
                 let rest = match lanes {
-                    Some(Rest::Keyed) => true,
-                    Some(_) => {
+                    Some(lanes) => {
                         let mut later = false;
-                        for item in &items[index + 1..] {
-                            later |= positional(item)?;
+                        if lanes != Rest::Keyed {
+                            for item in &items[index + 1..] {
+                                later |= positional(item)?;
+                            }
                         }
-                        !later
+                        let mut other = false;
+                        if lanes != Rest::Positional {
+                            for (i, item) in items.iter().enumerate() {
+                                other |= i != index && keyed(item)?;
+                            }
+                        }
+                        !later && !other
                     }
                     None => false,
                 };
