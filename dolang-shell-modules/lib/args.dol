@@ -1,28 +1,36 @@
 # Declarative command-line argument parsing.
 #
-# [`parse`](args.parse) and [`with`](args.with) take the options, arguments,
-# and subcommands to accept as positional spec items, written with `-` list
-# syntax. Each item is a dictionary, or a record if it has positional items of
-# its own, and its first key gives both its kind and its name:
-# [`flag:`](args.FlagSpec), [`opt:`](args.OptSpec), [`arg:`](args.ArgSpec), or
-# [`cmd:`](args.CmdSpec).
+# [`parse`](args.parse) and [`with`](args.with) take options, flags, and
+# positional arguments as key items, each keyed by its name and holding a
+# dictionary whose `kind:` is [`:FLAG:`](args.FlagSpec),
+# [`:OPT:`](args.OptSpec), or [`:ARG:`](args.ArgSpec). Subcommands are
+# positional [`cmd:`](args.CmdSpec) items, written with `-` list syntax.
 #
 # ```
-# args.parse
+# args.with
 #   help: Overall description
-#   - flag: verbose
-#   - opt: format
+#   dry_run:
+#     kind: :FLAG:
+#   format:
+#     kind: :OPT:
 #     short: f
 #     default: gz
-#   - arg: file
+#   file:
+#     kind: :ARG:
 #   - cmd: deploy
-#     - arg: service
+#     service:
+#       kind: :ARG:
 #     do |p|
-#       echo "Deploying $(p.deploy.service)"
+#       echo "Deploying $(p.service)"
 # ```
 #
-# An item's name becomes a field of the resulting [`Args`](args.Args), with
-# hyphens converted to underscores: `dry-run` is read as `p.dry_run`.
+# A parameter's key is its field in the resulting [`Args`](args.Args).
+# Underscores become hyphens on the command line: `dry_run` is `--dry-run`.
+# Positional arguments are taken in the order of their keys.
+#
+# A parameter can't be keyed `help`, `usage`, `divider`, `cmd`, `parent`, or
+# `handler`, or, at the top level, by another option of `parse` or `with`. Key
+# it differently and give its name on the command line with `long:` or `meta:`.
 
 import shell
 import fs:
@@ -30,9 +38,9 @@ import fs:
 
 # A boolean flag, set to `true` when present on the command line.
 pub @let FlagSpec = BaseDict $
-  # Name
-  flag: Str
-  # `--long` name. Defaults to the name; `nil` disables it
+  kind: :FLAG:
+  # `--long` name. Defaults to the key, with underscores as hyphens; `nil`
+  # disables it
   ?long: (Str | nil)
   # Single-character shorthand, such as `v` for `-v`
   ?short: Str
@@ -47,9 +55,9 @@ pub @let FlagSpec = BaseDict $
 
 # A named option that takes a value.
 pub @let OptSpec = BaseDict $
-  # Name
-  opt: Str
-  # `--long` name. Defaults to the name; `nil` disables it
+  kind: :OPT:
+  # `--long` name. Defaults to the key, with underscores as hyphens; `nil`
+  # disables it
   ?long: (Str | nil)
   # Single-character shorthand, such as `f` for `-f`
   ?short: Str
@@ -72,8 +80,7 @@ pub @let OptSpec = BaseDict $
 
 # A positional argument.
 pub @let ArgSpec = BaseDict $
-  # Name
-  arg: Str
+  kind: :ARG:
   # Parser applied to the raw value
   ?parse: (Str -> Value)
   # Value when absent. Without one, the argument is required
@@ -82,18 +89,29 @@ pub @let ArgSpec = BaseDict $
   ?divider: Bool
   # Collect all remaining arguments in an array. Last argument only
   ?collect: Bool
+  # Name shown in help output and errors. Defaults to the uppercased key, with
+  # underscores as hyphens
+  ?meta: Str
   # Allowed values
   ?values: Iterable[Value]
   # Description shown in `--help` output
   ?help: Str
 
+# An option, flag, or positional argument.
+pub @let ParamSpec = (FlagSpec | OptSpec | ArgSpec)
+
+# The arguments of any command, as the parent of a subcommand's.
+pub @let Ancestor[R, I, O] = $
+  | TopArgs[R, I, O]
+  | Args[{*(Sym): Value}, R, I, O, Parent: Ancestor[R, I, O]]
+
 # A subcommand.
 #
 # When a subcommand is matched, the result's `cmd` field is its name as a
-# symbol, such as `:deploy:` or `:build_docs:`, and its own fields are in a
-# nested [`Args`](args.Args) at `p[p.cmd]`. The result's `handler` field is the
-# matched handler.
-pub @let CmdSpec[R, I, O] = Mixed $
+# symbol, such as `:deploy:` or `:build_docs:`, and its own arguments are a
+# nested [`Args`](args.Args) at `p[p.cmd]`, whose `parent` is the enclosing
+# command's. Its handler receives that nested `Args`.
+pub @let CmdSpec[R, I, O, P = Ancestor[R, I, O]] = Mixed $
   # Name
   cmd: Str
   # Description shown in `--help` output
@@ -103,15 +121,20 @@ pub @let CmdSpec[R, I, O] = Mixed $
   # Pass every later argument, options included, verbatim to the subcommand's
   # positional arguments
   ?divider: Bool
-  # The subcommand's own spec items and, optionally, its handler
-  *(SpecItem[R, I, O] | Handler[R, I, O])
+  # Nested subcommands and, optionally, the subcommand's handler
+  *(CmdSpec[R, I, O, P] | Handler[R, I, O, P])
+  # Options, flags, and positional arguments, keyed by name
+  *(Sym): ParamSpec
 
-# An item of an argument specification.
-pub @let SpecItem[R, I, O] = (FlagSpec | OptSpec | ArgSpec | CmdSpec[R, I, O])
+# A handler, called by [`with`](args.with) with the matched command's arguments
+# and its caller's strand input and output.
+pub @let Handler[R, I, O, P = nil] = ((SubArgs[R, I, O, P], <I, >O) -> R)
 
-# A handler, called by [`with`](args.with) with the parsed arguments and its
-# caller's strand input and output.
-pub @let Handler[R, I, O] = ((Args[R, I, O], <I, >O) -> R)
+# The arguments of a command whose parent's arguments are `P`.
+pub @let SubArgs[R, I, O, P] = Args[{*(Sym): Value}, R, I, O, Parent: P]
+
+# The arguments of the top-level command.
+pub @let TopArgs[R, I, O] = SubArgs[R, I, O, nil]
 
 # ===========================================================================
 # Public: result type
@@ -120,20 +143,23 @@ pub @let Handler[R, I, O] = ((Args[R, I, O], <I, >O) -> R)
 # Parsed arguments, as returned by [`parse`](args.parse) and passed to a
 # [`Handler`](args.Handler).
 #
-# Each declared item is a read-only field named after it, with hyphens
-# converted to underscores. When a subcommand is matched, `cmd` holds its name
-# as a symbol and the subcommand's own arguments are at `p[p.cmd]`; `handler`
-# holds the matched handler. Destructuring or spreading an `Args` takes its
-# fields as keys.
+# Each declared parameter is a read-only field named by its key. When a
+# subcommand is matched, `cmd` holds its name as a symbol and the subcommand's
+# own arguments are at `p[p.cmd]`. Destructuring or spreading an `Args` takes
+# its fields as keys.
 #
 # ```
 # let :format :file = p
 # ```
-pub class Args[R, I, O]: @Spread[Sym, Value] @Unpack[Sym, Value, Rest: MixedRest[Sym, Value], Pos: SeqRest[Sym, Value]]
+pub class Args[S @ {...} = {*(Sym): Value}, R = Value, I = Value, O = Value, :Parent = nil]: @Spread[S] @Unpack[Sym, Value, Rest: MixedRest[Sym, Value], Pos: SeqRest[Sym, Value]]
   field values
+  field parent
+  field handler
 
-  def (init) self values
-    self.#values = std.Pack $values
+  def (init) self values parent handler
+    self.#values = values
+    self.#parent = parent
+    self.#handler = handler
 
   def (get) self name
     self.#values.get $name else: do throw std.FieldError $name
@@ -145,15 +171,29 @@ pub class Args[R, I, O]: @Spread[Sym, Value] @Unpack[Sym, Value, Rest: MixedRest
     self.#values[name]
 
   def (unpack) self
-    self.#values
+    std.Pack $self.#values
 
   def (spread) self
-    self.#values
+    std.Pack $self.#values
 
-  # The matched handler, if any.
+  # The enclosing command's arguments, or `nil` for the top-level command's.
   #[getter]
-  pub def handler self -> (Handler[R, I, O] | nil)
-    self.#values[:handler:]
+  pub def parent self -> Parent
+    (self.#parent @ Parent)
+
+  # The matched command's handler, called with its arguments, or `nil` if it
+  # has none.
+  #[getter]
+  pub def handler self -> (((<I, >O) -> R) | nil)
+    let cmd = self.#values[:cmd:]
+    if (cmd != nil)
+      let sub = (self.#values[cmd] @ Args[{*(Sym): Value}, R, I, O, Parent: Value])
+      return sub.handler
+    let h = self.#handler
+    if (h == nil)
+      return nil
+    let call = (h @ ((Value, <I, >O) -> R))
+    ((do call self) @ ((<I, >O) -> R))
 
 # ===========================================================================
 # Public: error type
@@ -199,23 +239,26 @@ class Param
   pub field sym = nil
   pub field values = nil
   pub field divider = false
+  pub field meta = nil
 
   def (init)
-    self :name
+    self :key
     :help = nil
     :collect = false
     :default = :UNSET:
     :parse = nil
     :values = nil
     :divider = false
+    :meta = nil
   do
-    self.name = name
+    self.sym = key
+    self.name = (str key).replace "_" "-"
     self.help = help
     self.collect = collect
     self.default = default
-    self.sym = sym $ name.replace "-" "_"
     self.parse = (parse || str)
     self.divider = divider
+    self.meta = meta
     if (values != nil)
       self.values = Set $values
 
@@ -236,6 +279,10 @@ class Param
 # ===========================================================================
 
 class Arg: Param
+  # Name shown in help output and errors
+  #[getter]
+  pub def label self
+    (self.meta || self.name.upper())
 
 # ===========================================================================
 # Named: common supertype for Opt and Flag
@@ -247,7 +294,7 @@ class Named: Param
   pub field env = nil
 
   def (init)
-    self :name
+    self :key
     :long = :UNSET:
     :parse = nil
     :help = nil
@@ -255,12 +302,13 @@ class Named: Param
     :default = :UNSET:
     :divider = false
     :values = nil
+    :meta = nil
     :short = nil
     :env = nil
   do
-    Param.(init) $self :name :parse :help :collect :default :divider :values
+    Param.(init) $self :key :parse :help :collect :default :divider :values :meta
     self.long = if (long == :UNSET:)
-      name
+      self.name
     else
       long
     self.short = short
@@ -271,24 +319,6 @@ class Named: Param
 # ===========================================================================
 
 class Opt: Named
-  pub field meta = nil
-
-  def (init)
-    self :name
-    :long = :UNSET:
-    :parse = nil
-    :help = nil
-    :collect = false
-    :short = nil
-    :default = :UNSET:
-    :divider = false
-    :values = nil
-    :env = nil
-    :meta = nil
-  do
-    Named.(init) $self :name :long :parse :help :collect
-      :default :divider :values :short :env
-    self.meta = meta
 
 # ===========================================================================
 # Boolean flag (no value consumed)
@@ -296,7 +326,7 @@ class Opt: Named
 
 class Flag: Named
   def (init)
-    self :name
+    self :key
     :long = :UNSET:
     :help = nil
     :short = nil
@@ -304,7 +334,7 @@ class Flag: Named
     :divider = false
     :env = nil
   do
-    Named.(init) $self :name :long :help :default :divider :short :env
+    Named.(init) $self :key :long :help :default :divider :short :env
 
   pub def assign self rec _value
     rec[self.sym] = true
@@ -352,45 +382,46 @@ class Parser
   field long_opts short_opts sub_cmds = {}
   field drain divider = false
 
-  def (init) self :name :help = nil ...spec
+  # `spec` holds `(key, value)` pairs, `items` more positional items
+  def (init) self name spec :items = () :help = nil :usage = nil
     self.name = name
-    self.#sym = sym $ name.replace "-" "_"
     self.help = help
-    if (name != nil)
-      let cmd = nil
-      for part = name.split " "
-        cmd = part
-      if (cmd != nil)
-        self.#sym = sym $ cmd.replace "-" "_"
+    self.#usage_override = usage
+    let cmd = nil
+    for part = name.split " "
+      cmd = part
+    self.#sym = sym $ cmd.replace "-" "_"
+    for v = items
+      self.#add_item $v
     for k v = spec
       match k
-        Int(_) => match v
-          Dict(:opt ...rest) | Record(:opt ...rest)
-            let o = Opt name: $opt ...rest
-            self.#opts.push $o
-            if o.long
-              self.#long_opts[o.long] = o
-            if o.short
-              self.#short_opts[o.short] = o
-          Dict(:flag ...rest) | Record(:flag ...rest)
-            let f = Flag name: $flag ...rest
-            self.#opts.push $f
-            if f.long
-              self.#long_opts[f.long] = f
-            if f.short
-              self.#short_opts[f.short] = f
-          Dict(:arg ...rest) | Record(:arg ...rest)
-            self.#args.push $ Arg name: $arg ...rest
-          Dict(:cmd ...rest) | Record(:cmd ...rest)
-            self.#sub_cmds[cmd] = Parser(name: cmd, ...rest)
-          Dict(_) | Record(_)
-            throw Error "spec item must have exactly one of opt:, flag:, arg:, or cmd:" nil
-          _ => self.handler = v
+        Int(_) => self.#add_item $v
         :help: => self.help = v
         :usage: => self.#usage_override = v
         :divider: => self.#divider = v
+        Sym(key) => match v
+          Dict(kind: :OPT: ...rest) => self.#add_named (Opt(:key, ...rest))
+          Dict(kind: :FLAG: ...rest) => self.#add_named (Flag(:key, ...rest))
+          Dict(kind: :ARG: ...rest) => self.#args.push (Arg(:key, ...rest))
+          _
+            throw Error "spec parameter $key must be a dict with kind: :FLAG:, :OPT:, or :ARG:" nil
         _
           throw Error "unknown spec key: $k" nil
+
+  def add_item self v
+    match v
+      Dict(:cmd ...rest) | Record(:cmd ...rest)
+        self.#sub_cmds[cmd] = Parser $cmd $rest
+      Dict(_) | Record(_)
+        throw Error "a positional spec item must be a subcommand with cmd:" nil
+      _ => self.handler = v
+
+  def add_named self o
+    self.#opts.push $o
+    if o.long
+      self.#long_opts[o.long] = o
+    if o.short
+      self.#short_opts[o.short] = o
 
   def err self msg
     Error $msg "Try '$(self.name) --help' for more information."
@@ -402,7 +433,6 @@ class Parser
     let rec = self.#rec
     rec[:cmd:] = nil
     rec[:help:] = false
-    rec[:handler:] = self.handler
     for o = self.#opts
       rec[o.sym] = if o.collect
         []
@@ -480,9 +510,8 @@ class Parser
     if (sub != nil)
       sub.init_rec()
       let sub_rec = sub.parse_impl $argi
-      self.#rec[sub.sym] = Args $sub_rec
+      self.#rec[sub.sym] = sub_rec
       self.#rec[:cmd:] = sub.sym
-      self.#rec[:handler:] = sub_rec[:handler:]
       if sub_rec[:help:]
         self.#rec[:help:] = true
       else
@@ -534,7 +563,7 @@ class Parser
       if !(p.collect || has_default p)
         let v = self.#rec[p.sym]
         if (v == nil)
-          throw self.#err "missing required argument: $(p.name.upper())"
+          throw self.#err "missing required argument: $(p.label)"
 
   pub def make_help self prog = nil
     let lines = []
@@ -551,9 +580,9 @@ class Parser
         parts.push "COMMAND"
       for p = self.#args
         if p.collect
-          parts.push "$(p.name.upper())..."
+          parts.push "$(p.label)..."
         else
-          parts.push (p.name.upper())
+          parts.push $p.label
       let joined = (" ".join parts)
       "Usage: $joined"
     lines.push $usage_str
@@ -568,11 +597,11 @@ class Parser
       lines.push "Arguments:"
       let max_w = 0
       for p = self.#args
-        if (p.name.len > max_w)
-          max_w = p.name.len
+        if (p.label.len > max_w)
+          max_w = p.label.len
       let col_w = (max_w + 2)
       for p = self.#args
-        let pname = p.name.upper()
+        let pname = p.label
         if p.help
           lines.push "  $(pad_right pname col_w) $(p.help)"
         else
@@ -657,7 +686,16 @@ class Parser
       rec[:help:] = self.selected_help $rec
     self.validate()
     self.#rec = nil
-    Args $rec
+    self.make_args $rec nil
+
+  # Wraps a parsed record, and those of the matched subcommands, in `Args`
+  pub def make_args self rec parent
+    let args = Args $rec $parent $self.handler
+    let cmd = rec[:cmd:]
+    if (cmd != nil)
+      let sub = self.find_subcommand $cmd
+      rec[cmd] = sub.make_args $rec[cmd] $args
+    args
 
 # ===========================================================================
 # Public API
@@ -687,11 +725,13 @@ def prog_default()
 #
 # ```
 # let p = args.parse
-#   - opt: format
+#   format:
+#     kind: :OPT:
 #     short: f
 #     default: gz
 #     help: Output compression format
-#   - arg: file
+#   file:
+#     kind: :ARG:
 #     help: Input file
 #
 # echo "format=$(p.format) file=$(p.file)"
@@ -708,17 +748,19 @@ pub def parse[R, I, O]
   :help @ Str = nil
   # Replacement for the generated `Usage:` line, after the program name.
   :usage @ Str = nil
-  # Spec items, and optionally a handler for the top level.
-  ...spec @ (SpecItem[R, I, O] | Handler[R, I, O])
-do -> Args[R, I, O]
-  let p = Parser name: (program || prog_default()) :help :usage ...spec
+  # Subcommands and, optionally, a handler for the top level.
+  *commands @ (CmdSpec[R, I, O] | Handler[R, I, O])
+  # Options, flags, and positional arguments, keyed by name.
+  **params @ ParamSpec
+do -> TopArgs[R, I, O]
+  let p = Parser (program || prog_default()) $params items: $commands :help :usage
   p.parse
     if (args != nil)
       $args
     else
       $shell.args
 
-# Parses arguments and calls the matched handler with the result.
+# Parses arguments and calls the matched command's handler with its arguments.
 #
 # Suited to a script's top level. By default, requested help is printed and
 # the script exits with status 0; a parse error is printed with its hint and
@@ -742,14 +784,16 @@ do -> Args[R, I, O]
 # args.with
 #   help: Deploy or roll back a service.
 #   - cmd: deploy
-#     - arg: service
+#     service:
+#       kind: :ARG:
 #       help: Service name
 #     do |p|
-#       echo "Deploying $(p.deploy.service)"
+#       echo "Deploying $(p.service)"
 #   - cmd: rollback
-#     - arg: service
+#     service:
+#       kind: :ARG:
 #     do |p|
-#       echo "Rolling back $(p.rollback.service)"
+#       echo "Rolling back $(p.service)"
 # ```
 pub def with[R, I, O]
   # Arguments to parse. Defaults to `shell.args`.
@@ -766,12 +810,14 @@ pub def with[R, I, O]
   :help @ Str = nil
   # Replacement for the generated `Usage:` line, after the program name.
   :usage @ Str = nil
-  # Spec items, and optionally a handler for the top level.
-  ...spec @ (SpecItem[R, I, O] | Handler[R, I, O])
+  # Subcommands and, optionally, a handler for the top level.
+  *commands @ (CmdSpec[R, I, O] | Handler[R, I, O])
+  # Options, flags, and positional arguments, keyed by name.
+  **params @ ParamSpec
   <I
   >O
 do -> R
-  let p = Parser name: (program || prog_default()) :help :usage ...spec
+  let p = Parser (program || prog_default()) $params items: $commands :help :usage
   try
     let result = p.parse
       if (args != nil)
@@ -787,7 +833,7 @@ do -> R
     let h = result.handler
     if !h
       p.check_handled $result
-    h $result
+    h()
   catch Error: e
     if !exit
       throw e

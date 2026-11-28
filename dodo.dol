@@ -500,6 +500,11 @@ def build_pages wasm_spec
   playground_build $wasm_spec
   copy target/playground site/playground all: true
 
+# FIXME: move to the keyed spec form of #1956 (`name:` with `kind:`) once the
+# bootstrap interpreter's `args` has it. `common:` becomes a dict of keyed
+# parameters. The positional `- arg: args` would collide with `args.with`'s own
+# `args:`, so it needs another key (with `meta: ARGS`), and the handlers reading
+# `args.args` follow the rename
 return $
   common:
     - opt: target

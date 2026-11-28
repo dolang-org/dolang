@@ -546,8 +546,7 @@ def dump path resolve all raw
 def parse_resolve value @ Str -> fs.Resolve
   (sym(value.upper()) !@ fs.Resolve)
 
-def dump_metadata p
-  let opts = p.metadata
+def dump_metadata opts
   if (opts.paths.len == 0)
     throw args.Error "expected at least one path"
   let resolve = (opts.link && :LINK: || opts.resolve)
@@ -572,7 +571,8 @@ args.with
   help: Inspect the filesystem.
   - cmd: metadata
     help: Dump metadata, access control, and extended attributes for a path.
-    - opt: resolve
+    resolve:
+      kind: :OPT:
       short: r
       parse: $parse_resolve
       default: :TARGET:
@@ -580,16 +580,20 @@ args.with
       meta: MODE
       help: Open the path as itself at: link (symlinks), mount (also junctions
         and mounts), cross (also any reparse point or device change)
-    - flag: link
+    link:
+      kind: :FLAG:
       short: L
       help: Report on a symlink itself rather than its target (--resolve link)
-    - flag: all
+    all:
+      kind: :FLAG:
       short: a
       help: Include platform attributes that are not set
-    - flag: bytes
+    bytes:
+      kind: :FLAG:
       short: b
       help: Report sizes as a plain number of bytes
-    - arg: paths
+    paths:
+      kind: :ARG:
       parse: $fs.Path
       collect: true
       help: Paths to inspect

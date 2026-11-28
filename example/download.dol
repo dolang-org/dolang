@@ -24,12 +24,14 @@ def download client url
 
 args.with
   help: Download files over HTTP(S)
-  - opt: limit
+  limit:
+    kind: :OPT:
     short: l
     parse: $int
     help: Maximum concurrent downloads
     default: 4
-  - arg: urls
+  urls:
+    kind: :ARG:
     collect: true
     help: URLs to download
     parse: $url.Url

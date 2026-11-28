@@ -205,23 +205,30 @@ def generate paths
 
 args.with
   help: Generate platform system error-code name tables from pinned sources.
-  - opt: linux
+  linux:
+    kind: :OPT:
     parse: $fs.Path
     collect: true
-  - opt: freebsd
+  freebsd:
+    kind: :OPT:
     parse: $fs.Path
     collect: true
-  - opt: macos
+  macos:
+    kind: :OPT:
     parse: $fs.Path
     collect: true
-  - opt: windows
+  windows:
+    kind: :OPT:
     parse: $fs.Path
     default: nil
-  - opt: output
+  output:
+    kind: :OPT:
     parse: $fs.Path
-  - opt: windows-output
+  windows_output:
+    kind: :OPT:
     parse: $fs.Path
-  - flag: check
+  check:
+    kind: :FLAG:
   do |options|
     let supplied = (options.linux.len || options.freebsd.len || options.macos.len || options.windows != nil)
     let complete = (options.linux.len == 2 && options.freebsd.len == 1 && options.macos.len == 1 && options.windows != nil)

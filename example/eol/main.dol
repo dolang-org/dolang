@@ -108,56 +108,65 @@ def check client format pins warn
 try
   args.with
     help: Report end-of-life dates from endoflife.date.
-    - opt: base-url
+    base_url:
+      kind: :OPT:
       env: EOL_BASE_URL
       default: $eol.DEFAULT_URL
       help: The API's address
-    - opt: format
+    format:
+      kind: :OPT:
       short: f
       values: ["table", "json"]
       default: table
       help: Output format
     - cmd: products
       help: List products
-      - opt: category
+      category:
+        kind: :OPT:
         default: nil
         help: Only list products in this category, such as `os` or `lang`
-      do |p| products $eol.Client(base_url: p.base_url) $p.format $p.products.category
+      do |p| products $eol.Client(base_url: p.parent.base_url) $p.parent.format $p.category
     - cmd: releases
       help: List a product's release cycles
-      - arg: product
+      product:
+        kind: :ARG:
         help: The product, such as `python`
-      do |p| releases $eol.Client(base_url: p.base_url) $p.format $p.releases.product
+      do |p| releases $eol.Client(base_url: p.parent.base_url) $p.parent.format $p.product
     - cmd: latest
       help: Show a product's newest version
-      - arg: product
+      product:
+        kind: :ARG:
         help: The product, such as `python`
-      do |p| latest $eol.Client(base_url: p.base_url) $p.format $p.latest.product
+      do |p| latest $eol.Client(base_url: p.parent.base_url) $p.parent.format $p.product
     - cmd: check
       help: Check whether versions are still supported
-      - opt: from
+      from:
+        kind: :OPT:
         default: nil
         help: A TOML file of `product = "version"` pairs to check
-      - opt: warn
+      warn:
+        kind: :OPT:
         short: w
         parse: $int
         default: 90
         help: Warn this many days before a version's end of life
-      - arg: product
+      product:
+        kind: :ARG:
         default: nil
         help: The product, such as `python`
-      - arg: version
+      version:
+        kind: :ARG:
         default: nil
         help: The version in use, such as `3.12.4`
       do |p|
-        let :from :warn :product :version ... = p.check
+        let :from :warn :product :version ... = p
         let pins = if (from != nil)
           if (product != nil) => throw args.Error "give either --from or a product and version"
           pinned_versions $from
         else
           if (version == nil) => throw args.Error "give a product and version, or --from"
           [(product, version)]
-        check $eol.Client(base_url: p.base_url) $p.format $pins $warn
+        check $eol.Client(base_url: p.parent.base_url) $p.parent.format $pins $warn
 catch eol.NotFound: err
   echo $err
   exit 1

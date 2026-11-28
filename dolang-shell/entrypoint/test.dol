@@ -60,62 +60,75 @@ def tag_filter groups info
 
 args.with args: $shell.args
   help: Run Do unit test modules.
-  - opt: jobs
+  jobs:
+    kind: :OPT:
     short: j
     parse: $parse_jobs
     default: 8
     meta: N
     help: Max concurrent tests (among all modules)
-  - opt: module-jobs
+  module_jobs:
+    kind: :OPT:
     parse: $parse_jobs
     default: 4
     meta: N
     help: Max concurrent modules
-  - opt: filter
+  filter:
+    kind: :OPT:
     parse: $parse_filter
     default: **
     help: Glob filter for test names in `stem/test` form
-  - opt: tags
+  tags:
+    kind: :OPT:
     parse: $parse_tags
     collect: true
     meta: TAGS
     help: Comma-separated tag alternatives; repeat for AND groups
-  - opt: timeout
+  timeout:
+    kind: :OPT:
     parse: $parse_timeout
     default: 600
     meta: SECS
     help: Max seconds for each test and module load.
-  - opt: diagnose
+  diagnose:
+    kind: :OPT:
     parse: $parse_level
     default: :WARNING:
     meta: LEVEL
     help: Show a module's compiler diagnostics at or above LEVEL (lint, warning,
       or error)
-  - opt: fail
+  fail:
+    kind: :OPT:
     parse: $parse_level
     default: :WARNING:
     meta: LEVEL
     help: Fail a module with a compiler diagnostic at or above LEVEL
-  - opt: id
+  id:
+    kind: :OPT:
     collect: true
     meta: ID
     help: Exact test ID to select; repeat for more
-  - flag: no-capture
+  no_capture:
+    kind: :FLAG:
     help: Print module and test output as it is produced.
-  - flag: list
+  list:
+    kind: :FLAG:
     help: List tests without running them.
-  - opt: format
+  format:
+    kind: :OPT:
     values: ["json", "jsonl"]
     default: nil
     meta: FMT
     help: "Machine-readable output on stdout: json for --list, jsonl for runs"
-  - opt: output
+  output:
+    kind: :OPT:
     short: o
     parse: $Path
     default: nil
     meta: FILE
     help: Write --format output to FILE instead
-  - arg: paths
+  paths:
+    kind: :ARG:
     parse: $Path
     collect: true
     help: Test directories or files to run.

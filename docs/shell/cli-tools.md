@@ -31,12 +31,14 @@ def download client url
 
 args.with
   help: Download files over HTTP(S)
-  - opt: limit
+  limit:
+    kind: :OPT:
     short: l
     parse: $int
     help: Maximum concurrent downloads
     default: 4
-  - arg: urls
+  urls:
+    kind: :ARG:
     collect: true
     help: URLs to download
     parse: $url.Url
@@ -49,10 +51,11 @@ args.with
 ### Argument Parsing
 
 [`args.with`](args) describes the command line and invokes its block with an
-[`Args`](args.Args) of converted values. `parse:` specifies how to parse the
-argument from a string, e.g. `parse: $url.Url` ensures that `download` receives
-URL objects. `collect: true` gathers the remaining positional arguments into an
-array.
+[`Args`](args.Args) of converted values. Each option or argument is keyed by
+the name its value is read under, and `kind:` tells which it is. `parse:`
+specifies how to parse the argument from a string, e.g. `parse: $url.Url`
+ensures that `download` receives URL objects. `collect: true` gathers the
+remaining positional arguments into an array.
 
 ### Progress Indicators
 

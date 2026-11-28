@@ -168,16 +168,19 @@ def report dir@Str top@Int detail@Int
 
 args.with
   help: Summarize async future sizes recorded by pts.dol
-  - opt: top
+  top:
+    kind: :OPT:
     short: n
     parse: $int
     default: 20
     help: Number of futures to list
-  - opt: detail
+  detail:
+    kind: :OPT:
     short: d
     parse: $int
     default: 5
     help: Number of futures to break down
-  - arg: dir
+  dir:
+    kind: :ARG:
     help: Directory of pts.dol JSON reports (PTS_OUT)
   do |a| report $a.dir $a.top $a.detail
