@@ -24,11 +24,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
     AccessorChannel, BadRecursion, BoundViolation, DeclNode, Designated, Diag, Fill, Head,
-    NegativeCount, ParameterKeys, QuantifiedArgument, Referent, RestLanes, Role, SettledCycle,
-    SettledValue, Tables, UnitDiag, UnquotableResult, interface,
+    KeyedPatternPacks, NegativeCount, ParameterKeys, QuantifiedArgument, Referent, RestLanes, Role,
+    SettledCycle, SettledValue, Tables, UnitDiag, UnquotableResult, interface,
     quote::Unquotable,
     sig::{self, Form},
-    surface::{Class, Interned, ParamKind, Ref, TypeExpr, TypeParam, TypeQuant},
+    surface::{Class, Interned, ParamKind, Ref, TypeExpr, TypeKey, TypeParam, TypeQuant},
 };
 use crate::{
     RestKind,
@@ -355,6 +355,39 @@ impl Check<'_, '_> {
         }
     }
 
+    /// Check that each keyed `...` pattern among `params` maps over packs of only
+    /// positional items, since its key replaces theirs, whether the pack is named
+    /// in the key or the value
+    fn mappings(&mut self, unit: UnitId, scope: Option<DeclId>, params: &[TypeParam]) {
+        for param in params {
+            let TypeParam::Key {
+                quant: Some(TypeQuant::Include),
+                key: TypeKey::Type(key),
+                mapping,
+                ..
+            } = param
+            else {
+                continue;
+            };
+            let Some(mapping) = mapping.get().and_then(|ty| self.db.mapping(ty)) else {
+                continue;
+            };
+            let span = UnitSpan {
+                unit,
+                span: key.span(),
+            };
+            let shape = self.db.rest_shape(Rest::Positional);
+            for &pack in mapping.packs.iter() {
+                let verdict = self.relate(scope, pack, shape);
+                let failed = matches!(verdict, Verdict::Fails);
+                self.report(verdict, span, KeyedPatternPacks(span.span));
+                if failed {
+                    break;
+                }
+            }
+        }
+    }
+
     /// Diagnose a quantified function type written as a type argument, directly or
     /// as a union member
     fn argument(&mut self, unit: UnitId, ty: &TypeExpr) {
@@ -413,6 +446,7 @@ impl Check<'_, '_> {
             }
             // A schema may be a parameter list's
             TypeExpr::Schema { params, .. } => {
+                self.mappings(unit, scope, params);
                 for ty in params.iter().flat_map(TypeParam::tys) {
                     self.ty(unit, scope, ty, phantom);
                 }
@@ -420,6 +454,7 @@ impl Check<'_, '_> {
             // The designated classes these forms stand for bound nothing
             TypeExpr::Tuple { params, .. } | TypeExpr::Pack { params, .. } => {
                 self.items(unit, params);
+                self.mappings(unit, scope, params);
                 for ty in params.iter().flat_map(TypeParam::tys) {
                     self.ty(unit, scope, ty, phantom);
                 }
@@ -438,6 +473,7 @@ impl Check<'_, '_> {
                     );
                 }
                 let phantom = self.application(unit, scope, ty.span(), interned, args) || phantom;
+                self.mappings(unit, scope, args);
                 for ty in args.iter().flat_map(TypeParam::tys) {
                     self.ty(unit, scope, ty, phantom);
                 }
@@ -450,6 +486,7 @@ impl Check<'_, '_> {
                 ..
             } => {
                 self.function(unit, scope, ty, phantom);
+                self.mappings(unit, scope, params);
                 for ty in params.iter().flat_map(TypeParam::tys) {
                     self.ty(unit, scope, ty, phantom);
                 }
@@ -687,9 +724,9 @@ impl Check<'_, '_> {
             let Some(ty) = site.interned.get() else {
                 continue;
             };
-            let schemas = match (*pattern, self.db.ty(ty)) {
-                (true, Type::Map { packs, .. }) => packs.to_vec(),
-                (true, _) => continue,
+            let schemas = match (*pattern, self.db.mapping(ty)) {
+                (true, Some(mapping)) => mapping.packs.to_vec(),
+                (true, None) => continue,
                 (false, _) if self.db.kind(ty) == Kind::Schema => vec![ty],
                 (false, _) => continue,
             };

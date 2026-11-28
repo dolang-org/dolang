@@ -51,11 +51,35 @@ let codes @ Dict[{(Tuple[Int, Int]): Str}] = {}
 ## Inclusions
 
 The quantifier `...` before a positional element includes the items of the
-schema `S` in `...S`, which must be a schema rather than a type:
+schema `S` in `...S`:
 
 ```
 @let Colors = {?fg: Color, ?bg: Color}
 let style @ Dict[{?width: Int, ...Colors}] = {}
+```
+
+`...` before a type that names schemas, such as
+[schema binders](./generics.md#schema-binders), maps the type over their items,
+as a [rest binding's annotation](./annotations.md#rest-bindings) does. Each
+schema name stands for one of its items, and each item gives one item of the
+result, with its key and quantifier. Schemas named together give their items in
+step. Here the result has a box for each argument:
+
+```
+def boxes[*Ts] *values @ ...Ts -> Tuple[...Box[Ts]]
+  ...
+```
+
+A type that names no schema is an error.
+
+A keyed inclusion `...(K): V` maps its key as well, and keys each item of the
+result by the key's type. Here `K` holds the arguments' keys, so calling
+`parse verbose: a count: b` makes `K` the symbols `:verbose:` and `:count:`.
+The bound `Sym` keeps each key a symbol, as a `...` rest and `Struct` require:
+
+```
+def parse[*K @ Sym, *V] ...specs @ {...(K): Spec[V]} -> Struct[...(K): V]
+  ...
 ```
 
 ## Quantifiers

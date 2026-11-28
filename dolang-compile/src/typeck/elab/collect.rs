@@ -676,6 +676,7 @@ impl<'u> Walk<'_, 'u> {
                         K::Type(ty) => TypeKey::Type(Box::new(self.surface(ty))),
                     },
                     ty: self.surface(ty),
+                    mapping: Interned::default(),
                 },
                 P::AnyPos { star_span } => TypeParam::AnyPos(self.at(*star_span)),
                 P::AnyKey { star_star_span, ty } => TypeParam::AnyKey(

@@ -934,8 +934,9 @@ impl Parser<'_> {
                 let colon_span = self.advance();
                 let (value, end) = self.parse_type_element_value(scope, list, true)?;
                 Ok((
+                    // A key type may be mapped over packs, as in `...(K): V`
                     TypeParamKind::Key {
-                        quant: self.keyed_quant(quant),
+                        quant,
                         key: TypeKey::Type(Box::new(ty)),
                         colon_span,
                         ty: value,
@@ -947,7 +948,8 @@ impl Parser<'_> {
         }
     }
 
-    /// The quantifier of a keyed element, reporting and dropping an inclusion
+    /// The quantifier of an element keyed by a symbol, reporting and dropping an
+    /// inclusion, which would repeat one key
     fn keyed_quant(&mut self, quant: Option<TypeQuant>) -> Option<TypeQuant> {
         match quant {
             Some(TypeQuant::Include(span)) => {

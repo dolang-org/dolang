@@ -37,9 +37,9 @@ use crate::{
     typeck::report::Report,
     typeck::r#type::{
         Argument, Binder, BinderOrigin, BinderSource, Binding, BoundRef, Database, DeclId,
-        DeclKind, DeclSource, Declaration, Element, Function, Intrinsic, Kind, Literal, Member,
-        MemberKey, Multiplicity, Rest, SchemaItem, Scope, Supertype, Type, TypeId, UnionMember,
-        UnitId, UnitSpan, Variance,
+        DeclKind, DeclSource, Declaration, Element, Function, Intrinsic, Kind, Literal, Mapping,
+        Member, MemberKey, Multiplicity, Rest, SchemaItem, Scope, Supertype, Type, TypeId,
+        UnionMember, UnitId, UnitSpan, Variance,
     },
 };
 
@@ -132,7 +132,10 @@ pub(crate) fn populate(db: &mut Database, tables: &mut Tables<'_>, diags: &mut V
                 let kind = tables.kind_of(&site.ty).unwrap_or(Kind::Type);
                 populate.site(scope, id, kind, 0)
             }
-            Role::Pattern => populate.pattern(scope, id),
+            Role::Pattern => {
+                let (scope, ty) = populate.enter(scope, id);
+                populate.pattern(scope, ty)
+            }
             Role::Bound(binder) => populate.bound(scope, binder, id),
             Role::Default(binder) => populate.site(scope, id, populate.kind(binder), 0),
             Role::Alias(decl) => populate.site(
@@ -357,20 +360,40 @@ impl<'t, 'u> Populate<'t, 'u> {
         }
     }
 
-    /// A rest binding's `@...` pattern mapped over the packs it names, or the
-    /// dynamic schema if it names none, which is already diagnosed
-    fn pattern(&mut self, group: Group<'_>, site: SiteId) -> TypeId {
-        let (group, ty) = self.enter(group, site);
+    /// A `...` pattern, of a value and maybe a key, mapped over the packs it names,
+    /// or the dynamic schema's inclusion if it names none or is inside another
+    /// pattern, which kind checking diagnoses
+    fn mapping(
+        &mut self,
+        group: Group<'_>,
+        key: Option<&TypeExpr>,
+        value: &TypeExpr,
+        depth: usize,
+    ) -> Element {
+        let unknown = Element::Include(self.db.unknown_schema());
+        if self.pattern.is_some() {
+            return unknown;
+        }
         let outer = self.pattern.replace(Vec::new());
-        let pattern = self.intern(group, ty, Kind::Type, 0);
+        let key = key.map(|key| self.intern(group, key, Kind::Type, depth));
+        let value = self.intern(group, value, Kind::Type, depth);
         let packs = std::mem::replace(&mut self.pattern, outer).expect("in a pattern");
         if packs.is_empty() || packs.len() > MAX_BINDERS {
-            return self.db.unknown_schema();
+            return unknown;
         }
-        self.db.intern(Type::Map {
+        Element::Map(Mapping {
             packs: packs.into(),
-            pattern,
+            key,
+            value,
         })
+    }
+
+    /// A rest's `@...` pattern, as the schema `{...P}`
+    fn pattern(&mut self, group: Group<'_>, ty: &TypeExpr) -> TypeId {
+        match self.mapping(group, None, ty, 0) {
+            Element::Map(mapping) => self.db.mapped(mapping),
+            _ => self.db.unknown_schema(),
+        }
     }
 
     /// In a pattern, a reference to the current item of the pack a schema name
@@ -707,19 +730,41 @@ impl<'t, 'u> Populate<'t, 'u> {
         };
         for param in params {
             match param {
-                // Only a schema's items are included, as kind checking requires
+                // A type is included as a pattern mapped over the packs it names,
+                // and otherwise only a schema's items are, as kind checking requires
                 TypeParam::Pos {
                     quant: Some(TypeQuant::Include),
                     ty,
                 } => {
-                    let ty = self.intern(group, ty, Kind::Schema, depth);
-                    items.push(Self::item(Multiplicity::Required, Element::Include(ty)));
+                    let element = match self.tables.kind_of(ty) {
+                        Some(Kind::Type) => self.mapping(group, None, ty, depth),
+                        _ => Element::Include(self.intern(group, ty, Kind::Schema, depth)),
+                    };
+                    items.push(Self::item(Multiplicity::Required, element));
+                }
+                // Only a type key may be mapped, as parsing requires
+                TypeParam::Key {
+                    quant: Some(TypeQuant::Include),
+                    key,
+                    ty,
+                    mapping,
+                } => {
+                    let element = match key {
+                        TypeKey::Type(key) => self.mapping(group, Some(key), ty, depth),
+                        TypeKey::Sym(_) => Element::Include(self.db.unknown_schema()),
+                    };
+                    if let Element::Map(ref found) = element
+                        && self.expanding.is_empty()
+                    {
+                        mapping.set(self.db.mapped(found.clone()));
+                    }
+                    items.push(Self::item(Multiplicity::Required, element));
                 }
                 TypeParam::Pos { quant, ty } => {
                     let ty = self.intern(group, ty, Kind::Type, depth);
                     items.push(Self::item(multiplicity(*quant), Element::Positional(ty)));
                 }
-                TypeParam::Key { quant, key, ty } => {
+                TypeParam::Key { quant, key, ty, .. } => {
                     let key = match key {
                         TypeKey::Sym(name) => self.symbol(group.unit, *name),
                         TypeKey::Type(key) => self.intern(group, key, Kind::Type, depth),
@@ -913,6 +958,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                         quant: None,
                         key: TypeKey::Sym(name),
                         ty,
+                        ..
                     } => Argument::Keyword(
                         self.db.intern_symbol(tables.name(group.unit, *name)),
                         self.intern(group, ty, kind_of(ty), depth),
@@ -1535,8 +1581,9 @@ impl<'t, 'u> Populate<'t, 'u> {
                         let ty = self.site(group, *ty, Kind::Schema, 0);
                         items.push(Self::item(Multiplicity::Required, Element::Include(ty)));
                     }
-                    RestSlot::Pattern(ty) => {
-                        let ty = self.pattern(group, *ty);
+                    RestSlot::Pattern(site) => {
+                        let (group, ty) = self.enter(group, *site);
+                        let ty = self.pattern(group, ty);
                         items.push(Self::item(Multiplicity::Required, Element::Include(ty)));
                     }
                 },

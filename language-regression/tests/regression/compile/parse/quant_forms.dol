@@ -63,11 +63,6 @@ let _include_key @ Dict[{...name: Int}] = nil
 # LL | let _include_key @ Dict[{...name: Int}] = nil
 #    |                          ^^^
 let _include_key_type @ Dict[{...(Sym): Int}] = nil
-# error: a keyed item cannot be included
-#   --> quant_forms.dol:LL:LL
-#    |
-# LL | let _include_key_type @ Dict[{...(Sym): Int}] = nil
-#    |                               ^^^
 let _opt_star_star @ Dict[{?**Int}] = nil
 # error: an item cannot be both optional and repeated
 #   --> quant_forms.dol:LL:LL

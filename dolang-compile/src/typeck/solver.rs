@@ -35,8 +35,8 @@ use crate::{
 
 use super::r#type::{
     Argument, Binder, Binding, BoundRef, Database, DeclId, DeclKind, Element, FieldAccess,
-    Function, Intrinsic, Kind, Literal, MemberKey, Multiplicity, Promotion, Rest, Restriction,
-    SchemaItem, SymbolId, Type, TypeId, UnionMember, Variance,
+    Function, Intrinsic, Kind, Literal, Mapping, MemberKey, Multiplicity, Promotion, Rest,
+    Restriction, SchemaItem, SymbolId, Type, TypeId, UnionMember, Variance,
 };
 
 /// A member of a generic class's object: its class, the class a private one is
@@ -2217,6 +2217,23 @@ impl<'db> Solver<'db> {
                             walk(key, variance, 0)?;
                             walk(value, variance, 0)?;
                         }
+                        // Each pack is where its pattern places its items, and
+                        // its count only adds items
+                        Element::Map(ref mapping) => {
+                            for (index, &pack) in mapping.packs.iter().enumerate() {
+                                let index =
+                                    u16::try_from(index).expect("a mapping's packs fit a group");
+                                let inner = self.db.pattern_variance(mapping, index);
+                                walk(
+                                    pack,
+                                    variance.compose(inner.unwrap_or(Variance::Covariant)),
+                                    0,
+                                )?;
+                            }
+                            for &ty in mapping.key.iter().chain([&mapping.value]) {
+                                walk(ty, variance, 1)?;
+                            }
+                        }
                     }
                 }
                 Ok(())
@@ -2260,20 +2277,6 @@ impl<'db> Solver<'db> {
                     }
                 }
                 Ok(())
-            }
-            // Each pack is where its pattern places its items, and its count
-            // only adds items
-            Type::Map { ref packs, pattern } => {
-                for (index, &pack) in packs.iter().enumerate() {
-                    let index = u16::try_from(index).expect("a mapping's packs fit a group");
-                    let inner = self.db.slot_variance(pattern, index);
-                    walk(
-                        pack,
-                        variance.compose(inner.unwrap_or(Variance::Covariant)),
-                        0,
-                    )?;
-                }
-                walk(pattern, variance, 1)
             }
             // A restricted schema is its schema where every item its key
             // removes admits zero, which a wider key removes more of

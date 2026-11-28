@@ -1471,6 +1471,27 @@ impl Report for RestLanes {
     }
 }
 
+/// A keyed `...` pattern over a pack that may have keyed items, whose keys its
+/// own key would replace
+struct KeyedPatternPacks(Span);
+
+impl Report for KeyedPatternPacks {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "a keyed `...` pattern must map over packs of only positional items"
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.0
+    }
+}
+
 /// A quantified function type written as a type argument, which instantiating a
 /// binder with would be impredicative
 struct QuantifiedArgument(Span);
@@ -1723,6 +1744,23 @@ impl Report for PatternWithoutPack {
 
     fn message(&self, w: &mut dyn Write) -> fmt::Result {
         write!(w, "`...` pattern names no pack to expand over")
+    }
+
+    fn span(&self) -> Span {
+        self.0
+    }
+}
+
+/// A `...` pattern mapped inside another, which isn't supported
+struct NestedPattern(Span);
+
+impl Report for NestedPattern {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "a `...` pattern can't be mapped inside another")
     }
 
     fn span(&self) -> Span {

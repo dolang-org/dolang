@@ -794,34 +794,13 @@ impl Solver<'_> {
             (_, Type::Quantified { binders, body }) => {
                 self.skolemization(b, binders, *body, actual, obligation)
             }
+            // A mapping relates to the same mapping pack by pack, and otherwise
+            // as the schema it is
             (Type::Schema(xs), Type::Schema(ys)) => {
-                self.schemas(a, xs, b, ys, expected, obligation)
-            }
-            // A mapping relates as a schema including it, unless it relates
-            // to the same mapping pack by pack
-            (Type::Schema(_) | Type::Map { .. }, Type::Schema(_) | Type::Map { .. }) => {
                 if self.mappings(a, b, obligation)? {
                     return Ok(());
                 }
-                let schema = |view: TypeView| match self.db.ty(view.ty) {
-                    Type::Map { .. } => TypeView {
-                        ty: self.db.intern(Type::Schema(
-                            vec![SchemaItem {
-                                multiplicity: Multiplicity::Required,
-                                element: Element::Include(view.ty),
-                            }]
-                            .into(),
-                        )),
-                        ..view
-                    },
-                    _ => view,
-                };
-                let (a, b) = (schema(a), schema(b));
-                let (Type::Schema(xs), Type::Schema(ys)) = (self.db.ty(a.ty), self.db.ty(b.ty))
-                else {
-                    unreachable!("both are schemas")
-                };
-                self.schemas(a, xs, b, ys, Term::View(b), obligation)
+                self.schemas(a, xs, b, ys, expected, obligation)
             }
             // A literal is a function only if its class is
             (Type::Literal(literal), Type::Function(_)) => {

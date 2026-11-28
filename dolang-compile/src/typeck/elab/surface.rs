@@ -190,11 +190,14 @@ pub(crate) enum TypeParam {
         quant: Option<TypeQuant>,
         ty: TypeExpr,
     },
-    /// `key: T`, `?key: T`, or `*key: T`
+    /// `key: T`, `?key: T`, `*key: T`, or `...(K): V`
     Key {
         quant: Option<TypeQuant>,
         key: TypeKey,
         ty: TypeExpr,
+        /// A keyed `...` pattern's mapping, as the schema `{...(K): V}`, once
+        /// populated, so well-formedness can check its packs
+        mapping: Interned,
     },
     /// `*` alone, admitting any positional item, spanning it
     AnyPos(Span),
@@ -350,6 +353,7 @@ impl TypeParam {
                 quant: None,
                 key: TypeKey::Sym(_),
                 ty,
+                ..
             } => Some(ty),
             _ => None,
         }
@@ -709,7 +713,9 @@ impl Printer<'_, '_> {
                     quant(*q, out)?;
                     self.ty(ty, out)?;
                 }
-                TypeParam::Key { quant: q, key, ty } => {
+                TypeParam::Key {
+                    quant: q, key, ty, ..
+                } => {
                     quant(*q, out)?;
                     match key {
                         TypeKey::Sym(name) => self.name(name.text, out)?,

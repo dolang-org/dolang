@@ -1059,7 +1059,7 @@ impl Check<'_, '_> {
                 };
                 named.or_else(|| rest_of(&[RestKind::Key, RestKind::Mixed]))
             }
-            (Element::Include(_), _) => params
+            (Element::Include(_) | Element::Map(_), _) => params
                 .iter()
                 .find(|param| matches!(param.kind, ParamKind::Rest { .. })),
         }
@@ -1112,7 +1112,7 @@ impl Check<'_, '_> {
         let rest = item.multiplicity == Multiplicity::Repeated;
         match (
             declared,
-            rest || matches!(item.element, Element::Include(_)),
+            rest || matches!(item.element, Element::Include(_) | Element::Map(_)),
         ) {
             (Some((role, name)), false) => format!("{role}parameter `{name}`"),
             (Some((role, name)), true) => format!("{role}rest `{name}`"),
