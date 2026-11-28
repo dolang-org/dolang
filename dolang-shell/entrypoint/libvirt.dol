@@ -38,32 +38,40 @@ def parse_env sets unsets
 
 args.with
   help: Run a local Do script or bundled entrypoint through a libvirt domain VFS.
-  - flag: main
+  main:
+    kind: :FLAG:
     short: m
     help: Run a bundled main entrypoint instead of a local script
-  - opt: connect-uri
+  connect_uri:
+    kind: :OPT:
     default: qemu:///session
     meta: URI
     help: Libvirt connection URI
-  - opt: cd
+  cd:
+    kind: :OPT:
     parse: $Path
     default: nil
     meta: PATH
     help: Initial remote working directory
-  - opt: env
+  env:
+    kind: :OPT:
     collect: true
     meta: NAME[=VALUE]
     help: Set or inherit a remote environment variable; may be repeated
-  - opt: unset-env
+  unset_env:
+    kind: :OPT:
     collect: true
     meta: NAME
     help: Unset a remote environment variable; may be repeated
-  - arg: domain
+  domain:
+    kind: :ARG:
     help: Libvirt domain name
-  - arg: script
+  script:
+    kind: :ARG:
     divider: true
     help: Local Do script, or bundled entrypoint name with --main
-  - arg: script-args
+  script_args:
+    kind: :ARG:
     collect: true
     help: Arguments passed to the target script
   do |p|

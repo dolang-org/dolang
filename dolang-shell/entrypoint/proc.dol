@@ -153,11 +153,11 @@ def dump_info info
     display.section "windows token" $ token_node $token
 
 def info_processes p
-  if (p.info.pids.len == 0)
+  if (p.pids.len == 0)
     throw args.Error "expected at least one PID"
   let rc = 0
   let first = true
-  for pid = p.info.pids
+  for pid = p.pids
     if !first
       print "\n"
     first = false
@@ -174,8 +174,7 @@ def report_exit process
   let detail = (status.code != nil && " with status $(status.code)" || "")
   print "  " (dim_style "↳") " exited$detail\n"
 
-def terminate_processes p
-  let opts = p.term
+def terminate_processes opts
   if (opts.pids.len == 0)
     throw args.Error "expected at least one PID"
   for pid = opts.pids
@@ -189,8 +188,7 @@ def terminate_processes p
       if opts.wait
         report_exit $process
 
-def signal_processes p
-  let opts = p.signal
+def signal_processes opts
   if (opts.pids.len == 0)
     throw args.Error "expected at least one PID"
   for pid = opts.pids
@@ -207,33 +205,40 @@ args.with
     $list_processes
   - cmd: info
     help: Dump detailed information for one or more processes.
-    - arg: pids
+    pids:
+      kind: :ARG:
       parse: $parse_pid
       collect: true
       help: Process IDs to inspect
     $info_processes
   - cmd: term
     help: Terminate one or more processes.
-    - flag: kill
+    kill:
+      kind: :FLAG:
       short: k
       help: Kill aggressively instead of requesting termination
-    - flag: wait
+    wait:
+      kind: :FLAG:
       short: w
       help: Wait for each process to exit
-    - arg: pids
+    pids:
+      kind: :ARG:
       parse: $parse_pid
       collect: true
       help: Process IDs to terminate
     $terminate_processes
   - cmd: signal
     help: Send an explicit signal to one or more processes (Unix targets only).
-    - flag: wait
+    wait:
+      kind: :FLAG:
       short: w
       help: Wait for each process to exit
-    - arg: signal
+    signal:
+      kind: :ARG:
       parse: $parse_signal
       help: Signal to send, for example TERM or HUP
-    - arg: pids
+    pids:
+      kind: :ARG:
       parse: $parse_pid
       collect: true
       help: Process IDs to signal

@@ -8,6 +8,9 @@ import args exec strand term proc fs digest json
 # A task's handler, which runs with the channels of `dodo`'s caller
 @let Handler = args.Handler[Value, Iter[Value], Sink[Value]]
 
+# A subcommand of a task
+@let Command = args.CmdSpec[Value, Iter[Value], Sink[Value]]
+
 # The keys of a task's arguments
 @let SpecKeys = $
   # Description shown in `--help` output and the task list
@@ -18,21 +21,23 @@ import args exec strand term proc fs digest json
 # The items of a task's arguments, as [`args.with`](args.with) takes them
 @let SpecItems = $
   ...SpecKeys
-  # Spec items and, optionally, the handler
-  *(args.SpecItem[Value, Iter[Value], Sink[Value]] | Handler)
+  # Subcommands and, optionally, the handler
+  *(Command | Handler)
+  # Options, flags, and positional arguments, keyed by name
+  *(Sym): args.ParamSpec
 
-# A task's arguments: a record with spec items, or a dict without them.
-# `dispatch` tells a spec from a handler by its class.
-@let Spec = (BaseRecord[...SpecItems] | BaseDict[SpecKeys])
+# A task's arguments: a record with subcommands or a handler, or a dict
+# without them. `dispatch` tells a spec from a handler by its class.
+@let Spec = (BaseRecord[...SpecItems] | BaseDict[{...SpecKeys, *(Sym): args.ParamSpec}])
 
-# A task's spec items and, optionally, its handler, without a description
-@let Items = BaseArray[args.SpecItem[Value, Iter[Value], Sink[Value]] | Handler]
+# A task's subcommands and, optionally, its handler, without a description
+@let Items = BaseArray[Command | Handler]
 
 # A task in `dodo.dol`: its spec, its handler, or the name of another task
 @let Rule = (Spec | Items | Handler | Str)
 
-# Spec items every task takes
-@let Common = BaseRecord[*args.SpecItem[Value, Iter[Value], Sink[Value]]]
+# Options, flags, and positional arguments every task takes
+@let Common = BaseDict[{*(Sym): args.ParamSpec}]
 
 # The tasks `dodo.dol` returns
 @let Rules = BaseDict $
@@ -63,9 +68,12 @@ do -> Value
   let spec = match rule
     Func(handler) => {handler}
     BaseRecord(rule) | BaseDict(rule) | BaseArray(rule) => rule
-  let common = rules.get :common: default: (Record(()) @ Common)
-
-  args.with args: $argv ...common ...spec
+  let common = rules.get :common: default: ({} @ Common)
+  # The checker can't spread a union of spec forms, and their open keys could
+  # name `with`'s own options, so the call isn't checked
+  let with = (args.with !@ ((*Value, **Value, <Iter[Value], >Sink[Value]) -> Value))
+  let items = (spec !@ BaseRecord[...])
+  with args: $argv ...common ...items
 
 def load_rules path@Str <strand.ScriptInput >strand.ScriptOutput -> Rules
   let rules = exec.run $path
@@ -143,24 +151,29 @@ do -> nil
 pub def run *argv@Str <strand.ScriptInput >strand.ScriptOutput -> nil
   args.with args: $argv
     help: run tasks
-    - flag: list
+    list:
+      kind: :FLAG:
       help: list tasks
-    - arg: task
+    task:
+      kind: :ARG:
       parse: $Str
       help: task to run
       divider: true
       default: default
-    - arg: args
+    # Keyed apart from `with`'s own `args:`
+    task_args:
+      kind: :ARG:
       parse: $Str
       collect: true
+      meta: ARGS
       help: task arguments
     do |p|
-      let :task :args :list ... = p
+      let :task :task_args :list ... = p
       with_rules "dodo.dol" do |rules|
         if list
           list_rules $rules
         else
-          dispatch $rules $task $args
+          dispatch $rules $task $task_args
         nil
 
 # A [`make`](dodo.make) input naming the files that match a glob pattern.

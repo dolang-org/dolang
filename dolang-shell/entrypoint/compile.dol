@@ -841,7 +841,7 @@ def parse_level value
     _ => throw args.Error "expected lint, warning, or error"
 
 def extract p
-  let :doc :module :all :fail :tokens :path ... = p.extract
+  let :doc :module :all :fail :tokens :path ... = p
   let source = if (path == nil)
     shell.stdin.read()
   else
@@ -902,7 +902,7 @@ def serve()
 
 def check p
   import _compile
-  let :entries :path :diagnose :fail :no_bundled :undecided ... = p.check
+  let :entries :path :diagnose :fail :no_bundled :undecided ... = p
   _compile.check $entries paths: $path :diagnose :fail :no_bundled :undecided
 
 # Writes the typelibs of modules, checked together with the modules they import.
@@ -915,7 +915,7 @@ def typelib p
     - gather
     - is_typelib
     - module_among
-  let :sources :module :path :output :no_bundled :fail ... = p.typelib
+  let :sources :module :path :output :no_bundled :fail ... = p
   let dirs = [...path.map do |dir| (Path dir)]
   if (sources.len == 0)
     throw args.Error "name a source to write the typelib of"
@@ -978,7 +978,7 @@ def emit_source path text module
 
 # Precompiles a source, as a script or as a module, to bytecode.
 def emit_bytecode p
-  let :source :module :output ... = p.bytecode
+  let :source :module :output ... = p
   let file = Path $source
   let Bin(bytecode) = emit_source $source $file.read_str() $module
   else shell.exit 1
@@ -993,7 +993,7 @@ def emit_bytecode p
 # optional `#!` line. Nothing is written unless every source compiles.
 def build_bundle p
   import _bundle
-  let :main :module :output :shebang ... = p.bundle
+  let :main :module :output :shebang ... = p
   if (output == nil)
     throw args.Error "name the bundle to write with --output"
   if (shebang != nil && shebang.contains("\n"))
@@ -1034,21 +1034,27 @@ args.with
   - cmd: extract
     help: Dump raw compiler nodes and diagnostics, optionally with a cooked
       documentation projection.
-    - flag: doc
+    doc:
+      kind: :FLAG:
       help: Also emit the cooked documentation projection (module doc + public entities)
-    - flag: tokens
+    tokens:
+      kind: :FLAG:
       help: Also emit every source token, which only syntax highlighting needs
-    - opt: module
+    module:
+      kind: :OPT:
       default: nil
       help: Module name recorded in the output
-    - flag: all
+    all:
+      kind: :FLAG:
       help: With --doc, include declarations that are not `pub`
-    - opt: fail
+    fail:
+      kind: :OPT:
       parse: $parse_level
       default: nil
       meta: LEVEL
       help: Fail on a diagnostic at or above LEVEL (lint, warning, or error)
-    - arg: path
+    path:
+      kind: :ARG:
       default: nil
       help: Source file; standard input is read when omitted
     do |p|
@@ -1060,27 +1066,33 @@ args.with
       serve()
   - cmd: check
     help: Check the types of sources and the modules they import.
-    - opt: path
+    path:
+      kind: :OPT:
       collect: true
       help: Directory to search for imported modules, as `a/b.dol` for module
         `a.b`, before the bundled typelibs
-    - opt: diagnose
+    diagnose:
+      kind: :OPT:
       parse: $parse_level
       default: :WARNING:
       meta: LEVEL
       help: Show compiler and type-checker diagnostics at or above LEVEL (lint,
         warning, or error)
-    - opt: fail
+    fail:
+      kind: :OPT:
       parse: $parse_level
       default: :ERROR:
       meta: LEVEL
       help: Fail on a compiler or type-checker diagnostic at or above LEVEL
-    - flag: no-bundled
+    no_bundled:
+      kind: :FLAG:
       help: Disable bundled typelibs and fail if an imported module is missing
-    - flag: undecided
+    undecided:
+      kind: :FLAG:
       help: List every check the checker couldn't decide, including those not
         reported, for developing the checker
-    - arg: entries
+    entries:
+      kind: :ARG:
       collect: true
       help: Sources or typelibs to check; a source under a search directory is
         checked as its module
@@ -1089,62 +1101,75 @@ args.with
   - cmd: typelib
     help: Write modules' typelibs, their declarations for checking without their
       sources.
-    - opt: module
+    module:
+      kind: :OPT:
       default: nil
       help: A lone source's module name; by default, from where each source is
         under a search directory
-    - opt: path
+    path:
+      kind: :OPT:
       collect: true
       help: Directory to search for sources' modules and those they import, as
         `a/b.dol` for module `a.b`, before the bundled typelibs
-    - flag: no-bundled
+    no_bundled:
+      kind: :FLAG:
       help: Disable bundled typelibs; an imported module must be found under a
         search directory
-    - opt: fail
+    fail:
+      kind: :OPT:
       parse: $parse_level
       default: :ERROR:
       meta: LEVEL
       help: Fail on a compiler or type-checker diagnostic at or above LEVEL
         (lint, warning, or error), rendering the diagnostics and writing nothing
-    - opt: output
+    output:
+      kind: :OPT:
       short: o
       default: nil
       help: Directory to write each typelib into as `<module>.dolt`, or for a
         lone source, the file to write; by default, a lone source's path with
         the extension `.dolt`
-    - arg: sources
+    sources:
+      kind: :ARG:
       collect: true
       help: The modules' sources
     do |p|
       typelib $p
   - cmd: bytecode
     help: Precompile a source to bytecode, with the compiler's defaults.
-    - opt: module
+    module:
+      kind: :OPT:
       default: nil
       help: Compile in module mode under this name; by default, as a script
-    - opt: output
+    output:
+      kind: :OPT:
       short: o
       default: nil
       help: File to write; by default, the source's path with the extension `.dolc`
-    - arg: source
+    source:
+      kind: :ARG:
       help: The source to compile
     do |p|
       emit_bytecode $p
   - cmd: bundle
     help: Pack a main module and modules into a bundle, compiled with the
       compiler's defaults. Types aren't checked; run `check` first for that.
-    - opt: module
+    module:
+      kind: :OPT:
       collect: true
       help: "A module of the bundle, as NAME=PATH, such as `a.b=src/a/b.dol`"
-    - opt: output
+    output:
+      kind: :OPT:
       short: o
       default: nil
       help: File to write the bundle to
-    - opt: shebang
+    shebang:
+      kind: :OPT:
       default: nil
       help: Interpreter command for a `#!` line, such as `/usr/bin/env dolang`;
         the bundle is then made executable where the platform allows
-    - arg: main
+    main:
+      kind: :ARG:
       help: The main module's source
     do |p|
       build_bundle $p

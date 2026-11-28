@@ -93,88 +93,109 @@ def parse_login_env disabled shell
 
 args.with
   help: Run a local Do script or bundled entrypoint through an SSH VFS.
-  - flag: main
+  main:
+    kind: :FLAG:
     short: m
     help: Run a bundled main entrypoint instead of a local script
-  - opt: user
+  user:
+    kind: :OPT:
     short: l
     default: nil
     meta: USER
     help: Remote user
-  - opt: port
+  port:
+    kind: :OPT:
     short: p
     parse: $parse_port
     default: nil
     meta: PORT
     help: SSH server port
-  - opt: identity
+  identity:
+    kind: :OPT:
     short: i
     parse: $Path
     collect: true
     meta: PATH
     help: Identity file; may be repeated
-  - flag: identities-only
+  identities_only:
+    kind: :FLAG:
     help: Restrict authentication to configured identities
-  - flag: forward-agent
+  forward_agent:
+    kind: :FLAG:
     short: A
     help: Forward the authentication agent
-  - opt: jump
+  jump:
+    kind: :OPT:
     short: J
     collect: true
     meta: HOST
     help: Jump host; may be repeated
-  - opt: connect-timeout
+  connect_timeout:
+    kind: :OPT:
     parse: $parse_connect_timeout
     default: nil
     meta: SECONDS
     help: Connection timeout
-  - opt: keepalive-interval
+  keepalive_interval:
+    kind: :OPT:
     parse: $parse_keepalive_interval
     default: nil
     meta: SECONDS
     help: Protocol keepalive interval
-  - opt: keepalive-count
+  keepalive_count:
+    kind: :OPT:
     parse: $parse_keepalive_count
     default: nil
     meta: COUNT
     help: Unanswered keepalives allowed
-  - flag: batch
+  batch:
+    kind: :FLAG:
     help: Disable interactive prompts
-  - opt: host-key
+  host_key:
+    kind: :OPT:
     parse: $parse_host_key
     default: :DEFAULT:
     meta: POLICY
     help: Host-key policy: default, strict, or accept-new
-  - opt: command
+  command:
+    kind: :OPT:
     parse: $parse_command
     default: ["dolang-vfs"]
     meta: COMMAND
     help: Remote VFS launcher command
-  - opt: cd
+  cd:
+    kind: :OPT:
     parse: $Path
     default: nil
     meta: PATH
     help: Initial remote working directory
-  - opt: env
+  env:
+    kind: :OPT:
     collect: true
     meta: NAME[=VALUE]
     help: Set or inherit a remote environment variable; may be repeated
-  - opt: unset-env
+  unset_env:
+    kind: :OPT:
     collect: true
     meta: NAME
     help: Unset a remote environment variable; may be repeated
-  - flag: no-login-env
+  no_login_env:
+    kind: :FLAG:
     help: Do not import the remote login environment
-  - opt: login-shell
+  login_shell:
+    kind: :OPT:
     default: nil
     meta: SHELL
     help: Remote login shell to import the environment from
-  - arg: host
+  host:
+    kind: :ARG:
     help: SSH destination
-  - arg: script
+  script:
+    kind: :ARG:
     divider: true
     help: Local Do script, or bundled entrypoint name with --main
-  - arg: script-args
+  script_args:
+    kind: :ARG:
     collect: true
     help: Arguments passed to the target script
   do |p|

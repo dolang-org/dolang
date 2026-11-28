@@ -9,7 +9,8 @@ import args
 def bool_flag()
   let p = args.parse
     args: ["--verbose"]
-    - flag: verbose
+    verbose:
+      kind: :FLAG:
   assert $p.verbose
   assert_throws $std.ImmutableError do p.verbose = false
 
@@ -17,14 +18,16 @@ def bool_flag()
 def bool_flag_default_false()
   let p = args.parse
     args: []
-    - flag: verbose
+    verbose:
+      kind: :FLAG:
   assert (!p.verbose)
 
 #[test]
 def option_value()
   let p = args.parse
     args: ["--format", "bz2"]
-    - opt: format
+    format:
+      kind: :OPT:
       default: gz
   assert_eq $p.format "bz2"
 
@@ -32,7 +35,8 @@ def option_value()
 def option_default()
   let p = args.parse
     args: []
-    - opt: format
+    format:
+      kind: :OPT:
       default: gz
   assert_eq $p.format "gz"
 
@@ -40,7 +44,8 @@ def option_default()
 def option_default_nil_is_optional()
   let p = args.parse
     args: []
-    - opt: format
+    format:
+      kind: :OPT:
       default: nil
   assert_eq $p.format nil
 
@@ -48,7 +53,8 @@ def option_default_nil_is_optional()
 def option_short()
   let p = args.parse
     args: ["-f", "xz"]
-    - opt: format
+    format:
+      kind: :OPT:
       short: f
       default: gz
   assert_eq $p.format "xz"
@@ -57,7 +63,8 @@ def option_short()
 def option_parse()
   let p = args.parse
     args: ["--count", "42"]
-    - opt: count
+    count:
+      kind: :OPT:
       parse: $int
   assert_eq $p.count 42
   assert (type p.count Int)
@@ -66,14 +73,16 @@ def option_parse()
 def positional()
   let p = args.parse
     args: ["hello"]
-    - arg: message
+    message:
+      kind: :ARG:
   assert_eq $p.message "hello"
 
 #[test]
 def positional_collect()
   let p = args.parse
     args: ["a", "b", "c"]
-    - arg: files
+    files:
+      kind: :ARG:
       collect: true
   assert_eq $p.files ["a", "b", "c"]
 
@@ -81,7 +90,8 @@ def positional_collect()
 def positional_default_nil_is_optional()
   let p = args.parse
     args: []
-    - arg: message
+    message:
+      kind: :ARG:
       default: nil
   assert_eq $p.message nil
 
@@ -89,7 +99,8 @@ def positional_default_nil_is_optional()
 def dashdash()
   let p = args.parse
     args: ["--", "--not-a-flag"]
-    - arg: arg
+    arg:
+      kind: :ARG:
   assert_eq $p.arg "--not-a-flag"
 
 #[test]
@@ -106,7 +117,8 @@ def missing_required_error()
   let caught = try
     let _ = args.parse
       args: []
-      - arg: required_arg
+      required_arg:
+        kind: :ARG:
     false
   catch args.Error: _
     true
@@ -116,7 +128,8 @@ def missing_required_error()
 def parse_help_sets_flag()
   let p = args.parse
     args: ["--help"]
-    - arg: required_arg
+    required_arg:
+      kind: :ARG:
   assert $p.help
 
 #[test]
@@ -124,7 +137,8 @@ def parse_subcommand_help_sets_flag()
   let p = args.parse
     args: ["build-docs", "--help"]
     - cmd: build-docs
-      - arg: target
+      target:
+        kind: :ARG:
   assert $p.help
   assert_eq $p.cmd :build_docs:
   assert $p[p.cmd].help
@@ -133,9 +147,11 @@ def parse_subcommand_help_sets_flag()
 def parse_help_skips_validation()
   let p = args.parse
     args: ["deploy", "--help"]
-    - opt: region
+    region:
+      kind: :OPT:
     - cmd: deploy
-      - arg: service
+      service:
+        kind: :ARG:
   assert $p.help
   assert_eq $p.cmd :deploy:
 
@@ -147,7 +163,8 @@ def run_help_throws_when_exit_false()
       exit: false
       program: prog
       help: Show deployment help.
-      - arg: service
+      service:
+        kind: :ARG:
     nil
   catch args.Help: e
     e.message
@@ -170,10 +187,12 @@ def run_subcommand_help_throws_selected_help_when_exit_false()
       help: Manage services.
       - cmd: deploy
         help: Deploy a service.
-        - arg: service
+        service:
+          kind: :ARG:
       - cmd: rollback
         help: Roll back a service.
-        - arg: service
+        service:
+          kind: :ARG:
     nil
   catch args.Help: e
     e.message
@@ -191,21 +210,25 @@ def subcommand()
   let p = args.parse
     args: ["deploy", "myservice"]
     - cmd: deploy
-      - arg: service
+      service:
+        kind: :ARG:
       do |p|
-        p[p.cmd].service
+        p.service
   assert_eq $p.cmd :deploy:
   assert_eq $p[p.cmd].service "myservice"
-  assert_eq (p.handler p) "myservice"
+  assert_eq $p[p.cmd].parent $p
+  assert_eq $p.handler() "myservice"
 
 #[test]
 def subcommand_divider()
   let p = args.parse
     args: ["--verbose", "run", "--x", "-h", "y", "--"]
-    - flag: verbose
+    verbose:
+      kind: :FLAG:
     - cmd: run
       divider: true
-      - arg: rest
+      rest:
+        kind: :ARG:
         collect: true
   assert $p.verbose
   assert_eq $p.cmd :run:
@@ -216,7 +239,8 @@ def subcommand_hyphen_normalized()
   let p = args.parse
     args: ["build-docs", "api"]
     - cmd: build-docs
-      - arg: target
+      target:
+        kind: :ARG:
   assert_eq $p.cmd :build_docs:
   assert_eq $p[p.cmd].target "api"
 
@@ -224,25 +248,29 @@ def subcommand_hyphen_normalized()
 def subcommand_keeps_global_and_nested_names_separate()
   let p = args.parse
     args: ["--env", "prod", "deploy", "--env", "stage"]
-    - opt: env
+    env:
+      kind: :OPT:
       default: dev
     - cmd: deploy
-      - opt: env
+      env:
+        kind: :OPT:
         default: local
   assert_eq $p.env "prod"
   assert_eq $p[p.cmd].env "stage"
 
 #[test]
-def run_dispatches_selected_subcommand_handler_with_root_record()
+def run_dispatches_selected_subcommand_handler_with_its_arguments()
   let result = args.with
     args: ["--region", "us-west", "deploy", "api"]
     exit: false
-    - opt: region
+    region:
+      kind: :OPT:
       default: us-east
     - cmd: deploy
-      - arg: service
+      service:
+        kind: :ARG:
       do |p|
-        "$(p.region):$(p[p.cmd].service)"
+        "$(p.parent.region):$(p.service)"
   assert_eq $result "us-west:api"
 
 #[test]
@@ -253,10 +281,11 @@ def run_declares_and_dispatches_commands_in_one_layout()
     - cmd: list
       do |_p| "listed"
     - cmd: info
-      - arg: pids
+      pids:
+        kind: :ARG:
         parse: $int
         collect: true
-      do |p| p.info.pids
+      do |p| p.pids
   assert_eq $result [17, 42]
 
 #[test]
@@ -265,7 +294,8 @@ def run_without_handler_throws()
     args.with
       args: ["api"]
       exit: false
-      - arg: service
+      service:
+        kind: :ARG:
 
 #[test]
 def run_missing_command_throws_when_exit_false()
@@ -285,10 +315,11 @@ def run_missing_command_throws_when_exit_false()
 def parse_exposes_top_level_handler()
   let p = args.parse
     args: ["hello"]
-    - arg: message
+    message:
+      kind: :ARG:
     do |p|
       p.message
-  assert_eq $(p.handler p) "hello"
+  assert_eq $p.handler() "hello"
 
 #[test]
 def nested_subcommand_shape()
@@ -296,7 +327,8 @@ def nested_subcommand_shape()
     args: ["cloud", "deploy", "api"]
     - cmd: cloud
       - cmd: deploy
-        - arg: service
+        service:
+          kind: :ARG:
   assert_eq $p.cmd :cloud:
   assert_eq $p.cloud.cmd :deploy:
   assert_eq $p.cloud.deploy.service "api"
@@ -308,7 +340,86 @@ def nested_subcommand_help()
     program: prog
     - cmd: cloud-tools
       - cmd: deploy-app
-        - arg: service
+        service:
+          kind: :ARG:
   assert_eq $p.cmd :cloud_tools:
   assert_eq $p.cloud_tools.cmd :deploy_app:
   assert $p.help.contains("Usage: prog cloud-tools deploy-app SERVICE")
+
+#[test]
+def nested_subcommand_handler_reaches_every_ancestor()
+  let result = args.with
+    args: ["--verbose", "cloud", "--region", "west", "deploy", "api"]
+    exit: false
+    verbose:
+      kind: :FLAG:
+    - cmd: cloud
+      region:
+        kind: :OPT:
+      - cmd: deploy
+        service:
+          kind: :ARG:
+        do |p|
+          let cloud = p.parent
+          let top = (cloud.parent !@ args.TopArgs[Value, Value, Value])
+          [top.verbose, cloud.region, p.service]
+  assert_eq $result [true, "west", "api"]
+
+#[test]
+def key_underscores_are_hyphens_on_the_command_line()
+  let p = args.parse
+    args: ["--dry-run", "--out-dir", "x"]
+    dry_run:
+      kind: :FLAG:
+    out_dir:
+      kind: :OPT:
+  assert $p.dry_run
+  assert_eq $p.out_dir "x"
+
+#[test]
+def long_overrides_the_name()
+  let p = args.parse
+    args: ["--format", "xz"]
+    fmt:
+      kind: :OPT:
+      long: format
+  assert_eq $p.fmt "xz"
+
+#[test]
+def positional_arguments_follow_key_order()
+  let p = args.parse
+    args: ["a", "b"]
+    second:
+      kind: :ARG:
+    verbose:
+      kind: :FLAG:
+    first:
+      kind: :ARG:
+  assert_eq $p.second "a"
+  assert_eq $p.first "b"
+
+#[test]
+def a_parameter_can_be_keyed_name()
+  let p = args.parse
+    args: ["--name", "x"]
+    name:
+      kind: :OPT:
+  assert_eq $p.name "x"
+
+#[test]
+def meta_names_a_positional_argument()
+  let p = args.parse
+    args: ["--help"]
+    program: prog
+    task_args:
+      kind: :ARG:
+      collect: true
+      meta: ARGS
+  assert $p.help.contains("Usage: prog ARGS...")
+
+#[test]
+def a_parameter_needs_a_kind()
+  assert_throws $args.Error do
+    args.parse args: [] verbose: {short: "v"}
+  assert_throws $args.Error do
+    args.parse args: [] verbose: {kind: :BOOL:}
