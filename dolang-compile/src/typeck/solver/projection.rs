@@ -284,6 +284,7 @@ impl Solver<'_> {
                         Err(_) => return Ok(None),
                     },
                     Element::Include(inner) => pending.push(schema.child(inner)),
+                    Element::Map(_) => return Ok(None),
                 }
             }
         }

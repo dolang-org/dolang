@@ -26,11 +26,6 @@ pub def leafless x @ Tuple[...Box[Int]]
 
 # A keyed pattern maps its key too
 pub def keyed[*K, *V] x @ Table[{...(K): Box[V]}]
-  # error: a keyed `...` pattern isn't supported yet
-  #   --> m.dol:LL:LL
-  #    |
-  # LL | pub def keyed[*K, *V] x @ Table[{...(K): Box[V]}]
-  #    |                                     ^^^
   x
 
 pub def keyless x @ Table[{...(Sym): Int}]

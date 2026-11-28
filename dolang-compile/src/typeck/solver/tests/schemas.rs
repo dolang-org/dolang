@@ -899,9 +899,10 @@ fn pack(db: &Database, slot: usize) -> TypeId {
 }
 
 fn map(db: &Database, packs: &[TypeId], pattern: TypeId) -> TypeId {
-    db.intern(Type::Map {
+    db.mapped(Mapping {
         packs: packs.iter().copied().collect(),
-        pattern,
+        key: None,
+        value: pattern,
     })
 }
 

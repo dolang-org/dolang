@@ -17,8 +17,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::typeck::r#type::{
     Argument, Binder, Binding, BoundRef, Database, DeclId, DeclKind, Element, FieldAccess,
-    Function, Kind, Literal, Multiplicity, Rest, Restriction, SchemaItem, SettledMember, Type,
-    TypeId, UnionMember, Variance,
+    Function, Kind, Literal, Mapping, Multiplicity, Rest, Restriction, SchemaItem, SettledMember,
+    Type, TypeId, UnionMember, Variance,
 };
 
 /// What public decorated declarations settled to: each declaration's form and the
@@ -93,10 +93,6 @@ pub(crate) enum Ty {
     Quantified {
         binders: Vec<WireBinder>,
         body: u32,
-    },
-    Map {
-        packs: Vec<u32>,
-        pattern: u32,
     },
     Restricted {
         schema: u32,
@@ -175,7 +171,7 @@ pub(crate) enum Member {
     PushItem(u32),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) struct Item {
     multiplicity: WireMultiplicity,
     element: Elem,
@@ -188,11 +184,19 @@ pub(crate) enum WireMultiplicity {
     Repeated,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) enum Elem {
     Pos(u32),
-    Keyed { key: u32, value: u32 },
+    Keyed {
+        key: u32,
+        value: u32,
+    },
     Include(u32),
+    Map {
+        packs: Vec<u32>,
+        key: Option<u32>,
+        value: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -314,11 +318,15 @@ impl Ty {
             }
             Ty::Schema(items) => {
                 for item in items {
-                    match item.element {
-                        Elem::Pos(ty) | Elem::Include(ty) => visit(ty),
+                    match &item.element {
+                        Elem::Pos(ty) | Elem::Include(ty) => visit(*ty),
                         Elem::Keyed { key, value } => {
-                            visit(key);
-                            visit(value);
+                            visit(*key);
+                            visit(*value);
+                        }
+                        Elem::Map { packs, key, value } => {
+                            packs.iter().chain(key).copied().for_each(&mut visit);
+                            visit(*value);
                         }
                     }
                 }
@@ -333,10 +341,6 @@ impl Ty {
                         .for_each(&mut visit);
                 }
                 visit(*body);
-            }
-            Ty::Map { packs, pattern } => {
-                packs.iter().copied().for_each(&mut visit);
-                visit(*pattern);
             }
             Ty::Restricted { schema, deletable } => {
                 visit(*schema);
@@ -483,6 +487,15 @@ impl Table {
                                     value: at(value),
                                 },
                                 Elem::Include(ty) => Element::Include(at(ty)),
+                                Elem::Map {
+                                    ref packs,
+                                    key,
+                                    value,
+                                } => Element::Map(Mapping {
+                                    packs: packs.iter().copied().map(at).collect(),
+                                    key: key.map(at),
+                                    value: at(value),
+                                }),
                             },
                         })
                         .collect(),
@@ -513,10 +526,6 @@ impl Table {
                         })
                         .collect(),
                     body: at(*body),
-                },
-                Ty::Map { packs, pattern } => Type::Map {
-                    packs: packs.iter().copied().map(at).collect(),
-                    pattern: at(*pattern),
                 },
                 Ty::Restricted { schema, deletable } => Type::Restricted {
                     schema: at(*schema),
@@ -680,6 +689,11 @@ impl<'a> Encode<'a> {
                                 value: self.ty(value),
                             },
                             Element::Include(ty) => Elem::Include(self.ty(ty)),
+                            Element::Map(ref mapping) => Elem::Map {
+                                packs: mapping.packs.iter().map(|&ty| self.ty(ty)).collect(),
+                                key: mapping.key.map(|ty| self.ty(ty)),
+                                value: self.ty(mapping.value),
+                            },
                         },
                     })
                     .collect(),
@@ -708,10 +722,6 @@ impl<'a> Encode<'a> {
                     })
                     .collect(),
                 body: self.ty(*body),
-            },
-            Type::Map { packs, pattern } => Ty::Map {
-                packs: packs.iter().map(|&ty| self.ty(ty)).collect(),
-                pattern: self.ty(*pattern),
             },
             Type::Restricted {
                 schema,

@@ -199,6 +199,22 @@ pub(crate) enum Element {
         value: TypeId,
     },
     Include(TypeId),
+    /// A mapped inclusion, as `...Box[P]` or `...(K): V` is, always required
+    Map(Mapping),
+}
+
+/// An item pattern for each item of some packs. The pattern is interpreted in
+/// a group of one type for each pack: slot `i` is pack `i`'s item. Several packs
+/// correspond item by item. Each item has its packs' multiplicity, and, unless
+/// the pattern has a key, their key. A keyed pattern's items are keyed by its key
+/// over the packs' items. Interning reduces it to items once its packs are known,
+/// and the identity over one pack to the pack's inclusion (see
+/// [`Database::normalize`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Mapping {
+    pub(crate) packs: alias::Box<[TypeId]>,
+    pub(crate) key: Option<TypeId>,
+    pub(crate) value: TypeId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -453,16 +469,6 @@ pub(crate) enum Type {
         binders: alias::Box<[Binder]>,
         body: TypeId,
     },
-    /// A schema of a type pattern for each item of its packs, as a rest's `@...P`
-    /// is. The pattern is interpreted in a group of one type for each pack: slot
-    /// `i` is pack `i`'s item. Several packs correspond item by item. Each item has
-    /// its pack's multiplicity, and a keyed item its key. Interning reduces it to a
-    /// schema once its packs are known, and the identity over one pack to the pack
-    /// (see [`Database::normalize`]).
-    Map {
-        packs: alias::Box<[TypeId]>,
-        pattern: TypeId,
-    },
     /// A schema, restricted to where removing what the restriction names leaves
     /// a value of it: `Deletable[S, K]` or `Clearable[S]`. The solver evaluates it
     /// to the schema where the restriction holds, and to a contradiction where it
@@ -541,11 +547,19 @@ impl Type {
             }
             Self::Schema(items) => {
                 for item in items.iter() {
-                    match item.element {
-                        Element::Positional(ty) | Element::Include(ty) => visit(ty, 0),
+                    match &item.element {
+                        Element::Positional(ty) | Element::Include(ty) => visit(*ty, 0),
                         Element::Keyed { key, value } => {
-                            visit(key, 0);
-                            visit(value, 0);
+                            visit(*key, 0);
+                            visit(*value, 0);
+                        }
+                        Element::Map(mapping) => {
+                            for pack in mapping.packs.iter() {
+                                visit(*pack, 0);
+                            }
+                            for ty in mapping.key.iter().chain([&mapping.value]) {
+                                visit(*ty, 1);
+                            }
                         }
                     }
                 }
@@ -558,12 +572,6 @@ impl Type {
                     }
                 }
                 visit(*body, groups);
-            }
-            Self::Map { packs, pattern } => {
-                for pack in packs.iter() {
-                    visit(*pack, 0);
-                }
-                visit(*pattern, 1);
             }
             Self::Restricted {
                 schema,
@@ -645,7 +653,13 @@ impl Type {
                 a.len() == b.len()
                     && a.iter().zip(b.iter()).all(|(a, b)| {
                         a.multiplicity == b.multiplicity
-                            && discriminant(&a.element) == discriminant(&b.element)
+                            && match (&a.element, &b.element) {
+                                (Element::Map(a), Element::Map(b)) => {
+                                    a.packs.len() == b.packs.len()
+                                        && a.key.is_some() == b.key.is_some()
+                                }
+                                (a, b) => discriminant(a) == discriminant(b),
+                            }
                     })
             }
             (Self::Quantified { binders: a, .. }, Self::Quantified { binders: b, .. }) => {
@@ -658,7 +672,6 @@ impl Type {
                             && a.default.is_some() == b.default.is_some()
                     })
             }
-            (Self::Map { packs: a, .. }, Self::Map { packs: b, .. }) => a.len() == b.len(),
             (Self::Restricted { restriction: a, .. }, Self::Restricted { restriction: b, .. }) => {
                 discriminant(a) == discriminant(b)
             }
@@ -730,6 +743,15 @@ impl Type {
                             *key = f(*key, 0)?;
                             *value = f(*value, 0)?;
                         }
+                        Element::Map(mapping) => {
+                            for pack in mapping.packs.iter_mut() {
+                                *pack = f(*pack, 0)?;
+                            }
+                            if let Some(key) = &mut mapping.key {
+                                *key = f(*key, 1)?;
+                            }
+                            mapping.value = f(mapping.value, 1)?;
+                        }
                     }
                 }
             }
@@ -744,12 +766,6 @@ impl Type {
                     }
                 }
                 *body = f(*body, groups)?;
-            }
-            Self::Map { packs, pattern } => {
-                for pack in packs.iter_mut() {
-                    *pack = f(*pack, 0)?;
-                }
-                *pattern = f(*pattern, 1)?;
             }
             Self::Restricted {
                 schema,
@@ -2023,7 +2039,6 @@ impl Database {
     fn known_kind(&self, id: TypeId) -> Option<Kind> {
         match self.ty(id) {
             Type::Schema(_)
-            | Type::Map { .. }
             | Type::Restricted { .. }
             | Type::Fields { .. }
             | Type::Repeat { .. } => Some(Kind::Schema),
@@ -2098,10 +2113,37 @@ impl Database {
     pub(crate) fn normalize(&self, ty: Type) -> Type {
         match ty {
             Type::Quantified { binders, body } if binders.is_empty() => self.ty(body).clone(),
-            Type::Map { packs, pattern } => match self.reduce_map(&packs, pattern) {
-                Some(reduced) => reduced,
-                None => Type::Map { packs, pattern },
-            },
+            // A mapping whose packs are known is the schema it stands for. Alone,
+            // the schema is it; among other items, the item includes it.
+            Type::Schema(items)
+                if items
+                    .iter()
+                    .any(|item| matches!(item.element, Element::Map(_))) =>
+            {
+                if let [
+                    SchemaItem {
+                        element: Element::Map(mapping),
+                        ..
+                    },
+                ] = &items[..]
+                {
+                    return match self.reduce_map(mapping) {
+                        Some(reduced) => reduced,
+                        None => Type::Schema(items),
+                    };
+                }
+                let items = items.iter().map(|item| match &item.element {
+                    Element::Map(mapping) => match self.reduce_map(mapping) {
+                        Some(reduced) => SchemaItem {
+                            multiplicity: item.multiplicity,
+                            element: Element::Include(self.intern(reduced)),
+                        },
+                        None => item.clone(),
+                    },
+                    _ => item.clone(),
+                });
+                Type::Schema(items.collect())
+            }
             Type::Apply { base, args, kind } => {
                 if let Some(restricted) = self.restriction(base, &args) {
                     return self.normalize(restricted);
@@ -2319,6 +2361,16 @@ impl Database {
         let Some(schema) = member.projected() else {
             return Projected::Pending;
         };
+        // A mapping not yet reduced keeps the projection, and a mapping among
+        // other items projects as the schema of it alone
+        if self.mapping(schema).is_some() {
+            return Projected::Pending;
+        }
+        let included = |element: &Element| match *element {
+            Element::Include(inner) => Some(inner),
+            Element::Map(ref mapping) => Some(self.mapped(mapping.clone())),
+            _ => None,
+        };
         if let UnionMember::Expand(_) = member {
             let Type::Schema(items) = self.ty(schema) else {
                 return Projected::Pending;
@@ -2327,7 +2379,9 @@ impl Database {
                 .iter()
                 .map(|item| match item.element {
                     Element::Positional(ty) => Some(UnionMember::Type(ty)),
-                    Element::Include(inner) => Some(member.with(inner)),
+                    Element::Include(_) | Element::Map(_) => {
+                        included(&item.element).map(|inner| member.with(inner))
+                    }
                     Element::Keyed { .. } => None,
                 })
                 .collect::<Option<_>>()
@@ -2346,7 +2400,9 @@ impl Database {
             let members = items
                 .iter()
                 .map(|item| match item.element {
-                    Element::Include(inner) => member.with(inner),
+                    Element::Include(_) | Element::Map(_) => {
+                        member.with(included(&item.element).expect("an inclusion"))
+                    }
                     Element::Positional(ty) | Element::Keyed { value: ty, .. } => {
                         UnionMember::Type(ty)
                     }
@@ -2495,6 +2551,12 @@ impl Database {
                         promoted.opaque.push(inner);
                     }
                 }
+                // A mapping not yet reduced is opaque
+                Element::Map(ref mapping) => {
+                    *pending = true;
+                    *varies = true;
+                    promoted.opaque.push(self.mapped(mapping.clone()));
+                }
             }
         }
         true
@@ -2533,16 +2595,19 @@ impl Database {
     }
 
     /// The schema a mapping stands for, if its packs are known well enough: the
-    /// pattern for each item of its packs, with the item's multiplicity and key.
-    /// The dynamic pack maps to the dynamic schema. A pack's included schema not
-    /// yet known stays a mapping over it, but only a single pack may have one,
-    /// since several packs' items correspond only once each is known. Several packs
-    /// must agree, item by item, on multiplicity and on whether, and by which key,
-    /// the item is keyed; otherwise the mapping stays.
-    fn reduce_map(&self, packs: &[TypeId], pattern: TypeId) -> Option<Type> {
-        if let [pack] = *packs {
+    /// pattern for each item of its packs, with the item's multiplicity and, unless
+    /// the pattern has a key, the item's key. The dynamic pack maps to the dynamic
+    /// schema. A pack's included schema not yet known stays a mapping over it, but
+    /// only a single pack may have one, since several packs' items correspond only
+    /// once each is known. Several packs must agree, item by item, on multiplicity
+    /// and on whether, and by which key, the item is keyed; otherwise the mapping
+    /// stays.
+    fn reduce_map(&self, mapping: &Mapping) -> Option<Type> {
+        let Mapping { packs, key, value } = mapping;
+        if let [pack] = **packs {
             // The identity over one pack is the pack, as `@...Ts` is `@Ts`
-            if let Type::Bound { reference, .. } = *self.ty(pattern)
+            if key.is_none()
+                && let Type::Bound { reference, .. } = *self.ty(*value)
                 && reference == BoundRef::new(0, 0)
             {
                 return Some(self.ty(pack).clone());
@@ -2552,33 +2617,53 @@ impl Database {
             }
         }
         let mut spliced = Vec::with_capacity(packs.len());
-        for &pack in packs {
+        for &pack in packs.iter() {
             let mut items = Vec::new();
             if !self.splice(pack, Multiplicity::Required, &mut items) {
                 return None;
             }
             spliced.push(items);
         }
-        let item = |multiplicity, element| SchemaItem {
-            multiplicity,
-            element,
+        // The pattern's item over the packs' items' types, keyed by its own key
+        // where it has one, and otherwise by theirs
+        let mapped = |multiplicity, source: Option<TypeId>, types: &[TypeId]| {
+            let ty = self.instantiate(*value, types);
+            let element = match (key, source) {
+                (Some(key), _) => Element::Keyed {
+                    key: self.instantiate(*key, types),
+                    value: ty,
+                },
+                (None, Some(key)) => Element::Keyed { key, value: ty },
+                (None, None) => Element::Positional(ty),
+            };
+            SchemaItem {
+                multiplicity,
+                element,
+            }
         };
         if let [items] = &spliced[..] {
-            let items = items.iter().map(|spliced| {
-                let element = match spliced.element {
-                    Element::Positional(ty) => {
-                        Element::Positional(self.instantiate(pattern, &[ty]))
-                    }
-                    Element::Keyed { key, value } => Element::Keyed {
-                        key,
-                        value: self.instantiate(pattern, &[value]),
-                    },
-                    Element::Include(inner) => Element::Include(self.intern(Type::Map {
+            let items = items.iter().map(|spliced| match spliced.element {
+                Element::Positional(ty) => mapped(spliced.multiplicity, None, &[ty]),
+                Element::Keyed { key, value } => mapped(spliced.multiplicity, Some(key), &[value]),
+                // Mapping an inclusion not yet known maps over it
+                Element::Include(_) | Element::Map(_) => {
+                    let inner = match spliced.element {
+                        Element::Include(inner) => inner,
+                        _ => self.intern(Type::Schema(vec![spliced.clone()].into())),
+                    };
+                    let inner = Mapping {
                         packs: vec![inner].into(),
-                        pattern,
-                    })),
-                };
-                item(spliced.multiplicity, element)
+                        ..mapping.clone()
+                    };
+                    let element = match self.reduce_map(&inner) {
+                        Some(reduced) => Element::Include(self.intern(reduced)),
+                        None => Element::Map(inner),
+                    };
+                    SchemaItem {
+                        multiplicity: spliced.multiplicity,
+                        element,
+                    }
+                }
             });
             return Some(Type::Schema(items.collect()));
         }
@@ -2604,14 +2689,41 @@ impl Database {
                     _ => return None,
                 }
             }
-            let ty = self.instantiate(pattern, &types);
-            let element = match lead.element {
-                Element::Keyed { key, .. } => Element::Keyed { key, value: ty },
-                _ => Element::Positional(ty),
+            let source = match lead.element {
+                Element::Keyed { key, .. } => Some(key),
+                _ => None,
             };
-            items.push(item(lead.multiplicity, element));
+            items.push(mapped(lead.multiplicity, source, &types));
         }
         Some(Type::Schema(items.into()))
+    }
+
+    /// The mapping a schema is, if it's just one: `{...P}` for a mapped
+    /// inclusion `...P`. The solver relates a mapping as this schema.
+    pub(crate) fn mapping(&self, schema: TypeId) -> Option<&Mapping> {
+        match self.ty(schema) {
+            Type::Schema(items) => match &items[..] {
+                [
+                    SchemaItem {
+                        element: Element::Map(mapping),
+                        ..
+                    },
+                ] => Some(mapping),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The schema of just a mapped inclusion, `{...P}`
+    pub(crate) fn mapped(&self, mapping: Mapping) -> TypeId {
+        self.intern(Type::Schema(
+            vec![SchemaItem {
+                multiplicity: Multiplicity::Required,
+                element: Element::Map(mapping),
+            }]
+            .into(),
+        ))
     }
 
     /// Add a schema's items to `items` as items of an item of `multiplicity`,
@@ -2708,6 +2820,23 @@ impl Database {
                             self.expect_kind(key, Kind::Type);
                             self.expect_kind(value, Kind::Type);
                         }
+                        Element::Map(ref mapping) => {
+                            assert!(!mapping.packs.is_empty(), "a mapping over no packs");
+                            assert!(
+                                mapping.packs.len() <= usize::from(u16::MAX) + 1,
+                                "binder count overflow"
+                            );
+                            assert!(
+                                item.multiplicity == Multiplicity::Required,
+                                "a mapping is required"
+                            );
+                            for pack in mapping.packs.iter() {
+                                self.expect_kind(*pack, Kind::Schema);
+                            }
+                            for &ty in mapping.key.iter().chain([&mapping.value]) {
+                                self.expect_kind(ty, Kind::Type);
+                            }
+                        }
                     }
                 }
             }
@@ -2729,17 +2858,6 @@ impl Database {
                         self.expect_kind(id, binder.kind);
                     }
                 }
-            }
-            Type::Map { packs, pattern } => {
-                assert!(!packs.is_empty(), "a mapping over no packs");
-                assert!(
-                    packs.len() <= usize::from(u16::MAX) + 1,
-                    "binder count overflow"
-                );
-                for pack in packs.iter() {
-                    self.expect_kind(*pack, Kind::Schema);
-                }
-                self.expect_kind(*pattern, Kind::Type);
             }
             Type::Restricted {
                 schema,
@@ -2924,6 +3042,16 @@ impl Database {
         found
     }
 
+    /// The variance at which a mapping's pattern, its key and value, uses the
+    /// item of pack `slot`
+    pub(crate) fn pattern_variance(&self, mapping: &Mapping, slot: u16) -> Option<Variance> {
+        let mut found = None;
+        for &ty in mapping.key.iter().chain([&mapping.value]) {
+            self.slot_variance_inner(ty, slot, 0, Variance::Covariant, &mut found);
+        }
+        found
+    }
+
     fn slot_variance_inner(
         &self,
         id: TypeId,
@@ -2974,19 +3102,31 @@ impl Database {
                 }
                 walk(function.result, Variance::Covariant, 0);
             }
-            Type::Schema(_) => {
-                self.ty(id)
-                    .visit_children(|ty, groups| walk(ty, Variance::Covariant, groups));
-            }
-            // Each pack is where its pattern places its items, and its count
-            // only adds items
-            Type::Map { ref packs, pattern } => {
-                for (index, &pack) in packs.iter().enumerate() {
-                    let index = u16::try_from(index).expect("a mapping's packs fit a group");
-                    let inner = self.slot_variance(pattern, index);
-                    walk(pack, inner.unwrap_or(Variance::Covariant), 0);
+            // A mapping's pack is where its pattern places its items, and its
+            // count only adds items
+            Type::Schema(ref items) => {
+                for item in items.iter() {
+                    match &item.element {
+                        Element::Positional(ty) | Element::Include(ty) => {
+                            walk(*ty, Variance::Covariant, 0)
+                        }
+                        Element::Keyed { key, value } => {
+                            walk(*key, Variance::Covariant, 0);
+                            walk(*value, Variance::Covariant, 0);
+                        }
+                        Element::Map(mapping) => {
+                            for (index, &pack) in mapping.packs.iter().enumerate() {
+                                let index =
+                                    u16::try_from(index).expect("a mapping's packs fit a group");
+                                let inner = self.pattern_variance(mapping, index);
+                                walk(pack, inner.unwrap_or(Variance::Covariant), 0);
+                            }
+                            for &ty in mapping.key.iter().chain([&mapping.value]) {
+                                walk(ty, Variance::Covariant, 1);
+                            }
+                        }
+                    }
                 }
-                walk(pattern, Variance::Covariant, 1);
             }
             Type::Union(ref members) => {
                 for member in members.iter() {
@@ -3107,6 +3247,13 @@ impl Database {
                                 key,
                                 value: self.decay_locked_inner(value, memo),
                             },
+                            Element::Map(ref mapping) => Element::Map(Mapping {
+                                packs: (mapping.packs.iter())
+                                    .map(|&pack| self.decay_locked_inner(pack, memo))
+                                    .collect(),
+                                key: mapping.key,
+                                value: self.decay_locked_inner(mapping.value, memo),
+                            }),
                         },
                     })
                     .collect();
@@ -3185,6 +3332,13 @@ impl Database {
                                 key,
                                 value: self.decay_inner(value, memo),
                             },
+                            Element::Map(ref mapping) => Element::Map(Mapping {
+                                packs: (mapping.packs.iter())
+                                    .map(|&pack| self.decay_inner(pack, memo))
+                                    .collect(),
+                                key: mapping.key,
+                                value: self.decay_inner(mapping.value, memo),
+                            }),
                         },
                     })
                     .collect();
@@ -3416,17 +3570,11 @@ impl Database {
     }
 
     /// Which lanes a schema has items in, positional then keyed, as written: a
-    /// mapping's are its packs', and both where it isn't a literal schema
+    /// keyed mapping's are keyed, another mapping's are its packs', and both
+    /// where it isn't a literal schema
     pub(crate) fn schema_lanes(&self, schema: TypeId) -> (bool, bool) {
-        let items = match self.ty(schema) {
-            Type::Schema(items) => items,
-            Type::Map { packs, .. } => {
-                return packs.iter().fold((false, false), |(p, k), &pack| {
-                    let (pack_p, pack_k) = self.schema_lanes(pack);
-                    (p || pack_p, k || pack_k)
-                });
-            }
-            _ => return (true, true),
+        let Type::Schema(items) = self.ty(schema) else {
+            return (true, true);
         };
         let (mut positional, mut keyed) = (false, false);
         for item in items.iter() {
@@ -3437,6 +3585,14 @@ impl Database {
                     let (inner_positional, inner_keyed) = self.schema_lanes(inner);
                     positional |= inner_positional;
                     keyed |= inner_keyed;
+                }
+                Element::Map(Mapping { key: Some(_), .. }) => keyed = true,
+                Element::Map(Mapping { ref packs, .. }) => {
+                    for &pack in packs.iter() {
+                        let (pack_positional, pack_keyed) = self.schema_lanes(pack);
+                        positional |= pack_positional;
+                        keyed |= pack_keyed;
+                    }
                 }
             }
         }

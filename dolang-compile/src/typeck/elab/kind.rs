@@ -12,9 +12,9 @@ use std::mem;
 use rustc_hash::FxHashMap;
 
 use super::{
-    BinderRef, Designated, Head, KeyedMapping, KindMismatch, KindOf, NestedPattern, NotAType,
-    NotGeneric, PatternWithoutPack, Referent, Role, SchemaUse, ShorthandItem, Site, Tables,
-    TooManyTypeArgs, UnfilledSchema, UnknownTypeKeyword,
+    BinderRef, Designated, Head, KindMismatch, KindOf, NestedPattern, NotAType, NotGeneric,
+    PatternWithoutPack, Referent, Role, SchemaUse, ShorthandItem, Site, Tables, TooManyTypeArgs,
+    UnfilledSchema, UnknownTypeKeyword,
     surface::{Binder, BinderKind, Ref, Super, Symbol, TypeExpr, TypeKey, TypeParam, TypeQuant},
 };
 use crate::{
@@ -581,6 +581,7 @@ impl<'t> Check<'_, 't, '_> {
                     quant: Some(TypeQuant::Include),
                     key,
                     ty,
+                    ..
                 } => {
                     let span = match key {
                         TypeKey::Type(key) => key.span(),
@@ -598,7 +599,7 @@ impl<'t> Check<'_, 't, '_> {
                             *outer += leaves;
                             self.diag(NestedPattern(span));
                         }
-                        (_, None) => self.diag(KeyedMapping(span)),
+                        (_, None) => {}
                     }
                 }
                 TypeParam::Pos { ty, .. } | TypeParam::AnyKey(_, Some(ty)) => {

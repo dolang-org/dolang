@@ -117,3 +117,58 @@ pub def mapped_positional[S @ {*Int}] **items @ ...Box[S]
   # LL | pub def mapped_positional[S @ {*Int}] **items @ ...Box[S]
   #    |                                                    ^^^^^^
   items
+
+# A keyed pattern's items are keyed by its key over its packs' items, wherever
+# they are
+pub def keyed[*K @ Sym, *V] **items @ {...(K): Box[V]}
+  items
+
+pub def keyed_mixed[*K @ Sym, *V] ...items @ {...(K): Box[V]}
+  items
+
+pub def keyed_positional[*K @ Sym, *V] *items @ {...(K): Box[V]}
+  # error: a `*` rest's schema must have only positional items
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub def keyed_positional[*K @ Sym, *V] *items @ {...(K): Box[V]}
+  #    |                                                 ^^^^^^^^^^^^^^^^
+  items
+
+pub def keyed_any[*K, *V] **items @ {...(K): Box[V]}
+  # error: a `**` rest's schema must have only items keyed by symbols
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub def keyed_any[*K, *V] **items @ {...(K): Box[V]}
+  #    |                                     ^^^^^^^^^^^^^^^^
+  items
+
+# A keyed pattern replaces its packs' keys, so each must be positional, whether
+# the key or the value names it
+pub class Rec[S @ {...}]
+  field items @ Phantom[...S]
+
+pub def keyed_value[*K @ Sym, V @ {*(Sym): Int}] x @ Rec[{...(K): Box[V]}]
+  # error: this does not satisfy `S @ {...}`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub def keyed_value[*K @ Sym, V @ {*(Sym): Int}] x @ Rec[{...(K): Box[V]}]
+  #    |                                                          ^^^^^^^^^^^^^^^^
+  # error: a keyed `...` pattern must map over packs of only positional items
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub def keyed_value[*K @ Sym, V @ {*(Sym): Int}] x @ Rec[{...(K): Box[V]}]
+  #    |                                                              ^^^
+  x
+
+pub def keyed_key[K @ {*(Sym): Sym}] x @ Rec[{...(K): Int}]
+  # error: this does not satisfy `S @ {...}`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub def keyed_key[K @ {*(Sym): Sym}] x @ Rec[{...(K): Int}]
+  #    |                                              ^^^^^^^^^^^^^
+  # error: a keyed `...` pattern must map over packs of only positional items
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub def keyed_key[K @ {*(Sym): Sym}] x @ Rec[{...(K): Int}]
+  #    |                                                  ^^^
+  x

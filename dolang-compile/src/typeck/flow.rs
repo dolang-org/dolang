@@ -2363,7 +2363,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                 (&PatternKey::Rest(kind), items) => self.rest_type(kind, items),
                 (_, [item]) => match item.element {
                     Element::Positional(ty) | Element::Keyed { value: ty, .. } => ty,
-                    Element::Include(_) => unreachable!("not a rest"),
+                    Element::Include(_) | Element::Map(_) => unreachable!("not a rest"),
                 },
                 _ => unreachable!("a single's share is one item"),
             })
@@ -3015,9 +3015,13 @@ fn shares<'i>(params: &[PatternItem], items: &'i [SchemaItem]) -> Option<Vec<&'i
     for param in params {
         let first = items.get(start)?;
         let single = first.multiplicity != Multiplicity::Repeated
-            && !matches!(first.element, Element::Include(_));
+            && !matches!(first.element, Element::Include(_) | Element::Map(_));
         let len = match param.key {
-            PatternKey::Rest(_) if matches!(first.element, Element::Include(_)) => 1,
+            PatternKey::Rest(_)
+                if matches!(first.element, Element::Include(_) | Element::Map(_)) =>
+            {
+                1
+            }
             PatternKey::Rest(kind) => items[start..]
                 .iter()
                 .take_while(|item| {
@@ -3025,7 +3029,7 @@ fn shares<'i>(params: &[PatternItem], items: &'i [SchemaItem]) -> Option<Vec<&'i
                         && match item.element {
                             Element::Positional(_) => kind != RestKind::Key,
                             Element::Keyed { .. } => kind != RestKind::Pos,
-                            Element::Include(_) => false,
+                            Element::Include(_) | Element::Map(_) => false,
                         }
                 })
                 .count(),

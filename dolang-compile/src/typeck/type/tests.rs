@@ -1968,17 +1968,116 @@ fn items(db: &mut Database, items: Vec<SchemaItem>) -> TypeId {
 }
 
 fn map(db: &mut Database, packs: &[TypeId], pattern: TypeId) -> TypeId {
-    intern(
-        db,
-        Type::Map {
-            packs: packs.iter().copied().collect(),
-            pattern,
-        },
+    intern(db, mapping(packs, pattern))
+}
+
+/// The schema of a mapped inclusion alone, `{...P}`
+fn mapping(packs: &[TypeId], pattern: TypeId) -> Type {
+    Type::Schema(
+        vec![SchemaItem {
+            multiplicity: Multiplicity::Required,
+            element: Element::Map(Mapping {
+                packs: packs.iter().copied().collect(),
+                key: None,
+                value: pattern,
+            }),
+        }]
+        .into(),
     )
 }
 
 fn int(db: &mut Database, value: i128) -> TypeId {
     intern(db, Type::Literal(Literal::Int(value)))
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_keyed_mapping_keys_each_item_by_its_key() {
+    let mut db = Database::new();
+    let [a, b] = ["a", "b"].map(|name| {
+        let name = db.intern_symbol(name);
+        intern(&mut db, Type::Literal(Literal::Sym(name)))
+    });
+    let [one, two] = [1, 2].map(|value| int(&mut db, value));
+    let keys = items(
+        &mut db,
+        vec![
+            item(Multiplicity::Required, Element::Positional(a)),
+            item(Multiplicity::Optional, Element::Positional(b)),
+        ],
+    );
+    let values = items(
+        &mut db,
+        vec![
+            item(Multiplicity::Required, Element::Positional(one)),
+            item(Multiplicity::Optional, Element::Positional(two)),
+        ],
+    );
+    // `...(K): V` over the packs zipped, each item keeping their multiplicity
+    let key = reference(&mut db, 0, 0, Kind::Type);
+    let value = reference(&mut db, 0, 1, Kind::Type);
+    let keyed = |packs: &[TypeId]| {
+        Type::Schema(
+            vec![item(
+                Multiplicity::Required,
+                Element::Map(Mapping {
+                    packs: packs.iter().copied().collect(),
+                    key: Some(key),
+                    value,
+                }),
+            )]
+            .into(),
+        )
+    };
+    let expected = items(
+        &mut db,
+        vec![
+            item(
+                Multiplicity::Required,
+                Element::Keyed { key: a, value: one },
+            ),
+            item(
+                Multiplicity::Optional,
+                Element::Keyed { key: b, value: two },
+            ),
+        ],
+    );
+    assert_eq!(intern(&mut db, keyed(&[keys, values])), expected);
+    // The identity's key is still mapped, so it isn't the pack
+    let pack = reference(&mut db, 0, 0, Kind::Schema);
+    let identity = Type::Schema(
+        vec![item(
+            Multiplicity::Required,
+            Element::Map(Mapping {
+                packs: vec![pack].into(),
+                key: Some(key),
+                value: key,
+            }),
+        )]
+        .into(),
+    );
+    let identity = intern(&mut db, identity);
+    assert_ne!(identity, pack);
+    assert!(db.mapping(identity).is_some());
+    // Items of a pack not yet known stay mapped beside the others
+    let rest = reference(&mut db, 0, 1, Kind::Schema);
+    let mixed = items(
+        &mut db,
+        vec![
+            item(Multiplicity::Required, Element::Positional(one)),
+            item(
+                Multiplicity::Required,
+                Element::Map(Mapping {
+                    packs: vec![rest].into(),
+                    key: Some(key),
+                    value: key,
+                }),
+            ),
+        ],
+    );
+    assert!(
+        matches!(db.ty(mixed), Type::Schema(items) if matches!(items[1].element, Element::Map(_)))
+    );
 }
 
 #[test]
@@ -2033,7 +2132,11 @@ fn a_mapping_over_a_known_pack_reduces_item_by_item() {
         ),
         (
             Multiplicity::Required,
-            Element::Include(map(&mut db, &[rest], pattern)),
+            Element::Map(Mapping {
+                packs: vec![rest].into(),
+                key: None,
+                value: pattern,
+            }),
         ),
     ];
     let expected = items(
@@ -2046,7 +2149,7 @@ fn a_mapping_over_a_known_pack_reduces_item_by_item() {
     assert_eq!(map(&mut db, &[pack], pattern), expected);
     // A pack not yet known keeps the mapping, which is a schema
     let mapped = map(&mut db, &[rest], pattern);
-    assert!(matches!(db.ty(mapped), Type::Map { .. }));
+    assert!(db.mapping(mapped).is_some());
     assert_eq!(db.kind(mapped), Kind::Schema);
     // The dynamic pack maps to the dynamic schema
     let unknown = db.unknown_schema();
@@ -2108,7 +2211,7 @@ fn several_packs_reduce_only_when_their_items_correspond() {
     let unknown = db.unknown_schema();
     for other in [short, optional, rekeyed, opaque, unknown] {
         let mapped = map(&mut db, &[left, other], pattern);
-        assert!(matches!(db.ty(mapped), Type::Map { .. }));
+        assert!(db.mapping(mapped).is_some());
     }
 }
 
@@ -2132,7 +2235,7 @@ fn the_identity_mapping_over_one_pack_is_the_pack() {
     // Over several packs, the others must still correspond to the first
     let other = reference(&mut db, 0, 1, Kind::Schema);
     let mapped = map(&mut db, &[pack, other], local);
-    assert!(matches!(db.ty(mapped), Type::Map { .. }));
+    assert!(db.mapping(mapped).is_some());
 }
 
 #[test]
@@ -2196,22 +2299,13 @@ fn a_mapping_has_packs_of_schemas_and_a_type_pattern() {
     let type_pack = reference(&mut db, 0, 0, Kind::Type);
     map(&mut db, &[schema_pack], local);
     assert_panics(|| {
-        db.intern(Type::Map {
-            packs: vec![].into(),
-            pattern: local,
-        });
+        db.intern(mapping(&[], local));
     });
     assert_panics(|| {
-        db.intern(Type::Map {
-            packs: vec![type_pack].into(),
-            pattern: local,
-        });
+        db.intern(mapping(&[type_pack], local));
     });
     assert_panics(|| {
-        db.intern(Type::Map {
-            packs: vec![schema_pack].into(),
-            pattern: schema_pack,
-        });
+        db.intern(mapping(&[schema_pack], schema_pack));
     });
 }
 

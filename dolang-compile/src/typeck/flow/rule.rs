@@ -1050,6 +1050,7 @@ fn atoms(
             Element::Positional(ty) => atoms.push((multiplicity, Atom::Positional(ty))),
             Element::Keyed { key, value } => atoms.push((multiplicity, Atom::Keyed(key, value))),
             Element::Include(schema) => self::atoms(db, schema, multiplicity, atoms),
+            Element::Map(_) => atoms.push((multiplicity, Atom::Unknown)),
         }
     }
 }
@@ -1084,7 +1085,7 @@ pub(super) fn passed_signature(
     let mut schema = Vec::with_capacity(items.len());
     for item in items.iter() {
         let rest = item.multiplicity == Multiplicity::Repeated
-            || matches!(item.element, Element::Include(_));
+            || matches!(item.element, Element::Include(_) | Element::Map(_));
         let passed = match rest {
             true => None,
             false => singles.next()?,
@@ -1096,7 +1097,7 @@ pub(super) fn passed_signature(
                 key,
                 value: fill(var),
             },
-            (Some(_), Element::Include(_)) => unreachable!("not a rest"),
+            (Some(_), Element::Include(_) | Element::Map(_)) => unreachable!("not a rest"),
         };
         schema.push(self::item(item.multiplicity, element));
     }
@@ -2110,7 +2111,7 @@ impl<'a> Flow<'a, '_> {
         let positional = match items.get(index)?.element {
             Element::Positional(_) => true,
             Element::Keyed { .. } => false,
-            Element::Include(_) => return None,
+            Element::Include(_) | Element::Map(_) => return None,
         };
         Some((positional, self.schema_item(schema, index)?))
     }
@@ -2945,7 +2946,7 @@ impl<'a> Flow<'a, '_> {
                     open = false;
                 }
                 (_, &Element::Positional(ty)) if open => params.positional.push(fixed(ty)),
-                (_, Element::Positional(_) | Element::Include(_)) => open = false,
+                (_, Element::Positional(_) | Element::Include(_) | Element::Map(_)) => open = false,
                 (_, &Element::Keyed { key, value }) => {
                     if let (&Type::Literal(Literal::Sym(key)), Some(value)) =
                         (self.db.ty(key), fixed(value))
@@ -4080,11 +4081,11 @@ impl<'a> Flow<'a, '_> {
                     key
                 }
                 Element::Keyed { key, .. } => key,
-                Element::Include(_) => return preview,
+                Element::Include(_) | Element::Map(_) => return preview,
             };
             let value = match source.element {
                 Element::Positional(value) | Element::Keyed { value, .. } => value,
-                Element::Include(_) => unreachable!("not an item"),
+                Element::Include(_) | Element::Map(_) => unreachable!("not an item"),
             };
             let value = self
                 .solver(&Gas::default())

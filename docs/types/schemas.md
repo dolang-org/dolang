@@ -72,6 +72,16 @@ def boxes[*Ts] *values @ ...Ts -> Tuple[...Box[Ts]]
 
 A type that names no schema is an error.
 
+A keyed inclusion `...(K): V` maps its key as well, and keys each item of the
+result by the key's type. Here `K` holds the arguments' keys, so calling
+`parse verbose: a count: b` makes `K` the symbols `:verbose:` and `:count:`.
+The bound `Sym` keeps each key a symbol, as a `...` rest and `Struct` require:
+
+```
+def parse[*K @ Sym, *V] ...specs @ {...(K): Spec[V]} -> Struct[...(K): V]
+  ...
+```
+
 ## Quantifiers
 
 A quantifier before an item says how many of the element the schema admits.

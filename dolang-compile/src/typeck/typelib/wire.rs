@@ -1217,7 +1217,7 @@ impl<'s, 'u> Encode<'s, 'u> {
                     quant: quant.map(self::quant),
                     ty: self.ty(ty),
                 },
-                TypeParam::Key { quant, key, ty } => WireParam::Key {
+                TypeParam::Key { quant, key, ty, .. } => WireParam::Key {
                     quant: quant.map(self::quant),
                     key: match key {
                         TypeKey::Sym(symbol) => Key::Sym(self.str(symbol.text)),
@@ -1842,6 +1842,7 @@ impl Decode<'_> {
                             Key::Type(ty) => TypeKey::Type(Box::new(self.ty(ty)?)),
                         },
                         ty: self.ty(*ty)?,
+                        mapping: Default::default(),
                     },
                     WireParam::AnyPos => TypeParam::AnyPos(INVALID_SPAN),
                     &WireParam::AnyKey(ty) => TypeParam::AnyKey(INVALID_SPAN, self.opt_ty(ty)?),

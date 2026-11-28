@@ -12,8 +12,8 @@ use std::{
 
 use super::{
     Argument, Binder, BinderOrigin, Binding, BoundRef, Database, DeclId, DeclKind, Element,
-    FieldAccess, Intrinsic, Kind, Literal, MemberKey, Multiplicity, Rest, Restriction, SchemaItem,
-    Type, TypeId, UnionMember, Variance,
+    FieldAccess, Intrinsic, Kind, Literal, Mapping, MemberKey, Multiplicity, Rest, Restriction,
+    SchemaItem, Type, TypeId, UnionMember, Variance,
 };
 
 /// What the environment a type is rendered in knows about it
@@ -286,7 +286,7 @@ impl Database {
         binders: &[String],
         names: &dyn Names,
     ) -> Option<String> {
-        if matches!(self.ty(ty), Type::Schema(_) | Type::Map { .. }) {
+        if matches!(self.ty(ty), Type::Schema(_)) {
             return None;
         }
         let renderer = Renderer::new(self, names, Style::Source);
@@ -583,6 +583,7 @@ impl<'a> Renderer<'a> {
                                     Element::Positional(ty) | Element::Include(ty) => {
                                         self.at(here, variance, ty, naming, &mut out)
                                     }
+                                    Element::Map(_) => unreachable!("a mapping is required"),
                                 }
                             }
                             _ => self.at(here, variance, *ty, naming, &mut out),
@@ -729,11 +730,6 @@ impl<'a> Renderer<'a> {
             Type::Quantified { binders, body } => {
                 self.position.set(here);
                 self.quantified(binders, *body, &[], naming, out)
-            }
-            Type::Map { packs, pattern } => {
-                out.push_str("{...");
-                self.pattern(packs, *pattern, naming, out);
-                out.push('}');
             }
             Type::Restricted {
                 schema,
@@ -949,9 +945,9 @@ impl<'a> Renderer<'a> {
     /// A schema expanded among type arguments: a mapping as its pattern
     fn expansion(&self, ty: TypeId, naming: Naming<'_>, out: &mut String) {
         out.push_str("...");
-        match self.db.ty(ty) {
-            Type::Map { packs, pattern } => self.pattern(packs, *pattern, naming, out),
-            _ => self.render_into(ty, naming, out),
+        match self.db.mapping(ty) {
+            Some(mapping) => self.pattern(mapping, naming, out),
+            None => self.render_into(ty, naming, out),
         }
     }
 
@@ -1004,10 +1000,11 @@ impl<'a> Renderer<'a> {
     }
 
     /// A mapping's pattern, as written: each item is named by its pack
-    fn pattern(&self, packs: &[TypeId], pattern: TypeId, naming: Naming<'_>, out: &mut String) {
+    fn pattern(&self, mapping: &Mapping, naming: Naming<'_>, out: &mut String) {
         let group = Group {
             depth: naming.depth + 1,
-            names: packs
+            names: mapping
+                .packs
                 .iter()
                 .map(|&pack| {
                     let mut out = String::new();
@@ -1017,7 +1014,13 @@ impl<'a> Renderer<'a> {
                 .collect(),
             outer: naming.groups,
         };
-        self.render_into(pattern, naming.within(&group), out);
+        let naming = naming.within(&group);
+        if let Some(key) = mapping.key {
+            out.push('(');
+            self.render_into(key, naming, out);
+            out.push_str("): ");
+        }
+        self.render_into(mapping.value, naming, out);
     }
 
     /// The items of a schema, or what stands for one, in a list keyed by `keys`,
@@ -1151,10 +1154,14 @@ impl<'a> Renderer<'a> {
             }
             Element::Include(ty) => {
                 out.push_str("...");
-                match db.ty(ty) {
-                    Type::Map { packs, pattern } => self.pattern(packs, *pattern, naming, out),
-                    _ => self.at(position, co, ty, naming, out),
+                match db.mapping(ty) {
+                    Some(mapping) => self.pattern(mapping, naming, out),
+                    None => self.at(position, co, ty, naming, out),
                 }
+            }
+            Element::Map(ref mapping) => {
+                out.push_str("...");
+                self.pattern(mapping, naming, out);
             }
         }
     }

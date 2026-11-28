@@ -116,3 +116,19 @@ pub def keyed -> Rec[...Box[Known]]
 pub def included[*Us] x @ Tuple[...Us]
   #     ^~~~~~~~: decl [Us, in -, out -] (m.Tuple[...Us], <in, >out) -> Unknown
   x
+
+# A keyed pattern maps its key too, keying each item by it
+pub def box[T] x @ T -> Box[T]
+  ...
+
+pub def unbox[*K @ Sym, *V] ...boxes @ {...(K): Box[V]} -> Rec[...(K): V]
+  #     ^~~~~: decl [K @ {*std.Sym}, V, in -, out -] (...(K): m.Box[V], <in, >out) -> m.Rec[...(K): V]
+  ...
+
+let unboxed = (unbox a: (box 1) b: (box "x"))
+#   ^~~~~~~: flow m.Rec[a: std.Int, b: std.Str]
+# warning: unused variable
+#   --> m.dol:LL:LL
+#    |
+# LL | let unboxed = (unbox a: (box 1) b: (box "x"))
+#    |     ^^^^^^^

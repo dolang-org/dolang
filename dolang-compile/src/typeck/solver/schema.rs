@@ -154,7 +154,7 @@ impl Solver<'_> {
                             && match item.element {
                                 Element::Positional(_) => true,
                                 Element::Keyed { key, .. } => self.db.literal(key).is_some(),
-                                Element::Include(_) => false,
+                                Element::Include(_) | Element::Map(_) => false,
                             }
                     }) =>
                 {
@@ -173,7 +173,7 @@ impl Solver<'_> {
                     (key, value)
                 }
                 Element::Keyed { key, value } => (key, value),
-                Element::Include(_) => unreachable!("a closed literal shape"),
+                Element::Include(_) | Element::Map(_) => unreachable!("a closed literal shape"),
             };
             for &bound in upper {
                 if matches!(self.db.ty(bound), Type::Unknown(_)) {
@@ -900,9 +900,10 @@ impl Solver<'_> {
         let Head::Structural(view) = self.head(mapping)? else {
             unreachable!("a mapping is structural")
         };
-        let Type::Map { packs, pattern } = self.db.ty(view.ty) else {
+        let Some(map) = self.db.mapping(view.ty) else {
             unreachable!("a mapping is a map")
         };
+        let packs = &map.packs;
         let count = packs.len() * collected.len();
         let environment = match self.inversion_of(obligation, var.lanes) {
             Some(environment) => environment,
@@ -923,15 +924,18 @@ impl Solver<'_> {
         }
         let variables: Vec<&[Term]> = variables.chunks(packs.len().max(1)).collect();
         for (collected, own) in collected.iter().zip(&variables) {
-            let fits = self.view(
-                *pattern,
-                self.intern_environment(view.environment, own.to_vec()),
-            );
+            let environment = self.intern_environment(view.environment, own.to_vec());
+            let fits = self.view(map.value, environment);
             match *collected {
                 Collected::Atom(atom) => {
                     self.derive(obligation, atom.ty, fits, Step::Item(atom.item));
                 }
+                // A keyed pattern's key decides its packs' items too
                 Collected::Keyed(atom) => {
+                    if let Some(key) = map.key {
+                        let key = self.view(key, environment);
+                        self.derive(obligation, atom.key, key, Step::Key(atom.item));
+                    }
                     self.derive(obligation, atom.value, fits, Step::Item(atom.item));
                 }
                 Collected::Unknown(_) => {}
@@ -946,6 +950,12 @@ impl Solver<'_> {
                     Collected::Atom(atom) => Collected::Atom(Atom {
                         ty: own[index],
                         ..atom
+                    }),
+                    // A keyed pattern's packs are positional
+                    Collected::Keyed(atom) if map.key.is_some() => Collected::Atom(Atom {
+                        multiplicity: atom.multiplicity,
+                        ty: own[index],
+                        item: atom.item,
                     }),
                     Collected::Keyed(atom) => Collected::Keyed(KeyedAtom {
                         value: own[index],
@@ -1078,7 +1088,7 @@ impl Solver<'_> {
             let admitted = match item.element {
                 Element::Positional(_) => positional.is_some(),
                 Element::Keyed { .. } => keyed.is_some(),
-                Element::Include(_) => true,
+                Element::Include(_) | Element::Map(_) => true,
             };
             if !admitted {
                 return Err(Issue::Contradiction(Contradiction::Excess(index)));
@@ -1095,11 +1105,12 @@ impl Solver<'_> {
                 }
                 // A mapping's items fit one by one, since it would relate as a
                 // schema including it, which is this one
-                (&Element::Include(schema), _, _)
-                    if let Head::Structural(view) = self.head(av.child(schema))?
-                        && let Type::Map { packs, .. } = self.db.ty(view.ty) =>
+                (Element::Include(_) | Element::Map(_), _, _)
+                    if let Some(view) = self.mapped(av, &item.element)?
+                        && let Some(mapping) = self.db.mapping(view.ty) =>
                 {
                     let term = Term::View(view);
+                    let packs = &mapping.packs;
                     // Where the expected side takes any value, only the lanes the
                     // mapping occupies and the keys it keeps from its packs
                     // matter, not whether its pattern keeps the order of its
@@ -1108,15 +1119,7 @@ impl Solver<'_> {
                         Ok(matches!(self.head(term)?, Head::Structural(view)
                             if view.ty == self.db.top() || matches!(self.db.ty(view.ty), Type::Unknown(_))))
                     };
-                    let mut lanes = None;
-                    for &pack in packs.iter() {
-                        let pack = self.lanes(view.child(pack), 1)?;
-                        lanes = Some(match lanes {
-                            Some(seen) if seen != pack => Rest::All,
-                            _ => pack,
-                        });
-                    }
-                    let lanes = lanes.expect("a mapping has a pack");
+                    let lanes = self.mapping_lanes(view, mapping)?;
                     let takes_positional = match (lanes, positional) {
                         (Rest::Keyed, _) => true,
                         (_, Some(p)) => any(bv.child(p))?,
@@ -1128,7 +1131,23 @@ impl Solver<'_> {
                         (_, None) => false,
                     };
                     if takes_positional && takes_keyed {
-                        if let (Rest::All | Rest::Keyed, Some((k, _))) = (lanes, keyed) {
+                        // A keyed pattern's keys are its key over its packs' items
+                        if let (Some(key), Some((k, _))) = (mapping.key, keyed) {
+                            let keys = self.db.mapped(Mapping {
+                                packs: packs.clone(),
+                                key: None,
+                                value: key,
+                            });
+                            let keys = view.child(keys);
+                            let domain = self.db.intern(Type::Schema(
+                                vec![SchemaItem {
+                                    multiplicity: Multiplicity::Repeated,
+                                    element: Element::Positional(k),
+                                }]
+                                .into(),
+                            ));
+                            self.derive(obligation, keys, bv.child(domain), Step::Key(index));
+                        } else if let (Rest::All | Rest::Keyed, Some((k, _))) = (lanes, keyed) {
                             let top = self.db.top();
                             let keys = self.db.intern(Type::Schema(
                                 vec![
@@ -1178,6 +1197,7 @@ impl Solver<'_> {
                 (&Element::Include(schema), _, _) => {
                     self.derive(obligation, av.child(schema), expected, Step::Item(index));
                 }
+                (Element::Map(_), _, _) => unreachable!("a mapping is one"),
                 _ => unreachable!(),
             }
         }
@@ -1193,19 +1213,28 @@ impl Solver<'_> {
         items: &[SchemaItem],
         shape: &mut Shape,
     ) -> Result<(), Issue> {
+        // The schema an item includes, a mapping's being the schema of it alone
+        let included = |item: &SchemaItem| match item.element {
+            Element::Include(schema) => Some(schema),
+            Element::Map(ref mapping) => Some(self.db.mapped(mapping.clone())),
+            _ => None,
+        };
         // Whether an item may take positional items
         let positional = |item: &SchemaItem| -> Result<bool, Issue> {
             Ok(match item.element {
                 Element::Positional(_) => true,
                 Element::Keyed { .. } => false,
-                Element::Include(schema) => self.lanes(view.child(schema), 1)? != Rest::Keyed,
+                Element::Include(_) | Element::Map(_) => {
+                    let schema = included(item).expect("an inclusion");
+                    self.lanes(view.child(schema), 1)? != Rest::Keyed
+                }
             })
         };
         for (index, item) in items.iter().enumerate() {
-            if let (Multiplicity::Required, Element::Include(schema)) =
-                (item.multiplicity, &item.element)
+            if item.multiplicity == Multiplicity::Required
+                && let Some(schema) = included(item)
             {
-                let term = view.child(*schema);
+                let term = view.child(schema);
                 let mut inner = Shape::default();
                 self.include(term, Multiplicity::Required, index, None, &mut inner, 1)?;
                 let lanes = match (!inner.positional.is_empty(), !inner.keyed.is_empty()) {
@@ -1287,6 +1316,14 @@ impl Solver<'_> {
                         shape,
                         depth + 1,
                     )?;
+                }
+                Element::Map(ref mapping) if multiplicity == Multiplicity::Required => {
+                    self.include_map(view, mapping, index, keep, shape, depth + 1)?;
+                }
+                Element::Map(_) => {
+                    return Err(
+                        Residual::Unsupported("an optional or repeated included mapping").into(),
+                    );
                 }
             }
         }
@@ -1373,12 +1410,6 @@ impl Solver<'_> {
                 let rigid = self.closed(view.ty);
                 self.include_rigid(rigid, bound, multiplicity, item, keep, shape, depth)
             }
-            Type::Map { packs, pattern } if multiplicity == Multiplicity::Required => {
-                self.include_map(view, packs, *pattern, item, keep, shape, depth)
-            }
-            Type::Map { .. } => {
-                Err(Residual::Unsupported("an optional or repeated included mapping").into())
-            }
             // A repeated schema interning didn't reduce may stand for several
             // counts, so it's opaque as a rigid is: on the actual side, one
             // without a counterpart stands for any count, and on the expected
@@ -1399,19 +1430,18 @@ impl Solver<'_> {
     /// corresponding items of its packs as its group, item by item. Over a
     /// single pack, the dynamic schema stays dynamic, and an opaque rigid or
     /// skolem becomes the mapping over it alone.
-    #[expect(clippy::too_many_arguments, reason = "an inclusion's parts")]
     fn include_map(
         &self,
         view: TypeView,
-        packs: &[TypeId],
-        pattern: TypeId,
+        mapping: &Mapping,
         item: usize,
         keep: Option<&FxHashSet<Term>>,
         shape: &mut Shape,
         depth: usize,
     ) -> Result<(), Issue> {
+        let packs = &mapping.packs;
         let mut flattened = Vec::new();
-        for &pack in packs {
+        for &pack in packs.iter() {
             let mut inner = Shape::default();
             self.include(
                 view.child(pack),
@@ -1423,32 +1453,58 @@ impl Solver<'_> {
             )?;
             flattened.push(inner);
         }
-        let mapped =
-            |items: Vec<Term>| self.view(pattern, self.intern_environment(view.environment, items));
+        let mapped = |pattern: TypeId, items: Vec<Term>| {
+            self.view(pattern, self.intern_environment(view.environment, items))
+        };
+        // The pattern's item over the packs' items, keyed by its own key where it
+        // has one, and otherwise by theirs
+        let push = |shape: &mut Shape, multiplicity, key: Option<Term>, items: Vec<Term>| {
+            let value = mapped(mapping.value, items.clone());
+            match (mapping.key, key) {
+                (Some(pattern), _) => shape.keyed.push(KeyedAtom {
+                    multiplicity,
+                    key: mapped(pattern, items),
+                    value,
+                    item,
+                }),
+                (None, Some(key)) => shape.keyed.push(KeyedAtom {
+                    multiplicity,
+                    key,
+                    value,
+                    item,
+                }),
+                (None, None) => shape.positional.push(Slot::Atom(Atom {
+                    multiplicity,
+                    ty: value,
+                    item,
+                })),
+            }
+        };
+        let lanes = |lanes| match mapping.key {
+            Some(_) => Rest::Keyed,
+            None => lanes,
+        };
         if let [inner] = &flattened[..] {
             for slot in &inner.positional {
                 match *slot {
-                    Slot::Atom(atom) => shape.positional.push(Slot::Atom(Atom {
-                        ty: mapped(vec![atom.ty]),
-                        ..atom
-                    })),
+                    Slot::Atom(atom) => push(shape, atom.multiplicity, None, vec![atom.ty]),
                     Slot::Opaque(index) => {
                         let opaque = inner.opaque[index];
                         let opacity = match opaque.opacity {
                             Opacity::Unknown => Opacity::Unknown,
                             Opacity::Infer(id) => {
-                                Opacity::Mapped(self.mapping(view, pattern, &[Term::Infer(id)]))
+                                Opacity::Mapped(self.mapping(view, mapping, &[Term::Infer(id)]))
                             }
                             // Its pack is decided once the inner one is
                             Opacity::Mapped(_) => return Err(Residual::Inference.into()),
                             Opacity::Rest(_) => unreachable!("only a parameter list has a rest"),
                             Opacity::Rigid(rigid) => {
-                                let mapping = self.mapping(view, pattern, &[rigid]);
-                                if keep.is_some_and(|keep| !keep.contains(&mapping)) {
+                                let term = self.mapping(view, mapping, &[rigid]);
+                                if keep.is_some_and(|keep| !keep.contains(&term)) {
                                     // Standing for the mapping over its bound
                                     // keeps order only if the pattern does
                                     if matches!(
-                                        self.db.slot_variance(pattern, 0),
+                                        self.db.pattern_variance(mapping, 0),
                                         Some(Variance::Invariant | Variance::Contravariant)
                                     ) {
                                         return Err(Residual::Unsupported(
@@ -1457,9 +1513,9 @@ impl Solver<'_> {
                                         .into());
                                     }
                                     let bound = self.opaque_bound(rigid)?;
-                                    let mapping = self.mapping(view, pattern, &[bound]);
+                                    let term = self.mapping(view, mapping, &[bound]);
                                     self.include(
-                                        mapping,
+                                        term,
                                         Multiplicity::Required,
                                         item,
                                         keep,
@@ -1468,19 +1524,20 @@ impl Solver<'_> {
                                     )?;
                                     continue;
                                 }
-                                Opacity::Rigid(mapping)
+                                Opacity::Rigid(term)
                             }
                         };
                         shape.positional.push(Slot::Opaque(shape.opaque.len()));
-                        shape.opaque.push(Opaque { opacity, ..opaque });
+                        shape.opaque.push(Opaque {
+                            opacity,
+                            lanes: lanes(opaque.lanes),
+                            ..opaque
+                        });
                     }
                 }
             }
             for atom in &inner.keyed {
-                shape.keyed.push(KeyedAtom {
-                    value: mapped(vec![atom.value]),
-                    ..*atom
-                });
+                push(shape, atom.multiplicity, Some(atom.key), vec![atom.value]);
             }
             return Ok(());
         }
@@ -1489,24 +1546,69 @@ impl Solver<'_> {
         let opaques = || flattened.iter().flat_map(|inner| &inner.opaque);
         let inferred = |o: &Opaque| matches!(o.opacity, Opacity::Infer(_) | Opacity::Mapped(_));
         if opaques().next().is_some() && opaques().all(inferred) {
-            let mut lanes = None;
+            let mut found = None;
             for o in opaques().filter(|o| matches!(o.opacity, Opacity::Infer(_))) {
-                lanes = Some(match lanes {
+                found = Some(match found {
                     Some(seen) if seen != o.lanes => Rest::All,
                     _ => o.lanes,
                 });
             }
-            let Some(lanes) = lanes else {
+            let Some(found) = found else {
                 return Err(Residual::Inference.into());
             };
             let packs: Vec<Term> = packs.iter().map(|&pack| view.child(pack)).collect();
             shape.positional.push(Slot::Opaque(shape.opaque.len()));
             shape.opaque.push(Opaque {
-                opacity: Opacity::Mapped(self.mapping(view, pattern, &packs)),
-                lanes,
+                opacity: Opacity::Mapped(self.mapping(view, mapping, &packs)),
+                lanes: lanes(found),
                 item,
             });
             return Ok(());
+        }
+        // Packs some of which are rigids or skolems map as their bounds do,
+        // where `keep` leaves the mapping out, as a single pack does
+        if let Some(keep) = keep
+            && opaques().any(|o| matches!(o.opacity, Opacity::Rigid(_)))
+        {
+            let terms: Vec<Term> = packs.iter().map(|&pack| view.child(pack)).collect();
+            if !keep.contains(&self.mapping(view, mapping, &terms)) {
+                let mut bounds = Vec::with_capacity(terms.len());
+                for (index, (inner, term)) in flattened.iter().zip(terms).enumerate() {
+                    if inner.opaque.is_empty() {
+                        bounds.push(term);
+                        continue;
+                    }
+                    let (Some((rigid, _)), [opaque]) = (self.sole(inner), &inner.opaque[..]) else {
+                        return Err(Residual::Unsupported(
+                            "a mapping over a pack with a rigid among other items",
+                        )
+                        .into());
+                    };
+                    if !matches!(opaque.opacity, Opacity::Rigid(_)) {
+                        return Err(Residual::Inference.into());
+                    }
+                    let index = u16::try_from(index).expect("a mapping's packs fit a group");
+                    if matches!(
+                        self.db.pattern_variance(mapping, index),
+                        Some(Variance::Invariant | Variance::Contravariant)
+                    ) {
+                        return Err(Residual::Unsupported(
+                            "a mapping over a rigid that its pattern doesn't preserve the order of",
+                        )
+                        .into());
+                    }
+                    bounds.push(self.opaque_bound(rigid)?);
+                }
+                let term = self.mapping(view, mapping, &bounds);
+                return self.include(
+                    term,
+                    Multiplicity::Required,
+                    item,
+                    Some(keep),
+                    shape,
+                    depth + 1,
+                );
+            }
         }
         if opaques().next().is_some() {
             return Err(Residual::Unsupported("a mapping over several packs not all known").into());
@@ -1532,10 +1634,8 @@ impl Solver<'_> {
             {
                 return Err(Issue::Contradiction(Contradiction::MappedPacks));
             }
-            shape.positional.push(Slot::Atom(Atom {
-                ty: mapped(atoms.iter().map(|atom| atom.ty).collect()),
-                ..atoms[0]
-            }));
+            let items = atoms.iter().map(|atom| atom.ty).collect();
+            push(shape, atoms[0].multiplicity, None, items);
         }
         for index in 0..first.keyed.len() {
             let atoms: Vec<KeyedAtom> = flattened.iter().map(|inner| inner.keyed[index]).collect();
@@ -1547,18 +1647,16 @@ impl Solver<'_> {
                     return Err(Residual::Unsupported("mapped packs whose keys may differ").into());
                 }
             }
-            shape.keyed.push(KeyedAtom {
-                value: mapped(atoms.iter().map(|atom| atom.value).collect()),
-                ..atoms[0]
-            });
+            let items = atoms.iter().map(|atom| atom.value).collect();
+            push(shape, atoms[0].multiplicity, Some(atoms[0].key), items);
         }
         Ok(())
     }
 
-    /// A mapping of `pattern`, viewed in `view`'s environment, over `packs`
-    /// alone, closed where it can be so the same mapping on both sides of a
-    /// judgment is the same term
-    fn mapping(&self, view: TypeView, pattern: TypeId, packs: &[Term]) -> Term {
+    /// A mapping's pattern, viewed in `view`'s environment, over `packs` alone,
+    /// closed where it can be so the same mapping on both sides of a judgment is
+    /// the same term
+    fn mapping(&self, view: TypeView, mapping: &Mapping, packs: &[Term]) -> Term {
         let references: Vec<TypeId> = (0..packs.len())
             .map(|slot| {
                 self.db.intern(Type::Bound {
@@ -1568,13 +1666,15 @@ impl Solver<'_> {
             })
             .collect();
         // The packs' group is outside the pattern's own
-        let pattern = self
-            .db
-            .shift(pattern, 1, 1)
-            .expect("inserting a group removes none");
-        let map = self.db.intern(Type::Map {
+        let shift = |pattern| {
+            self.db
+                .shift(pattern, 1, 1)
+                .expect("inserting a group removes none")
+        };
+        let map = self.db.mapped(Mapping {
             packs: references.into(),
-            pattern,
+            key: mapping.key.map(shift),
+            value: shift(mapping.value),
         });
         let packs = packs
             .iter()
@@ -1613,11 +1713,10 @@ impl Solver<'_> {
         if !self.same_pattern(Term::View(a), Term::View(b))? {
             return Ok(false);
         }
-        let (Type::Map { packs: xs, pattern }, Type::Map { packs: ys, .. }) =
-            (self.db.ty(a.ty), self.db.ty(b.ty))
-        else {
+        let (Some(x), Some(y)) = (self.db.mapping(a.ty), self.db.mapping(b.ty)) else {
             unreachable!("both are mappings")
         };
+        let (xs, ys) = (&x.packs, &y.packs);
         let mut exposed = true;
         for pack in xs
             .iter()
@@ -1625,7 +1724,8 @@ impl Solver<'_> {
             .chain(ys.iter().map(|&y| b.child(y)))
         {
             exposed = matches!(self.head(pack)?,
-                Head::Structural(view) if matches!(self.db.ty(view.ty), Type::Schema(_)));
+                Head::Structural(view) if matches!(self.db.ty(view.ty), Type::Schema(_))
+                    && self.db.mapping(view.ty).is_none());
             if !exposed {
                 break;
             }
@@ -1634,7 +1734,7 @@ impl Solver<'_> {
         let variances: Option<Vec<_>> = (0..xs.len())
             .map(|index| {
                 let index = u16::try_from(index).expect("a mapping's packs fit a group");
-                self.db.slot_variance(*pattern, index)
+                self.db.pattern_variance(x, index)
             })
             .collect();
         let (false, Some(variances)) = (exposed, variances) else {
@@ -1690,6 +1790,40 @@ impl Solver<'_> {
     }
 
     /// Which lanes the schemas below a bound can occupy
+    /// The schema of just the mapping an item is, `{...P}` viewed in `view`'s
+    /// environment, if it's one: a mapped inclusion, or the inclusion of such a
+    /// schema
+    fn mapped(&self, view: TypeView, element: &Element) -> Result<Option<TypeView>, Issue> {
+        Ok(match *element {
+            Element::Map(ref mapping) => Some(TypeView {
+                ty: self.db.mapped(mapping.clone()),
+                ..view
+            }),
+            Element::Include(schema) => match self.head(view.child(schema))? {
+                Head::Structural(view) if self.db.mapping(view.ty).is_some() => Some(view),
+                _ => None,
+            },
+            _ => None,
+        })
+    }
+
+    /// The lanes a mapping's items are in: keyed for a keyed pattern, and
+    /// otherwise its packs'
+    fn mapping_lanes(&self, view: TypeView, mapping: &Mapping) -> Result<Rest, Issue> {
+        if mapping.key.is_some() {
+            return Ok(Rest::Keyed);
+        }
+        let mut lanes = None;
+        for &pack in mapping.packs.iter() {
+            let pack = self.lanes(view.child(pack), 1)?;
+            lanes = Some(match lanes {
+                Some(seen) if seen != pack => Rest::All,
+                _ => pack,
+            });
+        }
+        Ok(lanes.expect("a mapping has a pack"))
+    }
+
     fn lanes(&self, bound: Term, depth: usize) -> Result<Rest, Issue> {
         let mut shape = Shape::default();
         self.include(bound, Multiplicity::Required, 0, None, &mut shape, depth)?;
@@ -1726,9 +1860,7 @@ impl Solver<'_> {
         }
         match only.opacity {
             Opacity::Infer(id) => Some((Term::Infer(id), only.item)),
-            Opacity::Rigid(Term::View(view)) if matches!(self.db.ty(view.ty), Type::Map { .. }) => {
-                None
-            }
+            Opacity::Rigid(Term::View(view)) if self.db.mapping(view.ty).is_some() => None,
             Opacity::Rigid(rigid) => Some((rigid, only.item)),
             _ => None,
         }
@@ -2010,20 +2142,18 @@ impl Solver<'_> {
         let (Head::Structural(a), Head::Structural(b)) = (self.head(a)?, self.head(b)?) else {
             return Ok(false);
         };
-        let (
-            Type::Map { packs: xs, pattern },
-            Type::Map {
-                packs: ys,
-                pattern: other,
-            },
-        ) = (self.db.ty(a.ty), self.db.ty(b.ty))
-        else {
+        let (Some(x), Some(y)) = (self.db.mapping(a.ty), self.db.mapping(b.ty)) else {
             return Ok(false);
         };
-        Ok(
-            xs.len() == ys.len()
-                && self.same_scoped(a.child(*pattern), 1, b.child(*other), 1, 0)?,
-        )
+        if x.packs.len() != y.packs.len() || x.key.is_some() != y.key.is_some() {
+            return Ok(false);
+        }
+        if let (Some(xk), Some(yk)) = (x.key, y.key)
+            && !self.same_scoped(a.child(xk), 1, b.child(yk), 1, 0)?
+        {
+            return Ok(false);
+        }
+        Ok(self.same_scoped(a.child(x.value), 1, b.child(y.value), 1, 0)?)
     }
 
     /// Pair a variable with a rigid or skolem across from it, each without a

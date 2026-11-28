@@ -521,7 +521,7 @@ impl<'db> Solver<'db> {
                     }
                     None => domain = true,
                 },
-                Element::Include(_) => return true,
+                Element::Include(_) | Element::Map(_) => return true,
             }
         }
         (domain || keys.is_empty())
