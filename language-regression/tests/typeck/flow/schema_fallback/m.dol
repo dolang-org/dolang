@@ -139,20 +139,4 @@ do
   let _a = u.a
   #   ^~: flow std.Int | std.Str
   let _ = v.a
-  # error: `lib.Plain[{b: std.Str}]` in `lib.Named[{a: std.Int}] | lib.Plain[{b: std.Str}]` has no member `a`
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |   let _ = v.a
-  #    |           ^^^
-  #    |
-  #    = note: `(get)`: expected `:b:`, found `:a:`
-  #    = note: `:a:` does not fit `:b:`
   v.a = 1
-  # error: `lib.Plain[{b: std.Str}]` in `lib.Named[{a: std.Int}] | lib.Plain[{b: std.Str}]` has no member `a`
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |   v.a = 1
-  #    |   ^^^^^^^
-  #    |
-  #    = note: `(set)`: expected `:b:`, found `:a:`
-  #    = note: `:a:` does not fit `:b:`

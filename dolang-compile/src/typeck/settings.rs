@@ -16,6 +16,7 @@ bitflags::bitflags! {
         const REPORT_GAPS = 1 << 3;
         const IRREFUTABLE_PATTERNS = 1 << 4;
         const CLASSED_CATCH = 1 << 5;
+        const ALL_ALTERNATIVES = 1 << 6;
     }
 }
 
@@ -98,13 +99,19 @@ impl Settings {
     pub(crate) fn classed_catch(&self) -> bool {
         self.flags.contains(Flags::CLASSED_CATCH)
     }
+
+    /// Whether an operation on a union must hold for every alternative, rather
+    /// than for one, with the others dropped from what it gives
+    pub(crate) fn all_alternatives(&self) -> bool {
+        self.flags.contains(Flags::ALL_ALTERNATIVES)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn all(settings: &Settings) -> [bool; 6] {
+    fn all(settings: &Settings) -> [bool; 7] {
         [
             settings.sound_omissions(),
             settings.require_annotations(),
@@ -112,13 +119,14 @@ mod tests {
             settings.report_gaps(),
             settings.irrefutable_patterns(),
             settings.classed_catch(),
+            settings.all_alternatives(),
         ]
     }
 
     #[test]
     fn presets() {
-        assert_eq!(all(&Settings::preset(true)), [true; 6]);
-        assert_eq!(all(&Settings::preset(false)), [false; 6]);
+        assert_eq!(all(&Settings::preset(true)), [true; 7]);
+        assert_eq!(all(&Settings::preset(false)), [false; 7]);
         assert_eq!(STRICT, Settings::strict());
         assert_eq!(GRADUAL, Settings::gradual());
     }
@@ -128,7 +136,7 @@ mod tests {
         for sound in [false, true] {
             let settings = Settings::from_signature(sound);
             assert_eq!(settings.sound_omissions(), sound);
-            assert_eq!(all(&settings)[1..], [false; 5]);
+            assert_eq!(all(&settings)[1..], [false; 6]);
         }
     }
 }

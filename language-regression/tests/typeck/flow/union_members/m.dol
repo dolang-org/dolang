@@ -1,6 +1,7 @@
-# A use of a union's member is made of each alternative, all of which must have
-# it: an alternative without it is reported, and the others are still checked.
-# The use gives what its alternatives give.
+# A use of a union's member is made of each alternative. In a gradual unit, one
+# that fails is dropped, unreported, as long as another takes it: the use gives
+# what the others give. A use no alternative takes is reported. A strict unit's
+# are checked in `union_members_strict`.
 
 import json:
   - @DecodeValue
@@ -55,14 +56,11 @@ pub class Dir
   pub def (rdiv) self other @ Str -> Dir
     ...
 
-# Without narrowing, `nil` has none of `Int`'s members
+# `nil` has none of `Int`'s members, so it's dropped
 pub def optional v @ (Int | nil)
-  let _ = v.abs()
-  # error: `nil` in `nil | std.Int` has no member `abs`
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |   let _ = v.abs()
-  #    |           ^^^^^^^
+  let b = v.abs()
+  let _ = b
+  #       ^: flow std.Int
   if v
     let a = v.abs()
     let _ = a
@@ -92,30 +90,34 @@ pub def reads p @ (Cat | Dog)
   let _ = a
   #       ^: flow std.Int | std.Str
 
-# A write must fit every alternative's field
+# A write must fit some alternative's field
 pub def writes p @ (Cat | Dog)
   p.name = "Tom"
   p.lives = 3
-# error: expected `std.Str`, found `3`
+  p.lives = :many:
+# error: expected `std.Int`, found `:many:`
 #   --> m.dol:LL:LL
 #    |
-# LL |   p.lives = 3
-#    |             ^
+# LL |   p.lives = :many:
+#    |             ^^^^^^
+# error: expected `std.Str`, found `:many:`
+#   --> m.dol:LL:LL
+#    |
+# LL |   p.lives = :many:
+#    |             ^^^^^^
 
-# A missing member is reported for the alternative without it
+# An alternative without the member gives nothing
 pub def missing p @ (Cat | Rock)
-  let _ = p.speak()
-  # error: `m.Rock` in `m.Cat | m.Rock` has no member `speak`
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |   let _ = p.speak()
-  #    |           ^^^^^^^^^
+  let s = p.speak()
+  let _ = s
+  #       ^: flow std.Str
   let _ = p.name
-# error: `m.Rock` in `m.Cat | m.Rock` has no member `name`
+  let _ = p.absent
+# error: `m.Cat` and `m.Rock` in `m.Cat | m.Rock` have no member `absent`
 #   --> m.dol:LL:LL
 #    |
-# LL |   let _ = p.name
-#    |           ^^^^^^
+# LL |   let _ = p.absent
+#    |           ^^^^^^^^
 
 # Operators dispatch on each alternative of the left operand
 pub def operators p @ (Cat | Dog) n @ (Int | Float)
@@ -141,37 +143,35 @@ pub def reflected x @ (Dir | Str) d @ Dir
 # Indexing calls each alternative's `(index)`
 pub def indexed p @ (Cat | Dog) a @ (Array[Int] | Array[Str])
   let _ = p[0]
-  # error: `m.Cat` in `m.Cat | m.Dog` has no member `(index)`
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |   let _ = p[0]
-  #    |           ^^^^
   let c = a[0]
   let _ = c
   #       ^: flow std.Int | std.Str
 
-# A union alias's alternatives are its union's
+# A union alias's alternatives are its union's: decoded JSON is indexed
+# without a type test at each level
 pub def decoded d @ DecodeValue
-  let _ = d["key"]
-  # error: no overload of `(index)` accepts these arguments
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |   let _ = d["key"]
-  #    |           ^^^^^^^^
-  #    |
-  #    = note: `@[K] (std.Array[json.DecodeValue], K) -> std.IndexItem[{*json.DecodeValue}, K]`: expected `std.Int`, found `"key"`
-  #    = note: `(std.Array[json.DecodeValue], std.Range[std.Int]) -> std.Array[json.DecodeValue]`: expected `std.Range[std.Int]`, found `"key"`
-  # error: expected `std.Range[std.Int]`, found `"key"`
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |   let _ = d["key"]
-  #    |             ^^^^^
-  # error: `nil`, `std.Bool`, `std.Float` and `std.Int` in `json.DecodeValue` have no member `(index)`
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |   let _ = d["key"]
-  #    |           ^^^^^^^^
+  let e = d["a"]["b"]
+  let _ = e
+  #       ^: flow json.DecodeValue
+  let n = d.len
+  let _ = n
+  #       ^: flow std.Int
   if (type(d, Dict))
     let v = d["key"]
     let _ = v
     #       ^: flow json.DecodeValue
+
+pub def takes_str _s @ Str
+  ...
+
+# A union passed as an argument must still fit the parameter
+pub def passed d @ DecodeValue
+  takes_str $d
+# error: expected `std.Str`, found `json.DecodeValue`
+#   --> m.dol:LL:LL
+#    |
+# LL |   takes_str $d
+#    |              ^
+#    |
+#    = note: `nil` does not fit `std.Str`
+

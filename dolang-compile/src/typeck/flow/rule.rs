@@ -56,9 +56,10 @@ use crate::{
         },
         elab::Designated,
         solver::{
-            Call as SolverCall, CallArgument, ConstraintId, Contradiction, Gas, InferVarId, Issue,
-            Node, ObligationId, Origin, OriginKind, Outcome, PatternShape, Provenance, Reason,
-            Relation, Residual, Site, Solver, Status, Step as Derivation, Term, Unpacked,
+            Call as SolverCall, CallArgument, ConstraintId, Contradicted, Contradiction, Gas,
+            InferVarId, Issue, Node, ObligationId, Origin, OriginKind, Outcome, PatternShape,
+            Provenance, Reason, Relation, Residual, Site, Solver, Status, Step as Derivation, Term,
+            Unpacked,
         },
         r#type::{
             Argument, BoundRef, Database, DeclId, Element, Function, Intrinsic, Kind, Literal,
@@ -66,6 +67,31 @@ use crate::{
         },
     },
 };
+
+/// What a rule is blamed for of `outcome`, a contradiction it diagnoses: its
+/// causes, if any remain. What derives from what's expected of the rule's
+/// result is left to whatever expects it, and what derives from what's
+/// expected of an argument held back, to the argument.
+fn blamed(
+    solver: &Solver<'_>,
+    outcome: &Outcome,
+    apart: &FxHashSet<ObligationId>,
+    isolated: &FxHashMap<ObligationId, Vec<ObligationId>>,
+) -> Option<Vec<Contradicted>> {
+    let seeds = isolated.get(&root(outcome)).into_iter().flatten();
+    let mut seeded = FxHashSet::default();
+    for &seed in seeds {
+        seeded.extend(solver.derived(seed));
+    }
+    let mut causes = solver.explain(outcome).to_vec();
+    let all = causes.len();
+    causes.retain(|cause| {
+        cause.path.last().is_none_or(|node| {
+            !apart.contains(&node.obligation) && !seeded.contains(&node.obligation)
+        })
+    });
+    (all == 0 || !causes.is_empty()).then_some(causes)
+}
 
 /// Where a constraint's actual side comes from, with nothing said of its
 /// expected side
@@ -1411,6 +1437,17 @@ impl<'a> Flow<'a, '_> {
         if self.observing() && self.exhausted.contains(&span) {
             self.undecided(span, Residual::Exhausted);
         }
+        // A rule blamed for a contradiction fails the alternative of a union
+        // it checks a use of, where only one needs to hold
+        if self.trying > 0
+            && run.outcomes.iter().any(|outcome| {
+                outcome.status == Status::Contradicted
+                    && diagnosed(&outcome.provenance).is_some()
+                    && blamed(&run.solver, outcome, &apart, &run.isolated).is_some()
+            })
+        {
+            self.failures += 1;
+        }
         let Run {
             mut solver,
             results,
@@ -1502,24 +1539,9 @@ impl<'a> Flow<'a, '_> {
                     self.settle_unresolved(unsettled);
                 }
                 (kind, Status::Contradicted) => {
-                    // What derives from what's expected of the rule's result is
-                    // left to whatever expects it, and what derives from what's
-                    // expected of an argument held back, to the argument
-                    let seeds = isolated.get(&root(outcome)).into_iter().flatten();
-                    let mut seeded = FxHashSet::default();
-                    for &seed in seeds {
-                        seeded.extend(solver.derived(seed));
-                    }
-                    let mut causes = solver.explain(outcome).to_vec();
-                    let all = causes.len();
-                    causes.retain(|cause| {
-                        cause.path.last().is_none_or(|node| {
-                            !apart.contains(&node.obligation) && !seeded.contains(&node.obligation)
-                        })
-                    });
-                    if all > 0 && causes.is_empty() {
+                    let Some(causes) = blamed(solver, outcome, apart, isolated) else {
                         continue;
-                    }
+                    };
                     let relation = solver.relation(root(outcome));
                     // The callee, or the value that doesn't fit, as what's found
                     // of it if an argument held back in it is left unsolved
@@ -2182,16 +2204,13 @@ impl<'a> Flow<'a, '_> {
     ) -> Vec<CallTarget> {
         let mut alternatives = Vec::new();
         let mut targets = if self.expand(callee.0, &mut alternatives) {
-            alternatives
-                .into_iter()
-                .map(|alternative| match alternative {
-                    Some(ty) => self.call_target((ty, callee.1), span),
-                    None => {
-                        self.gap(span, "a projection in a union callee");
-                        self.call_target((self.db.unknown(), callee.1), span)
-                    }
-                })
-                .collect()
+            self.each_alternative(alternatives, |flow, alternative| match alternative {
+                Some(ty) => flow.call_target((ty, callee.1), span),
+                None => {
+                    flow.gap(span, "a projection in a union callee");
+                    flow.call_target((flow.db.unknown(), callee.1), span)
+                }
+            })
         } else {
             vec![self.call_target(callee, span)]
         };
@@ -2332,24 +2351,27 @@ impl<'a> Flow<'a, '_> {
         }
         // An alternative that never returns ends the path only if they all do
         let diverged = self.diverged;
-        let mut result = bottom;
-        for target in targets {
+        let given = self.each_alternative(targets, |flow, target| {
             received(&mut values, &target.receivers, bottom);
-            let callee = target.signature.callee(self.db).unwrap_or(unknown);
+            let callee = target.signature.callee(flow.db).unwrap_or(unknown);
             let call = Call {
                 callee: target.member.or(call.callee),
                 isolated: target.isolated,
                 ..call
             };
-            let given = self.finish_call(at, callee, &values, call);
+            let given = flow.finish_call(at, callee, &values, call);
             values.values.drain(..target.receivers.len());
             let given = target.gives(given, bottom);
             trace!(
                 "{}: alternative {} gives {}",
-                self.tables.locate(self.unit, call.span),
-                self.show(callee),
-                self.show(given)
+                flow.tables.locate(flow.unit, call.span),
+                flow.show(callee),
+                flow.show(given)
             );
+            given
+        });
+        let mut result = bottom;
+        for given in given {
             result = self.solver(&Gas::default()).lub(result, given);
         }
         if result != bottom {

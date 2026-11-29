@@ -680,6 +680,14 @@ struct Flow<'a, 'u> {
     iteratee: Option<Span>,
     /// Filled by the final pass, which leaves states alone
     results: Option<Results>,
+    /// How many uses flow has found invalid, in any pass: a missing member, a
+    /// misused one, or, while `trying`, a rule blamed for a contradiction. An
+    /// alternative of a union fails if it adds to it (see
+    /// [`Flow::each_alternative`]).
+    failures: usize,
+    /// How deeply alternatives of a union are being tried, each of which fails
+    /// if `failures` grows while it's used
+    trying: usize,
     /// Whether the final pass logs facts, for an analysis
     logging: bool,
     /// The running function's variables that may have escaped at the running
@@ -749,6 +757,8 @@ impl<'a, 'u> Flow<'a, 'u> {
             diverged: None,
             iteratee: None,
             results: None,
+            failures: 0,
+            trying: 0,
             logging: false,
             escaped: BitBox::default(),
             settling: None,

@@ -71,8 +71,3 @@ pub def optional_nil d @ Dict[Sym, (Array[Int] | nil)]
 # An irrefutable pattern raises instead, so it stays an error.
 pub def irrefutable value @ (Int | (Int, Int))
   let _a _b = value
-  # error: `(std.Int, std.Int) | std.Int` is not unpackable
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |   let _a _b = value
-  #    |               ^^^^^

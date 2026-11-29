@@ -2,8 +2,10 @@
 //! operators, calls through `(call)`, ranges and constructors. Each finds its
 //! member with the solver's lookup ([`Solver::member`]) and checks the use as the
 //! runtime makes it: as a call through the member, passing the receiver first to a
-//! method. A use of a union's member is made of each alternative, all of which
-//! must have it, and gives what they give. A receiver the lookup can't decide is
+//! method. A use of a union's member is made of each alternative, and gives
+//! what they give. A strict unit's alternatives must all take it; a gradual
+//! unit's need only one to, and the rest are dropped (see
+//! [`Flow::each_alternative`]). A receiver the lookup can't decide is
 //! an explicit residual. A call through an overloaded method is a call of its
 //! overloads as a whole, which the solver chooses among (see
 //! [`Type::Overloaded`]), and its value is those overloads, bound to the
@@ -415,6 +417,63 @@ impl Flow<'_, '_> {
         Some(alternatives)
     }
 
+    /// Make a use of each of a union's alternatives with `each`. A unit that
+    /// needs every alternative to take it keeps them all. Otherwise, the
+    /// alternatives whose use fails (see [`Flow::failures`]) are dropped, with
+    /// what they report, unless every one fails. What a dropped alternative
+    /// joined or changed of the state is kept: it only widens what's found.
+    pub(super) fn each_alternative<I, T>(
+        &mut self,
+        items: impl IntoIterator<Item = I>,
+        mut each: impl FnMut(&mut Self, I) -> T,
+    ) -> Vec<T> {
+        if self.settings().all_alternatives() {
+            return items.into_iter().map(|item| each(self, item)).collect();
+        }
+        let before = self.failures;
+        let mut tried = Vec::new();
+        self.trying += 1;
+        for item in items {
+            let saved = self.results.as_mut().map(mem::take);
+            let start = self.failures;
+            let value = each(self, item);
+            let failed = self.failures - start;
+            let own = saved.map(|saved| {
+                let results = self.results.as_mut().expect("still observing");
+                mem::replace(results, saved)
+            });
+            tried.push((value, failed, own));
+        }
+        self.trying -= 1;
+        let held = tried.iter().any(|&(_, failed, _)| failed == 0);
+        self.failures = before;
+        let mut kept = Vec::new();
+        for (value, failed, own) in tried {
+            if held && failed > 0 {
+                continue;
+            }
+            self.failures += failed;
+            if let Some(own) = own {
+                let Results {
+                    facts,
+                    problems,
+                    unresolved,
+                } = own;
+                if let Some(results) = &mut self.results {
+                    results.facts.extend(facts);
+                }
+                for problem in problems {
+                    self.missing_problem(problem);
+                }
+                for (span, residual) in unresolved {
+                    self.undecided(span, residual);
+                }
+            }
+            kept.push(value);
+        }
+        kept
+    }
+
     /// Add a union's alternatives to `alternatives`, as the solver exposes them
     /// (see [`Solver::closed_alternatives`]). Whether `ty` is a union.
     ///
@@ -453,6 +512,7 @@ impl Flow<'_, '_> {
         span: Span,
         reasons: Vec<String>,
     ) {
+        self.failures += 1;
         if !self.observing() {
             return;
         }
@@ -475,7 +535,26 @@ impl Flow<'_, '_> {
         let receiver = self.subject(receiver);
         let within = within.map(|union| self.subject(union));
         let name = self.member_name(member);
-        if within.is_some()
+        self.missing_problem(Problem::MissingMember {
+            span,
+            receivers: vec![receiver],
+            within,
+            name,
+            reasons,
+        });
+    }
+
+    /// Report a missing member. The alternatives of a union a use finds
+    /// without it are reported together, with every reason a fallback refused
+    /// its name.
+    fn missing_problem(&mut self, problem: Problem) {
+        if let Problem::MissingMember {
+            span,
+            receivers: ref found,
+            within: Some(ref within),
+            ref name,
+            reasons: ref refusals,
+        } = problem
             && let Some(results) = &mut self.results
             && let Some((receivers, refused)) =
                 results
@@ -485,35 +564,32 @@ impl Flow<'_, '_> {
                         Problem::MissingMember {
                             span: at,
                             receivers,
-                            within: union,
+                            within: Some(union),
                             name: missing,
                             reasons,
-                        } if (*at, &*union, &*missing) == (span, &within, &name) => {
+                        } if (*at, &*union, &*missing) == (span, within, name) => {
                             Some((receivers, reasons))
                         }
                         _ => None,
                     })
         {
-            if let Err(at) = receivers.binary_search(&receiver) {
-                receivers.insert(at, receiver);
+            for receiver in found {
+                if let Err(at) = receivers.binary_search(receiver) {
+                    receivers.insert(at, receiver.clone());
+                }
             }
-            for reason in reasons {
-                if !refused.contains(&reason) {
-                    refused.push(reason);
+            for reason in refusals {
+                if !refused.contains(reason) {
+                    refused.push(reason.clone());
                 }
             }
             return;
         }
-        self.problem(Problem::MissingMember {
-            span,
-            receivers: vec![receiver],
-            within,
-            name,
-            reasons,
-        });
+        self.problem(problem);
     }
 
     fn misuse(&mut self, member: Member, span: Span, misuse: MemberUse) {
+        self.failures += 1;
         if !self.observing() {
             return;
         }
@@ -647,23 +723,23 @@ impl Flow<'_, '_> {
         };
         // An alternative that never returns ends the path only if they all do
         let diverged = self.diverged;
+        let given = self.each_alternative(alternatives, |flow, alternative| match alternative {
+            Some(ty) => {
+                let alternative = (ty, object);
+                flow.got(
+                    at,
+                    state,
+                    operands,
+                    alternative,
+                    Some(receiver),
+                    member,
+                    call,
+                )
+            }
+            None => flow.db.unknown(),
+        });
         let mut result = self.db.bottom();
-        for alternative in alternatives {
-            let given = match alternative {
-                Some(ty) => {
-                    let alternative = (ty, object);
-                    self.got(
-                        at,
-                        state,
-                        operands,
-                        alternative,
-                        Some(receiver),
-                        member,
-                        call,
-                    )
-                }
-                None => self.db.unknown(),
-            };
+        for given in given {
             result = self.solver(&Gas::default()).lub(result, given);
         }
         if result != self.db.bottom() {
@@ -883,10 +959,11 @@ impl Flow<'_, '_> {
                 None => (None, vec![Some(receiver.0)]),
             };
             for member in members {
-                for &ty in alternatives.iter().flatten() {
-                    let resolved = self.resolve(ty, member, Access::Class, span, true);
+                let alternatives = alternatives.iter().flatten().copied();
+                self.each_alternative(alternatives, |flow, ty| {
+                    let resolved = flow.resolve(ty, member, Access::Class, span, true);
                     let alternative = (ty, receiver.1);
-                    self.written(
+                    flow.written(
                         at,
                         state,
                         operands,
@@ -897,7 +974,7 @@ impl Flow<'_, '_> {
                         written,
                         span,
                     );
-                }
+                });
             }
         }
         self.nil()
@@ -1104,12 +1181,10 @@ impl Flow<'_, '_> {
             isolated: false,
         };
         let member = self.special(name);
-        let given = alternatives
-            .into_iter()
-            .flatten()
-            .map(|alternative| {
+        let given =
+            self.each_alternative(alternatives.into_iter().flatten(), |flow, alternative| {
                 let mut operands = VecDeque::new();
-                let targets = self.reached(
+                let targets = flow.reached(
                     at,
                     state,
                     &mut operands,
@@ -1120,10 +1195,9 @@ impl Flow<'_, '_> {
                     span,
                     false,
                 );
-                let given = self.call_targets(at, state, &mut operands, targets, call);
+                let given = flow.call_targets(at, state, &mut operands, targets, call);
                 (alternative, given)
-            })
-            .collect();
+            });
         Some(given)
     }
 
@@ -1172,24 +1246,21 @@ impl Flow<'_, '_> {
                 at, state, operands, receiver, None, member, leading, span, logs,
             );
         };
-        let mut targets = Vec::new();
-        for alternative in alternatives {
-            match alternative {
-                Some(ty) => targets.extend(self.reached(
-                    at,
-                    state,
-                    operands,
-                    (ty, receiver.1),
-                    Some(receiver.0),
-                    member,
-                    leading,
-                    span,
-                    logs,
-                )),
-                None => targets.push(CallTarget::dynamic(leading)),
-            }
-        }
-        targets
+        let targets = self.each_alternative(alternatives, |flow, alternative| match alternative {
+            Some(ty) => flow.reached(
+                at,
+                state,
+                operands,
+                (ty, receiver.1),
+                Some(receiver.0),
+                member,
+                leading,
+                span,
+                logs,
+            ),
+            None => vec![CallTarget::dynamic(leading)],
+        });
+        targets.into_iter().flatten().collect()
     }
 
     /// [`Self::member_targets`] for a receiver that isn't a union, or an
@@ -1334,14 +1405,11 @@ impl Flow<'_, '_> {
         if resolved.iter().any(|(_, resolved)| accessor(resolved))
             && !resolved.iter().any(|(_, resolved)| field(resolved))
         {
-            let targets = resolved
-                .into_iter()
-                .map(|(receiver, resolved)| {
-                    let receiver = (receiver, object);
-                    self.write_target(at, state, receiver, within, member, resolved, span)
-                        .unwrap_or_else(|| CallTarget::dynamic(&[]))
-                })
-                .collect();
+            let targets = self.each_alternative(resolved, |flow, (receiver, resolved)| {
+                let receiver = (receiver, object);
+                flow.write_target(at, state, receiver, within, member, resolved, span)
+                    .unwrap_or_else(|| CallTarget::dynamic(&[]))
+            });
             let call = Call {
                 args: slice::from_ref(value),
                 expected: None,
@@ -1365,12 +1433,12 @@ impl Flow<'_, '_> {
         let value = value.pos();
         let written = self.expect(at, state, operands, value, expected);
         let written = (written, value.span);
-        for (receiver, resolved) in resolved {
+        self.each_alternative(resolved, |flow, (receiver, resolved)| {
             let receiver = (receiver, object);
-            self.written(
+            flow.written(
                 at, state, operands, receiver, within, member, resolved, written, span,
             );
-        }
+        });
     }
 
     /// Writing `written`, already evaluated, to a resolved member of a receiver
@@ -1616,27 +1684,25 @@ impl Flow<'_, '_> {
             Some(alternatives) => (Some(lhs.0), alternatives),
             None => (None, vec![Some(lhs.0)]),
         };
-        let mut targets = Vec::new();
-        for alternative in alternatives {
+        let targets = self.each_alternative(alternatives, |flow, alternative| {
             let Some(ty) = alternative else {
-                targets.push(CallTarget::dynamic(&[]));
-                continue;
+                return vec![CallTarget::dynamic(&[])];
             };
             let alternative = (ty, lhs.1);
             let span = call.span;
             let reflected_member = if matches!(
                 op,
                 Op::Plus | Op::Star | Op::Amp | Op::Bar | Op::Caret | Op::EqEq | Op::BangEq
-            ) && self.lacks(rhs.0, reflected, span)
+            ) && flow.lacks(rhs.0, reflected, span)
             {
                 member
             } else {
                 reflected
             };
             let reflect =
-                self.lacks(ty, member, span) && !self.lacks(rhs.0, reflected_member, span);
-            targets.extend(match reflect {
-                true => self.member_targets(
+                flow.lacks(ty, member, span) && !flow.lacks(rhs.0, reflected_member, span);
+            match reflect {
+                true => flow.member_targets(
                     at,
                     state,
                     operands,
@@ -1646,7 +1712,7 @@ impl Flow<'_, '_> {
                     span,
                     false,
                 ),
-                false => self.reached(
+                false => flow.reached(
                     at,
                     state,
                     operands,
@@ -1657,8 +1723,9 @@ impl Flow<'_, '_> {
                     span,
                     false,
                 ),
-            });
-        }
+            }
+        });
+        let targets = targets.into_iter().flatten().collect();
         let result = self.call_targets(at, state, operands, targets, call);
         match compared && result != bottom {
             true => boolean,
