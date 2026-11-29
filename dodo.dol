@@ -170,19 +170,19 @@ class Spec
 # Stands in for parsed arguments where a spec or test run is built outside a
 # task.
 class Options
-  pub field target args slow release debug
+  pub field target rest slow release debug
 
   def (init)
     self
     :target = nil
-    :args = nil
+    :rest = nil
     :slow = false
     :release = false
     :debug = false
   do
     self.target = target
     self.debug = debug
-    self.args = args
+    self.rest = rest
     self.slow = slow
     self.release = release
 
@@ -371,7 +371,7 @@ def vscode_test spec
 def shell_test spec args
   spec.cargo_vfs build --bin dolang
   spec.dolang --module-path testlib -m test
-    ...(args.args || default_shell_tests args.slow args.release)
+    ...(args.rest || default_shell_tests args.slow args.release)
 
 # Distribution builds must use the same native-library and CRT settings in
 # install and in subsequent checks, so Cargo can reuse their artifacts.
@@ -500,31 +500,31 @@ def build_pages wasm_spec
   playground_build $wasm_spec
   copy target/playground site/playground all: true
 
-# FIXME: move to the keyed spec form of #1956 (`name:` with `kind:`) once the
-# bootstrap interpreter's `args` has it. `common:` becomes a dict of keyed
-# parameters. The positional `- arg: args` would collide with `args.with`'s own
-# `args:`, so it needs another key (with `meta: ARGS`), and the handlers reading
-# `args.args` follow the rename. In the same cutover, `return $` becomes
-# `dodo.rules $` (#1957)
-return $
+dodo.rules $
   common:
-    - opt: target
+    target:
+      kind: :OPT:
       help: target platform
       default: nil
       values: [...TARGETS.keys()]
-    - flag: debug
+    debug:
+      kind: :FLAG:
       help: build with the `debug` feature (e.g. type checker tracing)
   default: build
 
   "test-asan":
     help: run tests with AddressSanitizer
-    - arg: args
+    rest:
+      kind: :ARG:
+      meta: ARGS
       help: "arguments to nightly cargo build/test/run"
       collect: true
-    - flag: slow
-      help: run slow tests (superseded by `args`)
-    - flag: release
-      help: run release tests (superseded by `args`)
+    slow:
+      kind: :FLAG:
+      help: run slow tests (superseded by `ARGS`)
+    release:
+      kind: :FLAG:
+      help: run release tests (superseded by `ARGS`)
     do |args|
       let spec = Spec $args
         channel: nightly
@@ -539,67 +539,80 @@ return $
 
   "test-miri":
     help: run tests with miri
-    - arg: args
+    rest:
+      kind: :ARG:
+      meta: ARGS
       help: arguments to `cargo +nightly miri test`
       collect: true
     do |args|
       env MIRIFLAGS: -Zmiri-disable-isolation do
         run_cargo +nightly miri test
-          if args.args
-            ...args.args
+          if args.rest
+            ...args.rest
           else
             for crate = MIRI_CRATES
               -p $crate
 
   build:
     help: build main artifacts
-    - arg: args
+    rest:
+      kind: :ARG:
+      meta: ARGS
       help: arguments to `cargo build`
       collect: true
     do |args|
       let spec = Spec $args
-      spec.cargo build ...args.args
+      spec.cargo build ...args.rest
 
   run:
     help: run dolang
-    - arg: args
+    rest:
+      kind: :ARG:
+      meta: ARGS
       help: additional arguments to dolang
       collect: true
     do |args|
       let spec = Spec $args
       spec.cargo_vfs build --bin dolang
-      spec.dolang ...args.args
+      spec.dolang ...args.rest
 
   "cargo-test":
     help: run cargo tests
-    - arg: args
+    rest:
+      kind: :ARG:
+      meta: ARGS
       help: "arguments to `cargo test`"
       collect: true
     do |args|
-      cargo_test (Spec args) $args.args
+      cargo_test (Spec args) $args.rest
 
   "lsp-test":
     help: run dolang-lsp tests against the bundled typelibs and doc index
-    - arg: args
+    rest:
+      kind: :ARG:
+      meta: ARGS
       help: "arguments to `cargo test`"
       collect: true
     do |args|
-      lsp_test (Spec args) $args.args
+      lsp_test (Spec args) $args.rest
 
   typecheck:
     help: type check sources, searching the repository's modules and stubs for
       their imports
-    - arg: args
+    rest:
+      kind: :ARG:
+      meta: ARGS
       help: arguments to `dolang -m compile check`: sources, and more `--path`
         directories
       collect: true
     do |args|
-      typecheck (Spec args) $args.args
+      typecheck (Spec args) $args.rest
 
   "typecheck-test":
     help: type check the provisioning script and shell entrypoints, which the
       build doesn't, with zero diagnostics
-    - opt: profile
+    profile:
+      kind: :OPT:
       default: debug
       help: Cargo profile containing the compiler
     do |args|
@@ -607,57 +620,71 @@ return $
 
   "cargo-bench":
     help: run cargo benchmarks
-    - arg: args
+    rest:
+      kind: :ARG:
+      meta: ARGS
       help: "arguments to `cargo bench`"
       collect: true
     do |args|
       let spec = Spec $args profile: bench
-      spec.cargo bench ...args.args
+      spec.cargo bench ...args.rest
 
   pts:
     help: record async future sizes in target/pts/out, rebuilding from scratch
-    - arg: args
+    rest:
+      kind: :ARG:
+      meta: ARGS
       help: "arguments to `cargo build`, such as `-p dolang-runtime`"
       collect: true
     do |args|
-      pts (Spec args) $args.args
+      pts (Spec args) $args.rest
 
   "pts-report":
     help: summarize the async future sizes recorded by `pts`
-    - arg: args
+    rest:
+      kind: :ARG:
+      meta: ARGS
       help: "options to tools/pts_report.dol, such as `-n 30 -d 10`"
       collect: true
     do |args|
-      dodo.show dolang tools/pts_report.dol ...args.args (PTS_DIR / "out")
+      dodo.show dolang tools/pts_report.dol ...args.rest (PTS_DIR / "out")
 
   "gen-system-error-codes":
     help: generate system error code lookup tables from public source documents
-    - arg: args
+    rest:
+      kind: :ARG:
+      meta: ARGS
       help: source arguments for tools/gen_system_error_codes.dol
       collect: true
     do |args|
       dodo.show dolang tools/gen_system_error_codes.dol
         --output dolang-ext-shell/src/error_code/generated.rs
         --windows-output dolang-winterop/src/error/generated.rs
-        ...args.args
+        ...args.rest
 
   "shell-test":
     help: run shell integration tests
-    - arg: args
+    rest:
+      kind: :ARG:
+      meta: ARGS
       help: arguments to `dolang -m test` (default: $(default_shell_tests false false))
       collect: true
-    - flag: slow
-      help: run slow tests (superseded by `args`)
-    - flag: release
-      help: run release tests (superseded by `args`)
+    slow:
+      kind: :FLAG:
+      help: run slow tests (superseded by `ARGS`)
+    release:
+      kind: :FLAG:
+      help: run release tests (superseded by `ARGS`)
     do |args|
       shell_test (Spec args) $args
 
   "test":
     help: run all tests
-    - flag: slow
+    slow:
+      kind: :FLAG:
       help: run slow tests
-    - flag: release
+    release:
+      kind: :FLAG:
       help: run release tests
     do |args|
       test_all (Spec args) $args
@@ -669,14 +696,16 @@ return $
 
   "fuzz-bytecode":
     help: run the bytecode fuzzer
-    - arg: args
+    rest:
+      kind: :ARG:
+      meta: ARGS
       help: "arguments to `cargo +nightly fuzz run`"
       collect: true
     do |args|
       run_cargo run -p dolang-fuzz --bin gen-bytecode-seeds
       run_cargo +nightly fuzz run bytecode_deserialize
         target/fuzz-corpus/bytecode_deserialize
-        -- ...args.args
+        -- ...args.rest
 
   cov:
     help: run coverage collection
@@ -817,11 +846,13 @@ return $
 
   deny:
     help: check dependencies against deny.toml (requires cargo-deny)
-    - arg: args
+    rest:
+      kind: :ARG:
+      meta: ARGS
       help: "checks to run, such as `licenses`; all by default"
       collect: true
     do |args|
-      run_cargo deny check ...args.args
+      run_cargo deny check ...args.rest
 
   clean:
     help: remove build artifacts and generated docs
@@ -831,7 +862,8 @@ return $
 
   install:
     help: install dolang binaries
-    - opt: prefix
+    prefix:
+      kind: :OPT:
       parse: $Path
       help: installation root
     do |args|
@@ -885,11 +917,13 @@ return $
 
   publish:
     help: publish workspace crates
-    - arg: args
+    rest:
+      kind: :ARG:
+      meta: ARGS
       help: "arguments to `cargo publish`"
       collect: true
     do |args|
       dodo.show cargo publish
         for crate = publish_crates()
           -p $crate
-        ...args.args
+        ...args.rest
