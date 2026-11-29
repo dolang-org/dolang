@@ -1367,6 +1367,9 @@ pub(crate) struct Database {
     unsupported: Cell<u32>,
     /// In a fork, what it settled decorated members to, which its layer keeps
     settled: Option<Arc<Settled>>,
+    /// What [`Self::split`] gave each type and count it was asked for, which
+    /// member lookups ask for again and again
+    splits: RefCell<FxHashMap<(TypeId, usize), TypeId>>,
 }
 
 const _: () = {
@@ -1406,6 +1409,7 @@ impl Default for Database {
             symbols: intern::Table::new(),
             unsupported: Cell::new(0),
             settled: None,
+            splits: RefCell::default(),
         }
     }
 }
@@ -1477,6 +1481,7 @@ impl Database {
             fixed: base.fixed,
             unsupported: Cell::new(base.unsupported),
             settled: None,
+            splits: RefCell::default(),
         }
     }
 
@@ -3453,6 +3458,16 @@ impl Database {
         if count == 0 {
             return ty;
         }
+        if let Some(&split) = self.splits.borrow().get(&(ty, count)) {
+            return split;
+        }
+        let split = self.split_uncached(ty, count);
+        self.splits.borrow_mut().insert((ty, count), split);
+        split
+    }
+
+    /// [`Self::split`], computed afresh
+    fn split_uncached(&self, ty: TypeId, count: usize) -> TypeId {
         let Type::Quantified { binders, body } = self.ty(ty) else {
             panic!("splitting binders off a type without them")
         };
