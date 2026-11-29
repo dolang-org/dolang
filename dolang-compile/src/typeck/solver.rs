@@ -18,7 +18,7 @@
 //! escaped its check.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     ops::ControlFlow::{self, Break, Continue},
 };
 
@@ -4038,8 +4038,9 @@ impl<'db> Solver<'db> {
 
     /// Report each submitted root, once solving is quiescent
     fn report(&self) -> Vec<Outcome> {
+        let culprits = Culprits::default();
         let outcomes: Vec<Outcome> = (0..self.roots.len())
-            .map(|index| self.outcome(ConstraintId(index)))
+            .map(|index| self.outcome_among(ConstraintId(index), &culprits))
             .collect();
         #[cfg(feature = "debug")]
         for (index, outcome) in outcomes.iter().enumerate() {
@@ -4228,8 +4229,14 @@ impl<'db> Solver<'db> {
 
     /// Trace a root through its dependencies to collect issues and determine its status.
     fn outcome(&self, constraint: ConstraintId) -> Outcome {
+        self.outcome_among(constraint, &Culprits::default())
+    }
+
+    /// [`Self::outcome`], sharing what reaches a contradiction with other roots
+    /// judged in the same state
+    fn outcome_among(&self, constraint: ConstraintId, culprits: &Culprits) -> Outcome {
         let root = &self.roots[constraint.0];
-        let (status, diagnostics) = self.trace_root(root.obligation);
+        let (status, diagnostics) = self.trace_root(root.obligation, culprits);
         Outcome {
             constraint,
             status,
@@ -4239,7 +4246,7 @@ impl<'db> Solver<'db> {
     }
 
     /// The status of a root obligation, and the issues that decide it
-    fn trace_root(&self, root: ObligationId) -> (Status, Vec<Diagnostic>) {
+    fn trace_root(&self, root: ObligationId, culprits: &Culprits) -> (Status, Vec<Diagnostic>) {
         let mut diagnostics = vec![];
         // Iterative DFS keeps reporting safe even when the obligation graph is
         // deep. Each entry carries the step that reached it.
@@ -4305,7 +4312,15 @@ impl<'db> Solver<'db> {
         // what the assignment was drawn from, so one is taken only where no other
         // reaches it.
         for assignments in [false, true] {
-            let _ = self.history(root, assignments, |id, path| {
+            let within = culprits.contradicted[usize::from(assignments)].get_or_init(|| {
+                self.reaching(assignments, |id| {
+                    matches!(
+                        self.progress(id).state.get(),
+                        State::Issue(Issue::Contradiction(_))
+                    )
+                })
+            });
+            let _ = self.history(root, assignments, Some(within), |id, path| {
                 if let State::Issue(issue @ Issue::Contradiction(_)) = self.progress(id).state.get()
                     && !diagnostics
                         .iter()
@@ -4327,7 +4342,12 @@ impl<'db> Solver<'db> {
         if !diagnostics.is_empty() && diagnostics.iter().all(|d| d.issue == inference) {
             let ambiguous = Issue::Residual(Residual::Ambiguous);
             let mut found = Vec::new();
-            let _ = self.history(root, false, |id, path| {
+            let within = culprits.ambiguous.get_or_init(|| {
+                self.reaching(false, |id| {
+                    matches!(self.progress(id).state.get(), State::Issue(issue) if issue == ambiguous)
+                })
+            });
+            let _ = self.history(root, false, Some(within), |id, path| {
                 if let State::Issue(issue) = self.progress(id).state.get()
                     && issue == ambiguous
                 {
@@ -4366,35 +4386,112 @@ impl<'db> Solver<'db> {
     }
 }
 
+/// The obligations that reach a contradiction, with and without assignments,
+/// and those that reach an ambiguous trial, found once for the roots judged in
+/// one state (see [`Solver::reaching`])
+#[derive(Default)]
+struct Culprits {
+    contradicted: [OnceCell<FxHashSet<ObligationId>>; 2],
+    ambiguous: OnceCell<FxHashSet<ObligationId>>,
+}
+
+/// The path [`Solver::history`] reached an obligation by
+#[derive(Clone, Copy)]
+struct Trail<'a> {
+    steps: &'a [(ObligationId, Option<usize>)],
+    at: usize,
+}
+
+impl Trail<'_> {
+    /// The obligations on the path, from the root
+    fn to_vec(self) -> Vec<ObligationId> {
+        let mut path = Vec::new();
+        let mut at = Some(self.at);
+        while let Some(index) = at {
+            let (id, parent) = self.steps[index];
+            path.push(id);
+            at = parent;
+        }
+        path.reverse();
+        path
+    }
+}
+
 impl Solver<'_> {
     /// Walk the edges recorded from `root`, depth first, visiting each
-    /// obligation reached once, with the first path that reaches it. Without
-    /// `assignments`, it doesn't take assignments. A diagnostic reads a path
-    /// through one only where no other reaches its obligation, as
-    /// [`Self::trace_root`] does, and as [`Self::path_to`] does.
+    /// obligation reached once, with the path through the first edge found to
+    /// it. Without `assignments`, it doesn't take assignments. A diagnostic
+    /// reads a path through one only where no other reaches its obligation, as
+    /// [`Self::trace_root`] does, and as [`Self::path_to`] does. With `within`,
+    /// it visits only those obligations, which must include every one on a
+    /// path to one the visit looks for (see [`Self::reaching`]).
     fn history(
         &self,
         root: ObligationId,
         assignments: bool,
-        mut visit: impl FnMut(ObligationId, &[ObligationId]) -> ControlFlow<()>,
+        within: Option<&FxHashSet<ObligationId>>,
+        mut visit: impl FnMut(ObligationId, Trail<'_>) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
-        let mut history = vec![(root, vec![root])];
-        let mut seen = FxHashSet::default();
-        while let Some((id, path)) = history.pop() {
-            if !seen.insert(id) {
-                continue;
+        let inside = |id| within.is_none_or(|within| within.contains(&id));
+        if !inside(root) {
+            return Continue(());
+        }
+        // Each step reached, with the index of the one it was reached from
+        let mut steps = vec![(root, None)];
+        let mut history = vec![0];
+        let mut seen = FxHashSet::from_iter([root]);
+        while let Some(at) = history.pop() {
+            let id = steps[at].0;
+            visit(id, Trail { steps: &steps, at })?;
+            for dependency in self.dependencies(id) {
+                if !assignments && dependency.step == Step::Assignment
+                    || !inside(dependency.obligation)
+                    || !seen.insert(dependency.obligation)
+                {
+                    continue;
+                }
+                history.push(steps.len());
+                steps.push((dependency.obligation, Some(at)));
             }
-            visit(id, &path)?;
+        }
+        Continue(())
+    }
+
+    /// The obligations reached from this solver's roots, as [`Self::history`]
+    /// walks, that reach one `target` accepts
+    fn reaching(
+        &self,
+        assignments: bool,
+        target: impl Fn(ObligationId) -> bool,
+    ) -> FxHashSet<ObligationId> {
+        let mut parents: FxHashMap<ObligationId, Vec<ObligationId>> = FxHashMap::default();
+        let mut pending: Vec<ObligationId> =
+            self.roots.iter().map(|root| root.obligation).collect();
+        let mut seen: FxHashSet<ObligationId> = pending.iter().copied().collect();
+        let mut targets = Vec::new();
+        while let Some(id) = pending.pop() {
+            if target(id) {
+                targets.push(id);
+            }
             for dependency in self.dependencies(id) {
                 if !assignments && dependency.step == Step::Assignment {
                     continue;
                 }
-                let mut next = path.clone();
-                next.push(dependency.obligation);
-                history.push((dependency.obligation, next));
+                parents.entry(dependency.obligation).or_default().push(id);
+                if seen.insert(dependency.obligation) {
+                    pending.push(dependency.obligation);
+                }
             }
         }
-        Continue(())
+        let mut reaching: FxHashSet<ObligationId> = targets.iter().copied().collect();
+        while let Some(id) = targets.pop() {
+            for &parent in parents.get(&id).into_iter().flatten() {
+                if reaching.insert(parent) {
+                    targets.push(parent);
+                }
+            }
+        }
+        reaching
     }
 
     /// The path a diagnostic would read from a root to `target`, with the
@@ -4407,7 +4504,7 @@ impl Solver<'_> {
         for assignments in [false, true] {
             for root in &roots {
                 let mut found = None;
-                let _ = self.history(root.obligation, assignments, |id, path| {
+                let _ = self.history(root.obligation, assignments, None, |id, path| {
                     if id != target {
                         return Continue(());
                     }

@@ -34,7 +34,7 @@
 //! `for`'s body, which may run no times, never does.
 
 use crate::diag::INVALID_SPAN;
-use std::{collections::VecDeque, ops::ControlFlow};
+use std::{cell::OnceCell, collections::VecDeque, ops::ControlFlow};
 
 use dolang_util::{alias, mono::MonoVec};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -5181,7 +5181,8 @@ fn expectation(
     let mut last = None;
     let mut pending = vec![held];
     let mut seen = FxHashSet::default();
-    let caller = (!bounds).then(|| solver.caller_expected());
+    // Found only once a bound needs it
+    let caller = OnceCell::new();
     while let Some(term) = pending.pop() {
         let Term::Infer(id) = term else {
             unreachable!("a variable stands for a value")
@@ -5191,8 +5192,8 @@ fn expectation(
         }
         let mut bounded = false;
         for upper in solver.bounds(id).upper() {
-            if let Some(caller) = &caller
-                && solver.bound_only(id, upper, caller)
+            if !bounds
+                && solver.bound_only(id, upper, caller.get_or_init(|| solver.caller_expected()))
             {
                 continue;
             }

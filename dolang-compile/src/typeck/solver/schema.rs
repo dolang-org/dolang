@@ -2012,6 +2012,19 @@ impl Solver<'_> {
         retain(b, &b_drop);
         let a_literal = self.literals(&a.keyed)?;
         let b_literal = self.literals(&b.keyed)?;
+        // Literal keys are the same exactly when their literal types are, so
+        // each side's are grouped by it, in item order
+        let group = |literals: &[Option<TypeId>]| {
+            let mut groups: FxHashMap<TypeId, Vec<usize>> = FxHashMap::default();
+            for (i, literal) in literals.iter().enumerate() {
+                if let Some(literal) = *literal {
+                    groups.entry(literal).or_default().push(i);
+                }
+            }
+            groups
+        };
+        let a_groups = group(&a_literal);
+        let b_groups = group(&b_literal);
         // The first item of each side that might hold any key
         let a_block = a
             .opaque
@@ -2022,7 +2035,7 @@ impl Solver<'_> {
                 a.keyed
                     .iter()
                     .zip(&a_literal)
-                    .filter(|&(_, &literal)| !literal)
+                    .filter(|&(_, literal)| literal.is_none())
                     .map(|(x, _)| x.item),
             )
             .min()
@@ -2036,30 +2049,21 @@ impl Solver<'_> {
             .unwrap_or(usize::MAX);
         let mut a_drop = vec![false; a.keyed.len()];
         let mut b_drop = vec![false; b.keyed.len()];
-        let mut seen = vec![false; a.keyed.len()];
-        for start in 0..a.keyed.len() {
-            if seen[start] || !a_literal[start] {
+        for (start, literal) in a_literal.iter().enumerate() {
+            let Some(literal) = *literal else {
+                continue;
+            };
+            let xs = &a_groups[&literal];
+            // Each group is taken at its first item
+            if xs[0] != start {
                 continue;
             }
-            let key = a.keyed[start].key;
-            let mut xs = Vec::new();
-            for i in start..a.keyed.len() {
-                if !seen[i] && a_literal[i] && self.same(a.keyed[i].key, key)? {
-                    seen[i] = true;
-                    xs.push(i);
-                }
-            }
-            let mut ys = Vec::new();
-            for (j, y) in b.keyed.iter().enumerate() {
-                if b_literal[j] && self.same(y.key, key)? {
-                    ys.push(j);
-                }
-            }
+            let ys = b_groups.get(&literal).map_or(&[][..], Vec::as_slice);
             if ys.iter().any(|&j| b.keyed[j].item >= b_block) {
                 continue;
             }
             let mut next = 0;
-            for &i in &xs {
+            for &i in xs {
                 let x = a.keyed[i];
                 let Some(&j) = ys.get(next) else {
                     break;
@@ -2089,9 +2093,12 @@ impl Solver<'_> {
         Ok(peeled)
     }
 
-    /// Whether each keyed atom's key is a literal
-    fn literals(&self, atoms: &[KeyedAtom]) -> Result<Vec<bool>, Issue> {
-        atoms.iter().map(|atom| self.literal(atom.key)).collect()
+    /// Each keyed atom's key's literal type, if it's a literal
+    fn literals(&self, atoms: &[KeyedAtom]) -> Result<Vec<Option<TypeId>>, Issue> {
+        atoms
+            .iter()
+            .map(|atom| self.literal_type(atom.key))
+            .collect()
     }
 
     /// Pair the same rigid or variable on both sides, in order, and a mapping
@@ -3104,10 +3111,17 @@ impl Solver<'_> {
 
     /// Whether a key is a single literal
     fn literal(&self, key: Term) -> Result<bool, Issue> {
-        Ok(matches!(
-            self.head(key)?,
-            Head::Structural(view) if matches!(self.db.ty(view.ty), Type::Literal(_))
-        ))
+        Ok(self.literal_type(key)?.is_some())
+    }
+
+    /// A key's literal type, if it's a literal
+    fn literal_type(&self, key: Term) -> Result<Option<TypeId>, Issue> {
+        Ok(match self.head(key)? {
+            Head::Structural(view) if matches!(self.db.ty(view.ty), Type::Literal(_)) => {
+                Some(view.ty)
+            }
+            _ => None,
+        })
     }
 
     fn nominal_head(&self, term: Term) -> Result<bool, Issue> {
