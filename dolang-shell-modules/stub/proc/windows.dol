@@ -1,9 +1,10 @@
-# dolang: strict
 #
 # Encodes and decodes arguments for Windows native process launches.
 #
 # These functions follow the MSVC-compatible convention used by Rust process
 # launching; they do not parse `cmd.exe` or PowerShell syntax.
+
+@check strict
 
 # Encodes an iterable of arguments as one Windows process command line.
 #

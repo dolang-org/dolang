@@ -287,13 +287,14 @@ impl<'a> Parser<'a> {
     pub(crate) fn parse(&mut self, recover: bool) -> Root {
         let mut scope = Scope::new();
 
-        let body = match self.parse_block(&mut scope) {
+        let body = match self.parse_block(&mut scope, true) {
             Ok(body) if recover || !self.fail => body,
             res => {
                 if res.is_err() {
                     self.fail = true;
                 }
                 Block {
+                    check: None,
                     stmts: vec![],
                     vars: vec![],
                     repl: None,

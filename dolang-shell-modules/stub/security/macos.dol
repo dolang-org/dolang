@@ -1,6 +1,7 @@
-# dolang: strict
 # macOS extended access-control-list types and principal identity resolution
 # between Unix uid/gid values and macOS `guid_t` UUIDs.
+
+@check strict
 
 import
   uuid:

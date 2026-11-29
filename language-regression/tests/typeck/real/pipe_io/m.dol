@@ -1,6 +1,7 @@
-# dolang: strict
 # A channel end's `io` is for channels of `Str` or `Bin`: a receiver whose
 # values are, and a sender that takes them
+
+@check strict
 
 import @proc io:
   - @Io

@@ -1,7 +1,8 @@
-# dolang: strict
 # A schema alias as a collection's schema argument projects as the schema it
 # stands for, whether it's declared before or after its use, and through the
 # aliases it includes
+
+@check strict
 
 pub @let Fields = {size: Int, total: (Int | nil)}
 

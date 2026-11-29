@@ -1,4 +1,4 @@
-echo if else while for let field = + - / %
+echo if else while for let field check = + - / %
 class Fields
   field values
 
@@ -47,5 +47,12 @@ assert_eq $kw.import("y") "kw import y"
 assert_eq $kw.while() "kw while"
 assert_eq $kw.match("z") "kw match z"
 # output: END
-# if else while for let field = + - / %
+# if else while for let field check = + - / %
 # END
+
+# `check` is a keyword only after `@`
+def check x
+  "checked $x"
+assert_eq (check 1) "checked 1"
+let check = 2
+assert_eq $check 2

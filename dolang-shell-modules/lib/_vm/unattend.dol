@@ -1,9 +1,10 @@
-# dolang: strict
 # Synthesis of `autounattend.xml`, the answer file that drives an unattended
 # Windows install, and of the two command lines it runs in the guest.
 #
 # `unattend_xml` is the whole of the interface; everything else here builds
 # part of the document it returns.
+
+@check strict
 
 import proc proc.windows xml
   _vm.provision:

@@ -1,6 +1,7 @@
-# dolang: strict
 # A pack that a function parameter's parameters splice is left what the
 # function passed takes beyond the other items.
+
+@check strict
 
 pub def bind[P @ {*Value}, S @ {*Value}]
   func @ ((...P, ...S, <Value, >Value) -> nil)

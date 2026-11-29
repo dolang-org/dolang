@@ -1,6 +1,7 @@
-# dolang: strict
 # A key domain without a quantifier admits exactly one item with a key in it,
 # and one marked `?` at most one
+
+@check strict
 
 pub def one -> Dict[{(Str): Int}]
   {"a": 1}

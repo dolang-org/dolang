@@ -1,0 +1,43 @@
+# The file's documentation comes before its `@check`.
+
+@check strict
+
+@check gradual
+# error: a block has at most one `@check`
+#   --> check_errors.dol:LL:LL
+#    |
+# LL | @check gradual
+#    | ^^^^^^^^^^^^^^
+
+@check sloppy
+# error: unknown `@check` preset `sloppy`; expected `strict` or `gradual`
+#   --> check_errors.dol:LL:LL
+#    |
+# LL | @check sloppy
+#    |        ^^^^^^
+
+@check strict extra
+# error: expected end of `@check`
+#   --> check_errors.dol:LL:LL
+#    |
+# LL | @check strict extra
+#    |               ^^^^^
+
+def f()
+  @check strict
+  # error: `@check` is only allowed at the top of a file
+  #   --> check_errors.dol:LL:LL
+  #    |
+  # LL |   @check strict
+  #    |   ^^^^^^^^^^^^^
+  nil
+
+class C
+  @check strict
+  # error: `@check` is only allowed at the top of a file
+  #   --> check_errors.dol:LL:LL
+  #    |
+  # LL |   @check strict
+  #    |    ^^^^^
+  pub def m _self
+    nil

@@ -1,0 +1,8 @@
+let x = 1
+
+@check strict
+# error: `@check` must come before any other statement of its block
+#   --> check_late.dol:LL:LL
+#    |
+# LL | @check strict
+#    | ^^^^^^^^^^^^^

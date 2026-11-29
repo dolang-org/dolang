@@ -1,10 +1,11 @@
-# dolang: strict
 #
 # Source locations of running code: backtraces of a strand's calls, and where
 # functions are defined.
 #
 # Locations come from the debug info that compiled code carries, so code
 # without it has none.
+
+@check strict
 
 # A span of source code in a file.
 #

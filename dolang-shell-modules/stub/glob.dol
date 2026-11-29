@@ -1,8 +1,9 @@
-# dolang: strict
 # Side-effect-free matching with compiled glob patterns.
 #
 # This module does not walk the filesystem and does not overlap with the
 # traversal APIs in `fs`.
+
+@check strict
 
 # A compiled glob pattern.
 pub class Glob

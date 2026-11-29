@@ -1,6 +1,7 @@
-# dolang: strict
 # An argument the rest's schema doesn't hold is reported where it is passed. An
 # optional parameter before the rest takes the next argument, if there is one.
+
+@check strict
 
 def f *_xs @ {?Int, *Str}
   nil

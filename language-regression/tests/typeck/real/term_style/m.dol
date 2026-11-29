@@ -1,6 +1,8 @@
-# dolang: strict
 # The styling functions take the style options as keyword arguments, and
 # `echo` prints any.
+
+@check strict
+
 import term
 
 pub def fits()

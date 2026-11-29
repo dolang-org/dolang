@@ -1,6 +1,7 @@
-# dolang: strict
 #
 # The `std` module provides core language facilities.
+
+@check strict
 
 import io:
   - Io

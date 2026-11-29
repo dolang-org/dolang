@@ -1,5 +1,6 @@
-# dolang: strict
 # An empty literal's open part is the least that what it's in allows
+
+@check strict
 
 import @json
 

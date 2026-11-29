@@ -1,7 +1,9 @@
-# dolang: strict
 # A protocol's arguments are solved through the overloads that meet its
 # members, which are judged by the overloads a value is called with, never an
 # implementation behind them.
+
+@check strict
+
 import std:
   - @Index
   - @Union

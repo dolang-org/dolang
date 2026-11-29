@@ -1,5 +1,6 @@
-# dolang: strict
 # The standard constructors type what they build from what they're given.
+
+@check strict
 
 pub def fits
   pairs @ Array[(Sym, Int)]

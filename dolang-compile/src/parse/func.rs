@@ -56,6 +56,7 @@ impl Parser<'_> {
                 bars: params.bars,
                 stub_span: None,
                 body: Block {
+                    check: None,
                     stmts: vec![Stmt::Prim(PrimStmt::Expr(expr))],
                     vars: Default::default(),
                     repl: None,
@@ -135,6 +136,7 @@ impl Parser<'_> {
                     bars: params.bars,
                     stub_span: None,
                     body: Block {
+                        check: None,
                         stmts: vec![if ctx.allows_trailing() {
                             self.parse_stmt(scope, ctx)?
                         } else {
@@ -244,6 +246,7 @@ impl Parser<'_> {
                 None | Some(token!(TokenInfo::StmtSep | TokenInfo::Dedent)) => (
                     None,
                     Block {
+                        check: None,
                         stmts: vec![],
                         vars: Default::default(),
                         repl: None,
@@ -284,6 +287,7 @@ impl Parser<'_> {
                 (
                     Some(span),
                     Block {
+                        check: None,
                         stmts: vec![],
                         vars: Default::default(),
                         repl: None,
@@ -419,6 +423,7 @@ impl Parser<'_> {
                     "`do` needs a body on the same line or in an indented block",
                 )),
             (_, Some(_)) => Ok(Some(Block {
+                check: None,
                 stmts: vec![self.parse_stmt(scope, ctx)?],
                 vars: Default::default(),
                 repl: None,

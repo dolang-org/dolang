@@ -1,5 +1,7 @@
-# dolang: strict
 # A mismatch against the chosen pack is reported
+
+@check strict
+
 pub def mismatched names @ Array[Str] -> Iter[(Str, Str)]
   names.iter().zip([1])
 # error: `std.Iter[(std.Str, 1)]` does not fit the declared result `std.Iter[(std.Str, std.Str)]`

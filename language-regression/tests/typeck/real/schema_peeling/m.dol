@@ -1,7 +1,8 @@
-# dolang: strict
 # Items whose places are forced relate one by one, so a generic fixture that
 # forwards the keys it doesn't use is solved through a combinator that
 # interposes it on a test function's call.
+
+@check strict
 
 pub def apply_fixture[Ts @ {*(Sym): Value}, Us @ {*(Sym): Value}]
   wrap @ ((((...Ts, <Value, >Value) -> nil), ...Us, <Value, >Value) -> nil)

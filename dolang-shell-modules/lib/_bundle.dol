@@ -1,6 +1,7 @@
-# dolang: strict
 # Writing script bundles: an optional `#!` line followed by a zip archive whose
 # offsets count from the start of the archive.
+
+@check strict
 
 import io sys zip
   fs:

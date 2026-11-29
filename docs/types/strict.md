@@ -1,11 +1,14 @@
 # Strict Checking
 
-A file opts into strict checking with a directive comment on one of its first 10
-lines:
+A file opts into strict checking with `@check` at its top:
 
 ```
-# dolang: strict
+@check strict
 ```
+
+`@check` comes before any other statement, after any `#!` line, comments and the
+file's documentation. A file has at most one. Like other `@` statements, it has
+no runtime effect.
 
 A strict file must annotate its named functions' parameters and its classes'
 fields, as well as `pub let` values. A method's receiver is implicitly typed by
@@ -56,5 +59,5 @@ def (get) self name @ Str -> std.Unknown
   self.#values[name]
 ```
 
-`# dolang: nostrict` turns strict checking off. Strictness belongs to the file,
+`@check gradual` names the default explicitly. Strictness belongs to the file,
 so strict and non-strict modules can import each other.

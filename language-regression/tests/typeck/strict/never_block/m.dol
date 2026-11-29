@@ -1,6 +1,7 @@
-# dolang: strict
 # A `do` block that only leaves by `return` or `throw` gives a call `Never`, as
 # the result a callee's binder takes from it.
+
+@check strict
 
 def call[R] f @ (() -> R) -> R
   f()

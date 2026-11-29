@@ -1,4 +1,4 @@
-# dolang: strict
+@check strict
 
 import @io json proc std sys term winnet winreg winscm
   fs.windows:

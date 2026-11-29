@@ -1,6 +1,8 @@
-# dolang: strict
 # A protocol named more than once with different arguments has each instance's
 # signatures as overloads, and a value is judged below it by its members.
+
+@check strict
+
 import std:
   - @Index
 

@@ -1,9 +1,10 @@
-# dolang: strict
 # Compresses and decompresses gzip, Zstandard, and XZ streams.
 #
 # A stream wraps a file or another [`Io`](io.Io) source or sink, and
 # is itself an `Io`, so streams chain and can be handed to other native
 # consumers.
+
+@check strict
 
 import fs:
   - @Path

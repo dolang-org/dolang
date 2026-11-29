@@ -1,8 +1,9 @@
-# dolang: strict
 # Floating-point mathematics and integer number theory.
 #
 # Except where noted, functions accept only [`Int`](std.Int) and
 # [`Float`](std.Float) (or their subclasses) — not arbitrary types.
+
+@check strict
 
 # The ratio of a circle's circumference to its diameter.
 pub let PI @Float = 3.141592653589793

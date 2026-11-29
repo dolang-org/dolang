@@ -1,5 +1,6 @@
 # title: Generics
-# dolang: strict
+
+@check strict
 
 # `[T]` after a name declares a type parameter. Each call infers it from the
 # arguments, so the result keeps the caller's element type.

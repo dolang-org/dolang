@@ -1,4 +1,3 @@
-# dolang: strict
 # Compiled regular expression matching using
 # [RE2-compatible syntax](https://docs.rs/regex/latest/regex/#syntax).
 #
@@ -23,6 +22,8 @@
 # - Alternation: `a|b`
 #
 # Backreferences and lookahead/lookbehind assertions are not supported.
+
+@check strict
 
 import std:
   - @Fmt

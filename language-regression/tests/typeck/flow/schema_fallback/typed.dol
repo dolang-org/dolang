@@ -1,6 +1,7 @@
-# dolang: strict
 # A strict implementation typed as its overload is checked against it: the
 # private `Pack` has the same schema, so indexing it gives the projection
+
+@check strict
 
 import std:
   - @IndexItem

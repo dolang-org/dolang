@@ -1,6 +1,7 @@
-# dolang: strict
 # A written `Unknown` is an annotation, so a strict unit may leave a declaration
 # unchecked with it. It is the dynamic type, not top: any use of it checks.
+
+@check strict
 
 import std:
   - @Unknown

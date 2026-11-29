@@ -1,7 +1,8 @@
-# dolang: strict
 #
 # `tuples` and `windows` give their tuples as many items as a count the checker
 # knows, and any number otherwise. The rest keep their items' type.
+
+@check strict
 
 pub def counted xs @ Array[Int]
   for a b = xs.tuples 2

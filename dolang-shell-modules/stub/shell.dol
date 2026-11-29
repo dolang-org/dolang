@@ -1,9 +1,10 @@
-# dolang: strict
 # Shell context: standard streams, environment, working directory, invocation
 # identity, and the VFS the whole lot is routed through.
 #
 # For how byte streams are divided into values when communicating with external
 # programs, see [Output mode](../../shell/external-programs.md#output-mode).
+
+@check strict
 
 import std
 import fs:

@@ -1,6 +1,7 @@
-# dolang: strict
 # A range's element type is the class its endpoints step through, never a
 # literal type: `Range`'s parameter is bounded by `Step`.
+
+@check strict
 
 import std:
   - @Step

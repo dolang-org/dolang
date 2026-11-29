@@ -1,6 +1,7 @@
-# dolang: strict
 # The `sys` module exposes basic information and types associated with systems
 # and platforms supported by Do.
+
+@check strict
 
 # `Error` is raised for system and I/O failures.
 #

@@ -1,0 +1,6 @@
+@check
+# error: expected a preset after `@check`: `strict` or `gradual`
+#   --> check_missing.dol:LL:LL
+#    |
+# LL | @check
+#    | ^^^^^^

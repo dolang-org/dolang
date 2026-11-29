@@ -1,7 +1,8 @@
-# dolang: strict
 # A use of a union's member is made of each alternative, all of which must have
 # it: an alternative without it is reported, and the others are still checked.
 # The use gives what its alternatives give.
+
+@check strict
 
 import json:
   - @DecodeValue

@@ -1,5 +1,6 @@
-# dolang: strict
 # Assertions from the shell's `test` module, for examples run in the playground.
+
+@check strict
 
 # Asserts that `cond` is truthy.
 #

@@ -1,7 +1,8 @@
-# dolang: strict
 # A quantified function type can be written for a parameter, result or alias.
 # A function generic over its binders fits it; one that only fits some of their
 # choices doesn't.
+
+@check strict
 
 def id[T] x@T -> T
   x

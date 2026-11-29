@@ -1,6 +1,7 @@
-# dolang: strict
 # A rest takes the arguments left over in its lanes, which its schema holds as
 # values, rather than binding them to its items by count.
+
+@check strict
 
 def f *_xs @ {?Int, *Str}
   nil

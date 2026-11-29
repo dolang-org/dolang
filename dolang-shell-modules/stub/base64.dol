@@ -1,5 +1,6 @@
-# dolang: strict
 # Base64 encoding and decoding (RFC 4648).
+
+@check strict
 
 # A base64 alphabet.
 pub @let Alphabet = $

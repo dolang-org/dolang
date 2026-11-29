@@ -1,5 +1,6 @@
 # title: Unions and Narrowing
-# dolang: strict
+
+@check strict
 
 # A health check either succeeds with a latency or fails with a reason. The
 # leading symbol tags which one it is.

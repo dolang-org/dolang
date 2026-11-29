@@ -1,5 +1,7 @@
-# dolang: strict
 # Run block-scoped operations on SSH hosts through a remote VFS.
+
+@check strict
+
 import _ssh
   fs:
     - @Path

@@ -1,7 +1,8 @@
-# dolang: strict
 # A literal stays precise where nothing written later can widen it: as a `for`'s
 # or comprehension's iteratee, and bound to an unannotated local, where no
 # write through the value could widen it either.
+
+@check strict
 
 @let Well = (:A: | :B:)
 @let Item = BaseDict[{allow: (Str | Well)}]

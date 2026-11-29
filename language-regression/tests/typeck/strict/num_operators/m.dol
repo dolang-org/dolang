@@ -1,6 +1,7 @@
-# dolang: strict
 # `Int`'s and `Float`'s arithmetic takes an `Int` or a `Float`, through one
 # overload for each.
+
+@check strict
 
 pub def ints a @ Int b @ Int -> Int
   (a + b * a - b % a)

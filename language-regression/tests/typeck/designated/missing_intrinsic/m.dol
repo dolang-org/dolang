@@ -1,5 +1,6 @@
-# dolang: strict
 # A check that needs the missing declaration is left undecided without its own
 # report, even in a strict unit.
+
+@check strict
 
 pub let key @ Int = :name:

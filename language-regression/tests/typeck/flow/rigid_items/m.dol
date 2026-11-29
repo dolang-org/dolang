@@ -1,7 +1,8 @@
-# dolang: strict
 # An item projection of a rigid schema by a rigid key is below the projection
 # of the schema's bound by the key's bound, so reading by a rigid key gives
 # the join of the values the bound's keys select
+
+@check strict
 
 import std:
   - @IndexItem

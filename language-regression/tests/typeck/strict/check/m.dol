@@ -1,5 +1,7 @@
 #!/usr/bin/env dolang
-# dolang: strict nostrict
+# A gradual unit leaves an unannotated parameter unknown.
+
+@check gradual
 
 pub def f x
   #     ^: decl [in -, out -] (Unknown, <in, >out) -> Unknown

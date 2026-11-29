@@ -1,6 +1,7 @@
-# dolang: strict
 # Run block-scoped operations between Windows and WSL Linux through a remote
 # VFS.
+
+@check strict
 
 import _wsl sys
   fs:

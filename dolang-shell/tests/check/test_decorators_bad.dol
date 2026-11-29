@@ -1,6 +1,7 @@
-# dolang: strict
 # A decorated test is rejected where a layer gives what the one below doesn't
 # take, or leaves a parameter unsupplied.
+
+@check strict
 
 import test:
   # error: module `test` not found

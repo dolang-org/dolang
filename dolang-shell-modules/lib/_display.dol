@@ -1,4 +1,3 @@
-# dolang: strict
 # Shared rendering for the YAML-shaped dumps the shell's inspection
 # entrypoints print.
 #
@@ -15,6 +14,8 @@
 # renderer prints that as the finished line it is. Nothing is taken apart or
 # guessed at here: a value the caller left as it is either has a shape the
 # renderer knows or is one line.
+
+@check strict
 
 import std sys term
 import security.unix security.windows

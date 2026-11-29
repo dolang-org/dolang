@@ -1,4 +1,3 @@
-# dolang: strict
 # Terminals and consoles: where human-readable output goes, and how it is
 # styled, measured, captured and silenced.
 #
@@ -32,6 +31,8 @@
 # A [`ValueError`](std.ValueError) is raised for an attribute option
 # whose value is neither `true` nor `:INHERIT:`, an unknown color name, a
 # numeric value out of range, or an RGB value that is not three integers.
+
+@check strict
 
 import io:
   - Io

@@ -1,9 +1,10 @@
-# dolang: strict
 # Parameters bind by count: items of a key that several literals share fill
 # them in order, as positional items do, one literal each. A rest binds an
 # `Pack`, so the items it takes follow data schema rules instead, and may skip
 # an optional literal. A parameter takes the first item of its key, and a rest
 # admitting the key takes the later ones.
+
+@check strict
 
 pub @let Opts = $
   ?image: Str

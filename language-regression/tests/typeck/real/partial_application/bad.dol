@@ -1,5 +1,6 @@
-# dolang: strict
 # Items bound ahead must fit what the function takes in their place
+
+@check strict
 
 def bind[P @ {*Value}, S @ {*Value}]
   func @ ((...P, ...S, <Value, >Value) -> nil)

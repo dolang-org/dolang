@@ -3208,7 +3208,44 @@ impl Node for Stmt {
     }
 }
 
+/// A coarse set of checker settings that `@check` names
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Preset {
+    Strict,
+    Gradual,
+}
+
+/// A `@check` directive, which sets how the type checker treats its block.
+/// It precedes the block's other statements.
+pub(crate) struct Check {
+    pub(crate) preset: Preset,
+    pub(crate) at_span: Span,
+    pub(crate) check_span: Span,
+    pub(crate) preset_span: Span,
+}
+
+impl Check {
+    /// The whole directive
+    pub(crate) fn span(&self) -> Span {
+        self.at_span | self.preset_span
+    }
+}
+
+impl Node for Check {
+    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+        visit.token(Token::Annotation, self.at_span, None)?;
+        visit.token(Token::Keyword, self.check_span, None)?;
+        visit.token(Token::Constant, self.preset_span, None)
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Check
+    }
+}
+
 pub(crate) struct Block {
+    /// The block's `@check`, if any
+    pub(crate) check: Option<Check>,
     pub(crate) stmts: Vec<Stmt>,
     pub(crate) vars: Vec<Var>,
     pub(crate) repl: Option<Res>,
@@ -3216,6 +3253,9 @@ pub(crate) struct Block {
 
 impl Node for Block {
     fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+        if let Some(check) = &self.check {
+            visit.node(check)?;
+        }
         self.stmts.accept(visit)
     }
 

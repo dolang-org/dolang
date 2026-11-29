@@ -1,6 +1,7 @@
-# dolang: strict
 # Test decorators apply as layers: each takes the test function below it and
 # gives one taking what is still unsupplied, which `test` requires be nothing.
+
+@check strict
 
 import test:
   # error: module `test` not found

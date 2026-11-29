@@ -1,5 +1,6 @@
 # title: Protocols
-# dolang: strict
+
+@check strict
 
 # A protocol (`@class`) describes members without implementing them. It
 # exists only for the checker; there's no `Resource` object at runtime.

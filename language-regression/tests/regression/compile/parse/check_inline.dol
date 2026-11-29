@@ -1,0 +1,6 @@
+if true => @check strict
+# error: `@check` is only allowed at the top of a file
+#   --> check_inline.dol:LL:LL
+#    |
+# LL | if true => @check strict
+#    |            ^^^^^^^^^^^^^

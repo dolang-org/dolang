@@ -6,9 +6,10 @@ use super::{
 };
 use crate::{
     ast::{
-        AliasBody, Arm, Assign, Bind, Block, CatchHandler, CondPattern, CondPatternKind, Expr, For,
-        Function, Guard, Ident, If, IfBranch, ImportElement, Let, Match, PatBind, PatItem, Pattern,
-        PrimStmt, Return, Stmt, Throw, Try, TypeAlias, While, visit::Node,
+        AliasBody, Arm, Assign, Bind, Block, CatchHandler, Check, CondPattern, CondPatternKind,
+        Expr, For, Function, Guard, Ident, If, IfBranch, ImportElement, Let, Match, PatBind,
+        PatItem, Pattern, Preset, PrimStmt, Return, Stmt, Throw, Try, TypeAlias, While,
+        visit::Node,
     },
     lex::{Keyword, Op, Token, TokenInfo},
     source::Span,
@@ -92,6 +93,7 @@ impl BodyMode for StmtBody {
         ctx: StmtContext,
     ) -> Result<Block> {
         Ok(Block {
+            check: None,
             stmts: vec![parser.parse_stmt(scope, ctx)?],
             vars: Vec::new(),
             repl: None,
@@ -1003,7 +1005,14 @@ impl Parser<'_> {
         let span = self.advance();
         match self.peek()? {
             Some(token!(TokenInfo::Keyword(Keyword::Def | Keyword::Class))) => {}
-            Some(token!(TokenInfo::Keyword(Keyword::Let | Keyword::Import))) if !method => {}
+            Some(
+                token!(TokenInfo::Keyword(
+                    Keyword::Let | Keyword::Import | Keyword::Check,
+                )),
+            ) if !method => {}
+            other @ Some(token!(TokenInfo::Keyword(Keyword::Check))) => {
+                return Err(self.syntax_error(scope, other, CHECK_AT_TOP));
+            }
             other => {
                 return Err(self.syntax_error(
                     scope,
@@ -1017,6 +1026,62 @@ impl Parser<'_> {
 
     /// Parse a statement in `ctx`, `Block` or `Inline`
     pub(super) fn parse_stmt(&mut self, scope: &mut Scope, ctx: StmtContext) -> Result<Stmt> {
+        match self.parse_stmt_or_check(scope, ctx)? {
+            BlockItem::Stmt(stmt) => Ok(stmt),
+            BlockItem::Check(check) => {
+                self.misplaced_check(&check, CHECK_AT_TOP);
+                Err(Error)
+            }
+        }
+    }
+
+    /// Report a `@check` that is parsed but can't apply where it is
+    fn misplaced_check(&mut self, check: &Check, message: &'static str) {
+        self.fail = true;
+        self.diags.push(SyntaxDiag::new(check.span(), message));
+    }
+
+    /// Parse a `@check`, from `check` after its consumed `@`
+    fn parse_check(&mut self, scope: &mut Scope, at_span: Span) -> Result<Check> {
+        let check_span = self.expect(scope, &[ExpectKind::Keyword(Keyword::Check)])?;
+        const EXPECTED: &str = "expected a preset after `@check`: `strict` or `gradual`";
+        if !matches!(self.peek()?, Some(token!(TokenInfo::ArgSep))) {
+            self.fail = true;
+            self.diags
+                .push(SyntaxDiag::new(at_span | check_span, EXPECTED));
+            return Err(Error);
+        }
+        self.advance();
+        let token = decay_ident!(self.next()?);
+        let (preset, preset_span) = match token {
+            Some(token!(TokenInfo::Ident, span)) => match self.file.str(span) {
+                "strict" => (Preset::Strict, span),
+                "gradual" => (Preset::Gradual, span),
+                name => {
+                    let message =
+                        format!("unknown `@check` preset `{name}`; expected `strict` or `gradual`");
+                    return Err(self.syntax_error(scope, token, message));
+                }
+            },
+            other => return Err(self.syntax_error(scope, other, EXPECTED)),
+        };
+        if let Some(token!(TokenInfo::ArgSep)) = self.peek()? {
+            self.advance();
+        }
+        match self.peek()? {
+            None | Some(token!(TokenInfo::StmtSep | TokenInfo::Dedent)) => {}
+            other => return Err(self.syntax_error(scope, other, "expected end of `@check`")),
+        }
+        Ok(Check {
+            preset,
+            at_span,
+            check_span,
+            preset_span,
+        })
+    }
+
+    /// Parse a statement in `ctx`, or a `@check`, which only a block may hold
+    fn parse_stmt_or_check(&mut self, scope: &mut Scope, ctx: StmtContext) -> Result<BlockItem> {
         use self::{Keyword, Return, Throw};
         use Keyword::*;
         use TokenInfo::*;
@@ -1055,6 +1120,18 @@ impl Parser<'_> {
 
         let at_span = self.parse_decl_marker(scope, false)?;
 
+        if let Some(at_span) = at_span
+            && decorators.is_empty()
+            && let Some(token!(Keyword(Check))) = self.peek()?
+        {
+            if let Some(pub_span) = pub_span {
+                self.fail = true;
+                self.diags
+                    .push(SyntaxDiag::new(pub_span, "`@check` can't be `pub`"));
+            }
+            return Ok(BlockItem::Check(self.parse_check(scope, at_span)?));
+        }
+
         if !decorators.is_empty() && !matches!(self.peek()?, Some(token!(Keyword(Def | Class)))) {
             let token = self.peek()?;
             return Err(self.syntax_error(
@@ -1065,7 +1142,7 @@ impl Parser<'_> {
         }
 
         self.check_continuing(ctx)?;
-        match self.peek()? {
+        let stmt = match self.peek()? {
             Some(token!(Keyword(Let))) => self.parse_let(scope, pub_span, at_span, ctx),
             Some(token!(Keyword(Def))) => Ok(Stmt::Def(
                 self.parse_def(scope, pub_span, decorators, at_span, ctx)?,
@@ -1178,19 +1255,22 @@ impl Parser<'_> {
                 }
             }
             None => Err(self.syntax_error(scope, None, "expected statement")),
-        }
+        };
+        stmt.map(BlockItem::Stmt)
     }
 
     pub(super) fn parse_block_through_dedent(&mut self, scope: &mut Scope) -> Result<Block> {
-        let block = self.parse_block(scope)?;
+        let block = self.parse_block(scope, false)?;
         self.expect(scope, &[ExpectKind::Dedent])?;
         Ok(block)
     }
 
-    pub(super) fn parse_block(&mut self, scope: &mut Scope) -> Result<Block> {
+    /// Parse the statements of a block, the file's own if `root`
+    pub(super) fn parse_block(&mut self, scope: &mut Scope, root: bool) -> Result<Block> {
         use TokenInfo::*;
 
         let mut stmts = Vec::new();
+        let mut check = None;
 
         loop {
             let done = (|| -> Result<bool> {
@@ -1199,7 +1279,23 @@ impl Parser<'_> {
                     Some(token!(StmtSep)) => {
                         self.advance();
                     }
-                    _ => stmts.push(self.parse_stmt(scope, StmtContext::Block)?),
+                    _ => match self.parse_stmt_or_check(scope, StmtContext::Block)? {
+                        BlockItem::Stmt(stmt) => stmts.push(stmt),
+                        BlockItem::Check(item) => {
+                            if !root {
+                                self.misplaced_check(&item, CHECK_AT_TOP);
+                            } else if !stmts.is_empty() {
+                                self.misplaced_check(
+                                    &item,
+                                    "`@check` must come before any other statement of its block",
+                                );
+                            } else if check.is_some() {
+                                self.misplaced_check(&item, "a block has at most one `@check`");
+                            } else {
+                                check = Some(item);
+                            }
+                        }
+                    },
                 }
                 if let Some(token!(ArgSep)) = self.peek()? {
                     self.advance();
@@ -1216,9 +1312,23 @@ impl Parser<'_> {
         }
 
         Ok(Block {
+            check,
             stmts,
             vars: Vec::new(),
             repl: None,
         })
     }
 }
+
+/// What a block holds: statements, after any `@check`
+#[expect(
+    clippy::large_enum_variant,
+    reason = "returned and unpacked at once, like the `Result<Stmt>` it wraps"
+)]
+enum BlockItem {
+    Stmt(Stmt),
+    Check(Check),
+}
+
+/// The error for a `@check` anywhere but the top of a file
+const CHECK_AT_TOP: &str = "`@check` is only allowed at the top of a file";

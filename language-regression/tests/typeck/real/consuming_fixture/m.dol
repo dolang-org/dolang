@@ -1,5 +1,6 @@
-# dolang: strict
 # Fixtures that inject and consume keys
+
+@check strict
 
 pub @let TestFn[S @ {*(Sym): Value}] = ((...S, <Iter[Never], >Sink[Value]) -> nil)
 

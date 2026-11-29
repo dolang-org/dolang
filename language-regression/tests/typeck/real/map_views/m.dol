@@ -1,4 +1,5 @@
-# dolang: strict
+@check strict
+
 @import shell http http.mock url time
 
 pub def environment mapping @ shell.Env

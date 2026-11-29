@@ -1,8 +1,9 @@
-# dolang: strict
 #
 # What can't be verified is reported in a strict unit, so these show where a
 # repeated schema that interning didn't reduce stays stuck, and where it is
 # taken as any count.
+
+@check strict
 
 import std:
   - @AssignItem

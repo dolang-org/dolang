@@ -1,5 +1,6 @@
-# dolang: strict
 # Utilities for reading systemd/OS configuration files.
+
+@check strict
 
 import shlex term
   fs:

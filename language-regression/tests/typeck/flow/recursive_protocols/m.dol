@@ -1,7 +1,8 @@
-# dolang: strict
 # A judgment against a protocol that refers to itself comes back to itself
 # through a member, and is assumed while it's proven. One whose unfoldings never
 # repeat runs out of budget and is left undecided.
+
+@check strict
 
 # Through a field, from a protocol with the same structure
 pub @class Linked

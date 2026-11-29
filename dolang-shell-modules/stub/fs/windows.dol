@@ -1,5 +1,6 @@
-# dolang: strict
 # Windows filesystem types and security descriptor access.
+
+@check strict
 
 import fs
 import fs.unix:

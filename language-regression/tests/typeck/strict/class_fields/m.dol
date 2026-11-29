@@ -1,6 +1,7 @@
-# dolang: strict
 # A strict unit can't read a class-level field whose type needs its class's
 # binders through a class object, since nothing witnesses them.
+
+@check strict
 
 pub class Foo[T]
   #[class]

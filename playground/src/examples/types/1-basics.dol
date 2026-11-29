@@ -1,5 +1,6 @@
 # title: Strict Basics
-# dolang: strict
+
+@check strict
 
 # A strict file annotates every named function's parameters. An omitted
 # return type means the function returns nothing (`nil`).

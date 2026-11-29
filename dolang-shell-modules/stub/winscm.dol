@@ -1,10 +1,11 @@
-# dolang: strict
 # Manages Windows services.
 #
 # This API is VFS-aware: it operates through the VFS in scope for the current
 # strand, so it works transparently under remote or elevated contexts. It is
 # supported only on Windows targets; elsewhere every operation throws
 # [`sys.UnsupportedError`](sys.UnsupportedError).
+
+@check strict
 
 import
   fs:

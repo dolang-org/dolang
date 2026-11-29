@@ -20,6 +20,7 @@
                 { "include": "#type_alias" },
                 { "include": "#import_types" },
                 { "include": "#declaration" },
+                { "include": "#check" },
                 { "include": "#type_only" },
                 { "include": "#annotation" },
                 { "include": "#return_type" },
@@ -62,6 +63,7 @@
                 { "include": "#type_alias" },
                 { "include": "#import_types" },
                 { "include": "#declaration" },
+                { "include": "#check" },
                 { "include": "#type_only" },
                 { "include": "#annotation" },
                 { "include": "#return_type" },
@@ -378,7 +380,7 @@
             ]
         },
         "annotation": {
-            "begin": "(@)[ \\t]*(?!def\\b|class\\b|let\\b|import\\b)(?=\\S)",
+            "begin": "(@)[ \\t]*(?!def\\b|class\\b|let\\b|import\\b|check\\b)(?=\\S)",
             "end": "(?=[\\s,)=\\]}])",
             "name": "meta.type.annotation.dol",
             "patterns": [{ "include": "#type" }],
@@ -394,6 +396,14 @@
         "type_only": {
             "match": "(@)(def|class|let|import)\\b(?!:)",
             "name": "storage.modifier.type-only.dol"
+        },
+        "check": {
+            "match": "(@)(check)\\b(?!:)(?:[ \\t]+([A-Za-z_][A-Za-z0-9_]*))?",
+            "captures": {
+                "1": { "name": "storage.modifier.type-only.dol" },
+                "2": { "name": "keyword.control.dol" },
+                "3": { "name": "constant.language.dol" }
+            }
         },
         "declaration": {
             "patterns": [
@@ -465,7 +475,7 @@
             }
         },
         "import_types": {
-            "match": "^[ \\t]*(?:(-)[ \\t]+)?(@)(?!(?:def|class|let|import)\\b)([A-Za-z_][A-Za-z0-9_]*)",
+            "match": "^[ \\t]*(?:(-)[ \\t]+)?(@)(?!(?:def|class|let|import|check)\\b)([A-Za-z_][A-Za-z0-9_]*)",
             "name": "meta.type.import.dol",
             "captures": {
                 "1": { "name": "punctuation.definition.list.dol" },

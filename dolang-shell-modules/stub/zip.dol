@@ -1,7 +1,8 @@
-# dolang: strict
 # Reads and writes ZIP archives.
 #
 # The API is VFS-transparent: archive paths use the active VFS context.
+
+@check strict
 
 import fs:
   - @FileType

@@ -1,5 +1,6 @@
-# dolang: strict
 # An irrefutable pattern must match every value its scrutinee's type admits
+
+@check strict
 
 import std:
   - @Unpack

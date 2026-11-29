@@ -1,7 +1,8 @@
-# dolang: strict
 # A strict unit's omitted channels are unbounded implicit binders, as a
 # non-strict unit's are, which any caller's channels fit. Its body sees them as
 # `Value`, which can't be read or written.
+
+@check strict
 
 import lax
 

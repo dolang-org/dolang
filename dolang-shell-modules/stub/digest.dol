@@ -1,5 +1,6 @@
-# dolang: strict
 # Digest algorithms.
+
+@check strict
 
 import io:
   - @Io

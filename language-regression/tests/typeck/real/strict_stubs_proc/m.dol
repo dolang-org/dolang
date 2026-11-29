@@ -1,6 +1,7 @@
-# dolang: strict
 # `proc` overloads its calls on whether `stdin:` and `stdout:` are given and on
 # `mode:`, so a program touches only the channels it isn't redirected from.
+
+@check strict
 
 import std proc shell term fs:
   - @Path
