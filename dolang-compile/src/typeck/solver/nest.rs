@@ -14,9 +14,9 @@ use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use super::{
     Alternatives, Bases, Bounds, Constructor, DeclId, Dependency, Environment, EnvironmentId,
-    GenericMember, InferVarId, Issue, Lookup, ObligationId, ObligationLayer, Partner, Relation,
-    Residual, Rest, Root, Scope, ScopeId, Signature, Skolem, SkolemId, Solver, State, Status, Step,
-    Term, TypeId, Variable, VariableLayer, VariableState,
+    GenericMember, InferVarId, Issue, Link, Lookup, ObligationId, ObligationLayer, Partner,
+    Relation, Residual, Rest, Root, Scope, ScopeId, Signature, Skolem, SkolemId, Solver, State,
+    Status, Step, Term, TypeId, Variable, VariableLayer, VariableState,
 };
 
 /// A work budget, shared by a solver and the solvers nested in it. Each unit of
@@ -198,6 +198,7 @@ impl<'db> Solver<'db> {
             obligation_index: MonoHashMap::default(),
             queue,
             roots: Vec::new(),
+            flagged: MonoVec::new(),
             gas,
             verdicts: self.verdicts,
             depth: self.depth,
@@ -563,6 +564,7 @@ impl<'db> Solver<'db> {
             queued: Cell::new(false),
             active: RefCell::new(Vec::new()),
             dependencies: MonoVec::new(),
+            parents: MonoVec::new(),
         });
         self.obligation_index.try_insert(key, id).unwrap();
         id
@@ -594,6 +596,7 @@ impl<'db> Solver<'db> {
                         queued: outer.queued.clone(),
                         active: outer.active.clone(),
                         dependencies: MonoVec::new(),
+                        parents: MonoVec::new(),
                     };
                     (index, layer)
                 }),
@@ -623,7 +626,17 @@ impl<'db> Solver<'db> {
         found
     }
 
-    /// Record an edge from `parent` to `child`, unless it's recorded
+    /// The edges into an obligation, outermost layer first
+    pub(super) fn parents(&self, id: ObligationId) -> Vec<Link> {
+        let mut found = Vec::new();
+        self.obligation_layers(id, &mut |layer| {
+            found.extend(layer.parents.iter().copied());
+        });
+        found
+    }
+
+    /// Record an edge from `parent` to `child`, unless it's recorded, and the
+    /// link back to it
     pub(super) fn add_dependency(
         &self,
         parent: ObligationId,
@@ -631,6 +644,21 @@ impl<'db> Solver<'db> {
         step: Step,
         partner: Option<Partner>,
     ) {
+        let link = Link::new(parent, &step, partner);
+        if self.push_dependency(parent, child, step, partner) {
+            self.progress_mut(child).parents.push(link);
+        }
+    }
+
+    /// Record an edge from `parent` to `child` unless it's recorded, without
+    /// the link back. Whether it wasn't.
+    fn push_dependency(
+        &self,
+        parent: ObligationId,
+        child: ObligationId,
+        step: Step,
+        partner: Option<Partner>,
+    ) -> bool {
         let mut known = false;
         self.obligation_layers(parent, &mut |layer| {
             known |= layer
@@ -645,6 +673,19 @@ impl<'db> Solver<'db> {
                 partner,
             });
         }
+        !known
+    }
+
+    /// The obligations this solver and those it's nested in found contradicted
+    /// or ambiguous, that it sees
+    pub(super) fn every_flagged(&self) -> Vec<ObligationId> {
+        let mut found: Vec<ObligationId> = self.flagged.iter().copied().collect();
+        let mut solver = self;
+        while let Some(parent) = solver.open_parent() {
+            found.extend(parent.flagged.iter().copied());
+            solver = parent;
+        }
+        found
     }
 
     /// How many environments it sees
@@ -911,6 +952,7 @@ pub(crate) struct Delta {
     obligation_overlays: MonoHashMap<usize, ObligationLayer, FxBuildHasher>,
     queue: MonoVec<ObligationId>,
     roots: Vec<Root>,
+    flagged: MonoVec<ObligationId>,
     alternatives: FxHashMap<ObligationId, Alternatives>,
     blinded: FxHashMap<Term, Term>,
     /// The caches of what its assumptions imply, if they're its parent's
@@ -948,6 +990,7 @@ impl<'db> Solver<'db> {
             obligation_overlays,
             queue,
             roots,
+            flagged,
             rigid_bounds,
             alternatives,
             constructors,
@@ -986,6 +1029,7 @@ impl<'db> Solver<'db> {
             obligation_overlays,
             queue,
             roots,
+            flagged,
             alternatives: alternatives.into_inner(),
             blinded,
             caches,
@@ -1017,6 +1061,7 @@ impl<'db> Solver<'db> {
             obligation_overlays,
             queue,
             roots,
+            mut flagged,
             alternatives,
             blinded,
             caches,
@@ -1059,13 +1104,19 @@ impl<'db> Solver<'db> {
             progress.state.set(layer.state.get());
             progress.queued.set(layer.queued.get());
             *progress.active.borrow_mut() = layer.active.borrow().clone();
+            // The fork recorded links with its edges: those into this one's
+            // obligations are in its overlays, and those into its own
+            // obligations come with them
             for dependency in layer.dependencies.iter() {
-                self.add_dependency(
+                self.push_dependency(
                     id,
                     dependency.obligation,
                     dependency.step.clone(),
                     dependency.partner,
                 );
+            }
+            for &link in layer.parents.iter() {
+                self.progress_mut(id).parents.push(link);
             }
         }
         for index in 0..environments.len() {
@@ -1097,6 +1148,9 @@ impl<'db> Solver<'db> {
         // An open fork's queue starts from this one's
         self.queue = queue;
         self.roots.extend(roots);
+        for id in flagged.drain() {
+            self.flagged.push(id);
+        }
         self.instantiations.get_mut().extend(instantiations);
         self.skolemizations.get_mut().extend(skolemizations);
         self.inversions.get_mut().extend(inversions);
