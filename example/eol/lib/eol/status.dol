@@ -1,8 +1,9 @@
-# dolang: strict
 # Support status of release cycles.
 #
 # Every function takes the current date as `today`, so results don't depend on
 # when they're computed.
+
+@check strict
 
 import eol:
   - @Release

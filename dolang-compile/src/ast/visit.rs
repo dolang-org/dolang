@@ -171,6 +171,7 @@ pub enum NodeKind {
     Branch,
     Arm,
     Catch,
+    Check,
     Expand,
     Pair,
     Body,

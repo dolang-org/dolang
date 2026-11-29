@@ -1,6 +1,7 @@
-# dolang: strict
 # A strict unit's checker doesn't make up `Unknown`: it takes a sound type, or
 # leaves a judgment undecided.
+
+@check strict
 
 import std
 

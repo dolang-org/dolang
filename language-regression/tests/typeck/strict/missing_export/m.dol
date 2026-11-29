@@ -1,5 +1,7 @@
-# dolang: strict
 # A member a checked module doesn't export is reported, not dynamic.
+
+@check strict
+
 import fs
 
 pub def r() -> nil

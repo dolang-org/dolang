@@ -52,7 +52,7 @@ def test_decorators_reject_what_no_layer_takes()
   # A mistyped axis, a mistyped tagged value, an unsupplied parameter, a
   # mistyped injected key and a consumed key the test still takes, each where
   # the decorator applies
-  for line = [37, 42, 47, 52, 57]
+  for line = [38, 43, 48, 53, 58]
     assert (text.contains "test_decorators_bad.dol:$line:1")
   assert (text.contains "failed: 1 units, 9 diagnostics")
 
@@ -202,7 +202,7 @@ def a_script_reads_and_writes_the_shells_channels()
   with_temp_dir do |dir|
     let source = (dir / "script.dol")
     source.write r|
-      # dolang: strict
+      @check strict
       import load
       put "out"
       for line
@@ -244,7 +244,7 @@ def strict_check_rejects_unverified_code()
   with_temp_dir do |dir|
     let source = (dir / "gap.dol")
     source.write r|
-      # dolang: strict
+      @check strict
       class Picker
         pub def pick[T @ Picker] self @ T -> T
           self
@@ -297,7 +297,7 @@ def vfs_scopes_preserve_unconstrained_input()
   with_temp_dir do |dir|
     let source = (dir / "scopes.dol")
     source.write r|
-      # dolang: strict
+      @check strict
       import docker podman sudo toolbx
 
       pub def in_docker() -> Int

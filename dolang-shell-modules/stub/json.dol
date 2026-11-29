@@ -1,5 +1,6 @@
-# dolang: strict
 # JSON serialization and deserialization.
+
+@check strict
 
 import std:
   - @BaseStruct

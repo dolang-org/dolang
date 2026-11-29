@@ -1,4 +1,3 @@
-# dolang: strict
 # Reads and writes the Windows registry.
 #
 # This API is VFS-aware: it operates through the VFS in scope for the current
@@ -6,6 +5,8 @@
 # `admin.with`. It is supported only on Windows targets; elsewhere every
 # operation throws
 # [`sys.UnsupportedError`](sys.UnsupportedError).
+
+@check strict
 
 import
   security.windows:

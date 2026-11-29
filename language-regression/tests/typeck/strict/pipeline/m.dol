@@ -1,5 +1,6 @@
-# dolang: strict
 # A `strand.pipeline` call's stages read what the stage before them writes
+
+@check strict
 
 import strand:
   - pipeline

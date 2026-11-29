@@ -1,6 +1,7 @@
-# dolang: strict
 # A function that isn't generic doesn't fit a quantified type, and a quantified
 # type can't be a type argument, written or through an alias.
+
+@check strict
 
 def inc x@Int -> Int
   (x + 1)

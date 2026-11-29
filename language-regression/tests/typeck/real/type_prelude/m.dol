@@ -1,4 +1,4 @@
-# dolang: strict
+@check strict
 
 pub def fail message @ Str -> Never
   throw std.ValueError $message

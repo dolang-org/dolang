@@ -1,0 +1,6 @@
+pub @check strict
+# error: `@check` can't be `pub`
+#   --> check_pub.dol:LL:LL
+#    |
+# LL | pub @check strict
+#    | ^^^

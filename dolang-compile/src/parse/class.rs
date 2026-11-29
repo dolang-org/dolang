@@ -167,6 +167,7 @@ impl Parser<'_> {
                     bars: None,
                     stub_span: None,
                     body: Block {
+                        check: None,
                         stmts: vec![Stmt::Prim(PrimStmt::Expr(rhs))],
                         vars: vec![],
                         repl: None,

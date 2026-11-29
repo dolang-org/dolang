@@ -1,5 +1,6 @@
-# dolang: strict
 # Runs and manages Podman containers and images.
+
+@check strict
 
 import
   fs:

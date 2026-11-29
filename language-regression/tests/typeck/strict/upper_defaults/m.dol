@@ -1,6 +1,7 @@
-# dolang: strict
 # A binder with only upper bounds takes their meet, even where it decides the
 # call's result
+
+@check strict
 
 import std:
   - @BaseArray

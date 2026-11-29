@@ -1178,6 +1178,40 @@
     ]
   },
   {
+    "name": "check directive",
+    "lines": [
+      "@check strict",
+      "def check x",
+      "  echo $x"
+    ],
+    "checks": [
+      {
+        "line": 1,
+        "text": "@",
+        "scopes": ["storage.modifier.type-only.dol"],
+        "vim": ["dolTypeOnly"]
+      },
+      {
+        "line": 1,
+        "text": "check",
+        "scopes": ["keyword.control.dol"],
+        "vim": ["dolCheck"]
+      },
+      {
+        "line": 1,
+        "text": "strict",
+        "scopes": ["constant.language.dol"],
+        "vim": ["dolCheckPreset"]
+      },
+      {
+        "line": 2,
+        "text": "check",
+        "notScopes": ["keyword.control.dol"],
+        "notVim": ["dolCheck"]
+      }
+    ]
+  },
+  {
     "name": "type declarations binders and imports",
     "lines": [
       "@def double x@Int -> Int",

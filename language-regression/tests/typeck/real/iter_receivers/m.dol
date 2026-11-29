@@ -1,7 +1,8 @@
-# dolang: strict
 #
 # `Iter` and `Iterable` methods take any value with `(next)` or `(iter)` when
 # called through the class, but a value's own members are still only its type's.
+
+@check strict
 
 import std:
   - @BaseIter

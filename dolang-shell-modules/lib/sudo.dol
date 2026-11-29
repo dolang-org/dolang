@@ -1,6 +1,8 @@
-# dolang: strict
 # Run direct commands or block-scoped operations with elevated privileges via
 # `sudo`.
+
+@check strict
+
 import _vfs shell proc time
   fs:
     - @Path

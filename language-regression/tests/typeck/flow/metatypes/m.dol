@@ -1,8 +1,9 @@
-# dolang: strict
 # A class's name is exactly its object, typed by its metatype `<type C>`, which
 # fits `Type[C]`. A `Type[C]` may hold a subclass's object, so only the metatype
 # constructs through `(init)` or reaches static members; a `Type[C]` is called
 # only through a class-level `(call)`.
+
+@check strict
 
 pub class Shape
   #[static]

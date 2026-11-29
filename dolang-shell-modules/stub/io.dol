@@ -1,5 +1,6 @@
-# dolang: strict
 # Byte streams.
+
+@check strict
 
 # A byte stream, such as an open [`fs.File`](fs.File).
 #

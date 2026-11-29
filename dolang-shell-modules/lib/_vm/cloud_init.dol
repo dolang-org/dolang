@@ -1,6 +1,7 @@
-# dolang: strict
 # Synthesis of the cloud-init configuration a Linux or BSD guest is
 # provisioned by on its first boot, and of the seed ISO that carries it.
+
+@check strict
 
 import digest shlex yaml
   fs:

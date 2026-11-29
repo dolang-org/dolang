@@ -1,6 +1,7 @@
-# dolang: strict
 # Every `Box[Int | Str]` may be a `Box[Int]` or a `Box[Str]`, which the checker
 # can't verify
+
+@check strict
 
 pub class Box[T]
   pub def get _self -> T

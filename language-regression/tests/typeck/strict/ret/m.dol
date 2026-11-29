@@ -1,5 +1,6 @@
-# dolang: strict
 # A strict unit's omitted return type is `nil`.
+
+@check strict
 
 pub def ends_nil()
   #     ^~~~~~~~: decl [in -, out -] (<in, >out) -> nil

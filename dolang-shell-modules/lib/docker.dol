@@ -1,5 +1,6 @@
-# dolang: strict
 # Runs and manages Docker containers and images.
+
+@check strict
 
 import
   fs:

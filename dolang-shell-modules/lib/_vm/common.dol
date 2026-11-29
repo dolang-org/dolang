@@ -1,5 +1,6 @@
-# dolang: strict
 # Helpers shared by more than one of the `_vm` modules.
+
+@check strict
 
 import proc
   fs:

@@ -1,5 +1,7 @@
-# dolang: strict
 # Command-line options the boot entrypoint supplies to the entrypoints it runs.
+
+@check strict
+
 @import compile: compiler
 
 # Prelude from `--import` and `--import-item`: module names to their bindings.

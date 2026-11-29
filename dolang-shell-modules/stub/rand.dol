@@ -1,4 +1,3 @@
-# dolang: strict
 # Random numbers, bytes, strings, selection, and shuffling.
 #
 # The module functions draw from a thread-local ChaCha12 generator that is
@@ -6,6 +5,8 @@
 # secure, so [`str`](rand.str) and [`bin`](rand.bin) are suitable for tokens,
 # passwords, and keys. For a reproducible sequence, create an
 # [`Rng`](rand.Rng) with a seed.
+
+@check strict
 
 # Generator algorithm for [`Rng`](rand.Rng).
 pub @let Algorithm = (:CHACHA8: | :CHACHA12: | :CHACHA20: | :XOSHIRO128PP: | :XOSHIRO256PP:)

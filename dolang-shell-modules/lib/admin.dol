@@ -1,5 +1,7 @@
-# dolang: strict
 # Query administrator privileges and elevate to them in a cross-platform manner.
+
+@check strict
+
 import sudo sys shell time
   fs:
     - @Path

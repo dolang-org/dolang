@@ -1,4 +1,3 @@
-# dolang: strict
 # HTTP client.
 #
 # The module-level request functions -- [`get`](http.get),
@@ -48,6 +47,8 @@
 # Bad arguments raise the standard classes instead, such as
 # [`ValueError`](std.ValueError) for a URL with a scheme other than `http` or
 # `https`.
+
+@check strict
 
 import
   io:

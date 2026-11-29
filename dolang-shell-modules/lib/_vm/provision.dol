@@ -1,7 +1,8 @@
-# dolang: strict
 # Bootstrap payload and guest paths for an unattended Windows install.
 # The guest script is embedded as text from `resource/provision.dol` and
 # checked with the shell prelude and Windows stubs by `dodo typecheck-test`.
+
+@check strict
 
 # Where an unattended install puts the guest payload. Unlike the cloud-init
 # path there is no payload to copy over SSH afterwards: the binaries reach the

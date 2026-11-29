@@ -1,6 +1,7 @@
-# dolang: strict
 # A capture's sink is decided from the array it's made from, as an argument of
 # an overloaded call
+
+@check strict
 
 import proc fs:
   - @Path

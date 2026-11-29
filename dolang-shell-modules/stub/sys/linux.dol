@@ -1,5 +1,6 @@
-# dolang: strict
 # The `sys.linux` module exposes Linux-specific system types.
+
+@check strict
 
 import sys.unix
 

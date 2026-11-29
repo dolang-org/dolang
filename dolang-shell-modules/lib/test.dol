@@ -1,8 +1,10 @@
-# dolang: strict
 # Utilities for writing and running test suites.
 #
 # See [Testing](../../shell/testing.md) for an overview of writing tests and
 # the `dolang -m test` command line.
+
+@check strict
+
 import _shell compile inspect json load progress shell strand term
   fs:
     - Path

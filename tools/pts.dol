@@ -1,5 +1,7 @@
 #!/usr/bin/env dolang
 # dolang: strict
+# FIXME(#1970): replace with `@check strict` once the bootstrap release
+# supports it.
 # A `RUSTC_WRAPPER` that records async future layouts.
 #
 # Cargo runs it as `pts.dol RUSTC ARGS...`. For each compile of a primary

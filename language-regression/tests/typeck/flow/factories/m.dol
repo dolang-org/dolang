@@ -1,8 +1,9 @@
-# dolang: strict
 # A class's own object is called through its static `(call)`, which subclasses
 # don't inherit, as through a class-level one. A `Type[C]` may hold a subclass's
 # object, so only a class-level `(call)` calls it. `Type.(call)` instantiates a
 # class's own object, bypassing its `(call)` only inside the class.
+
+@check strict
 
 pub class Shape
   pub field kind @ Str = ""

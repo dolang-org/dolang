@@ -1,4 +1,5 @@
-# dolang: strict
+@check strict
+
 import @fs fs.unix: unix fs.windows: windows security.windows: win @uuid
 
 pub def metadata p @ fs.Path -> nil

@@ -1,4 +1,3 @@
-# dolang: strict
 # Reads and writes SQLite databases.
 #
 # ## SQL is a template, never a string
@@ -30,6 +29,8 @@
 #
 # Canceling the strand running a statement, or letting a
 # [`timeout`](time.timeout) expire around it, interrupts the statement.
+
+@check strict
 
 import
   fs:

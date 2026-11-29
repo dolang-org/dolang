@@ -1,4 +1,3 @@
-# dolang: strict
 # Windows NetAPI and related bindings: local accounts, groups, SMB shares and
 # connections, and domain membership.
 #
@@ -23,6 +22,8 @@
 # domain. This is the path for image-based and first-boot provisioning, where
 # the online join would need network, a reachable domain controller and
 # credentials at exactly the wrong moment.
+
+@check strict
 
 import
   fs:

@@ -258,7 +258,7 @@ let long = [{a: 1, b: [(1 + 2)], c: :x:, d: nil, e: [(1 + 2.0)]}]
     #[test]
     fn strict_blocks() {
         let source = "\
-# dolang: strict
+@check strict
 let f @ ((Int) -> Int) = (do |x| x + 1)
 let g @ ((Int, Int) -> Int) = (do |x y| x + y)
 let h @ ((Int) -> Int) = do |x|
@@ -304,7 +304,7 @@ let h @ ((Int) -> Int) = do |x|
             "let a = (1 + 2)\nlet b c = [1, 2]\nfor k v = {a: 1, b: 2}\n  (k, v)\n",
             "if let m = [1].get(0)\n  m\nbind [1, 2]\n  - x\n  - y\n",
             "let long = [{a: 1, b: [(1 + 2)], c: :x:, d: nil, e: [(1 + 2.0)]}]\n",
-            "# dolang: strict\nlet g @ ((Int, Int) -> Int) = (do |x y| x + y)\n",
+            "@check strict\nlet g @ ((Int, Int) -> Int) = (do |x y| x + y)\n",
             "def over x\n  x\nlet o = [over]\n",
         ] {
             let (edited, kept) = edited(source);

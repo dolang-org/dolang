@@ -1,4 +1,5 @@
-# dolang: strict
+@check strict
+
 import @fs fs.unix: unix fs.windows: windows security.windows: win
 # warning: unused variable
 #   --> m.dol:LL:LL

@@ -1,5 +1,6 @@
-# dolang: strict
 # Parses, creates, encodes, and applies unified and git-style patches.
+
+@check strict
 
 import std:
   - RuntimeError

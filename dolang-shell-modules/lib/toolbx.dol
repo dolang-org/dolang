@@ -1,6 +1,8 @@
-# dolang: strict
 # Run commands or block-scoped operations inside a
 # [Toolbx](https://containertoolbx.org/) container.
+
+@check strict
+
 import _vfs proc time
   fs:
     - @Path

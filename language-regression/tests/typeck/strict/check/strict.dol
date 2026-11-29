@@ -1,0 +1,7 @@
+# A strict unit types an omitted return as `nil`.
+
+@check strict
+
+pub def h _x @ Int
+  #     ^: decl [in -, out -] (std.Int, <in, >out) -> nil
+  nil

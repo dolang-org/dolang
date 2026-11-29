@@ -1,5 +1,6 @@
-# dolang: strict
 # Strict extension stubs, used from a strict unit.
+
+@check strict
 
 import @regex @sys.linux security.unix uuid @url time @patch xml
   load zip tar sqlite fs winreg winscm winnet progress http shell term

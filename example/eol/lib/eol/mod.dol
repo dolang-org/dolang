@@ -1,4 +1,3 @@
-# dolang: strict
 # A client for the [endoflife.date](https://endoflife.date) API (v1).
 #
 # ```
@@ -6,6 +5,8 @@
 # for release = python.releases
 #   echo $release.name $release.eol
 # ```
+
+@check strict
 
 import http
 @import json

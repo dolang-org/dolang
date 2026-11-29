@@ -1,5 +1,6 @@
-# dolang: strict
 # Platform-neutral security APIs.
+
+@check strict
 
 import
   @security.macos

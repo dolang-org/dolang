@@ -1,5 +1,6 @@
-# dolang: strict
 # Loads and executes Do bytecode and registers runtime import handlers.
+
+@check strict
 
 @import strand:
   - @ScriptInput

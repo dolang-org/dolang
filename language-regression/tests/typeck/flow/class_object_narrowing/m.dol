@@ -1,7 +1,8 @@
-# dolang: strict
 # A value that passes a test against a class object typed `Type[X]` is an `X`.
 # One that fails it may still be an `X`, since the object may be a subclass's, so
 # only a named class, or a final one, narrows the failing edge.
+
+@check strict
 
 import std
 

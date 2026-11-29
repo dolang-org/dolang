@@ -1,5 +1,6 @@
-# dolang: strict
 # The `sys.freebsd` module exposes FreeBSD-specific system types.
+
+@check strict
 
 import sys.unix
 

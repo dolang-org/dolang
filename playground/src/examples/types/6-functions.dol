@@ -1,5 +1,6 @@
 # title: Functions and Overloads
-# dolang: strict
+
+@check strict
 
 # A function type lists parameter types, then `->` and the result type.
 # `retry` returns whatever its action does.

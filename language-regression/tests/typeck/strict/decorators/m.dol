@@ -1,6 +1,7 @@
-# dolang: strict
 # A strict unit's decorators that don't settle leave a method's member, or an
 # export's value, of unknown type, which the checker can't verify.
+
+@check strict
 
 pub class Box
   #[(do |f @ Func| -> Func f)]

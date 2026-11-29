@@ -1,5 +1,6 @@
-# dolang: strict
 # Streams TAR archives with optional gzip or zstd compression.
+
+@check strict
 
 import
   fs:

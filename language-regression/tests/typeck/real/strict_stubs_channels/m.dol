@@ -1,5 +1,6 @@
-# dolang: strict
 # Strict extension stubs reject ambient I/O their caller's channels don't allow.
+
+@check strict
 
 import time load @sqlite @term
 

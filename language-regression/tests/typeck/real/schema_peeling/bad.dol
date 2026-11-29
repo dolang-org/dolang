@@ -1,5 +1,6 @@
-# dolang: strict
 # A forwarding fixture leaves the test function's other keys to its caller
+
+@check strict
 
 import m:
   - apply_fixture

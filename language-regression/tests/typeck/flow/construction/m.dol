@@ -1,7 +1,8 @@
-# dolang: strict
 # Instantiating a class gives its instance: the receiver of the `(init)`
 # signature chosen, which a `@def` may specialize, and the class itself under an
 # inherited one. A class with rest binders is constructed as any other.
+
+@check strict
 
 pub class Pack[*Ts]
   field items @ std.Phantom[...Ts]

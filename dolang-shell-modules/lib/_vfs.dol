@@ -1,4 +1,4 @@
-# dolang: strict
+@check strict
 
 import base64 rand shell std xdg
 import

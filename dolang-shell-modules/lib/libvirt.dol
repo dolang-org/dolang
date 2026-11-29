@@ -1,4 +1,3 @@
-# dolang: strict
 # Creates, provisions, exports, and restores libvirt domains.
 #
 # ## Domain Options {: #libvirt.common-domain-options }
@@ -90,6 +89,8 @@
 # powers the guest off is an error rather than a case that is tolerated.
 # `reboot` is also the only place a lost connection is not an error; a guest
 # that vanishes during a `run` block propagates.
+
+@check strict
 
 import _shell _vfs base64 digest json proc progress rand shell shlex ssh std strand sys tar term time transfer xdg xml @yaml zip
   fs:

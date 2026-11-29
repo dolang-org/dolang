@@ -1,4 +1,5 @@
-# dolang: strict
+@check strict
+
 import strand
 
 pub def initial() -> Int

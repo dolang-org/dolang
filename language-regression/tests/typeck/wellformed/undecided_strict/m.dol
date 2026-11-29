@@ -1,6 +1,7 @@
-# dolang: strict
 # A strict unit is warned where the checker can't verify a check, with a note
 # giving the reason.
+
+@check strict
 
 import std:
   - @Unknown

@@ -1,4 +1,4 @@
-# dolang: strict
+@check strict
 
 pub def valid() -> Int
   let a @ Int = int "0xFF"

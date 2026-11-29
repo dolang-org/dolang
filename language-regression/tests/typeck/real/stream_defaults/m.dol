@@ -1,6 +1,7 @@
-# dolang: strict
 # A `stream` input that nothing determines takes `Value`, and its output what
 # the block writes. One with a bound takes it, and checks the writes.
+
+@check strict
 
 import strand:
   - stream

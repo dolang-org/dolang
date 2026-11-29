@@ -1,5 +1,7 @@
-# dolang: strict
 # A rest binding's pack is chosen from the items its pattern maps.
+
+@check strict
+
 import strand
 
 pub def zipped names @ Array[Str] ints @ Array[Int]

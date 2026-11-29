@@ -1,10 +1,11 @@
-# dolang: strict
 #
 # Process invocation: running external programs, and inspecting or controlling
 # processes that are not children of this one.
 #
 # See [External Programs](../../shell/external-programs.md) for lookup,
 # redirection, capture and pipeline behavior.
+
+@check strict
 
 @import inspect
 import

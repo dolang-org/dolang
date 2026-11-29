@@ -1300,7 +1300,10 @@ modules it uses, with `std`, whose designated types every unit has, and for
 `strand`, the modules of the nominated pipe and script channel types.
 
 A unit's strictness is a set of checker settings (`typeck::settings`), one flag
-per behavior, filled from `strict` through a preset. Only `sound_omissions`,
+per behavior, filled from `strict` through a preset. `strict` is
+`Config::strict` if set, or else the preset of the root block's `@check`
+(`ast::Block::check`), which the parser admits only before the file's other
+statements. Only `sound_omissions`,
 which makes an omitted return `nil` rather than `Unknown`, changes what a
 signature means. A typelib records it, and any later setting that would change a
 signature belongs under it. The other flags only change how a unit's own code is

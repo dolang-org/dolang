@@ -1,5 +1,6 @@
-# dolang: strict
 # Every value has `Value`'s members, whatever its type declares.
+
+@check strict
 
 pub def anything x @ Value -> Int
   let s = x.(str)()

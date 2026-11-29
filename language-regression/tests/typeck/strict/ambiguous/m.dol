@@ -1,7 +1,8 @@
-# dolang: strict
 # A call whose arguments are partly `Unknown` may fit several overloads only for
 # lack of what would tell them apart. It isn't an error, but a strict unit warns
 # that it's undecided.
+
+@check strict
 
 import std:
   - @Unknown

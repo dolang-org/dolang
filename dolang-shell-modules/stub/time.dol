@@ -1,4 +1,3 @@
-# dolang: strict
 # Instants, time zones, calendar dates, durations, sleeping, and scoped timeouts.
 #
 # A [`DateTime`](time.DateTime) is an instant, with no zone. To read its wall
@@ -20,6 +19,8 @@
 # [`Duration`](time.Duration) or as a plain number of seconds --
 # [`Int`](std.Int) or [`Float`](std.Float). Numeric durations must
 # be non-negative, and floating-point ones finite.
+
+@check strict
 
 # A UTC instant, held as Unix nanoseconds.
 #

@@ -1,8 +1,10 @@
-# dolang: strict
 # Host program loading for boot and remote entrypoints: a path holds source,
 # bytecode, or a bundle (an optional `#!` line followed by a zip archive, with
 # `main.dol` as the entry and modules under `lib/`). Loading reads everything
 # from the host up front; the program then runs in the caller's VFS.
+
+@check strict
+
 import _shell fs io shell strand zip
 # `load` is this module's own entry, so the module goes by another name.
 import load: loader

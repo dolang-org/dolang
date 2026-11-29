@@ -1,5 +1,6 @@
-# dolang: strict
 # UUID and Windows GUID generation, parsing, and field access.
+
+@check strict
 
 # A UUID variant, from the high bits of byte 8 (RFC 9562 section 4.1).
 pub @let Variant = $

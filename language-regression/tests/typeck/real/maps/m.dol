@@ -1,4 +1,4 @@
-# dolang: strict
+@check strict
 
 pub def read[S @ {*(Value): Value}] mapping @ Map[S] -> Int
   mapping.len

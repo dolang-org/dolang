@@ -1,6 +1,7 @@
-# dolang: strict
 # A `do` block's output whose items the call it's passed to leaves open takes
 # what the block writes
+
+@check strict
 
 import strand:
   - stream

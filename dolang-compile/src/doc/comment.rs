@@ -5,10 +5,7 @@
 //! rather than in each consumer is what lets a consumer ask a node for its
 //! documentation instead of rescanning the source for it.
 
-use crate::{
-    directive,
-    source::{File, Offset, Span},
-};
+use crate::source::{File, Offset, Span};
 
 /// The doc comment blocks of a file, in source order.
 pub(crate) struct Blocks {
@@ -29,8 +26,8 @@ impl Blocks {
         let has_shebang = comments
             .first()
             .is_some_and(|comment| comment.start == 0 && file.slice(*comment).starts_with(b"#!"));
-        // The file's documentation may follow its directives directly
-        let mut initial_line = u32::from(has_shebang);
+        // The file's documentation may follow its `#!` line directly
+        let initial_line = u32::from(has_shebang);
         let mut blocks: Vec<Span> = Vec::new();
         for comment in comments {
             // The lexer's span runs to the line terminator, so it can carry a
@@ -40,13 +37,7 @@ impl Blocks {
                 start: comment.start,
                 end: comment.start + text.trim_end().len() as Offset,
             };
-            if !directive::own_line(file, span.start) || shebang(file, span) {
-                continue;
-            }
-            if directive::is_directive(file, span) {
-                if blocks.is_empty() && file.coord(span.start).line == initial_line {
-                    initial_line += 1;
-                }
+            if !own_line(file, span.start) || shebang(file, span) {
                 continue;
             }
             match blocks.last_mut() {
@@ -98,6 +89,15 @@ fn shebang(file: &File<'_>, span: Span) -> bool {
     span.start == 0 && file.slice(span).starts_with(b"#!")
 }
 
+/// Whether only whitespace precedes `offset` on its line.
+fn own_line(file: &File<'_>, offset: Offset) -> bool {
+    file.content().as_bytes()[..offset as usize]
+        .iter()
+        .rev()
+        .take_while(|byte| **byte != b'\n')
+        .all(u8::is_ascii_whitespace)
+}
+
 /// Whether `to` starts on the line directly below the one `from` ends on.
 fn adjacent(file: &File<'_>, from: Offset, to: Offset) -> bool {
     let between = file.slice(Span {
@@ -135,20 +135,15 @@ mod tests {
     }
 
     #[test]
-    fn directive_precedes_root() {
+    fn check_follows_root() {
         assert_eq!(
-            root("# dolang: strict\n# Docs.\n\ndef f()\n  1\n"),
+            root("# Docs.\n\n@check strict\n\ndef f()\n  1\n"),
             Some("# Docs.")
         );
         assert_eq!(
-            root("#!/usr/bin/env dolang\n# dolang: strict\n# Docs.\n"),
+            root("#!/usr/bin/env dolang\n# Docs.\n\n@check strict\n"),
             Some("# Docs.")
         );
-        assert_eq!(root("# dolang: strict\n\n# Docs.\n"), None);
-        // A directive within the documentation ends its block
-        assert_eq!(
-            root("# Docs.\n# dolang: strict\n# More.\n"),
-            Some("# Docs.")
-        );
+        assert_eq!(root("@check strict\n# Docs.\n"), None);
     }
 }

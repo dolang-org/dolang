@@ -1,4 +1,4 @@
-# dolang: strict
+@check strict
 
 # Project tooling: `dolang -m doze run` runs a project's program,
 # `dolang -m doze check` checks its sources, `dolang -m doze test` runs its

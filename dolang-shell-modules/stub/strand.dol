@@ -1,4 +1,3 @@
-# dolang: strict
 #
 # Concurrency primitives.
 #
@@ -10,6 +9,8 @@
 # stage's input, and [`redirect`](strand.redirect) replaces them for the
 # duration of a call. In the shell, a program's input and output start as its
 # standard input and output.
+
+@check strict
 
 @import inspect:
   - @Backtrace

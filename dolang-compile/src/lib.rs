@@ -4,7 +4,6 @@ pub(crate) mod ast;
 pub(crate) mod cfg;
 pub(crate) mod constant;
 pub mod diag;
-pub(crate) mod directive;
 pub(crate) mod doc;
 pub(crate) mod elab;
 pub(crate) mod emit;
@@ -1354,14 +1353,14 @@ impl<'a> Config<'a> {
         self
     }
 
-    /// Check the unit strictly, overriding any `# dolang: strict` or
-    /// `# dolang: nostrict` directive among its first lines.
+    /// Check the unit strictly, overriding the preset of any `@check strict` or
+    /// `@check gradual` at its top.
     ///
     /// A strict unit must annotate its defs' parameters and its fields, and its
     /// defs' omitted return types and ambient channels are typed conservatively
     /// rather than dynamically.
     ///
-    /// Default: what the unit's directive says, or `false`.
+    /// Default: what the unit's `@check` says, or `false`.
     pub fn strict(&mut self, strict: bool) -> &mut Self {
         self.strict = Some(strict);
         self
@@ -1411,8 +1410,11 @@ impl<'a> Config<'a> {
             let failed = parser.failed();
             (ast, failed)
         };
-        let directives = directive::scan(&compiler.file, &comments, &diags);
-        let strict = self.strict.or(directives.strict).unwrap_or(false);
+        let preset = ast.0.body.check.as_ref().map(|check| check.preset);
+        let strict = self
+            .strict
+            .or(preset.map(|preset| preset == ast::Preset::Strict))
+            .unwrap_or(false);
         #[cfg(feature = "debug")]
         if let Err(e) = compiler.export_ast_dot(&ast, false) {
             debug_eprintln!(topic: "dot", "AST DOT export failed: {e}")
@@ -1546,7 +1548,7 @@ impl Unit<'_> {
     }
 
     /// Whether the unit is checked strictly: as [`Config::strict`] set, or else as
-    /// its directive says.
+    /// its `@check` says.
     pub fn strict(&self) -> bool {
         self.strict
     }
@@ -1798,4 +1800,43 @@ pub(crate) fn dot_path(source: &Path, ext: &str) -> io::Result<Option<std::path:
         .join("_");
     std::fs::create_dir_all(&output)?;
     Ok(Some(Path::new(&output).join(name).with_extension(ext)))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    fn strict(source: &str) -> bool {
+        Config::new().unit(Path::new("test.dol"), source).strict()
+    }
+
+    #[test]
+    fn check_presets() {
+        assert!(strict("@check strict\n"));
+        assert!(strict(
+            "#!/usr/bin/env dolang\n# Docs.\n\n@check strict\n\nlet x = 1\n"
+        ));
+        assert!(!strict("@check gradual\n"));
+        assert!(!strict(""));
+        assert!(!strict("# dolang: strict\n"));
+    }
+
+    #[test]
+    fn config_strict_overrides_check() {
+        let mut config = Config::new();
+        config.strict(false);
+        assert!(
+            !config
+                .unit(Path::new("test.dol"), "@check strict\n")
+                .strict()
+        );
+        config.strict(true);
+        assert!(
+            config
+                .unit(Path::new("test.dol"), "@check gradual\n")
+                .strict()
+        );
+    }
 }

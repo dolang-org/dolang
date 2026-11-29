@@ -1,16 +1,6 @@
-
-
-
-
-
-
-
-
-
-
 # dolang: strict
 
-# Too far down to count.
+# The comment form of the setting is an ordinary comment.
 pub def g x
   #     ^: decl [in -, out -] (Unknown, <in, >out) -> Unknown
   x

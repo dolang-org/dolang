@@ -1,4 +1,3 @@
-# dolang: strict
 # Terminal progress bars and spinners.
 #
 # Progress state is implicit: `with` activates a progress context for the
@@ -12,6 +11,8 @@
 # message instead.  Routine progress updates are rate-limited, while changes to
 # an indicator's icon or message are printed immediately. Indicator creation
 # and completion are always logged.
+
+@check strict
 
 # A progress bar or spinner.
 #

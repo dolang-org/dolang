@@ -1,5 +1,7 @@
 # title: Schemas
-# dolang: strict
+
+@check strict
+
 import json
 
 # A schema lists the items a dict (or other container, parameter pack, etc.)
