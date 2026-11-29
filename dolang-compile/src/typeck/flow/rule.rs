@@ -4330,7 +4330,7 @@ impl<'a> Flow<'a, '_> {
                 return None;
             }
             if irrefutable
-                && self.settings().irrefutable_patterns()
+                && let Some(severity) = self.settings().irrefutable().severity()
                 && self.observing()
                 && let Some(rejection) = unpacked.rejection
             {
@@ -4363,6 +4363,7 @@ impl<'a> Flow<'a, '_> {
                     found,
                     missing,
                     note,
+                    severity,
                 });
             }
             let types = item_order(items, &pattern, &unpacked);
@@ -4420,8 +4421,8 @@ impl<'a> Flow<'a, '_> {
         Some((types, Group::default()))
     }
 
-    /// The members of `value` with an `(unpack)`, warning of the rest, which a
-    /// refutable pattern never matches
+    /// The members of `value` with an `(unpack)`, reporting the rest, which a
+    /// refutable pattern never matches, as the unit's settings say
     fn unpackable(&mut self, value: TypeId, span: Span) -> TypeId {
         let bottom = self.db.bottom();
         let mut alternatives = Vec::new();
@@ -4440,9 +4441,15 @@ impl<'a> Flow<'a, '_> {
         if never == bottom {
             return value;
         }
-        if self.observing() {
+        if let Some(severity) = self.settings().unmatchable().severity()
+            && self.observing()
+        {
             let found = self.subject(never);
-            self.problem(Problem::NeverUnpacks { span, found });
+            self.problem(Problem::NeverUnpacks {
+                span,
+                found,
+                severity,
+            });
         }
         kept
     }

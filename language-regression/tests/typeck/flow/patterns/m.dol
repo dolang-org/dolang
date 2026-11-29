@@ -197,7 +197,7 @@ pub def possible s @ Str
 
 pub def impossible()
   if let _x _y = 4
-    # warning: `4` is not unpackable, so this pattern never matches it
+    # lint: `4` is not unpackable, so this pattern never matches it
     #   --> m.dol:LL:LL
     #    |
     # LL |   if let _x _y = 4

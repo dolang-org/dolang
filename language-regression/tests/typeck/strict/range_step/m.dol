@@ -42,7 +42,7 @@ pub def symbols()
 #    |
 # LL |   Range :a: :b:
 #    |             ^^^
-# warning: the checker can't verify this
+# error: the checker can't verify this
 #   --> m.dol:LL:LL
 #    |
 # LL |   Range :a: :b:

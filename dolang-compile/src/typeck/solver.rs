@@ -32,7 +32,7 @@ use crate::{
     diag,
     typeck::{
         flow::Misfit,
-        settings::{STRICT, Settings},
+        settings::{STRICT, Settings, Unions},
         r#type::UnitSpan,
     },
 };
@@ -911,7 +911,7 @@ pub(crate) struct Solver<'db> {
     /// unresolved: in widening, `meet` and narrowing.
     settings: &'db Settings,
     /// Whether the roots it judges are lenient (see [`Route::lenient`]): not
-    /// with [`all_alternatives`](Settings::all_alternatives), nor in probes,
+    /// with [`Unions::All`], nor in probes,
     /// side queries and trials, which stay strict unless a trial is retried
     /// leniently
     lenient: bool,
@@ -1155,7 +1155,7 @@ impl<'db> Solver<'db> {
     /// body's use of it is dynamic.
     pub(crate) fn under(&mut self, settings: &'db Settings) {
         self.settings = settings;
-        self.lenient = !settings.all_alternatives();
+        self.lenient = settings.unions() == Unions::Any;
         if !settings.sound_bodies() {
             self.inherits = false;
             self.verdicts = None;

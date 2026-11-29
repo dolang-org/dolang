@@ -9,7 +9,7 @@ pub class Box[T]
 
 pub def split b @ Box[Int | Str]
   let _ @ (Box[Int] | Box[Str]) = b
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> split.dol:LL:LL
   #    |
   # LL |   let _ @ (Box[Int] | Box[Str]) = b

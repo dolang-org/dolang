@@ -110,7 +110,7 @@ pub def bounded()
   #    |       written here
   #    |
   #    = note: `std.Str` does not fit `std.Int`
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL | /   ints do

@@ -95,7 +95,7 @@ pub def calls p @ Array[Int]
 # Nothing decides an empty literal alone
 pub def alone()
   let a = []
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL |   let a = []
@@ -103,7 +103,7 @@ pub def alone()
   #    |
   #    = note: it doesn't handle an empty collection nothing determines
   let b = {}
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL |   let b = {}

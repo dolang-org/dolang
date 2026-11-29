@@ -94,7 +94,7 @@ def counted _s @ Stream[Int]
 
 pub def grow g @ Grow[Int]
   counted $g
-# warning: the checker can't verify this
+# error: the checker can't verify this
 #   --> m.dol:LL:LL
 #    |
 # LL |   counted $g
@@ -111,7 +111,7 @@ def wide _w @ Wide[Int]
 
 pub def same i @ Ints
   wide $i
-# warning: the checker can't verify this
+# error: the checker can't verify this
 #   --> m.dol:LL:LL
 #    |
 # LL |   wide $i

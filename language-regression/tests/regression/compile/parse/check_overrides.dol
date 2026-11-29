@@ -1,0 +1,19 @@
+@check strict unions: any sound_bodies: all
+  # error: unknown `@check` setting `sound_bodies`; expected `unions`, `undecided`, `irrefutable` or `unmatchable`
+  #   --> check_overrides.dol:LL:LL
+  #    |
+  # LL | @check strict unions: any sound_bodies: all
+  #    |                           ^^^^^^^^^^^^
+  undecided: never
+  # error: `undecided` takes `quiet`, `lint`, `warning` or `error`
+  #   --> check_overrides.dol:LL:LL
+  #    |
+  # LL |   undecided: never
+  #    |              ^^^^^
+  unions: all
+  # error: `@check` already sets `unions`
+  #   --> check_overrides.dol:LL:LL
+  #    |
+  # LL |   unions: all
+  #    |   ^^^^^^
+  irrefutable: quiet

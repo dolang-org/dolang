@@ -1,0 +1,18 @@
+# An override shows what a gradual unit leaves unchecked, as a lint.
+
+@check gradual undecided: lint
+
+pub class Num
+
+pub class Split[*Ts, U @ Num]
+  field items @ std.Phantom[...Ts, U] = ...
+
+pub def split[*Xs] _x @ Split[...Xs, Num]
+  # lint: the checker can't verify this
+  #   --> lint.dol:LL:LL
+  #    |
+  # LL | pub def split[*Xs] _x @ Split[...Xs, Num]
+  #    |                         ^^^^^^^^^^^^^^^^^
+  #    |
+  #    = note: it can't match type arguments past an expansion; put positional arguments first
+  nil

@@ -1284,8 +1284,8 @@ fits truncates the log back to its length before the trial. The
 pass reports each problem once per span: contradicted rules,
 values that don't fit a local's annotation or a function's declared result, and
 reads that may be unassigned. Checks the solver can't decide are reported by
-`typeck/undecided.rs`, as warnings in units whose settings report gaps; an
-internal residual is an error in any unit.
+`typeck/undecided.rs`, at the severity of the unit's `undecided` setting (none
+when it is `quiet`); an internal residual is an error in any unit.
 
 ## Checking units and diagnostic locations
 
@@ -1300,32 +1300,35 @@ modules of its shard's module table, the modules it imports and the prelude
 modules it uses, with `std`, whose designated types every unit has, and for
 `strand`, the modules of the nominated pipe and script channel types.
 
-A unit's strictness is a set of checker settings (`typeck::settings`), one flag
-per behavior, filled from `strict` through a preset. `strict` is
-`Config::strict` if set, or else the preset of the root block's `@check`
-(`ast::Block::check`), which the parser admits only before the file's other
-statements. Only `sound_omissions`,
-which makes an omitted return `nil` rather than `Unknown`, changes what a
-signature means. A typelib records it, and any later setting that would change a
-signature belongs under it. The other flags only change how a unit's own code is
-checked and diagnosed: required annotations, `Unknown` synthesis in bodies, gap
-reports, refutable patterns, unclassed `catch` clauses, and whether an operation
-on a union must hold for every alternative (`all_alternatives`; without it, flow
-drops the alternatives whose use fails while one holds, and the solver drops a
-union's members that a probe contradicts while one may fit, in a judgment
-reached from a root through steps that keep to its value, such as a call's
-arguments; probes, trials and the type arguments of a value stay strict). A
-typelib doesn't
-record them. They apply by the unit doing the check, so a flow run hands its
-unit's settings to each solver it makes. `Check::missing` lists what the units
-need that none of them is. A driver adds the units it starts from, adds one for
-each missing module it can find, and repeats until every missing module is one
-it already looked for; the check then reports imports of those as not found.
-`Check::run` consumes the check and returns a `Checked`, which yields the type
-checker's diagnostics. The units' own diagnostics stay with the units. A
-`Checked` borrows none of its units: it keeps each unit's name and path, and its
-diagnostics and undecided checks with their spans already resolved to lines and
-columns.
+A unit's strictness is a set of checker settings (`typeck::settings`), filled
+from `strict` through a preset and then adjusted by the overrides of the root
+block's `@check` (`ast::Block::check`), which the parser admits only before the
+file's other statements. `strict` is `Config::strict` if set, or else the
+`@check`'s preset; the overrides apply either way. Three flags follow the preset
+alone. Only `sound_omissions`, which makes an omitted return `nil` rather than
+`Unknown`, changes what a signature means. A typelib records it, and any later
+setting that would change a signature belongs under it. The others only change
+how a unit's own code is checked and diagnosed: required annotations; `Unknown`
+synthesis in bodies and in unclassed `catch` clauses (`sound_bodies`); whether
+an operation on a union must hold for every alternative (`unions: all`; with
+`any`, flow drops the alternatives whose use fails while one holds, and the
+solver drops a union's members that a probe contradicts while one may fit, in a
+judgment reached from a root through steps that keep to its value, such as a
+call's arguments; probes, trials and the type arguments of a value stay strict);
+and the severities (`settings::Level`) of undecided checks, of irrefutable
+patterns a value may not match (`Problem::Unguaranteed`), and of refutable
+patterns over members that never unpack (`Problem::NeverUnpacks`). A severity
+only decides what is reported, at what severity; a `quiet` one isn't reported at
+all. A typelib doesn't record these. They apply by the unit doing the check, so
+a flow run hands its unit's settings to each solver it makes. `Check::missing`
+lists what the units need that none of them is. A driver adds the units it
+starts from, adds one for each missing module it can find, and repeats until
+every missing module is one it already looked for; the check then reports
+imports of those as not found. `Check::run` consumes the check and returns a
+`Checked`, which yields the type checker's diagnostics. The units' own
+diagnostics stay with the units. A `Checked` borrows none of its units: it keeps
+each unit's name and path, and its diagnostics and undecided checks with their
+spans already resolved to lines and columns.
 
 A typelib is written from a check. With `Check::typelibs`, the check keeps the
 typelib of each module it checks from source, encoded from the module's shard

@@ -1,10 +1,11 @@
 //! Checks the checker could not decide, reported where they leave code unverified.
 //!
-//! A strict unit is meant to be checked without passing through `Unknown`, so each
-//! check it leaves undecided is a warning: the checker can't verify that code. A
-//! residual that shouldn't arise at all (see [`ResidualClass::Internal`]) is an error
-//! in any unit, and one an error elsewhere explains (see [`ResidualClass::Cascade`])
-//! is never reported. A typelib's declarations were reported when its source was
+//! A check a unit leaves undecided means the checker can't verify that code. It is
+//! reported at the unit's [`undecided`](super::settings::Settings::undecided) level: an error in a
+//! strict unit, which is meant to be checked without passing through `Unknown`,
+//! and not at all in a gradual one. A residual that shouldn't arise at all (see
+//! [`ResidualClass::Internal`]) is an error in any unit, and one an error elsewhere
+//! explains (see [`ResidualClass::Cascade`]) is never reported. A typelib's declarations were reported when its source was
 //! checked, so they are not reported again.
 
 use crate::diag::INVALID_SPAN;
@@ -23,10 +24,11 @@ use crate::{
     diag::{NoteKind, Severity},
 };
 
-/// The checks left undecided at a span, by why
+/// The checks left undecided at a span, by why, at the severity they're reported
 struct Undecided {
     span: Span,
     residuals: Vec<Residual>,
+    severity: Severity,
 }
 
 impl Undecided {
@@ -39,10 +41,7 @@ impl Undecided {
 
 impl Report for Undecided {
     fn severity(&self) -> Severity {
-        match self.internal() {
-            true => Severity::Error,
-            false => Severity::Warning,
-        }
+        self.severity
     }
 
     fn span(&self) -> Span {
@@ -133,11 +132,19 @@ pub(crate) fn report(tables: &Tables<'_>, unresolved: &[Unresolved], diags: &mut
         }
     }
     for (span, residuals) in groups {
-        let undecided = Undecided {
-            span: span.span,
-            residuals,
+        let internal = residuals
+            .iter()
+            .any(|residual| residual.class() == ResidualClass::Internal);
+        let severity = match internal {
+            true => Some(Severity::Error),
+            false => tables.info(span.unit).settings.undecided().severity(),
         };
-        if tables.info(span.unit).settings.report_gaps() || undecided.internal() {
+        if let Some(severity) = severity {
+            let undecided = Undecided {
+                span: span.span,
+                residuals,
+                severity,
+            };
             diags.push((span.unit, Diag::new(undecided)));
         }
     }

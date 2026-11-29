@@ -124,7 +124,7 @@ pub def removed_operations() -> nil
   # LL |   let _a ... = proc.run
   #    |                ^^^^^^^^
   let _ = {...proc.run}
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = {...proc.run}
@@ -137,7 +137,7 @@ pub def removed_operations() -> nil
   # LL |   let _ = {...proc.run}
   #    |               ^^^^^^^^
   let _ = [...proc.run]
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = [...proc.run]

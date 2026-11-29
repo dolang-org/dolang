@@ -22,7 +22,7 @@ ones:
   `def`, it is universally quantified.
 
 A pattern that could throw an error when it doesn't match (in `let`, `bind`,
-`for`, or a block's parameters) gets a warning in a strict unit. To handle a
+`for`, or a block's parameters) is an error in a strict unit. To handle a
 mismatch, give a `let` or `bind` an
 [`else`](../language/patterns.md#let-bind-with-else) or use a `match` statment.
 
@@ -47,8 +47,8 @@ variable or returned as a declared result must fit with every member in a
 strict file, but with only one in a non-strict file. There, `Path name` takes
 the decoded `name` above, and `let s @ Str = name` gives `s` the type `Str`.
 
-Code the checker can't verify, such as a form it doesn't handle, gets a warning
-in a strict file, with a note giving the reason.
+Code the checker can't verify, such as a form it doesn't handle, is an error in
+a strict file, with a note giving the reason.
 
 To leave a type unchecked in a strict file, annotate it with
 [`std.Unknown`](std.Unknown), the unknown type, rather than omitting the
@@ -61,3 +61,40 @@ def (get) self name @ Str -> std.Unknown
 
 `@check gradual` names the default explicitly. Strictness belongs to the file,
 so strict and non-strict modules can import each other.
+
+## Adjusting checks
+
+Settings after the preset adjust some of the checks it gives, as `name: value`
+on the `@check` line or one per line in an indented block:
+
+```
+@check strict undecided: warning
+
+@check gradual
+  irrefutable: error
+  unmatchable: quiet
+```
+
+| Setting       | Values       | `strict`  | `gradual` |
+| ------------- | ------------ | --------- | --------- |
+| `unions`      | `all`, `any` | `all`     | `any`     |
+| `undecided`   | severity     | `error`   | `quiet`   |
+| `irrefutable` | severity     | `error`   | `quiet`   |
+| `unmatchable` | severity     | `warning` | `lint`    |
+
+`unions` decides whether an operation on a union, or a union where a type is
+expected, must hold for every member (`all`) or for some (`any`), as described
+above. It changes what is inferred.
+
+The others are severities: `quiet`, `lint`, `warning` or `error`. A severity
+changes only how a diagnostic is reported, and `quiet` leaves it out; the types
+inferred stay the same.
+
+- `undecided`: code the checker can't verify. It goes unchecked either way.
+- `irrefutable`: a pattern that could throw an error when it doesn't match.
+- `unmatchable`: a refutable pattern, as in `match`, over a value some of whose
+  types never unpack, so it never matches them. Test the type first or match
+  those types in an earlier arm.
+
+Only these can be adjusted; annotation requirements and the typing of omitted
+annotations follow the preset.

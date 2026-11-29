@@ -398,12 +398,24 @@
             "name": "storage.modifier.type-only.dol"
         },
         "check": {
-            "match": "(@)(check)\\b(?!:)(?:[ \\t]+([A-Za-z_][A-Za-z0-9_]*))?",
-            "captures": {
+            "begin": "(@)(check)\\b(?!:)(?:[ \\t]+([A-Za-z_][A-Za-z0-9_]*))?",
+            "beginCaptures": {
                 "1": { "name": "storage.modifier.type-only.dol" },
                 "2": { "name": "keyword.control.dol" },
                 "3": { "name": "constant.language.dol" }
-            }
+            },
+            "end": "$",
+            "patterns": [
+                {
+                    "match": "([A-Za-z_][A-Za-z0-9_]*)(:)[ \\t]+([A-Za-z_][A-Za-z0-9_]*)",
+                    "captures": {
+                        "1": { "name": "meta.object-literal.key.dol" },
+                        "2": { "name": "punctuation.separator.dol" },
+                        "3": { "name": "constant.language.dol" }
+                    }
+                },
+                { "include": "#comment" }
+            ]
         },
         "declaration": {
             "patterns": [

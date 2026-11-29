@@ -21,6 +21,7 @@ use crate::{
     ast::visit::{Node, NodeKind, Token, Visit},
     doc,
     source::File,
+    typeck::settings::Override,
 };
 
 use super::{lex::Op, source::Span, sym};
@@ -3222,12 +3223,25 @@ pub(crate) struct Check {
     pub(crate) at_span: Span,
     pub(crate) check_span: Span,
     pub(crate) preset_span: Span,
+    /// The settings it gives after its preset, in order
+    pub(crate) overrides: Vec<CheckOverride>,
+}
+
+/// A setting a `@check` gives after its preset, as `name: value`
+pub(crate) struct CheckOverride {
+    pub(crate) setting: Override,
+    pub(crate) name_span: Span,
+    pub(crate) value_span: Span,
 }
 
 impl Check {
     /// The whole directive
     pub(crate) fn span(&self) -> Span {
-        self.at_span | self.preset_span
+        let end = self
+            .overrides
+            .last()
+            .map_or(self.preset_span, |setting| setting.value_span);
+        self.at_span | end
     }
 }
 
@@ -3235,7 +3249,14 @@ impl Node for Check {
     fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
         visit.token(Token::Annotation, self.at_span, None)?;
         visit.token(Token::Keyword, self.check_span, None)?;
-        visit.token(Token::Constant, self.preset_span, None)
+        visit.token(Token::Constant, self.preset_span, None)?;
+        for setting in &self.overrides {
+            visit.token(Token::Key, setting.name_span, None)?;
+            let colon_span = setting.name_span.after_right_char();
+            visit.token(Token::Delim, colon_span, None)?;
+            visit.token(Token::Constant, setting.value_span, None)?;
+        }
+        ControlFlow::Continue(())
     }
 
     fn kind(&self) -> NodeKind {

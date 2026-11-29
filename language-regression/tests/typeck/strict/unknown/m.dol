@@ -77,7 +77,7 @@ pub class Over
 # its receiver taken as a value does
 pub def generic o @ Over
   let _ = o.pick
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = o.pick

@@ -112,10 +112,12 @@ pub(crate) enum Problem {
         found: Shown,
     },
     /// A refutable pattern unpacking a value whose type, or some members of it,
-    /// has no `(unpack)`: those values fail to match at run time
+    /// has no `(unpack)`: those values fail to match at run time. At the
+    /// severity the unit's settings give it.
     NeverUnpacks {
         span: Span,
         found: Shown,
+        severity: Severity,
     },
     /// A value that doesn't fit a variable's annotation, or a function's declared
     /// result
@@ -206,14 +208,16 @@ pub(crate) enum Problem {
         span: Span,
         kind: usize,
     },
-    /// An irrefutable pattern in a strict unit that some value of its type
-    /// doesn't match, by whether it may lack an item the pattern requires or
-    /// have one it doesn't take, with a note giving an example
+    /// An irrefutable pattern that some value of its type doesn't match, by
+    /// whether it may lack an item the pattern requires or have one it doesn't
+    /// take, with a note giving an example, at the severity the unit's settings
+    /// give it
     Unguaranteed {
         span: Span,
         found: Shown,
         missing: bool,
         note: String,
+        severity: Severity,
     },
     /// An `@def` overload, at its name, admitting a call its implementation's
     /// parameters may not take, as an example call
@@ -305,9 +309,8 @@ impl Report for Problem {
             Self::FmtGap { .. }
             | Self::Assertion { .. }
             | Self::Unreachable { .. }
-            | Self::ElseFallthrough { .. }
-            | Self::Unguaranteed { .. }
-            | Self::NeverUnpacks { .. } => Severity::Warning,
+            | Self::ElseFallthrough { .. } => Severity::Warning,
+            Self::Unguaranteed { severity, .. } | Self::NeverUnpacks { severity, .. } => *severity,
             _ => Severity::Error,
         }
     }

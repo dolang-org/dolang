@@ -1,5 +1,5 @@
-# A strict unit is warned where the checker can't verify a check, with a note
-# giving the reason.
+# A strict unit gets an error where the checker can't verify a check, with a
+# note giving the reason.
 
 @check strict
 
@@ -12,7 +12,7 @@ pub class Split[*Ts, U @ Num]
   field items @ std.Phantom[...Ts, U] = ...
 
 pub def split[*Xs] _x @ Split[...Xs, Num]
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL | pub def split[*Xs] _x @ Split[...Xs, Num]
@@ -35,7 +35,7 @@ pub class Keyed[**Ks]
 pub def both[**Xs, **Ys] p @ Keyed[...Xs, ...Ys] -> Tuple[(Unknown) -> Int, Keyed[...Ys, ...Xs]]
   let t = (o, p)
   t
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL |   t
@@ -48,7 +48,7 @@ pub def both[**Xs, **Ys] p @ Keyed[...Xs, ...Ys] -> Tuple[(Unknown) -> Int, Keye
 # positional
 pub def swap[**Xs, **Ys] p @ Keyed[...Xs, ...Ys] -> Keyed[...Ys, ...Xs]
   p
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL |   p
@@ -60,7 +60,7 @@ pub def swap[**Xs, **Ys] p @ Keyed[...Xs, ...Ys] -> Keyed[...Ys, ...Xs]
 # unknown
 pub def optional_ahead[*Xs] p @ Tuple[Int, ...Xs] -> Tuple[?Int, ...Xs]
   p
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL |   p
@@ -87,7 +87,7 @@ pub def settled -> ((Int) -> Int)
 # undecided where it's checked, as a value bound first is
 pub def literal -> Tuple[(Unknown) -> Int]
   (o,)
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL |   (o,)
@@ -97,7 +97,7 @@ pub def literal -> Tuple[(Unknown) -> Int]
 
 pub def elements -> Array[(Unknown) -> Int]
   [o]
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL |   [o]

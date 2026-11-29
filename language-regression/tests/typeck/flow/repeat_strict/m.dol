@@ -47,7 +47,7 @@ pub def projected b @ Box[{...Repeat[Int, Int]}]
   let _ = b[0]
   #       ^~~~: value std.Int
   b[0] = 1
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL |   b[0] = 1
