@@ -18,7 +18,7 @@
 //! escaped its check.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     ops::ControlFlow::{self, Break, Continue},
 };
 
@@ -493,6 +493,49 @@ pub(crate) struct Partner {
     pub(crate) upper: bool,
 }
 
+/// An edge into an obligation, as [`Solver::caller_expects`] carries its
+/// parent's sides along it and [`Solver::reaching`] walks it back
+#[derive(Clone, Copy, Debug)]
+struct Link {
+    parent: ObligationId,
+    carry: Carry,
+    /// Whether it's an assignment's, which a diagnostic's path takes only
+    /// where no other reaches
+    assignment: bool,
+}
+
+/// Which of an obligation's sides can come from elsewhere than a binder's
+/// bound, by its parent's (see [`Solver::caller_expects`])
+#[derive(Clone, Copy, Debug)]
+enum Carry {
+    /// An instantiated binder's bound gives the expected side, and the actual
+    /// side can come from anywhere
+    Bound,
+    /// The parent's sides
+    Same,
+    /// The parent's sides, swapped
+    Reversed,
+    /// A bound propagation's: one side from the parent and the other from the
+    /// obligation that imposed the bound it pairs with
+    Partner(Partner),
+}
+
+impl Link {
+    fn new(parent: ObligationId, step: &Step, partner: Option<Partner>) -> Self {
+        let carry = match (step, partner) {
+            (Step::InstantiationBound(_), _) => Carry::Bound,
+            (_, Some(partner)) => Carry::Partner(partner),
+            (step, None) if step.reverses() => Carry::Reversed,
+            _ => Carry::Same,
+        };
+        Self {
+            parent,
+            carry,
+            assignment: *step == Step::Assignment,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 enum State {
     Pending,
@@ -533,6 +576,8 @@ struct ObligationLayer {
     // Replaced on reprocessing; `dependencies` retains historical edges for diagnostics.
     active: RefCell<Vec<(ObligationId, Step)>>,
     dependencies: MonoVec<Dependency>,
+    /// The edges into it, as `dependencies` records them from their parents
+    parents: MonoVec<Link>,
 }
 
 #[derive(Clone, Debug)]
@@ -796,6 +841,9 @@ pub(crate) struct Solver<'db> {
     obligation_index: MonoHashMap<(Relation, bool), ObligationId, FxBuildHasher>,
     queue: MonoVec<ObligationId>,
     roots: Vec<Root>,
+    /// The obligations it found contradicted or ambiguous, which a diagnostic
+    /// walks to, though reprocessing may since have cleared some
+    flagged: MonoVec<ObligationId>,
     /// The work budget, shared with the solvers nested in this one
     gas: &'db Gas,
     /// The verdicts of probes shared by the solvers of a flow run, while this one
@@ -926,6 +974,7 @@ impl<'db> Solver<'db> {
             obligation_index: MonoHashMap::default(),
             queue: MonoVec::new(),
             roots: Vec::new(),
+            flagged: MonoVec::new(),
             gas,
             verdicts: None,
             depth,
@@ -1640,7 +1689,6 @@ impl<'db> Solver<'db> {
             return None;
         }
         let mut open: Vec<InferVarId> = Vec::new();
-        let mut caller = None;
         let mut kinds = Vec::new();
         let mut templated = Vec::with_capacity(args.len());
         for (binder, arg) in binders.iter().zip(args.iter()) {
@@ -1654,11 +1702,10 @@ impl<'db> Solver<'db> {
                             }
                             // What's expected of it says what it is, so
                             // nothing is left for writes to infer
-                            let caller = caller.get_or_insert_with(|| self.caller_expected());
                             if self
                                 .bounds(id)
                                 .upper()
-                                .any(|upper| !self.bound_only(id, upper, caller))
+                                .any(|upper| !self.bound_only(id, upper))
                             {
                                 return None;
                             }
@@ -3152,70 +3199,96 @@ impl<'db> Solver<'db> {
         derived
     }
 
-    /// The obligations whose expected side can come from something other than
-    /// an instantiated binder's bound (see [`Step::InstantiationBound`]), of
-    /// this solver or one it's nested in. A bound propagation takes each side
-    /// from the bound that gives it, and a step that reverses swaps its
-    /// parent's sides. An obligation with several parents can come from
-    /// elsewhere if any of them can.
-    pub(crate) fn caller_expected(&self) -> FxHashSet<ObligationId> {
-        let mut edges: Vec<(ObligationId, Dependency)> = Vec::new();
-        // Whether each side, actual then expected, can come from elsewhere
-        let mut sides: FxHashMap<ObligationId, (bool, bool)> = FxHashMap::default();
-        let mut pending = Vec::new();
-        for root in self.every_root() {
-            sides.insert(root.obligation, (true, true));
-            pending.push(root.obligation);
-        }
-        let mut seen: FxHashSet<ObligationId> = pending.iter().copied().collect();
-        while let Some(parent) = pending.pop() {
-            for dependency in self.dependencies(parent) {
-                if seen.insert(dependency.obligation) {
-                    pending.push(dependency.obligation);
+    /// Whether any of `sources` has an expected side that can come from
+    /// something other than an instantiated binder's bound (see
+    /// [`Step::InstantiationBound`]), as the roots of this solver or one it's
+    /// nested in reach it. A bound propagation takes each side from the bound
+    /// that gives it, and a step that reverses swaps its parent's sides. An
+    /// obligation with several parents can take a side from elsewhere if any
+    /// of them gives it one. What decides it are the sources' ancestors, and
+    /// the ancestors of the partners of propagations among them.
+    fn caller_expects(&self, sources: &[ObligationId]) -> bool {
+        // The ancestors, with the edges into each
+        let mut incoming: FxHashMap<ObligationId, Vec<Link>> = FxHashMap::default();
+        let mut pending = sources.to_vec();
+        while let Some(id) = pending.pop() {
+            if incoming.contains_key(&id) {
+                continue;
+            }
+            let links = self.parents(id);
+            for link in &links {
+                pending.push(link.parent);
+                if let Carry::Partner(partner) = link.carry {
+                    pending.push(partner.obligation);
                 }
-                edges.push((parent, dependency));
+            }
+            incoming.insert(id, links);
+        }
+        // Those a root reaches, as only their edges carry sides. Each
+        // obligation on a path from a root to an ancestor is one too.
+        let mut children: FxHashMap<ObligationId, Vec<ObligationId>> = FxHashMap::default();
+        for (&child, links) in &incoming {
+            for link in links {
+                children.entry(link.parent).or_default().push(child);
             }
         }
-        // A propagation's partner may gain a side after its child is visited,
+        // Whether each side, actual then expected, can come from elsewhere
+        let mut sides: FxHashMap<ObligationId, (bool, bool)> = FxHashMap::default();
+        let mut pending: Vec<ObligationId> = self
+            .every_root()
+            .into_iter()
+            .map(|root| root.obligation)
+            .filter(|id| incoming.contains_key(id))
+            .collect();
+        for &root in &pending {
+            sides.insert(root, (true, true));
+        }
+        let mut reached: FxHashSet<ObligationId> = pending.iter().copied().collect();
+        while let Some(id) = pending.pop() {
+            for &child in children.get(&id).into_iter().flatten() {
+                if reached.insert(child) {
+                    pending.push(child);
+                }
+            }
+        }
+        // A propagation's partner may gain a side after its child is judged,
         // so the edges are judged again until nothing changes
         let mut changed = true;
         while changed {
             changed = false;
-            for (parent, dependency) in &edges {
-                let side = |id| sides.get(&id).copied().unwrap_or_default();
-                let (actual, expected) = side(*parent);
-                let child = match (&dependency.step, dependency.partner) {
-                    (Step::InstantiationBound(_), _) => (true, false),
-                    (_, Some(partner)) if partner.upper => (actual, side(partner.obligation).1),
-                    (_, Some(partner)) => (side(partner.obligation).0, expected),
-                    (step, None) if step.reverses() => (expected, actual),
-                    _ => (actual, expected),
-                };
-                let entry = sides.entry(dependency.obligation).or_default();
-                let merged = (entry.0 || child.0, entry.1 || child.1);
-                if merged != *entry {
-                    *entry = merged;
-                    changed = true;
+            for (&child, links) in &incoming {
+                for link in links.iter().filter(|link| reached.contains(&link.parent)) {
+                    let side = |id| sides.get(&id).copied().unwrap_or_default();
+                    let (actual, expected) = side(link.parent);
+                    let carried = match link.carry {
+                        Carry::Bound => (true, false),
+                        Carry::Partner(partner) if partner.upper => {
+                            (actual, side(partner.obligation).1)
+                        }
+                        Carry::Partner(partner) => (side(partner.obligation).0, expected),
+                        Carry::Reversed => (expected, actual),
+                        Carry::Same => (actual, expected),
+                    };
+                    let entry = sides.entry(child).or_default();
+                    let merged = (entry.0 || carried.0, entry.1 || carried.1);
+                    if merged != *entry {
+                        *entry = merged;
+                        changed = true;
+                    }
                 }
             }
         }
-        sides
-            .into_iter()
-            .filter_map(|(id, (_, expected))| expected.then_some(id))
-            .collect()
+        sources
+            .iter()
+            .any(|source| sides.get(source).is_some_and(|&(_, expected)| expected))
     }
 
     /// Whether `upper` bounds a variable only as a binder's bound gives it:
-    /// each obligation that imposed it is outside `caller` (see
-    /// [`Self::caller_expected`])
-    pub(crate) fn bound_only(
-        &self,
-        id: InferVarId,
-        upper: Term,
-        caller: &FxHashSet<ObligationId>,
-    ) -> bool {
+    /// no obligation that imposed it has an expected side from elsewhere (see
+    /// [`Self::caller_expects`])
+    pub(crate) fn bound_only(&self, id: InferVarId, upper: Term) -> bool {
         let sources = self.term_sources(id, false, upper);
-        !sources.is_empty() && sources.iter().all(|source| !caller.contains(source))
+        !sources.is_empty() && !self.caller_expects(&sources)
     }
 
     /// Register as a diagnostic root that `schema` admits no items, as an empty
@@ -4038,8 +4111,9 @@ impl<'db> Solver<'db> {
 
     /// Report each submitted root, once solving is quiescent
     fn report(&self) -> Vec<Outcome> {
+        let culprits = Culprits::default();
         let outcomes: Vec<Outcome> = (0..self.roots.len())
-            .map(|index| self.outcome(ConstraintId(index)))
+            .map(|index| self.outcome_among(ConstraintId(index), &culprits))
             .collect();
         #[cfg(feature = "debug")]
         for (index, outcome) in outcomes.iter().enumerate() {
@@ -4092,6 +4166,11 @@ impl<'db> Solver<'db> {
                             Ok(()) => State::Reduced,
                             Err(issue) => State::Issue(issue),
                         });
+                        if let Err(Issue::Contradiction(_) | Issue::Residual(Residual::Ambiguous)) =
+                            result
+                        {
+                            self.flagged.push(id);
+                        }
                         if contradicted && let Err(Issue::Contradiction(found)) = result {
                             trace!(self, "#0: Contradicted ({found:?}), stopping");
                             return Some(found);
@@ -4228,8 +4307,14 @@ impl<'db> Solver<'db> {
 
     /// Trace a root through its dependencies to collect issues and determine its status.
     fn outcome(&self, constraint: ConstraintId) -> Outcome {
+        self.outcome_among(constraint, &Culprits::default())
+    }
+
+    /// [`Self::outcome`], sharing what reaches a contradiction with other roots
+    /// judged in the same state
+    fn outcome_among(&self, constraint: ConstraintId, culprits: &Culprits) -> Outcome {
         let root = &self.roots[constraint.0];
-        let (status, diagnostics) = self.trace_root(root.obligation);
+        let (status, diagnostics) = self.trace_root(root.obligation, culprits);
         Outcome {
             constraint,
             status,
@@ -4239,7 +4324,7 @@ impl<'db> Solver<'db> {
     }
 
     /// The status of a root obligation, and the issues that decide it
-    fn trace_root(&self, root: ObligationId) -> (Status, Vec<Diagnostic>) {
+    fn trace_root(&self, root: ObligationId, culprits: &Culprits) -> (Status, Vec<Diagnostic>) {
         let mut diagnostics = vec![];
         // Iterative DFS keeps reporting safe even when the obligation graph is
         // deep. Each entry carries the step that reached it.
@@ -4305,7 +4390,15 @@ impl<'db> Solver<'db> {
         // what the assignment was drawn from, so one is taken only where no other
         // reaches it.
         for assignments in [false, true] {
-            let _ = self.history(root, assignments, |id, path| {
+            let within = culprits.contradicted[usize::from(assignments)].get_or_init(|| {
+                self.reaching(assignments, |id| {
+                    matches!(
+                        self.progress(id).state.get(),
+                        State::Issue(Issue::Contradiction(_))
+                    )
+                })
+            });
+            let _ = self.history(root, assignments, Some(within), |id, path| {
                 if let State::Issue(issue @ Issue::Contradiction(_)) = self.progress(id).state.get()
                     && !diagnostics
                         .iter()
@@ -4327,7 +4420,12 @@ impl<'db> Solver<'db> {
         if !diagnostics.is_empty() && diagnostics.iter().all(|d| d.issue == inference) {
             let ambiguous = Issue::Residual(Residual::Ambiguous);
             let mut found = Vec::new();
-            let _ = self.history(root, false, |id, path| {
+            let within = culprits.ambiguous.get_or_init(|| {
+                self.reaching(false, |id| {
+                    matches!(self.progress(id).state.get(), State::Issue(issue) if issue == ambiguous)
+                })
+            });
+            let _ = self.history(root, false, Some(within), |id, path| {
                 if let State::Issue(issue) = self.progress(id).state.get()
                     && issue == ambiguous
                 {
@@ -4366,35 +4464,98 @@ impl<'db> Solver<'db> {
     }
 }
 
+/// The obligations that reach a contradiction, with and without assignments,
+/// and those that reach an ambiguous trial, found once for the roots judged in
+/// one state (see [`Solver::reaching`])
+#[derive(Default)]
+struct Culprits {
+    contradicted: [OnceCell<FxHashSet<ObligationId>>; 2],
+    ambiguous: OnceCell<FxHashSet<ObligationId>>,
+}
+
+/// The path [`Solver::history`] reached an obligation by
+#[derive(Clone, Copy)]
+struct Trail<'a> {
+    steps: &'a [(ObligationId, Option<usize>)],
+    at: usize,
+}
+
+impl Trail<'_> {
+    /// The obligations on the path, from the root
+    fn to_vec(self) -> Vec<ObligationId> {
+        let mut path = Vec::new();
+        let mut at = Some(self.at);
+        while let Some(index) = at {
+            let (id, parent) = self.steps[index];
+            path.push(id);
+            at = parent;
+        }
+        path.reverse();
+        path
+    }
+}
+
 impl Solver<'_> {
     /// Walk the edges recorded from `root`, depth first, visiting each
-    /// obligation reached once, with the first path that reaches it. Without
-    /// `assignments`, it doesn't take assignments. A diagnostic reads a path
-    /// through one only where no other reaches its obligation, as
-    /// [`Self::trace_root`] does, and as [`Self::path_to`] does.
+    /// obligation reached once, with the path through the first edge found to
+    /// it. Without `assignments`, it doesn't take assignments. A diagnostic
+    /// reads a path through one only where no other reaches its obligation, as
+    /// [`Self::trace_root`] does, and as [`Self::path_to`] does. With `within`,
+    /// it visits only those obligations, which must include every one on a
+    /// path to one the visit looks for (see [`Self::reaching`]).
     fn history(
         &self,
         root: ObligationId,
         assignments: bool,
-        mut visit: impl FnMut(ObligationId, &[ObligationId]) -> ControlFlow<()>,
+        within: Option<&FxHashSet<ObligationId>>,
+        mut visit: impl FnMut(ObligationId, Trail<'_>) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
-        let mut history = vec![(root, vec![root])];
-        let mut seen = FxHashSet::default();
-        while let Some((id, path)) = history.pop() {
-            if !seen.insert(id) {
-                continue;
-            }
-            visit(id, &path)?;
+        let inside = |id| within.is_none_or(|within| within.contains(&id));
+        if !inside(root) {
+            return Continue(());
+        }
+        // Each step reached, with the index of the one it was reached from
+        let mut steps = vec![(root, None)];
+        let mut history = vec![0];
+        let mut seen = FxHashSet::from_iter([root]);
+        while let Some(at) = history.pop() {
+            let id = steps[at].0;
+            visit(id, Trail { steps: &steps, at })?;
             for dependency in self.dependencies(id) {
-                if !assignments && dependency.step == Step::Assignment {
+                if !assignments && dependency.step == Step::Assignment
+                    || !inside(dependency.obligation)
+                    || !seen.insert(dependency.obligation)
+                {
                     continue;
                 }
-                let mut next = path.clone();
-                next.push(dependency.obligation);
-                history.push((dependency.obligation, next));
+                history.push(steps.len());
+                steps.push((dependency.obligation, Some(at)));
             }
         }
         Continue(())
+    }
+
+    /// The obligations that reach a contradicted or ambiguous one `target`
+    /// accepts, by the edges [`Self::history`] walks
+    fn reaching(
+        &self,
+        assignments: bool,
+        target: impl Fn(ObligationId) -> bool,
+    ) -> FxHashSet<ObligationId> {
+        let mut pending: Vec<ObligationId> = self
+            .every_flagged()
+            .into_iter()
+            .filter(|&id| target(id))
+            .collect();
+        let mut reaching: FxHashSet<ObligationId> = pending.iter().copied().collect();
+        while let Some(id) = pending.pop() {
+            for link in self.parents(id) {
+                if (assignments || !link.assignment) && reaching.insert(link.parent) {
+                    pending.push(link.parent);
+                }
+            }
+        }
+        reaching
     }
 
     /// The path a diagnostic would read from a root to `target`, with the
@@ -4407,7 +4568,7 @@ impl Solver<'_> {
         for assignments in [false, true] {
             for root in &roots {
                 let mut found = None;
-                let _ = self.history(root.obligation, assignments, |id, path| {
+                let _ = self.history(root.obligation, assignments, None, |id, path| {
                     if id != target {
                         return Continue(());
                     }
