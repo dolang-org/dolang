@@ -52,16 +52,17 @@ def dump_guest domain
   catch err
     echo "could not collect guest diagnostics: $err"
 
-# FIXME: move to the keyed spec form of #1956 (`name:` with `kind:`) once the
-# bootstrap interpreter's `args` has it
 args.with
   help: Run a CI step script on the runner or in the CI VM.
-  - flag: host
+  host:
+    kind: :FLAG:
     help: run the script on the runner even when a CI VM is provisioned
-  - arg: script
+  script:
+    kind: :ARG:
     divider: true
     help: step script to run
-  - arg: script-args
+  script_args:
+    kind: :ARG:
     collect: true
     help: arguments passed to the step script
   do |p|
