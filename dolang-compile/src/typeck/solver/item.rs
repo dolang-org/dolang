@@ -686,10 +686,10 @@ impl Solver<'_> {
                     || self.final_outside(a, b)
                     || self.final_outside(b, a))
                 || self.disjoint_apart(a, b));
-        match (disjoint, self.gradual) {
+        match (disjoint, self.settings.sound_bodies()) {
             (true, _) => Ok(self.db.bottom()),
-            (false, true) => Ok(self.db.unknown()),
-            (false, false) => {
+            (false, false) => Ok(self.db.unknown()),
+            (false, true) => {
                 Err(Residual::Unsupported("a meet of types neither ordered nor disjoint").into())
             }
         }

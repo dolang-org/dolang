@@ -125,6 +125,7 @@ use super::{
         Pattern, PatternItem, PatternKey, Run, RunId, Step, Tag, Target, Terminal, VarFlags, VarId,
     },
     elab::{Designated, Tables},
+    settings::Settings,
     solver::{
         Diagnostic, Gas, NarrowTarget, Outcome, Presence, Provenance, Residual, Solver, Status,
         Verdicts, Widening,
@@ -932,15 +933,16 @@ impl<'a, 'u> Flow<'a, 'u> {
         self.results.take().expect("recorded by the final pass")
     }
 
-    /// Whether the unit is strict, so the checker doesn't make up `Unknown` in it
-    fn strict(&self) -> bool {
-        self.tables.info(self.unit).strict
+    /// How the unit being checked is checked
+    fn settings(&self) -> &'a Settings {
+        &self.tables.info(self.unit).settings
     }
 
-    /// Where the checker can't type a construct: a strict unit records the check
-    /// as undecided. Either way, `Unknown` stands for the result.
+    /// Where the checker can't type a construct: the check is recorded as
+    /// undecided where gaps are reported. Either way, `Unknown` stands for the
+    /// result.
     fn gap(&mut self, span: Span, reason: &'static str) -> TypeId {
-        if self.strict() {
+        if self.settings().report_gaps() {
             self.undecided(span, Residual::Unsupported(reason));
         }
         self.db.unknown()
@@ -956,9 +958,7 @@ impl<'a, 'u> Flow<'a, 'u> {
         for (decl, rigids) in &self.scope {
             solver.assume_group(*decl, rigids.clone());
         }
-        if !self.strict() {
-            solver.gradual();
-        }
+        solver.under(self.settings());
         // Last, since assuming more stops a solver sharing them
         solver.share(self.verdicts);
         #[cfg(feature = "debug")]
@@ -1603,14 +1603,14 @@ impl<'a, 'u> Flow<'a, 'u> {
     }
 
     /// Make each `do` block parameter and channel that's still bottom dynamic,
-    /// saying whether there was one. In a strict unit, each instead takes
-    /// `Value`, as a def's omitted channel is seen there. With `awaited`, only
+    /// saying whether there was one. In a sound body, each instead takes `Value`,
+    /// as a def's omitted channel is seen there. With `awaited`, only
     /// those of blocks whose values wait for them: no rule types such a block,
     /// so nothing else gives them anything, and a call its value is passed to
     /// can then type the other blocks it's passed.
     fn dynamic_signatures(&mut self, awaited: bool) -> bool {
         let bottom = self.db.bottom();
-        let unknown = match self.strict() {
+        let unknown = match self.settings().sound_bodies() {
             true => self.db.top(),
             false => self.db.unknown(),
         };
@@ -2655,10 +2655,10 @@ impl<'a, 'u> Flow<'a, 'u> {
                 let gas = Gas::default();
                 let solver = self.solver(&gas);
                 // A clause whose class isn't known, or a catch-all, binds a
-                // dynamic exception outside a strict unit
-                let strict = self.strict();
+                // dynamic exception unless catches are classed
+                let classed = self.settings().classed_catch();
                 let unknown = self.db.unknown();
-                let unclassed = |rest| match strict {
+                let unclassed = |rest| match classed {
                     true => rest,
                     false => unknown,
                 };

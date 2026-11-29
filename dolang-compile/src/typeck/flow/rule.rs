@@ -4133,8 +4133,8 @@ impl<'a> Flow<'a, '_> {
         let prefix = (0..).take_while(|index| positional.contains(index)).count();
         let mut items = Vec::new();
         let mut keyed = Vec::new();
-        // Any value fills a hole, dynamically outside a strict unit
-        let value = match self.strict() {
+        // Any value fills a hole, dynamically outside a sound body
+        let value = match self.settings().sound_bodies() {
             true => self.db.top(),
             false => self.db.unknown(),
         };
@@ -4308,7 +4308,7 @@ impl<'a> Flow<'a, '_> {
                 return None;
             }
             if irrefutable
-                && self.strict()
+                && self.settings().irrefutable_patterns()
                 && self.observing()
                 && let Some(rejection) = unpacked.rejection
             {
@@ -4731,7 +4731,7 @@ fn default_all(
             }
         }
         if deferred.len() == count {
-            if !solver.is_gradual() {
+            if solver.settings().sound_bodies() {
                 break;
             }
             for id in deferred {

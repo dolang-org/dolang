@@ -34,9 +34,9 @@ impl Widening {
             return old;
         }
         self.increases += 1;
-        let top = match solver.gradual {
-            true => solver.db.unknown(),
-            false => solver.db.top(),
+        let top = match solver.settings.sound_bodies() {
+            true => solver.db.top(),
+            false => solver.db.unknown(),
         };
         if self.increases > 2 * WIDENING_LIMIT {
             top

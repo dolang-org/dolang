@@ -204,7 +204,7 @@ impl<'db> Solver<'db> {
             depth: self.depth,
             scope: self.scope.clone(),
             groups: self.groups.clone(),
-            gradual: self.gradual,
+            settings: self.settings,
             rigid_bounds: RefCell::default(),
             closed: open && self.closed,
             alternatives: RefCell::default(),

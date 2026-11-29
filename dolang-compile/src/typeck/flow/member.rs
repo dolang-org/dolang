@@ -1027,7 +1027,7 @@ impl Flow<'_, '_> {
     /// The type of the item a `for` takes, as the runtime gets it: the `(next)` of
     /// its iteratee's `(iter)`, or without an iteratee, of the function's ambient
     /// input. A function that doesn't declare its input reads it dynamically, and
-    /// in a strict unit as `Value`.
+    /// in a sound body as `Value`.
     pub(super) fn next(
         &mut self,
         at: At,
@@ -1039,7 +1039,7 @@ impl Flow<'_, '_> {
             Some(iteratee) => self.send_special(at, state, iteratee, "iter", span),
             None => match self.channels(at).0 {
                 Some(input) => input,
-                None if self.strict() => return self.db.top(),
+                None if self.settings().sound_bodies() => return self.db.top(),
                 None => return self.db.unknown(),
             },
         };

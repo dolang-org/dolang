@@ -1,4 +1,5 @@
 use super::*;
+use crate::typeck::settings::GRADUAL;
 use crate::typeck::r#type::{
     BinderOrigin, BinderSource, BoundRef, DeclKind, DeclSource, Declaration, Rest, SchemaItem,
     Supertype, UnionMember,

@@ -1298,6 +1298,16 @@ shard then, so a check knows what each unit needs: `Check::depends` lists the
 modules of its shard's module table, the modules it imports and the prelude
 modules it uses, with `std`, whose designated types every unit has, and for
 `strand`, the modules of the nominated pipe and script channel types.
+
+A unit's strictness is a set of checker settings (`typeck::settings`), one
+flag per behavior, filled from `strict` through a preset. Only
+`sound_omissions`, which makes an omitted return `nil` rather than `Unknown`,
+changes what a signature means. A typelib records it, and any later setting
+that would change a signature belongs under it. The other flags only change
+how a unit's own code is checked and diagnosed: required annotations, `Unknown`
+synthesis in bodies, gap reports, refutable patterns and unclassed `catch`
+clauses. A typelib doesn't record them. They apply by the unit doing the check,
+so a flow run hands its unit's settings to each solver it makes.
 `Check::missing` lists what the units need that none of them is. A driver adds
 the units it starts from, adds one for each missing module it can find, and
 repeats until every missing module is one it already looked for; the check then

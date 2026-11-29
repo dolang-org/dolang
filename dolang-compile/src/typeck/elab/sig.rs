@@ -21,6 +21,7 @@ use super::{
     surface::{BinderKind, Class, Decorator, Member, MemberScope, Method, ParamKind, Signature},
 };
 use crate::diag::Span;
+use crate::typeck::settings::Settings;
 use crate::typeck::r#type::{DeclId, DeclKind, Intrinsic, Kind, Scope, UnitId, UnitSpan};
 
 /// Complete every def and method signature, record every field's type, and find
@@ -49,7 +50,7 @@ pub(crate) fn signatures(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
             }
             DeclNode::Class(class) => {
                 let unit = tables.decl(decl).unit;
-                let strict = tables.info(unit).strict;
+                let require = tables.info(unit).settings.require_annotations();
                 let mut fields = Vec::new();
                 for member in &class.members {
                     let Member::Field(field) = member else {
@@ -58,7 +59,7 @@ pub(crate) fn signatures(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
                     let slot = field.annot.map_or(Slot::Unknown, Slot::Annot);
                     for name in &field.names {
                         fields.push(((decl, name.span), slot));
-                        if strict && field.annot.is_none() {
+                        if require && field.annot.is_none() {
                             diags.push((
                                 unit,
                                 Diag::new(MissingAnnotation {
@@ -177,9 +178,9 @@ pub(crate) fn func_channels(
     })
 }
 
-/// Whether a declaration is of a strict unit
-fn is_strict(tables: &Tables<'_>, decl: DeclId) -> bool {
-    tables.info(tables.decl(decl).unit).strict
+/// How a declaration's unit is checked
+fn settings<'t>(tables: &'t Tables<'_>, decl: DeclId) -> &'t Settings {
+    &tables.info(tables.decl(decl).unit).settings
 }
 
 fn complete(tables: &Tables<'_>, decl: DeclId, sig: usize) -> Sig {
@@ -191,7 +192,7 @@ fn complete(tables: &Tables<'_>, decl: DeclId, sig: usize) -> Sig {
         },
         _ => None,
     };
-    let omitted = match is_strict(tables, decl) {
+    let omitted = match settings(tables, decl).sound_omissions() {
         false => Slot::Unknown,
         true => Slot::Nil,
     };
@@ -212,7 +213,7 @@ fn complete(tables: &Tables<'_>, decl: DeclId, sig: usize) -> Sig {
 /// Diagnose the parameters a strict unit's def or method signature leaves
 /// unannotated. A method's receiver is typed by its class, and so is exempt.
 fn missing_params(tables: &Tables<'_>, decl: DeclId, sig: usize, diags: &mut Vec<UnitDiag>) {
-    if !is_strict(tables, decl) {
+    if !settings(tables, decl).require_annotations() {
         return;
     }
     let unit = tables.decl(decl).unit;
@@ -250,7 +251,9 @@ fn missing_values(tables: &Tables<'_>, diags: &mut Vec<UnitDiag>) {
         .shards
         .iter()
         .enumerate()
-        .filter(|(_, shard)| shard.info.strict && shard.info.source.is_some())
+        .filter(|(_, shard)| {
+            shard.info.settings.require_annotations() && shard.info.source.is_some()
+        })
         .flat_map(|(index, shard)| {
             let unit = UnitId::from_index(index);
             shard

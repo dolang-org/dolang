@@ -129,7 +129,7 @@ fn unrelated_classes_meet_only_through_an_intersection() {
         let gas = Gas::default();
         let mut s = Solver::new(&db, &gas);
         if gradual {
-            s.gradual();
+            s.under(&GRADUAL);
         }
         let Term::Infer(id) = s.infer() else {
             unreachable!()

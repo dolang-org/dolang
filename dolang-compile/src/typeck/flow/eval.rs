@@ -214,10 +214,10 @@ impl Flow<'_, '_> {
             // channels its signature's function types share with it
             let own = [signature.input, signature.output].iter().flatten().count();
             let mut declared = instantiate_block(self.db, &open, &vec![unknown; own]);
-            // In a strict unit, what it's passed is what its body was checked with.
-            // Until each is passed something, its type would only shrink, so it's
-            // not known yet.
-            if self.strict() {
+            // In a sound body, what it's passed is what its body was checked
+            // with. Until each is passed something, its type would only shrink,
+            // so it's not known yet.
+            if self.settings().sound_bodies() {
                 let bottom = self.db.bottom();
                 let mut pending = false;
                 let passed = passed_signature(self.db, data, &open, |var| {

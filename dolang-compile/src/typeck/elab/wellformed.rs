@@ -97,7 +97,7 @@ pub(crate) fn settled_members(
     unquotable: &FxHashMap<DeclId, (Span, Unquotable)>,
     diags: &mut Vec<UnitDiag>,
 ) -> Vec<Unresolved> {
-    let strict = tables.info(unit).strict;
+    let report = tables.info(unit).settings.report_gaps();
     let mut check = Check {
         db,
         tables,
@@ -131,7 +131,7 @@ pub(crate) fn settled_members(
                     what,
                 };
                 check.report(Verdict::Fails, span, diag);
-            } else if strict {
+            } else if report {
                 let residual = Residual::Unsupported("decorators that don't settle");
                 check.unresolved.push(Unresolved { span, residual });
             }
