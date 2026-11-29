@@ -1327,8 +1327,8 @@ every missing module is one it already looked for; the check then reports
 imports of those as not found. `Check::run` consumes the check and returns a
 `Checked`, which yields the type checker's diagnostics. The units' own
 diagnostics stay with the units. A `Checked` borrows none of its units: it keeps
-each unit's name and path, and its diagnostics and undecided checks with their
-spans already resolved to lines and columns.
+each unit's name and path, and its diagnostics with their spans already
+resolved to lines and columns.
 
 A typelib is written from a check. With `Check::typelibs`, the check keeps the
 typelib of each module it checks from source, encoded from the module's shard
@@ -1616,5 +1616,6 @@ are local, as well-formedness's are. An instance `(call)`
 in a class or protocol that doesn't reach `Func` is warned of, since the solver
 won't pass its instances as functions.
 
-A check the checker can't decide is a warning in a strict unit; in a
-non-strict unit it isn't diagnosed, but a `wf` judgment reports each.
+A check the checker can't decide is reported at the unit's `undecided`
+severity: an error in a strict unit unless overridden, and nothing in a gradual
+one, though a `wf` judgment reports each either way.

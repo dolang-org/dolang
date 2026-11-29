@@ -345,8 +345,9 @@ else
   echo "not unpackable"
 ```
 
-The type checker warns of a conditional pattern that unpacks a type with no
-items, since it can never match.
+The type checker reports a conditional pattern that unpacks a type with no
+items, since it can never match: a warning in a
+[strict](../types/strict.md#adjusting-checks) file and a lint otherwise.
 
 ### Binding a Single Name
 
@@ -697,9 +698,9 @@ An arm whose body is a lambda puts it after `=>`, as in `_ => do |x| x + 1`.
 
 A failure to match moves on to the next arm, but other errors propagate, as
 described in [What Counts as a Match](./patterns.md#what-counts-as-a-match). A
-value with no items fails to match an unpacking arm, but the type checker warns
-of it, so when the value may not be a sequence or keyed value, test its type
-first:
+value with no items fails to match an unpacking arm, which the type checker
+reports as described there, so when the value may not be a sequence or keyed
+value, test its type first:
 
 ```playground
 #> import test:
