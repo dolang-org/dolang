@@ -187,8 +187,8 @@ impl<'a> Peek<'a> {
         self.lexer.set_mode(mode)
     }
 
-    pub(super) fn set_error(&mut self) {
-        self.lexer.set_error()
+    pub(super) fn resync(&mut self) {
+        self.lexer.resync()
     }
 
     fn peek(&mut self) -> Result<Option<Token>> {
@@ -237,6 +237,16 @@ impl<'a> Peek<'a> {
     pub(super) fn push(&mut self, token: Token) {
         assert!(matches!(self.peek, Inner::End | Inner::Empty));
         self.peek = Inner::Full(Ok(token))
+    }
+
+    /// Put back a line's end that an erroneous construct consumed, so recovery
+    /// stops on it. One that is still buffered was only peeked.
+    fn restore_sep(&mut self, token: &Token) {
+        if matches!(token.info, TokenInfo::StmtSep | TokenInfo::Dedent)
+            && matches!(self.peek, Inner::Empty)
+        {
+            self.peek = Inner::Full(Ok(token.clone()))
+        }
     }
 
     pub(crate) fn span(&self) -> Span {
@@ -299,16 +309,21 @@ impl Parser<'_> {
         self.lex.lexer.indent_depth()
     }
 
-    /// Discard a malformed layout body through its closing indentation.
+    /// Discard a malformed layout body through its closing indentation, which
+    /// leaves `depth` levels open.
     pub(super) fn resync_indent(&mut self, depth: usize) {
-        self.lex.set_error();
+        self.resync_lexer();
         loop {
             let token = match self.peek() {
                 Ok(token) => token,
                 Err(_) => continue,
             };
             if self.indent_depth() < depth {
-                if matches!(token, Some(token!(TokenInfo::Dedent))) {
+                // Consume the body's own `Dedent`, unless the failing construct
+                // already did
+                if matches!(token, Some(token!(TokenInfo::Dedent)))
+                    && self.indent_depth() == depth - 1
+                {
                     self.advance();
                 }
                 break;
@@ -317,6 +332,17 @@ impl Parser<'_> {
                 break;
             }
             self.advance();
+        }
+    }
+
+    /// Have the lexer skip the rest of the line, unless the line has already
+    /// ended. After a lexer error, it is skipping already.
+    fn resync_lexer(&mut self) {
+        if !matches!(
+            self.peek(),
+            Err(_) | Ok(None | Some(token!(TokenInfo::StmtSep | TokenInfo::Dedent)))
+        ) {
+            self.lex.resync();
         }
     }
 
@@ -433,6 +459,7 @@ impl Parser<'_> {
             }
         }
         self.fail = true;
+        self.lex.restore_sep(&token);
         let mut msg = format!("got {}, expected: ", got);
         for (i, e) in expect.iter().enumerate() {
             if i != 0 {
@@ -461,10 +488,10 @@ impl Parser<'_> {
             .span
     }
 
+    /// Discard the rest of the line after a syntax error.
     pub(super) fn resync_eol(&mut self) -> Result<()> {
         use TokenInfo::*;
-        // Destined to fail
-        self.lex.set_error();
+        self.resync_lexer();
         // Try to resynchronize with token stream at EOL
         while !matches!(self.peek()?, None | Some(token!(StmtSep | Dedent))) {
             self.advance();
@@ -479,6 +506,9 @@ impl Parser<'_> {
         message: impl Into<Cow<'static, str>>,
     ) -> Error {
         self.fail = true;
+        if let Some(token) = &token {
+            self.lex.restore_sep(token);
+        }
         self.diags.push(SyntaxDiag::new(
             token.map(|t| t.span).unwrap_or_else(|| self.lex.span()),
             message,

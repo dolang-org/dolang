@@ -4,3 +4,10 @@
 #    |
 # LL | @check
 #    | ^^^^^^
+
+if true => @check strict
+# error: `@check` is only allowed at the top of a file
+#   --> check_missing.dol:LL:LL
+#    |
+# LL | if true => @check strict
+#    |            ^^^^^^^^^^^^^

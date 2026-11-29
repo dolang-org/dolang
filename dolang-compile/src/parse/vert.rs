@@ -501,10 +501,31 @@ impl Parser<'_> {
     }
 
     fn parse_cmd_vert_dash_arg(&mut self, scope: &mut Scope<'_>, minus_span: Span) -> Result<Arg> {
-        use self::{Key, Op};
-        use TokenInfo::*;
         let sep = self.expect(scope, &[ExpectKind::ArgSep])?;
         self.add_indent(sep.end);
+        let depth = self.indent_depth();
+        match self.parse_cmd_vert_dash_body(scope, minus_span, sep) {
+            Ok(arg) => Ok(arg),
+            Err(_) => {
+                // Discard the item through the end of its indentation
+                self.resync_indent(depth);
+                Ok(Arg::Pos(Single {
+                    expr: Expr::Error,
+                    delim_span: Some(minus_span),
+                }))
+            }
+        }
+    }
+
+    /// The item's indentation has already been added.
+    fn parse_cmd_vert_dash_body(
+        &mut self,
+        scope: &mut Scope<'_>,
+        minus_span: Span,
+        sep: Span,
+    ) -> Result<Arg> {
+        use self::{Key, Op};
+        use TokenInfo::*;
         let expr = match self.peek()? {
             Some(token!(Op(Op::Minus))) => {
                 let inner_span = self.advance();
