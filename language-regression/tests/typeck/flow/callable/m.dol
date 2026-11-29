@@ -57,12 +57,7 @@ do
   # A `Type[Empty]` may hold a subclass's object, so only a class-level `(call)`
   # calls it
   let _ = f()
-  #   ^: flow Unknown
-  # error: `std.Type[m.Empty]` has no member `(call)`
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |   let _ = f()
-  #    |           ^^^
+  #   ^: flow std.Str
   let _ = g 1
   #   ^: flow std.Int | std.Str
 
@@ -189,17 +184,7 @@ do
   # LL |   f "bad"
   #    |     ^^^^^
   invalid 1
-  # error: `m.Empty` has no member `(call)`
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |   invalid 1
-  #    |   ^^^^^^^^^
   mismatched 1
-# error: expected `std.Str`, found `1`
-#   --> m.dol:LL:LL
-#    |
-# LL |   mismatched 1
-#    |              ^
 
 pub def contextual
   f @ ((Array[(:a: | :b:)] -> Str) | Symbols)
@@ -255,9 +240,6 @@ pub @let Thunks = ((() -> Int) | (() -> Str))
 # A union alias's callees are its union's
 pub def aliased_union f @ Thunks
   let _ @ (Int | Str) = f()
-  let _ @ Str = f()
-# error: `std.Int | std.Str` does not fit the annotation `std.Str`
-#   --> m.dol:LL:LL
-#    |
-# LL |   let _ @ Str = f()
-#    |                 ^^^
+  let r = f()
+  let _ = r
+  #       ^: flow std.Int | std.Str

@@ -391,7 +391,7 @@ fn generic_members_carry_arguments_down() {
     db.seal();
     let gas = Gas::default();
     let mut s = Solver::new(&db, &gas);
-    s.gradual();
+    s.under(&GRADUAL);
     let unknown = db.unknown();
     let upper = |ty, target| class(&s, ty, Relation::Upper, false, target);
 

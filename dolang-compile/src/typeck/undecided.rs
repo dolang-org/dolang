@@ -137,7 +137,7 @@ pub(crate) fn report(tables: &Tables<'_>, unresolved: &[Unresolved], diags: &mut
             span: span.span,
             residuals,
         };
-        if tables.info(span.unit).strict || undecided.internal() {
+        if tables.info(span.unit).settings.report_gaps() || undecided.internal() {
             diags.push((span.unit, Diag::new(undecided)));
         }
     }

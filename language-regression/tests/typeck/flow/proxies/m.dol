@@ -82,8 +82,3 @@ pub def misfits v @ (Int | (Int, Str))
   # LL |   let _ = [...1]
   #    |               ^
   let _ _ = v
-# error: `(std.Int, std.Str) | std.Int` is not unpackable
-#   --> m.dol:LL:LL
-#    |
-# LL |   let _ _ = v
-#    |             ^

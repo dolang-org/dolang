@@ -158,7 +158,7 @@ fn widening_goes_to_a_common_supertype_then_unknown_or_value() {
     db.seal();
     let gas = Gas::default();
     let mut s = Solver::new(&db, &gas);
-    s.gradual();
+    s.under(&GRADUAL);
 
     // `x = [x]` in a loop, from an array: every member is an `Iter`
     let mut widening = Widening::default();

@@ -30,7 +30,11 @@ use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use crate::{
     diag,
-    typeck::{flow::Misfit, r#type::UnitSpan},
+    typeck::{
+        flow::Misfit,
+        settings::{STRICT, Settings},
+        r#type::UnitSpan,
+    },
 };
 
 use super::r#type::{
@@ -449,6 +453,36 @@ pub(crate) enum Step {
 }
 
 impl Step {
+    /// Whether the child relates what the parent relates, or a part of it that
+    /// holds the same value, as a union's member or a call's argument does,
+    /// rather than a type the value is built from, such as a type argument, a
+    /// member or a function's part. A lenient obligation's children through
+    /// such a step are lenient too (see [`Route::lenient`]).
+    fn keeps_value(&self) -> bool {
+        matches!(
+            self,
+            Step::UnionMember(_)
+                | Step::Arguments
+                | Step::Item(_)
+                | Step::Rest(_)
+                | Step::Selected(_)
+                | Step::BoundPropagation
+                | Step::Assignment
+                | Step::RigidBound
+                | Step::ImplicitBound
+                | Step::SkolemBound
+                | Step::ImpliedBound
+                | Step::Promotion
+                | Step::Instantiation
+                | Step::Skolemization
+                | Step::Callable(_)
+                | Step::Overload(_)
+                | Step::Implementation
+                | Step::Restricted
+                | Step::Repeated
+        )
+    }
+
     /// Whether the child relates the parent's expected side below its actual
     /// side, as a contravariant position does
     pub(crate) fn reverses(&self) -> bool {
@@ -491,6 +525,19 @@ pub(crate) struct Partner {
     /// Whether it imposed the upper bound, and so gives the child's expected
     /// side, rather than the lower bound and its actual side
     pub(crate) upper: bool,
+}
+
+/// How an obligation was reached, which it's interned with
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct Route {
+    /// Through a guarded step since the root of the probe it's in (see
+    /// [`Solver::guards`])
+    guarded: bool,
+    /// From the root of a lenient solver (see [`Solver::lenient`]), through
+    /// steps that keep to the value it relates (see [`Step::keeps_value`]), so
+    /// that a union on its actual side needs only a member that may fit (see
+    /// [`Solver::projections`])
+    lenient: bool,
 }
 
 /// An edge into an obligation, as [`Solver::caller_expects`] carries its
@@ -834,11 +881,11 @@ pub(crate) struct Solver<'db> {
     // Intern only the relation and its guard bit; processing state and
     // diagnostic edges do not participate in identity and can grow while
     // existing nodes are borrowed.
-    relations: MonoVec<(Relation, bool)>,
+    relations: MonoVec<(Relation, Route)>,
     obligations: MonoVec<ObligationLayer>,
     /// What it records of its parent's obligations' processing, by ID
     obligation_overlays: MonoHashMap<usize, ObligationLayer, FxBuildHasher>,
-    obligation_index: MonoHashMap<(Relation, bool), ObligationId, FxBuildHasher>,
+    obligation_index: MonoHashMap<(Relation, Route), ObligationId, FxBuildHasher>,
     queue: MonoVec<ObligationId>,
     roots: Vec<Root>,
     /// The obligations it found contradicted or ambiguous, which a diagnostic
@@ -857,11 +904,17 @@ pub(crate) struct Solver<'db> {
     /// aren't its own: a binder lifted from an enclosing declaration is that
     /// declaration's rigid (see [`Solver::assume_group`])
     groups: FxHashMap<DeclId, Vec<TypeId>>,
-    /// Whether the declarations being checked are of a gradual unit, whose body
-    /// sees an omitted channel as `Unknown` rather than `Value`. Such a solver
-    /// also makes up `Unknown` where a strict unit's takes a sound type or leaves
-    /// the judgment unresolved: in widening, `meet` and narrowing.
-    gradual: bool,
+    /// How the unit whose code is checked is checked. Without
+    /// [`sound_bodies`](Settings::sound_bodies), its body sees an omitted
+    /// channel as `Unknown` rather than `Value`, and the solver makes up
+    /// `Unknown` where it would otherwise take a sound type or leave the judgment
+    /// unresolved: in widening, `meet` and narrowing.
+    settings: &'db Settings,
+    /// Whether the roots it judges are lenient (see [`Route::lenient`]): not
+    /// with [`all_alternatives`](Settings::all_alternatives), nor in probes,
+    /// side queries and trials, which stay strict unless a trial is retried
+    /// leniently
+    lenient: bool,
     /// Each rigid's bounds, once computed
     rigid_bounds: RefCell<FxHashMap<TypeId, Vec<(TypeId, Step)>>>,
     /// Whether the judgments own the root scope's variables, so solving settles
@@ -980,7 +1033,8 @@ impl<'db> Solver<'db> {
             depth,
             scope: FxHashSet::default(),
             groups: FxHashMap::default(),
-            gradual: false,
+            settings: &STRICT,
+            lenient: false,
             rigid_bounds: RefCell::new(FxHashMap::default()),
             closed: false,
             alternatives: RefCell::new(FxHashMap::default()),
@@ -1096,18 +1150,28 @@ impl<'db> Solver<'db> {
         self.rigid_bounds.get_mut().clear();
     }
 
-    /// Check the assumed declarations as a gradual unit's: an omitted channel's
-    /// rigid is bounded by `Unknown`, so the body's use of it is dynamic
-    pub(crate) fn gradual(&mut self) {
-        self.gradual = true;
-        self.inherits = false;
-        self.verdicts = None;
-        self.rigid_bounds.get_mut().clear();
+    /// Check the assumed declarations as a unit with `settings` would. Without
+    /// sound bodies, an omitted channel's rigid is bounded by `Unknown`, so the
+    /// body's use of it is dynamic.
+    pub(crate) fn under(&mut self, settings: &'db Settings) {
+        self.settings = settings;
+        self.lenient = !settings.all_alternatives();
+        if !settings.sound_bodies() {
+            self.inherits = false;
+            self.verdicts = None;
+            self.rigid_bounds.get_mut().clear();
+        }
     }
 
-    /// Whether it checks a gradual unit's declarations (see [`Self::gradual`])
-    pub(crate) fn is_gradual(&self) -> bool {
-        self.gradual
+    /// Judge the roots constrained from here on strictly, whatever the
+    /// settings: a union on the actual side must fit with every member
+    pub(crate) fn strictly(&mut self) {
+        self.lenient = false;
+    }
+
+    /// How the checked unit is checked (see [`Self::under`])
+    pub(crate) fn settings(&self) -> &'db Settings {
+        self.settings
     }
 
     /// Share the verdicts of the probes it and the solvers nested in it make
@@ -1204,7 +1268,7 @@ impl<'db> Solver<'db> {
             .cloned()
             .unwrap_or_else(|| self.db.rigids(decl));
         let (declared, step) = match binder.binding {
-            Binding::Implicit if self.gradual && binder.bound.is_none() => {
+            Binding::Implicit if !self.settings.sound_bodies() && binder.bound.is_none() => {
                 (Some(self.db.unknown()), Step::ImplicitBound)
             }
             Binding::Implicit => (self.db.binder_bound(binder, &rigids), Step::ImplicitBound),
@@ -3135,7 +3199,7 @@ impl<'db> Solver<'db> {
             expected,
             fill: Fill::Arguments,
         };
-        let obligation = self.enqueue(relation, false);
+        let obligation = self.enqueue(relation, self.root_route());
         self.root(obligation, provenance)
     }
 
@@ -3303,7 +3367,7 @@ impl<'db> Solver<'db> {
             self.roots.len(),
             self.render_relation(relation)
         );
-        let obligation = self.enqueue(relation, false);
+        let obligation = self.enqueue(relation, self.root_route());
         self.root(obligation, provenance)
     }
 
@@ -3326,7 +3390,7 @@ impl<'db> Solver<'db> {
             self.roots.len(),
             self.render_relation(Relation::Call(call))
         );
-        let obligation = self.enqueue(Relation::Call(call), false);
+        let obligation = self.enqueue(Relation::Call(call), self.root_route());
         self.root(obligation, provenance)
     }
 
@@ -3343,8 +3407,8 @@ impl<'db> Solver<'db> {
 
     /// Intern a relation, reached guarded or not, and queue it only on first
     /// insertion.
-    fn enqueue(&self, relation: Relation, guarded: bool) -> ObligationId {
-        let key = (relation, guarded);
+    fn enqueue(&self, relation: Relation, route: Route) -> ObligationId {
+        let key = (relation, route);
         if let Some(id) = self.interned(&key) {
             return id;
         }
@@ -3418,7 +3482,11 @@ impl<'db> Solver<'db> {
         let guarded = self.tracks
             && !matches!(step, Step::BoundPropagation | Step::Assignment)
             && (self.guarded(parent) || self.guards(&step, self.relation(parent), relation));
-        let child = self.enqueue(relation, guarded);
+        // A propagated bound is lenient only if both that imposed it are
+        let lenient = self.lenient_at(parent)
+            && step.keeps_value()
+            && partner.is_none_or(|partner| self.lenient_at(partner.obligation));
+        let child = self.enqueue(relation, Route { guarded, lenient });
         if step != Step::BoundPropagation && step != Step::Assignment {
             self.progress_mut(parent)
                 .active

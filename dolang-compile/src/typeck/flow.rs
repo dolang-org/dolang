@@ -125,6 +125,7 @@ use super::{
         Pattern, PatternItem, PatternKey, Run, RunId, Step, Tag, Target, Terminal, VarFlags, VarId,
     },
     elab::{Designated, Tables},
+    settings::Settings,
     solver::{
         Diagnostic, Gas, NarrowTarget, Outcome, Presence, Provenance, Residual, Solver, Status,
         Verdicts, Widening,
@@ -679,6 +680,14 @@ struct Flow<'a, 'u> {
     iteratee: Option<Span>,
     /// Filled by the final pass, which leaves states alone
     results: Option<Results>,
+    /// How many uses flow has found invalid, in any pass: a missing member, a
+    /// misused one, or, while `trying`, a rule blamed for a contradiction. An
+    /// alternative of a union fails if it adds to it (see
+    /// [`Flow::each_alternative`]).
+    failures: usize,
+    /// How deeply alternatives of a union are being tried, each of which fails
+    /// if `failures` grows while it's used
+    trying: usize,
     /// Whether the final pass logs facts, for an analysis
     logging: bool,
     /// The running function's variables that may have escaped at the running
@@ -748,6 +757,8 @@ impl<'a, 'u> Flow<'a, 'u> {
             diverged: None,
             iteratee: None,
             results: None,
+            failures: 0,
+            trying: 0,
             logging: false,
             escaped: BitBox::default(),
             settling: None,
@@ -932,15 +943,16 @@ impl<'a, 'u> Flow<'a, 'u> {
         self.results.take().expect("recorded by the final pass")
     }
 
-    /// Whether the unit is strict, so the checker doesn't make up `Unknown` in it
-    fn strict(&self) -> bool {
-        self.tables.info(self.unit).strict
+    /// How the unit being checked is checked
+    fn settings(&self) -> &'a Settings {
+        &self.tables.info(self.unit).settings
     }
 
-    /// Where the checker can't type a construct: a strict unit records the check
-    /// as undecided. Either way, `Unknown` stands for the result.
+    /// Where the checker can't type a construct: the check is recorded as
+    /// undecided where gaps are reported. Either way, `Unknown` stands for the
+    /// result.
     fn gap(&mut self, span: Span, reason: &'static str) -> TypeId {
-        if self.strict() {
+        if self.settings().report_gaps() {
             self.undecided(span, Residual::Unsupported(reason));
         }
         self.db.unknown()
@@ -956,9 +968,7 @@ impl<'a, 'u> Flow<'a, 'u> {
         for (decl, rigids) in &self.scope {
             solver.assume_group(*decl, rigids.clone());
         }
-        if !self.strict() {
-            solver.gradual();
-        }
+        solver.under(self.settings());
         // Last, since assuming more stops a solver sharing them
         solver.share(self.verdicts);
         #[cfg(feature = "debug")]
@@ -980,15 +990,20 @@ impl<'a, 'u> Flow<'a, 'u> {
     }
 
     /// Relate two closed types, reading the outcome with the solver that
-    /// found it
+    /// found it. Unless `strict`, a union `actual` may fit leniently, as the
+    /// unit's settings say (see [`Solver::strictly`]).
     fn relate<R>(
         &self,
         actual: TypeId,
         expected: TypeId,
+        strict: bool,
         read: impl FnOnce(&Solver<'_>, Outcome) -> R,
     ) -> R {
         let gas = Gas::default();
         let mut solver = self.solver(&gas);
+        if strict {
+            solver.strictly();
+        }
         // Nothing defaults an instantiation's variables after this, so solving
         // settles them
         solver.close();
@@ -1045,7 +1060,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                 None => return,
             },
         };
-        if self.conform(ty, annotation, span) == Status::Contradicted {
+        if self.conform(ty, annotation, false, span) == Status::Contradicted {
             let (found, annotation) = self.pair(ty, annotation);
             self.problem(Problem::Annotation {
                 span,
@@ -1056,10 +1071,11 @@ impl<'a, 'u> Flow<'a, 'u> {
         }
     }
 
-    /// Relate a value at `span` to the type it's checked against, recording the check
-    /// if it can't be decided. A contradiction is the caller's to report.
-    fn conform(&mut self, ty: TypeId, expected: TypeId, span: Span) -> Status {
-        let (status, unsettled) = self.relate(ty, expected, |solver, outcome| {
+    /// Relate a value at `span` to the type it's checked against, strictly if
+    /// `strict` (see [`Self::relate`]), recording the check if it can't be
+    /// decided. A contradiction is the caller's to report.
+    fn conform(&mut self, ty: TypeId, expected: TypeId, strict: bool, span: Span) -> Status {
+        let (status, unsettled) = self.relate(ty, expected, strict, |solver, outcome| {
             let unsettled = (outcome.status == Status::Unresolved)
                 .then(|| self.unsettled(span, solver, &outcome));
             (outcome.status, unsettled)
@@ -1603,14 +1619,14 @@ impl<'a, 'u> Flow<'a, 'u> {
     }
 
     /// Make each `do` block parameter and channel that's still bottom dynamic,
-    /// saying whether there was one. In a strict unit, each instead takes
-    /// `Value`, as a def's omitted channel is seen there. With `awaited`, only
+    /// saying whether there was one. In a sound body, each instead takes `Value`,
+    /// as a def's omitted channel is seen there. With `awaited`, only
     /// those of blocks whose values wait for them: no rule types such a block,
     /// so nothing else gives them anything, and a call its value is passed to
     /// can then type the other blocks it's passed.
     fn dynamic_signatures(&mut self, awaited: bool) -> bool {
         let bottom = self.db.bottom();
-        let unknown = match self.strict() {
+        let unknown = match self.settings().sound_bodies() {
             true => self.db.top(),
             false => self.db.unknown(),
         };
@@ -2008,7 +2024,9 @@ impl<'a, 'u> Flow<'a, 'u> {
     }
 
     /// An `(init)`'s receiver becomes observable at `span` while a field's variable
-    /// holds what it does: reported if that doesn't fit the field's annotation.
+    /// holds what it does: reported if that doesn't fit the field's annotation,
+    /// strictly, since a member that doesn't is what the field may still hold,
+    /// such as a default's sentinel.
     /// Anything may assign the field from here on, so the variable takes the
     /// annotation.
     fn publish_field(&mut self, state: &mut State, var: VarId, span: Span, kind: EscapeKind) {
@@ -2020,7 +2038,7 @@ impl<'a, 'u> Flow<'a, 'u> {
         };
         if self.observing()
             && ty != self.db.bottom()
-            && self.conform(ty, annotation, span) == Status::Contradicted
+            && self.conform(ty, annotation, true, span) == Status::Contradicted
         {
             let Origin::Field(key) = self.ir.var(var).origin else {
                 unreachable!("an `(init)` tracks fields")
@@ -2086,7 +2104,9 @@ impl<'a, 'u> Flow<'a, 'u> {
     }
 
     /// The type an assignment stores: a literal assigned to a declared local or a
-    /// field decays to its class, when that fits the annotation. A field keeps its
+    /// field decays to its class, when that fits the annotation. In a gradual
+    /// unit, a union that fits the annotation only through some of its members
+    /// gives the annotation (see [`Solver::strictly`]). A field keeps its
     /// annotation instead of a value that doesn't fit, which is reported where it's
     /// written. An unannotated local no importer can assign keeps the literals no write can widen: each
     /// assignment is a strong update, and a join covers them all, so only those a
@@ -2110,11 +2130,25 @@ impl<'a, 'u> Flow<'a, 'u> {
             return self.db.decay_locked(ty);
         }
         let decayed = self.db.decay(ty);
-        match var.annotation {
-            _ if decayed == ty => ty,
-            Some(annotation) if !self.below(decayed, annotation) => ty,
-            _ => decayed,
+        let Some(annotation) = var.annotation else {
+            return decayed;
+        };
+        let lenient = !self.settings().all_alternatives();
+        if decayed == ty && !lenient {
+            return ty;
         }
+        if self.below(decayed, annotation) {
+            return decayed;
+        }
+        // A union that fits only through some of its members gives the
+        // annotation, the others dropped
+        if lenient
+            && self.relate(decayed, annotation, false, |_, outcome| outcome.status)
+                == Status::Proven
+        {
+            return annotation;
+        }
+        ty
     }
 
     /// The type a default at `span` joins into its variable. Without an
@@ -2133,7 +2167,7 @@ impl<'a, 'u> Flow<'a, 'u> {
         if let Some(Literal::Nil | Literal::Sym(_)) = self.db.literal(ty) {
             return self.lub(annotation, ty);
         }
-        let (status, unsettled) = self.relate(ty, annotation, |solver, outcome| {
+        let (status, unsettled) = self.relate(ty, annotation, false, |solver, outcome| {
             let unsettled = (outcome.status == Status::Unresolved)
                 .then(|| self.unsettled(span, solver, &outcome));
             (outcome.status, unsettled)
@@ -2655,10 +2689,10 @@ impl<'a, 'u> Flow<'a, 'u> {
                 let gas = Gas::default();
                 let solver = self.solver(&gas);
                 // A clause whose class isn't known, or a catch-all, binds a
-                // dynamic exception outside a strict unit
-                let strict = self.strict();
+                // dynamic exception unless catches are classed
+                let classed = self.settings().classed_catch();
                 let unknown = self.db.unknown();
-                let unclassed = |rest| match strict {
+                let unclassed = |rest| match classed {
                     true => rest,
                     false => unknown,
                 };

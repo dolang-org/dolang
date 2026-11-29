@@ -603,7 +603,10 @@ impl Solver<'_> {
             .collect();
         let field = self.db.substitute(ty, &unknowns);
         // Only a gradual unit's solver reads binders it can't name as `Unknown`
-        if !self.gradual && self.db.contains_unknown(field) && !self.db.contains_unknown(ty) {
+        if self.settings.sound_bodies()
+            && self.db.contains_unknown(field)
+            && !self.db.contains_unknown(ty)
+        {
             return Err(
                 Residual::Unsupported("a generic class's field through its class object").into(),
             );

@@ -385,56 +385,71 @@ impl<'db> Solver<'db> {
         let (shaped, misshapen): (Vec<usize>, Vec<usize>) =
             (0..judgments.len()).partition(|&index| !owned || self.admits_shape(judgments[index]));
         let passes = [shaped, misshapen];
-        for (pass, indexes) in passes.iter().enumerate() {
-            if pass > 0 && !possible.is_empty() {
+        // Trials are strict. A lenient solver tries again leniently if they
+        // reject every alternative, and chooses the one that leaves possible,
+        // if only one; otherwise the strict rejections say why.
+        for lenient in [false, true] {
+            if lenient && (!self.lenient || !possible.is_empty()) {
                 break;
             }
-            for &index in indexes {
-                let judgment = judgments[index];
-                let relation = match selections
-                    .as_ref()
-                    .map_or(judgment, |selections| selections[index])
-                {
-                    Relation::Subtype {
-                        actual,
-                        expected,
-                        fill,
-                    } => {
-                        let resolved = self.resolve(actual)?;
-                        let actual = self.blinded(resolved).unwrap_or(actual);
+            for (pass, indexes) in passes.iter().enumerate() {
+                if pass > 0 && !possible.is_empty() {
+                    break;
+                }
+                for &index in indexes {
+                    let judgment = judgments[index];
+                    let relation = match selections
+                        .as_ref()
+                        .map_or(judgment, |selections| selections[index])
+                    {
                         Relation::Subtype {
                             actual,
                             expected,
                             fill,
+                        } => {
+                            let resolved = self.resolve(actual)?;
+                            let actual = self.blinded(resolved).unwrap_or(actual);
+                            Relation::Subtype {
+                                actual,
+                                expected,
+                                fill,
+                            }
                         }
+                        call => call,
+                    };
+                    let (status, free, mut fork, mut outcome) =
+                        self.trial(relation, owned, lenient)?;
+                    match status {
+                        // What's expected of a result alone doesn't reject
+                        Status::Contradicted if fork.expected_only(&outcome) => {
+                            possible.push(index)
+                        }
+                        Status::Contradicted if lenient => {}
+                        Status::Contradicted => {
+                            // The trial's root is in its judgment's place, as its
+                            // contradictions are explained
+                            let provenance = self.root_provenance(id);
+                            fork.roots[outcome.constraint.0].provenance = provenance.clone();
+                            outcome.provenance = provenance;
+                            let root = fork.roots[outcome.constraint.0].obligation;
+                            let overload = fork.reify(fork.relation(root).checked());
+                            rejections.push(Rejection {
+                                index,
+                                overload: overload.ok(),
+                                contradictions: fork.explain(&outcome),
+                            })
+                        }
+                        // Overloads give different results, so another that also takes the
+                        // call leaves it ambiguous
+                        Status::Proven if free && !owned => {
+                            return Ok((Verdict::Chosen(index), vec![], vec![]));
+                        }
+                        _ => possible.push(index),
                     }
-                    call => call,
-                };
-                let (status, free, mut fork, mut outcome) = self.trial(relation, owned)?;
-                match status {
-                    // What's expected of a result alone doesn't reject
-                    Status::Contradicted if fork.expected_only(&outcome) => possible.push(index),
-                    Status::Contradicted => {
-                        // The trial's root is in its judgment's place, as its
-                        // contradictions are explained
-                        let provenance = self.root_provenance(id);
-                        fork.roots[outcome.constraint.0].provenance = provenance.clone();
-                        outcome.provenance = provenance;
-                        let root = fork.roots[outcome.constraint.0].obligation;
-                        let overload = fork.reify(fork.relation(root).checked());
-                        rejections.push(Rejection {
-                            index,
-                            overload: overload.ok(),
-                            contradictions: fork.explain(&outcome),
-                        })
-                    }
-                    // Overloads give different results, so another that also takes the
-                    // call leaves it ambiguous
-                    Status::Proven if free && !owned => {
-                        return Ok((Verdict::Chosen(index), vec![], vec![]));
-                    }
-                    _ => possible.push(index),
                 }
+            }
+            if lenient && possible.len() > 1 {
+                possible.clear();
             }
         }
         rejections.sort_by_key(|rejection| rejection.index);
@@ -532,16 +547,20 @@ impl<'db> Solver<'db> {
     /// Solve `relation` on a solver nested in this one, whose work is charged to
     /// this one. Returns the judgment's status, whether the fork's bounds and
     /// assignments stayed as they were, the fork, and the judgment's outcome
-    /// there. If `owned`, the fork settles the variables it creates. A fork that
+    /// there. If `owned`, the fork settles the variables it creates; if
+    /// `lenient`, it relates unions as a lenient solver does (see
+    /// [`Solver::lenient`]). A fork that
     /// exhausts the budget exhausts this solver too, since they share it.
     fn trial(
         &self,
         relation: Relation,
         owned: bool,
+        lenient: bool,
     ) -> Result<(Status, bool, Solver<'_>, Outcome), Residual> {
         self.spend()?;
         trace!(self, "trial {}", self.render_relation(relation));
         let mut fork = self.child(Nesting::Trial, self.gas);
+        fork.lenient = lenient;
         fork.trials_from = fork.obligation_count();
         // An enclosing trial's variables are its own to settle: one judged here
         // would default them for every judgment beside this one
@@ -549,7 +568,7 @@ impl<'db> Solver<'db> {
         let generation = fork.generation.get();
         // Alternatives choose through variables, whose recursion is the occurs
         // check's, so a trial starts unguarded
-        let obligation = fork.enqueue(relation, false);
+        let obligation = fork.enqueue(relation, fork.root_route());
         let constraint = ConstraintId(fork.roots.len());
         fork.roots.push(Root {
             obligation,

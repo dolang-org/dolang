@@ -425,7 +425,7 @@ impl Solver<'_> {
     /// A gradual solver applies it to `Unknown`; a strict one approximates its
     /// arguments soundly, or keeps the member when it can't.
     fn whole(&self, class: DeclId, kept: TypeId) -> TypeId {
-        if self.gradual {
+        if !self.settings.sound_bodies() {
             return self.apply_unknown(class);
         }
         self.approximate(class, &|_| None).unwrap_or(kept)
@@ -520,7 +520,7 @@ impl Solver<'_> {
                 first.filter(|&first| carried.all(|other| other == Some(first)))
             })
             .collect();
-        if !self.gradual {
+        if self.settings.sound_bodies() {
             return self
                 .approximate(class, &|slot| carried[slot])
                 .unwrap_or(kept);

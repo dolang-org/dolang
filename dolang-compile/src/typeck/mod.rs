@@ -8,6 +8,7 @@ pub(crate) mod elab;
 mod flow;
 mod lower;
 pub(crate) mod report;
+pub(crate) mod settings;
 pub(crate) mod solver;
 #[cfg(feature = "debug")]
 mod trace;

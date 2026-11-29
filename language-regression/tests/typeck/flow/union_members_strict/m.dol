@@ -1,0 +1,270 @@
+# dolang: strict
+# A use of a union's member is made of each alternative, all of which must have
+# it: an alternative without it is reported, and the others are still checked.
+# The use gives what its alternatives give.
+
+import json:
+  - @DecodeValue
+
+pub class Cat
+  pub field name @ Str = ""
+  pub field lives @ Int = 9
+
+  pub def speak self -> Str
+    # warning: unused variable
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   pub def speak self -> Str
+    #    |                 ^^^^
+    "meow"
+
+  #[getter]
+  pub def age self -> Int
+    ...
+
+  pub def (add) self other @ Int -> Cat
+    ...
+
+pub class Dog
+  pub field name @ Str = ""
+  pub field lives @ Str = ""
+
+  pub def speak self -> Sym
+    # warning: unused variable
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   pub def speak self -> Sym
+    #    |                 ^^^^
+    :woof:
+
+  #[getter]
+  pub def age self -> Str
+    ...
+
+  pub def (add) self other @ Int -> Dog
+    ...
+
+  pub def (index) self key @ Int -> Str
+    ...
+
+pub class Rock
+
+pub class Dir
+  pub def (div) self other @ (Str | Dir) -> Dir
+    ...
+
+  pub def (rdiv) self other @ Str -> Dir
+    ...
+
+# Without narrowing, `nil` has none of `Int`'s members
+pub def optional v @ (Int | nil)
+  let _ = v.abs()
+  # error: `nil` in `nil | std.Int` has no member `abs`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = v.abs()
+  #    |           ^^^^^^^
+  if v
+    let a = v.abs()
+    let _ = a
+    #       ^: flow std.Int
+
+# Each alternative's method is called, and the results are joined
+pub def methods p @ (Cat | Dog)
+  let s = p.speak()
+  let _ = s
+  #       ^: flow std.Str | std.Sym
+  let _ = p.speak 1
+# error: the callee takes no such argument
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _ = p.speak 1
+#    |                   ^
+
+# Fields and properties are read from each alternative
+pub def reads p @ (Cat | Dog)
+  let n = p.name
+  let _ = n
+  #       ^: flow std.Str
+  let l = p.lives
+  let _ = l
+  #       ^: flow std.Int | std.Str
+  let a = p.age
+  let _ = a
+  #       ^: flow std.Int | std.Str
+
+# A write must fit every alternative's field
+pub def writes p @ (Cat | Dog)
+  p.name = "Tom"
+  p.lives = 3
+# error: expected `std.Str`, found `3`
+#   --> m.dol:LL:LL
+#    |
+# LL |   p.lives = 3
+#    |             ^
+
+# A missing member is reported for the alternative without it
+pub def missing p @ (Cat | Rock)
+  let _ = p.speak()
+  # error: `m.Rock` in `m.Cat | m.Rock` has no member `speak`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = p.speak()
+  #    |           ^^^^^^^^^
+  let _ = p.name
+# error: `m.Rock` in `m.Cat | m.Rock` has no member `name`
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _ = p.name
+#    |           ^^^^^^
+
+# Operators dispatch on each alternative of the left operand
+pub def operators p @ (Cat | Dog) n @ (Int | Float)
+  let q = (p + 1)
+  let _ = q
+  #       ^: flow m.Cat | m.Dog
+  let _ = (p + "a")
+  # error: expected `std.Int`, found `"a"`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = (p + "a")
+  #    |                ^^^
+  let r = (n + 1)
+  let _ = r
+  #       ^: flow std.Float | std.Int
+
+# An alternative without the operator dispatches on the right operand
+pub def reflected x @ (Dir | Str) d @ Dir
+  let y = (x / d)
+  let _ = y
+  #       ^: flow m.Dir
+
+# Indexing calls each alternative's `(index)`
+pub def indexed p @ (Cat | Dog) a @ (Array[Int] | Array[Str])
+  let _ = p[0]
+  # error: `m.Cat` in `m.Cat | m.Dog` has no member `(index)`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = p[0]
+  #    |           ^^^^
+  let c = a[0]
+  let _ = c
+  #       ^: flow std.Int | std.Str
+
+# A union alias's alternatives are its union's
+pub def decoded d @ DecodeValue
+  let _ = d["key"]
+  # error: `nil`, `std.Bool`, `std.Float` and `std.Int` in `json.DecodeValue` have no member `(index)`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = d["key"]
+  #    |           ^^^^^^^^
+  # error: no overload of `(index)` accepts these arguments
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = d["key"]
+  #    |           ^^^^^^^^
+  #    |
+  #    = note: `@[K] (std.Array[json.DecodeValue], K) -> std.IndexItem[{*json.DecodeValue}, K]`: expected `std.Int`, found `"key"`
+  #    = note: `(std.Array[json.DecodeValue], std.Range[std.Int]) -> std.Array[json.DecodeValue]`: expected `std.Range[std.Int]`, found `"key"`
+  # error: expected `std.Range[std.Int]`, found `"key"`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = d["key"]
+  #    |             ^^^^^
+  if (type(d, Dict))
+    let v = d["key"]
+    let _ = v
+    #       ^: flow json.DecodeValue
+
+pub def takes_str _s @ Str
+  ...
+
+pub class Holder
+  pub field name @ Str = ""
+
+@def pick x@Int -> Int
+@def pick x@Str -> Str
+def pick x @ (Int | Str)
+  x
+# error: `std.Int | std.Str` does not fit the declared result `nil`
+#   --> m.dol:LL:LL
+#    |
+# LL |   x
+#    |   ^
+
+def bounded[T @ Str] x@T -> T
+  x
+
+# A union fits where a type is expected only if each member does: an
+# argument, an annotation, a declared result or a field
+pub def passed d @ DecodeValue h @ Holder -> Str
+  takes_str $d
+  # error: expected `std.Str`, found `json.DecodeValue`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   takes_str $d
+  #    |              ^
+  #    |
+  #    = note: `nil` does not fit `std.Str`
+  let s @ Str = d
+  # error: `json.DecodeValue` does not fit the annotation `std.Str`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let s @ Str = d
+  #    |                 ^
+  let _ = s
+  #       ^: flow json.DecodeValue
+  h.name = d
+  # error: expected `std.Str`, found `json.DecodeValue`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   h.name = d
+  #    |            ^
+  #    |
+  #    = note: `nil` does not fit `std.Str`
+  d
+# error: `json.DecodeValue` does not fit the declared result `std.Str`
+#   --> m.dol:LL:LL
+#    |
+# LL |   d
+#    |   ^
+
+# A union none of whose members fits is reported
+pub def unfit u @ (Bool | Float)
+  takes_str $u
+# error: expected `std.Str`, found `std.Bool | std.Float`
+#   --> m.dol:LL:LL
+#    |
+# LL |   takes_str $u
+#    |              ^
+
+# No overload takes a union only one member of which fits it
+pub def overloaded u @ (Int | Bool)
+  let _ = pick $u
+# error: no overload of `m.pick` accepts these arguments
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _ = pick $u
+#    |           ^^^^^^^
+#    |
+#    = note: `(std.Int) -> std.Int`: expected `std.Int`, found `std.Bool | std.Int`
+#    = note: `(std.Str) -> std.Str`: expected `std.Str`, found `std.Bool | std.Int`
+
+# A union a variable's bound must take is judged against it wholly
+pub def inferred u @ (Int | Str)
+  let _ = bounded $u
+# error: expected `std.Str`, found `std.Int | std.Str`
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _ = bounded $u
+#    |                    ^
+#    |
+#    = note: `std.Int` does not fit `std.Str`
+# warning: the checker can't verify this
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _ = bounded $u
+#    |           ^^^^^^^^^^
+#    |
+#    = note: it doesn't handle a type nothing determines

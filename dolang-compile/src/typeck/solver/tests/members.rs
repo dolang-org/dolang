@@ -549,7 +549,7 @@ fn generic_class_objects_have_members_quantified_over_its_binders() {
     assert_eq!(field(&s, "count"), int);
     let gas = Gas::default();
     let mut gradual = Solver::new(&db, &gas);
-    gradual.gradual();
+    gradual.under(&GRADUAL);
     assert_eq!(field(&gradual, "zero"), db.unknown());
     let zero = s.member(s.closed(box_object), key(&db, "zero"));
     assert!(

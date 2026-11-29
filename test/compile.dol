@@ -1305,19 +1305,31 @@ def check_writes_typelibs()
 #[test]
 def typelib_locations_count_characters()
   # The parameter `b` follows a character of two bytes and a tab on its line
-  let source = "# dolang: strict\npub class S\npub def f a @ S = \"é\t\" b = nil\n  nil\n"
+  let source = |
+    pub class S
+    pub class T
+    pub class Base
+      pub def m self a @ S = "é\t" b @ S = S()
+        nil
   let lib = compile.compile "lib.dol" $source module: lib typecheck: true
   let main = compile.compile "main.dol" "import lib\n" typecheck: true
   let written = compile.check [lib, main] typelibs: true
   let typelib = compile.Typelib $written.typelib(lib)
-  let main = compile.compile "main.dol" "import lib\n" typecheck: true
+  # An override's mismatched `b` points to the one it overrides
+  let source = |
+    import lib
+    class Derived: lib.Base
+      pub def m self a @ lib.S = lib.S() b @ lib.T = lib.T()
+        nil
+  let main = compile.compile "main.dol" $source typecheck: true
   let result = compile.check [typelib, main]
   assert_eq $result.diagnostics.len 1
   let diag = result.diagnostics[0]
-  assert_eq $diag.message "a strict unit must annotate this parameter"
-  let start = diag.span.span.start
-  assert_eq [diag.span.unit, start.line, start.column] [0, 2, 23]
-  assert ("$(diag.render())".contains "lib.dol:3:24")
+  let pointer = diag.annotations.find(do |a| a.span.unit == 0)
+  assert_eq $pointer.message "as `Base.m` declares it"
+  let start = pointer.span.span.start
+  assert_eq [start.line, start.column] [3, 30]
+  assert ("$(diag.render())".contains "lib.dol:4:31")
 
 # A check holds its units until it finishes, even when its strand is canceled
 #[test]

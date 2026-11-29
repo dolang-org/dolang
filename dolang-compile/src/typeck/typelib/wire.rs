@@ -40,6 +40,7 @@ use crate::{
                 SiteId, StrId, Symbol, TypeExpr, TypeKey, TypeParam, TypeQuant,
             },
         },
+        settings::Settings,
         r#type::{DeclId, DeclKind, UnitSpan, Variance},
     },
 };
@@ -51,8 +52,9 @@ pub(super) struct Content<S> {
     pub(super) module: u32,
     /// The module's path, which only locates its diagnostics
     pub(super) path: u32,
-    /// Whether the module was checked strictly, which its signatures depend on
-    pub(super) strict: bool,
+    /// Whether the module was checked with sound omissions, the one setting its
+    /// signatures depend on (see [`Settings::sound_omissions`])
+    pub(super) sound_omissions: bool,
     pub(super) strings: Vec<S>,
     /// Every span the content holds, in the order [`visit_spans`] visits them, as
     /// [`spans`](super::spans) writes them
@@ -782,7 +784,7 @@ impl<'s, 'u> Encode<'s, 'u> {
         Content {
             module,
             path,
-            strict: info.strict,
+            sound_omissions: info.settings.sound_omissions(),
             strings: mem::take(&mut self.strings),
             spans: Vec::new(),
             types: mem::take(&mut self.types),
@@ -1422,7 +1424,7 @@ pub(super) fn decode(mut content: Content<&str>) -> Result<(Shard<'_>, elab::Fac
     let Content {
         module,
         path,
-        strict,
+        sound_omissions,
         strings,
         spans: _,
         types,
@@ -1591,7 +1593,7 @@ pub(super) fn decode(mut content: Content<&str>) -> Result<(Shard<'_>, elab::Fac
             module: Some(module),
             path: Path::new(path),
             source: None,
-            strict,
+            settings: Settings::from_signature(sound_omissions),
         },
         strings: strings.into_iter().map(Cow::Borrowed).collect(),
         decls: shard_decls,

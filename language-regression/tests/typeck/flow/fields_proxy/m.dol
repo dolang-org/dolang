@@ -159,11 +159,6 @@ pub def bounded[T @ Point] v @ T
     let _ = value
     #   ^: flow std.Int | std.Str
     let _ @ Int = value
-  # error: `std.Int | std.Str` does not fit the annotation `std.Int`
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |     let _ @ Int = value
-  #    |                   ^^^^^
   for entry = view
     let _key value = entry
     let _ = value

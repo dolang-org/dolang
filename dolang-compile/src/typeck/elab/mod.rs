@@ -31,6 +31,7 @@ use bitvec::boxed::BitBox;
 use rustc_hash::FxHashMap;
 
 use super::report::{Annotation, Report};
+use super::settings::Settings;
 use super::r#type::{
     Database, DeclId, DeclKind, Intrinsic, Kind, Scope, TypeId, UnitId, UnitSpan, Variance,
 };
@@ -521,8 +522,8 @@ pub(crate) struct UnitInfo<'u> {
     pub(crate) path: &'u Path,
     /// The unit, when it is checked from source
     pub(crate) source: Option<&'u Unit<'u>>,
-    /// Whether the unit is checked strictly
-    pub(crate) strict: bool,
+    /// How the unit is checked
+    pub(crate) settings: Settings,
 }
 
 impl UnitInfo<'_> {

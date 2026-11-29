@@ -162,7 +162,7 @@ fn a_union_expansion_is_evaluated_once_substituted() {
 fn evaluated(db: &Database, projection: TypeId) -> Result<TypeId, Issue> {
     let gas = Gas::default();
     let mut s = Solver::new(db, &gas);
-    s.gradual();
+    s.under(&GRADUAL);
     Ok(s.evaluate_items(projection)?.expect("an item projection"))
 }
 
@@ -365,7 +365,7 @@ fn mutators_check_their_items_multiplicities() {
     ];
     let gas = Gas::default();
     let mut s = Solver::new(db, &gas);
-    s.gradual();
+    s.under(&GRADUAL);
     for ((schema, key, insertion), (insert, delete, clear)) in insertions.into_iter().zip(expected)
     {
         let inserted = s.evaluate_items(insertion).map(Option::unwrap);

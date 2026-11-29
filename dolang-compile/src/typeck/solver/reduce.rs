@@ -370,6 +370,12 @@ impl Solver<'_> {
     /// key is below the one with that key widened toward its bound (see
     /// [`Self::widened_key`]), after its schema is widened; `AssignItem` is
     /// antitone in its key, so its key isn't widened.
+    ///
+    /// A lenient judgment (see [`Route::lenient`]) whose expected side is
+    /// closed needs only the members that may fit it: the others are dropped,
+    /// unless none may fit, when each is judged to say why (see
+    /// [`Self::may_fit`]). A bound propagated through a variable is lenient
+    /// only if both are, so a union a binder's bound must take fits it wholly.
     fn projections(&self, j: &Judgment) -> Result<ControlFlow<()>, Issue> {
         let Head::Structural(view) = &j.a else {
             return Ok(Continue(()));
@@ -378,9 +384,26 @@ impl Solver<'_> {
             return Ok(Continue(()));
         };
         self.conflicting(members)?;
+        let mut dropped = vec![false; members.len()];
+        if self.lenient_at(j.obligation)
+            && let Ok(expected) = self.reify(j.expected)
+        {
+            let mut fits = false;
+            for (index, &member) in members.iter().enumerate() {
+                if let UnionMember::Type(ty) = member {
+                    let fit = self.may_fit(view.child(ty), expected)?;
+                    dropped[index] = !fit;
+                    fits |= fit;
+                }
+            }
+            if !fits {
+                dropped.fill(false);
+            }
+        }
         let mut derived = Vec::new();
         for (index, &member) in members.iter().enumerate() {
             let (term, step) = match member {
+                _ if dropped[index] => continue,
                 UnionMember::Type(ty) => (view.child(ty), Step::UnionMember(index)),
                 _ if self.shares(*view, member, &j.b)? => continue,
                 _ if self.congruent(*view, member, &j.b)? => continue,
@@ -395,6 +418,34 @@ impl Solver<'_> {
             self.derive(j.obligation, term, j.expected, step);
         }
         Ok(Break(()))
+    }
+
+    /// Whether a union's member may fit `expected` (see [`Self::projections`]):
+    /// a union of types may if one of its members does, and anything else
+    /// unless a probe contradicts it. A member that isn't closed may.
+    fn may_fit(&self, term: Term, expected: TypeId) -> Result<bool, Issue> {
+        self.spend()?;
+        if let Head::Structural(view) = self.head(term)?
+            && let Type::Union(members) = self.db.ty(view.ty)
+            && let Some(types) = members
+                .iter()
+                .map(|&member| match member {
+                    UnionMember::Type(ty) => Some(ty),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()
+        {
+            for ty in types {
+                if self.may_fit(view.child(ty), expected)? {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        let Ok(actual) = self.reify(term) else {
+            return Ok(true);
+        };
+        Ok(self.probe(actual, expected)? != Status::Contradicted)
     }
 
     /// Only itself, bottom and the dynamic type are below a rigid or skolem
