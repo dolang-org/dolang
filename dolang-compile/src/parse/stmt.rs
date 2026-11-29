@@ -6,13 +6,14 @@ use super::{
 };
 use crate::{
     ast::{
-        AliasBody, Arm, Assign, Bind, Block, CatchHandler, Check, CondPattern, CondPatternKind,
-        Expr, For, Function, Guard, Ident, If, IfBranch, ImportElement, Let, Match, PatBind,
-        PatItem, Pattern, Preset, PrimStmt, Return, Stmt, Throw, Try, TypeAlias, While,
-        visit::Node,
+        AliasBody, Arm, Assign, Bind, Block, CatchHandler, Check, CheckOverride, CondPattern,
+        CondPatternKind, Expr, For, Function, Guard, Ident, If, IfBranch, ImportElement, Let,
+        Match, PatBind, PatItem, Pattern, Preset, PrimStmt, Return, Stmt, Throw, Try, TypeAlias,
+        While, visit::Node,
     },
     lex::{Keyword, Op, Token, TokenInfo},
     source::Span,
+    typeck::settings::{OVERRIDABLE, Override, OverrideError},
 };
 
 /// How a construct with both a statement and a vertical-element form, such as
@@ -1065,19 +1066,109 @@ impl Parser<'_> {
             },
             other => return Err(self.syntax_error(scope, other, EXPECTED)),
         };
+        let mut overrides = Vec::new();
         if let Some(token!(TokenInfo::ArgSep)) = self.peek()? {
             self.advance();
         }
+        // Settings on its line, then any in an indented block, one per line
+        while let Some(token!(TokenInfo::Key)) = self.peek()? {
+            self.parse_check_override(scope, &mut overrides)?;
+            if let Some(token!(TokenInfo::ArgSep)) = self.peek()? {
+                self.advance();
+            }
+        }
+        const END: &str = "expected end of `@check`";
         match self.peek()? {
             None | Some(token!(TokenInfo::StmtSep | TokenInfo::Dedent)) => {}
-            other => return Err(self.syntax_error(scope, other, "expected end of `@check`")),
+            Some(token!(TokenInfo::Indent)) => {
+                self.advance();
+                loop {
+                    match self.peek()? {
+                        Some(token!(TokenInfo::StmtSep)) => {
+                            self.advance();
+                        }
+                        Some(token!(TokenInfo::Dedent)) => {
+                            self.advance();
+                            break;
+                        }
+                        Some(token!(TokenInfo::Key)) => {
+                            self.parse_check_override(scope, &mut overrides)?;
+                            if let Some(token!(TokenInfo::ArgSep)) = self.peek()? {
+                                self.advance();
+                            }
+                            match self.peek()? {
+                                None | Some(token!(TokenInfo::StmtSep | TokenInfo::Dedent)) => {}
+                                other => {
+                                    const ONE: &str = "expected one `@check` setting per line";
+                                    return Err(self.syntax_error(scope, other, ONE));
+                                }
+                            }
+                        }
+                        other => {
+                            const SETTING: &str = "expected a `@check` setting: `name: value`";
+                            return Err(self.syntax_error(scope, other, SETTING));
+                        }
+                    }
+                }
+            }
+            other => return Err(self.syntax_error(scope, other, END)),
         }
         Ok(Check {
             preset,
             at_span,
             check_span,
             preset_span,
+            overrides,
         })
+    }
+
+    /// Parse a `name: value` setting of a `@check`, from its peeked name, onto
+    /// `overrides`. One that can't apply is reported and left out.
+    fn parse_check_override(
+        &mut self,
+        scope: &mut Scope,
+        overrides: &mut Vec<CheckOverride>,
+    ) -> Result<()> {
+        let name_span = self.advance();
+        let name = self.file.str(name_span).to_owned();
+        if !matches!(self.peek()?, Some(token!(TokenInfo::ArgSep))) {
+            let token = self.peek()?;
+            let message = format!("expected a value for `@check` setting `{name}`");
+            return Err(self.syntax_error(scope, token, message));
+        }
+        self.advance();
+        let token = decay_ident!(self.next()?);
+        let Some(token!(TokenInfo::Ident, value_span)) = token else {
+            let message = format!("expected a value for `@check` setting `{name}`");
+            return Err(self.syntax_error(scope, token, message));
+        };
+        let message = match Override::parse(&name, self.file.str(value_span)) {
+            Ok(setting) => {
+                if overrides
+                    .iter()
+                    .any(|other| other.setting.name() == setting.name())
+                {
+                    (name_span, format!("`@check` already sets `{name}`"))
+                } else {
+                    overrides.push(CheckOverride {
+                        setting,
+                        name_span,
+                        value_span,
+                    });
+                    return Ok(());
+                }
+            }
+            Err(OverrideError::UnknownName) => (
+                name_span,
+                format!("unknown `@check` setting `{name}`; expected {OVERRIDABLE}"),
+            ),
+            Err(OverrideError::BadValue { expected }) => {
+                (value_span, format!("`{name}` takes {expected}"))
+            }
+        };
+        self.fail = true;
+        self.diags.push(SyntaxDiag::new(message.0, message.1));
+        Ok(())
     }
 
     /// Parse a statement in `ctx`, or a `@check`, which only a block may hold

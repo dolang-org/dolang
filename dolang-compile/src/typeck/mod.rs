@@ -477,16 +477,6 @@ impl<'u> Check<'u> {
             shared,
             types,
             analysis,
-            undecided: unresolved
-                .iter()
-                .map(|unresolved| {
-                    let r#type::UnitSpan { unit, span } = unresolved.span;
-                    (
-                        format!("{:?}", unresolved.residual),
-                        report::resolve_span(unit, span),
-                    )
-                })
-                .collect(),
             typelibs,
         };
         (check, tables)
@@ -1226,8 +1216,6 @@ pub struct Checked {
     types: Arc<analysis::Types>,
     /// What the check concluded about its units' spans, if the check asked
     analysis: Option<Analysis>,
-    /// Well-formedness checks the checker could not decide, with the kind of reason
-    undecided: Vec<(String, diag::SourceSpan)>,
     /// Each unit's typelib, or why it has none, by [`UnitId`],
     /// if the check asked
     typelibs: Option<Vec<Result<Vec<u8>, Unwritten>>>,
@@ -1270,13 +1258,6 @@ impl Checked {
     /// declarations are in. A script is named by its file stem.
     pub fn name(&self, unit: UnitId) -> String {
         self.units[unit.index()].name.clone()
-    }
-
-    /// The checks the checker could not decide, each with the kind of reason,
-    /// for developing the checker. Reasons are internal and may change.
-    #[doc(hidden)]
-    pub fn undecided(&self) -> Vec<(String, diag::SourceSpan)> {
-        self.undecided.clone()
     }
 
     /// Write a module's typelib: its declarations as the checker reads them, without

@@ -1,6 +1,6 @@
 # A call whose arguments are partly `Unknown` may fit several overloads only for
-# lack of what would tell them apart. It isn't an error, but a strict unit warns
-# that it's undecided.
+# lack of what would tell them apart. A strict unit reports that it's
+# undecided.
 
 @check strict
 
@@ -28,7 +28,7 @@ pub def known() -> nil
 # Dynamic ones are only undecided
 pub def dynamic x @ Unknown -> nil
   let _ = vague $x
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = vague $x
@@ -122,7 +122,7 @@ pub def held -> Tuple[(Int) -> Int]
 # Dynamic parameters are only undecided
 pub def unknown() -> nil
   let _f @ ((Unknown) -> Int) = same
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _f @ ((Unknown) -> Int) = same

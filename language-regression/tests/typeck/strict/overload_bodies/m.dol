@@ -1,11 +1,11 @@
 # An overload whose arguments the parameters can't be bound from, as a single
 # that may take an item of a pack, leaves the body unchecked under it, which a
-# strict unit is warned of
+# strict unit reports
 
 @check strict
 
 @def unbound[*Ts] *_xs@Ts _y@Int -> Int
-# warning: the checker can't verify this
+# error: the checker can't verify this
 #   --> m.dol:LL:LL
 #    |
 # LL | @def unbound[*Ts] *_xs@Ts _y@Int -> Int

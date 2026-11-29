@@ -6,7 +6,7 @@
 pub class Foo[T]
   #[class]
   pub field cache @ Array[T] = []
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL |   pub field cache @ Array[T] = []
@@ -19,7 +19,7 @@ pub class Foo[T]
 
 pub def ints cls @ Type[Foo[Int]]
   let _ = cls.cache
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = cls.cache

@@ -1212,6 +1212,40 @@
     ]
   },
   {
+    "name": "check overrides",
+    "lines": [
+      "@check strict unions: any",
+      "  undecided: quiet",
+      "let x = any"
+    ],
+    "checks": [
+      {
+        "line": 1,
+        "text": "unions",
+        "scopes": ["meta.object-literal.key.dol"],
+        "vim": ["dolCheckSetting"]
+      },
+      {
+        "line": 1,
+        "text": "any",
+        "scopes": ["constant.language.dol"],
+        "vim": ["dolCheckValue"]
+      },
+      {
+        "line": 2,
+        "text": "undecided",
+        "scopes": ["meta.object-literal.key.dol"],
+        "vim": ["dolKey"]
+      },
+      {
+        "line": 3,
+        "text": "any",
+        "notScopes": ["constant.language.dol"],
+        "notVim": ["dolCheckValue"]
+      }
+    ]
+  },
+  {
     "name": "type declarations binders and imports",
     "lines": [
       "@def double x@Int -> Int",

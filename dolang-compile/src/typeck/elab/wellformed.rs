@@ -35,6 +35,7 @@ use crate::{
     diag::Span,
     typeck::{
         report::Report,
+        settings::Level,
         solver::{EnvironmentId, Gas, Issue, Provenance, Residual, Solver, Status},
         r#type::{
             Argument, Binder, Binding, BoundRef, Database, DeclId, DeclKind, Function, Kind,
@@ -97,7 +98,7 @@ pub(crate) fn settled_members(
     unquotable: &FxHashMap<DeclId, (Span, Unquotable)>,
     diags: &mut Vec<UnitDiag>,
 ) -> Vec<Unresolved> {
-    let report = tables.info(unit).settings.report_gaps();
+    let report = tables.info(unit).settings.undecided() != Level::Quiet;
     let mut check = Check {
         db,
         tables,

@@ -116,7 +116,6 @@ pub def check
   :diagnose = :WARNING:
   :fail = :ERROR:
   :no_bundled = false
-  :undecided = false
   :script = false
   :prelude = {}
 do
@@ -154,10 +153,6 @@ do
     if failed
       throw std.CompileError "diagnostics treated as errors due to --fail flag"
     return nil
-  if undecided
-    let listing = result.undecided()
-    if (listing != "")
-      echo "undecided checks:\n$(listing.trim_end())"
   let verdict = (failed && "failed" || "passed")
   let summary = "$verdict: $(units.len + typelibs.len) units, $(counts[:diagnostics:]) diagnostics"
   echo "$summary ($(bundled.len) bundled typelibs)"

@@ -1354,7 +1354,8 @@ impl<'a> Config<'a> {
     }
 
     /// Check the unit strictly, overriding the preset of any `@check strict` or
-    /// `@check gradual` at its top.
+    /// `@check gradual` at its top. The settings the `@check` gives after its
+    /// preset still apply.
     ///
     /// A strict unit must annotate its defs' parameters and its fields, and its
     /// defs' omitted return types and ambient channels are typed conservatively
@@ -1410,11 +1411,16 @@ impl<'a> Config<'a> {
             let failed = parser.failed();
             (ast, failed)
         };
-        let preset = ast.0.body.check.as_ref().map(|check| check.preset);
+        let check = ast.0.body.check.as_ref();
+        let preset = check.map(|check| check.preset);
         let strict = self
             .strict
             .or(preset.map(|preset| preset == ast::Preset::Strict))
             .unwrap_or(false);
+        let mut settings = typeck::settings::Settings::preset(strict);
+        for setting in check.iter().flat_map(|check| &check.overrides) {
+            settings.apply(setting.setting);
+        }
         #[cfg(feature = "debug")]
         if let Err(e) = compiler.export_ast_dot(&ast, false) {
             debug_eprintln!(topic: "dot", "AST DOT export failed: {e}")
@@ -1463,6 +1469,7 @@ impl<'a> Config<'a> {
             failed,
             resolved,
             strict,
+            settings,
         }
     }
 }
@@ -1489,6 +1496,8 @@ pub struct Unit<'a> {
     resolved: bool,
     /// Whether the unit is checked strictly
     strict: bool,
+    /// How the unit is checked: its preset, with its `@check`'s overrides
+    pub(crate) settings: typeck::settings::Settings,
 }
 
 const _: () = {
@@ -1838,5 +1847,33 @@ mod tests {
                 .unit(Path::new("test.dol"), "@check gradual\n")
                 .strict()
         );
+    }
+
+    #[test]
+    fn check_overrides() {
+        use typeck::settings::{Level, Unions};
+
+        let unit = Config::new().unit(
+            Path::new("test.dol"),
+            "@check strict unions: any\n  undecided: quiet\n  unmatchable: error\n",
+        );
+        assert!(!unit.failed);
+        assert_eq!(unit.settings.unions(), Unions::Any);
+        assert_eq!(unit.settings.undecided(), Level::Quiet);
+        assert_eq!(unit.settings.irrefutable(), Level::Error);
+        assert_eq!(unit.settings.unmatchable(), Level::Error);
+        assert!(unit.settings.sound_bodies());
+    }
+
+    #[test]
+    fn config_strict_keeps_overrides() {
+        use typeck::settings::Level;
+
+        let mut config = Config::new();
+        config.strict(true);
+        let unit = config.unit(Path::new("test.dol"), "@check gradual undecided: lint\n");
+        assert!(unit.strict());
+        assert!(unit.settings.sound_bodies());
+        assert_eq!(unit.settings.undecided(), Level::Lint);
     }
 }

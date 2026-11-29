@@ -784,7 +784,9 @@ protocol. `@` before a supertype makes it checker-only. `@let Name = Type` is a
 checker-only alias. `@` before an import item, or `@import`, makes it
 checker-only. `@check strict` or `@check gradual` at the top of a file (after
 any `#!` line and module doc comment, before other statements) sets how
-strictly the file is checked; the default is gradual.
+strictly the file is checked; the default is gradual. Overrides may follow the
+preset, as in `@check strict undecided: warning`
+([`docs/types/strict.md`](./docs/types/strict.md)).
 
 ```
 @def double x@Int -> Int

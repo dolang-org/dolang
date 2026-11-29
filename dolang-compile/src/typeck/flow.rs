@@ -125,7 +125,7 @@ use super::{
         Pattern, PatternItem, PatternKey, Run, RunId, Step, Tag, Target, Terminal, VarFlags, VarId,
     },
     elab::{Designated, Tables},
-    settings::Settings,
+    settings::{Level, Settings, Unions},
     solver::{
         Diagnostic, Gas, NarrowTarget, Outcome, Presence, Provenance, Residual, Solver, Status,
         Verdicts, Widening,
@@ -952,7 +952,7 @@ impl<'a, 'u> Flow<'a, 'u> {
     /// undecided where gaps are reported. Either way, `Unknown` stands for the
     /// result.
     fn gap(&mut self, span: Span, reason: &'static str) -> TypeId {
-        if self.settings().report_gaps() {
+        if self.settings().undecided() != Level::Quiet {
             self.undecided(span, Residual::Unsupported(reason));
         }
         self.db.unknown()
@@ -2133,7 +2133,7 @@ impl<'a, 'u> Flow<'a, 'u> {
         let Some(annotation) = var.annotation else {
             return decayed;
         };
-        let lenient = !self.settings().all_alternatives();
+        let lenient = self.settings().unions() == Unions::Any;
         if decayed == ty && !lenient {
             return ty;
         }
@@ -2689,8 +2689,8 @@ impl<'a, 'u> Flow<'a, 'u> {
                 let gas = Gas::default();
                 let solver = self.solver(&gas);
                 // A clause whose class isn't known, or a catch-all, binds a
-                // dynamic exception unless catches are classed
-                let classed = self.settings().classed_catch();
+                // dynamic exception unless bodies are sound
+                let classed = self.settings().sound_bodies();
                 let unknown = self.db.unknown();
                 let unclassed = |rest| match classed {
                     true => rest,

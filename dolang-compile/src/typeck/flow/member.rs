@@ -29,6 +29,7 @@ use crate::{
         cfg::{Expr, ExprKind, Item, Member},
         elab::Designated,
         report::Report,
+        settings::Unions,
         solver::{
             Access, Constructor, FoundKind, Gas, Issue, Lookup, Residual, Signature, Signatures,
             bound_method,
@@ -427,7 +428,7 @@ impl Flow<'_, '_> {
         items: impl IntoIterator<Item = I>,
         mut each: impl FnMut(&mut Self, I) -> T,
     ) -> Vec<T> {
-        if self.settings().all_alternatives() {
+        if self.settings().unions() == Unions::All {
             return items.into_iter().map(|item| each(self, item)).collect();
         }
         let before = self.failures;

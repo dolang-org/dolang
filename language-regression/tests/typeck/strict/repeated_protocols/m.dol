@@ -45,14 +45,14 @@ pub @class Holder[T]
   pub field value @ T
 
 pub @class Holders: Holder[Int] Holder[Str]
-# warning: the checker can't verify this
+# error: the checker can't verify this
 #   --> m.dol:LL:LL
 #    |
 # LL | pub @class Holders: Holder[Int] Holder[Str]
 #    |                     ^^^^^^
 #    |
 #    = note: it doesn't handle a field of a protocol reached as several instances
-# warning: the checker can't verify this
+# error: the checker can't verify this
 #   --> m.dol:LL:LL
 #    |
 # LL | pub @class Holders: Holder[Int] Holder[Str]
@@ -62,7 +62,7 @@ pub @class Holders: Holder[Int] Holder[Str]
 
 pub def held h @ Holders -> Int
   h.value
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL |   h.value

@@ -1,8 +1,9 @@
-# A refutable pattern fails to match a value with no `(unpack)`, so it warns
-# and unpacks only the members that have one; the rest stay in the leftover.
+# A refutable pattern fails to match a value with no `(unpack)`, so it reports
+# it, as a lint in a gradual unit, and unpacks only the members that have one;
+# the rest stay in the leftover.
 pub def arms value @ (Int | Array[Int])
   let result = match value
-    # warning: `std.Int` is not unpackable, so this pattern never matches it
+    # lint: `std.Int` is not unpackable, so this pattern never matches it
     #   --> m.dol:LL:LL
     #    |
     # LL |   let result = match value
@@ -20,7 +21,7 @@ pub def arms value @ (Int | Array[Int])
   let _ = result
   #       ^~~~~~: flow std.Int
 
-# Narrowing the scalars out first leaves nothing to warn of.
+# Narrowing the scalars out first leaves nothing to report.
 pub def ordered value @ (Int | Array[Int])
   match value
     Int(n) => n
@@ -34,7 +35,7 @@ pub def unmatched value @ (Int | Array[Int]) -> Int
     #    |
     # LL |   match value
     #    |   ^^^^^
-    # warning: `std.Int` is not unpackable, so this pattern never matches it
+    # lint: `std.Int` is not unpackable, so this pattern never matches it
     #   --> m.dol:LL:LL
     #    |
     # LL |   match value
@@ -45,7 +46,7 @@ pub def unmatched value @ (Int | Array[Int]) -> Int
 
 pub def binding_else value @ (Int | (Int, Int)) -> Int
   let a _b = value
-  # warning: `std.Int` is not unpackable, so this pattern never matches it
+  # lint: `std.Int` is not unpackable, so this pattern never matches it
   #   --> m.dol:LL:LL
   #    |
   # LL |   let a _b = value
@@ -59,7 +60,7 @@ pub def binding_else value @ (Int | (Int, Int)) -> Int
 
 pub def optional_nil d @ Dict[Sym, (Array[Int] | nil)]
   if let ?k: (_a = 1) = d
-    # warning: `nil` is not unpackable, so this pattern never matches it
+    # lint: `nil` is not unpackable, so this pattern never matches it
     #   --> m.dol:LL:LL
     #    |
     # LL |   if let ?k: (_a = 1) = d

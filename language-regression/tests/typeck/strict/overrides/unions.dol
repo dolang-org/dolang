@@ -1,0 +1,11 @@
+# A strict unit can accept an operation on a union that some member allows.
+
+@check strict unions: any
+
+pub class Cat
+  pub field name @ Str = ""
+
+pub class Rock
+
+pub def name pet @ (Cat | Rock) -> Str
+  pet.name

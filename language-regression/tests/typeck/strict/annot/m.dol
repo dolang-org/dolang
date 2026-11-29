@@ -63,7 +63,7 @@ pub class Point
     # LL |   pub def moved self dx -> Point
     #    |                      ^^
     Point (self.x + dx)
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL |     Point (self.x + dx)

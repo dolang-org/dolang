@@ -6,7 +6,7 @@
 pub class Box
   #[(do |f @ Func| -> Func f)]
   pub def get _self -> Int
-    # warning: the checker can't verify this
+    # error: the checker can't verify this
     #   --> m.dol:LL:LL
     #    |
     # LL |   pub def get _self -> Int
@@ -17,7 +17,7 @@ pub class Box
 
 #[(do |f @ Func| -> Func f)]
 pub def run x @ Int -> Int
-  # warning: the checker can't verify this
+  # error: the checker can't verify this
   #   --> m.dol:LL:LL
   #    |
   # LL | pub def run x @ Int -> Int

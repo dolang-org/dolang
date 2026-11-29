@@ -87,7 +87,7 @@ def bundled_modules_are_checked_against()
 def a_strict_script_is_warned_where_it_is_unverified()
   with_temp_dir do |dir|
     (dir / "main.dol").write r|
-      @check strict
+      @check strict undecided: warning
       class Picker
         pub def pick[T @ Picker] self @ T -> T
           self
@@ -110,7 +110,7 @@ def checker_wrappers_keep_distinct_output()
   with_temp_dir do |dir|
     let script = (dir / "main.dol")
     script.write r|
-      @check strict
+      @check strict undecided: warning
       class Picker
         pub def pick[T @ Picker] self @ T -> T
           self

@@ -73,7 +73,9 @@ syn region dolSupertype matchgroup=dolColon start=":\s\+" end="$" contains=@dolT
 syn match dolTypeOnly "@\ze\%(def\|class\|let\|import\)\>" nextgroup=dolDeclaration,dolTypeAlias,dolImport skipwhite
 syn match dolTypeOnly "@\zecheck\>" nextgroup=dolCheck
 syn match dolCheck "check\>" contained nextgroup=dolCheckPreset skipwhite
-syn match dolCheckPreset "[A-Za-z_][A-Za-z0-9_]*" contained
+syn match dolCheckPreset "[A-Za-z_][A-Za-z0-9_]*" contained nextgroup=dolCheckSetting skipwhite
+syn match dolCheckSetting "[A-Za-z_][A-Za-z0-9_]*:" contained contains=dolColon nextgroup=dolCheckValue skipwhite
+syn match dolCheckValue "[A-Za-z_][A-Za-z0-9_]*" contained nextgroup=dolCheckSetting skipwhite
 syn match dolDeclaredType "\%(\<class\>\s\+\)\@<=[A-Za-z_][A-Za-z0-9_]*" nextgroup=dolBinders contained
 syn match dolDeclaredName "\%(\<def\>\s\+\)\@<=\%([A-Za-z_][A-Za-z0-9_]*\|([A-Za-z_][A-Za-z0-9_]*)\)" nextgroup=dolBinders contained
 syn match dolRest "\.\.\.\|\*\*\|\*" contained
@@ -141,6 +143,8 @@ hi def link dolTypeOnly PreProc
 hi def link dolAliasKeyword Keyword
 hi def link dolCheck Keyword
 hi def link dolCheckPreset Constant
+hi def link dolCheckSetting dolKey
+hi def link dolCheckValue Constant
 hi def link dolDeclaredName Function
 hi def link dolDeclaredType Type
 hi def link dolRest Special

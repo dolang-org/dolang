@@ -1,0 +1,7 @@
+@check gradual
+  unmatchable: lint warning
+# error: expected one `@check` setting per line
+#   --> check_override_value.dol:LL:LL
+#    |
+# LL |   unmatchable: lint warning
+#    |                     ^^^^^^^

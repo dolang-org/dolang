@@ -1,0 +1,23 @@
+# Settings may also follow the preset vertically. A gradual unit can make an
+# irrefutable pattern its value may not match an error.
+
+@check gradual
+  irrefutable: error
+  unmatchable: quiet
+
+pub def first xs @ Array[Int] -> Int
+  let first ..._rest = xs
+  # error: `std.Array[std.Int]` may lack an item this pattern requires
+  #   --> irrefutable.dol:LL:LL
+  #    |
+  # LL |   let first ..._rest = xs
+  #    |                        ^^
+  #    |
+  #    = note: it unpacks as `{*std.Int}`, which may have no items
+  first
+
+# A value no member of which unpacks still goes unreported
+pub def arms value @ (Int | Array[Int]) -> Int
+  match value
+    (a _) => a
+    _ => 0

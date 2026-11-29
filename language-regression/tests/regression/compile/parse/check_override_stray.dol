@@ -1,0 +1,6 @@
+@check gradual unions: any extra
+# error: expected end of `@check`
+#   --> check_override_stray.dol:LL:LL
+#    |
+# LL | @check gradual unions: any extra
+#    |                            ^^^^^
