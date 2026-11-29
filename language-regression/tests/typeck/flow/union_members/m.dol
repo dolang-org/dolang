@@ -1,7 +1,8 @@
 # A use of a union's member is made of each alternative. In a gradual unit, one
 # that fails is dropped, unreported, as long as another takes it: the use gives
-# what the others give. A use no alternative takes is reported. A strict unit's
-# are checked in `union_members_strict`.
+# what the others give. A use no alternative takes is reported. A union fits
+# where a type is expected likewise. A strict unit's are checked in
+# `union_members_strict`.
 
 import json:
   - @DecodeValue
@@ -164,14 +165,49 @@ pub def decoded d @ DecodeValue
 pub def takes_str _s @ Str
   ...
 
-# A union passed as an argument must still fit the parameter
-pub def passed d @ DecodeValue
+pub class Holder
+  pub field name @ Str = ""
+
+@def pick x@Int -> Int
+@def pick x@Str -> Str
+def pick x @ (Int | Str)
+  x
+
+def bounded[T @ Str] x@T -> T
+  x
+
+# A union fits where a type is expected if one of its members does: an
+# argument, an annotation, a declared result or a field
+pub def passed d @ DecodeValue h @ Holder -> Str
   takes_str $d
-# error: expected `std.Str`, found `json.DecodeValue`
+  let s @ Str = d
+  let _ = s
+  #       ^: flow std.Str
+  h.name = d
+  d
+
+# A union none of whose members fits is reported
+pub def unfit u @ (Bool | Float)
+  takes_str $u
+# error: expected `std.Str`, found `std.Bool | std.Float`
 #   --> m.dol:LL:LL
 #    |
-# LL |   takes_str $d
+# LL |   takes_str $u
 #    |              ^
-#    |
-#    = note: `nil` does not fit `std.Str`
 
+# The overload that one member fits is chosen
+pub def overloaded u @ (Int | Bool)
+  let r = pick $u
+  let _ = r
+  #       ^: flow std.Int
+
+# A union a variable's bound must take is judged against it wholly
+pub def inferred u @ (Int | Str)
+  let _ = bounded $u
+# error: expected `std.Str`, found `std.Int | std.Str`
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _ = bounded $u
+#    |                    ^
+#    |
+#    = note: `std.Int` does not fit `std.Str`

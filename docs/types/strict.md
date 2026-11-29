@@ -39,6 +39,11 @@ can be indexed without a type test at each level:
 let name = json.decode(text)["package"]["name"]
 ```
 
+Likewise, a union value passed as an argument, assigned to an annotated
+variable or returned as a declared result must fit with every member in a
+strict file, but with only one in a non-strict file. There, `Path name` takes
+the decoded `name` above, and `let s @ Str = name` gives `s` the type `Str`.
+
 Code the checker can't verify, such as a form it doesn't handle, gets a warning
 in a strict file, with a note giving the reason.
 

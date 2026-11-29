@@ -165,7 +165,7 @@ impl Flow<'_, '_> {
         if checked
             && self.observing()
             && span != INVALID_SPAN
-            && self.conform(found, ty, span) == Status::Contradicted
+            && self.conform(found, ty, false, span) == Status::Contradicted
         {
             let (found, ty) = self.pair(found, ty);
             self.problem(Problem::Cast { span, found, ty });

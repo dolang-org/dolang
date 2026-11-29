@@ -176,3 +176,95 @@ pub def decoded d @ DecodeValue
     let v = d["key"]
     let _ = v
     #       ^: flow json.DecodeValue
+
+pub def takes_str _s @ Str
+  ...
+
+pub class Holder
+  pub field name @ Str = ""
+
+@def pick x@Int -> Int
+@def pick x@Str -> Str
+def pick x @ (Int | Str)
+  x
+# error: `std.Int | std.Str` does not fit the declared result `nil`
+#   --> m.dol:LL:LL
+#    |
+# LL |   x
+#    |   ^
+
+def bounded[T @ Str] x@T -> T
+  x
+
+# A union fits where a type is expected only if each member does: an
+# argument, an annotation, a declared result or a field
+pub def passed d @ DecodeValue h @ Holder -> Str
+  takes_str $d
+  # error: expected `std.Str`, found `json.DecodeValue`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   takes_str $d
+  #    |              ^
+  #    |
+  #    = note: `nil` does not fit `std.Str`
+  let s @ Str = d
+  # error: `json.DecodeValue` does not fit the annotation `std.Str`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let s @ Str = d
+  #    |                 ^
+  let _ = s
+  #       ^: flow json.DecodeValue
+  h.name = d
+  # error: expected `std.Str`, found `json.DecodeValue`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   h.name = d
+  #    |            ^
+  #    |
+  #    = note: `nil` does not fit `std.Str`
+  d
+# error: `json.DecodeValue` does not fit the declared result `std.Str`
+#   --> m.dol:LL:LL
+#    |
+# LL |   d
+#    |   ^
+
+# A union none of whose members fits is reported
+pub def unfit u @ (Bool | Float)
+  takes_str $u
+# error: expected `std.Str`, found `std.Bool | std.Float`
+#   --> m.dol:LL:LL
+#    |
+# LL |   takes_str $u
+#    |              ^
+
+# No overload takes a union only one member of which fits it
+pub def overloaded u @ (Int | Bool)
+  let _ = pick $u
+# error: no overload of `m.pick` accepts these arguments
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _ = pick $u
+#    |           ^^^^^^^
+#    |
+#    = note: `(std.Int) -> std.Int`: expected `std.Int`, found `std.Bool | std.Int`
+#    = note: `(std.Str) -> std.Str`: expected `std.Str`, found `std.Bool | std.Int`
+
+# A union a variable's bound must take is judged against it wholly
+pub def inferred u @ (Int | Str)
+  let _ = bounded $u
+# error: expected `std.Str`, found `std.Int | std.Str`
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _ = bounded $u
+#    |                    ^
+#    |
+#    = note: `std.Int` does not fit `std.Str`
+# warning: the checker can't verify this
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _ = bounded $u
+#    |           ^^^^^^^^^^
+#    |
+#    = note: it doesn't handle a type nothing determines

@@ -1307,7 +1307,11 @@ signature belongs under it. The other flags only change how a unit's own code is
 checked and diagnosed: required annotations, `Unknown` synthesis in bodies, gap
 reports, refutable patterns, unclassed `catch` clauses, and whether an operation
 on a union must hold for every alternative (`all_alternatives`; without it, flow
-drops the alternatives whose use fails while one holds). A typelib doesn't
+drops the alternatives whose use fails while one holds, and the solver drops a
+union's members that a probe contradicts while one may fit, in a judgment
+reached from a root through steps that keep to its value, such as a call's
+arguments; probes, trials and the type arguments of a value stay strict). A
+typelib doesn't
 record them. They apply by the unit doing the check, so a flow run hands its
 unit's settings to each solver it makes. `Check::missing` lists what the units
 need that none of them is. A driver adds the units it starts from, adds one for

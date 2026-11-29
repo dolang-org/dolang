@@ -15,8 +15,8 @@ use rustc_hash::{FxBuildHasher, FxHashMap};
 use super::{
     Alternatives, Bases, Bounds, Constructor, DeclId, Dependency, Environment, EnvironmentId,
     GenericMember, InferVarId, Issue, Link, Lookup, ObligationId, ObligationLayer, Partner,
-    Relation, Residual, Rest, Root, Scope, ScopeId, Signature, Skolem, SkolemId, Solver, State,
-    Status, Step, Term, TypeId, Variable, VariableLayer, VariableState,
+    Relation, Residual, Rest, Root, Route, Scope, ScopeId, Signature, Skolem, SkolemId, Solver,
+    State, Status, Step, Term, TypeId, Variable, VariableLayer, VariableState,
 };
 
 /// A work budget, shared by a solver and the solvers nested in it. Each unit of
@@ -205,6 +205,7 @@ impl<'db> Solver<'db> {
             scope: self.scope.clone(),
             groups: self.groups.clone(),
             settings: self.settings,
+            lenient: self.lenient && nesting == Nesting::Fork,
             rigid_bounds: RefCell::default(),
             closed: open && self.closed,
             alternatives: RefCell::default(),
@@ -535,10 +536,23 @@ impl<'db> Solver<'db> {
     /// [`Solver::guards`]) since the root of the probe it's in. Outside a
     /// probe, none is.
     pub(super) fn guarded(&self, id: ObligationId) -> bool {
-        self.judged(id).1
+        self.judged(id).1.guarded
     }
 
-    fn judged(&self, id: ObligationId) -> (Relation, bool) {
+    /// Whether an obligation is lenient (see [`Route::lenient`])
+    pub(super) fn lenient_at(&self, id: ObligationId) -> bool {
+        self.judged(id).1.lenient
+    }
+
+    /// How a root this solver judges is reached
+    pub(super) fn root_route(&self) -> Route {
+        Route {
+            guarded: false,
+            lenient: self.lenient,
+        }
+    }
+
+    fn judged(&self, id: ObligationId) -> (Relation, Route) {
         match id.0.checked_sub(self.bases.obligations) {
             Some(index) => self.relations[index],
             None => self.enclosing().judged(id),
@@ -547,7 +561,7 @@ impl<'db> Solver<'db> {
 
     /// The obligation judging a relation, reached guarded or not, if it's
     /// interned
-    pub(super) fn interned(&self, key: &(Relation, bool)) -> Option<ObligationId> {
+    pub(super) fn interned(&self, key: &(Relation, Route)) -> Option<ObligationId> {
         self.obligation_index
             .get(key)
             .copied()
@@ -555,7 +569,7 @@ impl<'db> Solver<'db> {
     }
 
     /// Intern a new obligation
-    pub(super) fn push_obligation(&self, key: (Relation, bool)) -> ObligationId {
+    pub(super) fn push_obligation(&self, key: (Relation, Route)) -> ObligationId {
         self.writable();
         let id = ObligationId(self.obligation_count());
         self.relations.push(key);
@@ -947,7 +961,7 @@ pub(crate) struct Delta {
     splits: FxHashMap<ObligationId, Term>,
     skolems: MonoVec<Skolem>,
     scopes: MonoVec<Scope>,
-    relations: MonoVec<(Relation, bool)>,
+    relations: MonoVec<(Relation, Route)>,
     obligations: MonoVec<ObligationLayer>,
     obligation_overlays: MonoHashMap<usize, ObligationLayer, FxBuildHasher>,
     queue: MonoVec<ObligationId>,

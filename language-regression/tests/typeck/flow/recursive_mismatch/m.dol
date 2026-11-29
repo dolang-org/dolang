@@ -1,3 +1,5 @@
+# dolang: strict
+
 # Recursive aliases that don't relate are not proven to, though the rule
 # assumes the pair being related.
 

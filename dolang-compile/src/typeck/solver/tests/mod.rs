@@ -14,6 +14,7 @@ mod functions;
 mod inference;
 mod instantiation;
 mod lattice;
+mod lenient;
 mod members;
 mod narrow;
 mod nesting;

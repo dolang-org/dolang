@@ -100,8 +100,9 @@ impl Settings {
         self.flags.contains(Flags::CLASSED_CATCH)
     }
 
-    /// Whether an operation on a union must hold for every alternative, rather
-    /// than for one, with the others dropped from what it gives
+    /// Whether an operation on a union must hold for every alternative, and a
+    /// union must fit where a type is expected with every member, rather than
+    /// with one, the others dropped from what it gives
     pub(crate) fn all_alternatives(&self) -> bool {
         self.flags.contains(Flags::ALL_ALTERNATIVES)
     }
