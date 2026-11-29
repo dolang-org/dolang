@@ -622,8 +622,12 @@ impl<'a, I: Iterator<Item = u8>> RawLexer<'a, I> {
         mem::replace(&mut self.mode, mode)
     }
 
-    fn set_error(&mut self) {
-        self.state = RawState::Error;
+    /// Skip input through the end of the line, unless already past it
+    fn resync(&mut self) {
+        use RawState::*;
+        if !matches!(self.state, Init | Indent | Cr | End) {
+            self.state = Error;
+        }
     }
 }
 
@@ -1784,9 +1788,9 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    // Inject an error; used by the parser to force resynchronization
-    pub(crate) fn set_error(&mut self) {
-        self.raw.set_error()
+    // Skip through the end of the line; used by the parser to resynchronize
+    pub(crate) fn resync(&mut self) {
+        self.raw.resync()
     }
 
     pub(crate) fn span(&self) -> Span {

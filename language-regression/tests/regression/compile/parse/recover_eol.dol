@@ -1,0 +1,75 @@
+# An error found at the end of a line leaves the next line to be parsed.
+
+@check
+# error: expected a preset after `@check`: `strict` or `gradual`
+#   --> recover_eol.dol:LL:LL
+#    |
+# LL | @check
+#    | ^^^^^^
+return )
+# error: invalid expression
+#   --> recover_eol.dol:LL:LL
+#    |
+# LL | return )
+#    |        ^
+
+let x = $
+return )
+# error: got <new statement>, expected: <indent>
+#   --> recover_eol.dol:LL:LL
+#    |
+# LL |   let x = $
+#    |  __________^
+# LL | | return )
+#    | |_^
+# error: invalid expression
+#   --> recover_eol.dol:LL:LL
+#    |
+# LL | return )
+#    |        ^
+
+class C
+  @let
+  # error: expected checker-only declaration keyword after `@`
+  #   --> recover_eol.dol:LL:LL
+  #    |
+  # LL |   @let
+  #    |    ^^^
+  pub field )
+# error: expected field name
+#   --> recover_eol.dol:LL:LL
+#    |
+# LL |   pub field )
+#    |             ^
+
+echo
+  a: $
+  b: (1 +)
+# error: invalid expression
+#   --> recover_eol.dol:LL:LL
+#    |
+# LL |     a: $
+#    |  _______^
+# LL | |   b: (1 +)
+#    | |_^
+# error: invalid expression
+#   --> recover_eol.dol:LL:LL
+#    |
+# LL |   b: (1 +)
+#    |          ^
+
+echo
+  - $
+  - (1 +)
+# error: invalid expression
+#   --> recover_eol.dol:LL:LL
+#    |
+# LL |     - $
+#    |  ______^
+# LL | |   - (1 +)
+#    | |__^
+# error: invalid expression
+#   --> recover_eol.dol:LL:LL
+#    |
+# LL |   - (1 +)
+#    |         ^

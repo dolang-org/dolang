@@ -287,10 +287,7 @@ impl Parser<'_> {
                 Ok(true) => break,
                 Ok(false) => continue,
                 Err(_) => {
-                    self.lex.set_error();
-                    while !matches!(self.peek()?, None | Some(token!(StmtSep | Dedent))) {
-                        self.advance();
-                    }
+                    self.resync_eol()?;
                 }
             }
         }
