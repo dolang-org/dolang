@@ -570,13 +570,6 @@ fn from_typelibs(
         }
         split
     };
-    let undecided = |check: &typeck::Checked| -> [Vec<String>; 2] {
-        let mut split = [Vec::new(), Vec::new()];
-        for (reason, span) in check.undecided() {
-            split[usize::from(!script(span.unit()))].push(format!("{reason} {span:?}"));
-        }
-        split
-    };
     let compare = |what: &str,
                    failures: &mut String,
                    source: [Vec<String>; 2],
@@ -599,12 +592,6 @@ fn from_typelibs(
         failures,
         diagnostics(check),
         diagnostics(&other),
-    );
-    compare(
-        "undecided checks",
-        failures,
-        undecided(check),
-        undecided(&other),
     );
     for (index, source) in sources.iter().enumerate() {
         let Some(id) = ids[index].filter(|_| source.module.is_none()) else {

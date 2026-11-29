@@ -1227,11 +1227,6 @@ pub class Checked
   pub def diagnostics self -> Seq[Diagnostic]
     ...
 
-  # Renders the checks the checker couldn't decide, grouped by the kind of
-  # reason, for developing the checker. The format may change.
-  pub def undecided self -> Str
-    ...
-
   # Returns the bytes of a module's typelib, which [`Typelib`](compile.Typelib)
   # reads.
   #

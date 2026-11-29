@@ -134,7 +134,8 @@ fn results_do_not_depend_on_threads() {
         ),
         module(
             "split",
-            "pub class Num\npub class Split[*Ts, U @ Num]\n  pub def items _self -> Split[...Ts, U]\n    nil\npub def split[*Xs] x @ Split[...Xs, Num]\n  x\n",
+            // Strict, so its undecided check is reported
+            "@check strict\npub class Num\npub class Split[*Ts, U @ Num]\n  pub def items _self -> Split[...Ts, U]\n    nil\npub def split[*Xs] x @ Split[...Xs, Num]\n  x\n",
         ),
         script(
             "first.dol",
@@ -199,12 +200,18 @@ fn results_do_not_depend_on_threads() {
                     .collect()
             })
             .collect();
-        (diagnostics, format!("{:?}", check.undecided()), judgments)
+        (diagnostics, judgments)
     };
     let sequential = check(Some(1));
     // The fixture exercises errors, undecided checks and judgments in every unit
     assert!(!sequential.0.is_empty());
-    assert!(sequential.2.iter().all(|judgments| !judgments.is_empty()));
+    assert!(
+        sequential
+            .0
+            .iter()
+            .any(|diag| diag.contains("the checker can't verify this"))
+    );
+    assert!(sequential.1.iter().all(|judgments| !judgments.is_empty()));
     assert_eq!(sequential, check(Some(4)));
     assert_eq!(sequential, check(None));
 }

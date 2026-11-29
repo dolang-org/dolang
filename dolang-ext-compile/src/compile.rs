@@ -1,8 +1,7 @@
 use dolang::runtime::{with_instance, with_interrupt_mask, with_slots};
 use std::{
     cell::Cell,
-    collections::{BTreeMap, BTreeSet, HashSet},
-    fmt::Write as _,
+    collections::{BTreeSet, HashSet},
     hash::{Hash, Hasher},
     marker::PhantomData,
     mem,
@@ -524,8 +523,6 @@ pub(crate) struct CheckedAnnex {
     paths: Vec<String>,
     /// The checker's diagnostics, with their locations' ranges in the sources
     diags: Vec<(Ranges, Diag)>,
-    /// A rendering of the checks the checker couldn't decide
-    undecided: String,
     /// The check, if it was asked for typelibs, with the ID of each input it
     /// accepted, in the order of `CHECKED_INPUTS`
     check: Option<(compile::typeck::Checked, Vec<compile::UnitId>)>,
@@ -940,7 +937,6 @@ struct Found {
     accepted: Vec<usize>,
     paths: Vec<String>,
     diags: Vec<(Ranges, Diag)>,
-    undecided: String,
     check: Option<(compile::typeck::Checked, Vec<compile::UnitId>)>,
 }
 
@@ -992,12 +988,10 @@ fn run_check(taken: &[Taken], typelibs: bool) -> std::result::Result<Found, comp
         .diagnostics()
         .map(|diag| (ranges(diag, unit), diag.clone()))
         .collect();
-    let undecided = render_undecided(&paths, check.undecided());
     Ok(Found {
         accepted,
         paths,
         diags,
-        undecided,
         check: typelibs.then_some((check, ids)),
     })
 }
@@ -1083,7 +1077,6 @@ async fn check_units<'v, 's>(
             CheckedAnnex {
                 paths: found.paths,
                 diags: found.diags,
-                undecided: found.undecided,
                 check: found.check,
             },
             &mut *out,
@@ -1095,32 +1088,6 @@ async fn check_units<'v, 's>(
         });
         Ok(())
     })
-}
-
-/// The undecided checks grouped by the kind of reason, each group's locations
-/// sorted
-fn render_undecided(paths: &[String], undecided: Vec<(String, compile::SourceSpan)>) -> String {
-    // Reason names appear in sorted order in the user-facing report.
-    let mut kinds: BTreeMap<String, Vec<(&str, u32, u32)>> = BTreeMap::new();
-    for (kind, location) in undecided {
-        let path = location
-            .unit()
-            .map_or("<unknown>", |unit| paths[unit.index()].as_str());
-        let start = location.span().start();
-        kinds
-            .entry(kind)
-            .or_default()
-            .push((path, start.line_number(), start.column_number()));
-    }
-    let mut out = String::new();
-    for (kind, mut locations) in kinds {
-        locations.sort_unstable();
-        let _ = writeln!(out, "{kind} ({}):", locations.len());
-        for (path, line, column) in locations {
-            let _ = writeln!(out, "  {path}:{line}:{column}");
-        }
-    }
-    out
 }
 
 fn prelude_item_name<'a, 'v, 's>(
@@ -1584,11 +1551,6 @@ impl<'v> Object<'v> for CheckedObject {
         builder
             .get("diagnostics", |this, strand, out| {
                 strand.array_view(this, CheckedDiagnostics, out);
-                Ok(())
-            })
-            .method("undecided", async move |this, strand, args, out| {
-                unpack!(strand, args =>);
-                strand.store(out, this.annex().undecided.as_str());
                 Ok(())
             })
             .method_with_slots(

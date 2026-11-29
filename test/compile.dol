@@ -1281,7 +1281,6 @@ def check_accepts_well_typed_units()
   let result = compile.check (lib, main)
   assert_type $compile.Checked $result
   assert_eq $result.diagnostics.len 0
-  assert_type $Str $result.undecided()
 
 #[test]
 def check_writes_typelibs()

@@ -1283,8 +1283,9 @@ joining. A trial that checks whether a value
 fits truncates the log back to its length before the trial. The
 pass reports each problem once per span: contradicted rules,
 values that don't fit a local's annotation or a function's declared result, and
-reads that may be unassigned. Checks the solver can't decide join
-`Checked::undecided`.
+reads that may be unassigned. Checks the solver can't decide are reported by
+`typeck/undecided.rs`, as warnings in units whose settings report gaps; an
+internal residual is an error in any unit.
 
 ## Checking units and diagnostic locations
 
