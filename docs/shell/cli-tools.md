@@ -55,7 +55,8 @@ args.with
 the name its value is read under, and `kind:` tells which it is. `parse:`
 specifies how to parse the argument from a string, e.g. `parse: $url.Url`
 ensures that `download` receives URL objects. `collect: true` gathers the
-remaining positional arguments into an array.
+remaining positional arguments into an array. The checker types each field from
+its spec: `args.limit` is an `Int` and `args.urls` an `Array[url.Url]`.
 
 ### Progress Indicators
 

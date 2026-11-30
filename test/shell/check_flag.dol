@@ -84,6 +84,105 @@ def bundled_modules_are_checked_against()
     assert (text.contains "`args.Error` does not fit the annotation `std.Int`")
 
 #[test]
+def args_types_parameters_from_their_specs()
+  with_temp_dir do |dir|
+    (dir / "main.dol").write r|
+      @check strict
+      import args
+      import fs:
+        - Path
+      def level s@Str -> (:LOW: | :HIGH:)
+        let _ = s
+        :LOW:
+      let p = args.parse
+        help: example
+        verbose:
+          kind: :FLAG:
+        format:
+          kind: :OPT:
+          default: gz
+        output:
+          kind: :OPT:
+          default: nil
+        level:
+          kind: :OPT:
+          parse: $level
+          default: :HIGH:
+        include:
+          kind: :OPT:
+          collect: true
+        file:
+          kind: :ARG:
+          parse: $Path
+        rest:
+          kind: :ARG:
+          collect: true
+          parse: $int
+      let verbose @ Bool = p.verbose
+      let format @ Str = p.format
+      let output @ (Str | nil) = p.output
+      let chosen @ (:LOW: | :HIGH:) = p.level
+      let include @ Array[Str] = p.include
+      let :file :rest ... = p
+      let path @ Path = file
+      let numbers @ Array[Int] = rest
+      let cmd @ (Sym | nil) = p.cmd
+      let help @ (Str | nil) = p.help
+      echo $verbose $format $output $chosen $include $path $numbers $cmd $help
+    assert_eq (check dir "main.dol") ""
+
+#[test]
+def args_types_handlers_from_the_parameters_beside_them()
+  with_temp_dir do |dir|
+    (dir / "main.dol").write r|
+      @check strict
+      import args
+      let total @ Int = args.with
+        region:
+          kind: :OPT:
+        count:
+          kind: :OPT:
+          parse: $int
+        - cmd: deploy
+          service:
+            kind: :ARG:
+          do |p|
+            let region @ Str = p.parent.region
+            echo $region $p.service
+            p.parent.count
+        - cmd: outer
+          - cmd: inner
+            do |_p| 2
+        do |p| p.count
+      echo $total
+    assert_eq (check dir "main.dol") ""
+
+#[test]
+def args_rejects_what_its_specs_dont_give()
+  with_temp_dir do |dir|
+    (dir / "main.dol").write r|
+      @check strict
+      import args
+      let p = args.parse
+        verbose:
+          kind: :FLAG:
+      let count @ Int = p.verbose
+      echo $count $p.missing
+    let text = check_fails $dir main.dol
+    assert (text.contains "`std.Bool` does not fit the annotation `std.Int`")
+    assert (text.contains "has no member `missing`")
+  with_temp_dir do |dir|
+    (dir / "main.dol").write r|
+      import args
+      let p = args.parse
+        verbose:
+          kind: :FLAG:
+          collect: true
+      echo $p.verbose
+    let text = check_fails $dir main.dol
+    assert (text.contains "fits no case of `args.SpecSchema`")
+
+#[test]
 def a_strict_script_is_warned_where_it_is_unverified()
   with_temp_dir do |dir|
     (dir / "main.dol").write r|

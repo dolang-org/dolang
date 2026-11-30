@@ -141,7 +141,7 @@ def parse_subcommand_help_sets_flag()
         kind: :ARG:
   assert $p.help
   assert_eq $p.cmd :build_docs:
-  assert $p[p.cmd].help
+  assert $p.sub.help
 
 #[test]
 def parse_help_skips_validation()
@@ -215,8 +215,8 @@ def subcommand()
       do |p|
         p.service
   assert_eq $p.cmd :deploy:
-  assert_eq $p[p.cmd].service "myservice"
-  assert_eq $p[p.cmd].parent $p
+  assert_eq $p.sub.service "myservice"
+  assert_eq $p.sub.parent $p
   assert_eq $p.handler() "myservice"
 
 #[test]
@@ -232,7 +232,7 @@ def subcommand_divider()
         collect: true
   assert $p.verbose
   assert_eq $p.cmd :run:
-  assert_eq $p.run.rest ["--x", "-h", "y", "--"]
+  assert_eq $p.sub.rest ["--x", "-h", "y", "--"]
 
 #[test]
 def subcommand_hyphen_normalized()
@@ -242,7 +242,7 @@ def subcommand_hyphen_normalized()
       target:
         kind: :ARG:
   assert_eq $p.cmd :build_docs:
-  assert_eq $p[p.cmd].target "api"
+  assert_eq $p.sub.target "api"
 
 #[test]
 def subcommand_keeps_global_and_nested_names_separate()
@@ -256,7 +256,7 @@ def subcommand_keeps_global_and_nested_names_separate()
         kind: :OPT:
         default: local
   assert_eq $p.env "prod"
-  assert_eq $p[p.cmd].env "stage"
+  assert_eq $p.sub.env "stage"
 
 #[test]
 def run_dispatches_selected_subcommand_handler_with_its_arguments()
@@ -330,8 +330,8 @@ def nested_subcommand_shape()
         service:
           kind: :ARG:
   assert_eq $p.cmd :cloud:
-  assert_eq $p.cloud.cmd :deploy:
-  assert_eq $p.cloud.deploy.service "api"
+  assert_eq $p.sub.cmd :deploy:
+  assert_eq $p.sub.sub.service "api"
 
 #[test]
 def nested_subcommand_help()
@@ -343,7 +343,7 @@ def nested_subcommand_help()
         service:
           kind: :ARG:
   assert_eq $p.cmd :cloud_tools:
-  assert_eq $p.cloud_tools.cmd :deploy_app:
+  assert_eq $p.sub.cmd :deploy_app:
   assert $p.help.contains("Usage: prog cloud-tools deploy-app SERVICE")
 
 #[test]
@@ -361,7 +361,7 @@ def nested_subcommand_handler_reaches_every_ancestor()
           kind: :ARG:
         do |p|
           let cloud = p.parent
-          let top = (cloud.parent !@ args.TopArgs[Value, Value, Value])
+          let top = (cloud.parent !@ args.TopArgs)
           [top.verbose, cloud.region, p.service]
   assert_eq $result [true, "west", "api"]
 
@@ -423,3 +423,20 @@ def a_parameter_needs_a_kind()
     args.parse args: [] verbose: {short: "v"}
   assert_throws $args.Error do
     args.parse args: [] verbose: {kind: :BOOL:}
+
+#[test]
+def args_hold_only_parameters()
+  let p = args.parse
+    args: ["-v", "deploy", "api"]
+    verbose:
+      kind: :FLAG:
+      short: v
+    - cmd: deploy
+      service:
+        kind: :ARG:
+  assert_eq {...p} {verbose: true}
+  assert_eq {...p.sub} {service: "api"}
+  assert_eq $p.help nil
+  assert_eq $p.sub.sub nil
+  assert_eq $p.sub.cmd nil
+  assert_throws $std.FieldError do p.deploy
