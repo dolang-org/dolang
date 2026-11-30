@@ -1008,7 +1008,7 @@ impl Parser<'_> {
             Some(token!(TokenInfo::Keyword(Keyword::Def | Keyword::Class))) => {}
             Some(
                 token!(TokenInfo::Keyword(
-                    Keyword::Let | Keyword::Import | Keyword::Check,
+                    Keyword::Let | Keyword::Import | Keyword::Check | Keyword::Match,
                 )),
             ) if !method => {}
             other @ Some(token!(TokenInfo::Keyword(Keyword::Check))) => {
@@ -1242,9 +1242,12 @@ impl Parser<'_> {
                 self.parse_class(scope, pub_span, decorators, at_span)?,
             )),
             Some(token!(Keyword(If))) => Ok(Stmt::Prim(PrimStmt::If(self.parse_if(scope, ctx)?))),
-            Some(token!(Keyword(Match))) => {
-                Ok(Stmt::Prim(PrimStmt::Match(self.parse_match(scope)?)))
-            }
+            Some(token!(Keyword(Match))) => match at_span {
+                Some(at_span) => Ok(Stmt::TypeFamily(
+                    self.parse_family(scope, pub_span, at_span)?,
+                )),
+                None => Ok(Stmt::Prim(PrimStmt::Match(self.parse_match(scope)?))),
+            },
             Some(token!(Keyword(Try))) => {
                 Ok(Stmt::Prim(PrimStmt::Try(self.parse_try(scope, ctx)?)))
             }

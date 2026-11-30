@@ -209,6 +209,7 @@ export function label(module: string, entity: Entity, owner?: Entity): string {
         return signature({ form: 'class', ...common, decorators: entity.decorators ?? [], supers: [] });
       case 'field': return signature({ form: 'field', pub: false, name: entity.name, type: typed });
       case 'alias': return `@let ${named(entity.name, binders)} = ${typed ?? '...'}`;
+      case 'family': return `@match ${named(entity.name, binders)}`;
       case 'function':
       case 'method': {
         // `receiver` in `build.rs`: the extractor leaves out the receiver an

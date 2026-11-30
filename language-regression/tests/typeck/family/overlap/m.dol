@@ -1,0 +1,208 @@
+# The cases of a family must exclude one another: each two differ in a key one
+# requires and the other can't have, in how many positional items they take, or
+# in an item whose types share no value
+
+@check strict
+
+# Unrelated classes share no value
+pub @match Classes[T]
+  | v: Int
+  => Classes[Int]
+  | v: Str
+  => Classes[Str]
+
+# A key one case requires and the other doesn't have
+pub @match Present[T]
+  | kind: :OPT:
+    parse: (Str -> T)
+  | kind: :OPT:
+  => Present[Str]
+
+pub @match Lengths[T]
+  | - Int
+  => Lengths[Int]
+  | - Int
+    - T
+
+# A leading required item takes the first item whatever follows
+pub @match Leading[T]
+  | - :A:
+    - T
+  | - :B:
+    - Int
+  => Leading[Int]
+
+# An included schema's items are the case's own
+pub @let Flag = {kind: :FLAG:}
+
+pub @match Included[T]
+  | ...Flag
+    ?help: Str
+  => Included[Bool]
+  | kind: :OPT:
+  => Included[Str]
+
+# Each item a domain may take the key's as is apart
+pub @match Domain[T]
+  | kind: Int
+  => Domain[Int]
+  | (Sym): Str
+  => Domain[Str]
+
+# A function's signature tells no values apart
+pub @match Funcs[T]
+  | parse: (Str -> Int)
+  => Funcs[Int]
+  | parse: (Str -> Str)
+  => Funcs[Str]
+# error: cases 1 and 2 of `Funcs` overlap
+#   --> m.dol:LL:LL
+#    |
+# LL | /   | parse: (Str -> Int)
+# LL | |   => Funcs[Int]
+#    | |_______________- case 1
+# LL | /   | parse: (Str -> Str)
+# LL | |   => Funcs[Str]
+#    | |_______________^
+#    |
+#    = help: cases differ by a key one requires and the other can't have, a count of positional items, or an item whose types share no value
+
+# Nor does a type argument: an empty array is both
+pub @match Args[T]
+  | v: Array[Int]
+  => Args[Int]
+  | v: Array[Str]
+  => Args[Str]
+# error: cases 1 and 2 of `Args` overlap
+#   --> m.dol:LL:LL
+#    |
+# LL | /   | v: Array[Int]
+# LL | |   => Args[Int]
+#    | |______________- case 1
+# LL | /   | v: Array[Str]
+# LL | |   => Args[Str]
+#    | |______________^
+#    |
+#    = help: cases differ by a key one requires and the other can't have, a count of positional items, or an item whose types share no value
+
+# A binder stands for any type
+pub @match Binder[T]
+  | @[P]
+    v: P
+  => Binder[P]
+  | v: Int
+  => Binder[Int]
+# error: cases 1 and 2 of `Binder` overlap
+#   --> m.dol:LL:LL
+#    |
+# LL | /   | @[P]
+# LL | |     v: P
+# LL | |   => Binder[P]
+#    | |______________- case 1
+# LL | /   | v: Int
+# LL | |   => Binder[Int]
+#    | |________________^
+#    |
+#    = help: cases differ by a key one requires and the other can't have, a count of positional items, or an item whose types share no value
+
+# The empty schema fits both
+pub @match Optional[T]
+  | ?a: Int
+  => Optional[Int]
+  | ?b: Int
+  => Optional[Str]
+# error: cases 1 and 2 of `Optional` overlap
+#   --> m.dol:LL:LL
+#    |
+# LL | /   | ?a: Int
+# LL | |   => Optional[Int]
+#    | |__________________- case 1
+# LL | /   | ?b: Int
+# LL | |   => Optional[Str]
+#    | |__________________^
+#    |
+#    = help: cases differ by a key one requires and the other can't have, a count of positional items, or an item whose types share no value
+
+pub @match Allowed[T]
+  | kind: :OPT:
+    parse: (Str -> T)
+  | kind: :OPT:
+    ?parse: (Str -> Str)
+  => Allowed[Str]
+# error: cases 1 and 2 of `Allowed` overlap
+#   --> m.dol:LL:LL
+#    |
+# LL | /   | kind: :OPT:
+# LL | |     parse: (Str -> T)
+#    | |_____________________- case 1
+# LL | /   | kind: :OPT:
+# LL | |     ?parse: (Str -> Str)
+# LL | |   => Allowed[Str]
+#    | |_________________^
+#    |
+#    = note: case 1 requires `parse`, which case 2 may have, so a schema with it can fit both
+#    = help: cases differ by a key one requires and the other can't have, a count of positional items, or an item whose types share no value
+
+# A domain takes the other case's key
+pub @match Taken[T]
+  | kind: Int
+  => Taken[Int]
+  | (Sym): Int
+  => Taken[Str]
+# error: cases 1 and 2 of `Taken` overlap
+#   --> m.dol:LL:LL
+#    |
+# LL | /   | kind: Int
+# LL | |   => Taken[Int]
+#    | |_______________- case 1
+# LL | /   | (Sym): Int
+# LL | |   => Taken[Str]
+#    | |_______________^
+#    |
+#    = help: cases differ by a key one requires and the other can't have, a count of positional items, or an item whose types share no value
+
+# Each two cases that overlap are reported
+pub @match Three[T]
+  | kind: :A:
+  => Three[Int]
+  | kind: :B:
+  => Three[Str]
+  | kind: (:A: | :B:)
+  => Three[Bool]
+# error: cases 1 and 3 of `Three` overlap
+#   --> m.dol:LL:LL
+#    |
+# LL | /   | kind: :A:
+# LL | |   => Three[Int]
+#    | |_______________- case 1
+# ...
+# LL | /   | kind: (:A: | :B:)
+# LL | |   => Three[Bool]
+#    | |________________^
+#    |
+#    = help: cases differ by a key one requires and the other can't have, a count of positional items, or an item whose types share no value
+# error: cases 2 and 3 of `Three` overlap
+#   --> m.dol:LL:LL
+#    |
+# LL | /   | kind: :B:
+# LL | |   => Three[Str]
+#    | |_______________- case 2
+# LL | /   | kind: (:A: | :B:)
+# LL | |   => Three[Bool]
+#    | |________________^
+#    |
+#    = help: cases differ by a key one requires and the other can't have, a count of positional items, or an item whose types share no value
+
+pub @match Empty[T]
+  | kind: Never
+  => Empty[Int]
+  # error: no schema fits case 1 of `Empty`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | /   | kind: Never
+  # LL | |   => Empty[Int]
+  #    | |_______________^
+  #    |
+  #    = note: nothing is a value of its required item `kind`
+  | kind: :B:
+  => Empty[Str]

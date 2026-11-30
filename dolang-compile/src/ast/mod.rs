@@ -2152,6 +2152,62 @@ impl Node for TypeAlias {
     }
 }
 
+/// A case of a schema family: the binders it introduces, the schema it matches, and the
+/// application of the family it builds.
+pub(crate) struct FamilyCase {
+    pub(crate) bar_span: Span,
+    /// `@[...]`, with the span of its `@`
+    pub(crate) binders: Option<(Span, Box<Binders>)>,
+    /// The case's items, a [`TypeExpr::Schema`] with no delimiters
+    pub(crate) body: TypeExpr,
+    /// `=> F[...]`, with the span of its `=>`. Without one, the case builds the family
+    /// applied to its own binders.
+    pub(crate) result: Option<(Span, TypeExpr)>,
+}
+
+/// `@match Name[binders]`: a schema family, which a schema is matched against by its
+/// cases.
+pub(crate) struct TypeFamily {
+    pub(crate) ident: Ident,
+    pub(crate) binders: Option<Box<Binders>>,
+    pub(crate) cases: Vec<FamilyCase>,
+    pub(crate) match_span: Span,
+    pub(crate) at_span: Span,
+    pub(crate) pub_span: Option<Span>,
+    pub(crate) node: Option<doc::Id>,
+}
+
+impl Node for TypeFamily {
+    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+        if let Some(span) = self.pub_span {
+            visit.token(Token::Keyword, span, None)?;
+        }
+        visit.token(Token::Annotation, self.at_span, None)?;
+        visit.token(Token::Keyword, self.match_span, None)?;
+        visit.token(Token::Type, self.ident.span, self.node)?;
+        if let Some(binders) = &self.binders {
+            visit.node(&**binders)?;
+        }
+        for case in &self.cases {
+            visit.token(Token::Operator, case.bar_span, None)?;
+            if let Some((at_span, binders)) = &case.binders {
+                visit.token(Token::Sigil, *at_span, None)?;
+                visit.node(&**binders)?;
+            }
+            visit.node(&case.body)?;
+            if let Some((arrow_span, result)) = &case.result {
+                visit.token(Token::Operator, *arrow_span, None)?;
+                visit.node(result)?;
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Let
+    }
+}
+
 impl Node for Let {
     fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
         if let Some(span) = self.pub_span {
@@ -2471,6 +2527,7 @@ pub(crate) enum TypeDecl<'a> {
         is_pub: bool,
     },
     Alias(&'a TypeAlias),
+    Family(&'a TypeFamily),
     Protocol(&'a Class),
 }
 
@@ -2483,6 +2540,7 @@ impl TypeDecl<'_> {
             | TypeDecl::ItemAsIs { bind, .. }
             | TypeDecl::ItemRenamed { bind, .. } => bind.span,
             TypeDecl::Alias(alias) => alias.ident.span,
+            TypeDecl::Family(family) => family.ident.span,
             TypeDecl::Protocol(class) => class.ident.span,
         }
     }
@@ -2495,6 +2553,7 @@ impl TypeDecl<'_> {
             | TypeDecl::ItemAsIs { type_only, .. }
             | TypeDecl::ItemRenamed { type_only, .. } => type_only.node,
             TypeDecl::Alias(alias) => alias.node,
+            TypeDecl::Family(family) => family.node,
             TypeDecl::Protocol(class) => class.node,
         }
     }
@@ -3090,6 +3149,7 @@ pub(crate) enum Stmt {
     Return(Return),
     Throw(Throw),
     TypeAlias(TypeAlias),
+    TypeFamily(TypeFamily),
     While(While),
 }
 
@@ -3160,6 +3220,7 @@ impl Stmt {
                 }
             }
             Stmt::TypeAlias(alias) => f(TypeDecl::Alias(alias)),
+            Stmt::TypeFamily(family) => f(TypeDecl::Family(family)),
             // A protocol, like a class, is visible throughout its block
             Stmt::Class(class) if class.is_protocol() => f(TypeDecl::Protocol(class)),
             _ => {}
@@ -3184,6 +3245,7 @@ impl Node for Stmt {
             Stmt::Return(node) => node.accept(visit),
             Stmt::Throw(node) => node.accept(visit),
             Stmt::TypeAlias(node) => node.accept(visit),
+            Stmt::TypeFamily(node) => node.accept(visit),
             Stmt::While(node) => node.accept(visit),
         }
     }
@@ -3203,7 +3265,7 @@ impl Node for Stmt {
             Stmt::Prim(prim) => prim.kind(),
             Stmt::Return(_) => NodeKind::Return,
             Stmt::Throw(_) => NodeKind::Throw,
-            Stmt::TypeAlias(_) => NodeKind::Let,
+            Stmt::TypeAlias(_) | Stmt::TypeFamily(_) => NodeKind::Let,
             Stmt::While(_) => NodeKind::While,
         }
     }

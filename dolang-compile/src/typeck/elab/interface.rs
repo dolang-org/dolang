@@ -121,6 +121,17 @@ impl Shard<'_> {
                         walk.site(body, &user);
                     }
                 }
+                DeclNode::Family(family) => {
+                    walk.binders(&family.binders, &user);
+                    for case in &family.cases {
+                        // A case's binders are kept with its family
+                        walk.quantifiers.push((case.quantifier, user));
+                        walk.site(case.body, &user);
+                        if let Some(result) = case.result {
+                            walk.site(result, &user);
+                        }
+                    }
+                }
                 DeclNode::Defs(defs) => {
                     for def in defs {
                         walk.binders(&def.binders, &user);

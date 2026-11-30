@@ -2,9 +2,11 @@
 #
 # [`parse`](args.parse) and [`with`](args.with) take options, flags, and
 # positional arguments as key items, each keyed by its name and holding a
-# dictionary whose `kind:` is [`:FLAG:`](args.FlagSpec),
-# [`:OPT:`](args.OptSpec), or [`:ARG:`](args.ArgSpec). Subcommands are
-# positional [`cmd:`](args.CmdSpec) items, written with `-` list syntax.
+# [dictionary](args.SpecSchema) whose `kind:` is `:FLAG:`, `:OPT:`, or `:ARG:`.
+#
+# `parse` returns one command's arguments. `with` also takes handlers and
+# subcommands, which are positional [`cmd:`](args.CmdSpec) items written with
+# `-` list syntax, and calls the handler of the command it matches.
 #
 # ```
 # args.with
@@ -24,53 +26,48 @@
 #       echo "Deploying $(p.service)"
 # ```
 #
-# A parameter's key is its field in the resulting [`Args`](args.Args).
+# A parameter's key is its field in the resulting [`Args`](args.Args), typed
+# by its spec: `p.dry_run` is a `Bool` and `p.format` a `Str`.
 # Underscores become hyphens on the command line: `dry_run` is `--dry-run`.
 # Positional arguments are taken in the order of their keys.
 #
-# A parameter can't be keyed `help`, `usage`, `divider`, `cmd`, `parent`, or
-# `handler`, or, at the top level, by another option of `parse` or `with`. Key
-# it differently and give its name on the command line with `long:` or `meta:`.
+# A parameter can't be keyed `help`, `usage`, `divider`, `cmd`, or `parent`,
+# or, at the top level, by another option of `parse` or `with`. Key it
+# differently and give its name on the command line with `long:` or `meta:`.
 
 import shell
 import fs:
   - Path
 
-# A boolean flag, set to `true` when present on the command line.
-pub @let FlagSpec = BaseDict $
-  kind: :FLAG:
+# The keys of a flag besides `kind:` and `default:`.
+pub @let FlagKeys = $
   # `--long` name. Defaults to the key, with underscores as hyphens; `nil`
   # disables it
   ?long: (Str | nil)
   # Single-character shorthand, such as `v` for `-v`
   ?short: Str
-  # Value when absent. Defaults to `false`
-  ?default: Bool
   # Stop interpreting later arguments as options or flags
   ?divider: Bool
-  # Environment variable consulted when the flag is absent
+  # Environment variable consulted when the flag is absent. `1`, `true`,
+  # `yes` and `on` set the flag; `0`, `false`, `no`, `off` and an empty value
+  # leave it unset, in any letter case. Any other value is an error
   ?env: Str
   # Description shown in `--help` output
   ?help: Str
 
-# A named option that takes a value.
-pub @let OptSpec = BaseDict $
-  kind: :OPT:
+# The keys of an option besides `kind:`, `parse:`, `default:` and `collect:`.
+pub @let OptKeys = $
   # `--long` name. Defaults to the key, with underscores as hyphens; `nil`
   # disables it
   ?long: (Str | nil)
   # Single-character shorthand, such as `f` for `-f`
   ?short: Str
-  # Parser applied to the raw value
-  ?parse: (Str -> Value)
-  # Value when absent. Without one, the option is required
-  ?default: Value
   # Stop interpreting later arguments as options or flags
   ?divider: Bool
-  # Environment variable consulted when the option is absent
+  # Environment variable consulted when the option is absent. Its value is
+  # read as one given on the command line is: checked against `values:` and
+  # passed to `parse:`
   ?env: Str
-  # Accept the option several times and collect the values in an array
-  ?collect: Bool
   # Placeholder shown in help output. Defaults to the uppercased name
   ?meta: Str
   # Allowed values
@@ -78,17 +75,11 @@ pub @let OptSpec = BaseDict $
   # Description shown in `--help` output
   ?help: Str
 
-# A positional argument.
-pub @let ArgSpec = BaseDict $
-  kind: :ARG:
-  # Parser applied to the raw value
-  ?parse: (Str -> Value)
-  # Value when absent. Without one, the argument is required
-  ?default: Value
+# The keys of a positional argument besides `kind:`, `parse:`, `default:` and
+# `collect:`.
+pub @let ArgKeys = $
   # Stop interpreting later arguments as options or flags
   ?divider: Bool
-  # Collect all remaining arguments in an array. Last argument only
-  ?collect: Bool
   # Name shown in help output and errors. Defaults to the uppercased key, with
   # underscores as hyphens
   ?meta: Str
@@ -97,44 +88,116 @@ pub @let ArgSpec = BaseDict $
   # Description shown in `--help` output
   ?help: Str
 
-# An option, flag, or positional argument.
-pub @let ParamSpec = (FlagSpec | OptSpec | ArgSpec)
+# The items of a parameter's spec, which give the type `T` of its value.
+#
+# A flag is a `Bool`, set to `true` when present on the command line. An option
+# or positional argument is a `Str`, or what its `parse:` returns; one with
+# `collect: true` is an array of them, and otherwise one with a `default:` may
+# be that instead.
+pub @match SpecSchema[T]
+  | kind: :FLAG:
+    # Value when absent. Defaults to `false`
+    ?default: Bool
+    ...FlagKeys
+  => SpecSchema[Bool]
+  | @[P]
+    kind: :OPT:
+    # Accept the option several times and collect the values in an array
+    collect: true
+    # Parser applied to each raw value
+    parse: (Str -> P)
+    ...OptKeys
+  => SpecSchema[Array[P]]
+  | kind: :OPT:
+    collect: true
+    ...OptKeys
+  => SpecSchema[Array[Str]]
+  | @[P]
+    kind: :OPT:
+    ?collect: false
+    # Parser applied to the raw value
+    parse: (Str -> P)
+    # Value when absent, which isn't parsed. Without one, the option is
+    # required
+    ?default: P
+    ...OptKeys
+  => SpecSchema[P]
+  | @[D]
+    kind: :OPT:
+    ?collect: false
+    ?default: D
+    ...OptKeys
+  => SpecSchema[Str | D]
+  | @[P]
+    kind: :ARG:
+    # Collect all remaining arguments in an array. Last argument only
+    collect: true
+    parse: (Str -> P)
+    ...ArgKeys
+  => SpecSchema[Array[P]]
+  | kind: :ARG:
+    collect: true
+    ...ArgKeys
+  => SpecSchema[Array[Str]]
+  | @[P]
+    kind: :ARG:
+    ?collect: false
+    parse: (Str -> P)
+    # Value when absent, which isn't parsed. Without one, the argument is
+    # required
+    ?default: P
+    ...ArgKeys
+  => SpecSchema[P]
+  | @[D]
+    kind: :ARG:
+    ?collect: false
+    ?default: D
+    ...ArgKeys
+  => SpecSchema[Str | D]
+
+# An option, flag, or positional argument whose value is a `T`.
+pub @let ParamSpec[T = Value] = BaseDict[SpecSchema[T]]
 
 # The arguments of any command, as the parent of a subcommand's.
-pub @let Ancestor[R, I, O] = $
-  | TopArgs[R, I, O]
-  | SubArgs[R, I, O, Ancestor[R, I, O]]
+pub @let Ancestor = $
+  | TopArgs[{*(Sym): Value}]
+  | SubArgs[Ancestor]
 
-# A subcommand.
+# The items of a subcommand whose parent's arguments are `P`. Its handler's
+# arguments take each field's type from the parameters beside it, and are the
+# parent of its own subcommands' arguments.
+pub @match CmdSchema[R, I, O, P]
+  | @[*K @ Sym, *T]
+    # Name
+    cmd: Str
+    # Description shown in `--help` output
+    ?help: Str
+    # Replacement for the generated `Usage:` line
+    ?usage: Str
+    # Pass every later argument, options included, verbatim to the subcommand's
+    # positional arguments
+    ?divider: Bool
+    # Nested subcommands and, optionally, the subcommand's handler
+    *(CmdSpec[R, I, O, Args[{...(K): T}, Parent: P]] | Handler[R, I, O, P, {...(K): T}])
+    # Options, flags, and positional arguments, keyed by name
+    ...(K): ParamSpec[T]
+
+# A subcommand of [`with`](args.with).
 #
-# When a subcommand is matched, the result's `cmd` field is its name as a
-# symbol, such as `:deploy:` or `:build_docs:`, and its own arguments are a
-# nested [`Args`](args.Args) at `p[p.cmd]`, whose `parent` is the enclosing
-# command's. Its handler receives that nested `Args`.
-pub @let CmdSpec[R, I, O, P = Ancestor[R, I, O]] = Mixed $
-  # Name
-  cmd: Str
-  # Description shown in `--help` output
-  ?help: Str
-  # Replacement for the generated `Usage:` line
-  ?usage: Str
-  # Pass every later argument, options included, verbatim to the subcommand's
-  # positional arguments
-  ?divider: Bool
-  # Nested subcommands and, optionally, the subcommand's handler
-  *(CmdSpec[R, I, O, P] | Handler[R, I, O, P])
-  # Options, flags, and positional arguments, keyed by name
-  *(Sym): ParamSpec
+# When a subcommand is matched, its handler receives its own arguments as an
+# [`Args`](args.Args) whose `parent` is the enclosing command's.
+pub @let CmdSpec[R, I, O, P = Ancestor] = Mixed[CmdSchema[R, I, O, P]]
 
 # A handler, called by [`with`](args.with) with the matched command's arguments
 # and its caller's strand input and output.
-pub @let Handler[R, I, O, P = nil] = ((SubArgs[R, I, O, P], <I, >O) -> R)
+pub @let Handler[R, I, O, P = nil, S @ {...} = {*(Sym): Value}] = $
+  | ((Args[S, Parent: P], <I, >O) -> R)
 
-# The arguments of a command whose parent's arguments are `P`.
-pub @let SubArgs[R, I, O, P] = Args[{*(Sym): Value}, R, I, O, Parent: P]
+# The arguments of a subcommand whose parent's arguments are `P`.
+pub @let SubArgs[P] = Args[{*(Sym): Value}, Parent: P]
 
 # The arguments of the top-level command.
-pub @let TopArgs[R, I, O] = SubArgs[R, I, O, nil]
+pub @let TopArgs[S @ {...} = {*(Sym): Value}] = Args[S, Parent: nil]
 
 # ===========================================================================
 # Public: result type
@@ -143,64 +206,55 @@ pub @let TopArgs[R, I, O] = SubArgs[R, I, O, nil]
 # Parsed arguments, as returned by [`parse`](args.parse) and passed to a
 # [`Handler`](args.Handler).
 #
-# Each declared parameter is a read-only field named by its key. When a
-# subcommand is matched, `cmd` holds its name as a symbol and the subcommand's
-# own arguments are at `p[p.cmd]`. Destructuring or spreading an `Args` takes
-# its fields as keys.
+# Each declared parameter is a read-only field named by its key, typed by its
+# spec. Destructuring or spreading an `Args` takes its fields as keys.
 #
 # ```
 # let :format :file = p
 # ```
-pub class Args[S @ {...} = {*(Sym): Value}, R = Value, I = Value, O = Value, :Parent = nil]: @Spread[S] @Unpack[Sym, Value, Rest: MixedRest[Sym, Value], Pos: SeqRest[Sym, Value]]
+pub class Args[S @ {...} = {*(Sym): Value}, :Parent = nil]: @Spread[S] @Unpack[S, Rest: MixedRest[S], Pos: SeqRest[S]]
   field values
   field parent
-  field handler
+  field help
 
-  def (init) self values parent handler
+  def (init) self values parent help
     self.#values = values
     self.#parent = parent
-    self.#handler = handler
+    self.#help = help
 
-  def (get) self name
-    self.#values.get $name else: do throw std.FieldError $name
+  def (get)[K] self name@K -> std.IndexItem[S, K]
+    let value = self.#values.get $name else: do throw std.FieldError (name !@ Sym)
+    (value @ std.IndexItem[S, K])
 
   def (set) _self _name _value
     throw std.ImmutableError()
 
-  def (index) self name
-    self.#values[name]
+  def (index)[K] self name@K -> std.IndexItem[S, K]
+    (self.#values[name] @ std.IndexItem[S, K])
 
-  def (unpack) self
-    std.Pack $self.#values
+  def (unpack) self -> MixedRest[S]
+    (std.Pack(self.#values) !@ MixedRest[S])
 
-  def (spread) self
-    std.Pack $self.#values
+  def (spread) self -> Spread[S]
+    (std.Pack(self.#values) @ Spread[S])
 
   # The enclosing command's arguments, or `nil` for the top-level command's.
   #[getter]
   pub def parent self -> Parent
     (self.#parent @ Parent)
 
-  # The matched command's handler, called with its arguments, or `nil` if it
-  # has none.
+  # The rendered help text when help was requested, and otherwise `nil`.
   #[getter]
-  pub def handler self -> (((<I, >O) -> R) | nil)
-    let cmd = self.#values[:cmd:]
-    if (cmd != nil)
-      let sub = (self.#values[cmd] @ Args[{*(Sym): Value}, R, I, O, Parent: Value])
-      return sub.handler
-    let h = self.#handler
-    if (h == nil)
-      return nil
-    let call = (h @ ((Value, <I, >O) -> R))
-    ((do call self) @ ((<I, >O) -> R))
+  pub def help self -> (Str | nil)
+    (self.#help @ (Str | nil))
 
 # ===========================================================================
 # Public: error type
 # ===========================================================================
 
 # Raised when argument parsing fails.
-pub class Error
+#[final]
+pub class Error: std.RuntimeError
   # Description of the specific problem, such as `unknown option: --foo`.
   pub field message @ Str = nil
 
@@ -211,6 +265,7 @@ pub class Error
   def (init) self message hint = nil
     self.message = message
     self.hint = hint
+    std.RuntimeError.(init) $self $message
 
   pub def (str) self
     self.message
@@ -377,20 +432,21 @@ def has_default p
 
 class Parser
   pub field name help handler
-  field sym usage_override rec arg_idx
+  field usage_override rec arg_idx
   field opts args = []
   field long_opts short_opts sub_cmds = {}
   field drain divider = false
+  # Whether help was requested, and the subcommand matched, in the last parse
+  field wants_help = false
+  field matched = nil
+  # The options and flags the command line gave, by key
+  field seen = {}
 
   # `spec` holds `(key, value)` pairs, `items` more positional items
   def (init) self name spec :items = () :help = nil :usage = nil
     self.name = name
     self.help = help
     self.#usage_override = usage
-    let cmd = nil
-    for part = name.split " "
-      cmd = part
-    self.#sym = sym $ cmd.replace "-" "_"
     for v = items
       self.#add_item $v
     for k v = spec
@@ -429,24 +485,14 @@ class Parser
   pub def init_rec self
     self.#arg_idx = 0
     self.#drain = self.#divider
+    self.#wants_help = false
+    self.#matched = nil
     self.#rec = {}
     let rec = self.#rec
-    rec[:cmd:] = nil
-    rec[:help:] = false
+    self.#seen = {}
     for o = self.#opts
       rec[o.sym] = if o.collect
         []
-      else if (o.env != nil)
-        let ev = env.get $o.env default: nil
-        if (ev != nil)
-          ev
-        else if (type o Flag)
-          if (o.default == :UNSET:)
-            false
-          else
-            o.default
-        else
-          default_value $o
       else if (type o Flag)
         if (o.default == :UNSET:)
           false
@@ -476,6 +522,7 @@ class Parser
       argi.next else: do
         throw self.#err "option --$name requires an argument"
     opt.assign $self.#rec $value
+    self.#seen[opt.sym] = true
     if opt.divider
       self.#drain = true
 
@@ -491,6 +538,7 @@ class Parser
       argi.next else: do
         throw self.#err "option -$ch requires an argument"
     opt.assign $self.#rec $value
+    self.#seen[opt.sym] = true
     if opt.divider
       self.#drain = true
 
@@ -509,11 +557,10 @@ class Parser
     let sub = self.#sub_cmds.get $tok default: nil
     if (sub != nil)
       sub.init_rec()
-      let sub_rec = sub.parse_impl $argi
-      self.#rec[sub.sym] = sub_rec
-      self.#rec[:cmd:] = sub.sym
-      if sub_rec[:help:]
-        self.#rec[:help:] = true
+      sub.parse_impl $argi
+      self.#matched = sub
+      if sub.wants_help
+        self.#wants_help = true
       else
         sub.validate()
       true
@@ -532,7 +579,7 @@ class Parser
         self.#drain = true
         continue
       else if (tok == "--help" || tok == "-h")
-        self.#rec[:help:] = true
+        self.#wants_help = true
         break
       else if tok.starts_with "--"
         self.#parse_long $tok $argi
@@ -541,14 +588,32 @@ class Parser
       else if (self.#sub_cmds.len > 0)
         if !(self.#try_cmd tok argi)
           throw self.#err "unknown command: $tok"
-        if self.#rec[:help:]
+        if self.#wants_help
           break
       else
         self.#assign_arg $tok
-    self.#rec
+    if !self.#wants_help
+      self.#read_env()
+
+  # Gives each option and flag the command line left out its environment
+  # variable's value, read as one given there is
+  def read_env self
+    for o = self.#opts
+      if (o.env == nil || o.collect || self.#seen.contains o.sym)
+        continue
+      let value = env.get $o.env default: nil
+      if (value == nil)
+        continue
+      if !(type o Flag)
+        self.#rec[o.sym] = o.coerce $value
+        continue
+      match value.lower()
+        "1" | "true" | "yes" | "on" => self.#rec[o.sym] = true
+        "" | "0" | "false" | "no" | "off" => self.#rec[o.sym] = false
+        _ => throw self.#err "unexpected value for $(o.env): $value"
 
   pub def validate self
-    if self.#rec[:help:]
+    if self.#wants_help
       return
     for o = self.#opts
       if !(o.collect || has_default o || type o Flag)
@@ -649,53 +714,59 @@ class Parser
 
     "\n".join $lines
 
-  #[getter]
-  pub def sym self
-    self.#sym
-
   pub def has_commands self
     (self.#sub_cmds.len > 0)
 
-  pub def find_subcommand self cmd
-    self.#sub_cmds.map(do |p| p[1]).filter(do |s| s.sym == cmd).next()
+  #[getter]
+  pub def wants_help self
+    self.#wants_help
 
-  pub def selected_help self rec
-    let prog = self.name
-    let sub = self
-    while (rec[:cmd:] != nil)
-      let cmd = rec[:cmd:]
-      rec = rec[cmd]
-      sub = sub.find_subcommand $cmd
-      prog = "$prog $(sub.name)"
-    sub.make_help $prog
+  #[getter]
+  pub def matched self
+    self.#matched
 
-  pub def check_handled self rec
+  # The help of the innermost matched command
+  pub def selected_help self prog = nil
+    let prog = (prog || self.name)
+    let sub = self.#matched
+    if (sub != nil)
+      return sub.selected_help "$prog $(sub.name)"
+    self.make_help $prog
+
+  pub def check_handled self
     let sub = self
-    while (rec[:cmd:] != nil)
-      let cmd = rec[:cmd:]
-      rec = rec[cmd]
-      sub = sub.find_subcommand $cmd
+    while (sub.matched != nil)
+      sub = sub.matched
     if sub.has_commands()
       throw self.#err "missing command"
     throw std.ValueError "no handler for the matched command"
 
-  pub def parse self args
+  # Parses `args`, leaving what was matched to `selected` and `selected_help`
+  pub def scan self args
     self.init_rec()
-    let rec = self.parse_impl (args.iter())
-    if rec[:help:]
-      rec[:help:] = self.selected_help $rec
-    self.validate()
-    self.#rec = nil
-    self.make_args $rec nil
+    self.parse_impl (args.iter())
 
-  # Wraps a parsed record, and those of the matched subcommands, in `Args`
-  pub def make_args self rec parent
-    let args = Args $rec $parent $self.handler
-    let cmd = rec[:cmd:]
-    if (cmd != nil)
-      let sub = self.find_subcommand $cmd
-      rec[cmd] = sub.make_args $rec[cmd] $args
-    args
+  # The handler of the innermost matched command and its arguments, whose
+  # parent's are `parent`
+  pub def selected self parent
+    let own = Args $self.#rec $parent nil
+    self.#rec = nil
+    let sub = self.#matched
+    if (sub == nil)
+      return (self.handler, own)
+    sub.selected $own
+
+  # Parses `args` as the arguments of this command alone
+  pub def parse self args
+    self.scan $args
+    let help = if self.#wants_help
+      self.make_help()
+    else
+      nil
+    self.validate()
+    let rec = self.#rec
+    self.#rec = nil
+    Args $rec nil $help
 
 # ===========================================================================
 # Public API
@@ -710,11 +781,14 @@ def prog_default()
   else
     p
 
-# Parses command-line arguments according to a spec.
+# Parses the arguments of one command.
+#
+# It takes no subcommands or handlers; [`with`](args.with) does.
 #
 # ## Returns
 #
-# The parsed arguments. When help is requested, their `help` field holds the rendered help text and parsing stops early.
+# The parsed arguments. When help is requested, their `help` holds the rendered
+# help text and parsing stops early.
 #
 # ## Errors
 #
@@ -736,7 +810,7 @@ def prog_default()
 #
 # echo "format=$(p.format) file=$(p.file)"
 # ```
-pub def parse[R, I, O]
+pub def parse[*K @ Sym, *T]
   # Arguments to parse. Defaults to `shell.args`.
   :args @ Iterable[Str] = nil
   # Program name shown in help output and error messages.
@@ -748,17 +822,16 @@ pub def parse[R, I, O]
   :help @ Str = nil
   # Replacement for the generated `Usage:` line, after the program name.
   :usage @ Str = nil
-  # Subcommands and, optionally, a handler for the top level.
-  *commands @ (CmdSpec[R, I, O] | Handler[R, I, O])
   # Options, flags, and positional arguments, keyed by name.
-  **params @ ParamSpec
-do -> TopArgs[R, I, O]
-  let p = Parser (program || prog_default()) $params items: $commands :help :usage
-  p.parse
+  **params @ {...(K): ParamSpec[T]}
+do -> TopArgs[{...(K): T}]
+  let p = Parser (program || prog_default()) $params :help :usage
+  let result = p.parse
     if (args != nil)
       $args
     else
       $shell.args
+  (result @ TopArgs[{...(K): T}])
 
 # Parses arguments and calls the matched command's handler with its arguments.
 #
@@ -795,7 +868,7 @@ do -> TopArgs[R, I, O]
 #     do |p|
 #       echo "Rolling back $(p.service)"
 # ```
-pub def with[R, I, O]
+pub def with[*K @ Sym, *T, R, I, O]
   # Arguments to parse. Defaults to `shell.args`.
   :args @ Iterable[Str] = nil
   # Print errors or help and exit. When `false`, raise
@@ -811,29 +884,31 @@ pub def with[R, I, O]
   # Replacement for the generated `Usage:` line, after the program name.
   :usage @ Str = nil
   # Subcommands and, optionally, a handler for the top level.
-  *commands @ (CmdSpec[R, I, O] | Handler[R, I, O])
+  *commands @ (CmdSpec[R, I, O, TopArgs[{...(K): T}]] | Handler[R, I, O, nil, {...(K): T}])
   # Options, flags, and positional arguments, keyed by name.
-  **params @ ParamSpec
+  **params @ {...(K): ParamSpec[T]}
   <I
   >O
 do -> R
   let p = Parser (program || prog_default()) $params items: $commands :help :usage
   try
-    let result = p.parse
+    p.scan
       if (args != nil)
         $args
       else
         $shell.args
-    if result.help
-      let msg = result.help
+    if p.wants_help
+      let msg = p.selected_help()
       if !exit
         throw Help $msg
       echo $msg
       shell.exit 0
-    let h = result.handler
+    p.validate()
+    let h matched = p.selected nil
     if !h
-      p.check_handled $result
-    h()
+      p.check_handled()
+    let call = (h @ ((Value, <I, >O) -> R))
+    call $matched
   catch Error: e
     if !exit
       throw e

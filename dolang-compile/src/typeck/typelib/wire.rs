@@ -146,6 +146,11 @@ enum Node {
         binders: Vec<Binder>,
         written: [bool; 2],
     },
+    /// A schema family, with each case's quantifier, body and result
+    Family {
+        binders: Vec<Binder>,
+        cases: Vec<(u32, u32, Opt)>,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -281,6 +286,8 @@ enum WireRole {
     Bound(WireBinder),
     Default(WireBinder),
     Alias(u32),
+    CaseBody(u32),
+    CaseResult(u32),
 }
 
 /// A binder: its declaration, signature and slot
@@ -475,6 +482,7 @@ fn slots(node: &DeclNode, sig: usize) -> Option<usize> {
     match node {
         DeclNode::Class(class) if sig == 0 => Some(class.binders.len()),
         DeclNode::Alias(alias) if sig == 0 => Some(alias.binders.len()),
+        DeclNode::Family(family) if sig == 0 => Some(family.binders.len()),
         DeclNode::Defs(defs) => defs
             .get(sig)
             .map(|def| def.binders.len() + channels(&def.sig)),
@@ -524,6 +532,7 @@ fn placed(decls: &[elab::Decl<'_>], values: &[elab::Value], sites: usize) -> Vec
         let binders: Vec<&[surface::Binder]> = match &decl.node {
             DeclNode::Class(class) => vec![&class.binders],
             DeclNode::Alias(alias) => vec![&alias.binders],
+            DeclNode::Family(family) => vec![&family.binders],
             DeclNode::Defs(defs) => defs.iter().map(|def| &def.binders[..]).collect(),
             DeclNode::Methods(methods) => {
                 methods.iter().map(|method| &method.binders[..]).collect()
@@ -545,6 +554,12 @@ fn placed(decls: &[elab::Decl<'_>], values: &[elab::Value], sites: usize) -> Vec
                 }
             }
             DeclNode::Alias(alias) => place(alias.body, decl.outer),
+            DeclNode::Family(family) => {
+                for case in &family.cases {
+                    place(Some(case.body), decl.outer);
+                    place(case.result, decl.outer);
+                }
+            }
             DeclNode::Defs(_) | DeclNode::Methods(_) => {
                 for index in 0..decl.node.sig_count() {
                     let signature = decl.node.signature(index);
@@ -961,6 +976,18 @@ impl<'s, 'u> Encode<'s, 'u> {
                 binders: self.binders(&alias.binders, decl.outer),
                 body: self.site(alias.body, decl.outer),
             },
+            (DeclNode::Family(family), _) => Node::Family {
+                binders: self.binders(&family.binders, decl.outer),
+                cases: (family.cases.iter())
+                    .map(|case| {
+                        (
+                            self.kept_id(case.quantifier),
+                            self.site(Some(case.body), decl.outer),
+                            self.site(case.result, decl.outer),
+                        )
+                    })
+                    .collect(),
+            },
             (DeclNode::Defs(defs), _) => Node::Defs(
                 (defs.iter().enumerate())
                     .map(|(index, def)| Def {
@@ -1144,6 +1171,8 @@ impl<'s, 'u> Encode<'s, 'u> {
                 Role::Bound(found) => WireRole::Bound(self.binder(found)),
                 Role::Default(found) => WireRole::Default(self.binder(found)),
                 Role::Alias(decl) => WireRole::Alias(self.kept_id(decl)),
+                Role::CaseBody(decl) => WireRole::CaseBody(self.kept_id(decl)),
+                Role::CaseResult(decl) => WireRole::CaseResult(self.kept_id(decl)),
             },
             owner: (placed != site.owner).then(|| site.owner.map(|owner| self.sig(owner))),
             ambient,
@@ -1373,7 +1402,7 @@ impl<S: AsRef<str>, E, F: FnMut(&mut Span, Option<&str>) -> Result<(), E>> Spans
                     }
                 }
             }
-            Node::Alias { binders, .. } => self.binders(binders),
+            Node::Alias { binders, .. } | Node::Family { binders, .. } => self.binders(binders),
             Node::Defs(defs) => defs.iter_mut().try_for_each(|def| {
                 self.names(&mut def.name)?;
                 self.binders(&mut def.binders)?;
@@ -1495,6 +1524,25 @@ pub(super) fn decode(mut content: Content<&str>) -> Result<(Shard<'_>, elab::Fac
                 };
                 (kind, DeclNode::Alias(alias))
             }
+            Node::Family { binders, cases } => {
+                let cases = cases
+                    .into_iter()
+                    .map(|(quantifier, body, result)| {
+                        Ok(surface::Case {
+                            quantifier: DeclId::from_index(quantifier as usize),
+                            body: unopt(body)
+                                .map(SiteId::from_index)
+                                .ok_or("a declaration is malformed")?,
+                            result: unopt(result).map(SiteId::from_index),
+                        })
+                    })
+                    .collect::<Result<_, &'static str>>()?;
+                let family = surface::Family {
+                    binders: decode.binders(binders),
+                    cases,
+                };
+                (DeclKind::OpaqueAlias, DeclNode::Family(family))
+            }
             Node::Defs(defs) => {
                 let defs = defs
                     .into_iter()
@@ -1575,6 +1623,8 @@ pub(super) fn decode(mut content: Content<&str>) -> Result<(Shard<'_>, elab::Fac
                 WireRole::Bound(found) => Role::Bound(unbinder(found)),
                 WireRole::Default(found) => Role::Default(unbinder(found)),
                 WireRole::Alias(decl) => Role::Alias(DeclId::from_index(decl as usize)),
+                WireRole::CaseBody(decl) => Role::CaseBody(DeclId::from_index(decl as usize)),
+                WireRole::CaseResult(decl) => Role::CaseResult(DeclId::from_index(decl as usize)),
             },
             ambient: None,
             owner,

@@ -84,6 +84,184 @@ def bundled_modules_are_checked_against()
     assert (text.contains "`args.Error` does not fit the annotation `std.Int`")
 
 #[test]
+def args_types_parameters_from_their_specs()
+  with_temp_dir do |dir|
+    (dir / "main.dol").write r|
+      @check strict
+      import args
+      import fs:
+        - Path
+      def level s@Str -> (:LOW: | :HIGH:)
+        let _ = s
+        :LOW:
+      let p = args.parse
+        help: example
+        verbose:
+          kind: :FLAG:
+        format:
+          kind: :OPT:
+          default: gz
+        output:
+          kind: :OPT:
+          default: nil
+        level:
+          kind: :OPT:
+          parse: $level
+          default: :HIGH:
+        include:
+          kind: :OPT:
+          collect: true
+        file:
+          kind: :ARG:
+          parse: $Path
+        rest:
+          kind: :ARG:
+          collect: true
+          parse: $int
+      let verbose @ Bool = p.verbose
+      let format @ Str = p.format
+      let output @ (Str | nil) = p.output
+      let chosen @ (:LOW: | :HIGH:) = p.level
+      let include @ Array[Str] = p.include
+      let :file :rest ... = p
+      let path @ Path = file
+      let numbers @ Array[Int] = rest
+      let help @ (Str | nil) = p.help
+      echo $verbose $format $output $chosen $include $path $numbers $help
+    assert_eq (check dir "main.dol") ""
+
+#[test]
+def args_types_handlers_from_the_parameters_beside_them()
+  with_temp_dir do |dir|
+    (dir / "main.dol").write r|
+      @check strict
+      import args
+      let total @ Int = args.with
+        region:
+          kind: :OPT:
+        count:
+          kind: :OPT:
+          parse: $int
+        - cmd: deploy
+          service:
+            kind: :ARG:
+          do |p|
+            let region @ Str = p.parent.region
+            echo $region $p.service
+            p.parent.count
+        - cmd: outer
+          - cmd: inner
+            do |_p| 2
+        do |p| p.count
+      echo $total
+    assert_eq (check dir "main.dol") ""
+
+#[test]
+def args_types_subcommands_and_their_parents_at_every_level()
+  with_temp_dir do |dir|
+    (dir / "main.dol").write r|
+      @check strict
+      import args
+      let total = args.with
+        verbose:
+          kind: :FLAG:
+        - cmd: cloud
+          region:
+            kind: :OPT:
+          - cmd: deploy
+            service:
+              kind: :ARG:
+            - cmd: canary
+              percent:
+                kind: :OPT:
+                parse: $int
+                default: nil
+              do |p|
+                let percent @ (Int | nil) = p.percent
+                let service @ Str = p.parent.service
+                let region @ Str = p.parent.parent.region
+                let verbose @ Bool = p.parent.parent.parent.verbose
+                echo $percent $service $region $verbose
+                "deep"
+            do |p|
+              let :service ... = p
+              let named @ Str = service
+              echo $named $p.parent.region
+              2
+        do |p|
+          echo $p.verbose
+          nil
+      let result @ (Int | Str | nil) = total
+      echo $result
+    assert_eq (check dir "main.dol") ""
+  with_temp_dir do |dir|
+    (dir / "main.dol").write r|
+      @check strict
+      import args
+      args.with
+        - cmd: cloud
+          region:
+            kind: :OPT:
+          - cmd: deploy
+            service:
+              kind: :ARG:
+            do |p|
+              let service @ Int = p.service
+              let region @ Bool = p.parent.region
+              echo $service $region $p.parent.missing
+    let text = check_fails $dir main.dol
+    assert (text.contains "`std.Str` does not fit the annotation `std.Int`")
+    assert (text.contains "`std.Str` does not fit the annotation `std.Bool`")
+    assert (text.contains "has no member `missing`")
+
+#[test]
+def args_rejects_what_its_specs_dont_give()
+  with_temp_dir do |dir|
+    (dir / "main.dol").write r|
+      @check strict
+      import args
+      let p = args.parse
+        verbose:
+          kind: :FLAG:
+      let count @ Int = p.verbose
+      echo $count $p.missing
+    let text = check_fails $dir main.dol
+    assert (text.contains "`std.Bool` does not fit the annotation `std.Int`")
+    assert (text.contains "has no member `missing`")
+  # `parse` takes one level: no subcommands, and nothing to reach one by
+  with_temp_dir do |dir|
+    (dir / "main.dol").write r|
+      @check strict
+      import args
+      let p = args.parse
+        verbose:
+          kind: :FLAG:
+      echo $p.cmd $p.sub $p.handler
+    let text = check_fails $dir main.dol
+    assert (text.contains "has no member `cmd`")
+    assert (text.contains "has no member `sub`")
+    assert (text.contains "has no member `handler`")
+  with_temp_dir do |dir|
+    (dir / "main.dol").write r|
+      @check strict
+      import args
+      let p = args.parse
+        - cmd: deploy
+      echo $p
+    let text = check_fails $dir main.dol
+    assert (text.contains "the callee takes no such argument")
+  with_temp_dir do |dir|
+    (dir / "main.dol").write r|
+      import args
+      let p = args.parse
+        verbose:
+          kind: :FLAG:
+          collect: true
+      echo $p.verbose
+    let text = check_fails $dir main.dol
+    assert (text.contains "fits no case of `args.SpecSchema`")
+
+#[test]
 def a_strict_script_is_warned_where_it_is_unverified()
   with_temp_dir do |dir|
     (dir / "main.dol").write r|

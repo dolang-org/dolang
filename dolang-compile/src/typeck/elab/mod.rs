@@ -7,6 +7,7 @@
 mod alias;
 mod capture;
 mod collect;
+mod families;
 mod ids;
 mod interface;
 mod judge;
@@ -42,14 +43,15 @@ use crate::{
     source,
 };
 use surface::{
-    Alias, Binder, Class, Closure, Def, Interned, LinkId, Method, ModuleId, Name, Quantifier,
-    Signature, SiteId, StrId, TypeExpr,
+    Alias, Binder, Class, Closure, Def, Family, Interned, LinkId, Method, ModuleId, Name,
+    Quantifier, Signature, SiteId, StrId, TypeExpr,
 };
 
 pub(crate) use super::report::{Diag, UnitDiag};
 pub(crate) use alias::aliases;
 pub(crate) use capture::captures;
 pub(crate) use collect::{Export, Link, Module, Value, collect, find_export, link};
+pub(crate) use families::families;
 pub(crate) use ids::Ids;
 pub(crate) use judge::Scoped;
 pub(crate) use kind::{Fill, kinds};
@@ -412,6 +414,7 @@ impl<'u> Tables<'u> {
         match &self.decl(decl).node {
             DeclNode::Class(class) => &class.binders,
             DeclNode::Alias(alias) => &alias.binders,
+            DeclNode::Family(family) => &family.binders,
             DeclNode::Defs(defs) => &defs[sig].binders,
             DeclNode::Methods(methods) => &methods[sig].binders,
             DeclNode::Quantifier(quantifier) => &quantifier.binders,
@@ -436,23 +439,36 @@ impl<'u> Tables<'u> {
     }
 
     /// Each written type as interned, with the kinds of the binders of the group it
-    /// is interpreted in
+    /// is interpreted in. A type written in a case of a schema family is left out:
+    /// its group is inside the family's, and the family's declaration holds it
+    /// closed over both.
     pub(crate) fn site_kinds(&self) -> impl Iterator<Item = (TypeId, Vec<Kind>)> + '_ {
-        self.sites().map(|(_, site)| {
-            let ty = site.interned.get().expect("population interns each site");
-            let kinds = site.group().map_or_else(Vec::new, |key| {
-                self.group(key)
-                    .expect("population groups each signature")
-                    .iter()
-                    .map(|&binder| {
-                        self.binder_kind(binder)
-                            .expect("every binder has a kind")
-                            .kind
+        let cased = |site: &Site| {
+            site.group().is_some_and(|(decl, _)| {
+                let outer = self.decl(decl).outer;
+                self.decl(decl).kind == DeclKind::Quantifier
+                    && outer.is_some_and(|(outer, _)| {
+                        matches!(self.decl(outer).node, DeclNode::Family(_))
                     })
-                    .collect()
-            });
-            (ty, kinds)
-        })
+            })
+        };
+        self.sites()
+            .filter(move |(_, site)| !cased(site))
+            .map(|(_, site)| {
+                let ty = site.interned.get().expect("population interns each site");
+                let kinds = site.group().map_or_else(Vec::new, |key| {
+                    self.group(key)
+                        .expect("population groups each signature")
+                        .iter()
+                        .map(|&binder| {
+                            self.binder_kind(binder)
+                                .expect("every binder has a kind")
+                                .kind
+                        })
+                        .collect()
+                });
+                (ty, kinds)
+            })
     }
 
     /// The rigids a declaration signature's body is checked under, one for each
@@ -591,7 +607,7 @@ impl Site {
     pub(crate) fn group(&self) -> Option<(DeclId, usize)> {
         match self.role {
             Role::Bound(binder) | Role::Default(binder) => Some((binder.decl, binder.sig)),
-            Role::Alias(decl) => Some((decl, 0)),
+            Role::Alias(decl) | Role::CaseBody(decl) | Role::CaseResult(decl) => Some((decl, 0)),
             Role::Type | Role::Rest | Role::Pattern => self.owner,
         }
     }
@@ -612,6 +628,12 @@ pub(crate) enum Role {
     Default(BinderRef),
     /// The body of a transparent alias
     Alias(DeclId),
+    /// The schema a case of a schema family matches, by the declaration of the case's
+    /// binders
+    CaseBody(DeclId),
+    /// The application of its family a case builds, by the declaration of the case's
+    /// binders
+    CaseResult(DeclId),
 }
 
 /// A kind, and whether nothing determined it but a name with no known kind
@@ -771,6 +793,8 @@ pub(crate) enum DeclNode {
     Class(Class),
     /// A transparent or opaque alias
     Alias(Alias),
+    /// A schema family, which is an opaque alias
+    Family(Family),
     /// A function's implementation and its `@def` overloads, in source order. The
     /// implementation is absent when only overloads were written.
     Defs(Vec<Def>),
@@ -787,6 +811,7 @@ pub(crate) enum DeclNode {
 pub(crate) enum DeclAst<'u> {
     Class(&'u ast::Class),
     Alias(#[expect(dead_code, reason = "an alias has no body to lower")] &'u ast::TypeAlias),
+    Family(#[expect(dead_code, reason = "a family has no body to lower")] &'u ast::TypeFamily),
     Defs(Vec<&'u ast::Def>),
     Methods(Vec<&'u ast::Method>),
     Closure(&'u ast::Function),
@@ -807,6 +832,7 @@ impl DeclNode {
             DeclNode::Methods(methods) => methods.len(),
             DeclNode::Class(_)
             | DeclNode::Alias(_)
+            | DeclNode::Family(_)
             | DeclNode::Closure(_)
             | DeclNode::Quantifier(_) => 1,
         }
@@ -821,6 +847,7 @@ impl DeclNode {
             DeclNode::Methods(methods) => methods.iter().position(|method| !method.overload),
             DeclNode::Class(_)
             | DeclNode::Alias(_)
+            | DeclNode::Family(_)
             | DeclNode::Closure(_)
             | DeclNode::Quantifier(_) => None,
         }
@@ -832,7 +859,10 @@ impl DeclNode {
             DeclNode::Defs(defs) => &defs[sig].sig,
             DeclNode::Methods(methods) => &methods[sig].sig,
             DeclNode::Closure(closure) => &closure.sig,
-            DeclNode::Class(_) | DeclNode::Alias(_) | DeclNode::Quantifier(_) => {
+            DeclNode::Class(_)
+            | DeclNode::Alias(_)
+            | DeclNode::Family(_)
+            | DeclNode::Quantifier(_) => {
                 unreachable!("only a def, method or closure has a signature")
             }
         }
@@ -908,6 +938,145 @@ impl Report for ImportCycle {
             NoteKind::Info,
             format!("{} re-export each other", self.chain),
         )]
+    }
+}
+
+/// A case's result that doesn't apply the case's own family
+struct CaseResult {
+    span: Span,
+    family: String,
+}
+
+impl Report for CaseResult {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "a case's result must apply its family, `{}`",
+            self.family
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// Two cases of a family that a schema may both fit
+struct OverlappingCases {
+    span: Span,
+    family: String,
+    /// The earlier case, by its number from 1, and where it's written
+    first: (usize, Span),
+    second: usize,
+    /// A key that one case requires and the other may lack, with their numbers
+    hint: Option<(String, usize, usize)>,
+}
+
+impl Report for OverlappingCases {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "cases {} and {} of `{}` overlap",
+            self.first.0, self.second, self.family
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+
+    fn annotations(&self) -> Vec<Annotation> {
+        vec![Annotation {
+            kind: AnnotationKind::Context,
+            unit: None,
+            span: self.first.1,
+            message: format!("case {}", self.first.0),
+        }]
+    }
+
+    fn notes(&self) -> Vec<(NoteKind, String)> {
+        let mut notes = Vec::new();
+        if let Some((key, requires, allows)) = &self.hint {
+            notes.push((
+                NoteKind::Info,
+                format!(
+                    "case {requires} requires `{key}`, which case {allows} may have, so a \
+                     schema with it can fit both"
+                ),
+            ));
+        }
+        notes.push((
+            NoteKind::Help,
+            "cases differ by a key one requires and the other can't have, a count of positional \
+             items, or an item whose types share no value"
+                .to_owned(),
+        ));
+        notes
+    }
+}
+
+/// A case of a family that no schema fits
+struct EmptyCase {
+    span: Span,
+    family: String,
+    /// The case's number, from 1
+    case: usize,
+    /// The key of a required item of it that has no value
+    key: Option<String>,
+}
+
+impl Report for EmptyCase {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "no schema fits case {} of `{}`", self.case, self.family)
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+
+    fn notes(&self) -> Vec<(NoteKind, String)> {
+        let note = match &self.key {
+            Some(key) => format!("nothing is a value of its required item `{key}`"),
+            None => "nothing is a value of one of its required items".to_owned(),
+        };
+        vec![(NoteKind::Info, note)]
+    }
+}
+
+/// A binder of a family that a case's schema names and its result doesn't, so
+/// that nothing relates it to the family's argument
+struct CaseBinder {
+    span: Span,
+    binder: String,
+}
+
+impl Report for CaseBinder {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "the case uses `{}`, which its result doesn't pass on",
+            self.binder
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.span
     }
 }
 

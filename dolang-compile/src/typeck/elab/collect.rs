@@ -825,6 +825,19 @@ impl<'u> Walk<'_, 'u> {
                 let id = self.allocate(kind, Some(alias.ident.span), node, DeclAst::Alias(alias));
                 self.declared.insert(alias.ident.span, (id, 0));
             }
+            Stmt::TypeFamily(family) => {
+                let node = DeclNode::Family(surface::Family {
+                    binders: Vec::new(),
+                    cases: Vec::new(),
+                });
+                let id = self.allocate(
+                    DeclKind::OpaqueAlias,
+                    Some(family.ident.span),
+                    node,
+                    DeclAst::Family(family),
+                );
+                self.declared.insert(family.ident.span, (id, 0));
+            }
             // A def's overloads and implementation are one function
             Stmt::Def(def) => {
                 let (id, sig) = match block.defs.entry(file.str(def.ident.span)) {
@@ -916,7 +929,7 @@ impl<'u> Walk<'_, 'u> {
                 TypeDecl::ItemRenamed { module, item, .. } => {
                     Entry::Target(self.import(file.str(module), file.str(item), None))
                 }
-                TypeDecl::Alias(_) | TypeDecl::Protocol(_) => {
+                TypeDecl::Alias(_) | TypeDecl::Family(_) | TypeDecl::Protocol(_) => {
                     Entry::Target(Target::Local(Referent::Decl(self.declared(decl.name()))))
                 }
             };
@@ -988,7 +1001,7 @@ impl<'u> Walk<'_, 'u> {
         // The names are linked before the surface reads their links
         let group = match role {
             Role::Bound(binder) | Role::Default(binder) => Some((binder.decl, binder.sig)),
-            Role::Alias(decl) => Some((decl, 0)),
+            Role::Alias(decl) | Role::CaseBody(decl) | Role::CaseResult(decl) => Some((decl, 0)),
             Role::Type | Role::Rest | Role::Pattern => self.owner,
         };
         let outer = std::mem::replace(&mut self.group, group);
@@ -1376,6 +1389,55 @@ impl<'u> Walk<'_, 'u> {
                     AliasBody::Opaque(_) => None,
                 };
                 *self.node(id) = DeclNode::Alias(surface::Alias { binders, body });
+                self.sig = outer;
+            }
+            Stmt::TypeFamily(family) => {
+                let id = self.declared(family.ident.span);
+                let outer = self.sig.take();
+                let (group, binders) = self.binders(frame, id, 0, family.binders.as_deref());
+                let mut cases = Vec::new();
+                for case in &family.cases {
+                    let span = case
+                        .result
+                        .as_ref()
+                        .map_or(case.body.span(), |(_, result)| {
+                            case.body.span() | result.span()
+                        });
+                    let span = self.at(case.bar_span | span);
+                    // The case's binders are a group of their own inside the family's
+                    let quantifier = DeclId::from_index(self.decls.len());
+                    self.decls.push(Decl {
+                        unit: self.unit,
+                        kind: DeclKind::Quantifier,
+                        name: None,
+                        // A case has no function of its own to omit a channel
+                        node: DeclNode::Quantifier(Quantifier {
+                            span,
+                            binders: Vec::new(),
+                            written: [true; 2],
+                            interned: Interned::default(),
+                        }),
+                        outer: Some((id, 0)),
+                        ast: None,
+                    });
+                    let written = case.binders.as_ref().map(|(_, binders)| &**binders);
+                    let (inner, surfaces) = self.binders(&group, quantifier, 0, written);
+                    let DeclNode::Quantifier(node) = self.node(quantifier) else {
+                        unreachable!()
+                    };
+                    node.binders = surfaces;
+                    let body = self.ty(&inner, &case.body, Role::CaseBody(quantifier));
+                    let result = case
+                        .result
+                        .as_ref()
+                        .map(|(_, result)| self.ty(&inner, result, Role::CaseResult(quantifier)));
+                    cases.push(surface::Case {
+                        quantifier,
+                        body,
+                        result,
+                    });
+                }
+                *self.node(id) = DeclNode::Family(surface::Family { binders, cases });
                 self.sig = outer;
             }
             Stmt::Def(def) => {
@@ -1883,6 +1945,9 @@ impl<'u> Walk<'_, 'u> {
             Stmt::Class(class) if class.pub_span.is_some() => decl(self, exports, class.ident.span),
             Stmt::TypeAlias(alias) if alias.pub_span.is_some() => {
                 decl(self, exports, alias.ident.span)
+            }
+            Stmt::TypeFamily(family) if family.pub_span.is_some() => {
+                decl(self, exports, family.ident.span)
             }
             Stmt::Let(node) if node.pub_span.is_some() => {
                 let mut value = |ident: &Ident, annot: Option<&Annot>| {

@@ -54,7 +54,7 @@ pub(crate) use types::{Encode as EncodeTypes, Form, Settled, exported};
 const MAGIC: [u8; 8] = *b"\xffdotypel";
 /// The format's version, which changes with any change to the format. It isn't 0,
 /// which the bytes after the magic of an older typelib would read as.
-const VERSION: u16 = 21;
+const VERSION: u16 = 22;
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 struct Header {
@@ -170,10 +170,26 @@ fn validate(shard: &mut Shard<'_>) -> Result<(), &'static str> {
             (DeclKind::Class | DeclKind::Protocol, DeclNode::Class(_)) => true,
             (DeclKind::Alias, DeclNode::Alias(alias)) => alias.body.is_some(),
             (DeclKind::OpaqueAlias, DeclNode::Alias(alias)) => alias.body.is_none(),
+            (DeclKind::OpaqueAlias, DeclNode::Family(family)) => family.cases.iter().all(|case| {
+                // A case's binders are declared for it alone, inside its family
+                decls
+                    .get(case.quantifier.index())
+                    .is_some_and(|quantifier| {
+                        quantifier.kind == DeclKind::Quantifier
+                            && quantifier.outer == Some((DeclId::from_index(index), 0))
+                    })
+            }),
             (DeclKind::Function, DeclNode::Defs(defs)) => !defs.is_empty(),
             (DeclKind::Function, DeclNode::Methods(methods)) => !methods.is_empty(),
+            // Only a case of a family may introduce no binders
             (DeclKind::Quantifier, DeclNode::Quantifier(quantifier)) => {
                 !quantifier.binders.is_empty()
+                    || decl.outer.is_some_and(|(outer, _)| {
+                        matches!(
+                            decls.get(outer.index()).map(|outer| &outer.node),
+                            Some(DeclNode::Family(_))
+                        )
+                    })
             }
             // A closure is never on a module's surface
             _ => false,
@@ -245,6 +261,12 @@ fn validate(shard: &mut Shard<'_>) -> Result<(), &'static str> {
                 }
             }
             DeclNode::Alias(alias) => place(alias.body, Role::Alias(id))?,
+            DeclNode::Family(family) => {
+                for case in &family.cases {
+                    place(Some(case.body), Role::CaseBody(case.quantifier))?;
+                    place(case.result, Role::CaseResult(case.quantifier))?;
+                }
+            }
             DeclNode::Quantifier(_) => {}
             DeclNode::Defs(_) | DeclNode::Methods(_) | DeclNode::Closure(_) => {
                 for sig in 0..sig_count(decl) {
@@ -349,6 +371,7 @@ fn validate(shard: &mut Shard<'_>) -> Result<(), &'static str> {
                 .flat_map(|method| &method.decorators)
                 .collect(),
             DeclNode::Alias(_)
+            | DeclNode::Family(_)
             | DeclNode::Defs(_)
             | DeclNode::Closure(_)
             | DeclNode::Quantifier(_) => Vec::new(),
@@ -401,6 +424,7 @@ fn sig_count(decl: &Decl<'_>) -> usize {
         DeclNode::Methods(methods) => methods.len(),
         DeclNode::Class(_)
         | DeclNode::Alias(_)
+        | DeclNode::Family(_)
         | DeclNode::Closure(_)
         | DeclNode::Quantifier(_) => 1,
     }
@@ -411,6 +435,7 @@ fn binders<'d>(decl: &'d Decl<'_>, sig: usize) -> &'d [Binder] {
     match &decl.node {
         DeclNode::Class(class) => &class.binders,
         DeclNode::Alias(alias) => &alias.binders,
+        DeclNode::Family(family) => &family.binders,
         DeclNode::Defs(defs) => &defs[sig].binders,
         DeclNode::Methods(methods) => &methods[sig].binders,
         DeclNode::Quantifier(quantifier) => &quantifier.binders,

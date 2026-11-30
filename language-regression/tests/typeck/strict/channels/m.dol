@@ -313,9 +313,9 @@ pub def restores[R] block @ (() -> R) -> R
 pub def exact_channels() -> Int
   strand.with_io input: 42 output: "opaque" do
     let input = strand.input()
-    #   ^~~~~: flow std.Int
+    #   ^~~~~: flow 42
     let _output = strand.output()
-    #   ^~~~~~~: flow std.Str
+    #   ^~~~~~~: flow "opaque"
     input
 
 pub def exact_input <Iter[Int] >Sink[Int] -> Int

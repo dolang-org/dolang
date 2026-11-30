@@ -71,6 +71,15 @@ pub enum Signature {
         )]
         ty: Option<String>,
     },
+    /// A schema family. Each case is as written from its `|`, its later lines
+    /// indented as under the family.
+    Family {
+        #[cfg_attr(feature = "serde", serde(rename = "pub"))]
+        is_pub: bool,
+        name: String,
+        binders: Vec<String>,
+        cases: Vec<String>,
+    },
     Param {
         param: Param,
     },
@@ -282,6 +291,16 @@ pub fn signature(unit: &Unit<'_>, id: NodeId) -> Option<Signature> {
                 .first()
                 .zip(node.span())
                 .map(|(&span, decl)| as_written(unit, decl, span)),
+        },
+        Kind::Family { is_pub, .. } => Signature::Family {
+            is_pub,
+            name,
+            binders: binders(),
+            cases: spans(|kind| matches!(kind, Kind::Case { .. }))
+                .iter()
+                .zip(std::iter::repeat(node.span()?))
+                .map(|(&span, decl)| as_written(unit, decl, span))
+                .collect(),
         },
         // A parameter is as written, but for its default
         Kind::PositionalParam { .. }

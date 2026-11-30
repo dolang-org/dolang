@@ -1246,6 +1246,70 @@
     ]
   },
   {
+    "name": "schema family cases",
+    "lines": [
+      "pub @match Spec[T]",
+      "  # A flag.",
+      "  | kind: :FLAG:",
+      "  => Spec[Bool]",
+      "  | @[P]",
+      "    parse: (Str -> P)",
+      "  => Spec[P]",
+      "match value",
+      "  Int(n) => echo $n"
+    ],
+    "checks": [
+      {
+        "line": 1,
+        "text": "match",
+        "scopes": ["keyword.control.dol"],
+        "vim": ["dolFamilyKeyword"]
+      },
+      {
+        "line": 1,
+        "text": "Spec",
+        "scopes": ["entity.name.type.dol"],
+        "vim": ["dolTypeName"]
+      },
+      {
+        "line": 2,
+        "text": "# A flag.",
+        "scopes": ["comment.line.number-sign.dol"],
+        "vim": ["dolComment"]
+      },
+      {
+        "line": 3,
+        "text": "kind",
+        "notScopes": ["storage.type.dol"],
+        "notVim": ["dolTypeName"]
+      },
+      {
+        "line": 4,
+        "text": "Bool",
+        "scopes": ["storage.type.dol"],
+        "vim": ["dolTypeName"]
+      },
+      {
+        "line": 5,
+        "text": "P",
+        "scopes": ["storage.type.dol"],
+        "vim": ["dolTypeName"]
+      },
+      {
+        "line": 6,
+        "text": "Str",
+        "scopes": ["storage.type.dol"],
+        "vim": ["dolTypeName"]
+      },
+      {
+        "line": 8,
+        "text": "value",
+        "notScopes": ["storage.type.dol"],
+        "notVim": ["dolTypeName"]
+      }
+    ]
+  },
+  {
     "name": "type declarations binders and imports",
     "lines": [
       "@def double x@Int -> Int",

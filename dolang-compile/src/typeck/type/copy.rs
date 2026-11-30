@@ -14,8 +14,8 @@ use std::{convert::Infallible, sync::Arc};
 use rustc_hash::FxHashMap;
 
 use super::{
-    Argument, BinderSource, Binding, Database, DeclId, DeclSource, Declaration, Intrinsic, Literal,
-    Member, MemberKey, Phase, Shared, Supertype, SymbolId, Type, TypeId,
+    Argument, BinderSource, Binding, Case, Database, DeclId, DeclSource, Declaration, Intrinsic,
+    Literal, Member, MemberKey, Phase, Shared, Supertype, SymbolId, Type, TypeId,
 };
 
 /// What copies into one database copied of the root base their sources are forks
@@ -320,6 +320,20 @@ impl Copier<'_> {
                 (key, member)
             })
             .collect();
+        let cases = declaration
+            .cases
+            .iter()
+            .map(|case| Case {
+                body: self.copy(case.body),
+                result: self.copy(case.result),
+                discriminants: {
+                    let mut copied: Vec<_> =
+                        case.discriminants.iter().map(|&ty| self.copy(ty)).collect();
+                    copied.sort_unstable();
+                    copied.into()
+                },
+            })
+            .collect();
         let ty = self.copy(declaration.ty);
         self.into.populate(
             copy,
@@ -329,6 +343,7 @@ impl Copier<'_> {
                 binders,
                 supertypes,
                 members,
+                cases,
             },
         );
         let overloads = from.overloads(decl);

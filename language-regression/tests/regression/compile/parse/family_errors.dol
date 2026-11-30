@@ -1,0 +1,89 @@
+@match
+echo after
+# error: got <new statement>, expected: <whitespace>
+#   --> family_errors.dol:LL:LL
+#    |
+# LL |   @match
+#    |  _______^
+# LL | | echo after
+#    | |_^
+
+@match Missing
+echo after
+# error: expected an indented block of `|` cases
+#   --> family_errors.dol:LL:LL
+#    |
+# LL |   @match Missing
+#    |  _______________^
+# LL | | echo after
+#    | |_^
+
+@match NoCases[T]
+  kind: :A:
+# error: expected `|` case
+#   --> family_errors.dol:LL:LL
+#    |
+# LL |   kind: :A:
+#    |   ^^^^
+
+@match Default[T]
+  | @[P = Str] value: P
+# error: a case's binder can't have a default
+#   --> family_errors.dol:LL:LL
+#    |
+# LL |   | @[P = Str] value: P
+#    |         ^^^^^
+
+@match NoBracket[T]
+  | @ value: T
+# error: expected `[` after `@` in a case
+#   --> family_errors.dol:LL:LL
+#    |
+# LL |   | @ value: T
+#    |      ^
+
+@match Packed[T]
+  | a: T b: T
+# error: expected end of item
+#   --> family_errors.dol:LL:LL
+#    |
+# LL |   | a: T b: T
+#    |          ^
+
+@match NoResult[T]
+  | a: T
+  =>
+
+@match Trailing[T]
+  # error: got <unindent>, expected: <whitespace>
+  #   --> family_errors.dol:LL:LL
+  #    |
+  # LL |     =>
+  #    |  _____^
+  # LL | |
+  # LL | | @match Trailing[T]
+  #    | |_^
+  | a: T
+  => Trailing[T] extra
+# error: expected end of item
+#   --> family_errors.dol:LL:LL
+#    |
+# LL |   => Trailing[T] extra
+#    |                  ^^^^^
+
+@match Inline[T]
+  | a: T => Inline[T]
+# error: expected end of item
+#   --> family_errors.dol:LL:LL
+#    |
+# LL |   | a: T => Inline[T]
+#    |          ^^
+
+class Holder
+  @match Inner[T]
+    # error: expected checker-only declaration keyword after `@`
+    #   --> family_errors.dol:LL:LL
+    #    |
+    # LL |   @match Inner[T]
+    #    |    ^^^^^
+    | a: T

@@ -3014,6 +3014,12 @@ impl<'a, 'c> Scope<'a, 'c> {
                 }
                 Ok(false)
             }
+            Stmt::TypeFamily(node) => {
+                if want_result {
+                    self.lower_load_nil(node.span());
+                }
+                Ok(false)
+            }
         }
     }
 

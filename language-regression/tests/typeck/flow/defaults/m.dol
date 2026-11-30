@@ -28,7 +28,7 @@ pub def symbol :mode @ Str = :auto:
 pub def lambda()
   apply 1 do |x = "a"|
     let _ = x
-    #       ^: flow "a" | std.Int
+    #       ^: flow "a" | 1
     nil
 
 pub def pattern xs @ Array[Int]

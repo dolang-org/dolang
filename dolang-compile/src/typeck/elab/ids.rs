@@ -306,6 +306,14 @@ impl Visit for DeclNode {
                 alias.binders.visit(ids);
                 alias.body.visit(ids);
             }
+            DeclNode::Family(family) => {
+                family.binders.visit(ids);
+                for case in &mut family.cases {
+                    case.quantifier.visit(ids);
+                    case.body.visit(ids);
+                    case.result.visit(ids);
+                }
+            }
             DeclNode::Defs(defs) => {
                 for def in defs {
                     def.name.visit(ids);
@@ -395,7 +403,7 @@ impl Visit for Site {
         self.ty.visit(ids);
         match &mut self.role {
             Role::Bound(binder) | Role::Default(binder) => binder.visit(ids),
-            Role::Alias(decl) => decl.visit(ids),
+            Role::Alias(decl) | Role::CaseBody(decl) | Role::CaseResult(decl) => decl.visit(ids),
             Role::Type | Role::Rest | Role::Pattern => {}
         }
         self.ambient.visit(ids);

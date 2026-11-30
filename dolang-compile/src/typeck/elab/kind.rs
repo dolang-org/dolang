@@ -12,10 +12,12 @@ use std::mem;
 use rustc_hash::FxHashMap;
 
 use super::{
-    BinderRef, Designated, Head, KindMismatch, KindOf, NestedPattern, NotAType, NotGeneric,
-    PatternWithoutPack, Referent, Role, SchemaUse, ShorthandItem, Site, Tables, TooManyTypeArgs,
-    UnfilledSchema, UnknownTypeKeyword,
-    surface::{Binder, BinderKind, Ref, Super, Symbol, TypeExpr, TypeKey, TypeParam, TypeQuant},
+    BinderRef, CaseBinder, CaseResult, Designated, Head, KindMismatch, KindOf, NestedPattern,
+    NotAType, NotGeneric, PatternWithoutPack, Referent, Role, SchemaUse, ShorthandItem, Site,
+    Tables, TooManyTypeArgs, UnfilledSchema, UnknownTypeKeyword,
+    surface::{
+        Binder, BinderKind, Case, Ref, Super, Symbol, TypeExpr, TypeKey, TypeParam, TypeQuant,
+    },
 };
 use crate::{
     RestKind,
@@ -55,6 +57,8 @@ pub(crate) fn kinds(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
                         ),
                         _,
                     )) => Kind::Schema,
+                    // A schema family is the schemas of its cases
+                    _ if matches!(tables.decl(decl).node, DeclNode::Family(_)) => Kind::Schema,
                     _ => Kind::Type,
                 };
                 infer.var(Var::Alias(decl), Some(kind))
@@ -121,11 +125,19 @@ pub(crate) fn kinds(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
     }
     for id in check.tables.decl_ids() {
         let decl = check.tables.decl(id);
-        if let DeclNode::Class(class) = &decl.node {
-            check.unit = decl.unit;
-            for super_ref in &class.supers {
-                check.supertype(super_ref);
+        check.unit = decl.unit;
+        match &decl.node {
+            DeclNode::Class(class) => {
+                for super_ref in &class.supers {
+                    check.supertype(super_ref);
+                }
             }
+            DeclNode::Family(family) => {
+                for case in &family.cases {
+                    check.case(id, case);
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -285,7 +297,9 @@ impl<'t> Check<'_, 't, '_> {
         self.unit = site.unit;
         match site.role {
             Role::Type => self.check(&site.ty, Some(Kind::Type)),
-            Role::Rest | Role::Alias(_) => self.check(&site.ty, None),
+            // A case's result is checked to apply its family, which is a schema
+            Role::Rest | Role::Alias(_) | Role::CaseResult(_) => self.check(&site.ty, None),
+            Role::CaseBody(_) => self.check(&site.ty, Some(Kind::Schema)),
             Role::Pattern => {
                 if self.leaves(|check| check.check(&site.ty, Some(Kind::Type))) == 0 {
                     self.diag(PatternWithoutPack(site.ty.span()));
@@ -304,6 +318,56 @@ impl<'t> Check<'_, 't, '_> {
                     ),
                 };
                 self.check(&site.ty, expected)
+            }
+        }
+    }
+
+    /// Check that a case's result applies its family, and passes on each of the
+    /// family's binders the case's schema names.
+    fn case(&mut self, family: DeclId, case: &'t Case) {
+        let tables = self.tables;
+        let Some(result) = case.result else { return };
+        let result = tables.site_ty(result);
+        let head = match result.ungrouped() {
+            TypeExpr::App { base, .. } => base.ungrouped(),
+            other => other,
+        };
+        match head {
+            TypeExpr::Name(head) if tables.linked(head.link) == Some(&Referent::Decl(family)) => {}
+            // An erroneous name is already diagnosed
+            TypeExpr::Error { .. } => return,
+            TypeExpr::Name(head) if tables.linked(head.link) == Some(&Referent::Error) => return,
+            _ => {
+                let name = tables.decl(family).name.expect("a family is named");
+                return self.diag(CaseResult {
+                    span: result.span(),
+                    family: tables.name(self.unit, name).to_string(),
+                });
+            }
+        }
+        let own = |ty: &TypeExpr| match ty {
+            TypeExpr::Name(head) => match tables.linked(head.link) {
+                Some(&Referent::Binder(binder)) if binder.decl == family => {
+                    Some((binder.slot, head.span))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let mut passed = Vec::new();
+        result.each_node(&mut |ty| passed.extend(own(ty).map(|(slot, _)| slot)));
+        let mut used = Vec::new();
+        tables
+            .site_ty(case.body)
+            .each_node(&mut |ty| used.extend(own(ty)));
+        for (slot, span) in used {
+            if !passed.contains(&slot) {
+                let name = tables.binders(family, 0)[slot].name;
+                self.diag(CaseBinder {
+                    span,
+                    binder: tables.name(self.unit, name).to_string(),
+                });
+                passed.push(slot);
             }
         }
     }

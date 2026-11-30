@@ -82,3 +82,14 @@ pub @let Three = $
 
 pub def absorbed ...items @ Three
   absorb ...items
+
+# A schema's own literal takes the first item of its key, so a domain beside it
+# holds the key only past it: the schema fits itself where an argument is still
+# being inferred
+pub def specs[T] _value@T *_specs@BaseDict[{name: Str, ?default: Array[T], *(Sym): Int}]
+  nil
+
+pub def reflexive()
+  specs 1 {name: "a"}
+  specs 1 {name: "a", default: [2], width: 3}
+  nil

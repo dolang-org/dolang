@@ -1,0 +1,32 @@
+# A constant that a case gives through a binder of its own, or a family gives
+# under a positional mapping, stays a constant where nothing fixes it
+
+@check strict
+
+@match Named[N]
+  | @[M]
+    cmd: M
+  => Named[M]
+
+@match Bare[N]
+  | cmd: N
+
+def built[N] _spec @ BaseDict[Named[N]] -> Tuple[N]
+  (nil !@ Tuple[N])
+
+def mapped[*N] *_specs @ ...BaseDict[Bare[N]] -> Tuple[...N]
+  (nil !@ Tuple[...N])
+
+# An array's element is fixed, so the constant decays there
+def fixed[N] _spec @ BaseDict[Named[N]] -> Array[N]
+  (nil !@ Array[N])
+
+pub def run()
+  let one = built {cmd: "x"}
+  let _ @ Tuple["x"] = one
+  let each = mapped {cmd: "x"} {cmd: "y"}
+  let _ @ Tuple["x", "y"] = each
+  let held = fixed {cmd: "x"}
+  let _ = held
+  #       ^~~~: flow std.Array[std.Str]
+  nil

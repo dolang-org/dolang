@@ -15,7 +15,8 @@ pub @let Pair[T] = Tuple[T, T]
 ```
 
 A long alias body can be written in
-[vertical layout](./schemas.md#vertical-layout).
+[vertical layout](./schemas.md#vertical-layout). A
+[schema family](./families.md) names a schema chosen from several cases.
 
 ## Recursive Aliases
 

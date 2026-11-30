@@ -1314,10 +1314,13 @@ impl<'a> Flow<'a, '_> {
                         solver.constrain(bottom, item, Provenance::default());
                     }
                     // An iteratee's results have no alias a later write
-                    // could widen, so they lock nothing in
+                    // could widen, so they lock nothing in. What the blocks
+                    // are passed is rooted as [`passed`] roots it, so each
+                    // default decays as it would there.
+                    let parameters: Vec<Term> = passed.iter().map(|&(_, term)| term).collect();
                     let roots = match self.iteratee {
-                        Some(iteratee) if iteratee == span => Vec::new(),
-                        _ => outputs(&results, &[]),
+                        Some(iteratee) if iteratee == span => outputs(&[], &parameters),
+                        _ => outputs(&results, &parameters),
                     };
                     let roots: Vec<_> = roots
                         .into_iter()
@@ -1354,6 +1357,8 @@ impl<'a> Flow<'a, '_> {
             .iter()
             .map(|&term| run.solver.reify(term).ok())
             .collect();
+        // Whether it's left for a defaulting round
+        let mut left = false;
         let (mut values, decided): (Vec<TypeId>, bool) = match reified {
             Some(values) if !contradicted && !unresolved => (values, true),
             _ if self.defaulting || self.observing() => {
@@ -1425,6 +1430,7 @@ impl<'a> Flow<'a, '_> {
             }
             _ => {
                 self.unsettled.insert((at.block, at.ctx));
+                left = true;
                 (vec![self.db.bottom(); run.results.len()], false)
             }
         };
@@ -1492,9 +1498,22 @@ impl<'a> Flow<'a, '_> {
                 &passed,
                 &pending,
                 output.as_ref(),
+                left,
             );
+            if left && !concluded.complete {
+                self.gaps.insert((at.block, at.ctx));
+            }
+            // A block passed twice in one rule joins what each gives it
+            let mut given: Vec<(VarId, TypeId)> = Vec::new();
             for (var, ty) in concluded.joined {
-                self.join(var, ty);
+                match given.iter_mut().find(|(other, _)| *other == var) {
+                    Some((_, joined)) => *joined = self.lub(*joined, ty),
+                    None => given.push((var, ty)),
+                }
+            }
+            let source = super::Source::Rule(at.block, at.ctx, span);
+            for (var, ty) in given {
+                self.give(var, source, ty);
             }
             for (var, template) in concluded.open {
                 if self.block_output(var) {
@@ -1527,6 +1546,18 @@ impl<'a> Flow<'a, '_> {
         // of it
         let mut found = solver.seeded();
         found.extend(apart);
+        // What derives from a check an argument held back makes of itself is
+        // that check's to report, not also the call's it's passed to
+        let mut held = FxHashSet::default();
+        for outcome in outcomes {
+            if outcome.status == Status::Contradicted
+                && let Some((_, OriginKind::Expression)) = diagnosed(&outcome.provenance)
+                && isolated.contains_key(&root(outcome))
+                && blamed(solver, outcome, apart, isolated).is_some()
+            {
+                held.extend(solver.derived(root(outcome)));
+            }
+        }
         for outcome in outcomes {
             let Some((span, kind)) = diagnosed(&outcome.provenance) else {
                 continue;
@@ -1539,9 +1570,19 @@ impl<'a> Flow<'a, '_> {
                     self.settle_unresolved(unsettled);
                 }
                 (kind, Status::Contradicted) => {
-                    let Some(causes) = blamed(solver, outcome, apart, isolated) else {
+                    let Some(mut causes) = blamed(solver, outcome, apart, isolated) else {
                         continue;
                     };
+                    if let OriginKind::Call { .. } = kind {
+                        let all = causes.len();
+                        causes.retain(|cause| {
+                            let leaf = cause.path.last();
+                            leaf.is_none_or(|node| !held.contains(&node.obligation))
+                        });
+                        if all > 0 && causes.is_empty() {
+                            continue;
+                        }
+                    }
                     let relation = solver.relation(root(outcome));
                     // The callee, or the value that doesn't fit, as what's found
                     // of it if an argument held back in it is left unsolved
@@ -1574,6 +1615,7 @@ impl<'a> Flow<'a, '_> {
                                     continue;
                                 }
                                 let problem = self.call_problem(
+                                    solver,
                                     span,
                                     &cause.path,
                                     cause.contradiction,
@@ -1610,15 +1652,27 @@ impl<'a> Flow<'a, '_> {
                         _ => {
                             let mut notes = Vec::new();
                             for cause in causes.iter() {
-                                if let Some(note) = self.cause(&cause.path, 0, cause.contradiction)
+                                if let Some(note) =
+                                    self.cause(solver, &cause.path, 0, cause.contradiction)
                                     && !notes.contains(&note)
                                 {
                                     notes.push(note);
                                 }
                             }
-                            let expected = relation
-                                .sides()
-                                .and_then(|(_, expected)| solver.reify(expected).ok());
+                            // A family none of whose cases the value fits is
+                            // named alone, as its note names it
+                            let family = causes.iter().find_map(|cause| {
+                                match (cause.contradiction, &cause.path[..]) {
+                                    (Contradiction::NoCase(family), [_]) => Some(family),
+                                    _ => None,
+                                }
+                            });
+                            let expected = match family {
+                                Some(family) => Some(self.db.intern(Type::Decl(family))),
+                                None => relation
+                                    .sides()
+                                    .and_then(|(_, expected)| solver.reify(expected).ok()),
+                            };
                             let (found, expected) = match (actual, expected) {
                                 (Some(found), Some(expected)) => {
                                     let (found, expected) = self.pair(found, expected);
@@ -1659,7 +1713,8 @@ impl<'a> Flow<'a, '_> {
                 .map(|ty| self.overload(solver, overloaded, rejection.index, ty));
             let mut problems = Vec::new();
             for cause in &rejection.contradictions {
-                let problem = self.call_problem(span, &cause.path, cause.contradiction, &overload);
+                let problem =
+                    self.call_problem(solver, span, &cause.path, cause.contradiction, &overload);
                 merge(&mut problems, problem);
             }
             let mut reasons = Vec::new();
@@ -1727,7 +1782,7 @@ impl<'a> Flow<'a, '_> {
                             }
                         })
                 }
-                Relation::Empty(_) => None,
+                Relation::Empty(_) | Relation::Case { .. } => None,
             };
             match problem {
                 Some(problem) => problems.push(problem),
@@ -1874,6 +1929,7 @@ impl<'a> Flow<'a, '_> {
     /// derivations to it
     fn call_problem(
         &self,
+        solver: &Solver<'_>,
         span: Span,
         path: &[Node],
         contradiction: Contradiction,
@@ -1958,7 +2014,10 @@ impl<'a> Flow<'a, '_> {
         };
         // What fails may lie deeper than the argument's own relation, as in a
         // binder's bound its type solves
-        let causes = self.cause(path, root, contradiction).into_iter().collect();
+        let causes = self
+            .cause(solver, path, root, contradiction)
+            .into_iter()
+            .collect();
         // A `do` block's writes its output doesn't fit
         let mut written = Vec::new();
         for node in path {
@@ -1992,6 +2051,7 @@ impl<'a> Flow<'a, '_> {
     /// shown relation itself needs a note only to name an item.
     fn cause(
         &self,
+        solver: &Solver<'_>,
         path: &[Node],
         start: usize,
         contradiction: Contradiction,
@@ -2020,6 +2080,12 @@ impl<'a> Flow<'a, '_> {
             }
         };
         let (leaf_actual, leaf_expected) = sides(end - 1)?;
+        // A family is named alone: which case a schema fits doesn't depend on
+        // the family's arguments, which may not be solved
+        let leaf_expected = match contradiction {
+            Contradiction::NoCase(family) => Some(self.db.intern(Type::Decl(family))),
+            _ => leaf_expected,
+        };
         let (actual, expected) = self.pair(leaf_actual?, leaf_expected?);
         let note = match (contradiction, reversed(end - 1)) {
             (Contradiction::Missing(item), flipped) => {
@@ -2071,11 +2137,15 @@ impl<'a> Flow<'a, '_> {
                     "{expected} requires `{member}` to be {required}, but {actual}'s is {provided}"
                 )
             }
+            (Contradiction::NoCase(_), _) => format!("{actual} fits no case of {expected}"),
             _ if end == start + 1 => return None,
             (_, false) => format!("{actual} does not fit {expected}"),
             (_, true) => format!("{expected} doesn't accept {actual}"),
         };
         let mut notes = vec![note];
+        if let Contradiction::NoCase(family) = contradiction {
+            notes.extend(self.case_notes(solver, path[end - 1].obligation, family));
+        }
         let shown = found_side(start).map(|ty| self.shown(ty));
         let mut last = found_side(end - 1).map(|ty| self.shown(ty));
         for index in (start + 1..end).rev() {
@@ -2083,6 +2153,13 @@ impl<'a> Flow<'a, '_> {
             if let Some(&Derivation::Member { key, .. }) = step(index) {
                 let member = self.db.member_name(key);
                 notes.push(format!("in member `{member}`"));
+                continue;
+            }
+            // What a case builds isn't written where the schema that fits it is
+            if let Some(Derivation::CaseResult) = step(index) {
+                if let Some(built) = found_side(index) {
+                    notes.push(format!("the case it fits gives `{}`", self.shown(built)));
+                }
                 continue;
             }
             if index == end - 1 {
@@ -2115,6 +2192,64 @@ impl<'a> Flow<'a, '_> {
             last = Some(around);
         }
         Some(notes)
+    }
+
+    /// Why each case of a schema family was rejected by a schema none of them
+    /// fits: what tells the case from the others that the schema doesn't fit.
+    /// Cases rejected for the same reasons share a note.
+    fn case_notes(&self, solver: &Solver<'_>, judged: ObligationId, family: DeclId) -> Vec<String> {
+        let mut groups: Vec<(Vec<usize>, Vec<String>)> = Vec::new();
+        let cases = &self.db.declaration(family).cases;
+        for rejection in solver.case_rejections(judged, family).iter() {
+            // A case's schema is shown as it's written where its binders
+            // aren't solved
+            let written = match self.db.ty(cases[rejection.index].body) {
+                Type::Quantified { body, .. } => *body,
+                _ => cases[rejection.index].body,
+            };
+            let mut reasons = Vec::new();
+            for cause in &rejection.contradictions {
+                let mut path = cause.path.to_vec();
+                if let [_, body] = &mut path[..]
+                    && let Some((actual, None)) = body.sides
+                {
+                    body.sides = Some((actual, Some(written)));
+                }
+                let notes = self.cause(solver, &path, 0, cause.contradiction);
+                if let Some(reason) = notes.and_then(|notes| notes.into_iter().next())
+                    && !reasons.contains(&reason)
+                {
+                    reasons.push(reason);
+                }
+            }
+            match groups.iter_mut().find(|(_, other)| *other == reasons) {
+                Some((cases, _)) => cases.push(rejection.index + 1),
+                None => groups.push((vec![rejection.index + 1], reasons)),
+            }
+        }
+        // Nothing is known of why where the schema's items weren't yet
+        if groups.iter().all(|(_, reasons)| reasons.is_empty()) {
+            return Vec::new();
+        }
+        groups
+            .into_iter()
+            .map(|(cases, reasons)| {
+                let cases = match cases[..] {
+                    [case] => format!("case {case}"),
+                    [first, .., last] if last - first + 1 == cases.len() && cases.len() > 2 => {
+                        format!("cases {first} to {last}")
+                    }
+                    _ => {
+                        let cases: Vec<String> = cases.iter().map(usize::to_string).collect();
+                        format!("cases {}", cases.join(", "))
+                    }
+                };
+                match reasons.is_empty() {
+                    true => cases,
+                    false => format!("{cases}: {}", reasons.join("; ")),
+                }
+            })
+            .collect()
     }
 
     /// The item a spread's target refuses, where that's what `contradiction`
@@ -2881,6 +3016,11 @@ impl<'a> Flow<'a, '_> {
         let data = ir.func(func);
         let signature = data.signature.as_ref()?;
         let declared = self.declared[func.index()].clone()?;
+        if !self.observing() {
+            let key = (at.block, at.ctx);
+            self.typed.insert(func, key);
+            self.passes.entry(key).or_default().push(func);
+        }
         // Its output, once its writes infer its items
         let output = signature.output.and_then(|var| {
             let template = self.template(var, at)?;
@@ -3764,6 +3904,11 @@ impl<'a> Flow<'a, '_> {
         let Some(schema) = schema else {
             return false;
         };
+        // A schema family's cases are told apart by what their items are, so a dict
+        // that's to fit one keeps its own
+        if self.db.schema_family(schema).is_some() {
+            return true;
+        }
         let mut found = Vec::new();
         atoms(self.db, schema, Multiplicity::Required, &mut found);
         found.iter().any(|&(multiplicity, atom)| {
@@ -4601,8 +4746,15 @@ fn merge(problems: &mut Vec<Problem>, problem: Problem) {
             .find(|other| matches!(other, Problem::Argument { span: at, .. } if at == span))
     {
         for cause in causes {
-            if !notes.contains(cause) {
-                notes.push(cause.clone());
+            // A cause that says only part of what another does adds nothing, as
+            // when a schema was first found to fit no case of a family before
+            // its items were known
+            if notes.iter().any(|other| other.starts_with(cause)) {
+                continue;
+            }
+            match notes.iter_mut().find(|other| cause.starts_with(other)) {
+                Some(other) => *other = cause.clone(),
+                None => notes.push(cause.clone()),
             }
         }
     } else if !problems.contains(&problem) {
@@ -4631,6 +4783,11 @@ struct Concluded {
     /// What the calls of the block it runs in wrote to each item of its output,
     /// when its writes infer them, with the spans of the calls that wrote it
     written: Vec<(TypeId, Vec<Span>)>,
+    /// Whether, taking each block's result that isn't known yet to be bottom,
+    /// it solves its results and everything it passes with nothing left
+    /// unresolved: it's undecided only for those results. Found only for a
+    /// rule left undecided.
+    complete: bool,
 }
 
 /// What a rule passes the `do` blocks it's given: each variable's solution, once
@@ -4649,13 +4806,15 @@ fn passed(
     passed: &[(VarId, Term)],
     pending: &[Term],
     output: Option<&Shared>,
+    left: bool,
 ) -> Concluded {
     let mut concluded = Concluded {
         joined: Vec::new(),
         open: Vec::new(),
         written: Vec::new(),
+        complete: false,
     };
-    if passed.is_empty() && output.is_none() {
+    if passed.is_empty() && output.is_none() && !(left && !pending.is_empty()) {
         return concluded;
     }
     for &term in pending {
@@ -4665,7 +4824,14 @@ fn passed(
     let mut roots = outputs(results, &parameters);
     let items = output.iter().flat_map(|shared| &shared.items);
     roots.extend(items.clone().map(|&item| (item, Variance::Covariant)));
-    default_all(solver, db, false, Some(&roots));
+    let outcomes = default_all(solver, db, false, Some(&roots));
+    concluded.complete = left
+        && !pending.is_empty()
+        && outcomes
+            .iter()
+            .all(|outcome| outcome.status != Status::Unresolved)
+        && results.iter().all(|&term| solver.reify(term).is_ok())
+        && passed.iter().all(|&(_, term)| solver.reify(term).is_ok());
     for &(var, term) in passed {
         if let Ok(ty) = solver.reify(term) {
             concluded.joined.push((var, ty));
@@ -4711,15 +4877,16 @@ fn passed(
     concluded
 }
 
-/// What a rule produces, for [`Solver::locked`]: its results, and the
-/// parameters of the `do` blocks it passes values, which are inputs of their
-/// function types
+/// What a rule produces, for [`Solver::locked`]: its results, and what it
+/// passes the parameters of the `do` blocks it's given. A parameter joins what
+/// it's passed as a variable joins a result, so a literal locks in only under
+/// a position inside it that isn't covariant.
 fn outputs(results: &[Term], parameters: &[Term]) -> Vec<(Term, Variance)> {
-    let results = results.iter().map(|&term| (term, Variance::Covariant));
-    let parameters = parameters
+    results
         .iter()
-        .map(|&term| (term, Variance::Contravariant));
-    results.chain(parameters).collect()
+        .chain(parameters)
+        .map(|&term| (term, Variance::Covariant))
+        .collect()
 }
 
 /// Solve, defaulting every unsolved variable whose lower bounds are solved, and,
@@ -4805,7 +4972,7 @@ fn default_rounds(
     for _ in 0..64 {
         let unsolved: Vec<_> = solver.unresolved().filter(|&id| keep(solver, id)).collect();
         // Defaults add bounds, so what's locked is found again each round
-        let locked = roots.map(|roots| solver.locked(roots));
+        let locked = roots.map(|roots| solver.locked(roots, open));
         let decays = |id| match &locked {
             Some(Ok(locked)) => locked.contains(&id),
             Some(Err(_)) | None => true,

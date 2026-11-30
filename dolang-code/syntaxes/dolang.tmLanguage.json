@@ -17,6 +17,7 @@
                 { "include": "#lambda" },
                 { "include": "#import_statement" },
                 { "include": "#string" },
+                { "include": "#type_family" },
                 { "include": "#type_alias" },
                 { "include": "#import_types" },
                 { "include": "#declaration" },
@@ -60,6 +61,7 @@
                 { "include": "#lambda" },
                 { "include": "#import_statement" },
                 { "include": "#string" },
+                { "include": "#type_family" },
                 { "include": "#type_alias" },
                 { "include": "#import_types" },
                 { "include": "#declaration" },
@@ -380,7 +382,7 @@
             ]
         },
         "annotation": {
-            "begin": "(@)[ \\t]*(?!def\\b|class\\b|let\\b|import\\b|check\\b)(?=\\S)",
+            "begin": "(@)[ \\t]*(?!def\\b|class\\b|let\\b|match\\b|import\\b|check\\b)(?=\\S)",
             "end": "(?=[\\s,)=\\]}])",
             "name": "meta.type.annotation.dol",
             "patterns": [{ "include": "#type" }],
@@ -394,7 +396,7 @@
             "beginCaptures": { "1": { "name": "keyword.operator.type.dol" } }
         },
         "type_only": {
-            "match": "(@)(def|class|let|import)\\b(?!:)",
+            "match": "(@)(def|class|let|match|import)\\b(?!:)",
             "name": "storage.modifier.type-only.dol"
         },
         "check": {
@@ -486,8 +488,19 @@
                 "3": { "name": "entity.name.type.dol" }
             }
         },
+        "type_family": {
+            "begin": "(@)(match)[ \\t]+([A-Za-z_][A-Za-z0-9_]*)",
+            "end": "^(?=\\S)",
+            "name": "meta.type.family.dol",
+            "patterns": [{ "include": "#type" }],
+            "beginCaptures": {
+                "1": { "name": "storage.modifier.type-only.dol" },
+                "2": { "name": "keyword.control.dol" },
+                "3": { "name": "entity.name.type.dol" }
+            }
+        },
         "import_types": {
-            "match": "^[ \\t]*(?:(-)[ \\t]+)?(@)(?!(?:def|class|let|import|check)\\b)([A-Za-z_][A-Za-z0-9_]*)",
+            "match": "^[ \\t]*(?:(-)[ \\t]+)?(@)(?!(?:def|class|let|match|import|check)\\b)([A-Za-z_][A-Za-z0-9_]*)",
             "name": "meta.type.import.dol",
             "captures": {
                 "1": { "name": "punctuation.definition.list.dol" },

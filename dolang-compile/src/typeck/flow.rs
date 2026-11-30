@@ -603,6 +603,25 @@ struct Blocks {
     widens: BitBox,
 }
 
+/// What gives a `do` block's parameter or channel its type
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    /// The rule at a span, run in a block and context, that the block is
+    /// passed to
+    Rule(BlockId, CtxId, Span),
+    /// Nothing: it's dynamic (see [`Flow::dynamic_signatures`])
+    Dynamic,
+}
+
+/// What a `do` block's parameter or channel has been given (see [`Flow::give`])
+#[derive(Default)]
+struct Given {
+    /// What each source last gave it, with the run of a block that gave it
+    sources: Vec<(Source, u64, TypeId)>,
+    /// How often what it's given has replaced, rather than grown, what it was
+    replaced: u32,
+}
+
 /// A block's state in a context
 struct Entry {
     state: State,
@@ -662,16 +681,29 @@ struct Flow<'a, 'u> {
     unsettled: FxHashSet<(BlockId, CtxId)>,
     /// The blocks whose next run defaults the rules it leaves undecided
     marked: FxHashSet<(BlockId, CtxId)>,
-    /// How many defaulting rounds have left each `do` block for the functions
-    /// it's in (see [`Flow::awaits_signature`])
-    deferred: FxHashMap<FuncId, u32>,
+    /// What each `do` block's parameters and channels have been given
+    given: FxHashMap<VarId, Given>,
+    /// The `do` block each signature variable is a parameter or channel of
+    signatures: FxHashMap<VarId, FuncId>,
+    /// The block a rule last ran in that was passed each `do` block, which
+    /// types it
+    typed: FxHashMap<FuncId, (BlockId, CtxId)>,
+    /// The `do` blocks that the rules of each block's latest run were passed
+    passes: FxHashMap<(BlockId, CtxId), Vec<FuncId>>,
+    /// The blocks whose latest run left a rule undecided for more than the
+    /// results of the `do` blocks it was passed: defaulting it can give those
+    /// blocks more than it has
+    gaps: FxHashSet<(BlockId, CtxId)>,
     /// The `do` blocks whose values have waited for their parameters and
-    /// channels outside a rule that types them (see [`Flow::dynamic_signatures`])
+    /// channels outside a rule that types them: no rule types such a block, so
+    /// nothing else gives them anything
     awaited: FxHashSet<FuncId>,
     /// The rules, by span, a run of which ran out of its budget
     exhausted: FxHashSet<Span>,
     /// Whether the running block defaults the rules it leaves undecided
     defaulting: bool,
+    /// How many blocks have run
+    epoch: u64,
     /// The first call in the running step or terminal that gave bottom, which
     /// ends its path
     diverged: Option<Divergence>,
@@ -731,6 +763,16 @@ impl<'a, 'u> Flow<'a, 'u> {
                 }
             }
         }
+        let signatures = run
+            .funcs
+            .iter()
+            .filter_map(|&id| Some((id, ir.func(id).signature.as_ref()?)))
+            .flat_map(|(id, signature)| {
+                let vars = signature.params.iter().copied();
+                let channels = [signature.input, signature.output];
+                vars.chain(channels).flatten().map(move |var| (var, id))
+            })
+            .collect();
         Self {
             ir,
             layout,
@@ -750,8 +792,13 @@ impl<'a, 'u> Flow<'a, 'u> {
             reversed,
             unsettled: FxHashSet::default(),
             marked: FxHashSet::default(),
-            deferred: FxHashMap::default(),
+            given: FxHashMap::default(),
+            signatures,
+            typed: FxHashMap::default(),
+            passes: FxHashMap::default(),
+            gaps: FxHashSet::default(),
             awaited: FxHashSet::default(),
+            epoch: 0,
             exhausted: FxHashSet::default(),
             defaulting: false,
             diverged: None,
@@ -773,7 +820,6 @@ impl<'a, 'u> Flow<'a, 'u> {
         mut self,
         inherited: FxHashMap<VarId, TypeId>,
     ) -> (Results, FxHashMap<VarId, TypeId>) {
-        let bottom = self.db.bottom();
         // What an importer may assign an exported variable is already joined
         for (_, func) in self.ir.funcs() {
             for &var in &func.vars {
@@ -788,31 +834,8 @@ impl<'a, 'u> Flow<'a, 'u> {
         for (var, ty) in inherited {
             self.accumulator(var).ty = ty;
         }
-        for &id in &self.run.funcs {
-            let func = self.ir.func(id);
-            // A cached capture is loaded before it's read
-            let vars = self.layout.vars[id.index()]
-                .iter()
-                .map(|&var| {
-                    let data = self.ir.var(var);
-                    VarState {
-                        ty: bottom,
-                        may: if data.owner != id || data.flags.contains(VarFlags::BOTTOM) {
-                            May::empty()
-                        } else {
-                            May::UNASSIGNED
-                        },
-                        link: None,
-                    }
-                })
-                .collect();
-            let state = State {
-                vars,
-                stack: Vec::new(),
-                dup: false,
-                groups: vec![Group::default(); func.groups as usize],
-            };
-            self.merge(func.entry, CtxId::ROOT, state);
+        for &id in &self.run.funcs.clone() {
+            self.enter(id);
         }
         self.iterate();
         let mut results = self.final_pass();
@@ -847,7 +870,8 @@ impl<'a, 'u> Flow<'a, 'u> {
             // A `do` block value waiting for its parameters and channels waits on
             // nothing a defaulting round would decide, which could instead see the
             // blocks its call is passed before that call types them
-            if self.dynamic_signatures(true) {
+            let awaited: Vec<FuncId> = self.awaited.iter().copied().collect();
+            if self.dynamic_signatures(&awaited) {
                 continue;
             }
             // Upstream first: in each function, its earliest block with an undecided
@@ -858,55 +882,87 @@ impl<'a, 'u> Flow<'a, 'u> {
                 let entry = earliest.entry(self.ir.block(block).func).or_insert(rank);
                 *entry = (*entry).min(rank);
             }
-            // A `do` block that no call has given anything waits for a function
-            // it's in that defaults this round, whose calls give it: defaulted
-            // first, it would see dynamic parameters and channels. A function
-            // with none of its own in the round isn't left, so a round always
-            // defaults something, and a block that no call gives anything waits
-            // a bounded number of rounds.
-            const WAITS: u32 = 4;
-            let waiting: Vec<FuncId> = earliest
-                .keys()
-                .copied()
-                .filter(|&func| {
-                    self.deferred.get(&func).is_none_or(|&waits| waits < WAITS)
-                        && self.awaits_signature(func)
-                })
-                .filter(|&func| {
-                    let mut outer = self.ir.func(func).parent;
-                    while let Some(parent) = outer {
-                        if earliest.contains_key(&parent) {
-                            return true;
-                        }
-                        outer = self.ir.func(parent).parent;
+            let ir = self.ir;
+            // Whether `func` is `outer` or in it
+            let within = |func: FuncId, outer: FuncId| {
+                let mut next = Some(func);
+                while let Some(id) = next {
+                    if id == outer {
+                        return true;
                     }
-                    false
-                })
+                    next = ir.func(id).parent;
+                }
+                false
+            };
+            // A `do` block waits for what types it. A rule it's passed to that's
+            // undecided for more than its blocks' results defaults first, and
+            // then gives it more. One that nothing has given a parameter or
+            // channel waits while anything outside it is left to default, which
+            // may reach or decide the call it's passed to. So does a block in
+            // one that waits.
+            let waits = |this: &Self, func: FuncId| {
+                let mut next = Some(func);
+                while let Some(id) = next {
+                    let typing = this.typed.get(&id);
+                    if typing.is_some_and(|site| this.gaps.contains(site))
+                        || this.awaits_signature(id)
+                            && earliest.keys().any(|&other| !within(other, id))
+                    {
+                        return true;
+                    }
+                    next = ir.func(id).parent;
+                }
+                false
+            };
+            // Nothing is left to give these `do` block parameters and channels
+            // anything
+            let stranded: Vec<FuncId> = self
+                .run
+                .funcs
+                .iter()
+                .copied()
+                .filter(|&func| self.awaits_signature(func) && !waits(self, func))
                 .collect();
-            for func in waiting {
-                trace!(
-                    "{} waits for what it's passed to",
-                    self.ir.func(func).entry.index()
-                );
-                earliest.remove(&func);
-                *self.deferred.entry(func).or_default() += 1;
+            if self.dynamic_signatures(&stranded) {
+                continue;
             }
             if earliest.is_empty() {
-                // Nothing gave these `do` block parameters and channels anything
-                if self.dynamic_signatures(false) {
-                    continue;
-                }
                 break;
             }
-            let marked: Vec<_> = self
+            let ranked = |this: &Self, &(block, _): &(BlockId, CtxId)| {
+                earliest.get(&ir.block(block).func) == Some(&this.layout.blocks.rank[block.index()])
+            };
+            let candidates: Vec<_> = self
                 .unsettled
                 .iter()
                 .copied()
-                .filter(|&(block, _)| {
-                    earliest.get(&self.ir.block(block).func)
-                        == Some(&self.layout.blocks.rank[block.index()])
+                .filter(|key| ranked(self, key))
+                .collect();
+            let ready: Vec<_> = candidates
+                .iter()
+                .copied()
+                .filter(|&(block, _)| !waits(self, ir.block(block).func))
+                .collect();
+            // A rule undecided only for the results of the blocks it's passed
+            // waits for what those blocks leave undecided, which defaults first:
+            // a result nothing more can give is then one that's never produced
+            let inner = |func: FuncId| {
+                let mut ready = ready.iter();
+                ready.any(|&(block, _)| within(ir.block(block).func, func))
+            };
+            let mut marked: Vec<_> = ready
+                .iter()
+                .copied()
+                .filter(|key| {
+                    let passes = self.passes.get(key);
+                    self.gaps.contains(key)
+                        || !passes.is_some_and(|funcs| funcs.iter().any(|&func| inner(func)))
                 })
                 .collect();
+            // Each waits on another: the round defaults them all
+            if marked.is_empty() {
+                marked = candidates;
+            }
             trace!(
                 "defaulting round: {}",
                 marked
@@ -1591,6 +1647,134 @@ impl<'a, 'u> Flow<'a, 'u> {
         })
     }
 
+    /// Give a `do` block's parameter or channel what `source` concludes for it,
+    /// in place of what it concluded before: a rule passes a block what it
+    /// finds while the block's result isn't known, and again once it is, and
+    /// only the last stands. The variable's type is the join of what each
+    /// source last gave. If that's no longer above what it was, what the block
+    /// found with the earlier type is forgotten, and it runs again from its
+    /// entry. A variable replaced too often joins what it's given from then on,
+    /// which widens.
+    fn give(&mut self, var: VarId, source: Source, ty: TypeId) {
+        /// How often a variable is replaced
+        const REPLACED: u32 = 16;
+        if self.observing() {
+            return;
+        }
+        let epoch = self.epoch;
+        let gas = Gas::default();
+        let solver = self.solver(&gas);
+        let given = self.given.entry(var).or_default();
+        if given.replaced >= REPLACED {
+            return self.join(var, ty);
+        }
+        // What one run of a block gives it more than once, as each alternative
+        // of a callee's union does, is joined
+        match given.sources.iter_mut().find(|(from, ..)| *from == source) {
+            Some((_, at, given)) => {
+                let new = match *at == epoch {
+                    true => solver.lub(*given, ty),
+                    false => ty,
+                };
+                *at = epoch;
+                if *given == new {
+                    return;
+                }
+                *given = new;
+            }
+            None => given.sources.push((source, epoch, ty)),
+        }
+        let bottom = self.db.bottom();
+        let new = given
+            .sources
+            .iter()
+            .fold(bottom, |joined, &(.., ty)| solver.lub(joined, ty));
+        let old = self.accumulator(var).ty;
+        if new == old {
+            return;
+        }
+        let grew = self.below(old, new);
+        let accumulator = self.accumulator(var);
+        accumulator.ty = new;
+        let readers = accumulator.readers.clone();
+        trace!(
+            "{} {}: {}",
+            if grew { "accumulate" } else { "replace" },
+            self.var_name(var),
+            self.show(new)
+        );
+        if !grew {
+            self.given.entry(var).or_default().replaced += 1;
+            if let Some(&block) = self.signatures.get(&var) {
+                self.restart(block);
+            }
+        }
+        for (block, ctx) in readers {
+            self.enqueue(block, ctx);
+        }
+    }
+
+    /// Forget what a function's blocks, and those of the functions in it, have
+    /// found, and run it again from its entry
+    fn restart(&mut self, func: FuncId) {
+        let ir = self.ir;
+        let within = |block: BlockId| {
+            let mut next = Some(ir.block(block).func);
+            while let Some(id) = next {
+                if id == func {
+                    return true;
+                }
+                next = ir.func(id).parent;
+            }
+            false
+        };
+        self.states.retain(|&(block, _), _| !within(block));
+        self.queue.retain(|&(_, block, _)| !within(block));
+        self.unsettled.retain(|&(block, _)| !within(block));
+        self.marked.retain(|&(block, _)| !within(block));
+        self.gaps.retain(|&(block, _)| !within(block));
+        self.passes.retain(|&(block, _), _| !within(block));
+        let funcs: Vec<FuncId> = self
+            .run
+            .funcs
+            .iter()
+            .copied()
+            .filter(|&id| within(ir.func(id).entry))
+            .collect();
+        for id in funcs {
+            self.enter(id);
+        }
+    }
+
+    /// Enter a function with nothing assigned
+    fn enter(&mut self, id: FuncId) {
+        let bottom = self.db.bottom();
+        let func = self.ir.func(id);
+        // A cached capture is loaded before it's read
+        let vars = self.layout.vars[id.index()]
+            .iter()
+            .map(|&var| {
+                let data = self.ir.var(var);
+                VarState {
+                    ty: bottom,
+                    may: if data.owner != id || data.flags.contains(VarFlags::BOTTOM) {
+                        May::empty()
+                    } else {
+                        May::UNASSIGNED
+                    },
+                    link: None,
+                }
+            })
+            .collect();
+        let state = State {
+            vars,
+            stack: Vec::new(),
+            dup: false,
+            groups: vec![Group::default(); func.groups as usize],
+        };
+        self.merge(func.entry, CtxId::ROOT, state);
+    }
+
     /// Whether `func` is a `do` block with a parameter or channel left to the
     /// calls it's passed to that's still bottom, other than an output its writes
     /// infer
@@ -1618,13 +1802,10 @@ impl<'a, 'u> Flow<'a, 'u> {
             })
     }
 
-    /// Make each `do` block parameter and channel that's still bottom dynamic,
-    /// saying whether there was one. In a sound body, each instead takes `Value`,
-    /// as a def's omitted channel is seen there. With `awaited`, only
-    /// those of blocks whose values wait for them: no rule types such a block,
-    /// so nothing else gives them anything, and a call its value is passed to
-    /// can then type the other blocks it's passed.
-    fn dynamic_signatures(&mut self, awaited: bool) -> bool {
+    /// Make each parameter and channel of the given `do` blocks that's still
+    /// bottom dynamic, saying whether there was one. In a sound body, each
+    /// instead takes `Value`, as a def's omitted channel is seen there.
+    fn dynamic_signatures(&mut self, funcs: &[FuncId]) -> bool {
         let bottom = self.db.bottom();
         let unknown = match self.settings().sound_bodies() {
             true => self.db.top(),
@@ -1636,7 +1817,7 @@ impl<'a, 'u> Flow<'a, 'u> {
             .run
             .funcs
             .iter()
-            .filter(|func| !awaited || self.awaited.contains(func))
+            .filter(|func| funcs.contains(func))
             .filter_map(|&id| ir.func(id).signature.as_ref())
             .flat_map(|signature| {
                 signature
@@ -1661,7 +1842,7 @@ impl<'a, 'u> Flow<'a, 'u> {
             .collect();
         for &(var, ty) in &vars {
             trace!("no call gives {}", self.var_name(var));
-            self.join(var, ty);
+            self.give(var, Source::Dynamic, ty);
         }
         !vars.is_empty()
     }
@@ -1683,8 +1864,11 @@ impl<'a, 'u> Flow<'a, 'u> {
         };
         if !self.observing() {
             self.unsettled.remove(&(block, ctx));
+            self.gaps.remove(&(block, ctx));
+            self.passes.remove(&(block, ctx));
         }
         self.defaulting = self.marked.remove(&(block, ctx));
+        self.epoch += 1;
         trace!(
             "run {}{}: {}",
             self.place(block, ctx),

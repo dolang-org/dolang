@@ -288,6 +288,37 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
+    fn local_family_has_its_cases_where_a_type_names_it() {
+        let source = "let w = 0\npub @match Spec[T]\n  | kind: :FLAG:\n  => Spec[Bool]\n  | @[P]\n    parse: (Str -> P)\n  => Spec[P]\ndef take[T] spec @ BaseDict[Spec[T]] -> T\n  ...\n";
+        let analyzed = checked(source);
+        let at = last(source, "Spec") + 1;
+        let hover = analyzed.hover(at, at).unwrap();
+        let [
+            Declaration::Local {
+                signature:
+                    Signature::Family {
+                        is_pub: true,
+                        name,
+                        binders,
+                        cases,
+                    },
+                ..
+            },
+        ] = &hover.declarations[..]
+        else {
+            panic!("{:?}", hover.declarations)
+        };
+        assert_eq!(name, "Spec");
+        assert_eq!(binders, &["T"]);
+        // A case keeps its lines
+        let written = [
+            "| kind: :FLAG:\n  => Spec[Bool]",
+            "| @[P]\n    parse: (Str -> P)\n  => Spec[P]",
+        ];
+        assert_eq!(cases, &written);
+    }
+
+    #[wasm_bindgen_test]
     fn unchecked_source_has_declarations_only() {
         let source = "let count = 1\necho $count";
         let at = last(source, "count");

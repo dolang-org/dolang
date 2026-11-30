@@ -1255,6 +1255,67 @@ def schema_items_and_union_members_carry_the_comment_above_them()
   assert_eq (span_text(unit, settings[1].doc)) "# Settings."
 
 #[test]
+def a_family_exposes_its_cases()
+  let source = r|-
+    # The module.
+
+    # A spec.
+    pub @match Spec[T]
+      # A flag.
+      | kind: :FLAG:
+        # Shown in help.
+        ?help: Str
+      => Spec[Bool]
+      | @[P]
+        parse: (Str -> P)
+      => Spec[P]
+      | name: T
+  let unit = compile.compile "family.dol" $source document: true
+  assert_no_errors $unit
+  let nodes = [...unit.nodes()]
+  let family = (named_node unit nodes compile.Family "Spec")
+  assert $family[1].is_pub
+  assert_eq (span_text(unit, family[1].doc)) "# A spec."
+  let children = [...family[1].children]
+  children.sort key: do |child| child.span
+  assert_type $compile.PosBinder $children[0]
+  let cases = children[1..]
+  assert_eq $cases.len 3
+  for case = cases
+    assert_type $compile.Case $case
+    assert_eq $case.parent $family[0]
+    assert_eq $case.body.parent $case.id
+  # A case spans its bar through its result, and is documented above the bar
+  let flag = "| kind: :FLAG:\n    # Shown in help.\n    ?help: Str\n  => Spec[Bool]"
+  assert_eq (span_text(unit, cases[0].span)) $flag
+  assert_eq (span_text(unit, cases[0].doc)) "# A flag."
+  assert_eq $cases[1].doc nil
+  let help = cases[0].body.items[1]
+  assert_eq (span_text(unit, help.doc)) "# Shown in help."
+  assert_eq (span_text(unit, cases[0].result.span)) "Spec[Bool]"
+  assert_eq $cases[2].result nil
+  # A case's binder is its child, and what the case's types name
+  let binders = [...cases[1].children.filter(do |child| type(child, compile.Binder))]
+  assert_eq $binders.len 1
+  assert_eq (span_text(unit, binders[0].name)) "P"
+  assert_eq $cases[1].result.args[0].ty.target $binders[0].id
+
+#[test]
+def an_unreadable_case_leaves_no_nodes()
+  let source = r|-
+    @match Spec[T]
+      | @[P]
+        size: (P | 1.5)
+      => Spec[P]
+      | name: T
+  let unit = compile.compile "unreadable.dol" $source document: true recover: true
+  let nodes = [...unit.nodes()]
+  let cases = [...nodes.filter(do |pair| type(pair[1], compile.Case))]
+  assert_eq $cases.len 1
+  let binders = [...nodes.filter(do |pair| type(pair[1], compile.Binder))]
+  assert_eq $binders.len 1
+
+#[test]
 def an_unreadable_type_leaves_no_nodes()
   let source = "let x @ (Int | 1.5) = nil\n"
   let unit = compile.compile "unreadable.dol" $source document: true recover: true

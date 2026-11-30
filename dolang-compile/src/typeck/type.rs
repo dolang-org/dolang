@@ -965,6 +965,26 @@ pub(crate) struct Declaration {
     pub(crate) supertypes: alias::Box<[Supertype]>,
     /// A class's or protocol's members, in source order
     pub(crate) members: alias::Box<[(MemberKey, Member)]>,
+    /// A schema family's cases, in source order. A declaration with cases is a
+    /// family: an opaque alias that a schema fits by fitting one of them.
+    pub(crate) cases: alias::Box<[Case]>,
+}
+
+/// A case of a schema family. Both types are quantified over one group, the
+/// family's binders and then the case's own, or are bare when it is empty. The
+/// family's binders are the case's own copies of them: what a schema fits is the
+/// case's result, which the family's arguments are related to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Case {
+    /// The schema the case matches
+    pub(crate) body: TypeId,
+    /// The application of the family the case builds
+    pub(crate) result: TypeId,
+    /// The types of the body's items that tell the case from another of its
+    /// family, as the body writes them, sorted: the other case's items there
+    /// share no value with them. Empty until the family's cases are found
+    /// disjoint (see [`Database::discriminate`]), and where they aren't.
+    pub(crate) discriminants: alias::Box<[TypeId]>,
 }
 
 enum Declarations {
@@ -1795,6 +1815,19 @@ impl Database {
         self.try_declaration(id).expect("unpopulated declaration")
     }
 
+    /// The schema family a type is, or applies
+    pub(crate) fn schema_family(&self, ty: TypeId) -> Option<DeclId> {
+        let decl = match *self.ty(ty) {
+            Type::Decl(decl) => decl,
+            Type::Apply { base, .. } => match *self.ty(base) {
+                Type::Decl(decl) => decl,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        (!self.declaration(decl).cases.is_empty()).then_some(decl)
+    }
+
     /// Whether a class has an instance `(init)`, its own or one it inherits at
     /// runtime. A runtime supertype is a class's value, never an alias.
     pub(crate) fn has_init(&self, class: DeclId) -> bool {
@@ -1902,6 +1935,24 @@ impl Database {
             self.local().pending_kinds.borrow().is_empty(),
             "every kind is known once sealed"
         );
+    }
+
+    /// Record what tells each case of a sealed family from the others, by case
+    pub(crate) fn discriminate(&mut self, family: DeclId, discriminants: Vec<Vec<TypeId>>) {
+        let Declarations::Frozen(declarations) = &mut self.local_mut().declarations else {
+            panic!("declaration database is not sealed");
+        };
+        let cases = &mut declarations[family.index()].cases;
+        assert_eq!(
+            cases.len(),
+            discriminants.len(),
+            "discriminants for each case"
+        );
+        for (case, mut found) in cases.iter_mut().zip(discriminants) {
+            found.sort_unstable();
+            found.dedup();
+            case.discriminants = found.into();
+        }
     }
 
     fn validate_declaration(&self, declaration: &Declaration) {

@@ -144,6 +144,7 @@ fn populate(
             binders,
             supertypes: inherited(supertypes),
             members: Default::default(),
+            cases: Default::default(),
         },
     );
 }

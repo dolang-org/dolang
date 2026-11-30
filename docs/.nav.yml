@@ -39,6 +39,7 @@ nav:
     - types/functions.md
     - types/classes.md
     - types/aliases.md
+    - types/families.md
     - types/checking.md
     - types/strict.md
     - types/standard.md

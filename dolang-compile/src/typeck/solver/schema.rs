@@ -133,7 +133,7 @@ pub(super) struct Shape {
 }
 
 /// The inclusive range of a multiplicity's counts; `None` is unbounded
-fn range(multiplicity: Multiplicity) -> (usize, Option<usize>) {
+pub(super) fn range(multiplicity: Multiplicity) -> (usize, Option<usize>) {
     match multiplicity {
         Multiplicity::Required => (1, Some(1)),
         Multiplicity::Optional => (0, Some(1)),
@@ -229,7 +229,7 @@ impl Solver<'_> {
             return self.rest_shaped(av, xs, bv, shape, expected, obligation);
         }
         let fill = match self.relation(obligation) {
-            Relation::Subtype { fill, .. } => fill,
+            Relation::Subtype { fill, .. } | Relation::Case { fill, .. } => fill,
             Relation::Call(_) | Relation::Empty(_) => Fill::Arguments,
         };
         let mut b = Shape::default();
@@ -2487,7 +2487,7 @@ impl Solver<'_> {
             false
         };
         let fill = match self.relation(obligation) {
-            Relation::Subtype { fill, .. } => fill,
+            Relation::Subtype { fill, .. } | Relation::Case { fill, .. } => fill,
             Relation::Call(_) | Relation::Empty(_) => Fill::Arguments,
         };
         let mut decided = FxHashMap::default();
@@ -2787,6 +2787,15 @@ impl Solver<'_> {
                     continue;
                 }
             };
+            // The actual side's own literals of the key take its first items,
+            // so a domain of that side holds the key only once they're full
+            let mut own = Some(0);
+            for x in xs {
+                if self.literal(x.key)? && self.same(x.key, y.key)? {
+                    let (_, hi) = range(x.multiplicity);
+                    own = own.zip(hi).map(|(a, b)| a + b);
+                }
+            }
             // The actual atoms with items of the key, in order, each with the
             // fewest and most items of the key before it
             let mut contributing = Vec::new();
@@ -2800,7 +2809,12 @@ impl Solver<'_> {
                 if !contributes {
                     continue;
                 }
-                contributing.push((x, low, high));
+                match (is_literal, own) {
+                    (true, _) => contributing.push((x, Some(low), high)),
+                    (false, Some(own)) => contributing.push((x, Some(low.max(own)), high)),
+                    // Never, beside a repeated literal
+                    (false, None) => contributing.push((x, None, high)),
+                }
                 // A domain may or may not hold the key, as many times as its
                 // multiplicity admits
                 let (lo, hi) = match is_literal {
@@ -2831,7 +2845,7 @@ impl Solver<'_> {
             // The literal takes the first items of the key, as many as it admits,
             // and the domains take the rest
             for &(x, before_low, before_high) in &contributing {
-                if max.is_none_or(|max| before_low < max) {
+                if before_low.is_some_and(|low| max.is_none_or(|max| low < max)) {
                     self.derive(obligation, x.value, y.value, Step::Item(x.item));
                 }
                 let (_, hi) = range(x.multiplicity);
@@ -2845,7 +2859,7 @@ impl Solver<'_> {
                         && self.literal(x.key)?
                     {
                         let multiplicity = match max {
-                            Some(max) if before_low >= max => x.multiplicity,
+                            Some(max) if before_low.is_none_or(|low| low >= max) => x.multiplicity,
                             _ if x.multiplicity == Multiplicity::Repeated => x.multiplicity,
                             _ => Multiplicity::Optional,
                         };
@@ -3115,7 +3129,7 @@ impl Solver<'_> {
     }
 
     /// A key's literal type, if it's a literal
-    fn literal_type(&self, key: Term) -> Result<Option<TypeId>, Issue> {
+    pub(super) fn literal_type(&self, key: Term) -> Result<Option<TypeId>, Issue> {
         Ok(match self.head(key)? {
             Head::Structural(view) if matches!(self.db.ty(view.ty), Type::Literal(_)) => {
                 Some(view.ty)
@@ -3129,7 +3143,7 @@ impl Solver<'_> {
     }
 
     /// Whether a key domain admits a literal key, decided without adding bounds
-    fn admits(&self, domain: Term, literal: Term) -> Result<bool, Issue> {
+    pub(super) fn admits(&self, domain: Term, literal: Term) -> Result<bool, Issue> {
         match self.probe(self.reify(literal)?, self.reify(domain)?)? {
             Status::Proven => Ok(true),
             Status::Contradicted => Ok(false),

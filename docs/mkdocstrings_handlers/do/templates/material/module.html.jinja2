@@ -4,6 +4,7 @@
 
 {% set classes = [] %}
 {% set aliases = [] %}
+{% set families = [] %}
 {% set functions = [] %}
 {% set values = [] %}
 {% for entity in entities %}
@@ -11,6 +12,8 @@
     {% set _ = classes.append(entity) %}
   {% elif entity.kind == "alias" and (entity.pub or show_private) %}
     {% set _ = aliases.append(entity) %}
+  {% elif entity.kind == "family" and (entity.pub or show_private) %}
+    {% set _ = families.append(entity) %}
   {% elif entity.kind == "function" and (entity.pub or show_private) %}
     {% set _ = functions.append(entity) %}
   {% elif entity.kind == "value" and (entity.pub or show_private) %}
@@ -28,7 +31,7 @@
 {{ entity.doc | convert_markdown(0, "") }}
 {% endif %}
 
-{% if classes or aliases %}
+{% if classes or aliases or families %}
 {{ "Types" | heading(heading_level, skip_inventory=true, id="types") }}
 <table>
 <thead><tr><th>Type</th><th>Description</th></tr></thead>
@@ -46,7 +49,7 @@
   <td>{{ cls.doc_summary | convert_markdown(heading_level, cls.name, strip_paragraph=true) }}</td>
 </tr>
 {% endfor %}
-{% for alias in aliases %}
+{% for alias in aliases + families %}
 <tr>
   <td><autoref identifier="{{ alias._identifier }}"><code>{{ alias.declaration_name }}</code></autoref></td>
   <td>{{ alias.doc_summary | convert_markdown(heading_level, alias.name, strip_paragraph=true) }}</td>
@@ -87,6 +90,18 @@
 {% endfor %}
 </tbody>
 </table>
+{% endif %}
+{% endfor %}
+
+{% for family in families %}
+{% set base_id = family._identifier %}
+{% set content %}<code>{{ family.declaration_name }}</code>{% endset %}
+{{ content | trim | heading(heading_level + 1, role="class", id=base_id, toc_label=family.declaration_name) }}
+{# A case has a result as well as items, so the cases are shown as declared
+   rather than in a table. #}
+<pre class="do-alias"><code>{{ family.family_declaration | safe }}</code></pre>
+{% if family.doc %}
+{{ family.doc | convert_markdown(heading_level + 1, base_id) }}
 {% endif %}
 {% endfor %}
 

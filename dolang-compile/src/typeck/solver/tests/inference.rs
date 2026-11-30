@@ -744,13 +744,15 @@ fn locked_variables_are_those_a_literal_would_fix() {
     s.constrain(s.closed(one), apart, Provenance::default());
     vars.push((variable_id(apart), false));
     s.solve();
-    let locked = s.locked(&[(result, Variance::Covariant)]).unwrap();
+    let locked = s.locked(&[(result, Variance::Covariant)], false).unwrap();
     assert!(!locked.contains(&variable_id(result)));
     for (index, &(v, expected)) in vars.iter().enumerate() {
         assert_eq!(locked.contains(&v), expected, "case {index}");
     }
     // A root taken as an input is locked itself
-    let locked = s.locked(&[(result, Variance::Contravariant)]).unwrap();
+    let locked = s
+        .locked(&[(result, Variance::Contravariant)], false)
+        .unwrap();
     assert!(locked.contains(&variable_id(result)));
 }
 

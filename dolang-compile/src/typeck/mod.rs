@@ -338,6 +338,7 @@ impl<'u> Check<'u> {
         elab::specialize(&mut db, &tables, &mut diags);
         let mut recursion = Vec::new();
         let recursion_unresolved = elab::recursion(&mut db, &tables, &mut recursion);
+        elab::families(&mut db, &tables, &mut recursion);
         // Every later pass runs in a fork per unit, so no unit's results depend on
         // what another interned
         let shared = db.share();
@@ -1354,6 +1355,11 @@ impl Checked {
                 if let r#type::Member::Field { ty, .. } = member {
                     relate(&mut solver, *ty, &kinds);
                 }
+            }
+            // A case is closed over its family's binders and its own
+            for case in declaration.cases.iter() {
+                relate(&mut solver, case.body, &[]);
+                relate(&mut solver, case.result, &[]);
             }
         }
         for (ty, kinds) in &self.site_kinds {

@@ -299,6 +299,68 @@ impl<'t> Collect<'t, '_> {
                     self.site(body, Use::CO);
                 }
             }
+            // A slot varies as the binders its result names are used in the case's
+            // body, whatever their position in the result: a schema fits the family
+            // only through a case, so any variance is sound, and this is the one that
+            // follows the body. A case's uses are its own, of the family's binders too.
+            DeclNode::Family(family) => {
+                let slot = |slot| {
+                    (
+                        id,
+                        BinderRef {
+                            decl: id,
+                            sig: 0,
+                            slot,
+                        },
+                    )
+                };
+                for case in &family.cases {
+                    self.decl = case.quantifier;
+                    self.site(case.body, Use::CO);
+                    let Some(result) = case.result else {
+                        for index in 0..tables.binders(id, 0).len() {
+                            let (_, binder) = slot(index);
+                            self.constraints
+                                .push((slot(index), Source::Join((case.quantifier, binder))));
+                        }
+                        continue;
+                    };
+                    let TypeExpr::App { base, args, .. } = tables.site_ty(result).ungrouped()
+                    else {
+                        continue;
+                    };
+                    if !matches!(base.ungrouped(), TypeExpr::Name(head)
+                        if self.referent(head) == Some(&Referent::Decl(id)))
+                    {
+                        continue;
+                    }
+                    let fills = tables.fill(self.unit, id, args);
+                    for (arg, fill) in args.iter().zip(fills) {
+                        let (Fill::Binder(index) | Fill::Item(index) | Fill::Expand(Some(index))) =
+                            fill
+                        else {
+                            continue;
+                        };
+                        // The binders the argument names are those it records uses of
+                        let start = self.constraints.len();
+                        self.items(std::slice::from_ref(arg), Use::CO);
+                        let named: Vec<_> = self
+                            .constraints
+                            .drain(start..)
+                            .map(|((_, binder), _)| binder)
+                            .collect();
+                        if named.is_empty() {
+                            self.constraints
+                                .push((slot(index), Source::Path(Use::CO, Vec::new())));
+                        }
+                        for binder in named {
+                            self.constraints
+                                .push((slot(index), Source::Join((case.quantifier, binder))));
+                        }
+                    }
+                }
+                self.decl = id;
+            }
             DeclNode::Defs(_) | DeclNode::Methods(_) => {
                 for sig in 0..tables.sig_count(id) {
                     self.sig(id, sig);

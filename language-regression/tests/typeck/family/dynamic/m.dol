@@ -1,0 +1,25 @@
+# A schema with a dynamic discriminant may fit any case, so what the family is
+# applied to isn't known
+
+pub @match SpecSchema[T]
+  | kind: :FLAG:
+  => SpecSchema[Bool]
+  | kind: :OPT:
+  => SpecSchema[Str]
+
+pub def parse[*K @ Sym, *T] **_params @ {...(K): BaseDict[SpecSchema[T]]} -> Struct[...(K): T]
+  (nil !@ Struct[...(K): T])
+
+pub def run kind
+  let r = parse
+    v:
+      kind: $kind
+    w:
+      kind: :FLAG:
+  let v1 = r.v
+  let _ = v1
+  #       ^~: flow Unknown
+  let v2 = r.w
+  let _ = v2
+  #       ^~: flow std.Bool
+  nil

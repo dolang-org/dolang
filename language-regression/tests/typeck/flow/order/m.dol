@@ -1,0 +1,100 @@
+# A call and the `do` blocks it runs wait on each other where a block's
+# parameter holds what the blocks' results give. Each block is typed with what
+# the call concludes last, whichever order their results arrive in, so its
+# parameter fits the one type an annotation gives it.
+
+@check strict
+
+# Invariant in `R`
+pub class Box[S, R]
+  pub field held @ (R | nil) = nil
+  pub field spec @ (S | nil) = nil
+
+  pub def noop _self
+    nil
+
+# `D` has no lower bound in a call that passes `nil` for `d`, so it waits for
+# its default
+pub def both[R, D = Never]
+  _d @ (Array[D] | nil)
+  _a @ ((Box[Int, R]) -> R)
+  _b @ ((Box[Str | D, R]) -> R)
+do -> R
+  (nil !@ R)
+
+pub def late()
+  let total = both nil
+    do |p|
+      p.noop()
+      let _ @ Box[Int, Int | nil] = p
+      nil
+    do |p|
+      p.noop()
+      let _ @ Box[Str, Int | nil] = p
+      2
+  let _ = total
+  #       ^~~~~: flow std.Int | std.Nil
+
+pub def one[R] _f @ ((Box[Int, R]) -> R) -> R
+  (nil !@ R)
+
+# A literal a block gives doesn't stay in an invariant position
+pub def literal()
+  let r = one do |p|
+    p.noop()
+    let _ @ Box[Int, Int] = p
+    2
+  let _ = r
+  #       ^: flow std.Int
+
+pub class Args[S @ {...}, R]
+  pub field held @ (R | nil) = nil
+  pub field spec @ (Spread[S] | nil) = nil
+
+  pub def noop _self
+    nil
+
+pub @match Spec[T]
+  | kind: :FLAG:
+  => Spec[Bool]
+  | @[D]
+    kind: :OPT:
+    ?default: D
+  => Spec[Str | D]
+
+pub @match Cmd[R]
+  | @[*K @ Sym, *T]
+    cmd: Str
+    *(Mixed[Cmd[R]] | ((Args[{...(K): T}, R]) -> R))
+    ...(K): BaseDict[Spec[T]]
+
+pub def run[R] *_items @ Mixed[Cmd[R]] -> R
+  (nil !@ R)
+
+# Three levels, each handler's result differing; the specs of `b` and `c` leave
+# `D` to its default
+pub def nested()
+  let total = run
+    - cmd: a
+      x:
+        kind: :FLAG:
+      - cmd: b
+        y:
+          kind: :OPT:
+        - cmd: c
+          z:
+            kind: :OPT:
+          do |p|
+            p.noop()
+            let _ @ Args[{z: Str}, Int | Str | nil] = p
+            "deep"
+        do |p|
+          p.noop()
+          let _ @ Args[{y: Str}, Int | Str | nil] = p
+          2
+      do |p|
+        p.noop()
+        let _ @ Args[{x: Bool}, Int | Str | nil] = p
+        nil
+  let _ = total
+  #       ^~~~~: flow std.Int | std.Nil | std.Str

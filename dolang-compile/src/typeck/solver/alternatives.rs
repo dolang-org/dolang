@@ -156,7 +156,7 @@ impl<'db> Solver<'db> {
     /// parent's does
     fn alternative(&self, obligation: ObligationId, actual: Term, expected: Term) -> Relation {
         let fill = match self.relation(obligation) {
-            Relation::Subtype { fill, .. } => fill,
+            Relation::Subtype { fill, .. } | Relation::Case { fill, .. } => fill,
             Relation::Call(_) | Relation::Empty(_) => Fill::Arguments,
         };
         Relation::Subtype {
@@ -166,11 +166,55 @@ impl<'db> Solver<'db> {
         }
     }
 
+    /// Relate `actual` to the case trials chose among the `count` cases of the
+    /// schema family `expected` applies. Until one is chosen, the judgment is
+    /// residual. A trial instantiates its case's binders on its fork, so only the
+    /// chosen case's reach this solver.
+    pub(super) fn choose_case(
+        &self,
+        obligation: ObligationId,
+        actual: Term,
+        expected: Term,
+        family: DeclId,
+    ) -> Result<(), Issue> {
+        let count = self.db.declaration(family).cases.len();
+        let fill = match self.relation(obligation) {
+            Relation::Subtype { fill, .. } | Relation::Case { fill, .. } => fill,
+            Relation::Call(_) | Relation::Empty(_) => Fill::Arguments,
+        };
+        let judgments = (0..count)
+            .map(|index| Relation::Case {
+                actual,
+                expected,
+                index,
+                fill,
+            })
+            .collect();
+        let none = Issue::Contradiction(Contradiction::NoCase(family));
+        self.choose_judgment(obligation, judgments, None, Step::Case, none)
+    }
+
     /// What trials found of each alternative of a judgment none of whose
     /// alternatives is possible
     pub(crate) fn rejections(&self, obligation: ObligationId) -> alias::Box<[Rejection]> {
         self.alternative_record(obligation, |record| record.rejections.clone())
             .unwrap_or_default()
+    }
+
+    /// What trials found of each case of the schema family `family`, where
+    /// `obligation` is a judgment none of its cases fits: only what tells each
+    /// case from the others, which is what rejects it
+    pub(crate) fn case_rejections(
+        &self,
+        obligation: ObligationId,
+        family: DeclId,
+    ) -> alias::Box<[Rejection]> {
+        let none = Issue::Contradiction(Contradiction::NoCase(family));
+        self.alternative_record(obligation, |record| {
+            (record.none == none).then(|| record.rejections.clone())
+        })
+        .flatten()
+        .unwrap_or_default()
     }
 
     /// The alternatives left possible of a judgment that's ambiguous
@@ -195,7 +239,7 @@ impl<'db> Solver<'db> {
                 .iter()
                 .filter_map(|&index| match record.judgments[index] {
                     Relation::Subtype { actual, .. } => Some((index, actual)),
-                    Relation::Call(_) | Relation::Empty(_) => None,
+                    Relation::Call(_) | Relation::Empty(_) | Relation::Case { .. } => None,
                 })
                 .collect()
         })
@@ -424,6 +468,18 @@ impl<'db> Solver<'db> {
                         Status::Contradicted if fork.expected_only(&outcome) => {
                             possible.push(index)
                         }
+                        // Only what tells a case from the others rejects it: one
+                        // that's meant is chosen, and what else doesn't fit it is
+                        // then found of the judgment itself
+                        Status::Contradicted
+                            if matches!(judgment, Relation::Case { .. })
+                                && !outcome
+                                    .diagnostics
+                                    .iter()
+                                    .any(|diagnostic| fork.discriminates(diagnostic)) =>
+                        {
+                            possible.push(index)
+                        }
                         Status::Contradicted if lenient => {}
                         Status::Contradicted => {
                             // The trial's root is in its judgment's place, as its
@@ -433,6 +489,12 @@ impl<'db> Solver<'db> {
                             outcome.provenance = provenance;
                             let root = fork.roots[outcome.constraint.0].obligation;
                             let overload = fork.reify(fork.relation(root).checked());
+                            // A case is rejected by what tells it from the others
+                            if matches!(judgment, Relation::Case { .. }) {
+                                outcome
+                                    .diagnostics
+                                    .retain(|diagnostic| fork.discriminates(diagnostic));
+                            }
                             rejections.push(Rejection {
                                 index,
                                 overload: overload.ok(),
@@ -458,6 +520,71 @@ impl<'db> Solver<'db> {
             [] => (Verdict::Failed(none), vec![], rejections),
             _ => (Verdict::Ambiguous, possible, vec![]),
         })
+    }
+
+    /// Whether a diagnostic of a case's trial is a contradiction of what tells
+    /// the case from the others: the keys its schema has, and the items its
+    /// family's other cases share no value with (see [`Case::discriminants`]).
+    /// Type arguments and a function's signature tell no cases apart, so a
+    /// contradiction within one of such an item isn't one. What its other
+    /// items are, and the application of its family it builds, are checked of
+    /// the case once it's chosen.
+    fn discriminates(&self, diagnostic: &Diagnostic) -> bool {
+        if !matches!(diagnostic.issue, Issue::Contradiction(_)) {
+            return false;
+        }
+        let discriminants = diagnostic.path.iter().find_map(|&obligation| {
+            let Relation::Case {
+                expected, index, ..
+            } = self.relation(obligation)
+            else {
+                return None;
+            };
+            let Ok(Head::Nominal(family)) = self.head(expected) else {
+                return None;
+            };
+            Some(&self.db.declaration(family.declaration).cases[index].discriminants)
+        });
+        let mut item = false;
+        for pair in diagnostic.path.windows(2) {
+            let step = self
+                .dependencies(pair[0])
+                .into_iter()
+                .find(|dependency| dependency.obligation == pair[1])
+                .map(|dependency| dependency.step);
+            match step {
+                Some(Step::CaseResult) => return false,
+                Some(Step::Key(_)) if !item => return true,
+                Some(Step::Item(_)) if !item => {
+                    let Relation::Subtype { expected, .. } = self.relation(pair[1]) else {
+                        return true;
+                    };
+                    // An included schema is still the case's own
+                    if self.kind(expected) != Kind::Schema {
+                        let written = match expected {
+                            Term::View(view) => Some(view.ty),
+                            _ => None,
+                        };
+                        let found = written
+                            .zip(discriminants)
+                            .is_some_and(|(ty, found)| found.binary_search(&ty).is_ok());
+                        if !found {
+                            return false;
+                        }
+                        item = true;
+                    }
+                }
+                Some(
+                    Step::Argument { .. }
+                    | Step::Parameters
+                    | Step::Return
+                    | Step::Input
+                    | Step::Output,
+                ) if item => return false,
+                _ => {}
+            }
+        }
+        true
     }
 
     /// Whether each of an outcome's contradictions derives from what's

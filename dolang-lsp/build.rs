@@ -523,6 +523,7 @@ fn add_entity(rows: &mut Vec<Row>, module: &str, prefix: &str, entity: &Entity) 
             "method" => "method",
             "field" => "field",
             "alias" => "alias",
+            "family" => "family",
             _ => "value",
         },
         doc: hover_doc(entity.doc.as_deref()),
