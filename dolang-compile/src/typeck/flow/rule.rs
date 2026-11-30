@@ -1314,10 +1314,13 @@ impl<'a> Flow<'a, '_> {
                         solver.constrain(bottom, item, Provenance::default());
                     }
                     // An iteratee's results have no alias a later write
-                    // could widen, so they lock nothing in
+                    // could widen, so they lock nothing in. What the blocks
+                    // are passed is rooted as [`passed`] roots it, so each
+                    // default decays as it would there.
+                    let parameters: Vec<Term> = passed.iter().map(|&(_, term)| term).collect();
                     let roots = match self.iteratee {
-                        Some(iteratee) if iteratee == span => Vec::new(),
-                        _ => outputs(&results, &[]),
+                        Some(iteratee) if iteratee == span => outputs(&[], &parameters),
+                        _ => outputs(&results, &parameters),
                     };
                     let roots: Vec<_> = roots
                         .into_iter()
@@ -1354,6 +1357,8 @@ impl<'a> Flow<'a, '_> {
             .iter()
             .map(|&term| run.solver.reify(term).ok())
             .collect();
+        // Whether it's left for a defaulting round
+        let mut left = false;
         let (mut values, decided): (Vec<TypeId>, bool) = match reified {
             Some(values) if !contradicted && !unresolved => (values, true),
             _ if self.defaulting || self.observing() => {
@@ -1425,6 +1430,7 @@ impl<'a> Flow<'a, '_> {
             }
             _ => {
                 self.unsettled.insert((at.block, at.ctx));
+                left = true;
                 (vec![self.db.bottom(); run.results.len()], false)
             }
         };
@@ -1492,9 +1498,22 @@ impl<'a> Flow<'a, '_> {
                 &passed,
                 &pending,
                 output.as_ref(),
+                left,
             );
+            if left && !concluded.complete {
+                self.gaps.insert((at.block, at.ctx));
+            }
+            // A block passed twice in one rule joins what each gives it
+            let mut given: Vec<(VarId, TypeId)> = Vec::new();
             for (var, ty) in concluded.joined {
-                self.join(var, ty);
+                match given.iter_mut().find(|(other, _)| *other == var) {
+                    Some((_, joined)) => *joined = self.lub(*joined, ty),
+                    None => given.push((var, ty)),
+                }
+            }
+            let source = super::Source::Rule(at.block, at.ctx, span);
+            for (var, ty) in given {
+                self.give(var, source, ty);
             }
             for (var, template) in concluded.open {
                 if self.block_output(var) {
@@ -2997,6 +3016,11 @@ impl<'a> Flow<'a, '_> {
         let data = ir.func(func);
         let signature = data.signature.as_ref()?;
         let declared = self.declared[func.index()].clone()?;
+        if !self.observing() {
+            let key = (at.block, at.ctx);
+            self.typed.insert(func, key);
+            self.passes.entry(key).or_default().push(func);
+        }
         // Its output, once its writes infer its items
         let output = signature.output.and_then(|var| {
             let template = self.template(var, at)?;
@@ -4759,6 +4783,11 @@ struct Concluded {
     /// What the calls of the block it runs in wrote to each item of its output,
     /// when its writes infer them, with the spans of the calls that wrote it
     written: Vec<(TypeId, Vec<Span>)>,
+    /// Whether, taking each block's result that isn't known yet to be bottom,
+    /// it solves its results and everything it passes with nothing left
+    /// unresolved: it's undecided only for those results. Found only for a
+    /// rule left undecided.
+    complete: bool,
 }
 
 /// What a rule passes the `do` blocks it's given: each variable's solution, once
@@ -4777,13 +4806,15 @@ fn passed(
     passed: &[(VarId, Term)],
     pending: &[Term],
     output: Option<&Shared>,
+    left: bool,
 ) -> Concluded {
     let mut concluded = Concluded {
         joined: Vec::new(),
         open: Vec::new(),
         written: Vec::new(),
+        complete: false,
     };
-    if passed.is_empty() && output.is_none() {
+    if passed.is_empty() && output.is_none() && !(left && !pending.is_empty()) {
         return concluded;
     }
     for &term in pending {
@@ -4793,7 +4824,14 @@ fn passed(
     let mut roots = outputs(results, &parameters);
     let items = output.iter().flat_map(|shared| &shared.items);
     roots.extend(items.clone().map(|&item| (item, Variance::Covariant)));
-    default_all(solver, db, false, Some(&roots));
+    let outcomes = default_all(solver, db, false, Some(&roots));
+    concluded.complete = left
+        && !pending.is_empty()
+        && outcomes
+            .iter()
+            .all(|outcome| outcome.status != Status::Unresolved)
+        && results.iter().all(|&term| solver.reify(term).is_ok())
+        && passed.iter().all(|&(_, term)| solver.reify(term).is_ok());
     for &(var, term) in passed {
         if let Ok(ty) = solver.reify(term) {
             concluded.joined.push((var, ty));
@@ -4839,15 +4877,16 @@ fn passed(
     concluded
 }
 
-/// What a rule produces, for [`Solver::locked`]: its results, and the
-/// parameters of the `do` blocks it passes values, which are inputs of their
-/// function types
+/// What a rule produces, for [`Solver::locked`]: its results, and what it
+/// passes the parameters of the `do` blocks it's given. A parameter joins what
+/// it's passed as a variable joins a result, so a literal locks in only under
+/// a position inside it that isn't covariant.
 fn outputs(results: &[Term], parameters: &[Term]) -> Vec<(Term, Variance)> {
-    let results = results.iter().map(|&term| (term, Variance::Covariant));
-    let parameters = parameters
+    results
         .iter()
-        .map(|&term| (term, Variance::Contravariant));
-    results.chain(parameters).collect()
+        .chain(parameters)
+        .map(|&term| (term, Variance::Covariant))
+        .collect()
 }
 
 /// Solve, defaulting every unsolved variable whose lower bounds are solved, and,

@@ -24,7 +24,7 @@ pub def mapped()
 pub def applied()
   apply 1 do |y|
     let _ = y
-    #       ^: flow std.Int
+    #       ^: flow 1
     nil
   keyed each: do |s|
     let _ = s
@@ -34,9 +34,9 @@ pub def applied()
 # A block's result, while unknown, doesn't hold up what the call passes it
 pub def folded()
   let total = fold 0 do |a _b| a
-  #                      ^: flow std.Int
+  #                      ^: flow 0
   let _ = total
-  #       ^~~~~: flow std.Int
+  #       ^~~~~: flow 0
 
 pub def bound()
   let f = do |_x| 1
