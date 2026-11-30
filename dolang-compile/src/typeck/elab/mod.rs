@@ -7,6 +7,7 @@
 mod alias;
 mod capture;
 mod collect;
+mod families;
 mod ids;
 mod interface;
 mod judge;
@@ -50,6 +51,7 @@ pub(crate) use super::report::{Diag, UnitDiag};
 pub(crate) use alias::aliases;
 pub(crate) use capture::captures;
 pub(crate) use collect::{Export, Link, Module, Value, collect, find_export, link};
+pub(crate) use families::families;
 pub(crate) use ids::Ids;
 pub(crate) use judge::Scoped;
 pub(crate) use kind::{Fill, kinds};
@@ -960,6 +962,96 @@ impl Report for CaseResult {
 
     fn span(&self) -> Span {
         self.span
+    }
+}
+
+/// Two cases of a family that a schema may both fit
+struct OverlappingCases {
+    span: Span,
+    family: String,
+    /// The earlier case, by its number from 1, and where it's written
+    first: (usize, Span),
+    second: usize,
+    /// A key that one case requires and the other may lack, with their numbers
+    hint: Option<(String, usize, usize)>,
+}
+
+impl Report for OverlappingCases {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "cases {} and {} of `{}` overlap",
+            self.first.0, self.second, self.family
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+
+    fn annotations(&self) -> Vec<Annotation> {
+        vec![Annotation {
+            kind: AnnotationKind::Context,
+            unit: None,
+            span: self.first.1,
+            message: format!("case {}", self.first.0),
+        }]
+    }
+
+    fn notes(&self) -> Vec<(NoteKind, String)> {
+        let mut notes = Vec::new();
+        if let Some((key, requires, allows)) = &self.hint {
+            notes.push((
+                NoteKind::Info,
+                format!(
+                    "case {requires} requires `{key}`, which case {allows} may have, so a \
+                     schema with it can fit both"
+                ),
+            ));
+        }
+        notes.push((
+            NoteKind::Help,
+            "cases differ by a key one requires and the other can't have, a count of positional \
+             items, or an item whose types share no value"
+                .to_owned(),
+        ));
+        notes
+    }
+}
+
+/// A case of a family that no schema fits
+struct EmptyCase {
+    span: Span,
+    family: String,
+    /// The case's number, from 1
+    case: usize,
+    /// The key of a required item of it that has no value
+    key: Option<String>,
+}
+
+impl Report for EmptyCase {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "no schema fits case {} of `{}`", self.case, self.family)
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+
+    fn notes(&self) -> Vec<(NoteKind, String)> {
+        let note = match &self.key {
+            Some(key) => format!("nothing is a value of its required item `{key}`"),
+            None => "nothing is a value of one of its required items".to_owned(),
+        };
+        vec![(NoteKind::Info, note)]
     }
 }
 

@@ -974,12 +974,17 @@ pub(crate) struct Declaration {
 /// family's binders and then the case's own, or are bare when it is empty. The
 /// family's binders are the case's own copies of them: what a schema fits is the
 /// case's result, which the family's arguments are related to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Case {
     /// The schema the case matches
     pub(crate) body: TypeId,
     /// The application of the family the case builds
     pub(crate) result: TypeId,
+    /// The types of the body's items that tell the case from another of its
+    /// family, as the body writes them, sorted: the other case's items there
+    /// share no value with them. Empty until the family's cases are found
+    /// disjoint (see [`Database::discriminate`]), and where they aren't.
+    pub(crate) discriminants: alias::Box<[TypeId]>,
 }
 
 enum Declarations {
@@ -1930,6 +1935,24 @@ impl Database {
             self.local().pending_kinds.borrow().is_empty(),
             "every kind is known once sealed"
         );
+    }
+
+    /// Record what tells each case of a sealed family from the others, by case
+    pub(crate) fn discriminate(&mut self, family: DeclId, discriminants: Vec<Vec<TypeId>>) {
+        let Declarations::Frozen(declarations) = &mut self.local_mut().declarations else {
+            panic!("declaration database is not sealed");
+        };
+        let cases = &mut declarations[family.index()].cases;
+        assert_eq!(
+            cases.len(),
+            discriminants.len(),
+            "discriminants for each case"
+        );
+        for (case, mut found) in cases.iter_mut().zip(discriminants) {
+            found.sort_unstable();
+            found.dedup();
+            case.discriminants = found.into();
+        }
     }
 
     fn validate_declaration(&self, declaration: &Declaration) {

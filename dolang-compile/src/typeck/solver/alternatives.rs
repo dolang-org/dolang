@@ -523,13 +523,29 @@ impl<'db> Solver<'db> {
     }
 
     /// Whether a diagnostic of a case's trial is a contradiction of what tells
-    /// the case from the others: the keys its schema has, and its items that are
-    /// literals. What its other items are, and the application of its family it
-    /// builds, are checked of the case once it's chosen.
+    /// the case from the others: the keys its schema has, and the items its
+    /// family's other cases share no value with (see [`Case::discriminants`]).
+    /// Type arguments and a function's signature tell no cases apart, so a
+    /// contradiction within one of such an item isn't one. What its other
+    /// items are, and the application of its family it builds, are checked of
+    /// the case once it's chosen.
     fn discriminates(&self, diagnostic: &Diagnostic) -> bool {
         if !matches!(diagnostic.issue, Issue::Contradiction(_)) {
             return false;
         }
+        let discriminants = diagnostic.path.iter().find_map(|&obligation| {
+            let Relation::Case {
+                expected, index, ..
+            } = self.relation(obligation)
+            else {
+                return None;
+            };
+            let Ok(Head::Nominal(family)) = self.head(expected) else {
+                return None;
+            };
+            Some(&self.db.declaration(family.declaration).cases[index].discriminants)
+        });
+        let mut item = false;
         for pair in diagnostic.path.windows(2) {
             let step = self
                 .dependencies(pair[0])
@@ -538,16 +554,33 @@ impl<'db> Solver<'db> {
                 .map(|dependency| dependency.step);
             match step {
                 Some(Step::CaseResult) => return false,
-                Some(Step::Key(_)) => return true,
-                Some(Step::Item(_)) => {
+                Some(Step::Key(_)) if !item => return true,
+                Some(Step::Item(_)) if !item => {
                     let Relation::Subtype { expected, .. } = self.relation(pair[1]) else {
                         return true;
                     };
                     // An included schema is still the case's own
                     if self.kind(expected) != Kind::Schema {
-                        return self.literals_only(expected);
+                        let written = match expected {
+                            Term::View(view) => Some(view.ty),
+                            _ => None,
+                        };
+                        let found = written
+                            .zip(discriminants)
+                            .is_some_and(|(ty, found)| found.binary_search(&ty).is_ok());
+                        if !found {
+                            return false;
+                        }
+                        item = true;
                     }
                 }
+                Some(
+                    Step::Argument { .. }
+                    | Step::Parameters
+                    | Step::Return
+                    | Step::Input
+                    | Step::Output,
+                ) if item => return false,
                 _ => {}
             }
         }

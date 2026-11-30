@@ -12,3 +12,12 @@ pub @let Spec[T] = BaseDict[SpecSchema[T]]
 
 pub def parse[*K @ Sym, *T] **_params @ {...(K): Spec[T]} -> Struct[...(K): T]
   (nil !@ Struct[...(K): T])
+
+pub @match Told[T]
+  | v: Int
+  => Told[Int]
+  | v: Str
+  => Told[Str]
+
+pub def told[T] _d @ Dict[Told[T]] -> T
+  (nil !@ T)

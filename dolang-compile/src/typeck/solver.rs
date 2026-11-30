@@ -4885,6 +4885,7 @@ mod lattice;
 mod member;
 mod narrow;
 mod nest;
+mod overlap;
 mod projection;
 mod reduce;
 mod schema;
@@ -4898,6 +4899,7 @@ pub(crate) use member::{Access, Found, FoundKind, Lookup, Signatures};
 pub(crate) use narrow::Target as NarrowTarget;
 pub(crate) use nest::{Gas, Verdicts};
 use nest::{Nesting, Parent, Revisit};
+pub(crate) use overlap::Hint;
 use projection::{Approximation, Evaluation};
 pub(crate) use unpack::{Bound, PatternShape, Presence, Reason, Unpacked};
 

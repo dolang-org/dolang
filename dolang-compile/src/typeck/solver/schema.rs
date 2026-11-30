@@ -133,7 +133,7 @@ pub(super) struct Shape {
 }
 
 /// The inclusive range of a multiplicity's counts; `None` is unbounded
-fn range(multiplicity: Multiplicity) -> (usize, Option<usize>) {
+pub(super) fn range(multiplicity: Multiplicity) -> (usize, Option<usize>) {
     match multiplicity {
         Multiplicity::Required => (1, Some(1)),
         Multiplicity::Optional => (0, Some(1)),
@@ -3115,7 +3115,7 @@ impl Solver<'_> {
     }
 
     /// A key's literal type, if it's a literal
-    fn literal_type(&self, key: Term) -> Result<Option<TypeId>, Issue> {
+    pub(super) fn literal_type(&self, key: Term) -> Result<Option<TypeId>, Issue> {
         Ok(match self.head(key)? {
             Head::Structural(view) if matches!(self.db.ty(view.ty), Type::Literal(_)) => {
                 Some(view.ty)
@@ -3129,7 +3129,7 @@ impl Solver<'_> {
     }
 
     /// Whether a key domain admits a literal key, decided without adding bounds
-    fn admits(&self, domain: Term, literal: Term) -> Result<bool, Issue> {
+    pub(super) fn admits(&self, domain: Term, literal: Term) -> Result<bool, Issue> {
         match self.probe(self.reify(literal)?, self.reify(domain)?)? {
             Status::Proven => Ok(true),
             Status::Contradicted => Ok(false),

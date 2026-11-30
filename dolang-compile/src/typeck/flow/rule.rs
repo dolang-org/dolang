@@ -2208,6 +2208,10 @@ impl<'a> Flow<'a, '_> {
                 None => groups.push((vec![rejection.index + 1], reasons)),
             }
         }
+        // Nothing is known of why where the schema's items weren't yet
+        if groups.iter().all(|(_, reasons)| reasons.is_empty()) {
+            return Vec::new();
+        }
         groups
             .into_iter()
             .map(|(cases, reasons)| {
@@ -4718,8 +4722,15 @@ fn merge(problems: &mut Vec<Problem>, problem: Problem) {
             .find(|other| matches!(other, Problem::Argument { span: at, .. } if at == span))
     {
         for cause in causes {
-            if !notes.contains(cause) {
-                notes.push(cause.clone());
+            // A cause that says only part of what another does adds nothing, as
+            // when a schema was first found to fit no case of a family before
+            // its items were known
+            if notes.iter().any(|other| other.starts_with(cause)) {
+                continue;
+            }
+            match notes.iter_mut().find(|other| cause.starts_with(other)) {
+                Some(other) => *other = cause.clone(),
+                None => notes.push(cause.clone()),
             }
         }
     } else if !problems.contains(&problem) {

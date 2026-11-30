@@ -1533,7 +1533,7 @@ impl Solver<'_> {
         let Head::Nominal(family) = self.head(expected)? else {
             return Err(Residual::Malformed.into());
         };
-        let case = self.db.declaration(family.declaration).cases[index];
+        let case = &self.db.declaration(family.declaration).cases[index];
         let closed = TypeView {
             ty: case.body,
             environment: EnvironmentId(0),

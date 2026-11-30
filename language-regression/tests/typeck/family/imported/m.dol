@@ -4,6 +4,7 @@
 
 import lib:
   - parse
+  - told
   - @SpecSchema
 
 pub def own[T] spec @ BaseDict[SpecSchema[T]] -> T
@@ -26,4 +27,8 @@ pub def run()
   let v3 = own {kind: :FLAG:}
   let _ = v3
   #       ^~: flow std.Bool
+  # What tells an imported family's cases apart chooses among them
+  let v4 = told {v: "x"}
+  let _ = v4
+  #       ^~: flow std.Str
   nil

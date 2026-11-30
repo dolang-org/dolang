@@ -1384,6 +1384,7 @@ impl<'t, 'u> Populate<'t, 'u> {
         Case {
             body: self.db.merge_groups(&outer, own(body)),
             result: self.db.merge_groups(&outer, own(result)),
+            discriminants: Default::default(),
         }
     }
 

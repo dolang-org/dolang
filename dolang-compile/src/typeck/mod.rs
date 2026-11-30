@@ -338,6 +338,7 @@ impl<'u> Check<'u> {
         elab::specialize(&mut db, &tables, &mut diags);
         let mut recursion = Vec::new();
         let recursion_unresolved = elab::recursion(&mut db, &tables, &mut recursion);
+        elab::families(&mut db, &tables, &mut recursion);
         // Every later pass runs in a fork per unit, so no unit's results depend on
         // what another interned
         let shared = db.share();

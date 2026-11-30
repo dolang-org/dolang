@@ -60,8 +60,7 @@ where a schema does: as a class's schema argument or a binder's bound.
 ```
 
 A schema fits `FieldSchema[T]` if it fits exactly one case, and that case's
-result gives `T`. The items that tell cases apart are usually constants, such
-as `kind:` here, or keys that only one case allows, such as `parse:`.
+result gives `T`. A schema that fits no case does not fit the family.
 
 ```
 def read[*K @ Sym, *T] **fields @ {...(K): Field[T]} -> Struct[...(K): T]
@@ -87,20 +86,45 @@ unconstrained is `Never`, so the absent `default:` of `host` adds nothing to its
 type. The chosen case also gives types to the items being matched: `text` is
 `Str` without an annotation.
 
-A case is chosen by its keys and by its items whose types are literals, such
-as `kind: :OPT:`. The schema's other items are then checked against the chosen
-case, as is the application the case gives against the one expected: `help: 3`
-beside `kind: :FLAG:` is an error in `help`, not a schema without a case.
-
-A schema that fits no case does not fit the family. Write cases so that their
-keys and literal items tell them apart: the checker does not verify this, and
-a schema that fits several cases selects none.
+A case is chosen by its keys and by the items that tell it from another case,
+such as `kind:` here. The schema's other items are then checked against the
+chosen case, as is the application the case gives against the one expected:
+`help: 3` beside `kind: :FLAG:` is an error in `help`, not a schema without a
+case.
 
 The items that choose a case must be known where the schema is matched. Write
 them in the argument itself: a dictionary bound to a variable first has already
 [decayed](./checking.md#literal-decay), so its `kind:` is only a `Sym`. An item
 whose type is unknown may fit any case, and the arguments it would give are
 unknown too.
+
+## Telling Cases Apart
+
+No schema may fit two cases of a family, so a declaration is an error unless
+each two of its cases differ in at least one of these ways:
+
+- One requires a key that the other can't have, as the second case of
+  `FieldSchema` requires `parse:`.
+- They take different numbers of positional items.
+- An item under the same key, or at the same position among the leading
+  required positional items, has types that share no value: different
+  constants, as `kind:` has, or [disjoint](./classes.md#disjoint-classes)
+  classes such as `Int` and `Str`.
+
+Only what a value shows at runtime counts. Function types never differ this
+way, nor do a class's type arguments: an empty array is an `Array[Int]` and an
+`Array[Str]`. A binder stands for any type, so it differs from nothing.
+
+```
+@match Parsed[T]
+  | parse: (Str -> Int)
+  => Parsed[Int]
+  | parse: (Str -> Str)   # error: cases 1 and 2 of `Parsed` overlap
+  => Parsed[Str]
+```
+
+A case that no schema fits, such as one requiring an item of type `Never`, is
+also an error.
 
 ## Family Applications
 

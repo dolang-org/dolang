@@ -326,6 +326,12 @@ impl Copier<'_> {
             .map(|case| Case {
                 body: self.copy(case.body),
                 result: self.copy(case.result),
+                discriminants: {
+                    let mut copied: Vec<_> =
+                        case.discriminants.iter().map(|&ty| self.copy(ty)).collect();
+                    copied.sort_unstable();
+                    copied.into()
+                },
             })
             .collect();
         let ty = self.copy(declaration.ty);

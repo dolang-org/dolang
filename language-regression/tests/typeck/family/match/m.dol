@@ -231,3 +231,120 @@ pub def direct()
   #    = note: case 5: `:BOGUS:` does not fit `:OPT:`
   let _ = x
   nil
+
+# Cases are told apart by any items that share no value, as unrelated classes
+# don't
+pub @match Told[T]
+  | v: Int
+  => Told[Int]
+  | v: Str
+  => Told[Str]
+
+pub def told[T] _d @ Dict[Told[T]] -> T
+  (nil !@ T)
+
+pub def classes()
+  let a = told {v: 1}
+  let _ = a
+  #       ^: flow std.Int
+  let b = told {v: "x"}
+  let _ = b
+  #       ^: flow std.Str
+  let _ = told {v: 3.5}
+  # error: expected `m.Told`, found `{v: std.Float}`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = told {v: 3.5}
+  #    |                ^^^^^^^^
+  #    |
+  #    = note: `{v: std.Float}` fits no case of `m.Told`
+  #    = note: case 1: `std.Float` does not fit `std.Int`
+  #    = note: case 2: `std.Float` does not fit `std.Str`
+  # error: the checker can't verify this
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = told {v: 3.5}
+  #    |           ^^^^^^^^^^^^^
+  #    |
+  #    = note: nothing determines a type here; annotate it
+  nil
+
+# A type argument tells no cases apart, so one that doesn't fit is an error in
+# the case the item's class chooses
+pub @match Elems[T]
+  | v: Array[Int]
+  => Elems[Int]
+  | v: Str
+  => Elems[Str]
+
+pub def elems[T] _d @ Dict[Elems[T]] -> T
+  (nil !@ T)
+
+pub def argument xs@Array[Str]
+  let _ = elems {v: xs}
+  # error: expected `m.Elems[std.Int]`, found `{v: std.Array[std.Str]}`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = elems {v: xs}
+  #    |                 ^^^^^^^
+  #    |
+  #    = note: `std.Str` doesn't accept `std.Int`
+  #    = note: in `std.Array[std.Str]`
+  #    = note: `std.Str` does not fit `std.Int`
+  #    = note: in `std.Array[std.Str]`
+  nil
+
+# An item that tells its case from no other is checked once the case is chosen
+pub @match Single[T]
+  | kind: :A:
+    v: T
+
+pub def single[T] _d @ Dict[Single[T]] -> T
+  (nil !@ T)
+
+pub def literal()
+  let _ = single {kind: :B:, v: 1}
+  # error: expected `m.Single[std.Int]`, found `{kind: :B:, v: 1}`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = single {kind: :B:, v: 1}
+  #    |                  ^^^^^^^^^^^^^^^^^
+  #    |
+  #    = note: `:B:` does not fit `:A:`
+  nil
+
+# Cases that differ in how many positional items they take
+pub @match Lengths[T]
+  | - Int
+  => Lengths[Int]
+  | - Int
+    - T
+
+pub def lengths[T] _t @ Tuple[...Lengths[T]] -> T
+  (nil !@ T)
+
+pub def counted()
+  let a = lengths((1,))
+  let _ = a
+  #       ^: flow std.Int
+  let b = lengths((1, "x"))
+  let _ = b
+  #       ^: flow "x"
+  let _ = lengths((1, 2, 3))
+  # error: `(1, 2, 3)` does not fit this parameter
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = lengths((1, 2, 3))
+  #    |                   ^^^^^^^^^
+  #    |
+  #    = note: `{1, 2, 3}` fits no case of `m.Lengths`
+  #    = note: case 1: `{std.Int}` doesn't admit positional `2`
+  #    = note: case 2: `{std.Int, #0.0}` doesn't admit positional `3`
+  # error: the checker can't verify this
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = lengths((1, 2, 3))
+  #    |           ^^^^^^^^^^^^^^^^^^
+  #    |
+  #    = note: it doesn't handle a type nothing determines
+  nil
