@@ -133,27 +133,21 @@ def parse_help_sets_flag()
   assert $p.help
 
 #[test]
-def parse_subcommand_help_sets_flag()
-  let p = args.parse
-    args: ["build-docs", "--help"]
-    - cmd: build-docs
-      target:
-        kind: :ARG:
-  assert $p.help
-  assert_eq $p.cmd :build_docs:
-  assert $p.sub.help
-
-#[test]
-def parse_help_skips_validation()
-  let p = args.parse
-    args: ["deploy", "--help"]
-    region:
-      kind: :OPT:
-    - cmd: deploy
-      service:
-        kind: :ARG:
-  assert $p.help
-  assert_eq $p.cmd :deploy:
+def run_help_skips_validation()
+  let message = try
+    let _ = args.with
+      args: ["deploy", "--help"]
+      exit: false
+      program: prog
+      region:
+        kind: :OPT:
+      - cmd: deploy
+        service:
+          kind: :ARG:
+    nil
+  catch args.Help: e
+    e.message
+  assert $message.contains("Usage: prog deploy SERVICE")
 
 #[test]
 def run_help_throws_when_exit_false()
@@ -206,23 +200,10 @@ def run_subcommand_help_throws_selected_help_when_exit_false()
   assert_eq $message $expected
 
 #[test]
-def subcommand()
-  let p = args.parse
-    args: ["deploy", "myservice"]
-    - cmd: deploy
-      service:
-        kind: :ARG:
-      do |p|
-        p.service
-  assert_eq $p.cmd :deploy:
-  assert_eq $p.sub.service "myservice"
-  assert_eq $p.sub.parent $p
-  assert_eq $p.handler() "myservice"
-
-#[test]
 def subcommand_divider()
-  let p = args.parse
+  let result = args.with
     args: ["--verbose", "run", "--x", "-h", "y", "--"]
+    exit: false
     verbose:
       kind: :FLAG:
     - cmd: run
@@ -230,24 +211,25 @@ def subcommand_divider()
       rest:
         kind: :ARG:
         collect: true
-  assert $p.verbose
-  assert_eq $p.cmd :run:
-  assert_eq $p.sub.rest ["--x", "-h", "y", "--"]
+      do |p| [p.parent.verbose, p.rest]
+  assert_eq $result [true, ["--x", "-h", "y", "--"]]
 
 #[test]
-def subcommand_hyphen_normalized()
-  let p = args.parse
+def subcommand_name_may_hold_hyphens()
+  let result = args.with
     args: ["build-docs", "api"]
+    exit: false
     - cmd: build-docs
       target:
         kind: :ARG:
-  assert_eq $p.cmd :build_docs:
-  assert_eq $p.sub.target "api"
+      do |p| p.target
+  assert_eq $result "api"
 
 #[test]
 def subcommand_keeps_global_and_nested_names_separate()
-  let p = args.parse
+  let result = args.with
     args: ["--env", "prod", "deploy", "--env", "stage"]
+    exit: false
     env:
       kind: :OPT:
       default: dev
@@ -255,8 +237,8 @@ def subcommand_keeps_global_and_nested_names_separate()
       env:
         kind: :OPT:
         default: local
-  assert_eq $p.env "prod"
-  assert_eq $p.sub.env "stage"
+      do |p| [p.parent.env, p.env]
+  assert_eq $result ["prod", "stage"]
 
 #[test]
 def run_dispatches_selected_subcommand_handler_with_its_arguments()
@@ -312,39 +294,32 @@ def run_missing_command_throws_when_exit_false()
   assert_eq $message "missing command"
 
 #[test]
-def parse_exposes_top_level_handler()
-  let p = args.parse
+def run_calls_top_level_handler()
+  let result = args.with
     args: ["hello"]
+    exit: false
     message:
       kind: :ARG:
     do |p|
+      assert_eq $p.parent nil
       p.message
-  assert_eq $p.handler() "hello"
-
-#[test]
-def nested_subcommand_shape()
-  let p = args.parse
-    args: ["cloud", "deploy", "api"]
-    - cmd: cloud
-      - cmd: deploy
-        service:
-          kind: :ARG:
-  assert_eq $p.cmd :cloud:
-  assert_eq $p.sub.cmd :deploy:
-  assert_eq $p.sub.sub.service "api"
+  assert_eq $result "hello"
 
 #[test]
 def nested_subcommand_help()
-  let p = args.parse
-    args: ["cloud-tools", "deploy-app", "--help"]
-    program: prog
-    - cmd: cloud-tools
-      - cmd: deploy-app
-        service:
-          kind: :ARG:
-  assert_eq $p.cmd :cloud_tools:
-  assert_eq $p.sub.cmd :deploy_app:
-  assert $p.help.contains("Usage: prog cloud-tools deploy-app SERVICE")
+  let message = try
+    let _ = args.with
+      args: ["cloud-tools", "deploy-app", "--help"]
+      exit: false
+      program: prog
+      - cmd: cloud-tools
+        - cmd: deploy-app
+          service:
+            kind: :ARG:
+    nil
+  catch args.Help: e
+    e.message
+  assert $message.contains("Usage: prog cloud-tools deploy-app SERVICE")
 
 #[test]
 def nested_subcommand_handler_reaches_every_ancestor()
@@ -427,19 +402,25 @@ def a_parameter_needs_a_kind()
 #[test]
 def args_hold_only_parameters()
   let p = args.parse
+    args: ["-v"]
+    verbose:
+      kind: :FLAG:
+      short: v
+  assert_eq {...p} {verbose: true}
+  assert_eq $p.help nil
+  assert_eq $p.parent nil
+  assert_throws $std.FieldError do p.deploy
+  let sub = args.with
     args: ["-v", "deploy", "api"]
+    exit: false
     verbose:
       kind: :FLAG:
       short: v
     - cmd: deploy
       service:
         kind: :ARG:
-  assert_eq {...p} {verbose: true}
-  assert_eq {...p.sub} {service: "api"}
-  assert_eq $p.help nil
-  assert_eq $p.sub.sub nil
-  assert_eq $p.sub.cmd nil
-  assert_throws $std.FieldError do p.deploy
+      do |p| {...p}
+  assert_eq $sub {service: "api"}
 
 #[test]
 def env_value_is_read_as_one_given_on_the_command_line()

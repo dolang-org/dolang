@@ -126,9 +126,8 @@ def args_types_parameters_from_their_specs()
       let :file :rest ... = p
       let path @ Path = file
       let numbers @ Array[Int] = rest
-      let cmd @ (Sym | nil) = p.cmd
       let help @ (Str | nil) = p.help
-      echo $verbose $format $output $chosen $include $path $numbers $cmd $help
+      echo $verbose $format $output $chosen $include $path $numbers $help
     assert_eq (check dir "main.dol") ""
 
 #[test]
@@ -229,6 +228,28 @@ def args_rejects_what_its_specs_dont_give()
     let text = check_fails $dir main.dol
     assert (text.contains "`std.Bool` does not fit the annotation `std.Int`")
     assert (text.contains "has no member `missing`")
+  # `parse` takes one level: no subcommands, and nothing to reach one by
+  with_temp_dir do |dir|
+    (dir / "main.dol").write r|
+      @check strict
+      import args
+      let p = args.parse
+        verbose:
+          kind: :FLAG:
+      echo $p.cmd $p.sub $p.handler
+    let text = check_fails $dir main.dol
+    assert (text.contains "has no member `cmd`")
+    assert (text.contains "has no member `sub`")
+    assert (text.contains "has no member `handler`")
+  with_temp_dir do |dir|
+    (dir / "main.dol").write r|
+      @check strict
+      import args
+      let p = args.parse
+        - cmd: deploy
+      echo $p
+    let text = check_fails $dir main.dol
+    assert (text.contains "the callee takes no such argument")
   with_temp_dir do |dir|
     (dir / "main.dol").write r|
       import args
