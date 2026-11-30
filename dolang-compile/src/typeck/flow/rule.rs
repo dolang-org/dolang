@@ -1727,7 +1727,7 @@ impl<'a> Flow<'a, '_> {
                             }
                         })
                 }
-                Relation::Empty(_) => None,
+                Relation::Empty(_) | Relation::Case { .. } => None,
             };
             match problem {
                 Some(problem) => problems.push(problem),
@@ -2071,6 +2071,7 @@ impl<'a> Flow<'a, '_> {
                     "{expected} requires `{member}` to be {required}, but {actual}'s is {provided}"
                 )
             }
+            (Contradiction::NoCase, _) => format!("{actual} fits no case of {expected}"),
             _ if end == start + 1 => return None,
             (_, false) => format!("{actual} does not fit {expected}"),
             (_, true) => format!("{expected} doesn't accept {actual}"),
@@ -3764,6 +3765,11 @@ impl<'a> Flow<'a, '_> {
         let Some(schema) = schema else {
             return false;
         };
+        // A schema family's cases are told apart by what their items are, so a dict
+        // that's to fit one keeps its own
+        if self.db.schema_family(schema).is_some() {
+            return true;
+        }
         let mut found = Vec::new();
         atoms(self.db, schema, Multiplicity::Required, &mut found);
         found.iter().any(|&(multiplicity, atom)| {

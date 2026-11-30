@@ -1,0 +1,29 @@
+# A family, and a function that takes one, work the same from another module
+
+@check strict
+
+import lib:
+  - parse
+  - @SpecSchema
+
+pub def own[T] spec @ BaseDict[SpecSchema[T]] -> T
+  let _ = spec
+  (nil !@ T)
+
+pub def run()
+  let r = parse
+    verbose:
+      kind: :FLAG:
+    count:
+      kind: :OPT:
+      parse: do |s| s.len
+  let v1 = r.verbose
+  let _ = v1
+  #       ^~: flow std.Bool
+  let v2 = r.count
+  let _ = v2
+  #       ^~: flow std.Int
+  let v3 = own {kind: :FLAG:}
+  let _ = v3
+  #       ^~: flow std.Bool
+  nil

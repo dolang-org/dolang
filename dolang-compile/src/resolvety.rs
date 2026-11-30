@@ -345,6 +345,7 @@ impl TypeName {
                 (None, true, None, is_pub)
             }
             TypeDecl::Alias(alias) => (None, false, Some(alias.span()), false),
+            TypeDecl::Family(family) => (None, false, Some(family.span()), false),
             TypeDecl::Protocol(_) => (None, false, None, false),
         };
         TypeName {
@@ -862,6 +863,29 @@ impl Check<'_> {
                     self.ty(&inner, ty);
                     self.unused_types(&inner);
                 }
+            }
+            Stmt::TypeFamily(family) => {
+                if self.has_value(
+                    frame,
+                    self.file.str(family.ident.span),
+                    family.ident.span.start,
+                ) {
+                    self.diags.push(TypeShadowsValue(family.ident.span));
+                }
+                let inner = Frame::binders(frame, family.binders.as_deref());
+                self.binder_types(&inner, family.binders.as_deref_mut());
+                for case in &mut family.cases {
+                    // A case's binders scope its items and its result
+                    let binders = case.binders.as_mut().map(|(_, binders)| &mut **binders);
+                    let frame = Frame::binders(&inner, binders.as_deref());
+                    self.binder_types(&frame, binders);
+                    self.ty(&frame, &mut case.body);
+                    if let Some((_, result)) = &mut case.result {
+                        self.ty(&frame, result);
+                    }
+                    self.unused_types(&frame);
+                }
+                // A case with a result of its own needn't name the family's binders
             }
             Stmt::Def(def) => {
                 // An overload names the value its implementation binds

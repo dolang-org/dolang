@@ -25,8 +25,8 @@ use super::{
     Tables, UnitDiag,
     sig::{self, Form},
     surface::{
-        BinderKind, Class, ConstLit, Member as SourceMember, MemberScope, Name, ParamKind, Ref,
-        Signature, SiteId, Super, Symbol, TypeExpr, TypeKey, TypeParam, TypeQuant,
+        self, BinderKind, Class, ConstLit, Member as SourceMember, MemberScope, Name, ParamKind,
+        Ref, Signature, SiteId, Super, Symbol, TypeExpr, TypeKey, TypeParam, TypeQuant,
     },
 };
 use crate::{
@@ -36,7 +36,7 @@ use crate::{
     diag::{NoteKind, Severity},
     typeck::report::Report,
     typeck::r#type::{
-        Argument, Binder, BinderOrigin, BinderSource, Binding, BoundRef, Database, DeclId,
+        Argument, Binder, BinderOrigin, BinderSource, Binding, BoundRef, Case, Database, DeclId,
         DeclKind, DeclSource, Declaration, Element, Function, Intrinsic, Kind, Literal, Mapping,
         Member, MemberKey, Multiplicity, Rest, SchemaItem, Scope, Supertype, Type, TypeId,
         UnionMember, UnitId, UnitSpan, Variance,
@@ -147,6 +147,7 @@ pub(crate) fn populate(db: &mut Database, tables: &mut Tables<'_>, diags: &mut V
                     .kind,
                 0,
             ),
+            Role::CaseBody(_) | Role::CaseResult(_) => populate.site(scope, id, Kind::Schema, 0),
         };
         site.interned.set(ty);
     }
@@ -185,7 +186,7 @@ fn sig_name(tables: &Tables<'_>, decl: DeclId, sig: usize) -> Name {
         DeclNode::Closure(_) | DeclNode::Quantifier(_) => {
             unreachable!("a closure or quantified type is not named")
         }
-        DeclNode::Class(_) | DeclNode::Alias(_) => {
+        DeclNode::Class(_) | DeclNode::Alias(_) | DeclNode::Family(_) => {
             tables.decl(decl).name.expect("a type declaration is named")
         }
     }
@@ -353,10 +354,11 @@ impl<'t, 'u> Populate<'t, 'u> {
             let quantifier = key
                 .filter(|&(decl, _)| self.tables.decl(decl).kind == DeclKind::Quantifier)
                 .expect("a binder named outside the declarations lifted over it");
+            // An empty group, as a case of a schema family may have, binds no depth
+            depth += usize::from(!binders.is_empty());
             key = self.tables.decl(quantifier.0).outer;
             binders = key.map_or(&[][..], |key| &self.groups[&key]);
             broken = key.is_some_and(|key| self.broken.contains(&key));
-            depth += 1;
         }
     }
 
@@ -1308,6 +1310,80 @@ impl<'t, 'u> Populate<'t, 'u> {
             binders: sources.into(),
             supertypes: Default::default(),
             members: Default::default(),
+            cases: Default::default(),
+        }
+    }
+
+    /// A case of a family, closed over the family's binders and then its own. A
+    /// binder nothing constrains when the case is matched is bottom.
+    fn case(&mut self, family: DeclId, case: &surface::Case) -> Case {
+        let tables = self.tables;
+        let unit = tables.decl(family).unit;
+        let bottom = self.db.bottom();
+        let unconstrained = |binders: Vec<Binder>| -> Vec<Binder> {
+            binders
+                .into_iter()
+                .map(|binder| Binder {
+                    default: match binder.kind {
+                        Kind::Type => Some(bottom),
+                        Kind::Schema => None,
+                    },
+                    ..binder
+                })
+                .collect()
+        };
+        let (outer, _) = self.binders((family, 0));
+        let outer = unconstrained(outer);
+        let key = (case.quantifier, 0);
+        let group = self.scope(Some(key), unit);
+        let (inner, _) = self.binders(key);
+        let inner = unconstrained(inner);
+        let body = self.site(group, case.body, Kind::Schema, 0);
+        let result = match case.result {
+            Some(result) => self.site(group, result, Kind::Schema, 0),
+            // The family applied to its own binders, which are a group outside the
+            // case's
+            None => {
+                let depth = usize::from(!inner.is_empty());
+                let args = outer
+                    .iter()
+                    .enumerate()
+                    .map(|(slot, binder)| {
+                        let ty = self.db.intern(Type::Bound {
+                            reference: BoundRef::new(depth, slot),
+                            kind: binder.kind,
+                        });
+                        match binder.binding {
+                            Binding::Keyword(name) => Argument::Keyword(name, ty),
+                            Binding::Rest(_) => Argument::Expand(ty),
+                            Binding::Positional | Binding::Implicit => Argument::Positional(ty),
+                        }
+                    })
+                    .collect();
+                self.db.intern(Type::Apply {
+                    base: self.db.intern(Type::Decl(family)),
+                    args,
+                    kind: Kind::Schema,
+                })
+            }
+        };
+        // An empty group binds no depth, so the family's is then the nearest
+        let own = |ty: TypeId| match inner.is_empty() {
+            true => ty,
+            false => self.db.intern(Type::Quantified {
+                binders: inner.iter().cloned().collect(),
+                body: ty,
+            }),
+        };
+        // Its sites are checked under its binders, as a quantified type's are
+        if let DeclNode::Quantifier(quantifier) = &tables.decl(case.quantifier).node
+            && !inner.is_empty()
+        {
+            quantifier.interned.set(own(body));
+        }
+        Case {
+            body: self.db.merge_groups(&outer, own(body)),
+            result: self.db.merge_groups(&outer, own(result)),
         }
     }
 
@@ -1370,6 +1446,16 @@ impl<'t, 'u> Populate<'t, 'u> {
                     false => decl.kind,
                 };
                 out.push((id, self.declaration((id, 0), decl_kind, kind, body)));
+            }
+            DeclNode::Family(family) => {
+                let body = self.db.intern(Type::Decl(id));
+                let mut declaration = self.declaration((id, 0), decl.kind, Kind::Schema, body);
+                declaration.cases = family
+                    .cases
+                    .iter()
+                    .map(|case| self.case(id, case))
+                    .collect();
+                out.push((id, declaration));
             }
             DeclNode::Defs(_) | DeclNode::Methods(_) => {
                 for sig in 0..tables.sig_count(id) {
@@ -1439,6 +1525,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                     binders: Default::default(),
                     supertypes: Default::default(),
                     members: Default::default(),
+                    cases: Default::default(),
                 },
             )),
             DeclNode::Closure(closure) => {

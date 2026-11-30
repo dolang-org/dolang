@@ -62,7 +62,10 @@ impl Tables<'_> {
         }
         for id in self.unit_decl_ids(unit) {
             let decl = self.decl(id);
-            if !matches!(decl.node, DeclNode::Class(_) | DeclNode::Alias(_)) {
+            if !matches!(
+                decl.node,
+                DeclNode::Class(_) | DeclNode::Alias(_) | DeclNode::Family(_)
+            ) {
                 continue;
             }
             let span = decl.name_span().expect("a class or alias is named");

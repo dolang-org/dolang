@@ -3,15 +3,16 @@ use super::{
     diag::{
         BracketType, DuplicateImplicit, ExtraQuant, ImplicitInSchema, ImplicitWithoutArrow,
         InvalidConstType, KeyedInclusion, KeyedStarStar, NonConstExpr, OptionalQuant,
-        QuantifiedImplicit, QuantifiedInclusion, QuantifiedNonFunction,
+        QuantifiedImplicit, QuantifiedInclusion, QuantifiedNonFunction, SyntaxDiag,
     },
     stream::ExpectKind,
 };
 use crate::{
     RestKind,
     ast::{
-        Annot, Binder, BinderDefault, BinderKind, Binders, Const, Ident, Implicit, Implicits,
-        RetType, TypeExpr, TypeKey, TypeParam, TypeParamKind, TypeQuant, visit::Node,
+        Annot, Binder, BinderDefault, BinderKind, Binders, Const, FamilyCase, Ident, Implicit,
+        Implicits, RetType, TypeExpr, TypeFamily, TypeKey, TypeParam, TypeParamKind, TypeQuant,
+        visit::Node,
     },
     lex::{Keyword, Mode, Op, Token, TokenInfo},
     source::Span,
@@ -208,6 +209,16 @@ impl Parser<'_> {
             self.expect(scope, &[ExpectKind::Dedent])?;
             return Ok(ty);
         }
+        let params = self.parse_type_layout_items(scope)?;
+        Ok(TypeExpr::Schema {
+            params,
+            brace_span: None,
+            dollar_span: Some(dollar_span),
+        })
+    }
+
+    /// Parse the items of a vertical schema through the `Dedent` that closes it.
+    fn parse_type_layout_items(&mut self, scope: &mut Scope) -> Result<Vec<TypeParam>> {
         let mut params = Vec::new();
         let mut line_start = true;
         loop {
@@ -275,10 +286,115 @@ impl Parser<'_> {
                 }
             }
         }
-        Ok(TypeExpr::Schema {
+        Ok(params)
+    }
+
+    /// Parse a schema family, after its `@` and at its `match`.
+    pub(super) fn parse_family(
+        &mut self,
+        scope: &mut Scope,
+        pub_span: Option<Span>,
+        at_span: Span,
+    ) -> Result<TypeFamily> {
+        let match_span = self.expect(scope, &[ExpectKind::Keyword(Keyword::Match)])?;
+        self.expect(scope, &[ExpectKind::ArgSep])?;
+        let ident = match decay_ident!(self.next()?) {
+            Some(token!(TokenInfo::Ident, span)) => Ident::new(span),
+            other => return Err(self.syntax_error(scope, other, "expected family name")),
+        };
+        let binders = self.parse_binders(scope)?;
+        if let Some(token!(TokenInfo::ArgSep)) = self.peek()? {
+            self.advance();
+        }
+        let token = self.peek()?;
+        if !matches!(token, Some(token!(TokenInfo::Indent))) {
+            return Err(self.syntax_error(scope, token, "expected an indented block of `|` cases"));
+        }
+        self.advance();
+        let depth = self.indent_depth();
+        let mut cases = Vec::new();
+        if self.parse_family_cases(scope, &mut cases).is_err() {
+            self.resync_indent(depth);
+        }
+        Ok(TypeFamily {
+            ident,
+            binders,
+            cases,
+            match_span,
+            at_span,
+            pub_span,
+            node: None,
+        })
+    }
+
+    /// Parse the cases of a family through the `Dedent` that closes its block.
+    fn parse_family_cases(&mut self, scope: &mut Scope, cases: &mut Vec<FamilyCase>) -> Result<()> {
+        loop {
+            match self.peek()? {
+                Some(token!(TokenInfo::StmtSep)) => {
+                    self.advance();
+                }
+                Some(token!(TokenInfo::Dedent)) if !cases.is_empty() => {
+                    self.advance();
+                    return Ok(());
+                }
+                Some(token!(TokenInfo::Op(Op::Bar))) => cases.push(self.parse_family_case(scope)?),
+                token => return Err(self.syntax_error(scope, token, "expected `|` case")),
+            }
+        }
+    }
+
+    /// Parse a case at its `|`: its binders, its items, and its result, which starts a
+    /// line of its own at the `|`, since it belongs to the case and not to an item.
+    fn parse_family_case(&mut self, scope: &mut Scope) -> Result<FamilyCase> {
+        let bar_span = self.advance();
+        let sep = self.expect(scope, &[ExpectKind::ArgSep])?;
+        self.add_indent(sep.end);
+        let binders = if let Some(token!(TokenInfo::At)) = self.peek()? {
+            let at_span = self.advance();
+            let Some(binders) = self.parse_binders(scope)? else {
+                let token = self.peek()?;
+                return Err(self.syntax_error(scope, token, "expected `[` after `@` in a case"));
+            };
+            if let Some(token!(TokenInfo::ArgSep)) = self.peek()? {
+                self.advance();
+            }
+            // What an unconstrained binder is doesn't depend on the case
+            for default in binders
+                .binders
+                .iter()
+                .filter_map(|binder| binder.default.as_ref())
+            {
+                self.fail = true;
+                self.diags.push(SyntaxDiag::new(
+                    default.equal_span | default.ty.span(),
+                    "a case's binder can't have a default",
+                ));
+            }
+            Some((at_span, binders))
+        } else {
+            None
+        };
+        let params = self.parse_type_layout_items(scope)?;
+        let body = TypeExpr::Schema {
             params,
             brace_span: None,
-            dollar_span: Some(dollar_span),
+            dollar_span: None,
+        };
+        let result = if matches!(self.peek()?, Some(token!(TokenInfo::FatArrow))) {
+            let arrow_span = self.advance();
+            self.expect(scope, &[ExpectKind::ArgSep])?;
+            let ty = self.with_inline_shell(|this| this.parse_type_compact(scope))?;
+            self.expect_item_end(scope)?;
+            Some((arrow_span, ty))
+        } else {
+            None
+        };
+        Ok(FamilyCase {
+            bar_span,
+            binders,
+            body,
+            result,
         })
     }
 

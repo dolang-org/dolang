@@ -1,0 +1,25 @@
+# Schema families are checker-only declarations, so they compile to nothing
+
+pub @match Spec[T]
+  | kind: :FLAG:
+    ?default: Bool
+  => Spec[Bool]
+  | @[P, D]
+    kind: :OPT:
+    parse: (Str -> P)
+    ?default: D
+  => Spec[P | D]
+  | @[D] kind: :OPT:
+  => Spec[Str | D]
+
+@match Chain[A, B]
+  | ((A) -> B)
+  | @[M]
+    ((A) -> M) ((M) -> B)
+
+@match Wide[T]
+  # A comment before a case
+  | - (Str | Int)
+    key: T
+
+assert_eq (1 + 1) 2

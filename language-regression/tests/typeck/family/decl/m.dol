@@ -1,0 +1,64 @@
+# A schema family is opaque. Each binder varies as the binders its cases' results
+# name for it are used in the cases' schemas.
+
+@check strict
+
+pub @match Spec[T]
+#          ^~~~: decl [T +] nominal
+  | kind: :FLAG:
+    ?default: Bool
+  => Spec[Bool]
+  | @[P, D]
+    kind: :OPT:
+    parse: (Str -> P)
+    ?default: D
+  => Spec[P | D]
+
+# A result's own position doesn't count: `P` is an argument of `put`
+pub @match Taker[T]
+#          ^~~~~: decl [T -] nominal
+  | @[P]
+    put: (P -> nil)
+  => Taker[Array[P]]
+
+# Without a result, a case builds the family applied to its own binders
+pub @match Both[T, U]
+#          ^~~~: decl [T, U +] nominal
+  | get: (Str -> T)
+    put: (T -> nil)
+    other: U
+
+# A slot no case's schema names
+pub @match Closed[T]
+#          ^~~~~~: decl [T +] nominal
+  | kind: :A:
+  => Closed[Int]
+  | kind: :B:
+  => Closed[Str]
+
+pub @match Wrong[T, U]
+  | kind: :A:
+    value: U
+  # error: the case uses `U`, which its result doesn't pass on
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |     value: U
+  #    |            ^
+  => Wrong[Int, Str]
+  | kind: :B:
+  => Str
+  # error: a case's result must apply its family, `Wrong`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   => Str
+  #    |      ^^^
+  | kind: :C:
+  => Spec[Int]
+# error: a case's result must apply its family, `Wrong`
+#   --> m.dol:LL:LL
+#    |
+# LL |   => Spec[Int]
+#    |      ^^^^^^^^^
+
+pub @let Specs[T] = BaseDict[Spec[T]]
+#        ^~~~~: decl [T +] std.BaseDict[m.Spec[T]]

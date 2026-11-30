@@ -1,0 +1,14 @@
+@check strict
+
+pub @match SpecSchema[T]
+  | kind: :FLAG:
+  => SpecSchema[Bool]
+  | @[P]
+    kind: :OPT:
+    parse: (Str -> P)
+  => SpecSchema[P]
+
+pub @let Spec[T] = BaseDict[SpecSchema[T]]
+
+pub def parse[*K @ Sym, *T] **_params @ {...(K): Spec[T]} -> Struct[...(K): T]
+  (nil !@ Struct[...(K): T])

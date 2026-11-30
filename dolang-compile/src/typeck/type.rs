@@ -965,6 +965,21 @@ pub(crate) struct Declaration {
     pub(crate) supertypes: alias::Box<[Supertype]>,
     /// A class's or protocol's members, in source order
     pub(crate) members: alias::Box<[(MemberKey, Member)]>,
+    /// A schema family's cases, in source order. A declaration with cases is a
+    /// family: an opaque alias that a schema fits by fitting one of them.
+    pub(crate) cases: alias::Box<[Case]>,
+}
+
+/// A case of a schema family. Both types are quantified over one group, the
+/// family's binders and then the case's own, or are bare when it is empty. The
+/// family's binders are the case's own copies of them: what a schema fits is the
+/// case's result, which the family's arguments are related to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Case {
+    /// The schema the case matches
+    pub(crate) body: TypeId,
+    /// The application of the family the case builds
+    pub(crate) result: TypeId,
 }
 
 enum Declarations {
@@ -1793,6 +1808,19 @@ impl Database {
 
     pub(crate) fn declaration(&self, id: DeclId) -> &Declaration {
         self.try_declaration(id).expect("unpopulated declaration")
+    }
+
+    /// The schema family a type is, or applies
+    pub(crate) fn schema_family(&self, ty: TypeId) -> Option<DeclId> {
+        let decl = match *self.ty(ty) {
+            Type::Decl(decl) => decl,
+            Type::Apply { base, .. } => match *self.ty(base) {
+                Type::Decl(decl) => decl,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        (!self.declaration(decl).cases.is_empty()).then_some(decl)
     }
 
     /// Whether a class has an instance `(init)`, its own or one it inherits at

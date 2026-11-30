@@ -112,6 +112,7 @@ fn definition(source: DeclSource, ty: TypeId) -> Declaration {
         binders: alias::Box::default(),
         supertypes: alias::Box::default(),
         members: alias::Box::default(),
+        cases: alias::Box::default(),
     }
 }
 
@@ -478,6 +479,7 @@ fn generic_definitions_remain_quantified_and_metadata_is_parallel() {
                 .into(),
                 supertypes: alias::Box::default(),
                 members: alias::Box::default(),
+                cases: alias::Box::default(),
             },
         );
         assert_eq!(db.expose(ty).unwrap().ty, poly);
@@ -541,6 +543,7 @@ fn nominal_supertypes_use_the_structural_binder_scope() {
                     .collect::<Vec<_>>()
                     .into(),
                 members: alias::Box::default(),
+                cases: alias::Box::default(),
             },
         );
     }

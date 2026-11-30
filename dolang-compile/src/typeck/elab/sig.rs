@@ -86,7 +86,7 @@ pub(crate) fn signatures(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
                     }
                 }
             }
-            DeclNode::Alias(_) => {}
+            DeclNode::Alias(_) | DeclNode::Family(_) => {}
         }
         designate(tables, decl, diags);
     }
@@ -408,6 +408,7 @@ pub(crate) fn replaced(tables: &Tables<'_>, decl: DeclId) -> bool {
         DeclNode::Defs(defs) => defs.iter().any(|def| !def.type_only && def.decorated),
         DeclNode::Class(class) => owner.kind == DeclKind::Class && !marked_only(tables, class),
         DeclNode::Alias(_)
+        | DeclNode::Family(_)
         | DeclNode::Methods(_)
         | DeclNode::Closure(_)
         | DeclNode::Quantifier(_) => false,

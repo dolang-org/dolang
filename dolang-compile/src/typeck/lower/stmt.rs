@@ -402,7 +402,7 @@ impl<'u> Scope<'_, '_, 'u> {
                 self.import(import);
                 self.value_nil(dest, self.locate(span));
             }
-            Stmt::TypeAlias(_) => self.value_nil(dest, self.locate(span)),
+            Stmt::TypeAlias(_) | Stmt::TypeFamily(_) => self.value_nil(dest, self.locate(span)),
         }
         false
     }

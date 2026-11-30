@@ -156,7 +156,7 @@ impl<'db> Solver<'db> {
     /// parent's does
     fn alternative(&self, obligation: ObligationId, actual: Term, expected: Term) -> Relation {
         let fill = match self.relation(obligation) {
-            Relation::Subtype { fill, .. } => fill,
+            Relation::Subtype { fill, .. } | Relation::Case { fill, .. } => fill,
             Relation::Call(_) | Relation::Empty(_) => Fill::Arguments,
         };
         Relation::Subtype {
@@ -164,6 +164,33 @@ impl<'db> Solver<'db> {
             expected,
             fill,
         }
+    }
+
+    /// Relate `actual` to the case trials chose among the `count` cases of the
+    /// schema family `expected` applies. Until one is chosen, the judgment is
+    /// residual. A trial instantiates its case's binders on its fork, so only the
+    /// chosen case's reach this solver.
+    pub(super) fn choose_case(
+        &self,
+        obligation: ObligationId,
+        actual: Term,
+        expected: Term,
+        count: usize,
+    ) -> Result<(), Issue> {
+        let fill = match self.relation(obligation) {
+            Relation::Subtype { fill, .. } | Relation::Case { fill, .. } => fill,
+            Relation::Call(_) | Relation::Empty(_) => Fill::Arguments,
+        };
+        let judgments = (0..count)
+            .map(|index| Relation::Case {
+                actual,
+                expected,
+                index,
+                fill,
+            })
+            .collect();
+        let none = Issue::Contradiction(Contradiction::NoCase);
+        self.choose_judgment(obligation, judgments, None, Step::Case, none)
     }
 
     /// What trials found of each alternative of a judgment none of whose
@@ -195,7 +222,7 @@ impl<'db> Solver<'db> {
                 .iter()
                 .filter_map(|&index| match record.judgments[index] {
                     Relation::Subtype { actual, .. } => Some((index, actual)),
-                    Relation::Call(_) | Relation::Empty(_) => None,
+                    Relation::Call(_) | Relation::Empty(_) | Relation::Case { .. } => None,
                 })
                 .collect()
         })

@@ -852,6 +852,20 @@ impl Index<'_> {
                 );
                 alias.node = Some(id);
             }
+            // A family is documented as an opaque alias until the document model has a
+            // kind for one
+            Stmt::TypeFamily(family) => {
+                let id = self.push(
+                    scope,
+                    Kind::Alias {
+                        name: family.ident.span,
+                        is_pub: family.pub_span.is_some(),
+                        opaque: true,
+                    },
+                    family.span(),
+                );
+                family.node = Some(id);
+            }
             _ => {}
         }
     }
@@ -1184,6 +1198,19 @@ impl Index<'_> {
                     if let AliasBody::Type(ty) = &mut alias.body {
                         self.ty(&group, ty);
                         self.type_node(id, ty);
+                    }
+                }
+            }
+            Stmt::TypeFamily(family) => {
+                if let Some(id) = family.node {
+                    let group = self.binders(scope, Some(id), family.binders.as_deref_mut());
+                    for case in &mut family.cases {
+                        let binders = case.binders.as_mut().map(|(_, binders)| &mut **binders);
+                        let group = self.binders(&group, None, binders);
+                        self.ty(&group, &mut case.body);
+                        if let Some((_, result)) = &mut case.result {
+                            self.ty(&group, result);
+                        }
                     }
                 }
             }

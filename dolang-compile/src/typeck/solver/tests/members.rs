@@ -187,6 +187,7 @@ impl Class {
                 binders,
                 supertypes: supers.into(),
                 members: self.members.into(),
+                cases: Default::default(),
             },
         );
         self.ty

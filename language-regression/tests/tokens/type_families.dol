@@ -1,0 +1,14 @@
+#~~: keyword
+pub @match Spec[T]
+#   ^: annotation
+#    ^~~~~: keyword
+#          ^~~~: type_token
+  #: operator
+  | kind: :FLAG:
+  #~: operator
+  => Spec[Bool]
+  #  ^~~~: type_token
+  | @[P]
+  # ^: sigil
+    parse: (Str -> P)
+  => Spec[P]

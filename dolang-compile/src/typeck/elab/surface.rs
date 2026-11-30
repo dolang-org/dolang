@@ -513,7 +513,28 @@ pub(crate) struct Alias {
     pub(crate) body: Option<SiteId>,
 }
 
-/// The binders of a quantified function type. It is never lifted: the type is
+/// A schema family: an opaque alias that a schema is matched against by its cases
+#[derive(Clone)]
+pub(crate) struct Family {
+    pub(crate) binders: Vec<Binder>,
+    pub(crate) cases: Vec<Case>,
+}
+
+/// A case of a schema family
+#[derive(Clone)]
+pub(crate) struct Case {
+    /// The declaration of the binders the case introduces, a [`Quantifier`] inside
+    /// the family's group, whose span is the case's
+    pub(crate) quantifier: DeclId,
+    /// The schema the case matches, in its quantifier's group
+    pub(crate) body: SiteId,
+    /// The application of the family the case builds, in its quantifier's group.
+    /// Absent, it is the family applied to its own binders.
+    pub(crate) result: Option<SiteId>,
+}
+
+/// The binders of a quantified function type, or of a case of a schema family. It is
+/// never lifted: the type is
 /// interpreted in a group of its own inside the group it is written in.
 #[derive(Clone)]
 pub(crate) struct Quantifier {

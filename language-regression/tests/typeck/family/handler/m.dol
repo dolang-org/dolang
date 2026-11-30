@@ -1,0 +1,40 @@
+# A block passed beside the specs is typed from the schema they give
+
+@check strict
+
+pub @match SpecSchema[T]
+  | kind: :FLAG:
+  => SpecSchema[Bool]
+  | @[P]
+    kind: :OPT:
+    parse: (Str -> P)
+  => SpecSchema[P]
+  | kind: :OPT:
+  => SpecSchema[Str]
+
+pub def with[*K @ Sym, *T, R]
+  _handler @ ((Struct[...(K): T]) -> R)
+  **_params @ {...(K): BaseDict[SpecSchema[T]]}
+do -> R
+  (nil !@ R)
+
+pub def run()
+  let r = with
+    verbose:
+      kind: :FLAG:
+    count:
+      kind: :OPT:
+      parse: do |s| s.len
+    name:
+      kind: :OPT:
+    do |p|
+      let v1 = p.verbose
+      let _ = v1
+      #       ^~: flow std.Bool
+      let v2 = p.name
+      let _ = v2
+      #       ^~: flow std.Str
+      p.count
+  let _ = r
+  #       ^: flow std.Int
+  nil

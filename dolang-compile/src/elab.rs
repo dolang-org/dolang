@@ -14,7 +14,7 @@ use crate::{
         Expand, Expr, ExprBody, For, Function, GetVariant, Ident, If, Import, ImportElement,
         ImportItem, Key, LValue, Let, Match, Method, NlGuard, NlInfo, Origin, Pair, PatBind,
         PatIdent, PatItem, Pattern, PrimStmt, Res, Return, Root, SideEffect, Single, Stmt, Try,
-        Var, VarFlags, While, visit::Node,
+        TypeAlias, Var, VarFlags, While, visit::Node,
     },
     diag::{AnnotationKind, Severity},
     source::{Annotate, Diagnose, Diags, File, Patch, Span},
@@ -276,6 +276,22 @@ impl Diagnose for BadBreak {
 
     fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
         write!(w, "break outside of loop")
+    }
+
+    fn span(&self) -> Span {
+        self.0
+    }
+}
+
+struct NestedFamily(Span);
+
+impl Diagnose for NestedFamily {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "a schema family may only be declared at the top level")
     }
 
     fn span(&self) -> Span {
@@ -3267,11 +3283,18 @@ impl<'a> Elaborater<'a> {
             Stmt::Return(ret) => self.visit_return(scope, ret),
             Stmt::Throw(node) => self.visit_expr(scope, &mut node.expr, false),
             Stmt::While(node) => self.visit_while(scope, node),
-            Stmt::TypeAlias(alias) => {
-                if let Some(span) = alias.pub_span
+            Stmt::TypeAlias(TypeAlias { pub_span, .. }) => {
+                if let Some(span) = *pub_span
                     && !scope.is_top_level()
                 {
                     self.diags.push(InappropriatePub(span));
+                    self.fail = true;
+                }
+                Ok(())
+            }
+            Stmt::TypeFamily(family) => {
+                if !scope.is_top_level() {
+                    self.diags.push(NestedFamily(family.match_span));
                     self.fail = true;
                 }
                 Ok(())

@@ -31,6 +31,12 @@ impl Solver<'_> {
             } => (actual, expected),
             Relation::Call(call) => return self.call(obligation, call),
             Relation::Empty(schema) => return self.empty(obligation, schema),
+            Relation::Case {
+                actual,
+                expected,
+                index,
+                ..
+            } => return self.case(obligation, actual, expected, index),
         };
         // An erased argument says nothing of what it stands for, so whatever's
         // well-formed is below it
@@ -57,6 +63,15 @@ impl Solver<'_> {
             return Ok(());
         }
         let a = self.head(actual)?;
+        // What the dynamic schema fits of a schema family isn't known, so neither
+        // are the arguments its case would give
+        if self.is_unknown(&a)
+            && let Head::Nominal(family) = &b
+            && !self.db.declaration(family.declaration).cases.is_empty()
+        {
+            self.dynamic_case(obligation, family.declaration, expected);
+            return Ok(());
+        }
         let judgment = Judgment {
             obligation,
             actual,
@@ -774,6 +789,43 @@ impl Solver<'_> {
                 Ok(())
             }
             (Head::Nominal(a), Head::Nominal(b)) => self.nominal(a, b, obligation),
+            // A schema fits a family by fitting one of its cases, which trials
+            // choose
+            (Head::Structural(view), Head::Nominal(family))
+                if self.kind(actual) == Kind::Schema
+                    && !self.db.declaration(family.declaration).cases.is_empty() =>
+            {
+                if !matches!(self.db.ty(view.ty), Type::Schema(_)) {
+                    return Err(Residual::Unsupported("this schema below a schema family").into());
+                }
+                let count = self.db.declaration(family.declaration).cases.len();
+                match self.choose_case(obligation, actual, expected, count) {
+                    // A schema with dynamic parts may fit several cases, and which
+                    // one isn't known
+                    Err(Issue::Residual(Residual::Ambiguous))
+                        if self
+                            .reify(actual)
+                            .is_ok_and(|actual| self.db.contains_unknown(actual)) =>
+                    {
+                        self.dynamic_case(obligation, family.declaration, expected);
+                        Ok(())
+                    }
+                    chosen => chosen,
+                }
+            }
+            // A family is below a schema that each of its cases' schemas is below,
+            // whatever the case's binders are
+            (Head::Nominal(family), Head::Structural(view))
+                if matches!(self.db.ty(view.ty), Type::Schema(_))
+                    && !self.db.declaration(family.declaration).cases.is_empty() =>
+            {
+                let cases = &self.db.declaration(family.declaration).cases;
+                for (index, case) in cases.iter().enumerate() {
+                    let body = self.closed(case.body);
+                    self.derive(obligation, body, expected, Step::CaseBody(index));
+                }
+                Ok(())
+            }
             (Head::Nominal(nominal), Head::Structural(view)) => {
                 if let Some(literal) = self.db.literal(view.ty) {
                     self.class_below_literal(nominal, actual, literal)
@@ -841,6 +893,22 @@ impl Solver<'_> {
             }
             (Type::Quantified { binders, body }, Type::Function(_)) => {
                 self.instantiation(a, binders, *body, expected, obligation)
+            }
+            // A schema quantified over binders, as a case of a schema family is, is
+            // below what its schema is below under every choice of them
+            (Type::Quantified { binders, body }, _) if self.kind(actual) == Kind::Schema => {
+                let environment = match self.skolemization_of(obligation) {
+                    Some(environment) => environment,
+                    None => {
+                        let scope = self.enter(self.scope(&[expected, Term::View(a)])?);
+                        let environment = self.skolemize(a, binders, scope);
+                        self.record_skolemization(obligation, environment);
+                        environment
+                    }
+                };
+                let body = self.view(*body, environment);
+                self.derive(obligation, body, expected, Step::Skolemization);
+                Ok(())
             }
             (_, Type::Quantified { binders, body }) => {
                 self.skolemization(b, binders, *body, actual, obligation)
@@ -1450,6 +1518,74 @@ impl Solver<'_> {
             Step::Instantiation,
         );
         Ok(())
+    }
+
+    /// Relate `actual` to case `index` of the schema family `expected` applies,
+    /// under fresh variables for the binders of the case: `actual` is below the
+    /// case's schema, and the application the case builds is below `expected`,
+    /// argument by argument as the family's binders vary
+    fn case(
+        &self,
+        obligation: ObligationId,
+        actual: Term,
+        expected: Term,
+        index: usize,
+    ) -> Result<(), Issue> {
+        let Head::Nominal(family) = self.head(expected)? else {
+            return Err(Residual::Malformed.into());
+        };
+        let case = self.db.declaration(family.declaration).cases[index];
+        let closed = TypeView {
+            ty: case.body,
+            environment: EnvironmentId(0),
+        };
+        let (body, result) = match (self.db.ty(case.body), self.db.ty(case.result)) {
+            (Type::Quantified { binders, body }, &Type::Quantified { body: result, .. }) => {
+                let environment = self.instantiate_binders(
+                    closed,
+                    binders,
+                    &[],
+                    &[actual, expected],
+                    obligation,
+                )?;
+                (
+                    self.view(*body, environment),
+                    self.view(result, environment),
+                )
+            }
+            _ => (self.closed(case.body), self.closed(case.result)),
+        };
+        self.derive(obligation, actual, body, Step::CaseBody(index));
+        self.derive(obligation, result, expected, Step::CaseResult);
+        Ok(())
+    }
+
+    /// Relate the schema family `family` applied to dynamic arguments to `expected`,
+    /// which applies it: what a schema that isn't known fits of the family gives
+    fn dynamic_case(&self, obligation: ObligationId, family: DeclId, expected: Term) {
+        let base = self.db.intern(Type::Decl(family));
+        let result = match self.db.ty(self.db.declaration(family).ty) {
+            Type::Quantified { binders, .. } => {
+                let args = binders
+                    .iter()
+                    .map(|binder| {
+                        let ty = self.db.unknown_of(binder.kind);
+                        match binder.binding {
+                            Binding::Keyword(name) => Argument::Keyword(name, ty),
+                            Binding::Rest(_) => Argument::Expand(ty),
+                            Binding::Positional | Binding::Implicit => Argument::Positional(ty),
+                        }
+                    })
+                    .collect();
+                self.db.intern(Type::Apply {
+                    base,
+                    args,
+                    kind: Kind::Schema,
+                })
+            }
+            _ => base,
+        };
+        self.derive(obligation, self.closed(result), expected, Step::CaseResult);
     }
 
     /// The environment of fresh variables for a quantified type's binders, each

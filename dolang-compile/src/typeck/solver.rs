@@ -101,6 +101,15 @@ pub(crate) enum Relation {
     /// A schema that admits no items, once it's solved: an empty dict's (see
     /// [`Solver::constrain_empty`])
     Empty(Term),
+    /// `actual` fits case `index` of the schema family `expected` applies: it is
+    /// below the case's schema for some choice of the case's binders, and the
+    /// application the case builds is below `expected`
+    Case {
+        actual: Term,
+        expected: Term,
+        index: usize,
+        fill: Fill,
+    },
 }
 
 /// How the schemas of a subtype relation fill their multiplicities. A parameter
@@ -123,7 +132,7 @@ impl Relation {
     /// What the relation checks: a subtype's actual side, or a call's callee
     pub(crate) fn checked(self) -> Term {
         match self {
-            Relation::Subtype { actual, .. } => actual,
+            Relation::Subtype { actual, .. } | Relation::Case { actual, .. } => actual,
             Relation::Call(call) => call.callee,
             Relation::Empty(schema) => schema,
         }
@@ -133,6 +142,9 @@ impl Relation {
     pub(crate) fn sides(self) -> Option<(Term, Term)> {
         match self {
             Relation::Subtype {
+                actual, expected, ..
+            }
+            | Relation::Case {
                 actual, expected, ..
             } => Some((actual, expected)),
             Relation::Call(_) | Relation::Empty(_) => None,
@@ -347,6 +359,9 @@ pub(crate) enum Contradiction {
     /// No overload of an overloaded function, or no signature of a callable, fits
     /// the function type it's related to (see [`Solver::rejections`] for why)
     NoOverload,
+    /// A schema fits no case of a schema family (see [`Solver::rejections`] for
+    /// why)
+    NoCase,
     /// A class that doesn't name a trivial protocol is below it, which only a
     /// declared edge makes it (see [`Database::trivial_protocol`])
     Nominal,
@@ -450,6 +465,13 @@ pub(crate) enum Step {
     /// A class below a class that a protocol it's judged structurally below
     /// names
     Claimed,
+    /// A schema family's case by its index, chosen by trials
+    Case(usize),
+    /// The schema a case of a schema family matches, by the case's index
+    CaseBody(usize),
+    /// The application of its family a case builds, below the one a schema is
+    /// related to
+    CaseResult,
 }
 
 impl Step {
@@ -480,6 +502,8 @@ impl Step {
                 | Step::Implementation
                 | Step::Restricted
                 | Step::Repeated
+                | Step::Case(_)
+                | Step::CaseBody(_)
         )
     }
 
@@ -1120,6 +1144,16 @@ impl<'db> Solver<'db> {
                 )
             }
             Relation::Empty(schema) => format!("{{}} <: {}", self.render(schema)),
+            Relation::Case {
+                actual,
+                expected,
+                index,
+                ..
+            } => format!(
+                "{} <: case {index} of {}",
+                self.render(actual),
+                self.render(expected)
+            ),
         }
     }
 
@@ -1977,6 +2011,9 @@ impl<'db> Solver<'db> {
         let mut leaves = FxHashSet::default();
         match self.relation(obligation) {
             Relation::Subtype {
+                actual, expected, ..
+            }
+            | Relation::Case {
                 actual, expected, ..
             } => {
                 self.leaves(actual, 0, 0, &mut leaves)?;
@@ -3431,7 +3468,7 @@ impl<'db> Solver<'db> {
             (Step::Argument { .. } | Step::Rest(_), _) => Fill::Contents,
             (Step::Parameters, _) => Fill::Parameters,
             (Step::Arguments | Step::BoundPropagation | Step::Assignment, _) => Fill::Arguments,
-            (_, Relation::Subtype { fill, .. }) => fill,
+            (_, Relation::Subtype { fill, .. } | Relation::Case { fill, .. }) => fill,
             (_, Relation::Call(_) | Relation::Empty(_)) => Fill::Arguments,
         };
         let relation = Relation::Subtype {
@@ -3509,7 +3546,7 @@ impl<'db> Solver<'db> {
             }
             Step::Item(_) | Step::Key(_) => match child {
                 Relation::Subtype { actual, .. } => self.kind(actual) == Kind::Type,
-                Relation::Call(_) | Relation::Empty(_) => false,
+                Relation::Call(_) | Relation::Empty(_) | Relation::Case { .. } => false,
             },
             _ => false,
         }
@@ -4367,6 +4404,9 @@ impl<'db> Solver<'db> {
     fn closed_relation(&self, id: ObligationId) -> bool {
         match self.relation(id) {
             Relation::Subtype {
+                actual, expected, ..
+            }
+            | Relation::Case {
                 actual, expected, ..
             } => self.reify(actual).is_ok() && self.reify(expected).is_ok(),
             Relation::Call(_) | Relation::Empty(_) => false,

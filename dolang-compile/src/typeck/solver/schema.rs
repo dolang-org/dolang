@@ -229,7 +229,7 @@ impl Solver<'_> {
             return self.rest_shaped(av, xs, bv, shape, expected, obligation);
         }
         let fill = match self.relation(obligation) {
-            Relation::Subtype { fill, .. } => fill,
+            Relation::Subtype { fill, .. } | Relation::Case { fill, .. } => fill,
             Relation::Call(_) | Relation::Empty(_) => Fill::Arguments,
         };
         let mut b = Shape::default();
@@ -2487,7 +2487,7 @@ impl Solver<'_> {
             false
         };
         let fill = match self.relation(obligation) {
-            Relation::Subtype { fill, .. } => fill,
+            Relation::Subtype { fill, .. } | Relation::Case { fill, .. } => fill,
             Relation::Call(_) | Relation::Empty(_) => Fill::Arguments,
         };
         let mut decided = FxHashMap::default();

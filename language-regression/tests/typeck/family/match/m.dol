@@ -1,0 +1,163 @@
+# A schema fits a family by fitting one of its cases, which gives the family's
+# arguments. A case's binder that nothing constrains is `Never`.
+
+@check strict
+
+pub @match SpecSchema[T]
+  | kind: :FLAG:
+    ?default: Bool
+  => SpecSchema[Bool]
+  | @[P, D]
+    kind: :OPT:
+    collect: true
+    parse: (Str -> P)
+    ?default: D
+  => SpecSchema[Array[P] | D]
+  | @[D]
+    kind: :OPT:
+    collect: true
+    ?default: D
+  => SpecSchema[Array[Str] | D]
+  | @[P, D]
+    kind: :OPT:
+    ?collect: false
+    parse: (Str -> P)
+    ?default: D
+  => SpecSchema[P | D]
+  | @[D]
+    kind: :OPT:
+    ?collect: false
+    ?default: D
+  => SpecSchema[Str | D]
+
+pub @let Spec[T] = BaseDict[SpecSchema[T]]
+
+pub def parse[*K @ Sym, *T] **_params @ {...(K): Spec[T]} -> Struct[...(K): T]
+  (nil !@ Struct[...(K): T])
+
+pub def flat()
+  let r = parse
+    verbose:
+      kind: :FLAG:
+    count:
+      kind: :OPT:
+      collect: true
+      parse: do |s|
+        let _ = s
+        #       ^: flow std.Str
+        1
+    name:
+      kind: :OPT:
+    names:
+      kind: :OPT:
+      collect: true
+    level:
+      kind: :OPT:
+      parse: do |s| s.len
+      default: nil
+  let v1 = r.verbose
+  let _ = v1
+  #       ^~: flow std.Bool
+  let v2 = r.count
+  let _ = v2
+  #       ^~: flow std.Array[std.Int]
+  let v3 = r.name
+  let _ = v3
+  #       ^~: flow std.Str
+  let v4 = r.names
+  let _ = v4
+  #       ^~: flow std.Array[std.Str]
+  let v5 = r.level
+  let _ = v5
+  #       ^~: flow std.Int | std.Nil
+  nil
+
+# A discriminant annotated with its literal type keeps choosing its case
+pub def bound()
+  let spec @ Dict[{kind: :FLAG:}] = {kind: :FLAG:}
+  let r = parse v: $spec
+  let v6 = r.v
+  let _ = v6
+  #       ^~: flow std.Bool
+  nil
+
+# A family application passes on by its variance
+pub def inner[T] _spec @ Spec[T] -> T
+  (nil !@ T)
+
+pub def forward[T] spec @ Spec[T] -> (T | nil)
+  inner $spec
+
+# A dict below a binder bounded by a family keeps the items that choose its case
+pub def bounded[S @ SpecSchema[Bool]] _spec @ BaseDict[S]
+  nil
+
+pub def flags()
+  bounded {kind: :FLAG:}
+  bounded {kind: :OPT:}
+  # error: `std.Dict[{kind: :OPT:}]` does not fit this parameter
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   bounded {kind: :OPT:}
+  #    |           ^^^^^^^^^^^^^
+  #    |
+  #    = note: `{kind: :OPT:}` fits no case of `m.SpecSchema[std.Bool]`
+  # error: `{kind: :OPT:}` does not fit this parameter
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   bounded {kind: :OPT:}
+  #    |           ^^^^^^^^^^^^^
+  #    |
+  #    = note: `{kind: :OPT:}` fits no case of `m.SpecSchema[std.Bool]`
+  nil
+
+pub def none()
+  let r = parse
+    what:
+      kind: :BOGUS:
+  # error: `{Value}` does not fit this parameter
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |       kind: :BOGUS:
+  #    |       ^^^^^^^^^^^^^
+  #    |
+  #    = note: `{kind: :BOGUS:}` fits no case of `m.SpecSchema[Value]`
+  #    = note: in `Value`
+  # error: expected `m.SpecSchema[Value]`, found `{kind: :BOGUS:}`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |       kind: :BOGUS:
+  #    |       ^^^^^^^^^^^^^
+  #    |
+  #    = note: `{kind: :BOGUS:}` fits no case of `m.SpecSchema[Value]`
+  let _ = r
+  nil
+
+pub def decayed()
+  let spec = {kind: :FLAG:}
+  let r = parse v: $spec
+  # error: expected `m.Spec[Value]`, found `std.Dict[std.Sym, std.Sym]`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let r = parse v: $spec
+  #    |                     ^^^^
+  #    |
+  #    = note: `{*(std.Sym): std.Sym}` fits no case of `m.SpecSchema[Value]`
+  let _ = r
+  nil
+
+pub def computed flag@Bool
+  let r = parse
+    v:
+      kind: :OPT:
+      collect: $flag
+  # error: the checker can't verify this
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | /       kind: :OPT:
+  # LL | |       collect: $flag
+  #    | |____________________^
+  #    |
+  #    = note: several alternatives remain possible; an annotation may pick one
+  let _ = r
+  nil

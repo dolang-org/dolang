@@ -1355,6 +1355,11 @@ impl Checked {
                     relate(&mut solver, *ty, &kinds);
                 }
             }
+            // A case is closed over its family's binders and its own
+            for case in declaration.cases.iter() {
+                relate(&mut solver, case.body, &[]);
+                relate(&mut solver, case.result, &[]);
+            }
         }
         for (ty, kinds) in &self.site_kinds {
             relate(&mut solver, *ty, kinds);
