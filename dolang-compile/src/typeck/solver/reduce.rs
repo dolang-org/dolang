@@ -1540,10 +1540,36 @@ impl Solver<'_> {
         };
         let (body, result) = match (self.db.ty(case.body), self.db.ty(case.result)) {
             (Type::Quantified { binders, body }, &Type::Quantified { body: result, .. }) => {
+                // A family binder the case's result passes through as it is
+                // stands for the family's own argument: the body varies with
+                // it as the family does, so a copy of it could only be solved
+                // to the argument
+                let passed = match self.db.ty(result) {
+                    Type::Apply { args, .. } if args.len() == family.arguments.len() => args
+                        .iter()
+                        .zip(&family.arguments)
+                        .enumerate()
+                        .filter_map(|(slot, (argument, &given))| {
+                            let (Argument::Positional(ty)
+                            | Argument::Keyword(_, ty)
+                            | Argument::Expand(ty)) = *argument;
+                            match *self.db.ty(ty) {
+                                Type::Bound { reference, .. }
+                                    if reference.depth == 0
+                                        && usize::from(reference.slot) == slot =>
+                                {
+                                    Some((slot, given))
+                                }
+                                _ => None,
+                            }
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
                 let environment = self.instantiate_binders(
                     closed,
                     binders,
-                    &[],
+                    &passed,
                     &[actual, expected],
                     obligation,
                 )?;

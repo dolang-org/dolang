@@ -304,7 +304,7 @@ pub def single[T] _d @ Dict[Single[T]] -> T
 
 pub def literal()
   let _ = single {kind: :B:, v: 1}
-  # error: expected `m.Single[std.Int]`, found `{kind: :B:, v: 1}`
+  # error: expected `m.Single[1]`, found `{kind: :B:, v: 1}`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = single {kind: :B:, v: 1}
@@ -347,4 +347,20 @@ pub def counted()
   #    |           ^^^^^^^^^^^^^^^^^^
   #    |
   #    = note: it doesn't handle a type nothing determines
+  nil
+
+# A binder a case passes through is the family's argument, so one that nothing
+# in the schema determines takes its own default
+pub @match Passed[I]
+  | cmd: Str
+    *((Array[I]) -> nil)
+
+pub def passes[I = Value] *_items @ Mixed[Passed[I]] -> Array[I]
+  ([] @ Array[I])
+
+pub def defaulted()
+  let a = passes
+    - cmd: z
+  let _ = a
+  #       ^: flow std.Array[Value]
   nil
