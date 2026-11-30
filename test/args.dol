@@ -440,3 +440,61 @@ def args_hold_only_parameters()
   assert_eq $p.sub.sub nil
   assert_eq $p.sub.cmd nil
   assert_throws $std.FieldError do p.deploy
+
+#[test]
+def env_value_is_read_as_one_given_on_the_command_line()
+  env TEST_ARGS_COUNT: "3" TEST_ARGS_LEVEL: high do
+    let p = args.parse
+      args: []
+      count:
+        kind: :OPT:
+        parse: $int
+        env: TEST_ARGS_COUNT
+      level:
+        kind: :OPT:
+        values: ["low", "high"]
+        env: TEST_ARGS_LEVEL
+    assert_eq $p.count 3
+    assert_eq $p.level "high"
+  env TEST_ARGS_LEVEL: wrong do
+    assert_throws $args.Error do
+      args.parse
+        args: []
+        level:
+          kind: :OPT:
+          values: ["low", "high"]
+          env: TEST_ARGS_LEVEL
+    # The command line's value stands, so the variable's isn't read
+    let p = args.parse
+      args: ["--level", "low"]
+      level:
+        kind: :OPT:
+        values: ["low", "high"]
+        env: TEST_ARGS_LEVEL
+    assert_eq $p.level "low"
+
+#[test]
+def env_value_sets_or_clears_a_flag()
+  def flag value
+    env TEST_ARGS_FLAG: $value do
+      let p = args.parse
+        args: []
+        verbose:
+          kind: :FLAG:
+          env: TEST_ARGS_FLAG
+      p.verbose
+  for value = ["1", "true", "YES", "on"]
+    assert_eq (flag value) true
+  for value = ["", "0", "False", "no", "off"]
+    assert_eq (flag value) false
+  assert_throws $args.Error do flag maybe
+
+#[test]
+def error_is_a_runtime_error()
+  let caught = try
+    args.parse args: ["--nope"]
+    nil
+  catch std.RuntimeError: e
+    e
+  assert (type caught args.Error)
+  assert_eq $caught.message "unknown option: --nope"

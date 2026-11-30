@@ -46,7 +46,9 @@ pub @let FlagKeys = $
   ?short: Str
   # Stop interpreting later arguments as options or flags
   ?divider: Bool
-  # Environment variable consulted when the flag is absent
+  # Environment variable consulted when the flag is absent. `1`, `true`,
+  # `yes` and `on` set the flag; `0`, `false`, `no`, `off` and an empty value
+  # leave it unset, in any letter case. Any other value is an error
   ?env: Str
   # Description shown in `--help` output
   ?help: Str
@@ -60,7 +62,9 @@ pub @let OptKeys = $
   ?short: Str
   # Stop interpreting later arguments as options or flags
   ?divider: Bool
-  # Environment variable consulted when the option is absent
+  # Environment variable consulted when the option is absent. Its value is
+  # read as one given on the command line is: checked against `values:` and
+  # passed to `parse:`
   ?env: Str
   # Placeholder shown in help output. Defaults to the uppercased name
   ?meta: Str
@@ -282,7 +286,8 @@ pub class Args[S @ {...} = {*(Sym): std.Unknown}, R = Value, I = Value, O = Valu
 # ===========================================================================
 
 # Raised when argument parsing fails.
-pub class Error
+#[final]
+pub class Error: std.RuntimeError
   # Description of the specific problem, such as `unknown option: --foo`.
   pub field message @ Str = nil
 
@@ -293,6 +298,7 @@ pub class Error
   def (init) self message hint = nil
     self.message = message
     self.hint = hint
+    std.RuntimeError.(init) $self $message
 
   pub def (str) self
     self.message
@@ -466,6 +472,8 @@ class Parser
   # Whether help was requested, and the subcommand matched, in the last parse
   field wants_help = false
   field matched = nil
+  # The options and flags the command line gave, by key
+  field seen = {}
 
   # `spec` holds `(key, value)` pairs, `items` more positional items
   def (init) self name spec :items = () :help = nil :usage = nil
@@ -518,20 +526,10 @@ class Parser
     self.#matched = nil
     self.#rec = {}
     let rec = self.#rec
+    self.#seen = {}
     for o = self.#opts
       rec[o.sym] = if o.collect
         []
-      else if (o.env != nil)
-        let ev = env.get $o.env default: nil
-        if (ev != nil)
-          ev
-        else if (type o Flag)
-          if (o.default == :UNSET:)
-            false
-          else
-            o.default
-        else
-          default_value $o
       else if (type o Flag)
         if (o.default == :UNSET:)
           false
@@ -561,6 +559,7 @@ class Parser
       argi.next else: do
         throw self.#err "option --$name requires an argument"
     opt.assign $self.#rec $value
+    self.#seen[opt.sym] = true
     if opt.divider
       self.#drain = true
 
@@ -576,6 +575,7 @@ class Parser
       argi.next else: do
         throw self.#err "option -$ch requires an argument"
     opt.assign $self.#rec $value
+    self.#seen[opt.sym] = true
     if opt.divider
       self.#drain = true
 
@@ -629,6 +629,25 @@ class Parser
           break
       else
         self.#assign_arg $tok
+    if !self.#wants_help
+      self.#read_env()
+
+  # Gives each option and flag the command line left out its environment
+  # variable's value, read as one given there is
+  def read_env self
+    for o = self.#opts
+      if (o.env == nil || o.collect || self.#seen.contains o.sym)
+        continue
+      let value = env.get $o.env default: nil
+      if (value == nil)
+        continue
+      if !(type o Flag)
+        self.#rec[o.sym] = o.coerce $value
+        continue
+      match value.lower()
+        "1" | "true" | "yes" | "on" => self.#rec[o.sym] = true
+        "" | "0" | "false" | "no" | "off" => self.#rec[o.sym] = false
+        _ => throw self.#err "unexpected value for $(o.env): $value"
 
   pub def validate self
     if self.#wants_help
