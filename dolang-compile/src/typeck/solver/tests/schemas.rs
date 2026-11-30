@@ -1045,6 +1045,78 @@ fn a_mapping_over_a_rigid_pairs_up_or_stands_for_its_bound() {
 
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_mapping_over_several_rigids_pairs_up_or_stands_for_their_bounds() {
+    use Multiplicity::{Repeated as Rep, Required as Req};
+    let mut db = Database::new();
+    let num = nominal(&mut db, "Num", vec![], vec![]);
+    let int = nominal(&mut db, "Int", vec![], vec![num]);
+    let sym = nominal(&mut db, "Sym", vec![], vec![]);
+    let covariant = || binder(Variance::Covariant);
+    let pair = nominal(&mut db, "Pair", vec![covariant(), covariant()], vec![]);
+    let boxed = nominal(&mut db, "Box", vec![covariant()], vec![]);
+    let (us, vs) = (reference(&db, 0, 0), reference(&db, 0, 1));
+    let packs = [pack(&db, 0), pack(&db, 1)];
+    // {...Pair[Us, Vs]} and {...(Ks): Box[Vs]}
+    let pairs = items(
+        &db,
+        vec![include(Req, map(&db, &packs, apply(&db, pair, &[us, vs])))],
+    );
+    let keyed_mapping = db.mapped(Mapping {
+        packs: packs.iter().copied().collect(),
+        key: Some(us),
+        value: apply(&db, boxed, &[vs]),
+    });
+    let boxes = items(&db, vec![include(Req, keyed_mapping)]);
+    let ints = items(&db, vec![positional(Rep, int)]);
+    let pair_nums = items(&db, vec![positional(Rep, apply(&db, pair, &[num, num]))]);
+    let body = function(&db, &[], db.top());
+    let bound = |rest| bounded(Kind::Schema, Binding::Rest(rest), Some(ints));
+    let positional_f = generic(
+        &mut db,
+        vec![bound(Rest::Positional), bound(Rest::Positional)],
+        body,
+    );
+    let syms = items(&db, vec![positional(Rep, sym)]);
+    let keyed_f = generic(
+        &mut db,
+        vec![
+            bounded(Kind::Schema, Binding::Rest(Rest::Positional), Some(syms)),
+            bound(Rest::Positional),
+        ],
+        body,
+    );
+    db.seal();
+    // Without a counterpart, the mapping stands for the mapping over the bounds
+    assert_eq!(
+        under(&db, positional_f, pairs, pair_nums).status,
+        Status::Proven
+    );
+    // Against the same pattern over packs being inferred, each pack is the
+    // rigid it pairs with
+    for (decl, schema) in [(positional_f, pairs), (keyed_f, boxes)] {
+        let gas = Gas::default();
+        let mut s = Solver::new(&db, &gas);
+        let rigids = s.rigid_environment(decl);
+        let mut pack_variable = || s.infer_kind(Kind::Schema, Rest::Positional);
+        let variables = [pack_variable(), pack_variable()];
+        let inferred = s.intern_environment(s.empty_environment(), variables.to_vec());
+        let (actual, expected) = (s.view(schema, rigids), s.view(schema, inferred));
+        s.constrain(actual, expected, Provenance::default());
+        s.solve();
+        let outcomes = default_all(&mut s);
+        assert!(
+            outcomes.iter().all(|o| o.status == Status::Proven),
+            "{outcomes:?}"
+        );
+        for (slot, variable) in variables.into_iter().enumerate() {
+            let rigid = s.view(pack(&db, slot), rigids);
+            assert_eq!(s.resolve(variable), s.resolve(rigid));
+        }
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn a_mapping_over_a_pack_being_inferred_chooses_it_from_the_items() {
     let mut db = Database::new();
     let int = nominal(&mut db, "Int", vec![], vec![]);

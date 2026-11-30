@@ -1,0 +1,34 @@
+# A rest whose annotation maps over rigid packs spreads into a parameter mapped
+# by the same pattern, solving the callee's packs to the caller's: over one
+# pack or several.
+
+@check strict
+
+pub @let Box[T] = BaseDict[{value: T}]
+
+def parse[*K @ Sym, *T] **_params @ {...(K): Box[T]} -> Struct[...(K): T]
+  (nil !@ Struct[...(K): T])
+
+def values[*K @ Sym, *T] **_params @ {...(K): Box[T]} -> Tuple[...T]
+  (nil !@ Tuple[...T])
+
+pub def forward[*K @ Sym, *T] **params @ {...(K): Box[T]} -> Struct[...(K): T]
+  parse ...params
+
+pub def forward_values[*K @ Sym, *T] **params @ {...(K): Box[T]} -> Tuple[...T]
+  values ...params
+
+# The packs stay apart
+pub def mismatched[*K @ Sym, *T] **params @ {...(K): Box[T]} -> Tuple[...K]
+  values ...params
+  # error: `std.Tuple[...T]` does not fit the declared result `std.Tuple[...K]`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   values ...params
+  #    |   ^^^^^^^^^^^^^^^^
+
+def single[*T] *_items @ ...Box[T] -> Tuple[...T]
+  (nil !@ Tuple[...T])
+
+pub def forward_single[*T] *items @ ...Box[T] -> Tuple[...T]
+  single ...items

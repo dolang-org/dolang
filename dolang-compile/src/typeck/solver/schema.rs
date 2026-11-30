@@ -1630,8 +1630,41 @@ impl Solver<'_> {
                 );
             }
         }
+        // Otherwise packs each known or a rigid or skolem alone stand together
+        // as the mapping over them, as a single pack's rigid does, relating to a
+        // mapping of the same pattern pack by pack
         if opaques().next().is_some() {
-            return Err(Residual::Unsupported("a mapping over several packs not all known").into());
+            let mut found = None;
+            for inner in &flattened {
+                let [opaque] = inner.opaque[..] else {
+                    if inner.opaque.is_empty() {
+                        continue;
+                    }
+                    found = None;
+                    break;
+                };
+                if !matches!(opaque.opacity, Opacity::Rigid(_)) || self.sole(inner).is_none() {
+                    found = None;
+                    break;
+                }
+                found = Some(match found {
+                    Some(seen) if seen != opaque.lanes => Rest::All,
+                    _ => opaque.lanes,
+                });
+            }
+            let Some(found) = found else {
+                return Err(
+                    Residual::Unsupported("a mapping over several packs not all known").into(),
+                );
+            };
+            let packs: Vec<Term> = packs.iter().map(|&pack| view.child(pack)).collect();
+            shape.positional.push(Slot::Opaque(shape.opaque.len()));
+            shape.opaque.push(Opaque {
+                opacity: Opacity::Rigid(self.mapping(view, mapping, &packs)),
+                lanes: lanes(found),
+                item,
+            });
+            return Ok(());
         }
         let first = &flattened[0];
         if flattened.iter().any(|inner| {
