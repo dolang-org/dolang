@@ -361,7 +361,7 @@ def nested_subcommand_handler_reaches_every_ancestor()
           kind: :ARG:
         do |p|
           let cloud = p.parent
-          let top = (cloud.parent !@ args.TopArgs)
+          let top = cloud.parent
           [top.verbose, cloud.region, p.service]
   assert_eq $result [true, "west", "api"]
 

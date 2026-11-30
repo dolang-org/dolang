@@ -158,6 +158,64 @@ def args_types_handlers_from_the_parameters_beside_them()
     assert_eq (check dir "main.dol") ""
 
 #[test]
+def args_types_subcommands_and_their_parents_at_every_level()
+  with_temp_dir do |dir|
+    (dir / "main.dol").write r|
+      @check strict
+      import args
+      let total = args.with
+        verbose:
+          kind: :FLAG:
+        - cmd: cloud
+          region:
+            kind: :OPT:
+          - cmd: deploy
+            service:
+              kind: :ARG:
+            - cmd: canary
+              percent:
+                kind: :OPT:
+                parse: $int
+                default: nil
+              do |p|
+                let percent @ (Int | nil) = p.percent
+                let service @ Str = p.parent.service
+                let region @ Str = p.parent.parent.region
+                let verbose @ Bool = p.parent.parent.parent.verbose
+                echo $percent $service $region $verbose
+                "deep"
+            do |p|
+              let :service ... = p
+              let named @ Str = service
+              echo $named $p.parent.region
+              2
+        do |p|
+          echo $p.verbose
+          nil
+      let result @ (Int | Str | nil) = total
+      echo $result
+    assert_eq (check dir "main.dol") ""
+  with_temp_dir do |dir|
+    (dir / "main.dol").write r|
+      @check strict
+      import args
+      args.with
+        - cmd: cloud
+          region:
+            kind: :OPT:
+          - cmd: deploy
+            service:
+              kind: :ARG:
+            do |p|
+              let service @ Int = p.service
+              let region @ Bool = p.parent.region
+              echo $service $region $p.parent.missing
+    let text = check_fails $dir main.dol
+    assert (text.contains "`std.Str` does not fit the annotation `std.Int`")
+    assert (text.contains "`std.Str` does not fit the annotation `std.Bool`")
+    assert (text.contains "has no member `missing`")
+
+#[test]
 def args_rejects_what_its_specs_dont_give()
   with_temp_dir do |dir|
     (dir / "main.dol").write r|

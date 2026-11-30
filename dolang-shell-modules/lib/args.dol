@@ -157,22 +157,24 @@ pub @let Ancestor[R, I, O] = $
   | TopArgs[{*(Sym): std.Unknown}, R, I, O]
   | SubArgs[R, I, O, Ancestor[R, I, O]]
 
-# A subcommand of a subcommand, as a [`CmdSpec`](args.CmdSpec) is of the
-# top-level command.
-pub @let SubCmdSpec[R, I, O] = Mixed $
-  # Name
-  cmd: Str
-  # Description shown in `--help` output
-  ?help: Str
-  # Replacement for the generated `Usage:` line
-  ?usage: Str
-  # Pass every later argument, options included, verbatim to the subcommand's
-  # positional arguments
-  ?divider: Bool
-  # Nested subcommands and, optionally, the subcommand's handler
-  *(SubCmdSpec[R, I, O] | Handler[R, I, O, Ancestor[R, I, O]])
-  # Options, flags, and positional arguments, keyed by name
-  *(Sym): ParamSpec
+# The items of a subcommand whose parent's arguments are `P`. Its handler's
+# arguments take each field's type from the parameters beside it, and are the
+# parent of its own subcommands' arguments.
+pub @match CmdSchema[R, I, O, P]
+  | @[*K @ Sym, *T]
+    # Name
+    cmd: Str
+    # Description shown in `--help` output
+    ?help: Str
+    # Replacement for the generated `Usage:` line
+    ?usage: Str
+    # Pass every later argument, options included, verbatim to the subcommand's
+    # positional arguments
+    ?divider: Bool
+    # Nested subcommands and, optionally, the subcommand's handler
+    *(CmdSpec[R, I, O, Args[{...(K): T}, R, I, O, Parent: P]] | Handler[R, I, O, P, {...(K): T}])
+    # Options, flags, and positional arguments, keyed by name
+    ...(K): ParamSpec[T]
 
 # A subcommand.
 #
@@ -180,20 +182,7 @@ pub @let SubCmdSpec[R, I, O] = Mixed $
 # such as `:deploy:` or `:build_docs:`, and its own arguments are a nested
 # [`Args`](args.Args) at `sub`, whose `parent` is the enclosing command's. Its
 # handler receives that nested `Args`.
-pub @let CmdSpec[R, I, O, P = Ancestor[R, I, O]] = Mixed $
-  # Name
-  cmd: Str
-  # Description shown in `--help` output
-  ?help: Str
-  # Replacement for the generated `Usage:` line
-  ?usage: Str
-  # Pass every later argument, options included, verbatim to the subcommand's
-  # positional arguments
-  ?divider: Bool
-  # Nested subcommands and, optionally, the subcommand's handler
-  *(SubCmdSpec[R, I, O] | Handler[R, I, O, P])
-  # Options, flags, and positional arguments, keyed by name
-  *(Sym): ParamSpec
+pub @let CmdSpec[R, I, O, P = Ancestor[R, I, O]] = Mixed[CmdSchema[R, I, O, P]]
 
 # A handler, called by [`with`](args.with) with the matched command's arguments
 # and its caller's strand input and output.
