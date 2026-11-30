@@ -1238,9 +1238,10 @@ impl<'a> Flow<'a, '_> {
         let template = self.step_template(at);
         // An argument held back that's found exactly is then passed as one that
         // isn't, closed, so it chooses only what that would: the rule is made
-        // again with it
-        let make = |default: bool| {
-            let mut exact = Vec::new();
+        // again with it, once. A make starts from those an earlier one found,
+        // which defaulting doesn't change.
+        let make = |default: bool, mut exact: Vec<Found>| {
+            let mut rebuilt = false;
             loop {
                 gases.push(Gas::default());
                 let gas = &gases[gases.len() - 1];
@@ -1289,8 +1290,9 @@ impl<'a> Flow<'a, '_> {
                     output,
                     ..
                 } = rule;
-                if exact.is_empty() && !found.is_empty() {
-                    exact = found;
+                if !rebuilt && !found.is_empty() {
+                    exact.extend(found);
+                    rebuilt = true;
                     continue;
                 }
                 let outcomes = if default {
@@ -1330,7 +1332,7 @@ impl<'a> Flow<'a, '_> {
                 } else {
                     solver.solve()
                 };
-                break Run {
+                let run = Run {
                     solver,
                     results,
                     passed,
@@ -1342,9 +1344,10 @@ impl<'a> Flow<'a, '_> {
                     isolated,
                     output,
                 };
+                break (run, exact);
             }
         };
-        let mut run = make(false);
+        let (mut run, exact) = make(false, Vec::new());
         // What derives from what's expected of a contradicted run's result,
         // whose contradictions are left to whatever expects it, and which its
         // results are found apart from
@@ -1362,7 +1365,7 @@ impl<'a> Flow<'a, '_> {
         let (mut values, decided): (Vec<TypeId>, bool) = match reified {
             Some(values) if !contradicted && !unresolved => (values, true),
             _ if self.defaulting || self.observing() => {
-                run = make(true);
+                run = make(true, exact).0;
                 apart = match run.expectation {
                     Some(id) if run.any(run.outcomes.len(), Status::Contradicted) => {
                         run.solver.derived(run.solver.obligation(id))
