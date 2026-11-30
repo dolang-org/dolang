@@ -1236,116 +1236,108 @@ impl<'a> Flow<'a, '_> {
         // Each run has a budget of its own
         let gases = MonoVec::new();
         let template = self.step_template(at);
-        // An argument held back that's found exactly is then passed as one that
-        // isn't, closed, so it chooses only what that would: the rule is made
-        // again with it, once. A make starts from those an earlier one found,
-        // which defaulting doesn't change.
+        // A make starts from the arguments held back that an earlier one found
+        // exactly, passed closed as ones that aren't held back are, so the
+        // defaulting make doesn't solve them again
         let make = |default: bool, mut exact: Vec<Found>| {
-            let mut rebuilt = false;
-            loop {
-                gases.push(Gas::default());
-                let gas = &gases[gases.len() - 1];
-                let mut solver = self.solver(gas);
-                // Made before anything forks, so that every call, held back
-                // or not, shares them
-                let output = template.as_ref().map(|template| {
-                    let items = template
-                        .kinds
-                        .iter()
-                        .map(|&kind| solver.infer_kind(kind, Rest::All))
-                        .collect();
-                    Shared {
-                        body: template.body,
-                        items,
-                        calls: Vec::new(),
-                    }
-                });
-                let mut rule = Rule {
-                    defaulting: default,
-                    logging: self.logging && self.observing(),
-                    exact: &exact,
-                    output,
-                    ..Rule::new(&mut solver, self.db, gas)
-                };
-                let results = build(self, &mut rule);
-                let expectation = expected.map(|expected| {
-                    let expected = rule.closed(expected);
-                    let provenance = Provenance {
-                        actual: None,
-                        expected: Some(Origin::local(OriginKind::ExpectedResult, span)),
-                    };
-                    rule.solver.expect(results[0], expected, provenance)
-                });
-                if !rule.held.is_empty() {
-                    rule.solver.solve();
-                    self.release(&mut rule);
+            gases.push(Gas::default());
+            let gas = &gases[gases.len() - 1];
+            let mut solver = self.solver(gas);
+            // Made before anything forks, so that every call, held back
+            // or not, shares them
+            let output = template.as_ref().map(|template| {
+                let items = template
+                    .kinds
+                    .iter()
+                    .map(|&kind| solver.infer_kind(kind, Rest::All))
+                    .collect();
+                Shared {
+                    body: template.body,
+                    items,
+                    calls: Vec::new(),
                 }
-                let Rule {
-                    passed,
-                    pending,
-                    calls,
-                    logged,
-                    found,
-                    isolated,
-                    output,
-                    ..
-                } = rule;
-                if !rebuilt && !found.is_empty() {
-                    exact.extend(found);
-                    rebuilt = true;
-                    continue;
-                }
-                let outcomes = if default {
-                    // The blocks it passes values to have run with them, so a
-                    // result that isn't known yet is one that never completes
-                    for &term in &pending {
-                        let bottom = solver.closed(self.db.bottom());
-                        solver.constrain(bottom, term, Provenance::default());
-                    }
-                    // An item nothing writes is bottom. Until then, one that's
-                    // left open may be what a block passed on writes, as the
-                    // final stage of a pipeline does.
-                    let written = output.iter().flat_map(|shared| &shared.items);
-                    let kinds = template.iter().flat_map(|template| &template.kinds);
-                    for (&item, _) in written
-                        .clone()
-                        .zip(kinds)
-                        .filter(|(_, kind)| **kind == Kind::Type)
-                    {
-                        let bottom = solver.closed(self.db.bottom());
-                        solver.constrain(bottom, item, Provenance::default());
-                    }
-                    // An iteratee's results have no alias a later write
-                    // could widen, so they lock nothing in. What the blocks
-                    // are passed is rooted as [`passed`] roots it, so each
-                    // default decays as it would there.
-                    let parameters: Vec<Term> = passed.iter().map(|&(_, term)| term).collect();
-                    let roots = match self.iteratee {
-                        Some(iteratee) if iteratee == span => outputs(&[], &parameters),
-                        _ => outputs(&results, &parameters),
-                    };
-                    let roots: Vec<_> = roots
-                        .into_iter()
-                        .chain(written.map(|&item| (item, Variance::Covariant)))
-                        .collect();
-                    default_all(&mut solver, self.db, true, Some(&roots))
-                } else {
-                    solver.solve()
+            });
+            let mut rule = Rule {
+                defaulting: default,
+                logging: self.logging && self.observing(),
+                exact: &exact,
+                output,
+                ..Rule::new(&mut solver, self.db, gas)
+            };
+            let results = build(self, &mut rule);
+            let expectation = expected.map(|expected| {
+                let expected = rule.closed(expected);
+                let provenance = Provenance {
+                    actual: None,
+                    expected: Some(Origin::local(OriginKind::ExpectedResult, span)),
                 };
-                let run = Run {
-                    solver,
-                    results,
-                    passed,
-                    pending,
-                    calls,
-                    logged,
-                    outcomes,
-                    expectation,
-                    isolated,
-                    output,
-                };
-                break (run, exact);
+                rule.solver.expect(results[0], expected, provenance)
+            });
+            if !rule.held.is_empty() {
+                rule.solver.solve();
+                self.release(&mut rule);
             }
+            let Rule {
+                passed,
+                pending,
+                calls,
+                logged,
+                found,
+                isolated,
+                output,
+                ..
+            } = rule;
+            let outcomes = if default {
+                // The blocks it passes values to have run with them, so a
+                // result that isn't known yet is one that never completes
+                for &term in &pending {
+                    let bottom = solver.closed(self.db.bottom());
+                    solver.constrain(bottom, term, Provenance::default());
+                }
+                // An item nothing writes is bottom. Until then, one that's
+                // left open may be what a block passed on writes, as the
+                // final stage of a pipeline does.
+                let written = output.iter().flat_map(|shared| &shared.items);
+                let kinds = template.iter().flat_map(|template| &template.kinds);
+                for (&item, _) in written
+                    .clone()
+                    .zip(kinds)
+                    .filter(|(_, kind)| **kind == Kind::Type)
+                {
+                    let bottom = solver.closed(self.db.bottom());
+                    solver.constrain(bottom, item, Provenance::default());
+                }
+                // An iteratee's results have no alias a later write
+                // could widen, so they lock nothing in. What the blocks
+                // are passed is rooted as [`passed`] roots it, so each
+                // default decays as it would there.
+                let parameters: Vec<Term> = passed.iter().map(|&(_, term)| term).collect();
+                let roots = match self.iteratee {
+                    Some(iteratee) if iteratee == span => outputs(&[], &parameters),
+                    _ => outputs(&results, &parameters),
+                };
+                let roots: Vec<_> = roots
+                    .into_iter()
+                    .chain(written.map(|&item| (item, Variance::Covariant)))
+                    .collect();
+                default_all(&mut solver, self.db, true, Some(&roots))
+            } else {
+                solver.solve()
+            };
+            exact.extend(found);
+            let run = Run {
+                solver,
+                results,
+                passed,
+                pending,
+                calls,
+                logged,
+                outcomes,
+                expectation,
+                isolated,
+                output,
+            };
+            (run, exact)
         };
         let (mut run, exact) = make(false, Vec::new());
         // What derives from what's expected of a contradicted run's result,
@@ -3622,9 +3614,12 @@ impl<'a> Flow<'a, '_> {
                 }
                 match self.choose(rule, class, &candidates, values, span) {
                     Some(candidate) if bounded => {
-                        let (_, bound) = self.candidate(rule, class, candidate);
+                        // One that's shaped has a solved schema
+                        let bound = self
+                            .candidate_schema(rule, class, candidate)
+                            .expect("a shaped candidate's schema");
                         let schema = rule.solver.infer_kind(Kind::Schema, Rest::All);
-                        rule.constrain(schema, bound, Provenance::default());
+                        rule.constrain(schema, rule.closed(bound), Provenance::default());
                         let ty = rule.term(|holes| {
                             let schema = holes.hole(schema, Kind::Schema);
                             holes.apply(class, vec![schema])
@@ -3889,11 +3884,16 @@ impl<'a> Flow<'a, '_> {
         }
     }
 
-    /// Whether a candidate's schema has an item it doesn't repeat, as a key it
-    /// requires, and so gives a fresh dict a shape of its own. It's judged in a
-    /// fork of the rule's solver that's discarded.
-    fn shaped(&self, rule: &mut Rule<'_, '_, '_>, class: DeclId, candidate: Candidate) -> bool {
-        let schema = match candidate {
+    /// A candidate's schema, if it's solved. An open one's is found in a fork
+    /// of the rule's solver that's discarded, so the variable standing for its
+    /// class's argument isn't left in the rule with nothing to solve it.
+    fn candidate_schema(
+        &self,
+        rule: &mut Rule<'_, '_, '_>,
+        class: DeclId,
+        candidate: Candidate,
+    ) -> Option<TypeId> {
+        match candidate {
             Candidate::Closed(_, schema) => Some(schema),
             Candidate::Open(..) => {
                 let (db, gas) = (rule.db, &Gas::default());
@@ -3903,8 +3903,13 @@ impl<'a> Flow<'a, '_> {
                 let (_, schema) = self.candidate(&mut probe, class, candidate);
                 probe.solver.reify(schema).ok()
             }
-        };
-        let Some(schema) = schema else {
+        }
+    }
+
+    /// Whether a candidate's schema has an item it doesn't repeat, as a key it
+    /// requires, and so gives a fresh dict a shape of its own.
+    fn shaped(&self, rule: &mut Rule<'_, '_, '_>, class: DeclId, candidate: Candidate) -> bool {
+        let Some(schema) = self.candidate_schema(rule, class, candidate) else {
             return false;
         };
         // A schema family's cases are told apart by what their items are, so a dict
