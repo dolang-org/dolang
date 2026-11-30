@@ -87,9 +87,14 @@ unconstrained is `Never`, so the absent `default:` of `host` adds nothing to its
 type. The chosen case also gives types to the items being matched: `text` is
 `Str` without an annotation.
 
-A schema that fits no case does not fit the family. Write cases so that no
-schema fits two of them: the checker does not verify this, and a schema that
-fits several cases selects none.
+A case is chosen by its keys and by its items whose types are literals, such
+as `kind: :OPT:`. The schema's other items are then checked against the chosen
+case, as is the application the case gives against the one expected: `help: 3`
+beside `kind: :FLAG:` is an error in `help`, not a schema without a case.
+
+A schema that fits no case does not fit the family. Write cases so that their
+keys and literal items tell them apart: the checker does not verify this, and
+a schema that fits several cases selects none.
 
 The items that choose a case must be known where the schema is matched. Write
 them in the argument itself: a dictionary bound to a variable first has already

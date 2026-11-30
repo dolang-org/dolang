@@ -1,0 +1,35 @@
+# What a held argument doesn't fit of its expectation is reported once, by its
+# own check: the call it's passed to doesn't report it again
+
+@check strict
+
+def mapped[*K @ Sym, *T] **_items @ {...(K): Dict[{kind: :FLAG:, ?default: T}]} -> Struct[...(K): T]
+  (nil !@ Struct[...(K): T])
+
+def bounded[S @ {kind: :FLAG:}] _item @ BaseDict[S]
+  nil
+
+# A parameter naming a binder that's left unsolved
+pub def under_binder()
+  let r = mapped what: {kind: :BOGUS:}
+  # error: expected `{kind: :FLAG:, ?default: Value}`, found `{kind: :BOGUS:}`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let r = mapped what: {kind: :BOGUS:}
+  #    |                        ^^^^^^^^^^^^^^^
+  #    |
+  #    = note: `:BOGUS:` does not fit `:FLAG:`
+  let _ = r
+  nil
+
+# A binder's bound the argument's schema solves
+pub def under_bound()
+  bounded {kind: :OPT:}
+  # error: `{kind: :OPT:}` does not fit this parameter
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   bounded {kind: :OPT:}
+  #    |           ^^^^^^^^^^^^^
+  #    |
+  #    = note: `:OPT:` does not fit `:FLAG:`
+  nil

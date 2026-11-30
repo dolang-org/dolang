@@ -798,8 +798,7 @@ impl Solver<'_> {
                 if !matches!(self.db.ty(view.ty), Type::Schema(_)) {
                     return Err(Residual::Unsupported("this schema below a schema family").into());
                 }
-                let count = self.db.declaration(family.declaration).cases.len();
-                match self.choose_case(obligation, actual, expected, count) {
+                match self.choose_case(obligation, actual, expected, family.declaration) {
                     // A schema with dynamic parts may fit several cases, and which
                     // one isn't known
                     Err(Issue::Residual(Residual::Ambiguous))

@@ -361,7 +361,7 @@ pub(crate) enum Contradiction {
     NoOverload,
     /// A schema fits no case of a schema family (see [`Solver::rejections`] for
     /// why)
-    NoCase,
+    NoCase(DeclId),
     /// A class that doesn't name a trivial protocol is below it, which only a
     /// declared edge makes it (see [`Database::trivial_protocol`])
     Nominal,
