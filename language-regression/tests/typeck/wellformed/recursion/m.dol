@@ -78,6 +78,16 @@ pub @let Growing[T] = (nil | Box[Growing[Box[T]]])
 # LL | pub @let Growing[T] = (nil | Box[Growing[Box[T]]])
 #    |                                  ^^^^^^^^^^^^^^^
 
+# An alias standing for an error has no recursion to check, even when another
+# alias names it
+pub @let Unresolved = Missing
+# warning: unbound type name
+#   --> m.dol:LL:LL
+#    |
+# LL | pub @let Unresolved = Missing
+#    |                       ^^^^^^^
+pub @let Wrapped = Box[Unresolved]
+
 # A rejected alias stands for `Unknown`, so using one adds no diagnostics
 pub def unfold bad @ Bad worse @ Worse -> Int
   if worse
