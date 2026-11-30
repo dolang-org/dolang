@@ -6,6 +6,8 @@
 
 use std::{borrow::Cow, cmp::Reverse, fmt::Write, iter, ops::Range, sync::Arc};
 
+use dolang_util::sort::SortDyn;
+
 use super::{
     flow::Role,
     r#type::{
@@ -259,7 +261,7 @@ impl Tree {
     /// The tree of judgments at spans, each with where it starts and ends, which
     /// nest without crossing
     pub(crate) fn new(mut judgments: Vec<(Span, Range<Pos>, Entry)>) -> Self {
-        judgments.sort_by(|(_, a, a_entry), (_, b, b_entry)| {
+        judgments.sort_by_dyn(&mut |(_, a, a_entry), (_, b, b_entry)| {
             (a.start, Reverse(a.end), a_entry.role).cmp(&(b.start, Reverse(b.end), b_entry.role))
         });
         let mut nodes: Vec<NodeData> = Vec::new();

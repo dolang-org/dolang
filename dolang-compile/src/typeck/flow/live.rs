@@ -16,6 +16,7 @@
 use std::cmp::Reverse;
 
 use bitvec::{bitbox, boxed::BitBox};
+use dolang_util::sort::SortDyn;
 use rustc_hash::FxHashMap;
 
 use crate::typeck::cfg::{
@@ -212,7 +213,7 @@ pub(super) fn live(
         }
     }
     let mut order: Vec<BlockId> = ir.blocks().map(|(id, _)| id).collect();
-    order.sort_by_key(|block| Reverse(rank[block.index()]));
+    order.sort_by_key_dyn(&mut |block| Reverse(rank[block.index()]));
     let mut live: Vec<BitBox> = ir.blocks().map(|(id, _)| bitbox![0; width(id)]).collect();
     let union = |into: &mut BitBox, from: &BitBox| {
         from.iter_ones().for_each(|slot| into.set(slot, true));

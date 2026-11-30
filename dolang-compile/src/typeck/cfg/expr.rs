@@ -134,7 +134,7 @@ pub(crate) struct FmtSpec {
 }
 
 impl FmtSpec {
-    fn walk<'a>(&'a self, visit: &mut impl FnMut(&'a Expr)) {
+    fn walk<'a>(&'a self, visit: &mut dyn FnMut(&'a Expr)) {
         [&self.width, &self.precision]
             .into_iter()
             .flatten()
@@ -223,7 +223,7 @@ impl Target {
 
 impl Expr {
     /// Visit this expression and each one nested in it, parents first
-    pub(crate) fn walk<'a>(&'a self, visit: &mut impl FnMut(&'a Expr)) {
+    pub(crate) fn walk<'a>(&'a self, visit: &mut dyn FnMut(&'a Expr)) {
         visit(self);
         match &self.kind {
             ExprKind::Concat(parts) | ExprKind::BinConcat { parts, .. } | ExprKind::Fmt(parts) => {
@@ -299,7 +299,7 @@ impl Item {
         }
     }
 
-    fn walk_all<'a>(items: &'a [Item], visit: &mut impl FnMut(&'a Expr)) {
+    fn walk_all<'a>(items: &'a [Item], visit: &mut dyn FnMut(&'a Expr)) {
         for item in items {
             match item {
                 Item::Pos(expr) | Item::Key(_, expr) | Item::Spread(expr) => expr.walk(visit),
@@ -319,7 +319,7 @@ impl Item {
 
 impl Pattern {
     /// Visit the expressions in its constant keys
-    pub(crate) fn walk<'a>(&'a self, visit: &mut impl FnMut(&'a Expr)) {
+    pub(crate) fn walk<'a>(&'a self, visit: &mut dyn FnMut(&'a Expr)) {
         let Pattern::Unpack { items, .. } = self else {
             return;
         };

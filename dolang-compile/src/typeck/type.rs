@@ -37,6 +37,7 @@ use std::{
     sync::Arc,
 };
 
+use dolang_util::sort::SortDyn;
 use dolang_util::{alias, frozen::Frozen, intern, mono::MonoVec};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -510,6 +511,11 @@ impl Type {
     /// Visit immediate children without rebuilding the node. `groups` counts
     /// quantifier boundaries crossed, including those around bounds/defaults.
     pub(crate) fn visit_children(&self, mut visit: impl FnMut(TypeId, u32)) {
+        self.each_child(&mut visit);
+    }
+
+    /// [`Type::visit_children`], not monomorphized for each visitor
+    fn each_child(&self, visit: &mut dyn FnMut(TypeId, u32)) {
         match self {
             Self::Top
             | Self::Unknown(_)
@@ -699,6 +705,19 @@ impl Type {
         &self,
         mut f: impl FnMut(TypeId, u32) -> Result<TypeId, E>,
     ) -> Result<Self, E> {
+        let mut error = None;
+        let mapped = self.map_each_child(&mut |child, groups| {
+            f(child, groups).map_err(|e| error = Some(e)).ok()
+        });
+        match error {
+            Some(error) => Err(error),
+            None => Ok(mapped.expect("a child failed to map without an error")),
+        }
+    }
+
+    /// [`Type::map_children`], not monomorphized for each mapping; `None` stops
+    /// at the first child that fails
+    fn map_each_child(&self, f: &mut dyn FnMut(TypeId, u32) -> Option<TypeId>) -> Option<Self> {
         let mut mapped = self.clone();
         match &mut mapped {
             Self::Top
@@ -791,7 +810,7 @@ impl Type {
                 }
             }
         }
-        Ok(mapped)
+        Some(mapped)
     }
 }
 
@@ -1949,7 +1968,7 @@ impl Database {
             "discriminants for each case"
         );
         for (case, mut found) in cases.iter_mut().zip(discriminants) {
-            found.sort_unstable();
+            found.sort_unstable_dyn();
             found.dedup();
             case.discriminants = found.into();
         }
@@ -2259,7 +2278,7 @@ impl Database {
                         }
                     }
                 }
-                normalized.sort_unstable();
+                normalized.sort_unstable_dyn();
                 normalized.dedup();
                 // A fresh literal is its regular twin's, which is kept
                 let regular: Vec<TypeId> = normalized
@@ -2969,6 +2988,22 @@ impl Database {
         root: TypeId,
         mut visit: impl FnMut(TypeId, u32) -> ControlFlow<B>,
     ) -> ControlFlow<B> {
+        let mut broke = None;
+        let _ = self.walk_each(root, &mut |id, depth| {
+            visit(id, depth).map_break(|value| broke = Some(value))
+        });
+        match broke {
+            Some(value) => ControlFlow::Break(value),
+            None => ControlFlow::Continue(()),
+        }
+    }
+
+    /// [`Database::walk`], not monomorphized for each visitor
+    fn walk_each(
+        &self,
+        root: TypeId,
+        visit: &mut dyn FnMut(TypeId, u32) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
         let mut pending = vec![(root, 0u32)];
         let mut seen = FxHashSet::default();
         while let Some((id, depth)) = pending.pop() {

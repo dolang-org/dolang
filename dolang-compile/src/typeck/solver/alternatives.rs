@@ -21,6 +21,8 @@
 //! never holds a judgment half processed. They judge one obligation at a time, in
 //! creation order, and solving resumes after each choice.
 
+use dolang_util::sort::SortDyn;
+
 use super::*;
 
 /// How deeply trials nest: a trial's fork judges its own alternatives, but one
@@ -380,7 +382,7 @@ impl<'db> Solver<'db> {
                 }) == Some(true)
             })
             .collect();
-        pending.sort_by_key(|id| id.0);
+        pending.sort_by_key_dyn(&mut |id| id.0);
         let mut changed = false;
         for id in pending {
             let (verdict, possible, rejections) = match self.judge(id) {
@@ -514,7 +516,7 @@ impl<'db> Solver<'db> {
                 possible.clear();
             }
         }
-        rejections.sort_by_key(|rejection| rejection.index);
+        rejections.sort_by_key_dyn(&mut |rejection| rejection.index);
         Ok(match possible[..] {
             [index] => (Verdict::Chosen(index), vec![], vec![]),
             [] => (Verdict::Failed(none), vec![], rejections),

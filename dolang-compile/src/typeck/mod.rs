@@ -24,6 +24,7 @@ use std::{
     sync::Arc,
 };
 
+use dolang_util::sort::SortDyn;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
@@ -278,7 +279,7 @@ impl<'u> Check<'u> {
             .chain(nominees)
             .filter(|&module| Some(module) != own)
             .collect();
-        modules.sort_unstable();
+        modules.sort_unstable_dyn();
         modules.dedup();
         modules
     }
@@ -290,7 +291,7 @@ impl<'u> Check<'u> {
             .flat_map(|index| self.depends(UnitId::from_index(index)))
             .filter(|module| !self.modules.contains(module))
             .collect();
-        missing.sort_unstable();
+        missing.sort_unstable_dyn();
         missing.dedup();
         missing
     }
@@ -320,7 +321,7 @@ impl<'u> Check<'u> {
         }
         let units = self.units;
         let mut order: Vec<UnitId> = (0..units.len()).map(UnitId::from_index).collect();
-        order.sort_by_key(|id| {
+        order.sort_by_key_dyn(&mut |id| {
             let info = &units[id.index()].0.info;
             match info.module {
                 Some(name) => (0, name, None),
@@ -582,7 +583,7 @@ fn settled_facts(
         .copied()
         .filter(|&decl| tables.unit_of(decl) == unit)
         .collect();
-    decls.sort_unstable();
+    decls.sort_unstable_dyn();
     let mut encode = typelib::EncodeTypes::new(db, names);
     let entries = decls
         .into_iter()
@@ -798,7 +799,7 @@ fn each<I: Send, T: Send>(
         .collect();
     // Largest first, so that no large unit starts last; typelibs have nothing of
     // their own to check
-    work.sort_by_key(|(unit, ..)| {
+    work.sort_by_key_dyn(&mut |(unit, ..)| {
         let info = tables.info(*unit);
         std::cmp::Reverse(info.source.map_or(0, |source| source.file.newlines().len()))
     });

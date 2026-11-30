@@ -20,6 +20,8 @@
 //! lanes, which leaves no other way for a signature to admit a key that isn't a
 //! symbol. Recursion among transparent aliases must be contractive and regular.
 
+use dolang_util::sort::SortDyn;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
@@ -805,7 +807,7 @@ impl Check<'_, '_> {
             .filter(|(_, head)| !matches!(head, Head::Error))
             .map(|(&id, _)| id)
             .collect();
-        aliases.sort_by_key(|id| id.index());
+        aliases.sort_by_key_dyn(&mut |id| id.index());
         // An alias standing for an error is left out of the graph, so an edge
         // to one would reach a node with nothing computed for it
         let checked: FxHashSet<DeclId> = aliases.iter().copied().collect();

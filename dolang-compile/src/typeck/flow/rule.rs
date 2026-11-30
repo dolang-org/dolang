@@ -36,7 +36,7 @@
 use crate::diag::INVALID_SPAN;
 use std::{collections::VecDeque, ops::ControlFlow};
 
-use dolang_util::{alias, mono::MonoVec};
+use dolang_util::{alias, mono::MonoVec, sort::SortDyn};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
@@ -1205,7 +1205,7 @@ impl<'a> Flow<'a, '_> {
         expected: Option<TypeId>,
         build: impl Fn(&Self, &mut Rule<'_, '_, 'p>) -> Vec<Term>,
     ) -> Vec<TypeId> {
-        self.decide(at, span, expected, build).values
+        self.decide(at, span, expected, &build).values
     }
 
     /// Run a rule as [`Flow::conclude`] does, also saying whether its results are
@@ -1231,7 +1231,7 @@ impl<'a> Flow<'a, '_> {
         at: At,
         span: Span,
         expected: Option<TypeId>,
-        build: impl Fn(&Self, &mut Rule<'_, '_, 'p>) -> Vec<Term>,
+        build: &dyn Fn(&Self, &mut Rule<'_, '_, 'p>) -> Vec<Term>,
     ) -> Decision {
         // Each run has a budget of its own
         let gases = MonoVec::new();
@@ -2538,7 +2538,7 @@ impl<'a> Flow<'a, '_> {
         }
         let spread = self.designated(Designated::Spread);
         let pipeline = self.pipe_roles(callee_type);
-        let decision = self.decide(at, span, expected, |_, rule| {
+        let decision = self.decide(at, span, expected, &|_, rule| {
             vec![call_constraint(
                 rule,
                 values,
@@ -4307,7 +4307,7 @@ impl<'a> Flow<'a, '_> {
         };
         // Keep the schema's keyed items and gap diagnostics in TypeId order.
         let mut holes: Vec<_> = holes.into_iter().collect();
-        holes.sort_unstable_by_key(|(key, _)| *key);
+        holes.sort_unstable_by_key_dyn(&mut |(key, _)| *key);
         for (key, (span, name)) in holes {
             let element = match name {
                 Literal::Int(index) if index < prefix as i128 => {
@@ -4331,7 +4331,7 @@ impl<'a> Flow<'a, '_> {
             };
             keyed.push(item(Multiplicity::Required, element));
         }
-        items.sort_by_key(|(index, _)| *index);
+        items.sort_by_key_dyn(&mut |(index, _)| *index);
         let mut schema: Vec<_> = items.into_iter().map(|(_, item)| item).collect();
         schema.extend(keyed);
         let schema = self.db.intern(Type::Schema(schema.into()));

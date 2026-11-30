@@ -17,6 +17,8 @@
 //! Every ID is local to the unit. Declarations, sites and links keep their order;
 //! strings are numbered as the encoder first meets them, and each is written once.
 
+use dolang_util::sort::SortDyn;
+
 use crate::diag::INVALID_SPAN;
 use std::{borrow::Cow, convert::Infallible, mem, path::Path};
 
@@ -623,7 +625,7 @@ fn members<'d>(
             members.push((method.name.span.start(), Member::Method { decl, sig }));
         }
     }
-    members.sort_by_key(|(start, _)| *start);
+    members.sort_by_key_dyn(&mut |(start, _)| *start);
     members.into_iter().map(|(_, member)| member).collect()
 }
 
@@ -709,8 +711,8 @@ impl<'s, 'u> Encode<'s, 'u> {
         // numbers them in it.
         self.pass();
         let (mut sites, mut links) = (mem::take(&mut self.sites), mem::take(&mut self.links));
-        sites.sort_by_key(|(site, _)| site.index());
-        links.sort_by_key(|link| link.index());
+        sites.sort_by_key_dyn(&mut |(site, _)| site.index());
+        links.sort_by_key_dyn(&mut |link| link.index());
         self.site_ids.fill(None);
         self.link_ids.fill(None);
         for (site, owner) in sites {
@@ -846,7 +848,7 @@ impl<'s, 'u> Encode<'s, 'u> {
                     })
                     .collect();
                 let mut captured = captured.remove(&id).unwrap_or_default();
-                captured.sort_unstable_by_key(|&(binder, _)| binder);
+                captured.sort_unstable_by_key_dyn(&mut |&(binder, _)| binder);
                 DeclFacts {
                     variance: variances,
                     captured,

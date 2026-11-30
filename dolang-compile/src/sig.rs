@@ -4,6 +4,7 @@ use super::sym;
 
 use dolang_bytecode::Variadic;
 use dolang_util::intern;
+use dolang_util::sort::SortDyn;
 
 pub(crate) struct PackTag;
 
@@ -116,7 +117,7 @@ impl Unpack {
         variadic: Variadic,
     ) -> Self {
         let mut keys: Vec<_> = keys.into_iter().collect();
-        keys.sort();
+        keys.sort_dyn();
         Self {
             required,
             optional: optional.into_iter().collect(),

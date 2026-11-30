@@ -30,6 +30,7 @@
 use std::fmt;
 
 use bitvec::slice::BitSlice;
+use dolang_util::sort::SortDyn;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -132,7 +133,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<(Shard<'_>, Facts), Invalid> {
     let strings = &shard.strings;
     shard
         .exports
-        .sort_by(|a, b| strings[a.name.index()].cmp(&strings[b.name.index()]));
+        .sort_by_dyn(&mut |a, b| strings[a.name.index()].cmp(&strings[b.name.index()]));
     Ok((shard, facts))
 }
 
@@ -156,7 +157,7 @@ fn validate(shard: &mut Shard<'_>) -> Result<(), &'static str> {
         .iter()
         .map(|export| &*strings[export.name.index()])
         .collect();
-    names.sort_unstable();
+    names.sort_unstable_dyn();
     if names.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err("an export is repeated");
     }

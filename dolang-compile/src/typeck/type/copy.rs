@@ -11,6 +11,7 @@
 
 use std::{convert::Infallible, sync::Arc};
 
+use dolang_util::sort::SortDyn;
 use rustc_hash::FxHashMap;
 
 use super::{
@@ -329,7 +330,7 @@ impl Copier<'_> {
                 discriminants: {
                     let mut copied: Vec<_> =
                         case.discriminants.iter().map(|&ty| self.copy(ty)).collect();
-                    copied.sort_unstable();
+                    copied.sort_unstable_dyn();
                     copied.into()
                 },
             })

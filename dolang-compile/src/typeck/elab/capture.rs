@@ -11,6 +11,8 @@
 //! less the declaration's own binders, is what it is lifted over, outermost
 //! declaration first and in slot order.
 
+use dolang_util::sort::SortDyn;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
@@ -111,7 +113,7 @@ pub(crate) fn captures(tables: &mut Tables<'_>) {
         };
         // BinderRef orders enclosing declarations first, then signature and slot;
         // these positions become the leading arguments of lifted declarations.
-        lifted.sort_unstable();
+        lifted.sort_unstable_dyn();
         if matches!(decl.node, DeclNode::Class(_)) {
             debug_assert!(decl.outer.is_none());
             debug_assert!(

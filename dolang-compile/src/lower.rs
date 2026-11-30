@@ -1,6 +1,7 @@
 use std::{cell::OnceCell, mem};
 
 use dolang_bytecode::builtin;
+use dolang_util::sort::SortDyn;
 
 use crate::{
     Mode, PreludeImport, RestKind,
@@ -3115,8 +3116,8 @@ impl<'a, 'c> Scope<'a, 'c> {
                 }
             })
             .collect();
-        sym_keys.sort_by_key(|(sym, _)| *sym);
-        const_keys.sort_by_key(|(c, _)| *c);
+        sym_keys.sort_by_key_dyn(&mut |(sym, _)| *sym);
+        const_keys.sort_by_key_dyn(&mut |(c, _)| *c);
         let var = |this: &mut Self, ident: &Ident| {
             let res = ident.res.as_ref().expect("unresolved item");
             Slot::Var(this.resolve_var_in_scope(cfg::ScopeRef::clone(&scope), res.index, res.depth))
