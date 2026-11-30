@@ -2246,15 +2246,22 @@ impl<'db> Solver<'db> {
     /// isn't covariant, where a later value can't widen them. A variable's bounds
     /// are walked at its own position, since its default is the join of its lower
     /// bounds; its upper bounds are walked too, which can only lock more. A form
-    /// the walk can't see into counts as invariant.
+    /// the walk can't see into counts as invariant. With `own`, the bounds of a
+    /// variable that isn't this solver's own (see [`Self::owns`]) aren't walked:
+    /// what locks it is for the solver it belongs to, which knows where it ends
+    /// up, so a variable here that only it reaches isn't locked by it.
     pub(crate) fn locked(
         &self,
         roots: &[(Term, Variance)],
+        own: bool,
     ) -> Result<FxHashSet<InferVarId>, Residual> {
         let mut locked = FxHashSet::default();
         let mut seen = FxHashSet::default();
         let mut visit = |id: InferVarId, variance: Variance| {
             if !seen.insert((id, variance)) {
+                return Vec::new();
+            }
+            if own && !self.owns(id) {
                 return Vec::new();
             }
             if variance != Variance::Covariant {

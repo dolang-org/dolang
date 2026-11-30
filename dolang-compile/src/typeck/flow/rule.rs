@@ -4972,7 +4972,7 @@ fn default_rounds(
     for _ in 0..64 {
         let unsolved: Vec<_> = solver.unresolved().filter(|&id| keep(solver, id)).collect();
         // Defaults add bounds, so what's locked is found again each round
-        let locked = roots.map(|roots| solver.locked(roots));
+        let locked = roots.map(|roots| solver.locked(roots, open));
         let decays = |id| match &locked {
             Some(Ok(locked)) => locked.contains(&id),
             Some(Err(_)) | None => true,
