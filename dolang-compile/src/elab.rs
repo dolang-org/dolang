@@ -4,7 +4,7 @@ use std::{
     iter, result,
 };
 
-use dolang_util::{intern::BinTable, mono::MonoVec};
+use dolang_util::{intern::BinTable, mono::MonoVec, sort::SortDyn};
 use rustc_hash::FxHashMap;
 
 use crate::{
@@ -2684,7 +2684,7 @@ impl<'a> Elaborater<'a> {
                     .filter(|(sym, _)| !frame.seen.contains_key(sym))
                     .map(|(_, &(_, binding))| binding)
                     .collect();
-                missing.sort_by_key(|span| span.start);
+                missing.sort_by_key_dyn(&mut |span| span.start);
                 for binding in missing {
                     self.fail = true;
                     self.diags.push(AltNameMismatch {

@@ -1,3 +1,5 @@
+use dolang_util::sort::SortDyn;
+
 use crate::{Config, ErrorKind, Mode, Unit, typeck};
 use std::{path::Path, thread};
 
@@ -104,7 +106,7 @@ fn judgments_do_not_depend_on_the_order_units_are_added() {
                 })
             })
             .collect();
-        judgments.sort();
+        judgments.sort_dyn();
         judgments
     };
     let forward = judge([("geo", &geo), ("user", &user)]);

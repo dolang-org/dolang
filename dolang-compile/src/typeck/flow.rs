@@ -101,6 +101,8 @@ mod tests;
 #[cfg(feature = "debug")]
 mod trace;
 
+use dolang_util::sort::SortDyn;
+
 use crate::diag::INVALID_SPAN;
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -393,7 +395,7 @@ impl<'a, 'u> Tree<'a, 'u> {
             .collect();
         // In run and overload order, whichever thread finished first
         let mut variants = self.variants.into_inner().expect("no run panicked");
-        variants.sort_by_key(|&(id, span, _)| (id.index(), span));
+        variants.sort_by_key_dyn(&mut |&(id, span, _)| (id.index(), span));
         let mut variants = variants.into_iter().peekable();
         while let Some((id, span, results)) = variants.next() {
             let mut folded = vec![(span, results)];
@@ -524,8 +526,8 @@ impl<'a, 'u> Tree<'a, 'u> {
 /// Put the problems and undecided checks a unit's runs gave, each run's in turn,
 /// in source order. Those at one span keep their order.
 pub(crate) fn sort(problems: &mut [Problem], unresolved: &mut [(Span, Residual)]) {
-    problems.sort_by_key(|problem| problem.span());
-    unresolved.sort_by_key(|&(span, _)| span);
+    problems.sort_by_key_dyn(&mut |problem| problem.span());
+    unresolved.sort_by_key_dyn(&mut |&(span, _)| span);
 }
 
 /// Sort logged facts by span and role, joining those at the same span and role,
@@ -534,7 +536,7 @@ pub(crate) fn collate(
     facts: &mut Vec<((Span, Role), Seen)>,
     lub: impl Fn(TypeId, TypeId) -> TypeId,
 ) {
-    facts.sort_by_key(|&((span, role), seen)| (span, role, seen.apart(role)));
+    facts.sort_by_key_dyn(&mut |&((span, role), seen)| (span, role, seen.apart(role)));
     facts.dedup_by(|((span, role), seen), ((kept_span, kept_role), kept)| {
         let same =
             (*span, *role) == (*kept_span, *kept_role) && seen.apart(*role) == kept.apart(*role);
@@ -985,7 +987,9 @@ impl<'a, 'u> Flow<'a, 'u> {
         trace!("final pass");
         self.results = Some(Results::default());
         let mut keys: Vec<_> = self.states.keys().copied().collect();
-        keys.sort_by_key(|&(block, ctx)| (self.layout.blocks.rank[block.index()], block, ctx));
+        keys.sort_by_key_dyn(&mut |&(block, ctx)| {
+            (self.layout.blocks.rank[block.index()], block, ctx)
+        });
         for (block, ctx) in keys {
             if self
                 .settling

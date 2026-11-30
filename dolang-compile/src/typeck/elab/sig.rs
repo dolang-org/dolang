@@ -14,6 +14,8 @@
 //! return types are `nil`, so its signatures come from its declarations alone,
 //! with nothing dynamic.
 
+use dolang_util::sort::SortDyn;
+
 use super::{
     Ambient, BadNominee, BinderRef, DeclNode, Designated, Diag, KindOf, MisdeclaredIntrinsic,
     MissingAnnotation, MissingIntrinsic, PLACEHOLDERS, ParamTy, Referent, RestSlot, Sig, Slot,
@@ -103,7 +105,7 @@ pub(crate) fn signatures(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
             _ => None,
         })
         .collect();
-    placeholders.sort();
+    placeholders.sort_dyn();
     for (placeholder, name) in placeholders {
         let nominee = nominate(tables, placeholder, name, diags);
         tables.nominated.insert(placeholder, nominee);
@@ -266,7 +268,7 @@ fn missing_values(tables: &Tables<'_>, diags: &mut Vec<UnitDiag>) {
                 })
         })
         .collect();
-    missing.sort_by_key(|value| (value.unit, value.span.start()));
+    missing.sort_by_key_dyn(&mut |value| (value.unit, value.span.start()));
     for value in missing {
         diags.push((
             value.unit,

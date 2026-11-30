@@ -25,6 +25,7 @@ use std::{
 use dolang_util::{
     alias, intern,
     mono::{MonoHashMap, MonoHashSet, MonoVec},
+    sort::SortDyn,
 };
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
@@ -4172,10 +4173,36 @@ impl<'db> Solver<'db> {
         depth: usize,
         visit: &mut impl FnMut(Visited<'_>, bool) -> Result<Option<T>, Issue>,
     ) -> Result<Option<T>, Issue> {
+        let mut found = None;
+        self.mro_each(
+            current,
+            runtime,
+            inherited,
+            path,
+            depth,
+            &mut |visited, inherited| {
+                found = visit(visited, inherited)?;
+                Ok(found.is_some())
+            },
+        )?;
+        Ok(found)
+    }
+
+    /// [`Self::mro_flagged`], not monomorphized for each visitor: `visit` says
+    /// whether it found what it looks for, which stops the walk
+    fn mro_each(
+        &self,
+        current: Nominal,
+        runtime: bool,
+        inherited: bool,
+        path: &mut FxHashSet<DeclId>,
+        depth: usize,
+        visit: &mut dyn FnMut(Visited<'_>, bool) -> Result<bool, Issue>,
+    ) -> Result<bool, Issue> {
         self.depth(depth)?;
         self.spend()?;
-        if let Some(found) = visit(Visited::Nominal(&current), inherited)? {
-            return Ok(Some(found));
+        if visit(Visited::Nominal(&current), inherited)? {
+            return Ok(true);
         }
         if !path.insert(current.declaration) {
             return Err(Residual::Recursive.into());
@@ -4189,16 +4216,16 @@ impl<'db> Solver<'db> {
             let inherited = inherited && supertype.runtime;
             let found = match head {
                 Head::Nominal(next) => {
-                    self.mro_flagged(next, runtime, inherited, path, depth + 1, visit)?
+                    self.mro_each(next, runtime, inherited, path, depth + 1, visit)?
                 }
                 _ => visit(Visited::Structural, inherited)?,
             };
-            if found.is_some() {
-                return Ok(found);
+            if found {
+                return Ok(true);
             }
         }
         path.remove(&current.declaration);
-        Ok(None)
+        Ok(false)
     }
 
     /// Whether a skolem of `skolem`'s scope is visible in `scope`: `skolem` is it
@@ -4363,7 +4390,9 @@ impl<'db> Solver<'db> {
                     && self.assignment(id).is_none()
             })
             .collect();
-        pending.sort_by_key(|&id| std::cmp::Reverse(self.extent(self.variable(id).scope).depth));
+        pending.sort_by_key_dyn(&mut |&id| {
+            std::cmp::Reverse(self.extent(self.variable(id).scope).depth)
+        });
         for &id in &pending {
             if self.default_term(id, false, false).is_ok() {
                 return true;

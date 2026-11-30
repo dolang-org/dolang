@@ -3,6 +3,7 @@
 
 use std::{borrow::Cow, sync::Arc};
 
+use dolang_util::sort::SortDyn;
 use rustc_hash::FxHashMap;
 
 use super::{Ambient, BinderRef, DeclNode, Designated, Referent, Tables, Written, sig};
@@ -51,7 +52,7 @@ impl Tables<'_> {
         };
         let shard = self.shard(unit);
         let mut sigs: Vec<_> = shard.sig_decls.iter().collect();
-        sigs.sort_unstable();
+        sigs.sort_unstable_dyn();
         for (&(id, sig), &db_id) in sigs {
             let span = match &self.decl(id).node {
                 DeclNode::Defs(defs) => defs[sig].name.span,
@@ -99,7 +100,7 @@ impl Tables<'_> {
             .expect("a unit judged has source")
             .file;
         let mut refs: Vec<_> = shard.refs.iter().collect();
-        refs.sort_unstable_by_key(|&(head, _)| (head.start, head.end));
+        refs.sort_unstable_by_key_dyn(&mut |&(head, _)| (head.start, head.end));
         for (_, &Written { link, name: at }) in refs {
             let at = file.locate(at);
             let (decl, name, ty) = match *self.linked(Some(link)).expect("a link refers") {

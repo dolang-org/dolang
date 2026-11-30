@@ -46,6 +46,8 @@
 //! nothing to check. A domain counts the items it owns as a literal key does,
 //! so `{(Str): V}` takes exactly one item with a `Str` key.
 
+use dolang_util::sort::SortDyn;
+
 use bitvec::{bitbox, boxed::BitBox};
 
 use super::*;
@@ -2245,7 +2247,7 @@ impl Solver<'_> {
             crossed = true;
         }
         if crossed {
-            pairs.sort();
+            pairs.sort_dyn();
             if !pairs.is_sorted_by_key(|&(_, j)| j) {
                 return Err(Residual::Alignment.into());
             }

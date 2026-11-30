@@ -7,6 +7,7 @@
 
 use std::{borrow::Cow, collections::hash_map::Entry as MapEntry, iter};
 
+use dolang_util::sort::SortDyn;
 use rustc_hash::FxHashMap;
 
 use super::{
@@ -150,7 +151,7 @@ pub(crate) fn collect<'u>(unit: &'u Unit<'u>) -> Shard<'u> {
         })
         .collect();
     // By name, to be found by name
-    exports.sort_by(|a, b| strings[a.name.index()].cmp(&strings[b.name.index()]));
+    exports.sort_by_dyn(&mut |a, b| strings[a.name.index()].cmp(&strings[b.name.index()]));
     Shard {
         info: UnitInfo {
             module: match &unit.mode {
@@ -259,7 +260,7 @@ pub(crate) fn link<'u>(
         let unit = UnitId::from_index(index);
         let modules = &shard.modules;
         let mut order: Vec<_> = (0..modules.len()).collect();
-        order.sort_by_key(|&id| (modules[id].span, id));
+        order.sort_by_key_dyn(&mut |&id| (modules[id].span, id));
         let mut providers = vec![None; modules.len()];
         for id in order {
             let Module { name, span } = modules[id];
@@ -1909,7 +1910,7 @@ impl<'u> Walk<'_, 'u> {
                 Value { span, annot }
             })
             .collect();
-        values.sort_by_key(|value| value.span);
+        values.sort_by_key_dyn(&mut |value| value.span);
         (exports, values)
     }
 

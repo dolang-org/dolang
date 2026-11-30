@@ -10,6 +10,8 @@ use std::{
     fmt::{self, Write},
 };
 
+use dolang_util::sort::SortDyn;
+
 use super::{
     Argument, Binder, BinderOrigin, Binding, BoundRef, Database, DeclId, DeclKind, Element,
     FieldAccess, Intrinsic, Kind, Literal, Mapping, MemberKey, Multiplicity, Rest, Restriction,
@@ -695,7 +697,7 @@ impl<'a> Renderer<'a> {
                         out
                     })
                     .collect();
-                rendered.sort();
+                rendered.sort_dyn();
                 out.push_str(&rendered.join(" | "));
             }
             // A function reads its parameters and input, and gives its result

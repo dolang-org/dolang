@@ -16,6 +16,8 @@
 //! variable is in its owner's run, so what a run reads from the runs above it,
 //! [`Run::inherited`], is fixed before it starts.
 
+use dolang_util::sort::SortDyn;
+
 use super::{FuncId, Ir, RunId, VarFlags, VarId};
 
 /// Trace under `typeck.split`
@@ -111,8 +113,8 @@ impl Split<'_> {
                 }
             }
         }
-        funcs.sort();
-        detached.sort();
+        funcs.sort_dyn();
+        detached.sort_dyn();
         let (mut early, mut late) = (Vec::new(), Vec::new());
         for (child, after) in detached {
             let run = self.run(child);
