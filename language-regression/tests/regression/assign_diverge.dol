@@ -1,0 +1,127 @@
+# A statement leaving an assignment's block right-hand side discards the
+# target's receiver and index
+
+class Box
+  pub field v = 0
+  field p = 0
+
+  pub def set_private self x
+    self.#p = if x
+      1
+    else
+      return :LEFT:
+    self.#p
+
+let rec = {}
+
+def set_index x
+  rec[x] = if (x == "a")
+    true
+  else
+    throw std.ValueError "bad"
+  :SET:
+
+assert_eq (set_index "a") :SET:
+assert_eq $rec["a"] true
+let caught = try
+  set_index "b"
+  nil
+catch std.ValueError: err
+  err
+assert (caught != nil)
+assert_eq (rec.get "b") nil
+
+def set_index_return x
+  rec[x] = if (x == "c")
+    1
+  else
+    return nil
+  :SET:
+
+assert_eq (set_index_return "c") :SET:
+assert_eq (set_index_return "d") nil
+assert_eq (rec.get "d") nil
+
+let box = Box()
+
+def set_field x
+  box.v = if x
+    5
+  else
+    return :LEFT:
+  :SET:
+
+assert_eq (set_field false) :LEFT:
+assert_eq $box.v 0
+assert_eq (set_field true) :SET:
+assert_eq $box.v 5
+
+assert_eq (box.set_private false) :LEFT:
+assert_eq (box.set_private true) 1
+
+def set_match x
+  rec[x] = match x
+    "m" => 1
+    _ => return :LEFT:
+  :SET:
+
+assert_eq (set_match "m") :SET:
+assert_eq (set_match "n") :LEFT:
+
+def set_let_else x
+  rec[:k:] = if true
+    let y = x
+    else return :LEFT:
+    y
+  :SET:
+
+assert_eq (set_let_else nil) :LEFT:
+assert_eq (set_let_else 3) :SET:
+assert_eq $rec[:k:] 3
+
+# `break` and `continue` from a loop around the assignment
+let loops = {}
+for x = [1, 2, 3]
+  loops[x] = if (x == 2)
+    continue
+  else if (x == 3)
+    break
+  else
+    x
+assert_eq $loops {1: 1}
+
+let n = 0
+while (n < 3)
+  n = (n + 1)
+  loops[n] = if (n == 1)
+    continue
+  else
+    n
+assert_eq $loops {1: 1, 2: 2, 3: 3}
+
+# A loop inside the right-hand side keeps the target's operands
+let inner = {}
+inner[:sum:] = if true
+  let total = 0
+  for x = [1, 2, 3, 4]
+    if (x == 2) => continue
+    if (x == 4) => break
+    total = (total + x)
+  total
+else
+  0
+assert_eq $inner {sum: 4}
+
+# Non-local `return` whose guard lies inside the right-hand side
+def call_it thunk
+  thunk()
+
+def set_nl x
+  rec[:nl:] = if x
+    1
+  else
+    call_it do return :LEFT:
+  :SET:
+
+assert_eq (set_nl false) :LEFT:
+assert_eq (set_nl true) :SET:

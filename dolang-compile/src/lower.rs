@@ -121,6 +121,8 @@ struct LoopTargets {
     continue_id: cfg::BlockId,
     /// Whether `break` leaves a result for the loop
     break_result: bool,
+    /// The operands held below the loop, as `Targets::operands` counts them
+    operands: usize,
 }
 
 /// Where control leaves the body being lowered
@@ -131,6 +133,10 @@ struct Targets {
     next_id: Option<cfg::BlockId>,
     loop_targets: Option<LoopTargets>,
     exit_id: cfg::BlockId,
+    /// Operands an enclosing expression holds on the stack while the body
+    /// runs, such as an assignment target's receiver and index, which a
+    /// statement leaving the body discards
+    operands: usize,
 }
 
 impl Targets {
@@ -140,6 +146,7 @@ impl Targets {
             next_id: None,
             loop_targets: None,
             exit_id: exit,
+            operands: 0,
         }
     }
 
@@ -1308,7 +1315,7 @@ impl<'a, 'c> Scope<'a, 'c> {
             }
             LValue::Field { object, field, .. } => {
                 self.lower_expr(object)?;
-                self.lower_prim_stmt(rhs, true)?;
+                self.lower_assign_rhs(rhs, 1)?;
                 self.block.insts.push(Inst(
                     InstInfo::Set(self.symtab.id(&self.bintab.id_str(self.file.str(*field)))),
                     span,
@@ -1320,14 +1327,14 @@ impl<'a, 'c> Scope<'a, 'c> {
                 ..
             } => {
                 self.lower_expr(object)?;
-                self.lower_prim_stmt(rhs, true)?;
+                self.lower_assign_rhs(rhs, 1)?;
                 self.block.insts.push(Inst(InstInfo::Set(*id), span));
             }
             LValue::PrivateField { res: None, .. } => unreachable!(),
             LValue::Index { exprs, .. } => {
                 self.lower_expr(&exprs[0])?;
                 self.lower_expr(&exprs[1])?;
-                self.lower_prim_stmt(rhs, true)?;
+                self.lower_assign_rhs(rhs, 2)?;
                 self.block.insts.push(Inst(InstInfo::Assign, span));
             }
         }
@@ -1335,6 +1342,15 @@ impl<'a, 'c> Scope<'a, 'c> {
             self.lower_load_nil(span);
         }
         Ok(())
+    }
+
+    /// Lower an assignment's right-hand side above the target's `operands`,
+    /// which a statement leaving it discards
+    fn lower_assign_rhs(&mut self, rhs: &'a PrimStmt, operands: usize) -> Result<()> {
+        self.targets.operands += operands;
+        let res = self.lower_prim_stmt(rhs, true);
+        self.targets.operands -= operands;
+        res.map(drop)
     }
 
     /// Lower the test of a conditional branch and set the current block's terminator.
@@ -1779,6 +1795,7 @@ impl<'a, 'c> Scope<'a, 'c> {
             break_id: next,
             continue_id: test,
             break_result: false,
+            operands: self.targets.operands,
         };
         self.lower_in(
             bodyid,
@@ -1848,6 +1865,7 @@ impl<'a, 'c> Scope<'a, 'c> {
             break_id: next,
             continue_id: advance,
             break_result: true,
+            operands: self.targets.operands,
         });
         // FIXME: include span of keyword, not of block
         self.lower_in(
@@ -2456,6 +2474,14 @@ impl<'a, 'c> Scope<'a, 'c> {
         Ok(())
     }
 
+    /// Discard the operands an enclosing expression holds above `keep`, as a
+    /// statement leaving it does before it evaluates anything of its own
+    fn lower_discard_operands(&mut self, keep: usize, span: Span) {
+        for _ in keep..self.targets.operands {
+            self.block.insts.push(Inst(InstInfo::Pop, span));
+        }
+    }
+
     fn lower_scope_leave(&mut self, target: cfg::BlockId, span: Span) -> Result<()> {
         let cur = self.graph.scope(self.block.scope);
         if target == self.targets.exit_id {
@@ -2780,13 +2806,16 @@ impl<'a, 'c> Scope<'a, 'c> {
             // Single indicator: stack = [result]. Indicator consumed by If.
             self.block.insts.push(Inst(InstInfo::Pop, span));
             if guard.has_break {
+                self.lower_discard_operands(self.loop_targets().operands, span);
                 if self.loop_targets().break_result {
                     self.lower_load_nil(span);
                 }
                 self.lower_scope_leave(self.loop_targets().break_id, span)?;
             } else if guard.has_continue {
+                self.lower_discard_operands(self.loop_targets().operands, span);
                 self.lower_scope_leave(self.loop_targets().continue_id, span)?;
             } else {
+                self.lower_discard_operands(0, span);
                 self.lower_load(guard.has_return.as_ref().unwrap(), span);
                 self.lower_scope_leave(self.targets.exit_id, span)?;
             }
@@ -2854,6 +2883,7 @@ impl<'a, 'c> Scope<'a, 'c> {
             1 => {
                 // break: pop NIL result, push break value if needed
                 self.block.insts.push(Inst(InstInfo::Pop, span));
+                self.lower_discard_operands(self.loop_targets().operands, span);
                 if self.loop_targets().break_result {
                     self.lower_load_nil(span);
                 }
@@ -2862,11 +2892,13 @@ impl<'a, 'c> Scope<'a, 'c> {
             2 => {
                 // continue: pop NIL result
                 self.block.insts.push(Inst(InstInfo::Pop, span));
+                self.lower_discard_operands(self.loop_targets().operands, span);
                 self.lower_scope_leave(self.loop_targets().continue_id, span)?;
             }
             3 => {
                 // return: pop NIL result, load return value from upvar
                 self.block.insts.push(Inst(InstInfo::Pop, span));
+                self.lower_discard_operands(0, span);
                 self.lower_load(guard.has_return.as_ref().unwrap(), span);
                 self.lower_scope_leave(self.targets.exit_id, span)?;
             }
@@ -2910,6 +2942,7 @@ impl<'a, 'c> Scope<'a, 'c> {
                 Ok(false)
             }
             Stmt::Break(span, None) => {
+                self.lower_discard_operands(self.loop_targets().operands, *span);
                 if self.loop_targets().break_result {
                     self.lower_load_nil(*span);
                 }
@@ -2932,6 +2965,7 @@ impl<'a, 'c> Scope<'a, 'c> {
                 Ok(true)
             }
             Stmt::Continue(span, None) => {
+                self.lower_discard_operands(self.loop_targets().operands, *span);
                 self.lower_scope_leave(self.loop_targets().continue_id, *span)?;
                 Ok(true)
             }
@@ -2969,6 +3003,7 @@ impl<'a, 'c> Scope<'a, 'c> {
                 span,
                 nl: None,
             }) => {
+                self.lower_discard_operands(0, *span);
                 if let Some(expr) = expr {
                     self.lower_expr(expr)?;
                 } else {
@@ -2995,6 +3030,7 @@ impl<'a, 'c> Scope<'a, 'c> {
                 Ok(true)
             }
             Stmt::Throw(node) => {
+                self.lower_discard_operands(0, node.span);
                 self.lower_expr(&node.expr)?;
                 let sig = sig::Pack::new(std::iter::once(sig::Arg::Value));
                 self.block.insts.push(Inst(
