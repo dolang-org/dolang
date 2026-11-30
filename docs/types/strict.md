@@ -69,7 +69,9 @@ on the `@check` line or one per line in an indented block:
 
 ```
 @check strict undecided: warning
+```
 
+```
 @check gradual
   irrefutable: error
   unmatchable: quiet

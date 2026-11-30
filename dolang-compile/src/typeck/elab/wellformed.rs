@@ -806,6 +806,9 @@ impl Check<'_, '_> {
             .map(|(&id, _)| id)
             .collect();
         aliases.sort_by_key(|id| id.index());
+        // An alias standing for an error is left out of the graph, so an edge
+        // to one would reach a node with nothing computed for it
+        let checked: FxHashSet<DeclId> = aliases.iter().copied().collect();
         let mut edges: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
         for &id in &aliases {
             let decl = self.tables.decl(id);
@@ -813,7 +816,7 @@ impl Check<'_, '_> {
             if let Some(body) = alias_body(self.tables, &decl.node) {
                 body.names(&mut |head| {
                     if let Some(Referent::Decl(target)) = self.tables.linked(head.link)
-                        && self.tables.alias(*target).is_some()
+                        && checked.contains(target)
                     {
                         targets.push(*target);
                     }
