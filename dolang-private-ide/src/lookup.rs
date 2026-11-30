@@ -57,6 +57,10 @@ pub fn item<'u, M>(
                     is_pub: true,
                     ..
                 }
+                | Kind::Family {
+                    name: span,
+                    is_pub: true,
+                }
                 | Kind::Function {
                     name: span,
                     is_pub: true,

@@ -52,7 +52,11 @@ impl Name {
         let parent = node.parent()?;
         let top = Some(parent) == unit.root();
         let (item, member) = match node.kind() {
-            Kind::Class { .. } | Kind::Bind { .. } | Kind::Alias { .. } | Kind::Function { .. }
+            Kind::Class { .. }
+            | Kind::Bind { .. }
+            | Kind::Alias { .. }
+            | Kind::Family { .. }
+            | Kind::Function { .. }
                 if top =>
             {
                 (name, None)

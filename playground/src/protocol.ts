@@ -104,6 +104,8 @@ export type Signature =
   | { form: 'field' | 'let'; pub: boolean; name: string; type?: string }
   /** A type alias, `type` absent for an opaque one */
   | { form: 'alias'; pub: boolean; name: string; binders: string[]; type?: string }
+  /** A schema family, each case as written from its `|` */
+  | { form: 'family'; pub: boolean; name: string; binders: string[]; cases: string[] }
   | { form: 'param'; param: Param };
 export interface Param {
   /** The parameter up to its annotation, sigils included */

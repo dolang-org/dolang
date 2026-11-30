@@ -92,6 +92,7 @@ fn node_name(kind: &Kind<'_>) -> &'static str {
     match kind {
         Kind::Root => "root",
         Kind::Alias { .. } => "alias",
+        Kind::Family { .. } => "family",
         Kind::ImportItem { .. } => "import_item",
         Kind::ImportModule { .. } => "import_module",
         Kind::PreludeModule { .. } => "prelude_module",
@@ -129,6 +130,7 @@ fn node_name(kind: &Kind<'_>) -> &'static str {
 
 const NODE_NAMES: &[&str] = &[
     "alias",
+    "family",
     "import_item",
     "import_module",
     "prelude_module",

@@ -115,6 +115,20 @@ pub(crate) fn render(signature: &Signature) -> String {
             named(name, binders),
             ty.as_deref().unwrap_or("..."),
         ),
+        // A case's lines after its first keep their indentation under the family
+        Signature::Family {
+            is_pub,
+            name,
+            binders,
+            cases,
+        } => {
+            let mut text = format!("{}@match {}", public(*is_pub), named(name, binders));
+            for case in cases {
+                text.push_str("\n  ");
+                text.push_str(case);
+            }
+            text
+        }
         // A parameter is written as a `let` binds it
         Signature::Param { param } => parameter(param),
     }

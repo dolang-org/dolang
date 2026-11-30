@@ -259,3 +259,5 @@ An indented value under a key defines a union without another `$`. Its first
 
 The first token after `-` or `|` establishes an implicit indentation level,
 as it does in vertical arguments or data literals.
+
+The cases of a [schema family](./families.md) are written in the same layout.

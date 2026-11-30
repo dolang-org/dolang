@@ -112,6 +112,8 @@ pub(crate) struct ConcreteNodeTypes<'v> {
     field: Type<'v, NodeObject<FieldTag>>,
     bind: Type<'v, NodeObject<BindTag>>,
     alias: Type<'v, NodeObject<AliasTag>>,
+    family: Type<'v, NodeObject<FamilyTag>>,
+    case: Type<'v, NodeObject<CaseTag>>,
     self_param: Type<'v, NodeObject<SelfParamTag>>,
     import_module: Type<'v, NodeObject<ImportModuleTag>>,
     import_item: Type<'v, NodeObject<ImportItemTag>>,
@@ -243,6 +245,8 @@ impl<'v> Global<'v> {
                     field: subtype!(FieldTag, declaration),
                     bind: subtype!(BindTag, declaration),
                     alias: subtype!(AliasTag, declaration),
+                    family: subtype!(FamilyTag, declaration),
+                    case: subtype!(CaseTag, node),
                     self_param: subtype!(SelfParamTag, declaration),
                     import_module: subtype!(ImportModuleTag, import),
                     import_item: subtype!(ImportItemTag, import),
@@ -569,7 +573,7 @@ node_tags! {
     NodeTag=>"Node", DeclarationTag=>"Declaration", ImportTag=>"Import", ParamTag=>"Param",
     BlockTag=>"Block", ReferenceTag=>"Reference", RootTag=>"Root", ClassTag=>"Class", FunctionTag=>"Function",
     MethodTag=>"Method", SpecialMethodTag=>"SpecialMethod", FieldTag=>"Field", BindTag=>"Bind",
-    AliasTag=>"Alias",
+    AliasTag=>"Alias", FamilyTag=>"Family", CaseTag=>"Case",
     SelfParamTag=>"SelfParam", ImportModuleTag=>"ImportModule", ImportItemTag=>"ImportItem",
     PreludeModuleTag=>"PreludeModule", PreludeItemTag=>"PreludeItem", PositionalParamTag=>"PositionalParam",
     KeyParamTag=>"KeyParam", RestParamTag=>"RestParam", MixedRestParamTag=>"MixedRestParam",
@@ -1976,6 +1980,8 @@ fn create_node<'v, 's>(
         Field,
         Bind,
         Alias,
+        Family,
+        Case,
         SelfParam,
         ImportModule,
         ImportItem,
@@ -2034,6 +2040,8 @@ fn create_node<'v, 's>(
             compile::Kind::Field { .. } => Which::Field,
             compile::Kind::Bind { .. } => Which::Bind,
             compile::Kind::Alias { .. } => Which::Alias,
+            compile::Kind::Family { .. } => Which::Family,
+            compile::Kind::Case { .. } => Which::Case,
             compile::Kind::SelfParam { .. } => Which::SelfParam,
             compile::Kind::ImportModule { .. } => Which::ImportModule,
             compile::Kind::ImportItem { .. } => Which::ImportItem,
@@ -2132,6 +2140,8 @@ fn create_node<'v, 's>(
         Which::Field => make!(t.field, FieldTag),
         Which::Bind => make!(t.bind, BindTag),
         Which::Alias => make!(t.alias, AliasTag),
+        Which::Family => make!(t.family, FamilyTag),
+        Which::Case => make!(t.case, CaseTag),
         Which::SelfParam => make!(t.self_param, SelfParamTag),
         Which::ImportModule => make!(t.import_module, ImportModuleTag),
         Which::ImportItem => make!(t.import_item, ImportItemTag),
@@ -2269,6 +2279,7 @@ impl<'v, T: NodeMarker + 'static> Object<'v> for NodeObject<T> {
                 | "Field"
                 | "Bind"
                 | "Alias"
+                | "Family"
                 | "SelfParam"
                 | "ImportModule"
                 | "ImportItem"
@@ -2297,6 +2308,7 @@ impl<'v, T: NodeMarker + 'static> Object<'v> for NodeObject<T> {
                 | "Field"
                 | "Bind"
                 | "Alias"
+                | "Family"
                 | "ImportModule"
                 | "ImportItem"
         ) {
@@ -2398,6 +2410,17 @@ impl<'v, T: NodeMarker + 'static> Object<'v> for NodeObject<T> {
                 "expr",
                 node_field!(compile::Kind::Type { expr, .. } => Some(expr)),
             );
+        }
+        if T::NAME == "Case" {
+            builder = builder
+                .get(
+                    "body",
+                    node_field!(compile::Kind::Case { body, .. } => Some(body)),
+                )
+                .get(
+                    "result",
+                    node_field!(compile::Kind::Case { result, .. } => result),
+                );
         }
         if matches!(
             T::NAME,
@@ -2654,6 +2677,7 @@ fn project_name<'v, 's, T: NodeMarker + 'static>(
         | compile::Kind::Field { name, .. }
         | compile::Kind::Bind { name, .. }
         | compile::Kind::Alias { name, .. }
+        | compile::Kind::Family { name, .. }
         | compile::Kind::SelfParam { name }
         | compile::Kind::ImportModule { name, .. }
         | compile::Kind::ImportItem { name, .. }
@@ -2687,6 +2711,7 @@ fn project_pub<'v, 's, T: NodeMarker + 'static>(
         | compile::Kind::Field { is_pub, .. }
         | compile::Kind::Bind { is_pub, .. }
         | compile::Kind::Alias { is_pub, .. }
+        | compile::Kind::Family { is_pub, .. }
         | compile::Kind::ImportModule { is_pub, .. }
         | compile::Kind::ImportItem { is_pub, .. } => is_pub,
         _ => unreachable!(),
@@ -3190,6 +3215,8 @@ pub(crate) fn configure<'v>(builder: &mut Register<'v>, global: State<'v, Global
         .value("Field", global.types.concrete_nodes.field)
         .value("Bind", global.types.concrete_nodes.bind)
         .value("Alias", global.types.concrete_nodes.alias)
+        .value("Family", global.types.concrete_nodes.family)
+        .value("Case", global.types.concrete_nodes.case)
         .value("SelfParam", global.types.concrete_nodes.self_param)
         .value("ImportModule", global.types.concrete_nodes.import_module)
         .value("ImportItem", global.types.concrete_nodes.import_item)

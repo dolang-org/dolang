@@ -2,13 +2,17 @@
 pub @match Spec[T]
 #   ^: annotation
 #    ^~~~~: keyword
-#          ^~~~: type_token
+#          ^~~~: type_token, node=family
+#               ^: binder_token, node=binder
   #: operator
   | kind: :FLAG:
   #~: operator
   => Spec[Bool]
-  #  ^~~~: type_token
+  #  ^~~~: type_token, node=family
   | @[P]
   # ^: sigil
+  #   ^: binder_token, node=binder
     parse: (Str -> P)
+    #              ^: type_token, node=binder
   => Spec[P]
+  #       ^: type_token, node=binder

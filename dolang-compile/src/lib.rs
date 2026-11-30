@@ -463,6 +463,14 @@ impl<'a> Node<'a> {
                 is_pub: *is_pub,
                 opaque: *opaque,
             },
+            doc::Kind::Family { name, is_pub } => Kind::Family {
+                name: span(name),
+                is_pub: *is_pub,
+            },
+            doc::Kind::Case { body, result } => Kind::Case {
+                body: public_node_id(*body),
+                result: result.map(public_node_id),
+            },
             doc::Kind::PositionalParam { name, default } => Kind::PositionalParam {
                 name: span(name),
                 default: default.as_ref().map(span),
@@ -684,6 +692,22 @@ pub enum Kind<'a> {
         /// Declared with `...` in place of a type
         opaque: bool,
     },
+    /// A schema family, declared with `@match`. Its binders and cases are its
+    /// children.
+    Family {
+        /// The family name
+        name: diag::Span,
+        /// Declared `pub`
+        is_pub: bool,
+    },
+    /// A case of a schema family, whose parent is the family. Its binders are its
+    /// children.
+    Case {
+        /// The schema the case matches, which is a child of this node
+        body: NodeId,
+        /// The application of the family the case gives, if written
+        result: Option<NodeId>,
+    },
     /// A positional parameter. Its function is its parent.
     PositionalParam {
         /// The bound name
@@ -816,8 +840,8 @@ pub enum Kind<'a> {
         /// inherit from at runtime
         type_only: bool,
     },
-    /// A binder, a name standing for a type.  The function, method or class
-    /// declaring it is its parent.
+    /// A binder, a name standing for a type.  The function, method, class, alias,
+    /// family or case declaring it is its parent.
     Binder {
         /// The bound name
         name: diag::Span,

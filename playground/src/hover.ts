@@ -87,6 +87,10 @@ export function signature(signature: Signature): string {
       return `${binding(`${pub(signature.pub)}let ${signature.name}`, signature.type)} = ...`;
     case 'alias':
       return `${pub(signature.pub)}@let ${named(signature.name, signature.binders)} = ${signature.type ?? '...'}`;
+    case 'family': {
+      const cases = signature.cases.map(text => `\n  ${text}`).join('');
+      return `${pub(signature.pub)}@match ${named(signature.name, signature.binders)}${cases}`;
+    }
     case 'param':
       return paramBinding(signature.param);
   }

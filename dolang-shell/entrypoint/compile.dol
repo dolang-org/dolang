@@ -64,6 +64,8 @@ let KIND_NAMES = $
   $compile.Field: "Field"
   $compile.Bind: "Bind"
   $compile.Alias: "Alias"
+  $compile.Family: "Family"
+  $compile.Case: "Case"
   $compile.SelfParam: "SelfParam"
   $compile.ImportModule: "ImportModule"
   $compile.ImportItem: "ImportItem"
@@ -216,6 +218,8 @@ def node_json id_to_index node
     :ty = nil
     :key_ty = nil
     :quant = nil
+    :body = nil
+    :result = nil
     ...
   $
     kind: (KIND_NAMES.get (type node))
@@ -271,6 +275,10 @@ def node_json id_to_index node
       ty: (node_index id_to_index ty)
     if (key_ty != nil)
       key_ty: (node_index id_to_index key_ty)
+    if (body != nil)
+      body: (node_index id_to_index body)
+    if (result != nil)
+      result: (node_index id_to_index result)
 
 # One `tokens` entry.
 def token_json id_to_index token
@@ -392,6 +400,7 @@ class Document
       $compile.Function: $self.#function_entry
       $compile.Bind: $self.#value_entry
       $compile.Alias: $self.#alias_entry
+      $compile.Family: $self.#family_entry
       $compile.ImportModule: $self.#import_module_entry
       $compile.ImportItem: $self.#import_item_entry
       $compile.Field: $self.#field_member
@@ -699,6 +708,34 @@ class Document
         opaque: true
       else
         type: (self.#type_of(id))
+
+  # A schema family. A case gives its schema's items as `params`, as a schema
+  # type does.
+  def family_entry self id node
+    if (node.parent != self.#root || !self.#included(node.is_pub))
+      return
+    let binders = self.#binders(id)
+    let cases = []
+    for child = self.#own(id)
+      if type(child, compile.Case)
+        let case_binders = self.#binders(child.id)
+        cases.push $
+          if (child.doc != nil)
+            doc: (self.#doc_of(child))
+          if (case_binders.len > 0)
+            binders: $case_binders
+          params: (self.#type_items(child.body.items))
+          if (child.result != nil)
+            result: (self.#type_tree(child.result))
+    self.#entities.push $
+      kind: "family"
+      name: (self.#text(node.name))
+      pub: $node.is_pub
+      span: (span_json(node.name))
+      doc: (self.#doc_of(node))
+      if (binders.len > 0)
+        binders: $binders
+      cases: $cases
 
   def import_module_entry self _id node
     if (node.type_only || !self.#included(node.is_pub))

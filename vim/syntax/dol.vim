@@ -65,12 +65,12 @@ syn region dolTypeGroup extend matchgroup=dolTypeDelimiter start="(" end=")" con
 syn region dolTypeGroup extend matchgroup=dolTypeDelimiter start="\[" end="\]" contains=@dolTypes contained
 syn region dolTypeGroup extend matchgroup=dolTypeDelimiter start="{" end="}" contains=@dolTypes contained
 syn match dolSymbol ":[A-Za-z_][A-Za-z0-9_]*:"
-syn region dolAnnotation matchgroup=dolTypeMarker start="@\s*\ze\%(\%(def\|class\|let\|import\|check\)\>\)\@!\S" end="\ze[ \t,)=\]}]\|$" contains=@dolTypes
+syn region dolAnnotation matchgroup=dolTypeMarker start="@\s*\ze\%(\%(def\|class\|let\|match\|import\|check\)\>\)\@!\S" end="\ze[ \t,)=\]}]\|$" contains=@dolTypes
 syn region dolReturnType matchgroup=dolTypeMarker start="->\s\+\ze\S" end="\ze[ \t,)=\]}]\|$" contains=@dolTypes
 syn region dolImplicit matchgroup=dolTypeMarker start="\%(^\|\s\)\zs[<>]\ze\S" end="\ze[ \t|]\|$" contains=@dolTypes contained
 syn region dolBinders extend matchgroup=dolTypeDelimiter start="\%(\<\%(def\|class\)\>[ \t]\+[A-Za-z_][A-Za-z0-9_]*\)\@<=\[" end="\]" contains=@dolTypes contained
 syn region dolSupertype matchgroup=dolColon start=":\s\+" end="$" contains=@dolTypes contained
-syn match dolTypeOnly "@\ze\%(def\|class\|let\|import\)\>" nextgroup=dolDeclaration,dolTypeAlias,dolImport skipwhite
+syn match dolTypeOnly "@\ze\%(def\|class\|let\|match\|import\)\>" nextgroup=dolDeclaration,dolTypeAlias,dolTypeFamily,dolImport skipwhite
 syn match dolTypeOnly "@\zecheck\>" nextgroup=dolCheck
 syn match dolCheck "check\>" contained nextgroup=dolCheckPreset skipwhite
 syn match dolCheckPreset "[A-Za-z_][A-Za-z0-9_]*" contained nextgroup=dolCheckSetting skipwhite
@@ -82,7 +82,12 @@ syn match dolRest "\.\.\.\|\*\*\|\*" contained
 syn region dolDeclaration keepend matchgroup=dolKeyword start="\%([A-Za-z0-9_.#]\)\@<!\<\%(def\|class\)\>\%(:\)\@!" end="\ze\s=>\%(\s\|$\)\|$" contains=dolKeyword,dolDeclaredName,dolDeclaredType,dolBinders,dolSupertype,dolAnnotation,dolReturnType,dolImplicit,dolRest,@dolStrings,dolNumber,dolConstant,dolFullExpr,dolDittoKey,dolComment
 syn region dolTypeAlias keepend start="@let\s\+" end="$" contains=dolKeyword,dolTypeOnly,@dolTypes
 syn match dolAliasKeyword "\<let\>" contained containedin=dolTypeAlias
-syn match dolImportType "\%(\<import\s\+\|^\s*\%(-\s\+\)\=\)\@<=@\%(\%(def\|class\|let\|import\|check\)\>\)\@![A-Za-z_][A-Za-z0-9_]*\%([.][A-Za-z_][A-Za-z0-9_]*\)*" contains=dolTypeName,dolTypeMarker
+" A family is declared at the top level, so its cases run to the next unindented line.
+syn region dolTypeFamily start="@match\s\+" end="^\ze\S" contains=dolTypeOnly,@dolTypes,dolFamilyKey
+" Defined after `dolTypeName`, which would otherwise claim an item's key.
+syn match dolFamilyKey "[A-Za-z_][A-Za-z0-9_]*:" contained contains=dolColon
+syn match dolFamilyKeyword "@\@1<=match\>" contained containedin=dolTypeFamily
+syn match dolImportType "\%(\<import\s\+\|^\s*\%(-\s\+\)\=\)\@<=@\%(\%(def\|class\|let\|match\|import\|check\)\>\)\@![A-Za-z_][A-Za-z0-9_]*\%([.][A-Za-z_][A-Za-z0-9_]*\)*" contains=dolTypeName,dolTypeMarker
 syn region dolImport matchgroup=dolInclude start="\%([A-Za-z0-9_.#]\)\@<!\<import\>\%(:\)\@!" end="$" contains=dolInclude,dolImportType,dolIdentifier,dolColon,dolComment
 
 syn cluster dolPatterns contains=dolPatternType,dolPatternGroup,dolIdentifier,dolRest,dolPatternBar,dolPatternDollar,dolAnnotation,@dolStrings,dolNumber,dolConstant,dolKey,dolDittoKey,dolSymbol,dolListItem,dolComment
@@ -106,7 +111,7 @@ syn region dolArmHeader start="\S" end="$" contains=@dolPatterns,dolArmBody,dolA
 syn region dolArmCode start="\S\@=" end="\%$" contains=@dolCode contained
 syn region dolArmBody matchgroup=dolKeyword start="\<\%(do\|if\)\>\%(:\)\@!" end="\%$" contains=@dolCode contained
 syn region dolArmArrow matchgroup=dolOperator start="\%(^\|\s\)\zs=>\ze\%(\s\|$\)" end="\%$" contains=@dolCode contained
-syn cluster dolCode contains=dolKeyword,dolConditional,dolRepeat,dolInclude,dolConstant,dolOperator,dolDelimiter,dolColon,dolCompactExpr,dolFullExpr,dolDecorator,dolComment,@dolStrings,dolNumber,dolKey,dolDittoKey,dolSymbol,dolListItem,dolAnnotation,dolReturnType,dolDeclaration,dolTypeAlias,dolTypeOnly,dolImport,dolImportType,dolBinding,dolLambda,dolVerticalPattern,dolMatchBlock
+syn cluster dolCode contains=dolKeyword,dolConditional,dolRepeat,dolInclude,dolConstant,dolOperator,dolDelimiter,dolColon,dolCompactExpr,dolFullExpr,dolDecorator,dolComment,@dolStrings,dolNumber,dolKey,dolDittoKey,dolSymbol,dolListItem,dolAnnotation,dolReturnType,dolDeclaration,dolTypeAlias,dolTypeFamily,dolTypeOnly,dolImport,dolImportType,dolBinding,dolLambda,dolVerticalPattern,dolMatchBlock
 
 hi def link dolKeyword Keyword
 hi def link dolConditional Conditional
@@ -141,6 +146,8 @@ hi def link dolTypeMarker Special
 hi def link dolTypeDelimiter Delimiter
 hi def link dolTypeOnly PreProc
 hi def link dolAliasKeyword Keyword
+hi def link dolFamilyKeyword Keyword
+hi def link dolFamilyKey dolKey
 hi def link dolCheck Keyword
 hi def link dolCheckPreset Constant
 hi def link dolCheckSetting dolKey

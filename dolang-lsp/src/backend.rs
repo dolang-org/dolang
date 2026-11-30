@@ -177,7 +177,7 @@ fn symbol_kind(kind: &Kind<'_>, unit: &Unit<'_>) -> Option<SymbolKind> {
             }
         }
         Kind::Field { .. } => SymbolKind::FIELD,
-        Kind::Alias { .. } => SymbolKind::TYPE_PARAMETER,
+        Kind::Alias { .. } | Kind::Family { .. } => SymbolKind::TYPE_PARAMETER,
         Kind::Bind { name, .. } if unit.text(*name) == "_" => return None,
         Kind::Bind { .. } => SymbolKind::VARIABLE,
         Kind::ImportModule { .. } | Kind::ImportItem { .. } => SymbolKind::NAMESPACE,
@@ -3332,6 +3332,43 @@ def name service @ Service
         let service = hover_text(&mut harness, uri, 9, 20).await;
         let lines = "@let Service = Dict $\n  \"name\": Str\n  ?\"replicas\": Int";
         assert_eq!(service, Some(format!("```dolang\n{lines}\n```")));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn hover_shows_a_local_family_with_its_cases() {
+        let mut harness = Harness::new();
+        harness.initialize(vec![PositionEncodingKind::UTF16]).await;
+        let uri: Uri = "file:///family-hover.dol".parse().unwrap();
+        let text = "\
+let w = 0
+# What a spec gives.
+pub @match Spec[T]
+  # A flag.
+  | kind: :FLAG:
+  => Spec[Bool]
+  | @[P]
+    # Converts the text.
+    parse: (Str -> P)
+  => Spec[P]
+def take[T] spec @ BaseDict[Spec[T]] -> T
+  ...
+";
+        harness.open(uri.clone(), text, 1).await;
+        let lines = "\
+pub @match Spec[T]
+  | kind: :FLAG:
+  => Spec[Bool]
+  | @[P]
+    # Converts the text.
+    parse: (Str -> P)
+  => Spec[P]";
+        let family = format!("```dolang\n{lines}\n```\n\nWhat a spec gives.");
+        crate::signature::assert_parses(lines);
+        // Its declaration, a case's result, and its use in an annotation
+        for (line, character) in [(2, 12), (5, 6), (10, 28)] {
+            let hover = hover_text(&mut harness, uri.clone(), line, character).await;
+            assert_eq!(hover.as_deref(), Some(&family[..]), "line {line}");
+        }
     }
 
     /// The inlay hints of a whole document

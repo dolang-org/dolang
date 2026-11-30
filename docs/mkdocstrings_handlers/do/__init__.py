@@ -131,7 +131,7 @@ class DoHandler(BaseHandler):
         result = self._resolve_entity(cache_dir, source_module, target, (*chain, key))
         result["name"] = entity.get("name", source_item)
         result["pub"] = entity.get("pub", True)
-        if result.get("kind") == "alias":
+        if result.get("kind") in ("alias", "family"):
             source_module = result["_doc_source"].rsplit(".", 1)[0]
             _render_annotations(result, self._type_scopes[source_module])
         return result
@@ -395,7 +395,10 @@ class _TypeScope:
             index: node
             for index, node in enumerate(nodes)
             if node.get("kind") in ("PreludeItem", "PreludeModule")
-            or (node.get("kind") in ("Class", "Alias") and node.get("parent") == root)
+            or (
+                node.get("kind") in ("Class", "Alias", "Family")
+                and node.get("parent") == root
+            )
         }
 
     def name(self, ty: dict) -> tuple[str, str | None]:
@@ -414,7 +417,7 @@ class _TypeScope:
             return name, f"{node['module']}.{node['item']}{rest}"
         if kind == "PreludeModule":
             return name, f"{node['module']}{rest}"
-        if kind in ("Class", "Alias"):
+        if kind in ("Class", "Alias", "Family"):
             return name, f"{self.module}.{name}"
         if "item" in ty:
             path = f"{ty['module']}.{ty['item']}{rest}"
@@ -668,8 +671,24 @@ def _alias_type_lines(
         args = ty["args"][:-1]
         head = compact({**ty, "args": args}) if args else compact(ty["base"])
         head += " ..." if ty["args"][-1].get("quant") == "include" else " "
-    lines = [prefix + head + "$"]
-    for param in schema["params"]:
+    return [
+        prefix + head + "$",
+        *_schema_item_lines(schema["params"], scope, indent, plain),
+    ]
+
+
+def _schema_item_lines(
+    params: list[dict], scope: _TypeScope, indent: int, plain: bool,
+) -> list[str]:
+    """The lines of a vertical schema's items, each with its doc above it."""
+    def compact(value: dict, context: int = _BINDS_COMPACT) -> str:
+        return _render_type(value, scope, context, plain, code=not plain)
+
+    def column(text: str) -> int:
+        return len(text) if plain else len(html.unescape(re.sub(r"<[^>]*>", "", text)))
+
+    lines = []
+    for param in params:
         item_indent = indent + 2
         start = " " * item_indent
         lines.extend(_doc_lines(param.get("doc"), item_indent, plain))
@@ -718,6 +737,31 @@ def _alias_type_lines(
                     ))
                 continue
         lines.extend(_alias_type_lines(value, scope, start, item_indent, plain=plain))
+    return lines
+
+
+def _family_lines(entity: dict, scope: _TypeScope) -> list[str]:
+    """A family's declaration: its head, then each case as it is written.
+
+    A case's first item shares the line of its `|`, unless the case has
+    binders or the item is documented.
+    """
+    lines = ["@match " + html.escape(_declaration_name(entity))]
+    for case in entity.get("cases") or []:
+        lines.extend(_doc_lines(case.get("doc"), 2, False))
+        items = _schema_item_lines(case["params"], scope, 2, False)
+        binders = case.get("binders")
+        if binders:
+            text = ", ".join(_binder_text(binder, scope) for binder in binders)
+            lines.append("  | @[" + html.escape(text) + "]")
+        elif items and not case["params"][0].get("doc"):
+            items[0] = "  | " + items[0][4:]
+        else:
+            lines.append("  |")
+        lines.extend(items)
+        if case.get("result"):
+            result = _render_type(case["result"], scope, _BINDS_COMPACT, code=True)
+            lines.append("  =&gt; " + result)
     return lines
 
 
@@ -831,6 +875,8 @@ def _render_annotations(entity: dict, scope: _TypeScope) -> None:
             entity["alias_declaration"] = "\n".join(_alias_type_lines(
                 ty, scope, html.escape(prefix), 0, force=True,
             ))
+    elif entity.get("kind") == "family":
+        entity["family_declaration"] = "\n".join(_family_lines(entity, scope))
     elif entity.get("kind") == "class":
         supers = entity.get("supers") or []
         entity["super_annotations"] = [

@@ -43,6 +43,9 @@ behavior. They describe but do not influence how it runs.
   several signatures.
 - **Recursive aliases.** An [alias](./aliases.md) may refer to itself, as a
   JSON type does, and recursive types are compared by structure.
+- **Schema families.** A [family](./families.md) derives types from the keys
+  and constants of a schema, so one function's signature can follow the shape
+  of its arguments.
 - **Initialization.** The checker follows each `(init)` to verify that
   [fields are assigned](./classes.md#object-initialization) before the object
   can be observed.

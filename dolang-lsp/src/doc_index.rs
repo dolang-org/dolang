@@ -172,6 +172,8 @@ pub(crate) fn signature(entry: &DocEntry) -> String {
         "field" => signature::binding(&format!("field {short_name}"), entry.type_),
         "value" => signature::variable(&format!("let {short_name}"), None),
         "alias" => format!("@let {name} = {}", entry.type_.unwrap_or("...")),
+        // The index doesn't carry a family's cases
+        "family" => format!("@match {name}"),
         _ => {
             let params: Vec<_> = entry
                 .params

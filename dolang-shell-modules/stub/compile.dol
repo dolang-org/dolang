@@ -372,6 +372,28 @@ pub class Alias: Declaration
   pub def opaque self -> Bool
     ...
 
+# A schema family, declared with `@match`. Its binders and its
+# [`Case`](compile.Case) nodes are its children.
+pub class Family: Declaration
+  # Whether the family was declared `pub`.
+  #[getter]
+  pub def is_pub self -> Bool
+    ...
+
+# A case of a [`Family`](compile.Family), which is its parent. Its binders are
+# its children. Its doc is the comment block above its `|`.
+pub class Case: Node
+  # The schema the case matches, a child of the case.
+  #[getter]
+  pub def body self -> SchemaType
+    ...
+
+  # The form of the family application the case gives, a child of the case, or
+  # `nil` when the case has no `=>` line.
+  #[getter]
+  pub def result self -> (TypeExpr | nil)
+    ...
+
 # The `self` parameter of a method.
 pub class SelfParam: Declaration
 
@@ -581,7 +603,7 @@ pub class Type: Node
     ...
 
 # Supertype of binders: names standing for types within the function, method,
-# or class that is their parent.
+# class, alias, family, or case that is their parent.
 pub class Binder: Declaration
   # The form of the binder's bound, a child of the binder, or `nil` when it
   # has none.
