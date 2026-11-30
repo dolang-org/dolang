@@ -31,7 +31,7 @@ pub struct Root<'a> {
     /// Whether the sources' bytecode is bundled, which requires [`Bundle::bytecode`].
     pub bytecode: bool,
     /// Whether to bundle a source, by its path relative to `dir`.
-    pub select: &'a dyn Fn(&Path) -> bool,
+    pub select: &'a (dyn Fn(&Path) -> bool + Sync),
 }
 
 /// What to bundle from trees of sources, and where.
@@ -130,7 +130,23 @@ impl Output {
     }
 }
 
+/// Stack for compiling and checking. A build script's main thread may have as
+/// little as 1 MiB (Windows), which the unoptimized lexer and parser overrun on
+/// deeply nested sources. This matches the shell's main thread.
+const STACK_SIZE: usize = 8 * 1024 * 1024;
+
 pub fn bundle(spec: &Bundle<'_>) {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(STACK_SIZE)
+            .spawn_scoped(scope, || bundle_on_thread(spec))
+            .unwrap()
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+fn bundle_on_thread(spec: &Bundle<'_>) {
     assert!(
         spec.typelibs.is_none() || matches!(spec.compile_mode, CompileMode::Module),
         "only modules have typelibs"
