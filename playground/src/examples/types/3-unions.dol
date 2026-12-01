@@ -1,4 +1,4 @@
-# title:  Unions and Narrowing
+# title: Unions and Narrowing
 @check strict
 
 # A health check either succeeds with a latency or fails with a reason. The

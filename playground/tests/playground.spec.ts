@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 import type { EditorView } from '@codemirror/view';
 
@@ -16,57 +16,86 @@ async function run(page: Page) {
   await expect(page.locator('#status')).toHaveText(/Finished|Failed/);
 }
 
+// The examples' titles, as the page lists them, read from the first line of
+// each source so that every example gets a test of its own
+const exampleTitles = readdirSync(new URL('../src/examples/', import.meta.url), { recursive: true, encoding: 'utf8' })
+  .filter(file => file.endsWith('.dol'))
+  .map(file => {
+    const text = readFileSync(new URL(`../src/examples/${file}`, import.meta.url), 'utf8');
+    const title = /^# title: (.+)\n/.exec(text);
+    if (!title) throw new Error(`${file}: missing leading "# title: ..." comment`);
+    return title[1];
+  })
+  .sort();
+
+// The HTTP example calls a public API; answer it locally to keep tests offline.
+// Returns how many requests were answered so far.
+async function routeJsonPlaceholder(page: Page): Promise<() => number> {
+  let routed = 0;
+  await page.context().route('https://jsonplaceholder.typicode.com/**', route => {
+    routed++;
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
+    switch (route.request().method()) {
+      case 'OPTIONS':
+        return route.fulfill({ status: 204, headers: { ...cors, 'Access-Control-Allow-Methods': 'GET, POST' } });
+      case 'POST':
+        return route.fulfill({ status: 201, headers: cors, json: { ...route.request().postDataJSON(), id: 101 } });
+      default: {
+        const url = new URL(route.request().url());
+        const path = url.pathname;
+        if (path === '/comments') {
+          const postId = Number(url.searchParams.get('postId'));
+          return route.fulfill({
+            headers: cors,
+            json: [1, 2, 3].map(n => ({ postId, id: postId * 10 + n, name: `comment ${n}`, email: 'do@example.com', body: 'first line\nsecond line' })),
+          });
+        }
+        if (path === '/posts') {
+          return route.fulfill({
+            headers: cors,
+            json: Array.from({ length: 10 }, (_, i) => ({ userId: 1, id: i + 1, title: `post ${i + 1}`, body: 'post body' })),
+          });
+        }
+        return route.fulfill({ status: 404, headers: cors, json: {} });
+      }
+    }
+  });
+  return () => routed;
+}
+
 for (const path of ['/', '/repo/playground/']) {
-  test(`production assets and examples at ${path}`, async ({ page }) => {
+  test(`production assets at ${path} list every example`, async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(path);
     await run(page);
     await expect(page.locator('#output')).toHaveText('Hello, world!\n');
-    // The HTTP example calls a public API; answer it locally to keep tests offline.
-    let routed = 0;
-    await page.context().route('https://jsonplaceholder.typicode.com/**', route => {
-      routed++;
-      const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
-      switch (route.request().method()) {
-        case 'OPTIONS':
-          return route.fulfill({ status: 204, headers: { ...cors, 'Access-Control-Allow-Methods': 'GET, POST' } });
-        case 'POST':
-          return route.fulfill({ status: 201, headers: cors, json: { ...route.request().postDataJSON(), id: 101 } });
-        default: {
-          const url = new URL(route.request().url());
-          const path = url.pathname;
-          if (path === '/comments') {
-            const postId = Number(url.searchParams.get('postId'));
-            return route.fulfill({
-              headers: cors,
-              json: [1, 2, 3].map(n => ({ postId, id: postId * 10 + n, name: `comment ${n}`, email: 'do@example.com', body: 'first line\nsecond line' })),
-            });
-          }
-          if (path === '/posts') {
-            return route.fulfill({
-              headers: cors,
-              json: Array.from({ length: 10 }, (_, i) => ({ userId: 1, id: i + 1, title: `post ${i + 1}`, body: 'post body' })),
-            });
-          }
-          return route.fulfill({ status: 404, headers: cors, json: {} });
-        }
-      }
-    });
     const names = await page.locator('#example option').evaluateAll(options =>
       options.map(option => (option as HTMLOptionElement).value));
-    for (const name of names.filter(name => name !== 'Blank')) {
+    expect(names.filter(name => name !== 'Blank').sort()).toEqual(exampleTitles);
+    expect(errors).toEqual([]);
+  });
+
+  for (const name of exampleTitles) {
+    test(`example ${name} at ${path} checks clean and runs`, async ({ page }) => {
+      const errors: string[] = [];
+      page.on('pageerror', error => errors.push(error.message));
+      const routed = await routeJsonPlaceholder(page);
+      await page.goto(path);
       await page.locator('#example').selectOption(name);
       await expect(page.locator('#problems')).toHaveAttribute('data-checked');
       await expect(page.locator('#problems'), name).toBeEmpty();
-      if (name === 'Hello, Do') continue;
       await run(page);
       await expect(page.locator('#error')).toBeEmpty();
       await expect(page.locator('#output')).not.toBeEmpty();
-    }
-    expect(routed).toBeGreaterThan(0);
-    expect(errors).toEqual([]);
-  });
+      if (await page.evaluate(() =>
+        (window as unknown as { playground: { view: EditorView } }).playground.view.state.doc.toString()
+          .includes('jsonplaceholder.typicode.com'))) {
+        expect(routed()).toBeGreaterThan(0);
+      }
+      expect(errors).toEqual([]);
+    });
+  }
 }
 
 test.beforeEach(async ({ page }) => {

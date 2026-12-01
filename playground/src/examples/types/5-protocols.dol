@@ -1,4 +1,4 @@
-# title:  Protocols
+# title: Protocols
 @check strict
 
 # A protocol (`@class`) describes members without implementing them. It
