@@ -1,0 +1,185 @@
+# Runs the `playground` fences in the docs and in doc comments.
+#
+# Each fence is a test case named for the file and line that open it. A case
+# compiles the fence, `#>` lines included, as the playground link carries it,
+# and runs it in-process. Collection walks the sources and reads them in a
+# strand pool while the suite loads.
+
+import compile load
+  fs:
+    - glob
+    - @Path
+  std:
+    - CompileError
+    - ValueError
+  test:
+    - assert_eq
+    - assert_throws
+    - test
+
+# Markdown sources, relative to the workspace root the suite runs in. The
+# generated `docs/api/` pages hold no examples of their own.
+let MARKDOWN = $
+  - docs/*.md
+  - docs/{language,shell,tooling,types,vm}/**/*.md
+
+# Do sources, whose comments hold doc comments.
+let DO_SOURCES = $
+  - dolang-shell-modules/stub/**/*.dol
+  - dolang-shell-modules/lib/**/*.dol
+
+let FENCE = "```"
+let HIDDEN = "#>"
+
+# A `playground` fence: the file and line that open it, and its source.
+class Fence: Struct[file: Str, line: Int, source: Str]
+  # Compiles the fence and runs it, failing on any warning.
+  #
+  # Blank lines pad the source so diagnostics give lines of the file.
+  pub def run self
+    let padded = "$("\n".repeat(self.line))$(self.source)"
+    let unit = compile.compile $self.file $padded
+    let bad = [...unit.diagnostics.filter(do |d| d.at_least(:WARNING:))]
+    if (bad.len > 0)
+      throw CompileError("\n".join(bad.map(do |d| str(d.render()))))
+    load.run $unit.emit()
+
+# Scans Markdown lines, enumerated from 0, for `playground` fences.
+#
+# Other fences are scanned too, so their contents can't be misread. Content
+# lines lose the opening fence's indentation, and `#>` lines become the rest of
+# the line, as `docs/hooks/playground_hook.py` unhides them.
+def scan file@Str lines@BaseIterable[Tuple[Int, Str]] -> Array[Fence]
+  let fences @ Array[Fence] = []
+  # The open fence's line, indentation and info string, or `nil`.
+  let open @ (Tuple[Int, Str, Str] | nil) = nil
+  let content @ Array[Str] = []
+  for index text = lines
+    let number = (index + 1)
+    let body = text.trim_start()
+    if (body.starts_with("~~~") || body.starts_with("````"))
+      throw ValueError "$file:$number: only ``` fences are supported"
+    if (open == nil)
+      if body.starts_with(FENCE)
+        open = (number, text[..(text.len - body.len)], body[FENCE.len..].trim())
+        content = []
+    else if (body.trim_end() == FENCE)
+      let start _indent info = open
+      if (info == "playground")
+        fences.push $ Fence {file: file, line: start, source: "$("\n".join(content))\n"}
+      open = nil
+    else
+      let _start indent _info = open
+      let line = text.without_prefix(indent)
+      if line.starts_with(HIDDEN)
+        content.push $ line[HIDDEN.len..].without_prefix(" ")
+      else
+        content.push $line
+  if (open != nil)
+    throw ValueError "$file:$(open[0]): unclosed fence"
+  fences
+
+# Groups consecutive comment lines of Do source into runs, each line without
+# its indentation, `#` and one following space. Lines keep their indices.
+def comment_runs lines@BaseIterable[Tuple[Int, Str]] -> Array[Array[Tuple[Int, Str]]]
+  let runs @ Array[Array[Tuple[Int, Str]]] = []
+  let run @ Array[Tuple[Int, Str]] = []
+  for index text = lines
+    let body = text.trim_start()
+    if body.starts_with("#")
+      run.push (index, body[1..].without_prefix(" "))
+    else if (run.len > 0)
+      runs.push $run
+      run = []
+  if (run.len > 0)
+    runs.push $run
+  runs
+
+# Reads a source and scans it, Markdown whole and Do source by comment run.
+def scan_file path@Path -> Array[Fence]
+  let file = "$path"
+  path.open do |f|
+    let lines = f.chomp().enumerate()
+    if (path.ext == "dol")
+      [...comment_runs(lines).flat_map(do |run| scan(file, run))]
+    else
+      scan $file $lines
+
+# Collects every fence, scanning the sources in a pool of workers.
+def collect() -> Array[Fence]
+  # Spread until #2028: workers sharing a lazy `flat_map` can drop paths.
+  let paths = [...MARKDOWN.chain(DO_SOURCES).flat_map(glob)]
+  let batches @ Array[Array[Fence]] = []
+  strand.map 8 $scan_file input: $paths output: $batches
+  let fences = [...batches.flat_map(do |batch| batch)]
+  fences.sort key: do |f| (f.file, f.line)
+  fences
+
+for fence = collect()
+  test name: "$(fence.file):$(fence.line)" tags: ["doc"] $fence.run
+
+# Scans Markdown text given as a string.
+def scan_text text@Str -> Array[Fence]
+  scan sample.md $ text.split("\n").enumerate()
+
+#[test]
+def scan_unhides_hidden_lines()
+  let fences = scan_text |
+    Text
+
+    ```playground
+    #> import test:
+    #>   - assert_eq
+    assert_eq 1 1
+    ```
+  assert_eq $fences.len 1
+  assert_eq $fences[0].file sample.md
+  assert_eq $fences[0].line 3
+  assert_eq $fences[0].source "import test:\n  - assert_eq\nassert_eq 1 1\n"
+
+#[test]
+def scan_strips_fence_indentation()
+  let fences = scan_text |
+    !!! note
+
+        ```playground
+        if true
+          echo yes
+        ```
+  assert_eq $fences.len 1
+  assert_eq $fences[0].source "if true\n  echo yes\n"
+
+#[test]
+def scan_skips_other_fences()
+  let fences = scan_text |
+    ```
+    ```playground
+    ```
+
+    ```bash
+    echo hi
+    ```
+  assert_eq $fences.len 0
+
+#[test]
+def scan_reads_comment_runs()
+  let source = |
+    # Doc.
+    #
+    # ```playground
+    # #> import test:
+    # assert true
+    # ```
+    pub def f()
+  let runs = comment_runs $ source.split("\n").enumerate()
+  assert_eq $runs.len 1
+  let fences = scan stub.dol $runs[0]
+  assert_eq $fences.len 1
+  assert_eq $fences[0].line 3
+  assert_eq $fences[0].source "import test:\nassert true\n"
+
+#[test]
+def scan_rejects_unreadable_fences()
+  assert_throws $ValueError do scan_text "```playground\nassert true\n"
+  assert_throws $ValueError do scan_text "~~~\nx\n~~~\n"
+  assert_throws $ValueError do scan_text "````\nx\n````\n"

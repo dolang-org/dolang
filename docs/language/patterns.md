@@ -197,7 +197,7 @@ let :name address: (:city :zip) = $
   address:
     city: Springfield
     zip: 12345
-assert_eq $city Springfield
+assert_eq [name, city, zip] ["Alice", "Springfield", 12345]
 ```
 
 A space must separate the parentheses from a preceding name. Inside them,
@@ -224,6 +224,7 @@ bind {status: 200, headers: {"content-type": "text/plain"}}
   :status
   headers:
     "content-type": type
+assert_eq $status 200
 assert_eq $type "text/plain"
 ```
 
@@ -541,6 +542,7 @@ bind {status: 200, headers: {"Content-Type": "text/plain"}}
   headers:
     | "content-type": type
     | "Content-Type": type
+assert_eq $status 200
 assert_eq $type "text/plain"
 ```
 
