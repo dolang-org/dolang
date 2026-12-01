@@ -34,12 +34,9 @@
 //! `for`'s body, which may run no times, never does.
 
 use crate::diag::INVALID_SPAN;
-use std::{
-    collections::VecDeque,
-    ops::{ControlFlow, Range},
-};
+use std::{collections::VecDeque, ops::ControlFlow};
 
-use dolang_util::{alias, mono::MonoVec, sort::SortDyn};
+use dolang_util::{alias, sort::SortDyn};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
@@ -154,13 +151,6 @@ struct Rule<'s, 'a, 'p> {
     /// Whether it's made for a run that defaults, so each sub-rule defaults
     /// its own variables, as a rule of its own would
     defaulting: bool,
-    /// The arguments held back that an earlier make of the run found exactly,
-    /// passed closed (see [`Flow::decide`])
-    exact: &'s [Found],
-    /// The arguments held back that it finds exactly: solved, or with only
-    /// solved types below them, without a check of their own left undecided
-    /// or a `do` block
-    found: Vec<Found>,
     /// For each check made in an argument held back, the bounds that argument,
     /// and each it's held back in, takes from what it's expected to be (see
     /// [`Flow::sub_rule`]): what derives from them is the argument's to report,
@@ -184,16 +174,6 @@ struct Shared {
     calls: Vec<(ObligationId, Span)>,
 }
 
-/// An argument held back that a make of a rule found exactly (see
-/// [`Flow::decide`])
-struct Found {
-    prepared: *const Prepared,
-    ty: TypeId,
-    /// What it logs of itself and of the arguments held back in it, as they
-    /// were found, which passing it closed leaves untyped
-    logged: Vec<(Span, Role, Seen)>,
-}
-
 /// What a rule's final run logs once it's solved
 #[derive(Clone, Copy)]
 enum Pending {
@@ -203,8 +183,6 @@ enum Pending {
     /// A call's callee, by its constraint's obligation, with the overload a
     /// callee standing for one is of
     Callee(ObligationId, Span, Option<usize>),
-    /// What an argument found exactly logs
-    Seen(Span, Role, Seen),
 }
 
 impl Pending {
@@ -227,23 +205,8 @@ impl Pending {
                 }
                 Some((span, Role::Callee, seen))
             }
-            Pending::Seen(span, role, seen) => Some((span, role, seen)),
         }
     }
-}
-
-/// A dict held back that's released without a sub-rule (see [`Flow::direct`])
-struct Direct<'p> {
-    prepared: &'p Prepared,
-    ty: TypeId,
-    /// The one it's held back in, if any
-    parent: Option<usize>,
-    /// Its checks among the rule's, and those of what's held back in it
-    checks: Vec<Range<usize>>,
-    /// What it and what's held back in it log, among the rule's
-    logged: Vec<Range<usize>>,
-    /// Whether it, or what's held back in it, passes a `do` block values
-    blocks: bool,
 }
 
 /// An argument held back, with the variable standing for it
@@ -269,8 +232,6 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
             logged: Vec::new(),
             repeated: false,
             defaulting: false,
-            exact: &[],
-            found: Vec::new(),
             isolated: FxHashMap::default(),
             blind: false,
             output: None,
@@ -370,21 +331,6 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
     /// A fresh variable standing for an argument held back, above what it's
     /// known to be already
     fn hold(&mut self, prepared: &'p Prepared, repeated: bool) -> Term {
-        if let Some(found) = self
-            .exact
-            .iter()
-            .find(|found| std::ptr::eq(found.prepared, prepared))
-        {
-            let term = self.closed(found.ty);
-            if self.logging {
-                self.logged
-                    .extend(prepared.span().map(|span| Pending::Value(term, span)));
-                let logged = found.logged.iter();
-                let logged = logged.map(|&(span, role, seen)| Pending::Seen(span, role, seen));
-                self.logged.extend(logged);
-            }
-            return term;
-        }
         let term = self.solver.infer();
         if self.logging {
             let value = prepared.span().map(|span| Pending::Value(term, span));
@@ -1238,10 +1184,10 @@ impl<'a> Flow<'a, '_> {
     /// bottom that defaulting chose (see [`Solver::chosen`]).
     ///
     /// Each run solves what `build` makes before releasing the arguments it
-    /// holds back, each as a sub-rule (see [`Flow::release`]). A run that
-    /// isn't decided is made again defaulting, when the pass defaults or
-    /// observes; the last run's results are the ones concluded, and its checks
-    /// the ones diagnosed. `expected` bounds the first result without choosing how
+    /// holds back, each as a sub-rule (see [`Flow::release`]). The rule is made
+    /// once: defaulting, when the pass defaults or observes, and otherwise
+    /// without, which leaves one that isn't decided to a pass that does.
+    /// `expected` bounds the first result without choosing how
     /// it's made (see [`Solver::expect`]). What contradicts it is left to
     /// whatever expects it, which checks the result as it's found apart from
     /// that bound, so a value that doesn't fit what's expected of it is
@@ -1255,20 +1201,13 @@ impl<'a> Flow<'a, '_> {
         expected: Option<TypeId>,
         build: &dyn Fn(&Self, &mut Rule<'_, '_, 'p>) -> Vec<Term>,
     ) -> Decision {
-        // Each run has a budget of its own
-        let gases = MonoVec::new();
+        let gas = Gas::default();
         let template = self.step_template(at);
-        // A make starts from the arguments held back that an earlier one found
-        // exactly, passed closed as ones that aren't held back are, so the
-        // defaulting make doesn't solve them again
-        // A `do` block's result that isn't known yet is waited on only where
-        // what the rule concludes can mention it: its results, what it passes
-        // its blocks, and what its output is written. One that only a check
-        // mentions is bottom at once, and is checked once it's known. The
-        // first make finds which those are, before any is defaulted.
-        let make = |default: bool, mut exact: Vec<Found>, mut free: FxHashSet<VarId>| {
-            gases.push(Gas::default());
-            let gas = &gases[gases.len() - 1];
+        // A run that defaults or observes makes the rule defaulting at once: one
+        // that's decided without a default is made the same either way
+        let default = self.defaulting || self.observing();
+        let run = {
+            let gas = &gas;
             let mut solver = self.solver(gas);
             // Made before anything forks, so that every call, held back
             // or not, shares them
@@ -1287,7 +1226,6 @@ impl<'a> Flow<'a, '_> {
             let mut rule = Rule {
                 defaulting: default,
                 logging: self.logging && self.observing(),
-                exact: &exact,
                 output,
                 ..Rule::new(&mut solver, self.db, gas)
             };
@@ -1309,12 +1247,16 @@ impl<'a> Flow<'a, '_> {
                 mut pending,
                 calls,
                 logged,
-                found,
                 isolated,
                 output,
                 ..
             } = rule;
-            if !default && !pending.is_empty() {
+            // A `do` block's result that isn't known yet is waited on only where
+            // what the rule concludes can mention it: its results, what it passes
+            // its blocks, and what its output is written. One that only a check
+            // mentions is bottom at once, and is checked once it's known.
+            let mut free = FxHashSet::default();
+            if !pending.is_empty() {
                 solver.quiesce();
                 let written = output.iter().flat_map(|shared| &shared.items);
                 let concluded: Vec<Term> = results
@@ -1394,8 +1336,7 @@ impl<'a> Flow<'a, '_> {
                 outcomes.len(),
                 gas.counts()
             );
-            exact.extend(found);
-            let run = Run {
+            Run {
                 solver,
                 results,
                 passed,
@@ -1406,10 +1347,8 @@ impl<'a> Flow<'a, '_> {
                 expectation,
                 isolated,
                 output,
-            };
-            (run, exact, free)
+            }
         };
-        let (mut run, exact, free) = make(false, Vec::new(), FxHashSet::default());
         // What derives from what's expected of a contradicted run's result,
         // whose contradictions are left to whatever expects it, and which its
         // results are found apart from
@@ -1425,9 +1364,8 @@ impl<'a> Flow<'a, '_> {
         // Whether it's left for a defaulting round
         let mut left = false;
         let (mut values, decided): (Vec<TypeId>, bool) = match reified {
-            Some(values) if !contradicted && !unresolved => (values, true),
-            _ if self.defaulting || self.observing() => {
-                run = make(true, exact, free).0;
+            Some(values) if !default && !contradicted && !unresolved => (values, true),
+            _ if default => {
                 apart = match run.expectation {
                     Some(id) if run.any(run.outcomes.len(), Status::Contradicted) => {
                         run.solver.derived(run.solver.obligation(id))
@@ -1502,7 +1440,7 @@ impl<'a> Flow<'a, '_> {
         // What a run that ran out of budget concludes is only what it got to,
         // and joins what it passes as any run's does, so the final pass reports
         // that the call couldn't be checked, whichever run ran out
-        if gases[gases.len() - 1].is_exhausted() {
+        if gas.is_exhausted() {
             self.exhausted.insert(span);
         }
         if self.observing() && self.exhausted.contains(&span) {
@@ -2845,16 +2783,11 @@ impl<'a> Flow<'a, '_> {
     /// once that's solved.
     fn release<'p>(&self, rule: &mut Rule<'_, '_, 'p>) {
         let spread = self.designated(Designated::Spread);
-        let mut direct: Vec<Direct<'p>> = Vec::new();
-        // The dict released directly that each argument of a level is held back in
-        let mut parents: Vec<Option<usize>> = vec![None; rule.held.len()];
         while !rule.held.is_empty() {
             let held = std::mem::take(&mut rule.held);
             let raisable: Vec<Term> = held.iter().map(|held| held.term).collect();
-            let mut nested = Vec::new();
             let least = self.least_expectations(rule, &raisable);
-            let outer = std::mem::take(&mut parents);
-            for ((held, parent), least) in held.into_iter().zip(outer).zip(least) {
+            for (held, least) in held.into_iter().zip(least) {
                 let expected = self.held_expectation(rule, held.term, least);
                 if let Prepared::Fmt(preview, _) = *held.prepared {
                     let expected = expected.and_then(|expected| rule.solver.reify(expected).ok());
@@ -2865,8 +2798,6 @@ impl<'a> Flow<'a, '_> {
                     }
                     continue;
                 }
-                let roots = rule.solver.root_obligations().count();
-                let lengths = (rule.passed.len(), rule.pending.len(), rule.logged.len());
                 if let Some((collection, class, ty, schema)) = self.direct(rule, held, expected) {
                     // What a sub-rule would spend of a budget of its own
                     rule.gas.grant();
@@ -2879,17 +2810,6 @@ impl<'a> Flow<'a, '_> {
                     let values = &collection.values;
                     collection_constraint(rule, values, class, shape, spread, collection.span);
                     rule.repeated = repeated;
-                    nested.resize(rule.held.len(), Some(direct.len()));
-                    let checks = roots..rule.solver.root_obligations().count();
-                    let logged = lengths.2..rule.logged.len();
-                    direct.push(Direct {
-                        prepared: held.prepared,
-                        ty,
-                        parent,
-                        checks: vec![checks],
-                        logged: vec![logged],
-                        blocks: (rule.passed.len(), rule.pending.len()) != (lengths.0, lengths.1),
-                    });
                     continue;
                 }
                 // A binder's bound can still give a fresh dict its shape
@@ -2900,74 +2820,10 @@ impl<'a> Flow<'a, '_> {
                     _ => None,
                 };
                 self.sub_rule(rule, held, expected, shape);
-                if let Some(parent) = parent {
-                    let parent = &mut direct[parent];
-                    parent
-                        .checks
-                        .push(roots..rule.solver.root_obligations().count());
-                    parent.logged.push(lengths.2..rule.logged.len());
-                    parent.blocks |=
-                        (rule.passed.len(), rule.pending.len()) != (lengths.0, lengths.1);
-                }
             }
-            parents = nested;
-            // The next level's expectations, or what those released directly
-            // are found as
-            if !rule.held.is_empty() || !direct.is_empty() {
+            // The next level's expectations
+            if !rule.held.is_empty() {
                 rule.solver.quiesce();
-            }
-        }
-        let outcomes = match direct.is_empty() {
-            true => Vec::new(),
-            false => rule.solver.report(),
-        };
-        // One released directly is found exactly, as a sub-rule's argument is,
-        // unless it or what's held back in it leaves a check of its own
-        // undecided or passes a `do` block values. Each follows what it's held
-        // back in, so the innermost comes first.
-        for index in (0..direct.len()).rev() {
-            let Direct {
-                prepared,
-                ty,
-                parent,
-                ref checks,
-                ref logged,
-                blocks,
-            } = direct[index];
-            let (checks, mut logged) = (checks.clone(), logged.clone());
-            let decided = checks
-                .iter()
-                .flat_map(|range| &outcomes[range.clone()])
-                .all(|outcome| match outcome.status {
-                    Status::Proven => true,
-                    Status::Unresolved => diagnosed(&outcome.provenance).is_none(),
-                    Status::Contradicted => false,
-                });
-            if decided && !blocks {
-                let solver = &*rule.solver;
-                let reify = |term| {
-                    solver
-                        .reify(term)
-                        .or_else(|_| solver.reify_found(term))
-                        .ok()
-                };
-                logged.sort_by_key(|range| range.start);
-                let logged = logged
-                    .iter()
-                    .flat_map(|range| &rule.logged[range.clone()])
-                    .filter_map(|pending| pending.resolve(solver, reify))
-                    .collect();
-                rule.found.push(Found {
-                    prepared,
-                    ty,
-                    logged,
-                });
-            }
-            if let Some(parent) = parent {
-                let parent = &mut direct[parent];
-                parent.checks.extend(checks);
-                parent.logged.extend(logged);
-                parent.blocks |= blocks;
             }
         }
     }
@@ -3078,8 +2934,7 @@ impl<'a> Flow<'a, '_> {
         // leave less for the next. One it runs out of exhausts the rule's.
         let own = Gas::default();
         let (db, gas) = (rule.db, &own);
-        let lengths = (rule.passed.len(), rule.pending.len());
-        let logged = rule.logged.len();
+        let pending = rule.pending.len();
         trace!(
             "{}: sub-rule of a held argument",
             self.tables
@@ -3093,11 +2948,9 @@ impl<'a> Flow<'a, '_> {
                 calls: std::mem::take(&mut rule.calls),
                 logging: rule.logging,
                 logged: std::mem::take(&mut rule.logged),
-                found: std::mem::take(&mut rule.found),
                 isolated: std::mem::take(&mut rule.isolated),
                 repeated: held.repeated,
                 defaulting: rule.defaulting,
-                exact: rule.exact,
                 blind: rule.blind,
                 output: rule.output.take(),
                 ..Rule::new(&mut fork, db, gas)
@@ -3122,7 +2975,7 @@ impl<'a> Flow<'a, '_> {
             // rule of its own would be. A `do` block's result that isn't known
             // yet is bottom, as a defaulting run takes it.
             if sub.defaulting {
-                for index in lengths.1..sub.pending.len() {
+                for index in pending..sub.pending.len() {
                     let (_, term) = sub.pending[index];
                     sub.constrain(sub.closed(db.bottom()), term, Provenance::default());
                 }
@@ -3152,42 +3005,12 @@ impl<'a> Flow<'a, '_> {
                 .flatten();
             if let Some(exact) = exact {
                 sub.constrain(held.term, sub.closed(exact), provenance());
-                // Found exactly unless what it checks of its own is left
-                // undecided, or it passes a `do` block values
-                let outcomes = sub.solver.solve();
-                let decided = outcomes.iter().all(|outcome| match outcome.status {
-                    Status::Proven => true,
-                    Status::Unresolved => diagnosed(&outcome.provenance).is_none(),
-                    Status::Contradicted => false,
-                });
-                if decided
-                    && exact != db.bottom()
-                    && (sub.passed.len(), sub.pending.len()) == lengths
-                {
-                    let solver = &*sub.solver;
-                    let reify = |term| {
-                        solver
-                            .reify(term)
-                            .or_else(|_| solver.reify_found(term))
-                            .ok()
-                    };
-                    let logged = sub.logged[logged..]
-                        .iter()
-                        .filter_map(|pending| pending.resolve(solver, reify))
-                        .collect();
-                    sub.found.push(Found {
-                        prepared: held.prepared,
-                        ty: exact,
-                        logged,
-                    });
-                }
             }
             let Rule {
                 passed,
                 pending,
                 calls,
                 logged,
-                found,
                 mut isolated,
                 output,
                 ..
@@ -3205,9 +3028,8 @@ impl<'a> Flow<'a, '_> {
                 rule.pending,
                 rule.calls,
                 rule.logged,
-                rule.found,
                 rule.isolated,
-            ) = (passed, pending, calls, logged, found, isolated);
+            ) = (passed, pending, calls, logged, isolated);
             fork.commit()
         };
         trace!(

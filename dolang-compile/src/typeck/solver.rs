@@ -806,6 +806,8 @@ struct VariableLayer {
     bounds: BoundSets,
     support: MonoHashSet<ObligationId, FxBuildHasher>,
     subscribers: MonoHashSet<ObligationId, FxBuildHasher>,
+    /// The variables whose bounds hold this one
+    watchers: MonoHashSet<InferVarId, FxBuildHasher>,
 }
 
 /// A rigid or skolem, known only by its bounds
@@ -2726,10 +2728,14 @@ impl<'db> Solver<'db> {
         for obligation in self.subscribers(id) {
             self.schedule(obligation);
         }
-        // A bound may contain the assigned variable deeply in a contextual view.
-        for other in self.variable_ids() {
-            if self.assignment(other).is_none() {
+        // Whether a variable can be assigned follows the unsolved variables its
+        // bounds hold, and their bounds in turn (see [`Self::occurs`])
+        let mut reached = FxHashSet::default();
+        let mut found = self.watchers(id);
+        while let Some(other) = found.pop() {
+            if reached.insert(other) && self.assignment(other).is_none() {
                 self.dirty(other);
+                found.extend(self.watchers(other));
             }
         }
     }
