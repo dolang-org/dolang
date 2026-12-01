@@ -1,5 +1,4 @@
-# title: Input and Output
-
+# title:  Input and Output
 @check strict
 
 import strand:
