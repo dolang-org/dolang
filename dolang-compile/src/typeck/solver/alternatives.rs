@@ -553,9 +553,9 @@ impl<'db> Solver<'db> {
                     // The trial's root is in its judgment's place, as its
                     // contradictions are explained
                     let provenance = self.root_provenance(id);
-                    fork.roots[outcome.constraint.0].provenance = provenance.clone();
+                    fork.roots[outcome.constraint.index()].provenance = provenance.clone();
                     outcome.provenance = provenance;
-                    let root = fork.roots[outcome.constraint.0].obligation;
+                    let root = fork.roots[outcome.constraint.index()].obligation;
                     let overload = fork.reify(fork.relation(root).checked());
                     // A case is rejected by what tells it from the others
                     if matches!(judgments[index], Relation::Case { .. }) {
@@ -851,7 +851,7 @@ impl<'db> Solver<'db> {
         // Alternatives choose through variables, whose recursion is the occurs
         // check's, so a trial starts unguarded
         let obligation = fork.enqueue(relation, fork.root_route());
-        let constraint = ConstraintId(fork.roots.len());
+        let constraint = ConstraintId::new(fork.roots.len());
         fork.roots.push(Root {
             obligation,
             provenance: Provenance::default(),

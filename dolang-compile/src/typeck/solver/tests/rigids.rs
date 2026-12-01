@@ -314,7 +314,7 @@ fn item_projections_imply_rigid_key_bounds() {
     assert_eq!(outcome.status, Status::Proven, "{outcome:?}");
     assert!((0..solver.obligation_count()).any(|id| {
         solver
-            .progress(ObligationId(id))
+            .progress(ObligationId::new(id))
             .active
             .borrow()
             .iter()

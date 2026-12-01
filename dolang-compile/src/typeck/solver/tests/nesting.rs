@@ -28,7 +28,10 @@ fn a_child_sees_its_parents_bounds_and_assignments() {
     assert_eq!(child.assignment(a), s.assignment(a));
     assert!(child.assignment(a).is_some());
     assert!(child.assignment(b).is_none());
-    assert_eq!(child.relation(ObligationId(0)), s.relation(ObligationId(0)));
+    assert_eq!(
+        child.relation(ObligationId::new(0)),
+        s.relation(ObligationId::new(0))
+    );
 }
 
 #[test]
@@ -40,7 +43,7 @@ fn what_a_child_solves_doesnt_reach_its_parent() {
     let gas = Gas::default();
     let (s, a, b) = parent(&db, &gas);
     let (variables, obligations) = (s.variable_count(), s.obligation_count());
-    let dependencies = s.dependencies(ObligationId(0));
+    let dependencies = s.dependencies(ObligationId::new(0));
     {
         let mut child = s.fork(&gas);
         let fresh = child.infer();
@@ -49,8 +52,8 @@ fn what_a_child_solves_doesnt_reach_its_parent() {
         child.solve();
         child.default(b).unwrap();
         child.solve();
-        let added = ObligationId(obligations);
-        child.add_dependency(ObligationId(0), added, Step::Assignment, None);
+        let added = ObligationId::new(obligations);
+        child.add_dependency(ObligationId::new(0), added, Step::Assignment, None);
         assert!(child.assignment(b).is_some());
         assert!(
             child
@@ -61,7 +64,7 @@ fn what_a_child_solves_doesnt_reach_its_parent() {
         assert!(child.bounds(variable_id(fresh)).lower().next().is_some());
         assert!(child.obligation_count() > obligations);
         assert_eq!(
-            child.dependencies(ObligationId(0)).len(),
+            child.dependencies(ObligationId::new(0)).len(),
             dependencies.len() + 1
         );
         // The parent's own assignment is unchanged
@@ -72,7 +75,10 @@ fn what_a_child_solves_doesnt_reach_its_parent() {
     assert_eq!(s.bounds(b).upper().count(), 0);
     assert_eq!(s.variable_count(), variables);
     assert_eq!(s.obligation_count(), obligations);
-    assert_eq!(s.dependencies(ObligationId(0)).len(), dependencies.len());
+    assert_eq!(
+        s.dependencies(ObligationId::new(0)).len(),
+        dependencies.len()
+    );
     // Another child may be nested once the first is gone
     let child = s.fork(&gas);
     assert!(child.assignment(b).is_none());
@@ -91,7 +97,7 @@ fn a_childs_ids_continue_from_its_parents() {
     let Term::Infer(fresh) = child.infer() else {
         unreachable!()
     };
-    assert_eq!(fresh.0, s.variable_count());
+    assert_eq!(fresh.index(), s.variable_count());
     let environment = child.environment(child.empty_environment(), vec![Term::Infer(fresh)]);
     assert!(!s.has_environment(environment));
     assert!(child.has_environment(environment));
@@ -103,8 +109,8 @@ fn a_childs_ids_continue_from_its_parents() {
         child.closed(one),
         Provenance::default(),
     );
-    let root = child.roots[id.0].obligation;
-    assert_eq!(root.0, s.obligation_count());
+    let root = child.roots[id.index()].obligation;
+    assert_eq!(root.index(), s.obligation_count());
 }
 
 #[test]
@@ -128,7 +134,7 @@ fn a_parent_is_unchanged_while_its_child_is_live() {
     let gas = Gas::default();
     let s = Solver::new(&db, &gas);
     let _child = s.fork(&gas);
-    s.fresh(Kind::Type, Rest::All, ScopeId(0));
+    s.fresh(Kind::Type, Rest::All, ScopeId::new(0));
 }
 
 #[test]
@@ -150,8 +156,11 @@ fn a_closed_child_sees_only_its_parents_environments() {
     );
     // It solves from nothing, with its own obligations
     let id = child.constrain(child.closed(one), child.closed(one), Provenance::default());
-    assert_eq!(child.roots[id.0].obligation.0, s.obligation_count());
-    assert_eq!(child.solve()[id.0].status, Status::Proven);
+    assert_eq!(
+        child.roots[id.index()].obligation.index(),
+        s.obligation_count()
+    );
+    assert_eq!(child.solve()[id.index()].status, Status::Proven);
 }
 
 #[test]
@@ -249,7 +258,7 @@ fn a_committed_fork_is_absorbed() {
         ((variable_id(fresh), environment), true)
     });
     // Its entries keep their IDs
-    assert_eq!(fresh.0, variables);
+    assert_eq!(fresh.index(), variables);
     assert!(s.owns(fresh) && s.owns(b));
     assert!(s.has_environment(environment));
     assert!(s.obligation_count() > obligations);

@@ -19,6 +19,7 @@
 
 use std::{
     cell::{Cell, OnceCell, RefCell},
+    hash::Hash,
     ops::ControlFlow::{self, Break, Continue},
 };
 
@@ -51,7 +52,17 @@ type GenericMember = (DeclId, Option<DeclId>, MemberKey, member::Access);
 macro_rules! id {
     ($name:ident) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub(crate) struct $name(usize);
+        pub(crate) struct $name(u32);
+
+        impl $name {
+            pub(crate) fn new(index: usize) -> Self {
+                Self(u32::try_from(index).expect("an id that fits"))
+            }
+
+            pub(crate) fn index(self) -> usize {
+                self.0 as usize
+            }
+        }
     };
 }
 id!(InferVarId);
@@ -657,8 +668,8 @@ struct ObligationLayer {
     active: RefCell<Vec<(ObligationId, Step)>>,
     dependencies: MonoVec<Dependency>,
     /// The child and step of each of `dependencies`, once there are
-    /// [`INDEXED_EDGES`] of them, and empty until then
-    edges: MonoHashSet<(ObligationId, Step), FxBuildHasher>,
+    /// [`INDEXED_EDGES`] of them, and unset until then
+    edges: OnceCell<Box<MonoHashSet<(ObligationId, Step), FxBuildHasher>>>,
     /// The edges into it, as `dependencies` records them from their parents
     parents: MonoVec<Link>,
 }
@@ -670,12 +681,12 @@ const INDEXED_EDGES: usize = 16;
 impl ObligationLayer {
     /// Whether it records `edge`, to a child by a step
     fn records(&self, edge: &(ObligationId, Step)) -> bool {
-        if self.edges.is_empty() {
-            self.dependencies
+        match self.edges.get() {
+            Some(edges) => edges.contains(edge),
+            None => self
+                .dependencies
                 .iter()
-                .any(|d| d.obligation == edge.0 && d.step == edge.1)
-        } else {
-            self.edges.contains(edge)
+                .any(|d| d.obligation == edge.0 && d.step == edge.1),
         }
     }
 
@@ -687,12 +698,14 @@ impl ObligationLayer {
             step,
             partner,
         });
-        if !self.edges.is_empty() {
-            let _ = self.edges.try_insert(edge);
+        if let Some(edges) = self.edges.get() {
+            let _ = edges.try_insert(edge);
         } else if self.dependencies.len() >= INDEXED_EDGES {
+            let edges = Box::<MonoHashSet<_, _>>::default();
             for d in self.dependencies.iter() {
-                let _ = self.edges.try_insert((d.obligation, d.step.clone()));
+                let _ = edges.try_insert((d.obligation, d.step.clone()));
             }
+            let _ = self.edges.set(edges);
         }
     }
 }
@@ -761,7 +774,58 @@ struct Root {
 /// remain reachable from every contributing constraint's diagnostic root.
 /// Both terms and their source sets grow monotonically, independently of the
 /// variable's committed assignment.
-type BoundSet = MonoHashMap<Term, MonoHashSet<ObligationId, FxBuildHasher>, FxBuildHasher>;
+type BoundSet = MonoHashMap<Term, Members<ObligationId>, FxBuildHasher>;
+
+/// How many members a set holds before it indexes them
+const INDEXED_MEMBERS: usize = 16;
+
+/// A set that only grows, in the order its members were added. Most hold a
+/// few, so it searches them in order, and indexes them once there are
+/// [`INDEXED_MEMBERS`].
+struct Members<T> {
+    items: MonoVec<T>,
+    index: OnceCell<Box<MonoHashSet<T, FxBuildHasher>>>,
+}
+
+impl<T> Default for Members<T> {
+    fn default() -> Self {
+        Self {
+            items: MonoVec::new(),
+            index: OnceCell::new(),
+        }
+    }
+}
+
+impl<T: Copy + Eq + Hash> Members<T> {
+    fn contains(&self, member: &T) -> bool {
+        match self.index.get() {
+            Some(index) => index.contains(member),
+            None => self.items.iter().any(|item| item == member),
+        }
+    }
+
+    /// Add a member, returning whether it wasn't one
+    fn insert(&self, member: T) -> bool {
+        if self.contains(&member) {
+            return false;
+        }
+        self.items.push(member);
+        if let Some(index) = self.index.get() {
+            let _ = index.try_insert(member);
+        } else if self.items.len() >= INDEXED_MEMBERS {
+            let index = Box::<MonoHashSet<_, _>>::default();
+            for &item in self.items.iter() {
+                let _ = index.try_insert(item);
+            }
+            let _ = self.index.set(index);
+        }
+        true
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        self.items.iter()
+    }
+}
 
 /// What an inference variable is, fixed when it's created
 struct Variable {
@@ -804,10 +868,10 @@ struct VariableState {
 struct VariableLayer {
     state: VariableState,
     bounds: BoundSets,
-    support: MonoHashSet<ObligationId, FxBuildHasher>,
-    subscribers: MonoHashSet<ObligationId, FxBuildHasher>,
+    support: Members<ObligationId>,
+    subscribers: Members<ObligationId>,
     /// The variables whose bounds hold this one
-    watchers: MonoHashSet<InferVarId, FxBuildHasher>,
+    watchers: Members<InferVarId>,
 }
 
 /// A rigid or skolem, known only by its bounds
@@ -1070,12 +1134,12 @@ impl<'db> Solver<'db> {
         assert!(db.is_sealed(), "solver requires a sealed database");
         let environments = intern::Table::new();
         environments.id_owned(Environment {
-            parent: EnvironmentId(0),
+            parent: EnvironmentId::new(0),
             group: vec![],
         });
         let scopes = MonoVec::new();
         scopes.push(Scope {
-            parent: ScopeId(0),
+            parent: ScopeId::new(0),
             depth: 0,
         });
         Self {
@@ -1308,7 +1372,7 @@ impl<'db> Solver<'db> {
             ty: quantified,
             environment: parent,
         };
-        let scope = self.enter(self.scope(&[Term::View(view)]).unwrap_or(ScopeId(0)));
+        let scope = self.enter(self.scope(&[Term::View(view)]).unwrap_or(ScopeId::new(0)));
         self.skolemize(view, binders, scope)
     }
 
@@ -1534,7 +1598,7 @@ impl<'db> Solver<'db> {
     }
 
     pub(crate) fn empty_environment(&self) -> EnvironmentId {
-        EnvironmentId(0)
+        EnvironmentId::new(0)
     }
 
     pub(crate) fn environment(&mut self, parent: EnvironmentId, group: Vec<Term>) -> EnvironmentId {
@@ -1596,7 +1660,7 @@ impl<'db> Solver<'db> {
     }
 
     pub(crate) fn infer(&mut self) -> Term {
-        self.fresh(Kind::Type, Rest::All, ScopeId(0))
+        self.fresh(Kind::Type, Rest::All, ScopeId::new(0))
     }
 
     /// A fresh variable for a call's result. What the signatures the call reaches
@@ -1606,7 +1670,7 @@ impl<'db> Solver<'db> {
         Term::Infer(self.push_variable(Variable {
             kind: Kind::Type,
             lanes: Rest::All,
-            scope: ScopeId(0),
+            scope: ScopeId::new(0),
             fresh: false,
             result: true,
             remainder: false,
@@ -1615,7 +1679,7 @@ impl<'db> Solver<'db> {
 
     /// A fresh variable of `kind`. A schema variable's items occupy `lanes`.
     pub(crate) fn infer_kind(&mut self, kind: Kind, lanes: Rest) -> Term {
-        self.fresh(kind, lanes, ScopeId(0))
+        self.fresh(kind, lanes, ScopeId::new(0))
     }
 
     /// A fresh variable for an empty literal's open part: an empty array's
@@ -1623,7 +1687,7 @@ impl<'db> Solver<'db> {
     /// defaulting leaves it to what the literal is in, which takes the least
     /// choice above it (see [`Self::default_with`]).
     pub(crate) fn infer_fresh(&mut self, kind: Kind, lanes: Rest) -> Term {
-        let scope = ScopeId(0);
+        let scope = ScopeId::new(0);
         Term::Infer(self.push_variable(Variable {
             kind,
             lanes,
@@ -1681,7 +1745,7 @@ impl<'db> Solver<'db> {
             .iter()
             .map(scope)
             .max_by_key(|&scope| self.extent(scope).depth)
-            .unwrap_or(ScopeId(0)))
+            .unwrap_or(ScopeId::new(0)))
     }
 
     /// A committed, fully resolved solution. Bounds remain available independently.
@@ -3278,7 +3342,7 @@ impl<'db> Solver<'db> {
     /// The obligation a constraint judges. Unlike the constraint's ID, it
     /// keeps its ID when a fork is absorbed.
     pub(crate) fn obligation(&self, id: ConstraintId) -> ObligationId {
-        self.roots[id.0].obligation
+        self.roots[id.index()].obligation
     }
 
     /// Check the term IDs and return their kind
@@ -3332,7 +3396,7 @@ impl<'db> Solver<'db> {
         provenance: Provenance,
     ) -> ConstraintId {
         let id = self.constrain(actual, expected, provenance);
-        self.roots[id.0].expectation = true;
+        self.roots[id.index()].expectation = true;
         id
     }
 
@@ -3347,7 +3411,7 @@ impl<'db> Solver<'db> {
         provenance: Provenance,
     ) -> ConstraintId {
         let id = self.constrain(actual, expected, provenance);
-        self.roots[id.0].seed = true;
+        self.roots[id.index()].seed = true;
         id
     }
 
@@ -3513,7 +3577,7 @@ impl<'db> Solver<'db> {
     }
 
     fn root(&mut self, obligation: ObligationId, provenance: Provenance) -> ConstraintId {
-        let id = ConstraintId(self.roots.len());
+        let id = ConstraintId::new(self.roots.len());
         self.roots.push(Root {
             obligation,
             provenance,
@@ -3890,7 +3954,7 @@ impl<'db> Solver<'db> {
                         return Ok(Head::Nominal(Nominal {
                             declaration: id,
                             arguments: vec![],
-                            environment: EnvironmentId(0),
+                            environment: EnvironmentId::new(0),
                         }));
                     }
                     // An overloaded function is its overloads, which its
@@ -3909,7 +3973,7 @@ impl<'db> Solver<'db> {
                         });
                         return Ok(Head::Structural(TypeView {
                             ty: overloaded,
-                            environment: EnvironmentId(0),
+                            environment: EnvironmentId::new(0),
                         }));
                     }
                     // Declarations are closed, so their environment is irrelevant.
@@ -3928,7 +3992,7 @@ impl<'db> Solver<'db> {
                     return Ok(Head::Meta(Nominal {
                         declaration: id,
                         arguments: vec![],
-                        environment: EnvironmentId(0),
+                        environment: EnvironmentId::new(0),
                     }));
                 }
                 Type::Apply { base, ref args, .. } => {
@@ -3954,7 +4018,7 @@ impl<'db> Solver<'db> {
                         let decl = self.db.declaration(id);
                         let constructor = TypeView {
                             ty: decl.ty,
-                            environment: EnvironmentId(0),
+                            environment: EnvironmentId::new(0),
                         };
                         if meta || decl.source.kind.nominal() {
                             break (Some(id), meta, constructor);
@@ -4308,7 +4372,7 @@ impl<'db> Solver<'db> {
             if scope == skolem {
                 return true;
             }
-            if scope == ScopeId(0) {
+            if scope == ScopeId::new(0) {
                 return false;
             }
             scope = self.extent(scope).parent;
@@ -4325,7 +4389,7 @@ impl<'db> Solver<'db> {
     pub(crate) fn report(&self) -> Vec<Outcome> {
         let culprits = Culprits::default();
         let outcomes: Vec<Outcome> = (0..self.roots.len())
-            .map(|index| self.outcome_among(ConstraintId(index), &culprits))
+            .map(|index| self.outcome_among(ConstraintId::new(index), &culprits))
             .collect();
         #[cfg(feature = "debug")]
         for (index, outcome) in outcomes.iter().enumerate() {
@@ -4459,8 +4523,8 @@ impl<'db> Solver<'db> {
             .variable_ids()
             .filter(|&id| {
                 (self.closed
-                    || self.variable(id).scope != ScopeId(0)
-                    || self.owned.is_some_and(|owned| id.0 >= owned))
+                    || self.variable(id).scope != ScopeId::new(0)
+                    || self.owned.is_some_and(|owned| id.index() >= owned))
                     && self.assignment(id).is_none()
             })
             .collect();
@@ -4531,7 +4595,7 @@ impl<'db> Solver<'db> {
     /// [`Self::outcome`], sharing what reaches a contradiction with other roots
     /// judged in the same state
     fn outcome_among(&self, constraint: ConstraintId, culprits: &Culprits) -> Outcome {
-        let root = &self.roots[constraint.0];
+        let root = &self.roots[constraint.index()];
         let (status, diagnostics) = self.trace_root(root.obligation, culprits);
         Outcome {
             constraint,

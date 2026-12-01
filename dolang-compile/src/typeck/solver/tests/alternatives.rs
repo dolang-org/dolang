@@ -52,7 +52,7 @@ fn what_is_expected_of_a_result_does_not_reject_a_member() {
     s.constrain(s.closed(a), s.view(expected, e), Provenance::default());
     let expectation = s.expect(t, s.closed(b), Provenance::default());
     let outcomes = s.solve();
-    assert_eq!(outcomes[expectation.0].status, Status::Contradicted);
+    assert_eq!(outcomes[expectation.index()].status, Status::Contradicted);
     let found = lower(&s, t);
     assert_eq!(found.len(), 1);
     assert!(s.same(found[0], s.closed(a)).unwrap());
@@ -133,15 +133,15 @@ fn growing_bounds_settle_an_ambiguity_in_any_order() {
         }
         let root = s.constrain(s.view(actual, e), s.closed(expected), Provenance::default());
         if later {
-            assert!(has(&s.solve()[root.0], Residual::Ambiguous.into()));
+            assert!(has(&s.solve()[root.index()], Residual::Ambiguous.into()));
             s.constrain(s.closed(a), x, Provenance::default());
         }
-        let outcome = s.solve().remove(root.0);
+        let outcome = s.solve().remove(root.index());
         assert!(!has(&outcome, Residual::Ambiguous.into()), "{later}");
         let upper: Vec<Term> = s.bounds(variable_id(x)).upper().collect();
         assert_eq!(upper.len(), 1);
         assert!(s.same(upper[0], s.closed(a)).unwrap());
-        assert_eq!(default_all(&mut s)[root.0].status, Status::Proven);
+        assert_eq!(default_all(&mut s)[root.index()].status, Status::Proven);
     }
 }
 
@@ -167,11 +167,11 @@ fn alternatives_that_closed_are_probed() {
         let x = s.infer();
         let e = s.environment(s.empty_environment(), vec![x]);
         let root = s.constrain(s.view(actual, e), s.closed(expected), Provenance::default());
-        assert!(has(&s.solve()[root.0], Residual::Ambiguous.into()));
+        assert!(has(&s.solve()[root.index()], Residual::Ambiguous.into()));
         let item = s.closed(if fits { a } else { c });
         s.constrain(item, x, Provenance::default());
         s.constrain(x, item, Provenance::default());
-        let outcome = s.solve().remove(root.0);
+        let outcome = s.solve().remove(root.index());
         assert!(!has(&outcome, Residual::Ambiguous.into()), "{fits}");
         match fits {
             true => assert_eq!(outcome.status, Status::Proven),

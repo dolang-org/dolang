@@ -204,8 +204,8 @@ impl Solver<'_> {
             _ => vec![],
         };
         let environment = match arguments.is_empty() {
-            true => EnvironmentId(0),
-            false => self.intern_environment(EnvironmentId(0), arguments.clone()),
+            true => EnvironmentId::new(0),
+            false => self.intern_environment(EnvironmentId::new(0), arguments.clone()),
         };
         Nominal {
             declaration: decl,
