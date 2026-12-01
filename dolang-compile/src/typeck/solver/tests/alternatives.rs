@@ -145,6 +145,42 @@ fn growing_bounds_settle_an_ambiguity_in_any_order() {
     }
 }
 
+/// A judgment with alternatives whose terms have since closed is judged by
+/// probes, which add no bound: the member that holds is chosen, and where none
+/// does, the judgment is what it would be had trials rejected each
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn alternatives_that_closed_are_probed() {
+    for fits in [true, false] {
+        let mut db = Database::new();
+        let a = nominal(&mut db, "A", vec![], vec![]);
+        let b = nominal(&mut db, "B", vec![], vec![]);
+        let c = nominal(&mut db, "C", vec![], vec![]);
+        let boxed = nominal(&mut db, "Box", vec![binder(Variance::Covariant)], vec![]);
+        let actual = apply(&db, boxed, &[var(&db)]);
+        let boxed_a = apply(&db, boxed, &[a]);
+        let boxed_b = apply(&db, boxed, &[b]);
+        let expected = union(&db, &[boxed_a, boxed_b]);
+        db.seal();
+        let gas = Gas::default();
+        let mut s = Solver::new(&db, &gas);
+        let x = s.infer();
+        let e = s.environment(s.empty_environment(), vec![x]);
+        let root = s.constrain(s.view(actual, e), s.closed(expected), Provenance::default());
+        assert!(has(&s.solve()[root.0], Residual::Ambiguous.into()));
+        let item = s.closed(if fits { a } else { c });
+        s.constrain(item, x, Provenance::default());
+        s.constrain(x, item, Provenance::default());
+        let outcome = s.solve().remove(root.0);
+        assert!(!has(&outcome, Residual::Ambiguous.into()), "{fits}");
+        match fits {
+            true => assert_eq!(outcome.status, Status::Proven),
+            // A `Box[C]` may be split between two `Box` members
+            false => assert_eq!(outcome.status, Status::Unresolved),
+        }
+    }
+}
+
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn a_union_inside_a_chosen_member_is_judged_in_turn() {

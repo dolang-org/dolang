@@ -17,7 +17,10 @@
 //! choice is then related to the whole. When every alternative is rejected,
 //! what each trial found is kept, to say why (see [`Solver::rejections`]). An
 //! alternative that its shape alone rules out is tried only for that (see
-//! [`Solver::admits_shape`] and [`Solver::admits_case`]).
+//! [`Solver::admits_shape`] and [`Solver::admits_case`]). An alternative whose
+//! judgment has closed since is probed instead: it has nothing to infer, a
+//! probe stops at its first contradiction, and its verdict is kept for the
+//! run.
 //!
 //! Trials run when solving is quiescent, before any scope is settled, so a fork
 //! never holds a judgment half processed. They judge one obligation at a time, in
@@ -439,6 +442,9 @@ impl<'db> Solver<'db> {
                     && self.admits_case(judgments[index])
             });
         let passes = [shaped, misshapen];
+        // What's expected of a result alone doesn't reject, which a trial's
+        // outcome says
+        let expecting = !self.expected().is_empty();
         // Trials are strict. A lenient solver tries again leniently if they
         // reject every alternative, and chooses the one that leaves possible,
         // if only one; otherwise the strict rejections say why.
@@ -471,6 +477,36 @@ impl<'db> Solver<'db> {
                         }
                         call => call,
                     };
+                    // A closed alternative adds no bound whatever it's found
+                    // to be, so it's probed: a probe stops at a contradiction,
+                    // and its verdict is kept
+                    let closed = match relation {
+                        Relation::Subtype {
+                            actual,
+                            expected,
+                            fill: Fill::Arguments,
+                        } if !owned && !lenient && !expecting => {
+                            self.reify(actual).ok().zip(self.reify(expected).ok())
+                        }
+                        _ => None,
+                    };
+                    if let Some((actual, expected)) = closed {
+                        match self.probe(actual, expected) {
+                            Ok(Status::Proven) => {
+                                return Ok((Verdict::Chosen(index), vec![], vec![]));
+                            }
+                            Ok(Status::Contradicted) => {
+                                rejected.push((index, relation));
+                                continue;
+                            }
+                            Ok(Status::Unresolved) => {
+                                possible.push(index);
+                                continue;
+                            }
+                            Err(Residual::Exhausted) => return Err(Residual::Exhausted),
+                            Err(_) => {}
+                        }
+                    }
                     let (status, free, fork, outcome) = self.trial(relation, owned, lenient)?;
                     match status {
                         // What's expected of a result alone doesn't reject
