@@ -660,11 +660,11 @@ impl Solver<'_> {
         let infinite = [Intrinsic::Int, Intrinsic::Str, Intrinsic::Sym]
             .into_iter()
             .any(|intrinsic| self.db.intrinsic(intrinsic) == Some(actual));
-        let function = matches!(
-            self.db.ty(actual),
-            Type::Function(_) | Type::Quantified { .. }
-        );
-        let protocol = matches!(self.widened_head(self.closed(actual)), Ok(Head::Nominal(nominal))
+        // An alias of a function is one
+        let head = self.widened_head(self.closed(actual));
+        let function = matches!(&head, Ok(Head::Structural(view))
+            if matches!(self.db.ty(view.ty), Type::Function(_) | Type::Quantified { .. }));
+        let protocol = matches!(&head, Ok(Head::Nominal(nominal))
             if self.db.declaration(nominal.declaration).source.kind == DeclKind::Protocol);
         // No members but top and the dynamic type cover top
         let top = actual == self.db.top();

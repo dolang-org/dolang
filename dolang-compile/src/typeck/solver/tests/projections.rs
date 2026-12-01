@@ -166,6 +166,8 @@ fn entries_not_evaluated_exclude_what_is_no_tuple() {
     let pair = nominal(db, "Pair", vec![], vec![tuple]);
     let other = nominal(db, "Other", vec![], vec![]);
     let call = function(db, &[other], other);
+    // An alias of a function is one
+    let named = alias(db, "Call", call);
     let one = literal(db, 1);
     // The entries of a rigid schema, which nothing evaluates
     let entries = projection(db, UnionMember::Entries, schema_reference(db, 0));
@@ -174,7 +176,7 @@ fn entries_not_evaluated_exclude_what_is_no_tuple() {
     let pack = bounded(Kind::Schema, Binding::Rest(Rest::All), None);
     let f = generic(db, vec![pack], body);
     db.seal();
-    for actual in [other, call, one, db.top()] {
+    for actual in [other, call, named, one, db.top()] {
         assert!(
             contradiction(&under(db, f, actual, entries), Contradiction::Outside),
             "{actual:?}"
