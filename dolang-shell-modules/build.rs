@@ -1,4 +1,4 @@
-#[cfg(not(feature = "wasm"))]
+#[cfg(feature = "native")]
 extern crate dolang_ext_shell;
 
 use std::{env, path::Path};
@@ -179,7 +179,7 @@ fn selected(path: &Path) -> bool {
 }
 
 /// The library modules run under the shell's prelude.
-#[cfg(not(feature = "wasm"))]
+#[cfg(feature = "native")]
 fn configure(config: &mut Config<'_>) {
     use dolang::extension::CompilerExt;
 
@@ -188,8 +188,8 @@ fn configure(config: &mut Config<'_>) {
     }
 }
 
-/// No library module is selected for the playground.
-#[cfg(feature = "wasm")]
+/// No prelude without `native`: the playground selects no library module.
+#[cfg(not(feature = "native"))]
 fn configure(_config: &mut Config<'_>) {}
 
 fn main() {
