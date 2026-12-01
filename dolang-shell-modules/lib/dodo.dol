@@ -6,44 +6,57 @@ import args exec strand term proc fs digest json
     - BaseDict
     - BaseRecord
 
-# A task's handler, which runs with the channels of `dodo`'s caller
-pub @let Handler = args.Handler[Value, Iter[Value], Sink[Value]]
+# A task's handler, which runs with the script's input and output and takes
+# arguments of schema `S`
+pub @let Handler[S @ {...} = {*(Sym): Value}] = args.Handler[Value, strand.ScriptInput, strand.ScriptOutput, nil, S]
 
-# A subcommand of a task
-pub @let Command = args.CmdSpec[Value, Iter[Value], Sink[Value]]
+# A subcommand of a task whose arguments are `P`
+pub @let Command[P = args.Ancestor] = args.CmdSpec[Value, strand.ScriptInput, strand.ScriptOutput, P]
 
-# The keys of a task's arguments
-pub @let SpecKeys = $
-  # Description shown in `--help` output and the task list
-  ?help: Str
-  # Replacement for the generated `Usage:` line
-  ?usage: Str
+# The items of a task's spec, as [`args.with`](args.with) takes them. Its
+# handler's arguments are those of the [`common`](dodo.rules) parameters, of
+# schema `C`, with each field of its own parameters typed by its spec.
+pub @match TaskSchema[C @ {...}]
+  | @[*K @ Sym, *T]
+    # Description shown in `--help` output and the task list
+    ?help: Str
+    # Replacement for the generated `Usage:` line
+    ?usage: Str
+    # Subcommands and, optionally, the handler
+    *(Command[args.TopArgs[{...C, ...(K): T}]] | Handler[{...C, ...(K): T}])
+    # Options, flags, and positional arguments, keyed by name
+    ...(K): args.ParamSpec[T]
 
-# The items of a task's arguments, as [`args.with`](args.with) takes them
-pub @let SpecItems = $
-  ...SpecKeys
-  # Subcommands and, optionally, the handler
-  *(Command | Handler)
-  # Options, flags, and positional arguments, keyed by name
-  *(Sym): args.ParamSpec
-
-# A task's arguments: a record with subcommands or a handler, or a dict
-# without them. `dispatch` tells a spec from a handler by its class.
-pub @let Spec = (BaseRecord[...SpecItems] | BaseDict[{...SpecKeys, *(Sym): args.ParamSpec}])
+# A task's spec, given the schema `C` of the `common` parameters.
+# `dispatch` tells a spec from a handler by its class.
+pub @let Spec[C @ {...} = {*(Sym): Value}] = Mixed[TaskSchema[C]]
 
 # A task's subcommands and, optionally, its handler, without a description
-pub @let Items = BaseArray[Command | Handler]
+pub @let Items[C @ {...} = {*(Sym): Value}] = BaseArray[Command[args.TopArgs[C]] | Handler[C]]
 
 # A task in `dodo.dol`: its spec, its handler, or the name of another task
-pub @let Rule = (Spec | Items | Handler | Str)
+pub @let Rule[C @ {...} = {*(Sym): Value}] = (Spec[C] | Items[C] | Handler[C] | Str)
 
 # Options, flags, and positional arguments every task takes
-pub @let Common = BaseDict[{*(Sym): args.ParamSpec}]
+@let Common = BaseDict[{*(Sym): args.ParamSpec}]
 
-# The tasks a task file registers with [`rules`](dodo.rules)
-pub @let Rules = BaseDict $
+# The keys of a task's spec that `dodo` reads itself
+@let SpecKeys = $
+  ?help: Str
+  ?usage: Str
+
+# A task's spec, with its parameters' types forgotten, so its keys can be
+# matched: a record with subcommands or a handler, or a dict without them
+@let AnySpec = (BaseRecord[...SpecKeys, *Value, *(Sym): Value] | BaseDict[{...SpecKeys, *(Sym): Value}])
+
+# A task, with its parameters' types forgotten
+@let AnyRule = (AnySpec | BaseArray[Value] | Handler | Str)
+
+# The tasks a task file registers with [`rules`](dodo.rules), with their
+# parameters' types forgotten
+@let Rules = BaseDict $
   ?common: Common
-  *(Str | Sym): Rule
+  *(Str | Sym): AnyRule
 
 let rules_key @ strand.Key[Rules | nil] = strand.Key()
 # The tasks [`rules`](dodo.rules) registers while a task file loads
@@ -54,7 +67,7 @@ let root_key @ strand.Key[fs.Path | nil] = strand.Key()
 let held_key @ strand.Key[Set[Str] | nil] = strand.Key()
 let special_rules = Set ["common", "default"]
 
-def lookup rules@Rules task@(Str | Sym) -> (Rule | Common)
+def lookup rules@Rules task@(Str | Sym) -> (AnyRule | Common)
   rules.get $task else: do rules.get (sym task) else: do
     throw std.ValueError "unknown task: $task"
 
@@ -62,8 +75,8 @@ def dispatch
   rules @ Rules
   task @ Str
   argv @ Iterable[Str]
-  <Iter[Value]
-  >Sink[Value]
+  <strand.ScriptInput
+  >strand.ScriptOutput
 do -> Value
   let rule = lookup $rules $task
   while (type rule Str)
@@ -72,9 +85,10 @@ do -> Value
     Func(handler) => {handler}
     BaseRecord(rule) | BaseDict(rule) | BaseArray(rule) => rule
   let common = rules.get :common: default: ({} @ Common)
-  # The checker can't spread a union of spec forms, and their open keys could
-  # name `with`'s own options, so the call isn't checked
-  let with = (args.with !@ ((*Value, **Value, <Iter[Value], >Sink[Value]) -> Value))
+  # The registry forgets the types `rules` gave each task's parameters, which
+  # nothing recovers from a task, and their keys could name `with`'s own
+  # options, so the call isn't checked
+  let with = (args.with !@ ((*Value, **Value, <strand.ScriptInput, >strand.ScriptOutput) -> Value))
   let items = (spec !@ BaseRecord[...])
   with args: $argv ...common ...items
 
@@ -115,7 +129,14 @@ do -> Value
 #         dodo.show cargo build
 #   "test-all": do |_p| dodo.show cargo test
 # ```
-pub def rules tasks @ Rules
+pub def rules[*CK @ Sym, *CT]
+  # Tasks, keyed by name, and the `common` options, flags, and positional
+  # arguments every task takes
+  tasks @ BaseDict[{
+    ?common: BaseDict[{...(CK): args.ParamSpec[CT]}],
+    *(Str | Sym): Rule[{...(CK): CT}],
+  }]
+do
   let registry = registry_key.value
   if (registry == nil)
     throw std.RuntimeError "dodo.rules called outside loading a task file"

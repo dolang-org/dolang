@@ -262,6 +262,73 @@ def args_rejects_what_its_specs_dont_give()
     assert (text.contains "fits no case of `args.SpecSchema`")
 
 #[test]
+def dodo_types_task_handlers_from_their_specs()
+  # A task with subcommands beside one without checks both: the first is
+  # judged again once the other's are solved
+  with_temp_dir do |dir|
+    (dir / "main.dol").write r|
+      @check strict
+      import dodo
+      import fs:
+        - Path
+      dodo.rules $
+        common:
+          debug:
+            kind: :FLAG:
+        default: build
+        build:
+          help: build main artifacts
+          rest:
+            kind: :ARG:
+            collect: true
+          do |p|
+            let rest @ Array[Str] = p.rest
+            let debug @ Bool = p.debug
+            echo ...rest $debug
+        install:
+          prefix:
+            kind: :OPT:
+            parse: $Path
+          do |p|
+            let bin @ Path = (p.prefix / "bin")
+            echo $bin
+        clean: do |p|
+          let debug @ Bool = p.debug
+          echo $debug
+        cloud:
+          - cmd: deploy
+            service:
+              kind: :ARG:
+            do |p|
+              let service @ Str = p.service
+              let debug @ Bool = p.parent.debug
+              echo $service $debug
+    assert_eq (check dir "main.dol") ""
+
+#[test]
+def dodo_rejects_what_a_tasks_spec_doesnt_give()
+  with_temp_dir do |dir|
+    (dir / "main.dol").write r|
+      @check strict
+      import dodo
+      dodo.rules $
+        common:
+          debug:
+            kind: :FLAG:
+        build:
+          rest:
+            kind: :ARG:
+            collect: true
+          do |p|
+            let rest @ Int = p.rest
+            let debug @ Str = p.debug
+            echo $rest $debug $p.missing
+    let text = check_fails $dir main.dol
+    assert (text.contains "`std.Array[std.Str]` does not fit the annotation `std.Int`")
+    assert (text.contains "`std.Bool` does not fit the annotation `std.Str`")
+    assert (text.contains "has no member `missing`")
+
+#[test]
 def a_strict_script_is_warned_where_it_is_unverified()
   with_temp_dir do |dir|
     (dir / "main.dol").write r|
