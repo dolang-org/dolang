@@ -422,7 +422,9 @@ impl<'db> Solver<'db> {
             })
             .expect("a judgment with alternatives");
         let mut possible = Vec::new();
-        let mut rejections = Vec::new();
+        // The alternatives strict trials rejected, each with what its trial
+        // judged
+        let mut rejected = Vec::new();
         // Only the arguments choose an overload, under the least choice of its
         // own binders, as a call of it alone is solved
         let owned = selections.is_some();
@@ -463,8 +465,7 @@ impl<'db> Solver<'db> {
                         }
                         call => call,
                     };
-                    let (status, free, mut fork, mut outcome) =
-                        self.trial(relation, owned, lenient)?;
+                    let (status, free, fork, outcome) = self.trial(relation, owned, lenient)?;
                     match status {
                         // What's expected of a result alone doesn't reject
                         Status::Contradicted if fork.expected_only(&outcome) => {
@@ -483,26 +484,7 @@ impl<'db> Solver<'db> {
                             possible.push(index)
                         }
                         Status::Contradicted if lenient => {}
-                        Status::Contradicted => {
-                            // The trial's root is in its judgment's place, as its
-                            // contradictions are explained
-                            let provenance = self.root_provenance(id);
-                            fork.roots[outcome.constraint.0].provenance = provenance.clone();
-                            outcome.provenance = provenance;
-                            let root = fork.roots[outcome.constraint.0].obligation;
-                            let overload = fork.reify(fork.relation(root).checked());
-                            // A case is rejected by what tells it from the others
-                            if matches!(judgment, Relation::Case { .. }) {
-                                outcome
-                                    .diagnostics
-                                    .retain(|diagnostic| fork.discriminates(diagnostic));
-                            }
-                            rejections.push(Rejection {
-                                index,
-                                overload: overload.ok(),
-                                contradictions: fork.explain(&outcome),
-                            })
-                        }
+                        Status::Contradicted => rejected.push((index, relation)),
                         // Overloads give different results, so another that also takes the
                         // call leaves it ambiguous
                         Status::Proven if free && !owned => {
@@ -516,10 +498,37 @@ impl<'db> Solver<'db> {
                 possible.clear();
             }
         }
-        rejections.sort_by_key_dyn(&mut |rejection| rejection.index);
         Ok(match possible[..] {
             [index] => (Verdict::Chosen(index), vec![], vec![]),
-            [] => (Verdict::Failed(none), vec![], rejections),
+            [] => {
+                // What a trial found is only kept to say why no alternative is
+                // possible. Its fork is gone by then, so the trial is made
+                // again to resolve it.
+                rejected.sort_by_key_dyn(&mut |&(index, _)| index);
+                let mut rejections = Vec::new();
+                for (index, relation) in rejected {
+                    let (_, _, mut fork, mut outcome) = self.trial(relation, owned, false)?;
+                    // The trial's root is in its judgment's place, as its
+                    // contradictions are explained
+                    let provenance = self.root_provenance(id);
+                    fork.roots[outcome.constraint.0].provenance = provenance.clone();
+                    outcome.provenance = provenance;
+                    let root = fork.roots[outcome.constraint.0].obligation;
+                    let overload = fork.reify(fork.relation(root).checked());
+                    // A case is rejected by what tells it from the others
+                    if matches!(judgments[index], Relation::Case { .. }) {
+                        outcome
+                            .diagnostics
+                            .retain(|diagnostic| fork.discriminates(diagnostic));
+                    }
+                    rejections.push(Rejection {
+                        index,
+                        overload: overload.ok(),
+                        contradictions: fork.explain(&outcome),
+                    });
+                }
+                (Verdict::Failed(none), vec![], rejections)
+            }
             _ => (Verdict::Ambiguous, possible, vec![]),
         })
     }
