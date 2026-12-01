@@ -1386,12 +1386,13 @@ impl<'a> Flow<'a, '_> {
                 solver.solve()
             };
             trace!(
-                "{}: {} make spent {} of {} on {} checks",
+                "{}: {} make spent {} of {} on {} checks: {}",
                 self.tables.locate(self.unit, span),
                 if default { "defaulting" } else { "plain" },
                 gas.used(),
                 gas.limit(),
-                outcomes.len()
+                outcomes.len(),
+                gas.counts()
             );
             exact.extend(found);
             let run = Run {
@@ -3210,11 +3211,12 @@ impl<'a> Flow<'a, '_> {
             fork.commit()
         };
         trace!(
-            "{}: sub-rule spent {} of {}",
+            "{}: sub-rule spent {} of {}: {}",
             self.tables
                 .locate(self.unit, held.prepared.span().unwrap_or(INVALID_SPAN)),
             own.used(),
-            own.limit()
+            own.limit(),
+            own.counts()
         );
         if own.is_exhausted() {
             rule.gas.exhaust();

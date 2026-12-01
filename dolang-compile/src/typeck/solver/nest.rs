@@ -2,6 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell, RefMut},
+    fmt,
     hash::Hash,
     iter,
 };
@@ -27,6 +28,29 @@ pub(crate) struct Gas {
     limit: Cell<usize>,
     used: Cell<usize>,
     exhausted: Cell<bool>,
+    /// What the work charged to it did, for the trace
+    counts: Cell<Counts>,
+}
+
+/// What the work charged to a budget did: the budgets of parts taken over (see
+/// [`Gas::extend`]), the trials made and the variables assigned, with how many
+/// of those by a default
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Counts {
+    pub(crate) parts: usize,
+    pub(crate) trials: usize,
+    pub(crate) assigned: usize,
+    pub(crate) defaulted: usize,
+}
+
+impl fmt::Display for Counts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} taken over, {} trials, {} assigned ({} by default)",
+            self.parts, self.trials, self.assigned, self.defaulted
+        )
+    }
 }
 
 impl Gas {
@@ -38,6 +62,7 @@ impl Gas {
             limit: Cell::new(limit),
             used: Cell::new(0),
             exhausted: Cell::new(false),
+            counts: Cell::default(),
         }
     }
 
@@ -65,12 +90,32 @@ impl Gas {
     /// its own, so that what it costs doesn't leave less for the rest
     pub(crate) fn grant(&self) {
         self.limit.set(self.limit.get() + Self::WORK);
+        self.count(|counts| counts.parts += 1);
     }
 
     /// Add the budget `part` had for a part of the work, with what was added to
     /// it, as the work of taking that part over grows with it
     pub(crate) fn extend(&self, part: &Gas) {
         self.limit.set(self.limit.get() + part.limit.get());
+        let theirs = part.counts.get();
+        self.count(|counts| {
+            counts.parts += 1 + theirs.parts;
+            counts.trials += theirs.trials;
+            counts.assigned += theirs.assigned;
+            counts.defaulted += theirs.defaulted;
+        });
+    }
+
+    /// Record something the work did
+    pub(super) fn count(&self, record: impl FnOnce(&mut Counts)) {
+        let mut counts = self.counts.get();
+        record(&mut counts);
+        self.counts.set(counts);
+    }
+
+    #[cfg(feature = "debug")]
+    pub(crate) fn counts(&self) -> Counts {
+        self.counts.get()
     }
 
     /// Mark the budget exhausted, as a budget of its own that a part of the

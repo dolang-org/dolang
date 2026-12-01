@@ -2706,6 +2706,11 @@ impl<'db> Solver<'db> {
         }
         let state = self.state_mut(id);
         state.assignment.set(Some(candidate));
+        let defaulted = usize::from(state.defaulted.get());
+        self.gas.count(|counts| {
+            counts.assigned += 1;
+            counts.defaulted += defaulted;
+        });
         trace!(
             self,
             "?{} := {}{}",
