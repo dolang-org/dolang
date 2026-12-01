@@ -1,0 +1,29 @@
+# A family without binders is fit by a schema fitting one of its cases
+
+@check strict
+
+pub @match Shape
+  | kind: :A:
+  | kind: :B:
+    size: Int
+
+def mixed _x @ Mixed[Shape]
+  nil
+
+def dict _x @ BaseDict[Shape]
+  nil
+
+pub def run()
+  mixed {kind: :A:}
+  dict {kind: :B:, size: 1}
+  dict {kind: :C:}
+  # error: expected `m.Shape`, found `{kind: :C:}`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   dict {kind: :C:}
+  #    |        ^^^^^^^^^^^
+  #    |
+  #    = note: `{kind: :C:}` fits no case of `m.Shape`
+  #    = note: case 1: `:C:` does not fit `:A:`
+  #    = note: case 2: `{kind: :C:}` may be missing `size: std.Int`; `:C:` does not fit `:B:`
+  nil
