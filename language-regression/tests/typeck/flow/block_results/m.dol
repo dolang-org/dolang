@@ -1,0 +1,77 @@
+# A call takes a `do` block's result where its own result, or what it passes
+# another block, depends on it. Where only a closed type is expected of the
+# result, it's checked against that.
+
+@check strict
+
+def apply[R] f @ (() -> R) -> R
+  f()
+
+def run _f @ (() -> Int)
+  nil
+
+def both[R] _check @ (() -> Int) make @ (() -> R) -> R
+  make()
+
+def then[R] make @ (() -> R) _use @ (R -> nil) -> R
+  make()
+
+# The call's result is the block's
+pub def generic()
+  let r = apply do
+    let n = 1
+    "a$n"
+  let _ = r
+  #       ^: flow std.Str
+  nil
+
+# A result only a closed type is expected of
+pub def closed()
+  run do
+    let n = 1
+    (n + 1)
+  nil
+
+# One block's result is checked, and the other's is the call's
+pub def mixed()
+  let r = both
+    do
+      let n = 1
+      (n + 1)
+    do
+      let s = "a"
+      [s]
+  let _ = r
+  #       ^: flow std.Array[std.Str]
+  nil
+
+# One block's result is what another is passed
+pub def passed_on()
+  let r = then
+    do
+      let n = 1
+      (n + 1)
+    do |x|
+      let _ = x
+      #       ^: flow std.Int
+      nil
+  let _ = r
+  #       ^: flow std.Int
+  nil
+
+# A result that doesn't fit what's expected of it is reported once
+pub def misfit()
+  run do
+    let s = "a"
+    s
+  # error: expected `() -> std.Int`, found `() -> "a"`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |     run do
+  #    |  _______^
+  # LL | |     let s = "a"
+  # LL | |     s
+  #    | |_____^
+  #    |
+  #    = note: `"a"` does not fit `std.Int`
+  nil

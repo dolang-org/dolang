@@ -128,8 +128,9 @@ struct Rule<'s, 'a, 'p> {
     /// The variables standing for what a call passes the `do` blocks it's given,
     /// by the signature variable each joins into
     passed: Vec<(VarId, Term)>,
-    /// The variables standing for the results of `do` blocks not yet known
-    pending: Vec<Term>,
+    /// The variables standing for the results of `do` blocks not yet known, by
+    /// each block's result variable
+    pending: Vec<(VarId, Term)>,
     /// The arguments held back, to be released once what's made so far is
     /// solved (see [`Flow::release`])
     held: Vec<Held<'p>>,
@@ -287,9 +288,9 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
                     self.passed.push((*var, term));
                     term
                 }
-                Hole::Result => {
+                Hole::Result(var) => {
                     let term = self.solver.infer();
-                    self.pending.push(term);
+                    self.pending.push((*var, term));
                     term
                 }
                 Hole::Written(template, written) => self.written(template, written),
@@ -600,7 +601,8 @@ struct Run<'g> {
     solver: Solver<'g>,
     results: Vec<Term>,
     passed: Vec<(VarId, Term)>,
-    pending: Vec<Term>,
+    /// The results not yet known that it waits on (see [`Flow::decide`])
+    pending: Vec<(VarId, Term)>,
     calls: Vec<(Term, Span, bool)>,
     logged: Vec<Pending>,
     outcomes: Vec<Outcome>,
@@ -834,8 +836,8 @@ pub(super) struct Lambda {
 enum Hole {
     /// A parameter's or channel's type, joined into its signature variable
     Passed(VarId),
-    /// The block's result, until it's known
-    Result,
+    /// The block's result, until it's known, with its variable
+    Result(VarId),
     /// Its output, once its writes infer its items: its template, applied to
     /// a variable for each item above what its writes gave it so far
     Written(Template, Vec<(TypeId, Vec<Span>)>),
@@ -1210,7 +1212,10 @@ impl<'a> Flow<'a, '_> {
 
     /// Run a rule as [`Flow::conclude`] does, also saying whether its results are
     /// decided: solved, or defaulted without an unresolved check and without
-    /// taking a `do` block's result that isn't known yet to be bottom. A decided
+    /// taking a `do` block's result that it waits on to be bottom. It waits on
+    /// one that isn't known yet only where what it concludes can mention it;
+    /// otherwise the result is bottom at once, the rule's block doesn't run
+    /// again when it's known, and the final pass checks it. A decided
     /// bottom is a value that's never produced, where an undecided one only
     /// stands in for what isn't known yet. It also says which results are a
     /// bottom that defaulting chose (see [`Solver::chosen`]).
@@ -1239,7 +1244,12 @@ impl<'a> Flow<'a, '_> {
         // A make starts from the arguments held back that an earlier one found
         // exactly, passed closed as ones that aren't held back are, so the
         // defaulting make doesn't solve them again
-        let make = |default: bool, mut exact: Vec<Found>| {
+        // A `do` block's result that isn't known yet is waited on only where
+        // what the rule concludes can mention it: its results, what it passes
+        // its blocks, and what its output is written. One that only a check
+        // mentions is bottom at once, and is checked once it's known. The
+        // first make finds which those are, before any is defaulted.
+        let make = |default: bool, mut exact: Vec<Found>, mut free: FxHashSet<VarId>| {
             gases.push(Gas::default());
             let gas = &gases[gases.len() - 1];
             let mut solver = self.solver(gas);
@@ -1279,7 +1289,7 @@ impl<'a> Flow<'a, '_> {
             }
             let Rule {
                 passed,
-                pending,
+                mut pending,
                 calls,
                 logged,
                 found,
@@ -1287,10 +1297,44 @@ impl<'a> Flow<'a, '_> {
                 output,
                 ..
             } = rule;
+            if !default && !pending.is_empty() {
+                solver.solve();
+                let written = output.iter().flat_map(|shared| &shared.items);
+                let concluded: Vec<Term> = results
+                    .iter()
+                    .chain(passed.iter().map(|(_, term)| term))
+                    .chain(written)
+                    .copied()
+                    .collect();
+                if let Ok(reached) = solver.reached(&concluded) {
+                    let waited = |term| match term {
+                        Term::Infer(id) => reached.contains(&id),
+                        _ => true,
+                    };
+                    free = pending
+                        .iter()
+                        .filter(|&&(_, term)| !waited(term))
+                        .map(|&(var, _)| var)
+                        .collect();
+                    // A block passed twice is waited on if either result is
+                    for &(var, term) in &pending {
+                        if waited(term) {
+                            free.remove(&var);
+                        }
+                    }
+                }
+            }
+            for &(var, term) in &pending {
+                if free.contains(&var) {
+                    let bottom = solver.closed(self.db.bottom());
+                    solver.constrain(bottom, term, Provenance::default());
+                }
+            }
+            pending.retain(|(var, _)| !free.contains(var));
             let outcomes = if default {
                 // The blocks it passes values to have run with them, so a
                 // result that isn't known yet is one that never completes
-                for &term in &pending {
+                for &(_, term) in &pending {
                     let bottom = solver.closed(self.db.bottom());
                     solver.constrain(bottom, term, Provenance::default());
                 }
@@ -1337,9 +1381,9 @@ impl<'a> Flow<'a, '_> {
                 isolated,
                 output,
             };
-            (run, exact)
+            (run, exact, free)
         };
-        let (mut run, exact) = make(false, Vec::new());
+        let (mut run, exact, free) = make(false, Vec::new(), FxHashSet::default());
         // What derives from what's expected of a contradicted run's result,
         // whose contradictions are left to whatever expects it, and which its
         // results are found apart from
@@ -1357,7 +1401,7 @@ impl<'a> Flow<'a, '_> {
         let (mut values, decided): (Vec<TypeId>, bool) = match reified {
             Some(values) if !contradicted && !unresolved => (values, true),
             _ if self.defaulting || self.observing() => {
-                run = make(true, exact).0;
+                run = make(true, exact, free).0;
                 apart = match run.expectation {
                     Some(id) if run.any(run.outcomes.len(), Status::Contradicted) => {
                         run.solver.derived(run.solver.obligation(id))
@@ -1486,6 +1530,10 @@ impl<'a> Flow<'a, '_> {
                 }
             }
         } else {
+            // It runs again once a result it waits on is known
+            for &(var, _) in &pending {
+                self.joined(var, at);
+            }
             let concluded = self::passed(
                 &mut solver,
                 self.db,
@@ -2873,7 +2921,7 @@ impl<'a> Flow<'a, '_> {
             // yet is bottom, as a defaulting run takes it.
             if sub.defaulting {
                 for index in lengths.1..sub.pending.len() {
-                    let term = sub.pending[index];
+                    let (_, term) = sub.pending[index];
                     sub.constrain(sub.closed(db.bottom()), term, Provenance::default());
                 }
                 let roots = outputs(&[given], &[]);
@@ -3050,15 +3098,16 @@ impl<'a> Flow<'a, '_> {
         };
         let mut blinded = None;
         let result = match signature.result {
-            Some(var) => match self.joined(var, at) {
-                ty if ty == db.bottom() => hole(&mut holes, Hole::Result),
-                ty => {
-                    let mut holes = holes.clone();
-                    let result = hole(&mut holes, Hole::Result);
-                    blinded = Some((function(result), holes));
-                    ty
-                }
-            },
+            // Its rule waits on a result that isn't known yet only where that
+            // can change what it concludes (see [`Flow::decide`])
+            Some(var) if self.peek(var) == db.bottom() => hole(&mut holes, Hole::Result(var)),
+            Some(var) => {
+                let ty = self.joined(var, at);
+                let mut holes = holes.clone();
+                let result = hole(&mut holes, Hole::Result(var));
+                blinded = Some((function(result), holes));
+                ty
+            }
             None => declared.result,
         };
         let ty = function(result);
@@ -4812,7 +4861,7 @@ fn passed(
     db: &Database,
     results: &[Term],
     passed: &[(VarId, Term)],
-    pending: &[Term],
+    pending: &[(VarId, Term)],
     output: Option<&Shared>,
     left: bool,
 ) -> Concluded {
@@ -4825,7 +4874,7 @@ fn passed(
     if passed.is_empty() && output.is_none() && !(left && !pending.is_empty()) {
         return concluded;
     }
-    for &term in pending {
+    for &(_, term) in pending {
         solver.constrain(solver.closed(db.bottom()), term, Provenance::default());
     }
     let parameters: Vec<Term> = passed.iter().map(|&(_, term)| term).collect();

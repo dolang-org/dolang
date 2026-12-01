@@ -1143,9 +1143,15 @@ The rules are:
   in a run that defaults, each sub-rule first defaults its own variables, as a
   rule of its own would. A held template supplies a cached preliminary type
   with its interpolated values and distinct hole names, and its hole types
-  take its expectation once that's solved. A rule a run of which exhausts its
-  budget concludes only what the run got to, and joins it as any run does, so
-  the final pass reports the call as undecided, whichever run ran out.
+  take its expectation once that's solved. A rule waits on a `do` block's
+  result that isn't known yet only where what it concludes can mention it: its
+  results, what it passes its blocks, and what its output is written
+  (`Solver::reached`). A result that only a check mentions, as a handler's
+  expected to give a closed type is, is taken as bottom at once, and the rule's
+  block doesn't run again when it's known; the final pass checks it. A rule a
+  run of which exhausts its budget concludes only what the run got to, and
+  joins it as any run does, so the final pass reports the call as undecided,
+  whichever run ran out.
 - A call through an overloaded function, a def, a method, `(init)` or a
   class-level `(call)`, calls its overloads as a whole (`Type::Overloaded`),
   which the solver chooses among (see "Alternatives and trials"). Every

@@ -1851,6 +1851,11 @@ impl<'a, 'u> Flow<'a, 'u> {
         !vars.is_empty()
     }
 
+    /// A variable's joined type, without making a block depend on it
+    fn peek(&mut self, var: VarId) -> TypeId {
+        self.accumulator(var).ty
+    }
+
     /// A variable's joined type, making the block depend on it
     fn joined(&mut self, var: VarId, at: At) -> TypeId {
         let accumulator = self.accumulator(var);
