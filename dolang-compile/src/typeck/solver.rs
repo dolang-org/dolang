@@ -88,6 +88,14 @@ struct Environment {
     group: Vec<Term>,
 }
 
+/// What an obligation's inversion of a mapping created: the environment of its
+/// item variables, and the view of the mapping it found them for
+#[derive(Clone, Copy, Debug)]
+struct Inversion {
+    variables: EnvironmentId,
+    mapping: TypeView,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Relation {
     /// `actual <: expected`
@@ -894,10 +902,10 @@ pub(crate) struct Solver<'db> {
     /// The environment of skolems each skolemization created, by the obligation
     /// that skolemized, so reprocessing reuses its skolems
     skolemizations: RefCell<FxHashMap<ObligationId, EnvironmentId>>,
-    /// The environment of item variables each inversion of a mapping created,
-    /// by the obligation that inverted it and the mapping's lanes, so
-    /// reprocessing reuses its variables
-    inversions: RefCell<FxHashMap<(ObligationId, Rest), EnvironmentId>>,
+    /// What each inversion of a mapping created, by the obligation that
+    /// inverted it and the mapping's lanes, so reprocessing reuses its
+    /// variables and derives the same judgments
+    inversions: RefCell<FxHashMap<(ObligationId, Rest), Inversion>>,
     /// The remainder variable each split created, by the obligation that split,
     /// so reprocessing reuses it
     splits: RefCell<FxHashMap<ObligationId, Term>>,

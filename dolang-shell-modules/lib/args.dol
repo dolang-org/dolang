@@ -35,9 +35,14 @@
 # or, at the top level, by another option of `parse` or `with`. Key it
 # differently and give its name on the command line with `long:` or `meta:`.
 
+@check strict
+
 import shell
 import fs:
   - Path
+import std:
+  - BaseDict
+  - BaseRecord
 
 # The keys of a flag besides `kind:` and `default:`.
 pub @let FlagKeys = $
@@ -213,40 +218,42 @@ pub @let TopArgs[S @ {...} = {*(Sym): Value}] = Args[S, Parent: nil]
 # let :format :file = p
 # ```
 pub class Args[S @ {...} = {*(Sym): Value}, :Parent = nil]: @Spread[S] @Unpack[S, Rest: MixedRest[S], Pos: SeqRest[S]]
-  field values
-  field parent
-  field help
+  # Each parameter's value by key. Only the specs `S` was found from gave them
+  # their types, so reading them as `S`'s isn't checked
+  field values @ Dict[Sym, Value]
+  field parent @ Parent
+  field help @ (Str | nil)
 
-  def (init) self values parent help
+  def (init) self values@Dict[Sym, Value] parent@Parent help@(Str | nil)
     self.#values = values
     self.#parent = parent
     self.#help = help
 
-  def (get)[K] self name@K -> std.IndexItem[S, K]
-    let value = self.#values.get $name else: do throw std.FieldError (name !@ Sym)
-    (value @ std.IndexItem[S, K])
+  def (get)[K @ Sym] self name@K -> std.IndexItem[S, K]
+    let value = self.#values.get $name else: do throw std.FieldError $name
+    (value !@ std.IndexItem[S, K])
 
-  def (set) _self _name _value
+  def (set) _self _name@Value _value@Value -> Never
     throw std.ImmutableError()
 
-  def (index)[K] self name@K -> std.IndexItem[S, K]
-    (self.#values[name] @ std.IndexItem[S, K])
+  def (index)[K @ Sym] self name@K -> std.IndexItem[S, K]
+    (self.#values[name] !@ std.IndexItem[S, K])
 
   def (unpack) self -> MixedRest[S]
     (std.Pack(self.#values) !@ MixedRest[S])
 
   def (spread) self -> Spread[S]
-    (std.Pack(self.#values) @ Spread[S])
+    (std.Pack(self.#values) !@ Spread[S])
 
   # The enclosing command's arguments, or `nil` for the top-level command's.
   #[getter]
   pub def parent self -> Parent
-    (self.#parent @ Parent)
+    self.#parent
 
   # The rendered help text when help was requested, and otherwise `nil`.
   #[getter]
   pub def help self -> (Str | nil)
-    (self.#help @ (Str | nil))
+    self.#help
 
 # ===========================================================================
 # Public: error type
@@ -262,12 +269,12 @@ pub class Error: std.RuntimeError
   # `Try 'prog --help' for more information.`
   pub field hint @ (Str | nil) = nil
 
-  def (init) self message hint = nil
+  def (init) self message@Str hint@(Str | nil) = nil
     self.message = message
     self.hint = hint
     std.RuntimeError.(init) $self $message
 
-  pub def (str) self
+  pub def (str) self -> Str
     self.message
 
 # Raised by [`with`](args.with) when help is requested and `exit` is `false`.
@@ -275,10 +282,10 @@ pub class Help
   # Rendered help text.
   pub field message @ Str = nil
 
-  def (init) self message
+  def (init) self message@Str
     self.message = message
 
-  pub def (str) self
+  pub def (str) self -> Str
     self.message
 
 # ===========================================================================
@@ -286,48 +293,45 @@ pub class Help
 # ===========================================================================
 
 class Param
-  pub field name = nil
-  pub field help = nil
-  pub field collect = false
-  pub field default = :UNSET:
-  pub field parse = nil
-  pub field sym = nil
-  pub field values = nil
-  pub field divider = false
-  pub field meta = nil
+  pub field name @ Str = ""
+  pub field help @ (Str | nil) = nil
+  pub field collect @ Bool = false
+  # `:UNSET:` when the parameter has no default
+  pub field default @ Value = :UNSET:
+  pub field parse @ (Str -> Value) = str
+  pub field sym @ Sym = nil
+  pub field values @ (Set[Value] | nil) = nil
+  pub field divider @ Bool = false
+  pub field meta @ (Str | nil) = nil
 
   def (init)
-    self :key
-    :help = nil
-    :collect = false
-    :default = :UNSET:
-    :parse = nil
-    :values = nil
-    :divider = false
-    :meta = nil
+    self
+    :key @ Sym
+    :help @ (Str | nil) = nil
+    :collect @ Bool = false
+    :default @ Value = :UNSET:
+    :parse @ (((Str, <Value, >Value) -> Value) | nil) = nil
+    :values @ (Iterable[Value] | nil) = nil
+    :divider @ Bool = false
+    :meta @ (Str | nil) = nil
   do
     self.sym = key
     self.name = (str key).replace "_" "-"
     self.help = help
     self.collect = collect
     self.default = default
-    self.parse = (parse || str)
+    if (parse != nil)
+      self.parse = parse
     self.divider = divider
     self.meta = meta
     if (values != nil)
       self.values = Set $values
 
-  pub def coerce self value
-    if (self.values != nil && !self.values.contains value)
+  pub def coerce self value@Str -> Value
+    let values = self.values
+    if (values != nil && !values.contains value)
       throw Error "unexpected value for $(self.name): $value" nil
     self.parse $value
-
-  pub def assign self rec value
-    let v = self.coerce $value
-    if self.collect
-      rec[self.sym].push $v
-    else
-      rec[self.sym] = v
 
 # ===========================================================================
 # Positional argument
@@ -336,7 +340,7 @@ class Param
 class Arg: Param
   # Name shown in help output and errors
   #[getter]
-  pub def label self
+  pub def label self -> Str
     (self.meta || self.name.upper())
 
 # ===========================================================================
@@ -344,22 +348,23 @@ class Arg: Param
 # ===========================================================================
 
 class Named: Param
-  pub field long = nil
-  pub field short = nil
-  pub field env = nil
+  pub field long @ (Str | nil) = nil
+  pub field short @ (Str | nil) = nil
+  pub field env @ (Str | nil) = nil
 
   def (init)
-    self :key
-    :long = :UNSET:
-    :parse = nil
-    :help = nil
-    :collect = false
-    :default = :UNSET:
-    :divider = false
-    :values = nil
-    :meta = nil
-    :short = nil
-    :env = nil
+    self
+    :key @ Sym
+    :long @ (Str | nil | :UNSET:) = :UNSET:
+    :parse @ (((Str, <Value, >Value) -> Value) | nil) = nil
+    :help @ (Str | nil) = nil
+    :collect @ Bool = false
+    :default @ Value = :UNSET:
+    :divider @ Bool = false
+    :values @ (Iterable[Value] | nil) = nil
+    :meta @ (Str | nil) = nil
+    :short @ (Str | nil) = nil
+    :env @ (Str | nil) = nil
   do
     Param.(init) $self :key :parse :help :collect :default :divider :values :meta
     self.long = if (long == :UNSET:)
@@ -381,31 +386,29 @@ class Opt: Named
 
 class Flag: Named
   def (init)
-    self :key
-    :long = :UNSET:
-    :help = nil
-    :short = nil
-    :default = :UNSET:
-    :divider = false
-    :env = nil
+    self
+    :key @ Sym
+    :long @ (Str | nil | :UNSET:) = :UNSET:
+    :help @ (Str | nil) = nil
+    :short @ (Str | nil) = nil
+    :default @ Bool = :UNSET:
+    :divider @ Bool = false
+    :env @ (Str | nil) = nil
   do
     Named.(init) $self :key :long :help :default :divider :short :env
-
-  pub def assign self rec _value
-    rec[self.sym] = true
 
 # ===========================================================================
 # Formatting helpers
 # ===========================================================================
 
-def pad_right s n
+def pad_right s@Str n@Int -> Str
   let p = (n - s.len)
   if (p > 0)
     "$s$(" ".repeat p)"
   else
     s
 
-def opt_col_str o
+def opt_col_str o@Named -> Str
   let meta = if (type o Flag)
     ""
   else
@@ -417,69 +420,116 @@ def opt_col_str o
   else
     "-$(o.short)$meta"
 
-def default_value p
+def default_value p@Param -> Value
   if (p.default == :UNSET:)
     nil
   else
     p.default
 
-def has_default p
+def has_default p@Param -> Bool
   (p.default != :UNSET:)
 
 # ===========================================================================
 # Parser class
 # ===========================================================================
 
-class Parser
-  pub field name help handler
-  field usage_override rec arg_idx
-  field opts args = []
-  field long_opts short_opts sub_cmds = {}
-  field drain divider = false
-  # Whether help was requested, and the subcommand matched, in the last parse
-  field wants_help = false
-  field matched = nil
-  # The options and flags the command line gave, by key
-  field seen = {}
+# A parameter's spec, with the type its family case gave its value forgotten
+@let AnyParam = $
+  | BaseDict[{kind: :FLAG:, ?default: Bool, ...FlagKeys}]
+  | BaseDict[{kind: :OPT:, ?collect: Bool, ?parse: (Str -> Value), ?default: Value, ...OptKeys}]
+  | BaseDict[{kind: :ARG:, ?collect: Bool, ?parse: (Str -> Value), ?default: Value, ...ArgKeys}]
 
-  # `spec` holds `(key, value)` pairs, `items` more positional items
-  def (init) self name spec :items = () :help = nil :usage = nil
+# The keys of a subcommand's spec besides its parameters
+@let CmdKeys = $
+  cmd: Str
+  ?help: Str
+  ?usage: Str
+  ?divider: Bool
+
+# A subcommand's spec, with its parameters' types forgotten: a record with
+# subcommands or a handler, or a dict without them
+@let AnyCmd = $
+  | BaseRecord[...CmdKeys, *AnyItem, *(Sym): AnyParam]
+  | BaseDict[{...CmdKeys, *(Sym): AnyParam}]
+
+# A command's positional item: a subcommand or a handler
+@let AnyItem = (AnyCmd | Func)
+
+class Parser
+  pub field name @ Str
+  pub field help @ (Str | nil)
+  # The command's handler, or `nil`
+  pub field handler @ Value = nil
+  field usage_override @ (Str | nil)
+  # The parsed values by key, while parsing
+  field rec @ Dict[Sym, Value] = {}
+  # The arrays in `rec` that collect parameters' values, by key
+  field lists @ Dict[Sym, Array[Value]] = {}
+  field arg_idx @ Int = 0
+  field opts @ Array[Named] = []
+  field args @ Array[Arg] = []
+  field long_opts @ Dict[Str, Named] = {}
+  field short_opts @ Dict[Str, Named] = {}
+  field sub_cmds @ Dict[Str, Parser] = {}
+  field drain @ Bool = false
+  field divider @ Bool = false
+  # Whether help was requested, and the subcommand matched, in the last parse
+  field wants_help @ Bool = false
+  field matched @ (Parser | nil) = nil
+  # The options and flags the command line gave, by key
+  field seen @ Dict[Sym, Bool] = {}
+
+  # `spec` holds `(key, value)` pairs: parameters, and a subcommand's
+  # description, usage, and divider. `items` holds subcommands and the handler
+  def (init)
+    self
+    name @ Str
+    spec @ Iterable[Tuple[Sym, (AnyParam | Str | Bool)]]
+    :items @ Iterable[AnyItem] = ()
+    :help @ (Str | nil) = nil
+    :usage @ (Str | nil) = nil
+  do
     self.name = name
     self.help = help
     self.#usage_override = usage
     for v = items
       self.#add_item $v
-    for k v = spec
-      match k
-        Int(_) => self.#add_item $v
-        :help: => self.help = v
-        :usage: => self.#usage_override = v
-        :divider: => self.#divider = v
-        Sym(key) => match v
-          Dict(kind: :OPT: ...rest) => self.#add_named (Opt(:key, ...rest))
-          Dict(kind: :FLAG: ...rest) => self.#add_named (Flag(:key, ...rest))
-          Dict(kind: :ARG: ...rest) => self.#args.push (Arg(:key, ...rest))
-          _
-            throw Error "spec parameter $key must be a dict with kind: :FLAG:, :OPT:, or :ARG:" nil
+    for key v = spec
+      match v
+        Str(text) if (key == :help:) => self.help = text
+        Str(text) if (key == :usage:) => self.#usage_override = text
+        Bool(on) if (key == :divider:) => self.#divider = on
+        BaseDict(kind: :OPT: ...rest) => self.#add_named (Opt(:key, ...rest))
+        BaseDict(kind: :FLAG: ...rest) => self.#add_named (Flag(:key, ...rest))
+        BaseDict(kind: :ARG: ...rest) => self.#args.push (Arg(:key, ...rest))
         _
-          throw Error "unknown spec key: $k" nil
+          throw Error "spec parameter $key must be a dict with kind: :FLAG:, :OPT:, or :ARG:" nil
 
-  def add_item self v
+  def add_item self v@AnyItem
     match v
-      Dict(:cmd ...rest) | Record(:cmd ...rest)
-        self.#sub_cmds[cmd] = Parser $cmd $rest
-      Dict(_) | Record(_)
+      BaseDict(:cmd **spec) => self.#sub_cmds[cmd] = Parser $cmd $spec
+      BaseRecord(:cmd *items **spec) => self.#sub_cmds[cmd] = Parser $cmd $spec :items
+      BaseDict(_) | BaseRecord(_)
         throw Error "a positional spec item must be a subcommand with cmd:" nil
       _ => self.handler = v
 
-  def add_named self o
+  def add_named self o@Named
     self.#opts.push $o
-    if o.long
-      self.#long_opts[o.long] = o
-    if o.short
-      self.#short_opts[o.short] = o
+    let long = o.long
+    if long
+      self.#long_opts[long] = o
+    let short = o.short
+    if short
+      self.#short_opts[short] = o
 
-  def err self msg
+  # Gives `p` the value `value`, or adds it to those it collects
+  def store self p@Param value@Value
+    if p.collect
+      self.#lists[p.sym].push $value
+    else
+      self.#rec[p.sym] = value
+
+  def err self msg@Str -> Error
     Error $msg "Try '$(self.name) --help' for more information."
 
   pub def init_rec self
@@ -488,72 +538,76 @@ class Parser
     self.#wants_help = false
     self.#matched = nil
     self.#rec = {}
-    let rec = self.#rec
+    self.#lists = {}
     self.#seen = {}
     for o = self.#opts
-      rec[o.sym] = if o.collect
-        []
+      if o.collect
+        self.#init_list $o
       else if (type o Flag)
-        if (o.default == :UNSET:)
+        self.#rec[o.sym] = if (o.default == :UNSET:)
           false
         else
           o.default
       else
-        default_value $o
+        self.#rec[o.sym] = default_value $o
     for p = self.#args
-      rec[p.sym] = if p.collect
-        []
+      if p.collect
+        self.#init_list $p
       else
-        default_value $p
+        self.#rec[p.sym] = default_value $p
 
-  def parse_long self tok argi
-    let inner = tok.without_prefix "--"
-    let name value = if inner.contains "="
-      inner.split "=" limit: 1
-    else
-      [inner, nil]
+  # Starts the array that collects `p`'s values
+  def init_list self p@Param
+    let items @ Array[Value] = []
+    self.#rec[p.sym] = items
+    self.#lists[p.sym] = items
+
+  def parse_long self tok@Str argi@Iter[Str]
+    let parts = [...tok.without_prefix("--").split "=" limit: 1]
+    let name = parts[0]
     let opt = self.#long_opts.get $name else: do
       throw self.#err "unknown option: --$name"
-    let value = if (type opt Flag)
-      true
-    else if (value != nil)
-      value
+    if (type opt Flag)
+      self.#store $opt true
     else
-      argi.next else: do
-        throw self.#err "option --$name requires an argument"
-    opt.assign $self.#rec $value
+      let value = if (parts.len > 1)
+        parts[1]
+      else
+        argi.next else: do
+          throw self.#err "option --$name requires an argument"
+      self.#store $opt (opt.coerce value)
     self.#seen[opt.sym] = true
     if opt.divider
       self.#drain = true
 
-  def parse_short self tok argi
+  def parse_short self tok@Str argi@Iter[Str]
     let ch = tok.without_prefix "-"
     if (ch.len > 1)
       throw self.#err "invalid option: $tok"
     let opt = self.#short_opts.get $ch else: do
       throw self.#err "unknown option: -$ch"
-    let value = if (type opt Flag)
-      true
+    if (type opt Flag)
+      self.#store $opt true
     else
-      argi.next else: do
+      let value = argi.next else: do
         throw self.#err "option -$ch requires an argument"
-    opt.assign $self.#rec $value
+      self.#store $opt (opt.coerce value)
     self.#seen[opt.sym] = true
     if opt.divider
       self.#drain = true
 
-  def assign_arg self tok
+  def assign_arg self tok@Str
     let idx = self.#arg_idx
     if (idx >= self.#args.len)
       throw self.#err "unexpected argument: $tok"
     let p = self.#args[idx]
-    p.assign $self.#rec $tok
+    self.#store $p (p.coerce tok)
     if !p.collect
       self.#arg_idx = (idx + 1)
     if p.divider
       self.#drain = true
 
-  def try_cmd self tok argi
+  def try_cmd self tok@Str argi@Iter[Str] -> Bool
     let sub = self.#sub_cmds.get $tok default: nil
     if (sub != nil)
       sub.init_rec()
@@ -567,7 +621,7 @@ class Parser
     else
       false
 
-  pub def parse_impl self argi
+  pub def parse_impl self argi@Iter[Str]
     while true
       let tok = argi.next default: nil
       if (tok == nil)
@@ -599,9 +653,12 @@ class Parser
   # variable's value, read as one given there is
   def read_env self
     for o = self.#opts
-      if (o.env == nil || o.collect || self.#seen.contains o.sym)
+      if (o.collect || self.#seen.contains o.sym)
         continue
-      let value = env.get $o.env default: nil
+      let name = o.env
+      if (name == nil)
+        continue
+      let value = env.get $name default: nil
       if (value == nil)
         continue
       if !(type o Flag)
@@ -630,8 +687,8 @@ class Parser
         if (v == nil)
           throw self.#err "missing required argument: $(p.label)"
 
-  pub def make_help self prog = nil
-    let lines = []
+  pub def make_help self prog@(Str | nil) = nil -> Str
+    let lines @ Array[Str] = []
     let prog = (prog || self.name)
 
     let usage_str = if self.#usage_override
@@ -714,26 +771,26 @@ class Parser
 
     "\n".join $lines
 
-  pub def has_commands self
+  pub def has_commands self -> Bool
     (self.#sub_cmds.len > 0)
 
   #[getter]
-  pub def wants_help self
+  pub def wants_help self -> Bool
     self.#wants_help
 
   #[getter]
-  pub def matched self
+  pub def matched self -> (Parser | nil)
     self.#matched
 
   # The help of the innermost matched command
-  pub def selected_help self prog = nil
+  pub def selected_help self prog@(Str | nil) = nil -> Str
     let prog = (prog || self.name)
     let sub = self.#matched
     if (sub != nil)
       return sub.selected_help "$prog $(sub.name)"
     self.make_help $prog
 
-  pub def check_handled self
+  pub def check_handled self -> Never
     let sub = self
     while (sub.matched != nil)
       sub = sub.matched
@@ -742,22 +799,22 @@ class Parser
     throw std.ValueError "no handler for the matched command"
 
   # Parses `args`, leaving what was matched to `selected` and `selected_help`
-  pub def scan self args
+  pub def scan self args@Iterable[Str]
     self.init_rec()
     self.parse_impl (args.iter())
 
   # The handler of the innermost matched command and its arguments, whose
   # parent's are `parent`
-  pub def selected self parent
+  pub def selected self parent@Value -> (Value, SubArgs[Value])
     let own = Args $self.#rec $parent nil
-    self.#rec = nil
+    self.#rec = {}
     let sub = self.#matched
     if (sub == nil)
       return (self.handler, own)
     sub.selected $own
 
   # Parses `args` as the arguments of this command alone
-  pub def parse self args
+  pub def parse self args@Iterable[Str] -> TopArgs
     self.scan $args
     let help = if self.#wants_help
       self.make_help()
@@ -765,14 +822,14 @@ class Parser
       nil
     self.validate()
     let rec = self.#rec
-    self.#rec = nil
+    self.#rec = {}
     Args $rec nil $help
 
 # ===========================================================================
 # Public API
 # ===========================================================================
 
-def prog_default()
+def prog_default() -> Str
   let p = shell.program
   if (p == nil)
     "prog"
@@ -825,13 +882,16 @@ pub def parse[*K @ Sym, *T]
   # Options, flags, and positional arguments, keyed by name.
   **params @ {...(K): ParamSpec[T]}
 do -> TopArgs[{...(K): T}]
-  let p = Parser (program || prog_default()) $params :help :usage
+  # Each spec fits a case of `SpecSchema`, which a family can't show, so its
+  # erased case isn't checked; nor are the result's fields, which they type
+  let specs = (params !@ Iterable[Tuple[Sym, AnyParam]])
+  let p = Parser (program || prog_default()) $specs :help :usage
   let result = p.parse
     if (args != nil)
       $args
     else
       $shell.args
-  (result @ TopArgs[{...(K): T}])
+  (result !@ TopArgs[{...(K): T}])
 
 # Parses arguments and calls the matched command's handler with its arguments.
 #
@@ -890,7 +950,11 @@ pub def with[*K @ Sym, *T, R, I, O]
   <I
   >O
 do -> R
-  let p = Parser (program || prog_default()) $params items: $commands :help :usage
+  # Each spec fits a case of its family, which a family can't show, so its
+  # erased case isn't checked; nor are the matched handler's arguments
+  let specs = (params !@ Iterable[Tuple[Sym, AnyParam]])
+  let items = (commands !@ Iterable[AnyItem])
+  let p = Parser (program || prog_default()) $specs :items :help :usage
   try
     p.scan
       if (args != nil)
@@ -907,7 +971,7 @@ do -> R
     let h matched = p.selected nil
     if !h
       p.check_handled()
-    let call = (h @ ((Value, <I, >O) -> R))
+    let call = (h !@ ((Value, <I, >O) -> R))
     call $matched
   catch Error: e
     if !exit

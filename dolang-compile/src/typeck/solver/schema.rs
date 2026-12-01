@@ -891,6 +891,12 @@ impl Solver<'_> {
     /// multiplicities and keys. `var` is the mapping's opaque. The variables are
     /// created once per obligation and lanes, which tell apart a positional and
     /// a keyed mapping of the same obligation.
+    ///
+    /// The mapping's view is kept with them, so that reducing the obligation
+    /// again derives the same judgments. Its head is found again with the
+    /// variables solved since substituted into a new environment, which would
+    /// make each derived judgment a new one, and each bound it gives a
+    /// variable a second, equal one.
     fn invert(
         &self,
         mapping: Term,
@@ -907,16 +913,25 @@ impl Solver<'_> {
         };
         let packs = &map.packs;
         let count = packs.len() * collected.len();
-        let environment = match self.inversion_of(obligation, var.lanes) {
-            Some(environment) => environment,
+        let (environment, view) = match self.inversion_of(obligation, var.lanes) {
+            // The view it was first found as means the same, since solved
+            // variables are followed through it
+            Some(inversion) if inversion.mapping.ty == view.ty => {
+                (inversion.variables, inversion.mapping)
+            }
+            Some(inversion) => (inversion.variables, view),
             None => {
                 let scope = self.scope(&[mapping])?;
                 let group = (0..count)
                     .map(|_| self.fresh(Kind::Type, Rest::All, scope))
                     .collect();
                 let environment = self.intern_environment(self.empty_environment(), group);
-                self.record_inversion(obligation, var.lanes, environment);
-                environment
+                let inversion = Inversion {
+                    variables: environment,
+                    mapping: view,
+                };
+                self.record_inversion(obligation, var.lanes, inversion);
+                (environment, view)
             }
         };
         let variables = self.frame(environment).group.clone();

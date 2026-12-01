@@ -14,9 +14,9 @@ use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use super::{
     Alternatives, Bases, Bounds, Constructor, DeclId, Dependency, Environment, EnvironmentId,
-    GenericMember, InferVarId, Issue, Link, Lookup, ObligationId, ObligationLayer, Partner,
-    Relation, Residual, Rest, Root, Route, Scope, ScopeId, Signature, Skolem, SkolemId, Solver,
-    State, Status, Step, Term, TypeId, Variable, VariableLayer, VariableState,
+    GenericMember, InferVarId, Inversion, Issue, Link, Lookup, ObligationId, ObligationLayer,
+    Partner, Relation, Residual, Rest, Root, Route, Scope, ScopeId, Signature, Skolem, SkolemId,
+    Solver, State, Status, Step, Term, TypeId, Variable, VariableLayer, VariableState,
 };
 
 /// A work budget, shared by a solver and the solvers nested in it. Each unit of
@@ -819,13 +819,9 @@ impl<'db> Solver<'db> {
             .or_else(|| self.open_parent()?.skolemization_of(obligation))
     }
 
-    /// The environment of variables an obligation's inversion of a mapping in
-    /// `lanes` created, if it has one
-    pub(super) fn inversion_of(
-        &self,
-        obligation: ObligationId,
-        lanes: Rest,
-    ) -> Option<EnvironmentId> {
+    /// What an obligation's inversion of a mapping in `lanes` created, if it
+    /// has one
+    pub(super) fn inversion_of(&self, obligation: ObligationId, lanes: Rest) -> Option<Inversion> {
         self.inversions
             .borrow()
             .get(&(obligation, lanes))
@@ -837,12 +833,12 @@ impl<'db> Solver<'db> {
         &self,
         obligation: ObligationId,
         lanes: Rest,
-        environment: EnvironmentId,
+        inversion: Inversion,
     ) {
         self.writable();
         self.inversions
             .borrow_mut()
-            .insert((obligation, lanes), environment);
+            .insert((obligation, lanes), inversion);
     }
 
     /// The remainder variable an obligation's split created, if it has one
@@ -963,7 +959,7 @@ pub(crate) struct Delta {
     dirty: Vec<bool>,
     instantiations: FxHashMap<ObligationId, EnvironmentId>,
     skolemizations: FxHashMap<ObligationId, EnvironmentId>,
-    inversions: FxHashMap<(ObligationId, Rest), EnvironmentId>,
+    inversions: FxHashMap<(ObligationId, Rest), Inversion>,
     splits: FxHashMap<ObligationId, Term>,
     skolems: MonoVec<Skolem>,
     scopes: MonoVec<Scope>,
