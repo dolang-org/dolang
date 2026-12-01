@@ -589,6 +589,13 @@ possible kept (`Solver::possible`). Anywhere else an overloaded function is its
 implementation, and dynamic without one; what's below it is below each of its
 signatures.
 
+An alternative that what's read of it without solving rules out is set aside,
+and tried only when no other is possible, to say why. That's an overload whose
+parameters can't take a call's keys or count (`Solver::admits_shape`), and a
+case of a schema family that requires a key the schema lacks, or whose item
+telling it from the family's other cases is literals and the schema's is
+another (`Solver::admits_case`).
+
 A `do` block's result doesn't choose. A rule gives a block whose result is known
 a twin leaving its result to a variable (`Solver::blind`), and trials judge the
 twin in its place, so a result that doesn't fit is reported against the chosen
@@ -1117,11 +1124,17 @@ The rules are:
   its arguments is held back, is a `do` block its rule types, or has a
   literal, and its callee's result names its binders only covariantly and
   only ones a parameter names. Its result's least solution then fits whatever
-  any solution does. Once what the rule makes is solved, each held argument is a
-  sub-rule in a fork of the rule's solver, which the rule then takes over
-  (`Flow::release`). Its expectation is what's solved so far expects of its
-  variable, open in the binders not yet solved, so what it holds, such as a
-  nested handler, raises them with the other arguments; where a variable the
+  any solution does. Once what the rule makes is solved, its held arguments are
+  released, and then those held back in them, level by level, with a solve
+  between levels (`Flow::release`). Each is a sub-rule in a fork of the rule's
+  solver, which the rule then takes over, except a dict or record whose
+  expectation is solved and chooses its schema (`Flow::direct`): that one is
+  the chosen type whatever its items are, so its variable is bounded by the
+  type both ways and its items are checked in the rule's own solver, whose
+  budget grows by a sub-rule's for each. A held argument's expectation is
+  what's solved so far expects of its variable, open in the binders not yet
+  solved, so what it holds, such as a nested handler, raises them with the
+  other arguments; where a variable the
   held arguments can't raise (`Solver::raised`) would solve it once given its
   least solution, it takes that solved expectation. Each sub-rule has a budget
   of its own, so that what one held argument costs leaves no less for the next;
@@ -1133,8 +1146,9 @@ The rules are:
   values of their class: `:SMALL:` rules out a schema expecting `:NAMED:`, while
   `"two"` doesn't rule out one expecting `Int`, and is reported against it. What
   its other values are inferred to be doesn't choose, and with none or several
-  fitting it's unchosen. A sub-rule is made once, bounded by its expectation
-  through seed roots (`Solver::seed`).
+  fitting it's unchosen. What a closed expectation's members give is kept for
+  the run (`Flow::fresh_candidates`). A sub-rule is made once, bounded by its
+  expectation through seed roots (`Solver::seed`).
   The checks it makes don't report what derives from its seeds, which the
   argument reports itself, and a diagnostic shows a value apart from the
   bounds its seeds impose (`Solver::seeded`). What the call is expected to
@@ -1143,9 +1157,15 @@ The rules are:
   in a run that defaults, each sub-rule first defaults its own variables, as a
   rule of its own would. A held template supplies a cached preliminary type
   with its interpolated values and distinct hole names, and its hole types
-  take its expectation once that's solved. A rule a run of which exhausts its
-  budget concludes only what the run got to, and joins it as any run does, so
-  the final pass reports the call as undecided, whichever run ran out.
+  take its expectation once that's solved. A rule waits on a `do` block's
+  result that isn't known yet only where what it concludes can mention it: its
+  results, what it passes its blocks, and what its output is written
+  (`Solver::reached`). A result that only a check mentions, as a handler's
+  expected to give a closed type is, is taken as bottom at once, and the rule's
+  block doesn't run again when it's known; the final pass checks it. A rule a
+  run of which exhausts its budget concludes only what the run got to, and
+  joins it as any run does, so the final pass reports the call as undecided,
+  whichever run ran out.
 - A call through an overloaded function, a def, a method, `(init)` or a
   class-level `(call)`, calls its overloads as a whole (`Type::Overloaded`),
   which the solver chooses among (see "Alternatives and trials"). Every

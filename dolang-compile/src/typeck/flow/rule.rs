@@ -34,7 +34,10 @@
 //! `for`'s body, which may run no times, never does.
 
 use crate::diag::INVALID_SPAN;
-use std::{collections::VecDeque, ops::ControlFlow};
+use std::{
+    collections::VecDeque,
+    ops::{ControlFlow, Range},
+};
 
 use dolang_util::{alias, mono::MonoVec, sort::SortDyn};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -128,8 +131,9 @@ struct Rule<'s, 'a, 'p> {
     /// The variables standing for what a call passes the `do` blocks it's given,
     /// by the signature variable each joins into
     passed: Vec<(VarId, Term)>,
-    /// The variables standing for the results of `do` blocks not yet known
-    pending: Vec<Term>,
+    /// The variables standing for the results of `do` blocks not yet known, by
+    /// each block's result variable
+    pending: Vec<(VarId, Term)>,
     /// The arguments held back, to be released once what's made so far is
     /// solved (see [`Flow::release`])
     held: Vec<Held<'p>>,
@@ -228,6 +232,20 @@ impl Pending {
     }
 }
 
+/// A dict held back that's released without a sub-rule (see [`Flow::direct`])
+struct Direct<'p> {
+    prepared: &'p Prepared,
+    ty: TypeId,
+    /// The one it's held back in, if any
+    parent: Option<usize>,
+    /// Its checks among the rule's, and those of what's held back in it
+    checks: Vec<Range<usize>>,
+    /// What it and what's held back in it log, among the rule's
+    logged: Vec<Range<usize>>,
+    /// Whether it, or what's held back in it, passes a `do` block values
+    blocks: bool,
+}
+
 /// An argument held back, with the variable standing for it
 #[derive(Clone, Copy)]
 struct Held<'p> {
@@ -287,9 +305,9 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
                     self.passed.push((*var, term));
                     term
                 }
-                Hole::Result => {
+                Hole::Result(var) => {
                     let term = self.solver.infer();
-                    self.pending.push(term);
+                    self.pending.push((*var, term));
                     term
                 }
                 Hole::Written(template, written) => self.written(template, written),
@@ -600,7 +618,8 @@ struct Run<'g> {
     solver: Solver<'g>,
     results: Vec<Term>,
     passed: Vec<(VarId, Term)>,
-    pending: Vec<Term>,
+    /// The results not yet known that it waits on (see [`Flow::decide`])
+    pending: Vec<(VarId, Term)>,
     calls: Vec<(Term, Span, bool)>,
     logged: Vec<Pending>,
     outcomes: Vec<Outcome>,
@@ -834,8 +853,8 @@ pub(super) struct Lambda {
 enum Hole {
     /// A parameter's or channel's type, joined into its signature variable
     Passed(VarId),
-    /// The block's result, until it's known
-    Result,
+    /// The block's result, until it's known, with its variable
+    Result(VarId),
     /// Its output, once its writes infer its items: its template, applied to
     /// a variable for each item above what its writes gave it so far
     Written(Template, Vec<(TypeId, Vec<Span>)>),
@@ -1210,7 +1229,10 @@ impl<'a> Flow<'a, '_> {
 
     /// Run a rule as [`Flow::conclude`] does, also saying whether its results are
     /// decided: solved, or defaulted without an unresolved check and without
-    /// taking a `do` block's result that isn't known yet to be bottom. A decided
+    /// taking a `do` block's result that it waits on to be bottom. It waits on
+    /// one that isn't known yet only where what it concludes can mention it;
+    /// otherwise the result is bottom at once, the rule's block doesn't run
+    /// again when it's known, and the final pass checks it. A decided
     /// bottom is a value that's never produced, where an undecided one only
     /// stands in for what isn't known yet. It also says which results are a
     /// bottom that defaulting chose (see [`Solver::chosen`]).
@@ -1236,115 +1258,149 @@ impl<'a> Flow<'a, '_> {
         // Each run has a budget of its own
         let gases = MonoVec::new();
         let template = self.step_template(at);
-        // An argument held back that's found exactly is then passed as one that
-        // isn't, closed, so it chooses only what that would: the rule is made
-        // again with it
-        let make = |default: bool| {
-            let mut exact = Vec::new();
-            loop {
-                gases.push(Gas::default());
-                let gas = &gases[gases.len() - 1];
-                let mut solver = self.solver(gas);
-                // Made before anything forks, so that every call, held back
-                // or not, shares them
-                let output = template.as_ref().map(|template| {
-                    let items = template
-                        .kinds
-                        .iter()
-                        .map(|&kind| solver.infer_kind(kind, Rest::All))
-                        .collect();
-                    Shared {
-                        body: template.body,
-                        items,
-                        calls: Vec::new(),
-                    }
-                });
-                let mut rule = Rule {
-                    defaulting: default,
-                    logging: self.logging && self.observing(),
-                    exact: &exact,
-                    output,
-                    ..Rule::new(&mut solver, self.db, gas)
-                };
-                let results = build(self, &mut rule);
-                let expectation = expected.map(|expected| {
-                    let expected = rule.closed(expected);
-                    let provenance = Provenance {
-                        actual: None,
-                        expected: Some(Origin::local(OriginKind::ExpectedResult, span)),
-                    };
-                    rule.solver.expect(results[0], expected, provenance)
-                });
-                if !rule.held.is_empty() {
-                    rule.solver.solve();
-                    self.release(&mut rule);
+        // A make starts from the arguments held back that an earlier one found
+        // exactly, passed closed as ones that aren't held back are, so the
+        // defaulting make doesn't solve them again
+        // A `do` block's result that isn't known yet is waited on only where
+        // what the rule concludes can mention it: its results, what it passes
+        // its blocks, and what its output is written. One that only a check
+        // mentions is bottom at once, and is checked once it's known. The
+        // first make finds which those are, before any is defaulted.
+        let make = |default: bool, mut exact: Vec<Found>, mut free: FxHashSet<VarId>| {
+            gases.push(Gas::default());
+            let gas = &gases[gases.len() - 1];
+            let mut solver = self.solver(gas);
+            // Made before anything forks, so that every call, held back
+            // or not, shares them
+            let output = template.as_ref().map(|template| {
+                let items = template
+                    .kinds
+                    .iter()
+                    .map(|&kind| solver.infer_kind(kind, Rest::All))
+                    .collect();
+                Shared {
+                    body: template.body,
+                    items,
+                    calls: Vec::new(),
                 }
-                let Rule {
-                    passed,
-                    pending,
-                    calls,
-                    logged,
-                    found,
-                    isolated,
-                    output,
-                    ..
-                } = rule;
-                if exact.is_empty() && !found.is_empty() {
-                    exact = found;
-                    continue;
-                }
-                let outcomes = if default {
-                    // The blocks it passes values to have run with them, so a
-                    // result that isn't known yet is one that never completes
-                    for &term in &pending {
-                        let bottom = solver.closed(self.db.bottom());
-                        solver.constrain(bottom, term, Provenance::default());
-                    }
-                    // An item nothing writes is bottom. Until then, one that's
-                    // left open may be what a block passed on writes, as the
-                    // final stage of a pipeline does.
-                    let written = output.iter().flat_map(|shared| &shared.items);
-                    let kinds = template.iter().flat_map(|template| &template.kinds);
-                    for (&item, _) in written
-                        .clone()
-                        .zip(kinds)
-                        .filter(|(_, kind)| **kind == Kind::Type)
-                    {
-                        let bottom = solver.closed(self.db.bottom());
-                        solver.constrain(bottom, item, Provenance::default());
-                    }
-                    // An iteratee's results have no alias a later write
-                    // could widen, so they lock nothing in. What the blocks
-                    // are passed is rooted as [`passed`] roots it, so each
-                    // default decays as it would there.
-                    let parameters: Vec<Term> = passed.iter().map(|&(_, term)| term).collect();
-                    let roots = match self.iteratee {
-                        Some(iteratee) if iteratee == span => outputs(&[], &parameters),
-                        _ => outputs(&results, &parameters),
-                    };
-                    let roots: Vec<_> = roots
-                        .into_iter()
-                        .chain(written.map(|&item| (item, Variance::Covariant)))
-                        .collect();
-                    default_all(&mut solver, self.db, true, Some(&roots))
-                } else {
-                    solver.solve()
+            });
+            let mut rule = Rule {
+                defaulting: default,
+                logging: self.logging && self.observing(),
+                exact: &exact,
+                output,
+                ..Rule::new(&mut solver, self.db, gas)
+            };
+            let results = build(self, &mut rule);
+            let expectation = expected.map(|expected| {
+                let expected = rule.closed(expected);
+                let provenance = Provenance {
+                    actual: None,
+                    expected: Some(Origin::local(OriginKind::ExpectedResult, span)),
                 };
-                break Run {
-                    solver,
-                    results,
-                    passed,
-                    pending,
-                    calls,
-                    logged,
-                    outcomes,
-                    expectation,
-                    isolated,
-                    output,
-                };
+                rule.solver.expect(results[0], expected, provenance)
+            });
+            if !rule.held.is_empty() {
+                rule.solver.solve();
+                self.release(&mut rule);
             }
+            let Rule {
+                passed,
+                mut pending,
+                calls,
+                logged,
+                found,
+                isolated,
+                output,
+                ..
+            } = rule;
+            if !default && !pending.is_empty() {
+                solver.solve();
+                let written = output.iter().flat_map(|shared| &shared.items);
+                let concluded: Vec<Term> = results
+                    .iter()
+                    .chain(passed.iter().map(|(_, term)| term))
+                    .chain(written)
+                    .copied()
+                    .collect();
+                if let Ok(reached) = solver.reached(&concluded) {
+                    let waited = |term| match term {
+                        Term::Infer(id) => reached.contains(&id),
+                        _ => true,
+                    };
+                    free = pending
+                        .iter()
+                        .filter(|&&(_, term)| !waited(term))
+                        .map(|&(var, _)| var)
+                        .collect();
+                    // A block passed twice is waited on if either result is
+                    for &(var, term) in &pending {
+                        if waited(term) {
+                            free.remove(&var);
+                        }
+                    }
+                }
+            }
+            for &(var, term) in &pending {
+                if free.contains(&var) {
+                    let bottom = solver.closed(self.db.bottom());
+                    solver.constrain(bottom, term, Provenance::default());
+                }
+            }
+            pending.retain(|(var, _)| !free.contains(var));
+            let outcomes = if default {
+                // The blocks it passes values to have run with them, so a
+                // result that isn't known yet is one that never completes
+                for &(_, term) in &pending {
+                    let bottom = solver.closed(self.db.bottom());
+                    solver.constrain(bottom, term, Provenance::default());
+                }
+                // An item nothing writes is bottom. Until then, one that's
+                // left open may be what a block passed on writes, as the
+                // final stage of a pipeline does.
+                let written = output.iter().flat_map(|shared| &shared.items);
+                let kinds = template.iter().flat_map(|template| &template.kinds);
+                for (&item, _) in written
+                    .clone()
+                    .zip(kinds)
+                    .filter(|(_, kind)| **kind == Kind::Type)
+                {
+                    let bottom = solver.closed(self.db.bottom());
+                    solver.constrain(bottom, item, Provenance::default());
+                }
+                // An iteratee's results have no alias a later write
+                // could widen, so they lock nothing in. What the blocks
+                // are passed is rooted as [`passed`] roots it, so each
+                // default decays as it would there.
+                let parameters: Vec<Term> = passed.iter().map(|&(_, term)| term).collect();
+                let roots = match self.iteratee {
+                    Some(iteratee) if iteratee == span => outputs(&[], &parameters),
+                    _ => outputs(&results, &parameters),
+                };
+                let roots: Vec<_> = roots
+                    .into_iter()
+                    .chain(written.map(|&item| (item, Variance::Covariant)))
+                    .collect();
+                default_all(&mut solver, self.db, true, Some(&roots))
+            } else {
+                solver.solve()
+            };
+            exact.extend(found);
+            let run = Run {
+                solver,
+                results,
+                passed,
+                pending,
+                calls,
+                logged,
+                outcomes,
+                expectation,
+                isolated,
+                output,
+            };
+            (run, exact, free)
         };
-        let mut run = make(false);
+        let (mut run, exact, free) = make(false, Vec::new(), FxHashSet::default());
         // What derives from what's expected of a contradicted run's result,
         // whose contradictions are left to whatever expects it, and which its
         // results are found apart from
@@ -1362,7 +1418,7 @@ impl<'a> Flow<'a, '_> {
         let (mut values, decided): (Vec<TypeId>, bool) = match reified {
             Some(values) if !contradicted && !unresolved => (values, true),
             _ if self.defaulting || self.observing() => {
-                run = make(true);
+                run = make(true, exact, free).0;
                 apart = match run.expectation {
                     Some(id) if run.any(run.outcomes.len(), Status::Contradicted) => {
                         run.solver.derived(run.solver.obligation(id))
@@ -1491,6 +1547,10 @@ impl<'a> Flow<'a, '_> {
                 }
             }
         } else {
+            // It runs again once a result it waits on is known
+            for &(var, _) in &pending {
+                self.joined(var, at);
+            }
             let concluded = self::passed(
                 &mut solver,
                 self.db,
@@ -2764,35 +2824,165 @@ impl<'a> Flow<'a, '_> {
         Ok(Prepared::Call { call, instance })
     }
 
-    /// Release the arguments a rule holds back, in order. Each is a sub-rule,
-    /// made in a fork of the rule's solver that the rule then takes over: its
-    /// checks and `do` blocks are the rule's, and what's solved so far gives
-    /// its expectation, which leaves the binders it names open (see
+    /// Release the arguments a rule holds back, in order, and then those held
+    /// back in them, level by level, solving between levels so that each takes
+    /// what's expected of it. A dict whose expectation is solved and chooses
+    /// its schema is released directly (see [`Flow::direct`]). Any other is a
+    /// sub-rule, made in a fork of the rule's solver that the rule then takes
+    /// over: its checks and `do` blocks are the rule's, and what's solved so far
+    /// gives its expectation, which leaves the binders it names open (see
     /// [`expectation`]), and it's bounded by that, as a fresh array is by the
     /// type that gives it. A template only takes the holes its expectation gives,
     /// once that's solved.
-    fn release(&self, rule: &mut Rule<'_, '_, '_>) {
-        let held = std::mem::take(&mut rule.held);
-        let raisable: Vec<Term> = held.iter().map(|held| held.term).collect();
-        for held in held {
-            let expected = self.held_expectation(rule, held.term, &raisable);
-            if let Prepared::Fmt(preview, _) = *held.prepared {
-                let expected = expected.and_then(|expected| rule.solver.reify(expected).ok());
-                let refined = self.contextual_fmt(preview, expected);
-                if refined != preview {
-                    let provenance = held.prepared.provenance();
-                    rule.constrain(rule.closed(refined), held.term, provenance);
+    fn release<'p>(&self, rule: &mut Rule<'_, '_, 'p>) {
+        let spread = self.designated(Designated::Spread);
+        let mut direct: Vec<Direct<'p>> = Vec::new();
+        // The dict released directly that each argument of a level is held back in
+        let mut parents: Vec<Option<usize>> = vec![None; rule.held.len()];
+        let mut outcomes = Vec::new();
+        while !rule.held.is_empty() {
+            let held = std::mem::take(&mut rule.held);
+            let raisable: Vec<Term> = held.iter().map(|held| held.term).collect();
+            let mut nested = Vec::new();
+            for (held, parent) in held.into_iter().zip(std::mem::take(&mut parents)) {
+                let expected = self.held_expectation(rule, held.term, &raisable);
+                if let Prepared::Fmt(preview, _) = *held.prepared {
+                    let expected = expected.and_then(|expected| rule.solver.reify(expected).ok());
+                    let refined = self.contextual_fmt(preview, expected);
+                    if refined != preview {
+                        let provenance = held.prepared.provenance();
+                        rule.constrain(rule.closed(refined), held.term, provenance);
+                    }
+                    continue;
                 }
-                continue;
+                let roots = rule.solver.root_obligations().count();
+                let lengths = (rule.passed.len(), rule.pending.len(), rule.logged.len());
+                if let Some((collection, class, ty, schema)) = self.direct(rule, held, expected) {
+                    // What a sub-rule would spend of a budget of its own
+                    rule.gas.grant();
+                    let given = rule.closed(ty);
+                    rule.solver
+                        .seed(given, held.term, held.prepared.provenance());
+                    rule.constrain(held.term, given, held.prepared.provenance());
+                    let repeated = std::mem::replace(&mut rule.repeated, held.repeated);
+                    let shape = Shape::Chosen(given, rule.closed(schema));
+                    let values = &collection.values;
+                    collection_constraint(rule, values, class, shape, spread, collection.span);
+                    rule.repeated = repeated;
+                    nested.resize(rule.held.len(), Some(direct.len()));
+                    let checks = roots..rule.solver.root_obligations().count();
+                    let logged = lengths.2..rule.logged.len();
+                    direct.push(Direct {
+                        prepared: held.prepared,
+                        ty,
+                        parent,
+                        checks: vec![checks],
+                        logged: vec![logged],
+                        blocks: (rule.passed.len(), rule.pending.len()) != (lengths.0, lengths.1),
+                    });
+                    continue;
+                }
+                // A binder's bound can still give a fresh dict its shape
+                let shape = match held.prepared {
+                    Prepared::Collection(_) => {
+                        expectation(rule.solver, held.term, |a, b| self.below(a, b), true)
+                    }
+                    _ => None,
+                };
+                self.sub_rule(rule, held, expected, shape);
+                if let Some(parent) = parent {
+                    let parent = &mut direct[parent];
+                    parent
+                        .checks
+                        .push(roots..rule.solver.root_obligations().count());
+                    parent.logged.push(lengths.2..rule.logged.len());
+                    parent.blocks |=
+                        (rule.passed.len(), rule.pending.len()) != (lengths.0, lengths.1);
+                }
             }
-            // A binder's bound can still give a fresh dict its shape
-            let shape = match held.prepared {
-                Prepared::Collection(_) => {
-                    expectation(rule.solver, held.term, |a, b| self.below(a, b), true)
-                }
-                _ => None,
-            };
-            self.sub_rule(rule, held, expected, shape);
+            parents = nested;
+            // The next level's expectations, or what those released directly
+            // are found as
+            if !rule.held.is_empty() || !direct.is_empty() {
+                outcomes = rule.solver.solve();
+            }
+        }
+        // One released directly is found exactly, as a sub-rule's argument is,
+        // unless it or what's held back in it leaves a check of its own
+        // undecided or passes a `do` block values. Each follows what it's held
+        // back in, so the innermost comes first.
+        for index in (0..direct.len()).rev() {
+            let Direct {
+                prepared,
+                ty,
+                parent,
+                ref checks,
+                ref logged,
+                blocks,
+            } = direct[index];
+            let (checks, mut logged) = (checks.clone(), logged.clone());
+            let decided = checks
+                .iter()
+                .flat_map(|range| &outcomes[range.clone()])
+                .all(|outcome| match outcome.status {
+                    Status::Proven => true,
+                    Status::Unresolved => diagnosed(&outcome.provenance).is_none(),
+                    Status::Contradicted => false,
+                });
+            if decided && !blocks {
+                let solver = &*rule.solver;
+                let reify = |term| {
+                    solver
+                        .reify(term)
+                        .or_else(|_| solver.reify_found(term))
+                        .ok()
+                };
+                logged.sort_by_key(|range| range.start);
+                let logged = logged
+                    .iter()
+                    .flat_map(|range| &rule.logged[range.clone()])
+                    .filter_map(|pending| pending.resolve(solver, reify))
+                    .collect();
+                rule.found.push(Found {
+                    prepared,
+                    ty,
+                    logged,
+                });
+            }
+            if let Some(parent) = parent {
+                let parent = &mut direct[parent];
+                parent.checks.extend(checks);
+                parent.logged.extend(logged);
+                parent.blocks |= blocks;
+            }
+        }
+    }
+
+    /// The type and schema of an argument held back that's released without a
+    /// sub-rule, with its collection and class: a dict or record whose
+    /// expectation is solved and chooses its schema (see [`Flow::choose`]). It's
+    /// that type whatever its items are, so its variable is bounded by it both
+    /// ways and its items are checked against the schema in the rule's own
+    /// solver, where those held back in it are released in turn.
+    fn direct<'p>(
+        &self,
+        rule: &mut Rule<'_, '_, 'p>,
+        held: Held<'p>,
+        expected: Option<Term>,
+    ) -> Option<(&'p PreparedCollection, DeclId, TypeId, TypeId)> {
+        let Prepared::Collection(collection) = held.prepared else {
+            return None;
+        };
+        if !matches!(collection.kind, Collection::Dict | Collection::Record) {
+            return None;
+        }
+        let class = collection.class?;
+        let expected = rule.solver.reify(expected?).ok()?;
+        let candidates = self.candidates(rule, class, rule.closed(expected), false);
+        let values = &collection.values;
+        match self.choose(rule, class, &candidates, values, collection.span)? {
+            Candidate::Closed(ty, schema) => Some((collection, class, ty, schema)),
+            Candidate::Open(..) => None,
         }
     }
 
@@ -2825,8 +3015,8 @@ impl<'a> Flow<'a, '_> {
         solved.map(|ty| rule.closed(ty)).or(open)
     }
 
-    /// Make the sub-rule of an argument held back, and have the rule take it
-    /// over.
+    /// Make the sub-rule of an argument held back that isn't released directly
+    /// (see [`Flow::direct`]), and have the rule take it over.
     fn sub_rule<'p>(
         &self,
         rule: &mut Rule<'_, '_, 'p>,
@@ -2878,7 +3068,7 @@ impl<'a> Flow<'a, '_> {
             // yet is bottom, as a defaulting run takes it.
             if sub.defaulting {
                 for index in lengths.1..sub.pending.len() {
-                    let term = sub.pending[index];
+                    let (_, term) = sub.pending[index];
                     sub.constrain(sub.closed(db.bottom()), term, Provenance::default());
                 }
                 let roots = outputs(&[given], &[]);
@@ -3055,15 +3245,16 @@ impl<'a> Flow<'a, '_> {
         };
         let mut blinded = None;
         let result = match signature.result {
-            Some(var) => match self.joined(var, at) {
-                ty if ty == db.bottom() => hole(&mut holes, Hole::Result),
-                ty => {
-                    let mut holes = holes.clone();
-                    let result = hole(&mut holes, Hole::Result);
-                    blinded = Some((function(result), holes));
-                    ty
-                }
-            },
+            // Its rule waits on a result that isn't known yet only where that
+            // can change what it concludes (see [`Flow::decide`])
+            Some(var) if self.peek(var) == db.bottom() => hole(&mut holes, Hole::Result(var)),
+            Some(var) => {
+                let ty = self.joined(var, at);
+                let mut holes = holes.clone();
+                let result = hole(&mut holes, Hole::Result(var));
+                blinded = Some((function(result), holes));
+                ty
+            }
             None => declared.result,
         };
         let ty = function(result);
@@ -3619,9 +3810,12 @@ impl<'a> Flow<'a, '_> {
                 }
                 match self.choose(rule, class, &candidates, values, span) {
                     Some(candidate) if bounded => {
-                        let (_, bound) = self.candidate(rule, class, candidate);
+                        // One that's shaped has a solved schema
+                        let bound = self
+                            .candidate_schema(rule, class, candidate)
+                            .expect("a shaped candidate's schema");
                         let schema = rule.solver.infer_kind(Kind::Schema, Rest::All);
-                        rule.constrain(schema, bound, Provenance::default());
+                        rule.constrain(schema, rule.closed(bound), Provenance::default());
                         let ty = rule.term(|holes| {
                             let schema = holes.hole(schema, Kind::Schema);
                             holes.apply(class, vec![schema])
@@ -3886,11 +4080,16 @@ impl<'a> Flow<'a, '_> {
         }
     }
 
-    /// Whether a candidate's schema has an item it doesn't repeat, as a key it
-    /// requires, and so gives a fresh dict a shape of its own. It's judged in a
-    /// fork of the rule's solver that's discarded.
-    fn shaped(&self, rule: &mut Rule<'_, '_, '_>, class: DeclId, candidate: Candidate) -> bool {
-        let schema = match candidate {
+    /// A candidate's schema, if it's solved. An open one's is found in a fork
+    /// of the rule's solver that's discarded, so the variable standing for its
+    /// class's argument isn't left in the rule with nothing to solve it.
+    fn candidate_schema(
+        &self,
+        rule: &mut Rule<'_, '_, '_>,
+        class: DeclId,
+        candidate: Candidate,
+    ) -> Option<TypeId> {
+        match candidate {
             Candidate::Closed(_, schema) => Some(schema),
             Candidate::Open(..) => {
                 let (db, gas) = (rule.db, &Gas::default());
@@ -3900,8 +4099,13 @@ impl<'a> Flow<'a, '_> {
                 let (_, schema) = self.candidate(&mut probe, class, candidate);
                 probe.solver.reify(schema).ok()
             }
-        };
-        let Some(schema) = schema else {
+        }
+    }
+
+    /// Whether a candidate's schema has an item it doesn't repeat, as a key it
+    /// requires, and so gives a fresh dict a shape of its own.
+    fn shaped(&self, rule: &mut Rule<'_, '_, '_>, class: DeclId, candidate: Candidate) -> bool {
+        let Some(schema) = self.candidate_schema(rule, class, candidate) else {
             return false;
         };
         // A schema family's cases are told apart by what their items are, so a dict
@@ -3951,6 +4155,10 @@ impl<'a> Flow<'a, '_> {
         kind: Kind,
         expected: TypeId,
     ) -> Vec<(TypeId, TypeId)> {
+        let key = (class, kind, expected);
+        if let Some(candidates) = self.candidates.borrow().get(&key) {
+            return candidates.clone();
+        }
         let argument = |expected: TypeId| {
             if let Type::Unknown(_) = self.db.ty(expected) {
                 return None;
@@ -3980,7 +4188,7 @@ impl<'a> Flow<'a, '_> {
                 arguments.push(argument);
             }
         }
-        arguments
+        let candidates: Vec<_> = arguments
             .into_iter()
             .map(|argument| {
                 let applied = self.db.intern(Type::Apply {
@@ -3990,7 +4198,9 @@ impl<'a> Flow<'a, '_> {
                 });
                 (applied, argument)
             })
-            .collect()
+            .collect();
+        self.candidates.borrow_mut().insert(key, candidates.clone());
+        candidates
     }
 
     /// The one candidate of [`Flow::fresh_candidates`], if there's exactly one
@@ -4804,7 +5014,7 @@ fn passed(
     db: &Database,
     results: &[Term],
     passed: &[(VarId, Term)],
-    pending: &[Term],
+    pending: &[(VarId, Term)],
     output: Option<&Shared>,
     left: bool,
 ) -> Concluded {
@@ -4817,7 +5027,7 @@ fn passed(
     if passed.is_empty() && output.is_none() && !(left && !pending.is_empty()) {
         return concluded;
     }
-    for &term in pending {
+    for &(_, term) in pending {
         solver.constrain(solver.closed(db.bottom()), term, Provenance::default());
     }
     let parameters: Vec<Term> = passed.iter().map(|&(_, term)| term).collect();

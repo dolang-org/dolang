@@ -15,7 +15,9 @@
 //! A judgment may be tried against a selection in place of what it relates to,
 //! as a call's overloads are tried against what its arguments alone say: its
 //! choice is then related to the whole. When every alternative is rejected,
-//! what each trial found is kept, to say why (see [`Solver::rejections`]).
+//! what each trial found is kept, to say why (see [`Solver::rejections`]). An
+//! alternative that its shape alone rules out is tried only for that (see
+//! [`Solver::admits_shape`] and [`Solver::admits_case`]).
 //!
 //! Trials run when solving is quiescent, before any scope is settled, so a fork
 //! never holds a judgment half processed. They judge one obligation at a time, in
@@ -422,14 +424,20 @@ impl<'db> Solver<'db> {
             })
             .expect("a judgment with alternatives");
         let mut possible = Vec::new();
-        let mut rejections = Vec::new();
+        // The alternatives strict trials rejected, each with what its trial
+        // judged
+        let mut rejected = Vec::new();
         // Only the arguments choose an overload, under the least choice of its
         // own binders, as a call of it alone is solved
         let owned = selections.is_some();
         // An overload whose parameters can't take the call's keys or count is
         // tried only to say why, if none takes it
+        // So is a case that what tells it from its family's others rules out
         let (shaped, misshapen): (Vec<usize>, Vec<usize>) =
-            (0..judgments.len()).partition(|&index| !owned || self.admits_shape(judgments[index]));
+            (0..judgments.len()).partition(|&index| {
+                (!owned || self.admits_shape(judgments[index]))
+                    && self.admits_case(judgments[index])
+            });
         let passes = [shaped, misshapen];
         // Trials are strict. A lenient solver tries again leniently if they
         // reject every alternative, and chooses the one that leaves possible,
@@ -463,8 +471,7 @@ impl<'db> Solver<'db> {
                         }
                         call => call,
                     };
-                    let (status, free, mut fork, mut outcome) =
-                        self.trial(relation, owned, lenient)?;
+                    let (status, free, fork, outcome) = self.trial(relation, owned, lenient)?;
                     match status {
                         // What's expected of a result alone doesn't reject
                         Status::Contradicted if fork.expected_only(&outcome) => {
@@ -483,26 +490,7 @@ impl<'db> Solver<'db> {
                             possible.push(index)
                         }
                         Status::Contradicted if lenient => {}
-                        Status::Contradicted => {
-                            // The trial's root is in its judgment's place, as its
-                            // contradictions are explained
-                            let provenance = self.root_provenance(id);
-                            fork.roots[outcome.constraint.0].provenance = provenance.clone();
-                            outcome.provenance = provenance;
-                            let root = fork.roots[outcome.constraint.0].obligation;
-                            let overload = fork.reify(fork.relation(root).checked());
-                            // A case is rejected by what tells it from the others
-                            if matches!(judgment, Relation::Case { .. }) {
-                                outcome
-                                    .diagnostics
-                                    .retain(|diagnostic| fork.discriminates(diagnostic));
-                            }
-                            rejections.push(Rejection {
-                                index,
-                                overload: overload.ok(),
-                                contradictions: fork.explain(&outcome),
-                            })
-                        }
+                        Status::Contradicted => rejected.push((index, relation)),
                         // Overloads give different results, so another that also takes the
                         // call leaves it ambiguous
                         Status::Proven if free && !owned => {
@@ -516,10 +504,37 @@ impl<'db> Solver<'db> {
                 possible.clear();
             }
         }
-        rejections.sort_by_key_dyn(&mut |rejection| rejection.index);
         Ok(match possible[..] {
             [index] => (Verdict::Chosen(index), vec![], vec![]),
-            [] => (Verdict::Failed(none), vec![], rejections),
+            [] => {
+                // What a trial found is only kept to say why no alternative is
+                // possible. Its fork is gone by then, so the trial is made
+                // again to resolve it.
+                rejected.sort_by_key_dyn(&mut |&(index, _)| index);
+                let mut rejections = Vec::new();
+                for (index, relation) in rejected {
+                    let (_, _, mut fork, mut outcome) = self.trial(relation, owned, false)?;
+                    // The trial's root is in its judgment's place, as its
+                    // contradictions are explained
+                    let provenance = self.root_provenance(id);
+                    fork.roots[outcome.constraint.0].provenance = provenance.clone();
+                    outcome.provenance = provenance;
+                    let root = fork.roots[outcome.constraint.0].obligation;
+                    let overload = fork.reify(fork.relation(root).checked());
+                    // A case is rejected by what tells it from the others
+                    if matches!(judgments[index], Relation::Case { .. }) {
+                        outcome
+                            .diagnostics
+                            .retain(|diagnostic| fork.discriminates(diagnostic));
+                    }
+                    rejections.push(Rejection {
+                        index,
+                        overload: overload.ok(),
+                        contradictions: fork.explain(&outcome),
+                    });
+                }
+                (Verdict::Failed(none), vec![], rejections)
+            }
             _ => (Verdict::Ambiguous, possible, vec![]),
         })
     }
@@ -671,6 +686,107 @@ impl<'db> Solver<'db> {
         (domain || keys.is_empty())
             && positional >= required
             && most.is_none_or(|most| positional <= most)
+    }
+
+    /// Whether a schema may fit a case of a family by what's read of both
+    /// without solving. It can't where an item the case writes that tells it from
+    /// the family's other cases (see [`Case::discriminants`]) is literals, and
+    /// the schema's item of that key is another literal, or where the case
+    /// requires a literal key that the schema, each of whose items is required
+    /// and has a literal key, lacks. Its trial would reject it by that item or
+    /// key (see [`Solver::discriminates`]). Anything it can't read may fit.
+    fn admits_case(&self, relation: Relation) -> bool {
+        let Relation::Case {
+            actual,
+            expected,
+            index,
+            fill: Fill::Arguments | Fill::Contents,
+        } = relation
+        else {
+            return true;
+        };
+        let Ok(Head::Nominal(family)) = self.head(expected) else {
+            return true;
+        };
+        let case = &self.db.declaration(family.declaration).cases[index];
+        let mut body = case.body;
+        if let Type::Quantified { body: inner, .. } = self.db.ty(body) {
+            body = *inner;
+        }
+        let Type::Schema(wanted) = self.db.ty(body) else {
+            return true;
+        };
+        let Ok(Term::View(view)) = self.resolve(actual) else {
+            return true;
+        };
+        let Type::Schema(given) = self.db.ty(view.ty) else {
+            return true;
+        };
+        // The schema's required items of a literal key whose value is a literal,
+        // and its keys, if each item is required and has a literal one
+        let mut literals = Vec::new();
+        let mut keys = Some(Vec::new());
+        for item in given.iter() {
+            let key = match &item.element {
+                &Element::Keyed { key, value } if item.multiplicity == Multiplicity::Required => {
+                    let key = self.literal_type(view.child(key)).ok().flatten();
+                    key.map(|key| (key, value))
+                }
+                _ => None,
+            };
+            let Some((key, value)) = key else {
+                keys = None;
+                continue;
+            };
+            if let Some(keys) = &mut keys {
+                keys.push(key);
+            }
+            // A literal term's type relates as its regular twin does
+            if let Ok(value) = self.reify(view.child(value))
+                && self.db.literal(value).is_some()
+            {
+                literals.push((key, self.db.regular(value)));
+            }
+        }
+        let keyed = |item: &SchemaItem| match item.element {
+            Element::Keyed { key, value } => Some((key, value)),
+            _ => None,
+        };
+        // Whether a type is literals, none of them `literal`
+        let excludes = |ty: TypeId, literal: TypeId| match self.db.ty(ty) {
+            Type::Literal(_) => ty != literal,
+            Type::Union(members) => members.iter().all(|member| match *member {
+                UnionMember::Type(member) => {
+                    matches!(self.db.ty(member), Type::Literal(_)) && member != literal
+                }
+                _ => false,
+            }),
+            _ => false,
+        };
+        // A key the case requires that the schema lacks
+        let lacking = keys.is_some_and(|keys| {
+            wanted.iter().any(|item| match item.element {
+                Element::Keyed { key, .. } => {
+                    item.multiplicity == Multiplicity::Required
+                        && matches!(self.db.ty(key), Type::Literal(_))
+                        && !keys.contains(&key)
+                }
+                _ => false,
+            })
+        });
+        !lacking
+            && !wanted.iter().filter_map(keyed).any(|(key, value)| {
+                // A key written once has one item to land on
+                let once = wanted
+                    .iter()
+                    .filter_map(keyed)
+                    .filter(|&(other, _)| other == key);
+                case.discriminants.binary_search(&value).is_ok()
+                    && once.count() == 1
+                    && literals
+                        .iter()
+                        .any(|&(given, literal)| given == key && excludes(value, literal))
+            })
     }
 
     /// Solve `relation` on a solver nested in this one, whose work is charged to
