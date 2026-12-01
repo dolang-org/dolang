@@ -2844,8 +2844,10 @@ impl<'a> Flow<'a, '_> {
             let held = std::mem::take(&mut rule.held);
             let raisable: Vec<Term> = held.iter().map(|held| held.term).collect();
             let mut nested = Vec::new();
-            for (held, parent) in held.into_iter().zip(std::mem::take(&mut parents)) {
-                let expected = self.held_expectation(rule, held.term, &raisable);
+            let least = self.least_expectations(rule, &raisable);
+            let outer = std::mem::take(&mut parents);
+            for ((held, parent), least) in held.into_iter().zip(outer).zip(least) {
+                let expected = self.held_expectation(rule, held.term, least);
                 if let Prepared::Fmt(preview, _) = *held.prepared {
                     let expected = expected.and_then(|expected| rule.solver.reify(expected).ok());
                     let refined = self.contextual_fmt(preview, expected);
@@ -2987,32 +2989,58 @@ impl<'a> Flow<'a, '_> {
     }
 
     /// What an argument held back is expected to be: what's solved so far gives
-    /// (see [`expectation`]), unless it's solved once every variable that the
-    /// arguments held back, `raisable`, can't raise takes its least solution (see
-    /// [`Solver::raised`]). Such a variable, as a key's type an item's parameter
-    /// selects by, would otherwise wait on defaulting, though the arguments held
-    /// back can't change it.
+    /// (see [`expectation`]), unless that isn't solved and `least` is, what its
+    /// level's least solutions gave (see [`Flow::least_expectations`]).
     fn held_expectation(
         &self,
         rule: &mut Rule<'_, '_, '_>,
         held: Term,
-        raisable: &[Term],
+        least: Option<TypeId>,
     ) -> Option<Term> {
         let below = |actual, expected| self.below(actual, expected);
         let open = expectation(rule.solver, held, below, false);
         if open.is_some_and(|expected| rule.solver.reify(expected).is_ok()) {
             return open;
         }
-        let solved = {
-            let gas = Gas::default();
-            let mut fork = rule.solver.fork(&gas);
-            let raised = fork
-                .raised(raisable)
-                .unwrap_or_else(|_| fork.unresolved().collect());
-            default_where(&mut fork, |id| !raised.contains(&id), None);
-            expectation(&fork, held, below, false).and_then(|expected| fork.reify(expected).ok())
-        };
-        solved.map(|ty| rule.closed(ty)).or(open)
+        least.map(|ty| rule.closed(ty)).or(open)
+    }
+
+    /// What each argument held back at a level, `held`, is expected to be once
+    /// every variable that they can't raise takes its least solution (see
+    /// [`Solver::raised`]), for each whose expectation isn't solved as the level
+    /// starts. Such a variable, as a key's type an item's parameter selects by,
+    /// would otherwise wait on defaulting, though the arguments held back can't
+    /// change it. They're found once for the level, before any is released.
+    fn least_expectations(
+        &self,
+        rule: &mut Rule<'_, '_, '_>,
+        held: &[Term],
+    ) -> Vec<Option<TypeId>> {
+        let below = |actual, expected| self.below(actual, expected);
+        let solver = &*rule.solver;
+        let wanted: Vec<bool> = held
+            .iter()
+            .map(|&term| {
+                let open = expectation(solver, term, below, false);
+                !open.is_some_and(|expected| solver.reify(expected).is_ok())
+            })
+            .collect();
+        if !wanted.contains(&true) {
+            return vec![None; held.len()];
+        }
+        let gas = Gas::default();
+        let mut fork = rule.solver.fork(&gas);
+        let raised = fork
+            .raised(held)
+            .unwrap_or_else(|_| fork.unresolved().collect());
+        default_where(&mut fork, |id| !raised.contains(&id), None);
+        held.iter()
+            .zip(wanted)
+            .map(|(&term, wanted)| {
+                let expected = wanted.then(|| expectation(&fork, term, below, false))??;
+                fork.reify(expected).ok()
+            })
+            .collect()
     }
 
     /// Make the sub-rule of an argument held back that isn't released directly
