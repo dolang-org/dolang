@@ -1342,7 +1342,8 @@ impl<'t, 'u> Populate<'t, 'u> {
         let result = match case.result {
             Some(result) => self.site(group, result, Kind::Schema, 0),
             // The family applied to its own binders, which are a group outside the
-            // case's
+            // case's. A family without binders is the family itself.
+            None if outer.is_empty() => self.db.intern(Type::Decl(family)),
             None => {
                 let depth = usize::from(!inner.is_empty());
                 let args = outer
