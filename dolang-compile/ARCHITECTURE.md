@@ -596,6 +596,13 @@ case of a schema family that requires a key the schema lacks, or whose item
 telling it from the family's other cases is literals and the schema's is
 another (`Solver::admits_case`).
 
+An alternative whose judgment has closed since the judgment got its alternatives
+is probed instead of tried, where trials are strict, nothing is expected of the
+rule's result, and it isn't an overload's. It has nothing to infer, so a probe
+decides it as a trial would, but stops at its first contradiction, and its
+verdict is kept for the run. One that's proven is chosen at once, as a union
+whose terms are closed from the start has its members probed.
+
 A `do` block's result doesn't choose. A rule gives a block whose result is known
 a twin leaving its result to a variable (`Solver::blind`), and trials judge the
 twin in its place, so a result that doesn't fit is reported against the chosen
