@@ -11,7 +11,9 @@ use std::{collections::HashMap, sync::Arc};
 use dolang_compile::{Kind, NodeId, Unit};
 use tower_lsp_server::ls_types::Uri;
 
-/// A module a check read from source, or took as a typelib written of `unit`
+/// A module a check read from source, or took as a typelib written of `unit`,
+/// or a script it read from source
+#[derive(Clone)]
 pub(crate) struct Module {
     pub(crate) uri: Uri,
     pub(crate) unit: Arc<Unit<'static>>,
@@ -23,11 +25,19 @@ pub(crate) type Modules = HashMap<String, Module>;
 /// Where a lookup among a check's modules ended
 pub(crate) type Target<'m> = dolang_ide::Target<'m, &'m Module>;
 
-/// Finds a module's unit among `modules`, as the shared lookups take it
+/// Finds a module's unit among `modules`, or for `None`, the script `own`, as
+/// the shared lookups take it
 pub(crate) fn resolver<'m>(
     modules: &'m Modules,
-) -> impl Fn(&str) -> Option<(&'m Unit<'m>, &'m Module)> + 'm {
-    move |name| modules.get(name).map(|module| (&*module.unit, module))
+    own: Option<&'m Module>,
+) -> impl Fn(Option<&str>) -> Option<(&'m Unit<'m>, &'m Module)> + 'm {
+    move |name| {
+        let module = match name {
+            Some(name) => modules.get(name)?,
+            None => own?,
+        };
+        Some((&*module.unit, module))
+    }
 }
 
 /// A declaration other modules may name, by its module's name: an item the
@@ -77,10 +87,13 @@ impl Name {
         })
     }
 
-    /// What other modules name the declaration a lookup found.
+    /// What other modules name the declaration a lookup found.  A script's
+    /// own declarations have no name other modules use.
     pub(crate) fn of_target<M>(target: &dolang_ide::Target<'_, M>) -> Option<Self> {
         match target {
-            dolang_ide::Target::Source { unit, name, id, .. } => Self::of(unit, name, *id),
+            dolang_ide::Target::Source { unit, name, id, .. } => {
+                Self::of(unit, name.as_deref()?, *id)
+            }
             dolang_ide::Target::Bundled { module, item } => {
                 let (item, member) = match item.split_once('.') {
                     Some((class, member)) => (class.to_owned(), Some(member.to_owned())),
@@ -97,10 +110,11 @@ impl Name {
 
     /// Where the declaration is among `modules`.
     pub(crate) fn find<'m>(&self, modules: &'m Modules) -> Option<Target<'m>> {
-        let resolve = resolver(modules);
+        let resolve = resolver(modules, None);
+        let module = Some(&self.module[..]);
         match &self.member {
-            None => dolang_ide::item(resolve, &self.module, &self.item),
-            Some(name) => dolang_ide::member(resolve, &self.module, &self.item, name),
+            None => dolang_ide::item(resolve, module, &self.item),
+            Some(name) => dolang_ide::member(resolve, module, &self.item, name),
         }
     }
 }

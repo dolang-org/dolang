@@ -1,6 +1,6 @@
 //! What hover shows at a position, as data for the page to render.
 //!
-//! The playground's one unit is its own module, and every other is a bundled
+//! The playground's one unit is a script, and every other is a bundled
 //! typelib, so a declaration found in one is left as a key into the doc index
 //! the page loads. Signatures are returned in parts, since how one is laid out
 //! is up to the page.
@@ -12,8 +12,9 @@ use serde::Serialize;
 /// What a check concluded about the unit
 pub(crate) struct Checked {
     pub(crate) unit: UnitId,
-    /// The unit's module name in the check
-    pub(crate) name: String,
+    /// The unit's module name in the check, absent for a script, as the
+    /// source is
+    pub(crate) name: Option<String>,
     pub(crate) analysis: typeck::Analysis,
 }
 
@@ -23,12 +24,14 @@ impl Checked {
     pub(crate) fn ide<'a>(
         &'a self,
         unit: &'a Unit<'static>,
-    ) -> dolang_ide::Checked<'a, impl Fn(&str) -> Option<(&'a Unit<'a>, ())>> {
+    ) -> dolang_ide::Checked<'a, impl Fn(Option<&str>) -> Option<(&'a Unit<'a>, ())>> {
         dolang_ide::Checked {
             analysis: &self.analysis,
             unit: self.unit,
-            name: &self.name[..],
-            resolve: move |module: &str| (module == self.name).then_some((unit, ())),
+            name: self.name.as_deref(),
+            resolve: move |module: Option<&str>| {
+                (module == self.name.as_deref()).then_some((unit, ()))
+            },
         }
     }
 }
@@ -465,6 +468,26 @@ let f = twice";
         let at = last(source, "upper");
         let hover = checked(source).hover(at, at).unwrap();
         assert_eq!(bundled(&hover), [("std", "Str.upper", None)]);
+    }
+
+    #[wasm_bindgen_test]
+    fn own_declarations_are_named_bare() {
+        // The source is a script, which has no module to qualify them by
+        let source = "class Foo\n  pub def get self\n    1\nlet f = Foo()\nlet n = f.get()\n";
+        let analyzed = checked(source);
+        let at = last(source, "get");
+        let hover = analyzed.hover(at, at).unwrap();
+        let names: Vec<_> = (hover.types.iter())
+            .map(|line| line.name.as_deref())
+            .collect();
+        assert_eq!(names, [Some("Foo.get")]);
+        let [Declaration::Local { module, .. }] = &hover.declarations[..] else {
+            panic!("{:?}", hover.declarations)
+        };
+        assert_eq!(*module, None);
+        let at = last(source, "f.get");
+        let hover = analyzed.hover(at, at).unwrap();
+        assert_eq!(hover.types[0].ty, "Foo");
     }
 
     #[wasm_bindgen_test]

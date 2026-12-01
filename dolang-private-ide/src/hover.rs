@@ -16,9 +16,10 @@ pub struct Checked<'a, R> {
     pub analysis: &'a typeck::Analysis,
     /// The unit in the check
     pub unit: UnitId,
-    /// The unit's module name in the check
-    pub name: &'a str,
-    /// Finds a module's unit by name, as [`lookup::item`] takes it
+    /// The unit's module name in the check, absent for a script
+    pub name: Option<&'a str>,
+    /// Finds a module's unit by name, or the script's own for `None`, as
+    /// [`lookup::item`] takes it
     pub resolve: R,
 }
 
@@ -143,7 +144,7 @@ pub fn hover<'u, M, R, D>(
     mut render: impl FnMut(Declaration) -> Vec<D>,
 ) -> Option<Hover<D>>
 where
-    R: Fn(&str) -> Option<(&'u Unit<'u>, M)>,
+    R: Fn(Option<&str>) -> Option<(&'u Unit<'u>, M)>,
 {
     let reference = reference_at(unit, refs, at);
     let same = |a: Span, b: Span| a.start() == b.start() && unit.end(a) == unit.end(b);
@@ -180,7 +181,7 @@ where
     };
     // What a check found has its own docs, each union alternative's in turn;
     // any other reference's are its declaration's
-    let own = checked.map(|checked| checked.name);
+    let own = checked.and_then(|checked| checked.name);
     let found: Vec<Vec<D>> = targets
         .iter()
         .map(|target| {
@@ -233,7 +234,8 @@ fn type_lines(node: typeck::Node<'_>, named: Option<&str>) -> Option<Vec<TypeLin
             overload: None,
         }]);
     }
-    // A member by the class declaring it, as `m.Box.item`; a union receiver's
+    // A member by the class declaring it, as `m.Box.item`, or `Box.item` in a
+    // script; a union receiver's
     // reach one in each alternative's class
     let members: Vec<_> = node
         .judgments()
@@ -241,15 +243,21 @@ fn type_lines(node: typeck::Node<'_>, named: Option<&str>) -> Option<Vec<TypeLin
         .filter_map(|judged| {
             let name = judged.name()?;
             Some(match judged.declaration() {
-                Some(class) => format!("{}.{}.{name}", class.module(), class.name()),
+                Some(class) => match class.module() {
+                    Some(module) => format!("{module}.{}.{name}", class.name()),
+                    None => format!("{}.{name}", class.name()),
+                },
                 None => name.to_owned(),
             })
         })
         .collect();
-    // An item by the module exporting it, as `m.f`
+    // An item by the module exporting it, as `m.f`, or a script's own as `f`
     let item = find(Role::Item)
         .and_then(|judged| judged.declaration())
-        .map(|item| format!("{}.{}", item.module(), item.name()));
+        .map(|item| match item.module() {
+            Some(module) => format!("{module}.{}", item.name()),
+            None => item.name().to_owned(),
+        });
     let member = (!members.is_empty()).then(|| members.join(" | ")).or(item);
     let callees: Vec<_> = node
         .judgments()
@@ -286,18 +294,18 @@ pub fn targets<'u, M, R>(
     reference: Option<NodeId>,
 ) -> (Vec<Target<'u, M>>, Option<u32>)
 where
-    R: Fn(&str) -> Option<(&'u Unit<'u>, M)>,
+    R: Fn(Option<&str>) -> Option<(&'u Unit<'u>, M)>,
 {
     let resolve = &checked.resolve;
     let chosen = node.and_then(unit::chosen);
     let found = match reference {
         Some(id) => {
             let root = |module: &str| {
-                let (unit, found) = resolve(module)?;
+                let (unit, found) = resolve(Some(module))?;
                 Some(Target::Source {
                     unit,
                     module: found,
-                    name: module.to_owned(),
+                    name: Some(module.to_owned()),
                     id: unit.root()?,
                 })
             };
@@ -305,14 +313,16 @@ where
                 Some(Kind::ImportModule { module, .. }) => root(unit.text(module)),
                 Some(Kind::PreludeModule { module, .. }) => root(module),
                 Some(Kind::ImportItem { module, item, .. }) => {
-                    lookup::item(resolve, unit.text(module), unit.text(item))
+                    lookup::item(resolve, Some(unit.text(module)), unit.text(item))
                 }
-                Some(Kind::PreludeItem { module, item, .. }) => lookup::item(resolve, module, item),
+                Some(Kind::PreludeItem { module, item, .. }) => {
+                    lookup::item(resolve, Some(module), item)
+                }
                 Some(Kind::Function { .. }) if chosen.is_some() => {
                     resolve(checked.name).map(|(unit, found)| Target::Source {
                         unit,
                         module: found,
-                        name: checked.name.to_owned(),
+                        name: checked.name.map(str::to_owned),
                         id,
                     })
                 }
@@ -332,7 +342,7 @@ where
 /// What the analysis `node` names: the members a member use reached, or else
 /// the item a path through a module names, or the declaration a type names
 pub fn node_targets<'u, M>(
-    resolve: impl Fn(&str) -> Option<(&'u Unit<'u>, M)>,
+    resolve: impl Fn(Option<&str>) -> Option<(&'u Unit<'u>, M)>,
     node: typeck::Node<'_>,
 ) -> Vec<Target<'u, M>> {
     let members: Vec<_> = node
@@ -367,7 +377,9 @@ pub fn describe<M>(
             unit, ref name, id, ..
         } => {
             // A module is documented by the comment opening its source
-            if unit.root() == Some(id) {
+            if let Some(name) = name
+                && unit.root() == Some(id)
+            {
                 let doc = unit.node(id).and_then(|node| node.doc());
                 return vec![Declaration::Module {
                     name: name.clone(),
@@ -376,7 +388,7 @@ pub fn describe<M>(
                         .unwrap_or_default(),
                 }];
             }
-            let module = Some(&name[..]).filter(|&name| Some(name) != own);
+            let module = name.as_deref().filter(|&name| Some(name) != own);
             overloaded(unit, id, chosen, module)
         }
         Target::Bundled {

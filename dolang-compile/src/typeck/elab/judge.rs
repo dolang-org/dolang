@@ -126,26 +126,30 @@ impl Tables<'_> {
         entries
     }
 
-    /// Where a declaration is: its unit's module name, and its name in the
-    /// module, qualified by the declarations it is nested in. `None` for a
-    /// database declaration of a signature.
-    pub(crate) fn place(&self, id: DeclId) -> Option<(String, String)> {
+    /// Where a declaration is: its unit's module name, absent for a script, and
+    /// its name in the unit, qualified by the declarations it is nested in.
+    /// `None` for a database declaration of a signature.
+    pub(crate) fn place(&self, id: DeclId) -> Option<(Option<String>, String)> {
         let unit = self.try_decl(id)?.unit;
         let module = self.unit_name(unit);
         let mut name = self.qualified(id);
-        name.drain(..=module.len());
-        Some((module, name))
+        if let Some(module) = module {
+            name.drain(..=module.len());
+        }
+        Some((module.map(str::to_owned), name))
     }
 
-    /// A declaration's name, qualified by its unit and the declarations it is
-    /// nested in
+    /// A declaration's name, qualified by its module, if it is in one, and the
+    /// declarations it is nested in
     pub(crate) fn qualified(&self, id: DeclId) -> String {
         let decl = self.decl(id);
         let mut name = match decl.outer {
-            Some((outer, _)) => self.qualified(outer),
-            None => self.unit_name(decl.unit),
+            Some((outer, _)) => self.qualified(outer) + ".",
+            None => match self.unit_name(decl.unit) {
+                Some(module) => format!("{module}."),
+                None => String::new(),
+            },
         };
-        name.push('.');
         match decl.name {
             Some(spelled) => name.push_str(self.name(decl.unit, spelled)),
             None => name.push_str("<closure>"),
@@ -163,9 +167,9 @@ impl Tables<'_> {
         }
     }
 
-    /// A module's name, or a script's file stem
-    fn unit_name(&self, unit: UnitId) -> String {
-        self.info(unit).name()
+    /// A module's name, absent for a script
+    fn unit_name(&self, unit: UnitId) -> Option<&str> {
+        self.info(unit).module
     }
 
     /// A closed type

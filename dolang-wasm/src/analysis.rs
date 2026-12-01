@@ -282,7 +282,7 @@ impl Analyzed {
                     result.push(convert(offsets, unit, diag, foreign));
                 }
             }
-            let name = check.name(id);
+            let name = check.name(id).map(str::to_owned);
             let checked = check.into_analysis().map(|analysis| Checked {
                 unit: id,
                 name,
@@ -344,7 +344,7 @@ fn foreign(check: &typeck::Checked, id: UnitId, span: &SourceSpan) -> Option<Pla
     let unit = span.unit().filter(|&unit| unit != id)?;
     let start = span.span().start();
     Some(Place::Elsewhere {
-        module: check.name(unit),
+        module: check.name(unit)?.to_owned(),
         line: start.line_number(),
         column: start.column_number(),
     })

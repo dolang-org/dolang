@@ -2,7 +2,9 @@
 //!
 //! A caller resolves a module's name to its unit, with what it keeps of the
 //! module as `M`, or to nothing when it has no source, which leaves the
-//! module's items as bundled ones that it documents some other way.
+//! module's items as bundled ones that it documents some other way. `None`
+//! names the checked script itself, which has no module name; only the script
+//! reaches its own declarations.
 use dolang_compile::{Kind, NodeId, Unit};
 
 use crate::unit::is_overload;
@@ -16,8 +18,8 @@ pub enum Target<'u, M> {
     Source {
         unit: &'u Unit<'u>,
         module: M,
-        /// The module's name
-        name: String,
+        /// The module's name, absent for a script
+        name: Option<String>,
         id: NodeId,
     },
     /// An item of a module with no unit, by module and name: `item` empty
@@ -26,17 +28,20 @@ pub enum Target<'u, M> {
 }
 
 /// The item `module` exports as `name`, following re-exports, among the
-/// modules `resolve` finds. An overloaded function is found as its
-/// implementation.
+/// modules `resolve` finds, or the script's own top-level declaration `name`
+/// for `None`. An overloaded function is found as its implementation.
 pub fn item<'u, M>(
-    resolve: impl Fn(&str) -> Option<(&'u Unit<'u>, M)>,
-    module: &str,
+    resolve: impl Fn(Option<&str>) -> Option<(&'u Unit<'u>, M)>,
+    module: Option<&str>,
     name: &str,
 ) -> Option<Target<'u, M>> {
-    let (mut module, mut name) = (module.to_owned(), name.to_owned());
+    let (mut module, mut name) = (module.map(str::to_owned), name.to_owned());
     for _ in 0..MAX_HOPS {
-        let Some((unit, found)) = resolve(&module) else {
-            return Some(Target::Bundled { module, item: name });
+        let Some((unit, found)) = resolve(module.as_deref()) else {
+            return Some(Target::Bundled {
+                module: module?,
+                item: name,
+            });
         };
         let named = |span: &_| unit.text(*span) == name;
         let mut signature = None;
@@ -97,23 +102,25 @@ pub fn item<'u, M>(
             });
         }
         let (next, item) = reexport?;
-        (module, name) = (unit.text(next).to_owned(), unit.text(item).to_owned());
+        module = Some(unit.text(next).to_owned());
+        name = unit.text(item).to_owned();
     }
     None
 }
 
 /// The member `name` of the class `module` declares as `class`, among the
-/// modules `resolve` finds. A special method's name keeps its parentheses,
-/// and an overloaded method is found as its implementation.
+/// modules `resolve` finds, or of the script's own class for `None`. A
+/// special method's name keeps its parentheses, and an overloaded method is
+/// found as its implementation.
 pub fn member<'u, M>(
-    resolve: impl Fn(&str) -> Option<(&'u Unit<'u>, M)>,
-    module: &str,
+    resolve: impl Fn(Option<&str>) -> Option<(&'u Unit<'u>, M)>,
+    module: Option<&str>,
     class: &str,
     name: &str,
 ) -> Option<Target<'u, M>> {
     let Some((unit, found)) = resolve(module) else {
         return Some(Target::Bundled {
-            module: module.to_owned(),
+            module: module?.to_owned(),
             item: format!("{class}.{name}"),
         });
     };
@@ -139,7 +146,7 @@ pub fn member<'u, M>(
     Some(Target::Source {
         unit,
         module: found,
-        name: module.to_owned(),
+        name: module.map(str::to_owned),
         id,
     })
 }
@@ -171,8 +178,8 @@ mod tests {
     /// Finds a module's unit among `modules`, by name
     fn resolver<'m>(
         modules: &'m HashMap<String, Unit<'static>>,
-    ) -> impl Fn(&str) -> Option<(&'m Unit<'m>, ())> + 'm {
-        move |name| modules.get(name).map(|unit| (unit, ()))
+    ) -> impl Fn(Option<&str>) -> Option<(&'m Unit<'m>, ())> + 'm {
+        move |name| modules.get(name?).map(|unit| (unit, ()))
     }
 
     /// The module and the name a lookup found
@@ -181,10 +188,10 @@ mod tests {
         module: &str,
         name: &str,
     ) -> Option<(String, String)> {
-        match item(resolver(modules), module, name)? {
+        match item(resolver(modules), Some(module), name)? {
             Target::Source { unit, name, id, .. } => {
                 let span = unit.node(id)?.definition()?;
-                Some((name, unit.text(span).to_owned()))
+                Some((name?, unit.text(span).to_owned()))
             }
             Target::Bundled { module, item } => Some((module, item)),
         }
@@ -211,7 +218,7 @@ mod tests {
             "a",
             "@def f x @ Int -> Int\n@def f x @ Str -> Str\npub def f x\n  x\n",
         )]);
-        let Some(Target::Source { unit, id, .. }) = item(resolver(&modules), "a", "f") else {
+        let Some(Target::Source { unit, id, .. }) = item(resolver(&modules), Some("a"), "f") else {
             panic!("expected a source declaration");
         };
         let node = unit.node(id).unwrap();
@@ -250,7 +257,7 @@ mod tests {
         };
         let id = chosen.map_or(id, |index| overload(unit, id, index));
         let span = unit.node(id)?.definition()?;
-        Some((name, span.start().line_number()))
+        Some((name?, span.start().line_number()))
     }
 
     #[test]
@@ -268,7 +275,7 @@ class A
     x
 ",
         )]);
-        let at = |name, chosen| line(member(resolver(&modules), "a", "A", name), chosen);
+        let at = |name, chosen| line(member(resolver(&modules), Some("a"), "A", name), chosen);
         let pair = |line| Some(("a".to_owned(), line));
         assert_eq!(at("x", None), pair(2));
         // A special method keeps its parentheses
@@ -278,11 +285,11 @@ class A
         assert_eq!(at("get", None), pair(7));
         assert_eq!(at("get", Some(1)), pair(6));
         assert_eq!(at("get", Some(2)), pair(7));
-        let missing = member(resolver(&modules), "a", "B", "x");
+        let missing = member(resolver(&modules), Some("a"), "B", "x");
         assert_eq!(line(missing, None), None);
         // A class with no source is bundled
         let Some(Target::Bundled { module, item }) =
-            member(resolver(&modules), "std", "Str", "len")
+            member(resolver(&modules), Some("std"), "Str", "len")
         else {
             panic!("expected a bundled member");
         };
@@ -299,7 +306,7 @@ class A
   pub def area self x -> Int
 ",
         )]);
-        let at = |chosen| line(member(resolver(&modules), "a", "P", "area"), chosen);
+        let at = |chosen| line(member(resolver(&modules), Some("a"), "P", "area"), chosen);
         // A protocol's own member is written without `@`
         assert_eq!(at(None), Some(("a".to_owned(), 3)));
         assert_eq!(at(Some(0)), Some(("a".to_owned(), 2)));
