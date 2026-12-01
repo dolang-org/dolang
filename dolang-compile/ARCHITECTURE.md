@@ -1133,8 +1133,9 @@ The rules are:
   values of their class: `:SMALL:` rules out a schema expecting `:NAMED:`, while
   `"two"` doesn't rule out one expecting `Int`, and is reported against it. What
   its other values are inferred to be doesn't choose, and with none or several
-  fitting it's unchosen. A sub-rule is made once, bounded by its expectation
-  through seed roots (`Solver::seed`).
+  fitting it's unchosen. What a closed expectation's members give is kept for
+  the run (`Flow::fresh_candidates`). A sub-rule is made once, bounded by its
+  expectation through seed roots (`Solver::seed`).
   The checks it makes don't report what derives from its seeds, which the
   argument reports itself, and a diagnostic shows a value apart from the
   bounds its seeds impose (`Solver::seeded`). What the call is expected to

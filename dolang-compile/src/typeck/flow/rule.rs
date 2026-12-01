@@ -4008,6 +4008,10 @@ impl<'a> Flow<'a, '_> {
         kind: Kind,
         expected: TypeId,
     ) -> Vec<(TypeId, TypeId)> {
+        let key = (class, kind, expected);
+        if let Some(candidates) = self.candidates.borrow().get(&key) {
+            return candidates.clone();
+        }
         let argument = |expected: TypeId| {
             if let Type::Unknown(_) = self.db.ty(expected) {
                 return None;
@@ -4037,7 +4041,7 @@ impl<'a> Flow<'a, '_> {
                 arguments.push(argument);
             }
         }
-        arguments
+        let candidates: Vec<_> = arguments
             .into_iter()
             .map(|argument| {
                 let applied = self.db.intern(Type::Apply {
@@ -4047,7 +4051,9 @@ impl<'a> Flow<'a, '_> {
                 });
                 (applied, argument)
             })
-            .collect()
+            .collect();
+        self.candidates.borrow_mut().insert(key, candidates.clone());
+        candidates
     }
 
     /// The one candidate of [`Flow::fresh_candidates`], if there's exactly one

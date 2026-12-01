@@ -130,6 +130,7 @@ impl Flow<'_, '_> {
                 .sig_decl(key)
                 .expect("every signature is declared");
             if !self.scope.iter().any(|(decl, _)| *decl == owner) {
+                self.candidates.get_mut().clear();
                 self.scope
                     .push((owner, self.tables.group_rigids(self.db, key)));
             }

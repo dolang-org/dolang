@@ -105,6 +105,7 @@ use dolang_util::sort::SortDyn;
 
 use crate::diag::INVALID_SPAN;
 use std::{
+    cell::RefCell,
     collections::{BTreeSet, VecDeque},
     mem,
     sync::{Arc, Mutex},
@@ -648,6 +649,10 @@ struct At {
     func: FuncId,
 }
 
+/// What a fresh collection can be, as a type and its argument, by its class,
+/// the argument's kind and what's expected of it
+type Candidates = FxHashMap<(DeclId, Kind, TypeId), Vec<(TypeId, TypeId)>>;
+
 struct Flow<'a, 'u> {
     ir: &'a Ir,
     layout: &'a Layout,
@@ -656,6 +661,9 @@ struct Flow<'a, 'u> {
     /// The verdicts of probes every solver for the run shares (see
     /// [`Solver::share`])
     verdicts: &'a Verdicts,
+    /// What a fresh collection of a class can be to be an expected type (see
+    /// [`Flow::fresh_candidates`]), which holds while the run's rigids do
+    candidates: RefCell<Candidates>,
     tables: &'a Tables<'u>,
     unit: UnitId,
     /// By function, its declared type under its rigids, if it's a function type;
@@ -781,6 +789,7 @@ impl<'a, 'u> Flow<'a, 'u> {
             run,
             db,
             verdicts,
+            candidates: RefCell::default(),
             tables,
             unit: layout.unit,
             declared: declared.into(),
