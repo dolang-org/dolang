@@ -17,20 +17,6 @@ doctest = false
 workspace = true
 
 
-[build-dependencies.dolang]
-workspace = true
-
-
-# The native shell's prelude for compiling `lib/`, with `native`.
-[build-dependencies.dolang-ext-shell]
-workspace = true
-optional = true
-
-
-[build-dependencies.wax]
-workspace = true
-
-
 # Each optional extension's feature bundles its stub's typelib and the
 # libraries that need it; see the table in build.rs. Extensions every consumer
 # links have no feature, and those only the native shell links are bundled
@@ -58,9 +44,9 @@ xml = []
 yaml = []
 # The `test` module's stub for the playground, which provides `test` natively.
 wasm = []
-# Compile `lib/` under the native shell's prelude. The playground leaves it
-# off, so its build doesn't compile the shell extension for the host.
-native = ["dep:dolang-ext-shell"]
+# Compile `lib/` under the native shell's prelude. The playground selects no
+# library module.
+native = []
 
 [dependencies.dolang]
 workspace = true

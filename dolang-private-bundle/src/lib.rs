@@ -2,13 +2,33 @@
 
 use std::{collections::BTreeMap, fs, io::Write, path::Path, path::PathBuf};
 
+pub use dolang_compile::Config;
 use dolang_compile::{
-    Config, Mode,
+    Mode,
     diag::{Severity, Thresholds},
     typeck,
 };
 
 mod render;
+
+/// The native shell's prelude, as its extensions apply it: `term`'s, then
+/// `shell`'s and `proc`'s (`configure_compiler` in `dolang-ext-term`'s
+/// `term.rs` and `dolang-ext-shell`'s `shell.rs` and `proc.rs`). Build scripts
+/// repeat it here rather than link the shell for the host; keep them in step.
+pub fn shell_prelude(config: &mut Config<'_>) {
+    config
+        .prelude()
+        .import_items("term")
+        .items(["echo", "print"])
+        .commit()
+        .import_module("shell")
+        .import_items("shell")
+        .items(["exit", "env", "cd", "sub"])
+        .commit()
+        .import_items("proc")
+        .items(["run"])
+        .commit();
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum CompileMode {

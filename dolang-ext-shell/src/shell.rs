@@ -926,6 +926,7 @@ impl<'v> Object<'v> for Capture {
     }
 }
 
+// `dolang_private_bundle::shell_prelude` repeats this for the build scripts.
 pub(crate) fn configure_compiler<'a>(config: &mut Config<'a>) {
     config
         .prelude()

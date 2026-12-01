@@ -492,7 +492,7 @@ version = "0.61"
 
 
 # Build scripts and proc macros use `build-override`, which defaults to
-# `opt-level = 0`. Bundling build scripts link the core crates, so matching the
+# `opt-level = 0`. Bundling build scripts link the compiler, so matching the
 # profile's level lets Cargo build them once instead of twice.
 [profile.release.build-override]
 opt-level = 3
@@ -505,6 +505,15 @@ strip = true
 lto = "thin"
 incremental = false
 panic = "abort"
+
+
+# Build scripts and their dependencies can't take LTO or `panic`, so under
+# dist nothing they use is shared with the binary. Build them as cheaply as
+# possible; bench and wasm inherit this.
+[profile.dist.build-override]
+opt-level = 0
+debug = false
+codegen-units = 256
 
 
 # The playground's Wasm module, where download size matters more than raw
@@ -527,5 +536,6 @@ debug = "line-tables-only"
 
 [profile.bench]
 inherits = "dist"
-debug = true
+# Enough for `perf report --no-inline` over `--call-graph lbr`.
+debug = "line-tables-only"
 strip = false

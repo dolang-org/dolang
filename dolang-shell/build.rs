@@ -1,16 +1,6 @@
-extern crate dolang_ext_shell;
-
 use std::{env, path::Path};
 
-use dolang::{compile::Config, extension::CompilerExt};
-use dolang_private_bundle::{Bundle, CompileMode, NameMode, Root};
-
-/// The entrypoints run under the shell's prelude.
-fn configure(config: &mut Config<'_>) {
-    for ext in config.extensions() {
-        ext.apply(config).unwrap();
-    }
-}
+use dolang_private_bundle::{Bundle, CompileMode, NameMode, Root, shell_prelude};
 
 fn main() {
     let manifest_dir = env::var_os("CARGO_MANIFEST_DIR").unwrap();
@@ -20,7 +10,8 @@ fn main() {
         roots: &[Root {
             dir: &Path::new(&manifest_dir).join("entrypoint"),
             virtual_root: "<entrypoint>",
-            configure,
+            // The entrypoints run under the shell's prelude.
+            configure: shell_prelude,
             bytecode: true,
             select: &|_| true,
         }],

@@ -21,11 +21,22 @@ workspace = true
 workspace = true
 
 
-# Build scripts that bundle libraries link the core crates. Cargo resolves
+# Build scripts that bundle libraries link the compiler. Cargo resolves
 # build-dependency features separately, so when a shared dependency's
-# features differ from the shell's, the core crates are built twice. The
-# dependencies below are unused; they enable on the build-script side what
-# the shell's extensions enable (HTTP, regex, the REPL, the terminal).
+# features differ from the shell's, it is built twice. The dependencies below
+# are unused; they enable on the build-script side what the shell enables.
+[dependencies.anstyle]
+workspace = true
+
+[dependencies.bitflags]
+workspace = true
+features = ["serde"]
+
+[dependencies.either]
+version = "1"
+default-features = false
+features = ["use_std"]
+
 [dependencies.fastrand]
 version = "2"
 default-features = false
@@ -34,26 +45,32 @@ features = ["alloc", "std"]
 [dependencies.futures-channel]
 version = "0.3"
 
+[dependencies.futures-core]
+version = "0.3"
+
+[dependencies.futures-io]
+version = "0.3"
+
+[dependencies.futures-sink]
+version = "0.3"
+
 [dependencies.regex]
 workspace = true
+
+[dependencies.regex-automata]
+version = "0.4"
+default-features = false
+features = ["dfa-search"]
 
 [dependencies.slab]
 version = "0.4"
 
-[dependencies.time]
-version = "0.3"
-features = ["macros"]
-
-[dependencies.tokio-util]
-version = "0.7"
-features = ["codec", "io"]
-
-[target.'cfg(unix)'.dependencies.mio]
-version = "1"
-
-[target.'cfg(unix)'.dependencies.nix]
+[dependencies.thiserror]
 workspace = true
-features = ["poll"]
+
+[target.'cfg(unix)'.dependencies.libc]
+workspace = true
+features = ["extra_traits"]
 
 [features]
 debug = ["dolang-compile/debug"]

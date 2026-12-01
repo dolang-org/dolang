@@ -1468,6 +1468,7 @@ pub(crate) fn style_keys<'v>(builder: &mut Builder<'v>) -> StyleKeys<'v> {
     }
 }
 
+// `dolang_private_bundle::shell_prelude` repeats this for the build scripts.
 pub(crate) fn configure_compiler(config: &mut Config<'_>) {
     config
         .prelude()

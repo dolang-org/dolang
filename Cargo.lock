@@ -1168,15 +1168,20 @@ name = "dolang-private-bundle"
 version = "0.1.1"
 dependencies = [
  "annotate-snippets",
+ "anstyle",
+ "bitflags",
  "dolang-compile",
+ "either",
  "fastrand",
  "futures-channel",
- "mio",
- "nix",
+ "futures-core",
+ "futures-io",
+ "futures-sink",
+ "libc",
  "regex",
+ "regex-automata",
  "slab",
- "time",
- "tokio-util",
+ "thiserror",
 ]
 
 [[package]]
@@ -1265,7 +1270,6 @@ dependencies = [
  "dolang-ext-progress",
  "dolang-ext-rand",
  "dolang-ext-regex",
- "dolang-ext-shell",
  "dolang-ext-sqlite",
  "dolang-ext-tar",
  "dolang-ext-toml",
@@ -1305,9 +1309,7 @@ name = "dolang-shell-modules"
 version = "0.1.1"
 dependencies = [
  "dolang",
- "dolang-ext-shell",
  "dolang-private-bundle",
- "wax",
 ]
 
 [[package]]
