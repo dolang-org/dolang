@@ -15,7 +15,9 @@
 //! A judgment may be tried against a selection in place of what it relates to,
 //! as a call's overloads are tried against what its arguments alone say: its
 //! choice is then related to the whole. When every alternative is rejected,
-//! what each trial found is kept, to say why (see [`Solver::rejections`]).
+//! what each trial found is kept, to say why (see [`Solver::rejections`]). An
+//! alternative that its shape alone rules out is tried only for that (see
+//! [`Solver::admits_shape`] and [`Solver::admits_case`]).
 //!
 //! Trials run when solving is quiescent, before any scope is settled, so a fork
 //! never holds a judgment half processed. They judge one obligation at a time, in
@@ -430,8 +432,12 @@ impl<'db> Solver<'db> {
         let owned = selections.is_some();
         // An overload whose parameters can't take the call's keys or count is
         // tried only to say why, if none takes it
+        // So is a case that what tells it from its family's others rules out
         let (shaped, misshapen): (Vec<usize>, Vec<usize>) =
-            (0..judgments.len()).partition(|&index| !owned || self.admits_shape(judgments[index]));
+            (0..judgments.len()).partition(|&index| {
+                (!owned || self.admits_shape(judgments[index]))
+                    && self.admits_case(judgments[index])
+            });
         let passes = [shaped, misshapen];
         // Trials are strict. A lenient solver tries again leniently if they
         // reject every alternative, and chooses the one that leaves possible,
@@ -680,6 +686,87 @@ impl<'db> Solver<'db> {
         (domain || keys.is_empty())
             && positional >= required
             && most.is_none_or(|most| positional <= most)
+    }
+
+    /// Whether a schema may fit a case of a family by what's read of both
+    /// without solving. It can't where an item the case writes that tells it from
+    /// the family's other cases (see [`Case::discriminants`]) is literals, and
+    /// the schema's item of that key is another literal. Its trial would reject
+    /// it by that item (see [`Solver::discriminates`]). Anything it can't read
+    /// may fit.
+    fn admits_case(&self, relation: Relation) -> bool {
+        let Relation::Case {
+            actual,
+            expected,
+            index,
+            fill: Fill::Arguments | Fill::Contents,
+        } = relation
+        else {
+            return true;
+        };
+        let Ok(Head::Nominal(family)) = self.head(expected) else {
+            return true;
+        };
+        let case = &self.db.declaration(family.declaration).cases[index];
+        let mut body = case.body;
+        if let Type::Quantified { body: inner, .. } = self.db.ty(body) {
+            body = *inner;
+        }
+        let Type::Schema(wanted) = self.db.ty(body) else {
+            return true;
+        };
+        let Ok(Term::View(view)) = self.resolve(actual) else {
+            return true;
+        };
+        let Type::Schema(given) = self.db.ty(view.ty) else {
+            return true;
+        };
+        // The schema's required items of a literal key whose value is a literal
+        let mut literals = Vec::new();
+        for item in given.iter() {
+            let &Element::Keyed { key, value } = &item.element else {
+                continue;
+            };
+            if item.multiplicity != Multiplicity::Required {
+                continue;
+            }
+            let Ok(Some(key)) = self.literal_type(view.child(key)) else {
+                continue;
+            };
+            // A literal term's type relates as its regular twin does
+            if let Ok(value) = self.reify(view.child(value))
+                && self.db.literal(value).is_some()
+            {
+                literals.push((key, self.db.regular(value)));
+            }
+        }
+        let keyed = |item: &SchemaItem| match item.element {
+            Element::Keyed { key, value } => Some((key, value)),
+            _ => None,
+        };
+        // Whether a type is literals, none of them `literal`
+        let excludes = |ty: TypeId, literal: TypeId| match self.db.ty(ty) {
+            Type::Literal(_) => ty != literal,
+            Type::Union(members) => members.iter().all(|member| match *member {
+                UnionMember::Type(member) => {
+                    matches!(self.db.ty(member), Type::Literal(_)) && member != literal
+                }
+                _ => false,
+            }),
+            _ => false,
+        };
+        !wanted.iter().filter_map(keyed).any(|(key, value)| {
+            // A key written once has one item to land on
+            let once = wanted
+                .iter()
+                .filter_map(keyed)
+                .filter(|&(other, _)| other == key);
+            case.discriminants.binary_search(&value).is_ok()
+                && once.count() == 1
+                && literals
+                    .iter()
+                    .any(|&(given, literal)| given == key && excludes(value, literal))
+        })
     }
 
     /// Solve `relation` on a solver nested in this one, whose work is charged to

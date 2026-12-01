@@ -589,6 +589,12 @@ possible kept (`Solver::possible`). Anywhere else an overloaded function is its
 implementation, and dynamic without one; what's below it is below each of its
 signatures.
 
+An alternative that what's read of it without solving rules out is set aside,
+and tried only when no other is possible, to say why. That's an overload whose
+parameters can't take a call's keys or count (`Solver::admits_shape`), and a
+case of a schema family whose item telling it from the family's other cases is
+literals and the schema's is another (`Solver::admits_case`).
+
 A `do` block's result doesn't choose. A rule gives a block whose result is known
 a twin leaving its result to a variable (`Solver::blind`), and trials judge the
 twin in its place, so a result that doesn't fit is reported against the chosen
