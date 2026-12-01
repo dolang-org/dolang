@@ -3,7 +3,7 @@ use super::*;
 /// Whether any obligation's current premises include `step`
 fn uses(s: &Solver<'_>, step: &Step) -> bool {
     (0..s.obligation_count()).any(|id| {
-        s.progress(ObligationId(id))
+        s.progress(ObligationId::new(id))
             .active
             .borrow()
             .iter()
@@ -196,16 +196,16 @@ fn quantified_actuals_are_instantiated_inside_the_skolems_scope() {
     let outcome = s.solve().remove(0);
     assert!(contradiction(&outcome, Contradiction::UnrelatedNominals));
     assert_eq!((s.skolem_count(), s.variable_count()), (1, 1));
-    let scope = s.skolem(SkolemId(0)).scope;
-    assert_ne!(scope, ScopeId(0));
-    assert_eq!(s.variable(InferVarId(0)).scope, scope);
+    let scope = s.skolem(SkolemId::new(0)).scope;
+    assert_ne!(scope, ScopeId::new(0));
+    assert_eq!(s.variable(InferVarId::new(0)).scope, scope);
     // `A` takes `T` from below
     let lower: Vec<_> = s
-        .bounds(InferVarId(0))
+        .bounds(InferVarId::new(0))
         .lower()
         .map(|term| s.resolve(term).unwrap())
         .collect();
-    assert_eq!(lower, [Term::Skolem(SkolemId(0))]);
+    assert_eq!(lower, [Term::Skolem(SkolemId::new(0))]);
 }
 
 #[test]
@@ -256,7 +256,10 @@ fn skolems_never_leave_their_judgment() {
         Provenance::default(),
     );
     assert_eq!(s.solve()[0].status, Status::Proven);
-    assert_eq!(s.reify(Term::Skolem(SkolemId(0))), Err(Residual::Escape));
+    assert_eq!(
+        s.reify(Term::Skolem(SkolemId::new(0))),
+        Err(Residual::Escape)
+    );
 }
 
 #[test]
@@ -317,9 +320,12 @@ fn quantified_types_subsume_through_instantiation() {
         assert_eq!(s.solve()[0].status, Status::Proven, "{expected:?}");
         // `A` took `T`, which has no canonical form
         if s.variable_count() > 0 {
-            assert!(s.assignment(InferVarId(0)).is_some());
-            assert_eq!(s.solution(InferVarId(0)), None);
-            assert_eq!(s.reify(Term::Infer(InferVarId(0))), Err(Residual::Escape));
+            assert!(s.assignment(InferVarId::new(0)).is_some());
+            assert_eq!(s.solution(InferVarId::new(0)), None);
+            assert_eq!(
+                s.reify(Term::Infer(InferVarId::new(0))),
+                Err(Residual::Escape)
+            );
         }
     }
     // `A` must be `T`, which isn't `Int`
@@ -423,7 +429,7 @@ fn nested_quantifiers_nest_their_scopes() {
     s.constrain(s.closed(actual), s.closed(expected), Provenance::default());
     assert_eq!(s.solve()[0].status, Status::Proven);
     let depths: Vec<_> = (0..s.skolem_count())
-        .map(|i| s.extent(s.skolem(SkolemId(i)).scope).depth)
+        .map(|i| s.extent(s.skolem(SkolemId::new(i)).scope).depth)
         .collect();
     assert_eq!(depths, [1, 2]);
     let outcome = check(&db, actual, wrong);

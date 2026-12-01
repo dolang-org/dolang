@@ -121,13 +121,13 @@ fn an_ambiguity_waits_for_later_bounds() {
     let (x, r) = (s.infer(), s.infer());
     let e = s.environment(s.empty_environment(), vec![x, r]);
     let root = s.constrain(s.closed(set), s.view(call, e), Provenance::default());
-    let outcome = s.solve().remove(root.0);
+    let outcome = s.solve().remove(root.index());
     assert!(has(&outcome, Residual::Ambiguous.into()));
     assert_eq!(s.possible(outcome.diagnostics[0].path[0]), vec![0, 1]);
     s.constrain(s.closed(b), x, Provenance::default());
-    assert!(!has(&s.solve()[root.0], Residual::Ambiguous.into()));
+    assert!(!has(&s.solve()[root.index()], Residual::Ambiguous.into()));
     assert!(s.same(lower(&s, r)[0], s.closed(b)).unwrap());
-    assert_eq!(default_all(&mut s)[root.0].status, Status::Proven);
+    assert_eq!(default_all(&mut s)[root.index()].status, Status::Proven);
 }
 
 /// Anywhere but on the left of a function type, an overloaded function is its
@@ -151,7 +151,7 @@ fn elsewhere_an_overloaded_function_is_its_implementation() {
         s.constrain(s.closed(fa), s.closed(unimplemented), Provenance::default()),
     ];
     let solved = s.solve();
-    let status = |index: usize| solved[outcomes[index].0].status;
+    let status = |index: usize| solved[outcomes[index].index()].status;
     assert_eq!(status(0), Status::Proven);
     assert_eq!(status(1), Status::Contradicted);
     assert_eq!(status(2), Status::Proven);

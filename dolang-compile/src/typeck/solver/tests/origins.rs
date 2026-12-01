@@ -190,7 +190,7 @@ fn an_assignment_takes_where_its_variable_stands() {
     let outcomes = s.solve();
     // The variable's upper bound reaches `1 | 2 <: 1` only through its
     // assignment, below what checks it
-    let leaves = leaves(&s, &outcomes[held.0]);
+    let leaves = leaves(&s, &outcomes[held.index()]);
     let (_, origins) = leaves
         .iter()
         .find(|(steps, _)| steps.contains(&Some(Step::Assignment)))

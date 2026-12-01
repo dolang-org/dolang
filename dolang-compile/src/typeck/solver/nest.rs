@@ -1,7 +1,7 @@
 //! What solvers nested in one another share (#900)
 
 use std::{
-    cell::{Cell, RefCell, RefMut},
+    cell::{Cell, OnceCell, RefCell, RefMut},
     fmt,
     hash::Hash,
     iter,
@@ -9,15 +9,16 @@ use std::{
 
 use dolang_util::{
     intern,
-    mono::{MonoHashMap, MonoHashSet, MonoVec},
+    mono::{MonoHashMap, MonoVec},
 };
 use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use super::{
     Alternatives, Bases, Bounds, Constructor, DeclId, Dependency, Environment, EnvironmentId,
-    GenericMember, InferVarId, Inversion, Issue, Link, Lookup, ObligationId, ObligationLayer,
-    Partner, Relation, Residual, Rest, Root, Route, Scope, ScopeId, Signature, Skolem, SkolemId,
-    Solver, State, Status, Step, Term, TypeId, Variable, VariableLayer, VariableState,
+    GenericMember, InferVarId, Inversion, Issue, Link, Lookup, Members, ObligationId,
+    ObligationLayer, Partner, Relation, Residual, Rest, Root, Route, Scope, ScopeId, Signature,
+    Skolem, SkolemId, Solver, State, Status, Step, Term, TypeId, Variable, VariableLayer,
+    VariableState,
 };
 
 /// A work budget, shared by a solver and the solvers nested in it. Each unit of
@@ -394,12 +395,12 @@ impl<'db> Solver<'db> {
 
     /// The variables it sees: a closed solver's are its own
     pub(super) fn variable_ids(&self) -> impl Iterator<Item = InferVarId> + use<> {
-        (self.first_variable..self.variable_count()).map(InferVarId)
+        (self.first_variable..self.variable_count()).map(InferVarId::new)
     }
 
     /// What a variable is
     pub(super) fn variable(&self, id: InferVarId) -> &Variable {
-        match id.0.checked_sub(self.bases.variables) {
+        match id.index().checked_sub(self.bases.variables) {
             Some(index) => &self.variables[index],
             None => self.enclosing().variable(id),
         }
@@ -408,7 +409,7 @@ impl<'db> Solver<'db> {
     /// A new variable
     pub(super) fn push_variable(&self, variable: Variable) -> InferVarId {
         self.writable();
-        let id = InferVarId(self.variable_count());
+        let id = InferVarId::new(self.variable_count());
         self.variables.push(variable);
         self.layers.push(VariableLayer::default());
         self.dirty.borrow_mut().push(false);
@@ -419,9 +420,9 @@ impl<'db> Solver<'db> {
     /// its parent's resolution of it
     fn layer_mut(&self, id: InferVarId) -> &VariableLayer {
         self.writable();
-        match id.0.checked_sub(self.bases.variables) {
+        match id.index().checked_sub(self.bases.variables) {
             Some(index) => &self.layers[index],
-            None => self.overlays.get_or_insert_with(&id.0, |&index| {
+            None => self.overlays.get_or_insert_with(&id.index(), |&index| {
                 let layer = VariableLayer {
                     state: self.enclosing().state(id).clone(),
                     ..VariableLayer::default()
@@ -433,11 +434,11 @@ impl<'db> Solver<'db> {
 
     /// Visit each layer that records a variable, outermost first
     fn variable_layers(&self, id: InferVarId, visit: &mut impl FnMut(&VariableLayer)) {
-        match id.0.checked_sub(self.bases.variables) {
+        match id.index().checked_sub(self.bases.variables) {
             Some(index) => visit(&self.layers[index]),
             None => {
                 self.enclosing().variable_layers(id, visit);
-                if let Some(layer) = self.overlays.get(&id.0) {
+                if let Some(layer) = self.overlays.get(&id.index()) {
                     visit(layer);
                 }
             }
@@ -446,9 +447,9 @@ impl<'db> Solver<'db> {
 
     /// A variable's resolution
     pub(super) fn state(&self, id: InferVarId) -> &VariableState {
-        match id.0.checked_sub(self.bases.variables) {
+        match id.index().checked_sub(self.bases.variables) {
             Some(index) => &self.layers[index].state,
-            None => match self.overlays.get(&id.0) {
+            None => match self.overlays.get(&id.index()) {
                 Some(layer) => &layer.state,
                 None => self.enclosing().state(id),
             },
@@ -462,12 +463,12 @@ impl<'db> Solver<'db> {
 
     /// Mark a variable's bounds as possibly changed
     pub(super) fn dirty(&self, id: InferVarId) {
-        self.dirty.borrow_mut()[id.0 - self.first_variable] = true;
+        self.dirty.borrow_mut()[id.index() - self.first_variable] = true;
     }
 
     /// Clear a variable's mark, returning whether it was marked
     pub(super) fn clean(&self, id: InferVarId) -> bool {
-        std::mem::take(&mut self.dirty.borrow_mut()[id.0 - self.first_variable])
+        std::mem::take(&mut self.dirty.borrow_mut()[id.index() - self.first_variable])
     }
 
     pub(crate) fn bounds(&self, id: InferVarId) -> Bounds {
@@ -547,9 +548,8 @@ impl<'db> Solver<'db> {
                 .layer_mut(id)
                 .bounds
                 .side(lower)
-                .get_or_insert_with(&term, |term| (*term, MonoHashSet::default()))
-                .try_insert(source)
-                .is_ok()
+                .get_or_insert_with(&term, |term| (*term, Members::default()))
+                .insert(source)
     }
 
     /// The obligations that supported a variable's assignment
@@ -563,7 +563,7 @@ impl<'db> Solver<'db> {
         let mut known = false;
         self.variable_layers(id, &mut |layer| known |= layer.support.contains(&source));
         if !known {
-            let _ = self.layer_mut(id).support.try_insert(source);
+            self.layer_mut(id).support.insert(source);
         }
     }
 
@@ -582,7 +582,7 @@ impl<'db> Solver<'db> {
             known |= layer.subscribers.contains(&obligation)
         });
         if !known {
-            let _ = self.layer_mut(id).subscribers.try_insert(obligation);
+            self.layer_mut(id).subscribers.insert(obligation);
         }
     }
 
@@ -600,7 +600,7 @@ impl<'db> Solver<'db> {
         let mut known = false;
         self.variable_layers(id, &mut |layer| known |= layer.watchers.contains(&watcher));
         if !known {
-            let _ = self.layer_mut(id).watchers.try_insert(watcher);
+            self.layer_mut(id).watchers.insert(watcher);
         }
     }
 
@@ -635,7 +635,7 @@ impl<'db> Solver<'db> {
     }
 
     fn judged(&self, id: ObligationId) -> (Relation, Route) {
-        match id.0.checked_sub(self.bases.obligations) {
+        match id.index().checked_sub(self.bases.obligations) {
             Some(index) => self.relations[index],
             None => self.enclosing().judged(id),
         }
@@ -653,14 +653,14 @@ impl<'db> Solver<'db> {
     /// Intern a new obligation
     pub(super) fn push_obligation(&self, key: (Relation, Route)) -> ObligationId {
         self.writable();
-        let id = ObligationId(self.obligation_count());
+        let id = ObligationId::new(self.obligation_count());
         self.relations.push(key);
         self.obligations.push(ObligationLayer {
             state: Cell::new(State::Pending),
             queued: Cell::new(false),
             active: RefCell::new(Vec::new()),
             dependencies: MonoVec::new(),
-            edges: MonoHashSet::default(),
+            edges: OnceCell::new(),
             parents: MonoVec::new(),
         });
         self.obligation_index.try_insert(key, id).unwrap();
@@ -669,9 +669,9 @@ impl<'db> Solver<'db> {
 
     /// The layer holding an obligation's processing as this solver sees it
     pub(super) fn progress(&self, id: ObligationId) -> &ObligationLayer {
-        match id.0.checked_sub(self.bases.obligations) {
+        match id.index().checked_sub(self.bases.obligations) {
             Some(index) => &self.obligations[index],
-            None => match self.obligation_overlays.get(&id.0) {
+            None => match self.obligation_overlays.get(&id.index()) {
                 Some(layer) => layer,
                 None => self.enclosing().progress(id),
             },
@@ -682,18 +682,18 @@ impl<'db> Solver<'db> {
     /// from its parent's
     pub(super) fn progress_mut(&self, id: ObligationId) -> &ObligationLayer {
         self.writable();
-        match id.0.checked_sub(self.bases.obligations) {
+        match id.index().checked_sub(self.bases.obligations) {
             Some(index) => &self.obligations[index],
             None => self
                 .obligation_overlays
-                .get_or_insert_with(&id.0, |&index| {
+                .get_or_insert_with(&id.index(), |&index| {
                     let outer = self.enclosing().progress(id);
                     let layer = ObligationLayer {
                         state: outer.state.clone(),
                         queued: outer.queued.clone(),
                         active: outer.active.clone(),
                         dependencies: MonoVec::new(),
-                        edges: MonoHashSet::default(),
+                        edges: OnceCell::new(),
                         parents: MonoVec::new(),
                     };
                     (index, layer)
@@ -703,11 +703,11 @@ impl<'db> Solver<'db> {
 
     /// Visit each layer that records an obligation, outermost first
     fn obligation_layers(&self, id: ObligationId, visit: &mut impl FnMut(&ObligationLayer)) {
-        match id.0.checked_sub(self.bases.obligations) {
+        match id.index().checked_sub(self.bases.obligations) {
             Some(index) => visit(&self.obligations[index]),
             None => {
                 self.enclosing().obligation_layers(id, visit);
-                if let Some(layer) = self.obligation_overlays.get(&id.0) {
+                if let Some(layer) = self.obligation_overlays.get(&id.index()) {
                     visit(layer);
                 }
             }
@@ -785,12 +785,12 @@ impl<'db> Solver<'db> {
 
     /// Whether an environment exists
     pub(super) fn has_environment(&self, id: EnvironmentId) -> bool {
-        id.0 < self.environment_count()
+        id.index() < self.environment_count()
     }
 
     /// A substitution frame
     pub(super) fn frame(&self, id: EnvironmentId) -> &Environment {
-        match id.0.checked_sub(self.bases.environments) {
+        match id.index().checked_sub(self.bases.environments) {
             Some(index) => self
                 .environments
                 .get_by_index(index)
@@ -803,7 +803,7 @@ impl<'db> Solver<'db> {
     fn find_frame(&self, environment: &Environment) -> Option<EnvironmentId> {
         self.environments
             .get(environment)
-            .map(|id| EnvironmentId(self.bases.environments + id.index()))
+            .map(|id| EnvironmentId::new(self.bases.environments + id.index()))
             .or_else(|| self.parent()?.find_frame(environment))
     }
 
@@ -816,7 +816,9 @@ impl<'db> Solver<'db> {
         {
             return id;
         }
-        EnvironmentId(self.bases.environments + self.environments.id_owned(environment).index())
+        EnvironmentId::new(
+            self.bases.environments + self.environments.id_owned(environment).index(),
+        )
     }
 
     /// How many skolems it sees
@@ -825,7 +827,7 @@ impl<'db> Solver<'db> {
     }
 
     pub(super) fn skolem(&self, id: SkolemId) -> &Skolem {
-        match id.0.checked_sub(self.bases.skolems) {
+        match id.index().checked_sub(self.bases.skolems) {
             Some(index) => &self.skolems[index],
             None => self.enclosing().skolem(id),
         }
@@ -833,7 +835,7 @@ impl<'db> Solver<'db> {
 
     pub(super) fn push_skolem(&self, skolem: Skolem) -> SkolemId {
         self.writable();
-        let id = SkolemId(self.skolem_count());
+        let id = SkolemId::new(self.skolem_count());
         self.skolems.push(skolem);
         id
     }
@@ -846,7 +848,7 @@ impl<'db> Solver<'db> {
     /// A skolemization's extent. A closed solver sees its parent's, which
     /// include the root scope.
     pub(super) fn extent(&self, id: ScopeId) -> &Scope {
-        match id.0.checked_sub(self.bases.scopes) {
+        match id.index().checked_sub(self.bases.scopes) {
             Some(index) => &self.scopes[index],
             None => self.outer().extent(id),
         }
@@ -854,7 +856,7 @@ impl<'db> Solver<'db> {
 
     pub(super) fn push_scope(&self, scope: Scope) -> ScopeId {
         self.writable();
-        let id = ScopeId(self.scope_count());
+        let id = ScopeId::new(self.scope_count());
         self.scopes.push(scope);
         id
     }
@@ -994,8 +996,11 @@ impl<'db> Solver<'db> {
     /// The judgments from `from` on that have alternatives
     pub(super) fn alternative_ids(&self, from: usize) -> Vec<ObligationId> {
         let records = self.alternatives.borrow();
-        let mut ids: Vec<ObligationId> =
-            records.keys().copied().filter(|id| id.0 >= from).collect();
+        let mut ids: Vec<ObligationId> = records
+            .keys()
+            .copied()
+            .filter(|id| id.index() >= from)
+            .collect();
         if from < self.bases.obligations
             && let Some(parent) = self.open_parent()
         {
@@ -1164,7 +1169,7 @@ impl<'db> Solver<'db> {
         // Changes to this one's entries first, while its tables are as the
         // fork saw them
         for (&index, layer) in overlays.iter() {
-            let id = InferVarId(index);
+            let id = InferVarId::new(index);
             let state = self.state_mut(id);
             state.assignment.set(layer.state.assignment.get());
             state.defaulted.set(layer.state.defaulted.get());
@@ -1188,7 +1193,7 @@ impl<'db> Solver<'db> {
             }
         }
         for (&index, layer) in obligation_overlays.iter() {
-            let id = ObligationId(index);
+            let id = ObligationId::new(index);
             let progress = self.progress_mut(id);
             progress.state.set(layer.state.get());
             progress.queued.set(layer.queued.get());
@@ -1229,7 +1234,7 @@ impl<'db> Solver<'db> {
             self.scopes.push(scope);
         }
         for (key, layer) in relations.drain().zip(obligations.drain()) {
-            let id = ObligationId(self.obligation_count());
+            let id = ObligationId::new(self.obligation_count());
             self.relations.push(key);
             self.obligations.push(layer);
             self.obligation_index.try_insert(key, id).unwrap();
@@ -1276,6 +1281,6 @@ impl<'db> Solver<'db> {
     /// Whether a variable is this solver's own, rather than one it sees in
     /// the solver it's nested in
     pub(crate) fn owns(&self, id: InferVarId) -> bool {
-        id.0 >= self.bases.variables
+        id.index() >= self.bases.variables
     }
 }

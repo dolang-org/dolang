@@ -406,7 +406,7 @@ fn pack_binders_take_the_remaining_arguments() {
     db.seal();
     let lower_schema = |s: &Solver<'_>| {
         let variable = (0..s.variable_count())
-            .map(InferVarId)
+            .map(InferVarId::new)
             .find(|&id| s.variable(id).kind == Kind::Schema)
             .unwrap();
         let lower: Vec<_> = s.bounds(variable).lower().collect();

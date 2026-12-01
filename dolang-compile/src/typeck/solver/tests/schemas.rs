@@ -1206,7 +1206,7 @@ fn invert_call<'db>(
         outcomes = default_all(&mut s);
     }
     let packs = (0..s.variable_count())
-        .map(InferVarId)
+        .map(InferVarId::new)
         .filter(|&id| s.variable(id).kind == Kind::Schema)
         .map(|id| s.reify(Term::Infer(id)))
         .collect();

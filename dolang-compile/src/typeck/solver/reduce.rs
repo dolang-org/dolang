@@ -1557,7 +1557,7 @@ impl Solver<'_> {
         let case = &self.db.declaration(family.declaration).cases[index];
         let closed = TypeView {
             ty: case.body,
-            environment: EnvironmentId(0),
+            environment: EnvironmentId::new(0),
         };
         let (body, result) = match (self.db.ty(case.body), self.db.ty(case.result)) {
             (Type::Quantified { binders, body }, &Type::Quantified { body: result, .. }) => {

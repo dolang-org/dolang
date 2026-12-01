@@ -58,7 +58,7 @@ fn inference_chains_conflicts_duplicates_and_insertion_order() {
         assert!(results.iter().all(|r| r.status == Status::Contradicted));
         assert_eq!(
             (0..s.obligation_count())
-                .map(|id| s.relation(ObligationId(id)))
+                .map(|id| s.relation(ObligationId::new(id)))
                 .collect::<FxHashSet<_>>()
                 .len(),
             s.obligation_count(),
@@ -401,7 +401,7 @@ fn resolution_contradictions_retain_all_roots_and_assignment_paths() {
     let outcomes = s.solve();
     assert!(outcomes.iter().all(|o| o.status == Status::Contradicted));
     assert!((0..s.obligation_count()).any(|id| {
-        s.dependencies(ObligationId(id))
+        s.dependencies(ObligationId::new(id))
             .iter()
             .any(|d| d.step == Step::Assignment)
     }));
@@ -996,7 +996,7 @@ fn an_empty_dicts_schema_is_checked_once_solved() {
             true => Status::Proven,
             false => Status::Contradicted,
         };
-        assert_eq!(outcomes[empty.0].status, status);
+        assert_eq!(outcomes[empty.index()].status, status);
     }
     // With only upper bounds, it isn't defaulted from them
     let gas = Gas::default();
