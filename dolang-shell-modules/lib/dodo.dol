@@ -8,10 +8,10 @@ import args exec strand term proc fs digest json
 
 # A task's handler, which runs with the script's input and output and takes
 # arguments of schema `S`
-pub @let Handler[S @ {...} = {*(Sym): Value}] = args.Handler[Value, strand.ScriptInput, strand.ScriptOutput, nil, S]
+pub @let Handler[S @ {...}] = args.Handler[Value, strand.ScriptInput, strand.ScriptOutput, args.Args[S, Parent: nil]]
 
-# A subcommand of a task whose arguments are `P`
-pub @let Command[P = args.Ancestor] = args.CmdSpec[Value, strand.ScriptInput, strand.ScriptOutput, P]
+# A subcommand of a task whose arguments are of schema `S`
+pub @let Command[S @ {...}] = args.CmdSpec[Value, strand.ScriptInput, strand.ScriptOutput, args.Args[S, Parent: nil]]
 
 # The items of a task's spec, as [`args.with`](args.with) takes them. Its
 # handler's arguments are those of the [`common`](dodo.rules) parameters, of
@@ -23,22 +23,23 @@ pub @match TaskSchema[C @ {...}]
     # Replacement for the generated `Usage:` line
     ?usage: Str
     # Subcommands and, optionally, the handler
-    *(Command[args.TopArgs[{...C, ...(K): T}]] | Handler[{...C, ...(K): T}])
+    *(Command[{...C, ...(K): T}] | Handler[{...C, ...(K): T}])
     # Options, flags, and positional arguments, keyed by name
     ...(K): args.ParamSpec[T]
 
-# A task's spec, given the schema `C` of the `common` parameters.
-# `dispatch` tells a spec from a handler by its class.
-pub @let Spec[C @ {...} = {*(Sym): Value}] = Mixed[TaskSchema[C]]
-
-# A task's subcommands and, optionally, its handler, without a description
-pub @let Items[C @ {...} = {*(Sym): Value}] = BaseArray[Command[args.TopArgs[C]] | Handler[C]]
-
-# A task in `dodo.dol`: its spec, its handler, or the name of another task
-pub @let Rule[C @ {...} = {*(Sym): Value}] = (Spec[C] | Items[C] | Handler[C] | Str)
+# A task in `dodo.dol`, given the schema `C` of the `common` parameters
+pub @let Rule[C @ {...}] = $
+  # Its spec
+  | Mixed[TaskSchema[C]]
+  # Its subcommands and, optionally, its handler, without a description
+  | BaseArray[Command[C] | Handler[C]]
+  # Its handler
+  | Handler[C]
+  # The name of another task
+  | Str
 
 # Options, flags, and positional arguments every task takes
-@let Common = BaseDict[{*(Sym): args.ParamSpec}]
+@let Common = BaseDict[{*(Sym): args.ParamSpec[Value]}]
 
 # The keys of a task's spec that `dodo` reads itself
 @let SpecKeys = $
@@ -50,7 +51,7 @@ pub @let Rule[C @ {...} = {*(Sym): Value}] = (Spec[C] | Items[C] | Handler[C] | 
 @let AnySpec = (BaseRecord[...SpecKeys, *Value, *(Sym): Value] | BaseDict[{...SpecKeys, *(Sym): Value}])
 
 # A task, with its parameters' types forgotten
-@let AnyRule = (AnySpec | BaseArray[Value] | Handler | Str)
+@let AnyRule = (AnySpec | BaseArray[Value] | Handler[{*(Sym): Value}] | Str)
 
 # The tasks a task file registers with [`rules`](dodo.rules), with their
 # parameters' types forgotten

@@ -32,11 +32,10 @@ const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: stri
   return node;
 };
 
-// A frame's function, qualified by its module unless it's in the source
+// A frame's function, qualified by its module if it has one
 function name(frame: RunFrame): HTMLElement {
   const node = element('code', 'frame-name');
-  const here = frame.at && 'from' in frame.at;
-  if (!here) node.append(element('span', 'frame-module', frame.module), element('span', 'frame-dot', '.'));
+  if (frame.module !== undefined) node.append(element('span', 'frame-module', frame.module), element('span', 'frame-dot', '.'));
   if (frame.method !== undefined) {
     node.append(frame.receiver, element('span', 'frame-dot', '.'), element('span', 'frame-function', frame.method));
   } else {
@@ -114,7 +113,7 @@ export function backtrace(list: HTMLElement) {
       return frames.map((entry, index) => {
         const at = entry.at;
         const here = at && 'from' in at;
-        const qualified = `${here ? '' : `${entry.module}.`}${entry.receiver}${entry.method !== undefined ? `.${entry.method}` : ''}`;
+        const qualified = `${entry.module !== undefined ? `${entry.module}.` : ''}${entry.receiver}${entry.method !== undefined ? `.${entry.method}` : ''}`;
         const place = here && ran ? ` at line ${line(ran, at.from)}` : at && 'path' in at ? ` at ${at.path}:${at.line}:${at.column}` : '';
         return `  ${String(index).padStart(width)}: ${qualified}${place}\n`;
       }).join('');

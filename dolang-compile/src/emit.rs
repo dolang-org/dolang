@@ -25,6 +25,11 @@ use super::{
     sym,
 };
 
+/// The name of a script's or module's top-level code
+const MAIN_PART: &str = "<main>";
+/// The name part of a closure, after the function enclosing it
+const DO_PART: &str = "<do>";
+
 struct SpanEntry {
     offset: usize,
     span: Span,
@@ -586,16 +591,25 @@ impl<'a> Emitter<'a> {
 
         while let Some(id) = scope_id {
             let scope = self.graph.scope(id);
-            // Function-entry scope: record the def name or lambda index.
+            // Function-entry scope: record the def name or `<do>`.
             if let Some(func_id) = scope.func {
                 let scope_func = self.graph.func(func_id);
-                if let Some(span) = scope_func.name {
+                if scope_func.synthetic {
+                    // Invisible: named for the function enclosing it.
+                } else if let Some(span) = scope_func.name {
                     parts.push(self.file.str(span).to_string());
                 } else if scope.parent.is_some() {
-                    // Unnamed function (lambda); use index to distinguish siblings.
-                    parts.push(format!("{}", func_id.index()));
+                    // A closure is named for the function enclosing it: one
+                    // `<do>` for any depth of closures, which the frame's
+                    // location tells apart.
+                    if parts.last().is_none_or(|part| part != DO_PART) {
+                        parts.push(DO_PART.into());
+                    }
+                } else if parts.last().is_some_and(|part| part == DO_PART) {
+                    // A top-level closure is `<main>.<do>`; `<main>` itself is
+                    // otherwise left out of names.
+                    parts.push(MAIN_PART.into());
                 }
-                // scope.parent.is_none() → top-level <main>, omit from name.
 
                 // Methods are qualified by their class, which encloses them:
                 // pushed after the method name so the final reversal orders it
@@ -608,7 +622,7 @@ impl<'a> Emitter<'a> {
         }
 
         if parts.is_empty() {
-            "<main>".into()
+            MAIN_PART.into()
         } else {
             parts.reverse();
             parts.join(".")
@@ -660,7 +674,7 @@ let f = do |x| x
         let definition = |name: &str| {
             let (_, debug) = funcs
                 .iter()
-                .find(|(n, _)| n == name || (name == "lambda" && n.parse::<usize>().is_ok()))
+                .find(|(n, _)| n == name)
                 .unwrap_or_else(|| panic!("no function {name}"));
             debug.definition.span().unwrap()
         };
@@ -672,7 +686,69 @@ let f = do |x| x
             definition("Box.get"),
             Span::new(2, 6, "def get".len() as u32)
         );
-        assert_eq!(definition("lambda"), Span::new(6, 8, "do |x|".len() as u32));
+        assert_eq!(
+            definition("<main>.<do>"),
+            Span::new(6, 8, "do |x|".len() as u32)
+        );
+    }
+
+    #[test]
+    fn closures_are_named_for_their_enclosing_function() {
+        let source = "\
+class Box
+  pub def get self
+    do 1
+def outer()
+  let f = do
+    let g = do 2
+    def helper()
+      do 3
+    g
+  for x = [1]
+    try
+      let k = do 5
+      break
+    catch e
+      e
+    finally
+      x
+  f
+let h = do 4
+try
+  h
+catch _
+  nil
+";
+        let names: Vec<_> = debug_info(source)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        let expected = [
+            "<main>",
+            "Box.get",
+            "Box.get.<do>",
+            "outer",
+            "outer.<do>",
+            "outer.<do>.helper",
+            "outer.<do>.helper.<do>",
+            "<main>.<do>",
+        ];
+        for name in expected {
+            assert!(names.iter().any(|n| n == name), "{name} not in {names:?}");
+        }
+        // `try` closures and NL guards are named for the function enclosing them.
+        for name in &names {
+            assert!(expected.contains(&name.as_str()), "unexpected {name}");
+        }
+        assert!(
+            names.iter().filter(|n| *n == "outer").count() > 3,
+            "{names:?}"
+        );
+        assert_eq!(
+            names.iter().filter(|n| *n == "outer.<do>").count(),
+            3,
+            "{names:?}"
+        );
     }
 
     #[test]

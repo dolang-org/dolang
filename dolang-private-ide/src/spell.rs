@@ -7,8 +7,8 @@ use dolang_compile::{Kind, Unit, typeck};
 /// The names a unit's source reaches declarations by, at its top level
 pub struct Spelling<'u> {
     unit: &'u Unit<'u>,
-    /// The unit's own module name, or for a script, its file stem
-    own: String,
+    /// The unit's own module name, absent for a script
+    own: Option<String>,
     /// The local name of each item the unit imports, by module and item
     items: HashMap<(String, String), String>,
     /// The path each module the unit imports whole is written by
@@ -17,8 +17,8 @@ pub struct Spelling<'u> {
 
 impl<'u> Spelling<'u> {
     /// The names `unit`'s top level reaches declarations by, `own` being the
-    /// name a check gives its module
-    pub fn new(unit: &'u Unit<'u>, own: &str) -> Self {
+    /// name a check gives its module, absent for a script
+    pub fn new(unit: &'u Unit<'u>, own: Option<&str>) -> Self {
         let mut items = HashMap::new();
         let mut modules = HashMap::new();
         let root = unit.root().and_then(|root| unit.node(root));
@@ -48,7 +48,7 @@ impl<'u> Spelling<'u> {
         }
         Self {
             unit,
-            own: own.to_owned(),
+            own: own.map(str::to_owned),
             items,
             modules,
         }
@@ -64,13 +64,14 @@ impl<'u> Spelling<'u> {
     /// A declaration nested in another, or an item of a module the unit
     /// doesn't import, has none. A local that shadows a name isn't accounted
     /// for.
-    pub fn spell(&self, module: &str, name: &str) -> Option<String> {
+    pub fn spell(&self, module: Option<&str>, name: &str) -> Option<String> {
         if name.contains('.') {
             return None;
         }
-        if module == self.own {
+        if module == self.own.as_deref() {
             return Some(name.to_owned());
         }
+        let module = module?;
         let key = (module.to_owned(), name.to_owned());
         if let Some(local) = self.items.get(&key) {
             return Some(local.clone());
@@ -119,8 +120,8 @@ import toml:
 pub class A
 ";
         let unit = config.unit(Path::new("m.dol"), source);
-        let spelling = Spelling::new(&unit, "m");
-        let spell = |module, name| spelling.spell(module, name);
+        let spelling = Spelling::new(&unit, Some("m"));
+        let spell = |module, name| spelling.spell(Some(module), name);
         assert_eq!(spell("m", "A").as_deref(), Some("A"));
         assert_eq!(spell("m", "f.Inner"), None);
         assert_eq!(
@@ -136,5 +137,9 @@ pub class A
         assert_eq!(spell("yaml", "Value"), None);
         assert_eq!(spell("std", "Int").as_deref(), Some("Int"));
         assert_eq!(spell("std", "Str").as_deref(), Some("std.Str"));
+        // A script's own declarations have no module
+        let script = Spelling::new(&unit, None);
+        assert_eq!(script.spell(None, "A").as_deref(), Some("A"));
+        assert_eq!(script.spell(Some("m"), "A"), None);
     }
 }

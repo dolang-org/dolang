@@ -694,10 +694,13 @@ pub fn print_backtrace(strand: &Strand) {
         let module = frame.module();
         let receiver = frame.receiver();
         let method = frame.method();
+        let module = module
+            .map(|module| format!("{module}."))
+            .unwrap_or_default();
         let name = if let Some(method) = method {
-            format!("{}.{}::{}", module, receiver, method)
+            format!("{module}{receiver}::{method}")
         } else {
-            format!("{}.{}", module, receiver)
+            format!("{module}{receiver}")
         };
         if let Some((path, span)) = frame.source() {
             let path: &str = path.as_ref();
@@ -721,10 +724,13 @@ pub fn print_error_backtrace<'v, 's>(strand: &mut Strand<'v, 's>, error: &Error<
         let module = entry.module();
         let receiver = entry.receiver();
         let method = entry.method();
+        let module = module
+            .map(|module| format!("{module}."))
+            .unwrap_or_default();
         let name = if let Some(method) = method {
-            format!("{}.{}.{}", module, receiver, method)
+            format!("{module}{receiver}.{method}")
         } else {
-            format!("{}.{}", module, receiver)
+            format!("{module}{receiver}")
         };
         if let Some((path, span)) = entry.source() {
             let path: &str = path.as_ref();

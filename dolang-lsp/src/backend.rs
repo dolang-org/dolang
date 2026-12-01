@@ -418,12 +418,14 @@ struct Document {
 struct Analyzed {
     /// The document's unit in the check
     unit: UnitId,
-    /// The document's module name in the check
-    name: String,
+    /// The document's module name in the check, absent for a script
+    name: Option<String>,
     /// What the check concluded about all its units
     analysis: Arc<typeck::Analysis>,
     /// The modules the check has the units of
     modules: Arc<Modules>,
+    /// The document's own unit, for a script, which `modules` can't name
+    own: Option<Module>,
     /// The fixes the check's diagnostics of the document offer
     patches: Vec<Patch>,
 }
@@ -492,13 +494,20 @@ impl Analyzed {
     /// What the check concluded, as the shared queries take it
     fn checked<'a>(
         &'a self,
-    ) -> dolang_ide::Checked<'a, impl Fn(&str) -> Option<(&'a Unit<'a>, &'a Module)> + 'a> {
+    ) -> dolang_ide::Checked<'a, impl Fn(Option<&str>) -> Option<(&'a Unit<'a>, &'a Module)> + 'a>
+    {
         dolang_ide::Checked {
             analysis: &self.analysis,
             unit: self.unit,
-            name: &self.name,
-            resolve: lookup::resolver(&self.modules),
+            name: self.name.as_deref(),
+            resolve: self.resolver(),
         }
+    }
+
+    /// Finds a module's unit among the check's, or the document's own for
+    /// `None`
+    fn resolver<'a>(&'a self) -> impl Fn(Option<&str>) -> Option<(&'a Unit<'a>, &'a Module)> + 'a {
+        lookup::resolver(&self.modules, self.own.as_ref())
     }
 }
 
@@ -1140,7 +1149,6 @@ fn rank(name: &str, query: &str) -> Option<u8> {
 /// A member use and a path are judged as a whole, so each is narrowed to the
 /// name it uses: a member's after its receiver, and a path's at its end.
 fn references_in(analyzed: &Analyzed, unit: &Unit<'_>, name: &Name) -> Vec<ops::Range<usize>> {
-    let modules = &analyzed.modules;
     let names = |target: &Target<'_>| Name::of_target(target).as_ref() == Some(name);
     let ident = name.member.as_deref().unwrap_or(&name.item);
     let source = unit.source();
@@ -1153,11 +1161,11 @@ fn references_in(analyzed: &Analyzed, unit: &Unit<'_>, name: &Name) -> Vec<ops::
                 .filter(|_| judged.role() == Role::Reference);
             declaration.is_some_and(|declaration| {
                 name.member.is_none()
-                    && declaration.module() == name.module
+                    && declaration.module() == Some(&*name.module)
                     && declaration.name() == name.item
             })
         });
-        let targets = dolang_ide::node_targets(lookup::resolver(modules), *node);
+        let targets = dolang_ide::node_targets(analyzed.resolver(), *node);
         if !typed && !targets.iter().any(names) {
             continue;
         }
@@ -1187,12 +1195,12 @@ fn references_in(analyzed: &Analyzed, unit: &Unit<'_>, name: &Name) -> Vec<ops::
         .filter_map(|(id, node)| {
             let target = match node.kind() {
                 Kind::ImportItem { module, item, .. } => dolang_ide::item(
-                    lookup::resolver(modules),
-                    unit.text(module),
+                    analyzed.resolver(),
+                    Some(unit.text(module)),
                     unit.text(item),
                 ),
                 Kind::PreludeItem { module, item, .. } => {
-                    dolang_ide::item(lookup::resolver(modules), module, item)
+                    dolang_ide::item(analyzed.resolver(), Some(module), item)
                 }
                 _ => None,
             };
@@ -1424,25 +1432,27 @@ pub(crate) fn check_units(
             collect_patches(index, diag, own, &mut patches[at]);
         }
     }
-    let names: Vec<_> = ids.iter().map(|id| id.map(|id| checked.name(id))).collect();
-    let modules: Modules = check
-        .members()
-        .iter()
+    let names: Vec<_> = (ids.iter())
+        .map(|id| id.map(|id| checked.name(id).map(str::to_owned)))
+        .collect();
+    let located: Vec<_> = (check.members().iter())
         .zip(&units)
         .zip(&ids)
-        .filter_map(|((member, unit), id)| {
+        .map(|((member, unit), id)| {
             let id = (*id)?;
             let uri = match member.uri() {
                 Some(uri) => uri.clone(),
                 None => Uri::from_file_path(checked.path(id))?,
             };
-            let name = checked.name(id);
-            let module = Module {
+            Some(Module {
                 uri,
                 unit: unit.clone(),
-            };
-            Some((name, module))
+            })
         })
+        .collect();
+    // A script has no name to find it by; only its own document reaches it
+    let modules: Modules = (names.iter().zip(&located))
+        .filter_map(|(name, module)| Some((name.clone()??, module.clone()?)))
         .chain(
             // A typelib written of a member's own unit locates its
             // declarations in that unit
@@ -1465,18 +1475,21 @@ pub(crate) fn check_units(
     let checked = ids
         .into_iter()
         .zip(names)
+        .zip(located)
         .zip(diagnostics)
         .zip(patches)
-        .map(|(((id, name), diagnostics), patches)| {
+        .map(|((((id, name), located), diagnostics), patches)| {
             let analyzed = id
                 .zip(name)
                 .zip(analysis.as_ref())
                 .map(|((unit, name), analysis)| {
+                    let own = located.filter(|_| name.is_none());
                     Arc::new(Analyzed {
                         unit,
                         name,
                         analysis: analysis.clone(),
                         modules: modules.clone(),
+                        own,
                         patches,
                     })
                 });
@@ -5054,6 +5067,11 @@ pub def area d @ a.D
         assert_eq!(found, scalar(at(&main, 6, 5, 10)));
         let found = definition(&mut harness, &main, 15, 4).await;
         assert_eq!(found, scalar(at(&a, 14, 5, 6)));
+
+        // A script has no module to qualify its own declarations by
+        let hover = hover_text(&mut harness, main.clone(), 11, 2).await.unwrap();
+        assert!(hover.contains("Local"), "{hover}");
+        assert!(!hover.contains("main."), "{hover}");
 
         // An overload without docs has its implementation's
         for (line, character, doc) in [

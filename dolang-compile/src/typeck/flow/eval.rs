@@ -371,7 +371,9 @@ impl Flow<'_, '_> {
         if self.tables.export(unit, name).is_none() {
             self.problem(Problem::MissingExport {
                 span,
-                module: self.tables.info(unit).name(),
+                module: (self.tables.info(unit).module)
+                    .expect("only modules export")
+                    .to_owned(),
                 item: name.to_owned(),
             });
         }

@@ -390,8 +390,11 @@ impl<'v> Protocol<'v> for FrameObj<'v> {
     ) -> Result<'v, 's, ()> {
         match field.tag() {
             sym::MODULE => {
-                let module = this.get().entry.module();
-                strand.store(out, module.as_ref());
+                if let Some(module) = this.get().entry.module() {
+                    strand.store(out, module.as_ref());
+                } else {
+                    strand.store(&mut out, Value::NIL);
+                }
                 Ok(())
             }
             sym::RECEIVER => {

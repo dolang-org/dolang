@@ -91,7 +91,8 @@ fn judgments_do_not_depend_on_the_order_units_are_added() {
                 analysis.nodes(id).flat_map(move |node| {
                     node.judgments().map(move |judged| {
                         let declaration = judged.declaration().map(|declaration| {
-                            format!("{}.{}", declaration.module(), declaration.name())
+                            let module = declaration.module().expect("both units are modules");
+                            format!("{module}.{}", declaration.name())
                         });
                         (
                             name,

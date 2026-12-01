@@ -1,5 +1,4 @@
 # title: Schemas
-
 @check strict
 
 import json

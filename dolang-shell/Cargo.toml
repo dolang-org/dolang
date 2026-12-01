@@ -82,6 +82,7 @@ workspace = true
 # Optional extensions forward their features.
 [dependencies.dolang-shell-modules]
 workspace = true
+features = ["native"]
 
 
 [dependencies.dolang]

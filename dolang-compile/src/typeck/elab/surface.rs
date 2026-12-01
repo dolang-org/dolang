@@ -586,7 +586,10 @@ impl<'u> Tables<'u> {
                 let unit = self.decl(binder.decl).unit;
                 self.name(unit, written.name).to_owned()
             }
-            Some(&Referent::Module(module)) => self.info(module).name(),
+            Some(&Referent::Module(module)) => {
+                let name = self.info(module).module;
+                name.expect("only modules are imported").to_owned()
+            }
             Some(Referent::Value(_) | Referent::Error) | None => "?".to_owned(),
         }
     }

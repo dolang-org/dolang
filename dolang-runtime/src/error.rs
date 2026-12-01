@@ -222,13 +222,12 @@ impl<'v> UnwindEntry<'v> {
         }
     }
 
-    pub(crate) fn module(&self) -> Cow<'_, str> {
+    pub(crate) fn module(&self) -> Option<Cow<'_, str>> {
         match self {
-            UnwindEntry::Do { program, .. } => match program.module_name() {
-                Some(name) => Cow::Owned(name.to_owned()),
-                None => Cow::Borrowed("<program>"),
-            },
-            UnwindEntry::Native { module, .. } => Cow::Borrowed(module.as_ref()),
+            UnwindEntry::Do { program, .. } => program
+                .module_name()
+                .map(|name| Cow::Owned(name.to_owned())),
+            UnwindEntry::Native { module, .. } => Some(Cow::Borrowed(module.as_ref())),
         }
     }
 }
@@ -510,8 +509,9 @@ impl<'v, 'a> BacktraceEntry<'v, 'a> {
         self.0.method()
     }
 
-    /// Module name.  This may be synthetic in some cases.
-    pub fn module(&self) -> Cow<'_, str> {
+    /// Module name, or `None` for the code of a script or REPL turn.  The
+    /// name of a native module may be synthetic in some cases.
+    pub fn module(&self) -> Option<Cow<'_, str>> {
         self.0.module()
     }
 }
@@ -529,7 +529,7 @@ impl<'v, 'a> Frame for BacktraceEntry<'v, 'a> {
         BacktraceEntry::method(self)
     }
 
-    fn module(&self) -> Cow<'_, str> {
+    fn module(&self) -> Option<Cow<'_, str>> {
         BacktraceEntry::module(self)
     }
 }

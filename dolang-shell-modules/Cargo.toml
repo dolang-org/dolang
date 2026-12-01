@@ -21,9 +21,10 @@ workspace = true
 workspace = true
 
 
-# The native shell's prelude for compiling `lib/`; unused under `wasm`.
+# The native shell's prelude for compiling `lib/`, with `native`.
 [build-dependencies.dolang-ext-shell]
 workspace = true
+optional = true
 
 
 [build-dependencies.wax]
@@ -57,6 +58,9 @@ xml = []
 yaml = []
 # The `test` module's stub for the playground, which provides `test` natively.
 wasm = []
+# Compile `lib/` under the native shell's prelude. The playground leaves it
+# off, so its build doesn't compile the shell extension for the host.
+native = ["dep:dolang-ext-shell"]
 
 [dependencies.dolang]
 workspace = true

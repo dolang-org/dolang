@@ -131,6 +131,10 @@ pub(crate) struct Func {
     pub(crate) class_name: Option<Span>,
     /// Where the function is defined, for debug info
     pub(crate) span: Span,
+    /// Made by lowering, as for a `try` or an NL guard, rather than written as
+    /// a function: it adds nothing to the names of the functions it encloses,
+    /// and its own frames are named for the function enclosing it
+    pub(crate) synthetic: bool,
 }
 
 pub(crate) type BlockRef<'c> = Ref<'c, Block>;
@@ -147,6 +151,7 @@ impl Func {
             name,
             class_name: None,
             span,
+            synthetic: false,
         }
     }
 }
@@ -271,6 +276,7 @@ impl Graph {
         let mut func = self.funcs[id.index()].borrow_mut();
         func.enter = enter;
         func.exit = exit;
+        func.synthetic = true;
         id
     }
 

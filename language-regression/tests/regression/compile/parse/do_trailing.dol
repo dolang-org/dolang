@@ -3,6 +3,6 @@ echo do
 echo foo: do
   echo alright
 # output: END
-# 1
-# foo: 2
+# <main>.<do>
+# foo: <main>.<do>
 # END

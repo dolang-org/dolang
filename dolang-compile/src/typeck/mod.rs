@@ -449,7 +449,7 @@ impl<'u> Check<'u> {
                         .origin(copy)
                         .expect("every declaration in the results is a copy");
                     let (module, name) = tables.place(original)?;
-                    Some((module.into_boxed_str(), name.into_boxed_str()))
+                    Some((module.map(String::into_boxed_str), name.into_boxed_str()))
                 })
                 .collect();
             Analysis::new(Arc::clone(&types), units, places)
@@ -471,7 +471,7 @@ impl<'u> Check<'u> {
                 .shards
                 .iter()
                 .map(|shard| Located {
-                    name: shard.info.name(),
+                    name: shard.info.module.map(str::to_owned),
                     path: shard.info.path.to_owned(),
                 })
                 .collect(),
@@ -656,8 +656,8 @@ fn tree(
                 }
                 flow::Detail::Item(module, name) => {
                     let name = results.symbol(name);
-                    let module = tables.info(module).name();
-                    item = Some((module.into_boxed_str(), Box::from(name)));
+                    let module = tables.info(module).module.expect("only modules export");
+                    item = Some((Some(Box::from(module)), Box::from(name)));
                     Some(Cow::Borrowed(name))
                 }
                 flow::Detail::None => None,
@@ -1236,8 +1236,8 @@ pub struct Checked {
 
 /// A checked unit's name and path
 struct Located {
-    /// A module's name, or a script's file stem
-    name: String,
+    /// A module's name, absent for a script
+    name: Option<String>,
     path: PathBuf,
 }
 
@@ -1257,9 +1257,9 @@ impl Checked {
     }
 
     /// The module name of a checked unit, as an [`Analysis`] names the modules
-    /// declarations are in. A script is named by its file stem.
-    pub fn name(&self, unit: UnitId) -> String {
-        self.units[unit.index()].name.clone()
+    /// declarations are in. `None` for a script, which has none.
+    pub fn name(&self, unit: UnitId) -> Option<&str> {
+        self.units[unit.index()].name.as_deref()
     }
 
     /// Write a module's typelib: its declarations as the checker reads them, without

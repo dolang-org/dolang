@@ -198,7 +198,8 @@ def run a @ A b @ B
     let member = judged("get()", Role::Member);
     assert_eq!(member.name(), Some("get"));
     let declaration = member.declaration().unwrap();
-    assert_eq!((declaration.module(), declaration.name()), ("test", "A"));
+    // A script's own declaration has no module
+    assert_eq!((declaration.module(), declaration.name()), (None, "A"));
     assert_eq!(judged("get()", Role::Callee).overload(), None);
     // A call of an overloaded function chooses by source order
     let callee = judged("(b)", Role::Callee);
@@ -232,7 +233,7 @@ fn items() {
         .unwrap();
     let item = node.judgments().find(|judged| judged.role() == Role::Item);
     let declaration = item.unwrap().declaration().unwrap();
-    assert_eq!((declaration.module(), declaration.name()), ("a", "f"));
+    assert_eq!((declaration.module(), declaration.name()), (Some("a"), "f"));
 }
 
 #[test]
@@ -334,8 +335,8 @@ fn bindings(source: &str, names: &[&str]) -> (Vec<(String, Option<String>)>, Vec
     let spell = |declaration: Declaration<'_>| {
         let (module, name) = (declaration.module(), declaration.name());
         match module {
-            "test" => (!name.contains('.')).then(|| name.to_owned()),
-            _ => Some(format!("{module}.{name}")),
+            None => (!name.contains('.')).then(|| name.to_owned()),
+            Some(module) => Some(format!("{module}.{name}")),
         }
     };
     let types = names

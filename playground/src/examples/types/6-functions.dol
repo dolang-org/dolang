@@ -1,5 +1,4 @@
 # title: Functions and Overloads
-
 @check strict
 
 # A function type lists parameter types, then `->` and the result type.

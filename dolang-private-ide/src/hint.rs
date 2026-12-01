@@ -184,7 +184,7 @@ mod tests {
         let checked = Checked {
             analysis: result.analysis().unwrap(),
             unit: id,
-            name: "test",
+            name: result.name(id),
             resolve: (),
         };
         let found = (hints(&unit, &checked).into_iter())
@@ -242,7 +242,7 @@ let long = [{a: 1, b: [(1 + 2)], c: :x:, d: nil, e: [(1 + 2.0)]}]
                 hint(13, 6, " @ Int"),
                 hint(14, 6, " @ Int"),
                 // An overloaded function can't be written
-                (19, 6, " @ test.over".to_owned(), None, None),
+                (19, 6, " @ over".to_owned(), None, None),
                 // A long type is cut short, and shown whole in the tooltip
                 (
                     20,

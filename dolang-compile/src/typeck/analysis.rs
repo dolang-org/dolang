@@ -139,11 +139,12 @@ impl Names for Spelled<'_> {
 
     fn spelled(&self, id: DeclId) -> Option<Cow<'_, str>> {
         let (module, name) = self.analysis.places.get(id.index())?.as_ref()?;
+        let module = module.as_deref();
         (self.spell)(Declaration { module, name }).map(Cow::Owned)
     }
 
     fn builtin(&self, name: &'static str) -> Option<Cow<'_, str>> {
-        let module = "std";
+        let module = Some("std");
         (self.spell)(Declaration { module, name }).map(Cow::Owned)
     }
 }
@@ -161,8 +162,9 @@ pub struct Analysis {
     places: Box<[Option<Place>]>,
 }
 
-/// Where a declaration is: its module's name and its name in the module
-pub(crate) type Place = (Box<str>, Box<str>);
+/// Where a declaration is: its module's name, absent for a script, and its name
+/// in the unit
+pub(crate) type Place = (Option<Box<str>>, Box<str>);
 
 impl Analysis {
     pub(crate) fn new(
@@ -390,6 +392,7 @@ impl<'a> Judged<'a> {
             Some(decl) => self.analysis.places.get(decl.index())?.as_ref()?,
             None => self.entry.item.as_ref()?,
         };
+        let module = module.as_deref();
         Some(Declaration { module, name })
     }
 
@@ -489,13 +492,14 @@ impl<'a> Judged<'a> {
 /// A declaration, as a module's document index finds it
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Declaration<'a> {
-    module: &'a str,
+    module: Option<&'a str>,
     name: &'a str,
 }
 
 impl<'a> Declaration<'a> {
-    /// The name of the module that declares it
-    pub fn module(self) -> &'a str {
+    /// The name of the module that declares it. `None` for a script's own
+    /// declaration: a script has no module name.
+    pub fn module(self) -> Option<&'a str> {
         self.module
     }
 

@@ -561,17 +561,6 @@ impl UnitInfo<'_> {
             start as source::Offset..end as source::Offset,
         ))
     }
-
-    /// A module's name, or a script's file stem
-    pub(crate) fn name(&self) -> String {
-        match self.module {
-            Some(name) => name.to_owned(),
-            None => self
-                .path
-                .file_stem()
-                .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned()),
-        }
-    }
 }
 
 /// A binder: slot `slot` of signature `sig` of a declaration. `sig` indexes the

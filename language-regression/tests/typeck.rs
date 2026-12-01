@@ -652,7 +652,10 @@ fn judgments(check: &typeck::Checked, unit: UnitId, text: &str) -> Vec<Judgment>
                 Role::Declaration => "decl",
             };
             let place = |judged: typeck::Judged<'_>| match judged.declaration() {
-                Some(item) => format!("{}.{}", item.module(), item.name()),
+                Some(item) => match item.module() {
+                    Some(module) => format!("{module}.{}", item.name()),
+                    None => item.name().to_owned(),
+                },
                 None => "?".to_owned(),
             };
             let value = match (judged.role(), judged.unassigned(), judged.none()) {

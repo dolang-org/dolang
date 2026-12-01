@@ -1,5 +1,4 @@
 # title: Generics
-
 @check strict
 
 # `[T]` after a name declares a type parameter. Each call infers it from the

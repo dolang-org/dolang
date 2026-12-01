@@ -233,13 +233,13 @@ def dynamic x e @ Empty
         |check| {
             let flow = check.flows[0].as_ref().unwrap();
             for (name, expected) in [
-                ("instance", ".B"),
-                ("inherited", ".B"),
-                ("generic", ".B"),
-                ("overloaded", ".A"),
-                ("union", ".A | test.B"),
-                ("input", ".A | test.B"),
-                ("callback_union", ".A"),
+                ("instance", "B"),
+                ("inherited", "B"),
+                ("generic", "B"),
+                ("overloaded", "A"),
+                ("union", "A | B"),
+                ("input", "A | B"),
+                ("callback_union", "A"),
                 ("unknown", "Unknown"),
             ] {
                 let types = facts_named(check, 0, name);
@@ -282,7 +282,7 @@ def outer[T] x @ T
 ",
         |check| {
             assert_eq!(check.cfgs[0].as_ref().unwrap().runs().len(), 4);
-            for (name, expected) in [("seen", ":hello:"), ("z", "test.outer.#0")] {
+            for (name, expected) in [("seen", ":hello:"), ("z", "outer.#0")] {
                 let types = facts_named(check, 0, name);
                 assert!(!types.is_empty(), "no facts for {name}");
                 assert!(types.iter().all(|ty| ty == expected), "{name}: {types:?}");
@@ -532,7 +532,7 @@ fn live_at(
     let (id, _) = ir
         .funcs()
         .find(|(_, data)| match data.kind {
-            FuncKind::Decl(decl) => check.tables.qualified(decl).ends_with(&format!(".{func}")),
+            FuncKind::Decl(decl) => check.tables.qualified(decl).rsplit('.').next() == Some(func),
             _ => false,
         })
         .expect("the function is lowered");

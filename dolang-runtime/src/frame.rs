@@ -30,7 +30,8 @@ pub trait Frame {
     fn source(&self) -> Option<(Cow<'_, str>, Span)>;
     fn receiver(&self) -> Cow<'_, str>;
     fn method(&self) -> Option<Cow<'_, str>>;
-    fn module(&self) -> Cow<'_, str>;
+    /// Module of the called code, or `None` for a script or REPL turn
+    fn module(&self) -> Option<Cow<'_, str>>;
 }
 
 pub(crate) struct CallFrame<'v> {
@@ -696,16 +697,17 @@ impl<'v, 'a> FrameInfo<'v, 'a> {
         }
     }
 
-    /// Module name.  This may be synthetic in some cases.
-    pub fn module(&self) -> &str {
+    /// Module name, or `None` for the code of a script or REPL turn.  The
+    /// name of a native module may be synthetic in some cases.
+    pub fn module(&self) -> Option<&str> {
         match self.0 {
             Ptr::Do(head) => {
                 let head = unsafe { head.as_ref() };
-                head.program.module_name().unwrap_or("<program>")
+                head.program.module_name()
             }
             Ptr::Native(head) | Ptr::Boundary(head) => {
                 let head = unsafe { head.as_ref() };
-                head.module.as_ref()
+                Some(head.module.as_ref())
             }
             Ptr::Scan(_) => unreachable!(),
         }
@@ -725,8 +727,8 @@ impl<'v, 'a> Frame for FrameInfo<'v, 'a> {
         FrameInfo::method(self).map(Cow::Borrowed)
     }
 
-    fn module(&self) -> Cow<'_, str> {
-        Cow::Borrowed(FrameInfo::module(self))
+    fn module(&self) -> Option<Cow<'_, str>> {
+        FrameInfo::module(self).map(Cow::Borrowed)
     }
 }
 

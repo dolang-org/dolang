@@ -1,5 +1,4 @@
 # title: Strict Basics
-
 @check strict
 
 # A strict file annotates every named function's parameters. An omitted
