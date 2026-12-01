@@ -584,6 +584,7 @@ impl<'db> Solver<'db> {
             queued: Cell::new(false),
             active: RefCell::new(Vec::new()),
             dependencies: MonoVec::new(),
+            edges: MonoHashSet::default(),
             parents: MonoVec::new(),
         });
         self.obligation_index.try_insert(key, id).unwrap();
@@ -616,6 +617,7 @@ impl<'db> Solver<'db> {
                         queued: outer.queued.clone(),
                         active: outer.active.clone(),
                         dependencies: MonoVec::new(),
+                        edges: MonoHashSet::default(),
                         parents: MonoVec::new(),
                     };
                     (index, layer)
@@ -679,19 +681,11 @@ impl<'db> Solver<'db> {
         step: Step,
         partner: Option<Partner>,
     ) -> bool {
+        let edge = (child, step);
         let mut known = false;
-        self.obligation_layers(parent, &mut |layer| {
-            known |= layer
-                .dependencies
-                .iter()
-                .any(|d| d.obligation == child && d.step == step);
-        });
+        self.obligation_layers(parent, &mut |layer| known |= layer.records(&edge));
         if !known {
-            self.progress_mut(parent).dependencies.push(Dependency {
-                obligation: child,
-                step,
-                partner,
-            });
+            self.progress_mut(parent).record(edge, partner);
         }
         !known
     }
