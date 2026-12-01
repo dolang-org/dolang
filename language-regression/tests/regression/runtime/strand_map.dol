@@ -12,6 +12,8 @@ import
     - where
   std:
     - Iter
+    - IterStop
+    - Sink
     - ValueError
 
 # Explicit input and output are consumed lazily by a bounded set of workers.
@@ -87,6 +89,98 @@ map 3 input: $recv output: $output do |value| (value + 1)
 helper.join()
 output.sort()
 assert_eq $output [1, 2, 3, 4]
+
+# Workers take turns calling a shared input's `next`, so an iterator may
+# suspend between reading and writing its state.
+class Gated: Iter
+  pub field active = 0
+  pub field peak = 0
+  field items = nil
+  field index = 0
+  field gate = nil
+
+  def (init) self items gate
+    Iter.(init) $self
+    self.#items = items
+    self.#gate = gate
+
+  def (iter) self
+    self
+
+  def (next) self
+    let index = self.#index
+    if (index >= self.#items.len) => throw IterStop()
+    self.active = (self.active + 1)
+    self.peak = (self.active > self.peak && self.active || self.peak)
+    self.#gate.next()
+    self.active = (self.active - 1)
+    self.#index = (index + 1)
+    self.#items[index]
+
+# Opens a gate that lets `count` calls through, one per suspension.
+def open_gate count
+  let send recv = channel()
+  let feeder = spawn do
+    for _ = Range $count => send.put ok
+    send.close()
+  (recv, feeder)
+
+let map_gate map_feeder = open_gate 4
+let gated = Gated [0, 1, 2, 3] $map_gate
+output = []
+map 4 input: $gated output: $output do |value| value
+map_feeder.join()
+output.sort()
+assert_eq $output [0, 1, 2, 3]
+assert_eq $gated.peak 1
+
+let pool_gate pool_feeder = open_gate 4
+gated = Gated [0, 1, 2, 3] $pool_gate
+let gated_pooled = []
+pool 4 $gated do |value| gated_pooled.push $value
+pool_feeder.join()
+gated_pooled.sort()
+assert_eq $gated_pooled [0, 1, 2, 3]
+assert_eq $gated.peak 1
+
+# A `flat_map` over suspending iterators yields every item.
+let flat_gate flat_feeder = open_gate 5
+let flat = [[0, 1], [2, 3, 4]].flat_map(do |items| Gated(items, flat_gate))
+output = []
+map 4 input: $flat output: $output do |value| value
+flat_feeder.join()
+output.sort()
+assert_eq $output [0, 1, 2, 3, 4]
+
+# Workers also take turns calling a shared output's `put`.
+class GatedSink: Sink
+  pub field active = 0
+  pub field peak = 0
+  pub field items = nil
+  field gate = nil
+
+  def (init) self gate
+    Sink.(init) $self
+    self.items = []
+    self.#gate = gate
+
+  pub def (put) self value
+    self.active = (self.active + 1)
+    self.peak = (self.active > self.peak && self.active || self.peak)
+    self.#gate.next()
+    self.active = (self.active - 1)
+    self.items.push $value
+
+  pub def (sink) self
+    self
+
+let sink_gate sink_feeder = open_gate 4
+let gated_sink = GatedSink $sink_gate
+map 4 input: [0, 1, 2, 3] output: $gated_sink do |value| value
+sink_feeder.join()
+gated_sink.items.sort()
+assert_eq $gated_sink.items [0, 1, 2, 3]
+assert_eq $gated_sink.peak 1
 
 # Ambient input/output make map a pipeline stage.
 let piped = pipeline

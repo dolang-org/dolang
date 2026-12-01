@@ -7,7 +7,7 @@ use std::{
     task::{self, Poll, Waker},
 };
 
-use futures::future::join_all;
+use futures::{future::join_all, lock::Mutex};
 
 use crate::{
     arg::Arg,
@@ -494,6 +494,13 @@ async fn map_workers<'v, 's>(
             ?input: disconnect_input.then_some(Singleton::Null),
             ?output: disconnect_output.then_some(Singleton::Null),
             {
+                // Workers pull from `input` and put to `output` one at a time: an iterator
+                // whose `next` or a sink whose `put` suspends need not tolerate concurrent
+                // calls. Separate locks keep a worker blocked on output from stalling pulls.
+                let input_lock = Mutex::new(());
+                let input_lock = &input_lock;
+                let output_lock = Mutex::new(());
+                let output_lock = &output_lock;
                 let mut strands = Vec::with_capacity(count);
                 let interrupt = strand.interrupt_token().nested(InterruptMask::empty());
                 for _ in 0..count {
@@ -501,9 +508,26 @@ async fn map_workers<'v, 's>(
                         strand.spawn_scoped(Some(interrupt.clone()), async move |strand| {
                             let result = async {
                                 with_slots!(strand, |mut item, mut mapped| {
-                                    while input.next(strand, &mut item).await? {
+                                    loop {
+                                        let guard = strand
+                                            .interrupt_guard(async |_strand| {
+                                                Ok(input_lock.lock().await)
+                                            })
+                                            .await?;
+                                        let more = input.next(strand, &mut item).await;
+                                        drop(guard);
+                                        if !more? {
+                                            break;
+                                        }
                                         call!(strand, block, &item, &mut mapped)?;
-                                        output.put(strand, &mut mapped).await?;
+                                        let guard = strand
+                                            .interrupt_guard(async |_strand| {
+                                                Ok(output_lock.lock().await)
+                                            })
+                                            .await?;
+                                        let put = output.put(strand, &mut mapped).await;
+                                        drop(guard);
+                                        put?;
                                         strand.check_trap_gc()?;
                                     }
                                     Ok(())

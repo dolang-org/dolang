@@ -107,8 +107,7 @@ def scan_file path@Path -> Array[Fence]
 
 # Collects every fence, scanning the sources in a pool of workers.
 def collect() -> Array[Fence]
-  # Spread until #2028: workers sharing a lazy `flat_map` can drop paths.
-  let paths = [...MARKDOWN.chain(DO_SOURCES).flat_map(glob)]
+  let paths = MARKDOWN.chain(DO_SOURCES).flat_map(glob)
   let batches @ Array[Array[Fence]] = []
   strand.map 8 $scan_file input: $paths output: $batches
   let fences = [...batches.flat_map(do |batch| batch)]
