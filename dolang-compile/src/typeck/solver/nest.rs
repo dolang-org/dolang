@@ -20,7 +20,9 @@ use super::{
 };
 
 /// A work budget, shared by a solver and the solvers nested in it. Each unit of
-/// work spends one; once spent, it stays exhausted.
+/// work spends one; once spent, it stays exhausted. It's there to stop work
+/// that doesn't converge, not to bound the size of what's checked, so one that
+/// covers work growing with its input grows with it (see [`Self::grant`]).
 pub(crate) struct Gas {
     limit: Cell<usize>,
     used: Cell<usize>,
@@ -65,6 +67,12 @@ impl Gas {
         self.limit.set(self.limit.get() + Self::WORK);
     }
 
+    /// Add the budget `part` had for a part of the work, with what was added to
+    /// it, as the work of taking that part over grows with it
+    pub(crate) fn extend(&self, part: &Gas) {
+        self.limit.set(self.limit.get() + part.limit.get());
+    }
+
     /// Mark the budget exhausted, as a budget of its own that a part of the
     /// work ran out of exhausts the whole's
     pub(crate) fn exhaust(&self) {
@@ -75,9 +83,14 @@ impl Gas {
         self.exhausted.get()
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by tests"))]
+    #[cfg(any(test, feature = "debug"))]
     pub(crate) fn used(&self) -> usize {
         self.used.get()
+    }
+
+    #[cfg(feature = "debug")]
+    pub(crate) fn limit(&self) -> usize {
+        self.limit.get()
     }
 }
 

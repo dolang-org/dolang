@@ -1385,6 +1385,14 @@ impl<'a> Flow<'a, '_> {
             } else {
                 solver.solve()
             };
+            trace!(
+                "{}: {} make spent {} of {} on {} checks",
+                self.tables.locate(self.unit, span),
+                if default { "defaulting" } else { "plain" },
+                gas.used(),
+                gas.limit(),
+                outcomes.len()
+            );
             exact.extend(found);
             let run = Run {
                 solver,
@@ -3034,6 +3042,11 @@ impl<'a> Flow<'a, '_> {
         if !wanted.contains(&true) {
             return vec![None; held.len()];
         }
+        trace!(
+            "fork for the least expectations of {} of {} held arguments",
+            wanted.iter().filter(|&&wanted| wanted).count(),
+            held.len()
+        );
         let gas = Gas::default();
         let mut fork = rule.solver.fork(&gas);
         let raised = fork
@@ -3066,6 +3079,11 @@ impl<'a> Flow<'a, '_> {
         let (db, gas) = (rule.db, &own);
         let lengths = (rule.passed.len(), rule.pending.len());
         let logged = rule.logged.len();
+        trace!(
+            "{}: sub-rule of a held argument",
+            self.tables
+                .locate(self.unit, held.prepared.span().unwrap_or(INVALID_SPAN))
+        );
         let delta = {
             let mut fork = rule.solver.fork(gas);
             let mut sub = Rule {
@@ -3191,9 +3209,18 @@ impl<'a> Flow<'a, '_> {
             ) = (passed, pending, calls, logged, found, isolated);
             fork.commit()
         };
+        trace!(
+            "{}: sub-rule spent {} of {}",
+            self.tables
+                .locate(self.unit, held.prepared.span().unwrap_or(INVALID_SPAN)),
+            own.used(),
+            own.limit()
+        );
         if own.is_exhausted() {
             rule.gas.exhaust();
         }
+        // The rule solves again over what it takes over
+        rule.gas.extend(&own);
         rule.solver.absorb(delta);
     }
 

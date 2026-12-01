@@ -3,7 +3,10 @@
 //! A check a unit leaves undecided means the checker can't verify that code. It is
 //! reported at the unit's [`undecided`](super::settings::Settings::undecided) level: an error in a
 //! strict unit, which is meant to be checked without passing through `Unknown`,
-//! and not at all in a gradual one. A residual that shouldn't arise at all (see
+//! and not at all in a gradual one. A check that ran out of its work budget is
+//! at least a warning in any unit: a budget grows with what it covers, so
+//! running out means the checker is stuck, and code that wasn't checked
+//! shouldn't go unnoticed. A residual that shouldn't arise at all (see
 //! [`ResidualClass::Internal`]) is an error in any unit, and one an error elsewhere
 //! explains (see [`ResidualClass::Cascade`]) is never reported. A typelib's declarations were reported when its source was
 //! checked, so they are not reported again.
@@ -137,7 +140,13 @@ pub(crate) fn report(tables: &Tables<'_>, unresolved: &[Unresolved], diags: &mut
             .any(|residual| residual.class() == ResidualClass::Internal);
         let severity = match internal {
             true => Some(Severity::Error),
-            false => tables.info(span.unit).settings.undecided().severity(),
+            false => {
+                let severity = tables.info(span.unit).settings.undecided().severity();
+                match residuals.contains(&Residual::Exhausted) {
+                    true => severity.max(Some(Severity::Warning)),
+                    false => severity,
+                }
+            }
         };
         if let Some(severity) = severity {
             let undecided = Undecided {
