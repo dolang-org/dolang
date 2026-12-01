@@ -4311,7 +4311,7 @@ impl<'db> Solver<'db> {
     }
 
     /// Report each submitted root, once solving is quiescent
-    fn report(&self) -> Vec<Outcome> {
+    pub(crate) fn report(&self) -> Vec<Outcome> {
         let culprits = Culprits::default();
         let outcomes: Vec<Outcome> = (0..self.roots.len())
             .map(|index| self.outcome_among(ConstraintId(index), &culprits))
@@ -4338,8 +4338,9 @@ impl<'db> Solver<'db> {
 
     /// Process queued obligations to quiescence or exhaustion. Trials then judge
     /// alternatives, and settling a scope's variables commits choices, so solving
-    /// resumes after each one that changes something.
-    fn quiesce(&mut self) {
+    /// resumes after each one that changes something. Nothing is reported: a
+    /// caller that wants each root's outcome uses [`Self::solve`].
+    pub(crate) fn quiesce(&mut self) {
         self.quiesce_until(false);
     }
 
