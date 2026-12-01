@@ -647,7 +647,8 @@ impl Solver<'_> {
     /// it as a class it doesn't reach does: the class's own instances lack one
     /// of its members or classes. Protocols may be covered by several
     /// implementations, so unrelated alternatives are not enough to refute
-    /// their inclusion.
+    /// their inclusion. A projection that isn't evaluated may hold anything,
+    /// except a schema's entries, which are tuples.
     fn closed_member(
         &self,
         obligation: ObligationId,
@@ -676,9 +677,22 @@ impl Solver<'_> {
         };
         let mut reached = 0;
         let mut cycle = false;
+        let tuple = self.db.intrinsic_decl(Intrinsic::Tuple);
         for member in members.iter() {
             let UnionMember::Type(ty) = *member else {
-                outside = false;
+                // A schema's entries are tuples whatever its items are, so
+                // one that isn't evaluated still excludes a literal, a
+                // function, top, and a class that doesn't reach `Tuple`
+                let tuples = matches!(member, UnionMember::Entries(_)) && !protocol;
+                let excluded = tuples
+                    && (fixed
+                        || tuple.is_some_and(|tuple| {
+                            let reaches = class.as_ref();
+                            reaches.and_then(|class| self.reaches(class, tuple)) == Some(false)
+                        }));
+                if !excluded {
+                    outside = false;
+                }
                 continue;
             };
             let Ok(expected) = self.reify(view.child(ty)) else {

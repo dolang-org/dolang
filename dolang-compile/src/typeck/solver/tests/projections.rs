@@ -157,6 +157,37 @@ fn a_union_expansion_is_evaluated_once_substituted() {
     }
 }
 
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn entries_not_evaluated_exclude_what_is_no_tuple() {
+    let db = &mut Database::new();
+    let tuple = nominal(db, "Tuple", vec![], vec![]);
+    db.set_intrinsic(Intrinsic::Tuple, tuple);
+    let pair = nominal(db, "Pair", vec![], vec![tuple]);
+    let other = nominal(db, "Other", vec![], vec![]);
+    let call = function(db, &[other], other);
+    let one = literal(db, 1);
+    // The entries of a rigid schema, which nothing evaluates
+    let entries = projection(db, UnionMember::Entries, schema_reference(db, 0));
+    let values = projection(db, UnionMember::Values, schema_reference(db, 0));
+    let body = function(db, &[], db.top());
+    let pack = bounded(Kind::Schema, Binding::Rest(Rest::All), None);
+    let f = generic(db, vec![pack], body);
+    db.seal();
+    for actual in [other, call, one, db.top()] {
+        assert!(
+            contradiction(&under(db, f, actual, entries), Contradiction::Outside),
+            "{actual:?}"
+        );
+        // Its values may be anything
+        assert_eq!(under(db, f, actual, values).status, Status::Unresolved);
+    }
+    // A tuple may be one of them
+    for actual in [tuple, pair] {
+        assert_eq!(under(db, f, actual, entries).status, Status::Unresolved);
+    }
+}
+
 /// What an item projection evaluates to, or the issue evaluating it raises, for
 /// a gradual unit
 fn evaluated(db: &Database, projection: TypeId) -> Result<TypeId, Issue> {

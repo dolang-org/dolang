@@ -1,0 +1,26 @@
+# An array is told from a `Mixed` of a family's application beside it in a
+# union, though the application's entries aren't known: an array of functions
+# doesn't iterate tuples, whatever its case
+
+@check strict
+
+@match Task[C @ {*(Sym): Value}]
+  | @[*K @ Sym, *T]
+    *((BaseDict[{...C, ...(K): T}]) -> Value)
+    ...(K): BaseDict[{parse: (Str -> T)}]
+
+def f[*CK @ Sym, *CT] _tasks @ BaseDict[{*(Sym): (Mixed[Task[{...(CK): CT}]] | BaseArray[(BaseDict[{...(CK): CT}]) -> Value])}]
+  nil
+
+f $
+  build:
+    n:
+      parse: do |s| s.len
+    do |a|
+      let x @ Str = a[:n:]
+      # error: `std.Int` does not fit the annotation `std.Str`
+      #   --> main.dol:LL:LL
+      #    |
+      # LL |       let x @ Str = a[:n:]
+      #    |                     ^^^^^^
+      x
