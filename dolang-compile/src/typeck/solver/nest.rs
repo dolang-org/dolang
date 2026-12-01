@@ -586,6 +586,24 @@ impl<'db> Solver<'db> {
         }
     }
 
+    /// The variables whose bounds hold a variable, which its assignment marks
+    /// (see [`Self::dirty`])
+    pub(super) fn watchers(&self, id: InferVarId) -> Vec<InferVarId> {
+        let mut found = Vec::new();
+        self.variable_layers(id, &mut |layer| {
+            found.extend(layer.watchers.iter().copied())
+        });
+        found
+    }
+
+    pub(super) fn add_watcher(&self, id: InferVarId, watcher: InferVarId) {
+        let mut known = false;
+        self.variable_layers(id, &mut |layer| known |= layer.watchers.contains(&watcher));
+        if !known {
+            let _ = self.layer_mut(id).watchers.try_insert(watcher);
+        }
+    }
+
     /// How many obligations it sees
     pub(super) fn obligation_count(&self) -> usize {
         self.bases.obligations + self.relations.len()
@@ -1164,6 +1182,9 @@ impl<'db> Solver<'db> {
             }
             for &obligation in layer.subscribers.iter() {
                 self.add_subscriber(id, obligation);
+            }
+            for &watcher in layer.watchers.iter() {
+                self.add_watcher(id, watcher);
             }
         }
         for (&index, layer) in obligation_overlays.iter() {
