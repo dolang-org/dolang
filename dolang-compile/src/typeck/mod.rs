@@ -1366,7 +1366,7 @@ impl Checked {
         for (ty, kinds) in &self.site_kinds {
             relate(&mut solver, *ty, kinds);
         }
-        solver.solve();
+        solver.quiesce();
         self.smoke_members();
     }
 

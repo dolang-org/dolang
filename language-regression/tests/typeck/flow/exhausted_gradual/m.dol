@@ -1,0 +1,25 @@
+# A check that runs out of budget is reported in a gradual file too, as a
+
+pub @class Stream[T]
+  pub def get self -> T
+  pub def rest self -> Stream[T]
+
+pub class Grow[T]
+  pub def get _self -> Int
+    1
+
+  pub def rest _self -> Grow[Array[T]]
+    ...
+
+def counted _s @ Stream[Int]
+  ...
+
+pub def grow g @ Grow[Int]
+  counted $g
+# warning: the checker can't verify this
+#   --> m.dol:LL:LL
+#    |
+# LL |   counted $g
+#    |   ^^^^^^^^^^
+#    |
+#    = note: checking it takes more work than the checker allows; an annotation may help

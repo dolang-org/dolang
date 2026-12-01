@@ -445,7 +445,7 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
             })
             .collect();
         if !spreads.is_empty() {
-            rule.solver.solve();
+            rule.solver.quiesce();
         }
         let mut solved = Vec::new();
         for schema in spreads {
@@ -1301,7 +1301,7 @@ impl<'a> Flow<'a, '_> {
                 rule.solver.expect(results[0], expected, provenance)
             });
             if !rule.held.is_empty() {
-                rule.solver.solve();
+                rule.solver.quiesce();
                 self.release(&mut rule);
             }
             let Rule {
@@ -1315,7 +1315,7 @@ impl<'a> Flow<'a, '_> {
                 ..
             } = rule;
             if !default && !pending.is_empty() {
-                solver.solve();
+                solver.quiesce();
                 let written = output.iter().flat_map(|shared| &shared.items);
                 let concluded: Vec<Term> = results
                     .iter()
@@ -1385,6 +1385,15 @@ impl<'a> Flow<'a, '_> {
             } else {
                 solver.solve()
             };
+            trace!(
+                "{}: {} make spent {} of {} on {} checks: {}",
+                self.tables.locate(self.unit, span),
+                if default { "defaulting" } else { "plain" },
+                gas.used(),
+                gas.limit(),
+                outcomes.len(),
+                gas.counts()
+            );
             exact.extend(found);
             let run = Run {
                 solver,
@@ -2839,13 +2848,14 @@ impl<'a> Flow<'a, '_> {
         let mut direct: Vec<Direct<'p>> = Vec::new();
         // The dict released directly that each argument of a level is held back in
         let mut parents: Vec<Option<usize>> = vec![None; rule.held.len()];
-        let mut outcomes = Vec::new();
         while !rule.held.is_empty() {
             let held = std::mem::take(&mut rule.held);
             let raisable: Vec<Term> = held.iter().map(|held| held.term).collect();
             let mut nested = Vec::new();
-            for (held, parent) in held.into_iter().zip(std::mem::take(&mut parents)) {
-                let expected = self.held_expectation(rule, held.term, &raisable);
+            let least = self.least_expectations(rule, &raisable);
+            let outer = std::mem::take(&mut parents);
+            for ((held, parent), least) in held.into_iter().zip(outer).zip(least) {
+                let expected = self.held_expectation(rule, held.term, least);
                 if let Prepared::Fmt(preview, _) = *held.prepared {
                     let expected = expected.and_then(|expected| rule.solver.reify(expected).ok());
                     let refined = self.contextual_fmt(preview, expected);
@@ -2904,9 +2914,13 @@ impl<'a> Flow<'a, '_> {
             // The next level's expectations, or what those released directly
             // are found as
             if !rule.held.is_empty() || !direct.is_empty() {
-                outcomes = rule.solver.solve();
+                rule.solver.quiesce();
             }
         }
+        let outcomes = match direct.is_empty() {
+            true => Vec::new(),
+            false => rule.solver.report(),
+        };
         // One released directly is found exactly, as a sub-rule's argument is,
         // unless it or what's held back in it leaves a check of its own
         // undecided or passes a `do` block values. Each follows what it's held
@@ -2987,32 +3001,68 @@ impl<'a> Flow<'a, '_> {
     }
 
     /// What an argument held back is expected to be: what's solved so far gives
-    /// (see [`expectation`]), unless it's solved once every variable that the
-    /// arguments held back, `raisable`, can't raise takes its least solution (see
-    /// [`Solver::raised`]). Such a variable, as a key's type an item's parameter
-    /// selects by, would otherwise wait on defaulting, though the arguments held
-    /// back can't change it.
+    /// (see [`expectation`]), unless that isn't solved and `least` is, what its
+    /// level's least solutions gave (see [`Flow::least_expectations`]).
     fn held_expectation(
         &self,
         rule: &mut Rule<'_, '_, '_>,
         held: Term,
-        raisable: &[Term],
+        least: Option<TypeId>,
     ) -> Option<Term> {
         let below = |actual, expected| self.below(actual, expected);
         let open = expectation(rule.solver, held, below, false);
         if open.is_some_and(|expected| rule.solver.reify(expected).is_ok()) {
             return open;
         }
-        let solved = {
-            let gas = Gas::default();
-            let mut fork = rule.solver.fork(&gas);
-            let raised = fork
-                .raised(raisable)
-                .unwrap_or_else(|_| fork.unresolved().collect());
-            default_where(&mut fork, |id| !raised.contains(&id), None);
-            expectation(&fork, held, below, false).and_then(|expected| fork.reify(expected).ok())
-        };
-        solved.map(|ty| rule.closed(ty)).or(open)
+        least.map(|ty| rule.closed(ty)).or(open)
+    }
+
+    /// What each argument held back at a level, `held`, is expected to be once
+    /// every variable that they can't raise takes its least solution (see
+    /// [`Solver::raised`]), for each whose expectation isn't solved as the level
+    /// starts. Such a variable, as a key's type an item's parameter selects by,
+    /// would otherwise wait on defaulting, though the arguments held back can't
+    /// change it. They're found once for the level, before any is released, and
+    /// only what the arguments held back reach is defaulted (see
+    /// [`Solver::reached`]): the rest, as what an argument released before them
+    /// left unsolved, gives them nothing.
+    fn least_expectations(
+        &self,
+        rule: &mut Rule<'_, '_, '_>,
+        held: &[Term],
+    ) -> Vec<Option<TypeId>> {
+        let below = |actual, expected| self.below(actual, expected);
+        let solver = &*rule.solver;
+        let wanted: Vec<bool> = held
+            .iter()
+            .map(|&term| {
+                let open = expectation(solver, term, below, false);
+                !open.is_some_and(|expected| solver.reify(expected).is_ok())
+            })
+            .collect();
+        if !wanted.contains(&true) {
+            return vec![None; held.len()];
+        }
+        trace!(
+            "fork for the least expectations of {} of {} held arguments",
+            wanted.iter().filter(|&&wanted| wanted).count(),
+            held.len()
+        );
+        let gas = Gas::default();
+        let mut fork = rule.solver.fork(&gas);
+        let raised = fork
+            .raised(held)
+            .unwrap_or_else(|_| fork.unresolved().collect());
+        let reached = fork.reached(held).ok();
+        let reached = |id| reached.as_ref().is_none_or(|reached| reached.contains(&id));
+        default_where(&mut fork, |id| reached(id) && !raised.contains(&id), None);
+        held.iter()
+            .zip(wanted)
+            .map(|(&term, wanted)| {
+                let expected = wanted.then(|| expectation(&fork, term, below, false))??;
+                fork.reify(expected).ok()
+            })
+            .collect()
     }
 
     /// Make the sub-rule of an argument held back that isn't released directly
@@ -3030,6 +3080,11 @@ impl<'a> Flow<'a, '_> {
         let (db, gas) = (rule.db, &own);
         let lengths = (rule.passed.len(), rule.pending.len());
         let logged = rule.logged.len();
+        trace!(
+            "{}: sub-rule of a held argument",
+            self.tables
+                .locate(self.unit, held.prepared.span().unwrap_or(INVALID_SPAN))
+        );
         let delta = {
             let mut fork = rule.solver.fork(gas);
             let mut sub = Rule {
@@ -3058,10 +3113,10 @@ impl<'a> Flow<'a, '_> {
                 .into_iter()
                 .map(|id| sub.solver.obligation(id))
                 .collect();
-            sub.solver.solve();
+            sub.solver.quiesce();
             if !sub.held.is_empty() {
                 self.release(&mut sub);
-                sub.solver.solve();
+                sub.solver.quiesce();
             }
             // In a run that defaults, it's what its own defaults make it, as a
             // rule of its own would be. A `do` block's result that isn't known
@@ -3155,9 +3210,19 @@ impl<'a> Flow<'a, '_> {
             ) = (passed, pending, calls, logged, found, isolated);
             fork.commit()
         };
+        trace!(
+            "{}: sub-rule spent {} of {}: {}",
+            self.tables
+                .locate(self.unit, held.prepared.span().unwrap_or(INVALID_SPAN)),
+            own.used(),
+            own.limit(),
+            own.counts()
+        );
         if own.is_exhausted() {
             rule.gas.exhaust();
         }
+        // The rule solves again over what it takes over
+        rule.gas.extend(&own);
         rule.solver.absorb(delta);
     }
 
@@ -4068,7 +4133,7 @@ impl<'a> Flow<'a, '_> {
             Candidate::Open(alternative, bounds) => {
                 let (argument, ty) = applied_term(rule.solver, rule.db, class, Kind::Schema);
                 rule.constrain(ty, alternative, Provenance::default());
-                rule.solver.solve();
+                rule.solver.quiesce();
                 let below = |actual, expected| self.below(actual, expected);
                 let schema = expectation(rule.solver, argument, below, bounds).unwrap_or(argument);
                 let ty = rule.term(|holes| {
@@ -5114,9 +5179,9 @@ fn default_all(
     bare: bool,
     roots: Option<&[(Term, Variance)]>,
 ) -> Vec<Outcome> {
-    let mut outcomes = default_where(solver, |_| true, roots);
+    default_where(solver, |_| true, roots);
     if !bare {
-        return outcomes;
+        return solver.report();
     }
     // Each round solves at least one variable; the limit only guards the solver
     for _ in 0..64 {
@@ -5145,9 +5210,9 @@ fn default_all(
                 solver.constrain(unknown, Term::Infer(id), Provenance::default());
             }
         }
-        outcomes = default_where(solver, |_| true, roots);
+        default_where(solver, |_| true, roots);
     }
-    outcomes
+    solver.report()
 }
 
 /// Solve, defaulting every unsolved variable that `keep` admits whose lower
@@ -5159,7 +5224,7 @@ fn default_where(
     solver: &mut Solver<'_>,
     keep: impl Fn(InferVarId) -> bool,
     roots: Option<&[(Term, Variance)]>,
-) -> Vec<Outcome> {
+) {
     default_rounds(solver, |_, id| keep(id), roots, false)
 }
 
@@ -5167,7 +5232,7 @@ fn default_where(
 /// variables. A round that can't default any breaks a cycle of variables that
 /// bound each other (see [`Solver::default_open`]): a fork's own, or one with
 /// what it's nested in, which a rule of its own wouldn't have made.
-fn default_own(solver: &mut Solver<'_>, roots: Option<&[(Term, Variance)]>) -> Vec<Outcome> {
+fn default_own(solver: &mut Solver<'_>, roots: Option<&[(Term, Variance)]>) {
     default_rounds(solver, |solver, id| solver.owns(id), roots, true)
 }
 
@@ -5176,8 +5241,8 @@ fn default_rounds(
     keep: impl Fn(&Solver<'_>, InferVarId) -> bool,
     roots: Option<&[(Term, Variance)]>,
     open: bool,
-) -> Vec<Outcome> {
-    let mut outcomes = solver.solve();
+) {
+    solver.quiesce();
     // Each round solves at least one variable; the limit only guards the solver
     for _ in 0..64 {
         let unsolved: Vec<_> = solver.unresolved().filter(|&id| keep(solver, id)).collect();
@@ -5200,9 +5265,8 @@ fn default_rounds(
         if !progress {
             break;
         }
-        outcomes = solver.solve();
+        solver.quiesce();
     }
-    outcomes
 }
 
 /// Pass `receivers` before a call's own arguments. A receiver that never has a

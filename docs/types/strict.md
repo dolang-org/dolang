@@ -93,6 +93,7 @@ changes only how a diagnostic is reported, and `quiet` leaves it out; the types
 inferred stay the same.
 
 - `undecided`: code the checker can't verify. It goes unchecked either way.
+  Code it gave up on for taking too much work is at least a warning.
 - `irrefutable`: a pattern that could throw an error when it doesn't match.
 - `unmatchable`: a refutable pattern, as in `match`, over a value some of whose
   types never unpack, so it never matches them. Test the type first or match

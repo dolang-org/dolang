@@ -839,6 +839,7 @@ impl<'db> Solver<'db> {
         lenient: bool,
     ) -> Result<(Status, bool, Solver<'_>, Outcome), Residual> {
         self.spend()?;
+        self.gas.count(|counts| counts.trials += 1);
         trace!(self, "trial {}", self.render_relation(relation));
         let mut fork = self.child(Nesting::Trial, self.gas);
         fork.lenient = lenient;

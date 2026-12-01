@@ -1054,7 +1054,7 @@ pub(crate) struct Exposure {
 /// sound.
 pub(crate) const REPEAT_LIMIT: usize = 64;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Intrinsic {
     Union,
     /// `Keys[S]`, the union of a schema's keys

@@ -398,7 +398,7 @@ impl From<Residual> for Issue {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Step {
     /// A type argument by its index, relating the parent's expected argument
     /// below its actual one if `reversed`, as for a contravariant binder
@@ -656,8 +656,45 @@ struct ObligationLayer {
     // Replaced on reprocessing; `dependencies` retains historical edges for diagnostics.
     active: RefCell<Vec<(ObligationId, Step)>>,
     dependencies: MonoVec<Dependency>,
+    /// The child and step of each of `dependencies`, once there are
+    /// [`INDEXED_EDGES`] of them, and empty until then
+    edges: MonoHashSet<(ObligationId, Step), FxBuildHasher>,
     /// The edges into it, as `dependencies` records them from their parents
     parents: MonoVec<Link>,
+}
+
+/// How many edges a layer records from an obligation before it indexes them.
+/// Most obligations have a few, which a scan finds sooner than a hash does.
+const INDEXED_EDGES: usize = 16;
+
+impl ObligationLayer {
+    /// Whether it records `edge`, to a child by a step
+    fn records(&self, edge: &(ObligationId, Step)) -> bool {
+        if self.edges.is_empty() {
+            self.dependencies
+                .iter()
+                .any(|d| d.obligation == edge.0 && d.step == edge.1)
+        } else {
+            self.edges.contains(edge)
+        }
+    }
+
+    /// Record `edge`, which it doesn't
+    fn record(&self, edge: (ObligationId, Step), partner: Option<Partner>) {
+        let (obligation, step) = edge.clone();
+        self.dependencies.push(Dependency {
+            obligation,
+            step,
+            partner,
+        });
+        if !self.edges.is_empty() {
+            let _ = self.edges.try_insert(edge);
+        } else if self.dependencies.len() >= INDEXED_EDGES {
+            for d in self.dependencies.iter() {
+                let _ = self.edges.try_insert((d.obligation, d.step.clone()));
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -2669,6 +2706,11 @@ impl<'db> Solver<'db> {
         }
         let state = self.state_mut(id);
         state.assignment.set(Some(candidate));
+        let defaulted = usize::from(state.defaulted.get());
+        self.gas.count(|counts| {
+            counts.assigned += 1;
+            counts.defaulted += defaulted;
+        });
         trace!(
             self,
             "?{} := {}{}",
@@ -4274,7 +4316,7 @@ impl<'db> Solver<'db> {
     }
 
     /// Report each submitted root, once solving is quiescent
-    fn report(&self) -> Vec<Outcome> {
+    pub(crate) fn report(&self) -> Vec<Outcome> {
         let culprits = Culprits::default();
         let outcomes: Vec<Outcome> = (0..self.roots.len())
             .map(|index| self.outcome_among(ConstraintId(index), &culprits))
@@ -4301,8 +4343,9 @@ impl<'db> Solver<'db> {
 
     /// Process queued obligations to quiescence or exhaustion. Trials then judge
     /// alternatives, and settling a scope's variables commits choices, so solving
-    /// resumes after each one that changes something.
-    fn quiesce(&mut self) {
+    /// resumes after each one that changes something. Nothing is reported: a
+    /// caller that wants each root's outcome uses [`Self::solve`].
+    pub(crate) fn quiesce(&mut self) {
         self.quiesce_until(false);
     }
 
