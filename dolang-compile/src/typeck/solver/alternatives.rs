@@ -691,9 +691,10 @@ impl<'db> Solver<'db> {
     /// Whether a schema may fit a case of a family by what's read of both
     /// without solving. It can't where an item the case writes that tells it from
     /// the family's other cases (see [`Case::discriminants`]) is literals, and
-    /// the schema's item of that key is another literal. Its trial would reject
-    /// it by that item (see [`Solver::discriminates`]). Anything it can't read
-    /// may fit.
+    /// the schema's item of that key is another literal, or where the case
+    /// requires a literal key that the schema, each of whose items is required
+    /// and has a literal key, lacks. Its trial would reject it by that item or
+    /// key (see [`Solver::discriminates`]). Anything it can't read may fit.
     fn admits_case(&self, relation: Relation) -> bool {
         let Relation::Case {
             actual,
@@ -721,18 +722,25 @@ impl<'db> Solver<'db> {
         let Type::Schema(given) = self.db.ty(view.ty) else {
             return true;
         };
-        // The schema's required items of a literal key whose value is a literal
+        // The schema's required items of a literal key whose value is a literal,
+        // and its keys, if each item is required and has a literal one
         let mut literals = Vec::new();
+        let mut keys = Some(Vec::new());
         for item in given.iter() {
-            let &Element::Keyed { key, value } = &item.element else {
+            let key = match &item.element {
+                &Element::Keyed { key, value } if item.multiplicity == Multiplicity::Required => {
+                    let key = self.literal_type(view.child(key)).ok().flatten();
+                    key.map(|key| (key, value))
+                }
+                _ => None,
+            };
+            let Some((key, value)) = key else {
+                keys = None;
                 continue;
             };
-            if item.multiplicity != Multiplicity::Required {
-                continue;
+            if let Some(keys) = &mut keys {
+                keys.push(key);
             }
-            let Ok(Some(key)) = self.literal_type(view.child(key)) else {
-                continue;
-            };
             // A literal term's type relates as its regular twin does
             if let Ok(value) = self.reify(view.child(value))
                 && self.db.literal(value).is_some()
@@ -755,18 +763,30 @@ impl<'db> Solver<'db> {
             }),
             _ => false,
         };
-        !wanted.iter().filter_map(keyed).any(|(key, value)| {
-            // A key written once has one item to land on
-            let once = wanted
-                .iter()
-                .filter_map(keyed)
-                .filter(|&(other, _)| other == key);
-            case.discriminants.binary_search(&value).is_ok()
-                && once.count() == 1
-                && literals
+        // A key the case requires that the schema lacks
+        let lacking = keys.is_some_and(|keys| {
+            wanted.iter().any(|item| match item.element {
+                Element::Keyed { key, .. } => {
+                    item.multiplicity == Multiplicity::Required
+                        && matches!(self.db.ty(key), Type::Literal(_))
+                        && !keys.contains(&key)
+                }
+                _ => false,
+            })
+        });
+        !lacking
+            && !wanted.iter().filter_map(keyed).any(|(key, value)| {
+                // A key written once has one item to land on
+                let once = wanted
                     .iter()
-                    .any(|&(given, literal)| given == key && excludes(value, literal))
-        })
+                    .filter_map(keyed)
+                    .filter(|&(other, _)| other == key);
+                case.discriminants.binary_search(&value).is_ok()
+                    && once.count() == 1
+                    && literals
+                        .iter()
+                        .any(|&(given, literal)| given == key && excludes(value, literal))
+            })
     }
 
     /// Solve `relation` on a solver nested in this one, whose work is charged to
