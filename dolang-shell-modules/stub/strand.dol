@@ -397,6 +397,9 @@ pub def input[I] <I -> I
 # Applies a function concurrently to values from the strand-local input,
 # writing results to the strand-local output.
 # The function sees `std.null` as input and output.
+#
+# Workers take input values and write results one at a time, so neither the
+# input's `next` nor the output's `put` runs concurrently with itself.
 @def map[I, O]
   # Number of worker strands.
   count @ Int
@@ -484,6 +487,9 @@ pub def pipeline ...args @ Value -> Value
 
 # Runs a function over the items of an iterable with a fixed number of scoped
 # workers.
+#
+# Workers take items one at a time, so the input's `next` never runs
+# concurrently with itself.
 @def pool[T]
   # Number of worker strands.
   count @ Int
