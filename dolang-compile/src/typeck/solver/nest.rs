@@ -22,7 +22,7 @@ use super::{
 /// A work budget, shared by a solver and the solvers nested in it. Each unit of
 /// work spends one; once spent, it stays exhausted.
 pub(crate) struct Gas {
-    limit: usize,
+    limit: Cell<usize>,
     used: Cell<usize>,
     exhausted: Cell<bool>,
 }
@@ -33,7 +33,7 @@ impl Gas {
 
     pub(crate) fn new(limit: usize) -> Self {
         Self {
-            limit,
+            limit: Cell::new(limit),
             used: Cell::new(0),
             exhausted: Cell::new(false),
         }
@@ -41,7 +41,7 @@ impl Gas {
 
     /// Spend one unit, marking the budget exhausted if none is left
     pub(super) fn spend(&self) -> Result<(), Residual> {
-        if self.used.get() >= self.limit {
+        if self.used.get() >= self.limit.get() {
             self.exhausted.set(true);
             return Err(Residual::Exhausted);
         }
@@ -57,6 +57,12 @@ impl Gas {
         self.used.set(used);
         self.exhausted.set(exhausted);
         result
+    }
+
+    /// Add the budget of a part of the work that would otherwise have one of
+    /// its own, so that what it costs doesn't leave less for the rest
+    pub(crate) fn grant(&self) {
+        self.limit.set(self.limit.get() + Self::WORK);
     }
 
     /// Mark the budget exhausted, as a budget of its own that a part of the

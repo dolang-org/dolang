@@ -34,7 +34,10 @@
 //! `for`'s body, which may run no times, never does.
 
 use crate::diag::INVALID_SPAN;
-use std::{collections::VecDeque, ops::ControlFlow};
+use std::{
+    collections::VecDeque,
+    ops::{ControlFlow, Range},
+};
 
 use dolang_util::{alias, mono::MonoVec, sort::SortDyn};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -227,6 +230,20 @@ impl Pending {
             Pending::Seen(span, role, seen) => Some((span, role, seen)),
         }
     }
+}
+
+/// A dict held back that's released without a sub-rule (see [`Flow::direct`])
+struct Direct<'p> {
+    prepared: &'p Prepared,
+    ty: TypeId,
+    /// The one it's held back in, if any
+    parent: Option<usize>,
+    /// Its checks among the rule's, and those of what's held back in it
+    checks: Vec<Range<usize>>,
+    /// What it and what's held back in it log, among the rule's
+    logged: Vec<Range<usize>>,
+    /// Whether it, or what's held back in it, passes a `do` block values
+    blocks: bool,
 }
 
 /// An argument held back, with the variable standing for it
@@ -2807,35 +2824,165 @@ impl<'a> Flow<'a, '_> {
         Ok(Prepared::Call { call, instance })
     }
 
-    /// Release the arguments a rule holds back, in order. Each is a sub-rule,
-    /// made in a fork of the rule's solver that the rule then takes over: its
-    /// checks and `do` blocks are the rule's, and what's solved so far gives
-    /// its expectation, which leaves the binders it names open (see
+    /// Release the arguments a rule holds back, in order, and then those held
+    /// back in them, level by level, solving between levels so that each takes
+    /// what's expected of it. A dict whose expectation is solved and chooses
+    /// its schema is released directly (see [`Flow::direct`]). Any other is a
+    /// sub-rule, made in a fork of the rule's solver that the rule then takes
+    /// over: its checks and `do` blocks are the rule's, and what's solved so far
+    /// gives its expectation, which leaves the binders it names open (see
     /// [`expectation`]), and it's bounded by that, as a fresh array is by the
     /// type that gives it. A template only takes the holes its expectation gives,
     /// once that's solved.
-    fn release(&self, rule: &mut Rule<'_, '_, '_>) {
-        let held = std::mem::take(&mut rule.held);
-        let raisable: Vec<Term> = held.iter().map(|held| held.term).collect();
-        for held in held {
-            let expected = self.held_expectation(rule, held.term, &raisable);
-            if let Prepared::Fmt(preview, _) = *held.prepared {
-                let expected = expected.and_then(|expected| rule.solver.reify(expected).ok());
-                let refined = self.contextual_fmt(preview, expected);
-                if refined != preview {
-                    let provenance = held.prepared.provenance();
-                    rule.constrain(rule.closed(refined), held.term, provenance);
+    fn release<'p>(&self, rule: &mut Rule<'_, '_, 'p>) {
+        let spread = self.designated(Designated::Spread);
+        let mut direct: Vec<Direct<'p>> = Vec::new();
+        // The dict released directly that each argument of a level is held back in
+        let mut parents: Vec<Option<usize>> = vec![None; rule.held.len()];
+        let mut outcomes = Vec::new();
+        while !rule.held.is_empty() {
+            let held = std::mem::take(&mut rule.held);
+            let raisable: Vec<Term> = held.iter().map(|held| held.term).collect();
+            let mut nested = Vec::new();
+            for (held, parent) in held.into_iter().zip(std::mem::take(&mut parents)) {
+                let expected = self.held_expectation(rule, held.term, &raisable);
+                if let Prepared::Fmt(preview, _) = *held.prepared {
+                    let expected = expected.and_then(|expected| rule.solver.reify(expected).ok());
+                    let refined = self.contextual_fmt(preview, expected);
+                    if refined != preview {
+                        let provenance = held.prepared.provenance();
+                        rule.constrain(rule.closed(refined), held.term, provenance);
+                    }
+                    continue;
                 }
-                continue;
+                let roots = rule.solver.root_obligations().count();
+                let lengths = (rule.passed.len(), rule.pending.len(), rule.logged.len());
+                if let Some((collection, class, ty, schema)) = self.direct(rule, held, expected) {
+                    // What a sub-rule would spend of a budget of its own
+                    rule.gas.grant();
+                    let given = rule.closed(ty);
+                    rule.solver
+                        .seed(given, held.term, held.prepared.provenance());
+                    rule.constrain(held.term, given, held.prepared.provenance());
+                    let repeated = std::mem::replace(&mut rule.repeated, held.repeated);
+                    let shape = Shape::Chosen(given, rule.closed(schema));
+                    let values = &collection.values;
+                    collection_constraint(rule, values, class, shape, spread, collection.span);
+                    rule.repeated = repeated;
+                    nested.resize(rule.held.len(), Some(direct.len()));
+                    let checks = roots..rule.solver.root_obligations().count();
+                    let logged = lengths.2..rule.logged.len();
+                    direct.push(Direct {
+                        prepared: held.prepared,
+                        ty,
+                        parent,
+                        checks: vec![checks],
+                        logged: vec![logged],
+                        blocks: (rule.passed.len(), rule.pending.len()) != (lengths.0, lengths.1),
+                    });
+                    continue;
+                }
+                // A binder's bound can still give a fresh dict its shape
+                let shape = match held.prepared {
+                    Prepared::Collection(_) => {
+                        expectation(rule.solver, held.term, |a, b| self.below(a, b), true)
+                    }
+                    _ => None,
+                };
+                self.sub_rule(rule, held, expected, shape);
+                if let Some(parent) = parent {
+                    let parent = &mut direct[parent];
+                    parent
+                        .checks
+                        .push(roots..rule.solver.root_obligations().count());
+                    parent.logged.push(lengths.2..rule.logged.len());
+                    parent.blocks |=
+                        (rule.passed.len(), rule.pending.len()) != (lengths.0, lengths.1);
+                }
             }
-            // A binder's bound can still give a fresh dict its shape
-            let shape = match held.prepared {
-                Prepared::Collection(_) => {
-                    expectation(rule.solver, held.term, |a, b| self.below(a, b), true)
-                }
-                _ => None,
-            };
-            self.sub_rule(rule, held, expected, shape);
+            parents = nested;
+            // The next level's expectations, or what those released directly
+            // are found as
+            if !rule.held.is_empty() || !direct.is_empty() {
+                outcomes = rule.solver.solve();
+            }
+        }
+        // One released directly is found exactly, as a sub-rule's argument is,
+        // unless it or what's held back in it leaves a check of its own
+        // undecided or passes a `do` block values. Each follows what it's held
+        // back in, so the innermost comes first.
+        for index in (0..direct.len()).rev() {
+            let Direct {
+                prepared,
+                ty,
+                parent,
+                ref checks,
+                ref logged,
+                blocks,
+            } = direct[index];
+            let (checks, mut logged) = (checks.clone(), logged.clone());
+            let decided = checks
+                .iter()
+                .flat_map(|range| &outcomes[range.clone()])
+                .all(|outcome| match outcome.status {
+                    Status::Proven => true,
+                    Status::Unresolved => diagnosed(&outcome.provenance).is_none(),
+                    Status::Contradicted => false,
+                });
+            if decided && !blocks {
+                let solver = &*rule.solver;
+                let reify = |term| {
+                    solver
+                        .reify(term)
+                        .or_else(|_| solver.reify_found(term))
+                        .ok()
+                };
+                logged.sort_by_key(|range| range.start);
+                let logged = logged
+                    .iter()
+                    .flat_map(|range| &rule.logged[range.clone()])
+                    .filter_map(|pending| pending.resolve(solver, reify))
+                    .collect();
+                rule.found.push(Found {
+                    prepared,
+                    ty,
+                    logged,
+                });
+            }
+            if let Some(parent) = parent {
+                let parent = &mut direct[parent];
+                parent.checks.extend(checks);
+                parent.logged.extend(logged);
+                parent.blocks |= blocks;
+            }
+        }
+    }
+
+    /// The type and schema of an argument held back that's released without a
+    /// sub-rule, with its collection and class: a dict or record whose
+    /// expectation is solved and chooses its schema (see [`Flow::choose`]). It's
+    /// that type whatever its items are, so its variable is bounded by it both
+    /// ways and its items are checked against the schema in the rule's own
+    /// solver, where those held back in it are released in turn.
+    fn direct<'p>(
+        &self,
+        rule: &mut Rule<'_, '_, 'p>,
+        held: Held<'p>,
+        expected: Option<Term>,
+    ) -> Option<(&'p PreparedCollection, DeclId, TypeId, TypeId)> {
+        let Prepared::Collection(collection) = held.prepared else {
+            return None;
+        };
+        if !matches!(collection.kind, Collection::Dict | Collection::Record) {
+            return None;
+        }
+        let class = collection.class?;
+        let expected = rule.solver.reify(expected?).ok()?;
+        let candidates = self.candidates(rule, class, rule.closed(expected), false);
+        let values = &collection.values;
+        match self.choose(rule, class, &candidates, values, collection.span)? {
+            Candidate::Closed(ty, schema) => Some((collection, class, ty, schema)),
+            Candidate::Open(..) => None,
         }
     }
 
@@ -2868,8 +3015,8 @@ impl<'a> Flow<'a, '_> {
         solved.map(|ty| rule.closed(ty)).or(open)
     }
 
-    /// Make the sub-rule of an argument held back, and have the rule take it
-    /// over.
+    /// Make the sub-rule of an argument held back that isn't released directly
+    /// (see [`Flow::direct`]), and have the rule take it over.
     fn sub_rule<'p>(
         &self,
         rule: &mut Rule<'_, '_, 'p>,

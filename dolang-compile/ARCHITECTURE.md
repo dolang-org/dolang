@@ -1117,11 +1117,17 @@ The rules are:
   its arguments is held back, is a `do` block its rule types, or has a
   literal, and its callee's result names its binders only covariantly and
   only ones a parameter names. Its result's least solution then fits whatever
-  any solution does. Once what the rule makes is solved, each held argument is a
-  sub-rule in a fork of the rule's solver, which the rule then takes over
-  (`Flow::release`). Its expectation is what's solved so far expects of its
-  variable, open in the binders not yet solved, so what it holds, such as a
-  nested handler, raises them with the other arguments; where a variable the
+  any solution does. Once what the rule makes is solved, its held arguments are
+  released, and then those held back in them, level by level, with a solve
+  between levels (`Flow::release`). Each is a sub-rule in a fork of the rule's
+  solver, which the rule then takes over, except a dict or record whose
+  expectation is solved and chooses its schema (`Flow::direct`): that one is
+  the chosen type whatever its items are, so its variable is bounded by the
+  type both ways and its items are checked in the rule's own solver, whose
+  budget grows by a sub-rule's for each. A held argument's expectation is
+  what's solved so far expects of its variable, open in the binders not yet
+  solved, so what it holds, such as a nested handler, raises them with the
+  other arguments; where a variable the
   held arguments can't raise (`Solver::raised`) would solve it once given its
   least solution, it takes that solved expectation. Each sub-rule has a budget
   of its own, so that what one held argument costs leaves no less for the next;
