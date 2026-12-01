@@ -69,9 +69,9 @@ pub class Backtrace: std.Iterable[Frame] @std.Seq[Frame]
 # One call in a [`Backtrace`](inspect.Backtrace).
 #[final]
 pub class Frame
-  # The module of the called code, or `<program>` for a script.
+  # The module of the called code, or `nil` for a script or REPL input.
   #[getter]
-  pub def module self -> Str
+  pub def module self -> (Str | nil)
     ...
 
   # The name of the called Do function, or the receiver of a method call.

@@ -30,6 +30,16 @@ def live_middle()
 def live_outer()
   return live_middle()
 
+def live_closure()
+  let f = do strand.backtrace()
+  f()
+
+def live_try()
+  try
+    strand.backtrace()
+  catch _
+    nil
+
 def boom_inner()
   throw "boom"
 
@@ -62,11 +72,17 @@ assert (live.len >= 3)
 assert_eq $live_receivers[0] "live_inner"
 assert_eq $live_receivers[1] "live_middle"
 assert_eq $live_receivers[2] "live_outer"
-assert_eq $live_info[0][0] "<program>"
+assert_eq $live_info[0][0] nil
 assert_eq $live_info[0][1] "live_inner"
 assert_eq $live_info[0][2] nil
 assert $live_info[0][3]
 assert $live_info[0][4]
+
+# A closure is named for the function enclosing it, and a `try` adds nothing.
+let top_closure = do strand.backtrace()
+assert_eq $live_closure()[0].receiver "live_closure.<do>"
+assert_eq $live_try()[0].receiver "live_try"
+assert_eq $top_closure()[0].receiver "<main>.<do>"
 
 # Backtraces index from the innermost frame, negative indexes from the outermost.
 assert_eq $live[0].receiver "live_inner"

@@ -15,7 +15,8 @@ use dolang::{
 
 #[derive(Clone)]
 struct RenderedFrame {
-    module: String,
+    /// `None` for the code of a script or REPL turn
+    module: Option<String>,
     receiver: String,
     method: Option<String>,
     source: Option<(String, Span)>,
@@ -90,7 +91,7 @@ where
     backtrace
         .into_iter()
         .map(|entry| RenderedFrame {
-            module: entry.module().into_owned(),
+            module: entry.module().map(Cow::into_owned),
             receiver: entry.receiver().into_owned(),
             method: entry.method().map(Cow::into_owned),
             source: entry.source().map(|(path, span)| (path.into_owned(), span)),
@@ -107,11 +108,13 @@ fn render_frame_into(
     source_cache: &mut SourceCache,
     code: Option<(&str, Option<usize>)>,
 ) {
-    out.push_str(&render_styled(
-        Style::new().fg_color(Some(AnsiColor::White.into())),
-        &entry.module,
-    ));
-    out.push_str(&render_styled(Style::new().dimmed(), "."));
+    if let Some(module) = &entry.module {
+        out.push_str(&render_styled(
+            Style::new().fg_color(Some(AnsiColor::White.into())),
+            module,
+        ));
+        out.push_str(&render_styled(Style::new().dimmed(), "."));
+    }
     if let Some(method) = &entry.method {
         out.push_str(&render_styled(
             Style::new().fg_color(Some(AnsiColor::White.into())),

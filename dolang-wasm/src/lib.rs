@@ -38,7 +38,8 @@ struct RunError {
 
 #[derive(Debug, Serialize)]
 struct RunFrame {
-    module: String,
+    /// `None` for the code of a script
+    module: Option<String>,
     receiver: String,
     method: Option<String>,
     /// The code running in the frame, if it has any
@@ -94,7 +95,7 @@ fn run_frame(source: &str, offsets: &Offsets, frame: impl Frame) -> RunFrame {
         }
     });
     RunFrame {
-        module: frame.module().into_owned(),
+        module: frame.module().map(Into::into),
         receiver: frame.receiver().into_owned(),
         method: frame.method().map(Into::into),
         at,

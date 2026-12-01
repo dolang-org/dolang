@@ -780,7 +780,7 @@ impl<'a, 'c> Scope<'a, 'c> {
             }
             Expr::Lambda { func, do_span } => {
                 let span = do_span.map_or_else(|| func.span(), |s| func.do_head_span(s));
-                self.lower_closure(func, span)?;
+                self.lower_closure(func, span, false)?;
             }
             Expr::Call { arg0, args, .. } => match &**arg0 {
                 Expr::Get { object, field, .. } => {
@@ -1711,12 +1711,15 @@ impl<'a, 'c> Scope<'a, 'c> {
         Ok(())
     }
 
-    fn lower_closure(&mut self, func: &'a Function, span: Span) -> Result<()> {
+    /// Lower `func` to a closure; a `synthetic` one, as for a `try`, is left
+    /// out of function names
+    fn lower_closure(&mut self, func: &'a Function, span: Span, synthetic: bool) -> Result<()> {
         let unpack = self.lower_pattern_sig(&func.params)?;
         let sig = self.unpacktab.id(&unpack);
         let fid = self
             .graph
             .alloc_func(sig, None, span, &func.body.vars, Some(self.block.scope));
+        self.graph.func_mut(fid).synthetic = synthetic;
         let (enter, exit) = {
             let f = self.graph.func(fid);
             (f.enter, f.exit)
@@ -1733,13 +1736,13 @@ impl<'a, 'c> Scope<'a, 'c> {
         let mut sig_args = Vec::new();
 
         // Body closure (0 params)
-        self.lower_closure(&node.body, span)?;
+        self.lower_closure(&node.body, span, true)?;
         sig_args.push(sig::Arg::Value);
 
         // Catch-all closure or nil (fixed arg, before typed pairs)
         let catch_all_handler = node.handlers.iter().find(|h| h.class_expr.is_none());
         if let Some(handler) = catch_all_handler {
-            self.lower_closure(&handler.func, handler.catch_span)?;
+            self.lower_closure(&handler.func, handler.catch_span, true)?;
         } else {
             self.lower_load_nil(span);
         }
@@ -1747,7 +1750,7 @@ impl<'a, 'c> Scope<'a, 'c> {
 
         // Finally closure or nil (fixed arg, before typed pairs)
         if let Some((finally_func, finally_span)) = &node.finally {
-            self.lower_closure(finally_func, *finally_span)?;
+            self.lower_closure(finally_func, *finally_span, true)?;
         } else {
             self.lower_load_nil(span);
         }
@@ -1758,7 +1761,7 @@ impl<'a, 'c> Scope<'a, 'c> {
             if let Some(class_expr) = &handler.class_expr {
                 self.lower_expr(class_expr)?;
                 sig_args.push(sig::Arg::Value);
-                self.lower_closure(&handler.func, handler.catch_span)?;
+                self.lower_closure(&handler.func, handler.catch_span, true)?;
                 sig_args.push(sig::Arg::Value);
             }
         }
@@ -2188,7 +2191,7 @@ impl<'a, 'c> Scope<'a, 'c> {
                 self.lower_expr(expr)?;
             }
             FieldInit::Thunk(func) => {
-                self.lower_closure(func, span)?;
+                self.lower_closure(func, span, false)?;
             }
         }
         Ok(())

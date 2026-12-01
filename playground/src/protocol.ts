@@ -125,7 +125,8 @@ export interface RunError {
   frames: RunFrame[];
 }
 export interface RunFrame {
-  module: string;
+  /** Absent for the code of the source run */
+  module?: string;
   receiver: string;
   method?: string;
   /** The code running in the frame: in the source run, in UTF-16 offsets, or elsewhere */
