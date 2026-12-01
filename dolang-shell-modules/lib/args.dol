@@ -161,12 +161,7 @@ pub @match SpecSchema[T]
   => SpecSchema[Str | D]
 
 # An option, flag, or positional argument whose value is a `T`.
-pub @let ParamSpec[T = Value] = BaseDict[SpecSchema[T]]
-
-# The arguments of any command, as the parent of a subcommand's.
-pub @let Ancestor = $
-  | TopArgs[{*(Sym): Value}]
-  | SubArgs[Ancestor]
+pub @let ParamSpec[T] = BaseDict[SpecSchema[T]]
 
 # The items of a subcommand whose parent's arguments are `P`. Its handler's
 # arguments take each field's type from the parameters beside it, and are the
@@ -183,26 +178,20 @@ pub @match CmdSchema[R, I, O, P]
     # positional arguments
     ?divider: Bool
     # Nested subcommands and, optionally, the subcommand's handler
-    *(CmdSpec[R, I, O, Args[{...(K): T}, Parent: P]] | Handler[R, I, O, P, {...(K): T}])
+    *(CmdSpec[R, I, O, Args[{...(K): T}, Parent: P]] | Handler[R, I, O, Args[{...(K): T}, Parent: P]])
     # Options, flags, and positional arguments, keyed by name
     ...(K): ParamSpec[T]
 
-# A subcommand of [`with`](args.with).
+# A subcommand of [`with`](args.with), whose handler returns `R` and runs with
+# input `I` and output `O`, and whose parent's arguments are `P`.
 #
 # When a subcommand is matched, its handler receives its own arguments as an
 # [`Args`](args.Args) whose `parent` is the enclosing command's.
-pub @let CmdSpec[R, I, O, P = Ancestor] = Mixed[CmdSchema[R, I, O, P]]
+pub @let CmdSpec[R, I, O, P] = Mixed[CmdSchema[R, I, O, P]]
 
 # A handler, called by [`with`](args.with) with the matched command's arguments
-# and its caller's strand input and output.
-pub @let Handler[R, I, O, P = nil, S @ {...} = {*(Sym): Value}] = $
-  | ((Args[S, Parent: P], <I, >O) -> R)
-
-# The arguments of a subcommand whose parent's arguments are `P`.
-pub @let SubArgs[P] = Args[{*(Sym): Value}, Parent: P]
-
-# The arguments of the top-level command.
-pub @let TopArgs[S @ {...} = {*(Sym): Value}] = Args[S, Parent: nil]
+# `A` and its caller's strand input `I` and output `O`, which returns `R`.
+pub @let Handler[R, I, O, A] = ((A, <I, >O) -> R)
 
 # ===========================================================================
 # Public: result type
@@ -217,7 +206,7 @@ pub @let TopArgs[S @ {...} = {*(Sym): Value}] = Args[S, Parent: nil]
 # ```
 # let :format :file = p
 # ```
-pub class Args[S @ {...} = {*(Sym): Value}, :Parent = nil]: @Spread[S] @Unpack[S, Rest: MixedRest[S], Pos: SeqRest[S]]
+pub class Args[S @ {...} = {*(Sym): Value}, :Parent]: @Spread[S] @Unpack[S, Rest: MixedRest[S], Pos: SeqRest[S]]
   # Each parameter's value by key. Only the specs `S` was found from gave them
   # their types, so reading them as `S`'s isn't checked
   field values @ Dict[Sym, Value]
@@ -805,7 +794,7 @@ class Parser
 
   # The handler of the innermost matched command and its arguments, whose
   # parent's are `parent`
-  pub def selected self parent@Value -> (Value, SubArgs[Value])
+  pub def selected self parent@Value -> (Value, Args[{*(Sym): Value}, Parent: Value])
     let own = Args $self.#rec $parent nil
     self.#rec = {}
     let sub = self.#matched
@@ -814,7 +803,7 @@ class Parser
     sub.selected $own
 
   # Parses `args` as the arguments of this command alone
-  pub def parse self args@Iterable[Str] -> TopArgs
+  pub def parse self args@Iterable[Str] -> Args[{*(Sym): Value}, Parent: nil]
     self.scan $args
     let help = if self.#wants_help
       self.make_help()
@@ -881,7 +870,7 @@ pub def parse[*K @ Sym, *T]
   :usage @ Str = nil
   # Options, flags, and positional arguments, keyed by name.
   **params @ {...(K): ParamSpec[T]}
-do -> TopArgs[{...(K): T}]
+do -> Args[{...(K): T}, Parent: nil]
   # Each spec fits a case of `SpecSchema`, which a family can't show, so its
   # erased case isn't checked; nor are the result's fields, which they type
   let specs = (params !@ Iterable[Tuple[Sym, AnyParam]])
@@ -891,7 +880,7 @@ do -> TopArgs[{...(K): T}]
       $args
     else
       $shell.args
-  (result !@ TopArgs[{...(K): T}])
+  (result !@ Args[{...(K): T}, Parent: nil])
 
 # Parses arguments and calls the matched command's handler with its arguments.
 #
@@ -944,7 +933,7 @@ pub def with[*K @ Sym, *T, R, I, O]
   # Replacement for the generated `Usage:` line, after the program name.
   :usage @ Str = nil
   # Subcommands and, optionally, a handler for the top level.
-  *commands @ (CmdSpec[R, I, O, TopArgs[{...(K): T}]] | Handler[R, I, O, nil, {...(K): T}])
+  *commands @ (CmdSpec[R, I, O, Args[{...(K): T}, Parent: nil]] | Handler[R, I, O, Args[{...(K): T}, Parent: nil]])
   # Options, flags, and positional arguments, keyed by name.
   **params @ {...(K): ParamSpec[T]}
   <I
