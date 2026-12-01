@@ -3013,7 +3013,10 @@ impl<'a> Flow<'a, '_> {
     /// [`Solver::raised`]), for each whose expectation isn't solved as the level
     /// starts. Such a variable, as a key's type an item's parameter selects by,
     /// would otherwise wait on defaulting, though the arguments held back can't
-    /// change it. They're found once for the level, before any is released.
+    /// change it. They're found once for the level, before any is released, and
+    /// only what the arguments held back reach is defaulted (see
+    /// [`Solver::reached`]): the rest, as what an argument released before them
+    /// left unsolved, gives them nothing.
     fn least_expectations(
         &self,
         rule: &mut Rule<'_, '_, '_>,
@@ -3036,7 +3039,9 @@ impl<'a> Flow<'a, '_> {
         let raised = fork
             .raised(held)
             .unwrap_or_else(|_| fork.unresolved().collect());
-        default_where(&mut fork, |id| !raised.contains(&id), None);
+        let reached = fork.reached(held).ok();
+        let reached = |id| reached.as_ref().is_none_or(|reached| reached.contains(&id));
+        default_where(&mut fork, |id| reached(id) && !raised.contains(&id), None);
         held.iter()
             .zip(wanted)
             .map(|(&term, wanted)| {
