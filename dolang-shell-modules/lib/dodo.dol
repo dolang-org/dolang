@@ -38,6 +38,13 @@ pub @let Rule[C @ {...}] = $
   # The name of another task
   | Str
 
+# The tasks a task file registers with [`rules`](dodo.rules), keyed by name,
+# and the `common` options, flags, and positional arguments every task takes,
+# named by `K` and typed by `T`
+pub @let Tasks[K @ {*Sym}, T @ {*}] = BaseDict $
+  ?common: BaseDict[{...(K): args.ParamSpec[T]}]
+  *(Str | Sym): Rule[{...(K): T}]
+
 # Options, flags, and positional arguments every task takes
 @let Common = BaseDict[{*(Sym): args.ParamSpec[Value]}]
 
@@ -133,10 +140,7 @@ do -> Value
 pub def rules[*CK @ Sym, *CT]
   # Tasks, keyed by name, and the `common` options, flags, and positional
   # arguments every task takes
-  tasks @ BaseDict[{
-    ?common: BaseDict[{...(CK): args.ParamSpec[CT]}],
-    *(Str | Sym): Rule[{...(CK): CT}],
-  }]
+  tasks @ Tasks[CK, CT]
 do
   let registry = registry_key.value
   if (registry == nil)
