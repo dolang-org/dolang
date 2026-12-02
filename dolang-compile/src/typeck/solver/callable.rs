@@ -385,7 +385,8 @@ impl Solver<'_> {
         }
         match self.instance_member(nominal, key)? {
             Lookup::Found(found) => self.bound(&found.kind),
-            Lookup::Missing => Err(Residual::Unsupported("a `Func` without `(call)`").into()),
+            // Without `(call)`, as `Func` itself is, it has no signature to fit
+            Lookup::Missing => Err(Issue::Contradiction(Contradiction::NoOverload)),
             Lookup::Dynamic | Lookup::Fallback { .. } => Ok(None),
         }
     }
