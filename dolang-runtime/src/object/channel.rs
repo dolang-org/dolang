@@ -279,6 +279,12 @@ impl<'v> Protocol<'v> for Receiver<'v> {
                 }
                 Ok(())
             }
+            // Receivers queue as they wait, so they already take turns
+            sym::LOCKED => {
+                unpack!(strand, args =>);
+                strand.store(out, &this);
+                Ok(())
+            }
             _ => iter::iter_mcall(strand, &this, method, args, out).await,
         }
     }
@@ -410,6 +416,12 @@ impl<'v> Protocol<'v> for SenderObj<'v> {
                     }
                     Ok(())
                 })?;
+                Ok(())
+            }
+            // Senders queue as they wait, so they already take turns
+            sym::PRELOCKED => {
+                unpack!(strand, args =>);
+                strand.store(out, &this);
                 Ok(())
             }
             _ => iter::sink_mcall(strand, &this, method, args, out).await,

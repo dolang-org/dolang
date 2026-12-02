@@ -161,6 +161,12 @@ impl<'v> Object<'v> for DefaultOutput {
                 unpack!(strand, args =>);
                 geometry(strand, out).await
             })
+            // Each `put` is one `write`, which the console makes atomic
+            .method("prelocked", async move |this, strand, args, out| {
+                unpack!(strand, args =>);
+                strand.store(out, this);
+                Ok(())
+            })
     }
 
     /// There is exactly one `term.default` per VM, so having the type is

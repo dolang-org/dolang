@@ -1,8 +1,10 @@
 use std::ops::ControlFlow;
 
 mod combinators;
+mod locked;
 
 pub(crate) use combinators::{Batches, FlatMap, SkipWhile, TakeWhile, Tuples, Windows};
+pub(crate) use locked::{LockedIter, PrelockedSink, lock_input, lock_output};
 
 use crate::{
     arg::{Arg, Args},
@@ -74,7 +76,14 @@ const ITERABLE_METHODS: &[sym::Tag] = &[
 /// - `count` is `len` spelled expensively, and `Dict`/`dict_view`/`Pack`
 ///   already define `count` with unrelated semantics.
 /// - `buffer` would buffer a fresh iterator on every call.
-const ITER_ONLY_METHODS: &[sym::Tag] = &[sym::NEXT, sym::COUNT, sym::BUFFER, sym::SPREAD_METHOD];
+/// - `locked` would lock a fresh iterator that nothing else shares.
+const ITER_ONLY_METHODS: &[sym::Tag] = &[
+    sym::NEXT,
+    sym::COUNT,
+    sym::BUFFER,
+    sym::LOCKED,
+    sym::SPREAD_METHOD,
+];
 
 /// Methods of [`Sink`], all of which [`Sinkable`] forwards by materializing a
 /// sink from the receiver with `sink` and re-dispatching onto it.
@@ -90,6 +99,7 @@ const SINKABLE_METHODS: &[sym::Tag] = &[
     sym::PREFILTER,
     sym::PRECHOMP,
     sym::PRECRIMP,
+    sym::PRELOCKED,
 ];
 
 /// Which abstract surface a method name belongs to, if any.
@@ -116,6 +126,7 @@ fn iter_members<'v, 'a>() -> &'a [Member<'v, 'a>] {
         Method(sym::ALL),
         Method(sym::ANY),
         Method(sym::BUFFER),
+        Method(sym::LOCKED),
         Method(sym::FOLD),
         Method(sym::MAP),
         Method(sym::FILTER),
@@ -183,6 +194,7 @@ fn sink_members<'v, 'a>() -> &'a [Member<'v, 'a>] {
         Method(sym::PREFILTER),
         Method(sym::PRECHOMP),
         Method(sym::PRECRIMP),
+        Method(sym::PRELOCKED),
     ]
 }
 
@@ -194,6 +206,7 @@ fn sinkable_members<'v, 'a>() -> &'a [Member<'v, 'a>] {
         Method(sym::PREFILTER),
         Method(sym::PRECHOMP),
         Method(sym::PRECRIMP),
+        Method(sym::PRELOCKED),
     ]
 }
 
@@ -1598,6 +1611,11 @@ impl<'v> Protocol<'v> for Iter {
                 super::buffered::create(strand, &obj, out);
                 Ok(())
             }
+            sym::LOCKED => {
+                unpack!(strand, args => obj);
+                locked::create_locked(strand, &obj, out);
+                Ok(())
+            }
             sym::ALL => {
                 unpack!(strand, args => obj, ?pred);
                 iter_all_any(strand, &obj, pred, out, true).await
@@ -1835,6 +1853,11 @@ impl<'v> Protocol<'v> for Sink {
             sym::PREFILTER => {
                 unpack!(strand, args => obj, pred);
                 create_prefilter(strand, &obj, pred, out);
+                Ok(())
+            }
+            sym::PRELOCKED => {
+                unpack!(strand, args => obj);
+                locked::create_prelocked(strand, &obj, out);
                 Ok(())
             }
             sym::PRECHOMP => {
@@ -3337,6 +3360,12 @@ impl<'v> Protocol<'v> for Null {
                 Ok(())
             }
             sym::SEEK | sym::FORK => Err(Error::unsupported(strand, "`std.null` doesn't seek")),
+            // Never suspends, so callers can't overlap
+            sym::LOCKED | sym::PRELOCKED => {
+                unpack!(strand, args =>);
+                strand.store(out, &this);
+                Ok(())
+            }
             sym::READ
             | sym::WRITE
             | sym::FLUSH
