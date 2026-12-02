@@ -7,7 +7,7 @@ use std::{
     task::{self, Poll, Waker},
 };
 
-use futures::{future::join_all, lock::Mutex};
+use futures::future::join_all;
 
 use crate::{
     arg::Arg,
@@ -17,6 +17,7 @@ use crate::{
     method,
     object::{
         backtrace, channel,
+        iter::{lock_input, lock_output},
         native::{Mut, Object, Ref, Type, TypeBuilder},
         strand::{StrandInfo, StrandRef, Stream, StreamIter, StreamSink},
         tuple,
@@ -479,6 +480,9 @@ async fn resource_with<'v, 's>(
     result
 }
 
+/// Runs `count` workers that each take values from `input`, call `block` on
+/// them, and write the results to `output`. Workers share both, so each is
+/// locked first.
 async fn map_workers<'v, 's>(
     strand: &mut Strand<'v, 's>,
     count: usize,
@@ -488,77 +492,60 @@ async fn map_workers<'v, 's>(
     disconnect_input: bool,
     disconnect_output: bool,
 ) -> Result<'v, 's, ()> {
-    with_interrupt_mask!(strand, InterruptMask::all(), {
-        redirect!(
-            strand,
-            ?input: disconnect_input.then_some(Singleton::Null),
-            ?output: disconnect_output.then_some(Singleton::Null),
-            {
-                // Workers pull from `input` and put to `output` one at a time: an iterator
-                // whose `next` or a sink whose `put` suspends need not tolerate concurrent
-                // calls. Separate locks keep a worker blocked on output from stalling pulls.
-                let input_lock = Mutex::new(());
-                let input_lock = &input_lock;
-                let output_lock = Mutex::new(());
-                let output_lock = &output_lock;
-                let mut strands = Vec::with_capacity(count);
-                let interrupt = strand.interrupt_token().nested(InterruptMask::empty());
-                for _ in 0..count {
-                    strands.push(
-                        strand.spawn_scoped(Some(interrupt.clone()), async move |strand| {
-                            let result = async {
-                                with_slots!(strand, |mut item, mut mapped| {
-                                    loop {
-                                        let guard = strand
-                                            .interrupt_guard(async |_strand| {
-                                                Ok(input_lock.lock().await)
-                                            })
-                                            .await?;
-                                        let more = input.next(strand, &mut item).await;
-                                        drop(guard);
-                                        if !more? {
-                                            break;
+    with_slots!(strand, |mut locked_input, mut locked_output| {
+        lock_input(strand, input, Slot::reborrow(&mut locked_input)).await?;
+        lock_output(strand, output, Slot::reborrow(&mut locked_output)).await?;
+        let input = &locked_input;
+        let output = &locked_output;
+        with_interrupt_mask!(strand, InterruptMask::all(), {
+            redirect!(
+                strand,
+                ?input: disconnect_input.then_some(Singleton::Null),
+                ?output: disconnect_output.then_some(Singleton::Null),
+                {
+                    let mut strands = Vec::with_capacity(count);
+                    let interrupt = strand.interrupt_token().nested(InterruptMask::empty());
+                    for _ in 0..count {
+                        strands.push(strand.spawn_scoped(
+                            Some(interrupt.clone()),
+                            async move |strand| {
+                                let result = async {
+                                    with_slots!(strand, |mut item, mut mapped| {
+                                        while input.next(strand, &mut item).await? {
+                                            call!(strand, block, &item, &mut mapped)?;
+                                            output.put(strand, &mut mapped).await?;
+                                            strand.check_trap_gc()?;
                                         }
-                                        call!(strand, block, &item, &mut mapped)?;
-                                        let guard = strand
-                                            .interrupt_guard(async |_strand| {
-                                                Ok(output_lock.lock().await)
-                                            })
-                                            .await?;
-                                        let put = output.put(strand, &mut mapped).await;
-                                        drop(guard);
-                                        put?;
-                                        strand.check_trap_gc()?;
-                                    }
-                                    Ok(())
-                                })
-                            }
-                            .await;
-                            if result.is_err() {
-                                strand.interrupt_token().cancel();
-                            }
-                            result
-                        }),
-                    );
-                }
-                let mut first_err: Option<Error<'v, '_>> = None;
-                for result in join_all(strands).await {
-                    if let Err(error) = result
-                        && first_err.as_ref().is_none_or(|previous| {
-                            previous.kind() == ErrorKind::Canceled
-                                && error.kind() != ErrorKind::Canceled
-                        })
-                    {
-                        first_err = Some(error);
+                                        Ok(())
+                                    })
+                                }
+                                .await;
+                                if result.is_err() {
+                                    strand.interrupt_token().cancel();
+                                }
+                                result
+                            },
+                        ));
+                    }
+                    let mut first_err: Option<Error<'v, '_>> = None;
+                    for result in join_all(strands).await {
+                        if let Err(error) = result
+                            && first_err.as_ref().is_none_or(|previous| {
+                                previous.kind() == ErrorKind::Canceled
+                                    && error.kind() != ErrorKind::Canceled
+                            })
+                        {
+                            first_err = Some(error);
+                        }
+                    }
+                    if let Some(error) = first_err {
+                        Err(error)
+                    } else {
+                        Ok(())
                     }
                 }
-                if let Some(error) = first_err {
-                    Err(error)
-                } else {
-                    Ok(())
-                }
-            }
-        )
+            )
+        })
     })
 }
 
@@ -717,13 +704,16 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
             })
             .function_with_slots(
                 "redirect",
-                async move |strand, args, out, [mut input, mut output]| {
+                async move |strand, args, out, [mut input, mut output, mut tmp]| {
                     unpack!(strand, args => block, ?input_key: arg_input, ?output_key: arg_output);
+                    // Strands derived inside share these, so they take turns
                     if let Some(arg) = &arg_input {
-                        arg.iter(strand, &mut input).await?;
+                        arg.iter(strand, &mut tmp).await?;
+                        lock_input(strand, &tmp, Slot::reborrow(&mut input)).await?;
                     }
                     if let Some(arg) = &arg_output {
-                        arg.sink(strand, &mut output).await?;
+                        arg.sink(strand, &mut tmp).await?;
+                        lock_output(strand, &tmp, Slot::reborrow(&mut output)).await?;
                     }
                     redirect!(
                         strand,
@@ -780,13 +770,14 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
                             // Doing this in the stage body would put a fallible
                             // await ahead of the call, and an early return from it
                             // would skip closing the stage's pipe ends.
+                            // A stage's own strands share these, so they take turns
                             if let Some(input) = &mut redir_input {
                                 input.iter(strand, &mut tmp).await?;
-                                strand.store(input, &mut tmp);
+                                lock_input(strand, &tmp, Slot::reborrow(input)).await?;
                             }
                             if let Some(output) = &mut redir_output {
                                 output.sink(strand, &mut tmp).await?;
-                                strand.store(output, &mut tmp);
+                                lock_output(strand, &tmp, Slot::reborrow(output)).await?;
                             }
                             let mut ends = pipe_slots.into_iter();
                             let mut pipes = Vec::with_capacity(count - 1);

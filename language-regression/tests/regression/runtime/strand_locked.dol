@@ -1,0 +1,190 @@
+import
+  strand:
+    - channel
+    - fork
+    - pipeline
+    - redirect
+    - spawn
+    - with_io
+  std:
+    - null
+    - FieldError
+    - Iter
+    - IterStop
+    - Sink
+
+# An iterator whose `next` suspends on a gate, counting how many calls overlap.
+class Gated: Iter
+  pub field active = 0
+  pub field peak = 0
+  field items = nil
+  field index = 0
+  field gate = nil
+
+  def (init) self items gate
+    Iter.(init) $self
+    self.#items = items
+    self.#gate = gate
+
+  def (iter) self
+    self
+
+  def (next) self
+    let index = self.#index
+    if (index >= self.#items.len) => throw IterStop()
+    self.active = (self.active + 1)
+    self.peak = (self.active > self.peak && self.active || self.peak)
+    self.#gate.next()
+    self.active = (self.active - 1)
+    self.#index = (index + 1)
+    self.#items[index]
+
+# A sink whose `put` suspends on a gate, counting how many calls overlap.
+class GatedSink: Sink
+  pub field active = 0
+  pub field peak = 0
+  pub field items = nil
+  field gate = nil
+
+  def (init) self gate
+    Sink.(init) $self
+    self.items = []
+    self.#gate = gate
+
+  pub def (put) self value
+    self.active = (self.active + 1)
+    self.peak = (self.active > self.peak && self.active || self.peak)
+    self.#gate.next()
+    self.active = (self.active - 1)
+    self.items.push $value
+
+  pub def (sink) self
+    self
+
+# Like `Gated`, but only a `BaseIter`: it has no `locked` method.
+class BareGated
+  pub field active = 0
+  pub field peak = 0
+  field items = nil
+  field index = 0
+  field gate = nil
+
+  def (init) self items gate
+    self.#items = items
+    self.#gate = gate
+
+  def (iter) self
+    self
+
+  def (next) self
+    let index = self.#index
+    if (index >= self.#items.len) => throw IterStop()
+    self.active = (self.active + 1)
+    self.peak = (self.active > self.peak && self.active || self.peak)
+    self.#gate.next()
+    self.active = (self.active - 1)
+    self.#index = (index + 1)
+    self.#items[index]
+
+# Opens a gate that lets `count` calls through, one per suspension.
+def open_gate count
+  let send recv = channel()
+  let feeder = spawn do
+    for _ = Range $count => send.put ok
+    send.close()
+  (recv, feeder)
+
+# Strands started inside `redirect` take turns on its input.
+let input_gate input_feeder = open_gate 2
+let gated = Gated [0, 1] $input_gate
+let a b = redirect input: $gated do
+  fork (do strand.next()) (do strand.next())
+input_feeder.join()
+assert_eq (a + b) 1
+assert_eq $gated.peak 1
+
+# And on its output.
+let output_gate output_feeder = open_gate 2
+let gated_sink = GatedSink $output_gate
+redirect output: $gated_sink do
+  fork (do strand.put 1) (do strand.put 2)
+output_feeder.join()
+gated_sink.items.sort()
+assert_eq $gated_sink.items [1, 2]
+assert_eq $gated_sink.peak 1
+
+# A `BaseIter` without `locked` is wrapped all the same.
+let bare_gate bare_feeder = open_gate 2
+let bare = BareGated [0, 1] $bare_gate
+let c d = redirect input: $bare do
+  fork (do strand.next()) (do strand.next())
+bare_feeder.join()
+assert_eq (c + d) 1
+assert_eq $bare.peak 1
+
+# `with_io` installs its input as it is, so calls can overlap.
+let raw_gate raw_feeder = open_gate 2
+let raw = Gated [0, 1] $raw_gate
+with_io input: $raw do
+  fork (do strand.next()) (do strand.next())
+raw_feeder.join()
+assert_eq $raw.peak 2
+
+# A pipeline's first stage takes turns on the pipeline's input.
+let pipe_gate pipe_feeder = open_gate 2
+let piped = Gated [0, 1] $pipe_gate
+let e f = pipeline input: $piped do
+  fork (do strand.next()) (do strand.next())
+pipe_feeder.join()
+assert_eq (e + f) 1
+assert_eq $piped.peak 1
+
+# Locking a locked iterator or sink returns it.
+let locked = [1].iter().locked()
+assert_eq (locked.locked()) $locked
+assert_eq (locked.next()) 1
+let prelocked = [].sink().prelocked()
+assert_eq (prelocked.prelocked()) $prelocked
+
+# Values that already take turns are installed as they are.
+let send recv = channel 1
+redirect input: $recv output: $send do
+  assert_eq (strand.input()) $recv
+  assert_eq (strand.output()) $send
+redirect input: $null output: $null do
+  assert_eq (strand.input()) $null
+  assert_eq (strand.output()) $null
+
+# A class can declare that it takes turns on its own.
+class SelfLocked: Iter
+  def (iter) self
+    self
+
+  def (next) _self
+    throw IterStop()
+
+  pub def locked self
+    self
+
+let self_locked = SelfLocked()
+redirect input: $self_locked do
+  assert_eq (strand.input()) $self_locked
+
+# A `FieldError` from inside `locked` isn't mistaken for a missing method.
+class BrokenLocked: Iter
+  def (iter) self
+    self
+
+  def (next) _self
+    throw IterStop()
+
+  pub def locked self
+    self.missing
+
+let broken = BrokenLocked()
+let raised = try
+  redirect input: $broken do nil
+  false
+catch FieldError: _
+  true
+assert $raised

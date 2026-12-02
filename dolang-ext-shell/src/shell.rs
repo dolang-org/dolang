@@ -202,6 +202,12 @@ impl<'v> Object<'v> for Stdin {
                 unpack!(strand, args =>);
                 Ok(())
             })
+            // `next` holds the shared reader's lock, so calls already take turns
+            .method("locked", async move |this, strand, args, out| {
+                unpack!(strand, args =>);
+                strand.store(out, this);
+                Ok(())
+            })
             .method("read", async move |_this, strand, args, out| {
                 unpack!(strand, args => ?size);
                 let size = size
@@ -382,6 +388,12 @@ impl<'v> Object<'v> for Stdout {
                 let global = strand.state::<Tag>();
                 flush_stream(&global.stdio.stdout, strand).await
             })
+            // `put` holds the stream's lock, so calls already take turns
+            .method("prelocked", async move |this, strand, args, out| {
+                unpack!(strand, args =>);
+                strand.store(out, this);
+                Ok(())
+            })
     }
 
     /// All instances share [`Global::stdio`], so any two are interchangeable.
@@ -480,6 +492,12 @@ impl<'v> Object<'v> for Stderr {
                 unpack!(strand, args =>);
                 let global = strand.state::<Tag>();
                 flush_stream(&global.stdio.stderr, strand).await
+            })
+            // `put` holds the stream's lock, so calls already take turns
+            .method("prelocked", async move |this, strand, args, out| {
+                unpack!(strand, args =>);
+                strand.store(out, this);
+                Ok(())
             })
     }
 

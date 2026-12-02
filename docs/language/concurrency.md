@@ -114,6 +114,26 @@ strand.pool 8 $jobs do |job|
   run_job $job
 ```
 
+### Shared input and output
+
+A strand started with `fork`, `spawn` or `pipeline` inherits its parent's
+strand-local input and output, so several strands can call one iterator's
+`next` or one sink's `put` at once. An iterator whose `next` suspends, such as
+one that reads a channel or calls a function that does I/O, generally can't
+tolerate a second call before the first returns.
+
+[`Iter.locked`](std.Iter.locked) and [`Sink.prelocked`](std.Sink.prelocked)
+return a version whose calls take turns. [`strand.redirect`](strand.redirect)
+and the `input:` and `output:` arguments of `pipeline` lock what they install,
+and `map` and `pool` lock the input and output their workers share.
+[`strand.with_io`](strand.with_io) installs values as they are.
+
+```
+let items = [1, 2, 3].map(do |x| x * 2)
+strand.redirect input: $items do
+  fork (do next()) (do next())
+```
+
 ### Resources
 
 [`strand.Resource`](strand.Resource) provides explicit admission

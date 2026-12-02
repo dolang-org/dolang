@@ -518,6 +518,10 @@ pub def put[T] value@T >BaseSink[T]
 # Calls a function with the strand-local input and output replaced, returning its
 # result.
 #
+# The input is locked with [`Iter.locked`](std.Iter.locked) and the output with
+# [`Sink.prelocked`](std.Sink.prelocked), so strands started inside `block`,
+# which share them, take turns calling `next` and `put`.
+#
 # The previous input and output are restored when `block` returns or raises.
 #
 # ## Example
@@ -567,9 +571,10 @@ pub def redirect ...args @ Value -> Value
 # Calls a function with the strand-local input and output set to the given
 # values as they are.
 #
-# Unlike [`redirect`](strand.redirect), this does not convert the values with
-# `(iter)` or `(sink)`, so it can restore an input or output saved with
-# [`input`](strand.input) or [`output`](strand.output) exactly.
+# Unlike [`redirect`](strand.redirect), this neither converts the values with
+# `(iter)` or `(sink)` nor locks them, so it can restore an input or output saved
+# with [`input`](strand.input) or [`output`](strand.output) exactly. Strands
+# started inside `block` share the values as they are.
 #
 # The previous input and output are restored when `block` returns or raises.
 # Omitted channels are unchanged.

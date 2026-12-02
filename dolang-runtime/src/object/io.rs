@@ -155,6 +155,7 @@ impl<'v> Protocol<'v> for Io {
                 Method(sym::PREFILTER),
                 Method(sym::PRECHOMP),
                 Method(sym::PRECRIMP),
+                Method(sym::PRELOCKED),
             ],
             type_members: members![
                 Method(sym::VERBATIM_METHOD),

@@ -1176,6 +1176,11 @@ pub class Sinkable[T]: @BaseSinkable[T]
   pub def prefilter[U @ T] self pred @ ((U, <Value, >Value) -> Value) -> Sink[U]
     ...
 
+  # Returns a sink whose calls to `put` take turns, as
+  # [`Sink.prelocked`](std.Sink.prelocked) does.
+  pub def prelocked self -> Sink[T]
+    ...
+
   # Returns a sink that transforms each value with `func` before writing it.
   #
   # The `pre` prefix marks the direction: unlike [`map`](std.Iterable.map),
@@ -1242,6 +1247,17 @@ pub class Sink[T]: Sinkable[T] @BaseSink[T]
 
   # Returns a sink that writes only the values for which `pred` is truthy.
   pub def prefilter[U @ T] self pred @ ((U, <Value, >Value) -> Value) -> Sink[U]
+    ...
+
+  # Returns a sink whose calls to this sink's `put` take turns, so strands can
+  # share one whose `put` suspends.
+  #
+  # A sink that already takes turns, such as a channel's sending end or one
+  # returned by `prelocked`, returns itself. A subclass that takes turns on its
+  # own can define `prelocked` to return itself.
+  # [`strand.redirect`](strand.redirect) and the strand functions that share
+  # their output lock it this way.
+  pub def prelocked self -> Sink[T]
     ...
 
   # Returns a sink that transforms each value with `func` before writing it.
@@ -3955,6 +3971,25 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   # assert_eq {...entries.kv()} {"x": 1, "y": 2}
   # ```
   pub def kv self @ BaseIter[T] -> Spread[{...}]
+    ...
+
+  # Returns an iterator whose calls to this iterator's `next` take turns, so
+  # strands can share one whose `next` suspends.
+  #
+  # An iterator that already takes turns, such as a channel's receiving end or
+  # one returned by `locked`, returns itself. A subclass that takes turns on its
+  # own can define `locked` to return itself.
+  # [`strand.redirect`](strand.redirect) and the strand functions that share
+  # their input lock it this way.
+  #
+  # ## Example
+  #
+  # ```
+  # let items = [1, 2, 3].map(do |x| x * 2).locked()
+  # let a b = fork (do items.next()) (do items.next())
+  # assert_eq (a + b) 6
+  # ```
+  pub def locked self -> Iter[T]
     ...
 
   # Returns an iterator that maps each value through `func`.

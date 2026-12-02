@@ -979,6 +979,17 @@ impl<'v, 's> Error<'v, 's> {
         }
     }
 
+    /// Whether this is a `FieldError` for the field `name`.
+    pub(crate) fn is_missing_field(&self, name: &str) -> bool {
+        let Variant::Boxed(root) = &self.inner else {
+            return false;
+        };
+        let val: &Value<'v> = root;
+        let vm = root.vm();
+        val.downcast_native(vm, vm.builtin_types().error)
+            .is_some_and(|boxed| matches!(boxed.get(), Boxed::Field(field) if **field == *name))
+    }
+
     /// Get category of error
     pub fn kind(&self) -> ErrorKind {
         match &self.inner {
