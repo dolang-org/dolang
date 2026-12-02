@@ -1,0 +1,24 @@
+# A `stream` input or output that nothing determines is `Unknown` in a gradual
+# unit, so the block may read its input as anything.
+
+import strand:
+  - stream
+  - each
+
+pub def produces_unexpected()
+  let s = stream do
+    put 1
+  let _ = s
+  #       ^: flow strand.Stream[nil, std.Int, Unknown]
+  nil
+
+pub def consumes_unannotated()
+  let s = stream do
+    each do |x| (x * 2)
+  let _ = s
+  #       ^: flow strand.Stream[nil, Unknown, Unknown]
+  nil
+
+pub def consumes_annotated -> Iterable[Int]
+  stream do
+    each do |s @ Str| s.len

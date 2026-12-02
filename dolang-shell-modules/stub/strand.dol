@@ -623,7 +623,7 @@ do -> Task[R]
   ...
 
 # Runs a function in a background strand with channel-backed endpoints.
-pub def stream[R, I = Value, O = Value]
+pub def stream[R, I, O]
   # Function to run.
   func @ ((<PipeReceiver[I], >PipeSender[O]) -> R)
 do -> Stream[R, O, I]

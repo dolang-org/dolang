@@ -1172,8 +1172,7 @@ impl<'db> Solver<'db> {
             let id = InferVarId::new(index);
             let state = self.state_mut(id);
             state.assignment.set(layer.state.assignment.get());
-            state.defaulted.set(layer.state.defaulted.get());
-            state.exact.set(layer.state.exact.get());
+            state.flags.set(layer.state.flags.get());
             state.fallback.set(layer.state.fallback.get());
             for lower in [true, false] {
                 for (&term, sources) in layer.bounds.side(lower).iter() {

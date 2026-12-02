@@ -845,21 +845,42 @@ struct Variable {
     remainder: bool,
 }
 
+bitflags::bitflags! {
+    /// What a variable's resolution has recorded of it, which only accumulates
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    struct VariableFlags: u8 {
+        /// Its assignment is a default rather than forced
+        const DEFAULTED = 1 << 0;
+        /// A default keeps its literals, as an item projection's key does
+        const EXACT = 1 << 1;
+        /// It has taken its fallback (see [`Solver::fall_back`])
+        const FELL_BACK = 1 << 2;
+        /// It instantiates a binder of a call or a quantified type (see
+        /// [`Solver::unconstrained`])
+        const BINDER = 1 << 3;
+    }
+}
+
 /// A variable's resolution, independent of accumulated bounds
 #[derive(Clone, Default)]
 struct VariableState {
     /// The solution: a closed type, or a term holding skolems of the scopes it
     /// sees. Either way it holds no unsolved variable, so assignments can't cycle.
     assignment: Cell<Option<Term>>,
-    /// Whether the assignment is a default rather than forced
-    defaulted: Cell<bool>,
-    /// Whether a default keeps its literals, as an item projection's key does
-    exact: Cell<bool>,
+    flags: Cell<VariableFlags>,
     /// The default of the binder it instantiates, which it takes when nothing
     /// bounds it from below
     fallback: Cell<Option<Term>>,
-    /// Whether it has taken its fallback (see [`Solver::fall_back`])
-    fell_back: Cell<bool>,
+}
+
+impl VariableState {
+    fn has(&self, flag: VariableFlags) -> bool {
+        self.flags.get().contains(flag)
+    }
+
+    fn mark(&self, flag: VariableFlags) {
+        self.flags.set(self.flags.get() | flag);
+    }
 }
 
 /// What a solver records of a variable: its resolution, and what it adds to
@@ -2772,7 +2793,7 @@ impl<'db> Solver<'db> {
         }
         let state = self.state_mut(id);
         state.assignment.set(Some(candidate));
-        let defaulted = usize::from(state.defaulted.get());
+        let defaulted = usize::from(state.has(VariableFlags::DEFAULTED));
         self.gas.count(|counts| {
             counts.assigned += 1;
             counts.defaulted += defaulted;
@@ -2782,7 +2803,7 @@ impl<'db> Solver<'db> {
             "?{} := {}{}",
             id.0,
             self.render(candidate),
-            if state.defaulted.get() {
+            if state.has(VariableFlags::DEFAULTED) {
                 " (default)"
             } else {
                 ""
@@ -2884,7 +2905,7 @@ impl<'db> Solver<'db> {
             let candidate = self
                 .open_candidate(id)?
                 .ok_or(Residual::Unsupported("joining a variable's lower bounds"))?;
-            self.state_mut(id).defaulted.set(true);
+            self.state_mut(id).mark(VariableFlags::DEFAULTED);
             self.assign(id, candidate);
             return Ok(candidate);
         }
@@ -2904,7 +2925,7 @@ impl<'db> Solver<'db> {
             if !self.below_upper(id, empty)? {
                 return Err(Residual::Inference);
             }
-            self.state_mut(id).defaulted.set(true);
+            self.state_mut(id).mark(VariableFlags::DEFAULTED);
             self.assign(id, self.closed(empty));
             return Ok(self.closed(empty));
         }
@@ -2918,7 +2939,7 @@ impl<'db> Solver<'db> {
                 .map(|term| self.reify(term))
                 .collect::<Result<Vec<_>, _>>()?;
             let candidate = self.upper_schema(&upper)?;
-            self.state_mut(id).defaulted.set(true);
+            self.state_mut(id).mark(VariableFlags::DEFAULTED);
             self.assign(id, self.closed(candidate));
             return Ok(self.closed(candidate));
         }
@@ -2938,7 +2959,7 @@ impl<'db> Solver<'db> {
                 }
                 self.below_upper(id, decayed)
             };
-            let decay = decay && !self.state(id).exact.get();
+            let decay = decay && !self.state(id).has(VariableFlags::EXACT);
             if decay && decayed != precise && admitted().unwrap_or(false) {
                 decayed
             } else {
@@ -2955,7 +2976,7 @@ impl<'db> Solver<'db> {
                 "a default above a variable's upper bounds",
             ));
         }
-        self.state_mut(id).defaulted.set(true);
+        self.state_mut(id).mark(VariableFlags::DEFAULTED);
         self.assign(id, self.closed(candidate));
         Ok(self.closed(candidate))
     }
@@ -3028,7 +3049,7 @@ impl<'db> Solver<'db> {
         let before = contradicted(self.solve());
         let gas = self.gas;
         self.nest(gas, |fork| {
-            fork.state_mut(id).defaulted.set(true);
+            fork.state_mut(id).mark(VariableFlags::DEFAULTED);
             fork.assign(id, fork.closed(candidate));
             let mut outcomes = fork.solve();
             // Each round solves at least one
@@ -3101,6 +3122,17 @@ impl<'db> Solver<'db> {
             })
     }
 
+    /// Whether a variable instantiates a binder that nothing bounds either way,
+    /// so that no choice for it can matter where it's solved. An empty literal's
+    /// open part is left to what the literal is in.
+    pub(crate) fn unconstrained(&self, id: InferVarId) -> bool {
+        let bounds = self.bounds(id);
+        self.state(id).has(VariableFlags::BINDER)
+            && !self.variable(id).fresh
+            && bounds.lower().next().is_none()
+            && bounds.upper().next().is_none()
+    }
+
     /// Default an [ungrounded](Self::ungrounded) variable to the meet of its upper bounds,
     /// as the greatest type they show to fit them: for an instantiated binder
     /// nothing else bounds, its bound. A variable with other lower bounds, without
@@ -3135,7 +3167,7 @@ impl<'db> Solver<'db> {
                 }
             }
         })?;
-        self.state_mut(id).defaulted.set(true);
+        self.state_mut(id).mark(VariableFlags::DEFAULTED);
         self.assign(id, self.closed(candidate));
         #[cfg(feature = "debug")]
         trace!(self, "?{} defaulted from its upper bounds", id.0);
@@ -3157,7 +3189,7 @@ impl<'db> Solver<'db> {
             .and_then(|default| self.below_upper(id, default))
             .unwrap_or(true);
         if admitted {
-            self.state_mut(id).fell_back.set(true);
+            self.state_mut(id).mark(VariableFlags::FELL_BACK);
             self.constrain(default, Term::Infer(id), Provenance::default());
         }
         admitted
@@ -3183,7 +3215,9 @@ impl<'db> Solver<'db> {
                 }
                 let state = self.state(id);
                 let lower = self.bounds(id).lower;
-                if state.fell_back.get() || state.defaulted.get() && lower.is_empty() {
+                if state.has(VariableFlags::FELL_BACK)
+                    || state.has(VariableFlags::DEFAULTED) && lower.is_empty()
+                {
                     return Ok(true);
                 }
                 pending.extend(lower);
@@ -3214,7 +3248,7 @@ impl<'db> Solver<'db> {
     /// Whether a variable's solution was chosen by [`Self::default`], not forced
     #[cfg_attr(not(test), expect(dead_code, reason = "used by tests"))]
     pub(crate) fn defaulted(&self, id: InferVarId) -> bool {
-        self.state(id).defaulted.get()
+        self.state(id).has(VariableFlags::DEFAULTED)
     }
 
     /// A variable's kind
@@ -4538,7 +4572,7 @@ impl<'db> Solver<'db> {
         }
         for &id in &pending {
             if self.variable(id).kind == Kind::Type && self.bounds(id).lower().next().is_none() {
-                self.state_mut(id).defaulted.set(true);
+                self.state_mut(id).mark(VariableFlags::DEFAULTED);
                 self.assign(id, self.closed(self.db.bottom()));
                 return true;
             }

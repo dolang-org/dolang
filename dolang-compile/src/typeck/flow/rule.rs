@@ -4992,9 +4992,11 @@ fn outputs(results: &[Term], parameters: &[Term]) -> Vec<(Term, Variance)> {
 /// without one that its upper bounds admit (see [`Solver::fall_back`]), to
 /// the meet of its upper bounds (see [`Solver::default_upper`]),
 /// until nothing more can be defaulted. A round that can default no bare
-/// variable these ways defaults them all to the dynamic type of their kind, or
-/// for a strict unit's solver, which doesn't make up `Unknown`, leaves them
-/// unresolved. Literals decay as [`default_where`] decays them.
+/// variable these ways defaults them all to the dynamic type of their kind.
+/// A strict unit's solver doesn't make up `Unknown`: it defaults only the
+/// [unconstrained](Solver::unconstrained) binders of type kind among them, to
+/// the top type, and leaves the rest unresolved. Literals decay as
+/// [`default_where`] decays them.
 fn default_all(
     solver: &mut Solver<'_>,
     db: &Database,
@@ -5025,7 +5027,21 @@ fn default_all(
         }
         if deferred.len() == count {
             if solver.settings().sound_bodies() {
-                break;
+                // An unconstrained binder can be anything here, so it takes
+                // the top type, which a later use reports a mismatch against
+                let top = solver.closed(db.top());
+                let mut any = false;
+                for id in deferred {
+                    if solver.variable_kind(id) == Kind::Type && solver.unconstrained(id) {
+                        solver.constrain(top, Term::Infer(id), Provenance::default());
+                        any = true;
+                    }
+                }
+                if !any {
+                    break;
+                }
+                default_where(solver, |_| true, roots);
+                continue;
             }
             for id in deferred {
                 let unknown = solver.closed(db.unknown_of(solver.variable_kind(id)));
