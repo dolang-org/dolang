@@ -295,6 +295,7 @@ impl From<io::Error> for Error {
     }
 }
 
+#[cfg(not(web))]
 impl From<dolang_rpc::Error> for Error {
     fn from(error: dolang_rpc::Error) -> Self {
         match error {
@@ -343,9 +344,11 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[cfg(test)]
 mod tests {
     use super::{Error, ErrorKind, OperatingSystem};
+    #[cfg(not(web))]
     use std::io;
 
     #[test]
+    #[cfg(not(web))]
     fn io_error_preserves_formatted_message_and_origin() {
         #[cfg(unix)]
         let raw = libc::ENOENT;
@@ -378,6 +381,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(web))]
     fn raw_os_error_with_message_derives_kind_and_preserves_details() {
         #[cfg(unix)]
         let raw = libc::ENOENT;

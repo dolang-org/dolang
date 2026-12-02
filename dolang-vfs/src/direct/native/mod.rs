@@ -39,7 +39,7 @@ use crate::{
         TerminationPolicy,
     },
     security::{Acl, AclKind, PrincipalId, PrincipalIdKind, SidName},
-    session::Query,
+    session::{self, Query},
 };
 use dolang_winterop::security::{SecDesc, Sid};
 
@@ -994,6 +994,10 @@ impl Direct {
             path_cache: Arc::new(PathCache::new()),
             initial: Arc::new(Query::current()?),
         })
+    }
+
+    pub(crate) fn env(&self) -> Box<dyn Iterator<Item = (String, String)> + '_> {
+        Box::new(session::current_environment())
     }
 }
 

@@ -14,6 +14,8 @@ pub enum OperatingSystem {
     Macos,
     /// Windows.
     Windows,
+    /// A web browser, through WebAssembly.
+    Web,
 }
 
 impl OperatingSystem {
@@ -27,11 +29,14 @@ impl OperatingSystem {
         return Self::FreeBsd;
         #[cfg(windows)]
         return Self::Windows;
+        #[cfg(web)]
+        return Self::Web;
         #[cfg(not(any(
             target_os = "linux",
             target_os = "macos",
             target_os = "freebsd",
-            windows
+            windows,
+            web
         )))]
         compile_error!("unsupported target operating system");
     }
@@ -39,7 +44,7 @@ impl OperatingSystem {
     /// Returns the path syntax associated with this operating system.
     pub const fn path_kind(&self) -> crate::path::Kind {
         match self {
-            Self::Linux | Self::Macos | Self::FreeBsd => crate::path::Kind::Unix,
+            Self::Linux | Self::Macos | Self::FreeBsd | Self::Web => crate::path::Kind::Unix,
             Self::Windows => crate::path::Kind::Windows,
         }
     }
@@ -53,6 +58,8 @@ pub enum Architecture {
     X86_64,
     /// 64-bit ARM.
     Aarch64,
+    /// 32-bit WebAssembly.
+    Wasm32,
 }
 
 /// Broad operating-system family used for platform-specific behavior.
@@ -84,7 +91,13 @@ impl Architecture {
         return Self::X86_64;
         #[cfg(target_arch = "aarch64")]
         return Self::Aarch64;
-        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+        #[cfg(target_arch = "wasm32")]
+        return Self::Wasm32;
+        #[cfg(not(any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "wasm32"
+        )))]
         compile_error!("unsupported target architecture");
     }
 }
@@ -93,7 +106,7 @@ impl OperatingSystem {
     /// Returns the broad family containing this operating system.
     pub fn family(&self) -> OperatingSystemFamily {
         match self {
-            Self::FreeBsd | Self::Linux | Self::Macos => OperatingSystemFamily::Unix,
+            Self::FreeBsd | Self::Linux | Self::Macos | Self::Web => OperatingSystemFamily::Unix,
             Self::Windows => OperatingSystemFamily::Windows,
         }
     }

@@ -2,25 +2,37 @@ use std::sync::Arc;
 
 use crate::{
     error::{Error, ErrorKind, Result},
-    extension::{self, DirectContext, ExtContext, ExtensionSet, VfsExtension},
+    extension::ExtensionSet,
     file::{OpenCaps, OpenExtra},
     metadata::Resolve,
     path,
     security::SecurityInfo,
-    session::{self, Query},
+    session::Query,
     target::TargetInfo,
 };
 
-mod native;
+#[cfg(not(web))]
+use crate::extension::{self, DirectContext, ExtContext, VfsExtension};
 
+#[cfg(not(web))]
+mod native;
+#[cfg(web)]
+mod web;
+
+#[cfg(not(web))]
 pub(crate) use native::{
     Body, Child, ChildFile, Command, File, FileLock, Process, Processes, ReadDir, ReadOp, SizeOp,
     WriteOp,
+};
+#[cfg(web)]
+pub(crate) use web::{
+    Body, Child, Command, File, FileLock, Process, Processes, ReadDir, ReadOp, SizeOp, WriteOp,
 };
 
 /// A [`Vfs`](crate::Vfs) that operates in the local process environment.
 #[derive(Debug, Clone)]
 pub struct Direct {
+    #[cfg(not(web))]
     path_cache: Arc<native::PathCache>,
     initial: Arc<Query>,
 }
@@ -106,6 +118,7 @@ impl OpenOptions {
 impl Direct {
     /// Calls a registered VFS extension in-process, with no RPC session or
     /// serialization involved.
+    #[cfg(not(web))]
     pub async fn call_extension<T: VfsExtension>(
         &self,
         request: T::Request,
@@ -128,10 +141,6 @@ impl Direct {
 }
 
 impl Direct {
-    pub(crate) fn env(&self) -> Box<dyn Iterator<Item = (String, String)> + '_> {
-        Box::new(session::current_environment())
-    }
-
     pub(crate) fn cwd(&self) -> path::Path<'_> {
         self.initial.cwd.to_path()
     }

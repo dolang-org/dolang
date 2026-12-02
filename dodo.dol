@@ -248,7 +248,7 @@ def wasm_build spec
 def wasm_test spec
   let runner = wasm_tool wasm-bindgen-test-runner
   env CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: $runner do
-    spec.cargo test -p dolang-wasm --lib
+    spec.cargo test -p dolang-wasm -p dolang-vfs --lib
 
 # Vite copies the hover docs from `playground/public/` with the page.
 def playground_build wasm_spec
@@ -780,7 +780,7 @@ dodo.rules $
       dodo.show python3 -m http.server 8080 -d target/playground/ -b localhost
 
   "wasm-test":
-    help: run adapter tests as Wasm in Node
+    help: run adapter and VFS tests as Wasm in Node
     do |args| wasm_test (Spec args tuple: WASM_TUPLE profile: "opt")
 
   "playground-test":
@@ -790,10 +790,12 @@ dodo.rules $
       dodo.show npm --prefix playground test
 
   "wasm-lint":
-    help: check dolang-wasm for clippy warnings
+    help: check dolang-wasm and dolang-vfs for clippy warnings
     do |args|
       let spec = Spec $args tuple: $WASM_TUPLE
       spec.cargo clippy -p dolang-wasm --all-targets -- -D warnings
+      # Not `--all-targets`: the Criterion bench is native-only.
+      spec.cargo clippy -p dolang-vfs --lib --tests -- -D warnings
 
   "syntax-test":
     help: test TextMate/Vim highlighting and VS Code editing rules (requires npm

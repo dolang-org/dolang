@@ -510,6 +510,9 @@ impl File {
     }
 
     /// Creates a [`Cursor`] over the file, starting at `offset`.
+    // On the web no file can be opened yet, so `self.inner` is uninhabited
+    // and nothing after cloning it is reachable.
+    #[cfg_attr(web, allow(unused_variables))]
     pub fn cursor(&self, offset: u64) -> Cursor {
         Cursor {
             inner: self.inner.clone(),
