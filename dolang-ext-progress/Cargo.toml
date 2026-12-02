@@ -8,13 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [lib]
-test = false
 doctest = false
-
-# 0.18.5 and later miscount emoji presentation widths and corrupt redraws
-# (#1895).
-[dependencies.indicatif]
-version = "=0.18.4"
 
 [dependencies.tokio]
 workspace = true
@@ -22,6 +16,9 @@ features = ["io-util"]
 
 [dependencies.unicode-width]
 workspace = true
+
+[dependencies.web-time]
+version = "1.1"
 
 [dependencies.dolang]
 workspace = true
@@ -31,3 +28,11 @@ workspace = true
 
 [dependencies.dolang-ext-term]
 workspace = true
+
+# indicatif draws to a terminal, which the browser doesn't have; there every
+# scope is plain.
+#
+# 0.18.5 and later miscount emoji presentation widths and corrupt redraws
+# (#1895).
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.indicatif]
+version = "=0.18.4"

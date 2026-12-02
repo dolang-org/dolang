@@ -113,7 +113,17 @@ jobs:
           run python -m pip install --only-binary=rumdl rumdl
           run rustup target add wasm32-unknown-unknown
           dodo.run lint-docs
-          dodo.run wasm-lint
+          # Apple's clang has no WebAssembly backend, which the compression
+          # codecs' C code needs; the runner image has a versioned Homebrew
+          # LLVM too, whose version changes with the image.
+          let formulae = sub do run brew list --formula
+          let versioned = formulae.split("\n").filter(do |name| name.starts_with("llvm@"))
+          let formula = versioned.max key: (do |name| int(name[5..])) default: nil
+          if (formula == nil)
+            throw std.RuntimeError "the runner image has no Homebrew llvm@ formula"
+          let llvm = sub do run brew --prefix $formula
+          env CC_wasm32_unknown_unknown: "$llvm/bin/clang" do
+            dodo.run wasm-lint
 
       # Includes the required typecheck-test gate.
       - name: Run tests

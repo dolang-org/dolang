@@ -14,8 +14,9 @@ every bundled module, native or not.
   Extensions that every consumer links have no feature. The shell extension's
   modules (`fs`, `proc`, `shell`, `sys` and the like) come with the `shell`
   feature, which both the native shell and the playground enable; `lib/`
-  compiles under the shell's prelude. The native shell's other mandatory
-  modules, such as `zip`, are bundled unless `wasm` is enabled. The selected
+  compiles under the shell's prelude. `zip` has a feature too, though the
+  native shell always links it. `lib/` and the shell's private `_shell` stub
+  are bundled unless `wasm` is enabled. The selected
   modules are checked together, and each typelib is written from that check.
   The build fails if the check reports an error or warning, a bundled module
   imports one that isn't bundled, or two sources are the same module.

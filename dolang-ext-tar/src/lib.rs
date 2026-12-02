@@ -5,3 +5,5 @@ mod extension;
 mod global;
 mod header;
 mod tar;
+
+pub use extension::TarExt;

@@ -559,14 +559,14 @@ pub mod tests {
 
     #[wasm_bindgen_test]
     fn only_unbundled_imports_are_reported() {
-        // `json` is bundled and `zip` is not
-        let source = "import zip\nimport json\nzip.read (json.encode 1)";
+        // `json` is bundled and `sqlite` is not
+        let source = "import sqlite\nimport json\nsqlite.open (json.encode 1)";
         let reported: Vec<_> = Analyzed::new(source.to_owned())
             .check()
             .into_iter()
             .map(|diag| (diag.from, diag.to, diag.message))
             .collect();
-        assert_eq!(reported, [(7, 10, "module `zip` not found".to_owned())]);
+        assert_eq!(reported, [(7, 13, "module `sqlite` not found".to_owned())]);
     }
 
     #[wasm_bindgen_test]

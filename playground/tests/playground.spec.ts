@@ -315,6 +315,16 @@ test('the shell extension imports and fails cleanly in Wasm', async ({ page }) =
   await expect(page.locator('#output')).toHaveText('shell passed\n');
 });
 
+test('the archive, patch and progress extensions work in memory in Wasm', async ({ page }) => {
+  await source(page, readFileSync(new URL('./archives.dol', import.meta.url), 'utf8'));
+  await expect(page.locator('#problems')).toHaveAttribute('data-checked');
+  await expect(page.locator('#problems')).toBeEmpty();
+  await run(page);
+  await expect(page.locator('#error')).toBeEmpty();
+  // Progress's status lines come first.
+  await expect(page.locator('#output')).toHaveText(/archives passed\n$/);
+});
+
 test('type errors are underlined and listed', async ({ page }) => {
   await source(page, '# é 😀\nlet x @ Int = "a"\necho $x');
   await expect(page.locator('#problems')).toHaveAttribute('data-checked');

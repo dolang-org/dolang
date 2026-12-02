@@ -790,13 +790,16 @@ dodo.rules $
       dodo.show npm --prefix playground test
 
   "wasm-lint":
-    help: check dolang-wasm, dolang-vfs and dolang-ext-shell for clippy warnings
+    help: check dolang-wasm and the crates it builds for wasm for clippy warnings
     do |args|
       let spec = Spec $args tuple: $WASM_TUPLE
       spec.cargo clippy -p dolang-wasm --all-targets -- -D warnings
       # Not `--all-targets`: the Criterion bench is native-only.
       spec.cargo clippy -p dolang-vfs --lib --tests -- -D warnings
       spec.cargo clippy -p dolang-ext-shell --lib -- -D warnings
+      spec.cargo clippy
+        -p dolang-ext-compress -p dolang-ext-patch -p dolang-ext-progress
+        -p dolang-ext-tar -p dolang-ext-zip --lib -- -D warnings
 
   "syntax-test":
     help: test TextMate/Vim highlighting and VS Code editing rules (requires npm

@@ -144,6 +144,17 @@ fn config() -> Config<'static> {
         .apply_compiler(&mut config)
         .unwrap();
     dolang_ext_shell::Shell.apply_compiler(&mut config).unwrap();
+    dolang_ext_compress::CompressExt
+        .apply_compiler(&mut config)
+        .unwrap();
+    dolang_ext_patch::PatchExt
+        .apply_compiler(&mut config)
+        .unwrap();
+    dolang_ext_progress::IndicatifExt
+        .apply_compiler(&mut config)
+        .unwrap();
+    dolang_ext_tar::TarExt.apply_compiler(&mut config).unwrap();
+    dolang_ext_zip::ZipExt.apply_compiler(&mut config).unwrap();
     dolang_ext_toml::TomlExt
         .apply_compiler(&mut config)
         .unwrap();
@@ -187,6 +198,11 @@ async fn execute(source: String, host: Host, signal: AbortSignal) -> RunResult {
         dolang_ext_term::TermExt.apply_vm(builder).unwrap();
         dolang_ext_time::TimeExt.apply_vm(builder).unwrap();
         dolang_ext_shell::Shell.apply_vm(builder).unwrap();
+        dolang_ext_compress::CompressExt.apply_vm(builder).unwrap();
+        dolang_ext_patch::PatchExt.apply_vm(builder).unwrap();
+        dolang_ext_progress::IndicatifExt.apply_vm(builder).unwrap();
+        dolang_ext_tar::TarExt.apply_vm(builder).unwrap();
+        dolang_ext_zip::ZipExt.apply_vm(builder).unwrap();
         dolang_ext_toml::TomlExt.apply_vm(builder).unwrap();
         dolang_ext_url::UrlExt.apply_vm(builder).unwrap();
         dolang_ext_uuid::UuidExt.apply_vm(builder).unwrap();
@@ -526,6 +542,15 @@ term.console.write c b"d\n"
         let (result, output) = run_source(include_str!("../../playground/tests/shell.dol")).await;
         assert!(result.error.is_none(), "{:?}", result.error);
         assert_eq!(output, "shell passed\n");
+    }
+
+    #[wasm_bindgen_test]
+    async fn archive_extensions() {
+        let (result, output) =
+            run_source(include_str!("../../playground/tests/archives.dol")).await;
+        assert!(result.error.is_none(), "{:?}", result.error);
+        // Progress's status lines come first.
+        assert!(output.ends_with("archives passed\n"), "{output}");
     }
 
     #[wasm_bindgen_test]

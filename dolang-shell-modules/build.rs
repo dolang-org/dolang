@@ -48,12 +48,15 @@ const TABLE: &[Row] = &[
             "stub/sys/",
         ],
     },
+    Row {
+        when: &["shell", "zip"],
+        sources: &["stub/zip"],
+    },
     // Only the native shell links these.
     Row {
-        when: &["!wasm"],
+        when: &["!wasm", "zip"],
         sources: &[
             "stub/_shell",
-            "stub/zip",
             "lib/_bundle",
             "lib/_compile",
             "lib/_display",
@@ -72,7 +75,7 @@ const TABLE: &[Row] = &[
         sources: &["stub/base64"],
     },
     Row {
-        when: &["!wasm", "compress"],
+        when: &["shell", "compress"],
         sources: &["stub/compress"],
     },
     Row {
@@ -92,7 +95,7 @@ const TABLE: &[Row] = &[
         sources: &["stub/json"],
     },
     Row {
-        when: &["!wasm", "patch"],
+        when: &["shell", "patch"],
         sources: &["stub/patch"],
     },
     Row {
@@ -112,7 +115,7 @@ const TABLE: &[Row] = &[
         sources: &["stub/sqlite"],
     },
     Row {
-        when: &["!wasm", "tar"],
+        when: &["shell", "tar"],
         sources: &["stub/tar"],
     },
     Row {
@@ -175,7 +178,7 @@ const TABLE: &[Row] = &[
     Row {
         when: &[
             "!wasm", "base64", "compress", "http", "json", "progress", "rand", "regex", "tar",
-            "url",
+            "url", "zip",
         ],
         sources: &["lib/transfer"],
     },
@@ -189,7 +192,7 @@ const TABLE: &[Row] = &[
     Row {
         when: &[
             "!wasm", "base64", "compress", "http", "json", "progress", "rand", "regex", "tar",
-            "url", "xml", "yaml",
+            "url", "xml", "yaml", "zip",
         ],
         sources: &["lib/libvirt"],
     },

@@ -1,11 +1,12 @@
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
+    fmt::{self, Display, Formatter},
     rc::Rc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-use indicatif as ix;
 use unicode_width::UnicodeWidthStr;
+use web_time::Instant;
 
 use crate::style::{
     self, ANSI_RESET, BAR_CHARS, ElementStyle, Style, Units, cap_status, fit, write_styled,
@@ -17,6 +18,108 @@ use crate::style::{
 /// smoothness, a different concern) — plain-mode output goes to a log, not
 /// a redrawn terminal cell, so it warrants a much coarser default.
 pub(crate) const DEFAULT_INTERVAL: Duration = Duration::from_secs(5);
+
+/// An indicator's state outside an interactive scope: what an indicatif
+/// `ProgressBar` would hold, with nothing drawing it. Clones share the state.
+#[derive(Clone)]
+pub(crate) struct PlainBar(Rc<PlainBarState>);
+
+struct PlainBarState {
+    prefix: RefCell<String>,
+    message: RefCell<String>,
+    length: Cell<Option<u64>>,
+    position: Cell<u64>,
+    started: Instant,
+}
+
+impl PlainBar {
+    pub(crate) fn new(length: Option<u64>) -> Self {
+        Self(Rc::new(PlainBarState {
+            prefix: RefCell::default(),
+            message: RefCell::default(),
+            length: Cell::new(length),
+            position: Cell::new(0),
+            started: Instant::now(),
+        }))
+    }
+
+    pub(crate) fn prefix(&self) -> String {
+        self.0.prefix.borrow().clone()
+    }
+
+    pub(crate) fn set_prefix(&self, prefix: String) {
+        *self.0.prefix.borrow_mut() = prefix;
+    }
+
+    pub(crate) fn message(&self) -> String {
+        self.0.message.borrow().clone()
+    }
+
+    pub(crate) fn set_message(&self, message: String) {
+        *self.0.message.borrow_mut() = message;
+    }
+
+    pub(crate) fn length(&self) -> Option<u64> {
+        self.0.length.get()
+    }
+
+    pub(crate) fn set_length(&self, length: Option<u64>) {
+        self.0.length.set(length);
+    }
+
+    pub(crate) fn position(&self) -> u64 {
+        self.0.position.get()
+    }
+
+    pub(crate) fn set_position(&self, position: u64) {
+        self.0.position.set(position);
+    }
+
+    pub(crate) fn inc(&self, n: u64) {
+        self.set_position(self.position().saturating_add(n));
+    }
+
+    pub(crate) fn dec(&self, n: u64) {
+        self.set_position(self.position().saturating_sub(n));
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.0.started.elapsed()
+    }
+}
+
+/// Formats a duration as its nearest single unit, as `2m` or `1h`, the way
+/// indicatif's `HumanDuration` does in its alternate (`{:#}`) form.
+struct HumanDuration(Duration);
+
+impl HumanDuration {
+    const UNITS: [(Duration, &str); 6] = [
+        (Duration::from_secs(365 * 24 * 60 * 60), "y"),
+        (Duration::from_secs(7 * 24 * 60 * 60), "w"),
+        (Duration::from_secs(24 * 60 * 60), "d"),
+        (Duration::from_secs(60 * 60), "h"),
+        (Duration::from_secs(60), "m"),
+        (Duration::from_secs(1), "s"),
+    ];
+}
+
+impl Display for HumanDuration {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        // The largest unit the duration rounds to at least 1.5 of, judged
+        // halfway to the next smaller unit; seconds otherwise.
+        let idx = Self::UNITS
+            .windows(2)
+            .position(|pair| self.0.saturating_add(pair[1].0 / 2) >= pair[0].0 + pair[0].0 / 2)
+            .unwrap_or(Self::UNITS.len() - 1);
+        let (unit, suffix) = Self::UNITS[idx];
+        let mut count = (self.0.as_secs_f64() / unit.as_secs_f64()).round() as u64;
+        // Above seconds, a unit is only chosen for 1.5 or more of it.
+        if idx < Self::UNITS.len() - 1 {
+            count = count.max(2);
+        }
+        write!(f, "{count}{suffix}")
+    }
+}
 
 /// Shared, scope-wide configuration for the plain (non-interactive)
 /// rendering path: the `style:` dict parsed once for the enclosing
@@ -229,7 +332,7 @@ pub(crate) enum LineEvent {
 /// the rate limit); otherwise emits only if the rate limit has elapsed
 /// since the last emission.
 pub(crate) fn maybe_format(
-    bar: &ix::ProgressBar,
+    bar: &PlainBar,
     info: &PlainInfo,
     force: bool,
     event: LineEvent,
@@ -247,7 +350,7 @@ pub(crate) fn maybe_format(
 }
 
 /// Renders a status line matching indicatif's own column layout (see
-/// `style::bar_template`/`spinner_template`): the icon column is widened by
+/// `bar_template`/`spinner_template` in `style::template`): the icon column is widened by
 /// the same depth-based indent indicatif uses (so indentation comes from
 /// alignment, not literal leading spaces), the message is padded/truncated
 /// (with a unicode ellipsis) to a fixed width, there are no brackets around
@@ -257,7 +360,7 @@ pub(crate) fn maybe_format(
 /// there's no bar to draw), so `message_width` acts as a minimum there
 /// rather than a hard cap — but it's still a truncation limit, just a
 /// larger one, so elapsed stays column-aligned across spinner siblings.
-fn format_line(bar: &ix::ProgressBar, info: &PlainInfo, event: LineEvent) -> String {
+fn format_line(bar: &PlainBar, info: &PlainInfo, event: LineEvent) -> String {
     let indent = style::effective_indent(&info.config.style, info.depth);
     let icon_width = (info.config.style.icon_width + indent) as usize;
     let bar_width = (info.config.style.bar_width as usize).max(1);
@@ -335,8 +438,8 @@ fn format_line(bar: &ix::ProgressBar, info: &PlainInfo, event: LineEvent) -> Str
 
     let elapsed_text = match event {
         LineEvent::Start => "started".to_string(),
-        LineEvent::Update => format!("{:#}", ix::HumanDuration(bar.elapsed())),
-        LineEvent::End => format!("finished ({:#})", ix::HumanDuration(bar.elapsed())),
+        LineEvent::Update => HumanDuration(bar.elapsed()).to_string(),
+        LineEvent::End => format!("finished ({})", HumanDuration(bar.elapsed())),
     };
     write_styled(
         &mut line,
@@ -400,5 +503,27 @@ fn write_styled_run(line: &mut String, ansi: bool, style: &ElementStyle, ch: cha
     }
     if styled {
         line.push_str(ANSI_RESET);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::HumanDuration;
+
+    #[test]
+    fn human_duration_matches_indicatif() {
+        let millis = (0..5_000).step_by(7);
+        let secs = (5..200_000).step_by(13).map(|s| s * 1000);
+        let large = (1..400).map(|d| d * 24 * 60 * 60 * 1000 + 37);
+        for ms in millis.chain(secs).chain(large) {
+            let duration = Duration::from_millis(ms);
+            assert_eq!(
+                HumanDuration(duration).to_string(),
+                format!("{:#}", indicatif::HumanDuration(duration)),
+                "{duration:?}"
+            );
+        }
     }
 }

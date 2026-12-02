@@ -19,7 +19,7 @@ workspace = true
 
 [dependencies.diffy]
 version = "0.5.0"
-features = ["binary", "std"]
+features = ["std"]
 
 [dependencies.dolang]
 workspace = true
@@ -27,3 +27,10 @@ workspace = true
 
 [dependencies.dolang-ext-shell]
 workspace = true
+
+
+# Binary patches carry zlib streams, which diffy inflates with zlib-rs's C
+# allocator. wasm32-unknown-unknown has no C allocator to link.
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.diffy]
+version = "0.5.0"
+features = ["binary"]

@@ -15,14 +15,18 @@ dolang-util.workspace = true
 dolang-ide = { workspace = true, features = ["serde"] }
 dolang-ext-base64.workspace = true
 dolang-ext-compile.workspace = true
+dolang-ext-compress.workspace = true
 dolang-ext-digest.workspace = true
 dolang-ext-glob.workspace = true
 dolang-ext-http = { workspace = true, features = ["json"] }
 dolang-ext-json.workspace = true
 dolang-ext-load.workspace = true
+dolang-ext-patch.workspace = true
+dolang-ext-progress.workspace = true
 dolang-ext-rand.workspace = true
 dolang-ext-regex.workspace = true
 dolang-ext-shell.workspace = true
+dolang-ext-tar.workspace = true
 dolang-ext-term.workspace = true
 dolang-ext-time.workspace = true
 dolang-ext-toml.workspace = true
@@ -30,19 +34,25 @@ dolang-ext-url.workspace = true
 dolang-ext-uuid.workspace = true
 dolang-ext-xml.workspace = true
 dolang-ext-yaml.workspace = true
+dolang-ext-zip.workspace = true
 # The typelibs of the modules above, the core modules, and the `test` shim.
 dolang-shell-modules = { workspace = true, features = [
   "base64",
+  "compress",
   "glob",
   "http",
   "json",
+  "patch",
+  "progress",
   "rand",
   "regex",
   "shell",
+  "tar",
   "toml",
   "url",
   "xml",
   "yaml",
+  "zip",
   "wasm",
 ] }
 futures.workspace = true
