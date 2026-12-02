@@ -82,6 +82,13 @@
     word-break: normal;
     overflow-wrap: break-word;
 }
+/* A name may still break after a sigil, as in `?|divider` or `...|args`, and
+ * Firefox gives a column no more than its narrowest width when the table is
+ * full, so a name breaks at its sigil, and then mid-word. Names are short, so
+ * they don't break at all. */
+.md-typeset td.do-name code {
+    white-space: nowrap;
+}
 
 /* Alias syntax must retain its indentation when copied or viewed on mobile. */
 .md-typeset pre.do-alias {

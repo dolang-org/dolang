@@ -83,7 +83,7 @@
 <tbody>
 {% for row in alias.alias_rows %}
 <tr>
-  {% if alias.alias_kind != "union" %}<td><code>{{ row.name }}</code></td>{% endif %}
+  {% if alias.alias_kind != "union" %}<td class="do-name"><code>{{ row.name }}</code></td>{% endif %}
   <td>{% if row.type %}<code>{{ row.type | convert_markdown(heading_level + 1, base_id ~ "--" ~ loop.index, strip_paragraph=true) }}</code>{% endif %}</td>
   <td>{{ row.doc | convert_markdown(heading_level + 1, base_id ~ "--" ~ loop.index, strip_paragraph=true) }}</td>
 </tr>
