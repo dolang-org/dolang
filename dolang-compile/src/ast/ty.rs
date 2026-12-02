@@ -381,16 +381,28 @@ impl TypeParam {
     }
 }
 
+/// The tokens of a type's name, `head` resolving to `node`. A dotted name
+/// begins with an import, so all but its last part name modules.
+pub(crate) fn accept_type_path<V: Visit>(
+    head: Span,
+    fields: &[Span],
+    node: Option<doc::Id>,
+    visit: &mut V,
+) -> ControlFlow<V::Break> {
+    let module = |last| if last { Token::Type } else { Token::ModuleName };
+    visit.token(module(fields.is_empty()), head, node)?;
+    for (index, field) in fields.iter().enumerate() {
+        visit.token(Token::Operator, field.before_left_char(), None)?;
+        visit.token(module(index + 1 == fields.len()), *field, None)?;
+    }
+    ControlFlow::Continue(())
+}
+
 impl Node for TypeExpr {
     fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
         match self {
             TypeExpr::Name { head, fields, res } => {
-                visit.token(Token::Type, *head, res.and_then(|res| res.node))?;
-                for field in fields {
-                    visit.token(Token::Operator, field.before_left_char(), None)?;
-                    visit.token(Token::Type, *field, None)?;
-                }
-                ControlFlow::Continue(())
+                accept_type_path(*head, fields, res.and_then(|res| res.node), visit)
             }
             TypeExpr::Const { expr } => visit.node(&**expr),
             TypeExpr::App {

@@ -36,7 +36,7 @@ let t @(:a: | :b:) = nil
 
 let u @(| time.Duration | Str) = nil
 #       ^: operator
-#         ^~~~: type_token
+#         ^~~~: module_name
 #             ^: operator
 #              ^~~~~~~~: type_token
 #                       ^: operator
@@ -143,7 +143,7 @@ def overloaded x
 #                       ^~~~~~~: type_token, node=import_module
 
 let _renamed @ renamed.Thing = nil
-#              ^~~~~~~: type_token, node=import_module
+#              ^~~~~~~: module_name, node=import_module
 
 @import missing:
   - Selected

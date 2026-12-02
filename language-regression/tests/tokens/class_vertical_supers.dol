@@ -15,3 +15,9 @@ do
 @class Protocol[T]:
   Parent[T]
 do
+
+# A dotted supertype begins with a module
+class Failure: std.RuntimeError
+#              ^~~: module_name, node=prelude_module
+#                 ^: operator
+#                  ^~~~~~~~~~~~: type_token

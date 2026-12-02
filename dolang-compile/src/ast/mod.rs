@@ -3003,19 +3003,13 @@ impl Node for ClassSuper {
         if let Some(span) = self.at_span {
             visit.token(Token::Annotation, span, None)?;
         }
-        visit.token(
-            Token::Type,
-            self.ident.span,
-            self.ident
-                .res
-                .as_ref()
-                .and_then(|res| res.node)
-                .or_else(|| self.res.and_then(|res| res.node)),
-        )?;
-        for field in &self.fields {
-            visit.token(Token::Operator, field.before_left_char(), None)?;
-            visit.token(Token::Type, *field, None)?;
-        }
+        let node = self
+            .ident
+            .res
+            .as_ref()
+            .and_then(|res| res.node)
+            .or_else(|| self.res.and_then(|res| res.node));
+        ty::accept_type_path(self.ident.span, &self.fields, node, visit)?;
         if let Some(bracket_span) = self.bracket_span {
             visit.token(Token::Delim, bracket_span.left_char(), None)?;
             self.args.accept(visit)?;
