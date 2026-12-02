@@ -229,7 +229,11 @@ pub class DateTime
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import time:
+  # #>   - DateTime
+  # #> let start = DateTime.now()
+  # #> let finish = DateTime.now()
   # let elapsed = (finish - start)
   # echo $elapsed.secs
   # ```
@@ -268,9 +272,14 @@ pub class Date
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import time:
+  # #>   - Date
+  # #>   - Month
+  # #> import test:
+  # #>   - assert_eq
   # let d = Date.from_ymd 2024 1 2
-  # let d = Date.from_ymd 2024 $Month.JANUARY 2
+  # assert_eq $d $ Date.from_ymd 2024 $Month.JANUARY 2
   # ```
   #[class]
   pub def from_ymd
@@ -343,8 +352,11 @@ pub class Date
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import time:
+  # #>   - Date
   # let tomorrow = Date.today().add_days(1)
+  # echo $tomorrow
   # ```
   pub def add_days
     self
@@ -592,8 +604,11 @@ pub class TimeZone
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import time:
+  # #>   - TimeZone
   # let est = TimeZone.fixed -18000
+  # echo $est
   # ```
   #[class]
   pub def fixed
@@ -831,7 +846,12 @@ pub class Duration
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import time:
+# #>   - DateTime
+# #>   - sleep
+# #> let start = DateTime.now()
+# #> let finish = DateTime.now()
 # sleep 0.25
 # sleep (finish - start)
 # ```

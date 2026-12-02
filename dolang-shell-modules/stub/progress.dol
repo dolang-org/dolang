@@ -124,7 +124,9 @@ pub @let Units = $
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import progress
+# #> def do_step_1() => nil
 # progress.with do
 #   progress.show total: 3 message: "building" do |w|
 #     progress.show message: "step 1" do |_|
@@ -186,7 +188,11 @@ pub @let Step[I, O] = (((<I, >O) -> Value) | BaseRecord[...StepSpec[I, O]])
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import progress
+# #> def compile() => nil
+# #> def test() => nil
+# #> def package() => nil
 # let results = progress.steps message: building icon: "•"
 #   - name: compile
 #     icon: "C"
@@ -194,6 +200,7 @@ pub @let Step[I, O] = (((<I, >O) -> Value) | BaseRecord[...StepSpec[I, O]])
 #   do test()
 #   - name: package
 #     do package()
+# echo $results
 # ```
 pub def steps[I, O]
   # Overall message prefix.
@@ -317,10 +324,11 @@ pub @let Style = BaseDict $
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import progress
 # progress.with do
 #   progress.show total: 100 message: "downloading" do |w|
-#     for i = Range 100
+#     for _ = Range 100
 #       w.delta()
 #
 # # With custom style
@@ -340,7 +348,7 @@ pub @let Style = BaseDict $
 #     position:
 #       fg: :YELLOW:
 #   do progress.show message: "working" do |w|
-#     # ...
+#     w.update message: "still working"
 # ```
 pub def with[R]
   # Display style overrides.

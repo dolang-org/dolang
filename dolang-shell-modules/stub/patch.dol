@@ -21,7 +21,8 @@ pub @let DecodeValue = PatchIter
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import patch
 # let p = patch.diff "alpha\n" "beta\n"
 #
 # try
@@ -38,7 +39,8 @@ pub class ApplyError: RuntimeError
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import patch
 # try
 #   let _ = [...patch.decode "not a patch"]
 # catch patch.ParseError: err
@@ -71,7 +73,14 @@ pub class Patch
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import patch
+  # #> let diff_text = |
+  # #>   --- a/old.txt
+  # #>   +++ b/new.txt
+  # #>   @@ -1 +1 @@
+  # #>   -alpha
+  # #>   +beta
   # let p = [...patch.decode diff_text][0]
   # echo $p.source
   # ```
@@ -86,7 +95,14 @@ pub class Patch
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import patch
+  # #> let diff_text = |
+  # #>   --- a/old.txt
+  # #>   +++ b/new.txt
+  # #>   @@ -1 +1 @@
+  # #>   -alpha
+  # #>   +beta
   # let p = [...patch.decode diff_text][0]
   # echo $p.target
   # ```
@@ -98,7 +114,10 @@ pub class Patch
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import patch
+  # #> import test:
+  # #>   - assert_eq
   # let p = patch.diff "alpha\n" "beta\n"
   # assert_eq $p.type :MODIFY:
   # ```
@@ -119,7 +138,10 @@ pub class Patch
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import patch
+  # #> import test:
+  # #>   - assert_eq
   # let p = patch.diff "alpha\n" "beta\n"
   # assert_eq (p.apply "alpha\n") "beta\n"
   # ```
@@ -138,8 +160,15 @@ pub class Patch
 #
 # ## Example
 #
-# ```
-# for p = patch.decode diff_text
+# ```playground
+# #> import patch
+# #> let diff_text = |
+# #>   --- a/old.txt
+# #>   +++ b/new.txt
+# #>   @@ -1 +1 @@
+# #>   -alpha
+# #>   +beta
+# for p = patch.decode $diff_text
 #   echo $p.type
 # ```
 pub class PatchIter: Iter[Patch]
@@ -156,8 +185,16 @@ pub class PatchIter: Iter[Patch]
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import patch
+# #> let diff_text = |
+# #>   --- a/old.txt
+# #>   +++ b/new.txt
+# #>   @@ -1 +1 @@
+# #>   -alpha
+# #>   +beta
 # let patches = [...patch.decode diff_text]
+# echo $patches.len
 # ```
 pub def decode
   # Unified or git-style patch.
@@ -174,7 +211,8 @@ do -> DecodeValue
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import patch
 # let p = patch.diff "alpha\n" "beta\n" source: old.txt target: new.txt
 # echo (patch.encode p)
 # ```

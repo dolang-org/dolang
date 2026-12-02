@@ -224,7 +224,11 @@ do
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import rand:
+# #>   - Rng
+# #> import test:
+# #>   - assert_eq
 # let a = Rng seed: 42
 # let b = Rng seed: 42
 # assert_eq (a.int (0..1000)) (b.int (0..1000))

@@ -9,7 +9,9 @@
 # build values from them, as do the `update_sec_desc` functions of other
 # modules. The type constructors are strict and accept only built components.
 #
-# ```
+# ```playground
+# #> import security.windows:
+# #>   - sec_desc
 # let descriptor = sec_desc
 #   owner: :BUILTIN_ADMINISTRATORS:
 #   dacl_protected: true
@@ -19,6 +21,7 @@
 #     - allow: :BUILTIN_USERS:
 #       mask: :GENERIC_READ:
 #       flags: [:OBJECT_INHERIT:, :CONTAINER_INHERIT:]
+# echo $descriptor.control
 # ```
 
 @check strict
@@ -413,8 +416,11 @@ pub class AccessMask: Iterable[AccessRight] @Spread[AccessRight]
   # Constructs a flag set from its native integer form, keeping bits this type
   # does not name.
   #
-  # ```
+  # ```playground
+  # #> import security.windows:
+  # #>   - AccessMask
   # let value = AccessMask 0x120089
+  # echo $value $value.specific_rights
   # ```
   @def (call) cls value@Int -> AccessMask
 
@@ -494,8 +500,11 @@ pub class AceFlags: Iterable[AceFlag] @Spread[AceFlag]
   # Constructs a flag set from its native integer form, keeping bits this type
   # does not name.
   #
-  # ```
+  # ```playground
+  # #> import security.windows:
+  # #>   - AceFlags
   # let value = AceFlags 0x3
+  # echo $value
   # ```
   @def (call) cls value@Int -> AceFlags
 
@@ -719,7 +728,9 @@ pub class TokenGroupAttributes: Iterable[TokenGroupAttribute] @Spread[TokenGroup
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import security.windows:
+# #>   - Sid
 # let admins = Sid :BUILTIN_ADMINISTRATORS:
 # echo $admins
 # ```
@@ -771,10 +782,15 @@ pub class Sid
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import security.windows:
+  # #>   - Sid
+  # #> import test:
+  # #>   - assert_eq
   # let sid = Sid S-1-5-32-544
   # echo $sid.identifier_authority
   # let encoded = sid.to_bin()
+  # assert_eq $Sid(encoded) $sid
   # ```
   pub def to_bin self -> Bin
     ...
@@ -1350,10 +1366,13 @@ pub class TokenInfo
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import security.windows:
+# #>   - ace
 # let entry = ace
 #   deny: :EVERYONE:
 #   mask: :GENERIC_WRITE:
+# echo $entry.type
 # ```
 pub def ace
   # Trustee of an access-allowed entry.
@@ -1386,12 +1405,17 @@ do -> Ace
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import security.windows:
+# #>   - acl
+# #> import test:
+# #>   - assert_eq
 # let dacl = acl
 #   - allow: :LOCAL_SYSTEM:
 #     mask: :GENERIC_ALL:
 #   - allow: :BUILTIN_ADMINISTRATORS:
 #     mask: :GENERIC_ALL:
+# assert_eq $dacl.aces.len 2
 # ```
 pub def acl
   # Native ACL revision. Defaults to the lowest revision the entries allow.
@@ -1414,7 +1438,11 @@ do -> Acl
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import security.windows:
+# #>   - sec_desc
+# #> import test:
+# #>   - assert_eq
 # let descriptor = sec_desc
 #   owner: :BUILTIN_ADMINISTRATORS:
 #   dacl_protected: true
@@ -1423,6 +1451,7 @@ do -> Acl
 #       mask: :GENERIC_ALL:
 #
 # let unprotected = sec_desc $descriptor dacl_protected: false
+# assert_eq $unprotected.dacl_protected false
 # ```
 pub def sec_desc
   # Descriptor to start from.

@@ -81,7 +81,10 @@ pub @let StyleOptions = $
 # | Host (`term.console`)           | styling policy | usable terminal | the terminal's size |
 # | [`IoConsole`](term.IoConsole)   | as constructed | `false`         | no dimensions       |
 #
-# ```
+# ```playground
+# #> import term
+# #> import test:
+# #>   - assert_eq
 # class Recorder: term.Console
 #   pub field lines
 #
@@ -148,7 +151,8 @@ pub class Console: Io
   # once, when the console is installed, so changing it afterward does not
   # affect an installation already in effect.
   #
-  # ```
+  # ```playground
+  # #> import term
   # term.console.write done $term.console.line_ending
   # ```
   #
@@ -173,8 +177,10 @@ pub class Console: Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import term
   # let width = (term.console.geometry().cols || 80)
+  # echo $width
   # ```
   pub def geometry self -> Geometry
     ...
@@ -192,7 +198,8 @@ pub class Console: Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import term
   # term.console.write b"\x1b[2K" "\r"
   # ```
   pub def write
@@ -229,10 +236,11 @@ pub class Geometry
 
   # Width in character cells, or `nil` if unknown.
   #
-  # ```
+  # ```playground
+  # #> import term
   # let g = term.console.geometry()
   # if g.cols
-  #   echo $ term.preformat $ "-" * g.cols
+  #   echo $ term.preformat $ "-".repeat(g.cols)
   # ```
   #[getter]
   pub def cols self -> (Int | nil)
@@ -319,8 +327,10 @@ pub class Style: Func
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import term
   # let warning = term.Style fg: :YELLOW: bold: true
+  # echo $warning("careful")
   # ```
   pub def (init)
     self
@@ -345,7 +355,8 @@ pub class Style: Func
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import term
   # let warning = term.Style fg: :YELLOW: bold: true
   # let urgent = warning fg: :RED: underline: true
   # let uncolored = urgent fg: :INHERIT:
@@ -427,12 +438,15 @@ pub class Style: Func
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import term:
+# #>   - text
 # let label = text ERROR fg: :RED: bold: true
 # echo $label " request failed"
 #
 # # Preserve ANSI escapes for a file or another process.
 # let encoded = label.encode()
+# echo $encoded.len
 # ```
 pub class Text
   # Clips the text to a terminal-cell width at an extended grapheme boundary.
@@ -647,7 +661,7 @@ do -> Text
 #
 # ## Example
 #
-# ```
+# ```playground
 # print "status: " ready fg: :GREEN: bold: true
 # ```
 pub def print
@@ -667,7 +681,11 @@ do
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import term
+# #> import test:
+# #>   - assert_eq
+# #> def greet name => term.print "Hello, $name!"
 # let greeting = term.sub do greet Alice
 # assert_eq $greeting "Hello, Alice!"
 # ```
@@ -694,7 +712,10 @@ do -> Str
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import term:
+# #>   - text
+# #> let name = "a column value too wide to fit in twenty"
 # let warning = text Warning fg: :YELLOW: bold: true
 # echo $warning
 #

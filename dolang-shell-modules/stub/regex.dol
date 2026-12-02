@@ -42,7 +42,11 @@ pub @let PatternErrorKind = $
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import regex:
+# #>   - PatternError
+# #>   - Regex
+# #> let pattern = "(unclosed"
 # try
 #   Regex $pattern
 # catch PatternError: err
@@ -64,9 +68,12 @@ pub class Regex
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import regex:
+  # #>   - Regex
   # let digits = Regex r"\d+"
   # let date = Regex r"(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})"
+  # echo $digits $date
   # ```
   pub def (init)
     self
@@ -279,7 +286,11 @@ pub class Regex
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import regex:
+# #>   - Regex
+# #> import test:
+# #>   - assert_eq
 # let date = Regex r"(?<y>\d{4})-(\d{2})-(\d{2})"
 # let caps = date.match "2024-03-15"
 # assert_eq (str caps[1]) "03"
@@ -294,9 +305,11 @@ pub class Regex
 #   :c = "none"
 # assert_eq $a "none"
 # assert_eq (str b) "b"
+# assert_eq $c "none"
 #
 # let whole ...rest = optional.match "abc"
 # let a b :c = rest
+# echo $month $day $y $whole $a $b $c
 # ```
 pub class Captures:
   - @Index[{Match, *Match, *(Str): Match, *(Sym): Match}]

@@ -65,11 +65,16 @@ pub class DecodeError: std.DataError
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import xml:
+# #>   - Document
+# #>   - Element
+# #>   - EncodeError
+# #>   - encode
 # let root = Element root
 # root.push $root
 # try
-#   encode (Document $root)
+#   encode (Document root)
 # catch EncodeError: err
 #   echo "cycle at $(err.path)"
 # ```
@@ -116,13 +121,19 @@ pub class Element: @Index[{*(Str | (Str, Str)): Str, *Node}] @Assign[Str | (Str,
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import xml:
+  # #>   - Document
+  # #>   - Element
+  # #>   - encode
   # let item = Element item namespace: "urn:inventory" namespaces: {inv: "urn:inventory"}
   # let disk = Element disk
   #   attrs:
   #     type: file
   #     device: disk
   #   - $ Element driver attrs: {name: "qemu", type: "qcow2"}
+  # echo $ encode $ Document $item
+  # echo $ encode $ Document $disk
   # ```
   pub def (init)
     self
@@ -146,9 +157,13 @@ pub class Element: @Index[{*(Str | (Str, Str)): Str, *Node}] @Assign[Str | (Str,
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import xml:
+  # #>   - Element
+  # #> let node = Element item namespace: "urn:inventory" namespaces: {inv: "urn:inventory"}
   # node.attrs[("urn:inventory", "id")] = "123"
   # let id = node.attrs.get ("urn:inventory", "id")
+  # echo $id
   # ```
   #[getter]
   pub def attrs self -> MutMap[Str | (Str, Str), Str]

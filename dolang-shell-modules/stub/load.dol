@@ -22,7 +22,12 @@ pub class Bytecode
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import compile
+  # #> import load:
+  # #>   - load
+  # #> import test:
+  # #>   - assert_eq
   # let program = load $ (compile.compile "example.dol" "(1 + 1)").emit()
   # assert_eq $program.run() 2
   # ```
@@ -64,7 +69,9 @@ pub class ImportHandler
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import load:
+  # #>   - import_handler
   # let handle = import_handler do |name|
   #   throw std.ImportError(name)
   # handle.unregister()
@@ -150,7 +157,12 @@ do -> ImportHandler
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import compile
+# #> import load:
+# #>   - load
+# #> import test:
+# #>   - assert_eq
 # let program = load $ (compile.compile "example.dol" "(1 + 1)").emit()
 # assert_eq $program.run() 2
 # ```
@@ -183,7 +195,12 @@ do -> Bytecode
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import compile
+# #> import load:
+# #>   - run
+# #> import test:
+# #>   - assert_eq
 # let result = run $ (compile.compile "example.dol" "(1 + 1)").emit()
 # assert_eq $result 2
 # ```

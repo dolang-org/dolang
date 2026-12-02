@@ -37,8 +37,11 @@ pub @let MaskBit = $
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import security.nfs4:
+# #>   - Mask
 # let rw = Mask :READ_DATA: :WRITE_DATA:
+# echo $rw
 # ```
 pub class Mask: Iterable[MaskBit] @Spread[MaskBit]
 
@@ -102,8 +105,11 @@ pub @let FlagBit = $
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import security.nfs4:
+# #>   - Flags
 # let inherit = Flags(:FILE_INHERIT:, :DIRECTORY_INHERIT:)
+# echo $inherit
 # ```
 pub class Flags: Iterable[FlagBit] @Spread[FlagBit]
 
@@ -177,7 +183,11 @@ pub @let Principal = $
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import security.nfs4:
+# #>   - Ace
+# #>   - Flags
+# #>   - Mask
 # let read = Mask(:READ_DATA:, :READ_ATTRIBUTES:)
 # Ace.user 1000 type: :ALLOW: mask: $read flags: (Flags(:FILE_INHERIT:))
 # ```
@@ -355,7 +365,9 @@ pub @let AclSpec = (Acl | BaseIterable[AceSpec])
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import security.nfs4:
+# #>   - ace
 # ace allow: :OWNER: mask: [:READ_DATA:, :READ_ACL:]
 # ace deny: {user: 1000} mask: :WRITE_DATA:
 # ```

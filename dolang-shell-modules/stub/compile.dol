@@ -2,10 +2,13 @@
 #
 # ## Usage
 #
-# ```
+# ```playground
+# #> import compile:
+# #>   - compile
 # let source = "let x = (1 + 2)"
 # let unit = compile "example.dol" $source
 # let bytecode = unit.emit()
+# echo $bytecode.len
 # ```
 #
 # ## Document nodes
@@ -16,7 +19,10 @@
 # reported as a [`Span`](compile.Span) rather than a string: the source is
 # already in hand, so a span says where a name was written without copying it.
 #
-# ```
+# ```playground
+# #> import compile:
+# #>   - compile
+# #> let source = "let x = (1 + 2)\n"
 # let unit = compile "example.dol" $source document: true
 # for id node = unit.nodes()
 #   echo $id $node.span
@@ -59,11 +65,14 @@ pub @let Prelude = $
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import compile:
+# #>   - compile
 # let unit = compile "example.dol" "pub let answer = 42\n" document: true
 # for id node = unit.nodes()
 #   echo $id $node.span
 # let bytecode = unit.emit()
+# echo $bytecode.len
 # ```
 pub class Unit
   # The diagnostics generated while compiling the unit, in order.
@@ -85,7 +94,10 @@ pub class Unit
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import compile:
+  # #>   - compile
+  # #> let unit = compile "example.dol" "let x = (1 + 2)\n" document: true
   # for id node = unit.nodes()
   #   echo $id $node.span
   # ```
@@ -115,7 +127,10 @@ pub class Unit
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import compile:
+  # #>   - compile
+  # #> let unit = compile "example.dol" "let x = (1 + 2)\n" document: true
   # for token = unit.tokens()
   #   echo $token.kind $token.span
   # ```
@@ -130,8 +145,11 @@ pub class Unit
   #
   # ## Example
   #
-  # ```
-  # for id node = unit.nodes()
+  # ```playground
+  # #> import compile:
+  # #>   - compile
+  # #> let unit = compile "example.dol" "let x = (1 + 2)\n" document: true
+  # for _ node = unit.nodes()
   #   if (node.span != nil)
   #     echo $unit.text(node.span)
   # ```
@@ -226,10 +244,14 @@ pub class Typelib
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import compile:
+# #>   - compile
+# #> let unit = compile "example.dol" "let x = (1 + 2)\n" document: true
 # let seen = {}
 # for id node = unit.nodes()
 #   seen[id] = node.span
+# echo $seen.len
 # ```
 pub class NodeId
 
@@ -847,7 +869,10 @@ pub @let TokenKind = $
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import compile:
+# #>   - compile
+# #> let unit = compile "example.dol" "let x = (1 + 2)\n" document: true
 # for token = unit.tokens()
 #   echo $token.kind $token.span
 # ```
@@ -1060,7 +1085,10 @@ pub class Pos
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import compile:
+# #>   - compile
+# #> let source = "echo hello\n"
 # # Additional prelude modules
 # compile "test.dol" $source
 #   prelude:

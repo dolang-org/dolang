@@ -48,8 +48,11 @@ pub @let PermissionBit = $
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import security.unix:
+# #>   - Permission
 # let rw = Permission(:READ:, :WRITE:)
+# echo $rw
 # ```
 pub class Permission: Iterable[PermissionBit] @Spread[PermissionBit]
 
@@ -254,9 +257,12 @@ pub @let AclSpec = (Acl | BaseIterable[AceSpec])
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import security.unix:
+# #>   - ace
 # let owner = ace user_obj: [:READ:, :WRITE:]
 # let named = ace user: 1000 permissions: :READ:
+# echo $owner $named
 # ```
 pub def ace
   # Permissions for the file-owner entry.
@@ -283,7 +289,10 @@ do -> Ace
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import security.unix:
+# #>   - ace
+# #>   - acl
 # acl
 #   $ace(user_obj: [:READ:, :WRITE:])
 #   {group_obj: [:READ:]}
