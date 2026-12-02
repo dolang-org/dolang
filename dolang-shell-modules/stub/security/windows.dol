@@ -379,7 +379,7 @@ pub @let AccessRight = $
 #
 # Domain-specific rights such as [`winreg.AccessMask`](winreg.AccessMask) are
 # subtypes. This type names generically applicable rights only.
-pub class AccessMask: Iterable[AccessRight]
+pub class AccessMask: Iterable[AccessRight] @Spread[AccessRight]
   # The object-specific low 16 bits.
   #[getter]
   pub def specific_rights self -> Int
@@ -445,6 +445,10 @@ pub class AccessMask: Iterable[AccessRight]
   pub def (bnot)[S @ AccessMask] self @ S -> S
     ...
 
+  # Spreads the names of the set flags positionally.
+  pub def (spread) self -> Spread[AccessRight]
+    ...
+
 # A symbol naming a flag of an [`AceFlags`](security.windows.AceFlags).
 #
 # The trust-protected-filter flag occupies the same bit as
@@ -475,7 +479,7 @@ pub @let AceFlag = $
   | :FAILED_ACCESS:
 
 # Flags stored in an ACE header.
-pub class AceFlags: Iterable[AceFlag]
+pub class AceFlags: Iterable[AceFlag] @Spread[AceFlag]
   # The native integer flags.
   #[getter]
   pub def int self -> Int
@@ -522,6 +526,10 @@ pub class AceFlags: Iterable[AceFlag]
   pub def (bnot)[S @ AceFlags] self @ S -> S
     ...
 
+  # Spreads the names of the set flags positionally.
+  pub def (spread) self -> Spread[AceFlag]
+    ...
+
 # A symbol naming a flag of a [`SecDescControl`](security.windows.SecDescControl).
 pub @let SecDescControlFlag = $
   # Owner supplied by a default method
@@ -554,7 +562,7 @@ pub @let SecDescControlFlag = $
   | :SELF_RELATIVE:
 
 # Security descriptor control flags.
-pub class SecDescControl: Iterable[SecDescControlFlag]
+pub class SecDescControl: Iterable[SecDescControlFlag] @Spread[SecDescControlFlag]
 
   # Constructs a flag set from symbols.
   @def (call) cls ...flags@SecDescControlFlag -> SecDescControl
@@ -589,6 +597,10 @@ pub class SecDescControl: Iterable[SecDescControlFlag]
   pub def (bnot)[S @ SecDescControl] self @ S -> S
     ...
 
+  # Spreads the names of the set flags positionally.
+  pub def (spread) self -> Spread[SecDescControlFlag]
+    ...
+
 # A symbol naming components of a [`SecInfo`](security.windows.SecInfo).
 pub @let SecInfoComponent = $
   # Owner SID
@@ -603,7 +615,7 @@ pub @let SecInfoComponent = $
   | :ALL:
 
 # Security descriptor components loaded by a query.
-pub class SecInfo: Iterable[SecInfoComponent]
+pub class SecInfo: Iterable[SecInfoComponent] @Spread[SecInfoComponent]
 
   # Constructs a flag set from symbols.
   @def (call) cls ...flags@SecInfoComponent -> SecInfo
@@ -638,6 +650,10 @@ pub class SecInfo: Iterable[SecInfoComponent]
   pub def (bnot)[S @ SecInfo] self @ S -> S
     ...
 
+  # Spreads the names of the set flags positionally.
+  pub def (spread) self -> Spread[SecInfoComponent]
+    ...
+
 # A symbol naming an attribute of a [`TokenGroupAttributes`](security.windows.TokenGroupAttributes).
 pub @let TokenGroupAttribute = $
   # Mandatory group
@@ -660,7 +676,7 @@ pub @let TokenGroupAttribute = $
   | :LOGON_ID:
 
 # Windows access-token group attributes.
-pub class TokenGroupAttributes: Iterable[TokenGroupAttribute]
+pub class TokenGroupAttributes: Iterable[TokenGroupAttribute] @Spread[TokenGroupAttribute]
 
   # Constructs a flag set from symbols.
   @def (call) cls ...flags@TokenGroupAttribute -> TokenGroupAttributes
@@ -693,6 +709,10 @@ pub class TokenGroupAttributes: Iterable[TokenGroupAttribute]
 
   # Returns the flags of the type that are not set.
   pub def (bnot)[S @ TokenGroupAttributes] self @ S -> S
+    ...
+
+  # Spreads the names of the set flags positionally.
+  pub def (spread) self -> Spread[TokenGroupAttribute]
     ...
 
 # Windows security identifier.

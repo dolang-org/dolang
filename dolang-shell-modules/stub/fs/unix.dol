@@ -64,7 +64,7 @@ pub @let ModeBit = $
 # ```
 # let rw = Mode(:OWNER_READ:, :OWNER_WRITE:)
 # ```
-pub class Mode: Iterable[ModeBit]
+pub class Mode: Iterable[ModeBit] @Spread[ModeBit]
   # Owner
   # permissions.
   #[getter]
@@ -135,6 +135,10 @@ pub class Mode: Iterable[ModeBit]
 
   # Returns the flags of the type that are not set.
   pub def (bnot)[S @ Mode] self @ S -> S
+    ...
+
+  # Spreads the names of the set flags positionally.
+  pub def (spread) self -> Spread[ModeBit]
     ...
 
 # [`fs.Path`](fs.Path) using Unix path syntax.

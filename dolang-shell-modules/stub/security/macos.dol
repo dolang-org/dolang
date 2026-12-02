@@ -45,7 +45,7 @@ pub @let MaskBit = $
 # ```
 # let rw = Mask(:READ_DATA:, :WRITE_DATA:)
 # ```
-pub class Mask: Iterable[MaskBit]
+pub class Mask: Iterable[MaskBit] @Spread[MaskBit]
 
   # Constructs a flag set from symbols.
   @def (call) cls ...flags@MaskBit -> Mask
@@ -80,6 +80,10 @@ pub class Mask: Iterable[MaskBit]
   pub def (bnot)[S @ Mask] self @ S -> S
     ...
 
+  # Spreads the names of the set flags positionally.
+  pub def (spread) self -> Spread[MaskBit]
+    ...
+
 
 # A symbol naming a flag of a [`Flags`](security.macos.Flags).
 pub @let FlagBit = $
@@ -101,7 +105,7 @@ pub @let FlagBit = $
 # ```
 # let inherit = Flags(:FILE_INHERIT:, :DIRECTORY_INHERIT:)
 # ```
-pub class Flags: Iterable[FlagBit]
+pub class Flags: Iterable[FlagBit] @Spread[FlagBit]
 
   # Constructs a flag set from symbols.
   @def (call) cls ...flags@FlagBit -> Flags
@@ -134,6 +138,10 @@ pub class Flags: Iterable[FlagBit]
 
   # Returns the flags of the type that are not set.
   pub def (bnot)[S @ Flags] self @ S -> S
+    ...
+
+  # Spreads the names of the set flags positionally.
+  pub def (spread) self -> Spread[FlagBit]
     ...
 
 
