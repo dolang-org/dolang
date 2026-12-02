@@ -151,11 +151,27 @@ pub fn normalize_doc(doc: &str) -> String {
 
 /// Source text as one line
 pub fn one_line(unit: &Unit<'_>, span: Span) -> String {
-    unit.text(span)
-        .lines()
-        .map(str::trim)
-        .collect::<Vec<_>>()
-        .join(" ")
+    join_lines(unit.text(span))
+}
+
+/// Text as one line, its lines joined by a space except inside the brackets
+/// that open or close them. A trailing comma before `]` or `}` goes, but one
+/// before `)` stays, since `(T,)` is a singleton tuple.
+pub fn join_lines(text: &str) -> String {
+    let mut joined = String::new();
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        if line.starts_with([']', '}']) && joined.ends_with(',') {
+            joined.pop();
+        }
+        let tight = joined.is_empty()
+            || joined.ends_with(['(', '[', '{'])
+            || line.starts_with([')', ']', '}']);
+        if !tight {
+            joined.push(' ');
+        }
+        joined.push_str(line);
+    }
+    joined
 }
 
 /// The source text at `span` with its lines kept, each after the first
@@ -193,6 +209,16 @@ mod tests {
             normalize_doc("  # Summary.  \n  #\n  #   indented"),
             "Summary.\n\n  indented"
         );
+    }
+
+    #[test]
+    fn lines_join_tightly_inside_brackets() {
+        assert_eq!(
+            join_lines("BaseDict[{\n    ?a: Int,\n    *(Str): Str,\n  }]"),
+            "BaseDict[{?a: Int, *(Str): Str}]"
+        );
+        assert_eq!(join_lines("(\n  Int,\n)"), "(Int,)");
+        assert_eq!(join_lines("Int |\n  Str"), "Int | Str");
     }
 
     #[test]

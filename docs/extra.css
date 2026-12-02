@@ -82,6 +82,13 @@
     word-break: normal;
     overflow-wrap: break-word;
 }
+/* A name may still break after a sigil, as in `?|divider` or `...|args`, and
+ * Firefox gives a column no more than its narrowest width when the table is
+ * full, so a name breaks at its sigil, and then mid-word. Names are short, so
+ * they don't break at all. */
+.md-typeset td.do-name code {
+    white-space: nowrap;
+}
 
 /* Alias syntax must retain its indentation when copied or viewed on mobile. */
 .md-typeset pre.do-alias {
@@ -91,6 +98,13 @@
     white-space: pre;
     word-break: normal;
     overflow-wrap: normal;
+}
+/* A linked name keeps its token's colour, so the underline marks the link */
+.md-typeset pre.do-alias a {
+    text-decoration: underline dotted;
+}
+.md-typeset pre.do-alias a:hover {
+    text-decoration: underline;
 }
 
 /* An overload's position among its siblings, set apart from its signature */

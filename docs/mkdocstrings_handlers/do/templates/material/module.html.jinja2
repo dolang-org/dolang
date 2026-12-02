@@ -66,7 +66,7 @@
 {% set content %}<code>{{ alias.declaration_name }}{% if alias.annotation and not alias.alias_vertical %} = {{ alias.annotation | convert_markdown(heading_level + 1, base_id ~ "--type", strip_paragraph=true) }}{% elif alias.alias_head %} = {{ alias.alias_head | convert_markdown(heading_level + 1, base_id ~ "--type", strip_paragraph=true) }}{% endif %}</code>{% endset %}
 {{ content | trim | heading(heading_level + 1, role="class", id=base_id, toc_label=alias.declaration_name) }}
 {% if alias.alias_vertical and not alias.alias_rows %}
-<pre class="do-alias"><code>{{ alias.alias_declaration | safe }}</code></pre>
+<div class="highlight"><pre class="do-alias"><code>{{ alias.alias_declaration | safe }}</code></pre></div>
 {% endif %}
 {% if alias.doc %}
 {{ alias.doc | convert_markdown(heading_level + 1, base_id) }}
@@ -83,7 +83,7 @@
 <tbody>
 {% for row in alias.alias_rows %}
 <tr>
-  {% if alias.alias_kind != "union" %}<td><code>{{ row.name }}</code></td>{% endif %}
+  {% if alias.alias_kind != "union" %}<td class="do-name"><code>{{ row.name }}</code></td>{% endif %}
   <td>{% if row.type %}<code>{{ row.type | convert_markdown(heading_level + 1, base_id ~ "--" ~ loop.index, strip_paragraph=true) }}</code>{% endif %}</td>
   <td>{{ row.doc | convert_markdown(heading_level + 1, base_id ~ "--" ~ loop.index, strip_paragraph=true) }}</td>
 </tr>
@@ -99,7 +99,7 @@
 {{ content | trim | heading(heading_level + 1, role="class", id=base_id, toc_label=family.declaration_name) }}
 {# A case has a result as well as items, so the cases are shown as declared
    rather than in a table. #}
-<pre class="do-alias"><code>{{ family.family_declaration | safe }}</code></pre>
+<div class="highlight"><pre class="do-alias"><code>{{ family.family_declaration | safe }}</code></pre></div>
 {% if family.doc %}
 {{ family.doc | convert_markdown(heading_level + 1, base_id) }}
 {% endif %}

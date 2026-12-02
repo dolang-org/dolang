@@ -327,7 +327,7 @@ pub class Style: Func
 
   @def (call) self ...options @ StyleOptions -> Style
 
-  @def (call) self value@Value ...args@{*Value, ...StyleOptions} -> Text
+  @def (call) self value@Value ...args@{*, ...StyleOptions} -> Text
 
   # Applies or derives the saved style.
   #
@@ -353,7 +353,7 @@ pub class Style: Func
   pub def (call)
     self
     # Values converted to display strings.
-    ...args @ {*Value, ...StyleOptions}
+    ...args @ {*, ...StyleOptions}
   do -> (Text | Style)
     ...
 
@@ -627,7 +627,7 @@ do -> Text
 # ```
 pub def print
   # Values converted to display strings.
-  ...args @ {*Value, ...StyleOptions}
+  ...args @ {*, ...StyleOptions}
 do
   ...
 
@@ -679,7 +679,7 @@ do -> Str
 # ```
 pub def text
   # Values converted to display strings.
-  ...args @ {*Value, ...StyleOptions}
+  ...args @ {*, ...StyleOptions}
 do -> Text
   ...
 

@@ -122,7 +122,6 @@ pub(crate) fn populate(db: &mut Database, tables: &mut Tables<'_>, diags: &mut V
         defaults: FxHashMap::default(),
         expanding: Vec::new(),
         pattern: None,
-        supertype: false,
     };
     for (id, site) in tables.sites() {
         let scope = populate.scope(site.group(), site.unit);
@@ -236,9 +235,6 @@ struct Populate<'t, 'u> {
     /// Within a rest binding's `@...` pattern, the packs it names so far. The
     /// pattern is interpreted in a group of its own, one item of each pack.
     pattern: Option<Vec<TypeId>>,
-    /// Whether the reference being interned is a supertype, which stays nominal
-    /// where a type position would intern it as a structural type
-    supertype: bool,
 }
 
 impl<'t, 'u> Populate<'t, 'u> {
@@ -822,7 +818,6 @@ impl<'t, 'u> Populate<'t, 'u> {
         expected: Kind,
         depth: usize,
     ) -> TypeId {
-        let supertype = std::mem::take(&mut self.supertype);
         if expected == Kind::Type
             && args.is_none()
             && let Some(item) = self.pack(group, head, span, depth)
@@ -860,13 +855,6 @@ impl<'t, 'u> Populate<'t, 'u> {
                     (Some(Designated::Never), None) => return self.db.bottom(),
                     (Some(Designated::Unknown), None) => return self.db.unknown(),
                     _ => {}
-                }
-                // Bare `Func` in a type is any function
-                if let (Some(Designated::Intrinsic(Intrinsic::Func)), None) =
-                    (tables.designated.get(&decl), args)
-                    && !supertype
-                {
-                    return self.db.gradual_function();
                 }
                 self.apply(group, decl, args, (head, span), depth)
             }
@@ -1406,7 +1394,6 @@ impl<'t, 'u> Populate<'t, 'u> {
                     let args = (!super_ref.args.is_empty()).then_some(&super_ref.args[..]);
                     let ty = match tables.linked(super_ref.head.link) {
                         Some(Referent::Decl(_)) => {
-                            self.supertype = true;
                             self.reference(group, &super_ref.head, span, args, Kind::Type, 0)
                         }
                         // A supertype that failed to resolve, such as one from a

@@ -222,11 +222,16 @@ pub def dynamic x e @ Empty
 #    |   ^^^
 
 pub def funcs f @ Func g @ (Func | Callable)
-  # Bare `Func` is the function type of unknown parameters and result
+  # `Func` itself has no signature to call it with
   let _ = f 1 key: 2
-  #   ^: flow Unknown
+  # Gradually, a union is called through the member that has one
   let _ = g 1
-  #   ^: flow Unknown
+  #   ^: flow std.Str
+# error: `std.Func` has no member `(call)`
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _ = f 1 key: 2
+#    |           ^^^^^^^^^^
 
 pub def call_member f @ (Int -> Str)
   # A function's `(call)` is the function itself

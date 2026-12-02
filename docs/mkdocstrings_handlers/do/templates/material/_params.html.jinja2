@@ -41,14 +41,14 @@
 <tbody>
 {% if entity.self_annotation %}
 <tr>
-  <td><code>self</code></td>
+  <td class="do-name"><code>self</code></td>
   <td><code>{{ entity.self_annotation | convert_markdown(heading_level, base_id ~ "--self", strip_paragraph=true) }}</code></td>
   <td>Receiver.</td>
 </tr>
 {% endif %}
 {% for p in entity.params %}
 <tr>
-  <td><code>{{ p.written }}{{ "?" if p.optional }}</code></td>
+  <td class="do-name"><code>{{ p.written }}{{ "?" if p.optional }}</code></td>
   <td>{% if p.type %}<code>{{ p.type | convert_markdown(heading_level, base_id ~ "--" ~ p.slug, strip_paragraph=true) }}</code>{% endif %}</td>
   <td>{{ p.doc_short | convert_markdown(heading_level, base_id ~ "--" ~ p.slug, strip_paragraph=true) }}</td>
 </tr>

@@ -1653,17 +1653,6 @@ impl Database {
         self.intrinsics().get(intrinsic)
     }
 
-    /// The function type of any function, as bare `Func` is: `(...Unknown) ->
-    /// Unknown`, with its ambient channels omitted
-    pub(crate) fn gradual_function(&self) -> TypeId {
-        self.intern(Type::Function(Function {
-            params: self.unknown_schema(),
-            result: self.unknown(),
-            input: None,
-            output: None,
-        }))
-    }
-
     /// The class of a function type's values, `Func`, or `None` if the type isn't
     /// a function, quantified or not
     pub(crate) fn func_class(&self, mut ty: TypeId) -> Option<TypeId> {

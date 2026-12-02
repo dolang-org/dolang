@@ -13,6 +13,9 @@ pub @let Handler[S @ {...}] = args.Handler[Value, strand.ScriptInput, strand.Scr
 # A subcommand of a task whose arguments are of schema `S`
 pub @let Command[S @ {...}] = args.CmdSpec[Value, strand.ScriptInput, strand.ScriptOutput, args.Args[S, Parent: nil]]
 
+# A subcommand of a task, or its handler, whose arguments are of schema `S`
+pub @let Item[S @ {...}] = args.Item[Value, strand.ScriptInput, strand.ScriptOutput, args.Args[S, Parent: nil]]
+
 # The items of a task's spec, as [`args.with`](args.with) takes them. Its
 # handler's arguments are those of the [`common`](dodo.rules) parameters, of
 # schema `C`, with each field of its own parameters typed by its spec.
@@ -23,7 +26,7 @@ pub @match TaskSchema[C @ {...}]
     # Replacement for the generated `Usage:` line
     ?usage: Str
     # Subcommands and, optionally, the handler
-    *(Command[{...C, ...(K): T}] | Handler[{...C, ...(K): T}])
+    *Item[{...C, ...(K): T}]
     # Options, flags, and positional arguments, keyed by name
     ...(K): args.ParamSpec[T]
 
@@ -32,11 +35,18 @@ pub @let Rule[C @ {...}] = $
   # Its spec
   | Mixed[TaskSchema[C]]
   # Its subcommands and, optionally, its handler, without a description
-  | BaseArray[Command[C] | Handler[C]]
+  | BaseArray[Item[C]]
   # Its handler
   | Handler[C]
   # The name of another task
   | Str
+
+# The tasks a task file registers with [`rules`](dodo.rules), keyed by name,
+# and the `common` options, flags, and positional arguments every task takes,
+# named by `K` and typed by `T`
+pub @let Tasks[K @ {*Sym}, T @ {*}] = BaseDict $
+  ?common: BaseDict[{...(K): args.ParamSpec[T]}]
+  *(Str | Sym): Rule[{...(K): T}]
 
 # Options, flags, and positional arguments every task takes
 @let Common = BaseDict[{*(Sym): args.ParamSpec[Value]}]
@@ -48,7 +58,7 @@ pub @let Rule[C @ {...}] = $
 
 # A task's spec, with its parameters' types forgotten, so its keys can be
 # matched: a record with subcommands or a handler, or a dict without them
-@let AnySpec = (BaseRecord[...SpecKeys, *Value, *(Sym): Value] | BaseDict[{...SpecKeys, *(Sym): Value}])
+@let AnySpec = (BaseRecord[...SpecKeys, ...] | BaseDict[{...SpecKeys, *(Sym): Value}])
 
 # A task, with its parameters' types forgotten
 @let AnyRule = (AnySpec | BaseArray[Value] | Handler[{*(Sym): Value}] | Str)
@@ -133,10 +143,7 @@ do -> Value
 pub def rules[*CK @ Sym, *CT]
   # Tasks, keyed by name, and the `common` options, flags, and positional
   # arguments every task takes
-  tasks @ BaseDict[{
-    ?common: BaseDict[{...(CK): args.ParamSpec[CT]}],
-    *(Str | Sym): Rule[{...(CK): CT}],
-  }]
+  tasks @ Tasks[CK, CT]
 do
   let registry = registry_key.value
   if (registry == nil)
@@ -220,7 +227,7 @@ do -> nil
       " " (highlight_arg arg)
     "\n"
   # Options pass through to whichever `proc.run` overload they select
-  let run = (proc.run !@ (((Str | fs.Path), *Value, **Value, <Iter[Value], >Sink[Str]) -> nil))
+  let run = (proc.run !@ (((Str | fs.Path), ..., <Iter[Value], >Sink[Str]) -> nil))
   run $prog ...args ...opts
 
 # Runs a dodo task from `dodo.dol` in the current directory,

@@ -539,12 +539,8 @@ impl Solver<'_> {
         })
     }
 
-    /// `class` applied to `Unknown` for each binder. `Func` so applied is the
-    /// gradual function type, as it's written.
+    /// `class` applied to `Unknown` for each binder
     fn apply_unknown(&self, class: DeclId) -> TypeId {
-        if self.intrinsic_decl(Intrinsic::Func) == Some(class) {
-            return self.db.gradual_function();
-        }
         let base = self.db.intern(Type::Decl(class));
         let Some(binders) = self.binders(class) else {
             return base;

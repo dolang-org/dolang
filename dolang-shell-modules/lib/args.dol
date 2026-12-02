@@ -178,7 +178,7 @@ pub @match CmdSchema[R, I, O, P]
     # positional arguments
     ?divider: Bool
     # Nested subcommands and, optionally, the subcommand's handler
-    *(CmdSpec[R, I, O, Args[{...(K): T}, Parent: P]] | Handler[R, I, O, Args[{...(K): T}, Parent: P]])
+    *Item[R, I, O, Args[{...(K): T}, Parent: P]]
     # Options, flags, and positional arguments, keyed by name
     ...(K): ParamSpec[T]
 
@@ -193,6 +193,11 @@ pub @let CmdSpec[R, I, O, P] = Mixed[CmdSchema[R, I, O, P]]
 # `A` and its caller's strand input `I` and output `O`, which returns `R`.
 pub @let Handler[R, I, O, A] = ((A, <I, >O) -> R)
 
+# A command's positional item: a subcommand, or the command's handler. Its
+# handler returns `R`, runs with input `I` and output `O`, and takes the
+# command's arguments `A`, which a subcommand's own arguments have as `parent`.
+pub @let Item[R, I, O, A] = (CmdSpec[R, I, O, A] | Handler[R, I, O, A])
+
 # ===========================================================================
 # Public: result type
 # ===========================================================================
@@ -206,7 +211,7 @@ pub @let Handler[R, I, O, A] = ((A, <I, >O) -> R)
 # ```
 # let :format :file = p
 # ```
-pub class Args[S @ {...} = {*(Sym): Value}, :Parent]: @Spread[S] @Unpack[S, Rest: MixedRest[S], Pos: SeqRest[S]]
+pub class Args[S @ {...}, :Parent]: @Spread[S] @Unpack[S, Rest: MixedRest[S], Pos: SeqRest[S]]
   # Each parameter's value by key. Only the specs `S` was found from gave them
   # their types, so reading them as `S`'s isn't checked
   field values @ Dict[Sym, Value]
@@ -444,11 +449,15 @@ def has_default p@Param -> Bool
 # A command's positional item: a subcommand or a handler
 @let AnyItem = (AnyCmd | Func)
 
+# A command's arguments, with their types forgotten. Its parent is its enclosing
+# command's, or `nil` for the top level's.
+@let AnyArgs = Args[{*(Sym): Value}, Parent: (AnyArgs | nil)]
+
 class Parser
   pub field name @ Str
   pub field help @ (Str | nil)
   # The command's handler, or `nil`
-  pub field handler @ Value = nil
+  pub field handler @ (Func | nil) = nil
   field usage_override @ (Str | nil)
   # The parsed values by key, while parsing
   field rec @ Dict[Sym, Value] = {}
@@ -794,8 +803,8 @@ class Parser
 
   # The handler of the innermost matched command and its arguments, whose
   # parent's are `parent`
-  pub def selected self parent@Value -> (Value, Args[{*(Sym): Value}, Parent: Value])
-    let own = Args $self.#rec $parent nil
+  pub def selected self parent@(AnyArgs | nil) -> ((Func | nil), AnyArgs)
+    let own @ AnyArgs = Args $self.#rec $parent nil
     self.#rec = {}
     let sub = self.#matched
     if (sub == nil)
@@ -803,7 +812,7 @@ class Parser
     sub.selected $own
 
   # Parses `args` as the arguments of this command alone
-  pub def parse self args@Iterable[Str] -> Args[{*(Sym): Value}, Parent: nil]
+  pub def parse self args@Iterable[Str] -> AnyArgs
     self.scan $args
     let help = if self.#wants_help
       self.make_help()
@@ -933,7 +942,7 @@ pub def with[*K @ Sym, *T, R, I, O]
   # Replacement for the generated `Usage:` line, after the program name.
   :usage @ Str = nil
   # Subcommands and, optionally, a handler for the top level.
-  *commands @ (CmdSpec[R, I, O, Args[{...(K): T}, Parent: nil]] | Handler[R, I, O, Args[{...(K): T}, Parent: nil]])
+  *commands @ Item[R, I, O, Args[{...(K): T}, Parent: nil]]
   # Options, flags, and positional arguments, keyed by name.
   **params @ {...(K): ParamSpec[T]}
   <I

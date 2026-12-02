@@ -80,8 +80,8 @@ fn functions_have_intrinsic_nominal_supertype() {
         assert_eq!(check(&db, ty, base).status, Status::Proven);
         assert_eq!(check(&db, ty, unrelated).status, Status::Contradicted);
     }
-    // A nominal Func carries no signature from which to prove this direction.
-    assert_eq!(check(&db, func, plain).status, Status::Unresolved);
+    // `Func` itself has no `(call)`, so no signature of its fits a function type
+    assert_eq!(check(&db, func, plain).status, Status::Contradicted);
 }
 
 #[test]
