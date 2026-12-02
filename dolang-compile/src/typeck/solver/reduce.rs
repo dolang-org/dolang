@@ -1682,10 +1682,15 @@ impl Solver<'_> {
                     if let Some(&Term::Infer(id)) = group.get(usize::from(slot))
                         && own(usize::from(slot))
                     {
-                        self.state_mut(id).exact.set(true);
+                        self.state_mut(id).mark(VariableFlags::EXACT);
                     }
                 }
                 let environment = self.intern_environment(view.environment, group.clone());
+                for (slot, term) in group.iter().enumerate() {
+                    if let (&Term::Infer(id), true) = (term, own(slot)) {
+                        self.state_mut(id).mark(VariableFlags::BINDER);
+                    }
+                }
                 for (slot, (binder, term)) in binders.iter().zip(&group).enumerate() {
                     if let (Some(default), &Term::Infer(id), true) =
                         (binder.default, term, own(slot))

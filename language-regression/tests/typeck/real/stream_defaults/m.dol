@@ -1,5 +1,6 @@
-# A `stream` input that nothing determines takes `Value`, and its output what
-# the block writes. One with a bound takes it, and checks the writes.
+# In a strict unit, a `stream` input that nothing determines takes `Value`, and
+# its output what the block writes. One with a bound takes it, and checks the
+# writes. A gradual unit's is `Unknown` instead (see `stream_gradual`).
 
 @check strict
 
