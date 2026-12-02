@@ -32,7 +32,9 @@ pub class DateTime
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import time:
+  # #>   - DateTime
   # echo $DateTime.now()
   # ```
   #[class]
@@ -54,7 +56,9 @@ pub class DateTime
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import time:
+  # #>   - DateTime
   # echo $ DateTime.from_unix 1700000000
   # echo $ DateTime.from_unix 1.25
   # echo $ DateTime.from_unix nanos: 1700000000123000000
@@ -161,7 +165,10 @@ pub class DateTime
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import time:
+  # #>   - DateTime
+  # #>   - TimeZone
   # let local = DateTime.now().zoned(TimeZone.local())
   # echo "$(local.hour):$(local.minute)"
   # ```
@@ -182,7 +189,10 @@ pub class DateTime
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import time:
+  # #>   - DateTime
+  # #>   - TimeZone
   # echo $ DateTime.now().format "%H:%M %Z" zone: $TimeZone.local()
   # ```
   pub def format
@@ -198,7 +208,9 @@ pub class DateTime
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import time:
+  # #>   - DateTime
   # let dt = DateTime.from_unix(1700000000)
   # echo $dt.rfc()
   # ```
@@ -384,7 +396,12 @@ pub class Date
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import time:
+# #>   - Month
+# #> import test:
+# #>   - assert
+# #>   - assert_eq
 # assert_eq $Month[1] $Month.JANUARY
 # assert (Month.JANUARY < Month.FEBRUARY)
 # ```
@@ -455,7 +472,11 @@ pub class Month
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import time:
+  # #>   - Month
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq $Month[1] $Month.JANUARY
   # ```
   #[class]
@@ -666,7 +687,10 @@ pub class TimeZone
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import time:
+# #>   - DateTime
+# #>   - TimeZone
 # let z = DateTime.now().zoned(TimeZone.local())
 # echo $ z.format "%Y-%m-%d %H:%M %Z"
 # ```

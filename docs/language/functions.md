@@ -8,7 +8,7 @@ functions.
 
 Define named functions with `def`:
 
-```
+```playground
 def greet name
   echo "Hello, $name!"
 
@@ -18,18 +18,25 @@ greet Alice
 
 Functions with no arguments must have `()` after their name:
 
-```
+```playground
 def hello()
   echo Hello, world!
+
+hello()
 ```
 
 `=>` after the parameters, or after a
 [return type](../types/annotations.md#return-types), puts a single-statement
 body on the same line:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 def double x => (x * 2)
 def hello() => echo Hello, world!
+
+assert_eq (double 4) 8
+hello()
 ```
 
 A stub body, `...`, takes an indented block.
@@ -48,37 +55,49 @@ A function returns the result of its final statement:
 All other statements, including `let`, `bind` and assignments, have a `nil`
 result. To return a bound value, end with it:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 def area w h
   let a = (w * h)
   a
+
+assert_eq (area 3 4) 12
 ```
 
 ## Explicit Return
 
 Use `return` for early exit:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 def abs x
   if (x < 0)
     return (-x)
   x
+
+assert_eq (abs(-5)) 5
 ```
 
 ## Parameters
 
 ### Positional Parameters
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 def add a b
   (a + b)
+
+assert_eq (add 1 2) 3
 ```
 
 ### Key Parameters
 
 Key parameters use `key: param` syntax in the definition:
 
-```
+```playground
 def create_user name age: user_age
   echo "$name is $user_age"
 
@@ -90,7 +109,7 @@ create_user Alice age: 30
 The `:key` shorthand declares a key parameter bound to a variable of the
 same name:
 
-```
+```playground
 def create_user :name :age
   echo "$name is $age years old"
 
@@ -110,7 +129,7 @@ create_user :name :age
 
 Both positional and key parameters support defaults:
 
-```
+```playground
 def greet name = "World"
   echo "Hello, $name!"
 
@@ -128,14 +147,20 @@ connect host: example.com      # example.com:8080
 Defaults are evaluated on every invocation of the function, so the following
 function always returns a fresh empty `array` if called with no arguments:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 def default_empty arg = []
   arg
+
+assert_eq (default_empty()) []
 ```
 
 Defaults are evaluated left-to-right and may reference earlier parameters:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 def window start end = (start + 10)
   start..end
 
@@ -147,7 +172,7 @@ assert_eq (window 5 20) (5..20)
 
 Use `...` to accept extra arguments:
 
-```
+```playground
 def log level ...rest
   echo "[$level]" ...rest
 
@@ -213,24 +238,30 @@ keys it takes in order, repeats included.
 
 Parameters in `def` can use vertical layout:
 
-```
+```playground
 pub def build
   :from
   :pull = true
   :tag
   ...args
 do
-  echo "Building $tag from $from"
+  echo "Building $tag from $from" pull=$pull ...args
+
+build from: alpine tag: app --no-cache
 ```
 
 As with a [`do` block](#do-blocks), a single-statement body can follow `do`
 and any return type on the same line:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 def label
   :name
   :count = 1
 do -> Str "$name x$count"
+
+assert_eq (label(name: "widget")) "widget x1"
 ```
 
 ## `do` Blocks
@@ -242,14 +273,14 @@ Anonymous functions (blocks and lambdas) are created with `do`:
 In statement context, `do` without a following newline creates a one-statement
 block:
 
-```
+```playground
 let greet = do echo "hello"
 greet()  # prints: hello
 ```
 
 With parameters:
 
-```
+```playground
 let double = do |x| echo (x * 2)
 double 5  # prints: 10
 ```
@@ -257,18 +288,24 @@ double 5  # prints: 10
 If an immediate newline and indented block follows, it creates a multi-statement
 block:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let process = do |x|
   let doubled = (x * 2)
   echo "Result: $doubled"
   doubled
+
+assert_eq (process 3) 6
 ```
 
 ### Expression Context
 
 In expression context, `do` creates a lambda where the body is an expression:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 assert_eq ((do |x| x * 2) 5) 10
 ```
 
@@ -286,12 +323,16 @@ enclosing statement loop, and is an error if there is none.
 
 This allows natural flow control in callbacks and higher-order functions:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 def validate_record record
   for field = [:id:, :name:, :email:]
     record.get $field else: do
       return {valid: false, missing: field}
   {valid: true}
+
+assert_eq (validate_record {id: 1, name: "x"}) {valid: false, missing: :email:}
 ```
 
 A non-local branch works only while the statement that creates its block is

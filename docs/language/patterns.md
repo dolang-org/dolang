@@ -10,7 +10,9 @@ first of several patterns that matches.
 
 Listing several names in a `let` unpacks an array or other sequence:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let a b = [1, 2]
 assert_eq $a 1
 assert_eq $b 2
@@ -19,19 +21,24 @@ assert_eq $b 2
 The pattern must account for every item, or unpacking raises an error. A
 `...rest` item collects the surplus, and `...` alone discards it:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let first ...rest = [1, 2, 3, 4]
 assert_eq $first 1
 assert_eq [...rest] [2, 3, 4]
 
 let head ... = [1, 2, 3, 4]
+assert_eq $head 1
 ```
 
 Unpacking doesn't consume an iterator, so only an iterator over a fixed
 collection can be unpacked. To unpack any other iterator, such as one from
 `map`, first call [`buffer`](std.Iter.buffer) on it:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let a ...rest = [1, 2, 3].map(do |x| x * 10).buffer()
 assert_eq $a 10
 assert_eq [...rest] [20, 30]
@@ -41,7 +48,9 @@ Key items match dictionaries and other keyed values. `:name` binds the value
 of key `name` to `name`, and `age: years` binds the value of key `age` to
 `years`:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let :name age: years = {name: "Alice", age: 30}
 assert_eq $name "Alice"
 assert_eq $years 30
@@ -50,7 +59,9 @@ assert_eq $years 30
 A pattern can mix positional and key items. Against a record, the positional
 items match the record's positional items:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let first :foo = {foo: 42, "ultramarine"}
 assert_eq $first "ultramarine"
 assert_eq $foo 42
@@ -64,7 +75,9 @@ A pattern binds each name at most once, so `let a a = [1, 2]` is an error.
 `...` collects every kind of surplus item. `*` collects only surplus positional
 items, and `**` only surplus key items:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let first *others **options = {1, 2, 3, color: "red"}
 assert_eq $first 1
 assert_eq [...others] [2, 3]
@@ -81,7 +94,9 @@ rest of an array or other sequence, yields values. A `**` rest, or a `...` rest
 of a dictionary, record or `Pack`, yields `(key, value)` tuples, and a record's
 or `Pack`'s positional items come keyed by index:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let _ *values **options = {1, 2, color: "red"}
 for value = values
   assert_eq $value 2
@@ -204,11 +219,14 @@ A space must separate the parentheses from a preceding name. Inside them,
 items read as in a parameter list: they may have defaults, and newlines are
 only whitespace:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let id (
   host
   port = 80
 ) = ["web", ["example.com"]]
+assert_eq [id, host, port] ["web", "example.com", 80]
 ```
 
 Parentheses always unpack, even around one item. `let (x) = [1]` binds the
@@ -230,10 +248,13 @@ assert_eq $type "text/plain"
 
 So does a dash item with a block of its own:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 bind [[1, 2]]
   - - first
     - second
+assert_eq [first, second] [1, 2]
 ```
 
 Each dash is one positional item, so a block of a single dash still unpacks:
@@ -243,8 +264,11 @@ value.
 
 Lambda parameters accept nested patterns too:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let add = (do |(x1 y1) (x2 y2)| [x1 + x2, y1 + y2])
+assert_eq (add([1, 2], [3, 4])) [4, 6]
 ```
 
 A `def`'s parameters must be plain names, so unpack them in the body instead.
@@ -257,7 +281,7 @@ After `if` or `while`, `let` and `bind` test whether the pattern matches. When
 it does, the body runs with the pattern's names in scope. When it doesn't, the
 `else` branch runs:
 
-```
+```playground
 if let a b = [1, 2]
   echo "matched $a $b"
 else
@@ -332,16 +356,16 @@ A plain `let`, `bind` or `for` raises instead: a
 failed type test or constant. Any other error propagates as usual, even from a
 conditional pattern.
 
-```
+```playground
 # Takes the else branch: [1, 2] unpacks, but not into three items
 if let a b c = [1, 2]
-  echo unreachable
+  echo unreachable $a $b $c
 else
   echo "wrong arity"
 
 # Takes the else branch: an Int has no items
 if let a b = 42
-  echo unreachable
+  echo unreachable $a $b
 else
   echo "not unpackable"
 ```
@@ -637,8 +661,12 @@ Here the second item of `data`, if present, is a sequence unpacked into
 In lambda parameters, `?` makes that parameter optional in the lambda's
 signature:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let port_of = do |?settings: (:port = 80)| port
+assert_eq (port_of()) 80
+assert_eq (port_of(settings: {port: 8080})) 8080
 ```
 
 ## `match`

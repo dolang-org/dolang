@@ -127,7 +127,9 @@ pub def array[T] ...values @ T -> Array[T]
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert_eq
 # assert_eq (bool 0) false
 # assert_eq (bool 1) true
 # assert_eq (bool nil) false
@@ -160,7 +162,9 @@ pub def dict[...Ts @ {*(Sym): Value}] ...pairs @ Ts -> Dict[Ts]
 # has the reading methods of a [`Map`](std.Map), such as `get` and `keys`. A
 # member is read when the proxy is used, not when it is made.
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert_eq
 # #[final]
 # class Point
 #   pub field x y = 0
@@ -307,7 +311,9 @@ do -> Int
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert_eq
 # assert_eq (int "0xFF") 255
 # assert_eq (int "FF" base: 16) 255
 # assert_eq (int "1_000") 1000
@@ -327,7 +333,7 @@ do -> Int
 #
 # ## Example
 #
-# ```
+# ```playground
 # let r = pack name: Alice age: 30
 # echo $r[:name:]  # Alice
 # ```
@@ -344,7 +350,9 @@ do -> Pack[...Ts]
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert_eq
 # let r = record 1 2 name: Alice
 # r.push 3
 # assert_eq $r[2] 3
@@ -392,7 +400,9 @@ pub def str value @ Value -> Str
 
 # Creates a [`Struct`](std.Struct) from positional and key arguments.
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert_eq
 # let s = struct host: localhost port: 22
 # assert_eq $s.port 22
 # ```
@@ -421,7 +431,9 @@ pub def tuple[*Ts] *values@Ts -> Tuple[...Ts]
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert_eq
 # assert_eq (type 42) $Int
 # ```
 @def type[T] value @ T -> Type[T]
@@ -430,7 +442,9 @@ pub def tuple[*Ts] *values@Ts -> Tuple[...Ts]
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert
 # assert (type 42 Int)
 # ```
 @def type[T] value@Value type@Type[T] -> Bool
@@ -475,7 +489,11 @@ pub class Error
 # must chain to the supertype's constructor, which is what gives the instance
 # its string form:
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert_eq
+# #> import std:
+# #>   - RuntimeError
 # class NoDomainError: RuntimeError
 #   pub field name = nil
 #
@@ -803,7 +821,9 @@ pub @class MutSeq[T]: Seq[T] AssignSeq[T]
 # with `(iter)` and calling the [`Iter`](std.Iter) method of the same name.
 # Arrays, dicts, and ranges are `Iterable`; a [`Pack`](std.Pack) is not.
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert_eq
 # class Bag: Iterable
 #   def (iter) _self
 #     [1, 2, 3].iter()
@@ -835,7 +855,9 @@ pub class Iterable[T]: @BaseIterable[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq [...[1, 2, 3, 4, 5].batches 2] [[1, 2], [3, 4], [5]]
   # ```
   pub def batches[U] self@BaseIterable[U] n@Int -> Iter[Array[U]]
@@ -923,7 +945,9 @@ pub class Iterable[T]: @BaseIterable[T]
   # Returns an iterator over the items of each iterable that `func` returns, in
   # order. It calls `func` on an item only once the items before it are used up.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq [...["a b", "c"].flat_map(do |s| s.split " ")] ["a", "b", "c"]
   # ```
   pub def flat_map[U]
@@ -943,7 +967,9 @@ pub class Iterable[T]: @BaseIterable[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq [...[[1, 2], [], [3]].flatten()] [1, 2, 3]
   # ```
   pub def flatten self @ BaseIterable[T] -> Iter[Value]
@@ -958,7 +984,9 @@ pub class Iterable[T]: @BaseIterable[T]
   # are in the order of their first items, and each group's items are in their
   # original order.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let groups = ["a", "bb", "c"].group_by(do |s| s.len)
   # assert_eq $groups {1: ["a", "c"], 2: ["bb"]}
   # ```
@@ -972,7 +1000,9 @@ pub class Iterable[T]: @BaseIterable[T]
   # Each element must unpack into exactly two values without being consumed.
   # Spreading consumes the source iterator. The adapter does not support iteration.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let entries = [("x", 1), ("y", 2)]
   # assert_eq {...entries.kv()} {"x": 1, "y": 2}
   # ```
@@ -992,7 +1022,9 @@ pub class Iterable[T]: @BaseIterable[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (["bb", "a", "cc"].max key: (do |s| s.len)) "bb"
   # ```
   pub def max[D = T]
@@ -1045,7 +1077,7 @@ pub class Iterable[T]: @BaseIterable[T]
   # knows `n`, the tuples have that many items in their type, so they unpack
   # into that many names:
   #
-  # ```
+  # ```playground
   # for key value = ["a", 1, "b", 2].tuples 2
   #   echo "$key=$value"
   # ```
@@ -1067,7 +1099,9 @@ pub class Iterable[T]: @BaseIterable[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let steps = [1, 4, 9].windows(2).map(do |pair| pair[1] - pair[0])
   # assert_eq [...steps] [3, 5]
   # ```
@@ -1090,7 +1124,9 @@ pub class Iterable[T]: @BaseIterable[T]
 # free, each obtaining a sink with `(sink)` and calling the [`Sink`](std.Sink)
 # method of the same name. An [`Array`](std.Array) is `Sinkable`.
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert_eq
 # let items = []
 #
 # class Log: Sinkable
@@ -1124,7 +1160,9 @@ pub class Sinkable[T]: @BaseSinkable[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let acc = []
   # let out = acc.prechomp()
   # out.put "line\n"
@@ -1166,7 +1204,9 @@ pub class Sinkable[T]: @BaseSinkable[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let acc = []
   # let out = acc.prefilter (do |x| x % 2 == 0)
   # out.put 1
@@ -1191,7 +1231,9 @@ pub class Sinkable[T]: @BaseSinkable[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let acc = []
   # let out = acc.premap (do |x| x * 2)
   # out.put 3
@@ -1211,7 +1253,9 @@ pub class Sinkable[T]: @BaseSinkable[T]
 # See [Classes](../../language/classes.md#put-sink-protocol) for defining custom
 # sinks.
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert_eq
 # class Collect: Sink
 #   pub field items = nil
 #
@@ -1289,7 +1333,9 @@ pub class BaseArray[T]: Iterable[T] @Seq[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq $[1, 2, 3].len 3
   # ```
   #[getter]
@@ -1300,7 +1346,9 @@ pub class BaseArray[T]: Iterable[T] @Seq[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert
   # let arr = [1, 2, 3, "hello"]
   # assert (arr.contains 2)
   # assert (arr.contains "hello")
@@ -1326,7 +1374,9 @@ pub class BaseArray[T]: Iterable[T] @Seq[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let arr = [10, 20, 30]
   # assert_eq (arr.get 0) 10
   # assert_eq (arr.get -1) 30
@@ -1350,7 +1400,7 @@ pub class BaseArray[T]: Iterable[T] @Seq[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
   # for i v = [10, 20, 30].pairs()
   #   echo "$i: $v"
   # # 0: 10
@@ -1365,7 +1415,9 @@ pub class BaseArray[T]: Iterable[T] @Seq[T]
 
   # Returns an element, or a new array for a slice.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let arr = [10, 20, 30]
   # assert_eq $arr[0] 10
   # assert_eq $arr[-1] 30
@@ -1395,7 +1447,7 @@ pub class BaseArray[T]: Iterable[T] @Seq[T]
 
   # Returns an iterator over the elements.
   #
-  # ```
+  # ```playground
   # for value = [1, 2, 3]
   #   echo $value
   # ```
@@ -1429,7 +1481,9 @@ pub class Array[T]: BaseArray[T] Sinkable[T] @MutSeq[T]
 
   # Removes all elements from the array.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let arr = [1, 2, 3]
   # arr.clear()
   # assert_eq $arr.len 0
@@ -1444,7 +1498,10 @@ pub class Array[T]: BaseArray[T] Sinkable[T] @MutSeq[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert
+  # #>   - assert_eq
   # let arr = [10, 20, 30]
   # assert (arr.delete 1)
   # assert (arr.delete -1)
@@ -1459,7 +1516,9 @@ pub class Array[T]: BaseArray[T] Sinkable[T] @MutSeq[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let arr = [1, 2, 3]
   # arr.insert 1 42
   # assert_eq $arr [1, 42, 2, 3]
@@ -1485,7 +1544,9 @@ pub class Array[T]: BaseArray[T] Sinkable[T] @MutSeq[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let arr = [1, 2, 3]
   # assert_eq $arr.pop() 3
   # assert_eq $arr [1, 2]
@@ -1507,7 +1568,9 @@ pub class Array[T]: BaseArray[T] Sinkable[T] @MutSeq[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let arr = [1, 2]
   # arr.push 3
   # assert_eq $arr [1, 2, 3]
@@ -1556,7 +1619,9 @@ pub class Array[T]: BaseArray[T] Sinkable[T] @MutSeq[T]
 
   # Replaces an element, or the elements of a slice.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let arr = [0, 1, 2, 3]
   # arr[1..3] = [9, 9]
   # assert_eq $arr [0, 9, 9, 3]
@@ -1580,7 +1645,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let data = Bin "hello"
   # assert_eq $data b"hello"
   # ```
@@ -1595,7 +1662,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (b"hello".len) 5
   # assert_eq (b"".len) 0
   # ```
@@ -1613,7 +1682,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (b"line\n".chomp()) b"line"
   # assert_eq (b"line\r\n".chomp()) b"line"
   # ```
@@ -1624,7 +1695,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert
   # assert (b"hello".contains b"ell")
   # assert (b"hello".contains b"lo")
   # assert (!(b"hello".contains b"world"))
@@ -1641,7 +1714,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert
   # assert (b"hello".ends_with b"lo")
   # ```
   pub def ends_with
@@ -1658,7 +1733,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (b"abcabc".find b"bc") 1
   # assert_eq (b"abcabc".find b"bc" range: (2..)) 4
   # assert_eq (b"abcabc".find b"xyz") nil
@@ -1679,7 +1756,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (b",".join [b"a", b"b", b"c"]) b"a,b,c"
   # ```
   pub def join
@@ -1693,7 +1772,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (b"ab".repeat 3) b"ababab"
   # assert_eq (b"ab".repeat 0) b""
   # ```
@@ -1709,7 +1790,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (b"foo bar foo".replace b"foo" b"baz") b"baz bar baz"
   # assert_eq (b"abc".replace b"" b"-") b"-a-b-c-"
   # assert_eq (b"aaaa".replace b"a" b"b" range: (1..3)) b"abba"
@@ -1734,7 +1817,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (b"abcabc".rfind b"bc") 4
   # assert_eq (b"abcabc".rfind b"bc" range: (..4)) 1
   # assert_eq (b"abcabc".rfind b"xyz") nil
@@ -1756,7 +1841,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq [...b"a,b,c".rsplit b","] [b"c", b"b", b"a"]
   # assert_eq [...b"a,b,c".rsplit b"," limit: 1] [b"c", b"a,b"]
   # ```
@@ -1798,7 +1885,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert
   # assert (b"hello".starts_with b"he")
   # assert (!(b"hello".starts_with b"lo"))
   # ```
@@ -1813,7 +1902,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (b"  hello  ".trim()) b"hello"
   # assert_eq (b"xxhelloxx".trim b"x") b"hello"
   # assert_eq (b"xyhelloyx".trim [b"x", b"y"]) b"hello"
@@ -1829,7 +1920,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (b"  hello  ".trim_end()) b"  hello"
   # assert_eq (b"xxhelloxx".trim_end b"x") b"xxhello"
   # ```
@@ -1843,7 +1936,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (b"  hello  ".trim_start()) b"hello  "
   # assert_eq (b"xxhelloxx".trim_start b"x") b"helloxx"
   # ```
@@ -1863,7 +1958,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let bytes = b"hello"
   # assert_eq [...bytes.unpack()] [104, 101, 108, 108, 111]
   # ```
@@ -1875,7 +1972,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (b"hello".without_prefix b"he") b"llo"
   # assert_eq (b"hello".without_prefix b"xx") b"hello"
   # ```
@@ -1891,7 +1990,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (b"hello".without_suffix b"lo") b"hel"
   # ```
   pub def without_suffix
@@ -1903,7 +2004,9 @@ pub class Bin: @Index[Range[Int], Bin]
 
   # Returns the bytes in a range as a new binary value.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (b"abcd"[1..3]) b"bc"
   # assert_eq (b"abcd"[..2]) b"ab"
   # assert_eq (b"abcd"[2..]) b"cd"
@@ -1923,7 +2026,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let bytes = Bin.pack [104, 101, 108, 108, 111]
   # assert_eq $bytes b"hello"
   # ```
@@ -1953,7 +2058,9 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = BinBuf(b"hello")
   # assert_eq $buf.len 5
   # ```
@@ -1968,7 +2075,9 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (BinBuf(b"hello").len) 5
   # ```
   #[getter]
@@ -1982,7 +2091,9 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = BinBuf()
   # buf.append b"foo"
   # buf.append "bar"
@@ -1998,7 +2109,9 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
 
   # Empties the buffer, retaining its allocated capacity.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = BinBuf(b"foobar")
   # buf.clear()
   # assert_eq $buf.len 0
@@ -2012,7 +2125,9 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert
   # assert (BinBuf(b"foobar").contains b"oob")
   # ```
   pub def contains
@@ -2027,7 +2142,9 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = BinBuf(b"hello world")
   # assert_eq [...buf.drain(4)] [b"hell", b"o wo", b"rld"]
   # assert_eq $buf.len 0
@@ -2048,7 +2165,9 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert
   # assert (BinBuf(b"foobar").ends_with b"bar")
   # ```
   pub def ends_with
@@ -2063,7 +2182,9 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = BinBuf(b"foo")
   # buf.extend b"bar"
   # assert_eq $buf.freeze() b"foobar"
@@ -2080,7 +2201,9 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = BinBuf(b"abc")
   # let frozen = buf.freeze()
   # assert_eq $frozen b"abc"
@@ -2105,7 +2228,9 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = BinBuf()
   # buf.write b"caf\xc3"
   # buf.write b"\xa9"
@@ -2140,7 +2265,9 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = BinBuf(b"foobar")
   # buf.insert 3 b"XYZ"
   # buf.insert 0 65
@@ -2159,7 +2286,9 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = BinBuf()
   # buf.push 104 105
   # assert_eq $buf.freeze() b"hi"
@@ -2178,7 +2307,9 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = BinBuf(b"foobar")
   # assert_eq (buf.remove 0) 102
   # assert_eq $buf.freeze() b"oobar"
@@ -2197,7 +2328,9 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert
   # assert (BinBuf(b"foobar").starts_with b"foo")
   # ```
   pub def starts_with
@@ -2211,7 +2344,9 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = BinBuf(b"foobar")
   # buf.truncate 3
   # assert_eq $buf.freeze() b"foo"
@@ -2226,7 +2361,9 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
   # Unlike `StrBuf`, `BinBuf` supports both scalar and range indexing and
   # indexing:
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = BinBuf(b"foobar")
   # assert_eq $buf[0] 102
   # assert_eq $buf[2..4] b"ob"
@@ -2238,7 +2375,9 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
 
   # Assigns a byte or byte range. Range assignment may grow or shrink the buffer.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = BinBuf(b"foobar")
   # buf[0] = 70
   # buf[1..3] = b"XYZ"
@@ -2281,7 +2420,9 @@ pub class CanceledError: Error
 # class it was reached through as its first parameter. Each class in a hierarchy
 # gets its own storage for a class field, seeded from the declared initializer.
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert_eq
 # class Counter
 #   #[class]
 #   pub field count = 0
@@ -2422,7 +2563,9 @@ do
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let d = {name: "Alice"}
   # assert_eq (d.get :name:) "Alice"
   # assert_eq ({name: "Alice", name: "Bob"}.get :name: -1) "Bob"
@@ -2465,7 +2608,9 @@ do
 
   # Returns the value of a key, the last one if it is repeated.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let d = {name: "Alice"}
   # assert_eq $d[:name:] "Alice"
   # ```
@@ -2482,7 +2627,7 @@ do
 
   # Iterating over a dictionary yields `(key, value)` pairs:
   #
-  # ```
+  # ```playground
   # for pair = {a: 1, b: 2}
   #   echo $pair
   # ```
@@ -2540,7 +2685,9 @@ pub class Dict[S @ {**}]: BaseDict[S] @MutMap[S] @Assign[S]
 
   # Removes all key-value pairs.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let d = {a: 1, b: 2}
   # d.clear()
   # assert_eq $d.len 0
@@ -2559,7 +2706,10 @@ pub class Dict[S @ {**}]: BaseDict[S] @MutMap[S] @Assign[S]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert
+  # #>   - assert_eq
   # let d = {a: 1, b: 2}
   # assert (d.delete :a:)
   # assert (!(d.delete :missing:))
@@ -2603,7 +2753,9 @@ pub class Dict[S @ {**}]: BaseDict[S] @MutMap[S] @Assign[S]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let d @ Dict[Str, Str] = {}
   # d.insert "multi" "first"
   # d.insert "multi" "second"
@@ -2737,7 +2889,9 @@ do
 # Inserting or removing a positional item shifts the ones after it, as in an
 # array:
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert_eq
 # let r = {1, 2, 3}
 # r.insert 0 0
 # assert_eq (r.pop -1) 3
@@ -2871,14 +3025,18 @@ pub class Float
   # `Float` accepts a float, a boolean, or an integer that can be represented
   # exactly. It rejects interpretive conversions such as parsing strings.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (Float 42) 42.0
   # assert_eq (Float true) 1.0
   # ```
   #
   # The lowercase `float` function performs coercion and parsing:
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (float "3.14") 3.14
   # ```
   pub def (init) self value @ (Bool | Int | Float)
@@ -3039,7 +3197,11 @@ pub class FmtParam: Func
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
+  # #> import std:
+  # #>   - FmtParam
   # let hole = FmtParam :user: width: 8
   # assert_eq $hole.name :user:
   # assert_eq $hole.width 8
@@ -3068,7 +3230,9 @@ pub class FmtParam: Func
   # [`t"..."`](../../language/strings.md#formatted-sequences) records the
   # whole interpolation, sigil and delimiters included.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let seq = t"a=${#0:>3}"
   # assert_eq $seq[1].source r"${#0:>3}"
   # ```
@@ -3115,7 +3279,11 @@ pub class FmtSpec: Func
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
+  # #> import std:
+  # #>   - FmtSpec
   # let money = FmtSpec precision: 2 kind: :FIXED:
   # assert_eq "$(money 1.5)/$(money 2.25)" "1.50/2.25"
   # ```
@@ -3243,7 +3411,9 @@ pub class FmtSpec: Func
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import std:
+  # #>   - FmtSpec
   # let column = FmtSpec fill: . align: :CENTER: width: 8
   # echo $column.pad("name")
   # ```
@@ -3280,7 +3450,12 @@ pub class FmtSpec: Func
 #
 # Nesting is bounded by the ordinary call depth.
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert_eq
+# #> import std:
+# #>   - FmtSpec
+# #>   - FmtValue
 # let money = FmtSpec precision: 2 kind: :FIXED:
 # let bound = money 1.5
 # assert_eq "${bound:8}" "1.50    "
@@ -3292,10 +3467,14 @@ pub class FmtSpec: Func
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import std:
+# #>   - FmtSpec
+# #> import test:
+# #>   - assert_eq
 # let amount = 12.5
 # let money = FmtSpec precision: 2 kind: :FIXED:
-# echo "total: $(money $amount)"
+# echo "total: $(money(amount))"
 #
 # # A bound value carries its options into an interpolation that adds more.
 # assert_eq "${money(amount):>10}" "     12.50"
@@ -3309,7 +3488,11 @@ pub class FmtValue[T]: Func
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
+  # #> import std:
+  # #>   - FmtValue
   # let money = FmtValue 1.5 precision: 2 kind: :FIXED:
   # assert_eq (str money) "1.50"
   # ```
@@ -3381,7 +3564,11 @@ pub class FmtValue[T]: Func
   # the whole interpolation including its sigil and delimiters, so a consumer can
   # reproduce the form it was written in.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
+  # #> import std:
+  # #>   - FmtValue
   # let sourced = FmtValue 42 width: 4 source: r"${x:>4}"
   # assert_eq $sourced.source r"${x:>4}"
   # ```
@@ -3453,7 +3640,11 @@ pub @let FmtSegment[V] = (Str | FmtValue[V] | FmtParam)
 # source, so its bound value's debug form stands in.
 # [`format()`](std.Fmt.format) is the only expansion.
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert_eq
+# #> import std:
+# #>   - verbatim
 # let count = 3
 # assert_eq (dbg t"n=${count:03d}") r#"t"n=${count:03d}""#
 # assert_eq (verbatim t"n=${count:03d}") (dbg t"n=${count:03d}")
@@ -3508,7 +3699,12 @@ pub class Fmt[V, S @ {*, *(Int | Sym): Value}]: @Index[FmtSegment[V]] @Spread[Fm
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
+  # #> import std:
+  # #>   - Fmt
+  # #>   - FmtValue
   # let built = Fmt ["a=", (FmtValue 42), ";"]
   # assert_eq $built.len 3
   # assert_eq $built.format() "a=42;"
@@ -3554,7 +3750,9 @@ pub class Fmt[V, S @ {*, *(Int | Sym): Value}]: @Index[FmtSegment[V]] @Spread[Fm
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let count = 3
   # assert_eq $(t"n=${count:03d}").format() "n=003"
   #
@@ -3677,14 +3875,18 @@ pub class Int
   # `Int` accepts an integer, a boolean, or an integral float. It rejects
   # fractional floats and interpretive conversions such as parsing strings.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (Int true) 1
   # assert_eq (Int 3.0) 3
   # ```
   #
   # The lowercase `int` function performs coercion and parsing:
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (int "42") 42
   # assert_eq (int 3.14) 3
   # ```
@@ -3829,7 +4031,9 @@ pub class IterStop: Error
 # are `Iter`. See [Classes](../../language/classes.md#next-iterator-protocol)
 # for defining custom iterators.
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert_eq
 # class Countdown: Iter
 #   field n = 0
 #
@@ -3880,7 +4084,9 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let lines = [" a ", "b"].map(do |s| s.trim())
   # let label = match lines.buffer()
   #   (only) => "one: $only"
@@ -3966,7 +4172,9 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   # Each element must unpack into exactly two values without being consumed.
   # Spreading consumes the source. The adapter does not support iteration.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let entries = [("x", 1), ("y", 2)].iter()
   # assert_eq {...entries.kv()} {"x": 1, "y": 2}
   # ```
@@ -3984,7 +4192,9 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let items = [1, 2, 3].map(do |x| x * 2).locked()
   # let a b = fork (do items.next()) (do items.next())
   # assert_eq (a + b) 6
@@ -4074,7 +4284,11 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
+  # #> import std:
+  # #>   - IterStop
   # class Countdown: Iter[Int]
   #   pub field n = 3
   #   pub field spreads = 0
@@ -4310,7 +4524,9 @@ pub class Range[T @ Step[T]]: Iterable[T] @Spread[T]
 # duplicates captured by a rest remain in order. Keys are read by indexing,
 # not as fields:
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert_eq
 # let r = pack name: Alice age: 30
 # assert_eq $r[:name:] Alice
 # ```
@@ -4380,7 +4596,9 @@ do
   # result is typed as a plain [`Pack`](std.Pack), so the type checker
   # doesn't know its keys.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let r = pack name: Alice status: ready debug: true
   # assert_eq (r.without :status: :debug:) (name: "Alice")
   # ```
@@ -4436,7 +4654,9 @@ pub class Set[T]: Iterable[T] @Spread[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let s = Set [1, 2]
   # s.add 3
   # s.add 2
@@ -4451,7 +4671,9 @@ pub class Set[T]: Iterable[T] @Spread[T]
 
   # Removes all members.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let s = Set [1, 2]
   # s.clear()
   # assert_eq $s.len 0
@@ -4535,7 +4757,9 @@ pub class Set[T]: Iterable[T] @Spread[T]
 
   # Iterates values in insertion order:
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let s = Set [3, 1, 2, 1]
   # assert_eq [...s] [3, 1, 2]
   # ```
@@ -4653,7 +4877,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # [`DataError`](std.DataError) if binary data is not valid UTF-8.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (Str b"hello") "hello"
   # assert_eq (str 42) "42"
   # ```
@@ -4664,7 +4890,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq $"hello".len 5
   # assert_eq $"".len 0
   # ```
@@ -4679,7 +4907,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq [..."Aé".scalars()] ["A", "e", "́"]
   # ```
   pub def scalars self -> UnpackIter[Str]
@@ -4693,7 +4923,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let s = "Aé"
   # let bounds = [...s.scalar_bounds()]
   # assert_eq $s[bounds[1]..bounds[-1]] "é"
@@ -4710,7 +4942,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq ("A".scalar()) 65
   # assert_eq ("😀".scalar()) 128512
   # ```
@@ -4727,7 +4961,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq ("line\n".chomp()) "line"
   # assert_eq ("line\r\n".chomp()) "line"
   # assert_eq ("line".chomp()) "line"
@@ -4741,7 +4977,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert
   # assert ("foobar".contains "foo")
   # assert ("foobar".contains "bar")
   # assert (!"foobar".contains "baz")
@@ -4758,7 +4996,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert
   # assert ("foobar".ends_with "bar")
   # ```
   pub def ends_with
@@ -4776,7 +5016,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let s = "key=value"
   # let i = (s.find "=")
   # assert_eq (s[..i]) "key"
@@ -4809,7 +5051,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq [..."é👩‍💻".graphemes()] ["é", "👩‍💻"]
   # ```
   pub def graphemes self -> UnpackIter[Str]
@@ -4823,7 +5067,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let s = "Aé"
   # let bounds = [...s.grapheme_bounds()]
   # assert_eq $s[bounds[1]..bounds[-1]] "é"
@@ -4835,7 +5081,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (",".join ["a", "b", "c"]) "a,b,c"
   # ```
   pub def join
@@ -4849,7 +5097,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq ("HELLO".lower()) "hello"
   # assert_eq ("Hello World".lower()) "hello world"
   # ```
@@ -4860,7 +5110,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq ("ab".repeat 3) "ababab"
   # assert_eq ("ab".repeat 0) ""
   # ```
@@ -4876,7 +5128,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq ("foo bar foo".replace "foo" "baz") "baz bar baz"
   # assert_eq ("banana".replace "na" "") "ba"
   # assert_eq ("abc".replace "" "-") "-a-b-c-"
@@ -4908,7 +5162,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq ("a/b/c".rfind "/") 3
   # assert_eq ("a/b/c".rfind "/" range: (..3)) 1
   # assert_eq ("abc".rfind "/") nil
@@ -4935,7 +5191,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq [..."a,b,c".rsplit ","] ["c", "b", "a"]
   # assert_eq [..."a,b,c".rsplit "," limit: 1] ["c", "a,b"]
   #
@@ -4993,7 +5251,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert
   # assert ("foobar".starts_with "foo")
   # assert (!("foobar".starts_with "bar"))
   # ```
@@ -5008,7 +5268,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq ("  hello  ".trim()) "hello"
   # assert_eq ("xxhelloxx".trim "x") "hello"
   # assert_eq ("xyhelloyx".trim ["x", "y"]) "hello"
@@ -5023,7 +5285,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq ("  hello  ".trim_end()) "  hello"
   # assert_eq ("xxhelloxx".trim_end "x") "xxhello"
   # ```
@@ -5037,7 +5301,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq ("  hello  ".trim_start()) "hello  "
   # assert_eq ("xxhelloxx".trim_start "x") "helloxx"
   # ```
@@ -5051,7 +5317,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq ("hello".upper()) "HELLO"
   # assert_eq ("Hello World".upper()) "HELLO WORLD"
   # ```
@@ -5063,7 +5331,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq ("foobar".without_prefix "foo") "bar"
   # assert_eq ("foobar".without_prefix "baz") "foobar"
   # ```
@@ -5079,7 +5349,9 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq ("foobar".without_suffix "bar") "foo"
   # ```
   pub def without_suffix
@@ -5091,7 +5363,9 @@ pub class Str: @Index[Range[Int], Str]
 
   # Returns the bytes in a range as a new string.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq $"abcd"[1..3] "bc"
   # assert_eq $"abcd"[..2] "ab"
   # assert_eq $"abcd"[2..] "cd"
@@ -5122,7 +5396,9 @@ pub class Str: @Index[Range[Int], Str]
 # Line termination is the caller's to choose, so a `StrBuf` can stand in for any
 # other sink without changing what gets written:
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert_eq
 # let buf = StrBuf()
 # let out = buf.precrimp()
 # out.put "first"
@@ -5138,7 +5414,9 @@ pub class StrBuf: @Index[Range[Int], Str] @Assign[Range[Int], Str] Sink[Value]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = StrBuf("hello")
   # assert_eq $buf.len 5
   # ```
@@ -5153,7 +5431,9 @@ pub class StrBuf: @Index[Range[Int], Str] @Assign[Range[Int], Str] Sink[Value]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq (StrBuf("hello").len) 5
   # ```
   #[getter]
@@ -5166,7 +5446,9 @@ pub class StrBuf: @Index[Range[Int], Str] @Assign[Range[Int], Str] Sink[Value]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = StrBuf()
   # buf.append "foo"
   # buf.append 42
@@ -5181,7 +5463,9 @@ pub class StrBuf: @Index[Range[Int], Str] @Assign[Range[Int], Str] Sink[Value]
 
   # Empties the buffer, retaining its allocated capacity.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = StrBuf("foobar")
   # buf.clear()
   # assert_eq $buf.len 0
@@ -5195,7 +5479,9 @@ pub class StrBuf: @Index[Range[Int], Str] @Assign[Range[Int], Str] Sink[Value]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert
   # assert (StrBuf("foobar").contains "oob")
   # ```
   pub def contains
@@ -5215,7 +5501,9 @@ pub class StrBuf: @Index[Range[Int], Str] @Assign[Range[Int], Str] Sink[Value]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = StrBuf("hello world")
   # assert_eq [...buf.drain(4)] ["hell", "o wo", "rld"]
   # assert_eq $buf.len 0
@@ -5236,7 +5524,9 @@ pub class StrBuf: @Index[Range[Int], Str] @Assign[Range[Int], Str] Sink[Value]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert
   # assert (StrBuf("foobar").ends_with "bar")
   # ```
   pub def ends_with
@@ -5250,7 +5540,9 @@ pub class StrBuf: @Index[Range[Int], Str] @Assign[Range[Int], Str] Sink[Value]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = StrBuf("foo")
   # buf.extend "bar"
   # assert_eq $buf.freeze() "foobar"
@@ -5268,7 +5560,9 @@ pub class StrBuf: @Index[Range[Int], Str] @Assign[Range[Int], Str] Sink[Value]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = StrBuf("abc")
   # let frozen = buf.freeze()
   # assert_eq $frozen "abc"
@@ -5284,7 +5578,9 @@ pub class StrBuf: @Index[Range[Int], Str] @Assign[Range[Int], Str] Sink[Value]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = StrBuf("foobar")
   # buf.insert 3 "XYZ"
   # assert_eq $buf.freeze() "fooXYZbar"
@@ -5303,7 +5599,9 @@ pub class StrBuf: @Index[Range[Int], Str] @Assign[Range[Int], Str] Sink[Value]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = StrBuf("foobar")
   # assert_eq (buf.remove (1..3)) "oo"
   # assert_eq $buf.freeze() "fbar"
@@ -5322,7 +5620,9 @@ pub class StrBuf: @Index[Range[Int], Str] @Assign[Range[Int], Str] Sink[Value]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert
   # assert (StrBuf("foobar").starts_with "foo")
   # ```
   pub def starts_with
@@ -5336,7 +5636,9 @@ pub class StrBuf: @Index[Range[Int], Str] @Assign[Range[Int], Str] Sink[Value]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = StrBuf("foobar")
   # buf.truncate 3
   # assert_eq $buf.freeze() "foo"
@@ -5353,7 +5655,9 @@ pub class StrBuf: @Index[Range[Int], Str] @Assign[Range[Int], Str] Sink[Value]
   # Like `Str`, `StrBuf` supports only range indexing and assignment, since a
   # single byte is rarely useful on its own.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let buf = StrBuf("foobar")
   # assert_eq $buf[2..4] "ob"
   # buf[1..3] = "XYZ"
@@ -5385,7 +5689,9 @@ pub class BaseStruct[...Ts @ {*Value, *(Sym): Value}]:
 do
   # Gets the value for a symbol or position, with an optional default.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let s = struct name: Alice
   # assert_eq (Struct.get s :name:) Alice
   # assert_eq (Struct.get s :port: default: 22) 22
@@ -5402,7 +5708,9 @@ do
 
   # Tests whether a struct has an item for a symbol or position.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert
   # let s = struct name: Alice
   # assert (Struct.contains s :name:)
   # assert (!Struct.contains(s, :port:))
@@ -5447,7 +5755,9 @@ do
 # keyed `:name:` and `s.name = value` replaces or adds it. Calling `s.name args`
 # calls the item.
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert_eq
 # let s = struct host: localhost port: 22
 # s.port = 2222
 # assert_eq $s.port 2222
@@ -5506,7 +5816,9 @@ pub class Struct[...Ts @ {*Value, *(Sym): Value}]: BaseStruct[...Ts] @Assign[Ts]
 #
 # From a string with the lowercase `sym` coercion:
 #
-# ```
+# ```playground
+# #> import test:
+# #>   - assert_eq
 # let s = sym "my_symbol"
 # assert_eq $s :my_symbol:
 # ```
@@ -5528,7 +5840,10 @@ pub class Struct[...Ts @ {*Value, *(Sym): Value}]: BaseStruct[...Ts] @Assign[Ts]
 pub class Sym
   # Symbols are compared by identity.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert
+  # #>   - assert_eq
   # assert_eq :foo: :foo:
   # assert (:foo: != :bar:)
   # ```
@@ -5537,7 +5852,9 @@ pub class Sym
 
   # Symbols compare lexicographically by name.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert
   # assert (:alpha: < :beta:)
   # ```
   pub def (lt) self other @ Sym -> Bool
@@ -5571,7 +5888,9 @@ do
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let tup = Tuple([1, 2, 3])
   # assert_eq $tup[1] 2
   #
@@ -5630,7 +5949,9 @@ do
 
   # Returns an element, or a new tuple for a slice.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let pair = {name: "Alice"}.pairs().next()
   # assert_eq $pair[0] :name:
   # assert_eq $pair[1] "Alice"
@@ -5639,7 +5960,9 @@ do
   #
   # Tuples are immutable; indexed assignment is not supported.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let tup = Tuple [0, 1, 2, 3]
   # assert_eq $tup[1..3] (tuple 1 2)
   # assert_eq $tup[..2] (tuple 0 1)
@@ -5660,7 +5983,7 @@ do
 
   # Unpacks tuple elements.
   #
-  # ```
+  # ```playground
   # for k v = {name: "Alice", age: 30}
   #   echo "$k = $v"
   # ```

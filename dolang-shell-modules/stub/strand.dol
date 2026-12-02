@@ -99,7 +99,7 @@ pub class Key[T]
   #
   # ## Example
   #
-  # ```
+  # ```playground
   # let depth = strand.Key 0
   # depth.with 1 do
   #   echo $depth.value

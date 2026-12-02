@@ -11,7 +11,7 @@ provides transcendental functions and integer number theory.
 
 128-bit signed integers.
 
-```
+```playground
 let x = 42
 let y = -17
 echo (x + y)  # 25
@@ -29,7 +29,7 @@ results.
 
 64-bit floating point.
 
-```
+```playground
 let pi = 3.14
 let sci = 5.5e-2
 echo $pi       # 3.14
@@ -44,7 +44,7 @@ floats, meaning that `//` always returns an `Int` while `%` returns a `Float`.
 Immutable UTF-8 strings, written as bare literals at statement level, as
 quoted strings, or as multi-line here strings:
 
-```
+```playground
 echo "Quoted strings" or bare literals
 ```
 
@@ -116,7 +116,10 @@ assert (type nil Nil)
 
 User-defined classes work the same way:
 
-```
+```playground
+#> import test:
+#>   - assert
+#>   - assert_eq
 class Foo
   field x = 0
 
@@ -131,7 +134,9 @@ See [Classes](./classes.md) for defining your own types.
 
 The built-in types have associated functions to convert values:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 assert_eq (str 42) "42"
 assert_eq (int "42") 42
 assert_eq (float 42) 42.0

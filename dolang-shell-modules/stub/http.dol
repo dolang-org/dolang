@@ -70,11 +70,14 @@ import
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import http:
+# #>   - Error
+# #>   - get
 # try
 #   get "http://127.0.0.1:1"
 # catch Error: err
-#   echo $Str(err)
+#   echo $err
 # ```
 pub class Error: RuntimeError
   # The URL the failure is attributed to, or
@@ -99,7 +102,10 @@ pub class Error: RuntimeError
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import http:
+  # #>   - TransportError
+  # #>   - get
   # try
   #   get "http://127.0.0.1:1"
   # catch TransportError: err

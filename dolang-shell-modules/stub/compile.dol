@@ -877,7 +877,9 @@ pub class Token
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import compile:
+# #>   - compile
 # let unit = compile "bad.dol" "let =\n"
 # for diag = unit.diagnostics
 #   echo $diag.render()

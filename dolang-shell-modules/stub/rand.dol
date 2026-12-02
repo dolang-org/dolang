@@ -29,7 +29,12 @@ pub @class Indexable[T]: Index[T]
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import rand:
+# #>   - int
+# #> import test:
+# #>   - assert
+# #>   - assert_eq
 # assert_eq (int (0..1)) 0
 # let n = int (10..20)
 # assert ((n >= 10) && (n < 20))
@@ -51,7 +56,11 @@ do -> Int
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import rand:
+# #>   - float
+# #> import test:
+# #>   - assert
 # let x = float()
 # assert ((x >= 0) && (x < 1))
 # let jitter = float (0.5..1.5)
@@ -71,7 +80,11 @@ do -> Float
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import rand:
+# #>   - bool
+# #> import test:
+# #>   - assert_eq
 # assert_eq (bool 0) false
 # assert_eq (bool 1) true
 # ```
@@ -89,7 +102,11 @@ do -> Bool
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import rand:
+# #>   - bin
+# #> import test:
+# #>   - assert_eq
 # let key = bin 32
 # assert_eq $key.len 32
 # ```
@@ -107,7 +124,11 @@ do -> Bin
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import rand:
+# #>   - str
+# #> import test:
+# #>   - assert_eq
 # let token = str 12
 # assert_eq $token.len 12
 #
@@ -133,7 +154,11 @@ do -> Str
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import rand:
+# #>   - pick
+# #> import test:
+# #>   - assert
 # let item = pick [1, 2, 3]
 # assert ([1, 2, 3].contains item)
 # ```
@@ -152,7 +177,12 @@ do -> T
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import rand:
+# #>   - sample
+# #> import test:
+# #>   - assert
+# #>   - assert_eq
 # let hosts = sample ["a", "b", "c", "d"] 2
 # assert_eq $hosts.len 2
 # assert (hosts[0] != hosts[1])

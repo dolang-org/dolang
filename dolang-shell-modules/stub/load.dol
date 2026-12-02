@@ -44,7 +44,10 @@ pub class Bytecode
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import load:
+# #>   - BytecodeError
+# #>   - load
 # try
 #   load b"not bytecode"
 # catch BytecodeError: err

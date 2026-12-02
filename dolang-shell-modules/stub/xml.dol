@@ -30,7 +30,10 @@ pub @let DecodeErrorKind = $
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import xml:
+# #>   - DecodeError
+# #>   - decode
 # try
 #   decode "<a><b></a>"
 # catch DecodeError: err
@@ -266,7 +269,13 @@ pub def decode xml @ Str -> Document
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import xml:
+# #>   - Document
+# #>   - Element
+# #>   - encode
+# #> import test:
+# #>   - assert_eq
 # let doc = Document (Element "greeting" "hello")
 # assert_eq (encode doc) "<greeting>hello</greeting>"
 # ```

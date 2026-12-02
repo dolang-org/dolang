@@ -43,7 +43,7 @@ by `let`, a function parameter, `for`, `bind`, or another binding form.
 
 Variables are lexically scoped to the block where they are declared:
 
-```
+```playground
 let x = 1
 if true
   let y = 2
@@ -54,7 +54,7 @@ echo $x
 
 Functions close over their defining scope:
 
-```
+```playground
 let x = 42
 let f = do
   echo $x  # captures x

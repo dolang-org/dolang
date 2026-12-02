@@ -8,10 +8,11 @@ expressions (after `$`), and string interpolation (inside string literals).
 Within parentheses `()`, brackets `[]`, and braces `{}`, Do uses C-like syntax
 where whitespace is insignificant and operators are available:
 
-```
+```playground
 let result = (1 + 2 * 3)     # 7
 let arr = [1, 2, 3]
 let dict = {name: "Alice", age: 30}
+echo $result $arr $dict
 ```
 
 Full expressions support:
@@ -79,11 +80,16 @@ let label = (condition && "yes" || "no")
 
 `..` constructs a [`Range`](std.Range) value.
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let bounded = 1..5
 let from_start = ..5
 let to_end = 1..
 let all = ..
+assert_eq [...bounded] [1, 2, 3, 4]
+assert_eq [...from_start] [0, 1, 2, 3, 4]
+echo $to_end $all
 ```
 
 `a..b` is half-open: it includes `a` and excludes `b`.
@@ -119,7 +125,7 @@ The `$` prefix introduces a compact expression at statement level. It supports:
 - Chaining: `$obj.method(arg).field[0]`
 - Boolean not: `$!flag`
 
-```
+```playground
 let person = {name: "Alice", age: 30}
 echo $person.len
 echo $person[:age:]
@@ -144,7 +150,7 @@ In fact, using `$` unnecessarily in these contexts is a syntax error.
 The `$` operator serves as a low-precedence, right-associative function call
 operator. Everything to the right of `$` is passed as an argument:
 
-```
+```playground
 # These are equivalent:
 echo (type (str (Range 10)))
 echo $ type $ str $ Range 10
@@ -152,8 +158,11 @@ echo $ type $ str $ Range 10
 
 This works in both statement and expression contexts:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let ty = (type $ str $ Range 10)
+assert_eq $ty $Str
 ```
 
 ## String Interpolation

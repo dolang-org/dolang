@@ -22,7 +22,10 @@ pub @let DecodeErrorKind = $
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import yaml:
+# #>   - DecodeError
+# #>   - decode
 # try
 #   decode "[1,"
 # catch DecodeError: err
@@ -57,7 +60,10 @@ pub @let EncodeErrorKind = $
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import yaml:
+# #>   - EncodeError
+# #>   - encode
 # let items = []
 # items.push $items
 # try
@@ -168,7 +174,11 @@ do -> DecodeValue
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import yaml:
+# #>   - encode
+# #> import test:
+# #>   - assert_eq
 # assert_eq (encode nil) "~"
 # assert_eq (encode [1, 2, 3]) "- 1\n- 2\n- 3"
 # ```

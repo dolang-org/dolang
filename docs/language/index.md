@@ -22,7 +22,7 @@ At the top level and within indented blocks, syntax is **shell-like**. Most
 tokens are treated as literal strings, whitespace separates arguments, and `$`
 introduces variable references and expressions:
 
-```
+```playground
 echo hello world
 # prints: hello world
 echo 1+1 https://example.com
