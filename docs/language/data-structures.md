@@ -16,7 +16,9 @@ let mixed = [1, "hello", true, nil]
 `...` splices another collection or an iterator into the literal; see
 [Spreading](#spreading):
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let extras = [4, 5, 6]
 let all = [1, 2, 3, ...extras]
 assert_eq $all [1, 2, 3, 4, 5, 6]
@@ -40,7 +42,9 @@ let single = (1,)
 
 Spread a sequence into a tuple with `...`:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let rest = [2, 3]
 assert_eq (1, ...rest) (Tuple [1, 2, 3])
 ```
@@ -93,7 +97,9 @@ whitespace-insensitive expressions.
 A dict holds only keyed items. A brace literal with values that have no keys
 makes a [record](#records-record) instead:
 
-```
+```playground
+#> import test:
+#>   - assert
 let r = {1, foo: "bar", 3}
 assert (type r Record)
 ```
@@ -146,7 +152,7 @@ like a tuple with keys. It is the type of a `...` rest capture and of keyed
 tuple literals. Read an item by indexing with its symbol or position; negative
 positions count from the end:
 
-```
+```playground
 let r = (name: "Alice", age: 30)
 echo $r[:name:] # Alice
 ```
@@ -207,9 +213,11 @@ let task = $
 The `record` function builds a record from its arguments, and `Record` from
 one spreadable source:
 
-```
-assert_eq (record 1 2 tag: x) {1, 2, tag: "x"}
-assert_eq (Record (1, tag: "x")) {1, tag: "x"}
+```playground
+#> import test:
+#>   - assert_eq
+assert_eq (record 1 2 tag: "x") {1, 2, tag: "x"}
+assert_eq (Record $ (1, tag: "x")) {1, tag: "x"}
 ```
 
 A spread alone doesn't make a record, so `{...source}` is still a dict, which
@@ -231,7 +239,9 @@ so the two can't be confused. Negative positions count from the end.
 Positional items behave like an array's: `insert` and `pop` shift the items
 after the one they add or remove, and `push` appends.
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let r = {"a", "b", "c"}
 r.insert 0 z
 assert_eq (r.pop -1) c
@@ -264,7 +274,7 @@ Structs are mutable sequences of positional items and symbol-keyed items,
 like a `Pack` whose keys are fields. A struct has no methods of its own, so a
 name reads or writes the item it keys:
 
-```
+```playground
 let s = struct host: localhost port: 22
 s.port = 2222
 s.user = "root"
@@ -405,7 +415,9 @@ Spreading dicts preserves duplicate keys and order. Spreading any `Iter`,
 including a dict or `Pack` pair iterator, gives its elements positionally, so
 `iter()` gives an array of a dict's key/value pairs:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let d = {a: 1, b: 2}
 assert_eq [...d.iter()] [(:a:, 1), (:b:, 2)]
 ```

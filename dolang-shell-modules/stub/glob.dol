@@ -48,7 +48,12 @@ pub class Glob
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import glob:
+# #>   - Glob
+# #>   - matches
+# #> import test:
+# #>   - assert
 # let png = Glob "**/*.png"
 # assert (matches png "assets/logo.png")
 # assert (matches "**/*.png" "assets/logo.png")

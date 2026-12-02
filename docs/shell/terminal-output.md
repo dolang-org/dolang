@@ -30,7 +30,10 @@ sequences are sanitized before being output.
 and [`term.sub`](term.sub) override
 [`term.output()`](term.output) for their duration.
 
-```
+```playground
+#> import test:
+#>   - assert_eq
+#> import term
 let greeting = term.sub do echo "Hello, Alice!"
 assert_eq $greeting "Hello, Alice!"
 ```
@@ -51,7 +54,7 @@ A child process launched without `stderr:` always writes to `term.output()`.
 [`term.text`](term.text) returns
 [`term.Text`](term.Text), which can contain terminal styling:
 
-```
+```playground
 import term
 
 let warning = term.text WARNING fg: :YELLOW: bold: true
@@ -63,7 +66,8 @@ attributes inherited. Nesting means passing the value as an argument:
 interpolating it into a string converts it with `str` first, which drops the
 styling.
 
-```
+```playground
+#> import term
 let key = term.text important bold: true
 let message = term.text "check " $key " now" fg: :YELLOW:
 echo $message
@@ -76,7 +80,8 @@ Passing it directly to `echo` or `print` displays it with its styling.
 A reusable style with no text of its own is a
 [`term.Style`](term.Style):
 
-```
+```playground
+#> import term
 let warning = term.Style fg: :YELLOW: bold: true
 echo $warning("disk space is low")
 ```
@@ -112,12 +117,20 @@ For the host console, this follows a process-wide policy:
 Text captured with [`term.sub`](term.sub) is unstyled unless `can_style: true`
 is passed, so it is the same whether or not the script runs on a terminal:
 
-```
+```playground
+#> import term
+#> import test:
+#>   - assert_eq
+#>   - assert_ne
+let warning = term.text warning fg: :YELLOW:
+
 # Plain, on a terminal or not.
-assert_eq (term.sub do echo $warning) "warning"
+let plain = term.sub do echo $warning
+assert_eq $plain "warning"
 
 # Unless the styling is the point.
-term.sub can_style: true do echo $warning
+let styled = term.sub can_style: true do echo $warning
+assert_ne $styled $plain
 ```
 
 [`term.console`](term.console) always refers to the host console, so
@@ -137,7 +150,8 @@ when that dimension cannot be determined. A real terminal that declines to
 report its size has both `nil`, so their absence does not imply `is_tty` is
 `false`.
 
-```
+```playground
+#> import term
 if term.console.is_tty
   let g = term.console.geometry()
   if g.cols

@@ -50,7 +50,11 @@ pub class Uuid
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import uuid:
+  # #>   - Uuid
+  # #> import test:
+  # #>   - assert_eq
   # let id = Uuid.generate()
   # assert_eq $id.version 4
   # assert_eq $id.variant :RFC4122:

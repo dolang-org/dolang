@@ -8,7 +8,7 @@ strings.
 A command is a function call where the function name is followed by its
 arguments, separated by whitespace:
 
-```
+```playground
 echo hello world
 # prints: hello world
 ```
@@ -39,7 +39,7 @@ echo foo.bar.baz
 Use `$` to insert variable values (or more complex [compact
 expressions](expressions.md#compact-expressions)).
 
-```
+```playground
 let name = "Alice"
 echo hello $name
 # prints: hello Alice
@@ -52,7 +52,7 @@ The substitutions are *never* split into multiple arguments implicitly.
 Multiple `$` expressions not separated by whitespace are concatenated as
 strings.
 
-```
+```playground
 let hello = "hello "
 let world = "world"
 echo $hello$world
@@ -65,7 +65,7 @@ Certain argument forms are always treated as expressions.
 
 ### Parentheses
 
-```
+```playground
 echo (1 + 1)
 # prints: 2
 ```

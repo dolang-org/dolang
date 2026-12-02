@@ -180,7 +180,7 @@ See [`match`](./patterns.md#match) for arms, guards, and alternatives.
 
 ### `while`
 
-```
+```playground
 let count = 0
 while (count < 5)
   echo $count
@@ -222,7 +222,7 @@ for i = Range 5
 
 Dictionaries iterate as `(key, value)` tuples. Use a pattern to unpack them:
 
-```
+```playground
 for k v = {name: "Alice", age: 30}
   echo "$k: $v"
 ```
@@ -241,7 +241,7 @@ See [Pattern Matching](patterns.md) for more on `for` unpacking.
 
 Exit the innermost loop.
 
-```
+```playground
 for i = Range 100
   if (i >= 5)
     break
@@ -263,7 +263,7 @@ def find_incomplete configs
 
 Skip to the next iteration.
 
-```
+```playground
 for i = Range 10
   if (i % 2 == 0)
     continue

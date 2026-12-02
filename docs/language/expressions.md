@@ -119,7 +119,7 @@ The `$` prefix introduces a compact expression at statement level. It supports:
 - Chaining: `$obj.method(arg).field[0]`
 - Boolean not: `$!flag`
 
-```
+```playground
 let person = {name: "Alice", age: 30}
 echo $person.len
 echo $person[:age:]
@@ -144,7 +144,7 @@ In fact, using `$` unnecessarily in these contexts is a syntax error.
 The `$` operator serves as a low-precedence, right-associative function call
 operator. Everything to the right of `$` is passed as an argument:
 
-```
+```playground
 # These are equivalent:
 echo (type (str (Range 10)))
 echo $ type $ str $ Range 10

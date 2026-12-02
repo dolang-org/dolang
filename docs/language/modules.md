@@ -13,9 +13,9 @@ normally.
 
 Import a module by name:
 
-```
+```playground
 import math
-math.add 1 2
+echo (math.sqrt 16)
 ```
 
 Module names may be dotted:
@@ -46,9 +46,9 @@ same local `build` namespace instead of replacing it.
 Use `module: alias` to bind the imported module directly under a different
 local name:
 
-```
+```playground
 import math: m
-m.add 1 2
+echo (m.sqrt 16)
 ```
 
 This also works with dotted module names:
@@ -65,23 +65,23 @@ It does not create a local `build` namespace object.
 
 Import selected public items from a module:
 
-```
+```playground
 import math:
-  - add
-  - subtract
+  - sqrt
+  - cbrt
 
-add 1 2
+echo (sqrt 16) (cbrt 27)
 ```
 
 ### Renaming Imported Items
 
 Rename individual imported items:
 
-```
+```playground
 import math:
-  add: plus
+  sqrt: root
 
-plus 1 2
+echo (root 16)
 ```
 
 The left-hand side is the exported name in the module; the right-hand side is
@@ -89,10 +89,12 @@ the local binding.
 
 ### Combined Forms
 
-```
+```playground
 import math:
-  add subtract
-  subtract: minus
+  sqrt cbrt
+  cbrt: cube_root
+
+echo (sqrt 16) (cbrt 27) (cube_root 8)
 ```
 
 Plain item names can share a continuation line. The `-` form keeps an item on

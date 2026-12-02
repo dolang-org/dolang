@@ -25,7 +25,10 @@ pub @let DecodeErrorKind = $
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import base64:
+# #>   - DecodeError
+# #>   - decode
 # try
 #   decode "aGVs%G8="
 # catch DecodeError: err
@@ -54,7 +57,12 @@ pub class DecodeError: std.DataError
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import base64:
+# #>   - decode
+# #>   - encode
+# #> import test:
+# #>   - assert_eq
 # assert_eq (decode "aGVsbG8=") b"hello"
 # assert_eq (decode "aGVsbG8") b"hello"
 # assert_eq (decode $ encode "hello") b"hello"

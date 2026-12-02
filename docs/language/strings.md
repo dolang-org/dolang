@@ -19,7 +19,7 @@ much processing they apply to their content:
 
 At statement level, most tokens are literal strings without any quoting:
 
-```
+```playground
 echo "Quoted strings" or bare literals
 ```
 
@@ -150,7 +150,7 @@ echo r"The value is $value"  # The value is $value
 
 To include a double quote inside a raw string, use hashes around the delimiter:
 
-```
+```playground
 let quoted = r#"She said, "Hello!""#
 echo $quoted  # She said, "Hello!"
 ```
@@ -163,7 +163,7 @@ Here strings are multi-line string literals introduced by `|` (or `|-`). Like
 quoted strings, they support interpolation and the same escape sequences, but
 span multiple indented lines instead of a pair of delimiters.
 
-```
+```playground
 let doc = |
   Hello,
   world!
@@ -340,7 +340,9 @@ values contribute their UTF-8 bytes; `Bin` values contribute their raw bytes.
 Binary strings and regular strings are distinct types and are never equal,
 even when their byte content matches:
 
-```
+```playground
+#> import test:
+#>   - assert_ne
 assert_ne b"hello" "hello"
 ```
 
@@ -355,7 +357,9 @@ different purpose:
 conversion used by string interpolation (`"$value"` is equivalent to
 `"$(str value)"`):
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 assert_eq (str 42) "42"
 assert_eq (str "hello") "hello"
 assert_eq (str true) "true"
@@ -368,7 +372,9 @@ assert_eq (str nil) "nil"
 quoted, type tags are visible, and the output is intended for debugging rather
 than display:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 assert_eq (dbg "hello") "\"hello\""
 assert_eq (dbg 42) "42"
 assert_eq (dbg :foo:) "<sym foo>"
@@ -445,7 +451,9 @@ meaning is up to the consumer of the sequence, such as a SQL placeholder.
 `${#0}` names a position, `${#name}` names a key, and both take a specification
 like any other formatted interpolation:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let stmt = t"select * from t where a = ${#0} and b = ${#name:>8}"
 assert_eq $stmt[1].name 0
 assert_eq $stmt[3].name :name:
@@ -454,7 +462,9 @@ assert_eq $stmt[3].name :name:
 `$#0` and `$#name` are the shorthand for a hole with no specification, the way
 `$name` is for `${name}`:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let stmt = t"select * from t where a = $#0 and c = $#name"
 assert_eq $stmt[1].name 0
 assert_eq $stmt[3].name :name:

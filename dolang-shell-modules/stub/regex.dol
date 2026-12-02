@@ -3,7 +3,9 @@
 #
 # ## Usage
 #
-# ```
+# ```playground
+# #> import regex:
+# #>   - Regex
 # let pattern = Regex r"\d+"
 # let caps = pattern.match "abc 42 def"
 # echo $caps  # => 42
@@ -120,7 +122,9 @@ pub class Regex
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import regex:
+  # #>   - Regex
   # let re = Regex r"(\w+)@(\w+)"
   # echo $ re.replace "a@b c@d" t"$#2=$#1"  # => b=a d=c
   #
@@ -180,7 +184,11 @@ pub class Regex
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import regex:
+  # #>   - Regex
+  # #> import test:
+  # #>   - assert_eq
   # let comma = Regex r","
   # assert_eq [...comma.rsplit "a,b,c"] ["c", "b", "a"]
   #
@@ -313,7 +321,11 @@ do
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import regex:
+  # #>   - Regex
+  # #> import test:
+  # #>   - assert_eq
   # let optional = Regex r"(a)?b"
   # let caps = optional.match "b"
   # assert_eq $caps.get(1) nil

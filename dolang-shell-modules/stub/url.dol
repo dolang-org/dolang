@@ -94,7 +94,11 @@ pub class Url
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import url:
+  # #>   - Url
+  # #> import test:
+  # #>   - assert_eq
   # let url = Url "https://example.com/a%20b/c"
   # assert_eq [...url.segments] ["a b", "c"]
   # ```
@@ -123,7 +127,11 @@ pub class Url
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import url:
+  # #>   - Url
+  # #> import test:
+  # #>   - assert_eq
   # let base = Url "https://example.com"
   # let url = base.with_query q: "a b" tag: "x/y"
   # assert_eq $url.query_raw "q=a+b&tag=x%2Fy"
@@ -171,7 +179,11 @@ pub class Url
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import url:
+  # #>   - Url
+  # #> import test:
+  # #>   - assert_eq
   # let base = Url "https://example.com"
   # let child = (base / "a b" / "c/d")
   # assert_eq $child.path "/a%20b/c%2Fd"

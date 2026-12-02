@@ -43,7 +43,9 @@ to `nil`.
 
 Defaults are evaluated when an instance is created, once per field:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class Pair
   pub field left right = []
 
@@ -164,7 +166,9 @@ are given.
 Methods declared without `pub` are also private. Call them with `.#method()`
 syntax from within the class:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class Adder
   field base = 0
 
@@ -284,15 +288,30 @@ List multiple parents after the colon, separated by spaces. A class can't
 combine two ordinary unrelated parents, so the extra parents are marked
 [`mixable`](../types/classes.md#disjoint-classes):
 
-```
+```playground
+#> import test:
+#>   - assert_eq
+#> class Animal
+#>   pub field name = nil
+#>   pub field species = "unknown"
+#>
+#>   def (init) self name species
+#>     self.name = name
+#>     self.species = species
+#>
+#>   pub def describe self
+#>     "$(self.name) is a $(self.species)"
 #[mixable]
 class Pet
-  pub def category self
+  pub def category _self
     "companion"
 
 class LoudDog: Animal Pet
   pub def describe self
     "$(Animal.describe self)! pet=$(Pet.category self)"
+
+let rex = LoudDog Rex dog
+assert_eq $rex.describe() "Rex is a dog! pet=companion"
 ```
 
 Superclass references may also be dotted names:
@@ -364,7 +383,9 @@ A class may also inherit from a built-in type such as
 [`term.Console`](term.Console). Such a supertype brings a
 representation of its own, which `(init)` must initialize by chaining:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class Tagged: Str
   pub field tag = nil
 
@@ -439,7 +460,9 @@ See [Basic Types](basic-types.md#type-inspection) for more on `type`.
 Members marked `#[class]` or `#[static]` live on the type object rather than on
 instances. Reach them through the class, not through an instance:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class Counter
   #[class]
   pub field count = 0
@@ -716,7 +739,7 @@ separates functions from instances of other disjoint classes. An instance whose
 class inherits another disjoint class is still called through its `(call)`. To
 pass it as a function, pass the bound `obj.(call)`.
 
-```
+```playground
 class Multiplier: Func
   field factor = 1
 
@@ -734,7 +757,7 @@ echo (double 5)   # 10
 
 Return a value (such as a `dict`) for patterns to unpack in place of `self`:
 
-```
+```playground
 class Point
   field x = 0
   field y = 0
@@ -781,10 +804,13 @@ assert_eq (show(...Options())) true
 
 Invoked implicitly by for loops, certain iterator combinators, etc. Should
 return an object supporting the iteration protocol: either a built-in type, or
-a class instance that implements `(next)`:
+a class instance that implements `(next)`. Spreading needs more than
+`(iter)`; inheriting [`Iter`](std.Iter) supplies it:
 
-```
-class NumberRange
+```playground
+#> import test:
+#>   - assert_eq
+class NumberRange: Iter
   field start = 0
   field stop = 0
 
@@ -837,7 +863,9 @@ iterator so it can be unpacked, which such an iterator doesn't need.
 Invoked to obtain a sink object, such as by [`strand.put`](strand.put) or
 [`strand.redirect`](strand.redirect) with `output: $instance`:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class ListCollector
   pub field items = nil
 
@@ -879,7 +907,11 @@ methods.
 Called when a value is used in a boolean context: `if`, `while`, `!`, `&&`,
 `||`. Return a bool. If not defined, instances are always truthy:
 
-```
+```playground
+#> import test:
+#>   - assert
+#> import test:
+#>   - assert_not
 class Vec2
   pub field x = 0
   pub field y = 0
@@ -1036,7 +1068,9 @@ applies `(verbatim)`, `(str)`, or `(dbg)` according to `kind` and then pads the
 result. A class inheriting a native type delegates to that type instead, so a
 subclass of `Int` or `Float` keeps the numeric options:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class Money: Float
   def (init) self value
     Float.(init) $self $value
@@ -1080,7 +1114,9 @@ Called when a field or method is accessed on an instance and no matching field,
 method, or getter/setter exists. Receives `self` and the field name as a
 symbol:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class Dynamic
   field data
 

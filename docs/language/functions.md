@@ -8,7 +8,7 @@ functions.
 
 Define named functions with `def`:
 
-```
+```playground
 def greet name
   echo "Hello, $name!"
 
@@ -78,7 +78,7 @@ def add a b
 
 Key parameters use `key: param` syntax in the definition:
 
-```
+```playground
 def create_user name age: user_age
   echo "$name is $user_age"
 
@@ -90,7 +90,7 @@ create_user Alice age: 30
 The `:key` shorthand declares a key parameter bound to a variable of the
 same name:
 
-```
+```playground
 def create_user :name :age
   echo "$name is $age years old"
 
@@ -110,7 +110,7 @@ create_user :name :age
 
 Both positional and key parameters support defaults:
 
-```
+```playground
 def greet name = "World"
   echo "Hello, $name!"
 
@@ -135,7 +135,9 @@ def default_empty arg = []
 
 Defaults are evaluated left-to-right and may reference earlier parameters:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 def window start end = (start + 10)
   start..end
 
@@ -147,7 +149,7 @@ assert_eq (window 5 20) (5..20)
 
 Use `...` to accept extra arguments:
 
-```
+```playground
 def log level ...rest
   echo "[$level]" ...rest
 
@@ -242,14 +244,14 @@ Anonymous functions (blocks and lambdas) are created with `do`:
 In statement context, `do` without a following newline creates a one-statement
 block:
 
-```
+```playground
 let greet = do echo "hello"
 greet()  # prints: hello
 ```
 
 With parameters:
 
-```
+```playground
 let double = do |x| echo (x * 2)
 double 5  # prints: 10
 ```
@@ -268,7 +270,9 @@ let process = do |x|
 
 In expression context, `do` creates a lambda where the body is an expression:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 assert_eq ((do |x| x * 2) 5) 10
 ```
 

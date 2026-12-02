@@ -72,7 +72,7 @@ ordering applies to classes and methods.
 A decorator is usually a function that accepts the defined function and returns
 either the same function or a wrapped replacement.
 
-```
+```playground
 let commands = []
 
 def command name

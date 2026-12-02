@@ -208,7 +208,11 @@ pub class Console: Io
 # `rows` and `cols` are independently `nil`: a console may know one dimension
 # without the other.
 #
-# ```
+# ```playground
+# #> import term:
+# #>   - Geometry
+# #> import test:
+# #>   - assert_eq
 # let g = Geometry rows: 24 cols: 80
 # assert_eq $g.cols 80
 # ```
@@ -383,7 +387,10 @@ pub class Style: Func
 # to [`echo`](term.echo), [`print`](term.print), [`text`](term.text) or a
 # [`Style`](term.Style). They lay it out in terminal cells themselves:
 #
-# ```
+# ```playground
+# #> import term:
+# #>   - echo
+# #>   - text
 # let label = text("界a", fg: :RED:)
 # echo (std.FmtValue label width: 6)     # padded and still red
 # echo "${label:6}"                      # padded and plain
@@ -399,7 +406,10 @@ pub class Style: Func
 # output functions render each one separately, so styling survives
 # interpolation at any depth:
 #
-# ```
+# ```playground
+# #> import term:
+# #>   - echo
+# #>   - text
 # let label = text("界a", fg: :RED:)
 # echo t"tag: ${label:6}|"     # padded in cells and still red
 # echo "tag: ${label:6}|"      # padded and plain
@@ -434,7 +444,10 @@ pub class Text
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import term:
+  # #>   - echo
+  # #>   - text
   # let warning = text("abcdef", fg: :YELLOW:)
   # echo $warning.clip(4, suffix: "…")
   # ```
@@ -488,7 +501,10 @@ pub class Text
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import term:
+  # #>   - echo
+  # #>   - text
   # let sep = text " | " fg: :YELLOW:
   # echo $sep.join([text("ok", fg: :GREEN:), "then", 3])
   # ```
@@ -513,7 +529,11 @@ pub class Text
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import term:
+  # #>   - text
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq ((text "é").width()) 1
   # assert_eq ((text "👩‍💻").width()) 2
   # assert_eq ((text "界").width()) 2
@@ -565,7 +585,9 @@ do -> R
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import term:
+# #>   - echo
 # echo status: ready count: 3
 # ```
 pub def echo
@@ -604,7 +626,10 @@ pub def output() -> Console
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import term:
+# #>   - echo
+# #>   - preformat
 # let formatted = preformat input
 # echo $formatted
 # ```
