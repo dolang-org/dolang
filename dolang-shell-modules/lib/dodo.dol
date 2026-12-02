@@ -13,6 +13,9 @@ pub @let Handler[S @ {...}] = args.Handler[Value, strand.ScriptInput, strand.Scr
 # A subcommand of a task whose arguments are of schema `S`
 pub @let Command[S @ {...}] = args.CmdSpec[Value, strand.ScriptInput, strand.ScriptOutput, args.Args[S, Parent: nil]]
 
+# A subcommand of a task, or its handler, whose arguments are of schema `S`
+pub @let Item[S @ {...}] = args.Item[Value, strand.ScriptInput, strand.ScriptOutput, args.Args[S, Parent: nil]]
+
 # The items of a task's spec, as [`args.with`](args.with) takes them. Its
 # handler's arguments are those of the [`common`](dodo.rules) parameters, of
 # schema `C`, with each field of its own parameters typed by its spec.
@@ -23,7 +26,7 @@ pub @match TaskSchema[C @ {...}]
     # Replacement for the generated `Usage:` line
     ?usage: Str
     # Subcommands and, optionally, the handler
-    *(Command[{...C, ...(K): T}] | Handler[{...C, ...(K): T}])
+    *Item[{...C, ...(K): T}]
     # Options, flags, and positional arguments, keyed by name
     ...(K): args.ParamSpec[T]
 
@@ -32,7 +35,7 @@ pub @let Rule[C @ {...}] = $
   # Its spec
   | Mixed[TaskSchema[C]]
   # Its subcommands and, optionally, its handler, without a description
-  | BaseArray[Command[C] | Handler[C]]
+  | BaseArray[Item[C]]
   # Its handler
   | Handler[C]
   # The name of another task

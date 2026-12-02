@@ -178,7 +178,7 @@ pub @match CmdSchema[R, I, O, P]
     # positional arguments
     ?divider: Bool
     # Nested subcommands and, optionally, the subcommand's handler
-    *(CmdSpec[R, I, O, Args[{...(K): T}, Parent: P]] | Handler[R, I, O, Args[{...(K): T}, Parent: P]])
+    *Item[R, I, O, Args[{...(K): T}, Parent: P]]
     # Options, flags, and positional arguments, keyed by name
     ...(K): ParamSpec[T]
 
@@ -192,6 +192,11 @@ pub @let CmdSpec[R, I, O, P] = Mixed[CmdSchema[R, I, O, P]]
 # A handler, called by [`with`](args.with) with the matched command's arguments
 # `A` and its caller's strand input `I` and output `O`, which returns `R`.
 pub @let Handler[R, I, O, A] = ((A, <I, >O) -> R)
+
+# A command's positional item: a subcommand, or the command's handler. Its
+# handler returns `R`, runs with input `I` and output `O`, and takes the
+# command's arguments `A`, which a subcommand's own arguments have as `parent`.
+pub @let Item[R, I, O, A] = (CmdSpec[R, I, O, A] | Handler[R, I, O, A])
 
 # ===========================================================================
 # Public: result type
@@ -933,7 +938,7 @@ pub def with[*K @ Sym, *T, R, I, O]
   # Replacement for the generated `Usage:` line, after the program name.
   :usage @ Str = nil
   # Subcommands and, optionally, a handler for the top level.
-  *commands @ (CmdSpec[R, I, O, Args[{...(K): T}, Parent: nil]] | Handler[R, I, O, Args[{...(K): T}, Parent: nil]])
+  *commands @ Item[R, I, O, Args[{...(K): T}, Parent: nil]]
   # Options, flags, and positional arguments, keyed by name.
   **params @ {...(K): ParamSpec[T]}
   <I
