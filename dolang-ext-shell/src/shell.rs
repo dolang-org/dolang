@@ -1155,10 +1155,8 @@ pub(crate) fn configure_vm<'v>(
         )
         .object("env", env_ty, EnvObject { global })
         .get("exe", move |strand, out| {
-            let exe = vfs_path::PathBuf::from_native(
-                std::env::current_exe().expect("could not get current exe"),
-            )
-            .expect("current executable path is UTF-8");
+            let exe = std::env::current_exe().into_sys(strand)?;
+            let exe = vfs_path::PathBuf::from_native(exe).into_sys(strand)?;
             let fs = strand.force_state::<FsTag>();
             create_path(strand, fs, exe, out)
         })

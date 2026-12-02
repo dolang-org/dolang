@@ -37,7 +37,7 @@ pub use crate::{
     global::ProgramSource,
     security::AccessMask as WindowsAccessMask,
 };
-use dolang::runtime::{Alloc, AllocExt, Error, Output, Result, Strand, Value};
+use dolang::runtime::{Alloc, AllocExt, Error, Output, Result, Strand, Value, vm::Builder};
 pub use dolang_ext_term::{
     ansi_enabled, terminal_line_ending, terminal_output, write_terminal_line,
 };
@@ -366,6 +366,26 @@ pub fn stderr_cols<'v>(strand: &Strand<'v, '_>) -> Option<u16> {
     let ov = &global.terminal.console_override;
     ov.cols
         .or_else(|| ::console::Term::stderr().size_checked().map(|(_, c)| c))
+}
+
+/// Sends the host console's output to `writer` in place of stderr.
+///
+/// For an embedder with no stderr of its own, such as the browser playground.
+/// `can_style` says whether the writer renders ANSI styling. Call it after
+/// applying [`Shell`] and before running anything.
+pub fn install_terminal<'v>(
+    builder: &mut Builder<'v>,
+    writer: Pin<Box<dyn AsyncWrite>>,
+    can_style: bool,
+) {
+    let global = builder.state::<Tag>();
+    *global
+        .terminal
+        .writer
+        .try_lock()
+        .expect("nothing runs while the VM is built") = writer;
+    global.terminal.ansi.set(can_style);
+    console::install(builder, global);
 }
 
 /// Redirect terminal output (`term.echo`/`term.print` and default child stderr)

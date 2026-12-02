@@ -61,6 +61,7 @@ pub class ErrorCode
 pub @let Arch = $
   | :X86_64:
   | :AARCH64:
+  | :WASM32:
 
 # An operating system Do supports.
 pub @let Os = $
@@ -68,6 +69,7 @@ pub @let Os = $
   | :MACOS:
   | :FREEBSD:
   | :WINDOWS:
+  | :WEB:
 
 # A family of operating systems Do supports.
 pub @let OsFamily = $

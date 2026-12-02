@@ -306,6 +306,15 @@ test('portable extensions and dynamic modules execute in Wasm', async ({ page })
   await expect(page.locator('#output')).toHaveText('extensions passed\n');
 });
 
+test('the shell extension imports and fails cleanly in Wasm', async ({ page }) => {
+  await source(page, readFileSync(new URL('./shell.dol', import.meta.url), 'utf8'));
+  await expect(page.locator('#problems')).toHaveAttribute('data-checked');
+  await expect(page.locator('#problems')).toBeEmpty();
+  await run(page);
+  await expect(page.locator('#error')).toBeEmpty();
+  await expect(page.locator('#output')).toHaveText('shell passed\n');
+});
+
 test('type errors are underlined and listed', async ({ page }) => {
   await source(page, '# é 😀\nlet x @ Int = "a"\necho $x');
   await expect(page.locator('#problems')).toHaveAttribute('data-checked');
@@ -704,6 +713,19 @@ test('a summary says how each run ended', async ({ page }) => {
   await source(page, 'throw std.RuntimeError "oops"');
   await run(page);
   await expect(page.locator('#run-summary')).toHaveText(/^Raised an error after /);
+  // `exit` ends a run with its status rather than an error
+  await source(page, 'echo before\nexit()\necho after');
+  await run(page);
+  await expect(page.locator('#run-summary')).toHaveText(/^Exited with status 0 after /);
+  await expect(page.locator('#status')).toHaveText('Finished');
+  await expect(page.locator('#error')).toBeEmpty();
+  await expect(page.locator('#output')).toHaveText('before\n');
+  await source(page, 'exit 2');
+  await run(page);
+  await expect(page.locator('#run-summary')).toHaveText(/^Exited with status 2 after /);
+  await expect(page.locator('#run-summary')).toHaveClass('raised');
+  await expect(page.locator('#status')).toHaveText('Failed');
+  await expect(page.locator('#error')).toBeEmpty();
   await source(page, 'import time\ntime.sleep 1000');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.locator('#run-summary')).toBeEmpty();

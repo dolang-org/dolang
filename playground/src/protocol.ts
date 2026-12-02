@@ -117,6 +117,8 @@ export interface RunResult {
   result?: string;
   error?: RunError;
   canceled: boolean;
+  /** The status the run passed to `exit`, which ends it without a result */
+  exit?: number;
 }
 /** An error a run raised, or its source's failure to compile */
 export interface RunError {

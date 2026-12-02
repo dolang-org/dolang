@@ -22,6 +22,7 @@ dolang-ext-json.workspace = true
 dolang-ext-load.workspace = true
 dolang-ext-rand.workspace = true
 dolang-ext-regex.workspace = true
+dolang-ext-shell.workspace = true
 dolang-ext-term.workspace = true
 dolang-ext-time.workspace = true
 dolang-ext-toml.workspace = true
@@ -37,6 +38,7 @@ dolang-shell-modules = { workspace = true, features = [
   "json",
   "rand",
   "regex",
+  "shell",
   "toml",
   "url",
   "xml",
@@ -47,6 +49,7 @@ futures.workspace = true
 js-sys = "0.3"
 serde = { workspace = true, features = ["derive"] }
 serde-wasm-bindgen = "0.6"
+tokio.workspace = true
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 

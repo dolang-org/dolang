@@ -31,9 +31,8 @@ const TABLE: &[Row] = &[
             "stub/uuid",
         ],
     },
-    // Only the native shell links these.
     Row {
-        when: &["!wasm"],
+        when: &["shell"],
         sources: &[
             "stub/fs",
             "stub/fs/",
@@ -47,6 +46,12 @@ const TABLE: &[Row] = &[
             "stub/shlex/",
             "stub/sys",
             "stub/sys/",
+        ],
+    },
+    // Only the native shell links these.
+    Row {
+        when: &["!wasm"],
+        sources: &[
             "stub/_shell",
             "stub/zip",
             "lib/_bundle",
@@ -219,13 +224,13 @@ fn selected(path: &Path) -> bool {
 }
 
 /// The library modules run under the shell's prelude.
-#[cfg(feature = "native")]
+#[cfg(feature = "shell")]
 fn configure(config: &mut Config<'_>) {
     dolang_private_bundle::shell_prelude(config);
 }
 
-/// No prelude without `native`: the playground selects no library module.
-#[cfg(not(feature = "native"))]
+/// No prelude without `shell`, which leaves its modules out.
+#[cfg(not(feature = "shell"))]
 fn configure(_config: &mut Config<'_>) {}
 
 fn main() {
@@ -241,13 +246,13 @@ fn main() {
     }
 
     // The shell's pipelines connect stages with `proc`'s pipes, as the checks that
-    // read the typelibs have them. Without `proc`, as in wasm, a pipe is a channel.
+    // read the typelibs have them. Without `proc`, a pipe is a channel.
     let pipes = match selected(Path::new("stub/proc.dol")) {
         true => [("proc", "PipeSender"), ("proc", "PipeReceiver")],
         false => [("strand", "Sender"), ("strand", "Receiver")],
     };
     // The shell runs scripts with any input and output its protocols describe.
-    // Without `shell`, as in wasm, a script's channels are dynamic.
+    // Without `shell`, a script's channels are dynamic.
     let scripts =
         selected(Path::new("stub/shell.dol")).then_some([("shell", "Input"), ("shell", "Output")]);
 

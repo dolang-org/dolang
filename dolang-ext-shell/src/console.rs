@@ -67,7 +67,7 @@ impl<'v> Object<'v> for HostConsole {
             })
             .get("can_style", |_this, strand, out| {
                 let global = strand.state::<Tag>();
-                strand.store(out, global.terminal.ansi);
+                strand.store(out, global.terminal.ansi.get());
                 Ok(())
             })
             .get("is_tty", |_this, strand, out| {
@@ -139,5 +139,5 @@ pub(crate) fn install<'v>(builder: &mut Builder<'v>, global: State<'v, Global<'v
         .types
         .host_console
         .create(builder, HostConsole, &mut console);
-    dolang_ext_term::install_console(builder, &*console, global.terminal.ansi, LINE_ENDING);
+    dolang_ext_term::install_console(builder, &*console, global.terminal.ansi.get(), LINE_ENDING);
 }

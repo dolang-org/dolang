@@ -288,12 +288,16 @@ function hostCall(id: number, call: PageCall) {
   }
 }
 // Says below the output how the run ended and how long it took.
-function summarize(outcome: 'finished' | 'raised' | 'cancelled', note = '') {
+function summarize(outcome: 'finished' | 'raised' | 'cancelled' | 'exited', note = '', status = 0) {
   const ms = performance.now() - runStart;
   const took = ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
-  const text = { finished: `Finished in ${took}`, raised: `Raised an error after ${took}`, cancelled: `Cancelled after ${took}` };
+  const text = {
+    finished: `Finished in ${took}`, raised: `Raised an error after ${took}`, cancelled: `Cancelled after ${took}`,
+    exited: `Exited with status ${status} after ${took}`,
+  };
   summary.textContent = text[outcome] + note;
-  summary.className = outcome;
+  // A failing status reads as an error
+  summary.className = outcome === 'exited' ? (status === 0 ? 'finished' : 'raised') : outcome;
 }
 // Shows the latest flash of `label` on `button`, as for a copy.
 function flash(button: HTMLButtonElement, label: string) {
@@ -421,8 +425,11 @@ function replaceRunWorker(message = 'Loading…') {
         const error = reply.value.error;
         setError(error?.message ?? '');
         if (error) trace.show(error);
-        status.textContent = reply.value.canceled ? 'Stopped' : reply.value.error ? 'Failed' : 'Finished';
-        summarize(reply.value.canceled ? 'cancelled' : reply.value.error ? 'raised' : 'finished');
+        const { canceled, exit } = reply.value;
+        const failed = error !== undefined || (exit ?? 0) !== 0;
+        status.textContent = canceled ? 'Stopped' : failed ? 'Failed' : 'Finished';
+        if (exit !== undefined) summarize('exited', '', exit);
+        else summarize(canceled ? 'cancelled' : error ? 'raised' : 'finished');
         showSnapshot();
         controls();
       }

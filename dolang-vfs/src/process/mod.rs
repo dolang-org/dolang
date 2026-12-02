@@ -982,6 +982,21 @@ pub(crate) enum NativePipeSend {}
 #[derive(Debug)]
 pub(crate) enum NativePipeRecv {}
 
+/// Dropping an endpoint closes it, as on every other target.
+#[cfg(web)]
+impl Drop for NativePipeSend {
+    fn drop(&mut self) {
+        match *self {}
+    }
+}
+
+#[cfg(web)]
+impl Drop for NativePipeRecv {
+    fn drop(&mut self) {
+        match *self {}
+    }
+}
+
 #[cfg(web)]
 impl TokioWrite for NativePipeSend {
     fn poll_write(
