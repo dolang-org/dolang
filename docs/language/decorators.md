@@ -94,7 +94,7 @@ and returns the actual decorator.
 
 Class decorators work the same way, but receive the class object:
 
-```
+```playground
 let registry = {}
 
 def register type
@@ -104,6 +104,8 @@ def register type
 #[register]
 pub class Job
   pub field name = ""
+
+echo $registry
 ```
 
 This is useful for registries, metadata attachment, or replacing the class with
@@ -123,7 +125,9 @@ write of the field. Another decorator makes a computed field by returning
 `getter` or `setter` applied to a callable of its own, typed as a
 [`Getter`](std.Getter) or [`Setter`](std.Setter).
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class Config
   field port = 8080
 
@@ -134,6 +138,10 @@ class Config
   #[setter]
   pub def port self value
     self.#port = value
+
+let config = Config()
+config.port = 9090
+assert_eq $config.port 9090
 ```
 
 ## Type Checking
@@ -157,7 +165,9 @@ describe.
 the instance namespace. They apply to both `def` and `field`, and they are the
 only decorators a `field` accepts:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class Registry
   #[class]
   pub field entries = []
@@ -165,6 +175,9 @@ class Registry
   #[static]
   pub def create()
     Registry()
+
+Registry.entries.push $Registry.create()
+assert_eq $Registry.entries.len 1
 ```
 
 On a `field` these are pure scope annotations resolved at compile time, so they

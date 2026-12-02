@@ -174,11 +174,13 @@ The indentation of the first content line establishes the **baseline**. That
 many leading spaces are stripped from every subsequent content line. The here
 string ends when indentation drops below the baseline.
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let msg = |
   line one
   line two
-# msg == "line one\nline two\n"
+assert_eq $msg "line one\nline two\n"
 ```
 
 `|` is **clip mode**: a final newline is appended after the last content line,
@@ -186,31 +188,35 @@ matching YAML `|` behavior.
 
 `|-` is **strip mode**: no final newline is added, matching YAML `|-` behavior.
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let clipped = |
   hello
-# clipped == "hello\n"
+assert_eq $clipped "hello\n"
 
 let stripped = |-
   hello
-# stripped == "hello"
+assert_eq $stripped "hello"
 ```
 
 Blank lines within the content are preserved (with any indentation stripped per
 usual), including those before the first content line, which still sets the
 baseline. A content line starting with `#` is text, not a comment:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let with_gap = |-
   first
 
   third
-# with_gap == "first\n\nthird"
+assert_eq $with_gap "first\n\nthird"
 
 let leading = |
 
   # heading
-# leading == "\n# heading\n"
+assert_eq $leading "\n# heading\n"
 ```
 
 Interpolation works the same way as in quoted strings:
@@ -225,10 +231,12 @@ let greeting = |
 
 Use `\$` to suppress interpolation:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let literal = |-
   Price: \$42
-# literal == "Price: $42"
+assert_eq $literal r"Price: $42"
 ```
 
 Use `\\` for a literal backslash.
@@ -239,20 +247,24 @@ Prefixing the introducer with `r` disables interpolation and escape processing
 entirely, making `r|` and `r|-` the multi-line equivalents of raw strings.
 Every character in the content — including `$` and `\` — is taken literally.
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let script = r|
   #!/bin/bash
   echo $HOME
   echo $'\n'
-# script == "#!/bin/bash\necho \$HOME\necho \$'\\n'\n"
+assert_eq $script "#!/bin/bash\necho \$HOME\necho \$'\\n'\n"
 ```
 
 Strip mode works the same way:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let pattern = r|-
   ^\d+\.\d+$
-# pattern == r"^\d+\.\d+$"
+assert_eq $pattern r"^\d+\.\d+$"
 ```
 
 All the same indentation rules apply as for regular here strings.
@@ -284,7 +296,9 @@ Folding follows these rules:
 - Only line breaks in the source fold. A newline from a `\n` escape or from an
   interpolated value is kept.
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let text = >
   First paragraph, wrapped
   over two lines.
@@ -292,7 +306,11 @@ let text = >
   Second paragraph:
     - an indented line
   Last line.
-# text == "First paragraph, wrapped over two lines.\nSecond paragraph:\n  - an indented line\nLast line.\n"
+assert_eq $text |
+  First paragraph, wrapped over two lines.
+  Second paragraph:
+    - an indented line
+  Last line.
 ```
 
 `r>` and `r>-` fold a raw here string, and `t>` and `t>-` a
@@ -305,9 +323,13 @@ indented block. Elsewhere `>` is ordinary text.
 
 Binary strings hold arbitrary bytes and are written with a `b"..."` prefix:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let data = b"\x01\x02\x03"
 let text = b"hello"
+assert_eq $data.len 3
+assert_eq $text.len 5
 ```
 
 ### Escapes and Interpolation
@@ -315,10 +337,14 @@ let text = b"hello"
 Binary strings support the same escape sequences as regular strings,
 plus hex byte escapes (`\xNN`):
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let crlf   = b"\r\n"
 let bullet = b"\xe2\x80\xa2"   # UTF-8 encoding of •
 let check  = b"\u{2022}"       # The same UTF-8 bytes
+assert_eq $crlf.len 2
+assert_eq $bullet $check
 ```
 
 `\xNN` is only valid inside binary strings; using it in a regular string is a
@@ -327,9 +353,12 @@ UTF-8 encoding.
 
 Interpolation works the same way as in regular strings, using `$`:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let prefix = b"foo"
-let result = b"$(prefix)bar"   # b"foobar"
+let result = b"$(prefix)bar"
+assert_eq $result b"foobar"
 ```
 
 Both `Str` and `Bin` values can be interpolated into a binary string. `Str`
@@ -436,12 +465,14 @@ interpolated values is what a consumer such as a query builder acts on.
 The multi-line forms `t|`, `t|-`, `t>` and `t>-` interpolate as an ordinary here
 string does:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let name = "Alice"
 let doc = t|-
   hello $name
 
-# doc[1].value == "Alice"
+assert_eq $doc[1].value "Alice"
 ```
 
 ### Parameters

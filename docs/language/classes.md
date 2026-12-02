@@ -13,7 +13,9 @@ control-flow blocks, or class bodies.
 A class is defined with the `class` keyword, followed by a name and an
 indented body containing field declarations and method definitions:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class Point
   pub field x = 0
   pub field y = 0
@@ -24,6 +26,9 @@ class Point
 
   pub def distance self
     (self.x * self.x + self.y * self.y)
+
+let p = Point 3 4
+assert_eq $p.distance() 25
 ```
 
 ### Fields
@@ -60,7 +65,9 @@ assert_eq $p.right []
 Methods are defined with `def` inside the class body. The first parameter is
 conventionally named `self` and receives the instance:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class Counter
   field count = 0
 
@@ -69,6 +76,10 @@ class Counter
 
   pub def value self
     self.#count
+
+let c = Counter()
+c.increment()
+assert_eq $c.value() 1
 ```
 
 ## Creating Instances
@@ -99,7 +110,9 @@ By default, all fields and methods of a class are **private** — they can only
 be accessed from within the class's own methods. To make a field or method
 accessible from outside the class, declare it with `pub`:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class Counter
   field count = 0        # private field
 
@@ -111,6 +124,10 @@ class Counter
 
   pub def value self       # public method
     self.#count
+
+let c = Counter 5
+c.increment()
+assert_eq $c.value() 6
 ```
 
 A class itself may also be declared `pub` to make it part of a module's public
@@ -131,7 +148,9 @@ pub class Point
 Fields declared without `pub` are private. Within the class, private fields are
 accessed using the `.#field` syntax:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class BankAccount
   field balance = 0
 
@@ -143,6 +162,10 @@ class BankAccount
 
   pub def balance self
     self.#balance
+
+let account = BankAccount 100
+account.deposit 50
+assert_eq $account.balance() 150
 ```
 
 The `#` explicitly signals a private access. Using `.field` (without `#`) on
@@ -189,7 +212,9 @@ assert_eq $a.add(3) 13
 
 Computed fields use decorators on methods:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class Config
   field port = 8080
 
@@ -200,6 +225,10 @@ class Config
   #[setter]
   pub def port obj value
     obj.#port = value
+
+let config = Config()
+config.port = 9090
+assert_eq $config.port 9090
 ```
 
 Reads and writes still use ordinary field syntax:
@@ -226,7 +255,9 @@ decorators themselves.
 A class can inherit from one or more parents by listing them after a colon.
 Let's start with a base class:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class Animal
   pub field name = nil
   pub field species = "unknown"
@@ -237,6 +268,9 @@ class Animal
 
   pub def describe self
     "$(self.name) is a $(self.species)"
+
+let pet = Animal Whiskers cat
+assert_eq $pet.describe() "Whiskers is a cat"
 ```
 
 A child class inherits all fields and methods from its parent. Methods can be
@@ -353,14 +387,16 @@ end at `do`.
 
 For example:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class A
-  pub def who self
+  pub def who _self
     A
 
 #[mixable]
 class B
-  pub def who self
+  pub def who _self
     B
 
 class C: A B
@@ -408,13 +444,17 @@ subclassed at all.
 Overriding a special method takes precedence over the inherited one, so a
 subclass can keep the representation and still present itself differently:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class Quiet: Str
   def (init) self value
     Str.(init) $self $value
 
   pub def (dbg) self
     "<Quiet $(Str.(dbg) self)>"
+
+assert_eq (dbg (Quiet "hi")) "<Quiet \"hi\">"
 ```
 
 ### Final Classes
@@ -480,7 +520,9 @@ A class method receives the class it was reached through as its first
 parameter, the way an instance method receives `self`. A static member takes
 only its own arguments, and names its class to reach it:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class Session
   #[static]
   field opened = 0
@@ -489,6 +531,9 @@ class Session
   pub def open()
     Session.#opened = (Session.#opened + 1)
     Session()
+
+let session = Session.open()
+assert_eq (type session) $Session
 ```
 
 ### Inheritance of Class Members
@@ -830,7 +875,9 @@ assert_eq [...r] [0, 1, 2, 3, 4]
 Invoked when getting the next item from an iterator. Returns the next value,
 or throws `IterStop` when exhausted:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class Counter
   field current = 0
   field stop = 0
@@ -848,6 +895,11 @@ class Counter
     let value = self.#current
     self.#current = (self.#current + 1)
     value
+
+let seen = []
+for n = Counter 0 3
+  seen.push $n
+assert_eq $seen [0, 1, 2]
 ```
 
 An iterator should conventionally implement `(iter)` by returning `self`. A
@@ -1003,7 +1055,9 @@ Called for debug/inspect output and as a fallback when `(str)` is not defined.
 Must return a `Str`. If neither `(str)` nor `(dbg)` is defined, the instance
 displays as `<object>`:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class Node
   pub field val = 0
 
@@ -1012,6 +1066,8 @@ class Node
 
   def (dbg) self
     "Node($(self.val))"
+
+assert_eq (dbg (Node 1)) "Node(1)"
 ```
 
 ### `(verbatim)`: Verbatim Representation
@@ -1021,7 +1077,9 @@ when it is interpolated into an external command (e.g. `echo $obj` in a shell
 context). Must return a `Str`. Falls back to
 `(str)` if not defined, which in turn falls back to `(dbg)`:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 class Path
   pub field parts
 
@@ -1033,6 +1091,10 @@ class Path
 
   def (str) self
     "Path($("/".join(self.parts)))"
+
+let p = Path usr local bin
+assert_eq (str p) "Path(usr/local/bin)"
+echo $p
 ```
 
 ### `(fmt)`: Formatted Conversion

@@ -158,7 +158,9 @@ YAML plain scalar. Blank lines fold into one newline each instead, and comment
 lines are skipped. The item ends at the first line indented less than its
 content column; a line indented further is an error.
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let banner = $
   - This is a long line of text that
     continues here
@@ -166,8 +168,9 @@ let banner = $
   - First paragraph.
 
     Second paragraph.
-# banner == ["This is a long line of text that continues here",
-#            "First paragraph.\nSecond paragraph."]
+assert_eq $banner $
+  - "This is a long line of text that continues here"
+  - "First paragraph.\nSecond paragraph."
 ```
 
 A key item's value continues onto following lines indented past its key,
@@ -175,13 +178,16 @@ folding the same way. Continuation lines may sit at any deeper column; the value
 ends at the first line at or before the key's column. A key item after `-`
 follows the key item rule.
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let config = $
   motd: This is a long line of text that
     continues here
   user: admin
-# config == {motd: "This is a long line of text that continues here",
-#            user: "admin"}
+assert_eq $config $
+  motd: "This is a long line of text that continues here"
+  user: "admin"
 ```
 
 Folding applies when the item's value starts with text, a constant, or a `$`
@@ -197,10 +203,13 @@ the whole value text: `- $(count) files`.
 
 Within vertical layout, `for` generates items or arguments from each iteration:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let doubled = $
   for i = [1, 2, 3]
     (i * 2)
+assert_eq $doubled [2, 4, 6]
 ```
 
 Literals take the same elements on one line, as in `[for i = xs => i * 2]`;

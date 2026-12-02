@@ -8,9 +8,13 @@ Arrays are ordered, mutable sequences of values.
 
 Inline with brackets:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let arr = [1, 2, 3]
 let mixed = [1, "hello", true, nil]
+assert_eq $arr[0] 1
+assert_eq $mixed.len 4
 ```
 
 `...` splices another collection or an iterator into the literal; see
@@ -33,11 +37,15 @@ Tuples are immutable, ordered sequences of values.
 Comma-separated items within parentheses construct a tuple. A single item needs
 a trailing comma to distinguish it from mere grouping:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let tup = (1, "two", true)
 assert_eq $tup[1] two
 let empty = ()
 let single = (1,)
+assert_eq $empty.len 0
+assert_eq $single.len 1
 ```
 
 Spread a sequence into a tuple with `...`:
@@ -51,8 +59,11 @@ assert_eq (1, ...rest) (Tuple [1, 2, 3])
 
 The `Tuple` type object also builds a tuple from an iterable:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let tup = Tuple [1, 2, 3]
+assert_eq $tup (1, 2, 3)
 ```
 
 See the [Tuple API](std.Tuple) for details.
@@ -67,25 +78,34 @@ values.
 
 Inline with braces:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let d = {name: "Alice", age: 30}
+assert_eq $d[:name:] Alice
 ```
 
 ### Symbol Keys vs String Keys
 
 A literal `key:` in a dict literal creates a **symbol** key:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let d = {name: "Alice"}
 # key is the symbol :name:
+assert_eq $d[:name:] Alice
 ```
 
 To interpret the key as a variable instead, prefix it with `$`:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let key = "name"
 let d = {$key: "Alice"}
 # key is the string "name"
+assert_eq $d["name"] Alice
 ```
 
 Constants, quoted strings, parenthesized expressions, and other literals are
@@ -107,16 +127,22 @@ assert (type r Record)
 Integer keys are ordinary keys, never positions, so a pattern names them as
 keys:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let d = {0: "a", 1: "b"}
 let 0: first 1: second = d
+assert_eq [first, second] ["a", "b"]
 ```
 
 Spreading positional items into a dict raises an error. Adapt pairs with
 `kv()` to build a dict from them:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let d = Dict $ [(0, "a"), (1, "b")].kv()
+assert_eq $d {0: "a", 1: "b"}
 ```
 
 ### Ordering
@@ -131,9 +157,11 @@ specific cases:
 
 - **Construction**: Duplicate keys in a literal or spread preserve all values:
 
-    ```
+    ```playground
+    #> import test:
+    #>   - assert_eq
     let d = {...{a: 1}, ...{a: 2}}
-    # {a: 1, a: 2}
+    assert_eq $d {a: 1, a: 2}
     ```
 
 - **Plain indexing** (`d[key]`) returns only the last (most recently inserted)
@@ -160,17 +188,23 @@ echo $r[:name:] # Alice
 Parentheses make a `Pack` rather than a tuple when at least one key is
 specified. Positional items get integer keys counting from 0:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let name = "Alice"
 let r = (:name, age: 30)
 let mixed = (1, 2, tag: "x")
+assert_eq $r[:name:] Alice
 assert_eq $mixed[1] 2
 ```
 
 The `pack` function builds a `Pack` from its arguments:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let r = pack name: Alice age: 30
+assert_eq $r (name: "Alice", age: 30)
 ```
 
 A key may repeat, and a lookup finds its latest value. Iterating a `Pack`
@@ -200,14 +234,18 @@ the mutable counterpart of `Pack`, as an array is of a tuple. A brace literal
 with positional items makes one, as does a vertical data block with both dash
 items and keys:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let r = {1, 2, tag: "x"}
 r.push 3
 r[:tag:] = "y"
+assert_eq $r {1, 2, tag: "y", 3}
 
 let task = $
   - build
   help: compile the sources
+assert_eq $task {"build", help: "compile the sources"}
 ```
 
 The `record` function builds a record from its arguments, and `Record` from
@@ -228,9 +266,12 @@ The keys of a record literal must be written symbols, `name: value`, `:name`
 or `:name:: value`, since the literal is a record whatever they evaluate to.
 Spread a dict to add a computed key:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let key = :tag:
 let r = {1, ...{$key: "x"}}
+assert_eq $r {1, tag: "x"}
 ```
 
 An integer always selects a positional item and a symbol always selects a key,
@@ -289,8 +330,11 @@ negative positions count from the end.
 The `struct` function builds a struct from its arguments, and `Struct` from one
 spreadable source, as `Pack` does:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let s = Struct {host: "localhost", port: 22}
+assert_eq $s.port 22
 ```
 
 A key appears at most once, so building a struct with a repeated key raises
@@ -310,9 +354,11 @@ The type `Struct` takes its items as type arguments, as `Pack` does, including
 optional ones. Reading or writing a name they don't admit
 is an error:
 
-```
+```playground
 def connect target @ Struct[host: Str, port: Int, ?user: Str]
   echo "$(target.host):$(target.port)"
+
+connect $ struct host: localhost port: 22
 ```
 
 `BaseStruct` is the read-only view of a struct. A parameter that only reads
@@ -328,9 +374,12 @@ Sets are ordered, mutable collections with unique membership semantics.
 Sets do not have a dedicated literal syntax. Construct them with the `Set` type
 object from any iterable:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let empty = Set()
 let s = Set [3, 1, 2, 1]
+assert_eq $empty.len 0
 assert_eq [...s] [3, 1, 2]
 ```
 
@@ -406,9 +455,12 @@ the context:
 
 Spread a dictionary directly to preserve its keys:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let base = {name: "Alice"}
 let extended = {...base, age: 30}
+assert_eq $extended {name: "Alice", age: 30}
 ```
 
 Spreading dicts preserves duplicate keys and order. Spreading any `Iter`,
@@ -424,9 +476,12 @@ assert_eq [...d.iter()] [(:a:, 1), (:b:, 2)]
 
 Use `kv()` when you want an iterable of pairs to spread as key/value entries:
 
-```
+```playground
+#> import test:
+#>   - assert_eq
 let entries = [("x", 1), ("y", 2)]
 let dict = {...entries.kv()}
+assert_eq $dict {"x": 1, "y": 2}
 ```
 
 The adapter returned by `kv()` emits keyed entries in every spread context.
