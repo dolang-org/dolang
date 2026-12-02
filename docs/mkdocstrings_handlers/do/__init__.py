@@ -723,6 +723,15 @@ def _schema_item_lines(
         elif quant == "...":
             start += quant
         else:
+            # A positional item on a line of its own needs no dash, unless it
+            # spans lines or would itself read as a dash
+            single = _alias_type_lines(value, scope, start + quant, item_indent, plain=plain)
+            text = single[0][len(start):]
+            if not plain:
+                text = html.unescape(re.sub(r"<[^>]*>", "", text))
+            if len(single) == 1 and not text.startswith("-"):
+                lines.extend(single)
+                continue
             # Dash items establish their baseline after `- `, not at the dash.
             start += "- " + quant
             item_indent += 2
