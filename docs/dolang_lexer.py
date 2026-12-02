@@ -327,7 +327,13 @@ class DoLexer(Lexer):
         "ERROR": Token.Error,
     }
 
-    _BINDERS = ("PosBinder", "KeyBinder", "RestBinder")
+    _BINDERS = (
+        "PosBinder",
+        "KeyBinder",
+        "PosRestBinder",
+        "KeyRestBinder",
+        "MixedRestBinder",
+    )
     _PARAMS = ("PositionalParam", "KeyParam", "RestParam", "SelfParam")
     _FUNCTIONS = ("Function", "Method", "SpecialMethod")
 
