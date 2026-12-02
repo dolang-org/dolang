@@ -1,7 +1,7 @@
 //! A declaration's signature, in parts, as the source writes it.
 use dolang_compile::{Kind, NodeId, Unit, diag::Span};
 
-use crate::unit::{as_written, one_line};
+use crate::unit::{as_written, join_lines, one_line};
 
 /// A declaration's signature, in parts. Types are as written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,7 +137,7 @@ pub fn parameter(unit: &Unit<'_>, id: NodeId) -> Option<Param> {
     let head = head.strip_suffix('=').unwrap_or(head).trim_end();
     let head = head.strip_suffix('@').unwrap_or(head).trim_end();
     Some(Param {
-        head: head.lines().map(str::trim).collect::<Vec<_>>().join(" "),
+        head: join_lines(head),
         ty: ty.map(|span| one_line(unit, span)),
         default: default.is_some(),
     })
