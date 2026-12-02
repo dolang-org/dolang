@@ -970,11 +970,12 @@ test('Help lists the shortcuts and the bundled modules, linked and summarized', 
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('.shortcuts dt').first()).toHaveText(/^(Ctrl|⌘)\+Enter$/);
   const modules = dialog.locator('.modules li');
-  await expect(modules).toHaveCount(20);
+  await expect(modules).toHaveCount(34);
   await expect(dialog.getByRole('link', { name: 'base64' })).toHaveAttribute('href', '../api/base64/');
   await expect(modules.filter({ hasText: 'base64' }).locator('.module-summary'))
     .toHaveText('Base64 encoding and decoding (RFC 4648).');
-  await expect(modules.filter({ hasText: 'test' }).locator('.module-summary')).toContainText('Only its assertions are available here.');
+  await expect(modules.filter({ has: page.getByRole('link', { name: 'proc', exact: true }) }).locator('.module-summary'))
+    .toContainText('Programs can’t be run.');
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
 });
