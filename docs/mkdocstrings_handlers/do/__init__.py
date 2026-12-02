@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import copy
+import functools
 import html
+import io
 import json
 import os
 import re
@@ -765,6 +767,60 @@ def _family_lines(entity: dict, scope: _TypeScope) -> list[str]:
     return lines
 
 
+_AUTOREF_TAG = re.compile(r"(<autoref [^>]*>|</autoref>)")
+
+
+# A module's declarations are rendered again for each of its entities a page
+# documents, so each is highlighted once and its HTML kept
+@functools.cache
+def _highlight(code: str) -> str:
+    """Highlight a declaration rendered as linked HTML, keeping its links.
+
+    The declaration's text, without its tags, is Do source, so the lexer the
+    code fences use colours it. Each link then wraps the tokens of its name,
+    a token that crosses a link's edge being split there.
+    """
+    from pygments.formatters import HtmlFormatter
+    from pygments.lexers import get_lexer_by_name
+
+    text = ""
+    links = []
+    for part in _AUTOREF_TAG.split(code):
+        if part.startswith("<autoref "):
+            links.append([len(text), None, part])
+        elif part == "</autoref>":
+            links[-1][1] = len(text)
+        else:
+            text += html.unescape(part)
+    # A lexer keeps the payload of the first text it reads, so each
+    # declaration needs its own
+    lexer = get_lexer_by_name("dolang", stripnl=False, ensurenl=False)
+    tokens = list(lexer.get_tokens_unprocessed(text))
+    formatter = HtmlFormatter(nowrap=True)
+
+    def segment(start: int, end: int) -> str:
+        """The tokens of `text[start:end]`, each cut to that range, as HTML"""
+        cut = [
+            (ttype, value[max(start - offset, 0):end - offset])
+            for offset, ttype, value in tokens
+            if offset < end and offset + len(value) > start
+        ]
+        out = io.StringIO()
+        formatter.format(cut, out)
+        # The formatter ends the last line with a newline the text may not have
+        if text[start:end].endswith("\n"):
+            return out.getvalue()
+        return out.getvalue().removesuffix("\n")
+
+    rendered = []
+    position = 0
+    for start, end, tag in links:
+        rendered += [segment(position, start), tag, segment(start, end), "</autoref>"]
+        position = end
+    rendered.append(segment(position, len(text)))
+    return "".join(rendered)
+
+
 def _alias_rows(ty: dict, scope: _TypeScope) -> list[dict] | None:
     """An alias's documented schema items or union members, as table rows.
 
@@ -872,11 +928,11 @@ def _render_annotations(entity: dict, scope: _TypeScope) -> None:
             if ty["kind"] == "app":
                 entity["alias_head"] = _schema_head(ty, scope)
         elif entity["alias_vertical"]:
-            entity["alias_declaration"] = "\n".join(_alias_type_lines(
+            entity["alias_declaration"] = _highlight("\n".join(_alias_type_lines(
                 ty, scope, html.escape(prefix), 0, force=True,
-            ))
+            )))
     elif entity.get("kind") == "family":
-        entity["family_declaration"] = "\n".join(_family_lines(entity, scope))
+        entity["family_declaration"] = _highlight("\n".join(_family_lines(entity, scope)))
     elif entity.get("kind") == "class":
         supers = entity.get("supers") or []
         entity["super_annotations"] = [

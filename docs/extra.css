@@ -92,6 +92,13 @@
     word-break: normal;
     overflow-wrap: normal;
 }
+/* A linked name keeps its token's colour, so the underline marks the link */
+.md-typeset pre.do-alias a {
+    text-decoration: underline dotted;
+}
+.md-typeset pre.do-alias a:hover {
+    text-decoration: underline;
+}
 
 /* An overload's position among its siblings, set apart from its signature */
 .md-typeset sup.do-overload,
