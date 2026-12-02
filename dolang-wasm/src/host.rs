@@ -22,6 +22,12 @@ export interface Host {
    * partway through a character or escape sequence.
    */
   write(data: Uint8Array, signal: AbortSignal): void | Promise<void>;
+  /**
+   * The console's size in character cells, or `undefined` if it has none.
+   * Called whenever a script asks, so it should answer from what it already
+   * knows.
+   */
+  geometry(): { rows: number; cols: number } | undefined;
 }
 "#;
 
@@ -36,6 +42,9 @@ extern "C" {
         data: &Uint8Array,
         signal: &AbortSignal,
     ) -> std::result::Result<JsValue, JsValue>;
+
+    #[wasm_bindgen(method, catch, js_name = geometry)]
+    fn geometry_value(this: &Host) -> std::result::Result<JsValue, JsValue>;
 
     #[wasm_bindgen(typescript_type = "AbortSignal")]
     pub type AbortSignal;
@@ -72,6 +81,22 @@ impl Drop for AbortOnDrop {
         if let Some(controller) = self.0.take() {
             controller.abort();
         }
+    }
+}
+
+impl Host {
+    /// The console's `(rows, cols)`, or `None` if the host gives no size or
+    /// one that isn't a positive count of cells.
+    pub(crate) fn geometry(&self) -> Option<(u16, u16)> {
+        let size = self.geometry_value().ok()?;
+        if !size.is_object() {
+            return None;
+        }
+        let cells = |key: &str| {
+            let n = Reflect::get(&size, &key.into()).ok()?.as_f64()?;
+            (n >= 1.0).then(|| n.min(f64::from(u16::MAX)) as u16)
+        };
+        Some((cells("rows")?, cells("cols")?))
     }
 }
 

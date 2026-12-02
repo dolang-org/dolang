@@ -211,9 +211,34 @@ pub(crate) struct Terminal {
     pub(crate) stderr_is_terminal: bool,
     /// Whether ANSI styling should be emitted to the terminal writer.
     pub(crate) ansi: Cell<bool>,
-    /// Parsed `DOLANG_CONSOLE`, consulted directly only by `geometry()`
-    /// (`rows`/`cols` have no other home to fold into).
+    /// Parsed `DOLANG_CONSOLE`, consulted directly only by
+    /// [`Self::geometry`] (`rows`/`cols` have no other home to fold into).
     pub(crate) console_override: ConsoleOverride,
+    /// The console's size as `(rows, cols)`: stderr's, unless an embedder
+    /// installed its own console with [`crate::install_terminal`].
+    pub(crate) size: RefCell<ConsoleSize>,
+}
+
+/// Answers a console's `(rows, cols)`, or `None` if it has no size.
+pub(crate) type ConsoleSize = Box<dyn Fn() -> Option<(u16, u16)>>;
+
+impl Terminal {
+    /// The console's rows and columns. `DOLANG_CONSOLE` wins for whichever it
+    /// sets; the console is asked for the rest, which it may decline to
+    /// answer. Asked even while an extension has taken the terminal over: a
+    /// progress display owns the cursor, but the width is still the width.
+    pub(crate) fn geometry(&self) -> (Option<u16>, Option<u16>) {
+        let ov = &self.console_override;
+        let real = if ov.rows.is_none() || ov.cols.is_none() {
+            (self.size.borrow())()
+        } else {
+            None
+        };
+        (
+            ov.rows.or(real.map(|(r, _)| r)),
+            ov.cols.or(real.map(|(_, c)| c)),
+        )
+    }
 }
 
 fn ansi_enabled(
@@ -323,6 +348,7 @@ impl<'v> Global<'v> {
                 stderr_is_terminal,
                 ansi: Cell::new(ansi),
                 console_override,
+                size: RefCell::new(Box::new(|| ::console::Term::stderr().size_checked())),
             },
             types: Types {
                 host_console,

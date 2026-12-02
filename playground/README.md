@@ -40,7 +40,10 @@ next check, and a toolbar checkbox, kept in `localStorage`, hides them.
 
 The adapter installs the host console for `term`, so `echo`, `print`, and
 `term.console` write to the output panel. The console reports `can_style` as
-`true` and `is_tty` as `false`, and has no geometry. The page renders SGR
+`true` and `is_tty` as `false`. Its geometry is the output panel's size in
+character cells, which the page measures when a run starts and whenever the
+panel is resized, so lines fitted to the console, such as `progress`'s, fit
+the panel. The page renders SGR
 styling with [ansi_up](https://github.com/drudru/ansi_up): colors, bold, dim,
 italic, and underline are shown; blink, reverse, hidden, and strikethrough are
 not.

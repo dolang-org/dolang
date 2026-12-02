@@ -19,6 +19,7 @@ import { layout, tabs } from './layout';
 import { problems } from './problems';
 import { help } from './help';
 import { backtrace } from './trace';
+import { measure, watch, type Geometry } from './geometry';
 import './style.css';
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -155,6 +156,12 @@ let view: EditorView;
 // end partway through a character or escape sequence.
 let decoder = new TextDecoder();
 let ansi = newAnsi();
+// The output pane's size in cells, which a run's console reports
+let consoleSize: Geometry | undefined;
+watch(element('output'), geometry => {
+  consoleSize = geometry;
+  postRun({ type: 'resize', geometry });
+});
 
 function newAnsi(): AnsiUp {
   const ansi = new AnsiUp();
@@ -450,9 +457,11 @@ function startRun() {
   showSnapshot();
   showResults();
   selectTab('output-tab');
+  // The pane may have just been shown, before an observer could see it
+  consoleSize = measure(element('output')) ?? consoleSize;
   activeRun = ++requestId;
   runStart = performance.now();
-  postRun({ type: 'run', id: activeRun, version, source: view.state.doc.toString() });
+  postRun({ type: 'run', id: activeRun, version, source: view.state.doc.toString(), geometry: consoleSize });
   status.textContent = 'Running…';
   controls();
 }

@@ -356,27 +356,26 @@ pub fn stderr_is_tty<'v>(strand: &Strand<'v, '_>) -> bool {
     strand.state::<Tag>().terminal.stderr_is_terminal
 }
 
-/// Stderr's terminal width in columns, the same override-aware answer
+/// The host console's width in columns, the same override-aware answer
 /// `term.console.geometry().cols` gives: `DOLANG_CONSOLE=cols=...` wins if
-/// set, otherwise the real terminal is queried. `None` if stderr isn't a
-/// terminal (or the terminal declines to report its size) and no override
-/// pins the column count down.
+/// set, otherwise the console is asked: stderr, or the one an embedder
+/// installed with [`install_terminal`]. `None` if it has no size (stderr isn't
+/// a terminal, say) and no override pins the column count down.
 pub fn stderr_cols<'v>(strand: &Strand<'v, '_>) -> Option<u16> {
-    let global = strand.state::<Tag>();
-    let ov = &global.terminal.console_override;
-    ov.cols
-        .or_else(|| ::console::Term::stderr().size_checked().map(|(_, c)| c))
+    strand.state::<Tag>().terminal.geometry().1
 }
 
 /// Sends the host console's output to `writer` in place of stderr.
 ///
 /// For an embedder with no stderr of its own, such as the browser playground.
-/// `can_style` says whether the writer renders ANSI styling. Call it after
+/// `can_style` says whether the writer renders ANSI styling, and `size` gives
+/// its current `(rows, cols)`, or `None` when it has no size. Call it after
 /// applying [`Shell`] and before running anything.
 pub fn install_terminal<'v>(
     builder: &mut Builder<'v>,
     writer: Pin<Box<dyn AsyncWrite>>,
     can_style: bool,
+    size: impl Fn() -> Option<(u16, u16)> + 'static,
 ) {
     let global = builder.state::<Tag>();
     *global
@@ -385,6 +384,7 @@ pub fn install_terminal<'v>(
         .try_lock()
         .expect("nothing runs while the VM is built") = writer;
     global.terminal.ansi.set(can_style);
+    *global.terminal.size.borrow_mut() = Box::new(size);
     console::install(builder, global);
 }
 

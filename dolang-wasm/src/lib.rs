@@ -210,7 +210,13 @@ async fn execute(source: String, host: Host, signal: AbortSignal) -> RunResult {
         dolang_ext_json::JsonExt.apply_vm(builder).unwrap();
         dolang_ext_yaml::YamlExt.apply_vm(builder).unwrap();
         // The shell's console is the page's.
-        dolang_ext_shell::install_terminal(builder, Box::pin(host::HostWriter::new(host)), true);
+        let size: Host = host.clone().unchecked_into();
+        dolang_ext_shell::install_terminal(
+            builder,
+            Box::pin(host::HostWriter::new(host)),
+            true,
+            move || size.geometry(),
+        );
         modules::configure(builder);
         builder
             .enter_with_slots(async move |strand, [mut out]| {
@@ -350,7 +356,7 @@ pub mod tests {
     /// A host whose `write` records decoded chunks synchronously.
     fn recording_host() -> Host {
         js(
-            "const chunks = []; const decoder = new TextDecoder(); return { chunks, write(data) { chunks.push(decoder.decode(data, { stream: true })); } };",
+            "const chunks = []; const decoder = new TextDecoder(); return { chunks, size: undefined, write(data) { chunks.push(decoder.decode(data, { stream: true })); }, geometry() { return this.size; } };",
         )
     }
 
@@ -524,6 +530,20 @@ term.console.write c b"d\n"
         let (result, _) = run_with("echo hang", &host, js("const c = new AbortController(); setTimeout(() => c.abort(), 50); return c.signal;")).await;
         assert!(result.canceled, "{:?}", result.error);
         assert_eq!(field(&host, "aborted"), JsValue::TRUE);
+    }
+
+    /// The console's size is the host's, for scripts and for the width
+    /// progress lines are fitted to.
+    #[wasm_bindgen_test]
+    async fn console_geometry_from_host() {
+        let source = "import term\nlet g = term.console.geometry()\n\"$(g.rows)x$(g.cols)\"";
+        let host = recording_host();
+        let (result, _) = run_with(source, &host, never_aborted()).await;
+        assert_eq!(result.result.as_deref(), Some("nilxnil"));
+        let size = js::<JsValue>("return { rows: 30, cols: 72 };");
+        Reflect::set(&host, &"size".into(), &size).unwrap();
+        let (result, _) = run_with(source, &host, never_aborted()).await;
+        assert_eq!(result.result.as_deref(), Some("30x72"));
     }
 
     /// `exit` ends a run with its status, neither a result nor an error.

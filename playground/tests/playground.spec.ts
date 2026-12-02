@@ -325,6 +325,53 @@ test('the archive, patch and progress extensions work in memory in Wasm', async 
   await expect(page.locator('#output')).toHaveText(/archives passed\n$/);
 });
 
+// How many rendered lines each line of `#output` takes
+async function wrappedLines(page: Page) {
+  return page.locator('#output').evaluate(output => {
+    const text = output.textContent ?? '';
+    const node = document.createTreeWalker(output, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    const lines: number[] = [];
+    let start = 0;
+    for (const line of text.split('\n').slice(0, -1)) {
+      // Each line's rectangles, joined across styled spans by their tops
+      const tops = new Set<number>();
+      let offset = 0;
+      node.currentNode = output;
+      for (let n = node.nextNode(); n; n = node.nextNode()) {
+        const len = n.textContent!.length;
+        const from = Math.max(start, offset), to = Math.min(start + line.length, offset + len);
+        if (from < to) {
+          range.setStart(n, from - offset);
+          range.setEnd(n, to - offset);
+          for (const rect of Array.from(range.getClientRects())) tops.add(Math.round(rect.top));
+        }
+        offset += len;
+      }
+      lines.push(tops.size);
+      start += line.length + 1;
+    }
+    return lines;
+  });
+}
+
+test("the console's geometry is the output pane's, so its lines fit", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/');
+  await source(page, 'import term\nlet g = term.console.geometry()\necho ("-".repeat g.cols)');
+  await run(page);
+  await expect(page.locator('#error')).toBeEmpty();
+  const wide = (await page.locator('#output').textContent())!.split('\n')[0].length;
+  expect(wide).toBeGreaterThan(40);
+  expect(await wrappedLines(page)).toEqual([1]);
+  // A narrower pane reports fewer columns to the next run
+  await page.setViewportSize({ width: 1300, height: 900 });
+  await run(page);
+  const narrow = (await page.locator('#output').textContent())!.split('\n')[0].length;
+  expect(narrow).toBeLessThan(wide);
+  expect(await wrappedLines(page)).toEqual([1]);
+});
+
 test('the bundled library modules import from bytecode in Wasm', async ({ page }) => {
   const text = readFileSync(new URL('./library.dol', import.meta.url), 'utf8');
   await source(page, text);
