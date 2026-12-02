@@ -3,7 +3,7 @@ use std::{ffi::CStr, os::fd::AsFd, path::Path};
 use std::fs::File;
 
 use crate::{
-    direct::{Direct, unix::UnixXattrTarget},
+    direct::{Direct, native::unix::UnixXattrTarget},
     error::{Error, ErrorKind, Result},
     security::{Acl, AclKind, Permission, PosixAce, PosixAcl, PosixAclQualifier},
 };

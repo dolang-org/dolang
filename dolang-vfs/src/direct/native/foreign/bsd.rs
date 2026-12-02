@@ -25,7 +25,7 @@ use tokio::io::{Interest, unix::AsyncFd};
 use uuid::Uuid;
 
 use crate::{
-    direct::unix::signal_to_raw,
+    direct::native::unix::signal_to_raw,
     error::{Error, Result},
     path,
     process::{ProcessExit, ProcessFamily, ProcessInfo, Signal, StartTime},
