@@ -1,0 +1,41 @@
+# title: Archives
+import compress io tar zip
+
+# Archives and compressed streams read and write any `Io`, so an `io.Cursor`
+# over a `BinBuf` keeps everything in memory.
+let report = "\n".join [for i = 0..200 => "row $i: ok"]
+
+echo "$(report.len) bytes of text compress to:"
+for format = [:GZIP:, :ZSTD:, :XZ:]
+  let buf = BinBuf()
+  compress.compress (io.Cursor buf) $format do |stream|
+    stream.write $report
+  echo "  $format: $(buf.len) bytes"
+
+# A zip archive records each entry's size before and after compression, and
+# the short note comes out larger.
+let files = $
+  "report.txt": $report
+  "notes.txt": "Nothing to see here.\n"
+let zipped = BinBuf()
+zip.open (io.Cursor zipped) w do |archive|
+  for name text = files
+    archive.open $name do |file| file.write $text
+
+echo "zip entries:"
+zip.open (io.Cursor zipped) do |archive|
+  for entry = archive.entries
+    echo "  $(entry.name): $(entry.size) -> $(entry.compressed_size) bytes"
+
+# A tarball has no index: reading walks its entries in order.
+let tarball = BinBuf()
+tar.write (io.Cursor tarball) compression: :ZSTD: do |archive|
+  for name text = files
+    archive.entry $name size: $text.len do |entry|
+      entry.write $text
+
+echo "tar entries:"
+tar.read (io.Cursor tarball) do |archive|
+  for entry = archive
+    let first ... = entry.read_all_str().split "\n"
+    echo "  $(entry.path), $(entry.size) bytes: $first"

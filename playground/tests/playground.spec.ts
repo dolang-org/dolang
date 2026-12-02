@@ -370,6 +370,15 @@ test("the console's geometry is the output pane's, so its lines fit", async ({ p
   const narrow = (await page.locator('#output').textContent())!.split('\n')[0].length;
   expect(narrow).toBeLessThan(wide);
   expect(await wrappedLines(page)).toEqual([1]);
+
+  // The Progress example's lines fit a desktop-sized pane
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await source(page, readFileSync(new URL('../src/examples/libraries/progress.dol', import.meta.url), 'utf8'));
+  await run(page);
+  await expect(page.locator('#error')).toBeEmpty();
+  const lines = await wrappedLines(page);
+  expect(lines.length).toBeGreaterThan(5);
+  expect(lines.every(n => n === 1)).toBe(true);
 });
 
 test('the bundled library modules import from bytecode in Wasm', async ({ page }) => {

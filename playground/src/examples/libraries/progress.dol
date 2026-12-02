@@ -1,0 +1,33 @@
+# title: Progress
+import compress io progress
+
+# Without a terminal to draw bars on, progress indicators log their changes.
+# An `interval:` of zero logs every update, rather than one every 5 seconds.
+def fetch()
+  progress.show total: 3 message: fetching do |indicator|
+    for name = ["core", "cli", "docs"]
+      indicator.update message: "fetching $name" delta: 1
+
+def package()
+  let archive = BinBuf()
+  let chunk = "a line of build output\n".repeat 64
+  progress.show total: (chunk.len * 4) units: :BYTES: message: compressing do |indicator|
+    compress.compress (io.Cursor archive) :ZSTD: do |stream|
+      for _ = 0..4
+        stream.write $chunk
+        indicator.delta $chunk.len
+  archive.len
+
+# Narrower columns fit the lines in the output panel. The annotation checks
+# the dictionary as a style, rather than as a dictionary of any `Sym` keys.
+let style @ progress.Style = $
+  message: {width: 22}
+  bar: {width: 8}
+  status: {width: 11}
+let results = progress.with interval: 0.0 :style do
+  progress.steps message: release
+    - name: fetch
+      do fetch()
+    - name: package
+      do package()
+echo "packaged into $(results[1]) bytes"

@@ -1,0 +1,32 @@
+# title: Diff and Patch
+import patch test
+
+let before = |
+  [server]
+  host = localhost
+  port = 8080
+  workers = 4
+let after = |
+  [server]
+  host = 0.0.0.0
+  port = 8080
+  workers = 8
+
+# A patch holds the change between two versions, and encodes as a unified diff.
+let change = patch.diff $before $after source: app.toml target: app.toml
+print (patch.encode change)
+
+# Applying it to the original gives the new version.
+test.assert_eq (change.apply before) $after
+
+# It also applies where its context still matches: here, below a new comment.
+let commented = "# managed by Do\n$before"
+echo "applied below a new comment:"
+print (change.apply commented)
+
+# A copy whose changed lines were edited separately doesn't match.
+let drifted = before.replace "workers = 4" "workers = 2"
+try
+  change.apply $drifted
+catch patch.ApplyError: e
+  echo "conflict: $e"
