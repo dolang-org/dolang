@@ -35,7 +35,8 @@ dolang-ext-uuid.workspace = true
 dolang-ext-xml.workspace = true
 dolang-ext-yaml.workspace = true
 dolang-ext-zip.workspace = true
-# The typelibs of the modules above, the core modules, and the `test` shim.
+# The typelibs of the modules above and the core modules, and the library
+# modules that need no real OS, such as `args` and `test`.
 dolang-shell-modules = { workspace = true, features = [
   "base64",
   "compress",

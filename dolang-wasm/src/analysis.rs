@@ -570,6 +570,17 @@ pub mod tests {
     }
 
     #[wasm_bindgen_test]
+    fn library_modules_check() {
+        let mut analyzed =
+            Analyzed::new(include_str!("../../playground/tests/library.dol").to_owned());
+        assert!(analyzed.diagnostics().is_empty());
+        let reported: Vec<_> = (analyzed.check().into_iter())
+            .map(|diag| diag.message)
+            .collect();
+        assert!(reported.is_empty(), "{reported:?}");
+    }
+
+    #[wasm_bindgen_test]
     fn empty_source_and_eof_diagnostic() {
         assert!(Analyzed::new(String::new()).tokens().is_empty());
         let result = Analyzed::new("let x =".to_owned());

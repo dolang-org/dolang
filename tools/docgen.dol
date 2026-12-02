@@ -254,13 +254,16 @@ pub def extract_doc_json spec
       spec.dolang -m compile extract --doc --fail warning --module $name $path stdout: (out_dir / "$name.json")
   out_dir
 
+# The `lib/` modules the playground bundles: those `dolang-shell-modules`'
+# build.rs selects without `!wasm`.
+let PLAYGROUND_LIBRARY = ["args", "test"]
+
 # The playground's hover docs (see playground/src/docs.ts), written to
-# `out_dir`: the doc projection of each stub module as `modules/<name>.json`,
-# with `test` from the playground's own stub, and `pages.json`, naming each
-# public module's classes that get their own docs/api page, for resolving
-# cross-references into the site. Pages are laid out from every module, as
-# for mkdocs, since a link can point anywhere on the site. The `lib/` modules
-# need the shell, which the playground lacks, so their docs aren't shipped.
+# `out_dir`: the doc projection of each module the playground bundles as
+# `modules/<name>.json`, and `pages.json`, naming each public module's classes
+# that get their own docs/api page, for resolving cross-references into the
+# site. Pages are laid out from every module, as for mkdocs, since a link can
+# point anywhere on the site.
 pub def extract_playground_docs spec out_dir
   let json_dir = extract_doc_json $spec
   let modules = $
@@ -279,15 +282,9 @@ pub def extract_playground_docs spec out_dir
   modules_dir.create_dir all: true
   (out_dir / "pages.json").write $json.encode(pages)
   let stub = Path "dolang-shell-modules/stub"
-  for path = stub.glob "**/*.dol"
-    let name = dol_module_name $path $stub
+  let bundled = [...stub.glob("**/*.dol").map(do |path| dol_module_name(path, stub)), ...PLAYGROUND_LIBRARY]
+  for name = bundled
     (modules_dir / "$name.json").write $json.encode(modules[name])
-  let test = (spec.target_dir / "playground-test-doc.json").absolute()
-  spec.dolang -m compile extract --doc --fail warning --module test
-    dolang-shell-modules/wasm/stub/test.dol
-    stdout: $test
-  let test_doc = json.decode(str(test.read()))["doc"]
-  (modules_dir / "test.json").write $json.encode(test_doc)
 
 # Regenerates every bundled library's typelib for the LSP build in the spec's
 # `typelibs` directory, when an input changes, and returns that directory.

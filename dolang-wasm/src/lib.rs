@@ -1,7 +1,7 @@
 mod analysis;
-mod asserts;
 mod host;
 mod hover;
+mod modules;
 mod typelibs;
 
 use dolang::{
@@ -211,7 +211,7 @@ async fn execute(source: String, host: Host, signal: AbortSignal) -> RunResult {
         dolang_ext_yaml::YamlExt.apply_vm(builder).unwrap();
         // The shell's console is the page's.
         dolang_ext_shell::install_terminal(builder, Box::pin(host::HostWriter::new(host)), true);
-        asserts::configure(builder);
+        modules::configure(builder);
         builder
             .enter_with_slots(async move |strand, [mut out]| {
                 let interrupt = strand.interrupt_token();
@@ -551,6 +551,13 @@ term.console.write c b"d\n"
         assert!(result.error.is_none(), "{:?}", result.error);
         // Progress's status lines come first.
         assert!(output.ends_with("archives passed\n"), "{output}");
+    }
+
+    #[wasm_bindgen_test]
+    async fn library_modules() {
+        let (result, output) = run_source(include_str!("../../playground/tests/library.dol")).await;
+        assert!(result.error.is_none(), "{:?}", result.error);
+        assert_eq!(output, "library passed\n");
     }
 
     #[wasm_bindgen_test]

@@ -1,0 +1,20 @@
+import args test
+
+let parsed = args.parse
+  args: ["--verbose", "-n", "3", "notes.txt"]
+  verbose:
+    kind: :FLAG:
+  count:
+    kind: :OPT:
+    short: n
+    default: "1"
+  file:
+    kind: :ARG:
+test.assert $parsed.verbose
+test.assert_eq $parsed.count "3"
+test.assert_eq $parsed.file "notes.txt"
+
+let failure = test.assert_throws $test.Assert do test.assert_eq 1 2
+test.assert_eq $failure.actual "1"
+echo "library passed"
+"library passed"

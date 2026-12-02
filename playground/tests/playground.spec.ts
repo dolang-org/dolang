@@ -325,6 +325,19 @@ test('the archive, patch and progress extensions work in memory in Wasm', async 
   await expect(page.locator('#output')).toHaveText(/archives passed\n$/);
 });
 
+test('the bundled library modules import from bytecode in Wasm', async ({ page }) => {
+  const text = readFileSync(new URL('./library.dol', import.meta.url), 'utf8');
+  await source(page, text);
+  await expect(page.locator('#problems')).toHaveAttribute('data-checked');
+  await expect(page.locator('#problems')).toBeEmpty();
+  const tip = await hoverAt(page, text.indexOf('args.parse') + 'args.'.length + 1);
+  await expect(tip.locator('pre').first()).toHaveText(/^# module args\s+def parse/);
+  await expect(tip).toContainText('Parses the arguments of one command.');
+  await run(page);
+  await expect(page.locator('#error')).toBeEmpty();
+  await expect(page.locator('#output')).toHaveText('library passed\n');
+});
+
 test('type errors are underlined and listed', async ({ page }) => {
   await source(page, '# é 😀\nlet x @ Int = "a"\necho $x');
   await expect(page.locator('#problems')).toHaveAttribute('data-checked');

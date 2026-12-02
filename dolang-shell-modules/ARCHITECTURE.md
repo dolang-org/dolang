@@ -5,7 +5,7 @@ every bundled module, native or not.
 
 - **Source ownership**: `lib/` contains the standard Do modules previously
   embedded by `dolang-shell`. `stub/` declares the native modules of `dolang`
-  and the extensions, and `wasm/stub/` the playground's `test` module.
+  and the extensions.
 - **Build-time compilation**: `build.rs` compiles `lib/` sources into bytecode
   and typelibs, and stubs into typelibs, and generates a public resource
   table. A table there selects sources by feature: each optional extension has
@@ -15,8 +15,10 @@ every bundled module, native or not.
   modules (`fs`, `proc`, `shell`, `sys` and the like) come with the `shell`
   feature, which both the native shell and the playground enable; `lib/`
   compiles under the shell's prelude. `zip` has a feature too, though the
-  native shell always links it. `lib/` and the shell's private `_shell` stub
-  are bundled unless `wasm` is enabled. The selected
+  native shell always links it. `args` and `test` are bundled wherever their
+  imports are, the playground included; the rest of `lib/`, which needs a real
+  OS, and the shell's private `_shell` stub are bundled unless `wasm` is
+  enabled. The selected
   modules are checked together, and each typelib is written from that check.
   The build fails if the check reports an error or warning, a bundled module
   imports one that isn't bundled, or two sources are the same module.

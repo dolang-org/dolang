@@ -52,6 +52,10 @@ const TABLE: &[Row] = &[
         when: &["shell", "zip"],
         sources: &["stub/zip"],
     },
+    Row {
+        when: &["shell"],
+        sources: &["lib/args"],
+    },
     // Only the native shell links these.
     Row {
         when: &["!wasm", "zip"],
@@ -61,7 +65,6 @@ const TABLE: &[Row] = &[
             "lib/_compile",
             "lib/_display",
             "lib/_script",
-            "lib/args",
             "lib/dodo",
             "lib/exec",
             "lib/xdg",
@@ -151,7 +154,7 @@ const TABLE: &[Row] = &[
         sources: &["lib/systemd"],
     },
     Row {
-        when: &["!wasm", "progress"],
+        when: &["shell", "json", "progress"],
         sources: &["lib/test"],
     },
     Row {
@@ -196,10 +199,6 @@ const TABLE: &[Row] = &[
         ],
         sources: &["lib/libvirt"],
     },
-    Row {
-        when: &["wasm"],
-        sources: &["wasm/stub/test"],
-    },
 ];
 
 fn enabled(feature: &str) -> bool {
@@ -240,7 +239,7 @@ fn main() {
     let manifest_dir = Path::new(&env::var_os("CARGO_MANIFEST_DIR").unwrap()).to_owned();
     let out_dir = env::var_os("OUT_DIR").unwrap();
     let under = |root: &'static str| move |path: &Path| selected(&Path::new(root).join(path));
-    let (lib, stub, wasm) = (under("lib"), under("stub"), under("wasm/stub"));
+    let (lib, stub) = (under("lib"), under("stub"));
 
     // `libvirt`'s guest script goes with it.
     println!("cargo::rustc-check-cfg=cfg(provision)");
@@ -274,13 +273,6 @@ fn main() {
                 configure: |_| {},
                 bytecode: false,
                 select: &stub,
-            },
-            Root {
-                dir: &manifest_dir.join("wasm/stub"),
-                virtual_root: "dolang-shell-modules/wasm/stub",
-                configure: |_| {},
-                bytecode: false,
-                select: &wasm,
             },
         ],
         out_dir: Path::new(&out_dir),
