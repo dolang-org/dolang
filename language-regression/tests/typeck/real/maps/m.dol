@@ -78,7 +78,7 @@ pub def positional mapping @ Mixed[{Int, Str}]
   let _check @ (Int, Str) = (first, second)
 
 pub def positional_map mapping @ Map[{Int, Str}] -> Int
-  # error: this does not satisfy `S @ {*(Value): Value}`
+  # error: this does not satisfy `S @ {**}`
   #   --> m.dol:LL:LL
   #    |
   # LL | pub def positional_map mapping @ Map[{Int, Str}] -> Int
@@ -88,7 +88,7 @@ pub def positional_map mapping @ Map[{Int, Str}] -> Int
 pub def record_mixed r @ Record[Int, name: Str]
   let _mixed @ MutMixed[{Int, name: Str}] = r
   let _map @ Map[{Int, name: Str}] = r
-# error: this does not satisfy `S @ {*(Value): Value}`
+# error: this does not satisfy `S @ {**}`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _map @ Map[{Int, name: Str}] = r

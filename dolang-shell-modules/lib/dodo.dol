@@ -48,7 +48,7 @@ pub @let Rule[C @ {...}] = $
 
 # A task's spec, with its parameters' types forgotten, so its keys can be
 # matched: a record with subcommands or a handler, or a dict without them
-@let AnySpec = (BaseRecord[...SpecKeys, *Value, *(Sym): Value] | BaseDict[{...SpecKeys, *(Sym): Value}])
+@let AnySpec = (BaseRecord[...SpecKeys, ...] | BaseDict[{...SpecKeys, *(Sym): Value}])
 
 # A task, with its parameters' types forgotten
 @let AnyRule = (AnySpec | BaseArray[Value] | Handler[{*(Sym): Value}] | Str)
@@ -220,7 +220,7 @@ do -> nil
       " " (highlight_arg arg)
     "\n"
   # Options pass through to whichever `proc.run` overload they select
-  let run = (proc.run !@ (((Str | fs.Path), *Value, **Value, <Iter[Value], >Sink[Str]) -> nil))
+  let run = (proc.run !@ (((Str | fs.Path), ..., <Iter[Value], >Sink[Str]) -> nil))
   run $prog ...args ...opts
 
 # Runs a dodo task from `dodo.dol` in the current directory,

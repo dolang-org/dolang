@@ -469,7 +469,7 @@ pub @let BodyOptions = $
   # [`lines`](http.Client.lines)
   ?lines: Iterable[Value]
   # Multipart form parts -- see [`multipart`](http.Client.multipart)
-  ?multipart: Iterable[Dict[{name: Str, *(Value): Value}]]
+  ?multipart: Iterable[Dict[{name: Str, **}]]
 
 # An HTTP client.
 #

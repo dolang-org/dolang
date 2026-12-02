@@ -679,7 +679,7 @@ pub @class MutMixed[S @ {...}]: Mixed[S] AssignMixed[S]
 # Reads dictionary-like entries, including multiple values for a key. Its items
 # are all keyed; a value that also has positional items is only a
 # [`Mixed`](std.Mixed).
-pub @class Map[S @ {*(Value): Value}]: Mixed[S]
+pub @class Map[S @ {**}]: Mixed[S]
   # The number of pairs, counting repeated keys separately.
   #[getter]
   pub def len self -> Int
@@ -718,7 +718,7 @@ pub @class Map[S @ {*(Value): Value}]: Mixed[S]
 # A [`fields`](std.fields) proxy, a [`Map`](std.Map) of the members in `S` that
 # sets those in `M`. A captured rest spreads and destructures the members left
 # over.
-pub @class FieldProxy[S @ {*(Value): Value}, M @ {*(Value): Value}]:
+pub @class FieldProxy[S @ {**}, M @ {**}]:
   Map[S] AssignMap[M] MixedRest[S]
 do
   # Returns a value that destructures the proxy by key.
@@ -728,11 +728,11 @@ do
 # Assigns dictionary-like entries, replacing every value of a key. It need not
 # support reading, adding or removing keys; a [`MutMap`](std.MutMap) also reads
 # them.
-pub @class AssignMap[S @ {*(Value): Value}]: AssignMixed[S]
+pub @class AssignMap[S @ {**}]: AssignMixed[S]
 
 
 # A [`Map`](std.Map) supporting assignment and removal.
-pub @class MutMap[S @ {*(Value): Value}]: Map[S] AssignMap[S] MutMixed[S]
+pub @class MutMap[S @ {**}]: Map[S] AssignMap[S] MutMixed[S]
 
 
 # An iterable sequence of `T`, which integers index, slices, spreads, and
@@ -2342,7 +2342,7 @@ pub class DataError: RuntimeError
 # reads a dict takes a `BaseDict`, so it accepts dicts with narrower items.
 #
 # `BaseDict` is `Dict` at runtime, so only a dict is a `BaseDict`.
-pub class BaseDict[S @ {*(Value): Value}]:
+pub class BaseDict[S @ {**}]:
   @Map[S] @Index[S] @Spread[S]
   Iterable[Entries[S]]
 do
@@ -2506,7 +2506,7 @@ do
 # - **`get`** and **`pop`** accept an `instance` parameter to access specific
 #   values by their position (0-indexed) among values for that key; negative
 #   instance indexes count from the end
-pub class Dict[S @ {*(Value): Value}]: BaseDict[S] @MutMap[S] @Assign[S]
+pub class Dict[S @ {**}]: BaseDict[S] @MutMap[S] @Assign[S]
   # Builds a dictionary by spreading one source, as `{...source}` does.
   #
   # A dictionary holds only keyed items, so a source with positional items,
