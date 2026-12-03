@@ -347,6 +347,16 @@ pub(super) fn open_handle(key: &str) -> Option<Arc<SyncHandle>> {
     HANDLES.with_borrow(|handles| handles.get(key).and_then(Weak::upgrade))
 }
 
+/// Whether a file at the path `key`, or anywhere below it, is open.
+pub(super) fn open_within(key: &str) -> bool {
+    let prefix = format!("{}/", key.trim_end_matches('/'));
+    HANDLES.with_borrow(|handles| {
+        handles.iter().any(|(path, handle)| {
+            (path == key || path.starts_with(&prefix)) && handle.strong_count() > 0
+        })
+    })
+}
+
 /// Opens the file's sync access handle, or shares the one already open.
 pub(super) async fn sync_handle(
     key: String,

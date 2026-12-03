@@ -11,10 +11,11 @@
 //! at a time, so every open of a path shares one, closed with the last.
 //!
 //! Directory listing, creation and removal, globbing, metadata, copying, and
-//! renaming files are supported too. Where the browser lacks `move()`, a
-//! rename copies the file and then removes it. Everything else, including
-//! processes, links, xattrs, streams, ACLs, security descriptors, locks and
-//! renaming directories, fails with [`ErrorKind::Unsupported`].
+//! renaming are supported too. `move()` renames only files, so a directory,
+//! or a file where the browser lacks `move()`, is copied and then removed,
+//! which isn't atomic. Everything else, including processes, links, xattrs,
+//! streams, ACLs, security descriptors and locks, fails with
+//! [`ErrorKind::Unsupported`].
 
 mod local;
 mod opfs;
@@ -167,6 +168,98 @@ async fn copy_file(from: &[String], to: &[String]) -> Result<()> {
         }
     }
     destination.access.flush().map_err(js_error)
+}
+
+/// Copies the entries a walk of `from` listed into the directory `to`, which
+/// exists.
+async fn copy_tree(
+    from: &[String],
+    to: &[String],
+    entries: Vec<(std::path::PathBuf, FileType)>,
+) -> Result<()> {
+    let join = |names: &[String], relative: &std::path::Path| {
+        let mut names = names.to_vec();
+        names.extend(
+            relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned()),
+        );
+        names
+    };
+    for (relative, file_type) in entries {
+        if relative.as_os_str().is_empty() {
+            continue;
+        }
+        let target = join(to, &relative);
+        if file_type == FileType::Dir {
+            opfs::dir(&target, true).await?;
+        } else {
+            copy_file(&join(from, &relative), &target).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Renames a directory by copying it and then removing it, since `move()`
+/// works only on files. What a failed copy made is removed again.
+async fn rename_dir(from: &[String], to: &[String], replace: bool) -> Result<()> {
+    if from == to {
+        return Ok(());
+    }
+    if to.starts_with(from) {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "cannot move a directory into itself",
+        ));
+    }
+    if opfs::open_within(&opfs::key(from)) {
+        return Err(Error::new(
+            ErrorKind::ResourceBusy,
+            "a file in the directory is open",
+        ));
+    }
+    let existed = match opfs::entry(to).await {
+        Ok(Entry::File(_)) => {
+            return Err(Error::new(ErrorKind::NotADirectory, "not a directory"));
+        }
+        Ok(Entry::Dir(_)) if !replace => {
+            return Err(Error::new(ErrorKind::AlreadyExists, "file exists"));
+        }
+        Ok(Entry::Dir(dir)) => {
+            if !opfs::list(&dir).await?.is_empty() {
+                return Err(Error::new(
+                    ErrorKind::DirectoryNotEmpty,
+                    "directory not empty",
+                ));
+            }
+            true
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            let (parent, _) = opfs::split(to)?;
+            opfs::dir(parent, false).await?;
+            opfs::dir(to, true).await?;
+            false
+        }
+        Err(error) => return Err(error),
+    };
+    let copied = match opfs::walk(from, None).await {
+        Ok(entries) => copy_tree(from, to, entries).await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = copied {
+        // Best effort: the copy's error is the one to report.
+        let _ = opfs::remove(to, true).await;
+        if existed {
+            let _ = opfs::dir(to, true).await;
+        }
+        return Err(error);
+    }
+    opfs::remove(from, true).await.map_err(|error| {
+        Error::new(
+            error.kind(),
+            format!("copied to the destination, but could not remove the source: {error}"),
+        )
+    })
 }
 
 /// Builds metadata for an entry, from a modification time in milliseconds
@@ -802,27 +895,7 @@ impl Direct {
         // copies what was there.
         let entries = opfs::walk(&from_names, None).await?;
         self.create_dir(to, false).await?;
-        let join = |names: &[String], relative: &std::path::Path| {
-            let mut names = names.to_vec();
-            names.extend(
-                relative
-                    .components()
-                    .map(|part| part.as_os_str().to_string_lossy().into_owned()),
-            );
-            names
-        };
-        for (relative, file_type) in entries {
-            if relative.as_os_str().is_empty() {
-                continue;
-            }
-            let to = join(&to_names, &relative);
-            if file_type == FileType::Dir {
-                opfs::dir(&to, true).await?;
-            } else {
-                copy_file(&join(&from_names, &relative), &to).await?;
-            }
-        }
-        Ok(())
+        copy_tree(&from_names, &to_names, entries).await
     }
 
     pub(crate) async fn create_dir(&self, path: path::Path<'_>, all: bool) -> Result<()> {
@@ -955,14 +1028,21 @@ impl Direct {
         }
     }
 
-    /// Moves a file, as [`rename`](Self::rename) with `replace`.
+    /// Moves a file, or with `all` a directory, as [`rename`](Self::rename)
+    /// with `replace`.
     pub(crate) async fn move_(
         &self,
         from: path::Path<'_>,
         to: path::Path<'_>,
-        _all: bool,
+        all: bool,
         _stop: Stop,
     ) -> Result<()> {
+        if !all && let Entry::Dir(_) = opfs::entry(&opfs::names(from)).await? {
+            return Err(Error::new(
+                ErrorKind::IsADirectory,
+                "directory operations require all: true",
+            ));
+        }
         self.rename(from, to, true).await
     }
 
@@ -1059,8 +1139,10 @@ impl Direct {
         unsupported()
     }
 
-    /// Renames a file. Directories can't be renamed, and neither can a file
-    /// that is open, or replaced by one, since its handle locks it.
+    /// Renames a file or a directory. A directory is copied and then
+    /// removed, so the rename isn't atomic. Neither a file that is open, nor
+    /// a directory holding one, can be renamed, since the file's handle
+    /// locks it.
     pub(crate) async fn rename(
         &self,
         from: path::Path<'_>,
@@ -1069,8 +1151,9 @@ impl Direct {
     ) -> Result<()> {
         let from = opfs::names(from);
         let to = opfs::names(to);
-        let Entry::File(file) = opfs::entry(&from).await? else {
-            return unsupported();
+        let file = match opfs::entry(&from).await? {
+            Entry::File(file) => file,
+            Entry::Dir(_) => return rename_dir(&from, &to, replace).await,
         };
         if from == to {
             return Ok(());

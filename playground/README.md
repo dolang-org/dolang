@@ -11,7 +11,8 @@ Included extensions: `base64`, `compile`, `compress`, `digest`, `glob`, `http`,
 `proc`, `shell`, `sys` and the like), `tar`, `term`, `time`, `toml`, `url`,
 `uuid`, `xml`, `yaml`, and `zip`. `fs` keeps files in the browser's origin
 private file system, which persists across runs and reloads; it has no links,
-ownership or attributes, and can't rename directories. Patch paths are strings
+ownership or attributes, and renames a directory by copying it and then
+removing it, which isn't atomic. Patch paths are strings
 on Wasm. Randomness uses the browser's crypto API, and timers use the host's
 `setTimeout`. HTTP requests use the browser's `fetch`, so cross-origin requests
 need CORS and request bodies are buffered. Dynamic modules can be supplied as
@@ -52,8 +53,9 @@ not.
 The Files tab shows the origin private file system as a tree, on the main
 thread with the asynchronous OPFS API. It uploads files, from a file picker or
 dropped from the desktop, downloads them, creates folders, deletes entries, and
-moves them by dragging or from the keyboard. Moving a directory needs
-`FileSystemHandle.move()`; without it, a file is copied and then removed. The
+moves them by dragging or from the keyboard. A file moves with
+`FileSystemHandle.move()` where the browser has it; a directory, and a file
+without it, is copied and then removed. The
 tree is [`@headless-tree/core`](https://headless-tree.lukasbach.com/), which
 keeps its state, keyboard navigation and ARIA attributes, bound to the DOM by
 `src/tree.ts` in place of its React binding. Nothing reports changes to the

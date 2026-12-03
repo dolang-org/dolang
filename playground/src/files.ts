@@ -97,14 +97,14 @@ export function files(elements: FilesElements): Files {
           const selected = tree.getSelectedItems();
           const items = selected.includes(focusedItem) ? selected : [...selected, focusedItem];
           tree.startKeyboardDrag(items);
-          if (!running && !tree.getState().dnd?.dragTarget && items.every(item => opfs.canMove(item.getItemData().kind))) {
+          if (!running && !tree.getState().dnd?.dragTarget) {
             tree.applySubStateUpdate('dnd', { draggedItems: items, dragTarget: { item: focusedItem } });
             tree.applySubStateUpdate('assistiveDndState', AssistiveDndState.Started);
           }
         },
       },
     },
-    canDrag: items => !running && items.every(item => opfs.canMove(item.getItemData().kind)),
+    canDrag: items => !running,
     canDrop: (items, target) => !running && target.item.isFolder()
       && items.every(item => opfs.split(item.getId())[0] !== target.item.getId()),
     canDragForeignDragObjectOver: dataTransfer => !running && dataTransfer.types.includes('Files'),

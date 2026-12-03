@@ -153,6 +153,43 @@ test('dragging an entry onto a folder moves it', async ({ page }) => {
   expect(await contents(page, '/m.txt')).toBeNull();
 });
 
+test('dragging a folder onto another moves it with its contents', async ({ page }) => {
+  await seed(page, { '/dest': null, '/src/inner/x.txt': 'inside' });
+  await openFiles(page);
+  await item(page, 'src').dragTo(item(page, 'dest'));
+  // Both show while the folder is copied and not yet removed.
+  await expect(page.locator('[data-path="/src"]')).toHaveCount(0);
+  await expect(page.locator('[data-path="/dest/src"]')).toHaveAttribute('aria-level', '2');
+  expect(await contents(page, '/dest/src/inner/x.txt')).toBe('inside');
+  expect(await contents(page, '/src/inner/x.txt')).toBeNull();
+});
+
+test('a folder holding a locked file stays where it is', async ({ page }) => {
+  await seed(page, { '/dest': null, '/src/locked.txt': 'locked' });
+  await page.evaluate(() => new Promise<void>(resolve => {
+    const code = `(async () => {
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle('src');
+      const file = await dir.getFileHandle('locked.txt');
+      self.handle = await file.createSyncAccessHandle();
+      postMessage('locked');
+    })();`;
+    const worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+    (window as { locker?: Worker }).locker = worker;
+    worker.onmessage = () => resolve();
+  }));
+  await openFiles(page);
+  await item(page, 'src').dragTo(item(page, 'dest'));
+  await expect(page.locator('#files-error')).toHaveText('locked.txt is open in a running script.');
+  await page.evaluate(() => (window as { locker?: Worker }).locker?.terminate());
+  expect(await contents(page, '/src/locked.txt')).toBe('locked');
+  expect(await page.evaluate(async () => {
+    const dest = await (await navigator.storage.getDirectory()).getDirectoryHandle('dest');
+    for await (const _ of (dest as unknown as { values(): AsyncIterable<unknown> }).values()) return false;
+    return true;
+  })).toBe(true);
+});
+
 test('the Files tab is read-only while a script runs', async ({ page }) => {
   await seed(page, { '/kept.txt': 'kept' });
   await source(page, 'import time\ntime.sleep 1000\n');
@@ -223,6 +260,22 @@ test('an entry moves from the keyboard, announced as it goes', async ({ page }) 
   await page.keyboard.press('Enter');
   await expect(item(page, 'm.txt')).toHaveAttribute('aria-level', '2');
   expect(await contents(page, '/dest/m.txt')).toBe('moving');
+});
+
+test('a folder moves from the keyboard', async ({ page }) => {
+  await seed(page, { '/dest': null, '/src/inner/x.txt': 'inside' });
+  await openFiles(page);
+  await item(page, 'src').click();
+  await page.keyboard.press('Control+Shift+KeyD');
+  await expect(page.locator('#files-status')).toContainText('Moving /src');
+  await page.keyboard.press('ArrowUp');
+  await expect(page.locator('#files-status')).toContainText('into /dest');
+  await page.keyboard.press('Enter');
+  // Both show while the folder is copied and not yet removed.
+  await expect(page.locator('[data-path="/src"]')).toHaveCount(0);
+  await expect(page.locator('[data-path="/dest/src"]')).toHaveAttribute('aria-level', '2');
+  expect(await contents(page, '/dest/src/inner/x.txt')).toBe('inside');
+  expect(await contents(page, '/src/inner/x.txt')).toBeNull();
 });
 
 test('the Files example keeps its files from one run to the next', async ({ page }) => {

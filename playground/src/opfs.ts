@@ -103,24 +103,61 @@ export async function remove(path: string) {
   await (await dirHandle(parent)).removeEntry(name, { recursive: true });
 }
 
-/** Whether the entry at `path` can be moved: a directory only with `move()` */
-export const canMove = (kind: Entry['kind']) =>
-  kind === 'file' || typeof (FileSystemHandle.prototype as Movable).move === 'function';
+// Fails if a file in the directory at `path` is open in a running script,
+// which `getFile()` doesn't notice: a writable it starts and abandons does.
+async function checkUnlocked(dir: FileSystemDirectoryHandle, path: string) {
+  for await (const handle of (dir as Listable).values()) {
+    const inner = join(path, handle.name);
+    if (handle instanceof FileSystemFileHandle) {
+      try {
+        await (await handle.createWritable()).abort();
+      } catch (error) {
+        throw new Error(describe(error, inner));
+      }
+    } else {
+      await checkUnlocked(handle as FileSystemDirectoryHandle, inner);
+    }
+  }
+}
 
-/** Moves the entry at `path` into the directory at `to`, keeping its name */
+// Copies the directory `source` into `parent` as `name`, with its contents.
+async function copyDir(source: FileSystemDirectoryHandle, parent: FileSystemDirectoryHandle, name: string) {
+  const dir = await parent.getDirectoryHandle(name, { create: true });
+  for await (const handle of (source as Listable).values()) {
+    if (handle instanceof FileSystemFileHandle) await writeFile(dir, handle.name, await handle.getFile());
+    else await copyDir(handle as FileSystemDirectoryHandle, dir, handle.name);
+  }
+}
+
+/**
+ * Moves the entry at `path` into the directory at `to`, keeping its name. A
+ * file moves with `move()` where the browser has it. A directory, which
+ * `move()` can't move, and a file without it, is copied and then removed. A
+ * directory holding a locked file isn't copied, and one copied only in part
+ * is removed again.
+ */
 export async function move(path: string, to: string) {
   const [parent, name] = split(path);
   if (parent === to) return;
   if (within(to, path)) throw new DOMException(`can't move ${name} into itself`, 'InvalidModificationError');
   const handle = await entryHandle(path) as Movable;
   const destination = await dirHandle(to);
-  if (handle.move) {
-    await handle.move(destination, name);
-  } else if (handle instanceof FileSystemFileHandle) {
-    await writeFile(destination, name, await handle.getFile());
-    await remove(path);
+  if (handle.kind === 'file') {
+    if (handle.move) return handle.move(destination, name);
+    await writeFile(destination, name, await (handle as FileSystemFileHandle).getFile());
   } else {
-    throw new DOMException("this browser can't move directories", 'NotSupportedError');
+    await checkUnlocked(handle as FileSystemDirectoryHandle, path);
+    try {
+      await copyDir(handle as FileSystemDirectoryHandle, destination, name);
+    } catch (error) {
+      await destination.removeEntry(name, { recursive: true }).catch(() => undefined);
+      throw error;
+    }
+  }
+  try {
+    await remove(path);
+  } catch (error) {
+    throw new Error(`${name} was copied, but couldn't be removed: ${describe(error, path)}`);
   }
 }
 

@@ -115,6 +115,37 @@ let expected = ["a.txt", "copy.txt", "long.txt", "open.txt", "sub", "sub/b.txt",
 assert_eq $inner [for name = expected => "$c/inner/$name"]
 assert_eq (fs.read_str "$c/inner/sub/b.txt") "beta"
 
+# Renaming directories
+let r = fs.Path "$root/r"
+fs.create_dir $r/src/deep all: true
+(r / "src/x.txt").write "ex"
+(r / "src/deep/y.txt").write "why"
+fs.rename $r/src $r/dst
+assert $!(fs.exists "$r/src")
+assert_eq (fs.read_str "$r/dst/x.txt") "ex"
+assert_eq (fs.read_str "$r/dst/deep/y.txt") "why"
+fs.rename $r/dst $r/dst
+assert_eq (fs.read_str "$r/dst/x.txt") "ex"
+(r / "file.txt").write "file"
+fs.create_dir $r/full/inside all: true
+fs.create_dir $r/empty
+assert_throws $sys.NotADirectoryError do fs.rename $r/dst $r/file.txt
+assert_throws $sys.AlreadyExistsError do fs.rename $r/dst $r/empty replace: false
+assert_throws $sys.DirectoryNotEmptyError do fs.rename $r/dst $r/full
+assert_throws $sys.InvalidInputError do fs.rename $r/dst $r/dst/sub
+assert_throws $sys.NotFoundError do fs.rename $r/dst $r/missing/dst
+fs.rename $r/dst $r/empty
+assert_eq (fs.read_str "$r/empty/deep/y.txt") "why"
+fs.rename $r/empty $r/dst
+# A directory holding an open file stays where it is.
+fs.open $r/dst/x.txt do |_|
+  assert_throws $sys.ResourceBusyError do fs.rename $r/dst $r/busy
+assert $!(fs.exists "$r/busy")
+assert_eq (fs.read_str "$r/dst/x.txt") "ex"
+assert_throws $sys.IsADirectoryError do fs.move $r/dst $r/moved
+fs.move $r/dst $r/moved all: true
+assert_eq (fs.read_str "$r/moved/deep/y.txt") "why"
+
 # Removing
 assert_throws $sys.NotFoundError do fs.read $root/missing
 assert_throws $sys.IsADirectoryError do fs.remove $root/a/b
