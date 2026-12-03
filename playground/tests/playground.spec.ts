@@ -691,6 +691,21 @@ test('choosing an example asks before replacing edits', async ({ page }) => {
   expect(dialogs).toHaveLength(2);
 });
 
+test('the source is named for the example last loaded, without its order prefix', async ({ page }) => {
+  page.on('dialog', dialog => dialog.accept());
+  const name = page.locator('#source-name');
+  await expect(name).toHaveText('hello.dol');
+  await page.locator('#example').selectOption('Checksums');
+  await expect(name).toHaveText('checksums.dol');
+  // Edits keep the name
+  await source(page, 'echo edited');
+  await expect(name).toHaveText('checksums.dol');
+  await page.locator('#example').selectOption('Classes');
+  await expect(name).toHaveText('classes.dol');
+  await page.locator('#example').selectOption('Blank');
+  await expect(name).toHaveText('playground.dol');
+});
+
 test('a draft survives a reload, and a shared link wins over it without replacing it', async ({ page }) => {
   await source(page, 'echo shared');
   await page.getByRole('button', { name: 'Share link' }).click();
