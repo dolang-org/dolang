@@ -30,8 +30,18 @@ const host = (id: number): Host => ({
   geometry: () => geometry,
 });
 
+// Empties `/tmp` of what an earlier worker's runs left there. A missing
+// `/tmp`, or a file another tab's run holds open, is no error.
+async function clearTemp() {
+  try {
+    await (await navigator.storage.getDirectory()).removeEntry('tmp', { recursive: true });
+  } catch {
+    // Nothing to clear, or nothing that can be
+  }
+}
+
 // Serialize runs even when one yields to the browser executor.
-let pending = init({ module_or_path: wasmUrl }).then(() => reply({ type: 'ready' }));
+let pending = init({ module_or_path: wasmUrl }).then(clearTemp).then(() => reply({ type: 'ready' }));
 pending.catch(error => reply({ type: 'failure', message: String(error) }));
 self.onmessage = (event: MessageEvent<RunRequest>) => {
   const request = event.data;

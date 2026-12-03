@@ -6,15 +6,22 @@ one fresh VM per run. Compiler byte offsets are converted to UTF-16 in Rust.
 Token classification is a local adaptation of the LSP mapping, without an
 additional grammar.
 
-Included extensions: `base64`, `compile`, `compress`, `digest`, `glob`,
-`http`, `json`, `load`, `patch`, `progress`, `rand`, `regex`, the shell's
-modules (`fs`, `proc`, `shell`, `sys` and the like), `tar`, `term`, `time`,
-`toml`, `url`, `uuid`, `xml`, `yaml`, and `zip`. Glob
-matching has no filesystem traversal; patch paths are strings on Wasm.
-Randomness uses the browser's crypto API, and timers use the host's
-`setTimeout`. HTTP requests use the browser's `fetch`, so cross-origin requests
-need CORS and request bodies are buffered. Dynamic modules can be supplied as
-source strings through `compile` and `load`.
+Included extensions: `base64`, `compile`, `compress`, `digest`, `glob`, `http`,
+`json`, `load`, `patch`, `progress`, `rand`, `regex`, the shell's modules (`fs`,
+`proc`, `shell`, `sys` and the like), `tar`, `term`, `time`, `toml`, `url`,
+`uuid`, `xml`, `yaml`, and `zip`. `fs` keeps files in the browser's origin
+private file system, which persists across runs and reloads; it has no links,
+ownership or attributes, so `fs.metadata` and `fs.entries` give the base
+`fs.Metadata` and `fs.DirEntry`, and renames a directory by copying it and then
+removing it, which isn't atomic. The home and data directories are the root;
+`fs.temp_dir()` is `/tmp`, which the run worker empties when it starts, on load
+and when it is replaced, and `fs.cache_dir()` is `/cache`. `fs.fs_metadata`
+reports the origin's quota and usage from `navigator.storage.estimate()`, the
+same for every path. `sys.os_info()` reports `:WEB:` as both the OS and its
+family. Patch paths are strings on Wasm. Randomness uses the browser's crypto
+API, and timers use the host's `setTimeout`. HTTP requests use the browser's
+`fetch`, so cross-origin requests need CORS and request bodies are buffered.
+Dynamic modules can be supplied as source strings through `compile` and `load`.
 
 The library modules that need no real OS, `args` and `test`, run from their
 bundled bytecode, so documentation examples that use `test`'s assertions run
@@ -47,6 +54,21 @@ the panel. The page renders SGR
 styling with [ansi_up](https://github.com/drudru/ansi_up): colors, bold, dim,
 italic, and underline are shown; blink, reverse, hidden, and strikethrough are
 not.
+
+The Files tab shows the origin private file system as a tree, on the main
+thread with the asynchronous OPFS API. It uploads files, from a file picker or
+dropped from the desktop, downloads them, creates folders, deletes entries, and
+moves them by dragging or from the keyboard. A file moves with
+`FileSystemHandle.move()` where the browser has it; a directory, and a file
+without it, is copied and then removed. The
+tree is [`@headless-tree/core`](https://headless-tree.lukasbach.com/), which
+keeps its state, keyboard navigation and ARIA attributes, bound to the DOM by
+`src/tree.ts` in place of its React binding. Nothing reports changes to the
+file system, so the tab lists it again when it is shown, after each run, after
+its own operations, and from its Refresh button. A running script's open files
+are locked, so the tab only reads while a run is in progress; the worker closes
+them when the run ends. The examples that write files keep them under
+`/examples/`, in a directory of their own.
 
 ## Build
 

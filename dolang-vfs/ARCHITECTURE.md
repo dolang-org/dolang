@@ -11,8 +11,13 @@ It has two backends:
 The direct backend has two implementations, chosen at build time.
 `direct/native` serves Unix and Windows. `direct/web` serves
 `wasm32-unknown-unknown`, which `build.rs` marks with `cfg(web)`. The web
-backend only describes the target, as OS `Web` and architecture `Wasm32`;
-every other operation returns `Unsupported`. The web build has no RPC: the
+backend describes the target as OS `Web` and architecture `Wasm32`, and keeps
+files in the origin private file system (OPFS), from a dedicated worker. Open
+files use sync access handles, so their operations finish at once; one handle
+per path is shared by every open of it, since a file takes one at a time.
+Directory listing, creation and removal, metadata and renaming files work
+too. Every other operation returns `Unsupported`, as does every operation
+outside a worker, such as in Node. The web build has no RPC: the
 server, the protocol and extension dispatch are compiled out. The client is
 replaced by uninhabited stand-ins in `client/stub.rs`, so the dispatch sites
 compile unchanged.

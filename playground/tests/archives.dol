@@ -2,12 +2,16 @@ import test:
   - assert
   - assert_eq
 
-import compress io patch progress tar zip
+import compress io patch progress sys tar zip
 
-def unsupported f
+# A missing file fails cleanly: not found in a browser, and unsupported where
+# there is no file system, as in Node.
+def missing f
   try
     f()
     false
+  catch sys.NotFoundError: _
+    true
   catch std.UnsupportedError: _
     true
 
@@ -47,8 +51,8 @@ let done = progress.with do
     indicator.position
 assert_eq $done 3
 
-assert (unsupported do compress.decompress "/missing.gz")
-assert (unsupported do tar.read "/missing.tar" (do |_| nil))
-assert (unsupported do zip.open "/missing.zip")
+assert (missing do compress.decompress "/missing.gz")
+assert (missing do tar.read "/missing.tar" (do |_| nil))
+assert (missing do zip.open "/missing.zip")
 echo "archives passed"
 "archives passed"

@@ -11,6 +11,7 @@ use dolang_vfs::path as vfs_path;
 use dolang_vfs::{
     directory::{DirEntry as VfsDirEntry, ReadDir},
     metadata::FileType,
+    target::OperatingSystemFamily,
 };
 
 use crate::error::ErrorExt as ShellErrorExt;
@@ -50,18 +51,27 @@ pub(crate) fn create_dir_entry<'v, 's>(
         ino: entry.ino(),
         reparse_tag: entry.reparse_tag(),
     };
-    if annex.ino.is_some() {
-        global
-            .types
-            .unix_dir_entry
-            .create_with_annex(strand, DirEntry::<FS_UNIX>, annex, out);
-    } else {
-        global.types.windows_dir_entry.create_with_annex(
-            strand,
-            DirEntry::<FS_WINDOWS>,
-            annex,
-            out,
-        );
+    match entry.family() {
+        OperatingSystemFamily::Unix => {
+            global
+                .types
+                .unix_dir_entry
+                .create_with_annex(strand, DirEntry::<FS_UNIX>, annex, out);
+        }
+        OperatingSystemFamily::Windows => {
+            global.types.windows_dir_entry.create_with_annex(
+                strand,
+                DirEntry::<FS_WINDOWS>,
+                annex,
+                out,
+            );
+        }
+        OperatingSystemFamily::Web => {
+            global
+                .types
+                .dir_entry
+                .create_with_annex(strand, DirEntry, annex, out);
+        }
     }
     Ok(())
 }
@@ -167,6 +177,11 @@ pub(crate) fn path_with_entry<'v, 's>(
         }));
     }
     if let Some(entry) = global.types.windows_dir_entry.cast(entry) {
+        return Ok(with_instance!(strand, entry, |entry| {
+            path.join(entry.annex().name.as_str())
+        }));
+    }
+    if let Some(entry) = global.types.dir_entry.cast(entry) {
         return Ok(with_instance!(strand, entry, |entry| {
             path.join(entry.annex().name.as_str())
         }));

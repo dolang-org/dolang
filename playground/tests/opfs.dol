@@ -1,0 +1,207 @@
+import fs sys
+import fs.unix: unix
+import test:
+  - assert
+  - assert_eq
+  - assert_throws
+
+let root = "/opfs-test"
+let notes = "$root/a/notes.txt"
+
+# Each run starts from an empty directory.
+fs.remove $root all: true ignore: true
+fs.create_dir $root/a/b all: true
+assert (fs.exists "$root/a/b")
+
+# Writing, reading, appending and truncating
+fs.write $notes "hello"
+fs.append $notes ", world"
+assert_eq (fs.read_str notes) "hello, world"
+assert_eq $(fs.metadata notes).size 12
+fs.set_size $notes 5
+assert_eq (fs.read_str notes) "hello"
+
+# Seeking and positional I/O
+fs.open $notes r+ do |file|
+  file.seek end: 0
+  file.write "!"
+  file.seek start: 1
+  assert_eq $file.read(2) b"el"
+  assert_eq $file.read(1, offset: 0) b"h"
+  assert_eq $file.tell() 3
+assert_eq (fs.read_str notes) "hello!"
+
+# Two opens of one file share its handle, each with its own position.
+fs.open $notes do |first|
+  fs.open $notes do |second|
+    assert_eq $first.read(2) b"he"
+    assert_eq $second.read(3) b"hel"
+    assert_eq $first.read(1) b"l"
+
+# Exclusive creation
+fs.open $root/a/new.txt x do |file| file.write "new"
+assert_throws $sys.AlreadyExistsError do fs.open $root/a/new.txt x
+assert_throws $sys.AlreadyExistsError do fs.create_dir $root/a
+
+# Listing
+let listed = [for entry = fs.entries("$root/a") => (entry.name, entry.type)]
+listed.sort key: (do |pair| pair[0])
+assert_eq $listed [("b", :DIR:), ("new.txt", :FILE:), ("notes.txt", :FILE:)]
+
+# Renaming
+fs.rename $root/a/new.txt $root/a/b/moved.txt
+assert $!(fs.exists "$root/a/new.txt")
+assert_eq (fs.read_str "$root/a/b/moved.txt") "new"
+assert_throws $sys.AlreadyExistsError do
+  fs.rename $notes $root/a/b/moved.txt replace: false
+
+# Globbing
+let g = fs.Path "$root/g"
+fs.create_dir $g/sub/deep all: true
+for name = ["a.txt", "b.md", "sub/c.txt", "sub/deep/d.txt"]
+  (g / name).write $name
+def matches pattern ...opts
+  [for path = g.glob(pattern, ...opts) => str path]
+assert_eq (matches "*.txt") ["$g/a.txt"]
+assert_eq (matches "**/*.txt") ["$g/a.txt", "$g/sub/c.txt", "$g/sub/deep/d.txt"]
+assert_eq (matches "**/*.txt" max_depth: 2) ["$g/a.txt", "$g/sub/c.txt"]
+# The literal prefix counts toward `max_depth`.
+assert_eq (matches "sub/**/*.txt" max_depth: 2) ["$g/sub/c.txt"]
+assert_eq (matches "*" stop: :CROSS: follow: true) ["$g/a.txt", "$g/b.md", "$g/sub"]
+# `**` matches the directory searched, as `*` doesn't.
+assert_eq (matches "**" max_depth: 1) [str(g), "$g/a.txt", "$g/b.md", "$g/sub"]
+assert_eq (matches "sub/**" max_depth: 2) ["$g/sub", "$g/sub/c.txt", "$g/sub/deep"]
+assert_eq (matches "sub/c.txt") ["$g/sub/c.txt"]
+assert_eq (matches "sub/missing.txt") []
+assert_throws $sys.NotFoundError do matches "missing/*"
+# A relative pattern is taken from the root, the working directory.
+assert_eq [for path = fs.glob("opfs-test/g/*.md") => str path] ["opfs-test/g/b.md"]
+
+# Copying
+let c = fs.Path "$root/c"
+fs.create_dir $c/sub all: true
+(c / "a.txt").write "alpha"
+(c / "sub/b.txt").write "beta"
+(c / "long.txt").write "a much longer file"
+fs.copy $c/a.txt $c/copy.txt
+assert_eq (fs.read_str "$c/copy.txt") "alpha"
+# An existing destination is truncated.
+fs.copy $c/a.txt $c/long.txt
+assert_eq (fs.read_str "$c/long.txt") "alpha"
+# More than one chunk of 2 MiB
+let big = "$("x".repeat(3 * 1024 * 1024))end"
+fs.write $c/big.txt $big
+fs.copy $c/big.txt $c/big-copy.txt
+assert_eq (fs.read_str "$c/big-copy.txt") $big
+fs.remove $c/big.txt
+fs.remove $c/big-copy.txt
+# A file the run has open copies through its handle.
+fs.open $c/a.txt r+ do |file|
+  file.seek end: 0
+  file.write "!"
+  file.flush()
+  fs.copy $c/a.txt $c/open.txt
+  assert_eq (fs.read_str "$c/open.txt") "alpha!"
+assert_throws $sys.IsADirectoryError do fs.copy $c/a.txt $c/sub
+assert_throws $sys.InvalidInputError do fs.copy $c/a.txt $c/a.txt
+assert_throws $sys.IsADirectoryError do fs.copy $c/sub $c/sub2
+assert_throws $sys.NotFoundError do fs.copy $c/missing.txt $c/x.txt
+fs.copy $c/sub $c/sub2 all: true stop: :CROSS: follow: true
+assert_eq (fs.read_str "$c/sub2/b.txt") "beta"
+assert_throws $sys.AlreadyExistsError do fs.copy $c/sub $c/sub2 all: true
+# A copy into the source copies what was there before.
+fs.copy $c $c/inner all: true
+let inner = [for path = c.glob("inner/**/*") => str path]
+let expected = ["a.txt", "copy.txt", "long.txt", "open.txt", "sub", "sub/b.txt", "sub2", "sub2/b.txt"]
+assert_eq $inner [for name = expected => "$c/inner/$name"]
+assert_eq (fs.read_str "$c/inner/sub/b.txt") "beta"
+
+# Renaming directories
+let r = fs.Path "$root/r"
+fs.create_dir $r/src/deep all: true
+(r / "src/x.txt").write "ex"
+(r / "src/deep/y.txt").write "why"
+fs.rename $r/src $r/dst
+assert $!(fs.exists "$r/src")
+assert_eq (fs.read_str "$r/dst/x.txt") "ex"
+assert_eq (fs.read_str "$r/dst/deep/y.txt") "why"
+fs.rename $r/dst $r/dst
+assert_eq (fs.read_str "$r/dst/x.txt") "ex"
+(r / "file.txt").write "file"
+fs.create_dir $r/full/inside all: true
+fs.create_dir $r/empty
+assert_throws $sys.NotADirectoryError do fs.rename $r/dst $r/file.txt
+assert_throws $sys.AlreadyExistsError do fs.rename $r/dst $r/empty replace: false
+assert_throws $sys.DirectoryNotEmptyError do fs.rename $r/dst $r/full
+assert_throws $sys.InvalidInputError do fs.rename $r/dst $r/dst/sub
+assert_throws $sys.NotFoundError do fs.rename $r/dst $r/missing/dst
+fs.rename $r/dst $r/empty
+assert_eq (fs.read_str "$r/empty/deep/y.txt") "why"
+fs.rename $r/empty $r/dst
+# A directory holding an open file stays where it is.
+fs.open $r/dst/x.txt do |_|
+  assert_throws $sys.ResourceBusyError do fs.rename $r/dst $r/busy
+assert $!(fs.exists "$r/busy")
+assert_eq (fs.read_str "$r/dst/x.txt") "ex"
+assert_throws $sys.IsADirectoryError do fs.move $r/dst $r/moved
+fs.move $r/dst $r/moved all: true
+assert_eq (fs.read_str "$r/moved/deep/y.txt") "why"
+
+# Well-known directories
+for dir = [fs.home_dir(), fs.data_dir(), fs.data_local_dir(), fs.state_dir()]
+  assert_eq (str dir) "/"
+assert_eq (str (fs.data_dir app: "x")) "/x"
+assert_eq (str (fs.cache_dir())) "/cache"
+assert (fs.exists "/cache")
+assert_eq (str (fs.cache_dir app: "x")) "/cache/x"
+assert_eq (str (fs.temp_dir())) "/tmp"
+let kept = fs.with_temp_dir do |dir|
+  assert_eq (str dir.parent) "/tmp"
+  (dir / "t.txt").write "temporary"
+  assert_eq (fs.read_str "$dir/t.txt") "temporary"
+  dir
+assert $!(fs.exists kept)
+let made = fs.create_temp_dir()
+assert_eq (str made.parent) "/tmp"
+assert (fs.exists made)
+fs.remove $made all: true
+
+# Filesystem metadata
+let quota = fs.fs_metadata "/"
+assert (quota.capacity > 0)
+assert (quota.available <= quota.capacity)
+assert_eq $quota.free $quota.available
+assert_eq $quota.block_size nil
+assert_eq $quota.read_only false
+assert_eq $quota.type opfs
+assert_eq $(fs.fs_metadata "$root/a").capacity $quota.capacity
+assert_throws $sys.NotFoundError do fs.fs_metadata $root/missing
+fs.open $notes do |file| assert_eq $file.fs_metadata().type opfs
+
+# File metadata and entries are the base classes: the browser has no modes,
+# ownership or inodes.
+let meta = fs.metadata $notes
+assert (type meta fs.Metadata)
+assert $!(type meta unix.Metadata)
+assert_eq $meta.owner nil
+assert_eq $meta.group nil
+assert_eq $meta.compressed nil
+let dir = fs.Path "$root/a"
+let entry = dir.entries().find(do |e| e.name == "notes.txt")
+assert (type entry fs.DirEntry)
+assert $!(type entry unix.DirEntry)
+assert_eq (str (dir / entry)) $notes
+
+# Removing
+assert_throws $sys.NotFoundError do fs.read $root/missing
+assert_throws $sys.IsADirectoryError do fs.remove $root/a/b
+assert_throws $sys.DirectoryNotEmptyError do fs.remove_dir $root/a/b
+fs.remove $notes
+assert $!(fs.exists notes)
+fs.remove $root all: true
+assert $!(fs.exists root)
+
+# What the browser can't do
+assert_throws $sys.UnsupportedError do fs.symlink $root/x $root/y
+echo "opfs passed"
+"opfs passed"

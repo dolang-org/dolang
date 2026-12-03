@@ -396,7 +396,7 @@ impl Direct {
             capacity: u64::from(stat.f_blocks).saturating_mul(unit_size),
             free: u64::from(stat.f_bfree).saturating_mul(unit_size),
             available: u64::from(stat.f_bavail).saturating_mul(unit_size),
-            block_size: u32::try_from(stat.f_bsize).unwrap_or(u32::MAX),
+            block_size: Some(u32::try_from(stat.f_bsize).unwrap_or(u32::MAX)),
             fs_type,
             family: FsMetadataFamily::Unix(UnixFsMetadata {
                 blocks: stat.f_blocks.into(),

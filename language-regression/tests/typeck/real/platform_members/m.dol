@@ -8,7 +8,7 @@ pub def metadata p @ fs.Path -> nil
     let _uid @ Int = meta.uid
     let _owner @ Int = meta.owner
     let _mask @ (Int | nil) = meta.linux_attrs
-  else
+  else if (type meta windows.Metadata)
     let _attrs @ Int = meta.win_attrs
     let _owner @ (win.Sid | nil) = meta.owner
   match meta
@@ -21,7 +21,7 @@ pub def filesystem p @ fs.Path -> nil
   if (type meta unix.FsMetadata)
     let _blocks @ Int = meta.blocks
     let _relative @ (Bool | nil) = meta.relatime
-  else
+  else if (type meta windows.FsMetadata)
     let _serial @ Int = meta.volume_serial_number
   nil
 
@@ -29,7 +29,8 @@ pub def entries p @ fs.Path -> nil
   for entry = p.entries()
     if (type entry unix.DirEntry)
       let _ino @ Int = entry.ino
-    else
+    else if (type entry windows.DirEntry)
+      let _reparse = entry.reparse_tag
       let _name @ Str = entry.name
   nil
 

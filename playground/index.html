@@ -26,9 +26,10 @@
       <div class="workspace" id="workspace">
         <section aria-label="Source"><div class="panel-title">playground.dol<span class="panel-actions"><button id="toggle-output" aria-controls="execution">Hide results</button></span></div><div id="editor"></div></section>
         <div class="divider" id="divider" role="separator" aria-orientation="vertical" aria-label="Resize editor and results" aria-controls="execution" tabindex="0"></div>
-        <section aria-label="Results" id="execution"><div class="panel-title"><div class="tabs" role="tablist" aria-label="Results"><button role="tab" id="output-tab" aria-controls="output-panel" aria-selected="true">Output</button><button role="tab" id="problems-tab" aria-controls="problems-panel" aria-selected="false" tabindex="-1">Problems<span id="problems-count" class="count"></span></button></div><span class="panel-actions" id="output-actions"><span id="snapshot"></span><button id="copy-output">Copy</button><button id="clear-output">Clear</button></span></div>
+        <section aria-label="Results" id="execution"><div class="panel-title"><div class="tabs" role="tablist" aria-label="Results"><button role="tab" id="output-tab" aria-controls="output-panel" aria-selected="true">Output</button><button role="tab" id="problems-tab" aria-controls="problems-panel" aria-selected="false" tabindex="-1">Problems<span id="problems-count" class="count"></span></button><button role="tab" id="files-tab" aria-controls="files-panel" aria-selected="false" tabindex="-1">Files</button></div><span class="panel-actions" id="output-actions"><span id="snapshot"></span><button id="copy-output">Copy</button><button id="clear-output">Clear</button></span><span class="panel-actions" id="files-actions" hidden><button id="files-upload" class="icon" aria-label="Upload" title="Upload"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 3 6.5 8.5H10.5V15h3V8.5h4ZM5 18h14v2.5H5Z"/></svg></button><button id="files-new-folder" class="icon" aria-label="New folder" title="New folder"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M3 6.5A2 2 0 0 1 5 4.5h4.5l2 2H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM11 9.5v3H8v2h3v3h2v-3h3v-2h-3v-3Z"/></svg></button><button id="files-download" class="icon" aria-label="Download" title="Download"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 16.5 17.5 11H13.5V4h-3v7h-4ZM5 18h14v2.5H5Z"/></svg></button><button id="files-delete" class="icon" aria-label="Delete" title="Delete"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M9 3h6l1 1.5h4V7H4V4.5h4ZM5.5 8.5h13L17.5 21h-11Z"/></svg></button><button id="files-refresh" class="icon" aria-label="Refresh" title="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M17.65 6.35A8 8 0 1 0 19.73 14h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4Z"/></svg></button></span></div>
           <div class="tabpanel" role="tabpanel" id="output-panel" aria-labelledby="output-tab"><pre id="output"></pre><div id="run-summary"></div><div id="error-section" hidden><h2>Errors</h2><pre id="error" role="alert"></pre><ol id="backtrace" aria-label="Backtrace"></ol></div></div>
-          <div class="tabpanel" role="tabpanel" id="problems-panel" aria-labelledby="problems-tab" hidden><ul id="problems"></ul></div></section>
+          <div class="tabpanel" role="tabpanel" id="problems-panel" aria-labelledby="problems-tab" hidden><ul id="problems"></ul></div>
+          <div class="tabpanel" role="tabpanel" id="files-panel" aria-labelledby="files-tab" hidden><p id="files-note" class="files-note" hidden>Read-only while a script runs.</p><p id="files-error" class="files-error" role="alert"></p><div id="files" class="tree"></div><p id="files-status" class="visually-hidden" aria-live="polite"></p><input type="file" id="files-input" multiple hidden></div></section>
       </div>
       <dialog id="help-dialog" aria-labelledby="help-title">
         <div class="dialog-title"><h2 id="help-title">Using the playground</h2><form method="dialog"><button aria-label="Close">✕</button></form></div>
@@ -40,6 +41,7 @@
             <dt><kbd data-mod>Ctrl</kbd>+<kbd>F</kbd></dt><dd>Search and replace</dd>
             <dt><kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd></dt><dd>Indent or dedent the selection</dd>
             <dt><kbd>Esc</kbd> then <kbd>Tab</kbd></dt><dd>Leave the editor</dd>
+            <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd></dt><dd>In the Files tab, move the focused entry: pick a folder with the arrow keys, then <kbd>Enter</kbd></dd>
           </dl>
           <h3>Type hints</h3>
           <p>Once the source is checked, the type of each unannotated binding shows after its name. Click one to insert it as the annotation. <b>Type hints</b> in the toolbar hides them.</p>
@@ -50,9 +52,9 @@
             <li data-module="args"><a href="../api/args/"><code>args</code></a><span class="module-summary"><span class="module-note"> There is no command line: pass <code>args:</code>.</span></span></li>
             <li data-module="base64"><a href="../api/base64/"><code>base64</code></a><span class="module-summary"></span></li>
             <li data-module="compile"><a href="../api/compile/"><code>compile</code></a><span class="module-summary"></span></li>
-            <li data-module="compress"><a href="../api/compress/"><code>compress</code></a><span class="module-summary"><span class="module-note"> Streams only: files are unavailable.</span></span></li>
+            <li data-module="compress"><a href="../api/compress/"><code>compress</code></a><span class="module-summary"></span></li>
             <li data-module="digest"><a href="../api/digest/"><code>digest</code></a><span class="module-summary"></span></li>
-            <li data-module="fs"><a href="../api/fs/"><code>fs</code></a><span class="module-summary"><span class="module-note"> Paths work, but files can’t be read or written.</span></span></li>
+            <li data-module="fs"><a href="../api/fs/"><code>fs</code></a><span class="module-summary"><span class="module-note"> Files are kept in your browser’s storage for this page, and shown in the <b>Files</b> tab. There are no links, owners or attributes, so <code>metadata</code> and <code>entries</code> give the plain <code>Metadata</code> and <code>DirEntry</code>. The home and data directories are the root; <code>temp_dir()</code> is <code>/tmp</code>, emptied when the page loads, and <code>cache_dir()</code> is <code>/cache</code>. <code>fs_metadata</code> reports the storage quota.</span></span></li>
             <li data-module="glob"><a href="../api/glob/"><code>glob</code></a><span class="module-summary"></span></li>
             <li data-module="http"><a href="../api/http/"><code>http</code></a><span class="module-summary"><span class="module-note"> Cross-origin requests need CORS.</span></span></li>
             <li data-module="inspect"><a href="../api/inspect/"><code>inspect</code></a><span class="module-summary"></span></li>
@@ -70,8 +72,8 @@
             <li data-module="shlex"><a href="../api/shlex/"><code>shlex</code></a><span class="module-summary"></span></li>
             <li data-module="std"><a href="../api/std/"><code>std</code></a><span class="module-summary"></span></li>
             <li data-module="strand"><a href="../api/strand/"><code>strand</code></a><span class="module-summary"></span></li>
-            <li data-module="sys"><a href="../api/sys/"><code>sys</code></a><span class="module-summary"></span></li>
-            <li data-module="tar"><a href="../api/tar/"><code>tar</code></a><span class="module-summary"><span class="module-note"> Streams only: files are unavailable.</span></span></li>
+            <li data-module="sys"><a href="../api/sys/"><code>sys</code></a><span class="module-summary"><span class="module-note"> The OS and its family are both <code>:WEB:</code>.</span></span></li>
+            <li data-module="tar"><a href="../api/tar/"><code>tar</code></a><span class="module-summary"></span></li>
             <li data-module="term"><a href="../api/term/"><code>term</code></a><span class="module-summary"></span></li>
             <li data-module="test"><a href="../api/test/"><code>test</code></a><span class="module-summary"><span class="module-note"> Assertions work; running test files needs a filesystem.</span></span></li>
             <li data-module="time"><a href="../api/time/"><code>time</code></a><span class="module-summary"></span></li>
@@ -80,10 +82,10 @@
             <li data-module="uuid"><a href="../api/uuid/"><code>uuid</code></a><span class="module-summary"></span></li>
             <li data-module="xml"><a href="../api/xml/"><code>xml</code></a><span class="module-summary"></span></li>
             <li data-module="yaml"><a href="../api/yaml/"><code>yaml</code></a><span class="module-summary"></span></li>
-            <li data-module="zip"><a href="../api/zip/"><code>zip</code></a><span class="module-summary"><span class="module-note"> Streams only: files are unavailable.</span></span></li>
+            <li data-module="zip"><a href="../api/zip/"><code>zip</code></a><span class="module-summary"></span></li>
           </ul>
           <h3>Limits</h3>
-          <p>Everything runs in your browser. There’s no filesystem, and programs can’t be run: operations that need either raise <a href="../api/std/UnsupportedError/"><code>UnsupportedError</code></a>.</p>
+          <p>Everything runs in your browser. Files live in the browser’s private storage for this page, which keeps them across runs and reloads; the <b>Files</b> tab shows them, and uploads and downloads them. Programs can’t be run, and operations that need them, or that the storage lacks, raise <a href="../api/std/UnsupportedError/"><code>UnsupportedError</code></a>.</p>
         </div>
       </dialog>
       <footer>Runs entirely in your browser.</footer>

@@ -6,7 +6,7 @@ use crate::{
     Vfs,
     error::ErrorKind,
     path::Path,
-    target::{Architecture, OperatingSystem},
+    target::{Architecture, OperatingSystem, OperatingSystemFamily},
 };
 
 #[wasm_bindgen_test]
@@ -14,6 +14,7 @@ fn direct_describes_the_browser() {
     let vfs = Vfs::direct().unwrap();
     assert!(vfs.is_direct());
     assert_eq!(vfs.target().os(), OperatingSystem::Web);
+    assert_eq!(vfs.target().os().family(), OperatingSystemFamily::Web);
     assert_eq!(vfs.target().arch(), Architecture::Wasm32);
     assert_eq!(vfs.cwd(), Path::unix("/"));
     assert_eq!(vfs.pid(), 0);

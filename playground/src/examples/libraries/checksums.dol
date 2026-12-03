@@ -1,0 +1,35 @@
+# title: Checksums
+import digest fs
+import strand:
+  - from
+
+# Lists every file in the browser's storage with its SHA-256 checksum, as
+# `sha256sum` prints them. Upload files in the Files tab, or run the Archives
+# or Files example, then run this.
+
+# Yields the path of every file under `dir`. `stream` runs the walk in a strand
+# of its own, which puts each path to its output as the caller asks for it.
+def walk dir
+  stream do
+    let entries = [...dir.entries()]
+    entries.sort key: do |entry| entry.name
+    for entry = entries
+      let path = (dir / entry)
+      if (entry.type == :DIR:)
+        from (walk path)
+      else
+        put $path
+
+let count = 0
+let total = 0
+for path = walk(fs.Path("/"))
+  # The file is read as a stream, not loaded whole.
+  let sum = path.open do |file| digest.sha256 $file
+  echo "${sum:x}  $path"
+  count = (count + 1)
+  total = (total + path.metadata().size)
+
+if (count == 0)
+  echo "No files yet. Upload some in the Files tab, then run this again."
+else
+  echo "$count files, $total bytes"

@@ -72,9 +72,13 @@ pub @let Os = $
   | :WEB:
 
 # A family of operating systems Do supports.
+#
+# The browser is `:WEB:`: it uses Unix path syntax, but has no users, file
+# modes or processes.
 pub @let OsFamily = $
   | :UNIX:
   | :WINDOWS:
+  | :WEB:
 
 # CPU information for the active VFS target, returned by
 # [`cpu_info`](sys.cpu_info).

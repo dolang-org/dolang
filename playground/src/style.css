@@ -20,6 +20,8 @@ button:disabled { opacity: .4; cursor: default; }
 #run { display: inline-flex; align-items: center; justify-content: center; gap: .35em; min-width: 5.6em; background: #7185e7; color: #101425; font-weight: 700; border-color: #7185e7; }
 #run:hover:enabled { background: #8d9eef; }
 #run svg { width: 1.05em; height: 1.05em; fill: currentcolor; }
+.panel-title button.icon { display: inline-flex; padding: .2rem .35rem; }
+.panel-title button.icon svg { width: 16px; height: 16px; fill: currentcolor; }
 #run.running { background: #ff7a85; border-color: #ff7a85; }
 #run.running:hover:enabled { background: #ff97a0; }
 #run .stop-icon, #run.running .run-icon { display: none; }
@@ -49,6 +51,27 @@ button:disabled { opacity: .4; cursor: default; }
 #problems:empty::before { content: "No problems found"; display: block; padding: .5rem 1rem; color: #8d97ae; font-size: .9rem; }
 #problems.stale { opacity: .55; }
 #problems.stale button { pointer-events: none; }
+#files-panel { overflow-y: auto; }
+.tree { flex: 1 0 auto; padding: .4rem 0; font: 13px "JetBrains Mono", ui-monospace, monospace; outline: none; }
+.tree:empty::before { content: "No files yet. Upload some, or write them from a script with fs."; display: block; padding: .3rem 1rem; color: #8d97ae; font: .9rem system-ui, sans-serif; }
+.tree.drop-target { background: #232a40; box-shadow: inset 0 0 0 1px #7185e7; }
+.tree-item { display: flex; align-items: baseline; gap: .5em; padding: .15rem 1rem .15rem calc(1rem + var(--level, 0) * 1.2em); cursor: default; white-space: nowrap; }
+.tree-item:hover { background: #222636; }
+.tree-item[aria-selected=true] { background: #2a3150; }
+.tree-item:focus-visible { outline: 2px solid #7185e7; outline-offset: -2px; }
+.tree-item.drop-target { background: #2f3a66; box-shadow: inset 0 0 0 1px #7185e7; }
+.tree-marker { width: 1ch; color: #8d97ae; }
+.tree-name { overflow: hidden; text-overflow: ellipsis; }
+.tree-name.directory { color: #a9b6ff; }
+.tree-name.directory::after { content: "/"; color: #8d97ae; }
+.tree-size { margin-left: auto; color: #8d97ae; font-size: 12px; }
+.tree.read-only .tree-item { cursor: not-allowed; }
+.files-note, .files-error { margin: 0; padding: .4rem 1rem; font-size: .85rem; }
+.files-note { color: #8d97ae; border-bottom: 1px solid #363b50; }
+.files-note[hidden] { display: none; }
+.files-error { color: #ffaaa5; }
+.files-error:empty { display: none; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .problem { padding: .5rem 1rem .7rem; border-left: 3px solid transparent; border-bottom: 1px solid #2c3042; }
 .problem.current { background: #232738; border-left-color: #7185e7; }
 .problem-head { display: flex; gap: .6em; align-items: baseline; width: 100%; padding: 0; border: 0; background: none; text-align: left; font-size: .9rem; line-height: 1.45; }
@@ -153,7 +176,7 @@ footer { margin-top: 2rem; font-size: .85rem; }
 .ansi-bright-magenta-fg { color: #dcc4ff; } .ansi-bright-magenta-bg { background: #8a63bd; }
 .ansi-bright-cyan-fg { color: #a8ece4; } .ansi-bright-cyan-bg { background: #45948c; }
 .ansi-bright-white-fg { color: #ffffff; } .ansi-bright-white-bg { background: #e6e8f0; }
-@media (max-width: 720px) { .workspace { grid-template-columns: 1fr; } .divider { display: none; } #execution { border-top: 1px solid #363b50; } #status { width: 100%; margin: 0; } #output { flex: none; height: var(--panel-height); } .tabpanel { flex: none; height: auto; } #problems-panel { height: var(--panel-height); } }
+@media (max-width: 720px) { .workspace { grid-template-columns: 1fr; } .divider { display: none; } #execution { border-top: 1px solid #363b50; } #status { width: 100%; margin: 0; } #output { flex: none; height: var(--panel-height); } .tabpanel { flex: none; height: auto; } #problems-panel, #files-panel { height: var(--panel-height); } }
 
 #help-dialog { width: min(52rem, calc(100vw - 2rem)); max-height: min(44rem, calc(100vh - 2rem)); padding: 0; border: 1px solid #454b65; border-radius: 8px; background: #1d202d; color: #e6e8f0; }
 #help-dialog[open] { display: flex; flex-direction: column; }

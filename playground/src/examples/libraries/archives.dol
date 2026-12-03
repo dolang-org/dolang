@@ -1,5 +1,5 @@
 # title: Archives
-import compress io tar zip
+import compress fs io tar zip
 
 # Archives and compressed streams read and write any `Io`, so an `io.Cursor`
 # over a `BinBuf` keeps everything in memory.
@@ -12,30 +12,39 @@ for format = [:GZIP:, :ZSTD:, :XZ:]
     stream.write $report
   echo "  $format: $(buf.len) bytes"
 
+# They write files just as well. These go to /examples/archives, where the
+# Files tab shows them, to download and open with other tools.
+let dir = fs.Path /examples/archives
+fs.create_dir $dir all: true
+
 # A zip archive records each entry's size before and after compression, and
 # the short note comes out larger.
 let files = $
   "report.txt": $report
   "notes.txt": "Nothing to see here.\n"
-let zipped = BinBuf()
-zip.open (io.Cursor zipped) w do |archive|
+let zipped = (dir / "report.zip")
+zip.open $zipped w do |archive|
   for name text = files
     archive.open $name do |file| file.write $text
 
 echo "zip entries:"
-zip.open (io.Cursor zipped) do |archive|
+zip.open $zipped do |archive|
   for entry = archive.entries
     echo "  $(entry.name): $(entry.size) -> $(entry.compressed_size) bytes"
 
-# A tarball has no index: reading walks its entries in order.
-let tarball = BinBuf()
-tar.write (io.Cursor tarball) compression: :ZSTD: do |archive|
+# A tarball has no index: reading walks its entries in order. The `.zst`
+# extension selects zstd compression.
+let tarball = (dir / "report.tar.zst")
+tar.write $tarball do |archive|
   for name text = files
     archive.entry $name size: $text.len do |entry|
       entry.write $text
 
 echo "tar entries:"
-tar.read (io.Cursor tarball) do |archive|
+tar.read $tarball do |archive|
   for entry = archive
     let first ... = entry.read_all_str().split "\n"
     echo "  $(entry.path), $(entry.size) bytes: $first"
+
+for archive = [zipped, tarball]
+  echo "$archive: $(archive.metadata().size) bytes"

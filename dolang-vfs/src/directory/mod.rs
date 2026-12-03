@@ -1,4 +1,4 @@
-use crate::{client, direct, error::Result, metadata::FileType};
+use crate::{client, direct, error::Result, metadata::FileType, target::OperatingSystemFamily};
 use serde::{Deserialize, Serialize};
 
 /// An entry returned by [`ReadDir`].
@@ -19,6 +19,8 @@ pub(crate) enum DirEntryFamily {
         /// The reparse tag, if the entry is a reparse point.
         reparse_tag: Option<u32>,
     },
+    /// An entry in the browser's origin private file system.
+    Web,
 }
 
 impl DirEntry {
@@ -39,7 +41,7 @@ impl DirEntry {
     pub fn ino(&self) -> Option<u64> {
         match self.family {
             DirEntryFamily::Unix { ino } => Some(ino),
-            DirEntryFamily::Windows { .. } => None,
+            DirEntryFamily::Windows { .. } | DirEntryFamily::Web => None,
         }
     }
 
@@ -47,7 +49,16 @@ impl DirEntry {
     pub fn reparse_tag(&self) -> Option<u32> {
         match self.family {
             DirEntryFamily::Windows { reparse_tag } => reparse_tag,
-            DirEntryFamily::Unix { .. } => None,
+            DirEntryFamily::Unix { .. } | DirEntryFamily::Web => None,
+        }
+    }
+
+    /// Returns the family of the target the entry came from.
+    pub fn family(&self) -> OperatingSystemFamily {
+        match self.family {
+            DirEntryFamily::Unix { .. } => OperatingSystemFamily::Unix,
+            DirEntryFamily::Windows { .. } => OperatingSystemFamily::Windows,
+            DirEntryFamily::Web => OperatingSystemFamily::Web,
         }
     }
 

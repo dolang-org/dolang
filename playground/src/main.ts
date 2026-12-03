@@ -17,6 +17,7 @@ import { loadDraft, saveDraft, store, stored } from './drafts';
 import { doIndentation } from './indent';
 import { layout, tabs } from './layout';
 import { problems } from './problems';
+import { files } from './files';
 import { help } from './help';
 import { backtrace } from './trace';
 import { measure, watch, type Geometry } from './geometry';
@@ -30,8 +31,18 @@ const copyButton = element<HTMLButtonElement>('copy-output');
 const revertButton = element<HTMLButtonElement>('revert');
 const summary = element('run-summary');
 const showResults = layout(element('workspace'), element('divider'), element<HTMLButtonElement>('toggle-output'));
-const selectTab = tabs(element('execution').querySelector('[role=tablist]')!,
-  id => { element('output-actions').hidden = id !== 'output-tab'; });
+// The Files tab lists the file system only once it's first shown.
+const fileTree = files({
+  tree: element('files'), error: element('files-error'), note: element('files-note'), status: element('files-status'),
+  input: element<HTMLInputElement>('files-input'), upload: element<HTMLButtonElement>('files-upload'),
+  newFolder: element<HTMLButtonElement>('files-new-folder'), download: element<HTMLButtonElement>('files-download'),
+  remove: element<HTMLButtonElement>('files-delete'), refresh: element<HTMLButtonElement>('files-refresh'),
+});
+const selectTab = tabs(element('execution').querySelector('[role=tablist]')!, id => {
+  element('output-actions').hidden = id !== 'output-tab';
+  element('files-actions').hidden = id !== 'files-tab';
+  if (id === 'files-tab') void fileTree.refresh();
+});
 const problemList = problems(element('problems'), element('problems-count'), new URL('../api/', document.baseURI));
 const trace = backtrace(element('backtrace'));
 const select = element<HTMLSelectElement>('example');
@@ -216,6 +227,8 @@ function controls() {
   runButton.classList.toggle('running', running);
   runLabel.textContent = running ? 'Stop' : 'Run';
   runButton.disabled = running ? stopping : !runner.ready;
+  // A script's open files are locked until its run ends.
+  fileTree.setRunning(running);
 }
 function showSnapshot() {
   element('snapshot').textContent = outputVersion !== undefined && outputVersion !== version ? '(earlier source)' : '';

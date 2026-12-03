@@ -312,12 +312,8 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, local: LocalKey<'v, L
             let name = match family {
                 OperatingSystemFamily::Unix => {
                     let security = security_info(strand, local)?;
-                    // A web browser is a Unix-like target with no identity
                     let Some(info) = security.unix() else {
-                        return Err(Error::unsupported(
-                            strand,
-                            "`user_name` needs a user identity, which this target lacks",
-                        ));
+                        unreachable!("Unix target returned non-Unix security information")
                     };
                     error::io_result(strand, vfs.user_name(info.uid()).await)?
                 }
@@ -329,6 +325,12 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, local: LocalKey<'v, L
                     error::io_result(strand, vfs.sid_name(info.user_sid()).await)?
                         .name()
                         .to_owned()
+                }
+                OperatingSystemFamily::Web => {
+                    return Err(Error::unsupported(
+                        strand,
+                        "`user_name` needs a user identity, which this target lacks",
+                    ));
                 }
             };
             strand.store(out, name.as_str());

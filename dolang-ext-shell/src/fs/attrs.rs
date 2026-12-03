@@ -80,7 +80,7 @@ pub(crate) fn flag(
             (metadata.linux_attrs(), linux)
         }
     } else {
-        unreachable!("metadata has an unknown platform family")
+        return Flag::Inapplicable;
     };
     if mask == 0 {
         Flag::Inapplicable

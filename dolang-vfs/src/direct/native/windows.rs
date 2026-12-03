@@ -925,7 +925,7 @@ impl Direct {
             capacity,
             free,
             available,
-            block_size: 0,
+            block_size: Some(0),
             fs_type,
             family: FsMetadataFamily::Windows(WindowsFsMetadata {
                 flags,

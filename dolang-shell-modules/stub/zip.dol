@@ -82,7 +82,7 @@ pub class Archive
     # Name of the directory within the archive. A
     # trailing `/` is added if missing.
     name @ Str
-    # Unix permission bits. Defaults to `0`.
+    # Unix permission bits. Defaults to `0o755`.
     :mode @ Int = ...
   do
     ...
@@ -129,7 +129,7 @@ pub class Archive
     # Name of the file within the archive.
     name @ Str
     # Unix permission bits in write mode. Defaults
-    # to `0`.
+    # to `0o644`.
     :mode @ Int = ...
     # Expected uncompressed size.
     #
@@ -150,7 +150,7 @@ pub class Archive
     # Name of the file within the archive.
     name @ Str
     # Unix permission bits in write mode. Defaults
-    # to `0`.
+    # to `0o644`.
     :mode @ Int = ...
     # Expected uncompressed size.
     :size @ Int = ...
@@ -184,7 +184,7 @@ pub class Archive
     target @ Str
     # Name of the symlink within the archive.
     name @ Str
-    # Unix permission bits. Defaults to `0`.
+    # Unix permission bits. Defaults to `0o777`.
     :mode @ Int = ...
   do
     ...
