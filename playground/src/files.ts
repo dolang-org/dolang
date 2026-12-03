@@ -69,16 +69,7 @@ export function files(elements: FilesElements): Files {
         if (handle instanceof FileSystemFileHandle) entry.size = (await handle.getFile()).size;
         return entry;
       },
-      async getChildrenWithData(path) {
-        if (!loaded) return [];
-        try {
-          return (await opfs.list(path)).map(entry => ({ id: entry.path, data: entry }));
-        } catch (error) {
-          // The directory went away; the next refresh collapses it.
-          showError(opfs.describe(error, path));
-          return [];
-        }
-      },
+      getChildrenWithData: path => loaded ? listing(path) : Promise.resolve([]),
     },
     features: [asyncDataLoaderFeature, selectionFeature, hotkeysCoreFeature, dragAndDropFeature,
       keyboardDragAndDropFeature],
@@ -184,17 +175,30 @@ export function files(elements: FilesElements): Files {
     elements.remove.title = entry.path === '/' ? 'Focus an entry to delete it' : `Delete ${entry.path}`;
   };
 
+  // A directory's entries, as the tree keeps them
+  async function listing(path: string) {
+    try {
+      return (await opfs.list(path)).map(entry => ({ id: entry.path, data: entry }));
+    } catch (error) {
+      // The directory went away; the next refresh collapses it.
+      showError(opfs.describe(error, path));
+      return [];
+    }
+  }
+
   // Runs `fn` after any operation in progress, shows what it throws, and
   // refreshes afterwards whatever happened, so the tree is never left stale.
-  function operate(path: string, fn: () => Promise<void>): Promise<void> {
+  // `fn` may name a directory to expand, which the refresh shows open.
+  function operate(path: string, fn: () => Promise<string | void>): Promise<void> {
     const next = busy.then(async () => {
       showError('');
+      let reveal: string | void = undefined;
       try {
-        await fn();
+        reveal = await fn();
       } catch (error) {
         showError(opfs.describe(error, path));
       }
-      await reload();
+      await reload(reveal);
     });
     busy = next;
     return next;
@@ -207,7 +211,7 @@ export function files(elements: FilesElements): Files {
         && !confirm(`Replace ${opfs.join(dir, file.name)} with the uploaded file?`)) continue;
       await opfs.writeFile(handle, file.name, file);
     }
-    expand(dir);
+    return dir;
   }
 
   async function moveAll(items: Item[], target: DragTarget<opfs.Entry>) {
@@ -222,20 +226,19 @@ export function files(elements: FilesElements): Files {
       }
       await opfs.move(path, to);
     }
-    expand(to);
+    return to;
   }
 
-  const expand = (path: string) => {
-    if (path !== '/') tree.getItemInstance(path).expand();
-  };
-
-  // Lists the root and every expanded directory again, collapsing the ones
-  // that are gone, and moves focus off a removed entry.
-  async function reload() {
+  // Lists the root and every expanded directory again, with `reveal` expanded,
+  // collapsing the ones that are gone, and moves focus off a removed entry.
+  // Every listing is read before any is shown, since the tree shows each as it
+  // loads: a moved entry would show in both places, or in neither.
+  async function reload(reveal?: string | void) {
     loaded = true;
     const expanded = tree.getState().expandedItems;
+    const wanted = reveal && reveal !== '/' && !expanded.includes(reveal) ? [...expanded, reveal] : expanded;
     const kept: string[] = [];
-    for (const path of expanded) {
+    for (const path of wanted) {
       try {
         await opfs.dirHandle(path);
         kept.push(path);
@@ -243,8 +246,14 @@ export function files(elements: FilesElements): Files {
         // Gone, or no longer a directory
       }
     }
-    if (kept.length !== expanded.length) tree.applySubStateUpdate('expandedItems', kept);
-    await Promise.all(['/', ...kept].map(path => tree.getItemInstance(path).invalidateChildrenIds(true)));
+    const listings = await Promise.all(['/', ...kept].map(async path => [path, await listing(path)] as const));
+    for (const [path, children] of listings) {
+      for (const { id, data } of children) tree.getItemInstance(id).updateCachedData(data, true);
+      tree.getItemInstance(path).updateCachedChildrenIds(children.map(child => child.id), true);
+    }
+    if (kept.length !== expanded.length || kept.some((path, index) => path !== expanded[index])) {
+      tree.applySubStateUpdate('expandedItems', kept);
+    }
     const focus = tree.getState().focusedItem;
     if (focus && focus !== '/' && !tree.getItems().some(item => item.getId() === focus)) {
       tree.applySubStateUpdate('focusedItem', null);
@@ -265,7 +274,7 @@ export function files(elements: FilesElements): Files {
     if (!name) return;
     void operate(opfs.join(dir, name), async () => {
       await opfs.makeDir(dir, name);
-      expand(dir);
+      return dir;
     });
   };
   elements.download.onclick = () => {
