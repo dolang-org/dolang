@@ -278,6 +278,14 @@ test('a folder moves from the keyboard', async ({ page }) => {
   expect(await contents(page, '/src/inner/x.txt')).toBeNull();
 });
 
+test('/tmp is emptied when the page loads', async ({ page }) => {
+  await seed(page, { '/tmp/left.txt': 'left', '/kept.txt': 'kept' });
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeEnabled();
+  expect(await contents(page, '/tmp/left.txt')).toBeNull();
+  expect(await contents(page, '/kept.txt')).toBe('kept');
+});
+
 test('the Files example keeps its files from one run to the next', async ({ page }) => {
   await page.locator('#example').selectOption('Files');
   await run(page);

@@ -146,6 +146,25 @@ assert_throws $sys.IsADirectoryError do fs.move $r/dst $r/moved
 fs.move $r/dst $r/moved all: true
 assert_eq (fs.read_str "$r/moved/deep/y.txt") "why"
 
+# Well-known directories
+for dir = [fs.home_dir(), fs.data_dir(), fs.data_local_dir(), fs.state_dir()]
+  assert_eq (str dir) "/"
+assert_eq (str (fs.data_dir app: "x")) "/x"
+assert_eq (str (fs.cache_dir())) "/cache"
+assert (fs.exists "/cache")
+assert_eq (str (fs.cache_dir app: "x")) "/cache/x"
+assert_eq (str (fs.temp_dir())) "/tmp"
+let kept = fs.with_temp_dir do |dir|
+  assert_eq (str dir.parent) "/tmp"
+  (dir / "t.txt").write "temporary"
+  assert_eq (fs.read_str "$dir/t.txt") "temporary"
+  dir
+assert $!(fs.exists kept)
+let made = fs.create_temp_dir()
+assert_eq (str made.parent) "/tmp"
+assert (fs.exists made)
+fs.remove $made all: true
+
 # Removing
 assert_throws $sys.NotFoundError do fs.read $root/missing
 assert_throws $sys.IsADirectoryError do fs.remove $root/a/b

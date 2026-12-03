@@ -13,7 +13,8 @@
 //! Directory listing, creation and removal, globbing, metadata, copying, and
 //! renaming are supported too. `move()` renames only files, so a directory,
 //! or a file where the browser lacks `move()`, is copied and then removed,
-//! which isn't atomic. Everything else, including processes, links, xattrs,
+//! which isn't atomic. The home and data directories are the root, and
+//! temporary files and caches go in `/tmp` and `/cache`. Everything else, including processes, links, xattrs,
 //! streams, ACLs, security descriptors and locks, fails with
 //! [`ErrorKind::Unsupported`].
 
@@ -1307,13 +1308,32 @@ impl Direct {
         unsupported()
     }
 
+    /// One user owns the storage, so the home and data directories are the
+    /// root. Temporary files and caches get directories of their own, made
+    /// on demand; an `app` subdirectory is only named, as natively. The
+    /// environment has no say.
     pub(crate) async fn well_known_path(
         &self,
-        _key: WellKnownPath,
-        _app: Option<&str>,
+        key: WellKnownPath,
+        app: Option<&str>,
         _env: &HashMap<String, Option<String>>,
     ) -> Result<Option<path::PathBuf>> {
-        unsupported()
+        let (base, app) = match key {
+            WellKnownPath::HomeDir => ("/", None),
+            WellKnownPath::DataDir | WellKnownPath::DataLocalDir | WellKnownPath::StateDir => {
+                ("/", app)
+            }
+            WellKnownPath::CacheDir => ("/cache", app),
+            WellKnownPath::TempDir => ("/tmp", None),
+        };
+        if base != "/" {
+            opfs::dir(&[base[1..].to_owned()], true).await?;
+        }
+        let base = path::PathBuf::from_unix(base);
+        Ok(Some(match app {
+            Some(app) => base.join(app),
+            None => base,
+        }))
     }
 
     pub(crate) async fn which(
