@@ -582,7 +582,7 @@ pub class BaseFile: Io
   #   let meta = file.fs_metadata()
   #   echo "Available: $(meta.available)"
   # ```
-  pub def fs_metadata self -> (UnixFsMetadata | WindowsFsMetadata)
+  pub def fs_metadata self -> (UnixFsMetadata | WindowsFsMetadata | FsMetadata)
     ...
 
   # Gets selected parts of the Windows security descriptor through this file's
@@ -994,7 +994,9 @@ pub class FileLock
 # entry, use [`Metadata`](fs.Metadata).
 #
 # Platform-specific members belong to [`fs.unix.FsMetadata`](fs.unix.FsMetadata)
-# and [`fs.windows.FsMetadata`](fs.windows.FsMetadata).
+# and [`fs.windows.FsMetadata`](fs.windows.FsMetadata). In the browser, where
+# the filesystem is the page's storage, the metadata is a plain `FsMetadata`
+# with its quota as the capacity and `opfs` as its type.
 pub class FsMetadata
   # Total filesystem capacity in bytes.
   #[getter]
@@ -1463,7 +1465,7 @@ pub class Path
     self
     # Resolution mode. Defaults to `:TARGET:`.
     :resolve @ Resolve = ...
-  do -> (UnixFsMetadata | WindowsFsMetadata)
+  do -> (UnixFsMetadata | WindowsFsMetadata | FsMetadata)
     ...
 
   # The method form of [`fs.update_metadata`](fs.update_metadata),
@@ -2171,7 +2173,7 @@ pub def fs_metadata
   # Resolution mode. Defaults to
   # `:TARGET:`.
   :resolve @ Resolve = ...
-do -> (UnixFsMetadata | WindowsFsMetadata)
+do -> (UnixFsMetadata | WindowsFsMetadata | FsMetadata)
   ...
 
 # Updates timestamps, permissions, ownership, and filesystem attributes.

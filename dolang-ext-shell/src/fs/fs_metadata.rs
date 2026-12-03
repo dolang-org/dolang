@@ -18,19 +18,25 @@ pub(crate) fn create_fs_metadata<'v>(
     out: impl Output<'v>,
 ) {
     let unix = metadata.unix().is_some();
+    let windows = metadata.windows().is_some();
     let annex = FsMetadataAnnex { inner: metadata };
     if unix {
         global
             .types
             .unix_fs_metadata
             .create_with_annex(strand, FsMetadata::<FS_UNIX>, annex, out);
-    } else {
+    } else if windows {
         global.types.windows_fs_metadata.create_with_annex(
             strand,
             FsMetadata::<FS_WINDOWS>,
             annex,
             out,
         );
+    } else {
+        global
+            .types
+            .fs_metadata
+            .create_with_annex(strand, FsMetadata, annex, out);
     }
 }
 
@@ -60,8 +66,7 @@ impl<'v, const FAMILY: u8> Object<'v> for FsMetadata<FAMILY> {
                 Ok(())
             })
             .get("block_size", |this, strand, out| {
-                strand.store(out, this.annex().inner.block_size());
-                Ok(())
+                util::nullable_field(strand, this.annex().inner.block_size(), out)
             })
             .get("read_only", |this, strand, out| {
                 strand.store(out, this.annex().inner.read_only());

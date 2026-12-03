@@ -14,9 +14,10 @@
 //! renaming are supported too. `move()` renames only files, so a directory,
 //! or a file where the browser lacks `move()`, is copied and then removed,
 //! which isn't atomic. The home and data directories are the root, and
-//! temporary files and caches go in `/tmp` and `/cache`. Everything else, including processes, links, xattrs,
-//! streams, ACLs, security descriptors and locks, fails with
-//! [`ErrorKind::Unsupported`].
+//! temporary files and caches go in `/tmp` and `/cache`. Filesystem metadata
+//! is the origin's storage quota, the same for every path. Everything else,
+//! including processes, links, xattrs, streams, ACLs, security descriptors and
+//! locks, fails with [`ErrorKind::Unsupported`].
 
 mod local;
 mod opfs;
@@ -606,8 +607,9 @@ impl File {
         Ok(())
     }
 
+    /// The origin's quota, which every file shares
     pub(crate) async fn fs_metadata(&self) -> Result<FsMetadata> {
-        unsupported()
+        opfs::estimate().await
     }
 
     pub(crate) async fn id(&self) -> Option<FileId> {
@@ -925,12 +927,14 @@ impl Direct {
         unsupported()
     }
 
+    /// The origin's quota, which every path shares, once `path` is found
     pub(crate) async fn fs_metadata(
         &self,
-        _path: path::Path<'_>,
+        path: path::Path<'_>,
         _resolve: Resolve,
     ) -> Result<FsMetadata> {
-        unsupported()
+        opfs::entry(&opfs::names(path)).await?;
+        opfs::estimate().await
     }
 
     /// As on native, but the walk can't prune directories that fail to

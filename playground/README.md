@@ -14,11 +14,13 @@ private file system, which persists across runs and reloads; it has no links,
 ownership or attributes, and renames a directory by copying it and then removing
 it, which isn't atomic. The home and data directories are the root;
 `fs.temp_dir()` is `/tmp`, which the run worker empties when it starts, on load
-and when it is replaced, and `fs.cache_dir()` is `/cache`. Patch paths are
-strings on Wasm. Randomness uses the browser's crypto API, and timers use the
-host's `setTimeout`. HTTP requests use the browser's `fetch`, so cross-origin
-requests need CORS and request bodies are buffered. Dynamic modules can be
-supplied as source strings through `compile` and `load`.
+and when it is replaced, and `fs.cache_dir()` is `/cache`. `fs.fs_metadata`
+reports the origin's quota and usage from `navigator.storage.estimate()`, the
+same for every path. Patch paths are strings on Wasm. Randomness uses the
+browser's crypto API, and timers use the host's `setTimeout`. HTTP requests use
+the browser's `fetch`, so cross-origin requests need CORS and request bodies are
+buffered. Dynamic modules can be supplied as source strings through `compile`
+and `load`.
 
 The library modules that need no real OS, `args` and `test`, run from their
 bundled bytecode, so documentation examples that use `test`'s assertions run

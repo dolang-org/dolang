@@ -402,14 +402,17 @@ pub struct FsMetadata {
     pub(crate) capacity: u64,
     pub(crate) free: u64,
     pub(crate) available: u64,
-    pub(crate) block_size: u32,
+    pub(crate) block_size: Option<u32>,
     pub(crate) fs_type: Option<String>,
     pub(crate) family: FsMetadataFamily,
 }
+/// The platform's own information. `Web` is the browser's origin private file
+/// system, which has none.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) enum FsMetadataFamily {
     Unix(UnixFsMetadata),
     Windows(WindowsFsMetadata),
+    Web,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 /// Unix-specific filesystem metadata.
@@ -452,8 +455,8 @@ impl FsMetadata {
     pub const fn available(&self) -> u64 {
         self.available
     }
-    /// Returns the fundamental filesystem block size in bytes.
-    pub const fn block_size(&self) -> u32 {
+    /// Returns the fundamental filesystem block size in bytes, if known.
+    pub const fn block_size(&self) -> Option<u32> {
         self.block_size
     }
     /// Returns the filesystem type name as reported by the platform, if known.
@@ -482,6 +485,7 @@ impl FsMetadata {
         match &self.family {
             FsMetadataFamily::Unix(metadata) => metadata.platform.flags() & 1 != 0,
             FsMetadataFamily::Windows(metadata) => metadata.flags & 0x0008_0000 != 0,
+            FsMetadataFamily::Web => false,
         }
     }
     /// Returns whether set-user-ID and set-group-ID bits are disabled, if known.
@@ -489,7 +493,7 @@ impl FsMetadata {
     pub fn no_suid(&self) -> Option<bool> {
         match &self.family {
             FsMetadataFamily::Unix(metadata) => Some(metadata.platform.flags() & 2 != 0),
-            FsMetadataFamily::Windows(_) => None,
+            FsMetadataFamily::Windows(_) | FsMetadataFamily::Web => None,
         }
     }
     /// Returns whether execution is disabled, if known.

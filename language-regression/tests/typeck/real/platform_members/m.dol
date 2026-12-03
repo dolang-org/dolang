@@ -21,7 +21,7 @@ pub def filesystem p @ fs.Path -> nil
   if (type meta unix.FsMetadata)
     let _blocks @ Int = meta.blocks
     let _relative @ (Bool | nil) = meta.relatime
-  else
+  else if (type meta windows.FsMetadata)
     let _serial @ Int = meta.volume_serial_number
   nil
 

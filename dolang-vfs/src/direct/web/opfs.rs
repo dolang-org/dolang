@@ -12,13 +12,13 @@ use wasm_bindgen_futures::JsFuture;
 use web_sys::{
     DomException, FileSystemDirectoryHandle, FileSystemFileHandle, FileSystemGetDirectoryOptions,
     FileSystemGetFileOptions, FileSystemHandle, FileSystemHandleKind, FileSystemRemoveOptions,
-    FileSystemSyncAccessHandle, WorkerGlobalScope,
+    FileSystemSyncAccessHandle, StorageEstimate, StorageManager, WorkerGlobalScope,
 };
 
 use super::local::Local;
 use crate::{
     error::{Error, ErrorKind, Result},
-    metadata::FileType,
+    metadata::{FileType, FsMetadata, FsMetadataFamily},
     path,
 };
 
@@ -122,11 +122,8 @@ pub(super) fn key(names: &[String]) -> String {
     key
 }
 
-/// The root directory.
-async fn root() -> Result<FileSystemDirectoryHandle> {
-    if let Some(root) = ROOT.with_borrow(Clone::clone) {
-        return Ok(root);
-    }
+/// The worker's storage manager.
+fn storage() -> Result<StorageManager> {
     let unsupported = || {
         Error::new(
             ErrorKind::Unsupported,
@@ -142,10 +139,36 @@ async fn root() -> Result<FileSystemDirectoryHandle> {
     if storage.is_undefined() {
         return Err(unsupported());
     }
-    let promise = navigator.storage().get_directory();
+    Ok(navigator.storage())
+}
+
+/// The root directory.
+async fn root() -> Result<FileSystemDirectoryHandle> {
+    if let Some(root) = ROOT.with_borrow(Clone::clone) {
+        return Ok(root);
+    }
+    let promise = storage()?.get_directory();
     let root: FileSystemDirectoryHandle = wait(promise).await.map_err(js_error)?.unchecked_into();
     ROOT.set(Some(root.clone()));
     Ok(root)
+}
+
+/// The origin's quota, which every path shares, and how much of it is free.
+/// The browser estimates both, and may leave either out.
+pub(super) async fn estimate() -> Result<FsMetadata> {
+    let promise = storage()?.estimate().map_err(js_error)?;
+    let estimate: StorageEstimate = wait(promise).await.map_err(js_error)?.unchecked_into();
+    let quota = estimate.get_quota().unwrap_or(0.0) as u64;
+    let usage = estimate.get_usage().unwrap_or(0.0) as u64;
+    let free = quota.saturating_sub(usage);
+    Ok(FsMetadata {
+        capacity: quota,
+        free,
+        available: free,
+        block_size: None,
+        fs_type: Some("opfs".to_owned()),
+        family: FsMetadataFamily::Web,
+    })
 }
 
 /// The directory `name` in `parent`.

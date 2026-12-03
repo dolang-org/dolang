@@ -1692,7 +1692,7 @@ async fn direct_fs_metadata_basic() {
     assert!(metadata.capacity() > 0);
     assert!(metadata.free() > 0);
     assert!(metadata.available() > 0);
-    assert!(metadata.block_size() > 0 || cfg!(windows));
+    assert!(metadata.block_size().is_some_and(|size| size > 0) || cfg!(windows));
 }
 
 #[tokio::test]

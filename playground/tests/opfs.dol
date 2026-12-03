@@ -165,6 +165,18 @@ assert_eq (str made.parent) "/tmp"
 assert (fs.exists made)
 fs.remove $made all: true
 
+# Filesystem metadata
+let quota = fs.fs_metadata "/"
+assert (quota.capacity > 0)
+assert (quota.available <= quota.capacity)
+assert_eq $quota.free $quota.available
+assert_eq $quota.block_size nil
+assert_eq $quota.read_only false
+assert_eq $quota.type opfs
+assert_eq $(fs.fs_metadata "$root/a").capacity $quota.capacity
+assert_throws $sys.NotFoundError do fs.fs_metadata $root/missing
+fs.open $notes do |file| assert_eq $file.fs_metadata().type opfs
+
 # Removing
 assert_throws $sys.NotFoundError do fs.read $root/missing
 assert_throws $sys.IsADirectoryError do fs.remove $root/a/b

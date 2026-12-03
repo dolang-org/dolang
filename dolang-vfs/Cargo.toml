@@ -137,6 +137,7 @@ features = [
   "FileSystemReadWriteOptions",
   "FileSystemRemoveOptions",
   "FileSystemSyncAccessHandle",
+  "StorageEstimate",
   "StorageManager",
   "WorkerGlobalScope",
   "WorkerNavigator",
