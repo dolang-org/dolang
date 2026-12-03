@@ -69,6 +69,9 @@ pub enum OperatingSystemFamily {
     Unix,
     /// Windows operating systems.
     Windows,
+    /// A web browser, which uses Unix path syntax but has no users, file
+    /// modes or processes.
+    Web,
 }
 
 /// Target operating-system and processor information.
@@ -106,8 +109,9 @@ impl OperatingSystem {
     /// Returns the broad family containing this operating system.
     pub fn family(&self) -> OperatingSystemFamily {
         match self {
-            Self::FreeBsd | Self::Linux | Self::Macos | Self::Web => OperatingSystemFamily::Unix,
+            Self::FreeBsd | Self::Linux | Self::Macos => OperatingSystemFamily::Unix,
             Self::Windows => OperatingSystemFamily::Windows,
+            Self::Web => OperatingSystemFamily::Web,
         }
     }
 }

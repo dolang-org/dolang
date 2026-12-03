@@ -108,6 +108,7 @@ pub(crate) fn configure_vm<'v>(
             let family = match target.os().family() {
                 OperatingSystemFamily::Unix => unix,
                 OperatingSystemFamily::Windows => windows,
+                OperatingSystemFamily::Web => web,
             };
             global.types.os_info.create_with_annex(
                 strand,

@@ -1,4 +1,5 @@
 import fs sys
+import fs.unix: unix
 import test:
   - assert
   - assert_eq
@@ -176,6 +177,20 @@ assert_eq $quota.type opfs
 assert_eq $(fs.fs_metadata "$root/a").capacity $quota.capacity
 assert_throws $sys.NotFoundError do fs.fs_metadata $root/missing
 fs.open $notes do |file| assert_eq $file.fs_metadata().type opfs
+
+# File metadata and entries are the base classes: the browser has no modes,
+# ownership or inodes.
+let meta = fs.metadata $notes
+assert (type meta fs.Metadata)
+assert $!(type meta unix.Metadata)
+assert_eq $meta.owner nil
+assert_eq $meta.group nil
+assert_eq $meta.compressed nil
+let dir = fs.Path "$root/a"
+let entry = dir.entries().find(do |e| e.name == "notes.txt")
+assert (type entry fs.DirEntry)
+assert $!(type entry unix.DirEntry)
+assert_eq (str (dir / entry)) $notes
 
 # Removing
 assert_throws $sys.NotFoundError do fs.read $root/missing

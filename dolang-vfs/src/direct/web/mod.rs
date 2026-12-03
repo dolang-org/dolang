@@ -48,10 +48,7 @@ use crate::{
     error::{Error, ErrorKind, Result},
     extension::ExtensionSet,
     file::{self, AccessFlags, FileId, FileLockRequest, StreamEntry, XattrEntry, XattrNamespace},
-    metadata::{
-        FileType, FsMetadata, Metadata, MetadataFamily, MetadataPatch, Mode, Resolve, Stop,
-        UnixMetadata, UnixMetadataPlatform,
-    },
+    metadata::{FileType, FsMetadata, Metadata, MetadataFamily, MetadataPatch, Resolve, Stop},
     path::{self, WellKnownPath},
     process::{
         self, PipeRecv, PipeSend, ProcessControl, ProcessExit, ProcessInfo, ProcessStatus, Signal,
@@ -265,16 +262,12 @@ async fn rename_dir(from: &[String], to: &[String], replace: bool) -> Result<()>
 }
 
 /// Builds metadata for an entry, from a modification time in milliseconds
-/// since the epoch. Ownership, links and devices don't exist here, so they
-/// take neutral values.
+/// since the epoch. The browser has no ownership, modes, links or devices, so
+/// the metadata has no platform part.
 fn metadata(file_type: FileType, len: u64, modified_ms: f64) -> Metadata {
     let secs = (modified_ms / 1000.0).floor();
     let nsecs = ((modified_ms - secs * 1000.0) * 1_000_000.0) as i64;
     let secs = secs as i64;
-    let mode = match file_type {
-        FileType::Dir => 0o040_755,
-        _ => 0o100_644,
-    };
     Metadata {
         len,
         file_type,
@@ -285,18 +278,7 @@ fn metadata(file_type: FileType, len: u64, modified_ms: f64) -> Metadata {
         ctime: secs,
         ctime_nsec: nsecs,
         is_mount: false,
-        family: MetadataFamily::Unix(UnixMetadata {
-            mode: Mode::from_bits_retain(mode),
-            dev: 0,
-            ino: 0,
-            nlink: 1,
-            uid: 0,
-            gid: 0,
-            rdev: 0,
-            blksize: 4096,
-            blocks: len.div_ceil(512),
-            platform: UnixMetadataPlatform::Web,
-        }),
+        family: MetadataFamily::Web,
     }
 }
 
@@ -1072,9 +1054,7 @@ impl Direct {
         let entries = opfs::list(&dir)
             .await?
             .into_iter()
-            .map(|(name, file_type)| {
-                DirEntry::new(name, file_type, DirEntryFamily::Unix { ino: 0 })
-            })
+            .map(|(name, file_type)| DirEntry::new(name, file_type, DirEntryFamily::Web))
             .collect();
         Ok(directory::ReadDir::direct(ReadDir(entries)))
     }

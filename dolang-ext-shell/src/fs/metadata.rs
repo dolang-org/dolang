@@ -189,6 +189,7 @@ pub(crate) fn create_metadata<'v>(
     out: impl Output<'v>,
 ) {
     let unix = metadata.unix().is_some();
+    let windows = metadata.windows().is_some();
     let annex = MetadataAnnex {
         global,
         inner: metadata,
@@ -198,11 +199,16 @@ pub(crate) fn create_metadata<'v>(
             .types
             .unix_metadata
             .create_with_annex(strand, Metadata::<FS_UNIX>, annex, out);
-    } else {
+    } else if windows {
         global
             .types
             .windows_metadata
             .create_with_annex(strand, Metadata::<FS_WINDOWS>, annex, out);
+    } else {
+        global
+            .types
+            .metadata
+            .create_with_annex(strand, Metadata, annex, out);
     }
 }
 
@@ -229,8 +235,6 @@ impl<'v, const FAMILY: u8> Object<'v> for Metadata<FAMILY> {
         let blocks = builder.sym("blocks");
         let win_attrs = builder.sym("win_attrs");
         let linux_attrs = builder.sym("linux_attrs");
-        let owner = builder.sym("owner");
-        let group = builder.sym("group");
         builder = builder
             .get("size", |this, strand, out| {
                 strand.store(out, this.annex().inner.len());
@@ -349,7 +353,7 @@ impl<'v, const FAMILY: u8> Object<'v> for Metadata<FAMILY> {
                     crate::security::create_sid(strand, windows, value, &mut out);
                     return Ok(());
                 }
-                util::option_field(strand, annex.inner.unix().map(|v| v.uid()), owner, out)
+                util::nullable_field(strand, annex.inner.unix().map(|v| v.uid()), out)
             })
             .get("group", move |this, strand, mut out| {
                 let annex = this.annex();
@@ -362,7 +366,7 @@ impl<'v, const FAMILY: u8> Object<'v> for Metadata<FAMILY> {
                     crate::security::create_sid(strand, windows, value, &mut out);
                     return Ok(());
                 }
-                util::option_field(strand, annex.inner.unix().map(|v| v.gid()), group, out)
+                util::nullable_field(strand, annex.inner.unix().map(|v| v.gid()), out)
             });
         if FAMILY == FS_UNIX {
             builder = builder

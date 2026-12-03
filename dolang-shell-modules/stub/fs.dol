@@ -15,15 +15,9 @@
 import
   fs.unix:
     - @Mode
-    @Metadata: UnixMetadata
-    @FsMetadata: UnixFsMetadata
-    @DirEntry: UnixDirEntry
   fs.windows:
     - @AccessMaskSpec
     - @StreamEntry
-    @Metadata: WindowsMetadata
-    @FsMetadata: WindowsFsMetadata
-    @DirEntry: WindowsDirEntry
   io:
     - Io
   @security
@@ -231,7 +225,8 @@ pub @let OpenOptions = $
 #
 # Yielded as [`fs.unix.DirEntry`](fs.unix.DirEntry) or
 # [`fs.windows.DirEntry`](fs.windows.DirEntry) by [`entries`](fs.entries)
-# and [`Path.entries`](fs.Path.entries).
+# and [`Path.entries`](fs.Path.entries). In the browser, an entry is a plain
+# `DirEntry`.
 #
 # ## Operators
 #
@@ -570,7 +565,7 @@ pub class BaseFile: Io
   #   echo "Size: $(meta.size)"
   #   echo "Modified: $(meta.modified)"
   # ```
-  pub def metadata self -> (UnixMetadata | WindowsMetadata)
+  pub def metadata self -> Metadata
     ...
 
   # Gets filesystem metadata for the filesystem backing the open file.
@@ -582,7 +577,7 @@ pub class BaseFile: Io
   #   let meta = file.fs_metadata()
   #   echo "Available: $(meta.available)"
   # ```
-  pub def fs_metadata self -> (UnixFsMetadata | WindowsFsMetadata | FsMetadata)
+  pub def fs_metadata self -> FsMetadata
     ...
 
   # Gets selected parts of the Windows security descriptor through this file's
@@ -1045,7 +1040,8 @@ pub class FsMetadata
 # mount metadata, use [`FsMetadata`](fs.FsMetadata).
 #
 # Platform-specific members belong to [`fs.unix.Metadata`](fs.unix.Metadata)
-# and [`fs.windows.Metadata`](fs.windows.Metadata).
+# and [`fs.windows.Metadata`](fs.windows.Metadata). In the browser, which has
+# no ownership, modes or attributes, the metadata is a plain `Metadata`.
 # Unix attribute getters return `nil` when unavailable or inapplicable.
 pub class Metadata
   # File size in bytes.
@@ -1083,7 +1079,7 @@ pub class Metadata
   # Owner: the uid as an [`Int`](std.Int) on Unix, or the owner
   # [`Sid`](security.windows.Sid) on Windows.
   #
-  # Missing Windows ownership returns `nil`.
+  # Missing Windows ownership, and ownership in the browser, returns `nil`.
   # This representation matches the `owner` argument accepted by
   # [`update_metadata`](fs.update_metadata).
   #[getter]
@@ -1093,7 +1089,7 @@ pub class Metadata
   # Owning group: the gid as an [`Int`](std.Int) on Unix, or the primary
   # group [`Sid`](security.windows.Sid) on Windows.
   #
-  # Missing Windows ownership returns `nil`.
+  # Missing Windows ownership, and ownership in the browser, returns `nil`.
   # This representation matches the `group` argument accepted by
   # [`update_metadata`](fs.update_metadata).
   #[getter]
@@ -1457,7 +1453,7 @@ pub class Path
     self
     # Resolution mode. Defaults to `:TARGET:`.
     :resolve @ Resolve = ...
-  do -> (UnixMetadata | WindowsMetadata)
+  do -> Metadata
     ...
 
   # The method form of [`fs.fs_metadata`](fs.fs_metadata).
@@ -1465,7 +1461,7 @@ pub class Path
     self
     # Resolution mode. Defaults to `:TARGET:`.
     :resolve @ Resolve = ...
-  do -> (UnixFsMetadata | WindowsFsMetadata | FsMetadata)
+  do -> FsMetadata
     ...
 
   # The method form of [`fs.update_metadata`](fs.update_metadata),
@@ -1511,7 +1507,7 @@ pub class Path
     ...
 
   # The method form of [`fs.entries`](fs.entries).
-  pub def entries self -> (Iter[UnixDirEntry] | Iter[WindowsDirEntry])
+  pub def entries self -> Iter[DirEntry]
     ...
 
   # The method form of [`fs.glob`](fs.glob), searching within this
@@ -2150,7 +2146,7 @@ pub def metadata
   # Resolution mode. Defaults to
   # `:TARGET:`.
   :resolve @ Resolve = ...
-do -> (UnixMetadata | WindowsMetadata)
+do -> Metadata
   ...
 
 # Gets metadata for the filesystem containing the given path.
@@ -2173,7 +2169,7 @@ pub def fs_metadata
   # Resolution mode. Defaults to
   # `:TARGET:`.
   :resolve @ Resolve = ...
-do -> (UnixFsMetadata | WindowsFsMetadata | FsMetadata)
+do -> FsMetadata
   ...
 
 # Updates timestamps, permissions, ownership, and filesystem attributes.
@@ -2478,7 +2474,7 @@ do -> Iter[StreamEntry]
 pub def entries
   # Path to the directory.
   path @ (Str | Path)
-do -> (Iter[UnixDirEntry] | Iter[WindowsDirEntry])
+do -> Iter[DirEntry]
   ...
 
 # Returns an iterator over paths matching a glob pattern.

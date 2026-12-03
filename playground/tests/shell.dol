@@ -6,7 +6,7 @@ import fs security sys
 
 let os = sys.os_info()
 assert_eq $os.os :WEB:
-assert_eq $os.family :UNIX:
+assert_eq $os.family :WEB:
 assert_eq $(sys.cpu_info()).arch :WASM32:
 
 def unsupported f
