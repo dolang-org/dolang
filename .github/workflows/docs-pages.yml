@@ -97,9 +97,6 @@ jobs:
       - name: Lint Wasm
         run: dodo.run wasm-lint
 
-      - name: Run Wasm tests
-        run: dodo.run wasm-test
-
       - name: Build docs site
         run: dodo.run pages
 

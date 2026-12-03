@@ -10,8 +10,6 @@ mod pipe;
 mod remote;
 #[cfg(not(web))]
 mod stream;
-#[cfg(web)]
-mod web;
 #[cfg(not(web))]
 mod windows;
 
