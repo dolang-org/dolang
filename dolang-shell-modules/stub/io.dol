@@ -303,10 +303,16 @@ pub class Io: Sink[Value]
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs
+# #> import io:
+# #>   - Buffered
+# #> cd (fs.create_temp_dir())
+# #> fs.write data.txt "header\none\ntwo\n"
 # fs.open data.txt buffer: false do |raw|
 #   let file = Buffered $raw
 #   let header = file.read_line()
+#   echo $header
 #   for line = file.chomp()
 #     echo $line
 # ```
@@ -479,9 +485,15 @@ pub class Buffered: Iter[Str] Io
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import compress
+# #> import fs
+# #> import io:
+# #>   - Concat
+# #> cd (fs.create_temp_dir())
+# #> let lines = ["one", "two"]
 # compress.compress lines.gz :GZIP: do |stream|
-#   for chunk = (Concat $lines end: "\n").chunks()
+#   for chunk = Concat(lines, end: "\n").chunks()
 #     stream.write $chunk
 # ```
 pub class Concat: Io
@@ -725,10 +737,23 @@ pub class Cursor: Io
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import digest
+# #> import fs
+# #> import io:
+# #>   - Window
+# #> import zip
+# #> cd (fs.create_temp_dir())
+# #> zip.open inner.zip w do |archive| archive.open README do |file| file.write "hello\n"
+# #> let packed = fs.read inner.zip
+# #> let offset = 16
+# #> let size = packed.len
+# #> fs.write bundle.bin ("h".repeat(offset))
+# #> fs.append bundle.bin $packed
+# #> fs.write data.bin ("d".repeat(100))
 # # An archive stored at `offset` within a file
 # fs.open bundle.bin do |file|
-#   zip.open (Window $file (offset..(offset + size))) do |archive|
+#   zip.open (Window(file, offset..(offset + size))) do |archive|
 #     archive.open README do |entry|
 #       echo (entry.read_all_str())
 #
@@ -738,6 +763,7 @@ pub class Cursor: Io
 #   let digests = fork
 #     do digest.sha256 $ Window $file.fork() (..half)
 #     do digest.sha256 $ Window $file.fork() (half..)
+#   echo ...digests
 # ```
 pub class Window: Io
   # Opens a window of `target`.

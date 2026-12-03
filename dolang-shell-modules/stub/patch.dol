@@ -244,7 +244,13 @@ do -> Patch
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_temp_dir
+# #>   - write
+# #> import patch
+# #> cd (create_temp_dir())
+# #> let diff_text = patch.encode(patch.diff("alpha\n", "beta\n"))
 # let patches = [...patch.decode diff_text]
 # write output.patch (patch.encode patches)
 # ```

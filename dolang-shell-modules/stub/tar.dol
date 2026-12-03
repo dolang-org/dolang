@@ -185,7 +185,13 @@ pub class EntryWriter: Io
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs
+# #> import tar
+# #> import tar:
+# #>   - read
+# #> cd (fs.create_temp_dir())
+# #> tar.write archive.tar do |archive| archive.entry greeting.txt size: 5 do |entry| entry.write hello
 # read "archive.tar" do |archive|
 #   for entry = archive
 #     echo $entry.path
@@ -398,7 +404,13 @@ pub class Writer
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs
+# #> import tar
+# #> import tar:
+# #>   - read
+# #> cd (fs.create_temp_dir())
+# #> tar.write archive.tar.gz do |archive| archive.entry greeting.txt size: 5 do |entry| entry.write hello
 # read "archive.tar.gz" do |archive|
 #   for entry = archive
 #     echo "$(entry.path): $(entry.size) bytes"
@@ -431,7 +443,11 @@ do -> R
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs
+# #> import tar:
+# #>   - write
+# #> cd (fs.create_temp_dir())
 # write "archive.tar.zst" do |archive|
 #   archive.entry greeting.txt size: 5 do |entry|
 #     entry.write hello
