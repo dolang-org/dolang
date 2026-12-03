@@ -1,33 +1,52 @@
 //! The direct backend in a web browser.
 //!
-//! For now this only describes the target: it answers the initial-context
-//! queries and refuses every operation with [`ErrorKind::Unsupported`]. The
-//! types other than [`Command`] are never constructed, so they are
-//! uninhabited; the OPFS backend gives them representations.
+//! Files live in the origin private file system (OPFS), which the browser
+//! gives each origin and which persists across reloads. `/` is its root, and
+//! a path resolves one handle per component. There are no links, so `.` and
+//! `..` resolve lexically.
+//!
+//! An open file reads and writes through a `FileSystemSyncAccessHandle`,
+//! which works only in a dedicated worker and is synchronous, so every
+//! operation on an open file completes at once. A file takes one such handle
+//! at a time, so every open of a path shares one, closed with the last.
+//!
+//! Directory listing, creation and removal, metadata, and renaming files are
+//! supported too. Everything else, including processes, links, xattrs,
+//! streams, ACLs, security descriptors, locks, copying, renaming
+//! directories and globbing, fails with [`ErrorKind::Unsupported`].
+
+mod local;
+mod opfs;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     future::Future,
     io,
     marker::PhantomData,
     mem,
     pin::Pin,
     process::Stdio,
-    sync::Arc,
-    sync::atomic::AtomicU64,
+    sync::{Arc, Mutex, atomic::AtomicU64},
     task::{Context, Poll},
 };
 
 use bytes::{Bytes, BytesMut};
 use dolang_winterop::security::{SecDesc, Sid};
+use wasm_bindgen::JsCast as _;
+use web_sys::{FileSystemReadWriteOptions, FileSystemSyncAccessHandle};
 
+use self::opfs::{Entry, SyncHandle, js_error};
 use super::{Direct, OpenOptions};
 use crate::{
-    Vfs, directory,
+    Vfs,
+    directory::{self, DirEntry, DirEntryFamily},
     error::{Error, ErrorKind, Result},
     extension::ExtensionSet,
     file::{self, AccessFlags, FileId, FileLockRequest, StreamEntry, XattrEntry, XattrNamespace},
-    metadata::{FsMetadata, Metadata, MetadataPatch, Resolve, Stop},
+    metadata::{
+        FileType, FsMetadata, Metadata, MetadataFamily, MetadataPatch, Mode, Resolve, Stop,
+        UnixMetadata, UnixMetadataPlatform,
+    },
     path::{self, WellKnownPath},
     process::{
         self, PipeRecv, PipeSend, ProcessControl, ProcessExit, ProcessInfo, ProcessStatus, Signal,
@@ -38,6 +57,9 @@ use crate::{
     target::TargetInfo,
 };
 
+/// The most one cursor operation reads or writes, which bounds its buffer.
+const MAX_IO: usize = 2 * 1024 * 1024;
+
 /// The error every operation the browser backend lacks returns.
 fn unsupported<T>() -> Result<T> {
     Err(Error::new(
@@ -46,9 +68,119 @@ fn unsupported<T>() -> Result<T> {
     ))
 }
 
-/// A file opened in the browser.
+/// Reads at `offset` into `buf`, returning how many bytes arrived.
+fn read(access: &FileSystemSyncAccessHandle, buf: &mut [u8], offset: u64) -> Result<usize> {
+    let options = FileSystemReadWriteOptions::new();
+    options.set_at(offset as f64);
+    let read = access
+        .read_with_u8_array_and_options(buf, &options)
+        .map_err(js_error)?;
+    Ok(read as usize)
+}
+
+/// Writes `data` at `offset`, returning how many bytes were written.
+fn write(access: &FileSystemSyncAccessHandle, data: &[u8], offset: u64) -> Result<usize> {
+    let options = FileSystemReadWriteOptions::new();
+    options.set_at(offset as f64);
+    let written = access
+        .write_with_u8_array_and_options(data, &options)
+        .map_err(js_error)?;
+    Ok(written as usize)
+}
+
+/// The file's length.
+fn size(access: &FileSystemSyncAccessHandle) -> Result<u64> {
+    Ok(access.get_size().map_err(js_error)? as u64)
+}
+
+/// Fills `buf`'s spare capacity, up to `len` bytes, from `offset`.
+fn read_spare(
+    access: &FileSystemSyncAccessHandle,
+    buf: &mut BytesMut,
+    len: usize,
+    offset: u64,
+) -> Result<usize> {
+    let start = buf.len();
+    // Zeroed first: the bytes cross into JavaScript as an initialized slice.
+    buf.resize(start + len, 0);
+    let result = read(access, &mut buf[start..], offset);
+    buf.truncate(start + *result.as_ref().unwrap_or(&0));
+    result
+}
+
+/// Builds metadata for an entry, from a modification time in milliseconds
+/// since the epoch. Ownership, links and devices don't exist here, so they
+/// take neutral values.
+fn metadata(file_type: FileType, len: u64, modified_ms: f64) -> Metadata {
+    let secs = (modified_ms / 1000.0).floor();
+    let nsecs = ((modified_ms - secs * 1000.0) * 1_000_000.0) as i64;
+    let secs = secs as i64;
+    let mode = match file_type {
+        FileType::Dir => 0o040_755,
+        _ => 0o100_644,
+    };
+    Metadata {
+        len,
+        file_type,
+        atime: secs,
+        atime_nsec: nsecs,
+        mtime: secs,
+        mtime_nsec: nsecs,
+        ctime: secs,
+        ctime_nsec: nsecs,
+        is_mount: false,
+        family: MetadataFamily::Unix(UnixMetadata {
+            mode: Mode::from_bits_retain(mode),
+            dev: 0,
+            ino: 0,
+            nlink: 1,
+            uid: 0,
+            gid: 0,
+            rdev: 0,
+            blksize: 4096,
+            blocks: len.div_ceil(512),
+            platform: UnixMetadataPlatform::Web,
+        }),
+    }
+}
+
+/// A file's metadata, from its open handle when it has one: a file whose
+/// handle is open can't always be read as a `File` for its timestamp.
+async fn file_metadata(key: &str, file: &web_sys::FileSystemFileHandle) -> Result<Metadata> {
+    let open = opfs::open_handle(key);
+    let blob = opfs::wait(file.get_file()).await;
+    let (len, modified) = match (open, blob) {
+        (Some(handle), blob) => {
+            let modified = blob
+                .ok()
+                .map(|blob| blob.unchecked_into::<web_sys::File>().last_modified())
+                .unwrap_or(0.0);
+            (size(&handle.access)?, modified)
+        }
+        (None, blob) => {
+            let blob: web_sys::File = blob.map_err(js_error)?.unchecked_into();
+            (blob.size() as u64, blob.last_modified())
+        }
+    };
+    Ok(metadata(FileType::File, len, modified))
+}
+
+/// A file opened in the browser. Clones share the handle and position.
 #[derive(Debug, Clone)]
-pub(crate) enum File {}
+pub(crate) struct File {
+    shared: Arc<Shared>,
+}
+
+#[derive(Debug)]
+struct Shared {
+    /// The path's handle, until the file is closed.
+    handle: Mutex<Option<Arc<SyncHandle>>>,
+    key: String,
+    pos: AtomicU64,
+    read: bool,
+    write: bool,
+    append: bool,
+}
 
 /// A process builder. Spawning always fails, but building one is infallible.
 pub(crate) struct Command<'a>(PhantomData<&'a Direct>);
@@ -56,9 +188,9 @@ pub(crate) struct Command<'a>(PhantomData<&'a Direct>);
 /// A spawned process.
 pub(crate) enum Child {}
 
-/// A directory enumeration.
+/// A directory enumeration, listed when it was opened.
 #[derive(Debug)]
-pub(crate) enum ReadDir {}
+pub(crate) struct ReadDir(VecDeque<DirEntry>);
 
 /// A held file lock.
 pub(crate) enum FileLock {}
@@ -69,17 +201,25 @@ pub(crate) enum Process {}
 /// A process-table enumeration.
 pub(crate) enum Processes {}
 
-/// A cursor read in flight.
-pub(crate) enum ReadOp {}
+/// A cursor read, finished when it started.
+pub(crate) struct ReadOp(Option<io::Result<Body>>);
 
-/// Bytes a cursor read produced.
-pub(crate) enum Body {}
+/// Bytes a cursor read produced, delivered from `buf[pos..]`.
+pub(crate) struct Body {
+    buf: BytesMut,
+    pos: usize,
+}
 
-/// A cursor write in flight.
-pub(crate) enum WriteOp {}
+/// A cursor write, which collects its bytes and writes them when finished.
+pub(crate) struct WriteOp {
+    handle: Arc<SyncHandle>,
+    offset: u64,
+    append: bool,
+    scratch: BytesMut,
+}
 
-/// A cursor size query in flight.
-pub(crate) enum SizeOp {}
+/// A cursor size query, finished when it started.
+pub(crate) struct SizeOp(Option<io::Result<u64>>);
 
 impl Direct {
     /// Creates a direct VFS describing the browser.
@@ -116,17 +256,56 @@ impl Direct {
 }
 
 impl OpenOptions {
-    pub(crate) async fn open(&self, _path: path::Path<'_>) -> Result<File> {
-        unsupported()
+    pub(crate) async fn open(&self, path: path::Path<'_>) -> Result<File> {
+        self.validate()?;
+        let names = opfs::names(path);
+        let key = opfs::key(&names);
+        if self.create_new {
+            let exists = match opfs::entry(&names).await {
+                Ok(_) => true,
+                Err(error) if error.kind() == ErrorKind::NotFound => false,
+                Err(error) => return Err(error),
+            };
+            if exists {
+                return Err(Error::new(ErrorKind::AlreadyExists, "file exists"));
+            }
+        }
+        let handle = match opfs::open_handle(&key) {
+            Some(handle) => handle,
+            None => {
+                let file = opfs::file(&names, self.create || self.create_new).await?;
+                opfs::sync_handle(key.clone(), file).await?
+            }
+        };
+        if self.truncate {
+            handle.access.truncate_with_f64(0.0).map_err(js_error)?;
+        }
+        let caps = self.caps();
+        Ok(File {
+            shared: Arc::new(Shared {
+                handle: Mutex::new(Some(handle)),
+                key,
+                pos: AtomicU64::new(0),
+                read: caps.read,
+                write: caps.write,
+                append: caps.append,
+            }),
+        })
     }
 }
+
 impl Body {
     pub(crate) fn into_scratch(self) -> BytesMut {
-        match self {}
+        self.buf
     }
 
-    pub(crate) fn read_uninit(&mut self, _buf: &mut [mem::MaybeUninit<u8>]) -> usize {
-        match *self {}
+    /// Copies the next bytes into `buf`, returning how many. Zero means the
+    /// body is exhausted.
+    pub(crate) fn read_uninit(&mut self, buf: &mut [mem::MaybeUninit<u8>]) -> usize {
+        let take = (self.buf.len() - self.pos).min(buf.len());
+        buf[..take].write_copy_of_slice(&self.buf[self.pos..self.pos + take]);
+        self.pos += take;
+        take
     }
 }
 
@@ -225,67 +404,119 @@ impl<'a> Command<'a> {
 }
 
 impl File {
+    /// The handle, unless the file is closed.
+    fn handle(&self) -> Result<Arc<SyncHandle>> {
+        self.shared
+            .handle
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| Error::new(ErrorKind::Closed, "file is closed"))
+    }
+
+    /// The handle, if the file is open for reading.
+    fn reader(&self) -> Result<Arc<SyncHandle>> {
+        if !self.shared.read {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "file is not open for reading",
+            ));
+        }
+        self.handle()
+    }
+
+    /// The handle, if the file is open for writing.
+    fn writer(&self) -> Result<Arc<SyncHandle>> {
+        if !self.shared.write && !self.shared.append {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "file is not open for writing",
+            ));
+        }
+        self.handle()
+    }
+
     pub(crate) async fn acl(&self, _kind: AclKind, _default: bool) -> Result<Option<Acl>> {
-        match *self {}
+        unsupported()
     }
 
-    pub fn append(&self, _data: Bytes) -> std::future::Ready<Result<(usize, u64)>> {
-        match *self {}
+    /// Appends `data`, returning the byte count and the position just past
+    /// what was written.
+    pub fn append(&self, data: Bytes) -> std::future::Ready<Result<(usize, u64)>> {
+        std::future::ready(self.writer().and_then(|handle| {
+            let end = size(&handle.access)?;
+            let written = write(&handle.access, &data, end)?;
+            Ok((written, end + written as u64))
+        }))
     }
 
+    /// Closes the file for every clone. Closing it again does nothing. The
+    /// handle closes once no other open of the path holds it.
     pub(crate) async fn close(self) -> Result<()> {
-        match self {}
+        self.shared.handle.lock().unwrap().take();
+        Ok(())
     }
 
     pub(crate) async fn fs_metadata(&self) -> Result<FsMetadata> {
-        match *self {}
+        unsupported()
     }
 
     pub(crate) async fn id(&self) -> Option<FileId> {
-        match *self {}
+        None
     }
 
     pub(crate) async fn lock(&self, _request: FileLockRequest) -> Result<Option<file::FileLock>> {
-        match *self {}
+        unsupported()
     }
 
     pub(crate) async fn metadata(&self) -> Result<Metadata> {
-        match *self {}
+        let handle = self.handle()?;
+        file_metadata(&self.shared.key, &handle.file).await
     }
 
+    /// The cursor position, shared by every clone.
     pub(crate) fn position(&self) -> &AtomicU64 {
-        match *self {}
+        &self.shared.pos
     }
 
     pub(crate) fn read_at(
         &self,
-        _buf: &mut BytesMut,
-        _offset: u64,
+        buf: &mut BytesMut,
+        offset: u64,
     ) -> std::future::Ready<Result<usize>> {
-        match *self {}
+        let len = buf.capacity() - buf.len();
+        std::future::ready(
+            self.reader()
+                .and_then(|handle| read_spare(&handle.access, buf, len, offset)),
+        )
     }
 
     pub(crate) fn read_at_into(
         &self,
-        _buf: &mut [std::mem::MaybeUninit<u8>],
-        _offset: u64,
+        buf: &mut [std::mem::MaybeUninit<u8>],
+        offset: u64,
     ) -> std::future::Ready<Result<usize>> {
-        match *self {}
+        std::future::ready(self.reader().and_then(|handle| {
+            let mut owned = vec![0; buf.len().min(MAX_IO)];
+            let read = read(&handle.access, &mut owned, offset)?;
+            buf[..read].write_copy_of_slice(&owned[..read]);
+            Ok(read)
+        }))
     }
 
     pub(crate) async fn read_junction(&self) -> Result<path::PathBuf> {
-        match *self {}
+        unsupported()
     }
 
     pub(crate) async fn remove_xattr(&self, _name: &str, _namespace: Option<&str>) -> Result<()> {
-        match *self {}
+        unsupported()
     }
 
     pub(crate) async fn sec_desc(
         &self,
         _mask: dolang_winterop::security::SecInfo,
     ) -> Result<SecDesc> {
-        match *self {}
+        unsupported()
     }
 
     pub(crate) async fn set_acl(
@@ -294,15 +525,19 @@ impl File {
         _acl: Option<&Acl>,
         _default: bool,
     ) -> Result<()> {
-        match *self {}
+        unsupported()
     }
 
     pub(crate) async fn set_junction(&self, _target: Option<path::Path<'_>>) -> Result<()> {
-        match *self {}
+        unsupported()
     }
 
-    pub(crate) async fn set_size(&self, _size: u64) -> Result<()> {
-        match *self {}
+    pub(crate) async fn set_size(&self, size: u64) -> Result<()> {
+        let handle = self.writer()?;
+        handle
+            .access
+            .truncate_with_f64(size as f64)
+            .map_err(js_error)
     }
 
     pub(crate) async fn set_xattr(
@@ -311,68 +546,98 @@ impl File {
         _namespace: Option<&str>,
         _value: &[u8],
     ) -> Result<()> {
-        match *self {}
+        unsupported()
     }
 
+    /// Starts a cursor read of up to `len` bytes at `offset`, which finishes
+    /// at once.
     pub(crate) fn start_read(
         &self,
-        _offset: u64,
-        _len: usize,
-        _scratch: &mut BytesMut,
+        offset: u64,
+        len: usize,
+        scratch: &mut BytesMut,
     ) -> Result<ReadOp> {
-        match *self {}
+        let handle = self.reader()?;
+        let mut buf = mem::take(scratch);
+        buf.clear();
+        let result = read_spare(&handle.access, &mut buf, len.min(MAX_IO), offset);
+        Ok(ReadOp(Some(
+            result.map(|_| Body { buf, pos: 0 }).map_err(Into::into),
+        )))
     }
 
     pub(crate) fn start_size(&self) -> Result<SizeOp> {
-        match *self {}
+        let handle = self.handle()?;
+        Ok(SizeOp(Some(size(&handle.access).map_err(Into::into))))
     }
 
     pub(crate) fn start_write(
         &self,
-        _offset: u64,
-        _len: usize,
-        _scratch: &mut BytesMut,
+        offset: u64,
+        len: usize,
+        scratch: &mut BytesMut,
     ) -> Result<(WriteOp, usize)> {
-        match *self {}
+        let handle = self.writer()?;
+        let target = len.min(MAX_IO);
+        let mut scratch = mem::take(scratch);
+        scratch.clear();
+        scratch.reserve(target);
+        let op = WriteOp {
+            handle,
+            offset,
+            append: self.shared.append,
+            scratch,
+        };
+        Ok((op, target))
     }
 
     pub(crate) async fn streams(&self) -> Result<Vec<StreamEntry>> {
-        match *self {}
+        unsupported()
     }
 
     pub(crate) async fn sync(&self, _data: bool) -> Result<()> {
-        match *self {}
+        let handle = self.handle()?;
+        handle.access.flush().map_err(js_error)
     }
 
     pub(crate) async fn try_into_std(
         self,
         _offset: u64,
     ) -> std::result::Result<std::fs::File, Self> {
-        match self {}
+        Err(self)
     }
 
     pub(crate) async fn update_sec_desc(&self, _sec_desc: &SecDesc) -> Result<()> {
-        match *self {}
+        unsupported()
     }
 
-    pub(crate) fn write_at(&self, _data: Bytes, _offset: u64) -> std::future::Ready<Result<usize>> {
-        match *self {}
+    pub(crate) fn write_at(&self, data: Bytes, offset: u64) -> std::future::Ready<Result<usize>> {
+        self.write_at_from(&data, offset)
     }
 
     pub(crate) fn write_at_from(
         &self,
-        _data: &[u8],
-        _offset: u64,
+        data: &[u8],
+        offset: u64,
     ) -> std::future::Ready<Result<usize>> {
-        match *self {}
+        if self.shared.append {
+            return std::future::ready(Err(Error::new(
+                ErrorKind::InvalidInput,
+                "cannot write at an offset on a file opened for append",
+            )));
+        }
+        std::future::ready(
+            self.writer()
+                .and_then(|handle| write(&handle.access, data, offset)),
+        )
     }
 
     pub(crate) async fn xattr(&self, _name: &str, _namespace: Option<&str>) -> Result<Vec<u8>> {
-        match *self {}
+        unsupported()
     }
 
     pub(crate) async fn xattrs(&self, _namespace: XattrNamespace<'_>) -> Result<Vec<XattrEntry>> {
-        match *self {}
+        unsupported()
     }
 }
 
@@ -415,20 +680,22 @@ impl Processes {
 }
 
 impl ReadDir {
-    pub(crate) async fn next_entry(&mut self) -> Result<Option<crate::directory::DirEntry>> {
-        match *self {}
+    pub(crate) async fn next_entry(&mut self) -> Result<Option<DirEntry>> {
+        Ok(self.0.pop_front())
     }
 }
 
 impl WriteOp {
     pub(crate) fn into_scratch(self) -> BytesMut {
-        match self {}
+        self.scratch
     }
 }
 
 impl Direct {
-    pub(crate) async fn access(&self, _path: path::Path<'_>, _mode: AccessFlags) -> Result<()> {
-        unsupported()
+    /// Succeeds when the path exists: everything in the file system is
+    /// readable and writable.
+    pub(crate) async fn access(&self, path: path::Path<'_>, _mode: AccessFlags) -> Result<()> {
+        opfs::entry(&opfs::names(path)).await.map(|_| ())
     }
 
     pub(crate) async fn account_name(&self, _name: &str) -> Result<SidName> {
@@ -445,8 +712,10 @@ impl Direct {
         unsupported()
     }
 
-    pub(crate) async fn canonicalize(&self, _path: path::Path<'_>) -> Result<path::PathBuf> {
-        unsupported()
+    pub(crate) async fn canonicalize(&self, path: path::Path<'_>) -> Result<path::PathBuf> {
+        let names = opfs::names(path);
+        opfs::entry(&names).await?;
+        Ok(path::PathBuf::from_unix(opfs::key(&names)))
     }
 
     pub(crate) async fn clear_cache(&self) -> Result<()> {
@@ -464,8 +733,18 @@ impl Direct {
         unsupported()
     }
 
-    pub(crate) async fn create_dir(&self, _path: path::Path<'_>, _all: bool) -> Result<()> {
-        unsupported()
+    pub(crate) async fn create_dir(&self, path: path::Path<'_>, all: bool) -> Result<()> {
+        let names = opfs::names(path);
+        if !all {
+            match opfs::entry(&names).await {
+                Ok(_) => return Err(Error::new(ErrorKind::AlreadyExists, "file exists")),
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+            let (parent, _) = opfs::split(&names)?;
+            opfs::dir(parent, false).await?;
+        }
+        opfs::dir(&names, true).await.map(|_| ())
     }
 
     pub(crate) async fn create_junction(
@@ -511,22 +790,28 @@ impl Direct {
         unsupported()
     }
 
+    /// There are no links, so resolving changes nothing.
     pub(crate) async fn metadata(
         &self,
-        _path: path::Path<'_>,
+        path: path::Path<'_>,
         _resolve: Resolve,
     ) -> Result<Metadata> {
-        unsupported()
+        let names = opfs::names(path);
+        match opfs::entry(&names).await? {
+            Entry::Dir(_) => Ok(metadata(FileType::Dir, 0, 0.0)),
+            Entry::File(file) => file_metadata(&opfs::key(&names), &file).await,
+        }
     }
 
+    /// Moves a file, as [`rename`](Self::rename) with `replace`.
     pub(crate) async fn move_(
         &self,
-        _from: path::Path<'_>,
-        _to: path::Path<'_>,
+        from: path::Path<'_>,
+        to: path::Path<'_>,
         _all: bool,
         _stop: Stop,
     ) -> Result<()> {
-        unsupported()
+        self.rename(from, to, true).await
     }
 
     pub(crate) async fn open_process(
@@ -545,8 +830,16 @@ impl Direct {
         unsupported()
     }
 
-    pub(crate) async fn read_dir(&self, _path: path::Path<'_>) -> Result<directory::ReadDir> {
-        unsupported()
+    pub(crate) async fn read_dir(&self, path: path::Path<'_>) -> Result<directory::ReadDir> {
+        let dir = opfs::dir(&opfs::names(path), false).await?;
+        let entries = opfs::list(&dir)
+            .await?
+            .into_iter()
+            .map(|(name, file_type)| {
+                DirEntry::new(name, file_type, DirEntryFamily::Unix { ino: 0 })
+            })
+            .collect();
+        Ok(directory::ReadDir::direct(ReadDir(entries)))
     }
 
     pub(crate) async fn read_junction(&self, _path: path::Path<'_>) -> Result<path::PathBuf> {
@@ -557,23 +850,51 @@ impl Direct {
         unsupported()
     }
 
+    /// Removes a file, or with `all` a directory and its contents. There
+    /// are no mounts to stop at.
     pub(crate) async fn remove(
         &self,
-        _path: path::Path<'_>,
-        _all: bool,
-        _ignore: bool,
+        path: path::Path<'_>,
+        all: bool,
+        ignore: bool,
         _stop: Stop,
     ) -> Result<()> {
-        unsupported()
+        let names = opfs::names(path);
+        let result = async {
+            if !all && let Entry::Dir(_) = opfs::entry(&names).await? {
+                return Err(Error::new(
+                    ErrorKind::IsADirectory,
+                    "directory operations require all: true",
+                ));
+            }
+            opfs::remove(&names, all).await
+        }
+        .await;
+        match result {
+            Err(error) if ignore && error.kind() == ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
     }
 
+    /// Removes a directory, which must be empty unless `all`.
     pub(crate) async fn remove_dir(
         &self,
-        _path: path::Path<'_>,
-        _all: bool,
-        _ignore: bool,
+        path: path::Path<'_>,
+        all: bool,
+        ignore: bool,
     ) -> Result<()> {
-        unsupported()
+        let names = opfs::names(path);
+        let result = async {
+            if let Entry::File(_) = opfs::entry(&names).await? {
+                return Err(Error::new(ErrorKind::NotADirectory, "not a directory"));
+            }
+            opfs::remove(&names, all).await
+        }
+        .await;
+        match result {
+            Err(error) if ignore && error.kind() == ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
     }
 
     pub(crate) async fn remove_xattr(
@@ -586,13 +907,41 @@ impl Direct {
         unsupported()
     }
 
+    /// Renames a file. Directories can't be renamed, and neither can a file
+    /// that is open, or replaced by one, since its handle locks it.
     pub(crate) async fn rename(
         &self,
-        _from: path::Path<'_>,
-        _to: path::Path<'_>,
-        _replace: bool,
+        from: path::Path<'_>,
+        to: path::Path<'_>,
+        replace: bool,
     ) -> Result<()> {
-        unsupported()
+        let from = opfs::names(from);
+        let to = opfs::names(to);
+        let Entry::File(file) = opfs::entry(&from).await? else {
+            return unsupported();
+        };
+        if from == to {
+            return Ok(());
+        }
+        if opfs::open_handle(&opfs::key(&from)).is_some()
+            || opfs::open_handle(&opfs::key(&to)).is_some()
+        {
+            return Err(Error::new(ErrorKind::ResourceBusy, "the file is open"));
+        }
+        match opfs::entry(&to).await {
+            Ok(Entry::Dir(_)) => {
+                return Err(Error::new(ErrorKind::IsADirectory, "is a directory"));
+            }
+            Ok(Entry::File(_)) if !replace => {
+                return Err(Error::new(ErrorKind::AlreadyExists, "file exists"));
+            }
+            Ok(Entry::File(_)) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let (parent, name) = opfs::split(&to)?;
+        let destination = opfs::dir(parent, false).await?;
+        opfs::move_file(&file, &destination, name).await
     }
 
     pub(crate) async fn resolve_principal_id(
@@ -762,25 +1111,35 @@ impl Direct {
 impl Future for ReadOp {
     type Output = io::Result<Body>;
 
-    fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
-        match *self {}
+    fn poll(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
+        Poll::Ready(self.0.take().expect("read polled after completion"))
     }
 }
 
 impl file::WriteOp for WriteOp {
-    fn poll_send(&mut self, _cx: &mut Context<'_>, _buf: &[u8]) -> Poll<io::Result<usize>> {
-        match *self {}
+    fn poll_send(&mut self, _cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+        self.scratch.extend_from_slice(buf);
+        Poll::Ready(Ok(buf.len()))
     }
 
     fn poll_finish(&mut self, _cx: &mut Context<'_>) -> Poll<io::Result<(usize, u64)>> {
-        match *self {}
+        let access = &self.handle.access;
+        let result = (|| {
+            let offset = match self.append {
+                true => size(access)?,
+                false => self.offset,
+            };
+            let written = write(access, &self.scratch, offset)?;
+            Ok((written, offset + written as u64))
+        })();
+        Poll::Ready(result.map_err(|error: Error| error.into()))
     }
 }
 
 impl Future for SizeOp {
     type Output = io::Result<u64>;
 
-    fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
-        match *self {}
+    fn poll(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
+        Poll::Ready(self.0.take().expect("size polled after completion"))
     }
 }

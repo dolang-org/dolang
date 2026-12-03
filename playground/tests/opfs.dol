@@ -1,0 +1,69 @@
+import fs sys
+import test:
+  - assert
+  - assert_eq
+  - assert_throws
+
+let root = "/opfs-test"
+let notes = "$root/a/notes.txt"
+
+# Each run starts from an empty directory.
+fs.remove $root all: true ignore: true
+fs.create_dir $root/a/b all: true
+assert (fs.exists "$root/a/b")
+
+# Writing, reading, appending and truncating
+fs.write $notes "hello"
+fs.append $notes ", world"
+assert_eq (fs.read_str notes) "hello, world"
+assert_eq $(fs.metadata notes).size 12
+fs.set_size $notes 5
+assert_eq (fs.read_str notes) "hello"
+
+# Seeking and positional I/O
+fs.open $notes r+ do |file|
+  file.seek end: 0
+  file.write "!"
+  file.seek start: 1
+  assert_eq $file.read(2) b"el"
+  assert_eq $file.read(1, offset: 0) b"h"
+  assert_eq $file.tell() 3
+assert_eq (fs.read_str notes) "hello!"
+
+# Two opens of one file share its handle, each with its own position.
+fs.open $notes do |first|
+  fs.open $notes do |second|
+    assert_eq $first.read(2) b"he"
+    assert_eq $second.read(3) b"hel"
+    assert_eq $first.read(1) b"l"
+
+# Exclusive creation
+fs.open $root/a/new.txt x do |file| file.write "new"
+assert_throws $sys.AlreadyExistsError do fs.open $root/a/new.txt x
+assert_throws $sys.AlreadyExistsError do fs.create_dir $root/a
+
+# Listing
+let listed = [for entry = fs.entries("$root/a") => (entry.name, entry.type)]
+listed.sort key: (do |pair| pair[0])
+assert_eq $listed [("b", :DIR:), ("new.txt", :FILE:), ("notes.txt", :FILE:)]
+
+# Renaming
+fs.rename $root/a/new.txt $root/a/b/moved.txt
+assert $!(fs.exists "$root/a/new.txt")
+assert_eq (fs.read_str "$root/a/b/moved.txt") "new"
+assert_throws $sys.AlreadyExistsError do
+  fs.rename $notes $root/a/b/moved.txt replace: false
+
+# Removing
+assert_throws $sys.NotFoundError do fs.read $root/missing
+assert_throws $sys.IsADirectoryError do fs.remove $root/a/b
+assert_throws $sys.DirectoryNotEmptyError do fs.remove_dir $root/a/b
+fs.remove $notes
+assert $!(fs.exists notes)
+fs.remove $root all: true
+assert $!(fs.exists root)
+
+# What the browser can't do
+assert_throws $sys.UnsupportedError do fs.symlink $root/x $root/y
+echo "opfs passed"
+"opfs passed"

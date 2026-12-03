@@ -201,11 +201,14 @@ pub struct UnixMetadata {
     pub(crate) platform: UnixMetadataPlatform,
 }
 
+/// The platform's own attributes. `Web` is the browser's origin private file
+/// system, which has none.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) enum UnixMetadataPlatform {
     FreeBsd { attrs: u32 },
     Linux { attrs: Option<u32> },
     Macos { attrs: u32 },
+    Web,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -315,6 +315,27 @@ test('the shell extension imports and fails cleanly in Wasm', async ({ page }) =
   await expect(page.locator('#output')).toHaveText('shell passed\n');
 });
 
+test('fs works on the origin private file system', async ({ page }) => {
+  await source(page, readFileSync(new URL('./opfs.dol', import.meta.url), 'utf8'));
+  await expect(page.locator('#problems')).toHaveAttribute('data-checked');
+  await expect(page.locator('#problems')).toBeEmpty();
+  await run(page);
+  await expect(page.locator('#error')).toBeEmpty();
+  await expect(page.locator('#output')).toHaveText('opfs passed\n');
+});
+
+test('files persist across runs and reloads', async ({ page }) => {
+  await source(page, 'import fs\nfs.write /persist.txt "kept"\n');
+  await run(page);
+  await expect(page.locator('#error')).toBeEmpty();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeEnabled();
+  await source(page, 'import fs\nlet kept = fs.read_str /persist.txt\nfs.remove /persist.txt\necho $kept\n');
+  await run(page);
+  await expect(page.locator('#error')).toBeEmpty();
+  await expect(page.locator('#output')).toHaveText('kept\n');
+});
+
 test('the archive, patch and progress extensions work in memory in Wasm', async ({ page }) => {
   await source(page, readFileSync(new URL('./archives.dol', import.meta.url), 'utf8'));
   await expect(page.locator('#problems')).toHaveAttribute('data-checked');
