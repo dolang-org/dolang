@@ -1,4 +1,5 @@
 import type { Host } from '../pkg/dolang_wasm.js';
+export type { Stream } from '../pkg/dolang_wasm.js';
 import type { Geometry } from './geometry';
 
 /** A problem the compiler or checker found, from `Analyzed.diagnostics` and `check` */

@@ -18,10 +18,12 @@ const HOST: &str = r#"
  */
 export interface Host {
   /**
-   * Receives console output: UTF-8 with ANSI SGR styling. A write may end
-   * partway through a character or escape sequence.
+   * Receives output for `stream`. The console's is UTF-8 with ANSI SGR
+   * styling; `shell.stdout` and `shell.stderr` carry whatever bytes the script
+   * writes. A write may end partway through a character or escape sequence,
+   * which the next write to the same stream continues.
    */
-  write(data: Uint8Array, signal: AbortSignal): void | Promise<void>;
+  write(stream: Stream, data: Uint8Array, signal: AbortSignal): void | Promise<void>;
   /**
    * The console's size in character cells, or `undefined` if it has none.
    * Called whenever a script asks, so it should answer from what it already
@@ -29,6 +31,9 @@ export interface Host {
    */
   geometry(): { rows: number; cols: number } | undefined;
 }
+
+/** An output stream: the console, `shell.stdout` or `shell.stderr`. */
+export type Stream = 'console' | 'stdout' | 'stderr';
 "#;
 
 #[wasm_bindgen]
@@ -39,6 +44,7 @@ extern "C" {
     #[wasm_bindgen(method, catch)]
     fn write(
         this: &Host,
+        stream: &str,
         data: &Uint8Array,
         signal: &AbortSignal,
     ) -> std::result::Result<JsValue, JsValue>;
@@ -108,8 +114,26 @@ fn js_error(error: JsValue) -> io::Error {
     io::Error::other(message)
 }
 
-/// The shell's terminal: console output goes to the host's `write`, which
-/// renders it on the page.
+/// An output stream as the host's `write` names it.
+#[derive(Clone, Copy)]
+pub(crate) enum Stream {
+    Console,
+    Stdout,
+    Stderr,
+}
+
+impl Stream {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Console => "console",
+            Self::Stdout => "stdout",
+            Self::Stderr => "stderr",
+        }
+    }
+}
+
+/// One of the shell's output streams: its output goes to the host's `write`,
+/// which renders it on the page.
 ///
 /// A write completes, taking all of its bytes, once the host's call settles.
 /// A write abandoned before then leaves its call in flight: the next write
@@ -118,8 +142,19 @@ fn js_error(error: JsValue) -> io::Error {
 /// still in flight.
 pub(crate) struct HostWriter {
     host: Host,
+    stream: Stream,
     pending: Option<Pending>,
 }
+
+#[cfg(target_feature = "atomics")]
+compile_error!("`HostWriter` assumes single-threaded WebAssembly");
+
+// SAFETY: `shell.stdout` and `shell.stderr` need `Send` writers, which
+// JavaScript values are not, because they belong to the thread that made them.
+// Without `atomics` (enforced above) WebAssembly has one thread, so nothing
+// can cross one; on other targets wasm-bindgen's imports panic, so no
+// JavaScript value is ever live.
+unsafe impl Send for HostWriter {}
 
 struct Pending {
     data: Vec<u8>,
@@ -128,9 +163,10 @@ struct Pending {
 }
 
 impl HostWriter {
-    pub(crate) fn new(host: Host) -> Self {
+    pub(crate) fn new(host: Host, stream: Stream) -> Self {
         Self {
             host,
+            stream,
             pending: None,
         }
     }
@@ -167,7 +203,10 @@ impl AsyncWrite for HostWriter {
             let guard = AbortOnDrop(Some(controller));
             // A copy, not a view of Wasm memory, which the host may keep past
             // the call.
-            let call = match this.host.write(&Uint8Array::from(buf), &signal) {
+            let call = match this
+                .host
+                .write(this.stream.name(), &Uint8Array::from(buf), &signal)
+            {
                 Ok(value) => JsFuture::from(Promise::resolve(&value)),
                 Err(error) => {
                     guard.disarm();

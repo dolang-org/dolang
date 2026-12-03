@@ -388,6 +388,21 @@ pub fn install_terminal<'v>(
     console::install(builder, global);
 }
 
+/// Sends `shell.stdout` and `shell.stderr` to `stdout` and `stderr` in place
+/// of the process's streams.
+///
+/// For an embedder with no standard streams of its own, such as the browser
+/// playground. Call it after applying [`Shell`] and before running anything.
+pub fn install_stdio<'v>(
+    builder: &mut Builder<'v>,
+    stdout: Pin<Box<dyn AsyncWrite + Send>>,
+    stderr: Pin<Box<dyn AsyncWrite + Send>>,
+) {
+    let global = builder.state::<Tag>();
+    global.stdio.sinks.0.replace(stdout);
+    global.stdio.sinks.1.replace(stderr);
+}
+
 /// Redirect terminal output (`term.echo`/`term.print` and default child stderr)
 /// through the provided writer for the duration of the callback.
 ///

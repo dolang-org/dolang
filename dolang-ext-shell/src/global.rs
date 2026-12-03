@@ -4,6 +4,8 @@ use std::{
     io::IsTerminal,
     pin::Pin,
     rc::Rc,
+    sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError},
+    task::{Context, Poll},
 };
 
 use dolang::runtime::{
@@ -119,17 +121,73 @@ pub(crate) struct Syms<'v> {
 /// one buffer and lock.
 pub(crate) struct Stdio {
     pub(crate) stdin: Shared<Compat<tio::BufReader<host_stdio::Stdin>>>,
-    pub(crate) stdout: Shared<Compat<host_stdio::Stdout>>,
-    pub(crate) stderr: Shared<Compat<host_stdio::Stderr>>,
+    pub(crate) stdout: Shared<Compat<Sink>>,
+    pub(crate) stderr: Shared<Compat<Sink>>,
+    /// The writers behind `stdout` and `stderr`, which an embedder can replace
+    /// with [`crate::install_stdio`].
+    pub(crate) sinks: (Sink, Sink),
+}
+
+/// An output stream whose writer can be replaced before anything runs.
+///
+/// The [`Shared`] around it serializes use, so the lock each poll takes is
+/// never contended. It is a `Mutex` rather than a `RefCell` because byte
+/// handles must be `Send`.
+#[derive(Clone)]
+pub(crate) struct Sink(Arc<StdMutex<Pin<Box<dyn AsyncWrite + Send>>>>);
+
+impl Sink {
+    fn new(writer: impl AsyncWrite + Send + 'static) -> Self {
+        Self(Arc::new(StdMutex::new(Box::pin(writer))))
+    }
+
+    fn writer(&self) -> MutexGuard<'_, Pin<Box<dyn AsyncWrite + Send>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn replace(&self, writer: Pin<Box<dyn AsyncWrite + Send>>) {
+        *self.writer() = writer;
+    }
+}
+
+impl AsyncWrite for Sink {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        self.writer().as_mut().poll_write(cx, buf)
+    }
+
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> Poll<std::io::Result<usize>> {
+        self.writer().as_mut().poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.writer().is_write_vectored()
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        self.writer().as_mut().poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        self.writer().as_mut().poll_shutdown(cx)
+    }
 }
 
 /// The host's standard streams.
 #[cfg(not(web))]
 mod host_stdio {
-    pub(crate) use tokio::io::{Stderr, Stdin, Stdout, stderr, stdin, stdout};
+    pub(crate) use tokio::io::{Stdin, stderr, stdin, stdout};
 }
 
-/// The browser has no standard streams, so each one fails.
+/// The browser has no standard streams, so each one fails until an embedder
+/// installs writers for stdout and stderr.
 #[cfg(web)]
 mod host_stdio {
     use std::{
@@ -143,8 +201,6 @@ mod host_stdio {
     pub(crate) struct NoStdio;
 
     pub(crate) type Stdin = NoStdio;
-    pub(crate) type Stdout = NoStdio;
-    pub(crate) type Stderr = NoStdio;
 
     pub(crate) fn stdin() -> NoStdio {
         NoStdio
@@ -335,11 +391,16 @@ impl<'v> Global<'v> {
                 std::env::var_os("NO_COLOR").as_deref(),
             ),
         };
+        let sinks = (
+            Sink::new(host_stdio::stdout()),
+            Sink::new(host_stdio::stderr()),
+        );
         Self {
             stdio: Stdio {
                 stdin: Shared::new(tio::BufReader::new(host_stdio::stdin()).compat()),
-                stdout: Shared::new(host_stdio::stdout().compat_write()),
-                stderr: Shared::new(host_stdio::stderr().compat_write()),
+                stdout: Shared::new(sinks.0.clone().compat_write()),
+                stderr: Shared::new(sinks.1.clone().compat_write()),
+                sinks,
             },
             terminal: Terminal {
                 writer: Mutex::new(Box::pin(host_stdio::stderr())),

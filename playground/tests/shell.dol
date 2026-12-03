@@ -17,7 +17,7 @@ def unsupported f
     true
 
 assert (unsupported do fs.symlink "/link" "/target")
-assert (unsupported do shell.stdout.write "data")
+assert (unsupported do shell.stdin.read())
 assert (unsupported do security.user_name())
 let ran = try
   run "true"
@@ -25,5 +25,11 @@ let ran = try
 catch _
   false
 assert $!ran
+# The standard output and error streams write to the output panel, in order
+# with the console.
+echo one
+shell.stdout.write "two\n"
+shell.stderr.write "three\n"
+shell.stdout.put "four\n"
 echo "shell passed"
 "shell passed"

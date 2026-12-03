@@ -306,13 +306,24 @@ test('portable extensions and dynamic modules execute in Wasm', async ({ page })
   await expect(page.locator('#output')).toHaveText('extensions passed\n');
 });
 
-test('the shell extension imports and fails cleanly in Wasm', async ({ page }) => {
+test('the shell extension imports and works or fails cleanly in Wasm', async ({ page }) => {
   await source(page, readFileSync(new URL('./shell.dol', import.meta.url), 'utf8'));
   await expect(page.locator('#problems')).toHaveAttribute('data-checked');
   await expect(page.locator('#problems')).toBeEmpty();
   await run(page);
   await expect(page.locator('#error')).toBeEmpty();
-  await expect(page.locator('#output')).toHaveText('shell passed\n');
+  await expect(page.locator('#output')).toHaveText('one\ntwo\nthree\nfour\nshell passed\n');
+});
+
+test('each output stream decodes its own bytes', async ({ page }) => {
+  // A character split across writes to stdout, with console output between
+  await source(page, String.raw`shell.stdout.write b"\xe2\x82"
+echo between
+shell.stdout.write b"\xac\xff\n"
+`);
+  await run(page);
+  await expect(page.locator('#error')).toBeEmpty();
+  await expect(page.locator('#output')).toHaveText('between\n\u20ac\ufffd\n');
 });
 
 test('fs works on the origin private file system', async ({ page }) => {

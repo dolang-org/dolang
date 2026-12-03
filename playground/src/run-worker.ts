@@ -26,7 +26,7 @@ function forward(id: number, call: PageCall, signal: AbortSignal): Promise<void>
 // Capabilities available in the worker are implemented here directly;
 // the rest are forwarded to the page.
 const host = (id: number): Host => ({
-  write: (data, signal) => forward(id, { method: 'write', args: [data] }, signal),
+  write: (stream, data, signal) => forward(id, { method: 'write', args: [stream, data] }, signal),
   geometry: () => geometry,
 });
 

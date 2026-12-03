@@ -9,7 +9,8 @@ import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
 import { AnsiUp } from 'ansi_up';
 import type {
-  AnalysisReply, AnalysisRequest, Diagnostic, HoverTip, InlayHint, PageCall, RunReply, RunRequest, Occurrence, TokenRange,
+  AnalysisReply, AnalysisRequest, Diagnostic, HoverTip, InlayHint, PageCall, RunReply, RunRequest, Occurrence, Stream,
+  TokenRange,
 } from './protocol';
 import { exampleGroups, examples } from './examples';
 import { decodeSource, encodeSource } from './share';
@@ -163,10 +164,11 @@ let timer: ReturnType<typeof setTimeout>;
 let occurrenceTimer: ReturnType<typeof setTimeout> | undefined;
 let latestOccurrences = 0;
 let view: EditorView;
-// Output decoders for the active run. Both keep state across writes, which may
-// end partway through a character or escape sequence.
-let decoder = new TextDecoder();
-let ansi = newAnsi();
+// Output decoders for the active run, one pair per stream. Each keeps state
+// across writes, which may end partway through a character or escape sequence.
+type Decoder = { text: TextDecoder; ansi: AnsiUp };
+const streams: Stream[] = ['console', 'stdout', 'stderr'];
+let decoders = newDecoders();
 // The output pane's size in cells, which a run's console reports
 let consoleSize: Geometry | undefined;
 watch(element('output'), geometry => {
@@ -174,10 +176,13 @@ watch(element('output'), geometry => {
   postRun({ type: 'resize', geometry });
 });
 
-function newAnsi(): AnsiUp {
-  const ansi = new AnsiUp();
-  ansi.use_classes = true;
-  return ansi;
+function newDecoders(): Record<Stream, Decoder> {
+  const decoder = () => {
+    const ansi = new AnsiUp();
+    ansi.use_classes = true;
+    return { text: new TextDecoder(), ansi };
+  };
+  return { console: decoder(), stdout: decoder(), stderr: decoder() };
 }
 
 const blankLabel = 'Blank';
@@ -295,15 +300,18 @@ function setError(message: string) {
   element('error').textContent = message;
   element('error-section').hidden = !message;
 }
-// Renders console output; ansi_up escapes HTML and turns SGR styling into spans.
-function appendOutput(text: string) {
-  if (text) element('output').insertAdjacentHTML('beforeend', ansi.ansi_to_html(text));
+// Renders a stream's output, or what its decoder holds back when `data` is
+// absent; ansi_up escapes HTML and turns SGR styling into spans.
+function appendOutput(stream: Stream, data?: Uint8Array) {
+  const { text, ansi } = decoders[stream];
+  const decoded = data ? text.decode(data, { stream: true }) : text.decode();
+  if (decoded) element('output').insertAdjacentHTML('beforeend', ansi.ansi_to_html(decoded));
 }
 // Performs a host call forwarded by the worker for run `id`.
 function hostCall(id: number, call: PageCall) {
   switch (call.method) {
     case 'write':
-      if (id === activeRun) appendOutput(decoder.decode(call.args[0], { stream: true }));
+      if (id === activeRun) appendOutput(...call.args);
       break;
   }
 }
@@ -438,7 +446,7 @@ function replaceRunWorker(message = 'Loading…') {
       } else if (reply.type === 'abortCall') {
         // Page calls complete synchronously, so there is nothing to abort.
       } else if (reply.type === 'result' && reply.id === activeRun) {
-        appendOutput(decoder.decode());
+        for (const stream of streams) appendOutput(stream);
         endStop();
         activeRun = undefined;
         outputVersion = reply.version;
@@ -461,8 +469,7 @@ function startRun() {
   if (!runner.ready || activeRun !== undefined) return;
   element('output').textContent = '';
   summary.textContent = '';
-  decoder = new TextDecoder();
-  ansi = newAnsi();
+  decoders = newDecoders();
   setError('');
   trace.clear();
   trace.started();
