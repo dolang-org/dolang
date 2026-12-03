@@ -62,7 +62,8 @@ keeps its state, keyboard navigation and ARIA attributes, bound to the DOM by
 file system, so the tab lists it again when it is shown, after each run, after
 its own operations, and from its Refresh button. A running script's open files
 are locked, so the tab only reads while a run is in progress; the worker closes
-them when the run ends.
+them when the run ends. The examples that write files keep them under
+`/examples/`, in a directory of their own.
 
 ## Build
 

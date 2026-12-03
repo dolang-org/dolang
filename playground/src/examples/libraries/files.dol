@@ -1,0 +1,52 @@
+# title: Files
+import fs
+
+# Files are kept in the browser's storage for this page, so they outlast the
+# run and a reload. This example works in /examples/files, which the Files
+# tab shows.
+let dir = fs.Path /examples/files
+fs.create_dir $dir/archive all: true
+
+# A counter that each run reads and writes back: run the example again, or
+# reload the page first, and it keeps counting.
+let counter = (dir / "count.txt")
+let run = ((counter.exists() && int(counter.read_str()) || 0) + 1)
+counter.write "$run"
+echo "run $run"
+
+let log = (dir / "log.txt")
+log.write |
+  INFO starting web
+  ERROR disk full on /var
+  INFO retrying
+log.append "ERROR upstream timed out\n"
+
+# Two files open at once: the log, read line by line, and the errors it holds,
+# written as they're found.
+let errors = (dir / "errors.txt")
+log.open do |input|
+  errors.open w do |output|
+    for line = input.chomp()
+      if line.starts_with("ERROR ")
+        output.write "$(line[6..])\n"
+
+# Each run files its errors away under a name of their own, and only the
+# last three are kept.
+errors.rename (dir / "archive/errors-$run.txt")
+let archived = [for entry = (dir / "archive").entries() => entry.name]
+archived.sort key: do |name| int(name.without_prefix("errors-").without_suffix(".txt"))
+if (archived.len > 3)
+  for name = archived[..-3]
+    (dir / "archive" / name).remove()
+
+def show path depth
+  let entries = [...path.entries()]
+  entries.sort key: do |entry| entry.name
+  for entry = entries
+    let indent = "  ".repeat(depth)
+    if (entry.type == :DIR:)
+      echo "$indent$(entry.name)/"
+      show (path / entry) (depth + 1)
+    else
+      echo "$indent$(entry.name): $((path / entry).metadata().size) bytes"
+show $dir 0

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 import type { EditorView } from '@codemirror/view';
@@ -222,4 +223,28 @@ test('an entry moves from the keyboard, announced as it goes', async ({ page }) 
   await page.keyboard.press('Enter');
   await expect(item(page, 'm.txt')).toHaveAttribute('aria-level', '2');
   expect(await contents(page, '/dest/m.txt')).toBe('moving');
+});
+
+test('the Files example keeps its files from one run to the next', async ({ page }) => {
+  await page.locator('#example').selectOption('Files');
+  await run(page);
+  await expect(page.locator('#output')).toContainText('run 1\n');
+  await run(page);
+  await expect(page.locator('#output')).toContainText('run 2\n');
+  await expect(page.locator('#output')).toContainText('errors-2.txt');
+  await openFiles(page);
+  // Clicking a folder expands it.
+  await item(page, 'examples').click();
+  await item(page, 'files').click();
+  await expect(item(page, 'log.txt')).toBeVisible();
+});
+
+test('the Checksums example lists the files in storage', async ({ page }) => {
+  await seed(page, { '/a.txt': 'alpha', '/d/b.txt': 'beta' });
+  await page.locator('#example').selectOption('Checksums');
+  await run(page);
+  const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+  await expect(page.locator('#output')).toContainText(`${sha256('alpha')}  /a.txt`);
+  await expect(page.locator('#output')).toContainText(`${sha256('beta')}  /d/b.txt`);
+  await expect(page.locator('#output')).toContainText('2 files, 9 bytes');
 });
