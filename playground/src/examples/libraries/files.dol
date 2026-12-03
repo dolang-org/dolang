@@ -33,11 +33,11 @@ log.open do |input|
 # Each run files its errors away under a name of their own, and only the
 # last three are kept.
 errors.rename (dir / "archive/errors-$run.txt")
-let archived = [for entry = (dir / "archive").entries() => entry.name]
-archived.sort key: do |name| int(name.without_prefix("errors-").without_suffix(".txt"))
+let archived = [...(dir / "archive").glob("errors-*.txt")]
+archived.sort key: do |path| int(path.name.without_prefix("errors-").without_suffix(".txt"))
 if (archived.len > 3)
-  for name = archived[..-3]
-    (dir / "archive" / name).remove()
+  for path = archived[..-3]
+    path.remove()
 
 def show path depth
   let entries = [...path.entries()]

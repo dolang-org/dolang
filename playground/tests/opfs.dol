@@ -54,6 +54,28 @@ assert_eq (fs.read_str "$root/a/b/moved.txt") "new"
 assert_throws $sys.AlreadyExistsError do
   fs.rename $notes $root/a/b/moved.txt replace: false
 
+# Globbing
+let g = fs.Path "$root/g"
+fs.create_dir $g/sub/deep all: true
+for name = ["a.txt", "b.md", "sub/c.txt", "sub/deep/d.txt"]
+  (g / name).write $name
+def matches pattern ...opts
+  [for path = g.glob(pattern, ...opts) => str path]
+assert_eq (matches "*.txt") ["$g/a.txt"]
+assert_eq (matches "**/*.txt") ["$g/a.txt", "$g/sub/c.txt", "$g/sub/deep/d.txt"]
+assert_eq (matches "**/*.txt" max_depth: 2) ["$g/a.txt", "$g/sub/c.txt"]
+# The literal prefix counts toward `max_depth`.
+assert_eq (matches "sub/**/*.txt" max_depth: 2) ["$g/sub/c.txt"]
+assert_eq (matches "*" stop: :CROSS: follow: true) ["$g/a.txt", "$g/b.md", "$g/sub"]
+# `**` matches the directory searched, as `*` doesn't.
+assert_eq (matches "**" max_depth: 1) [str(g), "$g/a.txt", "$g/b.md", "$g/sub"]
+assert_eq (matches "sub/**" max_depth: 2) ["$g/sub", "$g/sub/c.txt", "$g/sub/deep"]
+assert_eq (matches "sub/c.txt") ["$g/sub/c.txt"]
+assert_eq (matches "sub/missing.txt") []
+assert_throws $sys.NotFoundError do matches "missing/*"
+# A relative pattern is taken from the root, the working directory.
+assert_eq [for path = fs.glob("opfs-test/g/*.md") => str path] ["opfs-test/g/b.md"]
+
 # Removing
 assert_throws $sys.NotFoundError do fs.read $root/missing
 assert_throws $sys.IsADirectoryError do fs.remove $root/a/b

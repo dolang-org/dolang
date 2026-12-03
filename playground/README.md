@@ -12,8 +12,7 @@ modules (`fs`, `proc`, `shell`, `sys` and the like), `tar`, `term`, `time`,
 `toml`, `url`, `uuid`, `xml`, `yaml`, and `zip`. `fs` keeps files in the
 browser's origin private file system, which persists across runs and reloads;
 it has no links, ownership or attributes, and can't copy files or rename
-directories. Glob matching has no filesystem traversal; patch paths are
-strings on Wasm.
+directories. Patch paths are strings on Wasm.
 Randomness uses the browser's crypto API, and timers use the host's
 `setTimeout`. HTTP requests use the browser's `fetch`, so cross-origin requests
 need CORS and request bodies are buffered. Dynamic modules can be supplied as

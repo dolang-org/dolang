@@ -264,6 +264,43 @@ pub(super) async fn list(dir: &FileSystemDirectoryHandle) -> Result<Vec<(String,
     Ok(listed)
 }
 
+/// Every entry under the names, with its path relative to them, down to
+/// `max_depth` levels below. The start itself comes first, with an empty
+/// path. A directory removed while the walk is under way is skipped, with
+/// what it held.
+pub(super) async fn walk(
+    names: &[String],
+    max_depth: Option<usize>,
+) -> Result<Vec<(std::path::PathBuf, FileType)>> {
+    let start = match entry(names).await? {
+        Entry::File(_) => return Ok(vec![(std::path::PathBuf::new(), FileType::File)]),
+        Entry::Dir(dir) => dir,
+    };
+    let mut found = vec![(std::path::PathBuf::new(), FileType::Dir)];
+    let mut pending = vec![(start, std::path::PathBuf::new(), 0)];
+    while let Some((dir, relative, depth)) = pending.pop() {
+        if max_depth.is_some_and(|max| depth >= max) {
+            continue;
+        }
+        let listed = match list(&dir).await {
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            listed => listed?,
+        };
+        for (name, file_type) in listed {
+            let path = relative.join(&name);
+            if file_type == FileType::Dir {
+                match child_dir(&dir, &name, false).await {
+                    Ok(child) => pending.push((child, path.clone(), depth + 1)),
+                    Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                    Err(error) => return Err(error),
+                }
+            }
+            found.push((path, file_type));
+        }
+    }
+    Ok(found)
+}
+
 /// Moves a file into `destination` as `name`.
 pub(super) async fn move_file(
     file: &FileSystemFileHandle,
