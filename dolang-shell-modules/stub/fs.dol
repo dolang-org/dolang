@@ -2970,17 +2970,7 @@ do
 #
 # ## Example
 #
-# ```playground
-# #> import fs:
-# #>   - create_dir
-# #>   - create_temp_dir
-# #>   - rename
-# #>   - write
-# #> cd (create_temp_dir())
-# #> write old_name.txt ""
-# #> write file.txt ""
-# #> create_dir subdir
-# #> write draft.txt ""
+# ```
 # rename "old_name.txt" "new_name.txt"
 # rename "file.txt" "subdir/file.txt"
 #
