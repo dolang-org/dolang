@@ -117,7 +117,13 @@ pub class Compressor: Io
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import compress
+# #> import compress:
+# #>   - decompress
+# #> import fs
+# #> cd (fs.create_temp_dir())
+# #> compress.compress notes.txt.gz :GZIP: do |stream| stream.write "hello\n"
 # decompress "notes.txt.gz" do |stream|
 #   echo $ Str $stream.read()
 # ```
@@ -168,7 +174,11 @@ pub def decompress source@(Str | Path | Io) ...options@Value -> Value
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import compress:
+# #>   - compress
+# #> import fs
+# #> cd (fs.create_temp_dir())
 # fs.open "notes.txt.zst" w do |file|
 #   compress $file :ZSTD: level: :BEST: do |stream|
 #     stream.write "hello\n"
@@ -185,7 +195,11 @@ do -> Compressor
 # Opens a compressing stream into `sink` and calls `func` with it. The stream
 # is closed, finishing the output, when `func` returns.
 #
-# ```
+# ```playground
+# #> import compress:
+# #>   - compress
+# #> import fs
+# #> cd (fs.create_temp_dir())
 # compress "notes.txt.gz" :GZIP: do |stream|
 #   stream.write "hello\n"
 # ```

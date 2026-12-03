@@ -12,7 +12,7 @@ import type {
   AnalysisReply, AnalysisRequest, Diagnostic, HoverTip, InlayHint, PageCall, RunReply, RunRequest, Occurrence, Stream,
   TokenRange,
 } from './protocol';
-import { exampleGroups, examples } from './examples';
+import { exampleFiles, exampleGroups, examples } from './examples';
 import { decodeSource, encodeSource } from './share';
 import { loadDraft, saveDraft, store, stored } from './drafts';
 import { doIndentation } from './indent';
@@ -205,6 +205,8 @@ function flushDraft() {
 }
 
 const exampleText = (label: string) => label === blankLabel ? '' : examples[label];
+// The editor's file name, after the example last loaded
+const sourceName = () => label === blankLabel ? 'playground.dol' : exampleFiles[label];
 
 // The editor's first text, its example label, and the text that counts as
 // unedited. A restored draft counts as edited unless it matches its example.
@@ -540,6 +542,7 @@ select.onchange = () => {
   }
   label = select.value;
   loadedDoc = exampleText(label);
+  element('source-name').textContent = sourceName();
   view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: loadedDoc } });
 };
 // Reverting restores the text last loaded, unless that was nothing
@@ -600,6 +603,7 @@ async function init() {
   updateRevert();
   (window as { playground?: { view: EditorView } }).playground = { view };
   select.value = label;
+  element('source-name').textContent = sourceName();
   shareButton.disabled = false;
   startAnalysisWorker();
   replaceRunWorker();

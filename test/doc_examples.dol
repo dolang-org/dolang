@@ -8,6 +8,7 @@
 import compile load
   fs:
     - glob
+    - with_temp_dir
     - @Path
   std:
     - CompileError
@@ -35,14 +36,21 @@ let HIDDEN = "#>"
 class Fence: Struct[file: Str, line: Int, source: Str]
   # Compiles the fence and runs it, failing on any warning.
   #
-  # Blank lines pad the source so diagnostics give lines of the file.
+  # Blank lines pad the source so diagnostics give lines of the file. It runs
+  # in a fresh directory, which is also its temporary directory, so files it
+  # writes are removed with it.
   pub def run self
     let padded = "$("\n".repeat(self.line))$(self.source)"
     let unit = compile.compile $self.file $padded
-    let bad = [...unit.diagnostics.filter(do |d| d.at_least(:WARNING:))]
-    if (bad.len > 0)
-      throw CompileError("\n".join(bad.map(do |d| str(d.render()))))
-    load.run $unit.emit()
+    let error = false
+    for diag = unit.diagnostics
+      echo $diag.render()
+      error = (error || diag.at_least :WARNING:)
+    if error
+      throw CompileError "compile error in fence"
+    with_temp_dir do |dir| cd $dir do
+      env TMPDIR: $dir TMP: $dir TEMP: $dir do
+        load.run $unit.emit()
 
 # Scans Markdown lines, enumerated from 0, for `playground` fences.
 #

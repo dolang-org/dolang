@@ -10,7 +10,7 @@ platform-specific codes. A failure that fits none of them raises
 
 ## Catching Categorized Failures
 
-```
+```playground
 import fs sys
 
 try
@@ -35,13 +35,13 @@ Each extends [`sys.ErrorCode`](sys.ErrorCode). The `.value`
 field is the raw integer value; string conversion returns the native symbolic
 name when known:
 
-```
+```playground
 import fs sys
 
 try
   fs.read_str /definitely/missing
 catch sys.Error: error
-  if error.code == nil
+  if (error.code == nil)
     echo $error
   else
     echo "$(error.code): raw value $(error.code.value)"

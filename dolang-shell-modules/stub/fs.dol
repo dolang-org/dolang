@@ -233,7 +233,15 @@ pub @let OpenOptions = $
 # `path / entry` returns the derived [`Path`](fs.Path) for that directory
 # entry:
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - Path
+# #>   - create_dir
+# #>   - create_temp_dir
+# #>   - write
+# #> cd (create_temp_dir())
+# #> create_dir src
+# #> write src/main.dol "echo hi\n"
 # let dir = Path ./src
 # for entry = dir.entries()
 #   echo (dir / entry)
@@ -241,7 +249,15 @@ pub @let OpenOptions = $
 pub class DirEntry
   # The final path component for the entry.
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - create_dir
+  # #>   - create_temp_dir
+  # #>   - entries
+  # #>   - write
+  # #> cd (create_temp_dir())
+  # #> write notes.txt "hi\n"
+  # #> create_dir docs
   # for entry = entries .
   #   echo "Name: $(entry.name)"
   # ```
@@ -251,7 +267,15 @@ pub class DirEntry
 
   # The file type.
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - create_dir
+  # #>   - create_temp_dir
+  # #>   - entries
+  # #>   - write
+  # #> cd (create_temp_dir())
+  # #> write notes.txt "hi\n"
+  # #> create_dir docs
   # for entry = entries .
   #   if (entry.type == :DIR:)
   #     echo "Directory: $(entry.name)"
@@ -276,10 +300,17 @@ pub class BaseFile: Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - create_temp_dir
+  # #>   - open
+  # #>   - write
+  # #> cd (create_temp_dir())
+  # #> write data.txt "hello\n"
   # let file = open data.txt
   # let data = file.read_str()
   # file.close()
+  # echo $data
   # ```
   pub def close self
     ...
@@ -420,15 +451,24 @@ pub class BaseFile: Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - create_temp_dir
+  # #>   - open
+  # #>   - write
+  # #> cd (create_temp_dir())
+  # #> write data.bin ("x".repeat(256))
+  # #> let index = 1
   # # Read a specific number of bytes
   # open data.bin do |file|
   #   let header = file.read 4
   #   let rest = file.read()
+  #   echo $header.len $rest.len
   #
   # # Read a record without moving the cursor
   # open data.bin do |file|
   #   let record = file.read 64 offset: (index * 64)
+  #   echo $record.len
   # ```
   pub def read
     self
@@ -475,7 +515,16 @@ pub class BaseFile: Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - create_temp_dir
+  # #>   - open
+  # #>   - write
+  # #> cd (create_temp_dir())
+  # #> write data.bin ("x".repeat(256))
+  # #> let line = "more"
+  # #> let index = 1
+  # #> let record = ("r".repeat(64))
   # open output.txt w do |file|
   #   let bytes_written = file.write "Hello, World!"
   #   echo "Wrote $bytes_written bytes"
@@ -525,7 +574,13 @@ pub class BaseFile: Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - create_temp_dir
+  # #>   - open
+  # #>   - write
+  # #> cd (create_temp_dir())
+  # #> write data.bin ("x".repeat(256))
   # open data.bin r+ do |file|
   #   file.set_size 8
   # ```
@@ -541,7 +596,12 @@ pub class BaseFile: Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - create_temp_dir
+  # #>   - open
+  # #> cd (create_temp_dir())
+  # #> let entry = "entry\n"
   # open journal.bin w do |file|
   #   file.write $entry
   #   file.sync()
@@ -559,7 +619,13 @@ pub class BaseFile: Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - create_temp_dir
+  # #>   - open
+  # #>   - write
+  # #> cd (create_temp_dir())
+  # #> write data.txt "hello\n"
   # open data.txt r do |file|
   #   let meta = file.metadata()
   #   echo "Size: $(meta.size)"
@@ -572,7 +638,13 @@ pub class BaseFile: Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - create_temp_dir
+  # #>   - open
+  # #>   - write
+  # #> cd (create_temp_dir())
+  # #> write data.txt "hello\n"
   # open data.txt r do |file|
   #   let meta = file.fs_metadata()
   #   echo "Available: $(meta.available)"
@@ -785,7 +857,15 @@ pub class BaseFile: Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - create_temp_dir
+  # #>   - open
+  # #>   - write
+  # #> import test:
+  # #>   - assert_eq
+  # #> cd (create_temp_dir())
+  # #> write data.txt "hello\n"
   # open data.txt r do |file|
   #   assert_eq (file.tell()) 0
   #   file.read 5
@@ -806,7 +886,13 @@ pub class BaseFile: Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - create_temp_dir
+  # #>   - open
+  # #>   - write
+  # #> cd (create_temp_dir())
+  # #> write data.bin ("x".repeat(256))
   # open data.bin r do |file|
   #   file.seek start: 10   # absolute
   #   file.seek 10          # relative to the cursor
@@ -857,7 +943,14 @@ pub class BaseFile: Io
 # their terminators**, so a `\r\n` file stays `\r\n` and a final line without
 # one yields a value without one. Use [`chomp`](std.Iter.chomp) to strip them:
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_temp_dir
+# #>   - open
+# #>   - write
+# #> cd (create_temp_dir())
+# #> write notes.txt "one\ntwo\n"
+# #> let file = open notes.txt
 # for line = file.chomp()
 #   echo $line
 # ```
@@ -876,9 +969,16 @@ pub class File: Iter[Str] BaseFile
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - create_temp_dir
+  # #>   - open
+  # #>   - write
+  # #> cd (create_temp_dir())
+  # #> write notes.txt "one\ntwo\n"
   # open notes.txt do |file|
   #   let text = file.read_str()
+  #   echo $text
   # ```
   pub def read_str
     self
@@ -926,7 +1026,13 @@ pub class File: Iter[Str] BaseFile
   # [`shell.line_ending()`](shell.line_ending) for the target's
   # native ending:
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - Path
+  # #>   - create_temp_dir
+  # #>   - open
+  # #> cd (create_temp_dir())
+  # #> let path = Path out.txt
   # open $path w do |file|
   #   let lines = file.precrimp()
   #   lines.put "first"
@@ -1025,7 +1131,9 @@ pub class FsMetadata
   #
   # Names aren't normalized across platforms.
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - fs_metadata
   # echo $fs_metadata(".").type
   # ```
   #[getter]
@@ -1137,7 +1245,9 @@ pub class Path
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - Path
   # let path = Path.join home user docs file.txt
   # echo $path.name  # file.txt
   #
@@ -1156,7 +1266,9 @@ pub class Path
   # The final component of the path, or `nil` if the
   # path is empty.
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - Path
   # let path = Path /home/user/file.txt
   # echo $path.name  # file.txt
   # ```
@@ -1167,7 +1279,9 @@ pub class Path
   # The final component without its last extension,
   # or `nil` if the path is empty.
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - Path
   # let path = Path "/home/user/archive.tar.gz"
   # echo $path.stem  # archive.tar
   # ```
@@ -1178,7 +1292,9 @@ pub class Path
   # The file extension without the leading dot, or
   # `nil` if the final component has no extension.
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - Path
   # let path = Path "/home/user/file.txt"
   # echo $path.ext  # txt
   # ```
@@ -1189,7 +1305,9 @@ pub class Path
   # The parent directory, or `nil` if the path is empty
   # or contains only one component.
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - Path
   # let path = Path /home/user/file.txt
   # echo $path.parent  # /home/user
   # ```
@@ -1205,7 +1323,11 @@ pub class Path
 
   # Immutable array-like view of the lexical path components.
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - Path
+  # #> import test:
+  # #>   - assert_eq
   # let path = Path "alpha/beta/gamma"
   # assert_eq [...path.components] ["alpha", "beta", "gamma"]
   # ```
@@ -1220,7 +1342,9 @@ pub class Path
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - Path
   # let path = Path "archive.tar"
   # echo (path.add_ext "gz")  # archive.tar.gz
   # ```
@@ -1235,7 +1359,9 @@ pub class Path
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - Path
   # let path = Path "archive.tar.gz"
   # echo (path.with_ext "zip")  # archive.tar.zip
   # ```
@@ -1250,7 +1376,9 @@ pub class Path
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - Path
   # let path = Path "archive.tar.gz"
   # echo (path.without_ext())  # archive.tar
   # ```
@@ -1261,7 +1389,9 @@ pub class Path
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - Path
   # let path = Path "src/main.rs"
   # echo (path.with_name "lib.rs")  # src/lib.rs
   # ```
@@ -1277,7 +1407,9 @@ pub class Path
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs:
+  # #>   - Path
   # let path = Path "archive.tar.gz"
   # echo (path.with_stem "bundle")  # bundle.gz
   # ```
@@ -1742,7 +1874,11 @@ pub class XattrEntry
 # The file stays open until its `close` method is called. Writes are buffered,
 # so a file that is never closed may lose them.
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_temp_dir
+# #>   - open
+# #> cd (create_temp_dir())
 # let file = open data.txt w
 # file.write "some data"
 # file.close()
@@ -1779,7 +1915,11 @@ do -> File
 # Opens a file with a mode string and runs a block with it. The file is closed
 # when the block returns.
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_temp_dir
+# #>   - open
+# #> cd (create_temp_dir())
 # open log.txt a do |file|
 #   file.write "entry\n"
 # ```
@@ -1797,7 +1937,13 @@ do -> R
 # Opens a file, by default for reading, and runs a block with it. The file is
 # closed when the block returns.
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_temp_dir
+# #>   - open
+# #>   - write
+# #> cd (create_temp_dir())
+# #> write config.txt "debug = true\n"
 # open config.txt do |file|
 #   echo "Content: $(file.read_str())"
 # ```
@@ -1814,7 +1960,11 @@ do -> R
 
 # Opens an unbuffered file with a mode string.
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_temp_dir
+# #>   - open
+# #> cd (create_temp_dir())
 # let file = open data.bin w buffer: false
 # file.write b"\x00\x01"
 # file.close()
@@ -1875,8 +2025,15 @@ pub def open path@(Str | Path) ...options@Value -> Value
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_temp_dir
+# #>   - read
+# #>   - write
+# #> cd (create_temp_dir())
+# #> write archive.bin b"\x00\x01"
 # let data = read "archive.bin"
+# echo $data.len
 # ```
 pub def read
   # Path to the file to read.
@@ -1892,8 +2049,15 @@ do -> Bin
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_temp_dir
+# #>   - read_str
+# #>   - write
+# #> cd (create_temp_dir())
+# #> write config.txt "debug = true\n"
 # let text = read_str "config.txt"
+# echo $text
 # ```
 pub def read_str
   # Path to the file to read.
@@ -1911,7 +2075,11 @@ do -> Str
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_temp_dir
+# #>   - write
+# #> cd (create_temp_dir())
 # write "message.txt" "hello"
 # write "data.bin" b"\x01\x02\x03"
 # ```
@@ -1931,7 +2099,11 @@ do -> Int
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - append
+# #>   - create_temp_dir
+# #> cd (create_temp_dir())
 # append "messages.txt" "another message\n"
 # append "data.bin" b"\x04\x05"
 # ```
@@ -1987,7 +2159,15 @@ do -> Int
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - copy_data
+# #>   - create_temp_dir
+# #>   - open
+# #>   - write
+# #> cd (create_temp_dir())
+# #> write source.bin ("s".repeat(10000))
+# #> write archive.bin ("a".repeat(10000))
 # open source.bin do |src|
 #   open dest.bin w do |dst|
 #     # Splice a fixed region of the source onto wherever dst happens to be
@@ -2072,7 +2252,15 @@ do -> Int
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - Path
+# #>   - create_temp_dir
+# #>   - set_size
+# #>   - write
+# #> cd (create_temp_dir())
+# #> write output.txt "text"
+# #> write archive.bin "data"
 # set_size "output.txt" 0
 # set_size (Path "archive.bin") 1024
 # ```
@@ -2096,7 +2284,13 @@ do
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_temp_dir
+# #>   - sync
+# #>   - write
+# #> cd (create_temp_dir())
+# #> let payload = b"\x00\x01"
 # write scratch.bin $payload
 # sync scratch.bin
 # ```
@@ -2117,7 +2311,14 @@ do
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_temp_dir
+# #>   - exists
+# #>   - remove
+# #>   - write
+# #> cd (create_temp_dir())
+# #> write temp.txt ""
 # if exists "temp.txt"
 #   remove "temp.txt"
 # ```
@@ -2159,7 +2360,13 @@ do -> Metadata
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_temp_dir
+# #>   - fs_metadata
+# #>   - write
+# #> cd (create_temp_dir())
+# #> write data.txt "hello\n"
 # let meta = fs_metadata "data.txt"
 # echo "Available: $(meta.available)"
 # ```
@@ -2497,7 +2704,17 @@ do -> Iter[DirEntry]
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_dir
+# #>   - create_temp_dir
+# #>   - glob
+# #>   - write
+# #> cd (create_temp_dir())
+# #> create_dir src/deep all: true
+# #> write notes.txt ""
+# #> write src/main.rs ""
+# #> write src/deep/lib.rs ""
 # # Find all text files
 # for path = glob "*.txt"
 #   echo "Found: $path"
@@ -2536,7 +2753,11 @@ do -> UnpackIter[Path]
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_dir
+# #>   - create_temp_dir
+# #> cd (create_temp_dir())
 # create_dir new_dir
 # create_dir a/b/c all: true
 # ```
@@ -2576,7 +2797,18 @@ do
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_dir
+# #>   - create_temp_dir
+# #>   - remove
+# #>   - write
+# #> cd (create_temp_dir())
+# #> write temp.txt ""
+# #> create_dir build/out all: true
+# #> write a.txt ""
+# #> write b.txt ""
+# #> create_dir snapshots
 # remove "temp.txt"
 # remove "missing.txt" ignore: true
 # remove "build" all: true
@@ -2605,7 +2837,16 @@ do
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_dir
+# #>   - create_temp_dir
+# #>   - remove_dir
+# #> cd (create_temp_dir())
+# #> create_dir empty_dir
+# #> create_dir dir_to_remove/inner all: true
+# #> create_dir cache/old all: true
+# #> create_dir tmp
 # # Remove an empty directory
 # remove_dir empty_dir
 #
@@ -2647,7 +2888,17 @@ do
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - copy
+# #>   - create_dir
+# #>   - create_temp_dir
+# #>   - write
+# #> cd (create_temp_dir())
+# #> write source.txt "text"
+# #> create_dir project
+# #> write project/main.dol ""
+# #> create_dir profile
 # copy "source.txt" "backup.txt"
 # copy "project" "project-backup" all: true
 # # Copy junctions as junctions, rather than what they lead to
@@ -2684,7 +2935,16 @@ do
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_dir
+# #>   - create_temp_dir
+# #>   - move
+# #>   - write
+# #> cd (create_temp_dir())
+# #> write source.txt "text"
+# #> create_dir project
+# #> create_dir archive
 # move "source.txt" "dest.txt"
 # move "project" "archive/project" all: true
 # ```
@@ -2710,7 +2970,17 @@ do
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_dir
+# #>   - create_temp_dir
+# #>   - rename
+# #>   - write
+# #> cd (create_temp_dir())
+# #> write old_name.txt ""
+# #> write file.txt ""
+# #> create_dir subdir
+# #> write draft.txt ""
 # rename "old_name.txt" "new_name.txt"
 # rename "file.txt" "subdir/file.txt"
 #
@@ -2850,7 +3120,9 @@ do -> Path
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - is_absolute
 # if is_absolute "/etc/passwd"
 #   echo "Absolute path"
 # ```
@@ -2864,7 +3136,9 @@ do -> Bool
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - absolute
 # let abs = absolute "./config.txt"
 # echo $abs  # /current/working/dir/config.txt
 # ```
@@ -2879,7 +3153,14 @@ do -> Path
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - canonical
+# #>   - create_dir
+# #>   - create_temp_dir
+# #> cd (create_temp_dir())
+# #> create_dir foo
+# #> create_dir bar
 # let abs = canonical "./foo/../bar"
 # echo $abs  # /current/working/dir/bar (with symlinks resolved)
 # ```
@@ -2896,7 +3177,9 @@ do -> Path
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - normalize
 # let clean = normalize "./foo/../bar/./baz"
 # echo $clean  # bar/baz
 # ```
@@ -2926,7 +3209,9 @@ do -> Path
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - relative
 # echo (relative "/a/b/c/d" "/a/b")  # c/d
 # echo (relative "/a/x/y" "/a/b")    # ../x/y
 # echo (relative "/x/y" "/a/b")      # ../../x/y
@@ -2956,7 +3241,9 @@ do -> Path
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - shorten
 # echo (shorten "/project/src/main.dol" "/project")  # src/main.dol
 # echo (shorten "/a/b" "/x/y/z")                  # /a/b
 # ```
@@ -2993,7 +3280,9 @@ pub def temp_dir() -> Path
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - cache_dir
 # let cache = cache_dir app: blastinator8000
 # echo "Cache: $cache"
 # ```
@@ -3062,7 +3351,10 @@ do -> (Path | nil)
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_temp_dir
+# #>   - remove
 # let dir = create_temp_dir()
 # try
 #   let file = (dir / "test.txt")
@@ -3083,7 +3375,13 @@ do -> Path
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs:
+# #>   - create_dir
+# #>   - create_temp_dir
+# #>   - with_temp_dir
+# #> cd (create_temp_dir())
+# #> create_dir my_temp
 # # Use the temporary directory in the default location
 # with_temp_dir do |dir|
 #   let file = (dir / "test.txt")

@@ -11,15 +11,23 @@ pub class Error: std.RuntimeError
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import sys
+  # #> import sys.linux
+  # #> import sys:
+  # #>   - Error
   # let error = Error "operation failed" code: $sys.linux.Errno.EIO
+  # echo "$error"
   # ```
   #
-  # ```
+  # ```playground
+  # #> import fs
+  # #> import sys:
+  # #>   - Error
   # try
   #   fs.read_str "/definitely/missing"
   # catch Error: err
-  #   echo $Str(err)
+  #   echo "$err"
   # ```
   #
   # `str(err)` returns the underlying system error message and appends the native

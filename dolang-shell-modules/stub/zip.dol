@@ -38,7 +38,15 @@ pub class Archive
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs
+  # #> import zip
+  # #> import zip:
+  # #>   - open
+  # #> cd (fs.create_temp_dir())
+  # #> zip.open archive.zip w do |archive|
+  # #>   archive.open document.txt do |file| file.write "Hello, World!\n"
+  # #>   archive.open data.txt do |file| file.write "data\n"
   # open "archive.zip" do |archive|
   #   for entry = archive.entries
   #     echo "Found: $(entry.name)"
@@ -57,7 +65,13 @@ pub class Archive
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs
+  # #> import zip
+  # #> import zip:
+  # #>   - open
+  # #> cd (fs.create_temp_dir())
+  # #> zip.open data.zip w do |archive| archive.open data.txt do |file| file.write "data\n"
   # let archive = open "data.zip"
   # # ... use archive ...
   # archive.close()
@@ -73,7 +87,11 @@ pub class Archive
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs
+  # #> import zip:
+  # #>   - open
+  # #> cd (fs.create_temp_dir())
   # open "output.zip" "w" do |archive|
   #   archive.create_dir "subdir" mode: 0o755
   # ```
@@ -106,7 +124,17 @@ pub class Archive
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs
+  # #> import zip
+  # #> import zip:
+  # #>   - open
+  # #> cd (fs.create_temp_dir())
+  # #> zip.open archive.zip w do |archive|
+  # #>   archive.open document.txt do |file| file.write "Hello, World!\n"
+  # #>   archive.open data.txt do |file| file.write "data\n"
+  # #> fs.write disk.qcow2 ("q".repeat(1000))
+  # #> let payload = fs.Path disk.qcow2
   # open "archive.zip" do |archive|
   #   archive.open "document.txt" do |file|
   #     let content = file.read 1024
@@ -174,7 +202,11 @@ pub class Archive
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs
+  # #> import zip:
+  # #>   - open
+  # #> cd (fs.create_temp_dir())
   # open "output.zip" "w" do |archive|
   #   archive.symlink "target.txt" "link.txt" mode: 0o777
   # ```
@@ -259,7 +291,14 @@ pub class Entry
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs
+  # #> import zip
+  # #> cd (fs.create_temp_dir())
+  # #> zip.open archive.zip w do |archive|
+  # #>   archive.open document.txt do |file| file.write "Hello, World!\n"
+  # #>   archive.open data.txt do |file| file.write "data\n"
+  # #> let archive = zip.open archive.zip
   # for entry = archive.entries
   #   entry.open do |file|
   #     echo (str (file.read entry.size))
@@ -297,11 +336,20 @@ pub class File: Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs
+  # #> import zip
+  # #> import zip:
+  # #>   - open
+  # #> cd (fs.create_temp_dir())
+  # #> zip.open archive.zip w do |archive|
+  # #>   archive.open document.txt do |file| file.write "Hello, World!\n"
+  # #>   archive.open data.txt do |file| file.write "data\n"
   # open "archive.zip" do |archive|
   #   let file = archive.open "data.txt"
   #   let content = file.read 1024
   #   file.close()
+  #   echo $content
   # ```
   pub def close self
     ...
@@ -319,7 +367,15 @@ pub class File: Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs
+  # #> import zip
+  # #> import zip:
+  # #>   - open
+  # #> cd (fs.create_temp_dir())
+  # #> zip.open archive.zip w do |archive|
+  # #>   archive.open document.txt do |file| file.write "Hello, World!\n"
+  # #>   archive.open data.txt do |file| file.write "data\n"
   # open "archive.zip" do |archive|
   #   archive.open "document.txt" do |file|
   #     let data = file.read 4096
@@ -345,7 +401,11 @@ pub class File: Io
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs
+  # #> import zip:
+  # #>   - open
+  # #> cd (fs.create_temp_dir())
   # open "output.zip" "w" do |archive|
   #   archive.open "data.bin" do |file|
   #     file.write "Hello, " "World!"
@@ -385,7 +445,13 @@ pub @let OpenMode = $
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs
+# #> import zip
+# #> import zip:
+# #>   - open
+# #> cd (fs.create_temp_dir())
+# #> zip.open bundle.zip w do |archive| archive.open README do |file| file.write "hello\n"
 # fs.open "bundle.zip" do |file|
 #   open $file do |archive|
 #     for entry = archive.entries
@@ -401,7 +467,15 @@ do -> Archive
 # Opens a ZIP archive for reading and calls `func` with it. The archive is
 # closed when `func` returns.
 #
-# ```
+# ```playground
+# #> import fs
+# #> import zip
+# #> import zip:
+# #>   - open
+# #> cd (fs.create_temp_dir())
+# #> zip.open archive.zip w do |archive|
+# #>   archive.open document.txt do |file| file.write "Hello, World!\n"
+# #>   archive.open data.txt do |file| file.write "data\n"
 # open "archive.zip" do |archive|
 #   for entry = archive.entries
 #     echo "Entry: $(entry.name)"
@@ -416,7 +490,11 @@ do -> R
 # Opens a ZIP archive with a mode and calls `func` with it. The archive is
 # closed when `func` returns.
 #
-# ```
+# ```playground
+# #> import fs
+# #> import zip:
+# #>   - open
+# #> cd (fs.create_temp_dir())
 # open "output.zip" "w" do |archive|
 #   archive.open "file.txt" do |file|
 #     file.write "Hello, World!"

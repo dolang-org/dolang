@@ -691,6 +691,21 @@ test('choosing an example asks before replacing edits', async ({ page }) => {
   expect(dialogs).toHaveLength(2);
 });
 
+test('the source is named for the example last loaded, without its order prefix', async ({ page }) => {
+  page.on('dialog', dialog => dialog.accept());
+  const name = page.locator('#source-name');
+  await expect(name).toHaveText('hello.dol');
+  await page.locator('#example').selectOption('Checksums');
+  await expect(name).toHaveText('checksums.dol');
+  // Edits keep the name
+  await source(page, 'echo edited');
+  await expect(name).toHaveText('checksums.dol');
+  await page.locator('#example').selectOption('Classes');
+  await expect(name).toHaveText('classes.dol');
+  await page.locator('#example').selectOption('Blank');
+  await expect(name).toHaveText('playground.dol');
+});
+
 test('a draft survives a reload, and a shared link wins over it without replacing it', async ({ page }) => {
   await source(page, 'echo shared');
   await page.getByRole('button', { name: 'Share link' }).click();
@@ -952,6 +967,16 @@ test('the results have Output and Problems tabs, and a run shows Output', async 
   await problemsTab.click();
   await run(page);
   await expect(page.getByRole('tab', { name: 'Output' })).toHaveAttribute('aria-selected', 'true');
+});
+
+test("the results header matches the editor's, whichever tab's actions it shows", async ({ page }) => {
+  await source(page, 'echo hi');
+  const height = async (selector: string) => (await page.locator(selector).boundingBox())!.height;
+  const editor = await height('section[aria-label="Source"] .panel-title');
+  for (const name of [/Problems/, 'Output', 'Files']) {
+    await page.getByRole('tab', { name }).click();
+    expect(await height('#execution .panel-title'), String(name)).toBe(editor);
+  }
 });
 
 test('a problem card shows its lines, labels and fixes', async ({ page }) => {

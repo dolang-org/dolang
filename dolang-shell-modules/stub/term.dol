@@ -274,7 +274,13 @@ pub class IoConsole: Console
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs
+  # #> import term
+  # #> import term:
+  # #>   - IoConsole
+  # #> cd (fs.create_temp_dir())
+  # #> let warning = term.text warning fg: :YELLOW:
   # fs.open build.log w do |log|
   #   term.capture (IoConsole log can_style: true) do
   #     echo $warning
@@ -482,7 +488,14 @@ pub class Text
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import fs
+  # #> import term:
+  # #>   - text
+  # #> import test:
+  # #>   - assert_eq
+  # #> cd (fs.create_temp_dir())
+  # #> let path = fs.Path label.txt
   # let label = text ERROR fg: :RED:
   # assert_eq (str label) ERROR
   # fs.write $path $label.encode()
@@ -496,7 +509,9 @@ pub class Text
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import compile
+  # #> let unit = compile.compile "example.dol" "let x =\n"
   # let diagnostic = unit.diagnostics[0].render()
   # echo $diagnostic.indent(4)
   # ```
@@ -574,7 +589,10 @@ pub class Text
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import fs
+# #> import term
+# #> cd (fs.create_temp_dir())
 # fs.open build.log w do |log|
 #   term.capture $log do
 #     echo "Hello, Alice!"

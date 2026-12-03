@@ -53,6 +53,9 @@ struct Entity {
     /// A member's scope: `instance`, `class` or `static`
     #[serde(default)]
     scope: String,
+    /// A field's `get` and `set` access
+    #[serde(default)]
+    access: Vec<String>,
     #[serde(default)]
     members: Vec<Entity>,
     #[serde(default)]
@@ -505,10 +508,40 @@ fn scope_decorator(entity: &Entity) -> Option<String> {
         .then(|| entity.scope.clone())
 }
 
+/// A field with only a getter or only a setter, as the method that declares it:
+/// `#[getter] def name self -> T`, or `#[setter] def name self value@T`. A field
+/// with both reads and writes as a field, so it stays one.
+fn accessor(entity: &Entity) -> Option<Entity> {
+    let [access] = entity.access.as_slice() else {
+        return None;
+    };
+    if entity.kind != "field" {
+        return None;
+    }
+    let setter = access == "set";
+    let value = setter.then(|| ParamJson {
+        type_spread: false,
+        kind: "pos".to_owned(),
+        name: Some("value".to_owned()),
+        optional: false,
+        type_: entity.type_.clone(),
+    });
+    Some(Entity {
+        kind: "method".to_owned(),
+        decorators: vec![if setter { "setter" } else { "getter" }.to_owned()],
+        params: value.into_iter().collect(),
+        returns: if setter { None } else { entity.type_.clone() },
+        type_: None,
+        ..entity.clone()
+    })
+}
+
 /// A class's own entry uses its bare name as `item`; its members are dotted
 /// onto that (`Class.method`, `Class.(init)`) -- the same qualified-name
 /// convention the mkdocs-autorefs cross-references in docs/ use.
 fn add_entity(rows: &mut Vec<Row>, module: &str, prefix: &str, entity: &Entity) {
+    let accessor = accessor(entity);
+    let entity = accessor.as_ref().unwrap_or(entity);
     let item = if prefix.is_empty() {
         entity.name.clone()
     } else {
@@ -650,5 +683,50 @@ mod tests {
         assert!(decorators("Box.count").is_empty());
         assert_eq!(decorators("Box.new"), ["class"]);
         assert_eq!(decorators("Box.make"), ["static"]);
+    }
+
+    #[test]
+    fn one_way_fields_are_indexed_as_accessors() {
+        let row = |access: &str| {
+            let module: ModuleJson = serde_json::from_str(&format!(
+                r#"{{
+                "module": "m", "entities": [{{
+                    "kind": "class", "name": "C", "pub": true, "members": [{{
+                        "kind": "field", "name": "x", "pub": true, "scope": "instance",
+                        "access": {access}, "type": {{"kind": "name", "name": "Int"}}
+                    }}]
+                }}]
+            }}"#
+            ))
+            .unwrap();
+            let mut rows = Vec::new();
+            add_module(&mut rows, &HashMap::new(), &module);
+            let row = rows.pop().unwrap();
+            let params: Vec<_> = row.params.iter().map(ParamJson::written).collect();
+            (row.kind, row.decorators, params, row.type_)
+        };
+        let int = Some("Int".to_owned());
+        assert_eq!(
+            row(r#"["get", "set"]"#),
+            ("field", vec![], vec![], int.clone())
+        );
+        assert_eq!(
+            row(r#"["get"]"#),
+            (
+                "method",
+                vec!["getter".to_owned()],
+                vec!["self".to_owned()],
+                int
+            )
+        );
+        assert_eq!(
+            row(r#"["set"]"#),
+            (
+                "method",
+                vec!["setter".to_owned()],
+                vec!["self".to_owned(), "value".to_owned()],
+                None
+            )
+        );
     }
 }
