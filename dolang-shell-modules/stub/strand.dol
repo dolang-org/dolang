@@ -284,7 +284,7 @@ pub class Task[R]: Strand
 #
 # Its iterator re-raises a strand error after draining output; its sink reports
 # ordinary shutdown after input closes.
-pub class Stream[R, I, O]: Task[R] Iterable[I] Sinkable[O]
+pub class Stream[R, I, O]: Task[R] Iterable[I] Sinkable[O] @Spread[I]
   # Closes both channels, then waits for the strand to complete and returns its
   # result.
   #
@@ -298,6 +298,10 @@ pub class Stream[R, I, O]: Task[R] Iterable[I] Sinkable[O]
   # does not close the channels, return the strand's result, or re-raise its
   # error.
   pub def wait self
+    ...
+
+  # Spreads the strand's output positionally, as iterating over it does.
+  pub def (spread) self -> Spread[I]
     ...
 
 # A strand's state, captured by [`snapshot`](strand.snapshot) or

@@ -22,3 +22,10 @@ pub def consumes_unannotated()
 pub def consumes_annotated -> Iterable[Int]
   stream do
     each do |s @ Str| s.len
+
+# A stream spreads as the values it outputs.
+pub def spreads()
+  let a = [...stream(do put 1)]
+  let _ = a
+  #       ^: flow std.Array[std.Int]
+  nil
