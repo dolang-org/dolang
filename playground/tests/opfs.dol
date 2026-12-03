@@ -76,6 +76,45 @@ assert_throws $sys.NotFoundError do matches "missing/*"
 # A relative pattern is taken from the root, the working directory.
 assert_eq [for path = fs.glob("opfs-test/g/*.md") => str path] ["opfs-test/g/b.md"]
 
+# Copying
+let c = fs.Path "$root/c"
+fs.create_dir $c/sub all: true
+(c / "a.txt").write "alpha"
+(c / "sub/b.txt").write "beta"
+(c / "long.txt").write "a much longer file"
+fs.copy $c/a.txt $c/copy.txt
+assert_eq (fs.read_str "$c/copy.txt") "alpha"
+# An existing destination is truncated.
+fs.copy $c/a.txt $c/long.txt
+assert_eq (fs.read_str "$c/long.txt") "alpha"
+# More than one chunk of 2 MiB
+let big = "$("x".repeat(3 * 1024 * 1024))end"
+fs.write $c/big.txt $big
+fs.copy $c/big.txt $c/big-copy.txt
+assert_eq (fs.read_str "$c/big-copy.txt") $big
+fs.remove $c/big.txt
+fs.remove $c/big-copy.txt
+# A file the run has open copies through its handle.
+fs.open $c/a.txt r+ do |file|
+  file.seek end: 0
+  file.write "!"
+  file.flush()
+  fs.copy $c/a.txt $c/open.txt
+  assert_eq (fs.read_str "$c/open.txt") "alpha!"
+assert_throws $sys.IsADirectoryError do fs.copy $c/a.txt $c/sub
+assert_throws $sys.InvalidInputError do fs.copy $c/a.txt $c/a.txt
+assert_throws $sys.IsADirectoryError do fs.copy $c/sub $c/sub2
+assert_throws $sys.NotFoundError do fs.copy $c/missing.txt $c/x.txt
+fs.copy $c/sub $c/sub2 all: true stop: :CROSS: follow: true
+assert_eq (fs.read_str "$c/sub2/b.txt") "beta"
+assert_throws $sys.AlreadyExistsError do fs.copy $c/sub $c/sub2 all: true
+# A copy into the source copies what was there before.
+fs.copy $c $c/inner all: true
+let inner = [for path = c.glob("inner/**/*") => str path]
+let expected = ["a.txt", "copy.txt", "long.txt", "open.txt", "sub", "sub/b.txt", "sub2", "sub2/b.txt"]
+assert_eq $inner [for name = expected => "$c/inner/$name"]
+assert_eq (fs.read_str "$c/inner/sub/b.txt") "beta"
+
 # Removing
 assert_throws $sys.NotFoundError do fs.read $root/missing
 assert_throws $sys.IsADirectoryError do fs.remove $root/a/b

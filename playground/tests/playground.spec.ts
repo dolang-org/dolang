@@ -324,6 +324,38 @@ test('fs works on the origin private file system', async ({ page }) => {
   await expect(page.locator('#output')).toHaveText('opfs passed\n');
 });
 
+test('renaming falls back to copying without move()', async ({ page }) => {
+  await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeEnabled();
+  const worker = page.workers().find(worker => /run-worker/.test(worker.url()));
+  expect(worker).toBeDefined();
+  const movable = await worker!.evaluate(() => {
+    delete (FileSystemHandle.prototype as { move?: unknown }).move;
+    delete (FileSystemFileHandle.prototype as { move?: unknown }).move;
+    return 'move' in FileSystemFileHandle.prototype;
+  });
+  expect(movable).toBe(false);
+  await source(page, [
+    'import fs sys',
+    'import test:',
+    '  - assert',
+    '  - assert_eq',
+    '  - assert_throws',
+    'fs.create_dir /rename-test all: true',
+    'fs.write /rename-test/a.txt "moved"',
+    'fs.write /rename-test/c.txt "kept"',
+    'fs.rename /rename-test/a.txt /rename-test/b.txt',
+    'assert_eq (fs.read_str "/rename-test/b.txt") "moved"',
+    'assert $!(fs.exists "/rename-test/a.txt")',
+    'assert_throws $sys.AlreadyExistsError do',
+    '  fs.rename /rename-test/b.txt /rename-test/c.txt replace: false',
+    'fs.remove /rename-test all: true',
+    'echo "rename passed"',
+  ].join('\n'));
+  await run(page);
+  await expect(page.locator('#error')).toBeEmpty();
+  await expect(page.locator('#output')).toHaveText('rename passed\n');
+});
+
 test('files persist across runs and reloads', async ({ page }) => {
   await source(page, 'import fs\nfs.write /persist.txt "kept"\n');
   await run(page);

@@ -301,19 +301,19 @@ pub(super) async fn walk(
     Ok(found)
 }
 
-/// Moves a file into `destination` as `name`.
+/// Whether the browser can move the file, with `move()`.
+pub(super) fn can_move(file: &FileSystemFileHandle) -> bool {
+    Reflect::has(file, &"move".into()).unwrap_or(false)
+}
+
+/// Moves a file into `destination` as `name`, where [`can_move`] says the
+/// browser can.
 pub(super) async fn move_file(
     file: &FileSystemFileHandle,
     destination: &FileSystemDirectoryHandle,
     name: &str,
 ) -> Result<()> {
     let handle: &MovableHandle = file.unchecked_ref();
-    if !Reflect::has(handle, &"move".into()).unwrap_or(false) {
-        return Err(Error::new(
-            ErrorKind::Unsupported,
-            "this browser cannot move files",
-        ));
-    }
     let promise = handle.move_to(destination, name).map_err(js_error)?;
     wait(promise).await.map_err(js_error)?;
     Ok(())

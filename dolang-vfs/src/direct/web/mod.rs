@@ -10,10 +10,11 @@
 //! operation on an open file completes at once. A file takes one such handle
 //! at a time, so every open of a path shares one, closed with the last.
 //!
-//! Directory listing, creation and removal, globbing, metadata, and renaming
-//! files are supported too. Everything else, including processes, links,
-//! xattrs, streams, ACLs, security descriptors, locks, copying and renaming
-//! directories, fails with [`ErrorKind::Unsupported`].
+//! Directory listing, creation and removal, globbing, metadata, copying, and
+//! renaming files are supported too. Where the browser lacks `move()`, a
+//! rename copies the file and then removes it. Everything else, including
+//! processes, links, xattrs, streams, ACLs, security descriptors, locks and
+//! renaming directories, fails with [`ErrorKind::Unsupported`].
 
 mod local;
 mod opfs;
@@ -107,6 +108,65 @@ fn read_spare(
     let result = read(access, &mut buf[start..], offset);
     buf.truncate(start + *result.as_ref().unwrap_or(&0));
     result
+}
+
+/// Opens the sync access handle of the file the names lead to, or shares the
+/// one the run has open.
+async fn file_handle(names: &[String], create: bool) -> Result<Arc<SyncHandle>> {
+    let key = opfs::key(names);
+    match opfs::open_handle(&key) {
+        Some(handle) => Ok(handle),
+        None => opfs::sync_handle(key, opfs::file(names, create).await?).await,
+    }
+}
+
+/// Copies a file's contents into a new or truncated file, through the handles
+/// the run shares, so a file it has open copies too.
+async fn copy_file(from: &[String], to: &[String]) -> Result<()> {
+    if let Entry::Dir(_) = opfs::entry(from).await? {
+        return Err(Error::new(
+            ErrorKind::IsADirectory,
+            "directory operations require all: true",
+        ));
+    }
+    match opfs::entry(to).await {
+        Ok(Entry::Dir(_)) => {
+            return Err(Error::new(ErrorKind::IsADirectory, "is a directory"));
+        }
+        Ok(Entry::File(_)) if from == to => {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "source and destination are the same file",
+            ));
+        }
+        Ok(Entry::File(_)) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let source = file_handle(from, false).await?;
+    let destination = file_handle(to, true).await?;
+    destination
+        .access
+        .truncate_with_f64(0.0)
+        .map_err(js_error)?;
+    let mut buf = vec![0; MAX_IO];
+    let mut offset = 0;
+    loop {
+        let len = read(&source.access, &mut buf, offset)?;
+        if len == 0 {
+            break;
+        }
+        let mut chunk = &buf[..len];
+        while !chunk.is_empty() {
+            let written = write(&destination.access, chunk, offset)?;
+            if written == 0 {
+                return Err(Error::new(ErrorKind::WriteZero, "failed to write the copy"));
+            }
+            chunk = &chunk[written..];
+            offset += written as u64;
+        }
+    }
+    destination.access.flush().map_err(js_error)
 }
 
 /// Builds metadata for an entry, from a modification time in milliseconds
@@ -271,13 +331,7 @@ impl OpenOptions {
                 return Err(Error::new(ErrorKind::AlreadyExists, "file exists"));
             }
         }
-        let handle = match opfs::open_handle(&key) {
-            Some(handle) => handle,
-            None => {
-                let file = opfs::file(&names, self.create || self.create_new).await?;
-                opfs::sync_handle(key.clone(), file).await?
-            }
-        };
+        let handle = file_handle(&names, self.create || self.create_new).await?;
         if self.truncate {
             handle.access.truncate_with_f64(0.0).map_err(js_error)?;
         }
@@ -723,15 +777,52 @@ impl Direct {
         unsupported()
     }
 
+    /// Copies a file, or with `all` a directory and everything below it. OPFS
+    /// has no links or mounts, so `stop` and `follow` have nothing to act on.
     pub(crate) async fn copy(
         &self,
-        _from: path::Path<'_>,
-        _to: path::Path<'_>,
-        _all: bool,
+        from: path::Path<'_>,
+        to: path::Path<'_>,
+        all: bool,
         _stop: Option<Stop>,
         _follow: bool,
     ) -> Result<()> {
-        unsupported()
+        let from_names = opfs::names(from);
+        let to_names = opfs::names(to);
+        if let Entry::File(_) = opfs::entry(&from_names).await? {
+            return copy_file(&from_names, &to_names).await;
+        }
+        if !all {
+            return Err(Error::new(
+                ErrorKind::IsADirectory,
+                "directory operations require all: true",
+            ));
+        }
+        // Listed before the destination exists, so a copy into the source
+        // copies what was there.
+        let entries = opfs::walk(&from_names, None).await?;
+        self.create_dir(to, false).await?;
+        let join = |names: &[String], relative: &std::path::Path| {
+            let mut names = names.to_vec();
+            names.extend(
+                relative
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy().into_owned()),
+            );
+            names
+        };
+        for (relative, file_type) in entries {
+            if relative.as_os_str().is_empty() {
+                continue;
+            }
+            let to = join(&to_names, &relative);
+            if file_type == FileType::Dir {
+                opfs::dir(&to, true).await?;
+            } else {
+                copy_file(&join(&from_names, &relative), &to).await?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) async fn create_dir(&self, path: path::Path<'_>, all: bool) -> Result<()> {
@@ -1002,7 +1093,18 @@ impl Direct {
         }
         let (parent, name) = opfs::split(&to)?;
         let destination = opfs::dir(parent, false).await?;
-        opfs::move_file(&file, &destination, name).await
+        if opfs::can_move(&file) {
+            return opfs::move_file(&file, &destination, name).await;
+        }
+        // Without `move()`, the file is copied and then removed, which isn't
+        // atomic.
+        copy_file(&from, &to).await?;
+        opfs::remove(&from, false).await.map_err(|error| {
+            Error::new(
+                error.kind(),
+                format!("copied to the destination, but could not remove the source: {error}"),
+            )
+        })
     }
 
     pub(crate) async fn resolve_principal_id(
