@@ -51,6 +51,19 @@ styling with [ansi_up](https://github.com/drudru/ansi_up): colors, bold, dim,
 italic, and underline are shown; blink, reverse, hidden, and strikethrough are
 not.
 
+The Files tab shows the origin private file system as a tree, on the main
+thread with the asynchronous OPFS API. It uploads files, from a file picker or
+dropped from the desktop, downloads them, creates folders, deletes entries, and
+moves them by dragging or from the keyboard. Moving a directory needs
+`FileSystemHandle.move()`; without it, a file is copied and then removed. The
+tree is [`@headless-tree/core`](https://headless-tree.lukasbach.com/), which
+keeps its state, keyboard navigation and ARIA attributes, bound to the DOM by
+`src/tree.ts` in place of its React binding. Nothing reports changes to the
+file system, so the tab lists it again when it is shown, after each run, after
+its own operations, and from its Refresh button. A running script's open files
+are locked, so the tab only reads while a run is in progress; the worker closes
+them when the run ends.
+
 ## Build
 
 Install Node 24 and the `wasm32-unknown-unknown` Rust target:
