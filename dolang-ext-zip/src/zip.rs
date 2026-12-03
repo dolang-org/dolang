@@ -140,14 +140,16 @@ impl<'v> TypeSyms<'v> {
     }
 }
 
-/// Parses `Archive.open`/`Archive.create_dir`'s `mode:` parameter: Unix
-/// permission bits only (not file-type bits). Defaults to 0 when omitted.
+/// Parses the `mode:` parameter of `Archive.open`, `Archive.create_dir` and
+/// `Archive.symlink`: Unix permission bits only (not file-type bits), or
+/// `default` when omitted, as `tar` does.
 fn parse_mode_bits<'v, 's>(
     strand: &mut Strand<'v, 's>,
     mode: Option<Slot<'v, '_>>,
+    default: u16,
 ) -> Result<'v, 's, u16> {
     let Some(mode) = mode else {
-        return Ok(0);
+        return Ok(default);
     };
     let bits = mode
         .to_i64(strand)
@@ -356,7 +358,7 @@ impl<'v> Object<'v> for Archive {
                                 open_read_entry_by_index(strand, archive, index).await?
                             }
                             ArchiveInner::Write(writer) => {
-                                let mode_bits = parse_mode_bits(strand, mode)?;
+                                let mode_bits = parse_mode_bits(strand, mode, 0o644)?;
                                 let size = parse_size(strand, size)?;
                                 let compression =
                                     parse_compression(strand, compression, stored, deflate, zstd)?;
@@ -422,7 +424,7 @@ impl<'v> Object<'v> for Archive {
                 if annex.is_file_open() {
                     return Err(Error::concurrency(strand));
                 }
-                let mode_bits = parse_mode_bits(strand, mode)?;
+                let mode_bits = parse_mode_bits(strand, mode, 0o755)?;
 
                 let inner = unsafe {
                     annex
@@ -456,7 +458,7 @@ impl<'v> Object<'v> for Archive {
                 if annex.is_file_open() {
                     return Err(Error::concurrency(strand));
                 }
-                let mode_bits = parse_mode_bits(strand, mode)?;
+                let mode_bits = parse_mode_bits(strand, mode, 0o777)?;
 
                 let inner = unsafe {
                     annex

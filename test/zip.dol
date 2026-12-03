@@ -186,6 +186,18 @@ def zip64_size_hint()
 
 #[test]
 #[vfs]
+def default_modes()
+  zip.open "defaults.zip" "w" do |archive|
+    archive.open "file.txt" do |file| file.write "data"
+    archive.create_dir "dir"
+    archive.symlink "file.txt" "link.txt"
+
+  zip.open "defaults.zip" do |archive|
+    let modes = [for entry = archive.entries => entry.mode]
+    assert_eq $modes [0o100644, 0o040755, 0o120777]
+
+#[test]
+#[vfs]
 def mode_and_lookup_errors()
   zip.open "modes.zip" "w" do |archive|
     assert_throws $StateError do archive.entries
