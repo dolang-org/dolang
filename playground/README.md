@@ -55,6 +55,10 @@ styling with [ansi_up](https://github.com/drudru/ansi_up): colors, bold, dim,
 italic, and underline are shown; blink, reverse, hidden, and strikethrough are
 not.
 
+`shell.stdout` and `shell.stderr` also write to the output panel, in order with
+the console and with the same rendering. `shell.stdin` raises
+`UnsupportedError`.
+
 The Files tab shows the origin private file system as a tree, on the main
 thread with the asynchronous OPFS API. It uploads files, from a file picker or
 dropped from the desktop, downloads them, creates folders, deletes entries, and
@@ -133,7 +137,11 @@ errors.
 
 The run worker's host is a table. Capabilities available in a worker are
 implemented there directly; capabilities that need the page are forwarded as
-messages. `write` is forwarded, and the page decodes its bytes.
+messages. `write` is forwarded, and the page decodes its bytes. Its first
+argument names the stream: `'console'`, `'stdout'`, or `'stderr'`. The page
+keeps a decoder for each stream, so a write that ends partway through a
+character or escape sequence is continued by the next write to the same
+stream.
 
 | Message     | Direction     | Purpose                                                 |
 | ----------- | ------------- | ------------------------------------------------------- |

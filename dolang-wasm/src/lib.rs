@@ -16,6 +16,7 @@ use dolang::{
 use dolang_ext_shell::Exit;
 use dolang_util::utf16::Offsets;
 use futures::future::{self, Either};
+use host::Stream;
 use serde::Serialize;
 use std::{error::Error as StdError, path::Path, pin::pin};
 use wasm_bindgen::prelude::*;
@@ -213,9 +214,21 @@ async fn execute(source: String, host: Host, signal: AbortSignal) -> RunResult {
         let size: Host = host.clone().unchecked_into();
         dolang_ext_shell::install_terminal(
             builder,
-            Box::pin(host::HostWriter::new(host)),
+            Box::pin(host::HostWriter::new(
+                host.clone().unchecked_into(),
+                Stream::Console,
+            )),
             true,
             move || size.geometry(),
+        );
+        // So are its standard output and error.
+        dolang_ext_shell::install_stdio(
+            builder,
+            Box::pin(host::HostWriter::new(
+                host.clone().unchecked_into(),
+                Stream::Stdout,
+            )),
+            Box::pin(host::HostWriter::new(host, Stream::Stderr)),
         );
         modules::configure(builder);
         builder
@@ -353,11 +366,22 @@ pub mod tests {
         Reflect::get(object, &name.into()).unwrap()
     }
 
-    /// A host whose `write` records decoded chunks synchronously.
+    /// A host whose `write` records decoded chunks synchronously, each
+    /// stream's but the console's labeled with its name.
     fn recording_host() -> Host {
-        js(
-            "const chunks = []; const decoder = new TextDecoder(); return { chunks, size: undefined, write(data) { chunks.push(decoder.decode(data, { stream: true })); }, geometry() { return this.size; } };",
-        )
+        js(r#"
+            const chunks = [];
+            const decoders = {};
+            return {
+              chunks,
+              size: undefined,
+              write(stream, data) {
+                const text = (decoders[stream] ??= new TextDecoder()).decode(data, { stream: true });
+                chunks.push(stream === 'console' ? text : `${stream}: ${text}`);
+              },
+              geometry() { return this.size; },
+            };
+        "#)
     }
 
     fn chunks(host: &Host) -> Vec<String> {
@@ -414,6 +438,35 @@ pub mod tests {
         assert_eq!(chunks(&host), ["one\n", "two\n"]);
     }
 
+    /// `shell.stdout` and `shell.stderr` write through the host, in order
+    /// with the console, each stream decoded on its own.
+    #[wasm_bindgen_test]
+    async fn standard_streams_write_to_host() {
+        let host = recording_host();
+        let (result, _) = run_with(
+            r#"shell.stderr.write b"\xe2\x82"
+echo one
+shell.stdout.write "two\n"
+shell.stderr.write b"\xac\n"
+shell.stdin.read()"#,
+            &host,
+            never_aborted(),
+        )
+        .await;
+        assert!(
+            result
+                .error
+                .unwrap()
+                .message
+                .contains("no standard streams"),
+            "stdin stays unsupported"
+        );
+        assert_eq!(
+            chunks(&host),
+            ["stderr: ", "one\n", "stdout: two\n", "stderr: \u{20ac}\n"]
+        );
+    }
+
     #[wasm_bindgen_test]
     async fn term_console_styles_output() {
         let (result, output) = run_source(
@@ -438,7 +491,7 @@ term.console.write c b"d\n"
             let delay = 20;
             return {
               chunks,
-              write(data) {
+              write(_stream, data) {
                 const text = new TextDecoder().decode(data);
                 const ms = delay;
                 delay = 0;
@@ -521,7 +574,7 @@ term.console.write c b"d\n"
     async fn abort_signals_pending_upcall() {
         let host: Host = js(r#"
             const state = { chunks: [], aborted: false };
-            state.write = (data, signal) => {
+            state.write = (_stream, data, signal) => {
               signal.addEventListener('abort', () => { state.aborted = true; });
               return new Promise(() => {});
             };
@@ -561,7 +614,10 @@ term.console.write c b"d\n"
     async fn shell_extension() {
         let (result, output) = run_source(include_str!("../../playground/tests/shell.dol")).await;
         assert!(result.error.is_none(), "{:?}", result.error);
-        assert_eq!(output, "shell passed\n");
+        assert_eq!(
+            output,
+            "one\nstdout: two\nstderr: three\nstdout: four\nshell passed\n"
+        );
     }
 
     #[wasm_bindgen_test]
