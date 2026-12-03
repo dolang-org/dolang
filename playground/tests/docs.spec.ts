@@ -26,6 +26,13 @@ test('signatures include annotated types', () => {
   // A member is in its class
   expect(label('m', { kind: 'field', name: 'x', type: name('Int') }, box))
     .toBe('# module m\nclass Box[T]\n  field x @ Int');
+  // A field read and written alike is a field, and one only read or written is its accessor
+  expect(label('m', { kind: 'field', name: 'x', type: name('Int'), access: ['get', 'set'], scope: 'instance' }, box))
+    .toBe('# module m\nclass Box[T]\n  field x @ Int');
+  expect(label('m', { kind: 'field', name: 'x', type: name('Int'), access: ['get'], scope: 'instance' }, box))
+    .toBe('# module m\nclass Box[T]\n  #[getter]\n  def x self -> Int\n    ...');
+  expect(label('m', { kind: 'field', name: 'x', type: name('Int'), access: ['set'], scope: 'instance' }, box))
+    .toBe('# module m\nclass Box[T]\n  #[setter]\n  def x self value@Int\n    ...');
   expect(label('m', { kind: 'class', name: 'Sym', decorators: ['final', 'mixable'] }))
     .toBe('# module m\n#[final]\n#[mixable]\nclass Sym');
   expect(label('m', { kind: 'module', name: 'm' })).toBe('import m');

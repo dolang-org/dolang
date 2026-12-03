@@ -27,6 +27,8 @@ export interface Entity {
   params?: ParamJson[];
   /** A member's scope: `instance`, `class` or `static` */
   scope?: string;
+  /** A field's `get` and `set` access */
+  access?: string[];
   members?: Entity[];
   /** A re-export's source module and item */
   module?: string;
@@ -193,11 +195,27 @@ function param(param: ParamJson): Param {
 const named = (name: string, binders: string[]) => binders.length ? `${name}[${binders.join(', ')}]` : name;
 
 /**
+ * A field with only a getter or only a setter, as the method that declares it
+ * (`accessor` in `build.rs`). A field with both reads and writes as a field.
+ */
+function accessor(entity: Entity): Entity | undefined {
+  if (entity.kind !== 'field' || entity.access?.length !== 1) return undefined;
+  const setter = entity.access[0] === 'set';
+  return {
+    ...entity, kind: 'method', decorators: [setter ? 'setter' : 'getter'],
+    params: setter ? [{ kind: 'pos', name: 'value', type: entity.type }] : [],
+    returns: setter ? undefined : entity.type, type: undefined,
+  };
+}
+
+/**
  * An entity's signature, as `doc_index::signature` writes it: noted with its
  * module, and in `owner`, the class it's a member of, if any.
  */
 export function label(module: string, entity: Entity, owner?: Entity): string {
   if (entity.kind === 'module') return `import ${module}`;
+  const method = accessor(entity);
+  if (method) return label(module, method, owner);
   const binders = (entity.binders ?? []).map(binderText);
   const common = { pub: false, typeOnly: false, name: entity.name, binders };
   const type = entity.returns ?? entity.type;
@@ -217,8 +235,10 @@ export function label(module: string, entity: Entity, owner?: Entity): string {
         const receiver: ParamJson[] = entity.kind === 'method' && entity.scope !== 'static'
           ? [{ kind: 'pos', name: entity.scope === 'class' ? 'cls' : 'self' }] : [];
         // `scope_decorator` in `build.rs`: a class or static method's decorator
-        const decorators = entity.kind === 'method' && (entity.scope === 'class' || entity.scope === 'static')
-          ? [entity.scope] : [];
+        const decorators = [
+          ...entity.kind === 'method' && (entity.scope === 'class' || entity.scope === 'static') ? [entity.scope] : [],
+          ...entity.decorators ?? [],
+        ];
         return signature({
           form: 'def', ...common, decorators, params: [...receiver, ...(entity.params ?? [])].map(param),
           body: true, returns: typed,
@@ -275,9 +295,10 @@ const prose = (doc?: string | null) => removePlaygroundMarkup(removeManualAnchor
 
 // `Described::entry`
 function described(module: string, { entity, owner }: Found): Described {
-  const shape = ['function', 'method', 'class'].includes(entity.kind) ? 'signature'
-    : entity.kind === 'field' ? (entity.type ? 'signature' : 'value')
-    : entity.kind === 'value' ? 'value'
+  const shown = accessor(entity) ?? entity;
+  const shape = ['function', 'method', 'class'].includes(shown.kind) ? 'signature'
+    : shown.kind === 'field' ? (shown.type ? 'signature' : 'value')
+    : shown.kind === 'value' ? 'value'
     : 'other';
   return { label: label(module, entity, owner), prose: prose(entity.doc), shape };
 }
