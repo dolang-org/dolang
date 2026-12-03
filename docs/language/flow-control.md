@@ -1,17 +1,22 @@
 # Flow Control
 
+Do supports conditionals and loops, usually written as indented blocks.
+
 ## Conditionals
 
 ### `if` / `else`
 
-```
-if (score >= 70)
-  echo pass
+```playground
+let score = 85
+if (score >= 90)
+  echo A
+else if (score >= 80)
+  echo B
 else
-  echo fail
+  echo C
 ```
 
-The condition is a compact expression or a full command:
+The condition can be a variable, a compact expression or a command call:
 
 ```
 if flag
@@ -21,23 +26,13 @@ if func "argument"
   echo success
 ```
 
-### `else if`
-
-```
-if (score >= 90)
-  echo A
-else if (score >= 80)
-  echo B
-else if (score >= 70)
-  echo C
-else
-  echo F
-```
+`nil`, `false`, zero, and empty strings and collections count as false;
+everything else counts as true.
 
 ### Same-Line Bodies
 
-`=>` after a condition puts the body on the same line, as in a `match` arm.
-`else` takes a body on its own line directly:
+`=>` after a condition puts a single-statement body on the same line. `else`
+may take one directly:
 
 ```
 if (n < 0) => return "negative"
@@ -45,136 +40,60 @@ else if (n == 0) => return "zero"
 else return "positive"
 ```
 
-The body is a single statement. A separator is needed because the condition
-accepts command arguments, so `if func arg body` would pass `body` to `func`.
-Same-line and indented bodies can be mixed in one `if`.
+### `if` as a Value
 
-Where the lines after a same-line body continue its statement, as an `else`
-continues an `if` after a branch and a `catch` continues a `try`, the body can't
-hold an `if` or `try`, even as the value of `let` or an assignment.
-Those lines could belong to either statement. Use an indented block, or
-`else if` for a chain. A `let` or `bind` there leaves an `else` after it to the
-enclosing statement, as does a `match` after its arms:
+An `if` can be the right-hand side of `let` or an assignment. It gives the
+result of the branch that runs, or `nil` if none does:
 
-```
-if (n > 0) => match n
-  1 => echo one
-  _ => echo many
-else echo none
-```
-
-A body that ends its statement, such as an `else` body or that of a `for`, has
-no such restriction, and neither does a [`match`](#match) arm.
-
-### `if` in `let` and Assignments
-
-`if` statements can be the right-hand side of `let` bindings and assignments:
-
-```
-let max = if (a > b)
-  a
-else
-  b
-
+```playground
+#> import test:
+#>   - assert_eq
+let count = 1
 let msg = if (count == 0)
   "empty"
 else if (count == 1)
   "one"
 else
   "many"
+assert_eq $msg one
 
-# Also works with assignment
-result = if error
-  get_error_message $error
-else
-  data
-```
-
-An `if` gives the result of the branch that runs, or `nil` if no branch runs:
-
-```
-let value = if true
-  42
-# value == 42
-
-value = if false
+let value = if false
   1
-# value == nil
+assert_eq $value nil
 ```
 
-### `if let` / `if bind`
+### Matching Patterns
 
-A `let` or `bind` pattern after `if` makes the pattern match the condition.
-The bindings are in scope for the branch body, and the `else` branch runs when
-the pattern does not match:
+`if let` runs its body when a value has the shape a
+[pattern](patterns.md) describes, with the pattern's names bound:
 
-```
+```playground
+let pair = [1, 2]
 if let a b = pair
   echo "matched $a $b"
 else
   echo "no match"
 ```
 
-`if bind` puts the pattern in vertical layout after the scrutinee, with `do`
-introducing the body, and so also accepts default values:
+`match` tries a value against several patterns in turn and runs the body of
+the first that matches. `_` matches anything:
 
-```
-if bind response
-  :status
-  :body = ""
-do
-  echo "$status $body"
-```
+```playground
+#> import test:
+#>   - assert_eq
+def describe value
+  match value
+    0 => "zero"
+    Int(n) => "int $n"
+    _ => "other"
 
-After `=>`, the pattern goes on the header line instead, and still accepts
-defaults. The body follows as an indented block, or after a second `=>`:
-
-```
-if bind response => :status :body = ""
-  echo "$status $body"
-
-if bind entry => key value = "" => echo "$key=$value"
+assert_eq (describe 0) zero
+assert_eq (describe 7) "int 7"
+assert_eq (describe "x") other
 ```
 
-Both forms are also available where `if` appears in
-[vertical layout](./vertical-layout.md).
-
-An unpacking mismatch or a failed type test or constant comparison takes the
-failure branch; other errors propagate. See
-[Conditional Matching](./patterns.md#conditional-matching) for the details.
-
-### `let` / `bind` with `else`
-
-Use a diverging `else` to leave on a mismatch and keep the bindings in the
-surrounding scope:
-
-```
-let k v = s.split "="
-else throw std.ValueError "expected KEY=VALUE: $s"
-echo "$k -> $v"
-```
-
-`else` accepts an inline statement or an indented block. Its body must return,
-throw, break, continue, or otherwise never return; falling through raises
-`std.RuntimeError`. See [Patterns](./patterns.md#let-bind-with-else) for scope
-and matching rules.
-
-### `match`
-
-`match` runs the body of the first arm whose pattern matches a value. `if`
-after an arm's pattern adds a guard, and a bare name such as `_` matches
-anything:
-
-```
-let label = match response
-  Int(code) if (code >= 400)
-    "error $code"
-  Int(_) => "ok"
-  Dict(:status :body) => "$status: $body"
-  _ => "unknown"
-```
-
-See [`match`](./patterns.md#match) for arms, guards, and alternatives.
+See [Conditional Matching](patterns.md#conditional-matching) and
+[`match`](patterns.md#match) for the full rules.
 
 ## Loops
 
@@ -187,90 +106,51 @@ while (count < 5)
   count = (count + 1)
 ```
 
-`=>` gives `while` a same-line body, as it does for `if`:
-
-```
-while (count < 10) => count = (count + 1)
-```
-
-### `while let` / `while bind`
-
-`while` accepts the same pattern forms as `if`. The loop ends the first time the
-pattern fails to match:
-
-```
-let i = 0
-while let a b = pairs.get(i)
-  echo "$a $b"
-  i = (i + 1)
-```
+`while let` repeats until its pattern fails to match.
 
 ### `for`
 
-Iterate over arrays, dictionaries, ranges, and other iterables:
+`for` runs its body once for each item of an array, dict, range or other
+iterable:
 
 ```playground
 for item = [1, 2, 3]
   echo $item
 
-for pair = {name: "Alice", age: 30}
-  echo $pair
-
-for i = Range 5
+for i = 0..3
   echo $i
 ```
 
-Dictionaries iterate as `(key, value)` tuples. Use a pattern to unpack them:
+Iterating a `Dict` yields `(key, value)` tuples, which a pattern can unpack:
 
 ```playground
 for k v = {name: "Alice", age: 30}
   echo "$k: $v"
 ```
 
-`=>` after the iteratee gives `for` a same-line body, as it does for `while`:
+`while` and `for` take a same-line body after `=>`, as `if` does:
 
 ```
 for item = items => echo $item
 ```
 
-See [Pattern Matching](patterns.md) for more on `for` unpacking.
+## Leaving Early
 
-## Flow Control Statements
+### `break` and `continue`
 
-### `break`
-
-Exit the innermost loop.
+`break` exits the innermost loop, and `continue` skips to its next iteration:
 
 ```playground
-for i = Range 100
-  if (i >= 5)
-    break
-  echo $i
-```
-
-`break` works through intervening `do` blocks:
-
-```
-def find_incomplete configs
-  for config = configs
-    config.get :host: else: do
-      break
-    process $config
-  "done"
-```
-
-### `continue`
-
-Skip to the next iteration.
-
-```playground
-for i = Range 10
+for i = 0..10
   if (i % 2 == 0)
     continue
-  echo $i  # prints odd numbers
+  if (i > 7)
+    break
+  echo $i  # 1, 3, 5, 7
 ```
 
-`continue` works through intervening `do` blocks:
+Both work from inside a [`do` block](functions.md) in the loop, such as a
+fallback passed to `get`:
 
 ```
 for item = items
@@ -281,9 +161,8 @@ for item = items
 
 ### `return`
 
-Return a value from a function early. A script may also return from its top
-level. Modules and the REPL disallow returns that exit their top level,
-including returns inside nested control flow or `do` blocks.
+`return` leaves the enclosing function early with a value, even from inside a
+`do` block:
 
 ```playground
 #> import test:
@@ -294,32 +173,18 @@ def find_first arr pred
       return item
   nil
 
-let result = find_first [1, 2, 3, 4] do |x| (x > 2)
-assert_eq $result 3
+assert_eq (find_first [1, 2, 3, 4] do |x| (x > 2)) 3
 ```
 
-`return` exits the innermost enclosing `def`, even when called from within a
-`do` block:
-
-```
-def validate_record record
-  for field = [:id:, :name:, :email:]
-    record.get $field else: do
-      return {valid: false, missing: field}
-  {valid: true}
-
-let result = validate_record {name: "Alice", email: "alice@example.com"}
-# Returns: {valid: false, missing: :id:}
-```
+A script may also `return` from its top level, but a module may not.
 
 ### `throw`
 
-Raises an error, unwinding the call stack until the error is caught
-by a `try`/`catch` block.
+`throw` raises an error, which unwinds the call stack until a `try` catches
+it:
 
 ```
 throw std.ValueError "port out of range: $port"
 ```
 
-See [Error Handling](error-handling.md) for full details on raising and catching
-errors.
+See [Error Handling](error-handling.md) for raising and catching errors.

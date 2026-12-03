@@ -1,51 +1,35 @@
 # Vertical Layout
 
-Do supports YAML-like vertical layout for arguments and data structures. This
-provides a natural way to format complex commands or function calls, or even
-define small declarative languages. An indented block starts vertical layout in
-these contexts:
+Vertical layout spreads a long command or a data structure over several lines,
+in a style like YAML. An indented block under a command continues its
+arguments, and an indented block after `$` builds data.
 
-- In the middle of a command (but not `if`/`while` conditions, or `for`/`bind`
-  scrutinees; in these contexts, indentation is reserved for the body of the
-  statement form)
-- After a `$` at statement level
+## Line Items
 
-## Dash Items
-
-A line that starts with `-` is a positional argument spanning the rest of the
-line:
+A line starting with `-` is a positional argument, and a line starting with a
+key and a colon is a key argument. Either one is a line item, which takes the
+rest of the line as its value, spaces included:
 
 ```
 compile_sources
   - foo.c
-  - bar.c
   - file name with spaces.c
+  output: build/app
 ```
 
-## Key Items
-
-A line that starts with a key is a key argument spanning the rest of the line:
+A line item's value is otherwise parsed as a command argument normally is. An
+item starting with a constant or delimited expression is a complete argument,
+and `$` introduces compact expressions which may be implicitly concatenated:
 
 ```
-copy_file
-  source: foo.txt
-  dest: bar.txt
+echo
+  - (1 + 2)
+  - "A quoted string"
+  - Implicitly concatenated: $object.field[index]
 ```
 
-A key's colon must be followed by whitespace or an indented block.
-
-A key later on the same line is text in the value, not another key argument:
-`key: x other: y` passes `key: "x other: y"`. Put each key on its own line.
-
-## Line Items
-
-Dash and key items are line items. A line item is parsed like an ordinary
-command argument, except that whitespace within it is preserved literally
-instead of separating arguments. Whitespace before a trailing comment is not
-part of the item.
-
-`$` followed by a space makes the rest of the line a full command statement,
-and the item's value is its result:
+`$` and a space make the rest of the line a command, and its result is the
+value:
 
 ```
 some_func
@@ -55,128 +39,93 @@ some_func
 
 ## Bin-packing
 
-Lines in the vertical continuation of a command may hold several positional
-arguments, laid out horizontally. Such a line must not start with `-` or a key.
-Key arguments can't be bin-packed; place them on the first line of the command
-or one per line.
+A line that starts with neither `-` nor a key holds several positional
+arguments, separated by spaces as on the command's first line. Lines in
+different styles can be mixed:
 
 ```
-# Horizontal
-func arg1 arg2 key1: val1 key2: val2
-
-# Vertical
-func
-  arg1
-  arg2
-  key1: val1
-  key2: val2
-
-# Mixed
 func arg1 key1: val1
-  arg2
+  arg2 arg3
+  - an argument with spaces
   key2: val2
+```
 
-# Bin packed
+A `key: value` item can't share a line, but the `:name` shorthand, which passes
+the variable `name` as the key `name`, can:
+
+```
 func
-  arg1 arg2
-  arg3 arg4
-
-# Not allowed
-#func
-#  key1: val1 key2: val2
+  arg1 :host :port
 ```
 
 ## Vertical Data
 
-`$` followed by an indented block produces an array, dictionary or record.
-Positional items alone make an array, keys alone a dictionary, and both together
-a [record](./data-structures.md#records-record):
-
-```
-# Array
-let items = $
-  - 1
-  - 2
-  - 3
-
-# Dictionary
-return $
-  host: localhost
-  port: 8080
-
-# Record
-let task = $
-  - build
-  help: compile the sources
-assert (type task Record)
-
-# As an argument (a single array argument, instead of 3 string arguments)
-echo $
-  a b c
-```
-
-As with command arguments, vertical data may contain bin-packed positional
-items:
-
-```
-# Produces an array
-let command = $
-  gcc
-  -Wall -Werror
-  -o $output
-  $input
-```
-
-## Nested Data
-
-Within vertical layout, a further indented block introduces an array,
-dictionary or record as an item:
-
-```
-my_func
-  # Positional argument: 2-item dictionary
-  - name: Bob
-    age: 45
-  # Key argument: 3-element array
-  some_key:
-    - 1
-    - a string
-    - false
-  # Key argument: 2-item dictionary
-  dict:
-    x: 12
-    y: 34
-```
-
-Nested items can't be bin-packed unless the nested block is introduced with `$`.
-
-## Continuation Lines
-
-A dash item continues onto following lines that start at its content column,
-the column after `- `. Each line break between them folds into a space, as in a
-YAML plain scalar. Blank lines fold into one newline each instead, and comment
-lines are skipped. The item ends at the first line indented less than its
-content column; a line indented further is an error.
+`$` followed by an indented block builds an array, a `Dict` or a
+[`Record`](./data-structures.md#records-record). Positional items alone make an
+array, keys alone a `Dict`, and both together a `Record`:
 
 ```playground
 #> import test:
 #>   - assert_eq
-let banner = $
-  - This is a long line of text that
-    continues here
+let command = $
+  gcc
+  -Wall -Werror
+  - file name.c
+assert_eq $command ["gcc", "-Wall", "-Werror", "file name.c"]
 
-  - First paragraph.
+let config = $
+  host: localhost
+  port: 8080
+assert_eq $config {host: "localhost", port: 8080}
 
-    Second paragraph.
-assert_eq $banner $
-  - "This is a long line of text that continues here"
-  - "First paragraph.\nSecond paragraph."
+let task = $
+  - build
+  help: compile the sources
+assert_eq $task {"build", help: "compile the sources"}
 ```
 
-A key item's value continues onto following lines indented past its key,
-folding the same way. Continuation lines may sit at any deeper column; the value
-ends at the first line at or before the key's column. A key item after `-`
-follows the key item rule.
+As an argument, `$` and a block pass one structure value, not several arguments:
+
+```playground
+echo $
+  a b c
+```
+
+## Nested Data
+
+An indented block after `-` or a key, with nothing else on the line, makes that
+item a nested `Array`, `Dict` or `Record`:
+
+```playground
+#> import test:
+#>   - assert_eq
+let people = $
+  - name: Bob
+    age: 45
+  - name: Alice
+    tags:
+      - admin
+      - dev
+assert_eq $people[1][:tags:] ["admin", "dev"]
+```
+
+Nested data can't be bin-packed directly because it conflicts with line
+continuation syntax (see below). Write `$` after the `-` or key to allow it:
+
+```playground
+#> import test:
+#>   - assert_eq
+let config = $
+  flags: $
+    -Wall -Werror
+assert_eq $config[:flags:] ["-Wall", "-Werror"]
+```
+
+## Continuation Lines
+
+A text value continues onto the following lines that are indented to match it,
+with each line break folding into a space as in YAML. A blank line becomes a
+newline instead:
 
 ```playground
 #> import test:
@@ -184,102 +133,37 @@ follows the key item rule.
 let config = $
   motd: This is a long line of text that
     continues here
-  user: admin
-assert_eq $config $
-  motd: "This is a long line of text that continues here"
-  user: "admin"
+  notes:
+    - First paragraph.
+
+      Second paragraph.
+assert_eq $config[:motd:] "This is a long line of text that continues here"
+assert_eq $config[:notes:][0] "First paragraph.\nSecond paragraph."
 ```
 
-Folding applies when the item's value starts with text, a constant, or a `$`
-expression. Nested data, a `$` command, `$` data, a `do` block, or a here
-string doesn't fold.
-
-A value that starts with a quoted string or a parenthesized, bracketed or braced
-expression is that expression alone. Anything after it, joined directly, after
-whitespace, or on a continuation line, is an error. Insert `$` before it to make
-the whole value text: `- $(count) files`.
-
-## `for` in Vertical Layout
-
-Within vertical layout, `for` generates items or arguments from each iteration:
-
-```playground
-#> import test:
-#>   - assert_eq
-let doubled = $
-  for i = [1, 2, 3]
-    (i * 2)
-assert_eq $doubled [2, 4, 6]
-```
-
-Literals take the same elements on one line, as in `[for i = xs => i * 2]`;
-see [Comprehensions](data-structures.md#comprehensions).
-
-Where bin-packing is allowed, `=>` after the iteratee takes a line of bin-packed
-items, as it does [after an `if` condition](#if-in-vertical-layout):
-
-```playground
-#> import test:
-#>   - assert_eq
-let pairs = $
-  for i = [1, 2] => $i (i * 10)
-assert_eq $pairs [1, 10, 2, 20]
-```
-
-`=>` can also take a nested `for`, `if` or `match`, which holds a single
-element, so it is allowed even where bin-packing isn't:
-
-```playground
-#> import test:
-#>   - assert_eq
-let config = $
-  ports:
-    for host = [1, 2] => for offset = [0, 1]
-      - (8000 + host * 10 + offset)
-assert_eq $config[:ports:] [8010, 8011, 8020, 8021]
-```
+A dash item continues on lines aligned with the text after its `- `, and a key
+item on any line indented past its key.
 
 ## `if` in Vertical Layout
 
-`if` introduces conditional items or arguments in vertical layout:
-
-```
-let items = $
-  always_here
-  if include_extra
-    extra_item
-  also_always_here
-
-let foo = $
-  if true
-    1 2
-assert_eq $foo [1, 2]
-
-let bar = $
-  if false
-    1 2
-assert_eq $bar []
-```
-
-`if let` and `if bind` work here too, and their bindings are in scope for the
-items of the matching branch:
+`if` adds items only when its condition holds:
 
 ```playground
 #> import test:
 #>   - assert_eq
-let pair = [1, 2]
+let extra = false
 let items = $
-  if let a b = pair
-    $a $b
-  else
-    "no pair"
-assert_eq $items [1, 2]
+  first
+  if extra
+    second third
+  last
+assert_eq $items ["first", "last"]
 ```
 
-See [Conditional Matching](./patterns.md#conditional-matching).
+`if let` works here too, with its names in scope for the branch's items.
 
-Where bin-packing is allowed, `=>` after a condition and `else` each take a
-line of bin-packed items, as a [`match`](#match-in-vertical-layout) arm does:
+Bin-packed items may appear directly after `=>` on an `if` line, or after
+`else`, but only in a context where bin-packing is already allowed.
 
 ```playground
 #> import test:
@@ -291,12 +175,28 @@ let args = $
 assert_eq $args ["--quiet"]
 ```
 
+## `for` in Vertical Layout
+
+`for` adds the items of its body once per iteration:
+
+```playground
+#> import test:
+#>   - assert_eq
+let doubled = $
+  for i = [1, 2, 3]
+    (i * 2)
+assert_eq $doubled [2, 4, 6]
+
+let pairs = $
+  for i = [1, 2] => $i (i * 10)
+assert_eq $pairs [1, 10, 2, 20]
+```
+
 ## `match` in Vertical Layout
 
-A [`match`](./patterns.md#match) passes the items of the first arm that
-matches, or none. An arm's bindings are in scope for its items. Where
-bin-packing is allowed, an arm can give a line of bin-packed items after `=>`;
-inside [nested items](#nested-data), its items go in an indented block.
+A [`match`](./patterns.md#match) adds the items of the first arm that matches,
+or none. An arm's names are in scope for its items. As with other forms,
+inline bin-packed items may be followed in contexts that allow them:
 
 ```playground
 #> import test:
@@ -316,7 +216,8 @@ assert_eq $flags(nil) ["--color", "--verbose"]
 
 ## Spreading
 
-Use `...` to spread in vertical layout. It must not be preceded by `-`.
+`...` spreads a value's items into vertical layout. It may be bin-packed where
+applicable.
 
 ```playground
 #> import test:
@@ -328,6 +229,6 @@ let all = $
 assert_eq $all [1, 2, 3, 4, 5, 6]
 ```
 
-Spreads alone don't make a dictionary or record: at least one static key is
-needed, or an array results. See [Spreading](./data-structures.md#spreading) for
-what each kind of value contributes.
+A block of spreads alone makes an array; a `Dict` or `Record` needs at least
+one written key. See [Spreading](./data-structures.md#spreading) for what each
+kind of value contributes.

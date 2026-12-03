@@ -1,17 +1,12 @@
 # Classes
 
-Do supports user-defined classes with fields, methods, getters and setters,
-multiple inheritance, and special methods to control behavior such as iteration
-and arithmetic operators.
+A class bundles data together with methods that act on it. Classes can inherit
+from one or more parents, and special methods let their instances work with
+built-in operators, `for` loops and other language features.
 
 ## Defining a Class
 
-`class` and checker-only `@class` declarations are allowed only at module top
-level, including the top level of a script. They cannot appear inside functions,
-control-flow blocks, or class bodies.
-
-A class is defined with the `class` keyword, followed by a name and an
-indented body containing field declarations and method definitions:
+`class` takes a name and an indented body of fields and methods:
 
 ```playground
 #> import test:
@@ -24,129 +19,45 @@ class Point
     self.x = x
     self.y = y
 
-  pub def distance self
+  pub def length_squared self
     (self.x * self.x + self.y * self.y)
 
 let p = Point 3 4
-assert_eq $p.distance() 25
+assert_eq $p.x 3
+assert_eq $p.length_squared() 25
 ```
+
+A method's first parameter, conventionally named `self`, receives the instance.
+Calling a class creates an instance and passes the arguments to its
+constructor, `(init)`, a [special method](#special-method-reference). `pub`
+makes a member usable outside the class.
+
+Classes may be defined only at the top level of a module or script.
 
 ### Fields
 
-Fields are declared with `field` inside the class body. A single declaration may
-introduce one or more fields:
-
-```
-class Config
-  field host = "localhost"
-  field port verbose
-  field retries timeout = 0
-```
-
-Defaults values are optional. A field declared without `= ...` is initialized
-to `nil`.
-
-Defaults are evaluated when an instance is created, once per field:
+A `field` declaration may name several fields. A field without a default starts
+as `nil`. Defaults are evaluated for each new instance, once per field, so each
+field below gets its own array:
 
 ```playground
 #> import test:
 #>   - assert_eq
 class Pair
+  pub field label
   pub field left right = []
 
 let p = Pair()
 p.left.push 1
+assert_eq $p.label nil
 assert_eq $p.left [1]
 assert_eq $p.right []
 ```
 
-### Methods
-
-Methods are defined with `def` inside the class body. The first parameter is
-conventionally named `self` and receives the instance:
-
-```playground
-#> import test:
-#>   - assert_eq
-class Counter
-  field count = 0
-
-  pub def increment self
-    self.#count = (self.#count + 1)
-
-  pub def value self
-    self.#count
-
-let c = Counter()
-c.increment()
-assert_eq $c.value() 1
-```
-
-## Creating Instances
-
-Call a class like a function to create an instance. Arguments are passed to
-`(init)`:
-
-```playground
-class Rectangle
-  pub field width = 0
-  pub field height = 0
-
-  def (init) self w h
-    self.width = w
-    self.height = h
-
-  pub def area self
-    (self.width * self.height)
-
-let r = Rectangle 10 20
-echo $r.area()   # 200
-echo $r.width    # 10
-```
-
 ## Visibility
 
-By default, all fields and methods of a class are **private** — they can only
-be accessed from within the class's own methods. To make a field or method
-accessible from outside the class, declare it with `pub`:
-
-```playground
-#> import test:
-#>   - assert_eq
-class Counter
-  field count = 0        # private field
-
-  def (init) self start
-    self.#count = start
-
-  pub def increment self   # public method
-    self.#count = (self.#count + 1)
-
-  pub def value self       # public method
-    self.#count
-
-let c = Counter 5
-c.increment()
-assert_eq $c.value() 6
-```
-
-A class itself may also be declared `pub` to make it part of a module's public
-API:
-
-```
-pub class Point
-  pub field x = 0
-  pub field y = 0
-
-  def (init) self x y
-    self.x = x
-    self.y = y
-```
-
-### Private Fields
-
-Fields declared without `pub` are private. Within the class, private fields are
-accessed using the `.#field` syntax:
+Members are private unless declared `pub`. Inside the class, a private member
+is reached with `.#` instead of `.`:
 
 ```playground
 #> import test:
@@ -157,7 +68,12 @@ class BankAccount
   def (init) self initial
     self.#balance = initial
 
+  def check _self amount       # private method
+    if (amount <= 0)
+      throw std.ValueError "invalid amount: $amount"
+
   pub def deposit self amount
+    self.#check $amount
     self.#balance = (self.#balance + amount)
 
   pub def balance self
@@ -168,99 +84,49 @@ account.deposit 50
 assert_eq $account.balance() 150
 ```
 
-The `#` explicitly signals a private access. Using `.field` (without `#`) on
-`self` when the field is private produces a warning, and the compiler will
-suggest using `.#field` instead.
+`.#` works only on a method's receiver, its first parameter, or on the class's
+own name. It can't reach the private members of another instance, even one of
+the same class.
 
-Private access requires the method's first parameter as the receiver, or the
-class's own name anywhere inside the class. The receiver's name need not be
-`self`; class methods use their type-object parameter, and static methods, which
-have none, use the class's name. Receiver and class bindings cannot be
-reassigned, but their fields can be written. Aliases and other objects cannot be
-used with `.#`, even inside the same class. Nested functions may access private
-members through the captured receiver. A decorated class's name grants no
-private access, since the decorator may replace the class, unless every
-decorator is the prelude's [`final`](#final-classes) or
-[`mixable`](../types/classes.md#disjoint-classes), which return the class they
-are given.
+`pub class` exports a class from a [module](./modules.md).
 
-### Private Methods
+## Getters and Setters
 
-Methods declared without `pub` are also private. Call them with `.#method()`
-syntax from within the class:
+The [`getter`](std.getter) and [`setter`](std.setter)
+[decorators](./decorators.md) make a method compute a field, which is read and
+written with ordinary field syntax:
 
 ```playground
 #> import test:
 #>   - assert_eq
-class Adder
-  field base = 0
-
-  def (init) self base
-    self.#base = base
-
-  def double_base self       # private helper
-    (self.#base * 2)
-
-  pub def add self x
-    (self.#double_base() + x)
-
-let a = Adder 5
-assert_eq $a.add(3) 13
-```
-
-## Computed Fields with `getter` and `setter`
-
-Computed fields use decorators on methods:
-
-```playground
-#> import test:
-#>   - assert_eq
-class Config
-  field port = 8080
+class Temperature
+  field celsius = 0
 
   #[getter]
-  pub def port obj
-    obj.#port
+  pub def fahrenheit self
+    (self.#celsius * 9 / 5 + 32)
 
   #[setter]
-  pub def port obj value
-    obj.#port = value
+  pub def fahrenheit self value
+    self.#celsius = ((value - 32) * 5 / 9)
 
-let config = Config()
-config.port = 9090
-assert_eq $config.port 9090
+let t = Temperature()
+assert_eq $t.fahrenheit 32
+t.fahrenheit = 212
+assert_eq $t.fahrenheit 212
 ```
-
-Reads and writes still use ordinary field syntax:
-
-```
-let cfg = Config()
-assert_eq $cfg.port 8080
-cfg.port = 9000
-assert_eq $cfg.port 9000
-```
-
-A getter or setter runs with no input, and its output is discarded, so it
-can't read from or write to the input or output of the code that accesses the
-field.
-The type checker rejects one that declares an input or output other than
-`Value`.
-
-See [Decorators](./decorators.md) for decorator syntax and evaluation order, and
-[`getter`](std.getter) / [`setter`](std.setter) for the
-decorators themselves.
 
 ## Inheritance
 
-A class can inherit from one or more parents by listing them after a colon.
-Let's start with a base class:
+A class may specify parent classes. It inherits their fields and methods and may
+overrride them. Methods on a parent class may be invoked directly as
+`Parent.method`, passing `self` as the first argument.
 
 ```playground
 #> import test:
 #>   - assert_eq
 class Animal
-  pub field name = nil
-  pub field species = "unknown"
+  pub field name species
 
   def (init) self name species
     self.name = name
@@ -269,17 +135,8 @@ class Animal
   pub def describe self
     "$(self.name) is a $(self.species)"
 
-let pet = Animal Whiskers cat
-assert_eq $pet.describe() "Whiskers is a cat"
-```
-
-A child class inherits all fields and methods from its parent. Methods can be
-overridden by redefining them. To call a parent method, use
-`Parent.method $self`:
-
-```
 class Dog: Animal
-  pub field breed = nil
+  pub field breed
 
   def (init) self name breed
     Animal.(init) $self $name dog
@@ -287,47 +144,23 @@ class Dog: Animal
 
   pub def describe self
     "$(Animal.describe self) ($(self.breed))"
+
+let rex = Dog Rex "German Shepherd"
+assert_eq $rex.name Rex
+assert_eq $rex.describe() "Rex is a dog (German Shepherd)"
 ```
-
-This results in the following behavior:
-
-```
-let rex = Dog "Rex" "German Shepherd"
-echo $rex.describe()           # Rex is a dog (German Shepherd)
-
-# Call a parent method directly
-echo $ Animal.describe $rex    # Rex is a dog
-```
-
-### Calling Parent Constructor
-
-Call the parent's `(init)` explicitly within a constructor body to initialize
-inherited fields. The first argument must be that constructor's receiver:
-
-```
-class Cat: Animal
-  pub field indoor = false
-
-  def (init) self name indoor
-    Animal.(init) $self $name cat
-    self.indoor = indoor
-```
-
-The type checker requires this call before `self` is otherwise used; see
-[Superclass Initialization](../types/classes.md#superclass-initialization).
 
 ### Multiple Inheritance
 
-List multiple parents after the colon, separated by spaces. A class can't
-combine two ordinary unrelated parents, so the extra parents are marked
-[`mixable`](../types/classes.md#disjoint-classes):
+Do supports multiple inheritance, but parent classes must be made explicitly
+compatible by marking them with the
+[`mixable`](../types/classes.md#disjoint-classes) decorator:
 
 ```playground
 #> import test:
 #>   - assert_eq
 #> class Animal
-#>   pub field name = nil
-#>   pub field species = "unknown"
+#>   pub field name species
 #>
 #>   def (init) self name species
 #>     self.name = name
@@ -348,121 +181,28 @@ let rex = LoudDog Rex dog
 assert_eq $rex.describe() "Rex is a dog! pet=companion"
 ```
 
-Superclass references may also be dotted names:
-
-```
-class LocalTool: tools.build.Tool
-  pub field root = "."
-```
-
-A superclass written with `@` is checker-only, and the class does not
-inherit from it. See [Protocols](../types/classes.md#protocols).
+At most one parent class may be non-mixable. When parents define the same
+member, the earlier parent in the list wins. A class's own members always
+override inherited ones.
 
 ### Vertical Supertypes
 
-Leave the colon's line empty to list supertypes on indented lines. A dedented
-`do` ends the list and introduces the class body:
+A long list of supertypes may be placed in an indented block. They may be
+specified one per line with a leading `-`, or bin-packed, or both. A dedented
+`do` ends the list and starts the body:
 
 ```
-class Derived[T]:
-  Base[T] @Readable[T]
-  - @Writable[T]
+class Service:
+  Base Logging
+  - @Closeable
 do
-  pub field value @ T = nil
-```
-
-Undashed lines may contain several supertypes. A dash line contains exactly
-one; both styles may appear in the same list. The list must contain at least
-one supertype and has no keyed items. Protocols (`@class`) use the same layout,
-with all supertypes implicitly checker-only. A declaration without members may
-end at `do`.
-
-### Member Resolution Order
-
-- Earlier superclasses in the list win when the same member is defined multiple
-  times
-- A class's own members override inherited ones
-- This rule is recursive: each parent brings along its already-merged inherited
-  members.
-
-For example:
-
-```playground
-#> import test:
-#>   - assert_eq
-class A
-  pub def who _self
-    A
-
-#[mixable]
-class B
-  pub def who _self
-    B
-
-class C: A B
-
-assert_eq $(C().who()) $A
-```
-
-Swapping the parents changes the result:
-
-```
-class D: B A
-
-assert_eq $(D().who()) $B
-```
-
-### Inheriting from a Built-in Type
-
-A class may also inherit from a built-in type such as
-[`Str`](std.Str), [`RuntimeError`](std.RuntimeError), or
-[`term.Console`](term.Console). Such a supertype brings a
-representation of its own, which `(init)` must initialize by chaining:
-
-```playground
-#> import test:
-#>   - assert_eq
-class Tagged: Str
-  pub field tag = nil
-
-  def (init) self value tag
-    Str.(init) $self $value
-    self.tag = tag
-
-let t = Tagged "hello" :GREETING:
-assert_eq (str t) "hello"
-assert_eq $t.len 5
-```
-
-The chained call gives the instance its inherited behavior: `Tagged` above gets
-`str`, `len`, comparison, and the rest from the `Str` it was initialized with.
-Skipping the call leaves that representation empty, and the constructor fails
-with `native supertypes not initialized` rather than producing a half-built
-object. A few types, such as [`AbortError`](std.AbortError), can't be
-subclassed at all.
-
-Overriding a special method takes precedence over the inherited one, so a
-subclass can keep the representation and still present itself differently:
-
-```playground
-#> import test:
-#>   - assert_eq
-class Quiet: Str
-  def (init) self value
-    Str.(init) $self $value
-
-  pub def (dbg) self
-    "<Quiet $(Str.(dbg) self)>"
-
-assert_eq (dbg (Quiet "hi")) "<Quiet \"hi\">"
+  pub field name
 ```
 
 ### Final Classes
 
-The prelude's [`final`](std.final) decorator forbids subclasses of a class.
-Creating a class that inherits from a final class raises a
-[`TypeError`](std.TypeError), as does inheriting from `Nil`, `Bool`, or `Sym`,
-which are final:
+The [`final`](std.final) decorator forbids subclassing a class. Defining a
+subclass of a final class raises a [`TypeError`](std.TypeError).
 
 ```
 #[final]
@@ -472,33 +212,25 @@ class Point
 class Point3: Point   # TypeError: cannot inherit from final type
 ```
 
-`final` raises a [`StateError`](std.StateError) for a class that already has a
-subclass. Since a final class has no subclasses, the type checker treats its
-values as outside every class it doesn't inherit from, so a type test for such
-a class drops it (see [Narrowing](../types/checking.md#narrowing)).
-
 ## Type Inspection
 
-The `type` builtin works with classes:
+`type` gives a value's class, or tests whether a value is an instance of a
+class or its subclasses:
 
 ```
-let rex = Dog "Rex" "German Shepherd"
-
-# Get the type of a value (returns the type object)
+let rex = Dog Rex "German Shepherd"
 assert_eq (type rex) $Dog
-
-# Test if a value is an instance of a class
-assert (type rex Dog)       # true: rex is a Dog
-assert (type rex Animal)    # true: Dog inherits from Animal
-assert_not (type rex Cat)   # false: Dog is not a Cat
+assert (type rex Dog)
+assert (type rex Animal)
+assert_not (type rex Str)
 ```
 
 See [Basic Types](basic-types.md#type-inspection) for more on `type`.
 
 ## Class and Static Members
 
-Members marked `#[class]` or `#[static]` live on the type object rather than on
-instances. Reach them through the class, not through an instance:
+Members marked `#[class]` or `#[static]` belong to the class itself rather than
+to its instances, and are reached through the class:
 
 ```playground
 #> import test:
@@ -516,9 +248,9 @@ assert_eq $Counter.count 0
 assert_eq $Counter.bump() 1
 ```
 
-A class method receives the class it was reached through as its first
-parameter, the way an instance method receives `self`. A static member takes
-only its own arguments, and names its class to reach it:
+A class method is passed the class it was reached through as its first
+parameter, the way an instance method receives `self`. A static method takes no
+additional argument:
 
 ```playground
 #> import test:
@@ -538,13 +270,8 @@ assert_eq (type session) $Session
 
 ### Inheritance of Class Members
 
-`class` members are inherited; `static` members are not. Because both occupy
-the type object's namespace, a static shadows an inherited class member of the
-same name without propagating that shadowing any further.
-
-Each class gets its own storage for a class field, seeded from the declared
-initializer. A subclass therefore starts from the default rather than sharing
-the parent's cell, and a non-constant initializer runs once per class:
+`class` members are inherited, and `static` members are not. Each class has its
+own copy of a class field, initialized from its default:
 
 ```
 class Derived: Counter
@@ -555,19 +282,13 @@ assert_eq $Derived.bump() 1
 assert_eq $Counter.count 2
 ```
 
-Class and static members are a separate namespace from instance members, so a
-class field and an instance field may share a name. Two members of the same
-name in the type namespace — a `class` and a `static`, say — collide, and the
-class fails to build.
-
 ### `(call)` as a Class or Static Member
 
-`(call)` is the only special method that may be a class or static member. As an
-instance method it allows instances to be called; as a class or static member it
-replaces what happens when the *class* is called.
-
-Declaring it `static` gives a class a factory that subclasses do not inherit,
-so the factory can construct a subtype without re-entering itself:
+A class or static `(call)` overrides what happens when the class itself is
+called. `Type.(call)` may be invoked with a class as its first argument to
+obtain the default behavior (creating a new instance and running `(init)`) in
+the override. If declared `#[static]`, the override isn't inherited by
+subclasses:
 
 ```playground
 class Shape
@@ -587,51 +308,18 @@ Shape "round"     # prints "building round"
 Circle "arc"      # no factory: Circle did not inherit it
 ```
 
-`Type.(call)` performs the default instantiation the override replaced. It is
-the ordinary unbound-method idiom — a class is an instance of `Type`, so this
-invokes `Type`'s implementation rather than the receiver's override, exactly as
-`Animal.(init) $self $name` calls a parent constructor.
+See [Class Objects](../types/classes.md#class-objects) for how the type checker
+treats constructing through a class.
 
-The type checker accepts `Type.(call)` only with a class's own name, such as
-`Shape`, as its first argument: a value of type `Type[Shape]` may hold a
-subclass, whose `(init)` takes other arguments. A class with a `(call)` may be
-passed only inside its own body, so the factory can't be bypassed elsewhere.
-A class-level `(call)` that ends in `Type.(call)` therefore names its own class
-rather than its receiver, and each subclass that builds itself overrides it.
+### Namespace Priority
 
-### Unbound Class Methods
-
-`Class.method` binds the class, so `Counter.bump()` always passes `Counter`.
-`type(Class)` returns the class's type object, whose namespace holds the
-class-level methods unbound, letting one class's implementation run against
-another:
-
-```
-assert_eq (type(Counter).bump(Derived)) 2
-```
-
-A static member has no receiver to rebind, so `type(C).name` and `C.name` are
-the same function.
-
-Reading or calling `C.name` finds an instance method first, unbound, before a
-class or static member of the same name, which is then reachable only through
-`type(C)`. Instance fields and properties aren't reached through the class and
-hide nothing. Assigning `C.name = value` reaches only class and static members.
-
-Type-object accessors also take an explicit receiver:
-`C.(get)(instance, :field:)` and `C.(set)(instance, :field:, value)` address
-instance members. To address a class object's own fields, use
-`type(C).(get)(C, :field:)` and
-`type(C).(set)(C, :field:, value)`.
-
-Two type objects are equal when they stand for the same class, and they hash to
-match, so they work as dict keys. A type object is a subtype of
-[`Type`](std.Type), so `type Counter Type` holds.
+When `C` also has both an instance method and a class method named `name`, the
+instance method takes priority, so `C.name` refers to the unbound instance
+method. The class method must instead be invoked as `type(C).name(C)`.
 
 ## Operator Overloading
 
-Arithmetic, shift, bitwise, and comparison operators are dispatched to special
-methods. Define the method corresponding to the operator:
+Built-in operators call special methods defined by a class:
 
 ```playground
 #> import test:
@@ -648,17 +336,8 @@ class Vec2
   def (add) self other
     Vec2 (self.x + other.x) (self.y + other.y)
 
-  def (sub) self other
-    Vec2 (self.x - other.x) (self.y - other.y)
-
   def (mul) self scalar
     Vec2 (self.x * scalar) (self.y * scalar)
-
-  def (shl) self count
-    Vec2 (self.x << count) (self.y << count)
-
-  def (shr) self count
-    Vec2 (self.x >> count) (self.y >> count)
 
   def (neg) self
     Vec2 (0 - self.x) (0 - self.y)
@@ -669,18 +348,15 @@ class Vec2
 let a = Vec2 1 2
 let b = Vec2 3 4
 assert_eq (a + b) (Vec2 4 6)
-assert_eq (b - a) (Vec2 2 2)
 assert_eq (a * 3) (Vec2 3 6)
-assert_eq (a << 1) (Vec2 2 4)
-assert_eq (a >> 1) (Vec2 0 1)
 assert_eq (-a) (Vec2 -1 -2)
 assert (a == Vec2 1 2)
 ```
 
-For binary operators, if the left operand does not define the method (because
-it is a different type), the runtime tries the **reverse** variant on the right
-operand. For example, `5 * myobj` first tries `int.(mul)`, and if that fails
-for this operand type, falls back to `myobj.(rmul)`:
+When the left operand's method is missing or raises
+[`UnsupportedError`](std.UnsupportedError) for the right operand, the right
+operand's reflected method runs, with the left operand as its argument. For
+example, `5 * v` tries `Int`'s `(mul)` and then `v.(rmul) 5`:
 
 | Forward   | Reflected  | Operator |
 | --------- | ---------- | -------- |
@@ -698,18 +374,13 @@ for this operand type, falls back to `myobj.(rmul)`:
 | `(eq)`    | `(req)`    | `==`     |
 | `(ne)`    | `(rne)`    | `!=`     |
 
-The reflected method receives the right operand as `self` and the original
-left operand as its argument. When a reflected method for `+`, `*`, `&`, `|`,
-`^`, `==`, or `!=` is absent, the right operand's forward method is used.
-Other missing reflected methods decline the operation. Equality then falls
-back to strict equality. When `(ne)` is absent, it negates `(eq)`; when
-`(rne)` is absent, it uses `(ne)`. Only an
-`UnsupportedError` from the left method triggers the reflected method. Other
-errors propagate.
+Without a reflected method, `+`, `*`, `&`, `|`, `^`, `==` and `!=` use the
+right operand's forward method instead. Without `(ne)`, `!=` negates `(eq)`,
+and without `(eq)`, `==` tests strict equality: whether both operands are the
+same object, or immediate values of the same type and value.
 
-Calling `Value.(eq)` unbound tests strict equality directly, without either
-operand's own comparison: it is true only for the same object, or for two
-immediate values of the same type and value. `Value.(ne)` is its negation:
+`Value.(eq)` called directly tests strict equality, ignoring any `(eq)` the
+operands define:
 
 ```playground
 #> import test:
@@ -718,11 +389,9 @@ let a = [1]
 assert (a == [1])
 assert (Value.(eq) a a)
 assert (!Value.(eq)(a, [1]))
-assert (!Value.(eq)(1, 1.0))
 ```
 
-Defining `(lt)` and `(eq)` is sufficient for all four comparison operators;
-`<=`, `>`, and `>=` are derived from them:
+Defining `(lt)` and `(eq)` is enough for all four comparison operators:
 
 ```playground
 #> import test:
@@ -749,40 +418,18 @@ assert (n2 >= n1)
 
 ## Special Method Reference
 
-Special methods integrate class instances with language features. They are
-defined with the method name in parentheses.
-
 ### `(init)`: Constructor
 
-Called when a new instance is created. Receives the new instance as the first
-argument:
-
-```
-class Point
-  field x = 0
-  field y = 0
-
-  def (init) self x y
-    self.#x = x
-    self.#y = y
-```
-
-Explicit `(init)` access is permitted only as a direct call in an `(init)` body,
-with that body's receiver as the first positional argument. It cannot be saved
-as a callable, invoked from a nested function, or called with an alias or spread
-in place of the receiver. Call the class to create a new instance.
+Runs when the class is called, with the new instance as its first argument.
+Only a constructor may call an `(init)` directly, to run a parent's with its
+own receiver first.
 
 ### `(call)`: Function Call
 
-Invoked when an instance is called like a function. As a class or static member
-it instead governs calling the class itself; see
-[Class and Static Members](#class-and-static-members). A class whose instances
-are passed as functions names `Func` among its supertypes; the type checker then
-takes its `(call)`'s signature as theirs. `Func` is
-[disjoint](../types/classes.md#disjoint-classes), so a function type test
-separates functions from instances of other disjoint classes. An instance whose
-class inherits another disjoint class is still called through its `(call)`. To
-pass it as a function, pass the bound `obj.(call)`.
+Runs when an instance is called like a function. A class whose instances are
+passed where a function is expected lists `Func` among its supertypes. As a
+class or static member, `(call)` instead
+[replaces calling the class](#call-as-a-class-or-static-member).
 
 ```playground
 class Multiplier: Func
@@ -800,7 +447,7 @@ echo (double 5)   # 10
 
 ### `(unpack)`: Pattern Unpacking
 
-Return a value (such as a `dict`) for patterns to unpack in place of `self`:
+Returns a value, such as a `Dict`, for patterns to unpack in place of `self`:
 
 ```playground
 class Point
@@ -821,14 +468,11 @@ echo "$x, $y"   # 3, 4
 
 Without `(unpack)`, unpacking an instance raises
 [`ShapelessError`](std.ShapelessError), so a conditional pattern fails to match
-it. An `(unpack)` can raise it as well, as `throw std.ShapelessError "…"`, to
-decline.
+it. An `(unpack)` may also raise it explicitly to decline a match.
 
 ### `(spread)`: Spreading
 
-Return a value for `...` to spread in place of `self`. An instance of
-[`Iter`](std.Iter) spreads its elements positionally. Implementing `(iter)`
-alone does not enable spreading:
+Returns a value for `...` to spread in place of `self`:
 
 ```playground
 #> import test:
@@ -847,10 +491,7 @@ assert_eq (show(...Options())) true
 
 ### `(iter)`: Obtain Iterator
 
-Invoked implicitly by for loops, certain iterator combinators, etc. Should
-return an object supporting the iteration protocol: either a built-in type, or
-a class instance that implements `(next)`. Spreading needs more than
-`(iter)`; inheriting [`Iter`](std.Iter) supplies it:
+Runs when a `for` loop or an iterator method needs an iterator:
 
 ```playground
 #> import test:
@@ -864,7 +505,7 @@ class NumberRange: Iter
     self.#stop = stop
 
   def (iter) self
-    (Range start: self.#start end: self.#stop).iter()
+    (self.#start..self.#stop).iter()
 
 let r = NumberRange 0 5
 assert_eq [...r] [0, 1, 2, 3, 4]
@@ -872,8 +513,7 @@ assert_eq [...r] [0, 1, 2, 3, 4]
 
 ### `(next)`: Iterator Protocol
 
-Invoked when getting the next item from an iterator. Returns the next value,
-or throws `IterStop` when exhausted:
+Returns an iterator's next value, or raises `IterStop` when it's exhausted:
 
 ```playground
 #> import test:
@@ -902,24 +542,18 @@ for n = Counter 0 3
 assert_eq $seen [0, 1, 2]
 ```
 
-An iterator should conventionally implement `(iter)` by returning `self`. A
-class that subclasses [`Iter`](std.Iter) inherits that `(iter)`, along with
-`Iter`'s methods.
-
-An iterator that also implements `(unpack)` should define
-[`buffer`](std.Iter.buffer) to return `self`. The inherited `buffer` wraps the
-iterator so it can be unpacked, which such an iterator doesn't need.
+An iterator type should generally subclass [`Iter`](std.Iter) to inherit its
+extra utility methods and an `(iter)` that returs `(self)`.
 
 ### `(sink)`: Obtain Sink
 
-Invoked to obtain a sink object, such as by [`strand.put`](strand.put) or
-[`strand.redirect`](strand.redirect) with `output: $instance`:
+Returns a sink, the opposite of an iterator:
 
 ```playground
 #> import test:
 #>   - assert_eq
 class ListCollector
-  pub field items = nil
+  pub field items
 
   def (init) self
     self.items = []
@@ -937,32 +571,30 @@ assert_eq $collector.items [1, 2, 3]
 
 ### `(put)`: Sink Protocol
 
-Invoked when an object is written to a sink.
+Puts a value into a sink:
 
 ```
 class Summer
   field sum = 0
 
   def (put) self value
-    self.sum = (self.sum + value)
+    self.#sum = (self.#sum + value)
 
   def (sink) self
     self
 ```
 
-A sink should conventionally implement `(sink)` by returning `self`. A class
-that subclasses [`Sink`](std.Sink) inherits that `(sink)`, along with `Sink`'s
-methods.
+A sink should generally subclass [`Sink`](std.Sink) to inherit its utility
+methods and a `(sink)` that returns `self`.
 
 ### `(bool)`: Boolean Conversion
 
-Called when a value is used in a boolean context: `if`, `while`, `!`, `&&`,
-`||`. Return a bool. If not defined, instances are always truthy:
+Runs when an instance is used as a condition, as in `if`, `while`, `!`, `&&`
+and `||`. Without it, instances are always true:
 
 ```playground
 #> import test:
 #>   - assert
-#> import test:
 #>   - assert_not
 class Vec2
   pub field x = 0
@@ -975,35 +607,22 @@ class Vec2
   def (bool) self
     (self.x != 0 || self.y != 0)
 
-let zero = Vec2 0 0
-let nonzero = Vec2 1 0
-assert_not (bool zero)
-assert (bool nonzero)
+assert_not (bool (Vec2 0 0))
+assert (bool (Vec2 1 0))
 ```
 
 ### `(hash)`: Hash Code
 
-Called by `std.hash` and when an instance is used as a dictionary key. Must
-return an `Int`. If not defined, the hash is derived from the instance's
-identity, consistent with the default identity-based equality.
-
-`std.hash` accepts multiple values and hashes them all together in sequence,
-which makes it easy to combine fields:
-
-```
-def (hash) self
-  std.hash $self.x $self.y $self.z
-```
-
-If you define `(eq)`, also define `(hash)` so that equal objects produce the
-same hash:
+Runs for [`std.hash`](std.hash) and when an instance is used as a `Dict` key.
+Without it, the hash is based instance's identity, matching the default
+equality. A class that defines `(eq)` should define `(hash)` too, so that equal
+instances hash alike. `std.hash` takes several values and hashes them together:
 
 ```playground
 #> import test:
 #>   - assert_eq
 #> import std:
 #>   - hash
-
 class Point
   pub field x = 0
   pub field y = 0
@@ -1018,20 +637,14 @@ class Point
   def (hash) self
     hash $self.x $self.y
 
-let p1 = Point 3 4
-let p2 = Point 3 4
-assert_eq (hash p1) (hash p2)   # equal objects, equal hashes
-
-# Can be used as dict keys
 let d = {}
-d[p1] = "hello"
-assert_eq $d[p2] "hello"
+d[Point 3 4] = "hello"
+assert_eq $d[Point 3 4] "hello"
 ```
 
 ### `(str)`: String Conversion
 
-Called when an instance is converted to a string via `str()` or used in string
-interpolation. Must return a `Str`. Falls back to `(dbg)` if not defined:
+Runs for `str` and string interpolation. Forwards to `(dbg)` by default.
 
 ```playground
 class Point
@@ -1051,9 +664,7 @@ echo "Point is $p"   # Point is (3, 4)
 
 ### `(dbg)`: Debug String
 
-Called for debug/inspect output and as a fallback when `(str)` is not defined.
-Must return a `Str`. If neither `(str)` nor `(dbg)` is defined, the instance
-displays as `<object>`:
+Runs for `dbg`:
 
 ```playground
 #> import test:
@@ -1072,15 +683,13 @@ assert_eq (dbg (Node 1)) "Node(1)"
 
 ### `(verbatim)`: Verbatim Representation
 
-Called when an instance is converted to its verbatim representation, including
-when it is interpolated into an external command (e.g. `echo $obj` in a shell
-context). Must return a `Str`. Falls back to
-`(str)` if not defined, which in turn falls back to `(dbg)`:
+Runs when an instance is passed to an external command or to `echo`. Forwards
+to `(str)` by default:
 
 ```playground
 #> import test:
 #>   - assert_eq
-class Path
+class Segments
   pub field parts
 
   def (init) self *parts
@@ -1090,24 +699,19 @@ class Path
     "/".join(self.parts)
 
   def (str) self
-    "Path($("/".join(self.parts)))"
+    "Segments($("/".join(self.parts)))"
 
-let p = Path usr local bin
-assert_eq (str p) "Path(usr/local/bin)"
-echo $p
+let p = Segments usr local bin
+assert_eq (str p) "Segments(usr/local/bin)"
+echo $p   # usr/local/bin
 ```
 
 ### `(fmt)`: Formatted Conversion
 
-Called when an instance is formatted with a specification, as written by a
-[formatted interpolation](./strings.md#formatted-interpolation) or built
-with [`FmtSpec`](std.FmtSpec). Receives a
-[`FmtSpec`](std.FmtSpec) and must return a `Str`.
-
-The `kind` field of the specification says which conversion the surrounding
-operation asked for, and [`FmtSpec.pad`](std.FmtSpec.pad)
-applies the fill, alignment, width, and precision to a string, so a class that
-only wants the standard layout applied to its own text is one line:
+Runs for a [formatted interpolation](./strings.md#formatted-interpolation),
+with a [`FmtSpec`](std.FmtSpec). The spec's `kind` field says which conversion
+was asked for, and [`FmtSpec.pad`](std.FmtSpec.pad) applies its fill,
+alignment, width and precision to a string:
 
 ```playground
 #> import test:
@@ -1125,36 +729,22 @@ let field = Field "id"
 assert_eq "${field:6}" "id    "
 ```
 
-A class that defines no `(fmt)` still gets width and alignment: the default
-applies `(verbatim)`, `(str)`, or `(dbg)` according to `kind` and then pads the
-result. A class inheriting a native type delegates to that type instead, so a
-subclass of `Int` or `Float` keeps the numeric options:
+Without `(fmt)`, an instance still gets width and alignment: the default
+converts it with `(verbatim)`, `(str)` or `(dbg)`, according to `kind`, and pads
+the result.
 
-```playground
-#> import test:
-#>   - assert_eq
-class Money: Float
-  def (init) self value
-    Float.(init) $self $value
-
-let price = Money 1.5
-assert_eq "${price:+.2f}" "+1.50"
-```
-
-Defining `(fmt)` replaces both, including the default's rejection of numeric
-kinds and of options such as `sign` — an instance handed a specification it does
-not understand should raise an error itself.
+A `(fmt)` should raise an error for a spec it doesn't support.
 
 ### `(index)` and `(assign)`: Subscript Access
 
-`(index)` is called for `instance[key]` reads; `(assign)` is called for
+`(index)` runs for `instance[key]` reads, and `(assign)` for
 `instance[key] = value` writes:
 
 ```playground
 #> import test:
 #>   - assert_eq
 class Table
-  pub field data = nil
+  pub field data
 
   def (init) self
     self.data = {}
@@ -1172,9 +762,8 @@ assert_eq $t["x"] 10
 
 ### `(get)` and `(set)`: Dynamic Field Fallback
 
-Called when a field or method is accessed on an instance and no matching field,
-method, or getter/setter exists. Receives `self` and the field name as a
-symbol:
+Run when a field is read or written on an instance that has no member of that
+name, with the name as a symbol:
 
 ```playground
 #> import test:
@@ -1193,17 +782,9 @@ class Dynamic
 
 let d = Dynamic()
 d.foo = 42
-d.bar = "hello"
 assert_eq $d.foo 42
-assert_eq $d.bar "hello"
 assert_eq (d.(get) :foo:) 42
-
-d.(set) :baz: 99
-assert_eq $d.baz 99
 ```
 
-Calling `x.(get) name` or `x.(set) name value` accesses the field by name, as
-`x.name` and `x.name = value` do. It reaches the class's own `(get)` or `(set)`
-only when `x` has no member of that name. Read without a call, `x.(get)` and
-`x.(set)` are functions that do the same, and `C.(get)` and `C.(set)` take the
-instance first.
+`x.(get) name` and `x.(set) name value` access a field whose name is computed
+at runtime, as `x.name` and `x.name = value` would, members included.

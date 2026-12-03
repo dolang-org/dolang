@@ -1,12 +1,10 @@
 # Pattern Matching
 
-Patterns bind names, unpack sequences and keyed values, test constants or
-runtime types, and try alternatives. They appear in `let`, `bind`, `for`, and
-lambda parameters. With `if let`, `if bind`, or their `while` forms, whether
-the pattern matches decides whether the body runs. `match` runs the body of the
-first of several patterns that matches.
+Patterns allow unpacking data according to its type, shape, or content. They
+may appear in `let`, `bind`, `match`, and `for` statements, and lambda
+parameters.
 
-## Binding and Unpacking
+## Basic Unpacking
 
 Listing several names in a `let` unpacks an array or other sequence:
 
@@ -32,21 +30,14 @@ let head ... = [1, 2, 3, 4]
 assert_eq $head 1
 ```
 
-Unpacking doesn't consume an iterator, so only an iterator over a fixed
-collection can be unpacked. To unpack any other iterator, such as one from
-`map`, first call [`buffer`](std.Iter.buffer) on it:
+A pattern binds each name at most once, so `let a a = [1, 2]` is an error.
+`_` is exempt and may appear any number of times.
 
-```playground
-#> import test:
-#>   - assert_eq
-let a ...rest = [1, 2, 3].map(do |x| x * 10).buffer()
-assert_eq $a 10
-assert_eq [...rest] [20, 30]
-```
+## Key-value Unpacking
 
-Key items match dictionaries and other keyed values. `:name` binds the value
-of key `name` to `name`, and `age: years` binds the value of key `age` to
-`years`:
+Key items match `Dict`s and other keyed collections. `:name` binds the value of
+the symbol key `name` to `name`, and `age: years` binds the value of the symbol
+key `age` to `years`:
 
 ```playground
 #> import test:
@@ -67,8 +58,23 @@ assert_eq $first "ultramarine"
 assert_eq $foo 42
 ```
 
-A pattern binds each name at most once, so `let a a = [1, 2]` is an error.
-`_` is exempt and may appear any number of times.
+### Non-symbol Keys
+
+External input such as decoded JSON usually has string keys. To match those,
+write the key as a constant:
+
+```playground
+#> import test:
+#>   - assert_eq
+import json
+
+let payload = json.decode r|
+  {"name": "Alice", "age": 30}
+
+let "name": name "age": age = payload
+assert_eq $name "Alice"
+assert_eq $age 30
+```
 
 ### Positional and Key Rests
 
@@ -84,15 +90,16 @@ assert_eq [...others] [2, 3]
 assert_eq {...options} {color: "red"}
 ```
 
-`*` and `**` may each end a pattern, and when both are used, `*` comes first.
-Neither can be combined with `...`. A surplus item that no rest collects is an
-error, as it is without any rest. A bare `*` or `**` discards its kind of
-surplus.
+`*` and `**` must come at the end of a pattern; `*` comes first when both are
+specified. Neither can be combined with `...`. A surplus item that no rest
+collects is an error. A bare `*` or `**` discards its kind of surplus.
 
-Iterating a rest continues from where unpacking stopped. A `*` rest, or the
-rest of an array or other sequence, yields values. A `**` rest, or a `...` rest
-of a dictionary, record or `Pack`, yields `(key, value)` tuples, and a record's
-or `Pack`'s positional items come keyed by index:
+Unpacking a bound rest continues from the remainder. Rests of particular
+collections support additional capabilities besides further unpacking, such as
+spreading and iteration. In general, a `*` rest or the rest of an array or
+other sequence spreads and iterates as single elements. A `**` rest, or a `...`
+rest of a `Dict`, `Record` or `Pack`, spreads as key-value pairs and iterates as
+`(key, value)` tuples, with positional items having integer keys:
 
 ```playground
 #> import test:
@@ -104,12 +111,27 @@ for key value = options
   assert_eq (key, value) (:color:, "red")
 ```
 
-A rest of a container can be spread, unpacked, or iterated any number of
-times. The rest of an iterator is usually an iterator itself, so iterating or
-spreading it consumes it.
+A rest may be a view into the original container, so it may see later changes
+to the container or raise `ConcurrencyError` if subsequent modification
+invalidates it.
 
-A rest may be a view into the original container, in which case it sees later
-changes to the container, and can sometimes raise `ConcurrencyError`.
+## Iterators
+
+Many iterators can be unpacked, especially those over in-memory collections
+such as `Array`. Iterators that stream or compute dynamically generally can't
+be. To unpack such an iterator, first call [`buffer`](std.Iter.buffer) on it:
+
+```playground
+#> import test:
+#>   - assert_eq
+let a ...rest = [1, 2, 3].map(do |x| x * 10).buffer()
+assert_eq $a 10
+assert_eq [...rest] [20, 30]
+```
+
+Unpacking *does not* advance an unpackable iterator. However, the rest binding
+of an iterator is generally an iterator itself, so iterating or spreading it
+will advance it as usual.
 
 ## `bind`
 
@@ -161,9 +183,7 @@ assert_eq $foo nil
 
 ### Patterns on the Header Line
 
-A short pattern can follow `=>` on the `bind` line. There it reads like a
-parameter list, so its items take defaults directly, where a `let` pattern
-needs [parentheses](#nested-patterns) around them:
+A short pattern can follow `=>` on the `bind` line:
 
 ```playground
 #> import test:
@@ -229,9 +249,10 @@ let id (
 assert_eq [id, host, port] ["web", "example.com", 80]
 ```
 
-Parentheses always unpack, even around one item. `let (x) = [1]` binds the
-item, where `let x = [1]` binds the array itself. An empty `()` matches only
-an empty value, so `if let () = items` tests whether `items` is empty.
+Parentheses always unpack, even around a single identifier. `let (x) = [1]`
+binds the item, where `let x = [1]` binds the array itself. An empty `()`
+matches only an empty value, so `if let () = items` tests whether `items` is
+empty.
 
 In vertical layout, an indented block after a key nests the same way:
 
@@ -257,11 +278,6 @@ bind [[1, 2]]
 assert_eq [first, second] [1, 2]
 ```
 
-Each dash is one positional item, so a block of a single dash still unpacks:
-`- x` alone matches a one-item sequence, and `- key: x` alone a sequence whose
-one item is a keyed value. A single item without a dash matches the whole
-value.
-
 Lambda parameters accept nested patterns too:
 
 ```playground
@@ -270,10 +286,6 @@ Lambda parameters accept nested patterns too:
 let add = (do |(x1 y1) (x2 y2)| [x1 + x2, y1 + y2])
 assert_eq (add([1, 2], [3, 4])) [4, 6]
 ```
-
-A `def`'s parameters must be plain names, so unpack them in the body instead.
-Annotations go on the names inside a nested pattern, not on the pattern, and a
-nested pattern has no default of its own.
 
 ## Conditional Matching
 
@@ -288,32 +300,36 @@ else
   echo "no match"
 ```
 
-`if bind` lays out its pattern vertically, as the `bind` statement does, so its
-items can have defaults. `do` on its own line ends the pattern and starts the
-body:
+`if bind` lays out its pattern vertically, as the `bind` statement does.
+A dedented `do` ends the pattern and starts the body:
 
 ```
 if bind response
   :status
   :body = ""
 do
-  echo "$status $body"
+  echo "$status: $body"
 else
   echo "unexpected shape"
 ```
 
-When the pattern follows `=>` on the header line, the body is an indented
-block, or follows a second `=>` on the same line:
+As with `bind`, the pattern of an `if bind` may follow `=>` on the same line:
 
 ```
 if bind response => :status :body = ""
   echo "$status $body"
-
-if bind entry => key value = "" => echo "$key=$value"
 ```
 
-If that pattern ends with a `C $` type test, its block is followed by `do` or
-`=>`, as a vertical pattern is.
+If the pattern ends with a `C $` type test, the indented nested pattern
+follows, with the positive branch followed by a dedented `do`:
+
+```
+if bind json.decode $data => Dict $
+  "status": status
+  "body": body
+do
+  echo "$status: $body"
+```
 
 Both forms work with `while`, and the loop ends the first time the pattern
 doesn't match:
@@ -380,7 +396,7 @@ A pattern that is a single name doesn't unpack. It binds the scrutinee itself,
 and matches when the scrutinee is truthy:
 
 ```
-if let value = lookup key
+if let value = lookup $key
   echo "found $value"
 else
   echo "not found"
@@ -411,8 +427,7 @@ else
 The `else` body must not finish: it has to return, throw, break, continue, or
 call something that never returns. Reaching its end raises `std.RuntimeError`
 naming the statement, and the type checker warns when it finds a path there.
-The pattern's names aren't in scope inside `else`, though an outer variable of
-the same name is.
+The pattern's names aren't in scope inside `else`.
 
 `else` goes on its own line at the statement's indentation, followed by an
 indented block or one statement on the same line. `else if` isn't accepted;
@@ -420,13 +435,10 @@ put an `if` in an indented body instead. When the right-hand side of a `let` is
 an `if`, an `else` belongs to the `if`, and the `let` can't have one of its
 own.
 
-In a [strict](../types/strict.md) file, `else` is how to destructure a value
-that may not match.
-
 ## Constant Patterns
 
 A constant in a pattern binds no name. It matches a value equal to it, compared
-with `==`. A bare word is still a name, so quote a string to match it:
+with `==`:
 
 ```
 if let "GET" path = request
@@ -439,20 +451,8 @@ do
   echo $body
 ```
 
-A constant on its own tests the whole value: `if let "GET" = method` matches
-when `method == "GET"`. In parentheses it is an item, so `if let ("GET") =
-args` matches a one-item sequence holding `"GET"`. Constants nest in other
-patterns too, as in `Array("GET" path)`.
-
-The truthiness test for a single name doesn't apply to constants:
-`if let false = flag` matches when `flag` is `false`.
-
-A constant that doesn't match takes the `else` branch of a conditional
-pattern, and raises `std.TypeError` in a plain `let`, `bind` or `for`.
-
-A constant can't have an annotation or default, and can't be a `def`
-parameter. Interpolated strings and other expressions that aren't constants are
-rejected.
+A constant can't have an annotation or default, and can't be a `def` parameter.
+Interpolated strings and other expressions that aren't constants are rejected.
 
 ## Type-Test Patterns
 
@@ -466,21 +466,12 @@ let Point(x: px y: py) = point
 ```
 
 A single name inside the parentheses binds the whole value instead of
-unpacking it, so `Int(n)` binds the integer. A default doesn't change that:
-`Int(n = 0)` also binds the integer, and its default is used only when an
-enclosing [`?`](#optional-sub-patterns) finds the item absent. A single name
-binds the whole value in the same way at the top of a `let`, `bind` or `match`
-pattern, as one alternative, and in a vertical block without a dash.
+unpacking it, so `Int(n)` binds the integer. To unpack a single item, use
+further nested parentheses: `Array((item))`.
 
-To unpack a single item, use parentheses or a dash, which always unpack:
-`Array((item))`, `(n = 0)`, `- n = 0`. `Array()` matches an empty array.
-
-The parentheses must touch the class name. `Int(n)` is a type test, but
-`Int (n)` binds a name `Int` and unpacks the next item into `n`. The class may
-be a dotted runtime name such as `std.Int`, and takes no type arguments.
-Checker-only imports, aliases and protocols aren't runtime classes, so they
-can't be tested. The class can't be a name the same pattern or parameter list
-binds, as in `let C C(x) = ...`, but a later pattern may use it.
+The class may be a dotted runtime name such as `std.Int`, but it may not be
+something bound within the current pattern. Checker-only imports, aliases and
+protocols aren't runtime classes, so they can't be tested.
 
 In vertical layout, `C $` introduces the inner pattern as an indented block:
 
@@ -492,32 +483,7 @@ bind point
 ```
 
 `C $` works in a `bind` block, at the end of a `bind … =>` pattern, and in
-nested vertical patterns. Use `C(pattern)` everywhere else. Names inside either
-form may have annotations and defaults, but the type test itself may not.
-`def` parameters accept neither form.
-
-A failed type test raises `TypeError` in an ordinary binding or lambda
-parameter, and takes the `else` branch in a conditional one. A type test isn't
-a truthiness test: `if let Bool(value) = false` matches and binds `false`. The
-inner pattern can still fail to match on its own.
-
-## Non-symbol Keys
-
-`:key` and `key: name` match **symbol** keys. External input such as decoded
-JSON usually has string keys. To match those, write the key as a constant:
-
-```playground
-#> import test:
-#>   - assert_eq
-import json
-
-let payload = json.decode r|
-  {"name": "Alice", "age": 30}
-
-let Dict("name": name "age": age) = payload
-assert_eq $name "Alice"
-assert_eq $age 30
-```
+nested vertical patterns.
 
 ## Alternatives
 
@@ -538,9 +504,7 @@ assert_eq (port_of address) 443
 
 At the top level of `let`, `|` splits the whole pattern: `let a b | c = value`
 tries `a b`, then `c`, each against the whole value. A single name as one
-alternative binds the value itself, as it would as the whole pattern. In
-`let Array((n)) | n = value`, the first alternative unpacks a one-item array
-and the second binds `value` as it is.
+alternative binds the value itself, as it would as the whole pattern.
 
 Anywhere else, parentheses group alternatives into one item of the enclosing
 pattern:
@@ -550,28 +514,27 @@ if let ("GET" | "HEAD") path = request
   echo $path
 ```
 
-A group doesn't unpack, so to match a one-item sequence against alternatives,
-put the group in a second pair of parentheses: `(("GET" | "HEAD"))`. Lambda
-parameters accept alternatives only in such a group, and `def` parameters don't
-accept alternatives.
+An alternative group doesn't unpack, so to match a one-item sequence against
+alternatives, put the group in a second pair of parentheses: `(("GET" |
+"HEAD"))`. Lambda parameters accept alternatives only in such a group.
 
-In vertical layout, a block can list alternatives, each starting with `|` and
-a space. An alternative continues on lines indented two columns past its `|`:
+In vertical layout, an alternative group consists of consecutive indented items
+starting with `|` and a space. Like a `-` item in YAML, an alternative continues
+on the lines indented to match the text after its `|`:
 
 ```playground
 #> import test:
 #>   - assert_eq
-bind {status: 200, headers: {"Content-Type": "text/plain"}}
-  :status
-  headers:
-    | "content-type": type
-    | "Content-Type": type
-assert_eq $status 200
-assert_eq $type "text/plain"
-```
+def parse response
+  bind response
+    | :status
+      :body
+    | status body
+  [status, body]
 
-A block is either entirely alternatives or has none. Alternatives on one line
-of a block need parentheses.
+assert_eq (parse {status: 200, body: "ok"}) [200, "ok"]
+assert_eq (parse [404, "missing"]) [404, "missing"]
+```
 
 Every alternative must bind the same names, in any order and position; `_` is
 exempt. Defaults are evaluated only after the whole pattern matches, and only
@@ -579,8 +542,7 @@ those in the alternative that matched:
 
 ```
 if bind args
-  | :host
-    :port = 80
+  | :host :port = 80
   | host port
 do
   echo "$host:$port"
@@ -610,12 +572,7 @@ assert_eq $first 1
 assert_eq $second 2
 ```
 
-A present item must still match its pattern. A present `nil` isn't absent:
-it has no items, so it fails to match a conditional pattern and raises in a
-plain one. `?()` matches an
-absent item or an empty value.
-
-`?` applies only to its own item. In the following, `k` may be absent, but a
+`?` applies only to its own level. In the following, `k` may be absent, but a
 `k` that is present must contain `j`. Writing `?j:` would make `j` optional as
 well:
 
@@ -624,8 +581,8 @@ let ?k: (j: (value = 0)) = data
 ```
 
 Every name under `?` needs a default. With alternatives under `?`, only the
-first needs defaults, because an absent item takes the first alternative's
-defaults without testing it:
+first instance of a name needs a default; when the optional item is absent,
+the first instance's default is used:
 
 ```playground
 #> import test:
@@ -637,8 +594,8 @@ assert_eq $n 0
 Restrictions:
 
 - A rest under `?` can't have a name; an anonymous `...` is allowed.
-- `?` can't come before a plain name or `:key`. Give it a default instead,
-  such as `x = 0` or `:key = 0`.
+- `?` can't come before a plain name or `:key`. Give it a default directly to
+  make it optional, such as `x = 0` or `:key = 0`.
 - Required positional items must come before optional ones.
 
 In vertical layout, `?` and a space start an optional positional item whose
@@ -721,29 +678,11 @@ assert_eq (summary [404, "missing"]) "404 missing"
 assert_eq (summary 500) "code 500"
 ```
 
-A single name matches any value, even `false` or `nil`, and binds it: there's
-no truthiness test as in `if let`. So `_` makes a catch-all arm.
-
-An arm whose body is a lambda puts it after `=>`, as in `_ => do |x| x + 1`.
+Single names aren't subject to truthiness tests as in `if let`, so they act
+as catch-all arms.
 
 A failure to match moves on to the next arm, but other errors propagate, as
-described in [What Counts as a Match](./patterns.md#what-counts-as-a-match). A
-value with no items fails to match an unpacking arm, which the type checker
-reports as described there, so when the value may not be a sequence or keyed
-value, test its type first:
-
-```playground
-#> import test:
-#>   - assert_eq
-def size value
-  match value
-    Array(_ _) => 2
-    Array((_)) => 1
-    _ => 0
-
-assert_eq (size [1, 2]) 2
-assert_eq (size 5) 0
-```
+described in [What Counts as a Match](./patterns.md#what-counts-as-a-match).
 
 ### Guards
 
@@ -771,16 +710,12 @@ assert_eq (sign 500) :LARGE:
 
 A guard can also be `if let` or `if bind`, which matches a pattern of its own
 as in [Conditional Matching](./patterns.md#conditional-matching). Its names
-are in scope in the body along with the arm's. An `if bind` guard's vertical
-pattern ends with `do` or `=>`, as a `|` list does. When the guard's pattern
-follows `=>` on the same line, a second `=>` starts the body:
-`h if bind rest => a b = 0 => [h, a, b]`.
+are in scope in the body along with the arm's.
 
 ### Fallback and the Result
 
 A last arm whose pattern is a single name, such as `_`, runs when no other arm
-matches. A guard on such an arm adds a further test, as `else if` does after
-`if`:
+matches. It may still have a guard:
 
 ```playground
 #> import test:
@@ -798,20 +733,8 @@ assert_eq (lookup {"a": 1} "b") "not found"
 ```
 
 Like `if`, `match` can be the right-hand side of `let` or an assignment. Its
-result is that of the body that ran, or `nil` when no arm matches. The value
-being matched is evaluated once, before the first arm. In
-[vertical layout](./vertical-layout.md#match-in-vertical-layout), the bodies
-hold items instead.
+result is that of the body that ran, or `nil` when no arm matches.
 
-The [type checker](../types/checking.md#narrowing) narrows the value by each
-arm that doesn't match, so a later arm sees only what remains:
-
-```
-def run step @ ((:CMD:, Str) | (:WAIT:, Int))
-  match step
-    :CMD: line => echo "run $line"
-    _
-      # step is (:WAIT:, Int)
-      let _ secs = step
-      echo "wait $secs"
-```
+`match` can also be used in [vertical
+layout](./vertical-layout.md#match-in-vertical-layout) of arguments or data
+structures to introduce conditional items.
