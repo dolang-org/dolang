@@ -15,7 +15,7 @@ use dolang::runtime::{
     vm::{Builder, Register, StateTag},
 };
 use tokio::{
-    io::{self as tio, AsyncWrite, stderr},
+    io::{self as tio, AsyncWrite},
     sync::Mutex,
 };
 use tokio_util::compat::{Compat, TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt as _};
@@ -118,9 +118,80 @@ pub(crate) struct Syms<'v> {
 /// it, and the byte handles the objects lend are clones too, so they share the
 /// one buffer and lock.
 pub(crate) struct Stdio {
-    pub(crate) stdin: Shared<Compat<tio::BufReader<tio::Stdin>>>,
-    pub(crate) stdout: Shared<Compat<tio::Stdout>>,
-    pub(crate) stderr: Shared<Compat<tio::Stderr>>,
+    pub(crate) stdin: Shared<Compat<tio::BufReader<host_stdio::Stdin>>>,
+    pub(crate) stdout: Shared<Compat<host_stdio::Stdout>>,
+    pub(crate) stderr: Shared<Compat<host_stdio::Stderr>>,
+}
+
+/// The host's standard streams.
+#[cfg(not(web))]
+mod host_stdio {
+    pub(crate) use tokio::io::{Stderr, Stdin, Stdout, stderr, stdin, stdout};
+}
+
+/// The browser has no standard streams, so each one fails.
+#[cfg(web)]
+mod host_stdio {
+    use std::{
+        io,
+        pin::Pin,
+        task::{Context, Poll},
+    };
+
+    use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+    pub(crate) struct NoStdio;
+
+    pub(crate) type Stdin = NoStdio;
+    pub(crate) type Stdout = NoStdio;
+    pub(crate) type Stderr = NoStdio;
+
+    pub(crate) fn stdin() -> NoStdio {
+        NoStdio
+    }
+
+    pub(crate) fn stdout() -> NoStdio {
+        NoStdio
+    }
+
+    pub(crate) fn stderr() -> NoStdio {
+        NoStdio
+    }
+
+    fn unsupported<T>() -> Poll<io::Result<T>> {
+        Poll::Ready(Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "the browser has no standard streams",
+        )))
+    }
+
+    impl AsyncRead for NoStdio {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            _buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            unsupported()
+        }
+    }
+
+    impl AsyncWrite for NoStdio {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            _buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            unsupported()
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            unsupported()
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            unsupported()
+        }
+    }
 }
 
 pub(crate) struct Terminal {
@@ -138,11 +209,36 @@ pub(crate) struct Terminal {
     /// `tty=` override, so every reader downstream gets the overridden
     /// answer for free rather than each needing to know the override exists.
     pub(crate) stderr_is_terminal: bool,
-    /// Whether ANSI styling should be emitted to stderr.
-    pub(crate) ansi: bool,
-    /// Parsed `DOLANG_CONSOLE`, consulted directly only by `geometry()`
-    /// (`rows`/`cols` have no other home to fold into).
+    /// Whether ANSI styling should be emitted to the terminal writer.
+    pub(crate) ansi: Cell<bool>,
+    /// Parsed `DOLANG_CONSOLE`, consulted directly only by
+    /// [`Self::geometry`] (`rows`/`cols` have no other home to fold into).
     pub(crate) console_override: ConsoleOverride,
+    /// The console's size as `(rows, cols)`: stderr's, unless an embedder
+    /// installed its own console with [`crate::install_terminal`].
+    pub(crate) size: RefCell<ConsoleSize>,
+}
+
+/// Answers a console's `(rows, cols)`, or `None` if it has no size.
+pub(crate) type ConsoleSize = Box<dyn Fn() -> Option<(u16, u16)>>;
+
+impl Terminal {
+    /// The console's rows and columns. `DOLANG_CONSOLE` wins for whichever it
+    /// sets; the console is asked for the rest, which it may decline to
+    /// answer. Asked even while an extension has taken the terminal over: a
+    /// progress display owns the cursor, but the width is still the width.
+    pub(crate) fn geometry(&self) -> (Option<u16>, Option<u16>) {
+        let ov = &self.console_override;
+        let real = if ov.rows.is_none() || ov.cols.is_none() {
+            (self.size.borrow())()
+        } else {
+            None
+        };
+        (
+            ov.rows.or(real.map(|(r, _)| r)),
+            ov.cols.or(real.map(|(_, c)| c)),
+        )
+    }
 }
 
 fn ansi_enabled(
@@ -241,17 +337,18 @@ impl<'v> Global<'v> {
         };
         Self {
             stdio: Stdio {
-                stdin: Shared::new(tio::BufReader::new(tio::stdin()).compat()),
-                stdout: Shared::new(tio::stdout().compat_write()),
-                stderr: Shared::new(tio::stderr().compat_write()),
+                stdin: Shared::new(tio::BufReader::new(host_stdio::stdin()).compat()),
+                stdout: Shared::new(host_stdio::stdout().compat_write()),
+                stderr: Shared::new(host_stdio::stderr().compat_write()),
             },
             terminal: Terminal {
-                writer: Mutex::new(Box::pin(stderr())),
+                writer: Mutex::new(Box::pin(host_stdio::stderr())),
                 redirected: Cell::new(false),
                 stdout_is_terminal: std::io::stdout().is_terminal(),
                 stderr_is_terminal,
-                ansi,
+                ansi: Cell::new(ansi),
                 console_override,
+                size: RefCell::new(Box::new(|| ::console::Term::stderr().size_checked())),
             },
             types: Types {
                 host_console,

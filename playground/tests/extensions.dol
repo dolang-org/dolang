@@ -37,7 +37,7 @@ let module = compile.compile dynamic.dol "pub let answer = 42" module: dynamic
 load.import_handler do |name|
   if (name == "dynamic")
     # The module gets no ambient I/O from the importer
-    strand.redirect input: $std.null output: $std.null do
+    strand.with_io input: $std.null output: $std.null do
       load.run $module.emit()
   else
     throw std.ImportError $name

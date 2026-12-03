@@ -37,10 +37,13 @@ pub @let MaskBit = $
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import security.nfs4:
+# #>   - Mask
 # let rw = Mask :READ_DATA: :WRITE_DATA:
+# echo $rw
 # ```
-pub class Mask: Iterable[MaskBit]
+pub class Mask: Iterable[MaskBit] @Spread[MaskBit]
 
   # Constructs a flag set from symbols.
   @def (call) cls ...flags@MaskBit -> Mask
@@ -75,6 +78,10 @@ pub class Mask: Iterable[MaskBit]
   pub def (bnot)[S @ Mask] self @ S -> S
     ...
 
+  # Spreads the names of the set flags positionally.
+  pub def (spread) self -> Spread[MaskBit]
+    ...
+
 
 # A symbol naming a flag of a [`Flags`](security.nfs4.Flags).
 pub @let FlagBit = $
@@ -98,10 +105,13 @@ pub @let FlagBit = $
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import security.nfs4:
+# #>   - Flags
 # let inherit = Flags(:FILE_INHERIT:, :DIRECTORY_INHERIT:)
+# echo $inherit
 # ```
-pub class Flags: Iterable[FlagBit]
+pub class Flags: Iterable[FlagBit] @Spread[FlagBit]
 
   # Constructs a flag set from symbols.
   @def (call) cls ...flags@FlagBit -> Flags
@@ -134,6 +144,10 @@ pub class Flags: Iterable[FlagBit]
 
   # Returns the flags of the type that are not set.
   pub def (bnot)[S @ Flags] self @ S -> S
+    ...
+
+  # Spreads the names of the set flags positionally.
+  pub def (spread) self -> Spread[FlagBit]
     ...
 
 
@@ -169,7 +183,11 @@ pub @let Principal = $
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import security.nfs4:
+# #>   - Ace
+# #>   - Flags
+# #>   - Mask
 # let read = Mask(:READ_DATA:, :READ_ATTRIBUTES:)
 # Ace.user 1000 type: :ALLOW: mask: $read flags: (Flags(:FILE_INHERIT:))
 # ```
@@ -347,7 +365,9 @@ pub @let AclSpec = (Acl | BaseIterable[AceSpec])
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import security.nfs4:
+# #>   - ace
 # ace allow: :OWNER: mask: [:READ_DATA:, :READ_ACL:]
 # ace deny: {user: 1000} mask: :WRITE_DATA:
 # ```

@@ -9,7 +9,9 @@
 # build values from them, as do the `update_sec_desc` functions of other
 # modules. The type constructors are strict and accept only built components.
 #
-# ```
+# ```playground
+# #> import security.windows:
+# #>   - sec_desc
 # let descriptor = sec_desc
 #   owner: :BUILTIN_ADMINISTRATORS:
 #   dacl_protected: true
@@ -19,6 +21,7 @@
 #     - allow: :BUILTIN_USERS:
 #       mask: :GENERIC_READ:
 #       flags: [:OBJECT_INHERIT:, :CONTAINER_INHERIT:]
+# echo $descriptor.control
 # ```
 
 @check strict
@@ -379,7 +382,7 @@ pub @let AccessRight = $
 #
 # Domain-specific rights such as [`winreg.AccessMask`](winreg.AccessMask) are
 # subtypes. This type names generically applicable rights only.
-pub class AccessMask: Iterable[AccessRight]
+pub class AccessMask: Iterable[AccessRight] @Spread[AccessRight]
   # The object-specific low 16 bits.
   #[getter]
   pub def specific_rights self -> Int
@@ -413,8 +416,11 @@ pub class AccessMask: Iterable[AccessRight]
   # Constructs a flag set from its native integer form, keeping bits this type
   # does not name.
   #
-  # ```
+  # ```playground
+  # #> import security.windows:
+  # #>   - AccessMask
   # let value = AccessMask 0x120089
+  # echo $value $value.specific_rights
   # ```
   @def (call) cls value@Int -> AccessMask
 
@@ -443,6 +449,10 @@ pub class AccessMask: Iterable[AccessRight]
 
   # Returns the flags of the type that are not set.
   pub def (bnot)[S @ AccessMask] self @ S -> S
+    ...
+
+  # Spreads the names of the set flags positionally.
+  pub def (spread) self -> Spread[AccessRight]
     ...
 
 # A symbol naming a flag of an [`AceFlags`](security.windows.AceFlags).
@@ -475,7 +485,7 @@ pub @let AceFlag = $
   | :FAILED_ACCESS:
 
 # Flags stored in an ACE header.
-pub class AceFlags: Iterable[AceFlag]
+pub class AceFlags: Iterable[AceFlag] @Spread[AceFlag]
   # The native integer flags.
   #[getter]
   pub def int self -> Int
@@ -490,8 +500,11 @@ pub class AceFlags: Iterable[AceFlag]
   # Constructs a flag set from its native integer form, keeping bits this type
   # does not name.
   #
-  # ```
+  # ```playground
+  # #> import security.windows:
+  # #>   - AceFlags
   # let value = AceFlags 0x3
+  # echo $value
   # ```
   @def (call) cls value@Int -> AceFlags
 
@@ -520,6 +533,10 @@ pub class AceFlags: Iterable[AceFlag]
 
   # Returns the flags of the type that are not set.
   pub def (bnot)[S @ AceFlags] self @ S -> S
+    ...
+
+  # Spreads the names of the set flags positionally.
+  pub def (spread) self -> Spread[AceFlag]
     ...
 
 # A symbol naming a flag of a [`SecDescControl`](security.windows.SecDescControl).
@@ -554,7 +571,7 @@ pub @let SecDescControlFlag = $
   | :SELF_RELATIVE:
 
 # Security descriptor control flags.
-pub class SecDescControl: Iterable[SecDescControlFlag]
+pub class SecDescControl: Iterable[SecDescControlFlag] @Spread[SecDescControlFlag]
 
   # Constructs a flag set from symbols.
   @def (call) cls ...flags@SecDescControlFlag -> SecDescControl
@@ -589,6 +606,10 @@ pub class SecDescControl: Iterable[SecDescControlFlag]
   pub def (bnot)[S @ SecDescControl] self @ S -> S
     ...
 
+  # Spreads the names of the set flags positionally.
+  pub def (spread) self -> Spread[SecDescControlFlag]
+    ...
+
 # A symbol naming components of a [`SecInfo`](security.windows.SecInfo).
 pub @let SecInfoComponent = $
   # Owner SID
@@ -603,7 +624,7 @@ pub @let SecInfoComponent = $
   | :ALL:
 
 # Security descriptor components loaded by a query.
-pub class SecInfo: Iterable[SecInfoComponent]
+pub class SecInfo: Iterable[SecInfoComponent] @Spread[SecInfoComponent]
 
   # Constructs a flag set from symbols.
   @def (call) cls ...flags@SecInfoComponent -> SecInfo
@@ -638,6 +659,10 @@ pub class SecInfo: Iterable[SecInfoComponent]
   pub def (bnot)[S @ SecInfo] self @ S -> S
     ...
 
+  # Spreads the names of the set flags positionally.
+  pub def (spread) self -> Spread[SecInfoComponent]
+    ...
+
 # A symbol naming an attribute of a [`TokenGroupAttributes`](security.windows.TokenGroupAttributes).
 pub @let TokenGroupAttribute = $
   # Mandatory group
@@ -660,7 +685,7 @@ pub @let TokenGroupAttribute = $
   | :LOGON_ID:
 
 # Windows access-token group attributes.
-pub class TokenGroupAttributes: Iterable[TokenGroupAttribute]
+pub class TokenGroupAttributes: Iterable[TokenGroupAttribute] @Spread[TokenGroupAttribute]
 
   # Constructs a flag set from symbols.
   @def (call) cls ...flags@TokenGroupAttribute -> TokenGroupAttributes
@@ -695,11 +720,17 @@ pub class TokenGroupAttributes: Iterable[TokenGroupAttribute]
   pub def (bnot)[S @ TokenGroupAttributes] self @ S -> S
     ...
 
+  # Spreads the names of the set flags positionally.
+  pub def (spread) self -> Spread[TokenGroupAttribute]
+    ...
+
 # Windows security identifier.
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import security.windows:
+# #>   - Sid
 # let admins = Sid :BUILTIN_ADMINISTRATORS:
 # echo $admins
 # ```
@@ -751,10 +782,15 @@ pub class Sid
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import security.windows:
+  # #>   - Sid
+  # #> import test:
+  # #>   - assert_eq
   # let sid = Sid S-1-5-32-544
   # echo $sid.identifier_authority
   # let encoded = sid.to_bin()
+  # assert_eq $Sid(encoded) $sid
   # ```
   pub def to_bin self -> Bin
     ...
@@ -1330,10 +1366,13 @@ pub class TokenInfo
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import security.windows:
+# #>   - ace
 # let entry = ace
 #   deny: :EVERYONE:
 #   mask: :GENERIC_WRITE:
+# echo $entry.type
 # ```
 pub def ace
   # Trustee of an access-allowed entry.
@@ -1366,12 +1405,17 @@ do -> Ace
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import security.windows:
+# #>   - acl
+# #> import test:
+# #>   - assert_eq
 # let dacl = acl
 #   - allow: :LOCAL_SYSTEM:
 #     mask: :GENERIC_ALL:
 #   - allow: :BUILTIN_ADMINISTRATORS:
 #     mask: :GENERIC_ALL:
+# assert_eq $dacl.aces.len 2
 # ```
 pub def acl
   # Native ACL revision. Defaults to the lowest revision the entries allow.
@@ -1394,7 +1438,11 @@ do -> Acl
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import security.windows:
+# #>   - sec_desc
+# #> import test:
+# #>   - assert_eq
 # let descriptor = sec_desc
 #   owner: :BUILTIN_ADMINISTRATORS:
 #   dacl_protected: true
@@ -1403,6 +1451,7 @@ do -> Acl
 #       mask: :GENERIC_ALL:
 #
 # let unprotected = sec_desc $descriptor dacl_protected: false
+# assert_eq $unprotected.dacl_protected false
 # ```
 pub def sec_desc
   # Descriptor to start from.

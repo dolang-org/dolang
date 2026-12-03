@@ -81,9 +81,11 @@ pub(crate) fn configure_vm<'v>(
     let macos = builder.sym("MACOS");
     let freebsd = builder.sym("FREEBSD");
     let windows = builder.sym("WINDOWS");
+    let web = builder.sym("WEB");
     let unix = builder.sym("UNIX");
     let x86_64 = builder.sym("X86_64");
     let aarch64 = builder.sym("AARCH64");
+    let wasm32 = builder.sym("WASM32");
 
     builder
         .module("sys")
@@ -95,6 +97,7 @@ pub(crate) fn configure_vm<'v>(
                 OperatingSystem::Linux => linux,
                 OperatingSystem::Macos => macos,
                 OperatingSystem::Windows => windows,
+                OperatingSystem::Web => web,
                 _ => {
                     return Err(Error::unsupported(
                         strand,
@@ -124,6 +127,7 @@ pub(crate) fn configure_vm<'v>(
             let arch = match target.arch() {
                 Architecture::X86_64 => x86_64,
                 Architecture::Aarch64 => aarch64,
+                Architecture::Wasm32 => wasm32,
                 _ => {
                     return Err(Error::unsupported(
                         strand,

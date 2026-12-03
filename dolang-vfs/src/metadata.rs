@@ -845,6 +845,7 @@ impl MetadataPatch {
     }
 }
 
+#[cfg(not(web))]
 pub(crate) fn metadata_from_std(metadata: std::fs::Metadata) -> Metadata {
     #[cfg(unix)]
     {

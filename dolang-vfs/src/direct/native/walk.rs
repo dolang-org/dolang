@@ -350,7 +350,7 @@ mod unix {
 
     use super::{Bounds, Entry, Kind};
     use crate::{
-        direct::mount,
+        direct::native::mount,
         error::{Error, Result},
         file::FileId,
         metadata::Resolve,
@@ -591,7 +591,7 @@ mod windows {
     use crate::{
         direct::{
             Direct,
-            win_dir::{self, DirIter, RawEntry},
+            native::win_dir::{self, DirIter, RawEntry},
         },
         error::{Error, ErrorKind, Result},
         file::FileId,

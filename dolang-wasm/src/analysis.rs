@@ -1,7 +1,7 @@
 //! The playground's highlighting, diagnostics and type checking.
 use crate::{
     hover::{self, Checked, Hover, Occurrence},
-    typelibs::typelibs,
+    typelibs::{self, typelibs},
 };
 use dolang::compile::{
     AnnotationKind, Diag, ErrorKind, NodeId, NoteKind, Severity, SourceSpan, Span, Unit, UnitId,
@@ -268,6 +268,7 @@ impl Analyzed {
         let (result, checked) = TYPELIBS.with_borrow_mut(|cache| {
             let mut builder = typeck::Check::new();
             builder.analysis(true);
+            typelibs::nominate(&mut builder);
             let id = match builder.unit(unit) {
                 Ok(id) => id,
                 Err(err) if matches!(err.kind(), ErrorKind::Fail) => return (Vec::new(), None),
@@ -558,14 +559,25 @@ pub mod tests {
 
     #[wasm_bindgen_test]
     fn only_unbundled_imports_are_reported() {
-        // `json` is bundled and `fs` is not
-        let source = "import fs\nimport json\nfs.read_text (json.encode 1)";
+        // `json` is bundled and `sqlite` is not
+        let source = "import sqlite\nimport json\nsqlite.open (json.encode 1)";
         let reported: Vec<_> = Analyzed::new(source.to_owned())
             .check()
             .into_iter()
             .map(|diag| (diag.from, diag.to, diag.message))
             .collect();
-        assert_eq!(reported, [(7, 9, "module `fs` not found".to_owned())]);
+        assert_eq!(reported, [(7, 13, "module `sqlite` not found".to_owned())]);
+    }
+
+    #[wasm_bindgen_test]
+    fn library_modules_check() {
+        let mut analyzed =
+            Analyzed::new(include_str!("../../playground/tests/library.dol").to_owned());
+        assert!(analyzed.diagnostics().is_empty());
+        let reported: Vec<_> = (analyzed.check().into_iter())
+            .map(|diag| diag.message)
+            .collect();
+        assert!(reported.is_empty(), "{reported:?}");
     }
 
     #[wasm_bindgen_test]

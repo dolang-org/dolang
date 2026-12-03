@@ -322,25 +322,7 @@ impl<'v> Object<'v> for Patch<'v> {
                             return Err(Error::type_error(strand, "expected `Str` or `Bin`"));
                         }
                     }
-                    PatchKind::Binary(patch) => {
-                        if let Some(base) = base.as_str(strand.vm()) {
-                            (
-                                true,
-                                strand
-                                    .access(|access| patch.apply(base.as_str(access).as_bytes()))
-                                    .map_err(|err| apply_error(strand, err.to_string()))?,
-                            )
-                        } else if let Some(base) = base.as_bin(strand.vm()) {
-                            (
-                                false,
-                                strand
-                                    .access(|access| patch.apply(base.as_slice(access)))
-                                    .map_err(|err| apply_error(strand, err.to_string()))?,
-                            )
-                        } else {
-                            return Err(Error::type_error(strand, "expected `Str` or `Bin`"));
-                        }
-                    }
+                    PatchKind::Binary(patch) => apply_binary(strand, patch, &base)?,
                 };
                 if is_str {
                     let text = String::from_utf8(bytes).map_err(|_| {
@@ -353,6 +335,48 @@ impl<'v> Object<'v> for Patch<'v> {
                 Ok(())
             })
     }
+}
+
+/// Applies a binary patch to `base`, returning whether `base` is a `Str` and
+/// the patched bytes.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn apply_binary<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    patch: &BinaryPatch<'static>,
+    base: &Value<'v>,
+) -> Result<'v, 's, (bool, Vec<u8>)> {
+    if let Some(base) = base.as_str(strand.vm()) {
+        Ok((
+            true,
+            strand
+                .access(|access| patch.apply(base.as_str(access).as_bytes()))
+                .map_err(|err| apply_error(strand, err.to_string()))?,
+        ))
+    } else if let Some(base) = base.as_bin(strand.vm()) {
+        Ok((
+            false,
+            strand
+                .access(|access| patch.apply(base.as_slice(access)))
+                .map_err(|err| apply_error(strand, err.to_string()))?,
+        ))
+    } else {
+        Err(Error::type_error(strand, "expected `Str` or `Bin`"))
+    }
+}
+
+/// Binary patches carry zlib streams, which diffy inflates with the C
+/// allocator. The browser has none, so diffy is built there without binary
+/// support.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn apply_binary<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    _patch: &BinaryPatch<'static>,
+    _base: &Value<'v>,
+) -> Result<'v, 's, (bool, Vec<u8>)> {
+    Err(Error::unsupported(
+        strand,
+        "binary patches can't be applied in the browser",
+    ))
 }
 
 impl<'v> Object<'v> for ParseError {

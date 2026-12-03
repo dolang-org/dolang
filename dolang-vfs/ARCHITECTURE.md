@@ -8,6 +8,15 @@ It has two backends:
 - Direct filesystem access and process spawning
 - An RPC client which forwards to a server running the direct backend.
 
+The direct backend has two implementations, chosen at build time.
+`direct/native` serves Unix and Windows. `direct/web` serves
+`wasm32-unknown-unknown`, which `build.rs` marks with `cfg(web)`. The web
+backend only describes the target, as OS `Web` and architecture `Wasm32`;
+every other operation returns `Unsupported`. The web build has no RPC: the
+server, the protocol and extension dispatch are compiled out. The client is
+replaced by uninhabited stand-ins in `client/stub.rs`, so the dispatch sites
+compile unchanged.
+
 ## Extension operations
 
 Crates can add operations without modifying the core request enum by

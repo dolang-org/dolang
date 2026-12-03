@@ -67,7 +67,7 @@ impl<'v> Object<'v> for HostConsole {
             })
             .get("can_style", |_this, strand, out| {
                 let global = strand.state::<Tag>();
-                strand.store(out, global.terminal.ansi);
+                strand.store(out, global.terminal.ansi.get());
                 Ok(())
             })
             .get("is_tty", |_this, strand, out| {
@@ -81,23 +81,13 @@ impl<'v> Object<'v> for HostConsole {
             })
             .method("geometry", async move |_this, strand, args, out| {
                 unpack!(strand, args =>);
-                let global = strand.state::<Tag>();
-                let ov = &global.terminal.console_override;
-                // The real terminal is queried even under takeover (a
-                // progress display owns the cursor, but the width is still
-                // the width), but only for whichever of rows/cols
-                // `DOLANG_CONSOLE` didn't already pin down. `size_checked`
-                // itself answers `None` on a non-terminal fd or one that
-                // declines to report its size, so there's nothing further to
-                // gate on here.
-                let real = if ov.rows.is_none() || ov.cols.is_none() {
-                    ::console::Term::stderr().size_checked()
-                } else {
-                    None
-                };
-                let rows = ov.rows.map(u32::from).or(real.map(|(r, _)| r.into()));
-                let cols = ov.cols.map(u32::from).or(real.map(|(_, c)| c.into()));
-                dolang_ext_term::create_geometry(strand, rows, cols, out);
+                let (rows, cols) = strand.state::<Tag>().terminal.geometry();
+                dolang_ext_term::create_geometry(
+                    strand,
+                    rows.map(u32::from),
+                    cols.map(u32::from),
+                    out,
+                );
                 Ok(())
             })
     }
@@ -139,5 +129,5 @@ pub(crate) fn install<'v>(builder: &mut Builder<'v>, global: State<'v, Global<'v
         .types
         .host_console
         .create(builder, HostConsole, &mut console);
-    dolang_ext_term::install_console(builder, &*console, global.terminal.ansi, LINE_ENDING);
+    dolang_ext_term::install_console(builder, &*console, global.terminal.ansi.get(), LINE_ENDING);
 }

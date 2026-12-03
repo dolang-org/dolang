@@ -48,8 +48,9 @@ pub class Key[T]
   # Creates a strand-local key. An initial value is returned in a strand until
   # that strand sets the key. Without one, the initial value is `nil`.
   #
-  # ```
+  # ```playground
   # let key = strand.Key 0
+  # echo $key.value
   # ```
   @def (init)[U] self @ Key[U | nil]
 

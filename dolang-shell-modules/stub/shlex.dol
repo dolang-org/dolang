@@ -21,9 +21,13 @@
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import shlex:
+# #>   - quote
+# #> import test:
+# #>   - assert_eq
 # assert_eq (quote "hello world") "'hello world'"
-# assert_eq (quote plain) plain
+# assert_eq (quote "plain") plain
 # ```
 pub def quote
   # Value to quote, converted to a string as
@@ -42,7 +46,11 @@ do -> Str
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import shlex:
+# #>   - join
+# #> import test:
+# #>   - assert_eq
 # assert_eq (join ["echo", "hello world"]) "echo 'hello world'"
 # ```
 pub def join
@@ -64,7 +72,9 @@ do -> Str
 #
 # ## Example
 #
-# ```
+# ```playground
+# #> import shlex:
+# #>   - split
 # for arg = split "echo 'hello world'"
 #   echo $arg
 # # echo

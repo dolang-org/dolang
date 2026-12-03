@@ -1,5 +1,8 @@
 #![deny(warnings)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
+// The web backend opens nothing yet, so much of the shared machinery is never
+// constructed there.
+#![cfg_attr(web, allow(dead_code))]
 //! Filesystem and process operations over either a local or remote target.
 //!
 //! [`Vfs`] performs operations in either the current process's environment
@@ -9,14 +12,21 @@
 //! belongs to the target VFS rather than necessarily to the host running this
 //! code, which lets a Unix host describe Windows paths and vice versa.
 
-#[cfg(test)]
+#[cfg(all(test, not(web)))]
 mod test_temp;
 
 use dolang_winterop::security::{SecDesc, Sid};
+#[cfg(not(web))]
 use extension::VfsExtension;
 use futures::io::{AsyncRead, AsyncWrite};
 use std::collections::HashMap;
 /// Remote VFS client implementation.
+#[cfg(not(web))]
+mod client;
+/// Uninhabited stand-ins for the remote client, which a web build has no
+/// transport for, so the dispatch sites compile unchanged.
+#[cfg(web)]
+#[path = "client/stub.rs"]
 mod client;
 /// Local-process VFS implementation.
 mod direct;
@@ -33,9 +43,11 @@ pub mod path;
 mod posix_acl;
 /// Process status, control, and standard-I/O types.
 pub mod process;
+#[cfg(not(web))]
 mod protocol;
 pub mod security;
 /// RPC server implementation.
+#[cfg(not(web))]
 pub mod server;
 mod session;
 pub mod target;
@@ -254,6 +266,7 @@ impl Vfs {
 
     /// Calls a registered VFS extension, dispatching directly in-process or
     /// over RPC depending on which backend this `Vfs` wraps.
+    #[cfg(not(web))]
     pub async fn call_extension<T: VfsExtension>(
         &self,
         request: T::Request,

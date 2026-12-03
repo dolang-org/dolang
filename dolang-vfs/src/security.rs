@@ -116,6 +116,8 @@ enum SecurityInfoInner {
     Unix(UnixSecurityInfo),
     /// Windows token information.
     Windows(WindowsTokenInfo),
+    /// A web browser, which has no user identity.
+    Web,
 }
 
 /// Unix identity information for a VFS target.
@@ -214,7 +216,12 @@ impl SecurityInfo {
         }
     }
     /// Captures the security context of the current process.
+    ///
+    /// A web browser has no identity to capture, so there neither
+    /// [`unix`](Self::unix) nor [`windows`](Self::windows) returns one.
     pub fn current() -> Result<Self> {
+        #[cfg(web)]
+        return Ok(Self(SecurityInfoInner::Web));
         #[cfg(unix)]
         return Ok(Self(SecurityInfoInner::Unix(UnixSecurityInfo::current()?)));
         #[cfg(windows)]

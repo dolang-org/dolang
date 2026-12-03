@@ -1,0 +1,56 @@
+# title: Command-Line Arguments
+import args shlex
+
+# Parses one command line for a small job queue. The type hint on each
+# handler's `p` shows the types its fields take from the specs beside it, and
+# `p.parent` holds the top level's `verbose`.
+def queue argv
+  try args.with args: $argv exit: false program: queue
+    help: Submit and list jobs.
+    verbose:
+      kind: :FLAG:
+      short: v
+      help: Report more
+    - cmd: submit
+      help: Queue a job.
+      name:
+        kind: :ARG:
+        help: Job name
+      priority:
+        kind: :OPT:
+        short: p
+        parse: $int
+        default: 5
+        help: Lower runs first
+      tag:
+        kind: :OPT:
+        short: t
+        collect: true
+        help: Label the job
+      do |p|
+        let tags = (", ".join(p.tag) || "none")
+        let detail = (p.parent.verbose && " (tags: $tags)" || "")
+        "submitted $(p.name) at priority $(p.priority)$detail"
+    - cmd: list
+      help: List jobs.
+      state:
+        kind: :OPT:
+        values: ["queued", "running", "done"]
+        default: nil
+      do |p| "listing $(p.state || "all") jobs"
+  catch args.Help: h
+    "$h"
+  catch args.Error: e
+    "error: $e"
+
+let command_lines = $
+  - submit build -p 2
+  - -v submit "deploy web" -t prod -t nightly
+  - list --state done
+  - list --state lost
+  - submit --help
+
+# `shlex.split` splits each line into arguments as a shell would
+for line = command_lines
+  echo "\$ queue $line"
+  echo => $ queue $ shlex.split $line

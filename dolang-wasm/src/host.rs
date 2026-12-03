@@ -1,11 +1,12 @@
-use dolang::runtime::{
-    AllocExt, Error, Object, Result, Strand,
-    object::TypeBuilder,
-    unpack,
-    value::{Root, TypeObject},
-    vm::{Builder, StateTag},
+use std::{
+    future::Future,
+    io,
+    pin::Pin,
+    task::{Context, Poll, ready},
 };
+
 use js_sys::{Function, Object as JsObject, Promise, Reflect, Uint8Array};
+use tokio::io::AsyncWrite;
 use wasm_bindgen::{JsCast, prelude::*};
 use wasm_bindgen_futures::JsFuture;
 
@@ -21,6 +22,12 @@ export interface Host {
    * partway through a character or escape sequence.
    */
   write(data: Uint8Array, signal: AbortSignal): void | Promise<void>;
+  /**
+   * The console's size in character cells, or `undefined` if it has none.
+   * Called whenever a script asks, so it should answer from what it already
+   * knows.
+   */
+  geometry(): { rows: number; cols: number } | undefined;
 }
 "#;
 
@@ -35,6 +42,9 @@ extern "C" {
         data: &Uint8Array,
         signal: &AbortSignal,
     ) -> std::result::Result<JsValue, JsValue>;
+
+    #[wasm_bindgen(method, catch, js_name = geometry)]
+    fn geometry_value(this: &Host) -> std::result::Result<JsValue, JsValue>;
 
     #[wasm_bindgen(typescript_type = "AbortSignal")]
     pub type AbortSignal;
@@ -57,16 +67,6 @@ extern "C" {
     fn abort(this: &AbortController);
 }
 
-struct HostState {
-    host: Host,
-}
-
-struct Tag;
-
-impl StateTag for Tag {
-    type State<'v> = HostState;
-}
-
 /// Aborts an upcall's signal unless the call settled first.
 struct AbortOnDrop(Option<AbortController>);
 
@@ -84,30 +84,112 @@ impl Drop for AbortOnDrop {
     }
 }
 
-fn js_error<'v, 's>(strand: &mut Strand<'v, 's>, error: JsValue) -> Error<'v, 's> {
+impl Host {
+    /// The console's `(rows, cols)`, or `None` if the host gives no size or
+    /// one that isn't a positive count of cells.
+    pub(crate) fn geometry(&self) -> Option<(u16, u16)> {
+        let size = self.geometry_value().ok()?;
+        if !size.is_object() {
+            return None;
+        }
+        let cells = |key: &str| {
+            let n = Reflect::get(&size, &key.into()).ok()?.as_f64()?;
+            (n >= 1.0).then(|| n.min(f64::from(u16::MAX)) as u16)
+        };
+        Some((cells("rows")?, cells("cols")?))
+    }
+}
+
+fn js_error(error: JsValue) -> io::Error {
     let message = match error.dyn_ref::<js_sys::Error>() {
         Some(error) => String::from(error.message()),
         None => error.as_string().unwrap_or_else(|| format!("{error:?}")),
     };
-    Error::runtime(strand, message)
+    io::Error::other(message)
 }
 
-/// Calls a host method and awaits its result. Interrupting the strand drops
-/// this future, which aborts the signal passed to the host.
-async fn upcall<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    call: impl FnOnce(&Host, &AbortSignal) -> std::result::Result<JsValue, JsValue>,
-) -> Result<'v, 's, JsValue> {
-    let controller = AbortController::new();
-    let signal = controller.signal();
-    let guard = AbortOnDrop(Some(controller));
-    let state = strand.state::<Tag>();
-    let result = match call(&state.host, &signal) {
-        Ok(value) => JsFuture::from(Promise::resolve(&value)).await,
-        Err(error) => Err(error),
-    };
-    guard.disarm();
-    result.map_err(|error| js_error(strand, error))
+/// The shell's terminal: console output goes to the host's `write`, which
+/// renders it on the page.
+///
+/// A write completes, taking all of its bytes, once the host's call settles.
+/// A write abandoned before then leaves its call in flight: the next write
+/// continues it if it offers the same bytes, as a retried write does, and
+/// otherwise aborts it and starts its own. Dropping the writer aborts any call
+/// still in flight.
+pub(crate) struct HostWriter {
+    host: Host,
+    pending: Option<Pending>,
+}
+
+struct Pending {
+    data: Vec<u8>,
+    call: JsFuture,
+    guard: AbortOnDrop,
+}
+
+impl HostWriter {
+    pub(crate) fn new(host: Host) -> Self {
+        Self {
+            host,
+            pending: None,
+        }
+    }
+
+    fn poll_pending(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let Some(pending) = &mut self.pending else {
+            return Poll::Ready(Ok(()));
+        };
+        let result = ready!(Pin::new(&mut pending.call).poll(cx));
+        let pending = self.pending.take().unwrap();
+        pending.guard.disarm();
+        Poll::Ready(result.map(drop).map_err(js_error))
+    }
+}
+
+impl AsyncWrite for HostWriter {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        if this
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.data != buf)
+        {
+            // Its write was abandoned.
+            this.pending = None;
+        }
+        if this.pending.is_none() {
+            let controller = AbortController::new();
+            let signal = controller.signal();
+            let guard = AbortOnDrop(Some(controller));
+            // A copy, not a view of Wasm memory, which the host may keep past
+            // the call.
+            let call = match this.host.write(&Uint8Array::from(buf), &signal) {
+                Ok(value) => JsFuture::from(Promise::resolve(&value)),
+                Err(error) => {
+                    guard.disarm();
+                    return Poll::Ready(Err(js_error(error)));
+                }
+            };
+            this.pending = Some(Pending {
+                data: buf.to_vec(),
+                call,
+                guard,
+            });
+        }
+        this.poll_pending(cx).map_ok(|()| buf.len())
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.get_mut().poll_pending(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.get_mut().poll_pending(cx)
+    }
 }
 
 /// Resolves once `signal` aborts.
@@ -121,84 +203,4 @@ pub(crate) fn aborted(signal: &AbortSignal) -> JsFuture {
             signal.add_event_listener("abort", &resolve, &options);
         }
     }))
-}
-
-/// The host console, reachable as `term.console`. Output goes to the host's
-/// `write`, which renders it on the page.
-struct PlaygroundConsole;
-
-impl<'v> Object<'v> for PlaygroundConsole {
-    const NAME: &'v str = "Console";
-    const MODULE: &'v str = "playground";
-    type Annex = ();
-    type Type = ();
-    type TypeAnnex = ();
-
-    fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
-        builder
-            .supertype(TypeObject::Io)
-            .method("write", async move |_this, strand, args, out| {
-                let bytes = dolang_ext_term::write_data(strand, args)?;
-                write_host(strand, &bytes).await?;
-                strand.store(out, bytes.len());
-                Ok(())
-            })
-            // A write takes all of it, so `write_some` is `write`.
-            .method("write_some", async move |_this, strand, args, out| {
-                let bytes = dolang_ext_term::write_data(strand, args)?;
-                write_host(strand, &bytes).await?;
-                strand.store(out, bytes.len());
-                Ok(())
-            })
-            .method("flush", async move |_this, strand, args, _out| {
-                unpack!(strand, args =>);
-                Ok(())
-            })
-            .get("writable", |_this, strand, out| {
-                strand.store(out, true);
-                Ok(())
-            })
-            .get("line_ending", |_this, strand, out| {
-                strand.store(out, LINE_ENDING);
-                Ok(())
-            })
-            // The page renders SGR styling.
-            .get("can_style", |_this, strand, out| {
-                strand.store(out, true);
-                Ok(())
-            })
-            // The page is not a terminal: it has no cursor to move.
-            .get("is_tty", |_this, strand, out| {
-                strand.store(out, false);
-                Ok(())
-            })
-            .method("geometry", async move |_this, strand, args, out| {
-                unpack!(strand, args =>);
-                dolang_ext_term::create_geometry(strand, None, None, out);
-                Ok(())
-            })
-    }
-}
-
-const LINE_ENDING: &str = "\n";
-
-async fn write_host<'v, 's>(strand: &mut Strand<'v, 's>, bytes: &[u8]) -> Result<'v, 's, ()> {
-    // A copy, not a view of Wasm memory, which the host may keep past the call.
-    let data = Uint8Array::from(bytes);
-    upcall(strand, |host, signal| host.write(&data, signal)).await?;
-    Ok(())
-}
-
-/// Registers the host and installs its console as `term`'s. `TermExt` must
-/// already be applied.
-pub(crate) fn configure(builder: &mut Builder<'_>, host: Host) {
-    builder.register_state::<Tag>(HostState { host });
-    let console_type = dolang_ext_term::console_type(builder);
-    let console = builder
-        .build_type::<PlaygroundConsole>((), ())
-        .nominal_supertype(console_type)
-        .build();
-    let mut root = Root::new(builder);
-    console.create(builder, PlaygroundConsole, &mut root);
-    dolang_ext_term::install_console(builder, &*root, true, LINE_ENDING);
 }

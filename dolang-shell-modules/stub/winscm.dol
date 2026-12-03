@@ -255,7 +255,7 @@ pub @let ServiceTypeFlag = $
 # ```
 # let types = ServiceType :WIN32_OWN_PROCESS: :INTERACTIVE_PROCESS:
 # ```
-pub class ServiceType: Iterable[ServiceTypeFlag]
+pub class ServiceType: Iterable[ServiceTypeFlag] @Spread[ServiceTypeFlag]
   # The complete native value as an [`Int`](std.Int), including bits this
   # type does not name.
   #[getter]
@@ -303,6 +303,10 @@ pub class ServiceType: Iterable[ServiceTypeFlag]
   pub def (bnot)[S @ ServiceType] self @ S -> S
     ...
 
+  # Spreads the names of the set flags positionally.
+  pub def (spread) self -> Spread[ServiceTypeFlag]
+    ...
+
 
 # A status change in a [`NotifyMask`](winscm.NotifyMask).
 pub @let NotifyChange = $
@@ -338,7 +342,7 @@ pub @let NotifyChange = $
 # ```
 # let mask = NotifyMask :RUNNING: :STOPPED:
 # ```
-pub class NotifyMask: Iterable[NotifyChange]
+pub class NotifyMask: Iterable[NotifyChange] @Spread[NotifyChange]
   # The complete native mask as an [`Int`](std.Int), including bits this
   # type does not name.
   #[getter]
@@ -386,6 +390,10 @@ pub class NotifyMask: Iterable[NotifyChange]
   pub def (bnot)[S @ NotifyMask] self @ S -> S
     ...
 
+  # Spreads the names of the set flags positionally.
+  pub def (spread) self -> Spread[NotifyChange]
+    ...
+
 
 # A control in a [`ServiceControlsAccepted`](winscm.ServiceControlsAccepted).
 pub @let AcceptedControl = $
@@ -425,7 +433,7 @@ pub @let AcceptedControl = $
 # if status.controls_accepted.contains(:STOP:)
 #   service.control :STOP:
 # ```
-pub class ServiceControlsAccepted: Iterable[AcceptedControl]
+pub class ServiceControlsAccepted: Iterable[AcceptedControl] @Spread[AcceptedControl]
   # The complete native value as an [`Int`](std.Int), including bits this
   # type does not name.
   #[getter]
@@ -471,6 +479,10 @@ pub class ServiceControlsAccepted: Iterable[AcceptedControl]
 
   # Returns the flags of the type that are not set.
   pub def (bnot)[S @ ServiceControlsAccepted] self @ S -> S
+    ...
+
+  # Spreads the names of the set flags positionally.
+  pub def (spread) self -> Spread[AcceptedControl]
     ...
 
 

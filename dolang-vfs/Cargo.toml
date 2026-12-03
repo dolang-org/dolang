@@ -13,7 +13,7 @@ test = true
 
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)", "cfg(web)"] }
 
 
 [dependencies.bitflags]
@@ -31,41 +31,16 @@ workspace = true
 
 [dependencies.tokio]
 workspace = true
-features = [
-  "io-std",
-  "io-util",
-  "sync",
-  "rt-multi-thread",
-  "rt",
-  "macros",
-  "fs",
-  "net",
-  "process",
-  "time",
-]
-
-
-[dependencies.tokio-util]
-version = "0.7"
-features = ["compat"]
+features = ["io-util", "sync", "rt", "macros", "time"]
 
 
 [dependencies.wax]
 workspace = true
-features = ["walk"]
 
 
 [dependencies.serde]
 workspace = true
 features = ["derive"]
-
-
-[dependencies.which]
-version = "8.0"
-
-
-[dependencies.dolang-rpc]
-workspace = true
 
 
 [dependencies.dolang-winterop]
@@ -76,14 +51,6 @@ workspace = true
 workspace = true
 
 
-[dependencies.linkme]
-workspace = true
-
-
-[dependencies.erased-serde]
-version = "0.4"
-
-
 [dependencies.thiserror]
 workspace = true
 
@@ -91,6 +58,59 @@ workspace = true
 [dependencies.uuid]
 workspace = true
 features = ["serde", "v4"]
+
+
+# Everything but the browser, which has neither processes, sockets nor
+# `std::fs`, and no RPC peer.
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.tokio]
+workspace = true
+features = ["io-std", "rt-multi-thread", "fs", "net", "process"]
+
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.tokio-util]
+version = "0.7"
+features = ["compat"]
+
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.wax]
+workspace = true
+features = ["walk"]
+
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.which]
+version = "8.0"
+
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.dolang-rpc]
+workspace = true
+
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.linkme]
+workspace = true
+
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.erased-serde]
+version = "0.4"
+
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dev-dependencies.criterion]
+workspace = true
+features = ["async_tokio"]
+
+
+# The browser's random source, for `uuid` and `dolang-winterop`'s `rand`.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies.getrandom]
+version = "0.4"
+features = ["wasm_js"]
+
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies.uuid]
+workspace = true
+features = ["js"]
+
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies.wasm-bindgen-test]
+version = "0.3"
 
 
 [target.'cfg(windows)'.dependencies.dunce]
@@ -135,11 +155,6 @@ features = [
 [dev-dependencies.postcard]
 workspace = true
 features = ["use-std"]
-
-
-[dev-dependencies.criterion]
-workspace = true
-features = ["async_tokio"]
 
 
 [target.'cfg(unix)'.dependencies.tokio]

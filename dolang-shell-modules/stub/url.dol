@@ -13,9 +13,14 @@ pub class Url
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import url:
+  # #>   - Url
+  # #> import test:
+  # #>   - assert_eq
   # let base = Url "https://example.com/api"
   # let copy = Url $base
+  # assert_eq $copy $base
   # ```
   pub def (init)
     self

@@ -1,0 +1,53 @@
+# title: Security Descriptors
+import base64 test yaml
+import security.windows: win
+
+# Well-known SIDs map to their symbols without asking the system, which a
+# browser can't do for any other SID.
+let KNOWN = $
+  for name = [:LOCAL_SYSTEM:, :BUILTIN_ADMINISTRATORS:, :BUILTIN_USERS:, :BUILTIN_GUESTS:]
+    (win.Sid(name)): $name
+
+def trustee sid @ win.Sid
+  (KNOWN.get(sid) || str(sid))
+
+# Describes an entry the way `win.ace` takes it.
+def ace_spec entry @ win.Ace
+  match entry
+    win.KnownAce(known)
+      let kind = match known.type
+        :ACCESS_ALLOWED: => :allow:
+        :ACCESS_DENIED: => :deny:
+        other => throw std.ValueError "unexpected entry: $other"
+      let flags = [...known.flags]
+      $
+        (kind): $ trustee $known.sid
+        mask: [...known.mask]
+        if (flags.len > 0)
+          :flags
+    _ => throw std.ValueError "unexpected entry: $(entry.type)"
+
+# Describes a descriptor the way `win.sec_desc` takes it.
+def sec_desc_spec desc @ win.SecDesc
+  $
+    owner: $ trustee $desc.owner
+    dacl_protected: $desc.dacl_protected
+    dacl: [...desc.dacl.aces.map(ace_spec)]
+
+# A descriptor as Windows stores it, here as base64 text. Folding the lines
+# joins them with spaces, which the decoder rejects.
+let stored = >-
+  AQAEkBQAAAAAAAAAAAAAACQAAAABAgAAAAAABSAAAAAgAgAAAgA0AAIAAAAAABQAAAAAEAEB
+  AAAAAAAFEgAAAAADGAAAAACAAQIAAAAAAAUgAAAAIQIAAA==
+let descriptor = win.sec_desc $ base64.decode $stored.replace(" ", "")
+let spec = sec_desc_spec $descriptor
+echo $ yaml.encode $spec
+
+# The spec builds the same descriptor again.
+test.assert_eq $win.sec_desc(spec).to_bin() $descriptor.to_bin()
+
+# Amending it denies Guests writes ahead of the existing entries.
+let deny = win.ace deny: :BUILTIN_GUESTS: mask: :GENERIC_WRITE:
+let amended = win.sec_desc $descriptor dacl: [deny, ...descriptor.dacl.aces]
+echo $ yaml.encode $ sec_desc_spec $amended
+echo $ base64.encode $amended.to_bin()

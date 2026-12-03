@@ -31,9 +31,8 @@ const TABLE: &[Row] = &[
             "stub/uuid",
         ],
     },
-    // Only the native shell links these.
     Row {
-        when: &["!wasm"],
+        when: &["shell"],
         sources: &[
             "stub/fs",
             "stub/fs/",
@@ -47,13 +46,25 @@ const TABLE: &[Row] = &[
             "stub/shlex/",
             "stub/sys",
             "stub/sys/",
+        ],
+    },
+    Row {
+        when: &["shell", "zip"],
+        sources: &["stub/zip"],
+    },
+    Row {
+        when: &["shell"],
+        sources: &["lib/args"],
+    },
+    // Only the native shell links these.
+    Row {
+        when: &["!wasm", "zip"],
+        sources: &[
             "stub/_shell",
-            "stub/zip",
             "lib/_bundle",
             "lib/_compile",
             "lib/_display",
             "lib/_script",
-            "lib/args",
             "lib/dodo",
             "lib/exec",
             "lib/xdg",
@@ -67,7 +78,7 @@ const TABLE: &[Row] = &[
         sources: &["stub/base64"],
     },
     Row {
-        when: &["!wasm", "compress"],
+        when: &["shell", "compress"],
         sources: &["stub/compress"],
     },
     Row {
@@ -87,7 +98,7 @@ const TABLE: &[Row] = &[
         sources: &["stub/json"],
     },
     Row {
-        when: &["!wasm", "patch"],
+        when: &["shell", "patch"],
         sources: &["stub/patch"],
     },
     Row {
@@ -107,7 +118,7 @@ const TABLE: &[Row] = &[
         sources: &["stub/sqlite"],
     },
     Row {
-        when: &["!wasm", "tar"],
+        when: &["shell", "tar"],
         sources: &["stub/tar"],
     },
     Row {
@@ -143,7 +154,7 @@ const TABLE: &[Row] = &[
         sources: &["lib/systemd"],
     },
     Row {
-        when: &["!wasm", "progress"],
+        when: &["shell", "json", "progress"],
         sources: &["lib/test"],
     },
     Row {
@@ -170,7 +181,7 @@ const TABLE: &[Row] = &[
     Row {
         when: &[
             "!wasm", "base64", "compress", "http", "json", "progress", "rand", "regex", "tar",
-            "url",
+            "url", "zip",
         ],
         sources: &["lib/transfer"],
     },
@@ -184,13 +195,9 @@ const TABLE: &[Row] = &[
     Row {
         when: &[
             "!wasm", "base64", "compress", "http", "json", "progress", "rand", "regex", "tar",
-            "url", "xml", "yaml",
+            "url", "xml", "yaml", "zip",
         ],
         sources: &["lib/libvirt"],
-    },
-    Row {
-        when: &["wasm"],
-        sources: &["wasm/stub/test"],
     },
 ];
 
@@ -219,20 +226,20 @@ fn selected(path: &Path) -> bool {
 }
 
 /// The library modules run under the shell's prelude.
-#[cfg(feature = "native")]
+#[cfg(feature = "shell")]
 fn configure(config: &mut Config<'_>) {
     dolang_private_bundle::shell_prelude(config);
 }
 
-/// No prelude without `native`: the playground selects no library module.
-#[cfg(not(feature = "native"))]
+/// No prelude without `shell`, which leaves its modules out.
+#[cfg(not(feature = "shell"))]
 fn configure(_config: &mut Config<'_>) {}
 
 fn main() {
     let manifest_dir = Path::new(&env::var_os("CARGO_MANIFEST_DIR").unwrap()).to_owned();
     let out_dir = env::var_os("OUT_DIR").unwrap();
     let under = |root: &'static str| move |path: &Path| selected(&Path::new(root).join(path));
-    let (lib, stub, wasm) = (under("lib"), under("stub"), under("wasm/stub"));
+    let (lib, stub) = (under("lib"), under("stub"));
 
     // `libvirt`'s guest script goes with it.
     println!("cargo::rustc-check-cfg=cfg(provision)");
@@ -241,13 +248,13 @@ fn main() {
     }
 
     // The shell's pipelines connect stages with `proc`'s pipes, as the checks that
-    // read the typelibs have them. Without `proc`, as in wasm, a pipe is a channel.
+    // read the typelibs have them. Without `proc`, a pipe is a channel.
     let pipes = match selected(Path::new("stub/proc.dol")) {
         true => [("proc", "PipeSender"), ("proc", "PipeReceiver")],
         false => [("strand", "Sender"), ("strand", "Receiver")],
     };
     // The shell runs scripts with any input and output its protocols describe.
-    // Without `shell`, as in wasm, a script's channels are dynamic.
+    // Without `shell`, a script's channels are dynamic.
     let scripts =
         selected(Path::new("stub/shell.dol")).then_some([("shell", "Input"), ("shell", "Output")]);
 
@@ -266,13 +273,6 @@ fn main() {
                 configure: |_| {},
                 bytecode: false,
                 select: &stub,
-            },
-            Root {
-                dir: &manifest_dir.join("wasm/stub"),
-                virtual_root: "dolang-shell-modules/wasm/stub",
-                configure: |_| {},
-                bytecode: false,
-                select: &wasm,
             },
         ],
         out_dir: Path::new(&out_dir),

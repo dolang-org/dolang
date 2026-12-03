@@ -19,8 +19,9 @@ workspace = true
 
 # Each optional extension's feature bundles its stub's typelib and the
 # libraries that need it; see the table in build.rs. Extensions every consumer
-# links have no feature, and those only the native shell links are bundled
-# unless `wasm` is enabled.
+# links have no feature. `wasm` leaves out the modules that need a real OS:
+# most of `lib/` and the shell's own `_shell` stub. `shell` bundles the shell
+# extension's modules.
 [features]
 debug = ["dolang-private-bundle/debug"]
 base64 = []
@@ -30,6 +31,8 @@ http = []
 http_mock = []
 json = []
 patch = []
+# The shell extension's modules. `lib/` compiles under the shell's prelude.
+shell = []
 progress = []
 rand = []
 regex = []
@@ -42,11 +45,9 @@ winreg = []
 winscm = []
 xml = []
 yaml = []
-# The `test` module's stub for the playground, which provides `test` natively.
+zip = []
+# A build for the playground, without a real OS.
 wasm = []
-# Compile `lib/` under the native shell's prelude. The playground selects no
-# library module.
-native = []
 
 [dependencies.dolang]
 workspace = true

@@ -1,4 +1,5 @@
 import type { Host } from '../pkg/dolang_wasm.js';
+import type { Geometry } from './geometry';
 
 /** A problem the compiler or checker found, from `Analyzed.diagnostics` and `check` */
 export interface Diagnostic {
@@ -117,6 +118,8 @@ export interface RunResult {
   result?: string;
   error?: RunError;
   canceled: boolean;
+  /** The status the run passed to `exit`, which ends it without a result */
+  exit?: number;
 }
 /** An error a run raised, or its source's failure to compile */
 export interface RunError {
@@ -155,8 +158,11 @@ export type AnalysisReply =
   | { type: 'hover'; id: number; version: number; value?: HoverTip }
   | { type: 'occurrences'; id: number; version: number; spans: Occurrence[] };
 export type RunRequest =
-  | { type: 'run'; id: number; version: number; source: string }
+  /** `geometry` is the output pane's size when the run starts */
+  | { type: 'run'; id: number; version: number; source: string; geometry?: Geometry }
   | { type: 'cancel'; id: number }
+  /** The output pane's new size, for the console of the run and those after it */
+  | { type: 'resize'; geometry: Geometry }
   | { type: 'return'; callId: number; error?: string };
 export type RunReply =
   | Lifecycle

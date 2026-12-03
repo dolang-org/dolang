@@ -1,0 +1,54 @@
+import test:
+  - assert
+  - assert_eq
+
+import compress io patch progress tar zip
+
+def unsupported f
+  try
+    f()
+    false
+  catch std.UnsupportedError: _
+    true
+
+let text = "hello, archives\n"
+
+for format = [:GZIP:, :ZSTD:, :XZ:]
+  let buf = BinBuf()
+  compress.compress (io.Cursor buf) $format do |stream|
+    stream.write $text
+  let round_trip = compress.decompress (io.Cursor (buf.freeze())) do |stream|
+    stream.read_all_str()
+  assert_eq $round_trip $text
+
+let tarball = BinBuf()
+tar.write (io.Cursor tarball) compression: :ZSTD: do |archive|
+  archive.entry hello.txt size: $text.len do |entry|
+    entry.write $text
+tar.read (io.Cursor (tarball.freeze())) do |archive|
+  let entry = archive.next()
+  assert_eq $([...entry.path.components]) ["hello.txt"]
+  assert_eq (entry.read_all_str()) $text
+
+let zipped = BinBuf()
+zip.open (io.Cursor zipped) "w" do |out|
+  out.open hello.txt do |file| file.write $text
+zip.open (io.Cursor (zipped.freeze())) do |source|
+  source.open hello.txt do |file|
+    assert_eq (file.read_all_str()) $text
+
+let change = patch.diff "alpha\nbeta\n" "alpha\ngamma\n"
+assert_eq (change.apply "alpha\nbeta\n") "alpha\ngamma\n"
+
+let done = progress.with do
+  progress.show total: 3 message: counting do |indicator|
+    for _ = 0..3
+      indicator.delta()
+    indicator.position
+assert_eq $done 3
+
+assert (unsupported do compress.decompress "/missing.gz")
+assert (unsupported do tar.read "/missing.tar" (do |_| nil))
+assert (unsupported do zip.open "/missing.zip")
+echo "archives passed"
+"archives passed"

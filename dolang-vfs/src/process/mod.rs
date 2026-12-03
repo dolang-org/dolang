@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+#[cfg(not(web))]
 use dolang_rpc::handle::DefaultHandle;
 use futures::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,7 @@ use crate::{
 
 mod foreign;
 
+#[cfg(not(web))]
 pub(crate) use foreign::ProcessFamily;
 pub use foreign::{Process, ProcessExit, ProcessInfo, Processes, StartTime};
 
@@ -129,13 +131,13 @@ pub enum Signal {
 impl Signal {
     /// Returns whether this signal exists on an operating system.
     pub fn is_supported(self, operating_system: OperatingSystem) -> bool {
-        use OperatingSystem::{FreeBsd, Linux, Macos, Windows};
+        use OperatingSystem::{FreeBsd, Linux, Macos, Web, Windows};
         match self {
             Self::Emt | Self::Info => matches!(operating_system, FreeBsd | Macos),
             Self::Stkflt | Self::Pwr => operating_system == Linux,
             Self::Thr | Self::Librt => operating_system == FreeBsd,
-            Self::Number(_) => operating_system != Windows,
-            _ => operating_system != Windows,
+            Self::Number(_) => !matches!(operating_system, Windows | Web),
+            _ => !matches!(operating_system, Windows | Web),
         }
     }
 }
@@ -970,6 +972,61 @@ pub(crate) struct NativePipeRecv {
     ready: Option<(Vec<u8>, usize)>,
 }
 
+/// A browser has no OS pipes, so a local endpoint cannot exist there.
+#[cfg(web)]
+#[derive(Debug)]
+pub(crate) enum NativePipeSend {}
+
+/// A browser has no OS pipes, so a local endpoint cannot exist there.
+#[cfg(web)]
+#[derive(Debug)]
+pub(crate) enum NativePipeRecv {}
+
+/// Dropping an endpoint closes it, as on every other target.
+#[cfg(web)]
+impl Drop for NativePipeSend {
+    fn drop(&mut self) {
+        match *self {}
+    }
+}
+
+#[cfg(web)]
+impl Drop for NativePipeRecv {
+    fn drop(&mut self) {
+        match *self {}
+    }
+}
+
+#[cfg(web)]
+impl TokioWrite for NativePipeSend {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        _buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        match *self {}
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match *self {}
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match *self {}
+    }
+}
+
+#[cfg(web)]
+impl TokioRead for NativePipeRecv {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        _buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        match *self {}
+    }
+}
+
 /// Pumps bytes from `src` to `dst` until EOF or error, then closes `dst`,
 /// returning the first error.
 pub(crate) async fn relay<R, W>(src: R, mut dst: W) -> io::Result<()>
@@ -989,6 +1046,7 @@ where
 /// The hint is best-effort: on platforms/configurations where it can't be
 /// honored, the pipe is created with its default buffer size instead of
 /// failing outright.
+#[cfg(not(web))]
 pub(crate) fn pipe(buf_size: Option<usize>) -> io::Result<(PipeSend, PipeRecv)> {
     #[cfg(unix)]
     {
@@ -1094,6 +1152,8 @@ impl PipeSend {
                     pending: None,
                 })))
             }
+            #[cfg(web)]
+            PipeSendInner::Native(pipe) => match *pipe {},
             PipeSendInner::Remote(remote) => Ok(Self::remote(remote.try_clone().await?)),
         }
     }
@@ -1120,6 +1180,8 @@ impl PipeSend {
                     .or_else(|inner| inner.try_clone())
                     .map(Stdio::from)?)
             }
+            #[cfg(web)]
+            PipeSendInner::Native(pipe) => match pipe {},
             PipeSendInner::Remote(_) => Err(Error::new(
                 ErrorKind::InvalidInput,
                 "remote stdio cannot be converted to a native handle",
@@ -1127,6 +1189,7 @@ impl PipeSend {
         }
     }
 
+    #[cfg(not(web))]
     pub(crate) async fn into_blocking_handle(self) -> io::Result<DefaultHandle> {
         match self.0 {
             #[cfg(unix)]
@@ -1172,6 +1235,8 @@ impl PipeRecv {
                     ready: None,
                 })))
             }
+            #[cfg(web)]
+            PipeRecvInner::Native(pipe) => match *pipe {},
             PipeRecvInner::Remote(remote) => Ok(Self::remote(remote.try_clone().await?)),
         }
     }
@@ -1198,6 +1263,8 @@ impl PipeRecv {
                     .or_else(|inner| inner.try_clone())
                     .map(Stdio::from)?)
             }
+            #[cfg(web)]
+            PipeRecvInner::Native(pipe) => match pipe {},
             PipeRecvInner::Remote(_) => Err(Error::new(
                 ErrorKind::InvalidInput,
                 "remote stdio cannot be converted to a native handle",
@@ -1205,6 +1272,7 @@ impl PipeRecv {
         }
     }
 
+    #[cfg(not(web))]
     pub(crate) async fn into_blocking_handle(self) -> io::Result<DefaultHandle> {
         match self.0 {
             #[cfg(unix)]

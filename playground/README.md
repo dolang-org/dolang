@@ -6,24 +6,24 @@ one fresh VM per run. Compiler byte offsets are converted to UTF-16 in Rust.
 Token classification is a local adaptation of the LSP mapping, without an
 additional grammar.
 
-Included extensions: `base64`, `compile`, `digest`, `glob`, `http`, `json`,
-`load`, `rand`, `regex`, `term`, `time`, `toml`, `url`, `uuid`, `xml`, and
-`yaml`. Glob
+Included extensions: `base64`, `compile`, `compress`, `digest`, `glob`,
+`http`, `json`, `load`, `patch`, `progress`, `rand`, `regex`, the shell's
+modules (`fs`, `proc`, `shell`, `sys` and the like), `tar`, `term`, `time`,
+`toml`, `url`, `uuid`, `xml`, `yaml`, and `zip`. Glob
 matching has no filesystem traversal; patch paths are strings on Wasm.
 Randomness uses the browser's crypto API, and timers use the host's
 `setTimeout`. HTTP requests use the browser's `fetch`, so cross-origin requests
 need CORS and request bodies are buffered. Dynamic modules can be supplied as
 source strings through `compile` and `load`.
 
-A `test` module provides the assertion functions of the shell's `test` module
-(`assert`, `assert_not`, `assert_eq`, `assert_ne`, `assert_throws`, and
-`assert_type`), so documentation examples that use them run unchanged.
+The library modules that need no real OS, `args` and `test`, run from their
+bundled bytecode, so documentation examples that use `test`'s assertions run
+unchanged.
 
 The adapter carries the typelibs of exactly these modules: std, `io`,
-`math`, `strand`, the extensions above, and `test`. They come from
-`dolang-shell-modules`, whose features select them. Its `wasm` feature adds the
-`test` module's stub, kept in `wasm/stub/` so the docs and the LSP don't pick it
-up as a second `test` module. Analysis type checks the
+`math`, `strand`, the extensions above, and the library modules. They come
+from `dolang-shell-modules`, whose features select them; its `wasm` feature
+leaves out the modules that need a real OS. Analysis type checks the
 source against the typelibs of the modules it imports, as the LSP does; an
 import of any other module is unknown to the checker.
 
@@ -40,7 +40,10 @@ next check, and a toolbar checkbox, kept in `localStorage`, hides them.
 
 The adapter installs the host console for `term`, so `echo`, `print`, and
 `term.console` write to the output panel. The console reports `can_style` as
-`true` and `is_tty` as `false`, and has no geometry. The page renders SGR
+`true` and `is_tty` as `false`. Its geometry is the output panel's size in
+character cells, which the page measures when a run starts and whenever the
+panel is resized, so lines fitted to the console, such as `progress`'s, fit
+the panel. The page renders SGR
 styling with [ansi_up](https://github.com/drudru/ansi_up): colors, bold, dim,
 italic, and underline are shown; blink, reverse, hidden, and strikethrough are
 not.

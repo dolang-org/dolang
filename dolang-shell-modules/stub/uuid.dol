@@ -35,9 +35,14 @@ pub class Uuid
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import uuid:
+  # #>   - Uuid
+  # #> import test:
+  # #>   - assert_eq
   # let id = Uuid "67e55044-10b1-426f-9247-bb680e5fe0c8"
   # let copy = Uuid $id
+  # assert_eq $copy $id
   # ```
   pub def (init)
     self
@@ -112,9 +117,14 @@ pub class Guid
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import uuid:
+  # #>   - Guid
+  # #> import test:
+  # #>   - assert_eq
   # let id = Guid "00112233-4455-6677-8899-aabbccddeeff"
   # let copy = Guid $id
+  # assert_eq $copy $id
   # ```
   pub def (init)
     self

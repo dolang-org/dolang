@@ -23,7 +23,9 @@ use crate::{
 mod copy;
 mod cursor;
 
-pub(crate) use copy::{COPY_LIMIT, FileId};
+#[cfg(not(web))]
+pub(crate) use copy::COPY_LIMIT;
+pub(crate) use copy::FileId;
 pub use cursor::Cursor;
 pub(crate) use cursor::WriteOp;
 

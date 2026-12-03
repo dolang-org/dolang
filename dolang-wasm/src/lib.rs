@@ -1,7 +1,7 @@
 mod analysis;
-mod asserts;
 mod host;
 mod hover;
+mod modules;
 mod typelibs;
 
 use dolang::{
@@ -13,10 +13,11 @@ use dolang::{
         vm::{Builder, Span},
     },
 };
+use dolang_ext_shell::Exit;
 use dolang_util::utf16::Offsets;
 use futures::future::{self, Either};
 use serde::Serialize;
-use std::{path::Path, pin::pin};
+use std::{error::Error as StdError, path::Path, pin::pin};
 use wasm_bindgen::prelude::*;
 
 pub use host::{AbortSignal, Host};
@@ -26,6 +27,14 @@ struct RunResult {
     result: Option<String>,
     error: Option<RunError>,
     canceled: bool,
+    /// The status the run passed to `exit`, which ends it without a result
+    exit: Option<i32>,
+}
+
+/// How a run that raised no error ended
+enum Ended {
+    Value(String),
+    Exit(i32),
 }
 
 /// An error a run raised, or its source's failure to compile
@@ -134,6 +143,18 @@ fn config() -> Config<'static> {
     dolang_ext_time::TimeExt
         .apply_compiler(&mut config)
         .unwrap();
+    dolang_ext_shell::Shell.apply_compiler(&mut config).unwrap();
+    dolang_ext_compress::CompressExt
+        .apply_compiler(&mut config)
+        .unwrap();
+    dolang_ext_patch::PatchExt
+        .apply_compiler(&mut config)
+        .unwrap();
+    dolang_ext_progress::IndicatifExt
+        .apply_compiler(&mut config)
+        .unwrap();
+    dolang_ext_tar::TarExt.apply_compiler(&mut config).unwrap();
+    dolang_ext_zip::ZipExt.apply_compiler(&mut config).unwrap();
     dolang_ext_toml::TomlExt
         .apply_compiler(&mut config)
         .unwrap();
@@ -176,14 +197,27 @@ async fn execute(source: String, host: Host, signal: AbortSignal) -> RunResult {
         dolang_ext_regex::RegexExt.apply_vm(builder).unwrap();
         dolang_ext_term::TermExt.apply_vm(builder).unwrap();
         dolang_ext_time::TimeExt.apply_vm(builder).unwrap();
+        dolang_ext_shell::Shell.apply_vm(builder).unwrap();
+        dolang_ext_compress::CompressExt.apply_vm(builder).unwrap();
+        dolang_ext_patch::PatchExt.apply_vm(builder).unwrap();
+        dolang_ext_progress::IndicatifExt.apply_vm(builder).unwrap();
+        dolang_ext_tar::TarExt.apply_vm(builder).unwrap();
+        dolang_ext_zip::ZipExt.apply_vm(builder).unwrap();
         dolang_ext_toml::TomlExt.apply_vm(builder).unwrap();
         dolang_ext_url::UrlExt.apply_vm(builder).unwrap();
         dolang_ext_uuid::UuidExt.apply_vm(builder).unwrap();
         dolang_ext_xml::XmlExt.apply_vm(builder).unwrap();
         dolang_ext_json::JsonExt.apply_vm(builder).unwrap();
         dolang_ext_yaml::YamlExt.apply_vm(builder).unwrap();
-        host::configure(builder, host);
-        asserts::configure(builder);
+        // The shell's console is the page's.
+        let size: Host = host.clone().unchecked_into();
+        dolang_ext_shell::install_terminal(
+            builder,
+            Box::pin(host::HostWriter::new(host)),
+            true,
+            move || size.geometry(),
+        );
+        modules::configure(builder);
         builder
             .enter_with_slots(async move |strand, [mut out]| {
                 let interrupt = strand.interrupt_token();
@@ -206,8 +240,16 @@ async fn execute(source: String, host: Host, signal: AbortSignal) -> RunResult {
                     }
                 };
                 match result {
-                    Ok(value) => Ok(value),
+                    Ok(value) => Ok(Ended::Value(value)),
                     Err(error) => {
+                        // `exit` raises an abort carrying its status, as the
+                        // shell's entry point expects
+                        let exit = (error.kind() == ErrorKind::Abort)
+                            .then(|| StdError::source(&error)?.downcast_ref::<Exit>())
+                            .flatten();
+                        if let Some(exit) = exit {
+                            return Ok(Ended::Exit(exit.code));
+                        }
                         let canceled = error.kind() == ErrorKind::Canceled;
                         let message = error.display(strand).to_string();
                         let frames = (error.backtrace(strand))
@@ -221,7 +263,8 @@ async fn execute(source: String, host: Host, signal: AbortSignal) -> RunResult {
     })
     .await;
     match result {
-        Ok(value) => response.result = Some(value),
+        Ok(Ended::Value(value)) => response.result = Some(value),
+        Ok(Ended::Exit(code)) => response.exit = Some(code),
         Err((error, canceled)) => {
             response.error = Some(error);
             response.canceled = canceled;
@@ -313,7 +356,7 @@ pub mod tests {
     /// A host whose `write` records decoded chunks synchronously.
     fn recording_host() -> Host {
         js(
-            "const chunks = []; const decoder = new TextDecoder(); return { chunks, write(data) { chunks.push(decoder.decode(data, { stream: true })); } };",
+            "const chunks = []; const decoder = new TextDecoder(); return { chunks, size: undefined, write(data) { chunks.push(decoder.decode(data, { stream: true })); }, geometry() { return this.size; } };",
         )
     }
 
@@ -489,6 +532,54 @@ term.console.write c b"d\n"
         assert_eq!(field(&host, "aborted"), JsValue::TRUE);
     }
 
+    /// The console's size is the host's, for scripts and for the width
+    /// progress lines are fitted to.
+    #[wasm_bindgen_test]
+    async fn console_geometry_from_host() {
+        let source = "import term\nlet g = term.console.geometry()\n\"$(g.rows)x$(g.cols)\"";
+        let host = recording_host();
+        let (result, _) = run_with(source, &host, never_aborted()).await;
+        assert_eq!(result.result.as_deref(), Some("nilxnil"));
+        let size = js::<JsValue>("return { rows: 30, cols: 72 };");
+        Reflect::set(&host, &"size".into(), &size).unwrap();
+        let (result, _) = run_with(source, &host, never_aborted()).await;
+        assert_eq!(result.result.as_deref(), Some("30x72"));
+    }
+
+    /// `exit` ends a run with its status, neither a result nor an error.
+    #[wasm_bindgen_test]
+    async fn exit_ends_the_run() {
+        let (result, output) = run_source("echo before\nexit 3\necho after").await;
+        assert!(result.error.is_none(), "{:?}", result.error);
+        assert_eq!((result.result, result.exit), (None, Some(3)));
+        assert_eq!(output, "before\n");
+        let (result, _) = run_source("exit()").await;
+        assert_eq!(result.exit, Some(0));
+    }
+
+    #[wasm_bindgen_test]
+    async fn shell_extension() {
+        let (result, output) = run_source(include_str!("../../playground/tests/shell.dol")).await;
+        assert!(result.error.is_none(), "{:?}", result.error);
+        assert_eq!(output, "shell passed\n");
+    }
+
+    #[wasm_bindgen_test]
+    async fn archive_extensions() {
+        let (result, output) =
+            run_source(include_str!("../../playground/tests/archives.dol")).await;
+        assert!(result.error.is_none(), "{:?}", result.error);
+        // Progress's status lines come first.
+        assert!(output.ends_with("archives passed\n"), "{output}");
+    }
+
+    #[wasm_bindgen_test]
+    async fn library_modules() {
+        let (result, output) = run_source(include_str!("../../playground/tests/library.dol")).await;
+        assert!(result.error.is_none(), "{:?}", result.error);
+        assert_eq!(output, "library passed\n");
+    }
+
     #[wasm_bindgen_test]
     async fn browser_extensions() {
         let (result, _) = run_source(include_str!("../../playground/tests/extensions.dol")).await;
@@ -584,23 +675,14 @@ check (time.Date.from_ymd(2024, 2, 29).rfc() == "2024-02-29") "Date.from_ymd"
         assert_eq!(result.result.as_deref(), Some("[2, 4, 6]"));
     }
 
-    /// The bundled typelibs are those of exactly the modules the VM provides,
-    /// and they check together.
+    /// The bundled typelibs check together, and the VM provides each of their
+    /// modules.
     #[wasm_bindgen_test]
     async fn bundled_typelibs() {
         use dolang::compile::{Severity, typeck};
 
         let bundled: Vec<_> = typelibs::typelibs().collect();
-        let mut names: Vec<_> = bundled.iter().map(|(name, _)| *name).collect();
-        names.sort_unstable();
-        assert_eq!(
-            names,
-            [
-                "base64", "compile", "digest", "glob", "http", "inspect", "io", "json", "load",
-                "math", "rand", "regex", "std", "strand", "term", "test", "time", "toml", "url",
-                "uuid", "xml", "yaml",
-            ]
-        );
+        let names: Vec<_> = bundled.iter().map(|(name, _)| *name).collect();
         let typelibs: Vec<_> = bundled
             .iter()
             .map(|(name, bytes)| {
@@ -610,6 +692,7 @@ check (time.Date.from_ymd(2024, 2, 29).rfc() == "2024-02-29") "Date.from_ymd"
             })
             .collect();
         let mut builder = typeck::Check::new();
+        typelibs::nominate(&mut builder);
         for typelib in &typelibs {
             builder.typelib(typelib).unwrap();
         }

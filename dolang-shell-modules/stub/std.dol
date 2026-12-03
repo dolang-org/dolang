@@ -188,7 +188,7 @@ pub def fields[T] value @ T -> FieldProxy[Fields[T], MutFields[T]]
 # class has no subclasses, the type checker knows that its instances belong to
 # no class other than its supertypes.
 #
-# ```
+# ```playground
 # #[final]
 # class Point
 #   pub field x y = 0
@@ -213,7 +213,7 @@ pub def final[T @ Type[Value]] cls @ T -> T
 # classes share no instances. See
 # [Disjoint Classes](../../types/classes.md#disjoint-classes).
 #
-# ```
+# ```playground
 # #[mixable]
 # class Named
 #   pub field name = nil
@@ -222,6 +222,8 @@ pub def final[T @ Type[Value]] cls @ T -> T
 # class Image
 # class Square: Shape Named
 # class Icon: Image Named
+#
+# echo $Square().name $Icon().name
 # ```
 #
 # ## Errors
@@ -250,13 +252,15 @@ pub def float value @ (Bool | Int | Float | Str) -> Float
 #
 # ## Example
 #
-# ```
+# ```playground
 # class Config
 #   field port = 8080
 #
 #   #[getter]
 #   pub def port obj
 #     obj.#port
+#
+# echo $Config().port
 # ```
 @def getter[T, R]
   # Function called for field reads.
@@ -370,13 +374,16 @@ do -> Record[...Ts]
 #
 # ## Example
 #
-# ```
+# ```playground
 # class Config
 #   field port = 8080
 #
 #   #[setter]
 #   pub def port obj value
 #     obj.#port = value
+#
+# let config = Config()
+# config.port = 9090
 # ```
 @def setter[T, V]
   # Function called for field writes.
@@ -1456,10 +1463,13 @@ pub class BaseArray[T]: Iterable[T] @Seq[T]
 
   # Destructures the array positionally.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let a b ...rest = [1, 2, 3, 4]
   # assert_eq $a 1
   # assert_eq $b 2
+  # assert_eq [...rest] [3, 4]
   # ```
   pub def (unpack) self -> SeqRest[T]
     ...
@@ -1865,7 +1875,9 @@ pub class Bin: @Index[Range[Int], Bin]
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # assert_eq [...b"a,b,c".split b","] [b"a", b"b", b"c"]
   # assert_eq [...b"a,b,c".split b"," limit: 1] [b"a", b"b,c"]
   # let base ext = b"archive.tar.gz".split b"." limit: -1
@@ -2636,8 +2648,9 @@ do
 
   # Destructures the dictionary by key.
   #
-  # ```
+  # ```playground
   # let :name age: years = {name: "Alice", age: 30}
+  # echo $name $years
   # ```
   pub def (unpack) self -> MixedRest[S]
     ...
@@ -2675,8 +2688,10 @@ pub class Dict[S @ {**}]: BaseDict[S] @MutMap[S] @Assign[S]
   # [`UnexpectedPosError`](std.UnexpectedPosError). Adapt pairs with
   # [`Iter.kv`](std.Iter.kv) instead:
   #
-  # ```
+  # ```playground
+  # #> let pairs = [("a", 1), ("b", 2)]
   # let d = Dict $ pairs.iter().kv()
+  # echo $d
   # ```
   pub def (init) self source @ Spread[S]
     ...
@@ -3655,7 +3670,11 @@ pub @let FmtSegment[V] = (Str | FmtValue[V] | FmtParam)
 # `Str` built from untrusted input would subsequently be treated as trusted.
 # Programmatic construction of `Fmt` must be done with care.
 #
-# ```
+# ```playground
+# #> import std:
+# #>   - Fmt
+# #>   - FmtValue
+# #> let name = "Alice"
 # # Fine: the query text is literal, the value is bound.
 # let query = t"select * from users where name = $name"
 #
@@ -3664,6 +3683,8 @@ pub @let FmtSegment[V] = (Str | FmtValue[V] | FmtParam)
 #
 # # Danger: untrusted input is treated as a trusted string literal
 # let injected = Fmt ["select * from users where name = ", name]
+#
+# echo $query $assembled $injected
 # ```
 #
 # ## Example
@@ -3714,7 +3735,10 @@ pub class Fmt[V, S @ {*, *(Int | Sym): Value}]: @Index[FmtSegment[V]] @Spread[Fm
 
   # The number of segments.
   #
-  # ```
+  # ```playground
+  # #> let name = "Alice"
+  # #> import test:
+  # #>   - assert_eq
   # let greeting = t"hello $name!"
   # assert_eq $greeting.len 3
   # ```
@@ -3765,7 +3789,10 @@ pub class Fmt[V, S @ {*, *(Int | Sym): Value}]: @Index[FmtSegment[V]] @Spread[Fm
   # Returns a segment: a [`Str`](std.Str) of literal text, a
   # [`FmtValue`](std.FmtValue), or a [`FmtParam`](std.FmtParam).
   #
-  # ```
+  # ```playground
+  # #> let name = "Alice"
+  # #> import test:
+  # #>   - assert_eq
   # let greeting = t"hello $name!"
   # assert_eq $greeting[0] "hello "
   # assert_eq $greeting[1].source r"$name"
@@ -3780,7 +3807,9 @@ pub class Fmt[V, S @ {*, *(Int | Sym): Value}]: @Index[FmtSegment[V]] @Spread[Fm
   # Returns an iterator over the segments in order, so a consumer can decide
   # what to do with each.
   #
-  # ```
+  # ```playground
+  # #> let name = "Alice"
+  # #> let greeting = t"hello $name!"
   # for segment = greeting
   #   echo $ type $segment
   # ```
@@ -4441,11 +4470,12 @@ pub @class Stride[T]: Step[T]
 pub class Range[T @ Step[T]]: Iterable[T] @Spread[T]
   # Creates a range from `start` to `end`, counting by `step`.
   #
-  # ```
+  # ```playground
   # let bounded = (1..5)
   # let from_start = (..5)
   # let to_end = (1..)
   # let all = (..)
+  # echo $bounded $from_start $to_end $all
   # ```
   #
   # `a..b` is half-open: it includes `a` and excludes `b`. An omitted endpoint
@@ -4534,22 +4564,26 @@ pub class Range[T @ Step[T]]: Iterable[T] @Spread[T]
 # A variadic capture such as `...rest` binds a `Pack` of the remaining
 # arguments. Use [`with`](std.Pack.with) to replace keys in a new `Pack`:
 #
-# ```
+# ```playground
+# #> let old = pack status: pending
 # let updated = old.with status: ready
+# echo $updated
 # ```
 pub class Pack[...Ts]:
   Iterable[Entries[Ts]] @Mixed[Ts]
 do
   # Builds a `Pack` from one spreadable source of key-value pairs.
   #
-  # ```
-  # let r = Pack {name: Alice, age: 30}
+  # ```playground
+  # let r = Pack {name: "Alice", age: 30}
+  # echo $r
   # ```
   #
   # The lowercase `pack` factory instead builds a `Pack` from its arguments.
   #
-  # ```
+  # ```playground
   # let r = pack first second name: Alice
+  # echo $r
   # ```
   #
   # ## Errors
@@ -4575,9 +4609,11 @@ do
   # value. Other items, including positional items, keep their relative order.
   # Spread a source with `...source` to supply updates.
   #
-  # ```
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
   # let r = pack status: pending name: Alice status: queued
-  # assert_eq (r.with status: ready) (status: "ready", name: "Alice")
+  # assert_eq (r.with status: "ready") (status: "ready", name: "Alice")
   # ```
   #
   # The result is typed as a plain [`Pack`](std.Pack), so the type checker
@@ -4847,7 +4883,7 @@ pub @class StaticSetter[V]
 # shadowing to subclasses — which is what makes a static `(call)` usable as a
 # factory that cannot recurse into itself:
 #
-# ```
+# ```playground
 # class Shape
 #   pub field kind = ""
 #
@@ -4861,6 +4897,7 @@ pub @class StaticSetter[V]
 # class Circle: Shape
 #
 # let c = Circle "arc"   # default instantiation: the factory is not inherited
+# echo $c.kind
 # ```
 #
 # See [`class`](std.class) for the inherited counterpart, and
@@ -5773,8 +5810,9 @@ do
 pub class Struct[...Ts @ {*Value, *(Sym): Value}]: BaseStruct[...Ts] @Assign[Ts]
   # Builds a struct from one spreadable source of key-value pairs.
   #
-  # ```
+  # ```playground
   # let s = Struct {host: "localhost", port: 22}
+  # echo $s
   # ```
   #
   # The lowercase [`struct`](std.struct) factory instead builds a struct from
@@ -5810,8 +5848,9 @@ pub class Struct[...Ts @ {*Value, *(Sym): Value}]: BaseStruct[...Ts] @Assign[Ts]
 #
 # Literal syntax with surrounding colons:
 #
-# ```
+# ```playground
 # let s = :my_symbol:
+# echo $s
 # ```
 #
 # From a string with the lowercase `sym` coercion:
@@ -5825,16 +5864,18 @@ pub class Struct[...Ts @ {*Value, *(Sym): Value}]: BaseStruct[...Ts] @Assign[Ts]
 #
 # Enum-like values:
 #
-# ```
+# ```playground
 # let status = :ok:
 # let mode = :verbose:
+# echo $status $mode
 # ```
 #
 # Dictionary keys:
 #
-# ```
+# ```playground
 # let d = {}
 # d[:status:] = "active"
+# echo $d
 # ```
 #[final]
 pub class Sym

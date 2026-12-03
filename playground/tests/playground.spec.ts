@@ -306,6 +306,94 @@ test('portable extensions and dynamic modules execute in Wasm', async ({ page })
   await expect(page.locator('#output')).toHaveText('extensions passed\n');
 });
 
+test('the shell extension imports and fails cleanly in Wasm', async ({ page }) => {
+  await source(page, readFileSync(new URL('./shell.dol', import.meta.url), 'utf8'));
+  await expect(page.locator('#problems')).toHaveAttribute('data-checked');
+  await expect(page.locator('#problems')).toBeEmpty();
+  await run(page);
+  await expect(page.locator('#error')).toBeEmpty();
+  await expect(page.locator('#output')).toHaveText('shell passed\n');
+});
+
+test('the archive, patch and progress extensions work in memory in Wasm', async ({ page }) => {
+  await source(page, readFileSync(new URL('./archives.dol', import.meta.url), 'utf8'));
+  await expect(page.locator('#problems')).toHaveAttribute('data-checked');
+  await expect(page.locator('#problems')).toBeEmpty();
+  await run(page);
+  await expect(page.locator('#error')).toBeEmpty();
+  // Progress's status lines come first.
+  await expect(page.locator('#output')).toHaveText(/archives passed\n$/);
+});
+
+// How many rendered lines each line of `#output` takes
+async function wrappedLines(page: Page) {
+  return page.locator('#output').evaluate(output => {
+    const text = output.textContent ?? '';
+    const node = document.createTreeWalker(output, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    const lines: number[] = [];
+    let start = 0;
+    for (const line of text.split('\n').slice(0, -1)) {
+      // Each line's rectangles, joined across styled spans by their tops
+      const tops = new Set<number>();
+      let offset = 0;
+      node.currentNode = output;
+      for (let n = node.nextNode(); n; n = node.nextNode()) {
+        const len = n.textContent!.length;
+        const from = Math.max(start, offset), to = Math.min(start + line.length, offset + len);
+        if (from < to) {
+          range.setStart(n, from - offset);
+          range.setEnd(n, to - offset);
+          for (const rect of Array.from(range.getClientRects())) tops.add(Math.round(rect.top));
+        }
+        offset += len;
+      }
+      lines.push(tops.size);
+      start += line.length + 1;
+    }
+    return lines;
+  });
+}
+
+test("the console's geometry is the output pane's, so its lines fit", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto('/');
+  await source(page, 'import term\nlet g = term.console.geometry()\necho ("-".repeat g.cols)');
+  await run(page);
+  await expect(page.locator('#error')).toBeEmpty();
+  const wide = (await page.locator('#output').textContent())!.split('\n')[0].length;
+  expect(wide).toBeGreaterThan(40);
+  expect(await wrappedLines(page)).toEqual([1]);
+  // A narrower pane reports fewer columns to the next run
+  await page.setViewportSize({ width: 1300, height: 900 });
+  await run(page);
+  const narrow = (await page.locator('#output').textContent())!.split('\n')[0].length;
+  expect(narrow).toBeLessThan(wide);
+  expect(await wrappedLines(page)).toEqual([1]);
+
+  // The Progress example's lines fit a desktop-sized pane
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await source(page, readFileSync(new URL('../src/examples/libraries/progress.dol', import.meta.url), 'utf8'));
+  await run(page);
+  await expect(page.locator('#error')).toBeEmpty();
+  const lines = await wrappedLines(page);
+  expect(lines.length).toBeGreaterThan(5);
+  expect(lines.every(n => n === 1)).toBe(true);
+});
+
+test('the bundled library modules import from bytecode in Wasm', async ({ page }) => {
+  const text = readFileSync(new URL('./library.dol', import.meta.url), 'utf8');
+  await source(page, text);
+  await expect(page.locator('#problems')).toHaveAttribute('data-checked');
+  await expect(page.locator('#problems')).toBeEmpty();
+  const tip = await hoverAt(page, text.indexOf('args.parse') + 'args.'.length + 1);
+  await expect(tip.locator('pre').first()).toHaveText(/^# module args\s+def parse/);
+  await expect(tip).toContainText('Parses the arguments of one command.');
+  await run(page);
+  await expect(page.locator('#error')).toBeEmpty();
+  await expect(page.locator('#output')).toHaveText('library passed\n');
+});
+
 test('type errors are underlined and listed', async ({ page }) => {
   await source(page, '# é 😀\nlet x @ Int = "a"\necho $x');
   await expect(page.locator('#problems')).toHaveAttribute('data-checked');
@@ -704,6 +792,19 @@ test('a summary says how each run ended', async ({ page }) => {
   await source(page, 'throw std.RuntimeError "oops"');
   await run(page);
   await expect(page.locator('#run-summary')).toHaveText(/^Raised an error after /);
+  // `exit` ends a run with its status rather than an error
+  await source(page, 'echo before\nexit()\necho after');
+  await run(page);
+  await expect(page.locator('#run-summary')).toHaveText(/^Exited with status 0 after /);
+  await expect(page.locator('#status')).toHaveText('Finished');
+  await expect(page.locator('#error')).toBeEmpty();
+  await expect(page.locator('#output')).toHaveText('before\n');
+  await source(page, 'exit 2');
+  await run(page);
+  await expect(page.locator('#run-summary')).toHaveText(/^Exited with status 2 after /);
+  await expect(page.locator('#run-summary')).toHaveClass('raised');
+  await expect(page.locator('#status')).toHaveText('Failed');
+  await expect(page.locator('#error')).toBeEmpty();
   await source(page, 'import time\ntime.sleep 1000');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.locator('#run-summary')).toBeEmpty();
@@ -869,11 +970,12 @@ test('Help lists the shortcuts and the bundled modules, linked and summarized', 
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('.shortcuts dt').first()).toHaveText(/^(Ctrl|⌘)\+Enter$/);
   const modules = dialog.locator('.modules li');
-  await expect(modules).toHaveCount(20);
+  await expect(modules).toHaveCount(34);
   await expect(dialog.getByRole('link', { name: 'base64' })).toHaveAttribute('href', '../api/base64/');
   await expect(modules.filter({ hasText: 'base64' }).locator('.module-summary'))
     .toHaveText('Base64 encoding and decoding (RFC 4648).');
-  await expect(modules.filter({ hasText: 'test' }).locator('.module-summary')).toContainText('Only its assertions are available here.');
+  await expect(modules.filter({ has: page.getByRole('link', { name: 'proc', exact: true }) }).locator('.module-summary'))
+    .toContainText('Programs can’t be run.');
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
 });

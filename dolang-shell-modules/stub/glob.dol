@@ -15,9 +15,12 @@ pub class Glob
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import glob:
+  # #>   - Glob
   # let png = Glob "**/*.png"
   # let tree = Glob "src/**/mod.rs"
+  # echo $png $tree
   # ```
   pub def (init)
     self
@@ -30,7 +33,11 @@ pub class Glob
   #
   # ## Example
   #
-  # ```
+  # ```playground
+  # #> import glob:
+  # #>   - Glob
+  # #> import test:
+  # #>   - assert
   # let png = Glob "**/*.png"
   # assert (png.matches "assets/logo.png")
   # assert (!(png.matches "assets/logo.jpg"))

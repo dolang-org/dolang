@@ -1,9 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
-    io,
-    pin::Pin,
     rc::Rc,
-    task::{Context as TaskContext, Poll},
     time::Duration,
 };
 
@@ -21,16 +18,20 @@ use dolang::runtime::{
     vm::Register,
     with_instance, with_slots,
 };
-use dolang_ext_shell::with_terminal;
-use indicatif as ix;
-use ix::MultiProgress;
-use tokio::io::AsyncWrite;
 
 use crate::{
     global::Global,
-    plain,
-    style::{self, Attr, AttrKeys, Color, ColorKeys, DEFAULT_ICON, Mode, Style, StyleKeys, Units},
+    plain::{self, PlainBar},
+    style::{self, Attr, AttrKeys, Color, ColorKeys, DEFAULT_ICON, Style, StyleKeys, Units},
 };
+
+// The browser has no terminal for indicatif, so there stand-ins replace
+// interactive scopes and every scope is plain.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod interactive;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[path = "progress/web.rs"]
+mod interactive;
 
 // --- Strand-local state ---
 
@@ -44,41 +45,8 @@ pub(crate) struct ProgressLocal {
 /// (indicatif `MultiProgress`) or plain (non-terminal, plain-text lines).
 #[derive(Clone)]
 enum SharedState {
-    Interactive(Rc<RefCell<ProgressState>>),
+    Interactive(Rc<interactive::Scope>),
     Plain(Rc<plain::PlainConfig>),
-}
-
-struct Widget {
-    id: u64,
-    depth: u16,
-    bar: ix::ProgressBar,
-    mode: Mode,
-    units: Option<Units>,
-}
-
-struct ProgressState {
-    multi: Option<MultiProgress>,
-    style: Style,
-    /// Whether ANSI styling should be embedded in the `status` field's own
-    /// hand-rendered text (see `style::write_status_text`) — computed once
-    /// for the scope, mirroring `PlainInfo::ansi`, rather than re-queried on
-    /// every restyle, since none of the restyle call sites below have a
-    /// `Strand` handy.
-    ansi: bool,
-    widgets: Vec<Widget>,
-    next_id: u64,
-}
-
-impl ProgressState {
-    fn alloc_id(&mut self) -> u64 {
-        let id = self.next_id;
-        self.next_id += 1;
-        id
-    }
-
-    fn find_widget_idx(&self, id: u64) -> Option<usize> {
-        self.widgets.iter().position(|w| w.id == id)
-    }
 }
 
 impl<'v> Local<'v> for ProgressLocal {
@@ -96,174 +64,6 @@ impl<'v> Local<'v> for ProgressLocal {
             parent_id: Cell::new(self.parent_id.get()),
             state: RefCell::new(self.state.borrow().clone()),
         }
-    }
-}
-
-// --- Leaf detection ---
-
-fn is_leaf(widgets: &[Widget], idx: usize) -> bool {
-    widgets
-        .get(idx + 1)
-        .map(|w| w.depth <= widgets[idx].depth)
-        .unwrap_or(true)
-}
-
-// --- Depth map operations ---
-
-/// Find the insertion index in the widget list for a new child of `parent_id`.
-fn find_insert_index(widgets: &[Widget], parent_id: u64) -> usize {
-    let parent_idx = widgets
-        .iter()
-        .position(|w| w.id == parent_id)
-        .expect("parent not in widget list");
-    let parent_depth = widgets[parent_idx].depth;
-    let mut idx = parent_idx + 1;
-    while idx < widgets.len() && widgets[idx].depth > parent_depth {
-        idx += 1;
-    }
-    idx
-}
-
-/// Insert a new progress bar into the MultiProgress at the correct position.
-/// If the parent was a leaf spinner, hides its spinner animation.
-fn do_insert_bar(
-    state: &mut ProgressState,
-    multi: &MultiProgress,
-    parent_id: u64,
-    depth: u16,
-    pb: ix::ProgressBar,
-    mode: Mode,
-    units: Option<Units>,
-) -> (ix::ProgressBar, u64) {
-    let id = state.alloc_id();
-    let insert_idx = find_insert_index(&state.widgets, parent_id);
-
-    // Check if parent was a leaf before insertion
-    let parent_idx = state
-        .widgets
-        .iter()
-        .position(|w| w.id == parent_id)
-        .unwrap();
-    let parent_was_leaf = is_leaf(&state.widgets, parent_idx);
-
-    let multi_pos = insert_idx - 1;
-    let pb = multi.insert(multi_pos, pb);
-    state.widgets.insert(
-        insert_idx,
-        Widget {
-            id,
-            depth: depth + 1,
-            bar: pb.clone(),
-            mode,
-            units,
-        },
-    );
-
-    // If parent was a leaf spinner, it's now non-leaf — hide its spinner
-    if parent_was_leaf && state.widgets[parent_idx].mode == Mode::Spinner {
-        let pw = &state.widgets[parent_idx];
-        style::apply_spinner_style(
-            &pw.bar,
-            &state.style,
-            pw.depth - 1,
-            pw.units,
-            false,
-            state.ansi,
-        );
-    }
-
-    (pb, id)
-}
-
-/// Remove a widget and all its transitive descendants from the widget list
-/// and MultiProgress display. If the parent becomes a leaf spinner, restores
-/// its spinner animation.
-fn do_remove(state: &mut ProgressState, multi: &MultiProgress, widget_id: u64) {
-    if let Some(idx) = state.widgets.iter().position(|w| w.id == widget_id) {
-        let widget_depth = state.widgets[idx].depth;
-
-        // Find parent (widget with depth < widget_depth, scanning backward)
-        let parent_idx = (0..idx)
-            .rev()
-            .find(|&i| state.widgets[i].depth < widget_depth);
-
-        multi.remove(&state.widgets[idx].bar);
-        state.widgets.remove(idx);
-        // Remove transitive descendants (entries immediately following with depth > widget_depth)
-        while idx < state.widgets.len() && state.widgets[idx].depth > widget_depth {
-            multi.remove(&state.widgets[idx].bar);
-            state.widgets.remove(idx);
-        }
-
-        // If parent became a leaf spinner, restore its spinner
-        if let Some(pi) = parent_idx
-            && is_leaf(&state.widgets, pi)
-            && state.widgets[pi].mode == Mode::Spinner
-        {
-            let pw = &state.widgets[pi];
-            style::apply_spinner_style(
-                &pw.bar,
-                &state.style,
-                pw.depth - 1,
-                pw.units,
-                true,
-                state.ansi,
-            );
-        }
-    }
-}
-
-// --- MultiProgressWriter ---
-
-struct MultiProgressWriter {
-    multi: MultiProgress,
-    buf: Vec<u8>,
-}
-
-impl MultiProgressWriter {
-    fn new(multi: MultiProgress) -> Self {
-        Self {
-            multi,
-            buf: Vec::new(),
-        }
-    }
-
-    fn flush_lines(&mut self) -> io::Result<()> {
-        while let Some(pos) = self.buf.iter().position(|&b| b == b'\n') {
-            let line = String::from_utf8_lossy(&self.buf[..pos]).into_owned();
-            self.buf.drain(..=pos);
-            self.multi.println(&line).map_err(io::Error::other)?;
-        }
-        Ok(())
-    }
-}
-
-impl AsyncWrite for MultiProgressWriter {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        _cx: &mut TaskContext<'_>,
-        buf: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        self.buf.extend_from_slice(buf);
-        if let Err(e) = self.flush_lines() {
-            return Poll::Ready(Err(e));
-        }
-        Poll::Ready(Ok(buf.len()))
-    }
-
-    fn poll_flush(mut self: Pin<&mut Self>, _cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
-        if !self.buf.is_empty() {
-            let line = String::from_utf8_lossy(&self.buf).into_owned();
-            self.buf.clear();
-            if let Err(e) = self.multi.println(&line) {
-                return Poll::Ready(Err(io::Error::other(e)));
-            }
-        }
-        Poll::Ready(Ok(()))
-    }
-
-    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
-        self.poll_flush(cx)
     }
 }
 
@@ -349,147 +149,163 @@ fn parse_duration_secs<'v, 's>(
     }
 }
 
-/// Get the multi from shared state, returning an error if the progress context
-/// has been closed (e.g. background strand outlived progress.with).
-fn get_multi<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    state: &RefCell<ProgressState>,
-) -> Result<'v, 's, MultiProgress> {
-    state
-        .borrow()
-        .multi
-        .clone()
-        .ok_or_else(|| Error::state_error(strand, "progress context closed"))
-}
-
 /// Whether the strand is inside a `progress.with` scope that is still open. A
 /// background strand can inherit the state of a scope that has since closed.
 fn context_active<'v>(strand: &Strand<'v, '_>, global: State<'v, Global<'v>>) -> bool {
     match &*global.local.get(strand).state.borrow() {
         None => false,
-        Some(SharedState::Interactive(state)) => state.borrow().multi.is_some(),
+        Some(SharedState::Interactive(scope)) => scope.is_open(),
         Some(SharedState::Plain(_)) => global.plain_active.get(),
     }
 }
+
+/// How often an interactive indicator redraws by default.
+const DEFAULT_TICK: Duration = Duration::from_millis(80);
 
 struct ShowOptions {
     total: Option<u64>,
     message: Option<String>,
     icon: String,
     units: Option<Units>,
-    tick: Duration,
 }
 
-struct MultiState {
-    multi: MultiProgress,
-    state_rc: Rc<RefCell<ProgressState>>,
-    widget_id: u64,
-    prev_depth: u16,
-    prev_parent_id: u64,
+/// An indicator's progress and labels.
+#[derive(Clone)]
+enum IndicatorBar {
+    /// Outside a scope, or in a plain one
+    Plain(PlainBar),
+    Interactive(interactive::Bar),
 }
 
+impl IndicatorBar {
+    fn prefix(&self) -> String {
+        match self {
+            Self::Plain(bar) => bar.prefix(),
+            Self::Interactive(bar) => bar.prefix(),
+        }
+    }
+
+    fn set_prefix(&self, prefix: String) {
+        match self {
+            Self::Plain(bar) => bar.set_prefix(prefix),
+            Self::Interactive(bar) => bar.set_prefix(prefix),
+        }
+    }
+
+    fn message(&self) -> String {
+        match self {
+            Self::Plain(bar) => bar.message(),
+            Self::Interactive(bar) => bar.message(),
+        }
+    }
+
+    fn set_message(&self, message: String) {
+        match self {
+            Self::Plain(bar) => bar.set_message(message),
+            Self::Interactive(bar) => bar.set_message(message),
+        }
+    }
+
+    fn length(&self) -> Option<u64> {
+        match self {
+            Self::Plain(bar) => bar.length(),
+            Self::Interactive(bar) => bar.length(),
+        }
+    }
+
+    fn set_total(&self, total: Option<u64>) {
+        match self {
+            Self::Plain(bar) => bar.set_length(total),
+            Self::Interactive(bar) => bar.set_total(total),
+        }
+    }
+
+    fn position(&self) -> u64 {
+        match self {
+            Self::Plain(bar) => bar.position(),
+            Self::Interactive(bar) => bar.position(),
+        }
+    }
+
+    fn set_position(&self, pos: u64, first: bool) {
+        match self {
+            Self::Plain(bar) => bar.set_position(pos),
+            Self::Interactive(bar) => bar.set_position(pos, first),
+        }
+    }
+
+    fn inc(&self, n: u64) {
+        match self {
+            Self::Plain(bar) => bar.inc(n),
+            Self::Interactive(bar) => bar.inc(n),
+        }
+    }
+
+    fn dec(&self, n: u64) {
+        match self {
+            Self::Plain(bar) => bar.dec(n),
+            Self::Interactive(bar) => bar.dec(n),
+        }
+    }
+}
+
+/// How to take down an indicator when its block ends.
 enum ShowKind {
     None,
-    Interactive(MultiState),
+    Interactive {
+        bar: interactive::Bar,
+        prev_depth: u16,
+        prev_parent_id: u64,
+    },
     Plain {
+        bar: PlainBar,
         prev_depth: u16,
         prev_parent_id: u64,
         info: Rc<plain::PlainInfo>,
     },
 }
 
-struct ActiveIndicator {
-    bar: ix::ProgressBar,
-    kind: ShowKind,
-}
-
 async fn install_indicator<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, Global<'v>>,
     options: ShowOptions,
+    tick: Duration,
     mut slot: Slot<'v, '_>,
-) -> Result<'v, 's, ActiveIndicator> {
-    let mode = if options.total.is_some() {
-        Mode::Bar
-    } else {
-        Mode::Spinner
-    };
+) -> Result<'v, 's, ShowKind> {
     let local = global.local.get(strand);
     let shared_state = local.state.borrow().clone();
+    let depth = local.depth.get();
+    let parent_id = local.parent_id.get();
 
-    let (pb, kind) = match shared_state {
+    let (bar, kind) = match shared_state {
         None => {
-            let pb = ix::ProgressBar::hidden();
-            if let Some(n) = options.total {
-                pb.set_length(n);
+            let bar = PlainBar::new(options.total);
+            bar.set_prefix(options.icon);
+            if let Some(message) = options.message {
+                bar.set_message(message);
             }
-            (pb, ShowKind::None)
+            (IndicatorBar::Plain(bar), ShowKind::None)
         }
-        Some(SharedState::Interactive(state_rc)) => {
-            let multi = get_multi(strand, &state_rc)?;
+        Some(SharedState::Interactive(scope)) => {
+            let bar = scope.show(strand, depth, parent_id, &options, tick)?;
             let local = global.local.get(strand);
-            let depth = local.depth.get();
-            let parent_id = local.parent_id.get();
-
-            let pb_init = match options.total {
-                Some(n) => ix::ProgressBar::new(n),
-                None => ix::ProgressBar::new_spinner(),
-            };
-
-            let (pb, widget_id) = {
-                let mut state = state_rc.borrow_mut();
-                let (pb, widget_id) = do_insert_bar(
-                    &mut state,
-                    &multi,
-                    parent_id,
-                    depth,
-                    pb_init,
-                    mode,
-                    options.units,
-                );
-
-                match mode {
-                    Mode::Bar => {
-                        style::apply_bar_style(&pb, &state.style, depth, options.units, state.ansi);
-                    }
-                    Mode::Spinner => {
-                        style::apply_spinner_style(
-                            &pb,
-                            &state.style,
-                            depth,
-                            options.units,
-                            true,
-                            state.ansi,
-                        );
-                    }
-                }
-                drop(state);
-                (pb, widget_id)
-            };
-
             local.depth.set(depth + 1);
-            local.parent_id.set(widget_id);
-
+            local.parent_id.set(bar.id());
             (
-                pb,
-                ShowKind::Interactive(MultiState {
-                    multi,
-                    state_rc,
-                    widget_id,
+                IndicatorBar::Interactive(bar.clone()),
+                ShowKind::Interactive {
+                    bar,
                     prev_depth: depth,
                     prev_parent_id: parent_id,
-                }),
+                },
             )
         }
         Some(SharedState::Plain(config)) => {
-            let pb = ix::ProgressBar::hidden();
-            if let Some(n) = options.total {
-                pb.set_length(n);
+            let bar = PlainBar::new(options.total);
+            bar.set_prefix(options.icon);
+            if let Some(message) = options.message {
+                bar.set_message(message);
             }
-
-            let local = global.local.get(strand);
-            let depth = local.depth.get();
-            let parent_id = local.parent_id.get();
             let info = Rc::new(plain::PlainInfo::new(
                 depth,
                 options.units,
@@ -498,12 +314,14 @@ async fn install_indicator<'v, 's>(
                 parent_id,
             ));
 
+            let local = global.local.get(strand);
             local.depth.set(depth + 1);
             local.parent_id.set(info.id());
 
             (
-                pb,
+                IndicatorBar::Plain(bar.clone()),
                 ShowKind::Plain {
+                    bar,
                     prev_depth: depth,
                     prev_parent_id: parent_id,
                     info,
@@ -512,29 +330,13 @@ async fn install_indicator<'v, 's>(
         }
     };
 
-    pb.set_prefix(options.icon);
-    pb.enable_steady_tick(options.tick);
-    if let Some(message) = options.message {
-        pb.set_message(message);
-    }
-
-    let plain_info = match &kind {
-        ShowKind::Plain { info, .. } => Some(info.clone()),
-        _ => None,
-    };
     let annex = IndicatorAnnex {
         global,
-        bar: pb.clone(),
-        state_rc: match &kind {
-            ShowKind::Interactive(ms) => Some(ms.state_rc.clone()),
+        bar,
+        plain: match &kind {
+            ShowKind::Plain { info, .. } => Some(info.clone()),
             _ => None,
         },
-        widget_id: match &kind {
-            ShowKind::Interactive(ms) => ms.widget_id,
-            _ => 0,
-        },
-        plain: plain_info,
-        tick: options.tick,
         closed: Cell::new(false),
         progressed: Cell::new(false),
     };
@@ -543,40 +345,40 @@ async fn install_indicator<'v, 's>(
         .indicator
         .create_with_annex(strand, Indicator, annex, &mut slot);
 
-    if let ShowKind::Plain { info, .. } = &kind
-        && let Some(line) = plain::maybe_format(&pb, info, true, plain::LineEvent::Start)
+    if let ShowKind::Plain { bar, info, .. } = &kind
+        && let Some(line) = plain::maybe_format(bar, info, true, plain::LineEvent::Start)
     {
         write_plain_line(strand, global, info, &line).await?;
     }
 
-    Ok(ActiveIndicator { bar: pb, kind })
+    Ok(kind)
 }
 
 async fn finish_indicator<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, Global<'v>>,
-    active: ActiveIndicator,
+    active: ShowKind,
     slot: &Value<'v>,
 ) -> Result<'v, 's, ()> {
     with_instance!(strand, global.types.indicator.cast(slot).unwrap(), |inst| {
         inst.annex().closed.set(true);
     });
 
-    match active.kind {
+    match active {
         ShowKind::None => Ok(()),
-        ShowKind::Interactive(ms) => {
+        ShowKind::Interactive {
+            bar,
+            prev_depth,
+            prev_parent_id,
+        } => {
             let local = global.local.get(strand);
-            local.depth.set(ms.prev_depth);
-            local.parent_id.set(ms.prev_parent_id);
-
-            if !active.bar.is_finished() {
-                active.bar.finish_and_clear();
-            }
-            let mut state = ms.state_rc.borrow_mut();
-            do_remove(&mut state, &ms.multi, ms.widget_id);
+            local.depth.set(prev_depth);
+            local.parent_id.set(prev_parent_id);
+            bar.finish();
             Ok(())
         }
         ShowKind::Plain {
+            bar,
             prev_depth,
             prev_parent_id,
             info,
@@ -585,7 +387,7 @@ async fn finish_indicator<'v, 's>(
             local.depth.set(prev_depth);
             local.parent_id.set(prev_parent_id);
 
-            match plain::maybe_format(&active.bar, &info, true, plain::LineEvent::End) {
+            match plain::maybe_format(&bar, &info, true, plain::LineEvent::End) {
                 Some(line) => write_plain_line(strand, global, &info, &line).await,
                 None => Ok(()),
             }
@@ -795,82 +597,57 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
                 None => Style::default_for_cols(dolang_ext_shell::stderr_cols(strand)),
             };
 
-            // If stderr is not a terminal, use the plain (non-interactive)
-            // rendering path instead of indicatif's MultiProgress.
-            if !dolang_ext_shell::stderr_is_tty(strand) {
-                if global.plain_active.replace(true) {
-                    return Err(Error::state_error(
-                        strand,
-                        "progress context already active",
-                    ));
-                }
-                let line_ending = dolang_ext_term::terminal_line_ending(strand)?;
-                let ansi = dolang_ext_term::ansi_enabled(strand);
-                {
-                    let mut output = global.output.borrow_mut();
-                    dolang_ext_term::terminal_output(strand, &mut *output);
-                }
-                let config = plain::PlainConfig::new(style, interval, line_ending, ansi);
-
+            if let Some(scope) = interactive::Scope::open(strand, &style) {
                 let local = global.local.get(strand);
                 let prev_depth = local.depth.replace(0);
                 let prev_parent_id = local.parent_id.replace(0);
                 let prev_state = local
                     .state
-                    .replace(Some(SharedState::Plain(Rc::new(config))));
+                    .replace(Some(SharedState::Interactive(scope.clone())));
 
-                let result = call!(strand, &func, &mut out);
+                let result = scope
+                    .run(strand, async |strand| call!(strand, &func, &mut out))
+                    .await;
 
+                // Restore previous local state
                 let local = global.local.get(strand);
                 local.depth.replace(prev_depth);
                 local.parent_id.replace(prev_parent_id);
                 local.state.replace(prev_state);
-                strand.store(&mut *global.output.borrow_mut(), Singleton::Null);
-                global.plain_active.set(false);
 
                 return result;
             }
 
-            let multi = MultiProgress::new();
+            // Otherwise print plain (non-interactive) status lines.
+            if global.plain_active.replace(true) {
+                return Err(Error::state_error(
+                    strand,
+                    "progress context already active",
+                ));
+            }
+            let line_ending = dolang_ext_term::terminal_line_ending(strand)?;
             let ansi = dolang_ext_term::ansi_enabled(strand);
-            let state_rc = Rc::new(RefCell::new(ProgressState {
-                multi: Some(multi.clone()),
-                style,
-                ansi,
-                widgets: vec![Widget {
-                    id: 0,
-                    depth: 0,
-                    bar: ix::ProgressBar::hidden(),
-                    mode: Mode::Bar,
-                    units: None,
-                }],
-                next_id: 1,
-            }));
+            {
+                let mut output = global.output.borrow_mut();
+                dolang_ext_term::terminal_output(strand, &mut *output);
+            }
+            let config = plain::PlainConfig::new(style, interval, line_ending, ansi);
 
             let local = global.local.get(strand);
             let prev_depth = local.depth.replace(0);
             let prev_parent_id = local.parent_id.replace(0);
             let prev_state = local
                 .state
-                .replace(Some(SharedState::Interactive(state_rc.clone())));
+                .replace(Some(SharedState::Plain(Rc::new(config))));
 
-            let writer: Pin<Box<dyn AsyncWrite>> =
-                Box::pin(MultiProgressWriter::new(multi.clone()));
-            let result = with_terminal(strand, writer, async |strand| {
-                let res = call!(strand, &func, &mut out);
-                let _ = multi.clear();
-                res
-            })
-            .await;
+            let result = call!(strand, &func, &mut out);
 
-            // Invalidate shared state so background strands see the closure
-            state_rc.borrow_mut().multi = None;
-
-            // Restore previous local state
             let local = global.local.get(strand);
             local.depth.replace(prev_depth);
             local.parent_id.replace(prev_parent_id);
             local.state.replace(prev_state);
+            strand.store(&mut *global.output.borrow_mut(), Singleton::Null);
+            global.plain_active.set(false);
 
             result
         })
@@ -892,15 +669,10 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
                 message: parse_message(strand, msg_val.as_deref())?,
                 icon: parse_icon(strand, icon_val.as_deref())?,
                 units: parse_units(strand, units_val.as_deref(), global)?,
-                tick: parse_duration_secs(
-                    strand,
-                    "tick",
-                    tick_ms.as_deref(),
-                    Duration::from_secs_f64(0.08),
-                )?,
             };
+            let tick = parse_duration_secs(strand, "tick", tick_ms.as_deref(), DEFAULT_TICK)?;
             let active =
-                install_indicator(strand, global, options, Slot::reborrow(&mut slot)).await?;
+                install_indicator(strand, global, options, tick, Slot::reborrow(&mut slot)).await?;
             let res = call!(strand, &func, &slot, &mut out);
             res.and(finish_indicator(strand, global, active, &slot).await)
         })
@@ -932,11 +704,15 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
                     message: overall_message.clone(),
                     icon: default_icon.clone(),
                     units: None,
-                    tick: Duration::from_secs_f64(0.08),
                 };
-                let active =
-                    install_indicator(strand, global, options, Slot::reborrow(&mut indicator))
-                        .await?;
+                let active = install_indicator(
+                    strand,
+                    global,
+                    options,
+                    DEFAULT_TICK,
+                    Slot::reborrow(&mut indicator),
+                )
+                .await?;
 
                 let res = async {
                     strand.new_array(&mut out);
@@ -984,15 +760,8 @@ pub(crate) struct Indicator;
 
 pub(crate) struct IndicatorAnnex<'v> {
     global: State<'v, Global<'v>>,
-    bar: ix::ProgressBar,
-    state_rc: Option<Rc<RefCell<ProgressState>>>,
-    widget_id: u64,
+    bar: IndicatorBar,
     plain: Option<Rc<plain::PlainInfo>>,
-    /// Steady-tick interval this indicator's bar was installed with, so
-    /// [`set_position`](IndicatorAnnex::set_position) can put the ticker
-    /// back after re-baselining. Zero means none was installed, which
-    /// `enable_steady_tick` treats as a no-op.
-    tick: Duration,
     closed: Cell<bool>,
     /// Whether this indicator has been given any progress yet — see
     /// [`set_position`](IndicatorAnnex::set_position).
@@ -1003,38 +772,13 @@ impl IndicatorAnnex<'_> {
     /// Moves the indicator to an absolute position.
     ///
     /// The first position an indicator is given is where it *starts*, not
-    /// ground it just covered: a resumed download that opens at 5 MB did
-    /// not transfer those 5 MB in the millisecond since its bar appeared.
-    /// indicatif cannot tell the two apart — every forward jump goes into
-    /// its throughput estimator as `delta_steps / delta_t`, and against a
-    /// `delta_t` of microseconds that reads as an enormous rate, which then
-    /// decays away over the following seconds instead of being simply
-    /// absent. Re-baselining the estimator here drops the jump while
-    /// leaving the position, elapsed time, and total alone.
-    ///
-    /// Taking the steady ticker down around the reset is what makes it
-    /// stick. `set_position` only stores the position — the estimator is
-    /// fed from a tick, and `ProgressBar::tick` is ignored outright while a
-    /// steady ticker is installed. So the jump would be recorded by the
-    /// ticker thread on its own schedule, *after* the reset here and
-    /// against a stale baseline, which is the artifact all over again.
-    /// With the ticker off, the explicit tick records it now, the reset
-    /// discards that sample, and the estimator's reference point is left at
-    /// `pos` for the ticker to resume from.
-    ///
-    /// Later position changes are recorded normally: by then the indicator
-    /// has a history, and a caller driving one with absolute positions
-    /// rather than `delta` is reporting real progress.
+    /// ground it just covered, so it isn't counted toward the throughput
+    /// estimate.
     fn set_position(&self, pos: u64) {
-        self.bar.set_position(pos);
-        if !self.progressed.replace(true) {
-            self.bar.disable_steady_tick();
-            self.bar.tick();
-            self.bar.reset_eta();
-            self.bar.enable_steady_tick(self.tick);
-            if let Some(info) = &self.plain {
-                info.reset_rate();
-            }
+        let first = !self.progressed.replace(true);
+        self.bar.set_position(pos, first);
+        if first && let Some(info) = &self.plain {
+            info.reset_rate();
         }
     }
 
@@ -1057,11 +801,11 @@ impl IndicatorAnnex<'_> {
 async fn maybe_emit_plain<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, Global<'v>>,
-    bar: &ix::ProgressBar,
+    bar: &IndicatorBar,
     plain_info: &Option<Rc<plain::PlainInfo>>,
     force: bool,
 ) -> Result<'v, 's, ()> {
-    let Some(info) = plain_info else {
+    let (Some(info), IndicatorBar::Plain(bar)) = (plain_info, bar) else {
         return Ok(());
     };
     // Skip a routine (non-forced) update that just completed the bar — the
@@ -1171,47 +915,13 @@ impl<'v> Object<'v> for Indicator {
                     this.annex().bar.set_message(msg);
                 }
                 if let Some(v) = total {
-                    let annex = this.annex();
-                    if v.is_nil() {
-                        // Switch to spinner mode
-                        annex.bar.unset_length();
-                        if let Some(state_rc) = &annex.state_rc {
-                            let mut state = state_rc.borrow_mut();
-                            if let Some(idx) = state.find_widget_idx(annex.widget_id)
-                                && state.widgets[idx].mode != Mode::Spinner
-                            {
-                                state.widgets[idx].mode = Mode::Spinner;
-                                let leaf = is_leaf(&state.widgets, idx);
-                                let w = &state.widgets[idx];
-                                style::apply_spinner_style(
-                                    &w.bar,
-                                    &state.style,
-                                    w.depth - 1,
-                                    w.units,
-                                    leaf,
-                                    state.ansi,
-                                );
-                            }
-                        }
+                    // `nil` makes the indicator a spinner
+                    let total = if v.is_nil() {
+                        None
                     } else {
-                        annex.bar.set_length(v.to_u64(strand)?);
-                        if let Some(state_rc) = &annex.state_rc {
-                            let mut state = state_rc.borrow_mut();
-                            if let Some(idx) = state.find_widget_idx(annex.widget_id)
-                                && state.widgets[idx].mode != Mode::Bar
-                            {
-                                state.widgets[idx].mode = Mode::Bar;
-                                let w = &state.widgets[idx];
-                                style::apply_bar_style(
-                                    &w.bar,
-                                    &state.style,
-                                    w.depth - 1,
-                                    w.units,
-                                    state.ansi,
-                                );
-                            }
-                        }
-                    }
+                        Some(v.to_u64(strand)?)
+                    };
+                    this.annex().bar.set_total(total);
                 }
                 if let Some(v) = position {
                     let pos = v.to_u64(strand)?;
@@ -1226,32 +936,8 @@ impl<'v> Object<'v> for Indicator {
                 if let Some(v) = units {
                     let units = parse_units(strand, Some(&v), this.annex().global)?;
                     let annex = this.annex();
-                    if let Some(state_rc) = &annex.state_rc {
-                        let mut state = state_rc.borrow_mut();
-                        if let Some(idx) = state.find_widget_idx(annex.widget_id) {
-                            let leaf = is_leaf(&state.widgets, idx);
-                            let style = state.style.clone();
-                            let ansi = state.ansi;
-                            let widget = &mut state.widgets[idx];
-                            widget.units = units;
-                            match widget.mode {
-                                Mode::Bar => style::apply_bar_style(
-                                    &widget.bar,
-                                    &style,
-                                    widget.depth - 1,
-                                    units,
-                                    ansi,
-                                ),
-                                Mode::Spinner => style::apply_spinner_style(
-                                    &widget.bar,
-                                    &style,
-                                    widget.depth - 1,
-                                    units,
-                                    leaf,
-                                    ansi,
-                                ),
-                            }
-                        }
+                    if let IndicatorBar::Interactive(bar) = &annex.bar {
+                        bar.set_units(units);
                     }
                     if let Some(info) = &annex.plain {
                         info.set_units(units);

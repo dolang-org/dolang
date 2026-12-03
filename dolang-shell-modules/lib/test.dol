@@ -5,7 +5,7 @@
 
 @check strict
 
-import _shell compile inspect json load progress shell strand term
+import compile inspect json load progress shell strand term
   fs:
     - Path
   time:

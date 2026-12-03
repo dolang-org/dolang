@@ -18,10 +18,6 @@ default = []
 debug = ["dolang/debug"]
 
 
-[dependencies.linkme]
-workspace = true
-
-
 [dependencies.phf]
 workspace = true
 features = ["macros"]
@@ -64,11 +60,8 @@ workspace = true
 features = [
   "macros",
   "rt",
-  "fs",
-  "process",
   "io-util",
   "sync",
-  "io-std",
   "time",
 ]
 
@@ -108,6 +101,17 @@ workspace = true
 
 
 [dependencies.dolang-ext-term]
+workspace = true
+
+
+# Host stdio, which the browser lacks.
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.tokio]
+workspace = true
+features = ["io-std"]
+
+
+# Extension registration, which the browser does without.
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.linkme]
 workspace = true
 
 

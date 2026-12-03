@@ -4,9 +4,9 @@ use std::collections::HashMap;
 
 use uuid::Uuid;
 
-use crate::{
-    error::Result, extension::ExtensionSet, path, security::SecurityInfo, target::TargetInfo,
-};
+#[cfg(not(web))]
+use crate::error::Result;
+use crate::{extension::ExtensionSet, path, security::SecurityInfo, target::TargetInfo};
 
 /// Snapshot of a VFS target's initial process context.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +44,7 @@ pub(crate) struct Query {
     pub extensions: ExtensionSet,
 }
 
+#[cfg(not(web))]
 impl Query {
     /// Captures the current process context for a direct VFS target.
     pub fn current() -> Result<Self> {
@@ -60,6 +61,7 @@ impl Query {
     }
 }
 
+#[cfg(not(web))]
 pub(crate) fn current_environment() -> impl Iterator<Item = (String, String)> {
     std::env::vars_os().filter_map(|(name, value)| {
         let name = name.into_string().ok()?;
@@ -106,27 +108,36 @@ mod tests {
 }
 
 /// Marker for a regular file retained by a VFS RPC session.
+#[cfg(not(web))]
 #[derive(Debug)]
 pub(crate) struct FileMarker;
 /// Marker for a held file lock retained by a VFS RPC session.
+#[cfg(not(web))]
 #[derive(Debug)]
 pub(crate) struct FileLockMarker;
 /// Marker for a directory enumeration retained by a VFS RPC session.
+#[cfg(not(web))]
 #[derive(Debug)]
 pub(crate) struct ReadDirMarker;
 /// Marker for another VFS retained by a VFS RPC session.
+#[cfg(not(web))]
 #[derive(Debug)]
 pub(crate) struct VfsMarker;
+#[cfg(not(web))]
 #[derive(Debug)]
 pub(crate) struct StdioSendMarker;
+#[cfg(not(web))]
 #[derive(Debug)]
 pub(crate) struct StdioRecvMarker;
 /// Marker for a child process retained by a VFS RPC session.
+#[cfg(not(web))]
 #[derive(Debug)]
 pub(crate) struct ChildMarker;
 /// Marker for a foreign process handle retained by a VFS RPC session.
+#[cfg(not(web))]
 #[derive(Debug)]
 pub(crate) struct ProcessMarker;
 /// Marker for a process-table enumeration retained by a VFS RPC session.
+#[cfg(not(web))]
 #[derive(Debug)]
 pub(crate) struct ProcessEnumMarker;
