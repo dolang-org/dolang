@@ -61,13 +61,13 @@ extern "C" {
     #[wasm_bindgen(method, js_name = addEventListener)]
     fn add_event_listener(this: &AbortSignal, kind: &str, listener: &Function, options: &JsObject);
 
-    pub(crate) type AbortController;
+    type AbortController;
 
     #[wasm_bindgen(constructor)]
-    pub(crate) fn new() -> AbortController;
+    fn new() -> AbortController;
 
     #[wasm_bindgen(method, getter)]
-    pub(crate) fn signal(this: &AbortController) -> AbortSignal;
+    fn signal(this: &AbortController) -> AbortSignal;
 
     #[wasm_bindgen(method)]
     fn abort(this: &AbortController);

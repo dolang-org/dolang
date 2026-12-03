@@ -106,8 +106,9 @@ dodo playground-test
 ```
 
 The task builds production assets and tests the browser UI with Chromium.
-`dodo wasm-test` runs the Rust adapter tests as Wasm in Node via
-`wasm-bindgen-test`, and `dodo wasm-lint` checks the adapter with Clippy.
+Specs without a page, such as `run.spec.ts` and `analysis.spec.ts`, load the
+shipped module in Node to test the adapter and analysis directly.
+`dodo wasm-lint` checks the adapter with Clippy.
 Browser tests serve the same assets at both `/` and `/repo/playground/` to check
 relative worker and Wasm URLs.
 

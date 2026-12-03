@@ -100,7 +100,7 @@ jobs:
 
       # Docs and Wasm lints ride on this leg in PRs, since it is rarely the
       # long pole. Docs Pages runs them, along with the site build and the
-      # Wasm and playground tests, on master pushes.
+      # playground tests, on master pushes.
       - name: Setup Python
         if: github.event_name == 'pull_request' && matrix.target == 'aarch64-macos'
         uses: actions/setup-python@v6

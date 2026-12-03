@@ -1,0 +1,165 @@
+// Runs through the module the playground ships, without a page: how the run
+// adapter treats its host, and what the extensions do in Wasm.
+import { expect, test } from '@playwright/test';
+import type { Host } from '../pkg/dolang_wasm.js';
+import { abortAfter, recordingHost, runSource } from './wasm';
+
+test('echo prints key arguments, one host write per line', async () => {
+  const { result, output } = await runSource('echo status: ready count: 3');
+  expect(result.error).toBeUndefined();
+  expect(output).toBe('status: ready count: 3\n');
+  const host = recordingHost();
+  await runSource('echo one\necho two', host);
+  expect(host.chunks).toEqual(['one\n', 'two\n']);
+  // A source that fails to compile is an error too
+  expect((await runSource('let =')).result.error).toBeDefined();
+});
+
+test('echo awaits the host, keeping output in order', async () => {
+  // The first write settles last
+  const chunks: string[] = [];
+  let delay = 20;
+  const host: Host & { chunks: string[] } = {
+    chunks,
+    write(_stream, data) {
+      const text = new TextDecoder().decode(data);
+      const ms = delay;
+      delay = 0;
+      return new Promise(resolve => setTimeout(() => {
+        chunks.push(text);
+        resolve();
+      }, ms));
+    },
+    geometry: () => undefined,
+  };
+  const { result, output } = await runSource('echo one\necho two', host);
+  expect(result.error).toBeUndefined();
+  expect(output).toBe('one\ntwo\n');
+});
+
+test("a host's rejection is a Do error, which catch catches", async () => {
+  const host: Host & { chunks: string[] } = {
+    chunks: [],
+    write: () => Promise.reject(new Error('host refused')),
+    geometry: () => undefined,
+  };
+  expect((await runSource('echo hi', host)).result.error?.message).toContain('host refused');
+  const { result } = await runSource('try\n  echo hi\n  false\ncatch _\n  true', host);
+  expect(result.result).toBe('true');
+});
+
+test('aborting a run aborts the host call it is waiting on', async () => {
+  let aborted = false;
+  const host: Host & { chunks: string[] } = {
+    chunks: [],
+    write(_stream, _data, signal) {
+      signal.addEventListener('abort', () => aborted = true);
+      return new Promise(() => {});
+    },
+    geometry: () => undefined,
+  };
+  const { result } = await runSource('echo hang', host, abortAfter(50));
+  expect(result.canceled).toBe(true);
+  expect(aborted).toBe(true);
+});
+
+test("the console's geometry is the host's, or none", async () => {
+  const source = 'import term\nlet g = term.console.geometry()\n"$(g.rows)x$(g.cols)"';
+  const host = recordingHost();
+  expect((await runSource(source, host)).result.result).toBe('nilxnil');
+  host.size = { rows: 30, cols: 72 };
+  expect((await runSource(source, host)).result.result).toBe('30x72');
+});
+
+test('standard output and error write through the host, and standard input is unsupported', async () => {
+  const host = recordingHost();
+  const { result } = await runSource(String.raw`shell.stderr.write b"\xe2\x82"
+echo one
+shell.stdout.write "two\n"
+shell.stderr.write b"\xac\n"
+shell.stdin.read()`, host);
+  expect(result.error?.message).toContain('no standard streams');
+  expect(host.chunks).toEqual(['stderr: ', 'one\n', 'stdout: two\n', 'stderr: €\n']);
+});
+
+test('the term console styles output and is the output', async () => {
+  const { result, output } = await runSource(`import term
+let warning = term.text warning bold: true
+echo $warning
+print a b
+term.console.write c b"d\\n"
+[term.console.can_style, term.console.is_tty, term.console.geometry().cols, term.output() == term.console]`);
+  expect(result.error).toBeUndefined();
+  expect(result.result).toBe('[true, false, nil, true]');
+  expect(output).toBe('\x1b[1mwarning\x1b[0m\nabcd\n');
+});
+
+test('an error carries its backtrace, in UTF-16 offsets', async () => {
+  const source = 'def fail x\n  throw std.RuntimeError "bad $x"\necho "é😀" (fail 1)\n';
+  const { error } = (await runSource(source)).result;
+  expect(error?.message).toBe('bad 1');
+  const frames = error?.frames.map(frame => {
+    if (!frame.at || !('from' in frame.at)) throw new Error(`not in the source: ${JSON.stringify(frame)}`);
+    return [frame.receiver, source.slice(frame.at.from, frame.at.to)];
+  });
+  expect(frames).toEqual([['fail', 'throw std.RuntimeError "bad $x"'], ['<main>', 'fail 1']]);
+});
+
+test("http's client refuses the options the browser can't honor", async () => {
+  for (const option of ['unix_socket', 'proxy', 'cookies', 'ca_cert', 'identity', 'password', 'invalid_certs']) {
+    const { error } = (await runSource(`import http\nhttp.Client ${option}: nil`)).result;
+    expect(error?.message, option).toContain(`unsupported operation: \`${option}\` in the browser`);
+  }
+});
+
+test("the test module's assertions", async () => {
+  const { result } = await runSource(`import test
+test.assert_ne 1 2
+test.assert_type $std.Int 1
+test.assert_throws $std.RuntimeError str: "assertion failed: 1 == 2" do
+  test.assert_eq 1 2
+"ok"`);
+  expect(result.error).toBeUndefined();
+  expect(result.result).toBe('ok');
+  const failed = await runSource('import test\ntest.assert_eq 1 2 oops');
+  expect(failed.result.error?.message).toContain('assertion failed: 1 == 2: oops');
+});
+
+test('the time extension sleeps, times out and tells the date', async () => {
+  const { result } = await runSource(`import time
+def check ok message
+  if (!ok)
+    throw std.RuntimeError $message
+let start = time.DateTime.now()
+time.sleep 0.05
+let elapsed = (time.DateTime.now() - start)
+check (elapsed.nanos >= 40000000) "sleep returned after $elapsed"
+check (time.timeout(1, do :done:) == :done:) "timeout did not return the block result"
+let timed_out = try
+  time.timeout 0.01 do
+    time.sleep 10000
+    false
+catch std.TimedOutError: _
+  true
+check $timed_out "timeout did not interrupt sleep"
+check (time.DateTime.from_unix(1).rfc() == "1970-01-01T00:00:01Z") "from_unix"
+check (time.DateTime.now().unix_secs > 1700000000) "DateTime.now"
+check (time.Date.today().year >= 2024) "Date.today"
+check (time.Date.from_ymd(2024, 2, 29).rfc() == "2024-02-29") "Date.from_ymd"
+"time passed"`);
+  expect(result.error).toBeUndefined();
+  expect(result.result).toBe('time passed');
+});
+
+test('json and yaml round-trip, and pipelines run', async () => {
+  for (const module of ['json', 'yaml']) {
+    const { result } = await runSource(`import ${module}\n${module}.decode (${module}.encode [1, 2, 3])`);
+    expect(result.error, module).toBeUndefined();
+    expect(result.result, module).toBe('[1, 2, 3]');
+  }
+  const { result } = await runSource(
+    'import strand:\n  - from\n  - each\n  - collect\npipeline\n  do from [1, 2, 3]\n  do each do |x| (x * 2)\n  do collect()',
+  );
+  expect(result.error).toBeUndefined();
+  expect(result.result).toBe('[2, 4, 6]');
+});

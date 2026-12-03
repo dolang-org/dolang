@@ -245,11 +245,6 @@ def wasm_build spec
         --enable-$feature
       $module -o $module
 
-def wasm_test spec
-  let runner = wasm_tool wasm-bindgen-test-runner
-  env CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: $runner do
-    spec.cargo test -p dolang-wasm -p dolang-vfs --lib
-
 # Vite copies the hover docs from `playground/public/` with the page.
 def playground_build wasm_spec
   native.cargo build --bin dolang
@@ -778,10 +773,6 @@ dodo.rules $
     do |args|
       playground_build (Spec args tuple: WASM_TUPLE profile: "wasm")
       dodo.show python3 -m http.server 8080 -d target/playground/ -b localhost
-
-  "wasm-test":
-    help: run adapter and VFS tests as Wasm in Node
-    do |args| wasm_test (Spec args tuple: WASM_TUPLE profile: "opt")
 
   "playground-test":
     help: build and test the browser playground (requires Playwright Chromium)
