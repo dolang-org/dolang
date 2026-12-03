@@ -954,6 +954,16 @@ test('the results have Output and Problems tabs, and a run shows Output', async 
   await expect(page.getByRole('tab', { name: 'Output' })).toHaveAttribute('aria-selected', 'true');
 });
 
+test("the results header matches the editor's, whichever tab's actions it shows", async ({ page }) => {
+  await source(page, 'echo hi');
+  const height = async (selector: string) => (await page.locator(selector).boundingBox())!.height;
+  const editor = await height('section[aria-label="Source"] .panel-title');
+  for (const name of [/Problems/, 'Output', 'Files']) {
+    await page.getByRole('tab', { name }).click();
+    expect(await height('#execution .panel-title'), String(name)).toBe(editor);
+  }
+});
+
 test('a problem card shows its lines, labels and fixes', async ({ page }) => {
   await source(page, 'let name = "é"\necho name $name');
   await page.getByRole('tab', { name: /Problems/ }).click();

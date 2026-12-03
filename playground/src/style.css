@@ -34,11 +34,11 @@ button:disabled { opacity: .4; cursor: default; }
 .resizing { cursor: col-resize; user-select: none; }
 .workspace.editor-only { grid-template-columns: minmax(0, 1fr); }
 .editor-only > .divider, .editor-only > #execution { display: none; }
-.panel-title { display: flex; align-items: center; gap: .5em; padding: .7rem 1rem; color: #b0b7cf; background: #252938; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: .85rem; line-height: 1.5; }
+.panel-title { display: flex; align-items: center; gap: .5em; padding: .7rem 1rem; color: #b0b7cf; background: #252938; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: .85rem; line-height: 1.275rem; }
 #snapshot { font: 12px system-ui, sans-serif; align-self: center; }
 .panel-actions[hidden] { display: none; }
 .tabs { display: flex; gap: .2rem; margin: -.7rem 0; align-self: stretch; }
-.panel-title .tabs button { font: 500 .9rem system-ui, sans-serif; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: #8d97ae; padding: .7rem .6rem; }
+.panel-title .tabs button { font: 500 .9rem system-ui, sans-serif; line-height: inherit; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: #8d97ae; padding: .7rem .6rem calc(.7rem - 2px); }
 .panel-title .tabs button:hover { background: none; color: #e6e8f0; }
 .panel-title .tabs button[aria-selected=true] { color: #e6e8f0; border-bottom-color: #7185e7; }
 .tabs .count { margin-left: .45em; padding: 0 .45em; border-radius: 1em; background: #39415d; font-size: .75rem; }
@@ -105,7 +105,7 @@ button:disabled { opacity: .4; cursor: default; }
 .cm-tooltip-lint { font: 13px/1.5 system-ui, sans-serif; max-width: min(48rem, calc(100vw - 32px)); }
 .cm-diagnosticAction { font: 12px system-ui, sans-serif; background: #39415d; color: #f0f1f8; border: 1px solid #454b65; border-radius: 4px; padding: .1rem .5rem; }
 .cm-gutter-lint { width: 1.1em; }
-.panel-actions { margin-left: auto; display: flex; gap: .4rem; }
+.panel-actions { margin: -.7rem 0 -.7rem auto; align-self: stretch; display: flex; align-items: center; gap: .4rem; }
 .panel-title button { font: 12px system-ui, sans-serif; padding: .15rem .55rem; }
 #run-summary { padding: .45rem 1rem; color: #8d97ae; font-size: .8rem; border-top: 1px solid #363b50; }
 #run-summary:empty { display: none; }
