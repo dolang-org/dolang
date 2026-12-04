@@ -379,7 +379,7 @@ def with_build_env spec block
     do block()
 
 def typecheck spec rest :all = false
-  let dirs = ["dolang-shell-modules/lib", "dolang-shell-modules/stub", "dolang-shell/stub"]
+  let dirs = ["dolang-shell/stub"]
   # The bundle's build checks the bundled libraries and stubs, so only what
   # it doesn't bundle is checked here: the provisioning script and the shell's
   # entrypoints. Both are outside the lookup roots, so they use script mode
@@ -394,11 +394,8 @@ def typecheck spec rest :all = false
         - "dolang-shell/entrypoint/$name.dol"
   with_build_env $spec do
     spec.cargo build --bin dolang
-    spec.dolang -m compile check
-      if all
-        --fail warning --no-bundled
-      for dir = dirs
-        --path $dir
+    spec.dolang -m compile check --fail warning
+      for dir = dirs => --path $dir
       ...sources ...rest
 
 def test_all spec args
