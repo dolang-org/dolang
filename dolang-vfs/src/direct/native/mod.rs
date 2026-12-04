@@ -1965,6 +1965,7 @@ impl Direct {
         stop: Option<Stop>,
         follow: bool,
         max_depth: Option<usize>,
+        ignore: bool,
     ) -> Result<Vec<path::PathBuf>> {
         let pattern = pattern.into();
         let root = root.to_native()?;
@@ -2040,6 +2041,14 @@ impl Direct {
                         }
                         // Removed since it was listed
                         Err(err) if err.kind() == ErrorKind::NotFound => Some(EntryResidue::Tree),
+                        // What can't be checked is stopped at
+                        Err(_) if ignore => {
+                            let relative = entry.root_relative_paths().1;
+                            if glob.is_match(relative) {
+                                stopped.push(relative.to_path_buf());
+                            }
+                            Some(EntryResidue::Tree)
+                        }
                         Err(err) => {
                             failure.get_or_insert(err);
                             Some(EntryResidue::Tree)
@@ -2057,10 +2066,11 @@ impl Direct {
                         // holds nothing to match: the root and prefix name a
                         // path, not a promise that anything exists there
                         if depth == 0
-                            && matches!(
-                                err.kind(),
-                                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                            )
+                            && (ignore
+                                || matches!(
+                                    err.kind(),
+                                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                                ))
                         {
                             break;
                         }
@@ -2070,8 +2080,16 @@ impl Direct {
                                     .is_ok_and(|metadata| metadata.file_type().is_symlink())
                         });
                         let Some(link) = link else {
+                            // A directory is reported before reading it fails,
+                            // so it has matched already
+                            if ignore {
+                                continue;
+                            }
                             return Err(err.into());
                         };
+                        // With `ignore`, any link that can't be followed is
+                        // matched as itself. If reading it is what failed, it
+                        // has matched already, and the duplicate goes below
                         match err.kind() {
                             // A link that leads nowhere is matched as itself
                             io::ErrorKind::NotFound => {}
@@ -2079,13 +2097,17 @@ impl Direct {
                             // which Windows follows even when it is to stop
                             // there
                             io::ErrorKind::Other => {
-                                if !walk::stops_at(link, bounds)? {
+                                if !ignore && !walk::stops_at(link, bounds)? {
                                     return Err(walk::cycle_error(link));
                                 }
                             }
+                            _ if ignore => {}
                             _ => return Err(err.into()),
                         }
                         let Ok(relative) = link.strip_prefix(&walk_root) else {
+                            if ignore {
+                                continue;
+                            }
                             return Err(err.into());
                         };
                         if !glob.is_match(relative) {
@@ -2110,6 +2132,7 @@ impl Direct {
             paths.extend(stopped.into_iter().map(|relative| prefix.join(relative)));
 
             paths.sort();
+            paths.dedup();
             paths
                 .into_iter()
                 .map(path::PathBuf::from_native)

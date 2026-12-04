@@ -459,6 +459,7 @@ pub(crate) struct GlobRequest {
     pub(crate) stop: Option<Stop>,
     pub(crate) follow: bool,
     pub(crate) max_depth: Option<usize>,
+    pub(crate) ignore: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug)]

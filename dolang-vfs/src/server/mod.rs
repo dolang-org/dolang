@@ -2370,6 +2370,7 @@ impl Connection {
                 req.stop,
                 req.follow,
                 req.max_depth,
+                req.ignore,
             )
             .await?;
         Ok(ResponseKind::Glob(paths))

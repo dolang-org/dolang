@@ -1659,6 +1659,8 @@ pub class Path
     :stop @ (Stop | false) = ...
     # Follow symbolic links. See [`glob`](fs.glob).
     :follow @ Bool = ...
+    # Treat what the search can't read as empty. See [`glob`](fs.glob).
+    :ignore @ Bool = ...
   do -> UnpackIter[Path]
     ...
 
@@ -2702,6 +2704,11 @@ do -> Iter[DirEntry]
 # A pattern without wildcards only checks that its path exists, and ignores
 # `stop` and `follow`.
 #
+# A base that doesn't exist, or isn't a directory, matches nothing. Other
+# errors reading the tree raise, unless `ignore` is set. Then a directory the
+# search can't read matches but holds nothing, and a link it can't follow, or
+# that leads back to a directory the search is inside, matches as itself.
+#
 # ## Example
 #
 # ```playground
@@ -2726,6 +2733,10 @@ do -> Iter[DirEntry]
 # # Follow symlinks, staying on one filesystem
 # for path = glob "**/*" follow: true stop: :CROSS:
 #   echo "Entry: $path"
+#
+# # Skip what can't be read
+# for path = glob "**/*.log" ignore: true
+#   echo "Log: $path"
 # ```
 pub def glob
   # Glob pattern, such as `"*.txt"` or `"**/*.rs"`.
@@ -2746,6 +2757,8 @@ pub def glob
   :stop @ (Stop | false) = ...
   # Follow symbolic links.
   :follow @ Bool = ...
+  # Treat what the search can't read as empty.
+  :ignore @ Bool = ...
 do -> UnpackIter[Path]
   ...
 

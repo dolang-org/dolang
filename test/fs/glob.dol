@@ -153,6 +153,19 @@ def base_link_is_followed()
   assert_eq [...glob "src/link/*"] [Path "src/link/out.rs"]
   assert_eq [...Path("src/link").glob("*")] [Path "src/link/out.rs"]
 
+# With `ignore: true`, a link back to a directory the search is inside
+# matches as itself, holding nothing.
+#[test]
+#[vfs]
+#[populate]
+def ignore_cycles()
+  symlink_dir $Path("src").canonical() (Path "src/up")
+  assert_throws $std.Error do [...glob "src/**" follow: true]
+  let expected = [Path "src", Path "src/foo.rs", Path "src/lib.rs", Path "src/up"]
+  assert_eq [...glob "src/**" follow: true ignore: true] $expected
+  assert_eq [...Path("src").glob("**", follow: true, ignore: true)] $expected
+  assert_throws $std.TypeError do [...glob "*" ignore: 1]
+
 #[test]
 #[vfs]
 #[populate]

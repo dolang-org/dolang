@@ -994,6 +994,12 @@ impl Vfs {
     /// they are followed, and a link that leads nowhere is matched as itself.
     /// A pattern without wildcards only checks that its path exists, and
     /// ignores `stop` and `follow`.
+    ///
+    /// A walk root that is missing, or isn't a directory, matches nothing.
+    /// Other errors reading the tree are raised, unless `ignore` is set:
+    /// then a directory that can't be read matches but holds nothing, and a
+    /// link that can't be followed, or leads back to a directory the walk is
+    /// inside, matches as itself.
     pub async fn glob(
         &self,
         pattern: impl Into<String>,
@@ -1001,12 +1007,21 @@ impl Vfs {
         stop: Option<metadata::Stop>,
         follow: bool,
         max_depth: Option<usize>,
+        ignore: bool,
     ) -> error::Result<Vec<path::PathBuf>> {
         let pattern = pattern.into();
 
         match &self.inner {
-            VfsInner::Client(client) => client.glob(pattern, root, stop, follow, max_depth).await,
-            VfsInner::Direct(direct) => direct.glob(pattern, root, stop, follow, max_depth).await,
+            VfsInner::Client(client) => {
+                client
+                    .glob(pattern, root, stop, follow, max_depth, ignore)
+                    .await
+            }
+            VfsInner::Direct(direct) => {
+                direct
+                    .glob(pattern, root, stop, follow, max_depth, ignore)
+                    .await
+            }
         }
     }
 }

@@ -1133,6 +1133,7 @@ async fn glob<'v, 's>(
     max_depth: Option<Slot<'v, '_>>,
     stop: Option<Slot<'v, '_>>,
     follow: Option<Slot<'v, '_>>,
+    ignore: Option<Slot<'v, '_>>,
     out: impl Output<'v>,
 ) -> Result<'v, 's, ()> {
     let pattern = pattern
@@ -1145,6 +1146,7 @@ async fn glob<'v, 's>(
     };
     let stop = stop_or_false(strand, global, stop)?;
     let follow = flag(strand, follow, "follow")?;
+    let ignore = flag(strand, ignore, "ignore")?;
 
     let root = root.unwrap_or_else(
         || match global.local.get(strand).target().os().path_kind() {
@@ -1156,7 +1158,7 @@ async fn glob<'v, 's>(
     let vfs = global.local.get(strand).vfs();
 
     let paths = vfs
-        .glob(pattern, abs_root.to_path(), stop, follow, max_depth)
+        .glob(pattern, abs_root.to_path(), stop, follow, max_depth, ignore)
         .await
         .into_sys(strand)?;
 
@@ -1677,8 +1679,11 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
             entries(strand, global, path, out).await
         })
         .function("glob", async move |strand, args, out| {
-            unpack!(strand, args => pattern, ?:max_depth, ?:stop, ?:follow);
-            glob(strand, global, None, pattern, max_depth, stop, follow, out).await
+            unpack!(strand, args => pattern, ?:max_depth, ?:stop, ?:follow, ?:ignore);
+            glob(
+                strand, global, None, pattern, max_depth, stop, follow, ignore, out,
+            )
+            .await
         })
         .function("create_dir", async move |strand, args, _out| {
             unpack!(strand, args => path, ?:all);

@@ -77,6 +77,8 @@ assert_eq (matches "sub/missing.txt") []
 assert_eq (matches "missing/*") []
 assert_eq (matches "a.txt/*") []
 assert_eq [...fs.Path("$root/missing").glob("*")] []
+assert_eq (matches "**/*.txt" ignore: true) ["$g/a.txt", "$g/sub/c.txt", "$g/sub/deep/d.txt"]
+assert_eq (matches "missing/*" ignore: true) []
 # A relative pattern is taken from the root, the working directory.
 assert_eq [for path = fs.glob("opfs-test/g/*.md") => str path] ["opfs-test/g/b.md"]
 
