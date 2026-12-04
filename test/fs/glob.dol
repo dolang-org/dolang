@@ -69,6 +69,31 @@ def literal_dir()
 def literal_missing()
   assert_eq [...glob "nonexistent.rs"] []
 
+# A literal prefix that doesn't lead to a directory has nothing below it to
+# match.
+#[test]
+#[vfs]
+#[populate]
+def missing_prefix()
+  assert_eq [...glob "missing/*.rs"] []
+  assert_eq [...glob "missing/deeper/**/*.rs"] []
+
+#[test]
+#[vfs]
+#[populate]
+def prefix_through_file()
+  assert_eq [...glob "build.rs/*.rs"] []
+  assert_eq [...glob "build.rs/sub/*.rs"] []
+
+# The same holds for the path searched from.
+#[test]
+#[vfs]
+#[populate]
+def path_missing_root()
+  assert_eq [...Path("missing").glob("*.rs")] []
+  assert_eq [...Path("build.rs").glob("*.rs")] []
+  assert_eq [...Path("build.rs/sub").glob("*.rs")] []
+
 #[test]
 #[vfs]
 #[populate]

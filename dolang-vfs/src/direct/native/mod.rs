@@ -2053,6 +2053,17 @@ impl Direct {
                         let path = err.path().map(Path::to_path_buf);
                         let depth = err.depth();
                         let err = io::Error::from(err);
+                        // A walk root that isn't there, or isn't a directory,
+                        // holds nothing to match: the root and prefix name a
+                        // path, not a promise that anything exists there
+                        if depth == 0
+                            && matches!(
+                                err.kind(),
+                                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                            )
+                        {
+                            break;
+                        }
                         let link = path.as_deref().filter(|path| {
                             depth > 0
                                 && std::fs::symlink_metadata(path)

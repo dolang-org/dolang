@@ -963,9 +963,21 @@ impl Direct {
                 .into_iter()
                 .flatten()
                 .min();
+                // A walk root that isn't there, or isn't a directory, holds
+                // nothing to match
+                let walked = match opfs::walk(&names, depth).await {
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            ErrorKind::NotFound | ErrorKind::NotADirectory
+                        ) =>
+                    {
+                        Vec::new()
+                    }
+                    walked => walked?,
+                };
                 paths.extend(
-                    opfs::walk(&names, depth)
-                        .await?
+                    walked
                         .into_iter()
                         // wax's walk reports its root only for a pattern
                         // that can match at depth zero, such as `**`, even
