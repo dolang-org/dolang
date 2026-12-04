@@ -1,7 +1,10 @@
 //! Shell quoting and string splitting utilities.
 //!
 //! This module provides functions for quoting strings for shell safety,
-//! joining arguments with proper quoting, and splitting shell command lines.
+//! joining arguments with proper quoting, splitting shell command lines, and
+//! expanding braces.
+
+mod brace;
 
 use dolang::runtime::{AllocExt, with_instance};
 use std::mem;
@@ -72,12 +75,55 @@ impl<'v> Object<'v> for Iter<'v> {
     }
 }
 
+/// The words of a brace expansion.
+pub(crate) struct Expansion {
+    words: brace::Words,
+}
+
+impl<'v> Object<'v> for Expansion {
+    const NAME: &'v str = "Expansion";
+    const MODULE: &'v str = "shlex";
+    const SLOTS: usize = 0;
+    type Annex = ();
+    type Type = ();
+    type TypeAnnex = ();
+
+    fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
+        builder.supertype(TypeObject::Iter)
+    }
+
+    async fn iter<'a, 's>(
+        this: Instance<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        strand.store(out, this);
+        Ok(())
+    }
+
+    async fn next<'a, 's>(
+        this: Instance<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, bool> {
+        let word = this.borrow_mut(strand)?.words.next();
+        match word {
+            Some(word) => {
+                strand.store(out, word.as_str());
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+}
+
 pub(crate) fn configure_compiler<'a>(_config: &mut Config<'a>) {
     // Not added to prelude
 }
 
 pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>) {
     let iter = builder.register_type::<Iter>();
+    let expansion = builder.register_type::<Expansion>();
 
     builder
         .module("shlex")
@@ -104,6 +150,15 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>) {
             with_instance!(strand, iter.cast(&out).unwrap(), |inst| {
                 strand.store(Mut::slot_mut::<0>(&mut inst.borrow_mut_unwrap()), arg);
             });
+            Ok(())
+        })
+        .function("expand", async move |strand, args, out| {
+            unpack!(strand, args => arg);
+            let s = arg
+                .as_str(strand)
+                .ok_or_else(|| Error::type_error(strand, "expected `Str`"))?;
+            let words = brace::expand(&s.pin());
+            expansion.create(strand, Expansion { words }, out);
             Ok(())
         })
         .function_with_slots(

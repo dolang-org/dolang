@@ -1,4 +1,4 @@
-# Shell quoting and word splitting.
+# Shell quoting, word splitting and brace expansion.
 #
 # The quoting these functions produce is POSIX shell quoting, suitable for a
 # command line handed to `sh`. It is not the right escaping for a Windows
@@ -82,6 +82,40 @@ do -> Str
 # ```
 pub def split
   # Command line to split.
+  string @ Str
+do -> Iter[Str]
+  ...
+
+# Expands the braces in a word as Bash does.
+#
+# A group of comma-separated alternatives, `{a,b}`, gives one word for each,
+# and groups nest. A sequence, `{X..Y}` or `{X..Y..step}`, counts between two
+# integers or two ASCII letters, up or down. An integer endpoint written with
+# a leading zero, as in `{01..10}`, pads every word to its width. Words come
+# out in order, the leftmost group varying slowest. A group that is neither,
+# such as `{a}` or an unclosed `{a,b`, stays as written.
+#
+# A backslash makes the character after it literal, and is removed. Quotes
+# have no special meaning: the word is taken as unquoted.
+#
+# The expansion is lazy, so a large sequence costs nothing until consumed.
+# [`split`](shlex.split) doesn't expand braces; to do both, use
+# `split(s).flat_map(expand)`, keeping in mind that `split` has already
+# removed backslashes.
+#
+# ## Example
+#
+# ```playground
+# #> import shlex:
+# #>   - expand
+# #> import test:
+# #>   - assert_eq
+# assert_eq [...expand("file.{c,h}")] ["file.c", "file.h"]
+# assert_eq [...expand("a{b,c{d,e}}f")] ["abf", "acdf", "acef"]
+# assert_eq [...expand("img{1..3}.png")] ["img1.png", "img2.png", "img3.png"]
+# ```
+pub def expand
+  # Word to expand.
   string @ Str
 do -> Iter[Str]
   ...
