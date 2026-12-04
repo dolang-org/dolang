@@ -16,9 +16,9 @@ use crate::{
         ErrorGlobal, ErrorTag, FsGlobal, FsTag, Global, MacosSecurityGlobal, MacosSecurityTag,
         Nfs4SecurityGlobal, Nfs4SecurityTag, PipeGlobal, PipeTag, ProcGlobal, ProcTag, SecurityTag,
         ShellGlobal, ShellTag, ShlexTag, SysGlobal, SysTag, Tag, UnixSecurityGlobal,
-        UnixSecurityTag, WindowsSecurityGlobal, WindowsSecurityTag,
+        UnixSecurityTag, VfsGlobal, VfsTag, WindowsSecurityGlobal, WindowsSecurityTag,
     },
-    pipe_channel, platform, proc, security, shell, shlex, sys,
+    pipe_channel, platform, proc, security, shell, shlex, sys, vfs,
 };
 
 /// Shell extension
@@ -88,6 +88,11 @@ impl Extension for Shell {
             let state = ShellGlobal::new(reg, local);
             let state = reg.register_state::<ShellTag>(state);
             shell::configure_vm(reg, global, state);
+        });
+        builder.lazy::<VfsTag>(&["vfs"], move |reg| {
+            let state = VfsGlobal::new(reg, local);
+            let state = reg.register_state::<VfsTag>(state);
+            vfs::configure_vm(reg, state);
         });
         builder.lazy::<ProcTag>(&["proc", "proc.windows"], move |reg| {
             let errors = reg.force_state::<ErrorTag>();

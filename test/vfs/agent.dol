@@ -1,8 +1,10 @@
 import _vfs base64 fs proc shell sys time strand
   security.unix: unix_security
   security.windows: windows_security
-  shell:
+  vfs:
     - Vfs
+    - connect_unix
+    exe: vfs_exe
   testlib.polyfill:
     - unix_connect
   test:
@@ -21,7 +23,7 @@ def snapshot args = []
   let vfs = Vfs do run $agent ...args --stdio
   try
     return vfs.with do
-      (env: {...env}, cwd: cd().canonical(), exe: shell.vfs_exe(), os: sys.os_info(), cpu: sys.cpu_info())
+      (env: {...env}, cwd: cd().canonical(), exe: vfs_exe(), os: sys.os_info(), cpu: sys.cpu_info())
   finally
     time.timeout 10 do vfs.stop()
 
@@ -123,7 +125,7 @@ def listener_signal_cleanup :signal
     ignore "requires Unix sockets and signals"
   fs.with_temp_dir do |dir|
     listening $dir do |socket process|
-      let vfs = Vfs.unix_socket $socket
+      let vfs = connect_unix $socket
       try
         vfs.with do assert (({...env}.len > 0))
         process.signal $signal
@@ -147,7 +149,7 @@ def listener_multiple_clients_and_shutdown :stale
         # Also exercise the polyfill as a bidirectional socket relay.
         clients.push (Vfs do unix_connect socket)
         for _ = (0..5)
-          clients.push (Vfs.unix_socket socket)
+          clients.push (connect_unix socket)
         let workers = $
           for client = clients
             - do client.with do run "true"
@@ -156,7 +158,7 @@ def listener_multiple_clients_and_shutdown :stale
         for client = clients
           time.timeout 10 do client.stop()
     assert_eq $(dir / "socket").exists() false
-    assert_throws $sys.Error do Vfs.unix_socket (dir / "socket")
+    assert_throws $sys.Error do connect_unix (dir / "socket")
 
 #[test]
 def authenticated_accept()
@@ -174,14 +176,14 @@ def authenticated_accept()
       do
         assert_eq $strand.next().trim() READY
         assert_throws $sys.PermissionDeniedError do
-          Vfs.unix_socket $socket key: "an-entirely-different-key"
+          connect_unix $socket key: "an-entirely-different-key"
         assert $socket.exists()
         # A silent peer must not consume the single authenticated session.
         strand.pipeline
           do unix_connect $socket --silent
           do
             assert_eq $strand.next().trim() READY
-            let client = Vfs.unix_socket $socket :key
+            let client = connect_unix $socket :key
             try
               time.timeout 10 do
                 while socket.exists()

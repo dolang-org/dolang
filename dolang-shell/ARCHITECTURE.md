@@ -11,7 +11,7 @@ modules in `dolang-shell-modules`, and stock entrypoints here.
   modules alone. After parsing it installs filesystem search before bundled
   fallback: ordered `--module-path` roots, then the application data directory's
   `site/`, with `foo.dol` before `foo/mod.dol`. Module resolution, source
-  compilation, and cache IO run under `shell.with_host`; imported bytecode
+  compilation, and cache IO run under `vfs.with_host`; imported bytecode
   executes in the caller's VFS. Modules receive no CLI prelude.
 - **Invocation identity**: boot scopes script arguments and identity through
   `shell.with_override`. Script identities are paths, entrypoint identities

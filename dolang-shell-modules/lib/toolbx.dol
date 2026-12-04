@@ -6,8 +6,8 @@
 import _vfs proc time
   fs:
     - @Path
-  shell:
-    - Vfs
+  vfs:
+    - connect_unix
   _container.common:
     - runtime_dir
   strand:
@@ -80,7 +80,7 @@ do -> R
           cd: $dir
     do
       strand.next()
-      let agent = Vfs.unix_socket $socket :key
+      let agent = connect_unix $socket :key
       try
         return strand.with_io input: $input do agent.with $block
       finally

@@ -545,7 +545,7 @@ impl SendGuard {
     /// released when the stage exits — which happens once the external program
     /// it feeds has exited, so the pipeline never stalls on it.
     ///
-    /// A remote `shell.Vfs` session is not a pipeline stage. It outlives every
+    /// A remote `vfs.Vfs` session is not a pipeline stage. It outlives every
     /// such exit, so a descriptor left behind in the channel is one that
     /// nothing closes for as long as the session runs. On the write side that
     /// holds the pipe open after the peer is gone, so the reader on the far

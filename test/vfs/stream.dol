@@ -1,10 +1,10 @@
-import sys testlib.polyfill: polyfill
+import sys vfs testlib.polyfill: polyfill
   test:
     - test
     - assert_throws
 
 #[test]
 def prompt_connection_close()
-  assert_throws $sys.ConnectionResetError do shell.Vfs do
+  assert_throws $sys.ConnectionResetError do vfs.Vfs do
     strand.output().close()
     polyfill.cat stdout: $std.null

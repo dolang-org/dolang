@@ -1,6 +1,8 @@
 import test: unittest _vfs
-  shell:
+  vfs:
     - Vfs
+    - connect_unix
+    - windows_admin
   strand:
     - pipeline
   - sys
@@ -24,7 +26,7 @@ pub def with_vfs remote block
     finally
       time.timeout 30 do vfs.stop()
   else if (sys.os_info().family == :WINDOWS:)
-    let vfs = Vfs.windows_admin elevate: false
+    let vfs = windows_admin elevate: false
     try
       vfs.with $block
     finally
@@ -39,7 +41,7 @@ pub def with_vfs remote block
         do run $vfs_bin --listen $socket
         do
           strand.next()
-          let vfs = Vfs.unix_socket $socket
+          let vfs = connect_unix $socket
           try
             return strand.with_io input: $input do vfs.with $block
           finally

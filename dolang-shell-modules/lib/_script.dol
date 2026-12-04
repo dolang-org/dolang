@@ -5,7 +5,7 @@
 
 @check strict
 
-import _shell fs io shell strand zip
+import _shell fs io shell strand vfs zip
 # `load` is this module's own entry, so the module goes by another name.
 import load: loader
 @import compile
@@ -63,7 +63,7 @@ def compile_source
   cache @ Bool
   refresh @ Bool
 do -> (Bin, Bool)
-  shell.with_host do
+  vfs.with_host do
     let cached = (cache && cache_path(path, mode, prelude, diagnose, fail) || nil)
     if let fs.Path(cached) = cached
       if (!refresh && cached.exists() && path.metadata().modified <= cached.metadata().modified)
@@ -194,12 +194,12 @@ pub def load
   :fail @ compile.Severity = :ERROR:
   :cache @ Bool = true
 do -> ((<strand.ScriptInput, >strand.ScriptOutput) -> Value)
-  let kind = shell.with_host do classify $path script: (mode == :SCRIPT:)
+  let kind = vfs.with_host do classify $path script: (mode == :SCRIPT:)
   if let Int(offset) = kind
-    let bundle = shell.with_host do read_bundle $path $offset
+    let bundle = vfs.with_host do read_bundle $path $offset
     return (do bundle.run())
   if (kind == :BYTECODE:)
-    let bytecode = shell.with_host do path.read()
+    let bytecode = vfs.with_host do path.read()
     return (do loader.run(bytecode))
   let bytecode cached = compile_source $path $mode $prelude $diagnose $fail $cache false
   do

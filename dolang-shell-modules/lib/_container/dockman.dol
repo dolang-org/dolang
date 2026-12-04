@@ -19,8 +19,9 @@ import progress json patch rand shlex strand proc sys transfer _vfs time
     - @File
   url:
     - Url
-  shell:
+  vfs:
     - Vfs
+    - connect_unix
   _container.common:
     - runtime_dir
     - cache_dir
@@ -1058,7 +1059,7 @@ pub class Runtime
           stderr: $lines.prechomp()
         do
           strand.next()
-          let agent = Vfs.unix_socket $socket :key
+          let agent = connect_unix $socket :key
           try
             return strand.with_io input: $input do agent.with $thunk
           finally
@@ -1501,7 +1502,7 @@ pub class Builder
       classify_image_error $img $lines
       report_unknown $lines
       throw e
-    self.#agent = Vfs.unix_socket $self.#socket :key
+    self.#agent = connect_unix $self.#socket :key
 
   def cleanup self
     # Ending the session makes the agent exit, which exits the container, which

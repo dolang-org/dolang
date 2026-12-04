@@ -20,6 +20,7 @@ mod shell_args;
 mod shlex;
 mod sys;
 mod util;
+mod vfs;
 
 use dolang::runtime::with_instance;
 use std::{

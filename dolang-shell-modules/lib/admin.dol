@@ -7,6 +7,8 @@ import sudo sys shell time
     - @Path
   security.unix: security_unix
   security.windows: security_windows
+  vfs:
+    - windows_admin
 
 # Reports whether the active target has effective administrator privileges.
 #
@@ -50,7 +52,7 @@ do -> R
           shell.cd $dir $block
         else
           block()
-    let vfs = shell.Vfs.windows_admin :env
+    let vfs = windows_admin :env
       if cd
         :cd
     try

@@ -1,4 +1,4 @@
-import _shell _boot_options load term fs shell
+import _shell _boot_options load term fs shell vfs
 
 # A separate call gives every retained importer its own binding snapshot.
 def run_turn bytecode bindings
@@ -14,7 +14,7 @@ let options = _boot_options
 let history_path = nil
 if options.history
   # The native editor reads and writes history on the interpreter's host.
-  let directory = shell.with_host do
+  let directory = vfs.with_host do
     (fs.state_dir(app: "dolang") || fs.data_local_dir(app: "dolang"))
   if directory
     history_path = (directory / "history")

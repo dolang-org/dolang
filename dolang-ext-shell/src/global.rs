@@ -64,9 +64,10 @@ use crate::{
             ACE_PROCESS_TRUST_LABEL, ACE_QUALIFIED, ACE_RESOURCE_ATTRIBUTE, ACE_SCOPED_POLICY_ID,
         },
     },
-    shell::{Capture, Stderr, Stdin, Stdout, Vfs},
+    shell::{Capture, Stderr, Stdin, Stdout},
     shell_args::ArgsData,
     sys::{CpuInfo, OsInfo},
+    vfs::Vfs,
 };
 
 #[derive(Clone)]
@@ -916,13 +917,10 @@ pub(crate) struct ShellTypes<'v> {
     pub(crate) stdin: Type<'v, Stdin>,
     pub(crate) stdout: Type<'v, Stdout>,
     pub(crate) stderr: Type<'v, Stderr>,
-    pub(crate) vfs: Type<'v, Vfs>,
 }
 
 pub(crate) struct ShellSyms<'v> {
-    pub(crate) close: Sym<'v, 'v>,
     pub(crate) inherit: Sym<'v, 'v>,
-    pub(crate) join: Sym<'v, 'v>,
 }
 
 pub(crate) struct ShellTag;
@@ -939,9 +937,45 @@ impl<'v> ShellGlobal<'v> {
                 stdin: builder.register_type(),
                 stdout: builder.register_type(),
                 stderr: builder.register_type(),
-                vfs: builder.register_type(),
             },
             syms: ShellSyms {
+                inherit: builder.sym("INHERIT"),
+            },
+        }
+    }
+}
+
+/// State for the `vfs` module.
+pub(crate) struct VfsGlobal<'v> {
+    pub(crate) local: LocalKey<'v, Local>,
+    pub(crate) types: VfsTypes<'v>,
+    pub(crate) syms: VfsSyms<'v>,
+}
+
+pub(crate) struct VfsTypes<'v> {
+    pub(crate) vfs: Type<'v, Vfs>,
+}
+
+pub(crate) struct VfsSyms<'v> {
+    pub(crate) close: Sym<'v, 'v>,
+    pub(crate) inherit: Sym<'v, 'v>,
+    pub(crate) join: Sym<'v, 'v>,
+}
+
+pub(crate) struct VfsTag;
+
+impl StateTag for VfsTag {
+    type State<'v> = VfsGlobal<'v>;
+}
+
+impl<'v> VfsGlobal<'v> {
+    pub(crate) fn new(builder: &mut Register<'v>, local: LocalKey<'v, Local>) -> Self {
+        Self {
+            local,
+            types: VfsTypes {
+                vfs: builder.register_type(),
+            },
+            syms: VfsSyms {
                 close: builder.sym("close"),
                 inherit: builder.sym("INHERIT"),
                 join: builder.sym("join"),

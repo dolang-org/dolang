@@ -1,7 +1,7 @@
 @check strict
 
 import _vfs time
-import shell:
+import vfs:
   - Vfs
 import fs:
   - @Path

@@ -3,7 +3,7 @@
 @check strict
 
 import @regex @sys.linux security.unix uuid @url time @patch xml
-  load zip tar sqlite fs winreg winscm winnet progress http shell term
+  load zip tar sqlite fs winreg winscm winnet progress http shell term vfs
 
 # `Regex.replace` runs a callback with its caller's channels
 pub def replaces re @ regex.Regex >Sink[Str] -> Str
@@ -234,8 +234,8 @@ pub def joins_silent sep @ term.Text -> term.Text
   sep.join ["a"]
 
 # A VFS launcher runs with the connection as its channels
-pub def launches() -> shell.Vfs
-  shell.Vfs do
+pub def launches() -> vfs.Vfs
+  vfs.Vfs do
     put "x"
     nil
 

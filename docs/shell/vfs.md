@@ -27,14 +27,14 @@ the complete previous target.
 
 ## Context Scope
 
-Call [`Vfs.with`](shell.Vfs.with) with a block to enter
-its context:
+The [`vfs`](vfs) module creates and enters contexts. Call
+[`Vfs.with`](vfs.Vfs.with) with a block to enter its context:
 
 ```
 import sys
   fs:
     - Path
-  shell:
+  vfs:
     - Vfs
 
 let remote = Vfs do run ssh -T -e none server.example.com dolang-vfs --stdio
@@ -94,13 +94,13 @@ the user's responsibility.
 
 ## Returning to the Host
 
-[`shell.with_host`](shell.with_host) temporarily
+[`vfs.with_host`](vfs.with_host) temporarily
 returns to the interpreter's original host context:
 
 ```
 remote.with do
   let remote_name = sub do run hostname
-  shell.with_host do
+  vfs.with_host do
     echo "remote: $remote_name"
     echo "local: $(sub do run hostname)"
 ```
@@ -110,12 +110,12 @@ context, including its original working directory and environment.
 
 ## Connections
 
-[`Vfs func`](shell.Vfs.(init)) connects to any strand which
+[`Vfs func`](vfs.Vfs.(init)) connects to any strand which
 speaks the VFS protocol on its input and output pipe, typically by immediately
 running `dolang-vfs --stdio`.
-[`Vfs.unix_socket`](shell.Vfs.unix_socket) connects to a
+[`vfs.connect_unix`](vfs.connect_unix) connects to a
 `dolang-vfs --listen SOCKET` or `--accept SOCKET` instance on Unix, and
-[`Vfs.windows_admin`](shell.Vfs.windows_admin)
+[`vfs.windows_admin`](vfs.windows_admin)
 performs Windows UAC elevation.
 
 A Unix socket connection can be authenticated with a pre-shared key, which both
@@ -124,7 +124,7 @@ permissions on the socket directory cannot adequately gate access to it, as in
 cross-container workflows with ambiguous or incorrect UID mapping. Start the
 agent with `dolang-vfs --key-stdin --accept SOCKET`, write the key to
 its standard input as a single length byte followed by that many bytes, and
-pass the same key to `Vfs.unix_socket`. `--accept` serves one successfully
+pass the same key to `vfs.connect_unix`. `--accept` serves one successfully
 authenticated client and unlinks the socket as soon as that session is
 established.
 

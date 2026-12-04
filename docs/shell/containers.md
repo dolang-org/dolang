@@ -28,17 +28,17 @@ strand value into the container.
 Starting a container waits for its VFS agent to come up with no built-in
 timeout; wrap the call in `time.timeout` if a bound is needed.
 
-Use [`with_host`](./vfs.md#returning-to-the-host) to temporarily return to the
-host VFS context:
+Use [`vfs.with_host`](./vfs.md#returning-to-the-host) to temporarily return to
+the host VFS context:
 
 ```
-import podman
+import podman vfs
 import fs:
   - Path
 
 podman.with ubuntu:24.04 do
   let release = Path("/etc/os-release").read_str()
-  shell.with_host do Path("release.txt").write $release
+  vfs.with_host do Path("release.txt").write $release
 ```
 
 ## Building Images
@@ -151,13 +151,13 @@ managed container, the same setup can be performed manually:
 1. Make the `dolang-vfs` binary available inside the container.
 2. Bind mount a shared private directory in the container.
 3. Start `dolang-vfs` in the container with a socket path in that directory.
-4. Instantiate `Vfs` with the socket path on the host
+4. Connect with [`vfs.connect_unix`](vfs.connect_unix) and the socket path on
+   the host
 
 ```
-import shell:
-  - Vfs
+import vfs
 
-let agent = Vfs.unix_socket /run/container-vfs/socket
+let agent = vfs.connect_unix /run/container-vfs/socket
 try
   agent.with do run cat /etc/os-release
 finally

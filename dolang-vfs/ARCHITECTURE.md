@@ -129,14 +129,14 @@ which remain in the RPC object table.
 On Windows, the RPC client uses the server end of a connected named pipe and
 the RPC server uses the client end. The client retains a trusted handle for the
 server process so `dolang-rpc` can transfer native handles in both directions.
-`shell.Vfs.windows_admin()` creates the pipe and launches the direct Windows
+`vfs.windows_admin()` creates the pipe and launches the direct Windows
 backend's current executable through UAC. The request can be forwarded through
 opaque VFS handles, but never includes an executable path. `dolang.exe` receives
 the private `--vfs` selector; `dolang-vfs.exe` already uses the VFS argument
 syntax directly. The child serves the direct backend until shutdown or
 disconnect.
 
-For automated tests, `shell.Vfs.windows_admin(elevate: false)` uses a normal
+For automated tests, `vfs.windows_admin(elevate: false)` uses a normal
 same-user process launch instead. Windows release validation must also accept a
 real UAC prompt, perform an operation requiring administrator access, call
 `stop()`, and confirm that the child exits. Cancelling the prompt must return

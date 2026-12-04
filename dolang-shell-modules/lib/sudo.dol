@@ -3,7 +3,7 @@
 
 @check strict
 
-import _vfs shell proc time
+import _vfs proc time vfs
   fs:
     - @Path
   strand:
@@ -79,7 +79,7 @@ do -> R
         stdin: (_vfs.key_input key)
       do
         strand.next()
-        let a = shell.Vfs.unix_socket $socket :key
+        let a = vfs.connect_unix $socket :key
         try
           return strand.with_io :input do a.with $func
         finally
