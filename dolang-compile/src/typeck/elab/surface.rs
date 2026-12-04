@@ -390,7 +390,7 @@ pub(crate) struct Param {
     pub(crate) annot: Option<SiteId>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) enum ParamKind {
     Pos,
     /// Passed by a symbol key

@@ -337,8 +337,18 @@ impl Visit for DeclNode {
             DeclNode::Closure(closure) => closure.sig.visit(ids),
             DeclNode::Quantifier(quantifier) => quantifier.binders.visit(ids),
             DeclNode::Foreign(foreign) => {
-                for binder in foreign.sigs.iter_mut().flat_map(|sig| sig.iter_mut()) {
-                    ids.str(&mut binder.name);
+                for sig in &mut foreign.sigs {
+                    for binder in &mut sig.binders {
+                        ids.str(&mut binder.name);
+                    }
+                    for param in &mut sig.located.params {
+                        match &mut param.kind {
+                            ParamKind::Key { key } => key.visit(ids),
+                            ParamKind::ConstKey { key } => key.visit(ids),
+                            ParamKind::Pos | ParamKind::Rest { .. } => {}
+                        }
+                        param.name.visit(ids);
+                    }
                 }
             }
         }

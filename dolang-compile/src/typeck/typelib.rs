@@ -8,9 +8,11 @@
 //! decorated declaration settled to is written the same way. A check that loads a
 //! typelib installs its declarations in its own database as they are written, and
 //! elaborates and checks none of them. What isn't the database's is written beside
-//! it: each declaration's name and where it is declared, the module's exports,
-//! exported variables and imports, and its name and path, with spans written
-//! compactly (see [`spans`]) as the lines and columns a unit with source holds.
+//! it: each declaration's name and where it is declared; for each function
+//! signature, how its parameters are passed and named and where its binders,
+//! parameters and annotations are written, which diagnostics about overriding it
+//! point at; the module's exports, exported variables and imports; and its name
+//! and path, with spans written compactly (see [`spans`]) as the lines and columns a unit with source holds.
 //!
 //! A type names a declaration of another module by the module's name and the name
 //! it exports the declaration by. A check resolves each such name, and one that no
@@ -47,7 +49,7 @@ pub(crate) use types::{Form, Resolve, Table, exported};
 const MAGIC: [u8; 8] = *b"\xffdotypel";
 /// The format's version, which changes with any change to the format. It isn't 0,
 /// which the bytes after the magic of an older typelib would read as.
-const VERSION: u16 = 23;
+const VERSION: u16 = 24;
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 struct Header {

@@ -1266,7 +1266,8 @@ fn checker_types_round_trip() {
 }
 
 /// A module declaring what a typelib holds beyond `MODULE` and `DECORATED`: a
-/// family with two cases, accessors, a decorated method and a generic class
+/// family with two cases, accessors, a decorated method, a generic class and the
+/// parameters and annotations a function's side table locates
 const RICH: &str = "
 pub @match Cmd[N]
   | @[M]
@@ -1285,7 +1286,7 @@ pub class Config[T]
   pub def port obj value @ T
     obj.#port = value
 
-  pub def pick[U] self u @ U :key @ Str = \"k\" -> (T, U)
+  pub def pick[U @ Int] self u @ U :key @ Str = \"k\" *more @ Int <Int -> (T, U)
     ...
 
 pub def named[N] _spec @ BaseDict[Cmd[N]] -> N
@@ -1352,4 +1353,175 @@ fn rich_corruption() {
     assert_eq!(from_typelib, from_source);
     // Every third byte, as checking the richer module is slower
     fuzz(&bytes, 3, |bytes| check_rich(bytes, &std));
+}
+
+/// A module whose class a script's overrides fail to match
+const OVERRIDDEN: &str = "
+pub class Num
+pub class Whole: Num
+
+pub class Base
+  field v @ Whole = ...
+
+  pub def pos _self a @ Whole -> Whole
+    ...
+  pub def keyed _self :k @ Whole -> Whole
+    ...
+  pub def rested _self *xs @ Whole -> Whole
+    ...
+  pub def bound[T @ Whole] _self a @ T -> T
+    ...
+  pub def reads _self <Whole
+    ...
+  @def pick _self x @ Whole -> Whole
+  @def pick _self x @ Num -> Num
+  pub def pick _self x @ Num -> Num
+    ...
+
+  #[getter]
+  pub def v obj -> Whole
+    obj.#v
+";
+
+/// A script overriding `OVERRIDDEN`'s `Base` in each way an override's diagnostic
+/// points into the method it overrides
+const OVERRIDES: &str = "
+import lib:
+  - Base
+  - Num
+  - Whole
+
+class Positional: Base
+  pub def pos _self b @ Str -> Whole
+    ...
+
+class Keyed: Base
+  pub def keyed _self :k @ Str -> Whole
+    ...
+
+class Dropped: Base
+  pub def keyed _self -> Whole
+    ...
+
+class Returned: Base
+  pub def pos _self a @ Whole -> Num
+    ...
+
+class Unrested: Base
+  pub def rested _self -> Whole
+    ...
+
+class Bounded: Base
+  pub def bound[U @ Str] _self a @ U -> U
+    ...
+
+class Reads: Base
+  pub def reads _self <Str
+    ...
+
+class Uncovered: Base
+  @def pick _self x @ Str -> Str
+  pub def pick _self x @ Num -> Num
+    ...
+
+class Gets: Base
+  #[getter]
+  pub def v _obj -> Num
+    ...
+";
+
+/// An override's diagnostic names and locates what it overrides the same way
+/// whether its class is checked from source or from its typelib
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn overrides_locate_overridden() {
+    use std::fmt::Write;
+
+    let lib = compile(OVERRIDDEN, Mode::Module { name: "lib".into() });
+    let std = std_stub();
+    let bytes = write_with(&lib, &[&std]);
+    let typelib = Typelib::read(&bytes).unwrap();
+    let script = compile(OVERRIDES, Mode::Script);
+    // The script's diagnostics, and how many of them point into `lib`
+    let diagnostics = |typelib: Option<&Typelib>| {
+        let mut builder = Check::new();
+        let lib = match typelib {
+            Some(typelib) => builder.typelib(typelib).unwrap(),
+            None => builder.unit(&lib).unwrap(),
+        };
+        builder.unit(&std).unwrap();
+        let id = builder.unit(&script).unwrap();
+        let check = builder.run();
+        check.smoke();
+        let mut into_lib = 0;
+        let rendered: Vec<_> = (check.diagnostics())
+            .filter(|diag| diag.span().unit() == Some(id))
+            .map(|diag| {
+                let mut out = format!("{:?} {}", diag.span(), diag.message());
+                for annotation in diag.annotations() {
+                    into_lib += usize::from(annotation.span().unit() == Some(lib));
+                    let _ = write!(out, "; {:?} {}", annotation.span(), annotation.message());
+                }
+                for note in diag.notes() {
+                    let _ = write!(out, "; note: {}", note.message());
+                }
+                out
+            })
+            .collect();
+        (rendered, into_lib)
+    };
+    let (from_source, into_lib) = diagnostics(None);
+    assert_eq!(
+        from_source.len(),
+        9,
+        "each override fails: {from_source:#?}"
+    );
+    assert!(into_lib >= 9, "each points into `lib`: {from_source:#?}");
+    assert_eq!(diagnostics(Some(&typelib)).0, from_source);
+}
+
+/// A function's side table locates each of its signatures, and each of their
+/// written binders, naming them by strings in range
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn malformed_located() {
+    let unit = compile(RICH, Mode::Module { name: "lib".into() });
+    let bytes = write_with(&unit, &[&std_stub()]);
+    let corrupt = |change: &dyn Fn(&mut wire::Content<&str>)| {
+        let mut content = content(&bytes);
+        wire::read_spans(&mut content).unwrap();
+        change(&mut content);
+        wire::write_spans(&mut content);
+        read(&serialize(&content)).map(drop)
+    };
+    let decl = |content: &wire::Content<&str>, name: &str| {
+        (content.decls.iter())
+            .position(|decl| content.strings[decl.name as usize] == name)
+            .unwrap()
+    };
+    assert!(corrupt(&|_| {}).is_ok());
+    // A class's side table
+    assert!(matches!(
+        corrupt(&|content| {
+            let (named, config) = (decl(content, "named"), decl(content, "Config"));
+            content.decls[config].located = std::mem::take(&mut content.decls[named].located);
+        }),
+        Err(Invalid::Malformed(
+            "a declaration's signatures aren't located"
+        ))
+    ));
+    assert!(matches!(
+        corrupt(&|content| {
+            let named = decl(content, "named");
+            content.decls[named].located[0].binders.pop();
+        }),
+        Err(Invalid::Malformed("a signature's binders aren't located"))
+    ));
+    assert!(matches!(
+        corrupt(&|content| {
+            let named = decl(content, "named");
+            content.decls[named].located[0].params[0].name = Some(u32::MAX);
+        }),
+        Err(Invalid::Malformed("a string is out of range"))
+    ));
 }

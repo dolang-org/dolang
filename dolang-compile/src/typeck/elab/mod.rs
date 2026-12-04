@@ -47,7 +47,7 @@ use crate::{
 };
 use surface::{
     Alias, Binder, BinderKind, Class, Closure, Def, Family, Interned, LinkId, Method, ModuleId,
-    Name, Quantifier, Signature, SiteId, StrId, TypeExpr,
+    Name, ParamKind, Quantifier, Signature, SiteId, StrId, TypeExpr,
 };
 
 pub(crate) use super::report::{Diag, UnitDiag};
@@ -437,7 +437,7 @@ impl<'u> Tables<'u> {
     /// The number of binders written for signature `sig` of a declaration
     pub(crate) fn binder_count(&self, decl: DeclId, sig: usize) -> usize {
         match &self.decl(decl).node {
-            DeclNode::Foreign(foreign) => foreign.sigs[sig].len(),
+            DeclNode::Foreign(foreign) => foreign.sigs[sig].binders.len(),
             _ => self.binders(decl, sig).len(),
         }
     }
@@ -446,7 +446,7 @@ impl<'u> Tables<'u> {
     /// declarations may ask of it
     pub(crate) fn written_binder(&self, binder: BinderRef) -> WrittenBinder {
         if let DeclNode::Foreign(foreign) = &self.decl(binder.decl).node {
-            return foreign.sigs[binder.sig][binder.slot];
+            return foreign.sigs[binder.sig].binders[binder.slot];
         }
         let written = &self.binders(binder.decl, binder.sig)[binder.slot];
         WrittenBinder {
@@ -858,10 +858,49 @@ pub(crate) enum DeclNode {
 /// signatures, as other units' declarations see them
 #[derive(Clone, Debug)]
 pub(crate) struct Foreign {
-    /// The binders each signature writes, in order
-    pub(crate) sigs: Vec<Box<[WrittenBinder]>>,
+    /// Each signature, in order
+    pub(crate) sigs: Vec<ForeignSig>,
     /// The signature whose database declaration the declaration's own ID holds
     pub(crate) primary: Option<usize>,
+}
+
+/// A signature of a declaration a typelib holds
+#[derive(Clone, Debug)]
+pub(crate) struct ForeignSig {
+    /// The binders it writes, in order
+    pub(crate) binders: Box<[WrittenBinder]>,
+    /// Where it writes what diagnostics point at
+    pub(crate) located: Located,
+}
+
+/// Where a typelib's function signature writes what diagnostics about another
+/// unit's declarations point at, and how its parameters are named: what a typelib
+/// keeps of its surface beside the database's record
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Located {
+    /// Each written binder's, in order
+    pub(crate) binders: Box<[LocatedBinder]>,
+    pub(crate) params: Box<[LocatedParam]>,
+    /// The annotations of its `<` and `>` implicit parameters and of its return
+    pub(crate) input: Option<Span>,
+    pub(crate) output: Option<Span>,
+    pub(crate) ret: Option<Span>,
+}
+
+/// Where a typelib's binder is named and bounded
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LocatedBinder {
+    pub(crate) name: Span,
+    pub(crate) bound: Option<Span>,
+}
+
+/// A typelib's parameter: how it is passed and named, and where it is annotated.
+/// One passed by a constant key keeps no key.
+#[derive(Clone, Debug)]
+pub(crate) struct LocatedParam {
+    pub(crate) kind: ParamKind,
+    pub(crate) name: Option<Name>,
+    pub(crate) annot: Option<Span>,
 }
 
 /// The syntax a declaration was collected from

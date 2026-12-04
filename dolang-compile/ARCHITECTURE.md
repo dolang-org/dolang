@@ -1370,8 +1370,11 @@ typelib holds each declaration its module's interface keeps in the database's
 form: a record of each signature, with its type, binders, supertypes, public
 members and cases, as elaborated, and its types as nodes of one table, each
 after its children. What the database doesn't hold is written beside it: each
-declaration's name, kind and outer class, the module's exports, exported
-variables and imports, and what its public decorated declarations settled to.
+declaration's name, kind and outer class; for each function signature, its
+parameters' names and how they are passed, and where its binders, parameters
+and annotations are written, which an override's diagnostics point at; the
+module's exports, exported variables and imports; and what its public decorated
+declarations settled to.
 What elaboration concludes from a record, such as its binders' kinds and
 variances and what a method captures, is derived from it when read. A type names
 a declaration of another module by the module and the name it exports it by.
@@ -1446,7 +1449,8 @@ modules it imports. Its text, from declared names to constant strings, is in its
 string table, each string once, which the surface refers to only by ID. A name
 on the surface holds only its link, so a diagnostic quotes it from the source.
 Lowering, which reads syntax, finds a name's link by the span of its head. A
-typelib keeps a span only where it locates a definition, an export or an import.
+typelib keeps a span only where it locates a definition, a part of a function's
+signature, an export or an import.
 Once
 every unit is collected, each module table is resolved, and each link that goes
 through an import follows the exports of the units checked. Imports and renames

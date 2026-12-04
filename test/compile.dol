@@ -1361,22 +1361,22 @@ def check_writes_typelibs()
   let unasked = compile.check [lib, main]
   assert_throws $std.ValueError do unasked.typelib $lib
 
-# A unit checked from its typelib is located without its source, by the names
-# its typelib keeps
+# A unit checked from its typelib is located by characters, without its source
 #[test]
-def typelib_locates_overridden_method()
+def typelib_locations_count_characters()
+  # The parameter `b`'s annotation follows a character of two bytes and a tab on
+  # its line
   let source = |
     pub class S
     pub class T
     pub class Base
-      pub def m self a @ S = S() b @ S = S()
+      pub def m self a @ S = "é\t" b @ S = S()
         nil
   let lib = compile.compile "lib.dol" $source module: lib typecheck: true
   let main = compile.compile "main.dol" "import lib\n" typecheck: true
   let written = compile.check [lib, main] typelibs: true
   let typelib = compile.Typelib $written.typelib(lib)
-  # An override's mismatched `b` points to the method it overrides, as a typelib
-  # keeps no parameter's span
+  # An override's mismatched `b` points to the annotation of the one it overrides
   let source = |
     import lib
     class Derived: lib.Base
@@ -1389,8 +1389,8 @@ def typelib_locates_overridden_method()
   let pointer = diag.annotations.find(do |a| a.span.unit == 0)
   assert_eq $pointer.message "as `Base.m` declares it"
   let start = pointer.span.span.start
-  assert_eq [start.line, start.column, pointer.span.span.len] [3, 10, 1]
-  assert ("$(diag.render())".contains "lib.dol:4:11")
+  assert_eq [start.line, start.column] [3, 34]
+  assert ("$(diag.render())".contains "lib.dol:4:35")
 
 # A check holds its units until it finishes, even when its strand is canceled
 #[test]

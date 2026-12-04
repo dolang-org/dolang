@@ -3,7 +3,8 @@
 //!
 //! Each declaration the module's interface keeps is written as the database holds
 //! it, one record of each of its signatures, beside what elaboration keeps of it:
-//! its name, kind and outer class. Declarations are numbered in the order they are
+//! its name, kind and outer class, and for a function, where each signature writes
+//! what diagnostics point at. Declarations are numbered in the order they are
 //! written, which is the module's. Types are nodes of one table (see [`types`]).
 //! Flags are packed into bytes. Spans are written apart from what holds them, as
 //! one stream (see [`spans`](super::spans)), each relative to the one before it.
@@ -30,9 +31,9 @@ use crate::{
     diag::{INVALID_SPAN, Span},
     typeck::{
         elab::{
-            self, BinderRef, DeclNode, Facts, Foreign, KindOf, Nominations, Referent, Shard,
-            Target, UnitInfo, WrittenBinder, local,
-            surface::{BinderKind, ModuleId, Name, StrId},
+            self, BinderRef, DeclNode, Facts, Foreign, ForeignSig, KindOf, Located, LocatedBinder,
+            LocatedParam, Nominations, Referent, Shard, Target, UnitInfo, WrittenBinder, local,
+            surface::{BinderKind, ModuleId, Name, ParamKind, SiteId, StrId},
         },
         settings::Settings,
         r#type::{BinderOrigin, DeclId, DeclKind, Kind, Member, Scope, Variance},
@@ -82,6 +83,9 @@ pub(super) struct Decl {
     /// The signature its own ID holds, if it is its implementation
     pub(super) primary: Option<u32>,
     pub(super) sigs: Vec<WireRecord>,
+    /// Where each signature of a function writes what diagnostics point at; empty
+    /// for any other declaration
+    pub(super) located: Vec<WireLocated>,
 }
 
 /// The database's record of a declaration signature
@@ -98,6 +102,57 @@ pub(super) struct WireRecord {
     pub(super) supertypes: Vec<(u32, bool)>,
     pub(super) members: Vec<WireMember>,
     pub(super) cases: Vec<WireCase>,
+}
+
+/// Where a function signature writes what diagnostics point at, and how its
+/// parameters are named: what a typelib keeps of its surface, beside its record
+#[derive(Serialize, Deserialize)]
+pub(super) struct WireLocated {
+    /// Each of its written binders', in order
+    pub(super) binders: Vec<WireLocatedBinder>,
+    pub(super) params: Vec<WireParam>,
+    /// Its `<` and `>` implicit parameters' annotations and its return's, each
+    /// invalid if not written
+    #[serde(skip, default = "invalid")]
+    input: Span,
+    #[serde(skip, default = "invalid")]
+    output: Span,
+    #[serde(skip, default = "invalid")]
+    ret: Span,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct WireLocatedBinder {
+    #[serde(skip, default = "invalid")]
+    name: Span,
+    /// Invalid if it has no bound
+    #[serde(skip, default = "invalid")]
+    bound: Span,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct WireParam {
+    pub(super) kind: WireParamKind,
+    pub(super) name: Option<u32>,
+    /// Where it is named, if it is
+    #[serde(skip, default = "invalid")]
+    name_span: Span,
+    /// Invalid if it has no annotation
+    #[serde(skip, default = "invalid")]
+    annot: Span,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) enum WireParamKind {
+    Pos,
+    Key {
+        key: u32,
+        #[serde(skip, default = "invalid")]
+        span: Span,
+    },
+    /// Passed by a constant key, which isn't kept
+    ConstKey,
+    Rest(WireRest),
 }
 
 const FINAL: u8 = 1;
@@ -257,11 +312,51 @@ pub(super) fn encode(source: &Source<'_, '_>) -> Option<Content<String>> {
     let mut encode = types::Encode::new(db, names, &locals);
     let symbol = |strings: &mut Strings, symbol| strings.text(db.symbol(symbol));
 
+    let site = |site: SiteId| tables.site(site).ty.span();
     let mut decls = Vec::with_capacity(written.len());
     for &id in &written {
         let decl = tables.decl(id);
         let name = decl.name.expect("a written declaration is named");
         let mut sigs = Vec::new();
+        let mut located = Vec::new();
+        if let DeclNode::Defs(_) | DeclNode::Methods(_) = decl.node {
+            for sig in 0..decl.node.sig_count() {
+                let binders = (tables.binders(id, sig).iter())
+                    .map(|binder| WireLocatedBinder {
+                        name: binder.name.span,
+                        bound: binder.bound.map_or(INVALID_SPAN, site),
+                    })
+                    .collect();
+                let signature = decl.node.signature(sig);
+                let params = (signature.params.iter())
+                    .map(|param| WireParam {
+                        kind: match &param.kind {
+                            ParamKind::Pos => WireParamKind::Pos,
+                            ParamKind::Key { key } => WireParamKind::Key {
+                                key: strings.text(tables.name(unit, *key)),
+                                span: key.span,
+                            },
+                            ParamKind::ConstKey { .. } => WireParamKind::ConstKey,
+                            ParamKind::Rest { kind, .. } => WireParamKind::Rest(match kind {
+                                RestKind::Mixed => WireRest::All,
+                                RestKind::Pos => WireRest::Pos,
+                                RestKind::Key => WireRest::Key,
+                            }),
+                        },
+                        name: (param.name).map(|name| strings.text(tables.name(unit, name))),
+                        name_span: param.name.map_or(INVALID_SPAN, |name| name.span),
+                        annot: param.annot.map_or(INVALID_SPAN, site),
+                    })
+                    .collect();
+                located.push(WireLocated {
+                    binders,
+                    params,
+                    input: signature.input.map_or(INVALID_SPAN, site),
+                    output: signature.output.map_or(INVALID_SPAN, site),
+                    ret: signature.ret.map_or(INVALID_SPAN, site),
+                });
+            }
+        }
         for sig in 0..decl.node.sig_count() {
             let declaration = db.declaration(tables.sig_decl((id, sig)).unwrap_or(id));
             let source = &declaration.source;
@@ -351,6 +446,7 @@ pub(super) fn encode(source: &Source<'_, '_>) -> Option<Content<String>> {
             },
             primary: decl.node.primary_sig().map(index),
             sigs,
+            located,
         });
     }
 
@@ -455,14 +551,30 @@ pub(super) fn encode(source: &Source<'_, '_>) -> Option<Content<String>> {
         modules,
         nominations,
     };
+    write_spans(&mut content);
+    Some(content)
+}
+
+/// Write the spans `content` holds to its stream
+pub(super) fn write_spans<S: AsRef<str>>(content: &mut Content<S>) {
     let mut writer = spans::Writer::default();
-    visit_spans(&mut content, |span, name| {
+    visit_spans(content, |span, name| {
         writer.push(*span, name);
         Ok::<_, Infallible>(())
     })
     .unwrap_or_else(|never| match never {});
     content.spans = writer.finish();
-    Some(content)
+}
+
+/// Read the spans `content` holds from its stream, which is left empty
+pub(super) fn read_spans<S: AsRef<str>>(content: &mut Content<S>) -> Result<(), &'static str> {
+    let words = mem::take(&mut content.spans);
+    let mut reader = spans::Reader::new(&words);
+    visit_spans(content, |span, name| {
+        *span = reader.next(name)?;
+        Ok(())
+    })?;
+    reader.finish()
 }
 
 /// Visit every span `content` holds, with the text of the name each locates, if
@@ -490,6 +602,30 @@ fn visit_spans<S: AsRef<str>, E>(
         for record in &mut decl.sigs {
             span(&mut record.span, Some(decl.name))?;
         }
+        for (sig, located) in decl.located.iter_mut().enumerate() {
+            // The names of the signature's written binders
+            let names: Vec<u32> = (decl.sigs.get(sig).iter())
+                .flat_map(|record| &record.binders)
+                .filter(|(_, origin)| *origin == WireOrigin::Written)
+                .map(|&(name, _)| name)
+                .collect();
+            for (slot, binder) in located.binders.iter_mut().enumerate() {
+                span(&mut binder.name, names.get(slot).copied())?;
+                span(&mut binder.bound, None)?;
+            }
+            for param in &mut located.params {
+                if let WireParamKind::Key { key, span: at } = &mut param.kind {
+                    span(at, Some(*key))?;
+                }
+                if let Some(name) = param.name {
+                    span(&mut param.name_span, Some(name))?;
+                }
+                span(&mut param.annot, None)?;
+            }
+            for at in [&mut located.input, &mut located.output, &mut located.ret] {
+                span(at, None)?;
+            }
+        }
     }
     for export in exports {
         span(&mut export.span, Some(export.name))?;
@@ -509,13 +645,7 @@ fn visit_spans<S: AsRef<str>, E>(
 /// Decode content into a shard that is not yet linked, and the facts that hold what
 /// it declares, checking that the database can hold it
 pub(super) fn decode(mut content: Content<&str>) -> Result<(Shard<'_>, Facts), &'static str> {
-    let words = mem::take(&mut content.spans);
-    let mut reader = spans::Reader::new(&words);
-    visit_spans(&mut content, |span, name| {
-        *span = reader.next(name)?;
-        Ok(())
-    })?;
-    reader.finish()?;
+    read_spans(&mut content)?;
     let Content {
         module,
         path,
@@ -595,6 +725,12 @@ pub(super) fn decode(mut content: Content<&str>) -> Result<(Shard<'_>, Facts), &
                 Some(outer)
             }
         };
+        // Only a function locates its signatures, all of them
+        if !decl.located.is_empty()
+            && (kind != DeclKind::Function || decl.located.len() != decl.sigs.len())
+        {
+            return Err("a declaration's signatures aren't located");
+        }
         let lifted = class.map_or(&[][..], |class| &groups[class as usize]);
         let mut decl_records = Vec::with_capacity(decl.sigs.len());
         let mut foreign = Vec::with_capacity(decl.sigs.len());
@@ -842,7 +978,65 @@ pub(super) fn decode(mut content: Content<&str>) -> Result<(Shard<'_>, Facts), &
             if sig == 0 {
                 facts.lifted.insert(id, lifted_refs);
             }
-            foreign.push(written.into_boxed_slice());
+            let located = match decl.located.get(sig) {
+                None => Located::default(),
+                Some(located) => {
+                    if located.binders.len() != written.len() {
+                        return Err("a signature's binders aren't located");
+                    }
+                    let some = |span: Span| (span != INVALID_SPAN).then_some(span);
+                    let params = (located.params.iter())
+                        .map(|param| {
+                            let kind = match param.kind {
+                                WireParamKind::Pos => ParamKind::Pos,
+                                WireParamKind::Key { key, span } => ParamKind::Key {
+                                    key: Name {
+                                        span,
+                                        text: str_id(key)?,
+                                    },
+                                },
+                                WireParamKind::ConstKey => ParamKind::ConstKey { key: None },
+                                WireParamKind::Rest(rest) => ParamKind::Rest {
+                                    kind: match rest {
+                                        WireRest::All => RestKind::Mixed,
+                                        WireRest::Pos => RestKind::Pos,
+                                        WireRest::Key => RestKind::Key,
+                                    },
+                                    pattern: false,
+                                },
+                            };
+                            let name = match param.name {
+                                Some(name) => Some(Name {
+                                    span: param.name_span,
+                                    text: str_id(name)?,
+                                }),
+                                None => None,
+                            };
+                            Ok(LocatedParam {
+                                kind,
+                                name,
+                                annot: some(param.annot),
+                            })
+                        })
+                        .collect::<Result<_, &'static str>>()?;
+                    Located {
+                        binders: (located.binders.iter())
+                            .map(|binder| LocatedBinder {
+                                name: binder.name,
+                                bound: some(binder.bound),
+                            })
+                            .collect(),
+                        params,
+                        input: some(located.input),
+                        output: some(located.output),
+                        ret: some(located.ret),
+                    }
+                }
+            };
+            foreign.push(ForeignSig {
+                binders: written.into_boxed_slice(),
+                located,
+            });
             decl_records.push(Record {
                 kind: db_kind,
                 result,
