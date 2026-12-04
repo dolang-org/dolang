@@ -30,6 +30,10 @@ import sudo
 sudo.run install -m 0644 example.conf /etc/example.conf
 ```
 
+It takes the same `stdin:`, `stdout:`, `stderr:`, `mode:` and `policy:` keys as
+[`run`](proc.run). They apply to the `sudo` process, so captured output also
+carries anything `sudo` or its PAM modules print.
+
 [`sudo.with`](sudo) runs a complete block through a scoped VFS
 context:
 
@@ -39,17 +43,34 @@ import sudo fs
 let shadow = sudo.with do fs.read_str /etc/shadow
 ```
 
-Both accept `user:` to run as an account other than root. They also accept
-`cd:` and `env:` overrides. For `sudo.run`, these use sudo's native `-D` and
+Both accept `user:` to run as an account other than root. They also accept `cd:`
+and `env:` overrides. For `sudo.run`, these use sudo's native `-D` and
 `--preserve-env` facilities and remain subject to sudoers policy. `sudo.with`
-starts a `dolang-vfs` daemon through `sudo`, connects through a private Unix
-socket, and cleans up the session when the block returns or throws. It also
-works remotely via an existing SSH context.
+starts a `dolang-vfs` daemon through `sudo`, connects through a Unix socket
+authenticated with a one-time key, and cleans up the session when the block
+returns or throws. It also works remotely via an existing SSH context.
 
 With no `env:` entries, `sudo.with` starts from the environment permitted by
 `sudo -E` and the active sudoers policy. An explicit value sets a variable,
 `nil` unsets it, and `:INHERIT:` captures the current strand value before
 elevation.
+
+[`sudo.session`](sudo.session) authenticates up front, so any prompt happens
+before a long unattended stretch rather than wherever elevated work first
+starts. It takes the same keys as `sudo.with` and returns a
+[`Session`](sudo.Session), which can be entered any number of times until it is
+stopped. Given a block, it stops the session when the block exits:
+
+```
+import sudo
+
+sudo.session do |s|
+  s.with do run apt-get update
+  build_packages()
+  s.with do run apt-get install -y ./example.deb
+```
+
+`sudo.with` is a session entered once.
 
 ## Windows UAC
 

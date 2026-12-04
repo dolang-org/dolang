@@ -6,32 +6,176 @@
 import _vfs proc term time vfs
   fs:
     - @Path
+  io:
+    - @Io
   std:
     - RuntimeError
 
 # Runs a verbatim command through `sudo`.
+#
+# The `stdin:`, `stdout:`, `stderr:`, `policy:` and `mode:` keys apply to the
+# `sudo` process as [`run`](proc.run) takes them, so standard output also
+# carries anything `sudo` or its PAM modules print.
 #
 # ## Example
 #
 # ```
 # sudo.run install -m 0644 example.conf /etc/example.conf
 # ```
-pub def run
+@def run
   # Program to run.
   cmd @ (Str | Path)
   # Account to use instead of root.
-  :user @ Str = nil
+  :user @ Str = ...
   # Working directory requested via
   # sudo.
-  :cd @ (Str | Path) = nil
+  :cd @ (Str | Path) = ...
   # Environment requested via sudo policy.
-  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
+  # Destination for standard error, or `:STDOUT:` to merge it with standard
+  # output.
+  :stderr @ (Path | Str | Sinkable[Str] | :STDOUT:) = ...
+  # Per-launch termination overrides: `signal`,
+  # `grace` and `force`, as
+  # [`with_policy`](proc.with_policy) takes them.
+  :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
+  # Output framing: [`Str`](std.Str) lines by default, or
+  # [`Bin`](std.Bin) chunks with `:CHUNK:`.
+  :mode @ :LINE: = ...
   # Arguments passed verbatim to `cmd`.
   *args @ Value
   <Iter[Value]
   >Sink[Str]
 do -> nil
-  shell.env $env do proc.run sudo
+
+# Runs a command through `sudo`, reading the strand's input and writing the
+# strand's output as chunks.
+@def run
+  cmd @ (Str | Path)
+  :user @ Str = ...
+  :cd @ (Str | Path) = ...
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
+  :stderr @ (Path | Str | Sinkable[Bin] | :STDOUT:) = ...
+  :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
+  :mode @ :CHUNK:
+  *args @ Value
+  <Iter[Value]
+  >Sink[Bin]
+do -> nil
+
+# Runs a command through `sudo`, reading the strand's input and writing
+# `stdout:` as lines.
+@def run
+  cmd @ (Str | Path)
+  :user @ Str = ...
+  :cd @ (Str | Path) = ...
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
+  # Destination for
+  # standard output.
+  #
+  # A stream receives the bytes as they are, whatever the `mode:`.
+  :stdout @ (Path | Str | Sinkable[Str])
+  :stderr @ (Path | Str | Sinkable[Str] | :STDOUT:) = ...
+  :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
+  :mode @ :LINE: = ...
+  *args @ Value
+  <Iter[Value]
+do -> nil
+
+# Runs a command through `sudo`, reading the strand's input and writing
+# `stdout:` as chunks.
+@def run
+  cmd @ (Str | Path)
+  :user @ Str = ...
+  :cd @ (Str | Path) = ...
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
+  :stdout @ (Path | Str | Sinkable[Bin])
+  :stderr @ (Path | Str | Sinkable[Bin] | :STDOUT:) = ...
+  :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
+  :mode @ :CHUNK:
+  *args @ Value
+  <Iter[Value]
+do -> nil
+
+# Runs a command through `sudo`, reading `stdin:` and writing the strand's
+# output as lines.
+@def run
+  cmd @ (Str | Path)
+  :user @ Str = ...
+  :cd @ (Str | Path) = ...
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
+  # Source for
+  # standard input.
+  #
+  # A stream is read as bytes, even when it is also iterable.
+  :stdin @ (Path | Str | Io | BaseIterable[Value])
+  :stderr @ (Path | Str | Sinkable[Str] | :STDOUT:) = ...
+  :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
+  :mode @ :LINE: = ...
+  *args @ Value
+  >Sink[Str]
+do -> nil
+
+# Runs a command through `sudo`, reading `stdin:` and writing the strand's
+# output as chunks.
+@def run
+  cmd @ (Str | Path)
+  :user @ Str = ...
+  :cd @ (Str | Path) = ...
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
+  :stdin @ (Path | Str | Io | BaseIterable[Value])
+  :stderr @ (Path | Str | Sinkable[Bin] | :STDOUT:) = ...
+  :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
+  :mode @ :CHUNK:
+  *args @ Value
+  >Sink[Bin]
+do -> nil
+
+# Runs a command through `sudo`, reading `stdin:` and writing `stdout:` as
+# lines.
+@def run
+  cmd @ (Str | Path)
+  :user @ Str = ...
+  :cd @ (Str | Path) = ...
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
+  :stdin @ (Path | Str | Io | BaseIterable[Value])
+  :stdout @ (Path | Str | Sinkable[Str])
+  :stderr @ (Path | Str | Sinkable[Str] | :STDOUT:) = ...
+  :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
+  :mode @ :LINE: = ...
+  *args @ Value
+do -> nil
+
+# Runs a command through `sudo`, reading `stdin:` and writing `stdout:` as
+# chunks.
+@def run
+  cmd @ (Str | Path)
+  :user @ Str = ...
+  :cd @ (Str | Path) = ...
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
+  :stdin @ (Path | Str | Io | BaseIterable[Value])
+  :stdout @ (Path | Str | Sinkable[Bin])
+  :stderr @ (Path | Str | Sinkable[Bin] | :STDOUT:) = ...
+  :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
+  :mode @ :CHUNK:
+  *args @ Value
+do -> nil
+
+pub def run
+  cmd @ (Str | Path)
+  :user @ Str = nil
+  :cd @ (Str | Path) = nil
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
+  *args @ Value
+  **launch @ Value
+  <Iter[Value]
+  >Sink[Str]
+do -> nil
+  # Launch keys pass through to whichever `proc.run` overload they select.
+  # The body is checked under each overload above, and the strand input and
+  # output each go unused under some, so the forwarding call claims neither.
+  let run = (proc.run !@ (((Str | Path), ...) -> nil))
+  shell.env $env do run sudo ...launch
     if (user != nil)
       -u $user
     if (cd != nil)
@@ -40,10 +184,163 @@ do -> nil
       --preserve-env=$(",".join(env.keys()))
     -- $cmd ...args
 
+# An elevated context opened by [`session`](sudo.session).
+#
+# The session stays authenticated until [`stop`](sudo.Session.stop), and
+# [`with`](sudo.Session.with) can enter it any number of times. A session
+# dropped without being stopped ends when its background strand unwinds.
+pub class Session
+  field vfs @ vfs.Vfs
+  field handle @ strand.Stream[Value, vfs.Vfs, Value]
+  field stopped @ Bool = false
+
+  def (init) self elevated@vfs.Vfs handle@strand.Stream[Value, vfs.Vfs, Value]
+    self.#vfs = elevated
+    self.#handle = handle
+
+  # Runs a block in the elevated context.
+  #
+  # Each entry starts from the session's initial directory.
+  pub def with[R]
+    self
+    # Block to run.
+    func @ (() -> R)
+  do -> R
+    self.#vfs.with $func
+
+  # Ends the session and waits for `sudo` to exit. Stopping again does nothing.
+  pub def stop self
+    if self.#stopped => return
+    self.#stopped = true
+    let handle = self.#handle
+    let stopped = false
+    try
+      time.timeout 30 do self.#vfs.stop()
+      stopped = true
+    finally
+      # Without a clean stop the agent may never exit, so neither would `sudo`.
+      if !stopped => handle.cancel()
+    handle.join()
+    nil
+
+# Authenticates through `sudo` and runs a block with the elevated session.
+#
+# Any prompt for a password or other credentials happens before the block
+# starts. The session is stopped when the block exits.
+#
+# ## Example
+#
+# ```
+# sudo.session do |s|
+#   s.with do run apt-get update
+#   long_unattended_build()
+#   s.with do run apt-get install -y ./example.deb
+# ```
+@def session[R]
+  # Block receiving the [`Session`](sudo.Session).
+  func @ (Session -> R)
+  # Account to use instead of root.
+  :user @ Str = ...
+  # Initial elevated directory.
+  :cd @ (Str | Path) = ...
+  # Initial environment overrides.
+  :env @ BaseDict[Str | Sym, Value] = ...
+do -> R
+
+# Authenticates through `sudo` and returns an elevated session.
+#
+# Any prompt for a password or other credentials happens before this returns.
+# Stop the session with [`stop`](sudo.Session.stop), or use the block form,
+# which always does.
+#
+# ## Example
+#
+# ```
+# let s = sudo.session()
+# try
+#   s.with do run cat /etc/shadow
+# finally
+#   s.stop()
+# ```
+@def session
+  # Account to use instead of root.
+  :user @ Str = ...
+  # Initial elevated directory.
+  :cd @ (Str | Path) = ...
+  # Initial environment overrides.
+  :env @ BaseDict[Str | Sym, Value] = ...
+do -> Session
+
+pub def session
+  func @ ((Session -> Value) | nil) = nil
+  :user @ (Str | nil) = nil
+  :cd @ (Str | Path | nil) = nil
+  :env @ BaseDict[Str | Sym, Value] = {}
+do -> Value
+  let s = open $user $cd $env
+  if (type func std.Nil) => return s
+  try func(s)
+  finally s.stop()
+
+def open
+  user @ (Str | nil)
+  cd @ (Str | Path | nil)
+  env @ BaseDict[Str | Sym, Value]
+do -> Session
+  let agent = _vfs.bin()
+  # PAM modules may write to stdout, so send it where the user sees it without
+  # it standing in for anything.
+  let console = term.output()
+  # `sudo` runs for the session's lifetime, so it and the accept run in a
+  # background strand, which hands the session back as its first output. The
+  # launcher throwing when it exits unconnected is what ends a wait that
+  # nothing would otherwise end.
+  let handle @ strand.Stream[Value, vfs.Vfs, Value] = stream do
+    # An agent running as another unprivileged user can't traverse a private
+    # directory, so that case gets a shared one.
+    _vfs.with_socket_dir shared: (user != nil) do |subdir|
+      let socket = (subdir / "socket")
+      # The agent may run as another user, so the socket is opened to
+      # everyone. A private directory keeps other users out, but not this one,
+      # and a shared one keeps no one out who knows the name. The key is what
+      # identifies the real agent: the listener takes the first connection
+      # that proves it, and unlinks the socket once it has.
+      let key = _vfs.key()
+      vfs.listen_unix $socket :key do |listener|
+        socket.update_metadata mode: 0o666
+        let connected = false
+        fork
+          do
+            proc.run sudo -E
+              if (user != nil)
+                -u $user
+              $agent ...(_vfs.vfs_args cd env) --key-stdin --connect $socket
+              stdin: (_vfs.key_input key)
+              stdout: $console
+            if !connected => throw RuntimeError "sudo agent exited without connecting"
+          do
+            let elevated = listener.accept()
+            connected = true
+            put $elevated
+  # A failed launch surfaces here: the output channel re-raises the strand's
+  # error once it is exhausted, so `else:` only covers a clean exit that
+  # produced nothing.
+  let started = false
+  try
+    let elevated = handle.iter().next else: do
+      handle.join()
+      throw RuntimeError "sudo agent exited without connecting"
+    started = true
+    Session $elevated $handle
+  finally
+    # However the wait ends without a session, `sudo` must not outlive it.
+    if !started => handle.cancel()
+
 # Runs a block with elevated privileges through `sudo`.
 #
 # Filesystem access and spawned programs use a temporary elevated VFS for the
-# duration of the block. Pass `user` to run as an account other than root.
+# duration of the block. Pass `user` to run as an account other than root. This
+# is a [`session`](sudo.session) entered once.
 #
 # ## Example
 #
@@ -60,36 +357,6 @@ pub def with[R]
   # Initial environment overrides.
   :env @ BaseDict[Str | Sym, Value] = {}
 do -> R
-  let agent = _vfs.bin()
-
-  _vfs.with_socket_dir do |subdir|
-    let socket = (subdir / "socket")
-    # The agent may run as another user, so the socket is opened to everyone;
-    # the directory keeps other users out, but not this one, and any process
-    # sharing our uid could otherwise take a session that is typically root.
-    # The key is what identifies the real agent: the listener takes the first
-    # connection that proves it, and unlinks the socket once it has.
-    let key = _vfs.key()
-    vfs.listen_unix $socket :key do |listener|
-      socket.update_metadata mode: 0o666
-      let connected = false
-      let results = fork
-        do
-          # PAM modules may write to stdout, so send it where the user sees it
-          # without it standing in for anything.
-          proc.run sudo -E
-            if (user != nil)
-              -u $user
-            $agent ...(_vfs.vfs_args cd env) --key-stdin --connect $socket
-            stdin: (_vfs.key_input key)
-            stdout: $term.output()
-          # Nothing else ends the wait for an agent that will never connect.
-          if !connected => throw RuntimeError "sudo agent exited without connecting"
-        do
-          let a = listener.accept()
-          connected = true
-          try
-            a.with $func
-          finally
-            time.timeout 30 do a.stop()
-      results[1]
+  let s = open $user $cd $env
+  try s.with $func
+  finally s.stop()

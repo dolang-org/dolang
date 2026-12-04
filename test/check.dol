@@ -323,3 +323,34 @@ def vfs_scopes_preserve_unconstrained_input()
     let out = BinBuf()
     run $shell.exe -m compile check --fail warning $source stdout: $out stderr: :STDOUT: mode: :CHUNK:
     assert ((printed out).contains "0 diagnostics")
+
+#[test]
+def sudo_run_redirects_replace_strand_streams()
+  with_temp_dir do |dir|
+    let redirected = (dir / "redirected.dol")
+    redirected.write r|
+      @check strict
+      import sudo
+
+      pub def lines() -> Array[Str]
+        let lines @ Array[Str] = []
+        sudo.run tee /etc/example stdin: ["x"] stdout: $lines.prechomp()
+        lines
+
+      pub def chunks() -> BinBuf
+        let out = BinBuf()
+        sudo.run cat /etc/example stdin: /dev/null stdout: $out stderr: :STDOUT: mode: :CHUNK:
+        out
+    let out = BinBuf()
+    run $shell.exe -m compile check --fail warning $redirected stdout: $out stderr: :STDOUT: mode: :CHUNK:
+    assert ((printed out).contains "0 diagnostics")
+    # Without redirects, the call needs the strand streams the function lacks
+    let streams = (dir / "streams.dol")
+    streams.write r|
+      @check strict
+      import sudo
+
+      pub def plain()
+        sudo.run cat /etc/example
+    assert_throws $proc.Error do
+      run $shell.exe -m compile check $streams stdout: (BinBuf()) stderr: (BinBuf())

@@ -87,22 +87,29 @@ pub def key_input key @ Str -> Iterable[Bin]
   buf.extend $bytes
   [buf.freeze()]
 
-# Creates a temporary directory to host an authenticated agent socket, mode
-# `0700` so only the current user can traverse it, and cleans it up once
-# `thunk` returns.
+# Creates a temporary directory to host an authenticated agent socket, and
+# cleans it up once `thunk` returns.
 #
-# Prefers `xdg.runtime_dir()` as the parent directory. That's unset on some
-# systems (e.g. stock FreeBSD), and `with_temp_dir` would error on an
-# explicit `nil` `parent:` (it only accepts `Path`/`Str` there), so `nil`
+# By default the directory has mode `0700`, so only the current user (and
+# root) can traverse it. It prefers `xdg.runtime_dir()` as the parent. That's
+# unset on some systems (e.g. stock FreeBSD), and `with_temp_dir` would error
+# on an explicit `nil` `parent:` (it only accepts `Path`/`Str` there), so `nil`
 # is not passed through -- `with_temp_dir`'s own default (`$TMPDIR`, falling
 # back to `/tmp`) is used instead.
-pub def with_socket_dir[R] thunk @ (Path -> R) -> R
-  let runtime_dir = xdg.runtime_dir()
+#
+# Pass `shared` when the agent runs as another unprivileged user. The
+# directory is then created under `/tmp` with mode `0711`, so that user can
+# reach the socket by name without listing the directory. The runtime
+# directory and `$TMPDIR` are skipped because they can be private to the
+# current user. The agent's key, not the directory, is what keeps other
+# processes out.
+pub def with_socket_dir[R] thunk @ (Path -> R) :shared@Bool = false -> R
+  let parent @ (Path | Str | nil) = (shared && "/tmp" || xdg.runtime_dir())
   with_temp_dir
-    if (runtime_dir != nil)
-      parent: $runtime_dir
+    if (parent != nil)
+      parent: $parent
     do |subdir|
-      subdir.update_metadata mode: 0o700
+      subdir.update_metadata mode: (shared && 0o711 || 0o700)
       thunk $subdir
 
 def env_key key @ (Str | Sym) -> Str
