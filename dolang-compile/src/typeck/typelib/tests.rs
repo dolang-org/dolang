@@ -735,6 +735,50 @@ fn variance_is_recorded() {
     );
 }
 
+/// A typelib's declarations are lifted as from source: a method over its class's
+/// binders
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn lifted_is_kept() {
+    let std = compile(PHANTOM_STD, Mode::Module { name: "std".into() });
+    let lib = compile(VARIANT, Mode::Module { name: "lib".into() });
+    // Each declaration's name, and the slots of the binders it is lifted over
+    let lifted = |tables: &Tables<'_>, unit: UnitId| {
+        let name = |decl: crate::typeck::r#type::DeclId| {
+            let text = tables.decl(decl).name.map(|name| name.text);
+            text.map_or("", |text| &*tables.shard(unit).strings[text.index()])
+        };
+        let mut found = BTreeMap::new();
+        for decl in tables.unit_decl_ids(unit) {
+            if let Some(lifted) = tables.lifted(decl) {
+                let slots: Vec<_> = lifted.iter().map(|binder| binder.slot).collect();
+                found.insert(name(decl).to_owned(), slots);
+            }
+        }
+        found
+    };
+    let mut builder = Check::new();
+    builder.typelibs(true);
+    builder.unit(&std).unwrap();
+    let id = builder.unit(&lib).unwrap();
+    let (check, tables) = builder.run_tables();
+    let mut bytes = Vec::new();
+    check.typelib(id, &mut bytes).unwrap();
+    let mut from_source = lifted(&tables, id);
+
+    let typelib = Typelib::read(&bytes).unwrap();
+    let mut builder = Check::new();
+    builder.unit(&std).unwrap();
+    let id = builder.typelib(&typelib).unwrap();
+    let (_, tables) = builder.run_tables();
+    let from_typelib = lifted(&tables, id);
+
+    // The private method and closures aren't written
+    from_source.retain(|name, _| !name.is_empty() && name != "helper");
+    assert_eq!(from_typelib, from_source);
+    assert_eq!(from_typelib["get"], [0]);
+}
+
 const STRAND: &str = "pub @let PipeSender[I] = ...
 pub @let PipeReceiver[I] = ...
 ";
@@ -1478,6 +1522,63 @@ fn overrides_locate_overridden() {
     );
     assert!(into_lib >= 9, "each points into `lib`: {from_source:#?}");
     assert_eq!(diagnostics(Some(&typelib)).0, from_source);
+}
+
+const BOUNDED: &str = "
+pub class Foo[T @ Int]
+pub class Bar[T, U @ Array[T]]
+pub class Many[*Ts @ Int]
+";
+
+const VIOLATES: &str = "
+import lib:
+  - Foo
+  - Bar
+  - Many
+
+let a @ (Foo[Str] | nil) = nil
+let b @ (Bar[Int, Array[Str]] | nil) = nil
+let c @ (Many[Str] | nil) = nil
+";
+
+/// A bound violation names the binder with its bound alike whether the
+/// declaration it bounds is checked from source or read from a typelib
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn bound_violation_names_typelib_binder() {
+    let lib = compile(BOUNDED, Mode::Module { name: "lib".into() });
+    let std = std_stub();
+    let bytes = write_with(&lib, &[&std]);
+    let typelib = Typelib::read(&bytes).unwrap();
+    let script = compile(VIOLATES, Mode::Script);
+    let diagnostics = |typelib: Option<&Typelib>| {
+        let mut builder = Check::new();
+        match typelib {
+            Some(typelib) => builder.typelib(typelib).unwrap(),
+            None => builder.unit(&lib).unwrap(),
+        };
+        builder.unit(&std).unwrap();
+        let id = builder.unit(&script).unwrap();
+        let check = builder.run();
+        check.smoke();
+        (check.diagnostics())
+            .filter(|diag| diag.span().unit() == Some(id))
+            .map(|diag| format!("{:?} {}", diag.span(), diag.message()))
+            .collect::<Vec<_>>()
+    };
+    let from_source = diagnostics(None);
+    assert_eq!(
+        from_source.len(),
+        3,
+        "each bound is violated: {from_source:#?}"
+    );
+    for binder in ["T @ Int", "U @ Array[T]", "*Ts @ Int"] {
+        assert!(
+            from_source.iter().any(|diag| diag.contains(binder)),
+            "{binder} is named: {from_source:#?}"
+        );
+    }
+    assert_eq!(diagnostics(Some(&typelib)), from_source);
 }
 
 /// A function's side table locates each of its signatures, and each of their

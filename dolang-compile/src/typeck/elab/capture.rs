@@ -105,6 +105,10 @@ pub(crate) fn captures(tables: &mut Tables<'_>) {
         let Some(decl) = tables.try_decl(id) else {
             continue;
         };
+        // A typelib's declaration is lifted as it records
+        if let DeclNode::Foreign(_) = decl.node {
+            continue;
+        }
         // A quantified type is interpreted inside the group it is written in, not
         // lifted, but what its bounds name is needed by its enclosing declaration
         let mut lifted: Vec<_> = match decl.kind {

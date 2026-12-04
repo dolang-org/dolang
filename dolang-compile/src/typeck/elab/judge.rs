@@ -181,7 +181,8 @@ impl Tables<'_> {
         db.render(ty, self, Style::Full)
     }
 
-    /// The name of a binder, or `in` or `out` for an implicit one
+    /// The name of a binder, or `in` or `out` for an implicit one. A site's group
+    /// is its own unit's, so the binder's declaration has source.
     fn binder_name(&self, binder: BinderRef) -> String {
         let unit = self.decl(binder.decl).unit;
         match self.binders(binder.decl, binder.sig).get(binder.slot) {

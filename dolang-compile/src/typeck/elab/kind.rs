@@ -31,8 +31,10 @@ use crate::{
 /// against the kind its use requires.
 pub(crate) fn kinds(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
     let mut infer = Infer::default();
+    // A typelib's binders have their kinds recorded
+    let sourced = |decl| !matches!(tables.decl(decl).node, DeclNode::Foreign(_));
     for decl in tables.decl_ids() {
-        for sig in 0..tables.sig_count(decl) {
+        for sig in (0..tables.sig_count(decl)).filter(|_| sourced(decl)) {
             for (slot, binder) in tables.binders(decl, sig).iter().enumerate() {
                 let fixed = match binder.kind {
                     BinderKind::Rest(_) => Some(Kind::Schema),
@@ -74,7 +76,7 @@ pub(crate) fn kinds(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
 
     // A positional or key binder takes its bound's kind, and an alias its body's. A
     // variadic binder's bound is either kind, bounding each item or the whole pack.
-    for decl in tables.decl_ids() {
+    for decl in tables.decl_ids().filter(|&decl| sourced(decl)) {
         for sig in 0..tables.sig_count(decl) {
             for (slot, binder) in tables.binders(decl, sig).iter().enumerate() {
                 if let (BinderKind::Pos | BinderKind::Key, Some(bound)) =

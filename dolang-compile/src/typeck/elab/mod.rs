@@ -370,14 +370,25 @@ impl<'u> Tables<'u> {
         self.facts_of(decl).alias_kinds.get(&decl).copied()
     }
 
-    /// The completed signature `sig` of a def or method
+    /// The completed signature `sig` of a def or method with source. A typelib's
+    /// is only in its database declaration.
     pub(crate) fn sig(&self, decl: DeclId, sig: usize) -> Option<&Sig> {
+        self.sourced(decl);
         self.facts_of(decl).sigs.get(&(decl, sig))
     }
 
-    /// The type of a class's field, by the span of its name
+    /// The type of a field of a class with source, by the span of its name. A
+    /// typelib's class's fields are only its database members.
     pub(crate) fn field(&self, class: DeclId, name: Span) -> Option<Slot> {
+        self.sourced(class);
         self.facts_of(class).fields.get(&(class, name)).copied()
+    }
+
+    /// Panics for a typelib's declaration, which has no surface to elaborate
+    fn sourced(&self, decl: DeclId) {
+        if let DeclNode::Foreign(_) = self.decl(decl).node {
+            unreachable!("a typelib's declaration has no surface");
+        }
     }
 
     /// The variance of a binder
@@ -419,11 +430,16 @@ impl<'u> Tables<'u> {
         self.decl(decl).node.sig_count()
     }
 
-    /// The binders written for signature `sig` of a declaration
+    /// The binders written for signature `sig` of a declaration with source.
+    ///
+    /// A typelib's declaration has none: what another unit may ask of its
+    /// binders is in [`written_binders`](Self::written_binders), its group, and
+    /// its database declaration. Elaboration before population reads binders
+    /// from here, since it computes what the database is filled with; it meets
+    /// only declarations with source.
     pub(crate) fn binders(&self, decl: DeclId, sig: usize) -> &[Binder] {
         match &self.decl(decl).node {
-            // A typelib's declaration has no surface to elaborate
-            DeclNode::Foreign(_) => &[],
+            DeclNode::Foreign(_) => unreachable!("a typelib's declaration has no surface binders"),
             DeclNode::Class(class) => &class.binders,
             DeclNode::Alias(alias) => &alias.binders,
             DeclNode::Family(family) => &family.binders,
