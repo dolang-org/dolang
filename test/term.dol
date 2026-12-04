@@ -518,6 +518,24 @@ def io_console_flushes_its_stream()
   assert_eq $log.writes ["held"]
 
 #[test]
+def io_console_takes_program_output()
+  # A native consumer writes to it through `Io`'s bridge, as it would to any
+  # other `Io`, including when it is the captured `term.output()`.
+  with_temp_dir do |dir|
+    let src = r|
+      shell.stdout.write "hello\n"
+    let path = script $dir hello.dol $src
+    let log = WriteLog()
+    let console = term.IoConsole $log
+    run $shell.exe --no-cache $path stdout: $console
+    assert_eq ("".join(log.writes)) "hello\n"
+
+    let captured = WriteLog()
+    term.capture $captured do
+      run $shell.exe --no-cache $path stdout: $term.output()
+    assert_eq ("".join(captured.writes)) "hello\n"
+
+#[test]
 def capture_flushes_partial_line()
   # An unterminated `print` is only visible once the scope ends and flushes,
   # and it has no terminator to carry.
