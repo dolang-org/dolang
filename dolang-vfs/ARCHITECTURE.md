@@ -84,25 +84,6 @@ opaque path the peer establishes the connection on our behalf and the key
 travels in the request, over the already-trusted outer session. The request
 carries it either way, because which path the peer takes is its decision.
 
-### Single-Session Mode
-
-`--accept <path>` serves exactly one successfully negotiated client and then
-exits, unlinking the socket the moment that session is established rather than
-when it ends. Combined with a key it bounds exposure to the interval between
-`READY` and the first authenticated connection.
-
-Negotiation happens in per-connection tasks, so a failed or stalled attempt
-neither consumes the single session slot nor blocks the accept loop: losing the
-race to an impostor costs the intended client an attempt, not its session.
-Attempts are bounded by a negotiation timeout and a cap on how many may be
-in flight; once one succeeds, the rest are abandoned rather than drained.
-
-Unlike `--listen`, this mode binds directly at the final path. The staging
-rename `--listen` performs exists only so a client polling for the path's
-existence cannot find a socket that is not yet listening, and single-session
-clients have the `READY` line — printed after the mode is widened — which is a
-better readiness signal than the path's existence.
-
 The key reaches the agent through `--key-stdin`, as a single length byte
 followed by that many bytes. stdin is the only channel a launcher can write
 that leaves nothing a third party can read afterwards: an argument vector is
@@ -117,16 +98,23 @@ who the peer is.
 `Vfs::listen_unix` reverses the connection: the client binds the socket and the
 agent, started with `--connect <path>`, dials in. The socket is connectable
 before the agent starts, so no readiness signal is needed. That matters under
-`sudo`, where PAM modules may write to stdout and a `READY` line on it is not
-reliable. The handshake roles do not depend on which side connected: the
-listening client still negotiates as the RPC client.
+`sudo`, where PAM modules may write to stdout, so nothing the agent printed
+there could be told apart from them. The handshake roles do not depend on which
+side connected: the listening client still negotiates as the RPC client.
 
-A `Listener` is one-shot like `--accept`, and both share
-`negotiate::first_negotiated`: per-connection negotiation with the same timeout
-and in-flight cap, failed attempts dropped without ending the wait, and the
-first success winning. The listener unlinks its path as soon as a session is
-established. Dropping an `accept` future abandons in-flight attempts and leaves
-the listener usable. `close` wakes a pending accept and unlinks the path.
+A `Listener` is one-shot: it produces exactly one session, and unlinks its path
+as soon as that session is established rather than when it ends. Combined with
+a key, this bounds exposure to the interval between binding and the agent's
+first authenticated connection.
+
+`negotiate::first_negotiated` runs negotiation in per-connection tasks, so a
+failed or stalled attempt neither consumes the single session slot nor blocks
+the accept loop: losing the race to an impostor costs the intended agent an
+attempt, not its session. Attempts are bounded by a negotiation timeout and a
+cap on how many may be in flight; once one succeeds, the rest are abandoned
+rather than drained. Dropping an `accept` future abandons in-flight attempts
+and leaves the listener usable. `close` wakes a pending accept and unlinks the
+path.
 
 Through a remote session, `ListenUnix` follows `UnixVfs`. When the peer is a
 native direct session, it binds the socket, returns the listening descriptor,

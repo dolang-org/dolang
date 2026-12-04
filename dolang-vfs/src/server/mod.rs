@@ -33,7 +33,7 @@ use tokio::{
 };
 
 #[cfg(unix)]
-use crate::negotiate::{NEGOTIATE_TIMEOUT, first_negotiated};
+use crate::negotiate::NEGOTIATE_TIMEOUT;
 use crate::{
     MAX_FILE_READ, STREAM_CHUNK_SIZE, SessionMode, Vfs,
     directory::ReadDir,
@@ -582,49 +582,6 @@ impl Server {
             report_handler_exit(result);
         }
         Ok(())
-    }
-
-    /// Accepts connections until one completes negotiation, then serves that
-    /// session alone.
-    ///
-    /// `established` runs once, as soon as some connection has negotiated
-    /// successfully — the point at which the listening socket has done its job
-    /// and the caller can unlink it. Nothing is accepted afterwards.
-    ///
-    /// Connections that fail to negotiate (including failing authentication)
-    /// are dropped and do *not* consume the single slot, so an impostor that
-    /// reaches the socket first cannot deny the intended client its session;
-    /// it can only waste an attempt. Negotiation has a timeout and a fixed
-    /// limit on in-flight attempts, so a peer that connects and then says
-    /// nothing cannot stall or crowd out the real one either.
-    #[cfg(unix)]
-    pub async fn accept_one<F>(mut self, established: F) -> Result<()>
-    where
-        F: FnOnce(),
-    {
-        let key = self.key;
-        let rpc = first_negotiated(
-            self.listener.as_ref().unwrap(),
-            move |stream| async move { Ok(rpc_builder(key).server_unix(stream).await?.bind()) },
-            |error| report_handler_exit(Ok(Err(error))),
-        )
-        .await?;
-
-        // Stop listening before the session runs: the socket has done its job,
-        // and any connection still mid-handshake has already lost the race.
-        self.listener.take();
-        established();
-
-        let connection = Arc::new(Connection {
-            server: self.shared.clone(),
-            mode: SessionMode::Native,
-            drain: Drain::new(),
-        });
-        match serve_connection(rpc, connection).await {
-            Ok(()) => Ok(()),
-            Err(error) if orderly_disconnect(&error) => Ok(()),
-            Err(error) => Err(error),
-        }
     }
 
     /// Creates a VFS server on a Unix-domain stream that this process

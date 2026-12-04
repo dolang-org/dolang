@@ -156,18 +156,12 @@ impl LocalListener {
         };
         let listener = guard.as_ref().ok_or_else(closed_error)?;
         let key = self.key;
-        let negotiate = first_negotiated(
-            listener,
-            move |stream| Client::from_std_stream(stream, key),
-            // Not reported: a failed attempt is either an impostor or a
-            // confused peer, and neither is the caller's error. The real
-            // agent's own failure surfaces through whatever launched it.
-            |_| {},
-        );
+        let negotiate =
+            first_negotiated(listener, move |stream| Client::from_std_stream(stream, key));
         // Only the wait races `close`: once a session exists it is returned,
         // whatever happens to the listener afterwards.
         let client = tokio::select! {
-            client = negotiate => client?,
+            client = negotiate => client,
             _ = closed.wait_for(|closed| *closed) => return Err(closed_error()),
         };
         guard.take();

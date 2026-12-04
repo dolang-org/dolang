@@ -95,7 +95,8 @@ def key_stdin_refused_with_stdio()
     "--key-stdin cannot be combined with --stdio"
   rejects ["--key-stdin"] $message
 
-# READY synchronizes the daemon with its clients. The wrapper records the PID
+# The daemon renames its socket into place once it is listening, so the path
+# appearing is the signal that clients can connect. The wrapper records the PID
 # before exec, allowing cleanup and signal checks without process-name searches.
 def listening dir block :stale = false
   dir.update_metadata mode: 0o700
@@ -106,7 +107,10 @@ def listening dir block :stale = false
   strand.pipeline
     do run sh -c r#"echo $$ > "$1"; shift; exec "$@""# sh $pidfile $agent --listen $socket
     do
-      assert_eq $strand.next().trim() READY
+      # A stale file may already be there, so wait for the socket itself.
+      time.timeout 10 do
+        while (!socket.exists() || socket.metadata().type != :SOCKET:)
+          time.sleep 0.01
       let process = proc.open (int(pidfile.read_str().trim()))
       try
         block $socket $process
@@ -159,38 +163,6 @@ def listener_multiple_clients_and_shutdown :stale
           time.timeout 10 do client.stop()
     assert_eq $(dir / "socket").exists() false
     assert_throws $sys.Error do connect_unix (dir / "socket")
-
-#[test]
-def authenticated_accept()
-  if windows
-    ignore "requires Unix sockets"
-  fs.with_temp_dir do |dir|
-    dir.update_metadata mode: 0o700
-    let socket = (dir / "socket")
-    let key = "a-sufficiently-long-test-key"
-    strand.pipeline
-      do
-        strand.put (std.Bin.pack([key.len]))
-        strand.put $key
-      do run $agent --key-stdin --accept $socket mode: :CHUNK:
-      do
-        assert_eq $strand.next().trim() READY
-        assert_throws $sys.PermissionDeniedError do
-          connect_unix $socket key: "an-entirely-different-key"
-        assert $socket.exists()
-        # A silent peer must not consume the single authenticated session.
-        strand.pipeline
-          do unix_connect $socket --silent
-          do
-            assert_eq $strand.next().trim() READY
-            let client = connect_unix $socket :key
-            try
-              time.timeout 10 do
-                while socket.exists()
-                  time.sleep 0.01
-            finally
-              time.timeout 10 do client.stop()
-    assert_eq $socket.exists() false
 
 #[test]
 def connect_to_missing_socket_fails()
