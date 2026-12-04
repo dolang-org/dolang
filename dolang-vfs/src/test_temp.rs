@@ -30,7 +30,10 @@ impl Drop for TempDir {
 }
 
 pub(crate) fn tempdir() -> io::Result<TempDir> {
-    let root = std::env::temp_dir();
+    tempdir_in(&std::env::temp_dir())
+}
+
+pub(crate) fn tempdir_in(root: &Path) -> io::Result<TempDir> {
     for _ in 0..128 {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         // Short names leave room for Unix socket paths under macOS's temp root.

@@ -13,6 +13,8 @@ import
     - create_dir
     - symlink
     - Path
+  time:
+    - DateTime
 
 #[test]
 #[vfs]
@@ -127,3 +129,25 @@ def copy_to_non_existent_directory_fails()
 
   assert_throws $RuntimeError do
     copy $src $dst
+
+#[test]
+#[vfs]
+def copy_keeps_modified_times()
+  let src = Path "src"
+  let nested = (src / "nested")
+  let file = (nested / "file.txt")
+  create_dir $nested all: true
+  file.write "content"
+  # Children first: writing to a directory moves its own time
+  file.update_metadata modified: $DateTime.from_unix(1000)
+  nested.update_metadata modified: $DateTime.from_unix(2000)
+  src.update_metadata modified: $DateTime.from_unix(3000)
+
+  let dst = Path "dst"
+  copy $src $dst all: true
+
+  let copied_nested = (dst / "nested")
+  let copied_file = (copied_nested / "file.txt")
+  assert_eq $copied_file.metadata().modified.unix_secs 1000.0
+  assert_eq $copied_nested.metadata().modified.unix_secs 2000.0
+  assert_eq $dst.metadata().modified.unix_secs 3000.0

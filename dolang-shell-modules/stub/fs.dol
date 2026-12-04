@@ -2899,6 +2899,13 @@ do
 # Descending into a link, junction or mount that leads back to a directory the
 # copy is inside raises rather than looping.
 #
+# The copy keeps metadata, as `cp -a` does, and skips what it can't keep, such
+# as ownership without privilege. On Unix it keeps the mode, owner, group,
+# times, extended attributes and ACLs, but not the SELinux label. On Windows it
+# keeps attributes, alternate data streams, extended attributes, times, the
+# owner and DACL, and the SACL when privileged. Files linked to each other
+# within the copied tree are linked to each other in the copy.
+#
 # ## Example
 #
 # ```playground
@@ -2944,7 +2951,8 @@ do
 # checks that the remove can succeed, and raises as `remove` would if the
 # source holds a mount point, or a non-empty subvolume or OneDrive folder, at a
 # stopping point. The source can still change during the move, so a move that
-# fails partway can leave both copies.
+# fails partway can leave both copies. The copy keeps metadata and links as
+# [`copy`](fs.copy) does.
 #
 # ## Example
 #
