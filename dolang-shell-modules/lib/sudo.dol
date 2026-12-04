@@ -62,13 +62,15 @@ pub def with[R]
 do -> R
   let agent = _vfs.bin()
 
-  _vfs.with_socket_dir do |subdir|
+  # An agent running as another unprivileged user can't traverse a private
+  # directory, so that case gets a shared one.
+  _vfs.with_socket_dir shared: (user != nil) do |subdir|
     let socket = (subdir / "socket")
-    # The agent may run as another user, so the socket is opened to everyone;
-    # the directory keeps other users out, but not this one, and any process
-    # sharing our uid could otherwise take a session that is typically root.
-    # The key is what identifies the real agent: the listener takes the first
-    # connection that proves it, and unlinks the socket once it has.
+    # The agent may run as another user, so the socket is opened to everyone.
+    # A private directory keeps other users out, but not this one, and a
+    # shared one keeps no one out who knows the name. The key is what
+    # identifies the real agent: the listener takes the first connection that
+    # proves it, and unlinks the socket once it has.
     let key = _vfs.key()
     vfs.listen_unix $socket :key do |listener|
       socket.update_metadata mode: 0o666

@@ -39,12 +39,12 @@ import sudo fs
 let shadow = sudo.with do fs.read_str /etc/shadow
 ```
 
-Both accept `user:` to run as an account other than root. They also accept
-`cd:` and `env:` overrides. For `sudo.run`, these use sudo's native `-D` and
+Both accept `user:` to run as an account other than root. They also accept `cd:`
+and `env:` overrides. For `sudo.run`, these use sudo's native `-D` and
 `--preserve-env` facilities and remain subject to sudoers policy. `sudo.with`
-starts a `dolang-vfs` daemon through `sudo`, connects through a private Unix
-socket, and cleans up the session when the block returns or throws. It also
-works remotely via an existing SSH context.
+starts a `dolang-vfs` daemon through `sudo`, connects through a Unix socket
+authenticated with a one-time key, and cleans up the session when the block
+returns or throws. It also works remotely via an existing SSH context.
 
 With no `env:` entries, `sudo.with` starts from the environment permitted by
 `sudo -E` and the active sudoers policy. An explicit value sets a variable,

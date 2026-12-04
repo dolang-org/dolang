@@ -1,0 +1,129 @@
+import sys strand progress docker podman proc sudo
+  fs:
+    - read_str
+    - append
+    - write
+  fs.unix: unix
+  test:
+    - ignore
+    - skip
+    - assert
+    - assert_eq
+    - fixture
+    - parametrize
+    - test
+    - tags
+
+if (sys.os_info().os != :LINUX:)
+  ignore "not supported on this system"
+
+tags
+  - slow
+
+let runtime_key = strand.Key()
+
+def runtime()
+  runtime_key.value
+
+def backend_dispatch block :backend ...remainder
+  if !run[backend].which()
+    skip "$backend is not installed"
+  runtime_key.value = if (backend == "docker")
+    docker
+  else
+    podman
+  block(...remainder)
+
+# Runs the decorated test once per container backend (`docker`, `podman`),
+# skipping a backend that isn't installed. Stack above `#[test]`.
+def backend func = nil
+  if (func == nil)
+    return do |func| backend $func
+  let with_backend_fixture = fixture $backend_dispatch
+  let wrapped = with_backend_fixture $func
+  parametrize $wrapped backend: ["docker", "podman"]
+
+# Installs `sudo`, adds the `tester` and `other` accounts, and lets `tester`
+# run anything as anyone without a password. A PAM session module writes to
+# sudo's stdout on every launch, standing in for chatty PAM configurations.
+# (`pam_echo` stays quiet here, because sudo opens the session silently.)
+def prepare_image()
+  run apt-get update -q
+  run apt-get install -q -y --no-install-recommends sudo
+  run useradd -m tester
+  run useradd -m other
+  write /etc/sudoers.d/dolang-test "tester ALL=(ALL:ALL) NOPASSWD: ALL\n"
+  unix.Path("/etc/sudoers.d/dolang-test").update_metadata mode: 0o440
+  append /etc/pam.d/sudo "session optional pam_exec.so stdout /bin/echo dolang-test-stray-output\n"
+
+# Builds a sudo test image tagged `tag`, runs `block` with it as root, and
+# removes the image afterwards.
+def with_sudo_image tag block
+  let runtime = runtime()
+  try
+    runtime.build
+      from: ubuntu:24.04
+      env:
+        DEBIAN_FRONTEND: noninteractive
+      run: $prepare_image
+      tag: $tag
+    runtime.with $tag $block
+  finally
+    progress.show message: "removing image" icon: 🧹 do |_|
+      try
+        let img = runtime.image $tag
+        img.remove force: true
+      catch runtime.NoImageError: _
+        nil
+
+def euid()
+  sub do run id -u
+
+def uid_of name
+  sub do run id -u $name
+
+#[test]
+#[backend]
+def with_elevates()
+  with_sudo_image dolang-test-sudo-with-elevates:latest do
+    let tester_uid = uid_of tester
+    sudo.with user: tester do
+      assert_eq $euid() $tester_uid
+      let overrides = {DOLANG_TEST_SUDO: "value"}
+      sudo.with cd: /tmp env: $overrides do
+        assert_eq $euid() "0"
+        assert_eq $cd() (unix.Path "/tmp")
+        assert_eq $env["DOLANG_TEST_SUDO"] value
+        let shadow = read_str /etc/shadow
+        assert $ shadow.contains "tester:"
+
+#[test]
+#[backend]
+def with_non_root_user()
+  with_sudo_image dolang-test-sudo-with-non-root:latest do
+    let other_uid = uid_of other
+    sudo.with user: tester do
+      sudo.with user: other do
+        assert_eq $euid() $other_uid
+
+#[test]
+#[backend]
+def run_elevates()
+  with_sudo_image dolang-test-sudo-run-elevates:latest do
+    sudo.with user: tester do
+      # `sudo.run` passes sudo's stdout through, PAM chatter included, so
+      # only the command's own line is checked.
+      let output = sub do sudo.run id -u
+      let uid _ = output.split "\n" limit: 1
+      assert_eq $uid "0"
+
+#[test]
+#[backend]
+def with_unknown_user_fails()
+  with_sudo_image dolang-test-sudo-unknown-user:latest do
+    let failed = try
+      sudo.with user: dolang-no-such-user do nil
+      false
+    catch proc.Error: _
+      true
+    assert $failed
