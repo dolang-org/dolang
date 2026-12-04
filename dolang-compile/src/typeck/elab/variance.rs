@@ -366,8 +366,9 @@ impl<'t> Collect<'t, '_> {
                     self.sig(id, sig);
                 }
             }
-            // A quantified type's function is walked where it is written
-            DeclNode::Closure(_) | DeclNode::Quantifier(_) => {}
+            // A quantified type's function is walked where it is written, and a
+            // typelib's variances were read with it
+            DeclNode::Closure(_) | DeclNode::Quantifier(_) | DeclNode::Foreign(_) => {}
         }
 
         // A method uses its class's binders, and those the class captures, for it.
@@ -400,7 +401,7 @@ impl<'t> Collect<'t, '_> {
         // A pipe placeholder stands for its nominee applied to its binders in order,
         // so each varies as the binder it fills
         if let Some(&Some(nominee)) = tables.nominated.get(&id) {
-            let given = tables.binders(id, 0).len();
+            let given = tables.binder_count(id, 0);
             let key = |decl, slot| BinderRef { decl, sig: 0, slot };
             for (slot, filled) in sig::positional(tables, nominee)
                 .into_iter()

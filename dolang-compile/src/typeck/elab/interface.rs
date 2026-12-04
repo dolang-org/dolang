@@ -147,6 +147,7 @@ impl Shard<'_> {
                 DeclNode::Closure(_) | DeclNode::Quantifier(_) => {
                     unreachable!("a closure or quantified type is left out")
                 }
+                DeclNode::Foreign(_) => unreachable!("only a unit with source is kept"),
             }
         }
         for value in &self.values {

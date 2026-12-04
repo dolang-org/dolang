@@ -50,6 +50,10 @@ impl Aliases<'_, '_> {
             }
             None => {}
         }
+        // A typelib's alias stands for its type as installed
+        if let DeclNode::Foreign(_) = decl.node {
+            return Head::Decl(id);
+        }
         self.heads.insert(id, None);
         let DeclNode::Alias(alias) = &decl.node else {
             unreachable!("only an alias has a head")

@@ -15,7 +15,7 @@ use std::fmt::{self, Write};
 
 use dolang_util::intern::AtomicId;
 
-use super::{Referent, Tables};
+use super::Tables;
 use crate::{
     RestKind,
     ast::SpecialMethod,
@@ -567,31 +567,11 @@ impl<'u> Tables<'u> {
         self.str(unit, name.into().text)
     }
 
-    /// A name of `unit` as diagnostics quote it: as written in a unit with source,
-    /// and otherwise by what it refers to
+    /// A name of `unit` as diagnostics quote it: as written. Only a unit with
+    /// source has type names.
     pub(crate) fn quote(&self, unit: UnitId, name: Ref) -> String {
-        if let Some(source) = self.info(unit).source {
-            return source.text(name.span).to_owned();
-        }
-        match self.linked(name.link) {
-            Some(&Referent::Decl(decl)) => {
-                let decl_ref = self.decl(decl);
-                match decl_ref.name {
-                    Some(declared) => self.name(decl_ref.unit, declared).to_owned(),
-                    None => "?".to_owned(),
-                }
-            }
-            Some(&Referent::Binder(binder)) => {
-                let written = &self.binders(binder.decl, binder.sig)[binder.slot];
-                let unit = self.decl(binder.decl).unit;
-                self.name(unit, written.name).to_owned()
-            }
-            Some(&Referent::Module(module)) => {
-                let name = self.info(module).module;
-                name.expect("only modules are imported").to_owned()
-            }
-            Some(Referent::Value(_) | Referent::Error) | None => "?".to_owned(),
-        }
+        let source = self.info(unit).source.expect("a type name is written");
+        source.text(name.span).to_owned()
     }
 
     /// The type a site interns

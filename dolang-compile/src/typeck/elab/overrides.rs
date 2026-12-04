@@ -26,7 +26,7 @@ use super::{
 use crate::{
     RestKind,
     ast::SpecialMethod,
-    diag::{INVALID_SPAN, Span},
+    diag::Span,
     typeck::{
         solver::{
             Contradicted, Contradiction, Found, FoundKind, Gas, Inheritance, Issue, Lookup, Masked,
@@ -748,7 +748,10 @@ impl Check<'_, '_> {
                     .filter(|method| !getter || matches!(method.role, None | Some("getter's")));
                 admitted.find_map(|method| {
                     let (decl, sig) = self.local(method.decl, overload)?;
-                    let span = find(decl, sig)?;
+                    let span = match decl.node {
+                        DeclNode::Foreign(_) => decl.name_span()?,
+                        _ => find(decl, sig)?,
+                    };
                     Some(UnitSpan {
                         unit: decl.unit,
                         span,
@@ -819,7 +822,7 @@ impl Check<'_, '_> {
                     );
                     let found = spans(false, &|decl, sig| {
                         let param = self.param(decl, sig, schema, item)?;
-                        let annot = param.annot.and_then(|annot| self.written(annot));
+                        let annot = param.annot.map(|annot| self.written(annot));
                         annot.or_else(|| self.param_name(param))
                     });
                     (label, found)
@@ -837,7 +840,7 @@ impl Check<'_, '_> {
                     };
                     let found = spans(true, &|decl, sig| {
                         let ret = decl.node.signature(sig).ret;
-                        (ret.and_then(|ret| self.written(ret))).or_else(|| decl.name_span())
+                        (ret.map(|ret| self.written(ret))).or_else(|| decl.name_span())
                     });
                     (label, found)
                 }
@@ -849,7 +852,7 @@ impl Check<'_, '_> {
                             true => signature.input,
                             false => signature.output,
                         };
-                        (site.and_then(|site| self.written(site))).or_else(|| decl.name_span())
+                        (site.map(|site| self.written(site))).or_else(|| decl.name_span())
                     });
                     let label = match input {
                         true => "input",
@@ -892,7 +895,7 @@ impl Check<'_, '_> {
                             let binder = binders
                                 .iter()
                                 .find(|binder| self.tables.name(decl.unit, binder.name) == name)?;
-                            let bound = binder.bound.and_then(|bound| self.written(bound));
+                            let bound = binder.bound.map(|bound| self.written(bound));
                             let span = bound.unwrap_or(binder.name.span);
                             Some(UnitSpan {
                                 unit: decl.unit,
@@ -991,6 +994,9 @@ impl Check<'_, '_> {
     fn local(&self, method: DeclId, overload: Option<usize>) -> Option<(&Decl<'_>, usize)> {
         let decl = self.tables.try_decl(method)?;
         let sig = match &decl.node {
+            // A typelib keeps no signature's surface, so its method is located by
+            // its name
+            DeclNode::Foreign(_) => 0,
             DeclNode::Methods(methods) => {
                 let mut overloads = methods
                     .iter()
@@ -1022,6 +1028,9 @@ impl Check<'_, '_> {
             return None;
         };
         let item = items.get(index)?;
+        if let DeclNode::Foreign(_) = decl.node {
+            return None;
+        }
         let params = &decl.node.signature(sig).params;
         let rest = item.multiplicity == Multiplicity::Repeated;
         let rest_of = |kinds: &[RestKind]| {
@@ -1065,10 +1074,9 @@ impl Check<'_, '_> {
         }
     }
 
-    /// Where a type is written at a site, which a typelib omits
-    fn written(&self, site: SiteId) -> Option<Span> {
-        let span = self.tables.site(site).ty.span();
-        (span != INVALID_SPAN).then_some(span)
+    /// Where a type is written at a site
+    fn written(&self, site: SiteId) -> Span {
+        self.tables.site(site).ty.span()
     }
 
     /// Where a parameter is named: by its key, if passed by one

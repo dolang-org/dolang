@@ -65,7 +65,9 @@ pub(crate) fn families(db: &mut Database, tables: &Tables<'_>, diags: &mut Vec<U
             diags.push((decl.unit, Diag::new(diag)));
         }
     }
-    for (id, discriminants) in found {
+    // A typelib's families are told apart as it was written
+    let written = (tables.facts.iter()).flat_map(|facts| facts.discriminants.iter().cloned());
+    for (id, discriminants) in found.into_iter().chain(written) {
         db.discriminate(id, discriminants);
     }
 }

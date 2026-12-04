@@ -1333,8 +1333,8 @@ block's `@check` (`ast::Block::check`), which the parser admits only before the
 file's other statements. `strict` is `Config::strict` if set, or else the
 `@check`'s preset; the overrides apply either way. Three flags follow the preset
 alone. Only `sound_omissions`, which makes an omitted return `nil` rather than
-`Unknown`, changes what a signature means. A typelib records it, and any later
-setting that would change a signature belongs under it. The others only change
+`Unknown`, changes what a signature means. A typelib holds its signatures as
+elaborated, so it records no setting. The others only change
 how a unit's own code is checked and diagnosed: required annotations; `Unknown`
 synthesis in bodies and in unclassed `catch` clauses (`sound_bodies`); whether
 an operation on a union must hold for every alternative (`unions: all`; with
@@ -1358,25 +1358,37 @@ each unit's name and path, and its diagnostics with their spans already
 resolved to lines and columns.
 
 A typelib is written from a check. With `Check::typelibs`, the check keeps the
-typelib of each module it checks from source, encoded from the module's shard
-once it is elaborated, and `Checked::typelib` writes it. Its spans are written
-as one stream, in the order its content holds them, each relative to the one
-before it: a name on the same line is a gap from where the last span ended, a
-span on another line a count of lines and a column relative to the first span on
-the last one's line, and a name's length is left out where it is the name's. A
-module importing a module the check doesn't have has none, since its typelib
-would hold an interface elaborated against the missing module. A typelib has a
-serialization form of its own, converted to and from the shard: encoding keeps
-only the module's surface and numbers its IDs anew, type expressions are
-interned in one table, and what can be derived from the rest is left out where
-it holds. The surface leaves out private fields, which can decide a class's
-variance, so the typelib records what elaboration concluded of each binder's
-variance as side facts, and a check that loads it takes them as given. A typelib
-whose module is or imports `strand` also records the pipe and script channel
-types the check nominated (see `Check::pipes` and `Check::scripts`), since those
-facts can depend on them: a builder nominating others rejects it, and a check
-without a recorded nominee's module reports it as not found. Reading one gives a
-shard and the facts it records, which are linked as any unit's are.
+typelib of each module it checks from source, encoded once the module's
+decorated declarations have settled, and `Checked::typelib` writes it. Its spans
+are written as one stream, in the order its content holds them, each relative to
+the one before it: a name on the same line is a gap from where the last span
+ended, a span on another line a count of lines and a column relative to the
+first span on the last one's line, and a name's length is left out where it is
+the name's. A module importing a module the check doesn't have has none, since
+its typelib would hold an interface elaborated against the missing module. A
+typelib holds each declaration its module's interface keeps in the database's
+form: a record of each signature, with its type, binders, supertypes, public
+members and cases, as elaborated, and its types as nodes of one table, each
+after its children. What the database doesn't hold is written beside it: each
+declaration's name, kind and outer class, the module's exports, exported
+variables and imports, and what its public decorated declarations settled to.
+What elaboration concludes from a record, such as its binders' kinds and
+variances and what a method captures, is derived from it when read. A type names
+a declaration of another module by the module and the name it exports it by.
+Reading checks everything the database asserts of what is installed in it, so a
+malformed typelib is an error, never a panic. Reading one gives a shard whose
+declarations are foreign, with no surface, and facts holding the records, which
+are linked as any unit's are. No elaboration pass reads a foreign declaration's
+surface: after signatures, the install pass interns each record and populates
+the database with it, and a name that no longer resolves to what the typelib was
+written against, of another kind or applied to arguments its declaration no
+longer takes, reads as unknown, reported once per name at the import of its
+module, or at the first line where the typelib names a module it doesn't import.
+A typelib written with errors holds the unknown types they left. A typelib whose
+module is or imports `strand` also records the pipe and script channel types the
+check nominated (see `Check::pipes` and `Check::scripts`), since those facts can
+depend on them: a builder nominating others rejects it, and a check without a
+recorded nominee's module reports it as not found.
 
 A public `diag::Span` is a line, a column and a length, packed in a `u64`, with
 the column and length counted in characters (Unicode scalar values, a tab as
@@ -1432,11 +1444,10 @@ names its `pub` imports re-export. A unit has a link table, of what its type
 names refer to as far as the unit can tell, each once, and a module table of the
 modules it imports. Its text, from declared names to constant strings, is in its
 string table, each string once, which the surface refers to only by ID. A name
-on the surface holds only its link, so a diagnostic quotes it from the source,
-or in a typelib by what it refers to. Lowering, which reads syntax, finds a
-name's link by the span of its head. A typelib keeps a span only where it
-locates a definition or an import, and a diagnostic at any other span of a
-typelib is reported at its first line. Once
+on the surface holds only its link, so a diagnostic quotes it from the source.
+Lowering, which reads syntax, finds a name's link by the span of its head. A
+typelib keeps a span only where it locates a definition, an export or an import.
+Once
 every unit is collected, each module table is resolved, and each link that goes
 through an import follows the exports of the units checked. Imports and renames
 are chased away but aliases are not, so `Pair[Int]` refers to the `Pair` alias.
@@ -1444,8 +1455,7 @@ Each transparent alias then has its underlying head found by following alias
 chains, in declaration order. Imports of modules no unit provides, import
 cycles, alias cycles and imports of names a checked module does not export are
 diagnosed, and their names are erroneous. A missing module is reported at its
-import, and an import that fails otherwise once per link, at its first name, or
-in a typelib, which keeps no reference's span, at the import of its module.
+import, and an import that fails otherwise once per link, at its first name.
 
 Collection fills each unit's shard, and linking moves it and its facts to their
 place in the tables, filling in what only linking can tell. Each later pass
@@ -1540,7 +1550,7 @@ worklist for their least solution, which is unique whatever the order. A binder
 with no use, including one used only through itself, is then invariant, as is
 any use through it, and a second round propagates that. Only declarations
 checked from source are solved for: one loaded from a typelib takes the
-variances it records, which are the solution's, as fixed. The `variance`
+variances its records hold, which are the solution's, as fixed. The `variance`
 judgment reports a binder's variance, and `captured` a nested declaration's
 outer binders.
 

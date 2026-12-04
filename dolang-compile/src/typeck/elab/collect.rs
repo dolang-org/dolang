@@ -65,6 +65,8 @@ pub(crate) struct Value {
     pub(crate) span: diag::Span,
     /// Its annotation, if it has one
     pub(crate) annot: Option<SiteId>,
+    /// The type a typelib gives it, once installed
+    pub(crate) ty: Interned,
 }
 
 /// The export of `exports`, sorted by name, that `name` names
@@ -266,7 +268,9 @@ pub(crate) fn link<'u>(
             let Module { name, span } = modules[id];
             let name = &*shard.strings[name.index()];
             providers[id] = provided.get(name).copied();
-            if providers[id].is_none() {
+            // A module only a typelib's types name, not imported, leaves them
+            // unknown, which the check's missing modules list
+            if providers[id].is_none() && span != diag::INVALID_SPAN {
                 let module = name.into();
                 diags.push((unit, Diag::new(MissingModule { span, module })));
             }
@@ -1907,7 +1911,11 @@ impl<'u> Walk<'_, 'u> {
             })
             .map(|span| {
                 let annot = annots.get(&span).and_then(|ty| sites.get(ty).copied());
-                Value { span, annot }
+                Value {
+                    span,
+                    annot,
+                    ty: Interned::default(),
+                }
             })
             .collect();
         values.sort_by_key_dyn(&mut |value| value.span);

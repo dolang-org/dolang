@@ -397,15 +397,18 @@ impl Flow<'_, '_> {
     }
 
     /// An exported variable's annotation, written at the top level, so with no
-    /// binders to stand rigids in for
+    /// binders to stand rigids in for, or the type a typelib gives it
     fn variable(&self, value: &UnitSpan) -> TypeId {
         let shard = self.tables.shard(value.unit);
-        match shard.value(value.span).and_then(|value| value.annot) {
+        let Some(value) = shard.value(value.span) else {
+            return self.db.unknown();
+        };
+        match value.annot {
             Some(site) => {
                 let site = self.tables.site(site);
                 site.interned.get().expect("population interns each site")
             }
-            _ => self.db.unknown(),
+            None => value.ty.get().unwrap_or_else(|| self.db.unknown()),
         }
     }
 

@@ -88,7 +88,7 @@ pub(crate) fn signatures(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
                     }
                 }
             }
-            DeclNode::Alias(_) | DeclNode::Family(_) => {}
+            DeclNode::Alias(_) | DeclNode::Family(_) | DeclNode::Foreign(_) => {}
         }
         designate(tables, decl, diags);
     }
@@ -409,6 +409,8 @@ pub(crate) fn replaced(tables: &Tables<'_>, decl: DeclId) -> bool {
     match &owner.node {
         DeclNode::Defs(defs) => defs.iter().any(|def| !def.type_only && def.decorated),
         DeclNode::Class(class) => owner.kind == DeclKind::Class && !marked_only(tables, class),
+        // A typelib's declaration is replaced as its record says
+        DeclNode::Foreign(_) => unreachable!("a typelib's declaration is installed"),
         DeclNode::Alias(_)
         | DeclNode::Family(_)
         | DeclNode::Methods(_)
@@ -676,9 +678,9 @@ fn nominate(
 /// each filling a positional binder of kind `Type` with no bound, while every
 /// binder left over has a default or is a rest
 fn passes(tables: &Tables<'_>, placeholder: DeclId, nominee: DeclId) -> bool {
-    let given = tables.binders(placeholder, 0);
+    let given = tables.written_binders(placeholder, 0);
     if given
-        .iter()
+        .clone()
         .any(|binder| !matches!(binder.kind, BinderKind::Pos))
     {
         return false;
@@ -687,11 +689,11 @@ fn passes(tables: &Tables<'_>, placeholder: DeclId, nominee: DeclId) -> bool {
     if slots.len() < given.len() {
         return false;
     }
-    let written = tables.binders(nominee, 0);
     let filled = &slots[..given.len()];
-    written.iter().enumerate().all(|(slot, binder)| {
+    let mut written = tables.written_binders(nominee, 0).enumerate();
+    written.all(|(slot, binder)| {
         if filled.contains(&slot) {
-            binder.bound.is_none()
+            !binder.bound
                 && tables
                     .binder_kind(BinderRef {
                         decl: nominee,
@@ -702,7 +704,7 @@ fn passes(tables: &Tables<'_>, placeholder: DeclId, nominee: DeclId) -> bool {
                     .kind
                     == Kind::Type
         } else {
-            binder.default.is_some() || matches!(binder.kind, BinderKind::Rest(_))
+            binder.default || matches!(binder.kind, BinderKind::Rest(_))
         }
     })
 }
@@ -711,8 +713,7 @@ fn passes(tables: &Tables<'_>, placeholder: DeclId, nominee: DeclId) -> bool {
 /// arguments fill in order
 pub(crate) fn positional(tables: &Tables<'_>, decl: DeclId) -> Vec<usize> {
     tables
-        .binders(decl, 0)
-        .iter()
+        .written_binders(decl, 0)
         .enumerate()
         .filter(|(_, binder)| matches!(binder.kind, BinderKind::Pos))
         .map(|(slot, _)| slot)
