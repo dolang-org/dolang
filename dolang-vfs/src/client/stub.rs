@@ -217,6 +217,7 @@ impl Client {
         _stop: Option<Stop>,
         _follow: bool,
         _max_depth: Option<usize>,
+        _ignore: bool,
     ) -> Result<Vec<path::PathBuf>> {
         match *self {}
     }

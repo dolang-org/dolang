@@ -1449,7 +1449,7 @@ async fn glob_strings(
     follow: bool,
 ) -> crate::error::Result<Vec<String>> {
     let paths = direct
-        .glob(pattern, typed(root), stop, follow, None)
+        .glob(pattern, typed(root), stop, follow, None, false)
         .await?;
     Ok(paths
         .iter()
@@ -1520,6 +1520,62 @@ async fn direct_glob_follow_reports_dangling_links_and_raises_on_loops() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("directory cycle"), "{err}");
+    // With `ignore`, the loop matches as itself and isn't descended
+    assert_eq!(
+        glob_ignoring(&direct, "**", &tree, true).await,
+        [
+            "",
+            "dangling",
+            "link",
+            "link/keep.txt",
+            "nested",
+            "nested/file.txt",
+            "nested/up"
+        ]
+    );
+}
+
+async fn glob_ignoring(direct: &Vfs, pattern: &str, root: &Path, follow: bool) -> Vec<String> {
+    let paths = direct
+        .glob(pattern, typed(root), None, follow, None, true)
+        .await
+        .unwrap();
+    paths
+        .iter()
+        .map(|path| path.to_string().replace('\\', "/"))
+        .collect()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn direct_glob_ignore_skips_unreadable() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Permissions don't stop the superuser
+    if nix::unistd::geteuid().is_root() {
+        return;
+    }
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let (tree, _) = tree_with_outside_link(&direct, dir.path()).await;
+    let nested = tree.join("nested");
+    let lock = async |path: &Path, mode| {
+        tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+            .await
+            .unwrap();
+    };
+
+    lock(&nested, 0o000).await;
+    let strict = glob_strings(&direct, "**", &tree, None, false).await;
+    let below = glob_ignoring(&direct, "**", &tree, false).await;
+    // Nor does an unreadable root
+    let at_root = glob_ignoring(&direct, "*", &nested, false).await;
+    lock(&nested, 0o755).await;
+
+    let err = strict.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::PermissionDenied, "{err}");
+    assert_eq!(below, ["", "link", "nested"]);
+    assert!(at_root.is_empty(), "{at_root:?}");
 }
 
 #[cfg(target_os = "linux")]
@@ -2055,7 +2111,7 @@ async fn direct_copy_move_and_glob() {
     assert!(!copied.exists());
 
     let matches = direct
-        .glob("**/*.txt", typed(dir.path()), None, false, None)
+        .glob("**/*.txt", typed(dir.path()), None, false, None, false)
         .await
         .unwrap();
     assert_eq!(matches.len(), 2);

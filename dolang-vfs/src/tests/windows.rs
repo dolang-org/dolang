@@ -533,7 +533,7 @@ async fn glob_strings(
     follow: bool,
 ) -> crate::error::Result<Vec<String>> {
     let paths = direct
-        .glob(pattern, typed(root), stop, follow, None)
+        .glob(pattern, typed(root), stop, follow, None, false)
         .await?;
     Ok(paths
         .iter()

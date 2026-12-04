@@ -3441,6 +3441,7 @@ impl Client {
         stop: Option<Stop>,
         follow: bool,
         max_depth: Option<usize>,
+        ignore: bool,
     ) -> Result<Vec<path::PathBuf>> {
         let request = GlobRequest {
             pattern: pattern.into(),
@@ -3448,6 +3449,7 @@ impl Client {
             stop,
             follow,
             max_depth,
+            ignore,
         };
         match self.request(RequestKind::Glob(request)).await? {
             ResponseKind::Glob(result) => Ok(result),

@@ -241,7 +241,7 @@ async fn rename_dir(from: &[String], to: &[String], replace: bool) -> Result<()>
         }
         Err(error) => return Err(error),
     };
-    let copied = match opfs::walk(from, None).await {
+    let copied = match opfs::walk(from, None, false).await {
         Ok(entries) => copy_tree(from, to, entries).await,
         Err(error) => Err(error),
     };
@@ -878,7 +878,7 @@ impl Direct {
         }
         // Listed before the destination exists, so a copy into the source
         // copies what was there.
-        let entries = opfs::walk(&from_names, None).await?;
+        let entries = opfs::walk(&from_names, None, false).await?;
         self.create_dir(to, false).await?;
         copy_tree(&from_names, &to_names, entries).await
     }
@@ -930,6 +930,7 @@ impl Direct {
         _stop: Option<Stop>,
         _follow: bool,
         max_depth: Option<usize>,
+        ignore: bool,
     ) -> Result<Vec<path::PathBuf>> {
         let pattern = pattern.into();
         let (prefix, glob) = Glob::new(&pattern)
@@ -945,7 +946,7 @@ impl Direct {
             // A pattern with no wildcards matches if its path exists
             None => match opfs::entry(&names).await {
                 Ok(_) => paths.push(prefix),
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) if ignore || error.kind() == ErrorKind::NotFound => {}
                 Err(error) => return Err(error),
             },
             Some(glob) => {
@@ -963,9 +964,23 @@ impl Direct {
                 .into_iter()
                 .flatten()
                 .min();
+                // A walk root that isn't there, or isn't a directory, holds
+                // nothing to match. With `ignore`, a walk that can't start
+                // matches nothing either
+                let walked = match opfs::walk(&names, depth, ignore).await {
+                    Err(error)
+                        if ignore
+                            || matches!(
+                                error.kind(),
+                                ErrorKind::NotFound | ErrorKind::NotADirectory
+                            ) =>
+                    {
+                        Vec::new()
+                    }
+                    walked => walked?,
+                };
                 paths.extend(
-                    opfs::walk(&names, depth)
-                        .await?
+                    walked
                         .into_iter()
                         // wax's walk reports its root only for a pattern
                         // that can match at depth zero, such as `**`, even

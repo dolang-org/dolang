@@ -69,6 +69,31 @@ def literal_dir()
 def literal_missing()
   assert_eq [...glob "nonexistent.rs"] []
 
+# A literal prefix that doesn't lead to a directory has nothing below it to
+# match.
+#[test]
+#[vfs]
+#[populate]
+def missing_prefix()
+  assert_eq [...glob "missing/*.rs"] []
+  assert_eq [...glob "missing/deeper/**/*.rs"] []
+
+#[test]
+#[vfs]
+#[populate]
+def prefix_through_file()
+  assert_eq [...glob "build.rs/*.rs"] []
+  assert_eq [...glob "build.rs/sub/*.rs"] []
+
+# The same holds for the path searched from.
+#[test]
+#[vfs]
+#[populate]
+def path_missing_root()
+  assert_eq [...Path("missing").glob("*.rs")] []
+  assert_eq [...Path("build.rs").glob("*.rs")] []
+  assert_eq [...Path("build.rs/sub").glob("*.rs")] []
+
 #[test]
 #[vfs]
 #[populate]
@@ -127,6 +152,19 @@ def follow_follows_links()
 def base_link_is_followed()
   assert_eq [...glob "src/link/*"] [Path "src/link/out.rs"]
   assert_eq [...Path("src/link").glob("*")] [Path "src/link/out.rs"]
+
+# With `ignore: true`, a link back to a directory the search is inside
+# matches as itself, holding nothing.
+#[test]
+#[vfs]
+#[populate]
+def ignore_cycles()
+  symlink_dir $Path("src").canonical() (Path "src/up")
+  assert_throws $std.Error do [...glob "src/**" follow: true]
+  let expected = [Path "src", Path "src/foo.rs", Path "src/lib.rs", Path "src/up"]
+  assert_eq [...glob "src/**" follow: true ignore: true] $expected
+  assert_eq [...Path("src").glob("**", follow: true, ignore: true)] $expected
+  assert_throws $std.TypeError do [...glob "*" ignore: 1]
 
 #[test]
 #[vfs]

@@ -290,10 +290,12 @@ pub(super) async fn list(dir: &FileSystemDirectoryHandle) -> Result<Vec<(String,
 /// Every entry under the names, with its path relative to them, down to
 /// `max_depth` levels below. The start itself comes first, with an empty
 /// path. A directory removed while the walk is under way is skipped, with
-/// what it held.
+/// what it held. With `ignore`, a directory that can't be read is listed but
+/// holds nothing, and only failing to reach the start is an error.
 pub(super) async fn walk(
     names: &[String],
     max_depth: Option<usize>,
+    ignore: bool,
 ) -> Result<Vec<(std::path::PathBuf, FileType)>> {
     let start = match entry(names).await? {
         Entry::File(_) => return Ok(vec![(std::path::PathBuf::new(), FileType::File)]),
@@ -306,7 +308,7 @@ pub(super) async fn walk(
             continue;
         }
         let listed = match list(&dir).await {
-            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) if ignore || error.kind() == ErrorKind::NotFound => continue,
             listed => listed?,
         };
         for (name, file_type) in listed {
@@ -315,6 +317,8 @@ pub(super) async fn walk(
                 match child_dir(&dir, &name, false).await {
                     Ok(child) => pending.push((child, path.clone(), depth + 1)),
                     Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                    // It was listed, so it matches, holding nothing
+                    Err(_) if ignore => {}
                     Err(error) => return Err(error),
                 }
             }

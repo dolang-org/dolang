@@ -73,7 +73,12 @@ assert_eq (matches "**" max_depth: 1) [str(g), "$g/a.txt", "$g/b.md", "$g/sub"]
 assert_eq (matches "sub/**" max_depth: 2) ["$g/sub", "$g/sub/c.txt", "$g/sub/deep"]
 assert_eq (matches "sub/c.txt") ["$g/sub/c.txt"]
 assert_eq (matches "sub/missing.txt") []
-assert_throws $sys.NotFoundError do matches "missing/*"
+# A literal prefix or root that doesn't lead to a directory matches nothing.
+assert_eq (matches "missing/*") []
+assert_eq (matches "a.txt/*") []
+assert_eq [...fs.Path("$root/missing").glob("*")] []
+assert_eq (matches "**/*.txt" ignore: true) ["$g/a.txt", "$g/sub/c.txt", "$g/sub/deep/d.txt"]
+assert_eq (matches "missing/*" ignore: true) []
 # A relative pattern is taken from the root, the working directory.
 assert_eq [for path = fs.glob("opfs-test/g/*.md") => str path] ["opfs-test/g/b.md"]
 
