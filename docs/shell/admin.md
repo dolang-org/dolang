@@ -30,6 +30,10 @@ import sudo
 sudo.run install -m 0644 example.conf /etc/example.conf
 ```
 
+It takes the same `stdin:`, `stdout:`, `stderr:`, `mode:` and `policy:` keys as
+[`run`](proc.run). They apply to the `sudo` process, so captured output also
+carries anything `sudo` or its PAM modules print.
+
 [`sudo.with`](sudo) runs a complete block through a scoped VFS
 context:
 

@@ -111,11 +111,23 @@ def with_non_root_user()
 def run_elevates()
   with_sudo_image dolang-test-sudo-run-elevates:latest do
     sudo.with user: tester do
-      # `sudo.run` passes sudo's stdout through, PAM chatter included, so
-      # only the command's own line is checked.
-      let output = sub do sudo.run id -u
-      let uid _ = output.split "\n" limit: 1
-      assert_eq $uid "0"
+      # sudo's stdout carries the PAM chatter after the command's own line
+      let lines @ Array[Str] = []
+      sudo.run id -u stdout: $lines.prechomp()
+      assert_eq $lines[0] "0"
+
+#[test]
+#[backend]
+def run_redirects()
+  with_sudo_image dolang-test-sudo-run-redirects:latest do
+    sudo.with user: tester do
+      sudo.run tee /root/dolang-test stdin: (["elevated"].crimp()) stdout: /dev/null
+      let lines @ Array[Str] = []
+      sudo.run cat /root/dolang-test stdout: $lines.prechomp()
+      assert $ lines.contains elevated
+      let merged @ Array[Str] = []
+      sudo.run sh -c "echo oops >&2" stderr: :STDOUT: stdout: $merged.prechomp()
+      assert $ merged.contains oops
 
 #[test]
 #[backend]
