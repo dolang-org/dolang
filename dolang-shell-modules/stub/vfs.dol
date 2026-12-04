@@ -110,7 +110,8 @@ pub class Vfs
 # let a = vfs.connect_unix /tmp/agent/socket :key
 # ```
 pub def connect_unix
-  # Unix socket path.
+  # Unix socket path. A relative path is relative
+  # to the current working directory.
   path @ (Str | Path)
   # Pre-shared key that both
   # ends prove knowledge of during the handshake.
@@ -131,6 +132,123 @@ pub def connect_unix
   # integrity-protect the session that follows.
   :key @ (Str | Bin) = ...
 do -> Vfs
+  ...
+
+# A Unix socket bound for a VFS agent to connect to.
+#
+# Created by [`listen_unix`](vfs.listen_unix). The listener produces one
+# session: the first agent to connect and complete the handshake.
+pub class Listener
+  # Waits for an agent to connect and complete the handshake, and returns its
+  # context.
+  #
+  # The socket is unlinked as soon as an agent authenticates. A connection that
+  # fails the handshake, such as one with the wrong key, is dropped and the
+  # wait continues, so a stray connection cannot take the slot. Cancelling the
+  # wait leaves the listener usable.
+  #
+  # The returned `Vfs` is independent of the listener and stays usable after
+  # the listener is closed.
+  #
+  # ## Errors
+  #
+  # | Exception               | Condition                                                  |
+  # | ----------------------- | ---------------------------------------------------------- |
+  # | `sys.NotConnectedError` | The listener is closed or has already returned its session |
+  pub def accept self -> Vfs
+    ...
+
+  # Stops listening and unlinks the socket. A pending
+  # [`accept`](vfs.Listener.accept) fails. Closing again does nothing.
+  pub def close self
+    ...
+
+# Binds a Unix socket and runs a function with a listener for an agent to
+# connect to.
+#
+# ## Returns
+#
+# The block's result.
+#
+# The listener is closed and the socket unlinked when the block exits, whether
+# it returns, raises an error, or is cancelled. A `Vfs` returned by
+# [`accept`](vfs.Listener.accept) outlives the listener, so the block may
+# return it.
+#
+# ## Example
+#
+# Nothing has to report that the agent is ready, but something has to notice
+# when it never connects. Run the launcher and the accepting side together, so
+# that a launcher failure cancels the wait, and a launcher that exits without
+# the agent connecting raises an error of its own:
+#
+# ```
+# vfs.listen_unix $socket :key do |listener|
+#   let connected = false
+#   fork
+#     do
+#       run sudo dolang-vfs --key-stdin --connect $socket stdin: $key_input
+#       if !connected => throw RuntimeError "agent exited without connecting"
+#     do
+#       let agent = listener.accept()
+#       connected = true
+#       try agent.with do run id
+#       finally agent.stop()
+# ```
+@def listen_unix[R]
+  # Unix socket path, relative to the current
+  # working directory if not absolute. Nothing may exist there yet.
+  path @ (Str | Path)
+  # Block receiving the [`Listener`](vfs.Listener).
+  func @ (Listener -> R)
+  # Pre-shared key the agent must prove; see
+  # [`connect_unix`](vfs.connect_unix).
+  :key @ (Str | Bin) = ...
+do -> R
+
+# Binds a Unix socket for a VFS agent to connect to, and returns the listener.
+#
+# This reverses [`connect_unix`](vfs.connect_unix): the socket is bound and
+# connectable before any agent starts, so an agent started with
+# `--connect <path>` can connect straight away, and nothing has to report when
+# it is ready. Start the agent with `--key-stdin` when a key is given.
+#
+# The path is resolved in the active VFS context, like `connect_unix`. When
+# that context can pass the socket back to the interpreter, the handshake runs
+# here and the session is direct; otherwise the context accepts on the
+# interpreter's behalf. A direct non-Unix context reports that Unix VFS
+# listeners are unsupported.
+#
+# The socket gets the mode the process umask gives it. To let an agent running
+# as another user connect, widen it with
+# [`update_metadata`](fs.Path.update_metadata) before starting the agent, and
+# use a key, since the mode then no longer identifies the peer.
+#
+# Close the listener with [`close`](vfs.Listener.close) to unlink the socket,
+# or use the block form, which always does.
+#
+# ## Errors
+#
+# | Exception                | Condition                        |
+# | ------------------------ | -------------------------------- |
+# | `sys.AddrInUseError`     | Something already exists at path |
+# | `sys.InvalidInputError`  | The key is shorter than 16 bytes |
+#
+# ## Example
+#
+# ```
+# let listener = vfs.listen_unix $socket :key
+# ```
+@def listen_unix
+  # Unix socket path, relative to the current
+  # working directory if not absolute. Nothing may exist there yet.
+  path @ (Str | Path)
+  # Pre-shared key the agent must prove; see
+  # [`connect_unix`](vfs.connect_unix).
+  :key @ (Str | Bin) = ...
+do -> Listener
+
+pub def listen_unix ...args @ Value -> Value
   ...
 
 # Launches an elevated copy of the active Windows VFS target's current

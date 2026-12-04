@@ -36,8 +36,11 @@ pub mod directory;
 pub mod error;
 pub mod extension;
 pub mod file;
+mod listener;
 mod macos_acl;
 pub mod metadata;
+#[cfg(all(unix, not(web)))]
+mod negotiate;
 mod nfs4_acl;
 pub mod path;
 mod posix_acl;
@@ -53,6 +56,8 @@ mod session;
 pub mod target;
 #[cfg(windows)]
 mod windows;
+
+pub use listener::Listener;
 
 /// Buffer size used when pumping bulk byte streams (stdio relays, file and
 /// stdio trailer transfers).
@@ -452,6 +457,24 @@ impl Vfs {
         match &self.inner {
             VfsInner::Client(client) => client.unix_socket(path, key).await,
             VfsInner::Direct(direct) => direct.unix_socket(path, key).await,
+        }
+    }
+
+    /// Binds a Unix-domain socket for a VFS agent to connect to.
+    ///
+    /// This reverses [`unix_socket`](Self::unix_socket): the socket exists and
+    /// is connectable when this returns, before any agent starts, so the agent
+    /// can be launched with `--connect` and needs to report nothing back. The
+    /// path is resolved in this VFS; an existing file there is an error. `key`
+    /// is the pre-shared key the agent must prove, as for `unix_socket`.
+    pub async fn listen_unix(
+        &self,
+        path: path::Path<'_>,
+        key: Option<&[u8]>,
+    ) -> error::Result<Listener> {
+        match &self.inner {
+            VfsInner::Client(client) => client.listen_unix(path, key).await,
+            VfsInner::Direct(direct) => direct.listen_unix(path, key).await,
         }
     }
 

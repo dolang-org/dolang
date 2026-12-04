@@ -112,6 +112,34 @@ agent goes on to spawn. `--key-stdin` is rejected with `--stdio`, where stdin
 carries the transport itself and the channel's creator has already established
 who the peer is.
 
+### Reverse Connections
+
+`Vfs::listen_unix` reverses the connection: the client binds the socket and the
+agent, started with `--connect <path>`, dials in. The socket is connectable
+before the agent starts, so no readiness signal is needed. That matters under
+`sudo`, where PAM modules may write to stdout and a `READY` line on it is not
+reliable. The handshake roles do not depend on which side connected: the
+listening client still negotiates as the RPC client.
+
+A `Listener` is one-shot like `--accept`, and both share
+`negotiate::first_negotiated`: per-connection negotiation with the same timeout
+and in-flight cap, failed attempts dropped without ending the wait, and the
+first success winning. The listener unlinks its path as soon as a session is
+established. Dropping an `accept` future abandons in-flight attempts and leaves
+the listener usable. `close` wakes a pending accept and unlinks the path.
+
+Through a remote session, `ListenUnix` follows `UnixVfs`. When the peer is a
+native direct session, it binds the socket, returns the listening descriptor,
+and retains only the path. The caller then accepts and authenticates locally
+and gets a session of its own rather than one relayed through the peer.
+`ListenerClose` asks the peer to unlink the path, since the path is resolved in
+the peer's filesystem namespace, which may be a container's. Otherwise the peer
+retains a `Listener` of its own. `ListenerAccept` waits on it and returns the
+session as an opaque VFS selector. A cancelled accept aborts the handler and
+leaves the listener in place. `ListenerClose` closes the listener before
+unregistering it, so the path is gone by the time the response arrives, even
+while a cancelled accept is still unwinding.
+
 The Unix socket VFS normally exchanges raw file descriptors with `SCM_RIGHTS`.
 An opaque-only client instead asks the server to retain regular files and
 performs byte I/O, seeking, flushing, and truncation through typed opaque RPC

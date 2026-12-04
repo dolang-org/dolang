@@ -1,17 +1,19 @@
 //! The `vfs` module: VFS contexts and the connections that create them.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use dolang::runtime::{
     AllocExt, Arg, Error, Instance, Object, Result, Slot, State, Strand, Value, call, method,
     object::{Mut, Ref, TypeBuilder, fmt},
-    redirect, unpack,
+    redirect,
+    strand::InterruptMask,
+    unpack,
     value::{Nil, View, fmt::Format},
     vm::Register,
-    with_instance, with_slots,
+    with_instance, with_interrupt_mask, with_slots,
 };
 use dolang_vfs::{
-    Vfs as VfsVfs, path as vfs_path,
+    Listener as VfsListener, Vfs as VfsVfs, path as vfs_path,
     process::{PipeRecv, PipeSend},
 };
 
@@ -74,6 +76,7 @@ pub(crate) struct VfsAnnex<'v> {
 enum VfsSource {
     Stream,
     Unix(vfs_path::PathBuf),
+    Accepted(vfs_path::PathBuf),
     WindowsAdmin,
 }
 
@@ -94,6 +97,9 @@ impl<'v> Object<'v> for Vfs {
             VfsSource::Stream => fmt!(strand, w, "<vfs.Vfs stream>"),
             VfsSource::Unix(socket) => {
                 fmt!(strand, w, "<vfs.Vfs socket: {socket:?}>")
+            }
+            VfsSource::Accepted(socket) => {
+                fmt!(strand, w, "<vfs.Vfs accepted: {socket:?}>")
             }
             VfsSource::WindowsAdmin => {
                 fmt!(strand, w, "<vfs.Vfs windows admin>")
@@ -249,6 +255,73 @@ impl<'v> Object<'v> for Vfs {
     }
 }
 
+/// A socket bound for an agent to connect to; see `vfs.listen_unix`.
+pub(crate) struct Listener;
+
+pub(crate) struct ListenerAnnex<'v> {
+    /// Shared with the scoped form of `listen_unix`, which closes it without
+    /// going through the object.
+    listener: Arc<VfsListener>,
+    path: vfs_path::PathBuf,
+    global: State<'v, VfsGlobal<'v>>,
+}
+
+impl<'v> Object<'v> for Listener {
+    const NAME: &'v str = "Listener";
+    const MODULE: &'v str = "vfs";
+    type Annex = ListenerAnnex<'v>;
+    type Type = ();
+    type TypeAnnex = ();
+
+    fn debug<'a, 's>(
+        this: Instance<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        w: &mut dyn Format<'v>,
+    ) -> Result<'v, 's, ()> {
+        let path = &this.annex().path;
+        fmt!(strand, w, "<vfs.Listener socket: {path:?}>")
+    }
+
+    fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
+        builder
+            .method("accept", async move |this, strand, args, out| {
+                unpack!(strand, args =>);
+                let annex = this.annex();
+                let vfs = error::io_result(strand, annex.listener.accept().await)?;
+                annex.global.types.vfs.create_with_annex(
+                    strand,
+                    Vfs,
+                    VfsAnnex {
+                        vfs,
+                        source: VfsSource::Accepted(annex.path.clone()),
+                        global: annex.global,
+                    },
+                    out,
+                );
+                Ok(())
+            })
+            .method("close", async move |this, strand, args, _out| {
+                unpack!(strand, args =>);
+                error::io_result(strand, this.annex().listener.close().await)
+            })
+    }
+}
+
+/// Resolves a socket path argument against the strand's working directory,
+/// which the VFS itself does not know about.
+fn resolve_socket_path<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    global: State<'v, VfsGlobal<'v>>,
+    value: &Value<'v>,
+) -> Result<'v, 's, vfs_path::PathBuf> {
+    let path = path_from_value(strand, value)?;
+    Ok(if path.is_absolute() {
+        path
+    } else {
+        global.local.get(strand).cwd().join(path.as_str())
+    })
+}
+
 /// Extracts raw bytes from a `Str` or `Bin` argument.
 fn bytes_from_value<'v, 's>(
     strand: &mut Strand<'v, 's>,
@@ -277,7 +350,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
         .module("vfs")
         .function("connect_unix", async move |strand, args, out| {
             unpack!(strand, args => path, ?key_sym: key);
-            let path = path_from_value(strand, &path)?;
+            let path = resolve_socket_path(strand, global, &path)?;
             let key = key
                 .map(|key| bytes_from_value(strand, &key, "key"))
                 .transpose()?;
@@ -299,6 +372,47 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
                 out,
             );
             Ok(())
+        })
+        .function("listen_unix", async move |strand, args, out| {
+            unpack!(strand, args => path, ?block, ?key_sym: key);
+            let path = resolve_socket_path(strand, global, &path)?;
+            let key = key
+                .map(|key| bytes_from_value(strand, &key, "key"))
+                .transpose()?;
+            let vfs = global.local.get(strand).vfs();
+            let listener = Arc::new(error::io_result(
+                strand,
+                vfs.listen_unix(path.to_path(), key.as_deref()).await,
+            )?);
+            let annex = ListenerAnnex {
+                listener: listener.clone(),
+                path,
+                global,
+            };
+            let Some(block) = block else {
+                global
+                    .types
+                    .listener
+                    .create_with_annex(strand, Listener, annex, out);
+                return Ok(());
+            };
+            with_slots!(strand, |mut handle| {
+                global
+                    .types
+                    .listener
+                    .create_with_annex(strand, Listener, annex, &mut handle);
+                let result = call!(strand, block, &handle, out);
+                // Masked so that cancelling the block cannot skip the unlink,
+                // which is what the scoped form exists to guarantee.
+                let cleanup = with_interrupt_mask!(strand, InterruptMask::all(), {
+                    error::io_result(strand, listener.close().await)
+                });
+                match (result, cleanup) {
+                    (Ok(()), Ok(())) => Ok(()),
+                    (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+                    (Err(cause), Err(error)) => Err(error.caused_by(strand, cause)),
+                }
+            })
         })
         .function("windows_admin", async move |strand, args, out| {
             unpack!(strand, args => ?:elevate, ?:cd, ?env_sym: env_value);
@@ -396,5 +510,6 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
             .await
         })
         .value("Vfs", global.types.vfs)
+        .value("Listener", global.types.listener)
         .commit();
 }

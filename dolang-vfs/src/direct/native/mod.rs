@@ -1433,6 +1433,36 @@ impl Direct {
         }
     }
 
+    pub(crate) async fn listen_unix(
+        &self,
+        path: path::Path<'_>,
+        key: Option<&[u8]>,
+    ) -> Result<crate::Listener> {
+        #[cfg(unix)]
+        {
+            let key = key
+                .map(dolang_rpc::auth::AuthKey::new)
+                .transpose()
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
+            let path = path.to_native()?;
+            let listener = tokio::net::UnixListener::bind(&path)?;
+            Ok(crate::Listener::local(
+                listener,
+                key,
+                crate::listener::Unlink::Local(path),
+            ))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (path, key);
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Unix VFS listeners are not supported by this direct backend",
+            )
+            .into())
+        }
+    }
+
     pub(crate) async fn windows_admin(
         &self,
         cwd: path::Path<'_>,

@@ -128,14 +128,23 @@ pass the same key to `vfs.connect_unix`. `--accept` serves one successfully
 authenticated client and unlinks the socket as soon as that session is
 established.
 
+[`vfs.listen_unix`](vfs.listen_unix) reverses the connection: it binds the
+socket first, and the agent is started with
+`dolang-vfs --key-stdin --connect SOCKET` and connects to it. The socket is
+connectable before the agent starts, so nothing has to report that the agent
+is ready, and anything the launcher writes to standard output, such as `sudo`
+prompts, stays out of the way. The listener's
+[`accept`](vfs.Listener.accept) returns the first agent that authenticates and
+unlinks the socket.
+
 The helpers that start an agent for you — `docker.with`, `podman.with`, their
 `build` counterparts, `toolbx.with`, and `sudo.with` — do this themselves,
 generating a fresh key per session.
 
-Unix socket and Windows administrator connections are resolved through the
-active context. This makes it possible to enter an SSH host and then connect to
-a container VFS reachable from that host, or to UAC elevate from
-WSL.
+Unix socket connections and listeners, and Windows administrator connections,
+are resolved through the active context. This makes it possible to enter an SSH
+host and then connect to a container VFS reachable from that host, or to UAC
+elevate from WSL.
 
 Call `stop()` when a manually created handle is no longer needed to shut down
 the VFS process and clean up related local resources. Prefer helpers such as

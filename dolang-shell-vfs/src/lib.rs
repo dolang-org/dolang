@@ -136,7 +136,9 @@ fn main_io(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> io::Result<()> 
         if s == "--key-stdin" {
             return Err(io::Error::other("--key-stdin is only supported on Unix"));
         }
-        #[cfg(windows)]
+        // A named pipe on Windows, a Unix socket elsewhere: either way the
+        // client is already waiting there.
+        #[cfg(any(unix, windows))]
         if s == "--connect" {
             mode = Some(s);
             continue;
@@ -149,10 +151,6 @@ fn main_io(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> io::Result<()> 
         #[cfg(not(unix))]
         if s == "--listen" || s == "--accept" {
             return Err(io::Error::other(format!("{s} is only supported on Unix")));
-        }
-        #[cfg(not(windows))]
-        if s == "--connect" {
-            return Err(io::Error::other("--connect is only supported on Windows"));
         }
 
         // Accepted on every platform: a client launching the helper over SSH
@@ -298,6 +296,13 @@ fn main_io(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> io::Result<()> 
                 return Err(io::Error::other("--connect requires exactly one argument"));
             }
             serve_named_pipe(OsStr::new(&mode_args[0]))?;
+        }
+        #[cfg(unix)]
+        "--connect" => {
+            if mode_args.len() != 1 {
+                return Err(io::Error::other("--connect requires exactly one argument"));
+            }
+            serve_unix_connect(Path::new(&mode_args[0]), key)?;
         }
         _ => unreachable!(),
     }
@@ -643,6 +648,34 @@ fn accept_one(socket_path: &Path, key: Option<dolang_rpc::auth::AuthKey>) -> io:
             let _ = std::fs::remove_file(socket_path);
         }
         res
+    })?)
+}
+
+/// Connect to a client listening at `socket_path` and serve its session.
+///
+/// The reverse of [`accept_one`]: the client bound the socket before starting
+/// us, so the socket being connectable is all the readiness there is to
+/// report, and nothing is printed. A key, when given, is proved in both
+/// directions exactly as for an accepted connection.
+#[cfg(unix)]
+fn serve_unix_connect(
+    socket_path: &Path,
+    key: Option<dolang_rpc::auth::AuthKey>,
+) -> io::Result<()> {
+    let rt = Builder::new_current_thread().enable_all().build()?;
+
+    Ok(rt.block_on(async move {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut sigint = signal(SignalKind::interrupt())?;
+        let mut sigterm = signal(SignalKind::terminate())?;
+
+        let stream = tokio::net::UnixStream::connect(socket_path).await?;
+        let server = Server::from_unix_stream(stream, key).await?;
+        tokio::select! {
+            res = server.serve() => res,
+            _ = sigint.recv() => Ok(()),
+            _ = sigterm.recv() => Ok(()),
+        }
     })?)
 }
 

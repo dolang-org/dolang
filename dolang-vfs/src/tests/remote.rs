@@ -2041,3 +2041,239 @@ async fn a_relayed_file_follows_the_child() {
 
     stop_pair(client, server_task).await;
 }
+
+#[cfg(unix)]
+const LISTEN_KEY: &[u8] = b"a-sufficiently-long-test-key";
+
+/// Runs an agent that dials `path`, as `dolang-vfs --connect` does.
+#[cfg(unix)]
+fn connecting_agent(path: &Path, key: &[u8]) -> tokio::task::JoinHandle<VfsResult<()>> {
+    let path = path.to_owned();
+    let key = dolang_rpc::auth::AuthKey::new(key).unwrap();
+    tokio::spawn(async move {
+        let stream = tokio::net::UnixStream::connect(path).await?;
+        Server::from_unix_stream(stream, Some(key))
+            .await?
+            .serve()
+            .await
+    })
+}
+
+/// Proves `vfs` works by creating a directory through it.
+#[cfg(unix)]
+async fn exercise(vfs: &Vfs, dir: &Path) {
+    let dir = crate::path::PathBuf::from_native(dir.to_owned()).unwrap();
+    vfs.create_dir(dir.to_path(), false).await.unwrap();
+    assert_eq!(
+        vfs.metadata(dir.to_path()).await.unwrap().file_type(),
+        FileType::Dir
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn direct_listener_accepts_connecting_agent() {
+    let temp = tempdir().unwrap();
+    let socket = temp.path().join("listen.sock");
+    let host = Vfs::direct().unwrap();
+    let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
+    let listener = host
+        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY))
+        .await
+        .unwrap();
+    assert!(listener.is_local());
+    assert!(socket.exists());
+
+    let agent = connecting_agent(&socket, LISTEN_KEY);
+    let accepted = listener.accept().await.unwrap();
+    assert!(!socket.exists());
+    exercise(&accepted, &temp.path().join("through-accepted")).await;
+
+    let error = listener.accept().await.err().unwrap();
+    assert_eq!(error.kind(), ErrorKind::NotConnected);
+    listener.close().await.unwrap();
+
+    accepted.stop().await.unwrap();
+    agent.await.unwrap().unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn listener_survives_failed_handshake() {
+    let temp = tempdir().unwrap();
+    let socket = temp.path().join("listen.sock");
+    let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
+    let listener = Vfs::direct()
+        .unwrap()
+        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY))
+        .await
+        .unwrap();
+
+    let agents = async {
+        let error = connecting_agent(&socket, b"an-entirely-different-key")
+            .await
+            .unwrap()
+            .err()
+            .unwrap();
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+        assert!(socket.exists());
+        // Joined only after its session stops, below.
+        (connecting_agent(&socket, LISTEN_KEY),)
+    };
+    let (accepted, (agent,)) = tokio::join!(listener.accept(), agents);
+    let accepted = accepted.unwrap();
+    exercise(&accepted, &temp.path().join("after-impostor")).await;
+    accepted.stop().await.unwrap();
+    agent.await.unwrap().unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn dropped_accept_leaves_listener_usable() {
+    let temp = tempdir().unwrap();
+    let socket = temp.path().join("listen.sock");
+    let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
+    let listener = Vfs::direct()
+        .unwrap()
+        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY))
+        .await
+        .unwrap();
+
+    let waited =
+        tokio::time::timeout(std::time::Duration::from_millis(50), listener.accept()).await;
+    assert!(waited.is_err());
+    assert!(socket.exists());
+
+    let agent = connecting_agent(&socket, LISTEN_KEY);
+    let accepted = listener.accept().await.unwrap();
+    accepted.stop().await.unwrap();
+    agent.await.unwrap().unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn close_wakes_pending_accept() {
+    let temp = tempdir().unwrap();
+    let socket = temp.path().join("listen.sock");
+    let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
+    let listener = Vfs::direct()
+        .unwrap()
+        .listen_unix(socket_path.to_path(), None)
+        .await
+        .unwrap();
+
+    let close = async {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        listener.close().await
+    };
+    let (accepted, closed) = tokio::join!(listener.accept(), close);
+    closed.unwrap();
+    assert_eq!(accepted.err().unwrap().kind(), ErrorKind::NotConnected);
+    assert!(!socket.exists());
+    listener.close().await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn native_session_hands_back_listening_socket() {
+    let temp = tempdir().unwrap();
+    let outer_socket = temp.path().join("outer.sock");
+    let socket = temp.path().join("listen.sock");
+    let outer_task = socket_server(&outer_socket).await;
+    let outer = Vfs::connect(&outer_socket).await.unwrap();
+
+    let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
+    let listener = outer
+        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY))
+        .await
+        .unwrap();
+    assert!(listener.is_local());
+
+    let agent = connecting_agent(&socket, LISTEN_KEY);
+    let accepted = listener.accept().await.unwrap();
+    // Unlinked by the outer session's peer, which bound the path.
+    assert!(!socket.exists());
+    drop(listener);
+
+    // The accepted session is this process's own, not one relayed through
+    // the outer session, so it outlives it.
+    stop_pair(outer, outer_task).await;
+    exercise(&accepted, &temp.path().join("after-outer")).await;
+    accepted.stop().await.unwrap();
+    agent.await.unwrap().unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn native_session_close_unlinks_remotely() {
+    let temp = tempdir().unwrap();
+    let outer_socket = temp.path().join("outer.sock");
+    let socket = temp.path().join("listen.sock");
+    let outer_task = socket_server(&outer_socket).await;
+    let outer = Vfs::connect(&outer_socket).await.unwrap();
+
+    let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
+    let listener = outer
+        .listen_unix(socket_path.to_path(), None)
+        .await
+        .unwrap();
+    assert!(socket.exists());
+    listener.close().await.unwrap();
+    assert!(!socket.exists());
+    stop_pair(outer, outer_task).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn opaque_session_relays_listener() {
+    let temp = tempdir().unwrap();
+    let socket = temp.path().join("listen.sock");
+    let (outer, outer_task) = connected_pair().await;
+
+    let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
+    let listener = outer
+        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY))
+        .await
+        .unwrap();
+    assert!(!listener.is_local());
+
+    // A cancelled accept leaves the listener with the peer.
+    let waited =
+        tokio::time::timeout(std::time::Duration::from_millis(50), listener.accept()).await;
+    assert!(waited.is_err());
+    assert!(socket.exists());
+
+    let agent = connecting_agent(&socket, LISTEN_KEY);
+    let accepted = listener.accept().await.unwrap();
+    assert!(!socket.exists());
+    exercise(&accepted, &temp.path().join("relayed")).await;
+    accepted.stop().await.unwrap();
+    agent.await.unwrap().unwrap();
+
+    listener.close().await.unwrap();
+    stop_pair(outer, outer_task).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn opaque_close_after_cancelled_accept_unlinks() {
+    let temp = tempdir().unwrap();
+    let socket = temp.path().join("listen.sock");
+    let (outer, outer_task) = connected_pair().await;
+
+    let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
+    let listener = outer
+        .listen_unix(socket_path.to_path(), None)
+        .await
+        .unwrap();
+    let waited =
+        tokio::time::timeout(std::time::Duration::from_millis(50), listener.accept()).await;
+    assert!(waited.is_err());
+    listener.close().await.unwrap();
+    assert!(!socket.exists());
+    assert_eq!(
+        listener.accept().await.err().unwrap().kind(),
+        ErrorKind::NotConnected
+    );
+    stop_pair(outer, outer_task).await;
+}

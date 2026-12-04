@@ -67,7 +67,7 @@ use crate::{
     shell::{Capture, Stderr, Stdin, Stdout},
     shell_args::ArgsData,
     sys::{CpuInfo, OsInfo},
-    vfs::Vfs,
+    vfs::{Listener, Vfs},
 };
 
 #[derive(Clone)]
@@ -954,6 +954,7 @@ pub(crate) struct VfsGlobal<'v> {
 
 pub(crate) struct VfsTypes<'v> {
     pub(crate) vfs: Type<'v, Vfs>,
+    pub(crate) listener: Type<'v, Listener>,
 }
 
 pub(crate) struct VfsSyms<'v> {
@@ -974,6 +975,7 @@ impl<'v> VfsGlobal<'v> {
             local,
             types: VfsTypes {
                 vfs: builder.register_type(),
+                listener: builder.register_type(),
             },
             syms: VfsSyms {
                 close: builder.sym("close"),

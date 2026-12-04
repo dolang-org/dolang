@@ -4,7 +4,7 @@ use std::sync::{
 };
 
 #[cfg(unix)]
-use std::{io, path::Path, time::Duration};
+use std::{io, path::Path};
 
 use std::{future::poll_fn, process::Stdio};
 
@@ -28,11 +28,12 @@ use tokio::sync::{Mutex, watch};
 #[cfg(unix)]
 use tokio::{
     net::{UnixListener, UnixStream, unix::SocketAddr},
-    sync::mpsc,
     task::{JoinError, JoinSet},
     time::timeout,
 };
 
+#[cfg(unix)]
+use crate::negotiate::{NEGOTIATE_TIMEOUT, first_negotiated};
 use crate::{
     MAX_FILE_READ, STREAM_CHUNK_SIZE, SessionMode, Vfs,
     directory::ReadDir,
@@ -49,19 +50,19 @@ use crate::{
     protocol::{
         AccessRequest, AclRequest, CanonicalizeRequest, ChildExit, CopyRequest, CreateDirRequest,
         CreateJunctionRequest, ExtensionRequest, ExtensionResponse, FsMetadataRequest, GlobRequest,
-        HardLinkRequest, MetadataRequest, MoveRequest, OpenFlags, OpenHandle, OpenRequest,
-        OpenVfsHandle, PipeResponse, ProcessPage, QueryResponse, ReadDirPage, ReadJunctionRequest,
-        ReadLinkRequest, RemoveDirRequest, RemoveRequest, RenameRequest, Request, RequestKind,
-        ResponseKind, SecDescRequest, SetAclRequest, SetJunctionRequest, SetXattrRequest,
-        SpawnRequest, StdioRecvTarget, StdioSendTarget, StreamsRequest, SymlinkKind,
-        SymlinkRequest, UnixVfsRequest, UpdateMetadataRequest, UpdateSecDescRequest, VfsProtocol,
-        WellKnownPathRequest, WindowsAdminRequest, XattrNamespaceRequest, XattrRequest,
-        XattrsRequest, rpc_builder,
+        HardLinkRequest, ListenUnixRequest, MetadataRequest, MoveRequest, OpenFlags, OpenHandle,
+        OpenListenerHandle, OpenRequest, OpenVfsHandle, PipeResponse, ProcessPage, QueryResponse,
+        ReadDirPage, ReadJunctionRequest, ReadLinkRequest, RemoveDirRequest, RemoveRequest,
+        RenameRequest, Request, RequestKind, ResponseKind, SecDescRequest, SetAclRequest,
+        SetJunctionRequest, SetXattrRequest, SpawnRequest, StdioRecvTarget, StdioSendTarget,
+        StreamsRequest, SymlinkKind, SymlinkRequest, UnixVfsRequest, UpdateMetadataRequest,
+        UpdateSecDescRequest, VfsProtocol, WellKnownPathRequest, WindowsAdminRequest,
+        XattrNamespaceRequest, XattrRequest, XattrsRequest, rpc_builder,
     },
     security::{Acl, AclKind},
     session::{
-        ChildMarker, FileLockMarker, FileMarker, ProcessEnumMarker, ProcessMarker, ReadDirMarker,
-        StdioRecvMarker, StdioSendMarker, VfsMarker,
+        ChildMarker, FileLockMarker, FileMarker, ListenerMarker, ProcessEnumMarker, ProcessMarker,
+        ReadDirMarker, StdioRecvMarker, StdioSendMarker, VfsMarker,
     },
 };
 
@@ -160,6 +161,61 @@ impl RetainedVfs {
 
 impl OpaqueResource for RetainedVfs {
     type Marker = VfsMarker;
+}
+
+enum RetainedListener {
+    /// A listener this server accepts on, relaying the session.
+    Listener(crate::Listener),
+    /// The path of a socket whose descriptor went to the peer. Only the path
+    /// stays here, because the peer cannot unlink it: it is resolved in this
+    /// server's filesystem namespace.
+    #[cfg(unix)]
+    Path(BoundPath),
+}
+
+impl OpaqueResource for RetainedListener {
+    type Marker = ListenerMarker;
+}
+
+impl RetainedListener {
+    /// The listener this server accepts on, unless the socket went to the peer.
+    fn accepting(&self) -> Result<&crate::Listener> {
+        match self {
+            Self::Listener(listener) => Ok(listener),
+            #[cfg(unix)]
+            Self::Path(_) => Err(Error::new(
+                ErrorKind::InvalidInput,
+                "listener was handed to the peer to accept on",
+            )),
+        }
+    }
+}
+
+/// Unlinks a socket path once, when closed or dropped.
+#[cfg(unix)]
+struct BoundPath {
+    path: std::path::PathBuf,
+    live: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(unix)]
+impl BoundPath {
+    fn unlink(&self) -> io::Result<()> {
+        if !self.live.swap(false, Ordering::AcqRel) {
+            return Ok(());
+        }
+        match std::fs::remove_file(&self.path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for BoundPath {
+    fn drop(&mut self) {
+        let _ = self.unlink();
+    }
 }
 
 /// Reads the whole of `len` bytes at `offset`, or as much as exists.
@@ -297,19 +353,6 @@ struct ServerState {
     shutdown_tx: watch::Sender<()>,
 }
 
-/// How long a single connection may take to complete negotiation in
-/// single-session mode before it is dropped. Generous by handshake standards:
-/// the point is only to keep a peer that never speaks from occupying a slot
-/// indefinitely, not to police slow networks.
-#[cfg(unix)]
-const NEGOTIATE_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// How many connections may be negotiating at once in single-session mode.
-/// Bounds what a peer that opens connections without finishing them can tie
-/// up; the listener resumes accepting as attempts drain.
-#[cfg(unix)]
-const MAX_PENDING_CONNECTIONS: usize = 8;
-
 /// Rough payload budget for one page of a process enumeration.
 ///
 /// Process records vary by more than an order of magnitude — a kernel thread
@@ -358,14 +401,6 @@ fn process_info_size(info: &ProcessInfo) -> usize {
         .flatten()
         .map_or(0, |token| 128 + token.groups().len() * 48);
     FIXED + strings + identity + token
-}
-
-/// A connection that has completed negotiation, handed from a handler task
-/// back to [`Server::accept_one`].
-#[cfg(unix)]
-struct Negotiated {
-    rpc: dolang_rpc::server::Server<VfsProtocol>,
-    connection: Arc<Connection>,
 }
 
 /// VFS agent server.
@@ -567,43 +602,24 @@ impl Server {
     where
         F: FnOnce(),
     {
-        let mut handlers = JoinSet::new();
-        // Capacity one, and only ever received from once: whichever connection
-        // negotiates first hands its session over and wins. A second one that
-        // finishes in the same instant finds the channel full and is dropped.
-        let (session_tx, mut session_rx) = mpsc::channel::<Negotiated>(1);
-
-        let session = loop {
-            tokio::select! {
-                res = self.listener.as_ref().unwrap().accept(),
-                    if handlers.len() < MAX_PENDING_CONNECTIONS =>
-                {
-                    if let Err(error) = self.handle_accept_one(res, &mut handlers, &session_tx) {
-                        eprintln!("VFS server failed to accept a connection: {error}");
-                    }
-                }
-                result = handlers.join_next(), if !handlers.is_empty() => {
-                    report_handler_exit(result.unwrap());
-                }
-                Some(session) = session_rx.recv() => break session,
-            }
-        };
+        let key = self.key;
+        let rpc = first_negotiated(
+            self.listener.as_ref().unwrap(),
+            move |stream| async move { Ok(rpc_builder(key).server_unix(stream).await?.bind()) },
+            |error| report_handler_exit(Ok(Err(error))),
+        )
+        .await?;
 
         // Stop listening before the session runs: the socket has done its job,
-        // and any connection still mid-handshake has already lost the race, so
-        // waiting for it would only delay the session (and, at shutdown, hold
-        // the process open for the length of a negotiation timeout).
+        // and any connection still mid-handshake has already lost the race.
         self.listener.take();
-        handlers.abort_all();
-        while let Some(result) = handlers.join_next().await {
-            if matches!(&result, Err(error) if error.is_cancelled()) {
-                continue;
-            }
-            report_handler_exit(result);
-        }
         established();
 
-        let Negotiated { rpc, connection } = session;
+        let connection = Arc::new(Connection {
+            server: self.shared.clone(),
+            mode: SessionMode::Native,
+            drain: Drain::new(),
+        });
         match serve_connection(rpc, connection).await {
             Ok(()) => Ok(()),
             Err(error) if orderly_disconnect(&error) => Ok(()),
@@ -611,44 +627,26 @@ impl Server {
         }
     }
 
-    /// Spawns a handler that negotiates and offers the resulting session to
-    /// [`accept_one`](Self::accept_one), which serves it.
+    /// Creates a VFS server on a Unix-domain stream that this process
+    /// connected, proving knowledge of a pre-shared key when one is given.
     ///
-    /// The session is handed back rather than served in place so that the
-    /// accept loop can abandon every other in-flight attempt the moment one
-    /// succeeds.
+    /// This is the agent's side of a reverse connection: the client binds the
+    /// socket and waits, and the agent dials in. The roles in the handshake
+    /// do not depend on which side connected.
     #[cfg(unix)]
-    fn handle_accept_one(
-        &self,
-        res: io::Result<(UnixStream, SocketAddr)>,
-        handlers: &mut JoinSet<Result<()>>,
-        session_tx: &mpsc::Sender<Negotiated>,
-    ) -> Result<()> {
-        let (stream, _) = res?;
-        let stream = stream.into_std()?;
-        let connection = Arc::new(Connection {
-            server: self.shared.clone(),
+    pub async fn from_unix_stream(stream: UnixStream, key: Option<AuthKey>) -> Result<Self> {
+        let negotiate = rpc_builder(key).server_unix(stream.into_std()?);
+        let rpc = timeout(NEGOTIATE_TIMEOUT, negotiate)
+            .await
+            .map_err(|_| Error::new(ErrorKind::TimedOut, "VFS negotiation timed out"))??
+            .bind();
+        Ok(Self {
+            listener: None,
+            rpc: Some(rpc),
             mode: SessionMode::Native,
-            drain: Drain::new(),
-        });
-        let key = self.key;
-        let session_tx = session_tx.clone();
-        handlers.spawn(async move {
-            let negotiated = timeout(NEGOTIATE_TIMEOUT, rpc_builder(key).server_unix(stream)).await;
-            let rpc = match negotiated {
-                Ok(result) => result?.bind(),
-                Err(_elapsed) => {
-                    // Not worth reporting: a peer that connects and then says
-                    // nothing is exactly what the timeout is for.
-                    return Ok(());
-                }
-            };
-            // A full channel or a closed receiver both mean another connection
-            // got there first; drop this one.
-            let _ = session_tx.try_send(Negotiated { rpc, connection });
-            Ok(())
-        });
-        Ok(())
+            shared: Self::state()?,
+            key,
+        })
     }
 
     /// Serves one connected VFS session until it closes or fails.
@@ -1036,6 +1034,13 @@ impl Connection {
             RequestKind::RemoveXattr(request) => self.handle_remove_xattr(request).await,
             RequestKind::Streams(request) => self.handle_streams(request).await,
             RequestKind::Extension(request) => self.handle_extension(context, request).await,
+            RequestKind::ListenUnix(request) => self.handle_listen_unix(context, request).await,
+            RequestKind::ListenerAccept { listener } => {
+                self.handle_listener_accept(context, listener).await
+            }
+            RequestKind::ListenerClose { listener } => {
+                self.handle_listener_close(context, listener).await
+            }
         }
     }
 
@@ -2101,6 +2106,76 @@ impl Connection {
         Ok(ResponseKind::UnixVfs(OpenVfsHandle::Opaque(
             context.register(RetainedVfs::plain(vfs)),
         )))
+    }
+
+    async fn handle_listen_unix(
+        &self,
+        context: &CallContext<VfsProtocol>,
+        req: ListenUnixRequest,
+    ) -> Result<ResponseKind> {
+        // Hand over the socket when the peer can take it, as `handle_unix_vfs`
+        // hands over a connection: the peer then accepts and authenticates
+        // itself, and ends up with a session of its own instead of one relayed
+        // through this one.
+        #[cfg(unix)]
+        if self.mode == SessionMode::Native && self.server.vfs.is_direct() {
+            let path = req.path.to_native()?;
+            let listener = std::os::unix::net::UnixListener::bind(&path)?;
+            let owner = context.register(RetainedListener::Path(BoundPath {
+                path,
+                live: true.into(),
+            }));
+            return Ok(ResponseKind::ListenUnix(OpenListenerHandle::Native {
+                owner,
+                socket: OsHandle::new(OwnedFd::from(listener)),
+            }));
+        }
+
+        let listener = self
+            .server
+            .vfs
+            .listen_unix(Into::into(&req.path), req.key.as_deref())
+            .await?;
+        Ok(ResponseKind::ListenUnix(OpenListenerHandle::Opaque(
+            context.register(RetainedListener::Listener(listener)),
+        )))
+    }
+
+    async fn handle_listener_accept(
+        &self,
+        context: &CallContext<VfsProtocol>,
+        listener: Cite<ListenerMarker>,
+    ) -> Result<ResponseKind> {
+        // Acquired rather than taken: an accept that fails or is cancelled
+        // leaves the listener for the next attempt.
+        let retained = context
+            .acquire::<RetainedListener>(listener)
+            .map_err(|_| Self::invalid_opaque("listener"))?;
+        let vfs = retained.accepting()?.accept().await?;
+        Ok(ResponseKind::ListenerAccept(
+            context.register(RetainedVfs::plain(vfs)),
+        ))
+    }
+
+    async fn handle_listener_close(
+        &self,
+        context: &CallContext<VfsProtocol>,
+        listener: Cite<ListenerMarker>,
+    ) -> Result<ResponseKind> {
+        // Closed in place before unregistering, so the path is gone by the
+        // time the peer hears back, even if a cancelled accept still holds a
+        // guard and would otherwise delay the drop.
+        let retained = context
+            .acquire::<RetainedListener>(listener.clone())
+            .map_err(|_| Self::invalid_opaque("listener"))?;
+        match &*retained {
+            RetainedListener::Listener(listener) => listener.close().await?,
+            #[cfg(unix)]
+            RetainedListener::Path(path) => path.unlink()?,
+        }
+        drop(retained);
+        let _ = context.unregister::<RetainedListener>(listener);
+        Ok(ResponseKind::ListenerClose)
     }
 
     async fn handle_windows_admin(

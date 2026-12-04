@@ -192,6 +192,14 @@ def authenticated_accept()
               time.timeout 10 do client.stop()
     assert_eq $socket.exists() false
 
+#[test]
+def connect_to_missing_socket_fails()
+  if windows
+    ignore "requires Unix sockets"
+  fs.with_temp_dir do |dir|
+    assert_throws $proc.Error do
+      run $agent --connect (dir / "missing") stdout: $std.null stderr: $std.null
+
 # Ordinary shell export exercises the real emitter, including non-UTF-8 bytes
 # which the VFS snapshot must omit. The leaked descriptor exercises completion
 # at the terminator rather than EOF and process-group cleanup.
