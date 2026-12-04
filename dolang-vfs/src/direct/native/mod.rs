@@ -63,6 +63,7 @@ mod foreign;
 mod lock;
 #[cfg(unix)]
 mod mount;
+mod preserve;
 #[cfg(unix)]
 mod security;
 #[cfg(unix)]

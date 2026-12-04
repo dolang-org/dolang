@@ -817,6 +817,12 @@ impl Vfs {
     /// there is copied as itself. Symbolic links are copied as links, unless
     /// `follow` is set: then links, `from` included, are followed, and what
     /// they lead to is copied.
+    ///
+    /// The copy keeps metadata as `cp -a` does, skipping what it can't keep:
+    /// on Unix the mode, owner, times, xattrs and ACLs, but not the SELinux
+    /// label; on Windows the attributes, streams, EAs, times, owner, DACL and,
+    /// with privilege, SACL. Files linked to each other within the tree are
+    /// linked to each other in the copy.
     pub async fn copy(
         &self,
         from: path::Path<'_>,
@@ -847,7 +853,8 @@ impl Vfs {
     /// Moves a path, or with `all`, a directory and everything below it. A
     /// rename moves anything; across devices, the move copies and then
     /// removes, stopping at `stop` as [`remove`](Self::remove) does, and
-    /// checks first that the removal can succeed.
+    /// checks first that the removal can succeed. The copy keeps metadata and
+    /// links as [`copy`](Self::copy) does.
     pub async fn move_(
         &self,
         from: path::Path<'_>,

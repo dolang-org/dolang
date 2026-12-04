@@ -6,6 +6,8 @@ mod direct;
 mod extension;
 #[cfg(not(web))]
 mod pipe;
+#[cfg(unix)]
+mod preserve;
 #[cfg(not(web))]
 mod remote;
 #[cfg(not(web))]

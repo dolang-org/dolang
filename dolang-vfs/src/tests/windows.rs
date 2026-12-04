@@ -869,3 +869,166 @@ async fn read_link_reads_wsl_symlinks_as_unix_paths() {
     assert_eq!(read.kind(), crate::path::Kind::Unix);
     assert_eq!(read.as_str(), "/usr/bin/../lib");
 }
+
+/// Gives `path` itself distinct creation, access and write times `seconds`
+/// apart from other entries'.
+fn set_all_times(path: &Path, seconds: u64) {
+    use std::{
+        fs::{FileTimes, OpenOptions},
+        os::windows::fs::{FileTimesExt, OpenOptionsExt},
+        time::{Duration, SystemTime},
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_WRITE_ATTRIBUTES,
+    };
+
+    let at = |base: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(base + seconds);
+    let times = FileTimes::new()
+        .set_created(at(1_000_000_000))
+        .set_accessed(at(1_100_000_000))
+        .set_modified(at(1_200_000_000));
+    OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .unwrap()
+        .set_times(times)
+        .unwrap();
+}
+
+fn set_attrs(path: &Path, attrs: u32) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::SetFileAttributesW;
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    assert_ne!(unsafe { SetFileAttributesW(wide.as_ptr(), attrs) }, 0);
+}
+
+/// What a copy should keep of `path`: its settable attributes and its times.
+fn kept_attrs_and_times(
+    path: &Path,
+) -> (
+    u32,
+    std::time::SystemTime,
+    std::time::SystemTime,
+    std::time::SystemTime,
+) {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_READONLY};
+
+    let metadata = std::fs::symlink_metadata(path).unwrap();
+    (
+        metadata.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_READONLY),
+        metadata.created().unwrap(),
+        metadata.accessed().unwrap(),
+        metadata.modified().unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn copy_keeps_attributes_times_streams_and_links() {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_READONLY};
+
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let src = dir.path().join("src");
+    let dst = dir.path().join("dst");
+    std::fs::create_dir(&src).unwrap();
+    std::fs::write(src.join("file"), "data").unwrap();
+    std::fs::write(src.join("linked"), "linked").unwrap();
+    std::fs::create_dir(src.join("sub")).unwrap();
+    std::fs::hard_link(src.join("linked"), src.join("sub/also-linked")).unwrap();
+    // Wine has no alternate data streams
+    let with_streams = !dolang_winterop::is_wine();
+    if with_streams {
+        std::fs::write(src.join("sub:stream"), "stream").unwrap();
+    }
+    set_attrs(
+        &src.join("file"),
+        FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_READONLY,
+    );
+    set_attrs(&src.join("sub"), FILE_ATTRIBUTE_HIDDEN);
+    let paths = ["file", "linked", "sub/also-linked", "sub", ""];
+    for (seconds, path) in (0..).zip(paths) {
+        set_all_times(&src.join(path), seconds);
+    }
+    let before: Vec<_> = paths
+        .iter()
+        .map(|path| kept_attrs_and_times(&src.join(path)))
+        .collect();
+
+    direct
+        .copy(typed(&src), typed(&dst), true, None, false)
+        .await
+        .unwrap();
+    let after: Vec<_> = paths
+        .iter()
+        .map(|path| kept_attrs_and_times(&dst.join(path)))
+        .collect();
+    assert_eq!(before, after);
+    if with_streams {
+        assert_eq!(std::fs::read(dst.join("sub:stream")).unwrap(), b"stream");
+    }
+    // The two names share one copy, apart from the source's
+    std::fs::write(dst.join("linked"), "changed").unwrap();
+    assert_eq!(
+        std::fs::read(dst.join("sub/also-linked")).unwrap(),
+        b"changed"
+    );
+    assert_eq!(std::fs::read(src.join("linked")).unwrap(), b"linked");
+    set_attrs(&src.join("file"), FILE_ATTRIBUTE_HIDDEN);
+    set_attrs(&dst.join("file"), FILE_ATTRIBUTE_HIDDEN);
+}
+
+#[tokio::test]
+async fn copy_keeps_a_protected_dacl() {
+    use dolang_winterop::security::{
+        AccessMask, AceBuf, AceBuildOptions, AclBuf, SecDescUpdate, SecInfo, Sid, WellKnownSid,
+    };
+
+    use crate::metadata::Resolve;
+
+    if dolang_winterop::is_wine() {
+        // Wine neither keeps the protected flag nor writes the DACL as given
+        eprintln!("skipping: Wine doesn't keep DACLs as written");
+        return;
+    }
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let src = dir.path().join("src");
+    let dst = dir.path().join("dst");
+    std::fs::write(&src, "data").unwrap();
+    let descriptor = direct
+        .sec_desc(typed(&src), SecInfo::OWNER | SecInfo::DACL, Resolve::Link)
+        .await
+        .unwrap();
+    let owner = descriptor.owner().unwrap().clone();
+    let aces = [
+        AceBuf::allow(&owner, AccessMask::GENERIC_ALL, AceBuildOptions::new()).unwrap(),
+        AceBuf::allow(
+            &Sid::from(WellKnownSid::Everyone),
+            AccessMask::GENERIC_READ,
+            AceBuildOptions::new(),
+        )
+        .unwrap(),
+    ];
+    let dacl = AclBuf::from_aces(aces, None).unwrap();
+    let protected = descriptor
+        .with(SecDescUpdate::new().dacl(Some(dacl)).dacl_protected(true))
+        .unwrap();
+    direct
+        .update_sec_desc(typed(&src), &protected, Resolve::Link)
+        .await
+        .unwrap();
+
+    direct
+        .copy(typed(&src), typed(&dst), false, None, false)
+        .await
+        .unwrap();
+    let read = |path| direct.sec_desc(typed(path), SecInfo::OWNER | SecInfo::DACL, Resolve::Link);
+    let (before, after) = (read(&src).await.unwrap(), read(&dst).await.unwrap());
+    assert!(before.dacl_protected());
+    assert!(after.dacl_protected());
+    assert_eq!(before.dacl(), after.dacl());
+    assert_eq!(before.owner(), after.owner());
+}

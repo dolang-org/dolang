@@ -997,7 +997,7 @@ impl Direct {
         path.as_os_str().encode_wide().chain([0]).collect()
     }
 
-    fn set_windows_compression(path: &[u16], compressed: bool) -> Result<()> {
+    pub(super) fn set_windows_compression(path: &[u16], compressed: bool) -> Result<()> {
         let handle = unsafe {
             CreateFileW(
                 path.as_ptr(),
