@@ -62,7 +62,11 @@ impl Facts {
             captured,
             lifted,
             groups,
-            settled,
+            // What a typelib declares is numbered by index among its declarations
+            declared: _,
+            // Filled once linked
+            given: _,
+            discriminants: _,
         } = self;
         aliases.visit(ids);
         binder_kinds.visit(ids);
@@ -73,9 +77,6 @@ impl Facts {
         captured.visit(ids);
         lifted.visit(ids);
         groups.visit(ids);
-        for (decl, ..) in &mut settled.entries {
-            ids.decl(decl);
-        }
     }
 }
 
@@ -335,6 +336,21 @@ impl Visit for DeclNode {
             }
             DeclNode::Closure(closure) => closure.sig.visit(ids),
             DeclNode::Quantifier(quantifier) => quantifier.binders.visit(ids),
+            DeclNode::Foreign(foreign) => {
+                for sig in &mut foreign.sigs {
+                    for binder in &mut sig.binders {
+                        ids.str(&mut binder.name);
+                    }
+                    for param in &mut sig.located.params {
+                        match &mut param.kind {
+                            ParamKind::Key { key } => key.visit(ids),
+                            ParamKind::ConstKey { key } => key.visit(ids),
+                            ParamKind::Pos | ParamKind::Rest { .. } => {}
+                        }
+                        param.name.visit(ids);
+                    }
+                }
+            }
         }
     }
 }

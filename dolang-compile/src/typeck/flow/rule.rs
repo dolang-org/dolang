@@ -4305,7 +4305,7 @@ impl<'a> Flow<'a, '_> {
         let Some(class) = self.designated(role) else {
             return self.db.unknown();
         };
-        if self.tables.binders(class, 0).is_empty() {
+        if self.tables.binder_count(class, 0) == 0 {
             return self.designated_type(role);
         }
         self.db.intern(Type::Apply {

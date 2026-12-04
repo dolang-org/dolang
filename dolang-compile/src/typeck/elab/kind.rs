@@ -15,9 +15,7 @@ use super::{
     BinderRef, CaseBinder, CaseResult, Designated, Head, KindMismatch, KindOf, NestedPattern,
     NotAType, NotGeneric, PatternWithoutPack, Referent, Role, SchemaUse, ShorthandItem, Site,
     Tables, TooManyTypeArgs, UnfilledSchema, UnknownTypeKeyword,
-    surface::{
-        Binder, BinderKind, Case, Ref, Super, Symbol, TypeExpr, TypeKey, TypeParam, TypeQuant,
-    },
+    surface::{BinderKind, Case, Ref, Super, Symbol, TypeExpr, TypeKey, TypeParam, TypeQuant},
 };
 use crate::{
     RestKind,
@@ -33,8 +31,10 @@ use crate::{
 /// against the kind its use requires.
 pub(crate) fn kinds(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
     let mut infer = Infer::default();
+    // A typelib's binders have their kinds recorded
+    let sourced = |decl| !matches!(tables.decl(decl).node, DeclNode::Foreign(_));
     for decl in tables.decl_ids() {
-        for sig in 0..tables.sig_count(decl) {
+        for sig in (0..tables.sig_count(decl)).filter(|_| sourced(decl)) {
             for (slot, binder) in tables.binders(decl, sig).iter().enumerate() {
                 let fixed = match binder.kind {
                     BinderKind::Rest(_) => Some(Kind::Schema),
@@ -44,6 +44,13 @@ pub(crate) fn kinds(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
             }
         }
         match tables.decl(decl).kind {
+            // A typelib's alias is of the kind it was written with
+            DeclKind::Alias | DeclKind::OpaqueAlias
+                if matches!(tables.decl(decl).node, DeclNode::Foreign(_)) =>
+            {
+                let kind = tables.alias_kind(decl).map(|of| of.kind);
+                infer.var(Var::Alias(decl), kind)
+            }
             DeclKind::Alias => infer.var(Var::Alias(decl), None),
             DeclKind::OpaqueAlias => {
                 let kind = match sig::designation(tables, decl) {
@@ -69,7 +76,7 @@ pub(crate) fn kinds(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
 
     // A positional or key binder takes its bound's kind, and an alias its body's. A
     // variadic binder's bound is either kind, bounding each item or the whole pack.
-    for decl in tables.decl_ids() {
+    for decl in tables.decl_ids().filter(|&decl| sourced(decl)) {
         for sig in 0..tables.sig_count(decl) {
             for (slot, binder) in tables.binders(decl, sig).iter().enumerate() {
                 if let (BinderKind::Pos | BinderKind::Key, Some(bound)) =
@@ -264,11 +271,11 @@ impl Infer {
 }
 
 /// What a type name names, for checking
-enum Named<'t> {
+enum Named {
     /// A binder or declaration of a known kind, where it was declared
     Kind(KindOf, UnitId, Span),
-    /// A declaration that takes type arguments: its binders
-    Generic(KindOf, UnitId, Span, DeclId, &'t [Binder]),
+    /// A declaration that may take type arguments, with the number of its binders
+    Generic(KindOf, UnitId, Span, DeclId, usize),
     /// A value, function or module
     NotAType,
     /// An external or erroneous name
@@ -387,7 +394,7 @@ impl<'t> Check<'_, 't, '_> {
         }
     }
 
-    fn named(&self, head: &Ref) -> Named<'t> {
+    fn named(&self, head: &Ref) -> Named {
         let tables = self.tables;
         let Some(referent) = tables.linked(head.link) else {
             return Named::Unknown;
@@ -411,7 +418,7 @@ impl<'t> Check<'_, 't, '_> {
                         return Named::NotAType;
                     }
                 };
-                Named::Generic(kind, owner.unit, name, *decl, tables.binders(*decl, 0))
+                Named::Generic(kind, owner.unit, name, *decl, tables.binder_count(*decl, 0))
             }
             Referent::Binder(binder) => {
                 let unit = tables.decl(binder.decl).unit;
@@ -430,7 +437,7 @@ impl<'t> Check<'_, 't, '_> {
     }
 
     /// Check a name used where `expected` is required.
-    fn name(&mut self, head: &Ref, named: &Named<'t>, expected: Option<Kind>) {
+    fn name(&mut self, head: &Ref, named: &Named, expected: Option<Kind>) {
         let span = head.span;
         match *named {
             Named::Kind(kind, unit, declared) | Named::Generic(kind, unit, declared, ..) => {
@@ -525,7 +532,7 @@ impl<'t> Check<'_, 't, '_> {
                                     DeclKind::Alias | DeclKind::OpaqueAlias
                                 ) =>
                             {
-                                (!kind.flexible && !binders.is_empty()).then_some(kind.kind)
+                                (!kind.flexible && binders != 0).then_some(kind.kind)
                             }
                             _ => Some(Kind::Type),
                         }
@@ -682,9 +689,9 @@ impl<'t> Check<'_, 't, '_> {
 
     /// Check type arguments applied to what `named` names, matching each to the
     /// binder it fills.
-    fn args(&mut self, named: &Named<'t>, args: &'t [TypeParam], span: Span) {
+    fn args(&mut self, named: &Named, args: &'t [TypeParam], span: Span) {
         match *named {
-            Named::Generic(kind, .., binders) if !kind.flexible && !binders.is_empty() => {
+            Named::Generic(kind, .., binders) if !kind.flexible && binders != 0 => {
                 return self.match_args(named, args);
             }
             // A binder stands for a type, not for something that takes arguments
@@ -724,7 +731,7 @@ impl<'t> Check<'_, 't, '_> {
         }
     }
 
-    fn match_args(&mut self, named: &Named<'t>, args: &'t [TypeParam]) {
+    fn match_args(&mut self, named: &Named, args: &'t [TypeParam]) {
         let Named::Generic(_, _, _, decl, _) = *named else {
             unreachable!("only a declaration has binders")
         };
@@ -760,14 +767,14 @@ impl<'t> Check<'_, 't, '_> {
                 }
                 Fill::Included(slot) => {
                     let declared = tables.decl(decl);
-                    let binder = &tables.binders(decl, 0)[slot];
+                    let binder = tables.written_binder(BinderRef { decl, sig: 0, slot });
                     self.diag(UnfilledSchema {
                         span: arg.span(),
                         name: declared
                             .name
                             .map_or("?", |name| tables.name(declared.unit, name))
                             .to_owned(),
-                        binder: tables.name(declared.unit, binder.name).to_owned(),
+                        binder: tables.str(declared.unit, binder.name).to_owned(),
                     });
                     None
                 }
@@ -824,9 +831,8 @@ impl Tables<'_> {
     /// every other binder is a keyword binder. Such a declaration takes `Foo[T]`
     /// for `Foo[{*T}]` and `Foo[K, V]` for `Foo[{*(K): V}]`.
     pub(crate) fn shorthand(&self, decl: DeclId) -> Option<usize> {
-        let binders = self.binders(decl, 0);
-        let mut positional = binders
-            .iter()
+        let mut positional = self
+            .written_binders(decl, 0)
             .enumerate()
             .filter(|(_, binder)| binder.kind != BinderKind::Key);
         let (slot, binder) = positional.next()?;
@@ -851,12 +857,11 @@ impl Tables<'_> {
         // a required schema binder isn't filled by an argument of its own: one by
         // key, or by position before any inclusion
         let required = self
-            .binders(decl, 0)
-            .iter()
+            .written_binders(decl, 0)
             .enumerate()
             .position(|(slot, binder)| {
                 !matches!(binder.kind, BinderKind::Rest(_))
-                    && binder.default.is_none()
+                    && !binder.default
                     && !fills.contains(&Fill::Binder(slot))
                     && self
                         .binder_kind(BinderRef { decl, sig: 0, slot })
@@ -879,12 +884,12 @@ impl Tables<'_> {
     /// Place type arguments without regard to whether an inclusion can fill the
     /// declaration's binders
     fn placed(&self, unit: UnitId, decl: DeclId, args: &[TypeParam]) -> Vec<Fill> {
-        let binders = self.binders(decl, 0);
+        let binders = self.written_binders(decl, 0);
         let owner = self.decl(decl).unit;
         let keyword = |name: Symbol| {
             let text = self.name(unit, name);
-            binders.iter().position(|binder| {
-                binder.kind == BinderKind::Key && self.name(owner, binder.name) == text
+            binders.clone().position(|binder| {
+                binder.kind == BinderKind::Key && self.str(owner, binder.name) == text
             })
         };
         // A keyword argument names the binder it fills
@@ -937,20 +942,20 @@ impl Tables<'_> {
         }
 
         let mut positional = binders
-            .iter()
+            .clone()
             .enumerate()
             .filter(|(_, binder)| matches!(binder.kind, BinderKind::Pos))
             .map(|(slot, _)| slot);
         let rest = |accepts: &dyn Fn(RestKind) -> bool| {
             binders
-                .iter()
+                .clone()
                 .position(|binder| matches!(binder.kind, BinderKind::Rest(kind) if accepts(kind)))
         };
         let positional_rest = rest(&|kind| matches!(kind, RestKind::Pos | RestKind::Mixed));
         let keyed_rest = rest(&|kind| matches!(kind, RestKind::Key | RestKind::Mixed));
         // Items of either kind reach a variadic binder only when it's the only one
         let rests = binders
-            .iter()
+            .clone()
             .filter(|binder| matches!(binder.kind, BinderKind::Rest(_)))
             .count();
         let any_rest = rest(&|_| true).filter(|_| rests == 1);

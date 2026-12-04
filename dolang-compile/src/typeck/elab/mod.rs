@@ -9,6 +9,7 @@ mod capture;
 mod collect;
 mod families;
 mod ids;
+mod install;
 mod interface;
 mod judge;
 mod kind;
@@ -26,6 +27,7 @@ use std::{
     borrow::Cow,
     fmt::{self, Write},
     path::Path,
+    sync::Arc,
 };
 
 use bitvec::boxed::BitBox;
@@ -34,7 +36,8 @@ use rustc_hash::FxHashMap;
 use super::report::{Annotation, Report};
 use super::settings::Settings;
 use super::r#type::{
-    Database, DeclId, DeclKind, Intrinsic, Kind, Scope, TypeId, UnitId, UnitSpan, Variance,
+    Database, DeclId, DeclKind, Intrinsic, Kind, Scope, SettledMember, TypeId, UnitId, UnitSpan,
+    Variance,
 };
 use super::typelib;
 use crate::{
@@ -43,8 +46,8 @@ use crate::{
     source,
 };
 use surface::{
-    Alias, Binder, Class, Closure, Def, Family, Interned, LinkId, Method, ModuleId, Name,
-    Quantifier, Signature, SiteId, StrId, TypeExpr,
+    Alias, Binder, BinderKind, Class, Closure, Def, Family, Interned, LinkId, Method, ModuleId,
+    Name, ParamKind, Quantifier, Signature, SiteId, StrId, TypeExpr,
 };
 
 pub(crate) use super::report::{Diag, UnitDiag};
@@ -52,7 +55,7 @@ pub(crate) use alias::aliases;
 pub(crate) use capture::captures;
 pub(crate) use collect::{Export, Link, Module, Value, collect, find_export, link};
 pub(crate) use families::families;
-pub(crate) use ids::Ids;
+pub(crate) use install::install;
 pub(crate) use judge::Scoped;
 pub(crate) use kind::{Fill, kinds};
 pub(crate) use overrides::overrides;
@@ -186,9 +189,16 @@ pub(crate) struct Facts {
     /// The binder group of each declaration signature: the binders it is lifted
     /// over, its written binders, then its implicit binders
     pub(crate) groups: FxHashMap<(DeclId, usize), Vec<BinderRef>>,
+    /// What a typelib declares, in the database's form, which
+    /// [`install`](install::install) interns. `None` for a unit with source.
+    pub(crate) declared: Option<Arc<typelib::Declared>>,
     /// What a typelib's public decorated declarations settled to, which a check
-    /// takes as given. Empty for a unit with source, whose own settle.
-    pub(crate) settled: typelib::Settled,
+    /// takes as given, once installed. Empty for a unit with source, whose own
+    /// settle.
+    pub(crate) given: Vec<(DeclId, SettledMember)>,
+    /// What tells the cases of each of a typelib's families apart, once installed,
+    /// for once the database is sealed
+    pub(crate) discriminants: Vec<(DeclId, Vec<Vec<TypeId>>)>,
 }
 
 /// Where a unit's ranges of IDs start
@@ -360,14 +370,25 @@ impl<'u> Tables<'u> {
         self.facts_of(decl).alias_kinds.get(&decl).copied()
     }
 
-    /// The completed signature `sig` of a def or method
+    /// The completed signature `sig` of a def or method with source. A typelib's
+    /// is only in its database declaration.
     pub(crate) fn sig(&self, decl: DeclId, sig: usize) -> Option<&Sig> {
+        self.sourced(decl);
         self.facts_of(decl).sigs.get(&(decl, sig))
     }
 
-    /// The type of a class's field, by the span of its name
+    /// The type of a field of a class with source, by the span of its name. A
+    /// typelib's class's fields are only its database members.
     pub(crate) fn field(&self, class: DeclId, name: Span) -> Option<Slot> {
+        self.sourced(class);
         self.facts_of(class).fields.get(&(class, name)).copied()
+    }
+
+    /// Panics for a typelib's declaration, which has no surface to elaborate
+    fn sourced(&self, decl: DeclId) {
+        if let DeclNode::Foreign(_) = self.decl(decl).node {
+            unreachable!("a typelib's declaration has no surface");
+        }
     }
 
     /// The variance of a binder
@@ -409,9 +430,16 @@ impl<'u> Tables<'u> {
         self.decl(decl).node.sig_count()
     }
 
-    /// The binders written for signature `sig` of a declaration
+    /// The binders written for signature `sig` of a declaration with source.
+    ///
+    /// A typelib's declaration has none: what another unit may ask of its
+    /// binders is in [`written_binders`](Self::written_binders), its group, and
+    /// its database declaration. Elaboration before population reads binders
+    /// from here, since it computes what the database is filled with; it meets
+    /// only declarations with source.
     pub(crate) fn binders(&self, decl: DeclId, sig: usize) -> &[Binder] {
         match &self.decl(decl).node {
+            DeclNode::Foreign(_) => unreachable!("a typelib's declaration has no surface binders"),
             DeclNode::Class(class) => &class.binders,
             DeclNode::Alias(alias) => &alias.binders,
             DeclNode::Family(family) => &family.binders,
@@ -420,6 +448,39 @@ impl<'u> Tables<'u> {
             DeclNode::Quantifier(quantifier) => &quantifier.binders,
             DeclNode::Closure(_) => &[],
         }
+    }
+
+    /// The number of binders written for signature `sig` of a declaration
+    pub(crate) fn binder_count(&self, decl: DeclId, sig: usize) -> usize {
+        match &self.decl(decl).node {
+            DeclNode::Foreign(foreign) => foreign.sigs[sig].binders.len(),
+            _ => self.binders(decl, sig).len(),
+        }
+    }
+
+    /// What a declaration of any unit writes of a binder: what another unit's
+    /// declarations may ask of it
+    pub(crate) fn written_binder(&self, binder: BinderRef) -> WrittenBinder {
+        if let DeclNode::Foreign(foreign) = &self.decl(binder.decl).node {
+            return foreign.sigs[binder.sig].binders[binder.slot];
+        }
+        let written = &self.binders(binder.decl, binder.sig)[binder.slot];
+        WrittenBinder {
+            kind: written.kind,
+            name: written.name.text,
+            bound: written.bound.is_some(),
+            default: written.default.is_some(),
+        }
+    }
+
+    /// What a declaration of any unit writes of the binders of signature `sig`
+    pub(crate) fn written_binders(
+        &self,
+        decl: DeclId,
+        sig: usize,
+    ) -> impl ExactSizeIterator<Item = WrittenBinder> + Clone + '_ {
+        (0..self.binder_count(decl, sig))
+            .map(move |slot| self.written_binder(BinderRef { decl, sig, slot }))
     }
 
     /// The declaration designated `role`, if it is checked
@@ -572,6 +633,17 @@ pub(crate) struct BinderRef {
     pub(crate) decl: DeclId,
     pub(crate) sig: usize,
     pub(crate) slot: usize,
+}
+
+/// What a declaration writes of a binder, as another unit's declarations see it:
+/// whether a typelib's declaration or one checked from source
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WrittenBinder {
+    pub(crate) kind: BinderKind,
+    /// The binder's name, in its declaration's unit
+    pub(crate) name: StrId,
+    pub(crate) bound: bool,
+    pub(crate) default: bool,
 }
 
 /// A type expression written in source, and how it is used
@@ -778,6 +850,9 @@ pub(crate) struct Decl<'u> {
 /// A declaration's surface
 #[derive(Clone)]
 pub(crate) enum DeclNode {
+    /// A declaration of a typelib, which holds it in the database's form, with
+    /// what its signatures write of their binders
+    Foreign(Foreign),
     /// A class or protocol
     Class(Class),
     /// A transparent or opaque alias
@@ -793,6 +868,55 @@ pub(crate) enum DeclNode {
     Closure(Closure),
     /// The binders of a quantified function type
     Quantifier(Quantifier),
+}
+
+/// What a declaration a typelib holds in the database's form writes of its
+/// signatures, as other units' declarations see them
+#[derive(Clone, Debug)]
+pub(crate) struct Foreign {
+    /// Each signature, in order
+    pub(crate) sigs: Vec<ForeignSig>,
+    /// The signature whose database declaration the declaration's own ID holds
+    pub(crate) primary: Option<usize>,
+}
+
+/// A signature of a declaration a typelib holds
+#[derive(Clone, Debug)]
+pub(crate) struct ForeignSig {
+    /// The binders it writes, in order
+    pub(crate) binders: Box<[WrittenBinder]>,
+    /// Where it writes what diagnostics point at
+    pub(crate) located: Located,
+}
+
+/// Where a typelib's function signature writes what diagnostics about another
+/// unit's declarations point at, and how its parameters are named: what a typelib
+/// keeps of its surface beside the database's record
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Located {
+    /// Each written binder's, in order
+    pub(crate) binders: Box<[LocatedBinder]>,
+    pub(crate) params: Box<[LocatedParam]>,
+    /// The annotations of its `<` and `>` implicit parameters and of its return
+    pub(crate) input: Option<Span>,
+    pub(crate) output: Option<Span>,
+    pub(crate) ret: Option<Span>,
+}
+
+/// Where a typelib's binder is named and bounded
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LocatedBinder {
+    pub(crate) name: Span,
+    pub(crate) bound: Option<Span>,
+}
+
+/// A typelib's parameter: how it is passed and named, and where it is annotated.
+/// One passed by a constant key keeps no key.
+#[derive(Clone, Debug)]
+pub(crate) struct LocatedParam {
+    pub(crate) kind: ParamKind,
+    pub(crate) name: Option<Name>,
+    pub(crate) annot: Option<Span>,
 }
 
 /// The syntax a declaration was collected from
@@ -817,6 +941,7 @@ impl DeclNode {
     /// The number of signatures: its defs or methods, or 1
     pub(crate) fn sig_count(&self) -> usize {
         match self {
+            DeclNode::Foreign(foreign) => foreign.sigs.len(),
             DeclNode::Defs(defs) => defs.len(),
             DeclNode::Methods(methods) => methods.len(),
             DeclNode::Class(_)
@@ -834,6 +959,7 @@ impl DeclNode {
             DeclNode::Defs(defs) => defs.iter().position(|def| !def.type_only),
             // A protocol member is type-only, but not an overload signature
             DeclNode::Methods(methods) => methods.iter().position(|method| !method.overload),
+            DeclNode::Foreign(foreign) => foreign.primary,
             DeclNode::Class(_)
             | DeclNode::Alias(_)
             | DeclNode::Family(_)
@@ -848,7 +974,8 @@ impl DeclNode {
             DeclNode::Defs(defs) => &defs[sig].sig,
             DeclNode::Methods(methods) => &methods[sig].sig,
             DeclNode::Closure(closure) => &closure.sig,
-            DeclNode::Class(_)
+            DeclNode::Foreign(_)
+            | DeclNode::Class(_)
             | DeclNode::Alias(_)
             | DeclNode::Family(_)
             | DeclNode::Quantifier(_) => {

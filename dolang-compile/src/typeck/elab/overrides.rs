@@ -21,12 +21,12 @@ use rustc_hash::FxHashMap;
 use super::{
     Decl, DeclNode, Designated, Diag, Hidden, IncoherentClasses, Nonconforming, Scoped, Tables,
     TrivialProtocol, Uncallable, UnitDiag, Unresolved, sig,
-    surface::{Class, Member, MemberScope, Param, ParamKind, SiteId},
+    surface::{Class, Member, MemberScope, Name, ParamKind, SiteId},
 };
 use crate::{
     RestKind,
     ast::SpecialMethod,
-    diag::{INVALID_SPAN, Span},
+    diag::Span,
     typeck::{
         solver::{
             Contradicted, Contradiction, Found, FoundKind, Gas, Inheritance, Issue, Lookup, Masked,
@@ -794,7 +794,7 @@ impl Check<'_, '_> {
                     if declared {
                         let (provided, required) = spans(false, &|decl, sig| {
                             let param = self.param(decl, sig, schema, item)?;
-                            self.param_name(param)
+                            param_name(&param)
                         });
                         match excess {
                             true => explained.required = required,
@@ -819,8 +819,7 @@ impl Check<'_, '_> {
                     );
                     let found = spans(false, &|decl, sig| {
                         let param = self.param(decl, sig, schema, item)?;
-                        let annot = param.annot.and_then(|annot| self.written(annot));
-                        annot.or_else(|| self.param_name(param))
+                        param.annot.or_else(|| param_name(&param))
                     });
                     (label, found)
                 }
@@ -836,20 +835,20 @@ impl Check<'_, '_> {
                         false => "return type".to_owned(),
                     };
                     let found = spans(true, &|decl, sig| {
-                        let ret = decl.node.signature(sig).ret;
-                        (ret.and_then(|ret| self.written(ret))).or_else(|| decl.name_span())
+                        let [_, _, ret] = self.annotations(decl, sig);
+                        ret.or_else(|| decl.name_span())
                     });
                     (label, found)
                 }
                 Step::Input | Step::Output => {
                     let input = matches!(step, Step::Input);
                     let found = spans(false, &|decl, sig| {
-                        let signature = decl.node.signature(sig);
-                        let site = match input {
-                            true => signature.input,
-                            false => signature.output,
+                        let [input_span, output_span, _] = self.annotations(decl, sig);
+                        let span = match input {
+                            true => input_span,
+                            false => output_span,
                         };
-                        (site.and_then(|site| self.written(site))).or_else(|| decl.name_span())
+                        span.or_else(|| decl.name_span())
                     });
                     let label = match input {
                         true => "input",
@@ -888,12 +887,7 @@ impl Check<'_, '_> {
                         .filter(|_| declared)
                         .and_then(|(method, name)| {
                             let (decl, sig) = self.local(method, overload)?;
-                            let binders = self.tables.binders(method, sig);
-                            let binder = binders
-                                .iter()
-                                .find(|binder| self.tables.name(decl.unit, binder.name) == name)?;
-                            let bound = binder.bound.and_then(|bound| self.written(bound));
-                            let span = bound.unwrap_or(binder.name.span);
+                            let span = self.binder_span(decl, method, sig, name)?;
                             Some(UnitSpan {
                                 unit: decl.unit,
                                 span,
@@ -990,21 +984,22 @@ impl Check<'_, '_> {
     /// `overload`, as the solver chooses among them.
     fn local(&self, method: DeclId, overload: Option<usize>) -> Option<(&Decl<'_>, usize)> {
         let decl = self.tables.try_decl(method)?;
-        let sig = match &decl.node {
-            DeclNode::Methods(methods) => {
-                let mut overloads = methods
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, method)| method.overload)
-                    .map(|(sig, _)| sig);
-                match (overload, overloads.clone().count()) {
-                    (_, 0) => decl.node.primary_sig()?,
-                    (Some(overload), _) => overloads.nth(overload)?,
-                    (None, 1) => overloads.next()?,
-                    (None, _) => return None,
-                }
-            }
-            node => node.primary_sig()?,
+        // Its overloads' signatures, in the order the database holds them
+        let overloads: Vec<usize> = match &decl.node {
+            DeclNode::Methods(methods) => (methods.iter().enumerate())
+                .filter(|(_, method)| method.overload)
+                .map(|(sig, _)| sig)
+                .collect(),
+            DeclNode::Foreign(foreign) => (0..foreign.sigs.len())
+                .filter(|&sig| Some(sig) != foreign.primary)
+                .collect(),
+            node => return Some((decl, node.primary_sig()?)),
+        };
+        let sig = match (overload, overloads.len()) {
+            (_, 0) => decl.node.primary_sig()?,
+            (Some(overload), _) => *overloads.get(overload)?,
+            (None, 1) => overloads[0],
+            (None, _) => return None,
         };
         Some((decl, sig))
     }
@@ -1017,15 +1012,15 @@ impl Check<'_, '_> {
         sig: usize,
         schema: TypeId,
         index: usize,
-    ) -> Option<&'d Param> {
+    ) -> Option<ParamView<'d>> {
         let Type::Schema(items) = self.db.ty(schema) else {
             return None;
         };
         let item = items.get(index)?;
-        let params = &decl.node.signature(sig).params;
+        let params = self.params(decl, sig);
         let rest = item.multiplicity == Multiplicity::Repeated;
         let rest_of = |kinds: &[RestKind]| {
-            params.iter().find(|param| match param.kind {
+            params.iter().copied().find(|param| match *param.kind {
                 ParamKind::Rest { kind, .. } => kinds.contains(&kind),
                 _ => false,
             })
@@ -1039,6 +1034,7 @@ impl Check<'_, '_> {
                     .count();
                 params
                     .iter()
+                    .copied()
                     .filter(|param| matches!(param.kind, ParamKind::Pos))
                     .nth(ordinal)
             }
@@ -1048,7 +1044,7 @@ impl Check<'_, '_> {
                 let named = match (self.db.ty(*key), rest) {
                     (Type::Literal(Literal::Sym(key)), false) => {
                         let key = self.db.symbol(*key);
-                        params.iter().find(|param| match param.kind {
+                        params.iter().copied().find(|param| match *param.kind {
                             ParamKind::Key { key: name } => {
                                 self.tables.name(decl.unit, name) == key
                             }
@@ -1061,22 +1057,70 @@ impl Check<'_, '_> {
             }
             (Element::Include(_) | Element::Map(_), _) => params
                 .iter()
+                .copied()
                 .find(|param| matches!(param.kind, ParamKind::Rest { .. })),
         }
     }
 
-    /// Where a type is written at a site, which a typelib omits
-    fn written(&self, site: SiteId) -> Option<Span> {
-        let span = self.tables.site(site).ty.span();
-        (span != INVALID_SPAN).then_some(span)
+    /// The parameters of `decl`'s signature `sig`, a def's or method's of any unit
+    fn params<'d>(&self, decl: &'d Decl<'_>, sig: usize) -> Vec<ParamView<'d>> {
+        match &decl.node {
+            DeclNode::Foreign(foreign) => (foreign.sigs[sig].located.params.iter())
+                .map(|param| ParamView {
+                    kind: &param.kind,
+                    name: param.name,
+                    annot: param.annot,
+                })
+                .collect(),
+            node => (node.signature(sig).params.iter())
+                .map(|param| ParamView {
+                    kind: &param.kind,
+                    name: param.name,
+                    annot: param.annot.map(|annot| self.written(annot)),
+                })
+                .collect(),
+        }
     }
 
-    /// Where a parameter is named: by its key, if passed by one
-    fn param_name(&self, param: &Param) -> Option<Span> {
-        match param.kind {
-            ParamKind::Key { key } => Some(key.span),
-            _ => param.name.map(|name| name.span),
+    /// Where `decl`'s signature `sig`, a def's or method's of any unit, annotates
+    /// its input, output and return
+    fn annotations(&self, decl: &Decl<'_>, sig: usize) -> [Option<Span>; 3] {
+        match &decl.node {
+            DeclNode::Foreign(foreign) => {
+                let located = &foreign.sigs[sig].located;
+                [located.input, located.output, located.ret]
+            }
+            node => {
+                let signature = node.signature(sig);
+                [signature.input, signature.output, signature.ret]
+                    .map(|site| site.map(|site| self.written(site)))
+            }
         }
+    }
+
+    /// Where `method`'s binder `name` of signature `sig` is bounded, or else named
+    fn binder_span(&self, decl: &Decl<'_>, method: DeclId, sig: usize, name: &str) -> Option<Span> {
+        let (bound, named) = match &decl.node {
+            DeclNode::Foreign(foreign) => {
+                let foreign = &foreign.sigs[sig];
+                let slot = (foreign.binders.iter())
+                    .position(|binder| self.tables.str(decl.unit, binder.name) == name)?;
+                let located = foreign.located.binders.get(slot)?;
+                (located.bound, located.name)
+            }
+            _ => {
+                let binder = (self.tables.binders(method, sig).iter())
+                    .find(|binder| self.tables.name(decl.unit, binder.name) == name)?;
+                let bound = binder.bound.map(|bound| self.written(bound));
+                (bound, binder.name.span)
+            }
+        };
+        Some(bound.unwrap_or(named))
+    }
+
+    /// Where a type is written at a site
+    fn written(&self, site: SiteId) -> Span {
+        self.tables.site(site).ty.span()
     }
 
     /// How a note names a parameter list's item at `index`, by the first of
@@ -1175,5 +1219,21 @@ impl Check<'_, '_> {
             },
             residual,
         });
+    }
+}
+
+/// A parameter as a def or method of any unit writes it
+#[derive(Clone, Copy)]
+struct ParamView<'d> {
+    kind: &'d ParamKind,
+    name: Option<Name>,
+    annot: Option<Span>,
+}
+
+/// Where a parameter is named: by its key, if passed by one
+fn param_name(param: &ParamView<'_>) -> Option<Span> {
+    match *param.kind {
+        ParamKind::Key { key } => Some(key.span),
+        _ => param.name.map(|name| name.span),
     }
 }

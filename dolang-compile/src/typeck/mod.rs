@@ -224,10 +224,11 @@ impl<'u> Check<'u> {
     /// Add a module to check by its typelib. The same typelib may be added to any
     /// number of checks.
     ///
-    /// Its types' well-formedness and its classes' conformance to their
-    /// supertypes are not checked; that was done with its source. Its binders'
-    /// variance, and what its public decorated declarations settled to, are taken
-    /// as the typelib records them; its decorators are never evaluated.
+    /// Its declarations are taken as the typelib records them, as elaborated with
+    /// its source: their types' well-formedness and its classes' conformance to
+    /// their supertypes are not checked again, and its decorators are never
+    /// evaluated. A type it names of another module that the check finds changed
+    /// since the typelib was written is unknown, and reported.
     ///
     /// Diagnostics may locate spans of the module, by line and column; it has no
     /// source to show.
@@ -334,6 +335,7 @@ impl<'u> Check<'u> {
         elab::signatures(&mut tables, &mut diags);
         elab::captures(&mut tables);
         elab::variances(&mut tables);
+        elab::install(&mut db, &mut tables, &mut diags);
         elab::populate(&mut db, &mut tables, &mut diags);
         db.seal();
         elab::specialize(&mut db, &tables, &mut diags);
@@ -499,8 +501,8 @@ enum Unwritten {
     NotExportable,
 }
 
-/// Each unit's typelib, or why it has none: the surface of each module checked
-/// from source, all of whose imports are checked with it
+/// Each unit's typelib, or why it has none: the declarations of each module
+/// checked from source, all of whose imports are checked with it, as settled
 fn typelibs(
     tables: &elab::Tables<'_>,
     settled: &Settled,
@@ -555,47 +557,19 @@ fn typelibs(
             let Some(kept) = &shard.kept else {
                 return Err(Unwritten::NotExportable);
             };
-            let unit = UnitId::from_index(index);
-            let base = tables.base(unit);
-            let nominations = depends[index].then_some(nominations);
-            Ok(typelib::write(
-                shard,
-                base,
+            let source = typelib::Source {
+                tables,
+                db: &db,
+                unit: UnitId::from_index(index),
                 kept,
-                &tables.facts[index],
-                &settled_facts(tables, &db, &names, settled, unit),
-                nominations,
-            ))
+                names: &names,
+                members: &settled.members,
+                public: &settled.public,
+                nominations: depends[index].then_some(nominations),
+            };
+            typelib::write(&source).ok_or(Unwritten::NotExportable)
         })
         .collect()
-}
-
-/// What a unit's public decorated declarations settled to, as its typelib writes
-/// it. Each is quotable, or was left unknown.
-fn settled_facts(
-    tables: &elab::Tables<'_>,
-    db: &r#type::Database,
-    names: &FxHashMap<r#type::DeclId, (&str, &str)>,
-    settled: &Settled,
-    unit: UnitId,
-) -> typelib::Settled {
-    let mut decls: Vec<_> = (settled.public.iter())
-        .copied()
-        .filter(|&decl| tables.unit_of(decl) == unit)
-        .collect();
-    decls.sort_unstable_dyn();
-    let mut encode = typelib::EncodeTypes::new(db, names);
-    let entries = decls
-        .into_iter()
-        .filter_map(|decl| {
-            let (form, ty) = typelib::Form::of(*settled.members.get(&decl)?);
-            Some((decl, form, encode.ty(ty)))
-        })
-        .collect();
-    typelib::Settled {
-        table: encode.finish(),
-        entries,
-    }
 }
 
 /// What checking a unit in forks of its own concludes
@@ -1044,22 +1018,12 @@ fn public(tables: &elab::Tables<'_>, region: &cfg::Region) -> bool {
 /// value
 fn given(tables: &elab::Tables<'_>, db: &r#type::Database) -> r#type::Settled {
     let mut members = r#type::Settled::default();
-    let resolve = |module: &str, item: &str| {
-        let unit = (tables.shards.iter()).position(|shard| shard.info.module == Some(module))?;
-        match tables.export(UnitId::from_index(unit), item)?.target {
-            elab::Target::Local(elab::Referent::Decl(decl)) => Some(decl),
-            _ => None,
-        }
-    };
     for (index, shard) in tables.shards.iter().enumerate() {
         if shard.info.source.is_some() {
             continue;
         }
-        let facts = &tables.facts[index].settled;
-        let types = facts.table.intern(db, resolve);
-        for &(decl, form, ty) in &facts.entries {
-            members.insert(decl, form.member(types[ty as usize]));
-        }
+        members.extend(tables.facts[index].given.iter().copied());
+        // What a typelib couldn't write is unknown
         let base = tables.base(UnitId::from_index(index)).decls;
         for decl in (base..base + shard.decls.len()).map(r#type::DeclId::from_index) {
             if db.declaration(decl).source.decorated {
@@ -1262,7 +1226,7 @@ impl Checked {
         self.units[unit.index()].name.as_deref()
     }
 
-    /// Write a module's typelib: its declarations as the checker reads them, without
+    /// Write a module's typelib: its declarations as the checker holds them, without
     /// its source. Read it back with [`Typelib::read`].
     ///
     /// The typelib is written whatever the check's diagnostics, which report what

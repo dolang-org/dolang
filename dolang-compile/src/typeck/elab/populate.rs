@@ -70,7 +70,9 @@ pub(crate) fn populate(db: &mut Database, tables: &mut Tables<'_>, diags: &mut V
 
     let mut groups = FxHashMap::default();
     let mut broken = FxHashSet::default();
-    for id in tables.decl_ids() {
+    // A typelib's declarations are installed, their groups recorded as read
+    let sourced = |id: DeclId| !matches!(tables.decl(id).node, DeclNode::Foreign(_));
+    for id in tables.decl_ids().filter(|&id| sourced(id)) {
         for sig in 0..tables.sig_count(id) {
             let mut group = tables
                 .lifted(id)
@@ -151,7 +153,7 @@ pub(crate) fn populate(db: &mut Database, tables: &mut Tables<'_>, diags: &mut V
         site.interned.set(ty);
     }
     let mut declarations = Vec::new();
-    for id in tables.decl_ids() {
+    for id in tables.decl_ids().filter(|&id| sourced(id)) {
         populate.decl(id, &mut declarations);
     }
     // A supertype closing a cycle is dropped, so that the database's supertypes
@@ -185,7 +187,7 @@ fn sig_name(tables: &Tables<'_>, decl: DeclId, sig: usize) -> Name {
         DeclNode::Closure(_) | DeclNode::Quantifier(_) => {
             unreachable!("a closure or quantified type is not named")
         }
-        DeclNode::Class(_) | DeclNode::Alias(_) | DeclNode::Family(_) => {
+        DeclNode::Class(_) | DeclNode::Alias(_) | DeclNode::Family(_) | DeclNode::Foreign(_) => {
             tables.decl(decl).name.expect("a type declaration is named")
         }
     }
@@ -889,7 +891,7 @@ impl<'t, 'u> Populate<'t, 'u> {
             .iter()
             .map(|&binder| self.binder(group, binder))
             .collect();
-        let written = tables.binders(decl, 0);
+        let written = tables.written_binders(decl, 0);
         let binder = |slot| BinderRef { decl, sig: 0, slot };
         let application = |db: &Database, full: Vec<Argument>| match full.is_empty() {
             true => base,
@@ -901,7 +903,7 @@ impl<'t, 'u> Populate<'t, 'u> {
         };
         let positional = |full: Vec<TypeId>| full.into_iter().map(Argument::Positional).collect();
 
-        if written.is_empty() {
+        if written.len() == 0 {
             // Arguments to what takes none are already diagnosed
             if args.is_some_and(|args| !args.is_empty()) {
                 return self.unknown(result);
@@ -911,9 +913,10 @@ impl<'t, 'u> Populate<'t, 'u> {
         let args = match args {
             Some(args) => args,
             None => {
-                if written.iter().any(|written| {
-                    written.default.is_none() && !matches!(written.kind, BinderKind::Rest(_))
-                }) {
+                if written
+                    .clone()
+                    .any(|written| !written.default && !matches!(written.kind, BinderKind::Rest(_)))
+                {
                     let name = tables.quote(group.unit, *head);
                     self.report(group.unit, BareGeneric { span, name });
                     return self.unknown(result);
@@ -1039,7 +1042,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                     .kind
             }
         };
-        let written = tables.binders(decl, 0);
+        let written: Vec<_> = tables.written_binders(decl, 0).collect();
         let count = written.len();
         let binder = |slot| BinderRef { decl, sig: 0, slot };
         let lifted = full.len();
@@ -1078,7 +1081,7 @@ impl<'t, 'u> Populate<'t, 'u> {
             let mut names = missing
                 .iter()
                 .take(3)
-                .map(|&slot| format!("`{}`", tables.name(owner, written[slot].name)))
+                .map(|&slot| format!("`{}`", tables.str(owner, written[slot].name)))
                 .collect::<Vec<_>>()
                 .join(", ");
             if missing.len() > 3 {
@@ -1104,11 +1107,11 @@ impl<'t, 'u> Populate<'t, 'u> {
         let Some(nominee) = self.tables.nominated[&placeholder] else {
             return self.unknown(Kind::Type);
         };
-        let mut given = vec![None; self.tables.binders(nominee, 0).len()];
+        let mut given = vec![None; self.tables.binder_count(nominee, 0)];
         for (slot, filled) in sig::positional(self.tables, nominee)
             .into_iter()
             .enumerate()
-            .take(self.tables.binders(placeholder, 0).len())
+            .take(self.tables.binder_count(placeholder, 0))
         {
             let binder = BinderRef {
                 decl: placeholder,
@@ -1129,6 +1132,16 @@ impl<'t, 'u> Populate<'t, 'u> {
     /// A binder's default, interned in its declaration's group
     fn default(&mut self, binder: BinderRef) -> Option<TypeId> {
         let tables = self.tables;
+        // A typelib's binder's default is installed with its declaration, after
+        // the binders it is lifted over
+        if let DeclNode::Foreign(_) = tables.decl(binder.decl).node {
+            let decl = (tables.sig_decl((binder.decl, binder.sig))).unwrap_or(binder.decl);
+            let Type::Quantified { binders, .. } = self.db.ty(self.db.declaration(decl).ty) else {
+                return None;
+            };
+            let lifted = tables.lifted(binder.decl).map_or(0, <[_]>::len);
+            return binders.get(lifted + binder.slot)?.default;
+        }
         let written = &tables.binders(binder.decl, binder.sig)[binder.slot];
         let default = written.default?;
         match self.defaults.get(&binder) {
@@ -1495,6 +1508,7 @@ impl<'t, 'u> Populate<'t, 'u> {
             }
             // A quantified type is interpreted where it is written, so its own
             // declaration only stands for it
+            DeclNode::Foreign(_) => unreachable!("a typelib's declaration is installed"),
             DeclNode::Quantifier(quantifier) => out.push((
                 id,
                 Declaration {

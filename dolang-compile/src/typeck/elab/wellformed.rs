@@ -20,6 +20,8 @@
 //! lanes, which leaves no other way for a signature to admit a key that isn't a
 //! symbol. Recursion among transparent aliases must be contractive and regular.
 
+use std::borrow::Cow;
+
 use dolang_util::sort::SortDyn;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -40,8 +42,9 @@ use crate::{
         settings::Level,
         solver::{EnvironmentId, Gas, Issue, Provenance, Residual, Solver, Status},
         r#type::{
-            Argument, Binder, Binding, BoundRef, Database, DeclId, DeclKind, Function, Kind,
-            Literal, Rest, SettledMember, Type, TypeId, UnionMember, UnitId, UnitSpan,
+            Argument, Binder, Binding, BoundRef, Collection, Database, DeclId, DeclKind, Element,
+            Function, Intrinsic, Kind, Literal, Multiplicity, Names, Rest, SchemaItem,
+            SettledMember, Style, Type, TypeId, UnionMember, UnitId, UnitSpan,
         },
     },
 };
@@ -574,7 +577,7 @@ impl Check<'_, '_> {
             };
             let verdict = self.relate(scope, args[slot], bound);
             let at = spans[slot];
-            let binder = self.binder(decl, slot, binder);
+            let binder = self.binder(unit, decl, slot, binder);
             self.report(
                 verdict,
                 at,
@@ -588,17 +591,14 @@ impl Check<'_, '_> {
         false
     }
 
-    /// A binder with its bound as written, such as `T @ Num` or `*Ts @ {*Value}`
-    fn binder(&self, decl: DeclId, slot: usize, binder: &Binder) -> String {
-        let source = &self.db.declaration(decl).binders[slot];
-        let written = self
-            .tables
-            .group((decl, 0))
-            .expect("population groups each signature")[slot];
-        let written = self
-            .tables
-            .binders(written.decl, written.sig)
-            .get(written.slot);
+    /// A binder with its bound, such as `T @ Num` or `*Ts @ {*Value}`, as the
+    /// database declares it, alike for a declaration with source and a
+    /// typelib's. For readability, declarations are named as `unit` would name
+    /// them where that is bare, and a variadic binder's bound of each item as
+    /// the item.
+    fn binder(&self, unit: UnitId, decl: DeclId, slot: usize, binder: &Binder) -> String {
+        let db = self.db;
+        let declared = &db.declaration(decl).binders;
         let sigil = match binder.binding {
             Binding::Positional | Binding::Implicit => "",
             Binding::Keyword(_) => ":",
@@ -606,17 +606,29 @@ impl Check<'_, '_> {
             Binding::Rest(Rest::Keyed) => "**",
             Binding::Rest(Rest::All) => "...",
         };
-        let bound = match (written.and_then(|written| written.bound), binder.binding) {
-            (Some(bound), _) => {
-                let site = self.tables.site(bound);
-                self.tables.print(site.unit, &site.ty)
+        let bound = match (binder.bound, binder.binding) {
+            (Some(bound), binding) => {
+                let bound = match binding {
+                    Binding::Rest(rest) => each_item(db, rest, bound).unwrap_or(bound),
+                    _ => bound,
+                };
+                // The bound is interpreted in the declaration's group
+                let names: Vec<String> = (declared.iter())
+                    .map(|binder| db.symbol(binder.name).to_owned())
+                    .collect();
+                let spelled = Spelled {
+                    db,
+                    tables: self.tables,
+                    unit,
+                };
+                db.render_in(bound, &names, &spelled, Style::Reader)
             }
             (None, Binding::Rest(Rest::Positional)) => "{*Value}".to_owned(),
             // A variadic binder's keys are symbols
             (None, Binding::Rest(Rest::Keyed)) => "{*(Sym): Value}".to_owned(),
             (None, _) => "{*, *(Sym): Value}".to_owned(),
         };
-        format!("{sigil}{} @ {bound}", self.db.symbol(source.name))
+        format!("{sigil}{} @ {bound}", db.symbol(declared[slot].name))
     }
 
     /// Check a written function type's parameter keys and channels
@@ -666,7 +678,8 @@ impl Check<'_, '_> {
                 (None, _) => continue,
             };
             let verdict = self.relate(Some(decl), default, bound);
-            let binder = self.binder(decl, slot, binder);
+            let unit = self.tables.decl(id).unit;
+            let binder = self.binder(unit, decl, slot, binder);
             self.report(
                 verdict,
                 span,
@@ -1206,4 +1219,71 @@ fn components(nodes: &[DeclId], edges: &FxHashMap<DeclId, Vec<DeclId>>) -> Vec<V
         }
     }
     tarjan.components
+}
+
+/// The item each of a variadic binder's items is bounded by, if its bound is
+/// only that: the schema [`populate`](super::populate) makes of an item bound.
+/// An item of `Value` bounds only the lanes, which the schema shows.
+fn each_item(db: &Database, rest: Rest, bound: TypeId) -> Option<TypeId> {
+    let Type::Schema(items) = db.ty(bound) else {
+        return None;
+    };
+    let sym = db.intrinsic(Intrinsic::Sym)?;
+    let each = |item: &SchemaItem| match (item.multiplicity, &item.element) {
+        (Multiplicity::Repeated, Element::Positional(item)) => Some((false, *item)),
+        (Multiplicity::Repeated, Element::Keyed { key, value }) if *key == sym => {
+            Some((true, *value))
+        }
+        _ => None,
+    };
+    let item = match (rest, &items[..]) {
+        (Rest::Positional, [item]) => match each(item)? {
+            (false, item) => Some(item),
+            _ => None,
+        },
+        (Rest::Keyed, [item]) => match each(item)? {
+            (true, item) => Some(item),
+            _ => None,
+        },
+        (Rest::All, [positional, keyed]) => match (each(positional)?, each(keyed)?) {
+            ((false, item), (true, value)) if item == value => Some(item),
+            _ => None,
+        },
+        _ => None,
+    }?;
+    (item != db.top()).then_some(item)
+}
+
+/// The tables' names, with a unit's own top-level declarations and its prelude
+/// items named bare, as the unit writes them
+struct Spelled<'a, 'u> {
+    db: &'a Database,
+    tables: &'a Tables<'u>,
+    unit: UnitId,
+}
+
+impl Spelled<'_, '_> {
+    fn bare(&self, id: DeclId) -> Option<&str> {
+        let tables = self.tables;
+        let decl = tables.try_decl(id).filter(|decl| decl.outer.is_none())?;
+        let name = self.db.symbol(self.db.declaration(id).source.name?);
+        if decl.unit == self.unit {
+            return Some(name);
+        }
+        let module = tables.info(decl.unit).module?;
+        tables.info(self.unit).source?.prelude_name(module, name)
+    }
+}
+
+impl Names for Spelled<'_, '_> {
+    fn declaration(&self, id: DeclId) -> Cow<'_, str> {
+        match self.bare(id) {
+            Some(name) => Cow::Borrowed(name),
+            None => self.tables.declaration(id),
+        }
+    }
+
+    fn collection(&self, id: DeclId) -> Option<Collection> {
+        self.tables.collection(id)
+    }
 }

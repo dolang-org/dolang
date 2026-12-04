@@ -97,15 +97,6 @@ impl Settings {
         }
     }
 
-    /// The settings of a unit whose signatures were checked elsewhere, as its
-    /// typelib records them. No body of it is checked, so the others don't
-    /// matter.
-    pub(crate) fn from_signature(sound_omissions: bool) -> Self {
-        let mut settings = Self::gradual();
-        settings.flags.set(Flags::SOUND_OMISSIONS, sound_omissions);
-        settings
-    }
-
     /// Adjust the setting `setting` names
     pub(crate) fn apply(&mut self, setting: Override) {
         match setting {
@@ -248,14 +239,6 @@ mod tests {
         assert_eq!(gradual.unmatchable(), Level::Lint);
         assert_eq!(STRICT, Settings::strict());
         assert_eq!(GRADUAL, Settings::gradual());
-    }
-
-    #[test]
-    fn from_signature() {
-        for sound in [false, true] {
-            let settings = Settings::from_signature(sound);
-            assert_eq!(flags(&settings), [sound, false, false]);
-        }
     }
 
     #[test]
