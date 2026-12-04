@@ -55,6 +55,23 @@ With no `env:` entries, `sudo.with` starts from the environment permitted by
 `nil` unsets it, and `:INHERIT:` captures the current strand value before
 elevation.
 
+[`sudo.session`](sudo.session) authenticates up front, so any prompt happens
+before a long unattended stretch rather than wherever elevated work first
+starts. It takes the same keys as `sudo.with` and returns a
+[`Session`](sudo.Session), which can be entered any number of times until it is
+stopped. Given a block, it stops the session when the block exits:
+
+```
+import sudo
+
+sudo.session do |s|
+  s.with do run apt-get update
+  build_packages()
+  s.with do run apt-get install -y ./example.deb
+```
+
+`sudo.with` is a session entered once.
+
 ## Windows UAC
 
 On a Windows VFS target, `admin.with` launches an elevated copy of the target's

@@ -49,7 +49,7 @@ def backend func = nil
 # (`pam_echo` stays quiet here, because sudo opens the session silently.)
 def prepare_image()
   run apt-get update -q
-  run apt-get install -q -y --no-install-recommends sudo
+  run apt-get install -q -y --no-install-recommends sudo procps
   run useradd -m tester
   run useradd -m other
   write /etc/sudoers.d/dolang-test "tester ALL=(ALL:ALL) NOPASSWD: ALL\n"
@@ -81,6 +81,13 @@ def euid()
 
 def uid_of name
   sub do run id -u $name
+
+# Lists running `sudo` processes. Inside `sudo.with` there is always at least
+# the one that started it, so `pgrep` finds a match.
+def sudo_pids() -> Array[Str]
+  let pids @ Array[Str] = []
+  run pgrep -x sudo stdout: $pids.prechomp()
+  pids
 
 #[test]
 #[backend]
@@ -128,6 +135,53 @@ def run_redirects()
       let merged @ Array[Str] = []
       sudo.run sh -c "echo oops >&2" stderr: :STDOUT: stdout: $merged.prechomp()
       assert $ merged.contains oops
+
+#[test]
+#[backend]
+def session_reuses_agent()
+  with_sudo_image dolang-test-sudo-session-reuses:latest do
+    sudo.with user: tester do
+      let before = sudo_pids()
+      let s = sudo.session()
+      let entries @ Array[Str] = []
+      for _ = 0..2
+        s.with do assert_eq $euid() "0"
+        let launched = [for pid = sudo_pids() => if !before.contains(pid) => pid]
+        assert_eq $launched.len 1
+        entries.push $launched[0]
+      assert_eq $entries[0] $entries[1]
+      s.stop()
+      assert_eq $sudo_pids() $before
+      s.stop()
+
+#[test]
+#[backend]
+def session_block_stops()
+  with_sudo_image dolang-test-sudo-session-block:latest do
+    sudo.with user: tester do
+      let before = sudo_pids()
+      let uid = sudo.session do |s| s.with $euid
+      assert_eq $uid "0"
+      assert_eq $sudo_pids() $before
+      let failed = try
+        sudo.session do |_| throw std.RuntimeError "block failed"
+        false
+      catch std.RuntimeError: _
+        true
+      assert $failed
+      assert_eq $sudo_pids() $before
+
+#[test]
+#[backend]
+def session_unknown_user_fails()
+  with_sudo_image dolang-test-sudo-session-unknown-user:latest do
+    sudo.with user: tester do
+      let failed = try
+        sudo.session user: dolang-no-such-user
+        false
+      catch proc.Error: _
+        true
+      assert $failed
 
 #[test]
 #[backend]
