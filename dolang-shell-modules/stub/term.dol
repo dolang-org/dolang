@@ -153,7 +153,8 @@ pub class Console: Io
   #
   # ```playground
   # #> import term
-  # term.console.write done $term.console.line_ending
+  # let out = term.output()
+  # out.write done $out.line_ending
   # ```
   #
   # Every built-in console reports `"\n"`: a console is a terminal-shaped
@@ -200,7 +201,7 @@ pub class Console: Io
   #
   # ```playground
   # #> import term
-  # term.console.write b"\x1b[2K" "\r"
+  # term.output().write b"\x1b[2K" "\r"
   # ```
   pub def write
     self
