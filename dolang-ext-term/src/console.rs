@@ -232,6 +232,9 @@ impl<'v> Object<'v> for IoConsole {
 
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
         builder
+            // Lends no byte handle of its own: a native consumer goes through
+            // `Io`'s bridge, which calls `write_some`.
+            .supertype(TypeObject::Io)
             .get("writable", |this, strand, out| {
                 let closed = this.borrow(strand)?.closed;
                 strand.store(out, !closed);

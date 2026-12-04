@@ -435,6 +435,14 @@ impl Client {
         match *self {}
     }
 
+    pub async fn listen_unix(
+        &self,
+        _path: path::Path<'_>,
+        _key: Option<&[u8]>,
+    ) -> Result<crate::Listener> {
+        match *self {}
+    }
+
     pub async fn update_metadata(
         &self,
         _paths: &[path::PathBuf],

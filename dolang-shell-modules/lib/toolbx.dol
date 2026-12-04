@@ -3,15 +3,16 @@
 
 @check strict
 
-import _vfs proc time
+import _vfs proc term time
   fs:
     - @Path
-  shell:
-    - Vfs
+    - with_temp_dir
+  std:
+    - RuntimeError
+  vfs:
+    - listen_unix
   _container.common:
     - runtime_dir
-  strand:
-    - pipeline
 
 # Runs a command inside a toolbox container.
 #
@@ -61,27 +62,36 @@ pub def with[R]
   # copies it from the calling context.
   :env @ BaseDict[Str | Sym, Value] = {}
 do -> R
-  let socket = "$(runtime_dir())/toolbox-vfs-$name"
   let agent = _vfs.bin()
-  let input = strand.input()
-  # The socket sits at a predictable path in the runtime directory and its mode
-  # cannot identify the client, so the session is keyed instead: `--accept`
-  # serves one peer that proves the key, and unlinks the socket once it has.
+  # The runtime directory is shared with the toolbox, so the agent can reach a
+  # socket bound there. The agent runs as this user, so the socket needs no
+  # wider mode, but anything else running as this user could reach it too:
+  # the key is what identifies the real agent.
   let key = _vfs.key()
-  pipeline input: (_vfs.key_input key)
-    do
-      # Locals, since a test of what a block captures doesn't narrow it
-      let container = name
-      let dir = cd
-      run $agent --key-stdin --accept $socket :env
-        if (container != nil)
-          name: $container
-        if (dir != nil)
-          cd: $dir
-    do
-      strand.next()
-      let agent = Vfs.unix_socket $socket :key
-      try
-        return strand.with_io input: $input do agent.with $block
-      finally
-        time.timeout 30 do agent.stop()
+  with_temp_dir parent: $runtime_dir() do |subdir|
+    subdir.update_metadata mode: 0o700
+    let socket = (subdir / "socket")
+    listen_unix $socket :key do |listener|
+      let connected = false
+      let results = fork
+        do
+          # Locals, since a test of what a block captures doesn't narrow it
+          let container = name
+          let dir = cd
+          let input = _vfs.key_input(key).iter()
+          strand.with_io :input output: $term.output() do
+            run $agent --key-stdin --connect $socket :env
+              if (container != nil)
+                name: $container
+              if (dir != nil)
+                cd: $dir
+          # Nothing else ends the wait for an agent that will never connect.
+          if !connected => throw RuntimeError "toolbox agent exited without connecting"
+        do
+          let agent = listener.accept()
+          connected = true
+          try
+            agent.with $block
+          finally
+            time.timeout 30 do agent.stop()
+      results[1]

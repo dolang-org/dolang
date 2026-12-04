@@ -3,11 +3,11 @@
 
 @check strict
 
-import _vfs shell proc time
+import _vfs proc term time vfs
   fs:
     - @Path
-  strand:
-    - pipeline
+  std:
+    - RuntimeError
 
 # Runs a verbatim command through `sudo`.
 #
@@ -64,23 +64,32 @@ do -> R
 
   _vfs.with_socket_dir do |subdir|
     let socket = (subdir / "socket")
-    let input = strand.input()
-    # The agent runs as another user and binds its socket 0666, since it cannot
-    # know which uid will connect. The directory keeps other users out, but not
-    # this one: any process sharing our uid could otherwise take a session that
-    # is typically root. `--accept` serves one peer that proves the key, then
-    # unlinks the socket.
+    # The agent may run as another user, so the socket is opened to everyone;
+    # the directory keeps other users out, but not this one, and any process
+    # sharing our uid could otherwise take a session that is typically root.
+    # The key is what identifies the real agent: the listener takes the first
+    # connection that proves it, and unlinks the socket once it has.
     let key = _vfs.key()
-    pipeline
-      do proc.run sudo -E
-        if (user != nil)
-          -u $user
-        $agent ...(_vfs.vfs_args cd env) --key-stdin --accept $socket
-        stdin: (_vfs.key_input key)
-      do
-        strand.next()
-        let a = shell.Vfs.unix_socket $socket :key
-        try
-          return strand.with_io :input do a.with $func
-        finally
-          time.timeout 30 do a.stop()
+    vfs.listen_unix $socket :key do |listener|
+      socket.update_metadata mode: 0o666
+      let connected = false
+      let results = fork
+        do
+          # PAM modules may write to stdout, so send it where the user sees it
+          # without it standing in for anything.
+          proc.run sudo -E
+            if (user != nil)
+              -u $user
+            $agent ...(_vfs.vfs_args cd env) --key-stdin --connect $socket
+            stdin: (_vfs.key_input key)
+            stdout: $term.output()
+          # Nothing else ends the wait for an agent that will never connect.
+          if !connected => throw RuntimeError "sudo agent exited without connecting"
+        do
+          let a = listener.accept()
+          connected = true
+          try
+            a.with $func
+          finally
+            time.timeout 30 do a.stop()
+      results[1]

@@ -42,6 +42,7 @@ use futures::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader}
 use tokio::task::JoinHandle;
 use tokio_util::compat::{TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt as _};
 
+use crate::Listener;
 use crate::{
     MAX_FILE_READ, STREAM_CHUNK_SIZE, SessionMode, Vfs, client, direct,
     directory::{self, DirEntry},
@@ -62,19 +63,19 @@ use crate::{
     protocol::{
         AccessRequest, AclRequest, CanonicalizeRequest, ChildExit, CopyRequest, CreateDirRequest,
         CreateJunctionRequest, ExtensionRequest, ExtensionResponse, FsMetadataRequest, GlobRequest,
-        HardLinkRequest, MetadataRequest, MoveRequest, OpenFlags, OpenHandle, OpenRequest,
-        OpenVfsHandle, ProcessPage, QueryResponse, ReadJunctionRequest, ReadLinkRequest,
-        RemoveDirRequest, RemoveRequest, RenameRequest, Request, RequestKind, ResponseKind,
-        SecDescRequest, SetAclRequest, SetJunctionRequest, SetXattrRequest, SpawnRequest,
-        StdioRecvTarget, StdioSendTarget, StreamsRequest, SymlinkKind, SymlinkRequest,
-        UnixVfsRequest, UpdateMetadataRequest, UpdateSecDescRequest, VfsProtocol,
-        WellKnownPathRequest, WindowsAdminRequest, XattrNamespaceRequest, XattrRequest,
-        XattrsRequest, rpc_builder,
+        HardLinkRequest, ListenUnixRequest, MetadataRequest, MoveRequest, OpenFlags, OpenHandle,
+        OpenListenerHandle, OpenRequest, OpenVfsHandle, ProcessPage, QueryResponse,
+        ReadJunctionRequest, ReadLinkRequest, RemoveDirRequest, RemoveRequest, RenameRequest,
+        Request, RequestKind, ResponseKind, SecDescRequest, SetAclRequest, SetJunctionRequest,
+        SetXattrRequest, SpawnRequest, StdioRecvTarget, StdioSendTarget, StreamsRequest,
+        SymlinkKind, SymlinkRequest, UnixVfsRequest, UpdateMetadataRequest, UpdateSecDescRequest,
+        VfsProtocol, WellKnownPathRequest, WindowsAdminRequest, XattrNamespaceRequest,
+        XattrRequest, XattrsRequest, rpc_builder,
     },
     security::{Acl, AclKind, PrincipalId, PrincipalIdKind, SecurityInfo, SidName},
     session::{
-        ChildMarker, FileLockMarker, FileMarker, ProcessEnumMarker, ProcessMarker, Query,
-        ReadDirMarker, StdioRecvMarker, StdioSendMarker, VfsMarker,
+        ChildMarker, FileLockMarker, FileMarker, ListenerMarker, ProcessEnumMarker, ProcessMarker,
+        Query, ReadDirMarker, StdioRecvMarker, StdioSendMarker, VfsMarker,
     },
     target::TargetInfo,
 };
@@ -97,6 +98,52 @@ struct ClientShared {
     rpc: dolang_rpc::client::Client<VfsProtocol>,
     mode: SessionMode,
     query: Query,
+}
+
+/// A listener held by the peer, which accepts on our behalf and relays the
+/// session through this connection.
+pub(crate) struct OpaqueListener {
+    client: Client,
+    /// The reference, until the listener is closed.
+    listener: Mutex<Option<Gift<ListenerMarker>>>,
+}
+
+impl OpaqueListener {
+    fn closed() -> Error {
+        Error::new(ErrorKind::NotConnected, "listener closed")
+    }
+
+    pub(crate) async fn accept(&self) -> Result<Vfs> {
+        let listener = self
+            .listener
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(Gift::cite)
+            .ok_or_else(Self::closed)?;
+        match self
+            .client
+            .request(RequestKind::ListenerAccept { listener })
+            .await?
+        {
+            ResponseKind::ListenerAccept(vfs) => Ok(Vfs::from_client(
+                Client::initialize(
+                    self.client.shared.rpc.clone(),
+                    self.client.shared.mode,
+                    Some(vfs),
+                )
+                .await?,
+            )),
+            response => Err(unexpected(response).into()),
+        }
+    }
+
+    pub(crate) async fn close(&self) -> Result<()> {
+        let Some(listener) = self.listener.lock().unwrap().take() else {
+            return Ok(());
+        };
+        self.client.close_listener(&listener).await
+    }
 }
 
 /// A file handle returned by a [`Client`] operation.
@@ -1318,7 +1365,10 @@ impl Client {
     }
 
     #[cfg(unix)]
-    async fn from_std_stream(stream: StdUnixStream, key: Option<AuthKey>) -> Result<Self> {
+    pub(crate) async fn from_std_stream(
+        stream: StdUnixStream,
+        key: Option<AuthKey>,
+    ) -> Result<Self> {
         let rpc = rpc_builder(key).client_unix(stream).await?.bind();
         Self::initialize(rpc, SessionMode::Native, None).await
     }
@@ -1433,6 +1483,62 @@ impl Client {
                     Self::initialize(self.shared.rpc.clone(), self.shared.mode, Some(vfs)).await?,
                 )),
             },
+            response => Err(unexpected(response).into()),
+        }
+    }
+
+    async fn listen_unix_vfs(&self, path: path::Path<'_>, key: Option<&[u8]>) -> Result<Listener> {
+        // As with `unix_vfs`, the key travels because the peer may have to
+        // accept on our behalf; when it hands back the socket instead, the
+        // handshake runs here and its copy goes unused.
+        let request = ListenUnixRequest {
+            path: path.into(),
+            key: key.map(<[u8]>::to_vec),
+        };
+        match self.request(RequestKind::ListenUnix(request)).await? {
+            ResponseKind::ListenUnix(OpenListenerHandle::Native { owner, socket }) => {
+                #[cfg(unix)]
+                {
+                    let key = key
+                        .map(AuthKey::new)
+                        .transpose()
+                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+                    let listener = std::os::unix::net::UnixListener::from(socket.into_inner());
+                    listener.set_nonblocking(true)?;
+                    let listener = tokio::net::UnixListener::from_std(listener)?;
+                    let unlink = crate::listener::Unlink::Remote {
+                        client: self.clone(),
+                        owner,
+                    };
+                    Ok(Listener::local(listener, key, unlink))
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = (owner, socket);
+                    Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "received a native Unix listener on a non-Unix host",
+                    )
+                    .into())
+                }
+            }
+            ResponseKind::ListenUnix(OpenListenerHandle::Opaque(listener)) => {
+                Ok(Listener::opaque(OpaqueListener {
+                    client: self.clone(),
+                    listener: Mutex::new(Some(listener)),
+                }))
+            }
+            response => Err(unexpected(response).into()),
+        }
+    }
+
+    /// Closes a listener the peer holds, unlinking its path.
+    pub(crate) async fn close_listener(&self, listener: &Gift<ListenerMarker>) -> Result<()> {
+        let request = RequestKind::ListenerClose {
+            listener: listener.cite(),
+        };
+        match self.request(request).await? {
+            ResponseKind::ListenerClose => Ok(()),
             response => Err(unexpected(response).into()),
         }
     }
@@ -2726,6 +2832,10 @@ impl Client {
         elevate: bool,
     ) -> Result<Vfs> {
         self.windows_admin_vfs(cwd, env, elevate).await
+    }
+
+    pub async fn listen_unix(&self, path: path::Path<'_>, key: Option<&[u8]>) -> Result<Listener> {
+        self.listen_unix_vfs(path, key).await
     }
 
     pub async fn pipe(&self, buf_size: Option<usize>) -> Result<(PipeSend, PipeRecv)> {

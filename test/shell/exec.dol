@@ -1,7 +1,7 @@
 import _vfs
 import proc
 import time
-import shell:
+import vfs:
   - Vfs
 import fs:
   - with_temp_dir

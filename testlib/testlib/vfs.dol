@@ -1,8 +1,10 @@
 import test: unittest _vfs
-  shell:
+  vfs:
     - Vfs
-  strand:
-    - pipeline
+    - listen_unix
+    - windows_admin
+  std:
+    - RuntimeError
   - sys
   - fs
   - time
@@ -24,7 +26,7 @@ pub def with_vfs remote block
     finally
       time.timeout 30 do vfs.stop()
   else if (sys.os_info().family == :WINDOWS:)
-    let vfs = Vfs.windows_admin elevate: false
+    let vfs = windows_admin elevate: false
     try
       vfs.with $block
     finally
@@ -33,17 +35,20 @@ pub def with_vfs remote block
     fs.with_temp_dir do |dir|
       dir.update_metadata mode: 0o700
       let socket = (dir / "socket")
-      let input = strand.input()
-
-      pipeline
-        do run $vfs_bin --listen $socket
-        do
-          strand.next()
-          let vfs = Vfs.unix_socket $socket
-          try
-            return strand.with_io input: $input do vfs.with $block
-          finally
-            time.timeout 30 do vfs.stop()
+      listen_unix $socket do |listener|
+        let connected = false
+        let results = fork
+          do
+            run $vfs_bin --connect $socket stdin: $std.null
+            if !connected => throw RuntimeError "agent exited without connecting"
+          do
+            let vfs = listener.accept()
+            connected = true
+            try
+              vfs.with $block
+            finally
+              time.timeout 30 do vfs.stop()
+        results[1]
 
 # Runs `block` inside a fresh temp directory since a test will likely create
 # files.

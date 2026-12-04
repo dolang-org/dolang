@@ -41,7 +41,7 @@ resolved through the active Linux environment's `PATH`. Use
 `command:` to override discovery.
 
 When the interpreter originally started on Windows, prefer
-[`shell.with_host`](shell.with_host) to return
+[`vfs.with_host`](vfs.with_host) to return
 temporarily from a nested Linux VFS. `with_windows` is intended for an
 interpreter that started within WSL and has no Windows startup context to
 restore.

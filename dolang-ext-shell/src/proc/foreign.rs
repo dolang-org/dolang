@@ -390,7 +390,7 @@ pub(crate) async fn open_value<'v, 's>(
 /// this reaches processes `open` cannot.
 ///
 /// Without a PID it describes the target itself: the interpreter under a direct
-/// target, the agent serving a remote one. Combined with `shell.with_host` that
+/// target, the agent serving a remote one. Combined with `vfs.with_host` that
 /// is also how a script reaches the local interpreter while a remote target is
 /// selected.
 pub(crate) async fn describe<'v, 's>(

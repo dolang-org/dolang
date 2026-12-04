@@ -123,7 +123,7 @@ fn main_io(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> io::Result<()> 
             continue;
         }
         #[cfg(unix)]
-        if s == "--listen" || s == "--accept" {
+        if s == "--listen" {
             mode = Some(s);
             continue;
         }
@@ -136,7 +136,9 @@ fn main_io(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> io::Result<()> 
         if s == "--key-stdin" {
             return Err(io::Error::other("--key-stdin is only supported on Unix"));
         }
-        #[cfg(windows)]
+        // A named pipe on Windows, a Unix socket elsewhere: either way the
+        // client is already waiting there.
+        #[cfg(any(unix, windows))]
         if s == "--connect" {
             mode = Some(s);
             continue;
@@ -147,12 +149,8 @@ fn main_io(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> io::Result<()> 
             continue;
         }
         #[cfg(not(unix))]
-        if s == "--listen" || s == "--accept" {
-            return Err(io::Error::other(format!("{s} is only supported on Unix")));
-        }
-        #[cfg(not(windows))]
-        if s == "--connect" {
-            return Err(io::Error::other("--connect is only supported on Windows"));
+        if s == "--listen" {
+            return Err(io::Error::other("--listen is only supported on Unix"));
         }
 
         // Accepted on every platform: a client launching the helper over SSH
@@ -209,9 +207,8 @@ fn main_io(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> io::Result<()> 
         return Err(io::Error::other(format!("unknown option: {}", s)));
     }
 
-    let mode = mode.ok_or_else(|| {
-        io::Error::other("missing --stdio, --listen <path>, --accept <path>, or --connect <path>")
-    })?;
+    let mode = mode
+        .ok_or_else(|| io::Error::other("missing --stdio, --listen <path>, or --connect <path>"))?;
 
     // Read the key before anything binds a socket, so a listener never exists
     // in an unauthenticated state, and before the environment is touched, so
@@ -285,19 +282,19 @@ fn main_io(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> io::Result<()> 
             }
             foreground(Path::new(&mode_args[0]), key)?;
         }
-        #[cfg(unix)]
-        "--accept" => {
-            if mode_args.len() != 1 {
-                return Err(io::Error::other("--accept requires exactly one argument"));
-            }
-            accept_one(Path::new(&mode_args[0]), key)?;
-        }
         #[cfg(windows)]
         "--connect" => {
             if mode_args.len() != 1 {
                 return Err(io::Error::other("--connect requires exactly one argument"));
             }
             serve_named_pipe(OsStr::new(&mode_args[0]))?;
+        }
+        #[cfg(unix)]
+        "--connect" => {
+            if mode_args.len() != 1 {
+                return Err(io::Error::other("--connect requires exactly one argument"));
+            }
+            serve_unix_connect(Path::new(&mode_args[0]), key)?;
         }
         _ => unreachable!(),
     }
@@ -539,8 +536,8 @@ async fn create_server(
     }
 
     // Bind under a temporary name and rename into place, so that the socket
-    // appearing at `socket_path` is proof it is ready: `--listen` clients find
-    // it by polling for its existence.
+    // appearing at `socket_path` is proof it is ready: that is the only signal
+    // `--listen` gives, and clients find it by polling for the path.
     let server = bind_socket(&tmp_path, parent, key).await?;
     tokio::fs::rename(&tmp_path, socket_path).await?;
 
@@ -548,15 +545,11 @@ async fn create_server(
 }
 
 #[cfg(unix)]
-async fn accept_loop(server: Server, print_ready: bool) -> Result<(), io::Error> {
+async fn accept_loop(server: Server) -> Result<(), io::Error> {
     use tokio::signal::unix::{SignalKind, signal};
 
     let mut sigint = signal(SignalKind::interrupt())?;
     let mut sigterm = signal(SignalKind::terminate())?;
-
-    if print_ready {
-        println!("READY");
-    }
 
     tokio::select! {
         res = server.accept() => Ok(res?),
@@ -588,7 +581,7 @@ fn foreground(socket_path: &Path, key: Option<dolang_rpc::auth::AuthKey>) -> io:
 
     rt.block_on(async move {
         let server = create_server(socket_path, key).await?;
-        let res = accept_loop(server, true).await;
+        let res = accept_loop(server).await;
         if socket_path.exists() {
             let _ = std::fs::remove_file(socket_path);
         }
@@ -596,53 +589,30 @@ fn foreground(socket_path: &Path, key: Option<dolang_rpc::auth::AuthKey>) -> io:
     })
 }
 
-/// Serve exactly one successfully negotiated client, then exit.
+/// Connect to a client listening at `socket_path` and serve its session.
 ///
-/// The socket is unlinked as soon as a client authenticates, so the window in
-/// which anything can reach it is no longer than the session takes to start.
-/// A connection that fails to negotiate leaves the socket in place and the
-/// slot unclaimed: losing the race to an impostor costs the real client an
-/// attempt, not its session.
-///
-/// Unlike [`foreground`], this binds the socket directly at its final path.
-/// The staging rename exists only so that a client polling for the path's
-/// existence cannot find a socket that is not yet listening, and here the
-/// `READY` line -- printed after the mode is widened -- is a better signal
-/// than the path's existence ever was.
+/// The client bound the socket before starting us, so it needs no word that
+/// we are ready. A key, when given, is proved in both directions exactly as
+/// for an accepted connection.
 #[cfg(unix)]
-fn accept_one(socket_path: &Path, key: Option<dolang_rpc::auth::AuthKey>) -> io::Result<()> {
+fn serve_unix_connect(
+    socket_path: &Path,
+    key: Option<dolang_rpc::auth::AuthKey>,
+) -> io::Result<()> {
     let rt = Builder::new_current_thread().enable_all().build()?;
 
     Ok(rt.block_on(async move {
-        let parent = socket_parent(socket_path)?;
-        if socket_path.exists() {
-            let _ = std::fs::remove_file(socket_path);
-        }
-        let server = bind_socket(socket_path, parent, key).await?;
-
         use tokio::signal::unix::{SignalKind, signal};
         let mut sigint = signal(SignalKind::interrupt())?;
         let mut sigterm = signal(SignalKind::terminate())?;
 
-        println!("READY");
-
-        let serve = server.accept_one(|| {
-            // The listener has done its job. Unlinking here rather than after
-            // the session keeps the path exposed for the shortest time we can
-            // manage, and a crash afterwards cannot leave it behind.
-            let _ = std::fs::remove_file(socket_path);
-        });
-
-        let res = tokio::select! {
-            res = serve => res,
+        let stream = tokio::net::UnixStream::connect(socket_path).await?;
+        let server = Server::from_unix_stream(stream, key).await?;
+        tokio::select! {
+            res = server.serve() => res,
             _ = sigint.recv() => Ok(()),
             _ = sigterm.recv() => Ok(()),
-        };
-
-        if socket_path.exists() {
-            let _ = std::fs::remove_file(socket_path);
         }
-        res
     })?)
 }
 

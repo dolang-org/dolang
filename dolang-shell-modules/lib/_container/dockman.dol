@@ -1,6 +1,6 @@
 @check strict
 
-import progress json patch rand shlex strand proc sys transfer _vfs time
+import progress json patch rand shlex strand proc sys term transfer _vfs time
   std:
     - RuntimeError
     - StateError
@@ -19,8 +19,9 @@ import progress json patch rand shlex strand proc sys transfer _vfs time
     - @File
   url:
     - Url
-  shell:
+  vfs:
     - Vfs
+    - listen_unix
   _container.common:
     - runtime_dir
     - cache_dir
@@ -1037,32 +1038,39 @@ pub class Runtime
     with_temp_dir parent: $runtime_dir() do |subdir|
       subdir.update_metadata mode: 0o700
       let socket = (subdir / "socket")
-      let input = strand.input()
-      # The socket's mode cannot identify the client: the container maps uids
-      # however it likes, so it is bound 0666 and anything that can traverse the
-      # directory -- every process in the container, and root -- can connect.
-      # The key is what distinguishes the real client: `--accept` serves one
-      # peer that proves it, and unlinks the socket once it has.
+      # The container maps uids however it likes, so the socket is opened to
+      # everyone, and anything that can traverse the directory -- every process
+      # in the container, and root -- can connect. The key is what identifies
+      # the real agent: the listener takes the first connection that proves
+      # it, and unlinks the socket once it has.
       let key = _vfs.key()
-      # The pipeline's first stage is only the agent bootstrap process, not
-      # user command output, so capturing its stderr for classification
-      # (rather than the pull chatter leaking to the real terminal) is safe.
+      # The launcher is only the agent bootstrap process, not user command
+      # output, so capturing its stderr for classification (rather than the
+      # pull chatter leaking to the real terminal) is safe.
       let lines @ Array[Str] = []
-      try pipeline
-        do self.cli run --rm -i --pull=never
-          --entrypoint $ctr_agent
-          -v $subdir:$ctr_subdir:rw,z$uopt
-          -v $agent_bin:$ctr_agent:ro,z$uopt
-          $ctr ...(_vfs.vfs_args cd env) --key-stdin --accept $ctr_socket
-          stdin: (_vfs.key_input key)
-          stderr: $lines.prechomp()
-        do
-          strand.next()
-          let agent = Vfs.unix_socket $socket :key
-          try
-            return strand.with_io input: $input do agent.with $thunk
-          finally
-            time.timeout 30 do agent.stop()
+      try listen_unix $socket :key do |listener|
+        socket.update_metadata mode: 0o666
+        let connected = false
+        let results = fork
+          do
+            self.cli run --rm -i --pull=never
+              --entrypoint $ctr_agent
+              -v $subdir:$ctr_subdir:rw,z$uopt
+              -v $agent_bin:$ctr_agent:ro,z$uopt
+              $ctr ...(_vfs.vfs_args cd env) --key-stdin --connect $ctr_socket
+              stdin: (_vfs.key_input key)
+              stdout: $term.output()
+              stderr: $lines.prechomp()
+            # Nothing else ends the wait for an agent that will never connect.
+            if !connected => throw RuntimeError "container agent exited without connecting"
+          do
+            let agent = listener.accept()
+            connected = true
+            try
+              agent.with $thunk
+            finally
+              time.timeout 30 do agent.stop()
+        results[1]
       catch proc.Error: e
         classify_image_error $ctr $lines
         report_unknown $lines
@@ -1419,7 +1427,7 @@ pub class Builder
   field env @ Env
   field agent @ (Vfs | nil) = nil
   field ctr_name @ (Str | nil) = nil
-  field handle @ (strand.Stream[nil, Value, Value] | nil) = nil
+  field handle @ (strand.Stream[Value, Vfs, Value] | nil) = nil
 
   def (init)
     self
@@ -1460,48 +1468,61 @@ pub class Builder
   # responsible for ensuring `img` is present first (see `build`'s dedicated
   # pull step) -- `connect` never pulls.
   def connect self img @ Str
-    if self.#socket.exists()
-      self.#socket.remove()
+    let socket = self.#socket
+    if socket.exists()
+      socket.remove()
     let name = "dolang-vfs-$(rand.str 16)"
-    # The socket's mode cannot identify the client: the container maps uids
-    # however it likes, so it is bound 0666 and anything that can traverse the
-    # directory -- every process in the container, and root -- can connect. The
-    # key is what distinguishes the real client: `--accept` serves one peer that
-    # proves it, and unlinks the socket once it has. A fresh key per container
-    # falls out of `step_commit` reconnecting through here.
+    # The container maps uids however it likes, so the socket is opened to
+    # everyone, and anything that can traverse the directory -- every process
+    # in the container, and root -- can connect. The key is what identifies the
+    # real agent: the listener takes the first connection that proves it, and
+    # unlinks the socket once it has. A fresh key per container falls out of
+    # `step_commit` reconnecting through here.
     let key = _vfs.key()
     let lines @ Array[Str] = []
     let runtime = self.#runtime
     let uopt = runtime.mount_uopt()
-    let handle = stream do runtime.cli run
-      -i --rm --name $name --pull=never
-      ...mount_args(self.#mounts)
-      --entrypoint env
-      -v $self.#subdir:$self.#ctr_subdir:rw,z$uopt
-      -v $self.#bin:$self.#ctr_agent:ro,z$uopt
-      $img
-      $self.#ctr_agent ...(_vfs.vfs_args self.#cd self.#env) --key-stdin --accept $self.#ctr_socket
-      stdin: (_vfs.key_input key)
-      stderr: $lines.prechomp()
-    # Recorded before the wait so a launch that never reports in still leaves
+    # The launcher runs for the container's lifetime, so it and the accept run
+    # in a background strand, which hands the session back as its first
+    # output. The launcher throwing when it exits unconnected is what ends a
+    # wait that nothing would otherwise end.
+    let handle @ strand.Stream[Value, Vfs, Value] = stream do
+      listen_unix $socket :key do |listener|
+        socket.update_metadata mode: 0o666
+        let connected = false
+        fork
+          do
+            runtime.cli run
+              -i --rm --name $name --pull=never
+              ...mount_args(self.#mounts)
+              --entrypoint env
+              -v $self.#subdir:$self.#ctr_subdir:rw,z$uopt
+              -v $self.#bin:$self.#ctr_agent:ro,z$uopt
+              $img
+              $self.#ctr_agent ...(_vfs.vfs_args self.#cd self.#env) --key-stdin --connect $self.#ctr_socket
+              stdin: (_vfs.key_input key)
+              stdout: $term.output()
+              stderr: $lines.prechomp()
+            if !connected => throw RuntimeError "container agent exited without connecting"
+          do
+            let agent = listener.accept()
+            connected = true
+            put $agent
+    # Recorded before the wait so a launch that never connects still leaves
     # `cleanup` a container to remove.
     self.#ctr_name = name
     self.#handle = handle
     try
-      # The agent writes a line once the socket is bound and connectable, which
-      # beats polling for the path's existence. Any line will do: it is a
-      # signal, not a message, and anything gone wrong reports itself on stderr
-      # and as a nonzero exit instead. A failed `run` surfaces here: the output
-      # channel re-raises the strand's error once it is exhausted, so
-      # `default:` only covers a clean exit that said nothing.
-      handle.iter().next else: do
+      # A failed launch surfaces here: the output channel re-raises the
+      # strand's error once it is exhausted, so `else:` only covers a clean
+      # exit that produced nothing.
+      self.#agent = handle.iter().next else: do
         handle.join()
-        throw RuntimeError "container agent exited before reporting ready"
+        throw RuntimeError "container agent exited without connecting"
     catch proc.Error: e
       classify_image_error $img $lines
       report_unknown $lines
       throw e
-    self.#agent = Vfs.unix_socket $self.#socket :key
 
   def cleanup self
     # Ending the session makes the agent exit, which exits the container, which

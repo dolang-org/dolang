@@ -32,5 +32,5 @@ every bundled module, native or not.
 - **Host program loading**: `_script` owns turning a path into a running
   program, for boot and remote entrypoints: source through the bytecode cache,
   bytecode, or a bundle. `load` does all file IO up front under
-  `shell.with_host` and returns a function that runs the program in the
+  `vfs.with_host` and returns a function that runs the program in the
   caller's VFS context. It is bootstrap code and isn't shared with tooling.

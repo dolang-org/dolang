@@ -1,6 +1,6 @@
 @check strict
 
-import base64 rand shell std xdg
+import base64 rand shell std vfs xdg
 import
   regex:
     - Regex
@@ -45,7 +45,7 @@ pub def parse_mode value @ (Int | unix_fs.Mode | nil) -> (Int | nil)
       throw std.TypeError "mode: expected Int or fs.unix.Mode"
 
 pub def bin exe @ Path = nil -> Path
-  let vfs_exe = shell.vfs_exe()
+  let vfs_exe = vfs.exe()
   if vfs_exe
     return vfs_exe
 

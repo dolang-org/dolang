@@ -23,8 +23,10 @@ import proc sys sys.unix sys.windows _vfs
     - cat
     - grep
   shell:
-    - Vfs
     - exe
+  vfs:
+    - Vfs
+    - with_host
   std:
     - CanceledError
     - null
@@ -641,7 +643,7 @@ def cross_domain_redirects_remote_file_into_host_process_stdin()
     let path = (dir / "input.txt")
     path.write "remote-input\n"
     with_remote_vfs do open $path r do |input| 
-      shell.with_host do
+      with_host do
         let res = sub do cat stdin: $input
         assert_eq $res "remote-input"
 

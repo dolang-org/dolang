@@ -1,0 +1,230 @@
+import _vfs fs proc sys time strand
+  testlib.polyfill:
+    - unix_connect
+  vfs:
+    - Vfs
+    - connect_unix
+    - listen_unix
+    - with_host
+    exe: vfs_exe
+  test:
+    - assert
+    - assert_eq
+    - assert_throws
+    - ignore
+    - test
+  std:
+    - RuntimeError
+
+let agent = _vfs.bin()
+let windows = (sys.os_info().family == :WINDOWS:)
+let key = "a-sufficiently-long-test-key"
+
+def require_unix()
+  if windows
+    ignore "requires Unix sockets"
+
+# Runs an agent that connects to `socket`, until its session ends.
+def connect socket
+  run $agent --key-stdin --connect $socket stdin: (_vfs.key_input key)
+
+# Accepts one agent and reports the executable its context sees.
+def accept_exe listener
+  let a = listener.accept()
+  try
+    return a.with do vfs_exe()
+  finally
+    time.timeout 10 do a.stop()
+
+def with_socket block
+  fs.with_temp_dir do |dir|
+    let socket = (dir / "socket")
+    block $socket
+    assert_eq $socket.exists() false
+
+# Runs `block` with a session to a `--listen` agent, which can hand sockets back
+# to this process.
+def with_listening_agent block
+  fs.with_temp_dir do |dir|
+    dir.update_metadata mode: 0o700
+    let socket = (dir / "socket")
+    let results = fork
+      do run $agent --listen $socket stdin: $std.null
+      do
+        # The agent renames the socket into place once it is listening.
+        time.timeout 10 do
+          while !socket.exists()
+            time.sleep 0.01
+        # Relative, to check that it follows the strand's working directory.
+        let outer = cd $dir do connect_unix socket
+        try
+          block $outer
+        finally
+          time.timeout 30 do outer.stop()
+    results[1]
+
+#[test]
+def accepts_connecting_agent()
+  require_unix()
+  let expected = (fs.Path agent).canonical()
+  with_socket do |socket|
+    listen_unix $socket :key do |listener|
+      assert $socket.exists()
+      let results = fork
+        do connect $socket
+        do accept_exe $listener
+      assert_eq $results[1] $expected
+
+#[test]
+def failed_handshake_keeps_listener()
+  require_unix()
+  let expected = (fs.Path agent).canonical()
+  with_socket do |socket|
+    listen_unix $socket :key do |listener|
+      let results = fork
+        do
+          assert_throws $proc.Error do
+            run $agent --key-stdin --connect $socket
+              stdin: (_vfs.key_input "an-entirely-different-key")
+              stderr: $std.null
+          assert $socket.exists()
+          connect $socket
+        do accept_exe $listener
+      assert_eq $results[1] $expected
+
+#[test]
+def silent_peer_keeps_listener()
+  require_unix()
+  let expected = (fs.Path agent).canonical()
+  with_socket do |socket|
+    listen_unix $socket :key do |listener|
+      let results = fork
+        do
+          # The relay reports once connected, then holds the connection open
+          # without a word until the listener drops it.
+          strand.pipeline
+            do unix_connect $socket --silent
+            do
+              assert_eq $strand.next().trim() READY
+              connect $socket
+        do accept_exe $listener
+      assert_eq $results[1] $expected
+
+#[test]
+def cancelled_accept_keeps_listener()
+  require_unix()
+  let expected = (fs.Path agent).canonical()
+  with_socket do |socket|
+    listen_unix $socket :key do |listener|
+      assert_throws $std.TimedOutError do
+        time.timeout 0.1 do listener.accept()
+      assert $socket.exists()
+      let results = fork
+        do connect $socket
+        do accept_exe $listener
+      assert_eq $results[1] $expected
+
+#[test]
+def block_exit_unlinks_socket()
+  require_unix()
+  with_socket do |socket|
+    assert_throws $RuntimeError do
+      listen_unix $socket do |_listener|
+        assert $socket.exists()
+        throw RuntimeError boom
+  with_socket do |socket|
+    assert_throws $std.TimedOutError do
+      time.timeout 0.1 do
+        listen_unix $socket do |listener| listener.accept()
+  fs.with_temp_dir do |dir|
+    cd $dir do
+      listen_unix socket do |_listener|
+        assert $(dir / "socket").exists()
+    assert_eq $(dir / "socket").exists() false
+
+#[test]
+def launcher_exit_without_connecting_cancels_accept()
+  require_unix()
+  with_socket do |socket|
+    let err = assert_throws $RuntimeError do
+      listen_unix $socket :key do |listener|
+        let connected = false
+        fork
+          do
+            if !connected => throw RuntimeError "agent exited without connecting"
+          do
+            listener.accept()
+            connected = true
+    assert_eq $str(err) "agent exited without connecting"
+
+#[test]
+def close_unlinks_and_ends_accepting()
+  require_unix()
+  with_socket do |socket|
+    let listener = listen_unix $socket
+    assert $socket.exists()
+    listener.close()
+    assert_eq $socket.exists() false
+    listener.close()
+    assert_throws $sys.NotConnectedError do listener.accept()
+
+#[test]
+def existing_path_is_refused()
+  require_unix()
+  fs.with_temp_dir do |dir|
+    let socket = (dir / "socket")
+    socket.write taken
+    assert_throws $sys.AddrInUseError do listen_unix $socket
+    assert_eq $socket.read_str() taken
+
+#[test]
+def accepted_session_outlives_listener()
+  require_unix()
+  let expected = (fs.Path agent).canonical()
+  with_socket do |socket|
+    let launcher = nil
+    let a = listen_unix $socket :key do |listener|
+      launcher = spawn do connect $socket
+      listener.accept()
+    try
+      a.with do assert_eq $vfs_exe() $expected
+    finally
+      time.timeout 10 do a.stop()
+    launcher.join()
+
+#[test]
+def native_context_hands_over_socket()
+  require_unix()
+  let expected = (fs.Path agent).canonical()
+  with_socket do |socket|
+    let launcher = nil
+    let a = with_listening_agent do |outer|
+      outer.with do
+        listen_unix $socket :key do |listener|
+          launcher = with_host do spawn do connect $socket
+          listener.accept()
+    # The outer session is gone; a session relayed through it would be too.
+    try
+      a.with do assert_eq $vfs_exe() $expected
+    finally
+      time.timeout 10 do a.stop()
+    launcher.join()
+
+#[test]
+def opaque_context_accepts_remotely()
+  require_unix()
+  let expected = (fs.Path agent).canonical()
+  with_socket do |socket|
+    let outer = Vfs do run $agent --stdio
+    try
+      outer.with do
+        listen_unix $socket :key do |listener|
+          assert_throws $std.TimedOutError do
+            time.timeout 0.1 do listener.accept()
+          assert $socket.exists()
+          let launcher = with_host do spawn do connect $socket
+          assert_eq (accept_exe listener) $expected
+          launcher.join()
+          assert_eq $socket.exists() false
+    finally
+      time.timeout 10 do outer.stop()

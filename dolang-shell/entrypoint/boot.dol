@@ -1,6 +1,6 @@
 # Stock startup policy. Only native modules are available until the resource
 # importer has been registered.
-import _shell load shell fs
+import _shell load shell fs vfs
 
 let ENTRYPOINT = "dolang.entrypoint"
 let MODULE = "dolang.module"
@@ -171,7 +171,7 @@ def search_paths()
   [...module_paths, fs.data_dir(app: "dolang") / "site"]
 
 def find_module name
-  shell.with_host do
+  vfs.with_host do
     let relative = name.replace "." "/"
     for dir = search_paths()
       for path = [dir / "$relative.dol", dir / "$relative/mod.dol"]

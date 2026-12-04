@@ -141,3 +141,7 @@ pub(crate) struct ProcessMarker;
 #[cfg(not(web))]
 #[derive(Debug)]
 pub(crate) struct ProcessEnumMarker;
+/// Marker for a Unix-socket listener retained by a VFS RPC session.
+#[cfg(not(web))]
+#[derive(Debug)]
+pub(crate) struct ListenerMarker;

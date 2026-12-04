@@ -84,25 +84,6 @@ opaque path the peer establishes the connection on our behalf and the key
 travels in the request, over the already-trusted outer session. The request
 carries it either way, because which path the peer takes is its decision.
 
-### Single-Session Mode
-
-`--accept <path>` serves exactly one successfully negotiated client and then
-exits, unlinking the socket the moment that session is established rather than
-when it ends. Combined with a key it bounds exposure to the interval between
-`READY` and the first authenticated connection.
-
-Negotiation happens in per-connection tasks, so a failed or stalled attempt
-neither consumes the single session slot nor blocks the accept loop: losing the
-race to an impostor costs the intended client an attempt, not its session.
-Attempts are bounded by a negotiation timeout and a cap on how many may be
-in flight; once one succeeds, the rest are abandoned rather than drained.
-
-Unlike `--listen`, this mode binds directly at the final path. The staging
-rename `--listen` performs exists only so a client polling for the path's
-existence cannot find a socket that is not yet listening, and single-session
-clients have the `READY` line — printed after the mode is widened — which is a
-better readiness signal than the path's existence.
-
 The key reaches the agent through `--key-stdin`, as a single length byte
 followed by that many bytes. stdin is the only channel a launcher can write
 that leaves nothing a third party can read afterwards: an argument vector is
@@ -111,6 +92,41 @@ anything that can reach the process's environ and inherited by every child the
 agent goes on to spawn. `--key-stdin` is rejected with `--stdio`, where stdin
 carries the transport itself and the channel's creator has already established
 who the peer is.
+
+### Reverse Connections
+
+`Vfs::listen_unix` reverses the connection: the client binds the socket and the
+agent, started with `--connect <path>`, dials in. The socket is connectable
+before the agent starts, so no readiness signal is needed. That matters under
+`sudo`, where PAM modules may write to stdout, so nothing the agent printed
+there could be told apart from them. The handshake roles do not depend on which
+side connected: the listening client still negotiates as the RPC client.
+
+A `Listener` is one-shot: it produces exactly one session, and unlinks its path
+as soon as that session is established rather than when it ends. Combined with
+a key, this bounds exposure to the interval between binding and the agent's
+first authenticated connection.
+
+`negotiate::first_negotiated` runs negotiation in per-connection tasks, so a
+failed or stalled attempt neither consumes the single session slot nor blocks
+the accept loop: losing the race to an impostor costs the intended agent an
+attempt, not its session. Attempts are bounded by a negotiation timeout and a
+cap on how many may be in flight; once one succeeds, the rest are abandoned
+rather than drained. Dropping an `accept` future abandons in-flight attempts
+and leaves the listener usable. `close` wakes a pending accept and unlinks the
+path.
+
+Through a remote session, `ListenUnix` follows `UnixVfs`. When the peer is a
+native direct session, it binds the socket, returns the listening descriptor,
+and retains only the path. The caller then accepts and authenticates locally
+and gets a session of its own rather than one relayed through the peer.
+`ListenerClose` asks the peer to unlink the path, since the path is resolved in
+the peer's filesystem namespace, which may be a container's. Otherwise the peer
+retains a `Listener` of its own. `ListenerAccept` waits on it and returns the
+session as an opaque VFS selector. A cancelled accept aborts the handler and
+leaves the listener in place. `ListenerClose` closes the listener before
+unregistering it, so the path is gone by the time the response arrives, even
+while a cancelled accept is still unwinding.
 
 The Unix socket VFS normally exchanges raw file descriptors with `SCM_RIGHTS`.
 An opaque-only client instead asks the server to retain regular files and
@@ -129,14 +145,14 @@ which remain in the RPC object table.
 On Windows, the RPC client uses the server end of a connected named pipe and
 the RPC server uses the client end. The client retains a trusted handle for the
 server process so `dolang-rpc` can transfer native handles in both directions.
-`shell.Vfs.windows_admin()` creates the pipe and launches the direct Windows
+`vfs.windows_admin()` creates the pipe and launches the direct Windows
 backend's current executable through UAC. The request can be forwarded through
 opaque VFS handles, but never includes an executable path. `dolang.exe` receives
 the private `--vfs` selector; `dolang-vfs.exe` already uses the VFS argument
 syntax directly. The child serves the direct backend until shutdown or
 disconnect.
 
-For automated tests, `shell.Vfs.windows_admin(elevate: false)` uses a normal
+For automated tests, `vfs.windows_admin(elevate: false)` uses a normal
 same-user process launch instead. Windows release validation must also accept a
 real UAC prompt, perform an operation requiring administrator access, call
 `stop()`, and confirm that the child exits. Cancelling the prompt must return

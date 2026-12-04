@@ -625,7 +625,7 @@ pub def enumerate() -> Iter[Info]
 # echo "$(info.name) started as $(info.cmdline)"
 #
 # # The PID of this interpreter, whatever target is selected
-# let mine = shell.with_host do info()
+# let mine = vfs.with_host do info()
 # echo $mine.pid
 # ```
 pub def info
@@ -633,7 +633,7 @@ pub def info
   # one serving the current VFS, which is the process running this interpreter
   # when none is connected, and otherwise the agent at the far end of the
   # connection. Pair it with
-  # [`shell.with_host`](shell.with_host) to reach this interpreter
+  # [`vfs.with_host`](vfs.with_host) to reach this interpreter
   # while a target is selected.
   pid @ Int = ...
 do -> Info

@@ -75,14 +75,14 @@ def remote_repl_keeps_history_on_the_host()
     let state = (dir / "state")
     let script = (dir / "remote-repl.dol")
     script.write r|
-      import _shell load shell time
+      import _shell load shell time vfs
       let bytecode = _shell.resource "dolang.entrypoint" repl
-      let vfs = shell.Vfs do run $shell.args[0] --stdio
+      let agent = vfs.Vfs do run $shell.args[0] --stdio
       try
-        vfs.with do
+        agent.with do
           env XDG_STATE_HOME: relative XDG_DATA_HOME: relative do load.run $bytecode
       finally
-        time.timeout 30 do vfs.stop()
+        time.timeout 30 do agent.stop()
     let output = BinBuf()
     env XDG_STATE_HOME: $state do
       run $shell.exe --no-cache $script $(_vfs.bin())

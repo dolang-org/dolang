@@ -27,8 +27,8 @@ use crate::{
     },
     security::{Acl, AclKind, PrincipalId, PrincipalIdKind, SecurityInfo, SidName},
     session::{
-        ChildMarker, FileLockMarker, FileMarker, ProcessEnumMarker, ProcessMarker, ReadDirMarker,
-        StdioRecvMarker, StdioSendMarker, VfsMarker,
+        ChildMarker, FileLockMarker, FileMarker, ListenerMarker, ProcessEnumMarker, ProcessMarker,
+        ReadDirMarker, StdioRecvMarker, StdioSendMarker, VfsMarker,
     },
     target::TargetInfo,
 };
@@ -261,6 +261,41 @@ pub(crate) struct WindowsAdminRequest {
     pub(crate) cwd: path::PathBuf,
     pub(crate) env: HashMap<String, Option<String>>,
     pub(crate) elevate: bool,
+}
+
+/// `Debug` is manual so a request cannot print the key it carries.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct ListenUnixRequest {
+    pub(crate) path: path::PathBuf,
+    /// Pre-shared key the connecting agent must prove, for when the peer
+    /// accepts on our behalf. As with [`UnixVfsRequest::key`], it goes unused
+    /// when the peer hands back the listening socket instead.
+    pub(crate) key: Option<Vec<u8>>,
+}
+
+impl fmt::Debug for ListenUnixRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ListenUnixRequest")
+            .field("path", &self.path)
+            .field("key", &self.key.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+/// A bound listener, as the peer that bound it returns it.
+#[derive(Serialize, Deserialize, Debug)]
+pub(crate) enum OpenListenerHandle {
+    /// The listening socket itself. Accepting and negotiating happen in the
+    /// caller, which therefore ends up with a session of its own rather than
+    /// one relayed through the peer. `owner` names what the peer keeps: the
+    /// socket's path, which only the peer can unlink, since it is resolved in
+    /// the peer's filesystem namespace.
+    Native {
+        owner: Gift<ListenerMarker>,
+        socket: OsHandle,
+    },
+    /// A listener the peer keeps and accepts on itself.
+    Opaque(Gift<ListenerMarker>),
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -878,6 +913,17 @@ pub(crate) enum RequestKind {
         file: Cite<FileMarker>,
         target: Option<path::PathBuf>,
     },
+    /// Reverse connections: bind a Unix socket for an agent to dial into.
+    /// Appended for the reason given above.
+    ListenUnix(ListenUnixRequest),
+    /// Waits for one authenticated agent on an opaque listener.
+    ListenerAccept {
+        listener: Cite<ListenerMarker>,
+    },
+    /// Closes a listener and unlinks its path, waking any pending accept.
+    ListenerClose {
+        listener: Cite<ListenerMarker>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -976,4 +1022,8 @@ pub(crate) enum ResponseKind {
     CreateJunction,
     FileReadJunction(path::PathBuf),
     FileSetJunction,
+    /// Listener results. Appended for the reason given on `RequestKind`.
+    ListenUnix(OpenListenerHandle),
+    ListenerAccept(Gift<VfsMarker>),
+    ListenerClose,
 }

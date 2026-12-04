@@ -1,6 +1,9 @@
 import proc shell sys uuid
   testlib.vfs:
     - vfs
+  vfs:
+    - with_host
+    exe: vfs_exe
   testlib.polyfill:
     - grep
   test:
@@ -210,12 +213,12 @@ def describe_the_target_process_without_a_pid()
   # reaches its own process while a target is selected. Paths are canonicalized
   # on both sides: what the kernel reports for a process and what the process
   # was launched as need not be spelled the same way.
-  let host = shell.with_host do
+  let host = with_host do
     let info = proc.info()
     assert_eq (str(info.exe.canonical())) (str(shell.exe.canonical()))
     info
 
-  let target_exe = shell.vfs_exe()
+  let target_exe = vfs_exe()
   if (target_exe == nil)
     # Nothing is connected, so the target *is* this interpreter.
     assert_eq $host.pid $target.pid

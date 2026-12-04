@@ -27,14 +27,14 @@ the complete previous target.
 
 ## Context Scope
 
-Call [`Vfs.with`](shell.Vfs.with) with a block to enter
-its context:
+The [`vfs`](vfs) module creates and enters contexts. Call
+[`Vfs.with`](vfs.Vfs.with) with a block to enter its context:
 
 ```
 import sys
   fs:
     - Path
-  shell:
+  vfs:
     - Vfs
 
 let remote = Vfs do run ssh -T -e none server.example.com dolang-vfs --stdio
@@ -94,13 +94,13 @@ the user's responsibility.
 
 ## Returning to the Host
 
-[`shell.with_host`](shell.with_host) temporarily
+[`vfs.with_host`](vfs.with_host) temporarily
 returns to the interpreter's original host context:
 
 ```
 remote.with do
   let remote_name = sub do run hostname
-  shell.with_host do
+  vfs.with_host do
     echo "remote: $remote_name"
     echo "local: $(sub do run hostname)"
 ```
@@ -110,32 +110,40 @@ context, including its original working directory and environment.
 
 ## Connections
 
-[`Vfs func`](shell.Vfs.(init)) connects to any strand which
+[`Vfs func`](vfs.Vfs.(init)) connects to any strand which
 speaks the VFS protocol on its input and output pipe, typically by immediately
 running `dolang-vfs --stdio`.
-[`Vfs.unix_socket`](shell.Vfs.unix_socket) connects to a
-`dolang-vfs --listen SOCKET` or `--accept SOCKET` instance on Unix, and
-[`Vfs.windows_admin`](shell.Vfs.windows_admin)
+[`vfs.connect_unix`](vfs.connect_unix) connects to a
+`dolang-vfs --listen SOCKET` instance on Unix,
+[`vfs.listen_unix`](vfs.listen_unix) waits for an agent to connect to it, and
+[`vfs.windows_admin`](vfs.windows_admin)
 performs Windows UAC elevation.
 
-A Unix socket connection can be authenticated with a pre-shared key, which both
-ends prove knowledge of during the handshake. This is worth doing when the
-permissions on the socket directory cannot adequately gate access to it, as in
-cross-container workflows with ambiguous or incorrect UID mapping. Start the
-agent with `dolang-vfs --key-stdin --accept SOCKET`, write the key to
-its standard input as a single length byte followed by that many bytes, and
-pass the same key to `Vfs.unix_socket`. `--accept` serves one successfully
-authenticated client and unlinks the socket as soon as that session is
-established.
+To start an agent of your own, bind a socket with `vfs.listen_unix` and run
+`dolang-vfs --connect SOCKET` against it. The socket is connectable before the
+agent starts, so nothing has to report that the agent is ready, and anything
+the launcher writes to standard output, such as `sudo` prompts, stays out of
+the way. The listener's [`accept`](vfs.Listener.accept) returns the first
+agent that completes the handshake and unlinks the socket.
+
+The connection can be authenticated with a pre-shared key, which both ends
+prove knowledge of during the handshake. This is worth doing when the
+permissions on the socket cannot adequately gate access to it, as when the
+agent runs as another user or in a container with ambiguous or incorrect UID
+mapping. Start the agent with `dolang-vfs --key-stdin --connect SOCKET`, write
+the key to its standard input as a single length byte followed by that many
+bytes, and pass the same key to `vfs.listen_unix`. A connection that fails to
+prove the key is dropped without using up the listener. `--key-stdin` works
+the same way with `--listen` and `vfs.connect_unix`.
 
 The helpers that start an agent for you — `docker.with`, `podman.with`, their
 `build` counterparts, `toolbx.with`, and `sudo.with` — do this themselves,
 generating a fresh key per session.
 
-Unix socket and Windows administrator connections are resolved through the
-active context. This makes it possible to enter an SSH host and then connect to
-a container VFS reachable from that host, or to UAC elevate from
-WSL.
+Unix socket connections and listeners, and Windows administrator connections,
+are resolved through the active context. This makes it possible to enter an SSH
+host and then connect to a container VFS reachable from that host, or to UAC
+elevate from WSL.
 
 Call `stop()` when a manually created handle is no longer needed to shut down
 the VFS process and clean up related local resources. Prefer helpers such as
