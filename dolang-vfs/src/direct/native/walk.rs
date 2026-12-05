@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Direct, preserve::Snapshot};
+use super::{Direct, at, at2, preserve::Snapshot};
 use crate::{
     error::{Error, ErrorKind, Result},
     file::FileId,
@@ -92,10 +92,7 @@ impl Entry {
 }
 
 pub(super) fn cycle_error(path: &Path) -> Error {
-    Error::new(
-        ErrorKind::Other,
-        format!("{}: directory cycle", path.display()),
-    )
+    at(path)(Error::new(ErrorKind::Other, "directory cycle"))
 }
 
 /// The directories open on the current path of a walk, for finding cycles
@@ -224,10 +221,7 @@ pub(super) fn remove_entry(path: &Path) -> Result<()> {
 type Links = HashMap<FileId, PathBuf>;
 
 fn unsupported(src: &Path) -> Error {
-    Error::new(
-        ErrorKind::Unsupported,
-        format!("{}: unsupported file type", src.display()),
-    )
+    at(src)(Error::new(ErrorKind::Unsupported, "unsupported file type"))
 }
 
 /// What a merge finds at `dst`, without following a link there.
@@ -240,39 +234,30 @@ fn existing(dst: &Path) -> Result<Option<Entry>> {
 }
 
 /// The error for a merge that finds a directory and a non-directory in the
-/// same place: `dst` is the destination, and `dir` says whether the source is
-/// the directory.
-fn mismatch(dst: &Path, dir: bool) -> Error {
-    if dir {
+/// same place: `src` and `dst` are the source and destination, and `dir` says
+/// whether the source is the directory.
+fn mismatch(src: &Path, dst: &Path, dir: bool) -> Error {
+    at2(src, dst)(if dir {
         Error::new(
             ErrorKind::NotADirectory,
-            format!(
-                "{}: can't merge a directory into a non-directory",
-                dst.display()
-            ),
+            "can't merge a directory into a non-directory",
         )
     } else {
         Error::new(
             ErrorKind::IsADirectory,
-            format!(
-                "{}: can't replace a directory with a non-directory",
-                dst.display()
-            ),
+            "can't replace a directory with a non-directory",
         )
-    }
+    })
 }
 
 /// Checks that the directories `src` and `dst` aren't the same one, which a
 /// merge would empty as it went.
 fn check_distinct(src: &Path, dst: &Path) -> Result<()> {
     if dir_id(src)? == dir_id(dst)? {
-        return Err(Error::new(
+        return Err(at2(src, dst)(Error::new(
             ErrorKind::InvalidInput,
-            format!(
-                "{}: source and destination are the same directory",
-                dst.display()
-            ),
-        ));
+            "source and destination are the same directory",
+        )));
     }
     Ok(())
 }
@@ -284,10 +269,10 @@ fn make_dir(src: &Path, dst: &Path, merge: bool) -> Result<()> {
         match existing(dst)? {
             None => {}
             Some(found) if found.kind == Kind::Dir => return check_distinct(src, dst),
-            Some(_) => return Err(mismatch(dst, true)),
+            Some(_) => return Err(mismatch(src, dst, true)),
         }
     }
-    Ok(std::fs::create_dir(dst)?)
+    std::fs::create_dir(dst).map_err(at(dst))
 }
 
 /// Whether a stopping point is copied as an empty directory, rather than as
@@ -313,9 +298,9 @@ fn merge_leaf(
             if entry.stops(bounds) && stopped_as_dir(entry) {
                 return Snapshot::take(src, entry, bounds)?.apply(dst);
             }
-            return Err(mismatch(dst, false));
+            return Err(mismatch(src, dst, false));
         }
-        Some(_) if entry.kind == Kind::Dir => return Err(mismatch(dst, true)),
+        Some(_) if entry.kind == Kind::Dir => return Err(mismatch(src, dst, true)),
         Some(found) => remove_root(dst, &found)?,
     }
     copy_leaf(src, dst, entry, bounds, links)
@@ -346,10 +331,10 @@ fn copy_leaf(
         }),
         // Only a walk that follows links reaches a link it doesn't stop at,
         // and only when it leads nowhere
-        Kind::Symlink => Err(Error::new(
+        Kind::Symlink => Err(at(src)(Error::new(
             ErrorKind::NotFound,
-            format!("{}: dangling symbolic link", src.display()),
-        )),
+            "dangling symbolic link",
+        ))),
         #[cfg(unix)]
         Kind::Dir => Err(unsupported(src)),
         #[cfg(windows)]
@@ -371,7 +356,7 @@ fn copy_linkable(
     if nlink > 1
         && let Some(first) = links.get(&id)
     {
-        return Ok(std::fs::hard_link(first, dst)?);
+        return std::fs::hard_link(first, dst).map_err(at2(first, dst));
     }
     let snapshot = Snapshot::take(src, entry, bounds)?;
     make(&snapshot)?;
@@ -386,9 +371,12 @@ fn copy_linkable(
 #[cfg(unix)]
 fn copy_stopped(src: &Path, dst: &Path, entry: &Entry) -> Result<()> {
     match entry.kind {
-        Kind::Symlink => Ok(std::os::unix::fs::symlink(std::fs::read_link(src)?, dst)?),
+        Kind::Symlink => {
+            let target = std::fs::read_link(src).map_err(at(src))?;
+            std::os::unix::fs::symlink(target, dst).map_err(at2(src, dst))
+        }
         // The mount point, without what is mounted there, as `cp -x` does
-        _ => Ok(std::fs::create_dir(dst)?),
+        _ => std::fs::create_dir(dst).map_err(at(dst)),
     }
 }
 
@@ -417,13 +405,13 @@ fn copy_data(src: &Path, dst: &Path, bounds: Bounds) -> Result<()> {
     };
     #[cfg(not(target_os = "linux"))]
     let from = open(0);
-    let from = Arc::new(from?);
+    let from = Arc::new(from.map_err(at(src))?);
     // A clone shares all its blocks, and fails if `dst` exists
     #[cfg(target_os = "macos")]
     {
         use std::os::{fd::AsRawFd, unix::ffi::OsStrExt};
 
-        let path = std::ffi::CString::new(dst.as_os_str().as_bytes())?;
+        let path = std::ffi::CString::new(dst.as_os_str().as_bytes()).map_err(at(dst))?;
         if unsafe { libc::fclonefileat(from.as_raw_fd(), libc::AT_FDCWD, path.as_ptr(), 0) } == 0 {
             return Ok(());
         }
@@ -435,15 +423,16 @@ fn copy_data(src: &Path, dst: &Path, bounds: Bounds) -> Result<()> {
             .create(true)
             .truncate(true)
             .mode(0o600)
-            .open(dst)?,
+            .open(dst)
+            .map_err(at(dst))?,
     );
-    super::copy::copy_file_blocking(&from, &to)
+    super::copy::copy_file_blocking(&from, &to).map_err(at2(src, dst))
 }
 
 /// Copies the file at `src` to `dst`, with its streams, EAs and attributes.
 #[cfg(windows)]
 fn copy_data(src: &Path, dst: &Path, _bounds: Bounds) -> Result<()> {
-    std::fs::copy(src, dst)?;
+    std::fs::copy(src, dst).map_err(at2(src, dst))?;
     Ok(())
 }
 
@@ -463,13 +452,13 @@ pub(super) fn copy(from: &Path, to: &Path, all: bool, bounds: Bounds, merge: boo
     let mut links = Links::new();
     let root = root_entry(from, bounds.follow)?;
     if !root.descends(bounds) {
-        return copy_leaf(from, to, &root, bounds, &mut links);
+        return copy_leaf(from, to, &root, bounds, &mut links).map_err(at2(from, to));
     }
     if !all {
         return Err(Direct::directory_requires_all_error());
     }
     let snapshot = Snapshot::take(from, &root, bounds)?;
-    make_dir(from, to, merge)?;
+    make_dir(from, to, merge).map_err(at2(from, to))?;
     let dir = WalkDir::open(from, bounds)?;
     walk(
         dir,
@@ -478,20 +467,16 @@ pub(super) fn copy(from: &Path, to: &Path, all: bool, bounds: Bounds, merge: boo
         (to.to_path_buf(), None),
         bounds,
         |dir, entry, (dst, _)| {
+            let src = dir.path().join(&entry.name);
+            let dst = dst.join(&entry.name);
             let copy = if merge { merge_leaf } else { copy_leaf };
-            copy(
-                &dir.path().join(&entry.name),
-                &dst.join(&entry.name),
-                entry,
-                bounds,
-                &mut links,
-            )
+            copy(&src, &dst, entry, bounds, &mut links).map_err(at2(&src, &dst))
         },
         |dir, entry, (dst, _)| {
             let src = dir.path().join(&entry.name);
             let snapshot = Snapshot::take(&src, entry, bounds)?;
             let dst = dst.join(&entry.name);
-            make_dir(&src, &dst, merge)?;
+            make_dir(&src, &dst, merge).map_err(at2(&src, &dst))?;
             Ok(Some((dst, Some(snapshot))))
         },
         // After the contents, so a read-only directory can still be filled
@@ -511,7 +496,7 @@ pub(super) fn merge_move(from: &Path, to: &Path, stop: Stop) -> Result<bool> {
     match existing(to)? {
         None => return Ok(false),
         Some(found) if found.kind == Kind::Dir => {}
-        Some(_) => return Err(mismatch(to, true)),
+        Some(_) => return Err(mismatch(from, to, true)),
     }
     check_distinct(from, to)?;
     if dir_id(from)?.volume != dir_id(to)?.volume {
@@ -530,19 +515,16 @@ pub(super) fn merge_move(from: &Path, to: &Path, stop: Stop) -> Result<bool> {
         (to.to_path_buf(), None),
         bounds,
         |dir, entry, (dst, _)| {
-            move_entry(
-                &dir.path().join(&entry.name),
-                &dst.join(&entry.name),
-                entry,
-                stop,
-            )
+            let src = dir.path().join(&entry.name);
+            let dst = dst.join(&entry.name);
+            move_entry(&src, &dst, entry, stop).map_err(at2(&src, &dst))
         },
         |dir, entry, (dst, _)| {
             let src = dir.path().join(&entry.name);
             let dst = dst.join(&entry.name);
             match existing(&dst)? {
                 None => {
-                    move_entry(&src, &dst, entry, stop)?;
+                    move_entry(&src, &dst, entry, stop).map_err(at2(&src, &dst))?;
                     Ok(None)
                 }
                 // Before renaming entries out changes its times
@@ -550,7 +532,7 @@ pub(super) fn merge_move(from: &Path, to: &Path, stop: Stop) -> Result<bool> {
                     let snapshot = Snapshot::take(&src, entry, bounds)?;
                     Ok(Some((dst, Some(snapshot))))
                 }
-                Some(_) => Err(mismatch(&dst, true)),
+                Some(_) => Err(mismatch(&src, &dst, true)),
             }
         },
         |parent, entry, (dst, snapshot)| {
@@ -572,10 +554,10 @@ fn move_entry(src: &Path, dst: &Path, entry: &Entry, stop: Stop) -> Result<()> {
     let found = existing(dst)?;
     if let Some(found) = &found {
         if found.kind == Kind::Dir {
-            return Err(mismatch(dst, false));
+            return Err(mismatch(src, dst, false));
         }
         if entry.kind == Kind::Dir {
-            return Err(mismatch(dst, true));
+            return Err(mismatch(src, dst, true));
         }
         // Windows renames over neither a directory link nor a read-only file
         #[cfg(windows)]
@@ -591,7 +573,7 @@ fn move_entry(src: &Path, dst: &Path, entry: &Entry, stop: Stop) -> Result<()> {
             copy(src, dst, true, Bounds::remove(stop), false)?;
             remove(src, stop)
         }
-        result => Ok(result?),
+        result => result.map_err(at2(src, dst)),
     }
 }
 
@@ -606,19 +588,16 @@ pub(super) fn check_removable(path: &Path, stop: Stop) -> Result<()> {
         }
         // A Windows junction or volume mount point is removed like a link
         if cfg!(unix) && entry.level == Some(Resolve::Mount) {
-            return Err(Error::new(
+            return Err(at(path)(Error::new(
                 ErrorKind::ResourceBusy,
-                format!("{}: is a mount point", path.display()),
-            ));
+                "is a mount point",
+            )));
         }
-        if std::fs::read_dir(path)?.next().is_some() {
-            return Err(Error::new(
+        if std::fs::read_dir(path).map_err(at(path))?.next().is_some() {
+            return Err(at(path)(Error::new(
                 ErrorKind::DirectoryNotEmpty,
-                format!(
-                    "{}: can't remove a non-empty directory that `stop` stops at",
-                    path.display()
-                ),
-            ));
+                "can't remove a non-empty directory that `stop` stops at",
+            )));
         }
         Ok(())
     };
@@ -655,7 +634,7 @@ mod unix {
         unistd::{UnlinkatFlags, unlinkat},
     };
 
-    use super::{Bounds, Entry, Kind};
+    use super::{Bounds, Entry, Kind, at};
     use crate::{
         direct::native::mount,
         error::{Error, Result},
@@ -722,7 +701,7 @@ mod unix {
     /// Classifies `path`, following it with `follow` unless it is a dangling
     /// link.
     pub(super) fn root_entry(path: &Path, follow: bool) -> Result<Entry> {
-        let mut stat = nix::sys::stat::lstat(path)?;
+        let mut stat = nix::sys::stat::lstat(path).map_err(at(path))?;
         let mut followed = false;
         if follow
             && kind(&stat) == Kind::Symlink
@@ -740,7 +719,7 @@ mod unix {
                 } else {
                     parent
                 };
-                Some(dev_ino(&nix::sys::stat::stat(parent)?).0)
+                Some(dev_ino(&nix::sys::stat::stat(parent).map_err(at(parent))?).0)
             }
             None => None,
         };
@@ -751,7 +730,8 @@ mod unix {
             &stat,
             parent_dev,
             followed,
-        )?;
+        )
+        .map_err(at(path))?;
         if parent_dev.is_none() && entry.kind == Kind::Dir {
             entry.level = Some(Resolve::Mount);
         }
@@ -761,10 +741,11 @@ mod unix {
     /// Identifies the file `entry`, at `path`, and counts its links.
     pub(super) fn file_links(path: &Path, _entry: &Entry, bounds: Bounds) -> Result<(FileId, u64)> {
         let stat = if bounds.follow {
-            nix::sys::stat::stat(path)?
+            nix::sys::stat::stat(path)
         } else {
-            nix::sys::stat::lstat(path)?
-        };
+            nix::sys::stat::lstat(path)
+        }
+        .map_err(at(path))?;
         let (volume, index) = dev_ino(&stat);
         // `nlink_t` is narrower on some targets
         #[allow(clippy::unnecessary_cast)]
@@ -773,7 +754,7 @@ mod unix {
 
     /// Identifies the directory at `path`, following links to it.
     pub(super) fn dir_id(path: &Path) -> Result<FileId> {
-        let (volume, index) = dev_ino(&nix::sys::stat::stat(path)?);
+        let (volume, index) = dev_ino(&nix::sys::stat::stat(path).map_err(at(path))?);
         Ok(FileId { volume, index })
     }
 
@@ -784,21 +765,17 @@ mod unix {
         let private = Mode::S_IRUSR | Mode::S_IWUSR;
         let format = stat.st_mode & libc::S_IFMT;
         match format {
-            libc::S_IFIFO => nix::unistd::mkfifo(dst, private)?,
+            libc::S_IFIFO => nix::unistd::mkfifo(dst, private).map_err(at(dst))?,
             libc::S_IFCHR | libc::S_IFBLK => {
                 let kind = SFlag::from_bits_truncate(format);
                 mknod(dst, kind, private, stat.st_rdev).map_err(|errno| {
-                    Error::from_raw_os_error_with_message(
+                    at(dst)(Error::from_raw_os_error_with_message(
                         errno as i32,
-                        format!(
-                            "{}: can't make a device node: {}",
-                            dst.display(),
-                            errno.desc()
-                        ),
-                    )
+                        format!("can't make a device node: {}", errno.desc()),
+                    ))
                 })?;
             }
-            libc::S_IFSOCK => make_socket(dst)?,
+            libc::S_IFSOCK => make_socket(dst).map_err(at(dst))?,
             _ => return Err(super::unsupported(src)),
         }
         Ok(())
@@ -895,10 +872,11 @@ mod unix {
 
     pub(super) fn remove_root(path: &Path, entry: &Entry) -> Result<()> {
         if entry.dir {
-            Ok(std::fs::remove_dir(path)?)
+            std::fs::remove_dir(path)
         } else {
-            Ok(std::fs::remove_file(path)?)
+            std::fs::remove_file(path)
         }
+        .map_err(at(path))
     }
 
     /// A directory open for walking, by descriptor, so no component of its
@@ -922,7 +900,7 @@ mod unix {
 
     impl WalkDir {
         fn new(fd: OwnedFd, path: PathBuf, follow: bool) -> Result<Self> {
-            let (dev, ino) = dev_ino(&fstat(&fd)?);
+            let (dev, ino) = dev_ino(&fstat(&fd).map_err(at(&path))?);
             Ok(Self {
                 fd,
                 path,
@@ -936,18 +914,20 @@ mod unix {
         }
 
         pub(super) fn open(path: &Path, bounds: Bounds) -> Result<Self> {
-            let fd = open(path, dir_flags(bounds.follow), Mode::empty())?;
+            let fd = open(path, dir_flags(bounds.follow), Mode::empty()).map_err(at(path))?;
             Self::new(fd, path.to_path_buf(), bounds.follow)
         }
 
         pub(super) fn open_child(&self, entry: &Entry, _bounds: Bounds) -> Result<Self> {
+            let path = self.path.join(&entry.name);
             let fd = openat(
                 &self.fd,
                 entry.name.as_os_str(),
                 dir_flags(self.follow),
                 Mode::empty(),
-            )?;
-            Self::new(fd, self.path.join(&entry.name), self.follow)
+            )
+            .map_err(at(&path))?;
+            Self::new(fd, path, self.follow)
         }
 
         pub(super) fn path(&self) -> &Path {
@@ -959,6 +939,10 @@ mod unix {
         }
 
         pub(super) fn entries(&mut self) -> Result<Vec<Entry>> {
+            self.list().map_err(at(&self.path))
+        }
+
+        fn list(&mut self) -> Result<Vec<Entry>> {
             // A fresh open file description, so listing doesn't move the
             // offset of the one `self.fd` shares with nothing else. Listing
             // through it leaves the access time alone where Linux allows,
@@ -988,7 +972,7 @@ mod unix {
                     Ok(stat) => stat,
                     // Removed since it was listed
                     Err(nix::errno::Errno::ENOENT) => continue,
-                    Err(err) => return Err(err.into()),
+                    Err(err) => return Err(at(&self.path.join(&name))(err)),
                 };
                 let mut followed = false;
                 if self.follow && kind(&stat) == Kind::Symlink {
@@ -999,18 +983,21 @@ mod unix {
                         }
                         // Dangling, or a loop of links
                         Err(nix::errno::Errno::ENOENT | nix::errno::Errno::ELOOP) => {}
-                        Err(err) => return Err(err.into()),
+                        Err(err) => return Err(at(&self.path.join(&name))(err)),
                     }
                 }
                 let path = self.path.join(&name);
-                entries.push(classify(
-                    Some(self.fd.as_fd()),
-                    name,
-                    &path,
-                    &stat,
-                    Some(self.dev),
-                    followed,
-                )?);
+                entries.push(
+                    classify(
+                        Some(self.fd.as_fd()),
+                        name,
+                        &path,
+                        &stat,
+                        Some(self.dev),
+                        followed,
+                    )
+                    .map_err(at(&path))?,
+                );
             }
             Ok(entries)
         }
@@ -1021,7 +1008,8 @@ mod unix {
             } else {
                 UnlinkatFlags::NoRemoveDir
             };
-            unlinkat(&self.fd, entry.name.as_os_str(), flag).map_err(Error::from)
+            unlinkat(&self.fd, entry.name.as_os_str(), flag)
+                .map_err(at(&self.path.join(&entry.name)))
         }
     }
 }
@@ -1038,7 +1026,7 @@ mod windows {
         FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_READONLY,
     };
 
-    use super::{Bounds, Entry, Kind};
+    use super::{Bounds, Entry, Kind, at};
     use crate::{
         direct::{
             Direct,
@@ -1113,10 +1101,10 @@ mod windows {
     /// Classifies `path`, following it with `follow` unless it is a dangling
     /// link.
     pub(super) fn root_entry(path: &Path, follow: bool) -> Result<Entry> {
-        let (attrs, tag) = Direct::probe_entry(path)?;
+        let (attrs, tag) = Direct::probe_entry(path).map_err(at(path))?;
         let entry = classify(path.as_os_str().to_owned(), attrs, tag);
         if follow {
-            follow_link(path, entry)
+            follow_link(path, entry).map_err(at(path))
         } else {
             Ok(entry)
         }
@@ -1136,7 +1124,7 @@ mod windows {
     }
 
     pub(super) fn remove_root(path: &Path, entry: &Entry) -> Result<()> {
-        remove_path(path, entry)
+        remove_path(path, entry).map_err(at(path))
     }
 
     /// Identifies the file `entry`, at `path`, and counts its links.
@@ -1146,12 +1134,13 @@ mod windows {
         };
 
         let file =
-            Direct::open_for_metadata(entry.target.as_deref().unwrap_or(path), Resolve::Link)?;
+            Direct::open_for_metadata(entry.target.as_deref().unwrap_or(path), Resolve::Link)
+                .map_err(at(path))?;
         let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
         // SAFETY: the handle is open, and `info` is a writable output buffer
         // of the right size
         if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut info) } == 0 {
-            return Err(Error::last_os_error());
+            return Err(at(path)(Error::last_os_error()));
         }
         let id = FileId {
             volume: u64::from(info.dwVolumeSerialNumber),
@@ -1162,8 +1151,8 @@ mod windows {
 
     /// Identifies the directory at `path`, following links to it.
     pub(super) fn dir_id(path: &Path) -> Result<FileId> {
-        let handle = win_dir::open_dir(path, false, true)?;
-        crate::direct::File::handle_id(handle.as_handle())
+        let handle = win_dir::open_dir(path, false, true).map_err(at(path))?;
+        crate::direct::File::handle_id(handle.as_handle()).map_err(at(path))
     }
 
     /// Copies a stopping point as itself: a link or mount point as a reparse
@@ -1176,7 +1165,7 @@ mod windows {
             Some(Resolve::Link | Resolve::Mount) => {
                 Direct::copy_reparse_point_sync(src, dst, entry.dir)
             }
-            _ => Ok(std::fs::create_dir(dst)?),
+            _ => std::fs::create_dir(dst).map_err(at(dst)),
         }
     }
 
@@ -1193,6 +1182,10 @@ mod windows {
 
     impl WalkDir {
         pub(super) fn open(path: &Path, bounds: Bounds) -> Result<Self> {
+            Self::open_at(path, bounds).map_err(at(path))
+        }
+
+        fn open_at(path: &Path, bounds: Bounds) -> Result<Self> {
             let handle = win_dir::open_dir(path, true, false)?;
             let handle: OwnedHandle = match Direct::reparse_tag(handle.as_handle())? {
                 None => handle,
@@ -1201,10 +1194,7 @@ mod windows {
                     win_dir::open_dir(path, false, false)?
                 }
                 Some(_) => {
-                    return Err(Error::new(
-                        ErrorKind::Other,
-                        format!("{}: changed while being walked", path.display()),
-                    ));
+                    return Err(Error::new(ErrorKind::Other, "changed while being walked"));
                 }
             };
             let id = crate::direct::File::handle_id(handle.as_handle())?;
@@ -1230,10 +1220,11 @@ mod windows {
 
         pub(super) fn entries(&mut self) -> Result<Vec<Entry>> {
             let mut entries = Vec::new();
-            while let Some(raw) = self.iter.next_entry()? {
+            while let Some(raw) = self.iter.next_entry().map_err(at(&self.path))? {
                 let mut entry = classify(raw.name, raw.attrs, raw.tag);
                 if self.follow {
-                    entry = follow_link(&self.path.join(&entry.name), entry)?;
+                    let path = self.path.join(&entry.name);
+                    entry = follow_link(&path, entry).map_err(at(&path))?;
                 }
                 entries.push(entry);
             }
@@ -1241,7 +1232,8 @@ mod windows {
         }
 
         pub(super) fn remove(&self, entry: &Entry) -> Result<()> {
-            remove_path(&self.path.join(&entry.name), entry)
+            let path = self.path.join(&entry.name);
+            remove_path(&path, entry).map_err(at(&path))
         }
     }
 }

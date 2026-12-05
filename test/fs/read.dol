@@ -213,6 +213,9 @@ def missing_file_yields_sys_error()
   let err = assert_throws $sys.NotFoundError do
     missing.read_str()
   assert_type $sys.Error $err
+  assert_eq $err.paths.len 1
+  let path = err.paths[0]
+  assert_eq $path.name missing.txt
   let code = err.code
   assert_type $sys.ErrorCode $code
   if is_windows

@@ -221,9 +221,13 @@ def copy_merge_kind_mismatch_raises()
   create_dir (Path "src" / "sub") all: true
   create_dir dst
   (Path "dst" / "sub").write "file"
-  assert_throws $sys.NotADirectoryError do
+  let err = assert_throws $sys.NotADirectoryError do
     copy src dst all: true merge: true
   assert_eq ((Path "dst" / "sub").read_str()) "file"
+  # The error names the entries, not the arguments
+  let from to = err.paths
+  assert_eq $from.parent.name src
+  assert_eq $to.parent.name dst
 
   create_dir other
   (Path "other" / "file").write "file"

@@ -190,14 +190,22 @@ async fn copy_tree(
             continue;
         }
         let target = join(to, &relative);
+        let at = |names: &[String]| path::PathBuf::from_unix(opfs::key(names));
         if file_type == FileType::Dir {
             // A merge enters a directory, but never replaces a file with one
             if let Ok(Entry::File(_)) = opfs::entry(&target).await {
-                return Err(Error::new(ErrorKind::NotADirectory, "not a directory"));
+                return Err(
+                    Error::new(ErrorKind::NotADirectory, "not a directory").with_path(at(&target))
+                );
             }
-            opfs::dir(&target, true).await?;
+            opfs::dir(&target, true)
+                .await
+                .map_err(|error| error.with_path(at(&target)))?;
         } else {
-            copy_file(&join(from, &relative), &target).await?;
+            let source = join(from, &relative);
+            copy_file(&source, &target)
+                .await
+                .map_err(|error| error.with_paths(at(&source), at(&target)))?;
         }
     }
     Ok(())

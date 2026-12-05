@@ -102,6 +102,7 @@ mod unix {
     };
 
     use super::{kept, source};
+    use crate::direct::native::at;
     use crate::{
         direct::native::{
             Direct,
@@ -127,7 +128,7 @@ mod unix {
             bounds: Bounds,
         ) -> Result<Self> {
             let (path, follow) = source(src, entry, bounds);
-            let stat = if follow { stat(path)? } else { lstat(path)? };
+            let stat = if follow { stat(path) } else { lstat(path) }.map_err(at(path))?;
             Ok(Self {
                 path: path.to_path_buf(),
                 follow,
@@ -145,6 +146,10 @@ mod unix {
         /// and the times. The owner comes first, since `chown` clears setuid
         /// and setgid bits and file capabilities.
         pub(in crate::direct::native) fn apply(&self, dst: &Path) -> Result<()> {
+            self.write(dst).map_err(at(dst))
+        }
+
+        fn write(&self, dst: &Path) -> Result<()> {
             let Self {
                 ref path,
                 follow,
@@ -282,6 +287,7 @@ mod windows {
     };
 
     use super::{kept, source};
+    use crate::direct::native::at;
     use crate::{
         direct::native::{
             Direct,
@@ -326,15 +332,18 @@ mod windows {
             bounds: Bounds,
         ) -> Result<Self> {
             let (path, _) = source(src, entry, bounds);
-            let metadata = std::fs::symlink_metadata(path)?;
+            let times = || -> std::io::Result<FileTimes> {
+                let metadata = std::fs::symlink_metadata(path)?;
+                Ok(FileTimes::new()
+                    .set_accessed(metadata.accessed()?)
+                    .set_modified(metadata.modified()?)
+                    .set_created(metadata.created()?))
+            };
             Ok(Self {
                 path: path.to_path_buf(),
                 kind: entry.kind,
                 attrs: entry.attrs,
-                times: FileTimes::new()
-                    .set_accessed(metadata.accessed()?)
-                    .set_modified(metadata.modified()?)
-                    .set_created(metadata.created()?),
+                times: times().map_err(at(path))?,
             })
         }
 
@@ -343,6 +352,10 @@ mod windows {
         /// descriptor are left for one. The descriptor comes last, since the
         /// DACL may take away the access the other steps need.
         pub(in crate::direct::native) fn apply(&self, dst: &Path) -> Result<()> {
+            self.write(dst).map_err(at(dst))
+        }
+
+        fn write(&self, dst: &Path) -> Result<()> {
             let src = self.path.as_path();
             if self.kind != Kind::File {
                 copy_eas(src, dst)?;

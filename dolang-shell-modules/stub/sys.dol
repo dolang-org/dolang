@@ -3,6 +3,10 @@
 
 @check strict
 
+import
+  fs:
+    - @Path
+
 # `Error` is raised for system and I/O failures.
 #
 # It can be subclassed for library-specific operational failures.
@@ -30,14 +34,26 @@ pub class Error: std.RuntimeError
   #   echo "$err"
   # ```
   #
-  # `str(err)` returns the underlying system error message and appends the native
-  # symbolic code in parentheses when it is known.
+  # `str(err)` returns the underlying system error message, after its
+  # [`paths`](sys.Error.paths) as in `src -> dst: message`, and appends the
+  # native symbolic code in parentheses when it is known.
+  #
+  # ```playground
+  # #> import sys:
+  # #>   - Error
+  # let error = Error "can't copy" paths: ("src", "dst")
+  # echo "$error"
+  # ```
   pub def (init)
     self
     # Error message.
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at: none, one, or the source and then the
+    # destination. A `Str` is a path of the current VFS context's type, as
+    # [`fs.Path`](fs.Path) makes.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -50,6 +66,17 @@ pub class Error: std.RuntimeError
   # where the error originated.
   #[getter]
   pub def code self -> (ErrorCode | nil)
+    ...
+
+  # The paths the error happened at: none, one, or the source and then the
+  # destination.
+  #
+  # An error from inside a recursive operation, such as
+  # [`fs.copy`](fs.copy) with `all: true`, names the entry it happened at
+  # rather than the operation's arguments. Each path keeps the syntax of the
+  # system it came from.
+  #[getter]
+  pub def paths self -> (?Path, ?Path)
     ...
 
 # Native system error code.
@@ -154,6 +181,8 @@ pub class AddrInUseError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -166,6 +195,8 @@ pub class AddrNotAvailableError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -180,6 +211,8 @@ pub class AlreadyExistsError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -192,6 +225,8 @@ pub class ArgumentListTooLongError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -204,6 +239,8 @@ pub class BrokenPipeError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -216,6 +253,8 @@ pub class ConnectionAbortedError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -228,6 +267,8 @@ pub class ConnectionRefusedError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -240,6 +281,8 @@ pub class ConnectionResetError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -252,6 +295,8 @@ pub class CrossesDevicesError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -264,6 +309,8 @@ pub class DeadlockError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -276,6 +323,8 @@ pub class DirectoryNotEmptyError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -288,6 +337,8 @@ pub class ExecutableFileBusyError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -300,6 +351,8 @@ pub class FileTooLargeError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -312,6 +365,8 @@ pub class HostUnreachableError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -324,6 +379,8 @@ pub class InterruptedError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -337,6 +394,8 @@ pub class InvalidDataError: Error std.DataError
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -349,6 +408,8 @@ pub class InvalidFilenameError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -362,6 +423,8 @@ pub class InvalidInputError: Error std.ValueError
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -374,6 +437,8 @@ pub class IsADirectoryError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -386,6 +451,8 @@ pub class NetworkDownError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -398,6 +465,8 @@ pub class NetworkUnreachableError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -410,6 +479,8 @@ pub class NotADirectoryError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -422,6 +493,8 @@ pub class NotConnectedError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -436,6 +509,8 @@ pub class NotFoundError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -448,6 +523,8 @@ pub class NotSeekableError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -460,6 +537,8 @@ pub class OutOfMemoryError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -473,6 +552,8 @@ pub class PermissionDeniedError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -485,6 +566,8 @@ pub class QuotaExceededError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -497,6 +580,8 @@ pub class ReadOnlyFilesystemError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -509,6 +594,8 @@ pub class ResourceBusyError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -521,6 +608,8 @@ pub class StaleNetworkFileHandleError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -533,6 +622,8 @@ pub class StorageFullError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -545,6 +636,8 @@ pub class TimedOutError: Error std.TimedOutError
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -557,6 +650,8 @@ pub class TooManyLinksError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -569,6 +664,8 @@ pub class UnexpectedEofError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -582,6 +679,8 @@ pub class UnsupportedError: Error std.UnsupportedError
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -594,6 +693,8 @@ pub class WouldBlockError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
 
@@ -606,5 +707,7 @@ pub class WriteZeroError: Error
     message @ Str
     # Underlying platform code.
     :code @ ErrorCode = ...
+    # Paths the error happened at.
+    :paths @ (?(Path | Str), ?(Path | Str)) = ...
   do
     ...
