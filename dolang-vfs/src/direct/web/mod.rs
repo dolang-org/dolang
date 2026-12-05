@@ -1327,6 +1327,7 @@ impl Direct {
         &self,
         _path: path::Path<'_>,
         _key: Option<&[u8]>,
+        _selinux_context: Option<&str>,
     ) -> Result<crate::Listener> {
         unsupported()
     }

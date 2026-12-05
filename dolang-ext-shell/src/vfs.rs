@@ -345,6 +345,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
     let elevate = builder.sym("elevate");
     let cd = builder.sym("cd");
     let env_sym = builder.sym("env");
+    let selinux_context = builder.sym("selinux_context");
 
     builder
         .module("vfs")
@@ -374,15 +375,25 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
             Ok(())
         })
         .function("listen_unix", async move |strand, args, out| {
-            unpack!(strand, args => path, ?block, ?key_sym: key);
+            unpack!(strand, args => path, ?block, ?key_sym: key, ?:selinux_context);
             let path = resolve_socket_path(strand, global, &path)?;
             let key = key
                 .map(|key| bytes_from_value(strand, &key, "key"))
                 .transpose()?;
+            let selinux_context = selinux_context
+                .filter(|context| !context.is_nil())
+                .map(|context| {
+                    let Some(context) = context.as_str(strand) else {
+                        return Err(Error::type_error(strand, "selinux_context: expected Str"));
+                    };
+                    Ok(strand.access(|x| context.as_str(x).to_owned()))
+                })
+                .transpose()?;
             let vfs = global.local.get(strand).vfs();
             let listener = Arc::new(error::io_result(
                 strand,
-                vfs.listen_unix(path.to_path(), key.as_deref()).await,
+                vfs.listen_unix(path.to_path(), key.as_deref(), selinux_context.as_deref())
+                    .await,
             )?);
             let annex = ListenerAnnex {
                 listener: listener.clone(),

@@ -192,3 +192,85 @@ impl Drop for LocalListener {
         }
     }
 }
+
+/// Binds a Unix listener at `path`, giving the socket `selinux_context`
+/// instead of the process's own SELinux context when one is given.
+///
+/// A socket's SELinux context is fixed when it is created, and it is what a
+/// peer's `connectto` is checked against; relabeling the bound file does not
+/// change it.
+#[cfg(all(unix, not(web)))]
+pub(crate) fn bind_unix(
+    path: &std::path::Path,
+    selinux_context: Option<&str>,
+) -> std::io::Result<std::os::unix::net::UnixListener> {
+    let Some(context) = selinux_context else {
+        return std::os::unix::net::UnixListener::bind(path);
+    };
+    #[cfg(target_os = "linux")]
+    {
+        let _sockcreate = SockCreate::set(context)?;
+        std::os::unix::net::UnixListener::bind(path)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (path, context);
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "SELinux socket contexts are only supported on Linux",
+        ))
+    }
+}
+
+/// The calling thread's SELinux context for new sockets, reset to the
+/// process's own context on drop. This is the interface libselinux's
+/// `setsockcreatecon` uses.
+#[cfg(target_os = "linux")]
+struct SockCreate;
+
+#[cfg(target_os = "linux")]
+impl SockCreate {
+    const ATTR: &str = "/proc/thread-self/attr/sockcreate";
+
+    fn set(context: &str) -> std::io::Result<Self> {
+        std::fs::write(Self::ATTR, context).map_err(|error| {
+            std::io::Error::new(
+                error.kind(),
+                format!("cannot set SELinux socket context {context:?}: {error}"),
+            )
+        })?;
+        Ok(Self)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for SockCreate {
+    fn drop(&mut self) {
+        // A context that begins with NUL resets it.
+        let _ = std::fs::write(Self::ATTR, b"\0");
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::{SockCreate, bind_unix};
+
+    /// Binds with the thread's own context, which policy always allows, and
+    /// checks that the thread creates sockets with its own context afterwards.
+    #[test]
+    fn bind_unix_resets_sockcreate() {
+        let selinux = std::fs::read_to_string("/sys/kernel/security/lsm")
+            .is_ok_and(|lsms| lsms.trim_end().split(',').any(|lsm| lsm == "selinux"));
+        if !selinux {
+            return;
+        }
+        let current = std::fs::read_to_string("/proc/thread-self/attr/current").unwrap();
+        let current = current.trim_end_matches(['\0', '\n']);
+        let dir = crate::test_temp::tempdir().unwrap();
+        let path = dir.path().join("socket");
+        bind_unix(&path, Some(current)).unwrap();
+        assert!(path.exists());
+        let sockcreate = std::fs::read(SockCreate::ATTR).unwrap();
+        assert!(sockcreate.iter().all(|&byte| byte == 0), "{sockcreate:?}");
+    }
+}

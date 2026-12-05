@@ -271,6 +271,8 @@ pub(crate) struct ListenUnixRequest {
     /// accepts on our behalf. As with [`UnixVfsRequest::key`], it goes unused
     /// when the peer hands back the listening socket instead.
     pub(crate) key: Option<Vec<u8>>,
+    /// SELinux context to create the socket with.
+    pub(crate) selinux_context: Option<String>,
 }
 
 impl fmt::Debug for ListenUnixRequest {
@@ -278,6 +280,7 @@ impl fmt::Debug for ListenUnixRequest {
         f.debug_struct("ListenUnixRequest")
             .field("path", &self.path)
             .field("key", &self.key.as_ref().map(|_| "<redacted>"))
+            .field("selinux_context", &self.selinux_context)
             .finish()
     }
 }

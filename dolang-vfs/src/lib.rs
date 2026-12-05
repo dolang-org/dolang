@@ -470,15 +470,21 @@ impl Vfs {
     /// can be launched with `--connect` and needs to report nothing back. The
     /// path is resolved in this VFS; an existing file there is an error. `key`
     /// is the pre-shared key the agent must prove, as for `unix_socket`.
+    ///
+    /// `selinux_context` is the SELinux context to create the socket with,
+    /// instead of the binding process's own. An agent's `connectto` is checked
+    /// against the socket's context, not its file's, so this is how an agent in
+    /// a confined domain, such as a container's, is allowed to connect.
     pub async fn listen_unix(
         &self,
         path: path::Path<'_>,
         key: Option<&[u8]>,
+        selinux_context: Option<&str>,
     ) -> error::Result<Listener> {
         match &self.inner {
-            VfsInner::Client(client) => client.listen_unix(path, key).await,
+            VfsInner::Client(client) => client.listen_unix(path, key, selinux_context).await,
             VfsInner::Direct(direct) => direct
-                .listen_unix(path, key)
+                .listen_unix(path, key, selinux_context)
                 .await
                 .map_err(|error| error.with_path(path)),
         }

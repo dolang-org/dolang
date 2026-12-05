@@ -1467,6 +1467,7 @@ impl Direct {
         &self,
         path: path::Path<'_>,
         key: Option<&[u8]>,
+        selinux_context: Option<&str>,
     ) -> Result<crate::Listener> {
         #[cfg(unix)]
         {
@@ -1475,7 +1476,9 @@ impl Direct {
                 .transpose()
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
             let path = path.to_native()?;
-            let listener = tokio::net::UnixListener::bind(&path)?;
+            let listener = crate::listener::bind_unix(&path, selinux_context)?;
+            listener.set_nonblocking(true)?;
+            let listener = tokio::net::UnixListener::from_std(listener)?;
             Ok(crate::Listener::local(
                 listener,
                 key,
@@ -1484,7 +1487,7 @@ impl Direct {
         }
         #[cfg(not(unix))]
         {
-            let _ = (path, key);
+            let _ = (path, key, selinux_context);
             Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "Unix VFS listeners are not supported by this direct backend",

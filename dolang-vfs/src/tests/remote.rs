@@ -2097,7 +2097,7 @@ async fn direct_listener_accepts_connecting_agent() {
     let host = Vfs::direct().unwrap();
     let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
     let listener = host
-        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY))
+        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY), None)
         .await
         .unwrap();
     assert!(listener.is_local());
@@ -2124,7 +2124,7 @@ async fn listener_survives_failed_handshake() {
     let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
     let listener = Vfs::direct()
         .unwrap()
-        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY))
+        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY), None)
         .await
         .unwrap();
 
@@ -2154,7 +2154,7 @@ async fn dropped_accept_leaves_listener_usable() {
     let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
     let listener = Vfs::direct()
         .unwrap()
-        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY))
+        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY), None)
         .await
         .unwrap();
 
@@ -2177,7 +2177,7 @@ async fn close_wakes_pending_accept() {
     let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
     let listener = Vfs::direct()
         .unwrap()
-        .listen_unix(socket_path.to_path(), None)
+        .listen_unix(socket_path.to_path(), None, None)
         .await
         .unwrap();
 
@@ -2203,7 +2203,7 @@ async fn native_session_hands_back_listening_socket() {
 
     let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
     let listener = outer
-        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY))
+        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY), None)
         .await
         .unwrap();
     assert!(listener.is_local());
@@ -2233,7 +2233,7 @@ async fn native_session_close_unlinks_remotely() {
 
     let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
     let listener = outer
-        .listen_unix(socket_path.to_path(), None)
+        .listen_unix(socket_path.to_path(), None, None)
         .await
         .unwrap();
     assert!(socket.exists());
@@ -2251,7 +2251,7 @@ async fn opaque_session_relays_listener() {
 
     let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
     let listener = outer
-        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY))
+        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY), None)
         .await
         .unwrap();
     assert!(!listener.is_local());
@@ -2282,7 +2282,7 @@ async fn opaque_close_after_cancelled_accept_unlinks() {
 
     let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
     let listener = outer
-        .listen_unix(socket_path.to_path(), None)
+        .listen_unix(socket_path.to_path(), None, None)
         .await
         .unwrap();
     let waited =
