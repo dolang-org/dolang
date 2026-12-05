@@ -961,20 +961,28 @@ async fn copy_keeps_attributes_times_streams_and_links() {
     for (seconds, path) in (0..).zip(paths) {
         set_all_times(&src.join(path), seconds);
     }
-    let before: Vec<_> = paths
-        .iter()
-        .map(|path| kept_attrs_and_times(&src.join(path)))
-        .collect();
+    // Anything that lists a directory, such as a virus scanner looking at
+    // the new copy, moves its access time, so a directory's isn't compared
+    let compared = |root: &Path| -> Vec<_> {
+        paths
+            .iter()
+            .map(|path| {
+                let path = root.join(path);
+                let mut kept = kept_attrs_and_times(&path);
+                if path.is_dir() {
+                    kept.2 = std::time::SystemTime::UNIX_EPOCH;
+                }
+                kept
+            })
+            .collect()
+    };
+    let before = compared(&src);
 
     direct
         .copy(typed(&src), typed(&dst), true, None, false, false)
         .await
         .unwrap();
-    let after: Vec<_> = paths
-        .iter()
-        .map(|path| kept_attrs_and_times(&dst.join(path)))
-        .collect();
-    assert_eq!(before, after);
+    assert_eq!(before, compared(&dst));
     if with_streams {
         assert_eq!(std::fs::read(dst.join("sub:stream")).unwrap(), b"stream");
     }
