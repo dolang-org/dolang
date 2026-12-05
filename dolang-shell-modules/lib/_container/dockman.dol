@@ -569,6 +569,16 @@ def qualify_ref ref @ Str -> Str
 # explicitly reuses `Runtime.pull`, which redirects output and classifies
 # failures (`NoImageError`, `RegistryAuthError`, etc.) via known error
 # patterns.
+# The SELinux context to create an agent's socket with, or `nil` without
+# SELinux. SELinux checks a connection against the listening socket's context,
+# which is otherwise the binding process's own, and confined containers may not
+# connect to that.
+def agent_socket_context() -> (Str | nil)
+  let lsms = try (Path "/sys/kernel/security/lsm").read_str()
+  catch sys.Error: _ => return nil
+  let enabled = lsms.chomp().split(",")
+  if enabled.any(do |lsm| lsm == "selinux") => "system_u:system_r:container_t:s0"
+
 def ensure_image runtime@Runtime img@Str policy@PullPolicy
   match policy
     :ALWAYS: => let _ = runtime.pull $img
@@ -1048,7 +1058,8 @@ pub class Runtime
       # output, so capturing its stderr for classification (rather than the
       # pull chatter leaking to the real terminal) is safe.
       let lines @ Array[Str] = []
-      try listen_unix $socket :key do |listener|
+      let selinux_context = agent_socket_context()
+      try listen_unix $socket :key :selinux_context do |listener|
         socket.update_metadata mode: 0o666
         let connected = false
         let results = fork
@@ -1487,7 +1498,7 @@ pub class Builder
     # output. The launcher throwing when it exits unconnected is what ends a
     # wait that nothing would otherwise end.
     let handle @ strand.Stream[Value, Vfs, Value] = stream do
-      listen_unix $socket :key do |listener|
+      listen_unix $socket :key selinux_context: $agent_socket_context() do |listener|
         socket.update_metadata mode: 0o666
         let connected = false
         fork

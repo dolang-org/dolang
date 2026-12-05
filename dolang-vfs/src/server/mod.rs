@@ -2077,7 +2077,7 @@ impl Connection {
         #[cfg(unix)]
         if self.mode == SessionMode::Native && self.server.vfs.is_direct() {
             let path = req.path.to_native()?;
-            let listener = std::os::unix::net::UnixListener::bind(&path)?;
+            let listener = crate::listener::bind_unix(&path, req.selinux_context.as_deref())?;
             let owner = context.register(RetainedListener::Path(BoundPath {
                 path,
                 live: true.into(),
@@ -2091,7 +2091,11 @@ impl Connection {
         let listener = self
             .server
             .vfs
-            .listen_unix(Into::into(&req.path), req.key.as_deref())
+            .listen_unix(
+                Into::into(&req.path),
+                req.key.as_deref(),
+                req.selinux_context.as_deref(),
+            )
             .await?;
         Ok(ResponseKind::ListenUnix(OpenListenerHandle::Opaque(
             context.register(RetainedListener::Listener(listener)),

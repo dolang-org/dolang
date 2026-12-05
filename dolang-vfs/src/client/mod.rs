@@ -1487,13 +1487,19 @@ impl Client {
         }
     }
 
-    async fn listen_unix_vfs(&self, path: path::Path<'_>, key: Option<&[u8]>) -> Result<Listener> {
+    async fn listen_unix_vfs(
+        &self,
+        path: path::Path<'_>,
+        key: Option<&[u8]>,
+        selinux_context: Option<&str>,
+    ) -> Result<Listener> {
         // As with `unix_vfs`, the key travels because the peer may have to
         // accept on our behalf; when it hands back the socket instead, the
         // handshake runs here and its copy goes unused.
         let request = ListenUnixRequest {
             path: path.into(),
             key: key.map(<[u8]>::to_vec),
+            selinux_context: selinux_context.map(str::to_owned),
         };
         match self.request(RequestKind::ListenUnix(request)).await? {
             ResponseKind::ListenUnix(OpenListenerHandle::Native { owner, socket }) => {
@@ -2834,8 +2840,13 @@ impl Client {
         self.windows_admin_vfs(cwd, env, elevate).await
     }
 
-    pub async fn listen_unix(&self, path: path::Path<'_>, key: Option<&[u8]>) -> Result<Listener> {
-        self.listen_unix_vfs(path, key).await
+    pub async fn listen_unix(
+        &self,
+        path: path::Path<'_>,
+        key: Option<&[u8]>,
+        selinux_context: Option<&str>,
+    ) -> Result<Listener> {
+        self.listen_unix_vfs(path, key, selinux_context).await
     }
 
     pub async fn pipe(&self, buf_size: Option<usize>) -> Result<(PipeSend, PipeRecv)> {

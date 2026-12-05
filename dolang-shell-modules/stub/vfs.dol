@@ -204,6 +204,9 @@ pub class Listener
   # Pre-shared key the agent must prove; see
   # [`connect_unix`](vfs.connect_unix).
   :key @ (Str | Bin) = ...
+  # SELinux context to create the socket with, instead of the process's own.
+  # Linux only.
+  :selinux_context @ (Str | nil) = ...
 do -> R
 
 # Binds a Unix socket for a VFS agent to connect to, and returns the listener.
@@ -246,6 +249,14 @@ do -> R
   # Pre-shared key the agent must prove; see
   # [`connect_unix`](vfs.connect_unix).
   :key @ (Str | Bin) = ...
+  # SELinux context to create the socket with, instead of the process's own.
+  # Linux only.
+  #
+  # SELinux checks an agent's connection against the socket's context, not the
+  # socket file's, so relabeling the file cannot let a confined agent connect.
+  # For an agent in a container, `system_u:system_r:container_t:s0` admits
+  # every container.
+  :selinux_context @ (Str | nil) = ...
 do -> Listener
 
 pub def listen_unix ...args @ Value -> Value
