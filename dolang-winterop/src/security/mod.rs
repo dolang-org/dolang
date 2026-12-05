@@ -15,4 +15,4 @@ pub use sec_desc::{
 pub use sid::{Sid, SidError, SidIdentifierAuthority, SidRevision, WellKnownSid};
 #[cfg(any(windows, docsrs))]
 #[cfg_attr(docsrs, doc(cfg(windows)))]
-pub use win32_security::with_security_privilege;
+pub use win32_security::{with_restore_privilege, with_security_privilege};

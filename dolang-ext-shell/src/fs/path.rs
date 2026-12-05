@@ -373,6 +373,7 @@ macro_rules! impl_concrete_path {
                 let ignore = builder.sym("ignore");
                 let stop = builder.sym("stop");
                 let follow = builder.sym("follow");
+                let merge = builder.sym("merge");
                 let max_depth = builder.sym("max_depth");
                 let resolve = builder.sym("resolve");
                 let replace = builder.sym("replace");
@@ -667,7 +668,7 @@ macro_rules! impl_concrete_path {
                         super::sync_file(strand, annex.global, annex.as_path(), data).await
                     })
                     .method("copy", async move |this, strand, args, _out| {
-                        unpack!(strand, args => to, ?:all, ?:stop, ?:follow);
+                        unpack!(strand, args => to, ?:all, ?:stop, ?:follow, ?:merge);
                         let all = match all {
                             Some(v) => v
                                 .as_bool(strand)
@@ -678,16 +679,15 @@ macro_rules! impl_concrete_path {
                         let annex = this.annex();
                         let stop = super::stop_or_false(strand, annex.global, stop)?;
                         let follow = super::flag(strand, follow, "follow")?;
-                        super::copy(
-                            strand,
-                            annex.global,
-                            annex.as_path(),
-                            to.to_path(),
+                        let merge = super::flag(strand, merge, "merge")?;
+                        let options = super::CopyOptions {
                             all,
                             stop,
                             follow,
-                        )
-                        .await
+                            merge,
+                        };
+                        super::copy(strand, annex.global, annex.as_path(), to.to_path(), options)
+                            .await
                     })
                     .method("rename", async move |this, strand, args, _out| {
                         unpack!(strand, args => to, ?:replace);
@@ -701,7 +701,7 @@ macro_rules! impl_concrete_path {
                             .await
                     })
                     .method("move", async move |this, strand, args, _out| {
-                        unpack!(strand, args => to, ?:all, ?:stop);
+                        unpack!(strand, args => to, ?:all, ?:stop, ?:merge);
                         let all = match all {
                             Some(v) => v
                                 .as_bool(strand)
@@ -711,8 +711,17 @@ macro_rules! impl_concrete_path {
                         let to = path_from_value(strand, &to)?;
                         let annex = this.annex();
                         let stop = super::stop_sym(strand, annex.global, stop)?;
-                        super::move_(strand, annex.global, annex.as_path(), to.to_path(), all, stop)
-                            .await
+                        let merge = super::flag(strand, merge, "merge")?;
+                        super::move_(
+                            strand,
+                            annex.global,
+                            annex.as_path(),
+                            to.to_path(),
+                            all,
+                            stop,
+                            merge,
+                        )
+                        .await
                     })
                     .method("hard_link", async move |this, strand, args, _out| {
                         unpack!(strand, args => to);

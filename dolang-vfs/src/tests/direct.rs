@@ -1326,7 +1326,7 @@ async fn direct_remove_all_stops_at_symlink() {
     for stop in [Stop::Mount, Stop::Cross] {
         let copy = dir.path().join("copy");
         direct
-            .copy(typed(&tree), typed(&copy), true, None, false)
+            .copy(typed(&tree), typed(&copy), true, None, false, false)
             .await
             .unwrap();
         direct
@@ -1382,7 +1382,7 @@ async fn direct_copy_follow_follows_links() {
     let copy = dir.path().join("copy");
 
     direct
-        .copy(typed(&tree), typed(&copy), true, None, true)
+        .copy(typed(&tree), typed(&copy), true, None, true, false)
         .await
         .unwrap();
     for path in ["link", "file_link"] {
@@ -1407,6 +1407,7 @@ async fn direct_copy_follow_follows_links() {
             true,
             None,
             true,
+            false,
         )
         .await
         .unwrap();
@@ -1426,6 +1427,7 @@ async fn direct_copy_follow_follows_links() {
             true,
             None,
             true,
+            false,
         )
         .await
         .unwrap_err();
@@ -1637,7 +1639,14 @@ async fn direct_follow_stops_at_mounts_links_lead_to() {
     std::fs::remove_dir_all(tree.join("nested")).unwrap();
     let copy = dir.path().join("copy");
     direct
-        .copy(typed(&tree), typed(&copy), true, Some(Stop::Mount), true)
+        .copy(
+            typed(&tree),
+            typed(&copy),
+            true,
+            Some(Stop::Mount),
+            true,
+            false,
+        )
         .await
         .unwrap();
     assert!(copy.join("link/keep.txt").exists());
@@ -1654,7 +1663,14 @@ async fn direct_copy_all_keeps_links_as_links() {
     let copy = dir.path().join("copy");
 
     direct
-        .copy(typed(&tree), typed(&copy), true, Some(Stop::Cross), false)
+        .copy(
+            typed(&tree),
+            typed(&copy),
+            true,
+            Some(Stop::Cross),
+            false,
+            false,
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -1683,7 +1699,7 @@ async fn direct_copy_symlink_preserves_link() {
         .await
         .unwrap();
     direct
-        .copy(typed(&link), typed(&copied), false, None, false)
+        .copy(typed(&link), typed(&copied), false, None, false, false)
         .await
         .unwrap();
 
@@ -2094,7 +2110,7 @@ async fn direct_copy_move_and_glob() {
         .unwrap();
 
     direct
-        .copy(typed(&src), typed(&copied), true, None, false)
+        .copy(typed(&src), typed(&copied), true, None, false, false)
         .await
         .unwrap();
     assert_eq!(
@@ -2105,7 +2121,7 @@ async fn direct_copy_move_and_glob() {
     );
 
     direct
-        .move_(typed(&copied), typed(&moved), true, Stop::Cross)
+        .move_(typed(&copied), typed(&moved), true, Stop::Cross, false)
         .await
         .unwrap();
     assert!(!copied.exists());

@@ -381,6 +381,7 @@ pub(crate) struct CopyRequest {
     pub(crate) all: bool,
     pub(crate) stop: Option<Stop>,
     pub(crate) follow: bool,
+    pub(crate) merge: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -396,6 +397,7 @@ pub(crate) struct MoveRequest {
     pub(crate) to: path::PathBuf,
     pub(crate) all: bool,
     pub(crate) stop: Stop,
+    pub(crate) merge: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug)]

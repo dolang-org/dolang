@@ -63,6 +63,7 @@ mod foreign;
 mod lock;
 #[cfg(unix)]
 mod mount;
+mod preserve;
 #[cfg(unix)]
 mod security;
 #[cfg(unix)]
@@ -1313,10 +1314,19 @@ impl OpenOptions {
 }
 
 impl Direct {
-    async fn move_local(from: &Path, to: &Path, all: bool, stop: Stop) -> Result<()> {
+    async fn move_local(from: &Path, to: &Path, all: bool, stop: Stop, merge: bool) -> Result<()> {
         let metadata = fs::symlink_metadata(from).await?;
         if metadata.is_dir() && !all {
             return Err(Self::directory_requires_all_error());
+        }
+        if merge && metadata.is_dir() {
+            let (from, to) = (from.to_path_buf(), to.to_path_buf());
+            let merged = tokio::task::spawn_blocking(move || walk::merge_move(&from, &to, stop))
+                .await
+                .map_err(Error::other)??;
+            if merged {
+                return Ok(());
+            }
         }
 
         match fs::rename(from, to).await {
@@ -1325,7 +1335,7 @@ impl Direct {
                 let (from, to) = (from.to_path_buf(), to.to_path_buf());
                 tokio::task::spawn_blocking(move || {
                     walk::check_removable(&from, stop)?;
-                    walk::copy(&from, &to, all, walk::Bounds::remove(stop))?;
+                    walk::copy(&from, &to, all, walk::Bounds::remove(stop), false)?;
                     walk::remove(&from, stop)
                 })
                 .await
@@ -1839,10 +1849,11 @@ impl Direct {
         all: bool,
         stop: Option<Stop>,
         follow: bool,
+        merge: bool,
     ) -> Result<()> {
         let (from, to) = (from.to_native()?, to.to_native()?);
         let bounds = walk::Bounds { stop, follow };
-        tokio::task::spawn_blocking(move || walk::copy(&from, &to, all, bounds))
+        tokio::task::spawn_blocking(move || walk::copy(&from, &to, all, bounds, merge))
             .await
             .map_err(Error::other)?
     }
@@ -1862,8 +1873,9 @@ impl Direct {
         to: path::Path<'_>,
         all: bool,
         stop: Stop,
+        merge: bool,
     ) -> Result<()> {
-        Self::move_local(&from.to_native()?, &to.to_native()?, all, stop).await
+        Self::move_local(&from.to_native()?, &to.to_native()?, all, stop, merge).await
     }
 
     pub(crate) async fn symlink(

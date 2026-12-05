@@ -1,4 +1,4 @@
-import
+import sys
   testlib.vfs:
     - vfs
   test:
@@ -11,8 +11,12 @@ import
     - open
     - copy
     - create_dir
+    - hard_link
     - symlink
+    - symlink_dir
     - Path
+  time:
+    - DateTime
 
 #[test]
 #[vfs]
@@ -127,3 +131,128 @@ def copy_to_non_existent_directory_fails()
 
   assert_throws $RuntimeError do
     copy $src $dst
+
+#[test]
+#[vfs]
+def copy_keeps_modified_times()
+  let src = Path "src"
+  let nested = (src / "nested")
+  let file = (nested / "file.txt")
+  create_dir $nested all: true
+  file.write "content"
+  # Children first: writing to a directory moves its own time
+  file.update_metadata modified: $DateTime.from_unix(1000)
+  nested.update_metadata modified: $DateTime.from_unix(2000)
+  src.update_metadata modified: $DateTime.from_unix(3000)
+
+  let dst = Path "dst"
+  copy $src $dst all: true
+
+  let copied_nested = (dst / "nested")
+  let copied_file = (copied_nested / "file.txt")
+  assert_eq $copied_file.metadata().modified.unix_secs 1000.0
+  assert_eq $copied_nested.metadata().modified.unix_secs 2000.0
+  assert_eq $dst.metadata().modified.unix_secs 3000.0
+
+#[test]
+#[vfs]
+def copy_into_existing_directory_needs_merge()
+  create_dir src
+  create_dir dst
+
+  assert_throws $sys.AlreadyExistsError do
+    copy src dst all: true
+
+#[test]
+#[vfs]
+def copy_merge_into_empty_directory()
+  let src = Path "src"
+  create_dir (src / "nested") all: true
+  (src / "nested" / "file.txt").write "content"
+  src.update_metadata modified: $DateTime.from_unix(3000)
+  let dst = Path "dst"
+  create_dir $dst
+
+  copy $src $dst all: true merge: true
+
+  assert_eq ((dst / "nested" / "file.txt").read_str()) "content"
+  let nested_dst = (dst / "src")
+  assert_eq $nested_dst.exists() false
+  assert_eq $dst.metadata().modified.unix_secs 3000.0
+
+#[test]
+#[vfs]
+def copy_merge_into_populated_tree()
+  let src = Path "src"
+  create_dir (src / "kept") all: true
+  create_dir (src / "new") all: true
+  (src / "kept" / "file.txt").write "new"
+  (src / "new" / "file.txt").write "added"
+  let dst = Path "dst"
+  create_dir (dst / "kept") all: true
+  (dst / "kept" / "file.txt").write "old"
+  (dst / "kept" / "extra.txt").write "extra"
+
+  copy $src $dst all: true merge: true
+
+  assert_eq ((dst / "kept" / "file.txt").read_str()) "new"
+  assert_eq ((dst / "kept" / "extra.txt").read_str()) "extra"
+  assert_eq ((dst / "new" / "file.txt").read_str()) "added"
+
+#[test]
+#[vfs]
+def copy_merge_replaces_rather_than_writes_through()
+  let src = Path "src"
+  create_dir $src
+  (src / "file.txt").write "new"
+  let dst = Path "dst"
+  create_dir $dst
+  (dst / "file.txt").write "old"
+  hard_link (dst / "file.txt") outside.txt
+
+  copy $src $dst all: true merge: true
+
+  assert_eq ((dst / "file.txt").read_str()) "new"
+  assert_eq ((Path "outside.txt").read_str()) "old"
+
+#[test]
+#[vfs]
+def copy_merge_kind_mismatch_raises()
+  create_dir (Path "src" / "sub") all: true
+  create_dir dst
+  (Path "dst" / "sub").write "file"
+  assert_throws $sys.NotADirectoryError do
+    copy src dst all: true merge: true
+  assert_eq ((Path "dst" / "sub").read_str()) "file"
+
+  create_dir other
+  (Path "other" / "file").write "file"
+  let keep = (Path "other-dst" / "file" / "keep")
+  create_dir $keep all: true
+  assert_throws $sys.IsADirectoryError do
+    copy other other-dst all: true merge: true
+  assert_eq $keep.exists() true
+
+#[test]
+#[vfs]
+def copy_merge_never_follows_destination_links()
+  create_dir (Path "src" / "sub") all: true
+  (Path "src" / "sub" / "file.txt").write "content"
+  create_dir outside
+  create_dir dst
+  symlink_dir ../outside (Path "dst" / "sub")
+
+  assert_throws $sys.NotADirectoryError do
+    copy src dst all: true merge: true
+  let through = (Path "outside" / "file.txt")
+  assert_eq $through.exists() false
+
+#[test]
+#[vfs]
+def copy_merge_into_itself_raises()
+  create_dir src
+  (Path "src" / "file.txt").write "content"
+
+  assert_throws $sys.InvalidInputError do
+    copy src src all: true merge: true
+  assert_eq ((Path "src" / "file.txt").read_str()) "content"

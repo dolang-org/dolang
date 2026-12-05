@@ -1707,6 +1707,8 @@ pub class Path
     :stop @ (Stop | false) = ...
     # Follow symbolic links, copying what they lead to.
     :follow @ Bool = ...
+    # Copy a directory into one that exists. See [`fs.copy`](fs.copy).
+    :merge @ Bool = ...
   do
     ...
 
@@ -1719,6 +1721,8 @@ pub class Path
     :all @ Bool = ...
     # Where a copy-and-delete stops descending. Defaults to `:CROSS:`.
     :stop @ Stop = ...
+    # Move a directory into one that exists. See [`fs.move`](fs.move).
+    :merge @ Bool = ...
   do
     ...
 
@@ -2899,6 +2903,31 @@ do
 # Descending into a link, junction or mount that leads back to a directory the
 # copy is inside raises rather than looping.
 #
+# The copy keeps metadata, as `cp -a` does, and skips what it can't keep, such
+# as ownership without privilege. On Unix it keeps the mode, owner, group,
+# times, extended attributes and ACLs, but not the SELinux label. On Windows it
+# keeps attributes, alternate data streams, extended attributes, times, the
+# owner and DACL, and the SACL when privileged. Files linked to each other
+# within the copied tree are linked to each other in the copy.
+#
+# FIFOs, sockets and device nodes are made anew. Making a device node needs
+# privilege: without it, the copy raises rather than leave the node out.
+#
+# With `merge: true`, a directory the copy would make that already exists is
+# copied into instead, at every level, so `to` can be made beforehand, as a
+# mount point or subvolume must be. Each such directory gets the source's
+# metadata, and what it holds that the source doesn't is kept. Anything else
+# in the way is removed and copied anew, so the copy never writes through a
+# hard link to a file outside the tree. A directory where the source has a
+# non-directory, or the reverse, raises
+# [`IsADirectoryError`](sys.IsADirectoryError) or
+# [`NotADirectoryError`](sys.NotADirectoryError). A symbolic link in the
+# destination is never followed: where the source has a directory, it raises.
+# Mount points in the destination, Windows junctions included, are copied
+# into. Merging a directory into itself raises
+# [`InvalidInputError`](sys.InvalidInputError). For a `from` that isn't a
+# directory, `merge:` has no effect.
+#
 # ## Example
 #
 # ```playground
@@ -2929,6 +2958,8 @@ pub def copy
   :stop @ (Stop | false) = ...
   # Follow symbolic links, copying what they lead to.
   :follow @ Bool = ...
+  # Copy a directory into one that exists, rather than raise.
+  :merge @ Bool = ...
 do
   ...
 
@@ -2944,7 +2975,16 @@ do
 # checks that the remove can succeed, and raises as `remove` would if the
 # source holds a mount point, or a non-empty subvolume or OneDrive folder, at a
 # stopping point. The source can still change during the move, so a move that
-# fails partway can leave both copies.
+# fails partway can leave both copies. The copy keeps metadata and links as
+# [`copy`](fs.copy) does.
+#
+# With `merge: true`, a directory moved onto a directory that exists is merged
+# into it by the rules of [`copy`](fs.copy)'s `merge:`. Each entry missing from
+# the destination, or replacing a non-directory there, is renamed into place;
+# where both are directories, the move descends, then gives the destination
+# directory the source's metadata and removes the emptied source. Across
+# filesystems, it copies with `merge:` and then removes the source, checking
+# first as above.
 #
 # ## Example
 #
@@ -2970,6 +3010,8 @@ pub def move
   :all @ Bool = ...
   # Where a copy-and-delete stops descending. Defaults to `:CROSS:`.
   :stop @ Stop = ...
+  # Move a directory into one that exists, rather than raise.
+  :merge @ Bool = ...
 do
   ...
 

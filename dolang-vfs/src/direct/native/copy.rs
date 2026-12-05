@@ -546,6 +546,21 @@ fn copy_data_blocking(
     })
 }
 
+/// Copies all of `src` to the empty file `dst`, keeping holes, and letting
+/// the kernel share blocks where it can.
+#[cfg(unix)]
+pub(super) fn copy_file_blocking(src: &Arc<std::fs::File>, dst: &Arc<std::fs::File>) -> Result<()> {
+    let mut offset = 0;
+    loop {
+        let result = copy_data_blocking(src, dst, offset, offset, None, CopyMode::Auto)?;
+        if result.count == 0 {
+            break;
+        }
+        offset += result.count;
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 mod windows {
     use super::*;
