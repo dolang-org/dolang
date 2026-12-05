@@ -824,6 +824,12 @@ impl Vfs {
     /// with privilege, SACL. Files linked to each other within the tree are
     /// linked to each other in the copy. FIFOs, sockets and device nodes are
     /// made anew; a device node needs privilege, and raises without it.
+    ///
+    /// With `merge`, a directory the copy would make that exists is copied
+    /// into and given the source's metadata. Anything else in the way is
+    /// removed first. A directory and a non-directory in the same place
+    /// raise, and so does a symbolic link where the source has a directory:
+    /// links in the destination are never followed.
     pub async fn copy(
         &self,
         from: path::Path<'_>,
@@ -831,10 +837,11 @@ impl Vfs {
         all: bool,
         stop: Option<metadata::Stop>,
         follow: bool,
+        merge: bool,
     ) -> error::Result<()> {
         match &self.inner {
-            VfsInner::Client(client) => client.copy(from, to, all, stop, follow).await,
-            VfsInner::Direct(direct) => direct.copy(from, to, all, stop, follow).await,
+            VfsInner::Client(client) => client.copy(from, to, all, stop, follow, merge).await,
+            VfsInner::Direct(direct) => direct.copy(from, to, all, stop, follow, merge).await,
         }
     }
 
@@ -856,16 +863,20 @@ impl Vfs {
     /// removes, stopping at `stop` as [`remove`](Self::remove) does, and
     /// checks first that the removal can succeed. The copy keeps metadata and
     /// links as [`copy`](Self::copy) does.
+    ///
+    /// With `merge`, a directory moved onto a directory merges into it as
+    /// [`copy`](Self::copy) does, renaming each entry into place where it can.
     pub async fn move_(
         &self,
         from: path::Path<'_>,
         to: path::Path<'_>,
         all: bool,
         stop: metadata::Stop,
+        merge: bool,
     ) -> error::Result<()> {
         match &self.inner {
-            VfsInner::Client(client) => client.move_(from, to, all, stop).await,
-            VfsInner::Direct(direct) => direct.move_(from, to, all, stop).await,
+            VfsInner::Client(client) => client.move_(from, to, all, stop, merge).await,
+            VfsInner::Direct(direct) => direct.move_(from, to, all, stop, merge).await,
         }
     }
 

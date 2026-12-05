@@ -2241,6 +2241,7 @@ impl Connection {
                 req.all,
                 req.stop,
                 req.follow,
+                req.merge,
             )
             .await?;
         Ok(ResponseKind::Copy)
@@ -2262,6 +2263,7 @@ impl Connection {
                 Into::into(&req.to),
                 req.all,
                 req.stop,
+                req.merge,
             )
             .await?;
         Ok(ResponseKind::Move)

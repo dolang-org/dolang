@@ -172,7 +172,14 @@ async fn copy_keeps_modes_times_and_links() {
     let before = kept_below(&src, &paths);
 
     direct
-        .copy(typed(&src), typed(&dst), true, Some(Stop::Cross), false)
+        .copy(
+            typed(&src),
+            typed(&dst),
+            true,
+            Some(Stop::Cross),
+            false,
+            false,
+        )
         .await
         .unwrap();
     assert_kept(&before, &src, &dst, &paths);
@@ -200,7 +207,7 @@ async fn copy_of_one_file_keeps_its_metadata() {
     let before = kept(&src);
 
     direct
-        .copy(typed(&src), typed(&dst), false, None, false)
+        .copy(typed(&src), typed(&dst), false, None, false, false)
         .await
         .unwrap();
     assert_eq!(before, kept(&dst));
@@ -216,7 +223,7 @@ async fn copy_of_a_device_node() {
     let src = Path::new("/dev/null");
     let dst = dir.path().join("null");
     let result = direct
-        .copy(typed(src), typed(&dst), false, None, false)
+        .copy(typed(src), typed(&dst), false, None, false, false)
         .await;
     match result {
         // Root in a user namespace can't make one either
@@ -254,7 +261,7 @@ async fn copy_keeps_holes() {
     }
 
     direct
-        .copy(typed(&src), typed(&dst), false, None, false)
+        .copy(typed(&src), typed(&dst), false, None, false, false)
         .await
         .unwrap();
     assert_eq!(std::fs::read(&src).unwrap(), std::fs::read(&dst).unwrap());
@@ -352,7 +359,7 @@ async fn copy_keeps_xattrs_and_acls() {
     let before = kept(&src.join("file"));
 
     direct
-        .copy(typed(&src), typed(&dst), true, None, false)
+        .copy(typed(&src), typed(&dst), true, None, false, false)
         .await
         .unwrap();
     assert_eq!(
@@ -402,7 +409,7 @@ async fn move_across_filesystems_keeps_metadata() {
     let before = kept_below(&src, &paths);
 
     direct
-        .move_(typed(&src), typed(&dst), true, Stop::Cross)
+        .move_(typed(&src), typed(&dst), true, Stop::Cross, false)
         .await
         .unwrap();
     assert!(!src.exists());
@@ -416,5 +423,133 @@ async fn move_across_filesystems_keeps_metadata() {
             .file_type()
             .is_socket()
     );
+    make_writable(&dst);
+}
+
+/// Fills `root` with some of what `build_tree` makes, in other kinds and
+/// modes, for a merge to replace, and an entry of its own for it to keep.
+/// `outside` is a hard link to `root/linked`, which the merge must not write
+/// through.
+fn build_merge_target(root: &Path, outside: &Path) {
+    std::fs::create_dir(root).unwrap();
+    std::fs::create_dir(root.join("sub")).unwrap();
+    set_mode(&root.join("sub"), 0o700);
+    std::fs::create_dir(root.join("read-only")).unwrap();
+    std::fs::write(root.join("read-only/inner"), "old").unwrap();
+    std::fs::write(root.join("linked"), "old").unwrap();
+    std::fs::hard_link(root.join("linked"), outside).unwrap();
+    // A file where the source has a link, and a link where it has a file
+    std::fs::write(root.join("link"), "old").unwrap();
+    std::os::unix::fs::symlink("elsewhere", root.join("file")).unwrap();
+    std::fs::write(root.join("extra"), "extra").unwrap();
+}
+
+/// Checks what `build_merge_target` left that a merge should keep.
+fn assert_merged(root: &Path, outside: &Path) {
+    assert_eq!(
+        std::fs::read_to_string(root.join("extra")).unwrap(),
+        "extra"
+    );
+    assert_eq!(std::fs::read_to_string(outside).unwrap(), "old");
+    assert_eq!(
+        std::fs::read_to_string(root.join("linked")).unwrap(),
+        "linked"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("read-only/inner")).unwrap(),
+        "inner"
+    );
+}
+
+#[tokio::test]
+async fn merging_copy_keeps_metadata() {
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let src = dir.path().join("src");
+    let dst = dir.path().join("dst");
+    let outside = dir.path().join("dst-outside");
+    let paths = build_tree(&src, &dir.path().join("outside"));
+    build_merge_target(&dst, &outside);
+    let before = kept_below(&src, &paths);
+
+    direct
+        .copy(
+            typed(&src),
+            typed(&dst),
+            true,
+            Some(Stop::Cross),
+            false,
+            true,
+        )
+        .await
+        .unwrap();
+    assert_kept(&before, &src, &dst, &paths);
+    assert_merged(&dst, &outside);
+    make_writable(&src);
+    make_writable(&dst);
+}
+
+#[tokio::test]
+async fn merging_move_renames_into_place() {
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let src = dir.path().join("src");
+    let dst = dir.path().join("dst");
+    let outside = dir.path().join("dst-outside");
+    let paths = build_tree(&src, &dir.path().join("outside"));
+    make_writable(&src);
+    build_merge_target(&dst, &outside);
+    let before = kept_below(&src, &paths);
+    let ino = |root: &Path, path: &str| std::fs::metadata(root.join(path)).unwrap().ino();
+    let inode = ino(&src, "linked");
+
+    direct
+        .move_(typed(&src), typed(&dst), true, Stop::Cross, true)
+        .await
+        .unwrap();
+    assert!(!src.exists());
+    assert_eq!(before, kept_below(&dst, &paths));
+    assert_eq!(ino(&dst, "linked"), inode);
+    assert_eq!(ino(&dst, "sub/also-linked"), inode);
+    assert_merged(&dst, &outside);
+}
+
+#[tokio::test]
+async fn merging_move_across_filesystems_keeps_metadata() {
+    let shm = Path::new("/dev/shm");
+    if !shm.is_dir() {
+        eprintln!("skipping: no /dev/shm");
+        return;
+    }
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let Ok(other) = tempdir_in(shm) else {
+        eprintln!("skipping: can't write to /dev/shm");
+        return;
+    };
+    if std::fs::metadata(dir.path()).unwrap().dev()
+        == std::fs::metadata(other.path()).unwrap().dev()
+    {
+        eprintln!("skipping: /dev/shm and the temporary directory share a filesystem");
+        return;
+    }
+    let src = other.path().join("src");
+    let dst = dir.path().join("dst");
+    let outside = dir.path().join("dst-outside");
+    let paths = build_tree(&src, &other.path().join("outside"));
+    make_writable(&src);
+    build_merge_target(&dst, &outside);
+    let before = kept_below(&src, &paths);
+
+    direct
+        .move_(typed(&src), typed(&dst), true, Stop::Cross, true)
+        .await
+        .unwrap();
+    assert!(!src.exists());
+    assert_eq!(before, kept_below(&dst, &paths));
+    let ino = |path: &str| std::fs::metadata(dst.join(path)).unwrap().ino();
+    assert_eq!(ino("linked"), ino("sub/also-linked"));
+    assert_eq!(ino("fifo"), ino("sub/fifo-link"));
+    assert_merged(&dst, &outside);
     make_writable(&dst);
 }

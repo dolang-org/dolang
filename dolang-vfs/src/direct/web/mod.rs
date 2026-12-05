@@ -191,6 +191,10 @@ async fn copy_tree(
         }
         let target = join(to, &relative);
         if file_type == FileType::Dir {
+            // A merge enters a directory, but never replaces a file with one
+            if let Ok(Entry::File(_)) = opfs::entry(&target).await {
+                return Err(Error::new(ErrorKind::NotADirectory, "not a directory"));
+            }
             opfs::dir(&target, true).await?;
         } else {
             copy_file(&join(from, &relative), &target).await?;
@@ -855,8 +859,9 @@ impl Direct {
         unsupported()
     }
 
-    /// Copies a file, or with `all` a directory and everything below it. OPFS
-    /// has no links or mounts, so `stop` and `follow` have nothing to act on.
+    /// Copies a file, or with `all` a directory and everything below it. With
+    /// `merge`, a directory that exists is copied into. OPFS has no links or
+    /// mounts, so `stop` and `follow` have nothing to act on.
     pub(crate) async fn copy(
         &self,
         from: path::Path<'_>,
@@ -864,6 +869,7 @@ impl Direct {
         all: bool,
         _stop: Option<Stop>,
         _follow: bool,
+        merge: bool,
     ) -> Result<()> {
         let from_names = opfs::names(from);
         let to_names = opfs::names(to);
@@ -879,7 +885,19 @@ impl Direct {
         // Listed before the destination exists, so a copy into the source
         // copies what was there.
         let entries = opfs::walk(&from_names, None, false).await?;
-        self.create_dir(to, false).await?;
+        match opfs::entry(&to_names).await {
+            Ok(Entry::Dir(_)) if merge && from_names == to_names => {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    "source and destination are the same directory",
+                ));
+            }
+            Ok(Entry::Dir(_)) if merge => {}
+            Ok(Entry::File(_)) if merge => {
+                return Err(Error::new(ErrorKind::NotADirectory, "not a directory"));
+            }
+            _ => self.create_dir(to, false).await?,
+        }
         copy_tree(&from_names, &to_names, entries).await
     }
 
@@ -1031,19 +1049,34 @@ impl Direct {
     }
 
     /// Moves a file, or with `all` a directory, as [`rename`](Self::rename)
-    /// with `replace`.
+    /// with `replace`. With `merge`, a directory moved onto a directory that
+    /// exists is copied into it, then removed.
     pub(crate) async fn move_(
         &self,
         from: path::Path<'_>,
         to: path::Path<'_>,
         all: bool,
         _stop: Stop,
+        merge: bool,
     ) -> Result<()> {
-        if !all && let Entry::Dir(_) = opfs::entry(&opfs::names(from)).await? {
-            return Err(Error::new(
-                ErrorKind::IsADirectory,
-                "directory operations require all: true",
-            ));
+        let from_names = opfs::names(from);
+        if let Entry::Dir(_) = opfs::entry(&from_names).await? {
+            if !all {
+                return Err(Error::new(
+                    ErrorKind::IsADirectory,
+                    "directory operations require all: true",
+                ));
+            }
+            if merge {
+                match opfs::entry(&opfs::names(to)).await {
+                    Ok(_) => {
+                        self.copy(from, to, true, None, false, true).await?;
+                        return opfs::remove(&from_names, true).await;
+                    }
+                    Err(error) if error.kind() == ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+            }
         }
         self.rename(from, to, true).await
     }

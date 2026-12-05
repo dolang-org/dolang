@@ -777,22 +777,41 @@ async fn sync_file<'v, 's>(
     Ok(())
 }
 
+/// How [`copy`] copies, as [`Vfs::copy`](dolang_vfs::Vfs::copy) takes it.
+struct CopyOptions {
+    all: bool,
+    stop: Option<Stop>,
+    follow: bool,
+    merge: bool,
+}
+
 async fn copy<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, FsGlobal<'v>>,
     from: vfs_path::Path<'_>,
     to: vfs_path::Path<'_>,
-    all: bool,
-    stop: Option<Stop>,
-    follow: bool,
+    options: CopyOptions,
 ) -> Result<'v, 's, ()> {
+    let CopyOptions {
+        all,
+        stop,
+        follow,
+        merge,
+    } = options;
     let from_path = prepend_cwd(strand, global, from)?;
     let to_path = prepend_cwd(strand, global, to)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
-    vfs.copy(from_path.to_path(), to_path.to_path(), all, stop, follow)
-        .await
-        .into_sys(strand)?;
+    vfs.copy(
+        from_path.to_path(),
+        to_path.to_path(),
+        all,
+        stop,
+        follow,
+        merge,
+    )
+    .await
+    .into_sys(strand)?;
     Ok(())
 }
 
@@ -803,12 +822,13 @@ async fn move_<'v, 's>(
     to: vfs_path::Path<'_>,
     all: bool,
     stop: Stop,
+    merge: bool,
 ) -> Result<'v, 's, ()> {
     let from_path = prepend_cwd(strand, global, from)?;
     let to_path = prepend_cwd(strand, global, to)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
-    vfs.move_(from_path.to_path(), to_path.to_path(), all, stop)
+    vfs.move_(from_path.to_path(), to_path.to_path(), all, stop, merge)
         .await
         .into_sys(strand)?;
     Ok(())
@@ -1235,6 +1255,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
     let ignore = builder.sym("ignore");
     let stop = builder.sym("stop");
     let follow = builder.sym("follow");
+    let merge = builder.sym("merge");
     let max_depth = builder.sym("max_depth");
     let resolve = builder.sym("resolve");
     let mode = builder.sym("mode");
@@ -1595,7 +1616,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
             well_known_path(strand, global, WellKnownPath::TempDir, None, out).await
         })
         .function("copy", async move |strand, args, out| {
-            unpack!(strand, args => from, to, ?:all, ?:stop, ?:follow);
+            unpack!(strand, args => from, to, ?:all, ?:stop, ?:follow, ?:merge);
             let from = path_from_value(strand, &from)?;
             let to = path_from_value(strand, &to)?;
             let all = match all {
@@ -1606,17 +1627,15 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
             };
             let stop = stop_or_false(strand, global, stop)?;
             let follow = flag(strand, follow, "follow")?;
+            let merge = flag(strand, merge, "merge")?;
             let _ = out;
-            copy(
-                strand,
-                global,
-                from.to_path(),
-                to.to_path(),
+            let options = CopyOptions {
                 all,
                 stop,
                 follow,
-            )
-            .await
+                merge,
+            };
+            copy(strand, global, from.to_path(), to.to_path(), options).await
         })
         .function("copy_data", async move |strand, args, out| {
             unpack!(strand, args => src, dst, ?:range, ?size_kw: size, ?:offset, ?:clone);
@@ -1637,7 +1656,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
             rename(strand, global, from.to_path(), to.to_path(), replace).await
         })
         .function("move", async move |strand, args, _out| {
-            unpack!(strand, args => from, to, ?:all, ?:stop);
+            unpack!(strand, args => from, to, ?:all, ?:stop, ?:merge);
             let from = path_from_value(strand, &from)?;
             let to = path_from_value(strand, &to)?;
             let all = match all {
@@ -1647,7 +1666,17 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
                 None => false,
             };
             let stop = stop_sym(strand, global, stop)?;
-            move_(strand, global, from.to_path(), to.to_path(), all, stop).await
+            let merge = flag(strand, merge, "merge")?;
+            move_(
+                strand,
+                global,
+                from.to_path(),
+                to.to_path(),
+                all,
+                stop,
+                merge,
+            )
+            .await
         })
         .function("symlink", async move |strand, args, _out| {
             unpack!(strand, args => src, dst);

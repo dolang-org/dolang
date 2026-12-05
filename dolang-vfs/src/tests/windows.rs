@@ -445,7 +445,7 @@ async fn recursion_stops_at_junctions_by_operation() {
     // `copy` descends into the junction and copies what it leads to
     let copy = dir.path().join("copy");
     direct
-        .copy(typed(&tree), typed(&copy), true, None, false)
+        .copy(typed(&tree), typed(&copy), true, None, false, false)
         .await
         .unwrap();
     let metadata = direct
@@ -464,6 +464,7 @@ async fn recursion_stops_at_junctions_by_operation() {
             typed(&copy_mount),
             true,
             Some(Stop::Mount),
+            false,
             false,
         )
         .await
@@ -512,6 +513,7 @@ async fn copy_through_junction_cycle_fails() {
             typed(&dir.path().join("copy")),
             true,
             None,
+            false,
             false,
         )
         .await
@@ -625,7 +627,14 @@ async fn follow_stops_at_junctions_links_lead_to() {
     // `copy` copies the junction the link leads to as a junction
     let copy = dir.path().join("copy");
     direct
-        .copy(typed(&tree), typed(&copy), true, Some(Stop::Mount), true)
+        .copy(
+            typed(&tree),
+            typed(&copy),
+            true,
+            Some(Stop::Mount),
+            true,
+            false,
+        )
         .await
         .unwrap();
     let metadata = direct
@@ -958,7 +967,7 @@ async fn copy_keeps_attributes_times_streams_and_links() {
         .collect();
 
     direct
-        .copy(typed(&src), typed(&dst), true, None, false)
+        .copy(typed(&src), typed(&dst), true, None, false, false)
         .await
         .unwrap();
     let after: Vec<_> = paths
@@ -1022,7 +1031,7 @@ async fn copy_keeps_a_protected_dacl() {
         .unwrap();
 
     direct
-        .copy(typed(&src), typed(&dst), false, None, false)
+        .copy(typed(&src), typed(&dst), false, None, false, false)
         .await
         .unwrap();
     let read = |path| direct.sec_desc(typed(path), SecInfo::OWNER | SecInfo::DACL, Resolve::Link);

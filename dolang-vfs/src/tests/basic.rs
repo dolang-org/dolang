@@ -210,7 +210,7 @@ async fn copy_directory_requires_all() {
 
     let client = connect_client(&socket_path).await;
     let err = client
-        .copy(typed(&src), typed(&dst), false, None, false)
+        .copy(typed(&src), typed(&dst), false, None, false, false)
         .await
         .unwrap_err();
 
@@ -234,7 +234,7 @@ async fn copy_directory_all() {
 
     let client = connect_client(&socket_path).await;
     client
-        .copy(typed(&src), typed(&dst), true, None, false)
+        .copy(typed(&src), typed(&dst), true, None, false, false)
         .await
         .unwrap();
 
@@ -261,7 +261,13 @@ async fn move_directory_all() {
 
     let client = connect_client(&socket_path).await;
     client
-        .move_(typed(&src), typed(&dst), true, crate::metadata::Stop::Cross)
+        .move_(
+            typed(&src),
+            typed(&dst),
+            true,
+            crate::metadata::Stop::Cross,
+            false,
+        )
         .await
         .unwrap();
 

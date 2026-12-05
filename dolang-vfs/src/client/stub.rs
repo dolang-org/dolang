@@ -166,6 +166,7 @@ impl Client {
         _all: bool,
         _stop: Option<Stop>,
         _follow: bool,
+        _merge: bool,
     ) -> Result<()> {
         match *self {}
     }
@@ -252,6 +253,7 @@ impl Client {
         _to: path::Path<'_>,
         _all: bool,
         _stop: Stop,
+        _merge: bool,
     ) -> Result<()> {
         match *self {}
     }

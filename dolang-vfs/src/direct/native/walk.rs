@@ -20,9 +20,9 @@ use crate::{
 };
 
 #[cfg(unix)]
-use unix::{WalkDir, file_links, make_node, remove_root, root_entry};
+use unix::{WalkDir, dir_id, file_links, make_node, remove_root, root_entry};
 #[cfg(windows)]
-use windows::{WalkDir, copy_stopped, file_links, remove_root, root_entry};
+use windows::{WalkDir, copy_stopped, dir_id, file_links, remove_root, root_entry};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -230,6 +230,97 @@ fn unsupported(src: &Path) -> Error {
     )
 }
 
+/// What a merge finds at `dst`, without following a link there.
+fn existing(dst: &Path) -> Result<Option<Entry>> {
+    match root_entry(dst, false) {
+        Ok(entry) => Ok(Some(entry)),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+/// The error for a merge that finds a directory and a non-directory in the
+/// same place: `dst` is the destination, and `dir` says whether the source is
+/// the directory.
+fn mismatch(dst: &Path, dir: bool) -> Error {
+    if dir {
+        Error::new(
+            ErrorKind::NotADirectory,
+            format!(
+                "{}: can't merge a directory into a non-directory",
+                dst.display()
+            ),
+        )
+    } else {
+        Error::new(
+            ErrorKind::IsADirectory,
+            format!(
+                "{}: can't replace a directory with a non-directory",
+                dst.display()
+            ),
+        )
+    }
+}
+
+/// Checks that the directories `src` and `dst` aren't the same one, which a
+/// merge would empty as it went.
+fn check_distinct(src: &Path, dst: &Path) -> Result<()> {
+    if dir_id(src)? == dir_id(dst)? {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!(
+                "{}: source and destination are the same directory",
+                dst.display()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Makes the directory `dst` for a copy of the directory `src`, or with
+/// `merge`, uses a directory already there. A link there is never followed.
+fn make_dir(src: &Path, dst: &Path, merge: bool) -> Result<()> {
+    if merge {
+        match existing(dst)? {
+            None => {}
+            Some(found) if found.kind == Kind::Dir => return check_distinct(src, dst),
+            Some(_) => return Err(mismatch(dst, true)),
+        }
+    }
+    Ok(std::fs::create_dir(dst)?)
+}
+
+/// Whether a stopping point is copied as an empty directory, rather than as
+/// a link or Windows reparse point.
+fn stopped_as_dir(entry: &Entry) -> bool {
+    entry.kind == Kind::Dir
+        && (cfg!(unix) || !matches!(entry.level, Some(Resolve::Link | Resolve::Mount)))
+}
+
+/// Copies `entry` as [`copy_leaf`] does, in a merge: an empty directory a
+/// stopping point is copied as merges into a directory at `dst`, and any
+/// other non-directory there is removed first.
+fn merge_leaf(
+    src: &Path,
+    dst: &Path,
+    entry: &Entry,
+    bounds: Bounds,
+    links: &mut Links,
+) -> Result<()> {
+    match existing(dst)? {
+        None => {}
+        Some(found) if found.kind == Kind::Dir => {
+            if entry.stops(bounds) && stopped_as_dir(entry) {
+                return Snapshot::take(src, entry, bounds)?.apply(dst);
+            }
+            return Err(mismatch(dst, false));
+        }
+        Some(_) if entry.kind == Kind::Dir => return Err(mismatch(dst, true)),
+        Some(found) => remove_root(dst, &found)?,
+    }
+    copy_leaf(src, dst, entry, bounds, links)
+}
+
 /// Copies `entry`, at `src`, to `dst` without descending into it, with its
 /// metadata.
 fn copy_leaf(
@@ -362,7 +453,13 @@ fn copy_data(src: &Path, dst: &Path, _bounds: Bounds) -> Result<()> {
 /// empty directory. Files linked to each other in the tree are linked to each
 /// other in the copy. When `bounds` follows links, `from` is followed too, and
 /// what links lead to is copied.
-pub(super) fn copy(from: &Path, to: &Path, all: bool, bounds: Bounds) -> Result<()> {
+///
+/// With `merge`, a directory the copy would make that exists is copied into,
+/// and gets the source's metadata. Any other entry the copy would make is
+/// removed first, so the copy doesn't write through its other links. A
+/// directory and a non-directory in the same place raise, and so does a link
+/// where the source has a directory: links there are never followed.
+pub(super) fn copy(from: &Path, to: &Path, all: bool, bounds: Bounds, merge: bool) -> Result<()> {
     let mut links = Links::new();
     let root = root_entry(from, bounds.follow)?;
     if !root.descends(bounds) {
@@ -372,7 +469,7 @@ pub(super) fn copy(from: &Path, to: &Path, all: bool, bounds: Bounds) -> Result<
         return Err(Direct::directory_requires_all_error());
     }
     let snapshot = Snapshot::take(from, &root, bounds)?;
-    std::fs::create_dir(to)?;
+    make_dir(from, to, merge)?;
     let dir = WalkDir::open(from, bounds)?;
     walk(
         dir,
@@ -381,7 +478,8 @@ pub(super) fn copy(from: &Path, to: &Path, all: bool, bounds: Bounds) -> Result<
         (to.to_path_buf(), None),
         bounds,
         |dir, entry, (dst, _)| {
-            copy_leaf(
+            let copy = if merge { merge_leaf } else { copy_leaf };
+            copy(
                 &dir.path().join(&entry.name),
                 &dst.join(&entry.name),
                 entry,
@@ -390,9 +488,10 @@ pub(super) fn copy(from: &Path, to: &Path, all: bool, bounds: Bounds) -> Result<
             )
         },
         |dir, entry, (dst, _)| {
-            let snapshot = Snapshot::take(&dir.path().join(&entry.name), entry, bounds)?;
+            let src = dir.path().join(&entry.name);
+            let snapshot = Snapshot::take(&src, entry, bounds)?;
             let dst = dst.join(&entry.name);
-            std::fs::create_dir(&dst)?;
+            make_dir(&src, &dst, merge)?;
             Ok(Some((dst, Some(snapshot))))
         },
         // After the contents, so a read-only directory can still be filled
@@ -400,6 +499,100 @@ pub(super) fn copy(from: &Path, to: &Path, all: bool, bounds: Bounds) -> Result<
         |_, _, (dst, snapshot)| snapshot.map_or(Ok(()), |snapshot| snapshot.apply(&dst)),
     )?;
     snapshot.apply(to)
+}
+
+/// Moves the directory `from` into the directory at `to`, if there is one,
+/// and returns whether there was. Each entry is renamed into place, replacing
+/// a non-directory there, unless a directory is there too: then the move
+/// descends, and gives the directory the source's metadata once it is
+/// merged. Across devices, the move merges as [`copy`] does instead, then
+/// removes the source, stopping at `stop` and checking first, as `move` does.
+pub(super) fn merge_move(from: &Path, to: &Path, stop: Stop) -> Result<bool> {
+    match existing(to)? {
+        None => return Ok(false),
+        Some(found) if found.kind == Kind::Dir => {}
+        Some(_) => return Err(mismatch(to, true)),
+    }
+    check_distinct(from, to)?;
+    if dir_id(from)?.volume != dir_id(to)?.volume {
+        check_removable(from, stop)?;
+        copy(from, to, true, Bounds::remove(stop), true)?;
+        remove(from, stop)?;
+        return Ok(true);
+    }
+    // A rename moves a link or mount point as itself
+    let bounds = Bounds::remove(Stop::Mount);
+    let root = root_entry(from, false)?;
+    let snapshot = Snapshot::take(from, &root, bounds)?;
+    let dir = WalkDir::open(from, bounds)?;
+    walk(
+        dir,
+        (to.to_path_buf(), None),
+        bounds,
+        |dir, entry, (dst, _)| {
+            move_entry(
+                &dir.path().join(&entry.name),
+                &dst.join(&entry.name),
+                entry,
+                stop,
+            )
+        },
+        |dir, entry, (dst, _)| {
+            let src = dir.path().join(&entry.name);
+            let dst = dst.join(&entry.name);
+            match existing(&dst)? {
+                None => {
+                    move_entry(&src, &dst, entry, stop)?;
+                    Ok(None)
+                }
+                // Before renaming entries out changes its times
+                Some(found) if found.kind == Kind::Dir => {
+                    let snapshot = Snapshot::take(&src, entry, bounds)?;
+                    Ok(Some((dst, Some(snapshot))))
+                }
+                Some(_) => Err(mismatch(&dst, true)),
+            }
+        },
+        |parent, entry, (dst, snapshot)| {
+            if let Some(snapshot) = snapshot {
+                snapshot.apply(&dst)?;
+            }
+            parent.remove(&entry)
+        },
+    )?;
+    snapshot.apply(to)?;
+    remove_root(from, &root)?;
+    Ok(true)
+}
+
+/// Renames `entry`, at `src`, to `dst` for a merging move, replacing a
+/// non-directory there. Across devices, as when `dst` is below a mount point,
+/// it copies and then removes instead, as `move` does.
+fn move_entry(src: &Path, dst: &Path, entry: &Entry, stop: Stop) -> Result<()> {
+    let found = existing(dst)?;
+    if let Some(found) = &found {
+        if found.kind == Kind::Dir {
+            return Err(mismatch(dst, false));
+        }
+        if entry.kind == Kind::Dir {
+            return Err(mismatch(dst, true));
+        }
+        // Windows renames over neither a directory link nor a read-only file
+        #[cfg(windows)]
+        remove_root(dst, found)?;
+    }
+    match std::fs::rename(src, dst) {
+        Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
+            check_removable(src, stop)?;
+            #[cfg(unix)]
+            if let Some(found) = &found {
+                remove_root(dst, found)?;
+            }
+            copy(src, dst, true, Bounds::remove(stop), false)?;
+            remove(src, stop)
+        }
+        result => Ok(result?),
+    }
 }
 
 /// Checks that `remove` with `stop` would be able to remove everything below
@@ -576,6 +769,12 @@ mod unix {
         // `nlink_t` is narrower on some targets
         #[allow(clippy::unnecessary_cast)]
         Ok((FileId { volume, index }, stat.st_nlink as u64))
+    }
+
+    /// Identifies the directory at `path`, following links to it.
+    pub(super) fn dir_id(path: &Path) -> Result<FileId> {
+        let (volume, index) = dev_ino(&nix::sys::stat::stat(path)?);
+        Ok(FileId { volume, index })
     }
 
     /// Makes `dst` a FIFO, socket or device node like the one at `src`, whose
@@ -959,6 +1158,12 @@ mod windows {
             index: (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
         };
         Ok((id, u64::from(info.nNumberOfLinks)))
+    }
+
+    /// Identifies the directory at `path`, following links to it.
+    pub(super) fn dir_id(path: &Path) -> Result<FileId> {
+        let handle = win_dir::open_dir(path, false, true)?;
+        crate::direct::File::handle_id(handle.as_handle())
     }
 
     /// Copies a stopping point as itself: a link or mount point as a reparse

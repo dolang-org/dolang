@@ -3260,6 +3260,7 @@ impl Client {
         all: bool,
         stop: Option<Stop>,
         follow: bool,
+        merge: bool,
     ) -> Result<()> {
         let request = CopyRequest {
             from: from.into(),
@@ -3267,6 +3268,7 @@ impl Client {
             all,
             stop,
             follow,
+            merge,
         };
         match self.request(RequestKind::Copy(request)).await? {
             ResponseKind::Copy => Ok(()),
@@ -3297,12 +3299,14 @@ impl Client {
         to: path::Path<'_>,
         all: bool,
         stop: Stop,
+        merge: bool,
     ) -> Result<()> {
         let request = MoveRequest {
             from: from.into(),
             to: to.into(),
             all,
             stop,
+            merge,
         };
         match self.request(RequestKind::Move(request)).await? {
             ResponseKind::Move => Ok(()),
