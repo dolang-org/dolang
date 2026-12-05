@@ -20,7 +20,7 @@ use crate::{
 };
 
 #[cfg(unix)]
-use unix::{WalkDir, file_links, remove_root, root_entry};
+use unix::{WalkDir, file_links, make_node, remove_root, root_entry};
 #[cfg(windows)]
 use windows::{WalkDir, copy_stopped, file_links, remove_root, root_entry};
 
@@ -223,6 +223,13 @@ pub(super) fn remove_entry(path: &Path) -> Result<()> {
 /// links in the tree are linked to that copy rather than copied again.
 type Links = HashMap<FileId, PathBuf>;
 
+fn unsupported(src: &Path) -> Error {
+    Error::new(
+        ErrorKind::Unsupported,
+        format!("{}: unsupported file type", src.display()),
+    )
+}
+
 /// Copies `entry`, at `src`, to `dst` without descending into it, with its
 /// metadata.
 fn copy_leaf(
@@ -238,28 +245,36 @@ fn copy_leaf(
         return snapshot.apply(dst);
     }
     match entry.kind {
-        Kind::File => copy_file(src, dst, entry, bounds, links),
+        Kind::File => copy_linkable(src, dst, entry, bounds, links, |_| {
+            copy_data(src, dst, bounds)
+        }),
+        // A FIFO, socket or device, made anew
+        #[cfg(unix)]
+        Kind::Other => copy_linkable(src, dst, entry, bounds, links, |snapshot| {
+            make_node(src, dst, snapshot.stat())
+        }),
         // Only a walk that follows links reaches a link it doesn't stop at,
         // and only when it leads nowhere
         Kind::Symlink => Err(Error::new(
             ErrorKind::NotFound,
             format!("{}: dangling symbolic link", src.display()),
         )),
-        Kind::Dir | Kind::Other => Err(Error::new(
-            ErrorKind::Unsupported,
-            format!("{}: unsupported file type", src.display()),
-        )),
+        #[cfg(unix)]
+        Kind::Dir => Err(unsupported(src)),
+        #[cfg(windows)]
+        Kind::Dir | Kind::Other => Err(unsupported(src)),
     }
 }
 
-/// Copies the file `entry`, at `src`, to `dst`, or links `dst` to an earlier
-/// copy of it.
-fn copy_file(
+/// Copies the file or node `entry`, at `src`, to `dst` with `make`, or links
+/// `dst` to an earlier copy of it.
+fn copy_linkable(
     src: &Path,
     dst: &Path,
     entry: &Entry,
     bounds: Bounds,
     links: &mut Links,
+    make: impl FnOnce(&Snapshot) -> Result<()>,
 ) -> Result<()> {
     let (id, nlink) = file_links(src, entry, bounds)?;
     if nlink > 1
@@ -268,7 +283,7 @@ fn copy_file(
         return Ok(std::fs::hard_link(first, dst)?);
     }
     let snapshot = Snapshot::take(src, entry, bounds)?;
-    copy_data(src, dst, bounds)?;
+    make(&snapshot)?;
     snapshot.apply(dst)?;
     if nlink > 1 {
         links.insert(id, dst.to_path_buf());
@@ -443,7 +458,7 @@ mod unix {
     use nix::{
         dir::Dir,
         fcntl::{OFlag, open, openat},
-        sys::stat::{FileStat, Mode, fstat, fstatat},
+        sys::stat::{FileStat, Mode, SFlag, fstat, fstatat, mknod},
         unistd::{UnlinkatFlags, unlinkat},
     };
 
@@ -561,6 +576,122 @@ mod unix {
         // `nlink_t` is narrower on some targets
         #[allow(clippy::unnecessary_cast)]
         Ok((FileId { volume, index }, stat.st_nlink as u64))
+    }
+
+    /// Makes `dst` a FIFO, socket or device node like the one at `src`, whose
+    /// metadata is `stat`. It is private until its snapshot gives it its mode.
+    /// A device node needs privilege, and raises without it.
+    pub(super) fn make_node(src: &Path, dst: &Path, stat: &FileStat) -> Result<()> {
+        let private = Mode::S_IRUSR | Mode::S_IWUSR;
+        let format = stat.st_mode & libc::S_IFMT;
+        match format {
+            libc::S_IFIFO => nix::unistd::mkfifo(dst, private)?,
+            libc::S_IFCHR | libc::S_IFBLK => {
+                let kind = SFlag::from_bits_truncate(format);
+                mknod(dst, kind, private, stat.st_rdev).map_err(|errno| {
+                    Error::from_raw_os_error_with_message(
+                        errno as i32,
+                        format!(
+                            "{}: can't make a device node: {}",
+                            dst.display(),
+                            errno.desc()
+                        ),
+                    )
+                })?;
+            }
+            libc::S_IFSOCK => make_socket(dst)?,
+            _ => return Err(super::unsupported(src)),
+        }
+        Ok(())
+    }
+
+    /// Makes `dst` a socket node, as Linux allows without privilege.
+    #[cfg(target_os = "linux")]
+    fn make_socket(dst: &Path) -> Result<()> {
+        Ok(mknod(
+            dst,
+            SFlag::S_IFSOCK,
+            Mode::S_IRUSR | Mode::S_IWUSR,
+            0,
+        )?)
+    }
+
+    /// Makes `dst` a socket node by binding a socket there, which leaves the
+    /// node behind once it closes.
+    #[cfg(not(target_os = "linux"))]
+    fn make_socket(dst: &Path) -> Result<()> {
+        use std::os::fd::AsRawFd;
+
+        #[cfg(not(target_os = "freebsd"))]
+        use nix::sys::socket::bind;
+        use nix::sys::socket::{AddressFamily, SockFlag, SockType, UnixAddr, socket};
+
+        // macOS has no `SOCK_CLOEXEC`, and the socket closes right away
+        #[cfg(target_os = "macos")]
+        let flags = SockFlag::empty();
+        #[cfg(not(target_os = "macos"))]
+        let flags = SockFlag::SOCK_CLOEXEC;
+        let sock = socket(AddressFamily::Unix, SockType::Stream, flags, None)?;
+        // A path too long for an address is bound relative to its directory,
+        // which works for any name that fits
+        #[cfg(any(target_os = "freebsd", target_os = "macos"))]
+        let (dir, name) = {
+            let dir = match dst.parent() {
+                Some(parent) if !parent.as_os_str().is_empty() => parent,
+                _ => Path::new("."),
+            };
+            let name = dst
+                .file_name()
+                .ok_or_else(|| Error::from(nix::errno::Errno::EINVAL))?;
+            (dir, UnixAddr::new(name)?)
+        };
+        #[cfg(target_os = "freebsd")]
+        {
+            use nix::sys::socket::SockaddrLike;
+
+            unsafe extern "C" {
+                fn bindat(
+                    fd: libc::c_int,
+                    s: libc::c_int,
+                    addr: *const libc::sockaddr,
+                    len: libc::socklen_t,
+                ) -> libc::c_int;
+            }
+
+            let dir = open(dir, DIR_FLAGS.difference(OFlag::O_NOFOLLOW), Mode::empty())?;
+            // SAFETY: both descriptors are open, and `name` is a valid
+            // address of the length given
+            let (addr, len) = (SockaddrLike::as_ptr(&name), SockaddrLike::len(&name));
+            let result = unsafe { bindat(dir.as_raw_fd(), sock.as_raw_fd(), addr, len) };
+            nix::errno::Errno::result(result)?;
+        }
+        #[cfg(target_os = "macos")]
+        if let Ok(addr) = UnixAddr::new(dst) {
+            bind(sock.as_raw_fd(), &addr)?;
+        } else {
+            unsafe extern "C" {
+                /// Sets the calling thread's own working directory.
+                fn pthread_fchdir_np(fd: libc::c_int) -> libc::c_int;
+            }
+
+            let dir = open(dir, DIR_FLAGS.difference(OFlag::O_NOFOLLOW), Mode::empty())?;
+            // On a thread of its own, so no other thread's working directory
+            // changes
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| -> Result<()> {
+                        // SAFETY: the descriptor is open
+                        let result = unsafe { pthread_fchdir_np(dir.as_raw_fd()) };
+                        nix::errno::Errno::result(result)?;
+                        Ok(bind(sock.as_raw_fd(), &name)?)
+                    })
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })?;
+        }
+        #[cfg(not(any(target_os = "freebsd", target_os = "macos")))]
+        bind(sock.as_raw_fd(), &UnixAddr::new(dst)?)?;
+        Ok(())
     }
 
     pub(super) fn remove_root(path: &Path, entry: &Entry) -> Result<()> {

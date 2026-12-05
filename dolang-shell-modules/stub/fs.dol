@@ -2906,6 +2906,9 @@ do
 # owner and DACL, and the SACL when privileged. Files linked to each other
 # within the copied tree are linked to each other in the copy.
 #
+# FIFOs, sockets and device nodes are made anew. Making a device node needs
+# privilege: without it, the copy raises rather than leave the node out.
+#
 # ## Example
 #
 # ```playground

@@ -4,16 +4,17 @@
 #[cfg(target_os = "linux")]
 use std::{ffi::CString, os::unix::ffi::OsStrExt};
 use std::{
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
     path::Path,
 };
 
 use nix::{
     fcntl::AT_FDCWD,
     sys::{
-        stat::{UtimensatFlags, utimensat},
+        stat::{Mode, UtimensatFlags, utimensat},
         time::TimeSpec,
     },
+    unistd::mkfifo,
 };
 
 use crate::{
@@ -62,8 +63,21 @@ fn kept(path: &Path) -> (u32, i64, i64, i64, i64) {
     )
 }
 
+/// A directory name long enough that a socket below it, wherever the tree is,
+/// has a path too long for a socket address.
+macro_rules! long {
+    () => {
+        "long-directory-name-long-directory-name-long-directory-name-\
+         long-directory-name-long-directory-name-long-directory-name"
+    };
+}
+
+const LONG: &str = long!();
+const LONG_SOCKET: &str = concat!(long!(), "/socket");
+
 /// Builds a tree below `root` with files in unusual modes, a read-only
-/// directory, links of every kind, and times on everything, set last.
+/// directory, a FIFO and sockets, links of every kind, and times on
+/// everything, set last.
 fn build_tree(root: &Path, outside: &Path) -> Vec<&'static str> {
     std::fs::create_dir(root).unwrap();
     std::fs::write(root.join("file"), "data").unwrap();
@@ -76,6 +90,14 @@ fn build_tree(root: &Path, outside: &Path) -> Vec<&'static str> {
     std::os::unix::fs::symlink("file", root.join("link")).unwrap();
     std::fs::create_dir(root.join("setgid")).unwrap();
     set_mode(&root.join("setgid"), 0o2750);
+    mkfifo(&root.join("fifo"), Mode::from_bits_truncate(0o640)).unwrap();
+    std::fs::hard_link(root.join("fifo"), root.join("sub/fifo-link")).unwrap();
+    // The socket node outlives the listener
+    drop(std::os::unix::net::UnixListener::bind(root.join("socket")).unwrap());
+    std::fs::create_dir(root.join(LONG)).unwrap();
+    // Moved there, since it can't be bound there
+    std::fs::rename(root.join("socket"), root.join(LONG_SOCKET)).unwrap();
+    drop(std::os::unix::net::UnixListener::bind(root.join("socket")).unwrap());
     std::fs::create_dir(root.join("read-only")).unwrap();
     std::fs::write(root.join("read-only/inner"), "inner").unwrap();
     set_mode(&root.join("read-only"), 0o555);
@@ -86,6 +108,11 @@ fn build_tree(root: &Path, outside: &Path) -> Vec<&'static str> {
         "linked-outside",
         "link",
         "setgid",
+        "fifo",
+        "sub/fifo-link",
+        "socket",
+        LONG_SOCKET,
+        LONG,
         "read-only/inner",
         "read-only",
         "sub",
@@ -113,6 +140,12 @@ fn assert_kept(before: &[(u32, i64, i64, i64, i64)], src: &Path, dst: &Path, pat
     assert_eq!(before, kept_below(dst, paths));
     let ino = |path: &str| std::fs::metadata(dst.join(path)).unwrap().ino();
     assert_eq!(ino("linked"), ino("sub/also-linked"));
+    assert_eq!(ino("fifo"), ino("sub/fifo-link"));
+    let file_type = |path: &Path| std::fs::symlink_metadata(path).unwrap().file_type();
+    assert!(file_type(&dst.join("fifo")).is_fifo());
+    for path in ["socket", LONG_SOCKET] {
+        assert!(file_type(&dst.join(path)).is_socket(), "{path}");
+    }
     assert_ne!(
         ino("linked"),
         std::fs::metadata(src.join("linked")).unwrap().ino()
@@ -171,6 +204,34 @@ async fn copy_of_one_file_keeps_its_metadata() {
         .await
         .unwrap();
     assert_eq!(before, kept(&dst));
+}
+
+/// A device node needs privilege to make, and its copy raises without it
+/// rather than leaving it out.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn copy_of_a_device_node() {
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let src = Path::new("/dev/null");
+    let dst = dir.path().join("null");
+    let result = direct
+        .copy(typed(src), typed(&dst), false, None, false)
+        .await;
+    match result {
+        // Root in a user namespace can't make one either
+        Ok(()) if nix::unistd::Uid::effective().is_root() => {
+            let metadata = std::fs::symlink_metadata(&dst).unwrap();
+            assert!(metadata.file_type().is_char_device());
+            assert_eq!(metadata.rdev(), std::fs::metadata(src).unwrap().rdev());
+        }
+        Ok(()) => panic!("made a device node without privilege"),
+        Err(err) => assert_eq!(
+            err.kind(),
+            crate::error::ErrorKind::PermissionDenied,
+            "{err}"
+        ),
+    }
 }
 
 #[tokio::test]
@@ -348,5 +409,12 @@ async fn move_across_filesystems_keeps_metadata() {
     assert_eq!(before, kept_below(&dst, &paths));
     let ino = |path: &str| std::fs::metadata(dst.join(path)).unwrap().ino();
     assert_eq!(ino("linked"), ino("sub/also-linked"));
+    assert_eq!(ino("fifo"), ino("sub/fifo-link"));
+    assert!(
+        std::fs::symlink_metadata(dst.join(LONG_SOCKET))
+            .unwrap()
+            .file_type()
+            .is_socket()
+    );
     make_writable(&dst);
 }

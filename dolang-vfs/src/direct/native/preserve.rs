@@ -136,6 +136,11 @@ mod unix {
             })
         }
 
+        /// The source's metadata.
+        pub(in crate::direct::native) fn stat(&self) -> &FileStat {
+            &self.stat
+        }
+
         /// Gives `dst` the metadata: the owner, then xattrs and ACLs, the mode
         /// and the times. The owner comes first, since `chown` clears setuid
         /// and setgid bits and file capabilities.

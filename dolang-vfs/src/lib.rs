@@ -822,7 +822,8 @@ impl Vfs {
     /// on Unix the mode, owner, times, xattrs and ACLs, but not the SELinux
     /// label; on Windows the attributes, streams, EAs, times, owner, DACL and,
     /// with privilege, SACL. Files linked to each other within the tree are
-    /// linked to each other in the copy.
+    /// linked to each other in the copy. FIFOs, sockets and device nodes are
+    /// made anew; a device node needs privilege, and raises without it.
     pub async fn copy(
         &self,
         from: path::Path<'_>,
