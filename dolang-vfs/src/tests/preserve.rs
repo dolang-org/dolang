@@ -499,7 +499,8 @@ async fn merging_move_renames_into_place() {
     let paths = build_tree(&src, &dir.path().join("outside"));
     make_writable(&src);
     build_merge_target(&dst, &outside);
-    let before = kept_below(&src, &paths);
+    #[cfg_attr(not(target_os = "freebsd"), allow(unused_mut))]
+    let mut before = kept_below(&src, &paths);
     let ino = |root: &Path, path: &str| std::fs::metadata(root.join(path)).unwrap().ino();
     let inode = ino(&src, "linked");
 
@@ -508,7 +509,18 @@ async fn merging_move_renames_into_place() {
         .await
         .unwrap();
     assert!(!src.exists());
-    assert_eq!(before, kept_below(&dst, &paths));
+    #[cfg_attr(not(target_os = "freebsd"), allow(unused_mut))]
+    let mut after = kept_below(&dst, &paths);
+    // A rename that moves a directory to a new parent rewrites its `..`,
+    // which UFS, as FreeBSD CI runs on, counts as a change to it
+    #[cfg(target_os = "freebsd")]
+    for (path, (before, after)) in paths.iter().zip(before.iter_mut().zip(&mut after)) {
+        if ["setgid", LONG].contains(path) {
+            (before.3, before.4) = (0, 0);
+            (after.3, after.4) = (0, 0);
+        }
+    }
+    assert_eq!(before, after);
     assert_eq!(ino(&dst, "linked"), inode);
     assert_eq!(ino(&dst, "sub/also-linked"), inode);
     assert_merged(&dst, &outside);
