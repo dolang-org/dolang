@@ -313,9 +313,10 @@ def do_stream_exception_fails_consumer()
 
 class MissingRead: MemIo
   pub def read_some _self _size @ Int -> Bin
-    throw sys.NotFoundError gone code: $sys.linux.Errno.ENOENT
+    throw sys.NotFoundError gone code: $sys.linux.Errno.ENOENT paths: ("gone.txt",)
 
-# A system error keeps its class, code and message through each consumer
+# A system error keeps its class, code, paths and message through each
+# consumer
 #[test]
 def do_stream_system_error_keeps_identity()
   let consumers = $
@@ -323,8 +324,9 @@ def do_stream_system_error_keeps_identity()
     - do compress.decompress (MissingRead()) do |stream| stream.read()
     - do zip.open (MissingRead b"0123456789012345678901234567890123456789") do |_| nil
   for consume = consumers
-    let err = assert_throws $sys.NotFoundError str: "gone (ENOENT)" do consume()
+    let err = assert_throws $sys.NotFoundError str: "gone.txt: gone (ENOENT)" do consume()
     assert_eq $err.code.value $sys.linux.Errno.ENOENT.value
+    assert_eq $err.paths.len 1
 
 class InvalidRead: MemIo
   pub def read_some _self _size @ Int -> Bin

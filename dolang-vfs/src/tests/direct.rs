@@ -29,6 +29,10 @@ fn attr_patch(flag: AttrFlags, value: bool) -> MetadataPatch {
     patch
 }
 
+fn native(path: &Path) -> crate::path::PathBuf {
+    crate::path::PathBuf::from_native(path.to_path_buf()).unwrap()
+}
+
 fn typed_str(path: &str) -> crate::path::Path<'_> {
     crate::path::Path::new(path, crate::path::Kind::native())
 }
@@ -1522,6 +1526,7 @@ async fn direct_glob_follow_reports_dangling_links_and_raises_on_loops() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("directory cycle"), "{err}");
+    assert_eq!(err.paths(), [native(&tree.join("nested").join("up"))]);
     // With `ignore`, the loop matches as itself and isn't descended
     assert_eq!(
         glob_ignoring(&direct, "**", &tree, true).await,
@@ -2805,4 +2810,39 @@ async fn direct_well_known_data_dirs_and_absent_state() {
             None
         );
     }
+}
+
+#[tokio::test]
+async fn errors_name_the_paths_they_happened_at() {
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let missing = dir.path().join("missing");
+    let error = direct.metadata(typed(&missing)).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+    assert_eq!(error.paths(), [native(&missing)]);
+
+    // A walk names the entry it failed at, not the operation's arguments
+    let src = dir.path().join("src");
+    let dst = dir.path().join("dst");
+    tokio::fs::create_dir_all(src.join("sub")).await.unwrap();
+    tokio::fs::create_dir(&dst).await.unwrap();
+    tokio::fs::write(dst.join("sub"), "file").await.unwrap();
+    let error = direct
+        .copy(typed(&src), typed(&dst), true, None, false, true)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NotADirectory);
+    assert_eq!(
+        error.paths(),
+        [native(&src.join("sub")), native(&dst.join("sub"))]
+    );
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{} -> {}: {}",
+            src.join("sub").display(),
+            dst.join("sub").display(),
+            error.message()
+        )
+    );
 }

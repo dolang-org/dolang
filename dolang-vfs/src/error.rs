@@ -2,7 +2,7 @@ use std::{fmt, io};
 
 use serde::{Deserialize, Serialize};
 
-use crate::target::OperatingSystem;
+use crate::{path::PathBuf, target::OperatingSystem};
 
 /// Portable classification of an I/O or VFS error.
 ///
@@ -186,13 +186,15 @@ impl SystemCode {
 
 /// An error returned by a VFS operation.
 ///
-/// In addition to a portable [`ErrorKind`], this retains the original message
-/// and, when available, the originating system's native error number.
+/// In addition to a portable [`ErrorKind`], this retains the original message,
+/// the originating system's native error number when available, and up to two
+/// paths the failing operation acted on.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Error {
     kind: ErrorKind,
     message: String,
     system_code: Option<SystemCode>,
+    paths: Vec<PathBuf>,
 }
 
 impl Error {
@@ -202,6 +204,7 @@ impl Error {
             kind,
             message: message.to_string(),
             system_code: None,
+            paths: Vec::new(),
         }
     }
 
@@ -221,6 +224,7 @@ impl Error {
             kind,
             message: message.into(),
             system_code: Some(SystemCode::new(operating_system, raw)),
+            paths: Vec::new(),
         }
     }
 
@@ -270,6 +274,37 @@ impl Error {
             Some(code) => Some(code.raw()),
             None => None,
         }
+    }
+
+    /// Returns the paths the failing operation acted on: none, the one path, or
+    /// the source and then the destination.
+    pub fn paths(&self) -> &[PathBuf] {
+        &self.paths
+    }
+
+    /// Records the path the error happened at, unless paths are already
+    /// recorded, so the innermost, most specific ones win.
+    #[must_use]
+    pub fn with_path(mut self, path: impl Into<PathBuf>) -> Self {
+        if self.paths.is_empty() {
+            self.paths.push(path.into());
+        }
+        self
+    }
+
+    /// Records the source and destination paths the error happened at,
+    /// unless paths are already recorded, so the innermost, most specific
+    /// ones win.
+    #[must_use]
+    pub fn with_paths(
+        mut self,
+        source: impl Into<PathBuf>,
+        destination: impl Into<PathBuf>,
+    ) -> Self {
+        if self.paths.is_empty() {
+            self.paths = vec![source.into(), destination.into()];
+        }
+        self
     }
 
     /// Converts this error into [`io::Error`], preserving its portable kind.
@@ -332,6 +367,11 @@ impl From<Error> for io::Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.paths.as_slice() {
+            [] => {}
+            [path] => write!(f, "{path}: ")?,
+            [source, destination, ..] => write!(f, "{source} -> {destination}: ")?,
+        }
         f.write_str(&self.message)
     }
 }
@@ -344,8 +384,41 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[cfg(test)]
 mod tests {
     use super::{Error, ErrorKind, OperatingSystem};
+    use crate::path::PathBuf;
     #[cfg(not(web))]
     use std::io;
+
+    #[test]
+    fn paths_render_before_the_message() {
+        let error = Error::new(ErrorKind::NotFound, "not found");
+        assert!(error.paths().is_empty());
+        assert_eq!(error.to_string(), "not found");
+        let error = error.with_path(PathBuf::from_unix("/a"));
+        assert_eq!(error.message(), "not found");
+        assert_eq!(error.to_string(), "/a: not found");
+        let error = Error::new(ErrorKind::PermissionDenied, "denied")
+            .with_paths(PathBuf::from_unix("/a"), PathBuf::from_windows(r"C:\b"));
+        assert_eq!(error.paths()[1], PathBuf::from_windows(r"C:\b"));
+        assert_eq!(error.to_string(), r"/a -> C:\b: denied");
+    }
+
+    #[test]
+    fn innermost_paths_win() {
+        let error = Error::new(ErrorKind::NotFound, "not found")
+            .with_path(PathBuf::from_unix("/inner"))
+            .with_paths(PathBuf::from_unix("/src"), PathBuf::from_unix("/dst"))
+            .with_path(PathBuf::from_unix("/outer"));
+        assert_eq!(error.paths(), [PathBuf::from_unix("/inner")]);
+    }
+
+    #[test]
+    #[cfg(not(web))]
+    fn paths_survive_io_error() {
+        let error =
+            Error::new(ErrorKind::NotFound, "not found").with_path(PathBuf::from_unix("/a"));
+        let error = Error::from(error.into_io_error());
+        assert_eq!(error.paths(), [PathBuf::from_unix("/a")]);
+    }
 
     #[test]
     #[cfg(not(web))]

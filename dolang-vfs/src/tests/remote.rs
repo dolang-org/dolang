@@ -287,6 +287,25 @@ async fn path_operations_work_over_generic_stream() {
 }
 
 #[tokio::test]
+async fn error_paths_cross_the_wire() {
+    let (client, server_task) = connected_pair().await;
+    let temp = tempdir().unwrap();
+    let missing = crate::path::PathBuf::from_native(temp.path().join("missing")).unwrap();
+    let other = crate::path::PathBuf::from_native(temp.path().join("other")).unwrap();
+
+    let error = client.metadata(missing.to_path()).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+    assert_eq!(error.paths(), std::slice::from_ref(&missing));
+    let error = client
+        .rename(missing.to_path(), other.to_path(), true)
+        .await
+        .unwrap_err();
+    assert_eq!(error.paths(), [missing, other]);
+
+    stop_pair(client, server_task).await;
+}
+
+#[tokio::test]
 async fn rename_replace_flag_works_over_generic_stream() {
     let (client, server_task) = connected_pair().await;
     let temp = tempdir().unwrap();

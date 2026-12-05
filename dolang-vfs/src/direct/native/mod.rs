@@ -74,6 +74,24 @@ mod win_dir;
 #[cfg(windows)]
 mod windows;
 
+/// Names the host path `path` in an error that has no paths yet. A name that
+/// isn't UTF-8 is shown with replacement characters.
+pub(super) fn at<E: Into<Error>>(path: &Path) -> impl FnOnce(E) -> Error + '_ {
+    move |error| error.into().with_path(vfs_path(path))
+}
+
+/// Names the host paths `src` and `dst` in an error that has no paths yet.
+pub(super) fn at2<'a, E: Into<Error>>(
+    src: &'a Path,
+    dst: &'a Path,
+) -> impl FnOnce(E) -> Error + 'a {
+    move |error| error.into().with_paths(vfs_path(src), vfs_path(dst))
+}
+
+fn vfs_path(path: &Path) -> path::PathBuf {
+    path::PathBuf::new(path.to_string_lossy(), path::Kind::native())
+}
+
 #[cfg(unix)]
 pub(crate) use unix::ReadDir;
 #[cfg(windows)]
@@ -1346,9 +1364,9 @@ impl Direct {
     }
 
     async fn read_dir_paths(path: &Path) -> Result<Vec<PathBuf>> {
-        let mut read_dir = fs::read_dir(path).await?;
+        let mut read_dir = fs::read_dir(path).await.map_err(at(path))?;
         let mut paths = Vec::new();
-        while let Some(entry) = read_dir.next_entry().await? {
+        while let Some(entry) = read_dir.next_entry().await.map_err(at(path))? {
             paths.push(entry.path());
         }
         Ok(paths)
@@ -1385,7 +1403,7 @@ impl Direct {
                 let path = frame.path.clone();
                 stack.pop();
                 if removable {
-                    fs::remove_dir(&path).await?;
+                    fs::remove_dir(&path).await.map_err(at(&path))?;
                 }
                 last_result = Some(removable);
                 continue;
@@ -1393,7 +1411,9 @@ impl Direct {
 
             let child_path = frame.entries[frame.next].clone();
             frame.next += 1;
-            let metadata = fs::symlink_metadata(&child_path).await?;
+            let metadata = fs::symlink_metadata(&child_path)
+                .await
+                .map_err(at(&child_path))?;
             if metadata.is_dir() {
                 stack.push(Frame {
                     path: child_path.clone(),
@@ -1404,7 +1424,7 @@ impl Direct {
             } else if ignore {
                 frame.removable = false;
             } else {
-                return Err(Self::directory_not_empty_error());
+                return Err(at(&frame.path)(Self::directory_not_empty_error()));
             }
         }
 

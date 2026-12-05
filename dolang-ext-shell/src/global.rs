@@ -485,6 +485,7 @@ pub(crate) struct ErrorTypes<'v> {
 
 pub(crate) struct ErrorSyms<'v> {
     pub(crate) code: Sym<'v, 'v>,
+    pub(crate) paths: Sym<'v, 'v>,
 }
 
 pub(crate) struct ErrorTag;
@@ -686,6 +687,7 @@ impl<'v> ErrorGlobal<'v> {
             },
             syms: ErrorSyms {
                 code: builder.sym("code"),
+                paths: builder.sym("paths"),
             },
         }
     }

@@ -974,7 +974,8 @@ impl OpenOptions<'_> {
             OpenOptionsInner::Client(opts) => client::OpenOptions::open(opts, path).await,
             OpenOptionsInner::Direct(opts) => direct::OpenOptions::open(opts, path)
                 .await
-                .map(File::direct),
+                .map(File::direct)
+                .map_err(|error| error.with_path(path)),
         }
     }
 }

@@ -456,7 +456,10 @@ impl Vfs {
     ) -> error::Result<Vfs> {
         match &self.inner {
             VfsInner::Client(client) => client.unix_socket(path, key).await,
-            VfsInner::Direct(direct) => direct.unix_socket(path, key).await,
+            VfsInner::Direct(direct) => direct
+                .unix_socket(path, key)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -474,7 +477,10 @@ impl Vfs {
     ) -> error::Result<Listener> {
         match &self.inner {
             VfsInner::Client(client) => client.listen_unix(path, key).await,
-            VfsInner::Direct(direct) => direct.listen_unix(path, key).await,
+            VfsInner::Direct(direct) => direct
+                .listen_unix(path, key)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -570,7 +576,10 @@ impl Vfs {
     pub async fn read_dir(&self, path: path::Path<'_>) -> error::Result<directory::ReadDir> {
         match &self.inner {
             VfsInner::Client(client) => client.read_dir(path).await,
-            VfsInner::Direct(direct) => direct.read_dir(path).await,
+            VfsInner::Direct(direct) => direct
+                .read_dir(path)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -620,7 +629,10 @@ impl Vfs {
     ) -> error::Result<Vec<file::XattrEntry>> {
         match &self.inner {
             VfsInner::Client(client) => client.xattrs(path, namespace, resolve).await,
-            VfsInner::Direct(direct) => direct.xattrs(path, namespace, resolve).await,
+            VfsInner::Direct(direct) => direct
+                .xattrs(path, namespace, resolve)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -632,7 +644,10 @@ impl Vfs {
     ) -> error::Result<Vec<file::StreamEntry>> {
         match &self.inner {
             VfsInner::Client(client) => client.streams(path, resolve).await,
-            VfsInner::Direct(direct) => direct.streams(path, resolve).await,
+            VfsInner::Direct(direct) => direct
+                .streams(path, resolve)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -646,7 +661,10 @@ impl Vfs {
     ) -> error::Result<Vec<u8>> {
         match &self.inner {
             VfsInner::Client(client) => client.xattr(path, name, namespace, resolve).await,
-            VfsInner::Direct(direct) => direct.xattr(path, name, namespace, resolve).await,
+            VfsInner::Direct(direct) => direct
+                .xattr(path, name, namespace, resolve)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -665,11 +683,10 @@ impl Vfs {
                     .set_xattr(path, name, namespace, value, resolve)
                     .await
             }
-            VfsInner::Direct(direct) => {
-                direct
-                    .set_xattr(path, name, namespace, value, resolve)
-                    .await
-            }
+            VfsInner::Direct(direct) => direct
+                .set_xattr(path, name, namespace, value, resolve)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -683,7 +700,10 @@ impl Vfs {
     ) -> error::Result<()> {
         match &self.inner {
             VfsInner::Client(client) => client.remove_xattr(path, name, namespace, resolve).await,
-            VfsInner::Direct(direct) => direct.remove_xattr(path, name, namespace, resolve).await,
+            VfsInner::Direct(direct) => direct
+                .remove_xattr(path, name, namespace, resolve)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -700,7 +720,10 @@ impl Vfs {
     ) -> error::Result<()> {
         match &self.inner {
             VfsInner::Client(client) => client.remove(path, all, ignore, stop).await,
-            VfsInner::Direct(direct) => direct.remove(path, all, ignore, stop).await,
+            VfsInner::Direct(direct) => direct
+                .remove(path, all, ignore, stop)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -718,7 +741,10 @@ impl Vfs {
     ) -> error::Result<metadata::Metadata> {
         match &self.inner {
             VfsInner::Client(client) => client.metadata(path, resolve).await,
-            VfsInner::Direct(direct) => direct.metadata(path, resolve).await,
+            VfsInner::Direct(direct) => direct
+                .metadata(path, resolve)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -730,7 +756,10 @@ impl Vfs {
     ) -> error::Result<metadata::FsMetadata> {
         match &self.inner {
             VfsInner::Client(client) => client.fs_metadata(path, resolve).await,
-            VfsInner::Direct(direct) => direct.fs_metadata(path, resolve).await,
+            VfsInner::Direct(direct) => direct
+                .fs_metadata(path, resolve)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -745,7 +774,10 @@ impl Vfs {
     ) -> error::Result<Option<security::Acl>> {
         match &self.inner {
             VfsInner::Client(client) => client.acl(path, kind, default, resolve).await,
-            VfsInner::Direct(direct) => direct.acl(path, kind, default, resolve).await,
+            VfsInner::Direct(direct) => direct
+                .acl(path, kind, default, resolve)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -761,7 +793,10 @@ impl Vfs {
     ) -> error::Result<()> {
         match &self.inner {
             VfsInner::Client(client) => client.set_acl(path, kind, acl, default, resolve).await,
-            VfsInner::Direct(direct) => direct.set_acl(path, kind, acl, default, resolve).await,
+            VfsInner::Direct(direct) => direct
+                .set_acl(path, kind, acl, default, resolve)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -774,7 +809,10 @@ impl Vfs {
     ) -> error::Result<SecDesc> {
         match &self.inner {
             VfsInner::Client(client) => client.sec_desc(path, mask, resolve).await,
-            VfsInner::Direct(direct) => direct.sec_desc(path, mask, resolve).await,
+            VfsInner::Direct(direct) => direct
+                .sec_desc(path, mask, resolve)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -787,7 +825,10 @@ impl Vfs {
     ) -> error::Result<()> {
         match &self.inner {
             VfsInner::Client(client) => client.update_sec_desc(path, sec_desc, resolve).await,
-            VfsInner::Direct(direct) => direct.update_sec_desc(path, sec_desc, resolve).await,
+            VfsInner::Direct(direct) => direct
+                .update_sec_desc(path, sec_desc, resolve)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -795,7 +836,10 @@ impl Vfs {
     pub async fn create_dir(&self, path: path::Path<'_>, all: bool) -> error::Result<()> {
         match &self.inner {
             VfsInner::Client(client) => client.create_dir(path, all).await,
-            VfsInner::Direct(direct) => direct.create_dir(path, all).await,
+            VfsInner::Direct(direct) => direct
+                .create_dir(path, all)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -808,7 +852,10 @@ impl Vfs {
     ) -> error::Result<()> {
         match &self.inner {
             VfsInner::Client(client) => client.remove_dir(path, all, ignore).await,
-            VfsInner::Direct(direct) => direct.remove_dir(path, all, ignore).await,
+            VfsInner::Direct(direct) => direct
+                .remove_dir(path, all, ignore)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -841,7 +888,10 @@ impl Vfs {
     ) -> error::Result<()> {
         match &self.inner {
             VfsInner::Client(client) => client.copy(from, to, all, stop, follow, merge).await,
-            VfsInner::Direct(direct) => direct.copy(from, to, all, stop, follow, merge).await,
+            VfsInner::Direct(direct) => direct
+                .copy(from, to, all, stop, follow, merge)
+                .await
+                .map_err(|error| error.with_paths(from, to)),
         }
     }
 
@@ -854,7 +904,10 @@ impl Vfs {
     ) -> error::Result<()> {
         match &self.inner {
             VfsInner::Client(client) => client.rename(from, to, replace).await,
-            VfsInner::Direct(direct) => direct.rename(from, to, replace).await,
+            VfsInner::Direct(direct) => direct
+                .rename(from, to, replace)
+                .await
+                .map_err(|error| error.with_paths(from, to)),
         }
     }
 
@@ -876,7 +929,10 @@ impl Vfs {
     ) -> error::Result<()> {
         match &self.inner {
             VfsInner::Client(client) => client.move_(from, to, all, stop, merge).await,
-            VfsInner::Direct(direct) => direct.move_(from, to, all, stop, merge).await,
+            VfsInner::Direct(direct) => direct
+                .move_(from, to, all, stop, merge)
+                .await
+                .map_err(|error| error.with_paths(from, to)),
         }
     }
 
@@ -889,7 +945,10 @@ impl Vfs {
     ) -> error::Result<()> {
         match &self.inner {
             VfsInner::Client(client) => client.symlink(cwd, src, dst).await,
-            VfsInner::Direct(direct) => direct.symlink(cwd, src, dst).await,
+            VfsInner::Direct(direct) => direct
+                .symlink(cwd, src, dst)
+                .await
+                .map_err(|error| error.with_paths(src, dst)),
         }
     }
 
@@ -897,7 +956,10 @@ impl Vfs {
     pub async fn hard_link(&self, src: path::Path<'_>, dst: path::Path<'_>) -> error::Result<()> {
         match &self.inner {
             VfsInner::Client(client) => client.hard_link(src, dst).await,
-            VfsInner::Direct(direct) => direct.hard_link(src, dst).await,
+            VfsInner::Direct(direct) => direct
+                .hard_link(src, dst)
+                .await
+                .map_err(|error| error.with_paths(src, dst)),
         }
     }
 
@@ -905,7 +967,10 @@ impl Vfs {
     pub async fn symlink_dir(&self, src: path::Path<'_>, dst: path::Path<'_>) -> error::Result<()> {
         match &self.inner {
             VfsInner::Client(client) => client.symlink_dir(src, dst).await,
-            VfsInner::Direct(direct) => direct.symlink_dir(src, dst).await,
+            VfsInner::Direct(direct) => direct
+                .symlink_dir(src, dst)
+                .await
+                .map_err(|error| error.with_paths(src, dst)),
         }
     }
 
@@ -917,7 +982,10 @@ impl Vfs {
     ) -> error::Result<()> {
         match &self.inner {
             VfsInner::Client(client) => client.symlink_file(src, dst).await,
-            VfsInner::Direct(direct) => direct.symlink_file(src, dst).await,
+            VfsInner::Direct(direct) => direct
+                .symlink_file(src, dst)
+                .await
+                .map_err(|error| error.with_paths(src, dst)),
         }
     }
 
@@ -945,7 +1013,10 @@ impl Vfs {
     pub async fn canonicalize(&self, path: path::Path<'_>) -> error::Result<path::PathBuf> {
         match &self.inner {
             VfsInner::Client(client) => client.canonicalize(path).await,
-            VfsInner::Direct(direct) => direct.canonicalize(path).await,
+            VfsInner::Direct(direct) => direct
+                .canonicalize(path)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -956,7 +1027,10 @@ impl Vfs {
     pub async fn read_link(&self, path: path::Path<'_>) -> error::Result<path::PathBuf> {
         match &self.inner {
             VfsInner::Client(client) => client.read_link(path).await,
-            VfsInner::Direct(direct) => direct.read_link(path).await,
+            VfsInner::Direct(direct) => direct
+                .read_link(path)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -964,7 +1038,10 @@ impl Vfs {
     pub async fn read_junction(&self, path: path::Path<'_>) -> error::Result<path::PathBuf> {
         match &self.inner {
             VfsInner::Client(client) => client.read_junction(path).await,
-            VfsInner::Direct(direct) => direct.read_junction(path).await,
+            VfsInner::Direct(direct) => direct
+                .read_junction(path)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -979,7 +1056,10 @@ impl Vfs {
     ) -> error::Result<()> {
         match &self.inner {
             VfsInner::Client(client) => client.set_junction(path, target).await,
-            VfsInner::Direct(direct) => direct.set_junction(path, target).await,
+            VfsInner::Direct(direct) => direct
+                .set_junction(path, target)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -993,7 +1073,10 @@ impl Vfs {
     ) -> error::Result<()> {
         match &self.inner {
             VfsInner::Client(client) => client.create_junction(path, target).await,
-            VfsInner::Direct(direct) => direct.create_junction(path, target).await,
+            VfsInner::Direct(direct) => direct
+                .create_junction(path, target)
+                .await
+                .map_err(|error| error.with_paths(path, target)),
         }
     }
 
@@ -1001,7 +1084,10 @@ impl Vfs {
     pub async fn access(&self, path: path::Path<'_>, mode: file::AccessFlags) -> error::Result<()> {
         match &self.inner {
             VfsInner::Client(client) => client.access(path, mode).await,
-            VfsInner::Direct(direct) => direct.access(path, mode).await,
+            VfsInner::Direct(direct) => direct
+                .access(path, mode)
+                .await
+                .map_err(|error| error.with_path(path)),
         }
     }
 
@@ -1036,11 +1122,10 @@ impl Vfs {
                     .glob(pattern, root, stop, follow, max_depth, ignore)
                     .await
             }
-            VfsInner::Direct(direct) => {
-                direct
-                    .glob(pattern, root, stop, follow, max_depth, ignore)
-                    .await
-            }
+            VfsInner::Direct(direct) => direct
+                .glob(pattern, root, stop, follow, max_depth, ignore)
+                .await
+                .map_err(|error| error.with_path(root)),
         }
     }
 }

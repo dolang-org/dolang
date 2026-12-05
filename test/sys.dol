@@ -1,10 +1,12 @@
-import sys sys.freebsd sys.linux sys.macos sys.unix sys.windows
+import fs.unix fs.windows sys sys.freebsd sys.linux sys.macos sys.unix sys.windows
   test:
     - assert
     - assert_eq
     - assert_type
     - assert_throws
     - test
+  fs:
+    - Path
   std:
     - DataError
     - FieldError
@@ -169,3 +171,28 @@ def system_errors_are_constructible_and_subclassable()
   assert_eq (str custom) "library failed (ERROR_ACCESS_DENIED)"
   assert_throws $LibraryError do
     throw custom
+
+#[test]
+def system_errors_carry_paths()
+  let plain = Error synthetic
+  assert_eq $plain.paths.len 0
+
+  let unix = fs.unix.Path /src
+  let windows = fs.windows.Path r"C:\dst"
+  let both = NotFoundError "copy failed" code: $sys.linux.Errno.ENOENT paths: (unix, windows)
+  let src dst = both.paths
+  assert_type $fs.unix.Path $src
+  assert_type $fs.windows.Path $dst
+  assert_eq $src $unix
+  assert_eq $dst $windows
+  assert_eq (str both) r"/src -> C:\dst: copy failed (ENOENT)"
+
+  let named = Error "lookup failed" paths: ("name",)
+  assert_eq $named.paths.len 1
+  assert_eq $named.paths[0] (Path "name")
+  assert_eq (str named) "name: lookup failed"
+
+  assert_throws $TypeError do
+    Error bad paths: ("a", "b", "c")
+  assert_throws $TypeError do
+    Error bad paths: ["a"]

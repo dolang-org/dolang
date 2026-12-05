@@ -7,6 +7,7 @@ use dolang::runtime::value::fmt::Format;
 use dolang::runtime::object::fmt;
 use dolang_vfs::{
     error::{Error as VfsError, ErrorKind},
+    path::PathBuf,
     target::OperatingSystem,
 };
 
@@ -15,11 +16,16 @@ use dolang::runtime::{
     io::{self as runtime_io, IntoIoError, IoError},
     object::{Request, TypeBuilder},
     unpack,
-    value::TypeObject,
+    value::{TypeObject, Value},
     vm::Builder,
+    with_slots,
 };
 
-use crate::error_code;
+use crate::{
+    error_code,
+    fs::path::{PathAnnex, create_path, path_from_value},
+    global::FsTag,
+};
 
 macro_rules! sys_error_types {
     ($($type:ident => $kind:ident),+ $(,)?) => {
@@ -91,17 +97,25 @@ impl<T> Default for SysErrorObject<T> {
 pub(crate) struct SysErrorAnnex {
     pub(crate) message: String,
     pub(crate) system_code: Option<(OperatingSystem, i32)>,
+    /// The paths the error happened at: none, one, or the source and then
+    /// the destination.
+    pub(crate) paths: Vec<PathBuf>,
 }
 
 impl SysErrorAnnex {
     fn message(&self) -> String {
-        let Some((operating_system, code)) = self.system_code else {
-            return self.message.clone();
+        let mut message = match self.paths.as_slice() {
+            [] => String::new(),
+            [path] => format!("{path}: "),
+            [source, destination, ..] => format!("{source} -> {destination}: "),
         };
-        let Some(name) = error_code::system_code_name(operating_system, code) else {
-            return self.message.clone();
-        };
-        format!("{} ({name})", self.message)
+        message.push_str(&self.message);
+        if let Some((operating_system, code)) = self.system_code
+            && let Some(name) = error_code::system_code_name(operating_system, code)
+        {
+            message.push_str(&format!(" ({name})"));
+        }
+        message
     }
 }
 
@@ -114,11 +128,16 @@ struct SysIoError<'a> {
 impl IntoIoError for SysIoError<'_> {
     fn io_error(&mut self) -> io::Error {
         let message = self.annex.message.clone();
-        match self.annex.system_code {
+        let error = match self.annex.system_code {
             Some((operating_system, code)) => {
                 VfsError::from_system_code(self.kind, message, operating_system, code)
             }
             None => VfsError::new(self.kind, message),
+        };
+        match self.annex.paths.as_slice() {
+            [] => error,
+            [path] => error.with_path(path.clone()),
+            [source, destination, ..] => error.with_paths(source.clone(), destination.clone()),
         }
         .into_io_error()
     }
@@ -143,8 +162,9 @@ impl<'v, T: SysErrorType<'v>> Object<'v> for SysErrorObject<T> {
         args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        let code = strand.force_state::<ErrorTag>().syms.code;
-        unpack!(strand, args => message, ?:code);
+        let syms = &strand.force_state::<ErrorTag>().syms;
+        let (code, paths) = (syms.code, syms.paths);
+        unpack!(strand, args => message, ?:code, ?:paths);
         let message = message
             .as_str(strand)
             .ok_or_else(|| Error::type_error(strand, "message: expected Str"))?
@@ -155,12 +175,17 @@ impl<'v, T: SysErrorType<'v>> Object<'v> for SysErrorObject<T> {
             )?),
             None => None,
         };
+        let paths = match paths {
+            Some(paths) => paths_from_value(strand, &paths)?,
+            None => Vec::new(),
+        };
         this.create_with_annex(
             strand,
             SysErrorObject::default(),
             SysErrorAnnex {
                 message,
                 system_code,
+                paths,
             },
             out,
         );
@@ -168,12 +193,26 @@ impl<'v, T: SysErrorType<'v>> Object<'v> for SysErrorObject<T> {
     }
 
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
-        builder.get("code", |this, strand, out| {
-            if let Some((operating_system, code)) = this.annex().system_code {
-                error_code::create_system_code(strand, operating_system, code, out);
-            }
-            Ok(())
-        })
+        builder
+            .get("code", |this, strand, out| {
+                if let Some((operating_system, code)) = this.annex().system_code {
+                    error_code::create_system_code(strand, operating_system, code, out);
+                }
+                Ok(())
+            })
+            .get("paths", |this, strand, out| {
+                let paths = this.annex().paths.clone();
+                let fs = strand.force_state::<FsTag>();
+                with_slots!(strand, |mut first, mut second| {
+                    let mut items = Vec::new();
+                    for (path, slot) in paths.into_iter().zip([&mut first, &mut second]) {
+                        create_path(strand, fs, path, &mut *slot)?;
+                        items.push(&*slot);
+                    }
+                    strand.tuple(items, out);
+                });
+                Ok(())
+            })
     }
 
     fn provide<'a, 's>(
@@ -205,21 +244,38 @@ impl<'v, T: SysErrorType<'v>> Object<'v> for SysErrorObject<T> {
     }
 }
 
+/// Reads the `paths:` of a `sys.Error`: a tuple of at most two paths, each a
+/// `Path` or a `Str`.
+fn paths_from_value<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: &Value<'v>,
+) -> Result<'v, 's, Vec<PathBuf>> {
+    let Some(tuple) = value.as_tuple(strand).filter(|tuple| tuple.len() <= 2) else {
+        return Err(Error::type_error(
+            strand,
+            "paths: expected a Tuple of at most two paths",
+        ));
+    };
+    let fs = strand.force_state::<FsTag>();
+    let mut paths = Vec::new();
+    for index in 0..tuple.len() {
+        with_slots!(strand, |mut item| {
+            tuple.get(strand, index, &mut item)?;
+            let path = path_from_value(strand, &item)?;
+            // A malformed stream suffix raises here rather than in `paths`
+            let annex = PathAnnex::try_new(strand, path, fs)?;
+            paths.push(annex.path_buf());
+        });
+    }
+    Ok(paths)
+}
+
 fn create_sys_error<'v, 's, T: SysErrorType<'v>>(
     strand: &mut Strand<'v, 's>,
     ty: Type<'v, SysErrorObject<T>>,
-    message: String,
-    system_code: Option<(OperatingSystem, i32)>,
+    annex: SysErrorAnnex,
 ) -> Error<'v, 's> {
-    Error::object_with_annex(
-        strand,
-        ty,
-        SysErrorObject::<T>::default(),
-        SysErrorAnnex {
-            message,
-            system_code,
-        },
-    )
+    Error::object_with_annex(strand, ty, SysErrorObject::<T>::default(), annex)
 }
 
 pub(crate) struct ProcError;
@@ -311,155 +367,83 @@ pub(crate) fn vfs_error<'v, 's>(strand: &mut Strand<'v, 's>, error: VfsError) ->
 
 fn sys_error<'v, 's>(strand: &mut Strand<'v, 's>, error: VfsError) -> Error<'v, 's> {
     let global = strand.force_state::<ErrorTag>();
-    let message = error.message().to_owned();
-    let system_code = error
-        .system_code()
-        .map(|code| (code.operating_system(), code.raw()));
+    if error.kind() == ErrorKind::Closed {
+        return Error::state_error(strand, error.to_string());
+    }
+    let annex = SysErrorAnnex {
+        message: error.message().to_owned(),
+        system_code: error
+            .system_code()
+            .map(|code| (code.operating_system(), code.raw())),
+        paths: error.paths().to_vec(),
+    };
     match error.kind() {
-        ErrorKind::Closed => Error::state_error(strand, message),
-        ErrorKind::Other => create_sys_error(strand, global.types.sys_error, message, system_code),
-        ErrorKind::InvalidInput => {
-            create_sys_error(strand, global.types.invalid_input, message, system_code)
-        }
-        ErrorKind::NotFound => {
-            create_sys_error(strand, global.types.not_found, message, system_code)
-        }
+        ErrorKind::Other => create_sys_error(strand, global.types.sys_error, annex),
+        ErrorKind::InvalidInput => create_sys_error(strand, global.types.invalid_input, annex),
+        ErrorKind::NotFound => create_sys_error(strand, global.types.not_found, annex),
         ErrorKind::PermissionDenied => {
-            create_sys_error(strand, global.types.permission_denied, message, system_code)
+            create_sys_error(strand, global.types.permission_denied, annex)
         }
-        ErrorKind::AlreadyExists => {
-            create_sys_error(strand, global.types.already_exists, message, system_code)
+        ErrorKind::AlreadyExists => create_sys_error(strand, global.types.already_exists, annex),
+        ErrorKind::TimedOut => create_sys_error(strand, global.types.timed_out, annex),
+        ErrorKind::Unsupported => create_sys_error(strand, global.types.unsupported, annex),
+        ErrorKind::ConnectionRefused => {
+            create_sys_error(strand, global.types.connection_refused, annex)
         }
-        ErrorKind::TimedOut => {
-            create_sys_error(strand, global.types.timed_out, message, system_code)
-        }
-        ErrorKind::Unsupported => {
-            create_sys_error(strand, global.types.unsupported, message, system_code)
-        }
-        ErrorKind::ConnectionRefused => create_sys_error(
-            strand,
-            global.types.connection_refused,
-            message,
-            system_code,
-        ),
         ErrorKind::ConnectionReset => {
-            create_sys_error(strand, global.types.connection_reset, message, system_code)
+            create_sys_error(strand, global.types.connection_reset, annex)
         }
         ErrorKind::HostUnreachable => {
-            create_sys_error(strand, global.types.host_unreachable, message, system_code)
+            create_sys_error(strand, global.types.host_unreachable, annex)
         }
-        ErrorKind::NetworkUnreachable => create_sys_error(
-            strand,
-            global.types.network_unreachable,
-            message,
-            system_code,
-        ),
-        ErrorKind::ConnectionAborted => create_sys_error(
-            strand,
-            global.types.connection_aborted,
-            message,
-            system_code,
-        ),
-        ErrorKind::NotConnected => {
-            create_sys_error(strand, global.types.not_connected, message, system_code)
+        ErrorKind::NetworkUnreachable => {
+            create_sys_error(strand, global.types.network_unreachable, annex)
         }
-        ErrorKind::AddrInUse => {
-            create_sys_error(strand, global.types.addr_in_use, message, system_code)
+        ErrorKind::ConnectionAborted => {
+            create_sys_error(strand, global.types.connection_aborted, annex)
         }
-        ErrorKind::AddrNotAvailable => create_sys_error(
-            strand,
-            global.types.addr_not_available,
-            message,
-            system_code,
-        ),
-        ErrorKind::NetworkDown => {
-            create_sys_error(strand, global.types.network_down, message, system_code)
+        ErrorKind::NotConnected => create_sys_error(strand, global.types.not_connected, annex),
+        ErrorKind::AddrInUse => create_sys_error(strand, global.types.addr_in_use, annex),
+        ErrorKind::AddrNotAvailable => {
+            create_sys_error(strand, global.types.addr_not_available, annex)
         }
-        ErrorKind::BrokenPipe => {
-            create_sys_error(strand, global.types.broken_pipe, message, system_code)
+        ErrorKind::NetworkDown => create_sys_error(strand, global.types.network_down, annex),
+        ErrorKind::BrokenPipe => create_sys_error(strand, global.types.broken_pipe, annex),
+        ErrorKind::WouldBlock => create_sys_error(strand, global.types.would_block, annex),
+        ErrorKind::NotADirectory => create_sys_error(strand, global.types.not_adirectory, annex),
+        ErrorKind::IsADirectory => create_sys_error(strand, global.types.is_adirectory, annex),
+        ErrorKind::DirectoryNotEmpty => {
+            create_sys_error(strand, global.types.directory_not_empty, annex)
         }
-        ErrorKind::WouldBlock => {
-            create_sys_error(strand, global.types.would_block, message, system_code)
+        ErrorKind::ReadOnlyFilesystem => {
+            create_sys_error(strand, global.types.read_only_filesystem, annex)
         }
-        ErrorKind::NotADirectory => {
-            create_sys_error(strand, global.types.not_adirectory, message, system_code)
+        ErrorKind::StaleNetworkFileHandle => {
+            create_sys_error(strand, global.types.stale_network_file_handle, annex)
         }
-        ErrorKind::IsADirectory => {
-            create_sys_error(strand, global.types.is_adirectory, message, system_code)
+        ErrorKind::WriteZero => create_sys_error(strand, global.types.write_zero, annex),
+        ErrorKind::StorageFull => create_sys_error(strand, global.types.storage_full, annex),
+        ErrorKind::NotSeekable => create_sys_error(strand, global.types.not_seekable, annex),
+        ErrorKind::QuotaExceeded => create_sys_error(strand, global.types.quota_exceeded, annex),
+        ErrorKind::FileTooLarge => create_sys_error(strand, global.types.file_too_large, annex),
+        ErrorKind::ResourceBusy => create_sys_error(strand, global.types.resource_busy, annex),
+        ErrorKind::ExecutableFileBusy => {
+            create_sys_error(strand, global.types.executable_file_busy, annex)
         }
-        ErrorKind::DirectoryNotEmpty => create_sys_error(
-            strand,
-            global.types.directory_not_empty,
-            message,
-            system_code,
-        ),
-        ErrorKind::ReadOnlyFilesystem => create_sys_error(
-            strand,
-            global.types.read_only_filesystem,
-            message,
-            system_code,
-        ),
-        ErrorKind::StaleNetworkFileHandle => create_sys_error(
-            strand,
-            global.types.stale_network_file_handle,
-            message,
-            system_code,
-        ),
-        ErrorKind::WriteZero => {
-            create_sys_error(strand, global.types.write_zero, message, system_code)
-        }
-        ErrorKind::StorageFull => {
-            create_sys_error(strand, global.types.storage_full, message, system_code)
-        }
-        ErrorKind::NotSeekable => {
-            create_sys_error(strand, global.types.not_seekable, message, system_code)
-        }
-        ErrorKind::QuotaExceeded => {
-            create_sys_error(strand, global.types.quota_exceeded, message, system_code)
-        }
-        ErrorKind::FileTooLarge => {
-            create_sys_error(strand, global.types.file_too_large, message, system_code)
-        }
-        ErrorKind::ResourceBusy => {
-            create_sys_error(strand, global.types.resource_busy, message, system_code)
-        }
-        ErrorKind::ExecutableFileBusy => create_sys_error(
-            strand,
-            global.types.executable_file_busy,
-            message,
-            system_code,
-        ),
-        ErrorKind::Deadlock => {
-            create_sys_error(strand, global.types.deadlock, message, system_code)
-        }
-        ErrorKind::CrossesDevices => {
-            create_sys_error(strand, global.types.crosses_devices, message, system_code)
-        }
-        ErrorKind::TooManyLinks => {
-            create_sys_error(strand, global.types.too_many_links, message, system_code)
-        }
+        ErrorKind::Deadlock => create_sys_error(strand, global.types.deadlock, annex),
+        ErrorKind::CrossesDevices => create_sys_error(strand, global.types.crosses_devices, annex),
+        ErrorKind::TooManyLinks => create_sys_error(strand, global.types.too_many_links, annex),
         ErrorKind::InvalidFilename => {
-            create_sys_error(strand, global.types.invalid_filename, message, system_code)
+            create_sys_error(strand, global.types.invalid_filename, annex)
         }
-        ErrorKind::ArgumentListTooLong => create_sys_error(
-            strand,
-            global.types.argument_list_too_long,
-            message,
-            system_code,
-        ),
-        ErrorKind::InvalidData => {
-            create_sys_error(strand, global.types.invalid_data, message, system_code)
+        ErrorKind::ArgumentListTooLong => {
+            create_sys_error(strand, global.types.argument_list_too_long, annex)
         }
-        ErrorKind::Interrupted => {
-            create_sys_error(strand, global.types.interrupted, message, system_code)
-        }
-        ErrorKind::UnexpectedEof => {
-            create_sys_error(strand, global.types.unexpected_eof, message, system_code)
-        }
-        ErrorKind::OutOfMemory => {
-            create_sys_error(strand, global.types.out_of_memory, message, system_code)
-        }
-        _ => create_sys_error(strand, global.types.sys_error, message, system_code),
+        ErrorKind::InvalidData => create_sys_error(strand, global.types.invalid_data, annex),
+        ErrorKind::Interrupted => create_sys_error(strand, global.types.interrupted, annex),
+        ErrorKind::UnexpectedEof => create_sys_error(strand, global.types.unexpected_eof, annex),
+        ErrorKind::OutOfMemory => create_sys_error(strand, global.types.out_of_memory, annex),
+        _ => create_sys_error(strand, global.types.sys_error, annex),
     }
 }
 
