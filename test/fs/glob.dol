@@ -97,24 +97,18 @@ def path_missing_root()
 #[test]
 #[vfs]
 #[populate]
-def unpack_readonly()
+def result_is_seq()
   let paths = glob "src/*.rs"
+  assert_eq $paths.len 2
+  assert_eq $paths[0] (Path "src/foo.rs")
+  assert_eq [...paths[1..]] [Path "src/lib.rs"]
   let first ...rest = paths
-  let again ...other = paths
-  let _ ...stale = paths
-  assert_eq $first $again
-  assert_eq ([...rest]) [Path "src/lib.rs"]
-  assert_eq ([...other]) [Path "src/lib.rs"]
-  assert_eq ([...paths]) [Path "src/foo.rs", Path "src/lib.rs"]
-  assert_throws $std.ConcurrencyError do
-    [...stale]
-
-#[test]
-#[vfs]
-#[populate]
-def buffer_returns_self()
-  let paths = glob "src/*.rs"
-  assert ((paths.buffer()) == paths)
+  assert_eq $first (Path "src/foo.rs")
+  assert_eq [...rest] [Path "src/lib.rs"]
+  # Not consumed by iteration
+  assert_eq [...paths] [Path "src/foo.rs", Path "src/lib.rs"]
+  assert_eq [...paths] [Path "src/foo.rs", Path "src/lib.rs"]
+  assert_eq (Path("src").glob("*.rs").len) 2
 
 # `src` holds a link back out to `outside`.
 #[fixture]

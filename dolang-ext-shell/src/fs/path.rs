@@ -730,10 +730,10 @@ macro_rules! impl_concrete_path {
                         super::hard_link(strand, annex.global, annex.as_path(), to.to_path()).await
                     })
                     .method("entries", async move |this, strand, args, out| {
-                        unpack!(strand, args =>);
+                        unpack!(strand, args => ?block);
                         let annex = this.annex();
-                        super::entries(strand, annex.global, annex.as_path().to_path_buf(), out)
-                            .await
+                        let path = annex.as_path().to_path_buf();
+                        super::entries(strand, annex.global, path, block.as_ref(), out).await
                     })
                     .method("canonical", async move |this, strand, args, out| {
                         unpack!(strand, args =>);

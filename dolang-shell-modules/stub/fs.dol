@@ -1639,13 +1639,23 @@ pub class Path
     ...
 
   # The method form of [`fs.entries`](fs.entries).
-  pub def entries self -> Iter[DirEntry]
+  @def entries self -> Seq[DirEntry]
+
+  # The method form of [`fs.entries`](fs.entries) with a block.
+  @def entries[R]
+    self
+    # Block to run with the iterator.
+    func @ (Iter[DirEntry] -> R)
+  do -> R
+
+  # The method form of [`fs.entries`](fs.entries).
+  pub def entries self ...options@Value -> Value
     ...
 
   # The method form of [`fs.glob`](fs.glob), searching within this
   # path.
   #
-  # Yielded paths contain this path as a prefix. This path is always followed,
+  # Returned paths contain this path as a prefix. This path is always followed,
   # even when it is a link.
   pub def glob
     self
@@ -1661,7 +1671,7 @@ pub class Path
     :follow @ Bool = ...
     # Treat what the search can't read as empty. See [`glob`](fs.glob).
     :ignore @ Bool = ...
-  do -> UnpackIter[Path]
+  do -> Seq[Path]
     ...
 
   # The method form of [`fs.create_dir`](fs.create_dir).
@@ -2673,7 +2683,31 @@ pub def streams
 do -> Iter[StreamEntry]
   ...
 
+# Reads all the entries in a directory.
+@def entries
+  # Path to the directory.
+  path @ (Str | Path)
+do -> Seq[DirEntry]
+
+# Runs a block with an iterator over the entries in a directory. The directory
+# is closed when the block exits.
+@def entries[R]
+  # Path to the directory.
+  path @ (Str | Path)
+  # Block to run with the iterator.
+  func @ (Iter[DirEntry] -> R)
+do -> R
+
 # Reads the entries in a directory.
+#
+# The directory is read to its end and closed before the call returns, so the
+# result doesn't change with the directory.
+#
+# With a block, passes it an iterator that reads the directory as it advances,
+# and returns the block's result. The directory is closed when the block exits,
+# and advancing the iterator after that raises
+# [`StateError`](std.StateError). Use a block for a directory too large to
+# read at once, or to stop reading early.
 #
 # ## Example
 #
@@ -2681,16 +2715,17 @@ do -> Iter[StreamEntry]
 # for entry = entries /home/user/docs
 #   echo "$(entry.name) - $(entry.type)"
 #
-# let files = [...entries "."]
-# echo "Found $(files.len) entries"
+# let found = entries "."
+# echo "Found $(found.len) entries"
+#
+# # Stop at the first match without reading the rest
+# let core = entries /var/spool/big do |iter|
+#   iter.find(do |entry| entry.name.starts_with "core.")
 # ```
-pub def entries
-  # Path to the directory.
-  path @ (Str | Path)
-do -> Iter[DirEntry]
+pub def entries path@(Str | Path) ...options@Value -> Value
   ...
 
-# Returns an iterator over paths matching a glob pattern.
+# Returns the paths matching a glob pattern.
 #
 # The search starts from the pattern's leading literal components, such as
 # `src/lib` in `"src/lib/**/*.rs"`, taken relative to the working directory.
@@ -2763,7 +2798,7 @@ pub def glob
   :follow @ Bool = ...
   # Treat what the search can't read as empty.
   :ignore @ Bool = ...
-do -> UnpackIter[Path]
+do -> Seq[Path]
   ...
 
 # Creates a directory.
