@@ -27,6 +27,10 @@
 
 #![cfg_attr(not(unix), allow(unused))]
 
+// The allocator `dolang` and the `dolang-vfs` agent run with
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[cfg(unix)]
 mod bench {
     use std::os::fd::{AsRawFd, OwnedFd};

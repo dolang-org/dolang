@@ -293,7 +293,7 @@ impl GlobStream {
                 self.reads.clear();
                 self.parents.clear();
                 let mut held = std::mem::take(&mut self.held);
-                held.sort_unstable_by(|a, b| engine::order(a, b));
+                engine::sort(&mut held);
                 self.found.extend(held.iter().map(|path| part.result(path)));
                 self.parts.pop_front();
                 continue;

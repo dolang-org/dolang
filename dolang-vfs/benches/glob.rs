@@ -14,9 +14,13 @@
 
 use std::path::{Path, PathBuf};
 
-use criterion::{BenchmarkId, Criterion};
+use criterion::{BenchmarkId, Criterion, SamplingMode};
 use dolang_vfs::{GlobOptions, Vfs, path};
 use tokio::runtime::Builder;
+
+// The allocator `dolang` and the `dolang-vfs` agent run with
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn make_tree(root: &Path) {
     for (a, b, c) in
@@ -63,6 +67,8 @@ fn bench_glob(criterion: &mut Criterion) {
     ];
     for pattern in ["**/*", "**/*.x"] {
         let mut group = criterion.benchmark_group(format!("glob {pattern}"));
+        // One walk takes long enough that every sample can be a few of them
+        group.sampling_mode(SamplingMode::Flat);
         group.sample_size(20);
         for (name, options) in walks {
             group.bench_function(BenchmarkId::from_parameter(name), |bencher| {

@@ -85,23 +85,23 @@ impl Reader {
     }
 
     fn list(&self, path: &Path, item: &Item) -> Result<Listing> {
-        let mut dir = if item.through {
+        let dir = if item.through {
             WalkDir::open_through(path, self.bounds)
         } else {
             WalkDir::open(path, self.bounds)
         }?;
-        let entries = dir
-            .entries(self.ignore)?
-            .into_iter()
-            .filter_map(|entry| {
-                let dir = entry.descends(self.bounds);
-                let hidden = !self.hidden && entry.hidden();
-                // A name that isn't Unicode can't be in a path
-                let name = entry.name.into_string().ok()?;
-                Some(Entry { name, dir, hidden })
+        let id = dir.id();
+        let listed = dir.into_listing(self.bounds, self.ignore)?.into_iter();
+        let entries = listed.filter_map(|entry| {
+            // A name that isn't Unicode can't be in a path
+            let name = entry.name.into_string().ok()?;
+            Some(Entry {
+                name,
+                dir: entry.dir,
+                hidden: !self.hidden && entry.hidden,
             })
-            .collect();
-        Ok((Some(dir.id()), entries))
+        });
+        Ok((Some(id), entries.collect()))
     }
 }
 
@@ -124,16 +124,16 @@ fn item_path(base: &Path, item: &Item) -> PathBuf {
 }
 
 impl Place {
-    fn result(&self, path: &str) -> path::PathBuf {
-        let mut result = self.prefix.clone();
-        if MAIN_SEPARATOR == '/' {
-            result.push_str(path);
+    fn result(&self, path: String) -> path::PathBuf {
+        // Most often there is nothing to put before the path or change in it
+        let result = if self.prefix.is_empty() && MAIN_SEPARATOR == '/' {
+            path
         } else {
-            result.extend(
-                path.chars()
-                    .map(|c| if c == '/' { MAIN_SEPARATOR } else { c }),
-            );
-        }
+            let separated = path
+                .chars()
+                .map(|c| if c == '/' { MAIN_SEPARATOR } else { c });
+            self.prefix.chars().chain(separated).collect()
+        };
         path::PathBuf::new(result, path::Kind::native())
     }
 }
@@ -246,7 +246,7 @@ impl GlobWalk {
                 break;
             };
             if std::mem::take(&mut part.root) && std::fs::metadata(&part.place.base).is_ok() {
-                paths.push(part.place.result(""));
+                paths.push(part.place.result(String::new()));
                 continue;
             }
             let (dir, read) = match part.walk.next() {
@@ -257,7 +257,7 @@ impl GlobWalk {
                     continue;
                 }
                 Next::Match(path) => {
-                    paths.push(part.place.result(&path));
+                    paths.push(part.place.result(path));
                     continue;
                 }
                 Next::Read { item, probe } => {
@@ -438,12 +438,12 @@ impl SpreadWalk {
                 part.held.append(&mut matches);
                 if ended {
                     matches = std::mem::take(&mut part.held);
-                    matches.sort_unstable_by(|a, b| engine::order(a, b));
+                    engine::sort(&mut matches);
                 }
             }
             matches.truncate(self.remaining);
             self.remaining -= matches.len();
-            let results = matches.iter().map(|path| part.place.result(path));
+            let results = matches.into_iter().map(|path| part.place.result(path));
             batch.paths.extend(results);
             if ended {
                 self.parts.pop_front();

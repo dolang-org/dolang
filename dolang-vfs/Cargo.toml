@@ -93,6 +93,11 @@ workspace = true
 features = ["async_tokio"]
 
 
+# The allocator `dolang` and `dolang-vfs` run with, for the benchmarks.
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dev-dependencies.mimalloc]
+workspace = true
+
+
 # The browser's random source, for `uuid` and `dolang-winterop`'s `rand`.
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies.getrandom]
 version = "0.4"

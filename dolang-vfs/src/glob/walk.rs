@@ -235,10 +235,10 @@ pub(crate) struct Entry {
     pub(crate) hidden: bool,
 }
 
+#[derive(Default)]
 struct Outcome {
-    /// The entry's path, as [`Item::path`] gives it.
-    path: String,
-    matched: bool,
+    /// The entry's path, as [`Item::path`] gives it, if it matches.
+    matched: Option<String>,
     descend: Option<Item>,
 }
 
@@ -267,7 +267,34 @@ fn first(matcher: &Matcher, max_depth: Option<usize>) -> Option<Item> {
 /// Orders two paths, as [`Item::path`] gives them, as a sequential walk
 /// reaches them: parents before children and siblings by name.
 pub(crate) fn order(a: &str, b: &str) -> Ordering {
-    a.split('/').cmp(b.split('/'))
+    // As comparing component by component, in one pass: where the paths
+    // part, the one whose component ends there comes first
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let same = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+    let rank = |byte: Option<&u8>| byte.map(|byte| if *byte == b'/' { 0 } else { *byte });
+    rank(a.get(same)).cmp(&rank(b.get(same)))
+}
+
+/// Sorts paths, as [`Item::path`] gives them, into the order [`order`]
+/// gives.
+pub(crate) fn sort(paths: &mut Vec<String>) {
+    // With the separator as the lowest byte, which no name holds, the order
+    // is that of the bytes, and comparing those is much the fastest
+    let swap = |paths: &mut Vec<String>, from: u8, to: u8| {
+        let swapped = std::mem::take(paths).into_iter().map(|path| {
+            let mut bytes = path.into_bytes();
+            for byte in &mut bytes {
+                if *byte == from {
+                    *byte = to;
+                }
+            }
+            String::from_utf8(bytes).expect("an ASCII byte replaced another")
+        });
+        *paths = swapped.collect();
+    };
+    swap(paths, b'/', 0);
+    paths.sort_unstable();
+    swap(paths, 0, b'/');
 }
 
 /// An [`Item`] with what matching its entries needs, resolved ahead so that
@@ -323,20 +350,11 @@ impl Filter {
     /// beneath it.
     fn test(&self, entry: &Entry) -> Outcome {
         let item = &self.item;
-        let path = if item.path.is_empty() {
-            entry.name.clone()
-        } else {
-            format!("{}/{}", item.path, entry.name)
-        };
         let not = match (&self.matcher.exclude, &self.exclude) {
             (Some(exclude), Some(at)) => {
                 let step = exclude.step_from(at, &entry.name, false);
                 if step.matched {
-                    return Outcome {
-                        path,
-                        matched: false,
-                        descend: None,
-                    };
+                    return Outcome::default();
                 }
                 (!step.below.is_empty()).then_some(step.below)
             }
@@ -347,17 +365,25 @@ impl Filter {
         let depth = item.depth + 1;
         let descend =
             entry.dir && !step.below.is_empty() && self.max_depth.is_none_or(|max| depth < max);
+        if !step.matched && !descend {
+            // Most entries: nothing to build a path for
+            return Outcome::default();
+        }
+        let path = if item.path.is_empty() {
+            entry.name.clone()
+        } else {
+            format!("{}/{}", item.path, entry.name)
+        };
         Outcome {
-            matched: step.matched,
+            matched: step.matched.then(|| path.clone()),
             descend: descend.then(|| Item {
-                path: path.clone(),
+                path,
                 at: step.below,
                 depth,
                 through: item.through && self.lookup,
                 not,
                 ancestors: item.ancestors.clone(),
             }),
-            path,
         }
     }
 
@@ -376,9 +402,7 @@ impl Filter {
         for entry in &entries {
             let outcome = self.test(entry);
             expanded.children.extend(outcome.descend);
-            if outcome.matched {
-                expanded.matches.push(outcome.path);
-            }
+            expanded.matches.extend(outcome.matched);
         }
         Ok(expanded)
     }
@@ -446,8 +470,8 @@ impl Walk {
             };
             let outcome = frame.filter.test(&entry);
             self.reading = outcome.descend;
-            if outcome.matched {
-                return Some(outcome.path);
+            if outcome.matched.is_some() {
+                return outcome.matched;
             }
             if self.reading.is_some() {
                 break;
@@ -579,7 +603,9 @@ mod tests {
 
     use std::sync::Arc;
 
-    use super::{Entry, Expanded, Fanout, Filter, Matcher, Next, Probe, Walk, compile, order};
+    use super::{
+        Entry, Expanded, Fanout, Filter, Matcher, Next, Probe, Walk, compile, order, sort,
+    };
     use crate::{file::FileId, glob::Patterns};
 
     #[derive(Default)]
@@ -1069,7 +1095,10 @@ mod tests {
             match fanout.finish() {
                 Some(path) => Err(path),
                 None => {
-                    matches.sort_unstable_by(|a, b| order(a, b));
+                    let mut by_order = matches.clone();
+                    by_order.sort_unstable_by(|a, b| order(a, b));
+                    sort(&mut matches);
+                    assert_eq!(matches, by_order);
                     Ok(matches)
                 }
             }
