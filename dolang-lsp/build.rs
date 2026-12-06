@@ -12,7 +12,7 @@
 
 use std::{collections::HashMap, env, fmt::Write as _, fs, path::PathBuf};
 
-mod doc_markdown;
+pub(crate) mod doc_markdown;
 pub(crate) mod typelib_build;
 
 // `dolang -m compile extract --doc` nests the cooked documentation
@@ -392,18 +392,12 @@ fn collect_rows(dir: &str) -> Vec<Row> {
     rows
 }
 
-/// Converts extracted doc Markdown, written for the mkdocs site, for hover.
-fn hover_doc(doc: Option<&str>) -> String {
-    let doc = doc_markdown::remove_manual_anchors(doc.unwrap_or_default());
-    doc_markdown::remove_playground_markup(&doc)
-}
-
 fn add_module(rows: &mut Vec<Row>, modules: &HashMap<String, ModuleJson>, module: &ModuleJson) {
     rows.push(Row {
         module: module.module.clone(),
         item: String::new(),
         kind: "module",
-        doc: hover_doc(module.doc.as_deref()),
+        doc: doc_markdown::for_hover(module.doc.as_deref().unwrap_or_default()),
         binders: Vec::new(),
         decorators: Vec::new(),
         params: Vec::new(),
@@ -559,7 +553,7 @@ fn add_entity(rows: &mut Vec<Row>, module: &str, prefix: &str, entity: &Entity) 
             "family" => "family",
             _ => "value",
         },
-        doc: hover_doc(entity.doc.as_deref()),
+        doc: doc_markdown::for_hover(entity.doc.as_deref().unwrap_or_default()),
         binders: entity.binders.iter().map(BinderJson::render).collect(),
         decorators: scope_decorator(entity)
             .into_iter()
