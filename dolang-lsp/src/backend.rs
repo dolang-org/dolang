@@ -33,7 +33,7 @@ use dolang_compile::{
 use dolang_ide::{Declaration, Highlight, Reference, Shape};
 
 use crate::{
-    doc_index,
+    doc_index::{self, doc_markdown},
     lookup::{self, Module, Modules, Name, Target},
     settings::{CONFIG_FILE_NAME, Import, PROJECT_FILE_NAME},
     signature,
@@ -243,13 +243,13 @@ impl Described {
                 let label = signature::render(&signature);
                 vec![Described {
                     label: signature::member(module.as_deref(), class.as_deref(), &label),
-                    prose: doc,
+                    prose: doc_markdown::for_hover(&doc),
                     shape,
                 }]
             }
             Declaration::Module { name, doc } => vec![Described {
                 label: format!("import {name}"),
-                prose: doc,
+                prose: doc_markdown::for_hover(&doc),
                 shape: Shape::Other,
             }],
             Declaration::Bundled {
@@ -3310,6 +3310,35 @@ let f = twice
         };
         assert_fences_parse(&content.value);
         Some(content.value)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn hover_strips_site_markup_from_source_docs() {
+        let mut harness = Harness::new();
+        harness.initialize(vec![PositionEncodingKind::UTF16]).await;
+        let uri: Uri = "file:///playground-hover.dol".parse().unwrap();
+        let text = "\
+let w = 0
+# Doubles it.
+#
+# ## Example {: #double-example }
+#
+# ```playground
+# #> import math
+# double 2
+# ```
+pub def double x
+  (x * 2)
+";
+        harness.open(uri.clone(), text, 1).await;
+        let hover = hover_text(&mut harness, uri, 9, 9).await;
+        assert_eq!(
+            hover.as_deref(),
+            Some(concat!(
+                "```dolang\npub def double x\n  ...\n```\n\n",
+                "Doubles it.\n\n## Example\n\n```\ndouble 2\n```",
+            ))
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]

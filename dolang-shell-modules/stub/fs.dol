@@ -742,7 +742,7 @@ pub class BaseFile: Io
     self
     # Namespace to query; `:ANY:` lists all namespaces.
     :namespace @ (XattrNamespace | :ANY:) = ...
-  do -> Iter[XattrEntry]
+  do -> Seq[XattrEntry]
     ...
 
   # Gets an extended attribute value.
@@ -817,7 +817,7 @@ pub class BaseFile: Io
   #   for stream = file.streams()
   #     echo (path / stream)
   # ```
-  pub def streams self -> Iter[StreamEntry]
+  pub def streams self -> Seq[StreamEntry]
     ...
 
   # Returns the directory the junction this file refers to leads to.
@@ -1840,7 +1840,7 @@ pub class Path
     :namespace @ (XattrNamespace | :ANY:) = ...
     # Resolution mode. Defaults to `:TARGET:`.
     :resolve @ Resolve = ...
-  do -> Iter[XattrEntry]
+  do -> Seq[XattrEntry]
     ...
 
   # The method form of [`fs.xattr`](fs.xattr).
@@ -2629,7 +2629,7 @@ pub def xattrs
   # Resolution mode. Defaults to
   # `:TARGET:`.
   :resolve @ Resolve = ...
-do -> Iter[XattrEntry]
+do -> Seq[XattrEntry]
   ...
 
 # Gets an extended attribute value.
@@ -2720,7 +2720,7 @@ pub def streams
   # Resolution mode. Defaults to
   # `:TARGET:`.
   :resolve @ Resolve = ...
-do -> Iter[StreamEntry]
+do -> Seq[StreamEntry]
   ...
 
 # Reads all the entries in a directory.

@@ -1,9 +1,15 @@
+/// Converts doc Markdown, written for the mkdocs site, for hover: both the
+/// static doc index and docs read from source go through this.
+pub(crate) fn for_hover(markdown: &str) -> String {
+    remove_playground_markup(&remove_manual_anchors(markdown))
+}
+
 /// Removes mkdocs attribute-list anchors from heading lines.
 ///
 /// VS Code renders hover documentation as Markdown but does not understand
 /// mkdocs' `{: #anchor }` extension, so leaving these suffixes in the static
 /// index exposes them as literal text.
-pub(crate) fn remove_manual_anchors(markdown: &str) -> String {
+fn remove_manual_anchors(markdown: &str) -> String {
     markdown
         .split_inclusive('\n')
         .map(|line| {
@@ -36,7 +42,7 @@ pub(crate) fn remove_manual_anchors(markdown: &str) -> String {
 /// hides its `#>` lines, which carry setup such as imports (see
 /// `docs/hooks/playground_hook.py`). Hover documentation keeps the fence but
 /// drops the tag and the hidden lines.
-pub(crate) fn remove_playground_markup(markdown: &str) -> String {
+fn remove_playground_markup(markdown: &str) -> String {
     let mut out = String::with_capacity(markdown.len());
     // Indentation and marker of the open playground fence, if any.
     let mut fence: Option<(&str, &str)> = None;
