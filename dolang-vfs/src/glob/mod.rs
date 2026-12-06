@@ -41,6 +41,33 @@ pub struct Options {
     pub hidden: bool,
 }
 
+/// What a glob searches for: a path matches when it matches any pattern in
+/// `include` and neither it nor a directory it is in matches one in
+/// `exclude`.
+///
+/// An exclude pattern starts from the same place as the others and matches
+/// hidden entries, whatever [`Options::hidden`] is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Patterns {
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+}
+
+impl From<&str> for Patterns {
+    fn from(pattern: &str) -> Self {
+        pattern.to_owned().into()
+    }
+}
+
+impl From<String> for Patterns {
+    fn from(pattern: String) -> Self {
+        Self {
+            include: vec![pattern],
+            exclude: Vec::new(),
+        }
+    }
+}
+
 /// Why a pattern was rejected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PatternErrorKind {
@@ -166,6 +193,16 @@ struct Scan {
     set: Option<RegexSet>,
     /// Where any name leads through `**` positions.
     loops: Positions,
+}
+
+/// Whether `pattern` starts with `/`, in each of its alternatives.
+pub(crate) fn rooted(pattern: &str) -> Result<bool, (PatternErrorKind, usize)> {
+    let parsed = parse::parse(pattern, false)?;
+    let rooted = parsed.first().is_some_and(|parsed| parsed.rooted);
+    if parsed.iter().any(|parsed| parsed.rooted != rooted) {
+        return Err((PatternErrorKind::MixedRoots, 0));
+    }
+    Ok(rooted)
 }
 
 /// A compiled set of glob patterns.

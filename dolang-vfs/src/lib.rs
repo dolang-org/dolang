@@ -1122,10 +1122,18 @@ impl Vfs {
         }
     }
 
-    /// Expands a glob pattern beneath `root`, or from the root of the
+    /// Expands glob patterns beneath `root`, or from the root of the
     /// filesystem for a pattern that starts with `/`. The syntax is that of
     /// [`glob`]. Matches are relative to `root`, sorted, and include `root`
-    /// itself, as an empty path, when the pattern matches it.
+    /// itself, as an empty path, when a pattern matches it. A path that
+    /// several patterns match is returned once.
+    ///
+    /// Patterns that start from different places, a drive, the root of the
+    /// filesystem or `root`, are walked one place after another, in that
+    /// order. The matches from each place are sorted.
+    ///
+    /// What [`Patterns::exclude`](glob::Patterns::exclude) matches is left
+    /// out, and a directory it matches isn't read.
     ///
     /// `root`, and what the pattern's leading literal components name, are
     /// followed when they are links and are never stopped at. Below them the
@@ -1136,16 +1144,16 @@ impl Vfs {
     /// set.
     pub async fn glob(
         &self,
-        pattern: impl Into<String>,
+        patterns: impl Into<glob::Patterns>,
         root: path::Path<'_>,
         options: GlobOptions,
     ) -> error::Result<Vec<path::PathBuf>> {
-        let pattern = pattern.into();
+        let patterns = patterns.into();
 
         match &self.inner {
-            VfsInner::Client(client) => client.glob(pattern, root, options).await,
+            VfsInner::Client(client) => client.glob(patterns, root, options).await,
             VfsInner::Direct(direct) => direct
-                .glob(pattern, root, options)
+                .glob(patterns, root, options)
                 .await
                 .map_err(|error| error.with_path(root)),
         }
@@ -1159,19 +1167,19 @@ impl Vfs {
     /// at a time and keeps the walk until the stream is closed or dropped.
     pub async fn glob_stream(
         &self,
-        pattern: impl Into<String>,
+        patterns: impl Into<glob::Patterns>,
         root: path::Path<'_>,
         options: GlobOptions,
     ) -> error::Result<glob::Stream> {
-        let pattern = pattern.into();
+        let patterns = patterns.into();
 
         match &self.inner {
             VfsInner::Client(client) => client
-                .glob_stream(pattern, root, options)
+                .glob_stream(patterns, root, options)
                 .await
                 .map(glob::Stream::client),
             VfsInner::Direct(direct) => direct
-                .glob_stream(&pattern, root, options)
+                .glob_stream(&patterns, root, options)
                 .map(glob::Stream::direct)
                 .map_err(|error| error.with_path(root)),
         }

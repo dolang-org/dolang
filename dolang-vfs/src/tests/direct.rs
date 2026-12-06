@@ -1885,6 +1885,57 @@ async fn direct_glob_rooted_pattern_ignores_root() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn direct_glob_walks_each_place_patterns_start_from() {
+    use crate::glob::Patterns;
+
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    for file in ["a.txt", "sub/b.txt", "sub/c.txt"] {
+        std::fs::create_dir_all(dir.path().join(file).parent().unwrap()).unwrap();
+        std::fs::write(dir.path().join(file), "").unwrap();
+    }
+    let tree = dir.path().to_str().unwrap();
+    let owned = |patterns: &[&str]| patterns.iter().map(|s| (*s).to_owned()).collect();
+    let rooted = format!("{tree}/sub/*");
+    let glob = async |exclude: &[&str], limit| {
+        let patterns = Patterns {
+            include: owned(&["sub/b.*", &rooted, "*.txt"]),
+            exclude: owned(exclude),
+        };
+        let options = GlobOptions {
+            limit,
+            ..GlobOptions::default()
+        };
+        let found = direct.glob(patterns, typed(dir.path()), options).await;
+        found.map(|paths| {
+            let strings = paths.iter().map(|path| path.as_str().to_owned());
+            strings.collect::<Vec<_>>()
+        })
+    };
+
+    // The root of the filesystem comes before the directory searched
+    let all = [
+        format!("{tree}/sub/b.txt"),
+        format!("{tree}/sub/c.txt"),
+        "a.txt".to_owned(),
+        "sub/b.txt".to_owned(),
+    ];
+    assert_eq!(glob(&[], None).await.unwrap(), all);
+    assert_eq!(glob(&[], Some(3)).await.unwrap(), all[..3]);
+    // An exclusion applies where it starts from
+    assert_eq!(
+        glob(&["sub", &format!("{tree}/sub/c.*")], None)
+            .await
+            .unwrap(),
+        [all[0].clone(), all[2].clone()]
+    );
+    let err = glob(&["/x/**y"], None).await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidInput, "{err}");
+    assert!(err.to_string().contains("/x/**y"), "{err}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn direct_glob_looks_up_literals_without_listing() {
     use std::os::unix::fs::PermissionsExt;
 

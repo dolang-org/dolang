@@ -217,7 +217,7 @@ impl Client {
 
     pub async fn glob(
         &self,
-        _pattern: String,
+        _patterns: crate::glob::Patterns,
         _root: path::Path<'_>,
         _options: GlobOptions,
     ) -> Result<Vec<path::PathBuf>> {
@@ -226,7 +226,7 @@ impl Client {
 
     pub(crate) async fn glob_stream(
         &self,
-        _pattern: String,
+        _patterns: crate::glob::Patterns,
         _root: path::Path<'_>,
         _options: GlobOptions,
     ) -> Result<GlobStream> {

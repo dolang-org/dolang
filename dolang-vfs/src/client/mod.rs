@@ -3538,12 +3538,12 @@ impl Client {
 
     pub async fn glob(
         &self,
-        pattern: String,
+        patterns: crate::glob::Patterns,
         root: path::Path<'_>,
         options: GlobOptions,
     ) -> Result<Vec<path::PathBuf>> {
         // Paged, so that no response grows with the number of matches
-        let mut stream = self.glob_stream(pattern, root, options).await?;
+        let mut stream = self.glob_stream(patterns, root, options).await?;
         let mut paths = Vec::new();
         while let Some(path) = stream.next().await? {
             paths.push(path);
@@ -3553,12 +3553,12 @@ impl Client {
 
     pub(crate) async fn glob_stream(
         &self,
-        pattern: String,
+        patterns: crate::glob::Patterns,
         root: path::Path<'_>,
         options: GlobOptions,
     ) -> Result<GlobStream> {
         let request = GlobRequest {
-            pattern,
+            patterns,
             root: root.into(),
             options,
         };

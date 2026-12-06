@@ -12,6 +12,7 @@ use dolang_vfs::path as vfs_path;
 use dolang_vfs::{
     GlobOptions,
     error::ErrorKind as VfsErrorKind,
+    glob::Patterns,
     metadata::{AttrFlags, Mode as VfsMode, Resolve, Stop},
     path::WellKnownPath,
     security::{Acl as VfsAnyAcl, AclKind as VfsAclKind},
@@ -1174,8 +1175,9 @@ pub(crate) async fn path_canonical<'v, 's>(
     Ok(())
 }
 
-/// The arguments of `glob` after its pattern.
+/// The key arguments of `glob`.
 pub(crate) struct GlobArgs<'v, 'a> {
+    pub(crate) exclude: Option<Slot<'v, 'a>>,
     pub(crate) max_depth: Option<Slot<'v, 'a>>,
     pub(crate) stop: Option<Slot<'v, 'a>>,
     pub(crate) follow: Option<Slot<'v, 'a>>,
@@ -1183,24 +1185,59 @@ pub(crate) struct GlobArgs<'v, 'a> {
     pub(crate) hidden: Option<Slot<'v, 'a>>,
     pub(crate) limit: Option<Slot<'v, 'a>>,
     pub(crate) sorted: Option<Slot<'v, 'a>>,
-    pub(crate) block: Option<Slot<'v, 'a>>,
 }
 
-/// Expands `pattern` beneath `root`. Without a block, stores a tuple of the
-/// matches. With one, calls it with an iterator that walks as it advances
-/// and is closed when the block exits.
+/// The patterns `exclude:` gives: one as a `Str`, or an iterable of them.
+async fn exclude_patterns<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    exclude: Option<Slot<'v, '_>>,
+) -> Result<'v, 's, Vec<String>> {
+    let Some(exclude) = exclude else {
+        return Ok(Vec::new());
+    };
+    if let Some(pattern) = exclude.as_str(strand) {
+        return Ok(vec![pattern.to_string()]);
+    }
+    with_slots!(strand, |mut iter, mut item| {
+        let mut patterns = Vec::new();
+        exclude.iter(strand, &mut iter).await?;
+        while iter.next(strand, &mut item).await? {
+            let Some(pattern) = item.as_str(strand) else {
+                return Err(Error::type_error(strand, "exclude: expected Str"));
+            };
+            patterns.push(pattern.to_string());
+        }
+        Ok(patterns)
+    })
+}
+
+/// Expands `patterns` beneath `root`. A last positional that isn't a `Str`
+/// is a block. Without one, stores a tuple of the matches. With one, calls
+/// it with an iterator that walks as it advances and is closed when the
+/// block exits.
 async fn glob<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, FsGlobal<'v>>,
     root: Option<vfs_path::Path<'_>>,
-    pattern: Slot<'v, '_>,
+    mut patterns: Vec<Slot<'v, '_>>,
     args: GlobArgs<'v, '_>,
     out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
-    let pattern = pattern
-        .as_str(strand)
-        .ok_or_else(|| Error::type_error(strand, "pattern: expected Str"))?
-        .to_string();
+    let block = match patterns.last() {
+        Some(last) if last.as_str(strand).is_none() => patterns.pop(),
+        _ => None,
+    };
+    let mut include = Vec::with_capacity(patterns.len());
+    for pattern in &patterns {
+        let Some(pattern) = pattern.as_str(strand) else {
+            return Err(Error::type_error(strand, "pattern: expected Str"));
+        };
+        include.push(pattern.to_string());
+    }
+    let pattern = Patterns {
+        include,
+        exclude: exclude_patterns(strand, args.exclude).await?,
+    };
     let options = GlobOptions {
         max_depth: match args.max_depth {
             Some(v) => Some(v.to_usize(strand)?),
@@ -1228,7 +1265,7 @@ async fn glob<'v, 's>(
     let vfs = global.local.get(strand).vfs();
 
     // Results are relative to `root`, which `Path.glob` passes as its receiver
-    let Some(block) = args.block else {
+    let Some(block) = block else {
         let paths = vfs
             .glob(pattern, abs_root.to_path(), options)
             .await
@@ -1335,6 +1372,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
     let follow = builder.sym("follow");
     let merge = builder.sym("merge");
     let max_depth = builder.sym("max_depth");
+    let exclude = builder.sym("exclude");
     let resolve = builder.sym("resolve");
     let mode = builder.sym("mode");
     let data_kw = builder.sym("data");
@@ -1790,10 +1828,11 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
         .function("glob", async move |strand, args, out| {
             unpack!(
                 strand,
-                args => pattern, ?block, ?:max_depth, ?:stop, ?:follow, ?:ignore, ?:hidden, ?:limit,
-                ?:sorted
+                args => ?:exclude, ?:max_depth, ?:stop, ?:follow, ?:ignore, ?:hidden, ?:limit,
+                ?:sorted, *patterns
             );
             let args = GlobArgs {
+                exclude,
                 max_depth,
                 stop,
                 follow,
@@ -1801,9 +1840,8 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
                 hidden,
                 limit,
                 sorted,
-                block,
             };
-            glob(strand, global, None, pattern, args, out).await
+            glob(strand, global, None, patterns.collect(), args, out).await
         })
         .function("create_dir", async move |strand, args, _out| {
             unpack!(strand, args => path, ?:all);

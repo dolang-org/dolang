@@ -460,7 +460,7 @@ pub(crate) struct AccessRequest {
 
 #[derive(Serialize, Deserialize, Debug)]
 pub(crate) struct GlobRequest {
-    pub(crate) pattern: String,
+    pub(crate) patterns: crate::glob::Patterns,
     pub(crate) root: path::PathBuf,
     pub(crate) options: GlobOptions,
 }

@@ -1656,8 +1656,10 @@ pub class Path
   # path.
   @def glob
     self
-    # Glob pattern.
-    pattern @ Str
+    # Glob patterns.
+    *patterns @ Str
+    # Patterns for what to leave out. See [`glob`](fs.glob).
+    :exclude @ (Str | Iterable[Str]) = ...
     # Maximum directory depth to traverse. Defaults
     # to unlimited.
     :max_depth @ Int = ...
@@ -1677,10 +1679,12 @@ pub class Path
   # The method form of [`fs.glob`](fs.glob) with a block.
   @def glob[R]
     self
-    # Glob pattern.
-    pattern @ Str
+    # Glob patterns.
+    *patterns @ Str
     # Block to run with the iterator.
     func @ (Iter[Path] -> R)
+    # Patterns for what to leave out. See [`glob`](fs.glob).
+    :exclude @ (Str | Iterable[Str]) = ...
     # Maximum directory depth to traverse. Defaults
     # to unlimited.
     :max_depth @ Int = ...
@@ -1704,7 +1708,7 @@ pub class Path
   #
   # Matches contain this path as a prefix. This path is always followed,
   # even when it is a link.
-  pub def glob self pattern@Str ...options@Value -> Value
+  pub def glob self ...args@Value -> Value
     ...
 
   # The method form of [`fs.create_dir`](fs.create_dir).
@@ -2758,9 +2762,9 @@ do -> R
 pub def entries path@(Str | Path) ...options@Value -> Value
   ...
 
-# Returns the paths matching a glob pattern.
+# Returns the paths matching glob patterns.
 @def glob
-  # Glob pattern, such as `"*.txt"` or `"**/*.rs"`.
+  # Glob patterns, such as `"*.txt"` or `"**/*.rs"`.
   #
   # ### Glob pattern syntax
   #
@@ -2773,7 +2777,9 @@ pub def entries path@(Str | Path) ...options@Value -> Value
   # - `\x` — The character `x` itself
   #
   # `/` separates components on every target.
-  pattern @ Str
+  *patterns @ Str
+  # Patterns for what to leave out. Defaults to none.
+  :exclude @ (Str | Iterable[Str]) = ...
   # Maximum directory depth to traverse. Defaults to
   # unlimited.
   :max_depth @ Int = ...
@@ -2790,9 +2796,9 @@ pub def entries path@(Str | Path) ...options@Value -> Value
   :limit @ Int = ...
 do -> Seq[Path]
 
-# Runs a block with an iterator over the paths matching a glob pattern.
+# Runs a block with an iterator over the paths matching glob patterns.
 @def glob[R]
-  # Glob pattern, such as `"*.txt"` or `"**/*.rs"`.
+  # Glob patterns, such as `"*.txt"` or `"**/*.rs"`.
   #
   # ### Glob pattern syntax
   #
@@ -2805,9 +2811,11 @@ do -> Seq[Path]
   # - `\x` — The character `x` itself
   #
   # `/` separates components on every target.
-  pattern @ Str
+  *patterns @ Str
   # Block to run with the iterator.
   func @ (Iter[Path] -> R)
+  # Patterns for what to leave out. Defaults to none.
+  :exclude @ (Str | Iterable[Str]) = ...
   # Maximum directory depth to traverse. Defaults to
   # unlimited.
   :max_depth @ Int = ...
@@ -2826,11 +2834,20 @@ do -> Seq[Path]
   :sorted @ Bool = ...
 do -> R
 
-# Returns the paths matching a glob pattern, in sorted order.
+# Returns the paths matching any of the given glob patterns, in sorted order.
+# A path that several patterns match is returned once.
 #
 # A relative pattern is searched from the working directory, and a pattern
 # that starts with `/` from the root of the filesystem. On Windows a pattern
-# can start with a drive, as in `"C:/Users/*"`.
+# can start with a drive, as in `"C:/Users/*"`. Patterns that start from
+# different places are searched one place after another: drives, then the root
+# of the filesystem, then the working directory. Only the matches from each
+# place are sorted.
+#
+# A path that an `exclude` pattern matches is left out, along with everything
+# below it, and a directory left out is never read. An `exclude` pattern has
+# the same syntax and starts from the same place as the other patterns, and
+# its wildcards match hidden entries whatever `hidden` is.
 #
 # The pattern's leading literal components, such as `src/lib` in
 # `"src/lib/**/*.rs"`, are always followed, even when they are links, and are
@@ -2905,12 +2922,16 @@ do -> R
 # for path = glob "**/*.rs" limit: 1
 #   echo "First: $path"
 #
+# # Several patterns, leaving out a directory
+# for path = glob "**/*.rs" "*.txt" exclude: "**/deep"
+#   echo "Kept: $path"
+#
 # # Act on matches as they are found
 # glob "**/*.rs" do |paths|
 #   for path = paths
 #     echo "Found: $path"
 # ```
-pub def glob pattern@Str ...options@Value -> Value
+pub def glob ...args@Value -> Value
   ...
 
 # Creates a directory.

@@ -950,11 +950,11 @@ impl Direct {
     /// have nothing to act on.
     pub(crate) async fn glob(
         &self,
-        pattern: String,
+        patterns: crate::glob::Patterns,
         root: path::Path<'_>,
         options: GlobOptions,
     ) -> Result<Vec<path::PathBuf>> {
-        let mut stream = GlobStream::new(&pattern, root, options)?;
+        let mut stream = GlobStream::new(&patterns, root, options)?;
         let mut paths = Vec::new();
         while let Some(path) = stream.next().await? {
             paths.push(path);
@@ -964,11 +964,11 @@ impl Direct {
 
     pub(crate) fn glob_stream(
         &self,
-        pattern: &str,
+        patterns: &crate::glob::Patterns,
         root: path::Path<'_>,
         options: GlobOptions,
     ) -> Result<GlobStream> {
-        GlobStream::new(pattern, root, options)
+        GlobStream::new(patterns, root, options)
     }
 
     pub(crate) async fn group_id(&self, _name: &str) -> Result<u32> {

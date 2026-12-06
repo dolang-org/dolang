@@ -254,3 +254,58 @@ def limit()
   assert_eq $found [Path "build.rs", Path "src/foo.rs"]
   assert_throws $std.Error do [...glob "*" limit: -1]
   assert_throws $std.TypeError do [...glob "*" limit: "1"]
+
+# Several patterns are one search: a path is found once, in sorted order.
+#[test]
+#[vfs]
+#[populate]
+def several_patterns()
+  assert_eq [...glob "src/*.rs" "*.rs" "**/lib.rs"] $
+    - $Path("build.rs")
+    - $Path("src/foo.rs")
+    - $Path("src/lib.rs")
+  let patterns = ["src/f*", "build.*"]
+  assert_eq [...glob ...patterns] [Path "build.rs", Path "src/foo.rs"]
+  assert_eq [...glob ...[]] []
+  assert_eq [...Path("src").glob("f*", "l*")] [Path "src/foo.rs", Path "src/lib.rs"]
+  let found = glob "src/l*" "build.*" sorted: true do |paths|
+    [...paths]
+  assert_eq $found [Path "build.rs", Path "src/lib.rs"]
+  assert_eq (glob ...[] do |paths| [...paths]) []
+  assert_throws $std.Error do [...glob "*.rs" "src/**x"]
+  assert_throws $std.TypeError do [...glob 1 "*.rs"]
+
+# `exclude:` leaves out what its patterns match and everything below.
+#[test]
+#[vfs]
+#[populate]
+def exclude()
+  Path("src/gen").create_dir()
+  Path("src/gen/out.rs").write ""
+  Path(".cache").create_dir()
+  Path(".cache/old.rs").write ""
+  assert_eq [...glob "**/*.rs" exclude: "src/gen"] $
+    - $Path("build.rs")
+    - $Path("src/foo.rs")
+    - $Path("src/lib.rs")
+  assert_eq [...glob "**/*.rs" exclude: ["**/gen", "build.*"]] $
+    - $Path("src/foo.rs")
+    - $Path("src/lib.rs")
+  let lazy = ["src", "nothing"].map(do |name| "$name/**")
+  assert_eq [...glob "**/*.rs" exclude: lazy] [Path "build.rs"]
+  assert_eq [...glob "**/*.rs" exclude: []] $
+    - $Path("build.rs")
+    - $Path("src/foo.rs")
+    - $Path("src/gen/out.rs")
+    - $Path("src/lib.rs")
+  # A wildcard that excludes matches hidden entries
+  assert_eq [...glob ".cache/*" "build.rs" exclude: "**/old.*"] [Path "build.rs"]
+  assert_eq [...Path("src").glob("**/*.rs", exclude: "gen")] $
+    - $Path("src/foo.rs")
+    - $Path("src/lib.rs")
+  let found = glob "**/*.rs" exclude: "src" sorted: true do |paths|
+    [...paths]
+  assert_eq $found [Path "build.rs"]
+  assert_throws $std.Error do [...glob "*" exclude: "a/**b"]
+  assert_throws $std.TypeError do [...glob "*" exclude: ["a", 1]]
+  assert_throws $std.Error do [...glob "*" exclude: 1]

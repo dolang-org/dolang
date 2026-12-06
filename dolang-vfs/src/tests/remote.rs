@@ -2340,6 +2340,58 @@ async fn remote_glob_stream_yields_what_glob_returns() {
     stop_pair(client, server_task).await;
 }
 
+#[tokio::test]
+async fn remote_glob_takes_several_patterns_and_exclusions() {
+    use crate::glob::Patterns;
+
+    let temp = tempdir().unwrap();
+    for file in ["a/one.txt", "a/two.rs", "b/three.txt", "b/deep/four.txt"] {
+        std::fs::create_dir_all(temp.path().join(file).parent().unwrap()).unwrap();
+        std::fs::write(temp.path().join(file), "").unwrap();
+    }
+    let root = crate::path::PathBuf::from_native(temp.path().to_path_buf()).unwrap();
+    let (client, server_task) = connected_pair().await;
+    let options = GlobOptions::default();
+    let patterns = Patterns {
+        include: vec!["**/*.txt".to_owned(), "a/*.rs".to_owned()],
+        exclude: vec!["*/deep".to_owned(), "a/one.*".to_owned()],
+    };
+
+    let direct = Vfs::direct().unwrap();
+    let expected = direct
+        .glob(patterns.clone(), root.to_path(), options)
+        .await
+        .unwrap();
+    let strings: Vec<_> = expected.iter().map(|path| path.as_str()).collect();
+    let native = |path: &str| path.replace('/', std::path::MAIN_SEPARATOR_STR);
+    assert_eq!(strings, [native("a/two.rs"), native("b/three.txt")]);
+    let found = client
+        .glob(patterns.clone(), root.to_path(), options)
+        .await
+        .unwrap();
+    assert_eq!(found, expected);
+    let mut stream = client
+        .glob_stream(patterns.clone(), root.to_path(), options)
+        .await
+        .unwrap();
+    let mut found = Vec::new();
+    while let Some(path) = stream.next().await.unwrap() {
+        found.push(path);
+    }
+    assert_eq!(found, expected);
+    let bad = Patterns {
+        exclude: vec!["a/**b".to_owned()],
+        ..patterns
+    };
+    let err = client
+        .glob_stream(bad, root.to_path(), options)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidInput, "{err}");
+
+    stop_pair(client, server_task).await;
+}
+
 /// A tree whose `**/*.txt` matches take several pages, and those matches.
 fn paged_glob_tree(dir: &Path) -> Vec<String> {
     let mut expected = Vec::new();
@@ -2432,7 +2484,7 @@ async fn remote_glob_pages_its_matches() {
     // No page holds everything
     let request = |pattern: &str| {
         RequestKind::GlobOpen(GlobRequest {
-            pattern: pattern.to_owned(),
+            patterns: pattern.into(),
             root: root.clone(),
             options,
         })

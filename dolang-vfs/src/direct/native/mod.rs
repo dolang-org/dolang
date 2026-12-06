@@ -1989,13 +1989,13 @@ impl Direct {
 
     pub(crate) async fn glob(
         &self,
-        pattern: String,
+        patterns: crate::glob::Patterns,
         root: path::Path<'_>,
         options: GlobOptions,
     ) -> Result<Vec<path::PathBuf>> {
         let root = root.to_native()?;
         tokio::task::spawn_blocking(move || {
-            glob::GlobWalk::new(&pattern, &root, options)?.collect()
+            glob::GlobWalk::new(&patterns, &root, options)?.collect()
         })
         .await
         .unwrap_or_else(|e| Err(Error::new(ErrorKind::Other, e.to_string())))
@@ -2003,11 +2003,11 @@ impl Direct {
 
     pub(crate) fn glob_stream(
         &self,
-        pattern: &str,
+        patterns: &crate::glob::Patterns,
         root: path::Path<'_>,
         options: GlobOptions,
     ) -> Result<GlobStream> {
-        let walk = glob::GlobWalk::new(pattern, &root.to_native()?, options)?;
+        let walk = glob::GlobWalk::new(patterns, &root.to_native()?, options)?;
         Ok(GlobStream::new(walk))
     }
 }

@@ -11,8 +11,135 @@
 
 use std::sync::Arc;
 
-use super::{Glob, Positions};
+use super::{Glob, Options, PatternError, Patterns, Positions};
 use crate::file::FileId;
+
+/// What a walk matches: the paths `include` matches, but for those `exclude`
+/// matches and what is beneath them.
+pub(crate) struct Matcher {
+    include: Glob,
+    exclude: Option<Glob>,
+}
+
+impl Matcher {
+    fn excludes_root(&self) -> bool {
+        let exclude = self.exclude.as_ref();
+        exclude.is_some_and(|exclude| exclude.matches_root(&exclude.start()))
+    }
+
+    /// Whether the root of the walk itself matches.
+    pub(crate) fn matches_root(&self) -> bool {
+        self.include.matches_root(&self.include.start()) && !self.excludes_root()
+    }
+}
+
+/// The patterns of a glob that start from one place.
+pub(crate) struct Part {
+    /// What comes before the patterns' root: a drive, or nothing.
+    pub(crate) prefix: String,
+    /// Whether the patterns start with `/`.
+    pub(crate) rooted: bool,
+    pub(crate) matcher: Matcher,
+}
+
+/// One pattern, placed by where it starts.
+struct Placed<'a> {
+    /// Its index in the list it is from.
+    index: usize,
+    whole: &'a str,
+    prefix: &'a str,
+    rest: &'a str,
+    rooted: bool,
+}
+
+impl Placed<'_> {
+    /// Orders the places as their results are ordered.
+    fn key(&self) -> (bool, bool, String) {
+        let relative = self.prefix.is_empty() && !self.rooted;
+        let bare = self.prefix.is_empty();
+        (relative, bare, self.prefix.to_ascii_uppercase())
+    }
+
+    fn error(&self, mut error: PatternError) -> PatternError {
+        error.pattern = self.whole.to_owned();
+        error.index = self.index;
+        error.offset += self.prefix.len();
+        error
+    }
+}
+
+fn place<'a>(
+    patterns: &'a [String],
+    split: fn(&str) -> Option<(&str, &str)>,
+) -> Result<Vec<Placed<'a>>, PatternError> {
+    let placed = patterns.iter().enumerate().map(|(index, whole)| {
+        let (prefix, rest) = split(whole).unwrap_or(("", whole));
+        let mut placed = Placed {
+            index,
+            whole,
+            prefix,
+            rest,
+            rooted: false,
+        };
+        match super::rooted(rest) {
+            Ok(rooted) => placed.rooted = rooted,
+            Err((kind, offset)) => {
+                return Err(placed.error(PatternError {
+                    pattern: String::new(),
+                    index,
+                    offset,
+                    kind,
+                }));
+            }
+        }
+        Ok(placed)
+    });
+    placed.collect()
+}
+
+fn compile_group(group: &[&Placed<'_>], options: Options) -> Result<Glob, PatternError> {
+    let patterns: Vec<_> = group.iter().map(|placed| placed.rest).collect();
+    Glob::new(&patterns, options).map_err(|error| group[error.index].error(error))
+}
+
+/// Compiles `patterns` into one [`Part`] for each place its patterns start
+/// from, in the order of their results: drives, the root, then relative
+/// patterns. `split` takes a drive from the start of a pattern.
+pub(crate) fn compile(
+    patterns: &Patterns,
+    hidden: bool,
+    split: fn(&str) -> Option<(&str, &str)>,
+) -> Result<Vec<Part>, PatternError> {
+    let include = place(&patterns.include, split)?;
+    let exclude = place(&patterns.exclude, split)?;
+    // An exclude pattern matches hidden entries
+    let excluding = Options { hidden: true };
+    // One that starts where nothing is searched still has to be valid
+    let all: Vec<_> = exclude.iter().collect();
+    for placed in &all {
+        compile_group(std::slice::from_ref(placed), excluding)?;
+    }
+    let mut keys: Vec<_> = include.iter().map(Placed::key).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    let parts = keys.into_iter().map(|key| {
+        let within = |placed: &&Placed<'_>| placed.key() == key;
+        let included: Vec<_> = include.iter().filter(within).collect();
+        let excluded: Vec<_> = exclude.iter().filter(within).collect();
+        Ok(Part {
+            prefix: included[0].prefix.to_owned(),
+            rooted: included[0].rooted,
+            matcher: Matcher {
+                include: compile_group(&included, Options { hidden })?,
+                exclude: match excluded.is_empty() {
+                    true => None,
+                    false => Some(compile_group(&excluded, excluding)?),
+                },
+            },
+        })
+    });
+    parts.collect()
+}
 
 /// The directories an [`Item`] is inside, for finding a link that leads
 /// back to one of them. Children share their parent's list.
@@ -55,17 +182,22 @@ pub(crate) struct Item {
     /// Whether only leading literal components lead here. Such a directory
     /// is reached through links, whatever the walk stops at.
     pub(crate) through: bool,
+    /// Where the directory is among the patterns that exclude, while any
+    /// of them can still match beneath it.
+    not: Option<Positions>,
     ancestors: Chain,
 }
 
 impl Item {
     /// The root of a walk.
-    pub(crate) fn root(glob: &Glob) -> Self {
+    pub(crate) fn root(matcher: &Matcher) -> Self {
+        let exclude = matcher.exclude.as_ref();
         Self {
             path: String::new(),
-            at: glob.start(),
+            at: matcher.include.start(),
             depth: 0,
             through: true,
+            not: exclude.map(Glob::start).filter(|start| !start.is_empty()),
             ancestors: Chain::default(),
         }
     }
@@ -108,8 +240,8 @@ pub(crate) struct Outcome {
     pub(crate) descend: Option<Item>,
 }
 
-pub(crate) fn plan<'a>(glob: &'a Glob, item: &Item) -> Probe<'a> {
-    match glob.literals(&item.at) {
+pub(crate) fn plan<'a>(matcher: &'a Matcher, item: &Item) -> Probe<'a> {
+    match matcher.include.literals(&item.at) {
         Some(names) => Probe::Lookup(names),
         None => Probe::List,
     }
@@ -117,23 +249,39 @@ pub(crate) fn plan<'a>(glob: &'a Glob, item: &Item) -> Probe<'a> {
 
 /// Matches `entry`, found in `item`. `lookup` says whether [`plan`] asked
 /// for it by name. An entry `max_depth` components below the root can match,
-/// but isn't descended into.
+/// but isn't descended into. An entry that is excluded doesn't match, and
+/// neither does anything beneath it.
 pub(crate) fn advance(
-    glob: &Glob,
+    matcher: &Matcher,
     item: &Item,
     entry: &Entry,
     lookup: bool,
     max_depth: Option<usize>,
 ) -> Outcome {
-    let step = if entry.hidden {
-        glob.step_hidden(&item.at, &entry.name)
-    } else {
-        glob.step(&item.at, &entry.name)
-    };
     let path = if item.path.is_empty() {
         entry.name.clone()
     } else {
         format!("{}/{}", item.path, entry.name)
+    };
+    let not = match (&matcher.exclude, &item.not) {
+        (Some(exclude), Some(at)) => {
+            let step = exclude.step(at, &entry.name);
+            if step.matched {
+                return Outcome {
+                    path,
+                    matched: false,
+                    descend: None,
+                };
+            }
+            (!step.below.is_empty()).then_some(step.below)
+        }
+        _ => None,
+    };
+    let glob = &matcher.include;
+    let step = if entry.hidden {
+        glob.step_hidden(&item.at, &entry.name)
+    } else {
+        glob.step(&item.at, &entry.name)
     };
     let depth = item.depth + 1;
     let descend = entry.dir && !step.below.is_empty() && max_depth.is_none_or(|max| depth < max);
@@ -144,6 +292,7 @@ pub(crate) fn advance(
             at: step.below,
             depth,
             through: item.through && lookup,
+            not,
             ancestors: item.ancestors.clone(),
         }),
         path,
@@ -170,9 +319,9 @@ pub(crate) enum Next<'a> {
 }
 
 /// A sequential, depth-first walk. The root itself is the caller's to
-/// match, with [`Glob::matches_root`].
+/// match, with [`Matcher::matches_root`].
 pub(crate) struct Walk {
-    glob: Glob,
+    matcher: Matcher,
     max_depth: Option<usize>,
     /// The directory the caller is to read.
     reading: Option<Item>,
@@ -180,11 +329,12 @@ pub(crate) struct Walk {
 }
 
 impl Walk {
-    pub(crate) fn new(glob: Glob, max_depth: Option<usize>) -> Self {
-        let root = Item::root(&glob);
-        let reading = (!root.at.is_empty() && max_depth != Some(0)).then_some(root);
+    pub(crate) fn new(matcher: Matcher, max_depth: Option<usize>) -> Self {
+        let root = Item::root(&matcher);
+        let read = !root.at.is_empty() && max_depth != Some(0) && !matcher.excludes_root();
+        let reading = read.then_some(root);
         Self {
-            glob,
+            matcher,
             max_depth,
             reading,
             stack: Vec::new(),
@@ -200,7 +350,7 @@ impl Walk {
         match &self.reading {
             Some(item) => Next::Read {
                 item,
-                probe: plan(&self.glob, item),
+                probe: plan(&self.matcher, item),
             },
             None => Next::Done,
         }
@@ -214,7 +364,7 @@ impl Walk {
                 continue;
             };
             let outcome = advance(
-                &self.glob,
+                &self.matcher,
                 &frame.item,
                 &entry,
                 frame.lookup,
@@ -246,7 +396,7 @@ impl Walk {
             item.enter(id)?;
         }
         entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-        let lookup = matches!(plan(&self.glob, &item), Probe::Lookup(_));
+        let lookup = matches!(plan(&self.matcher, &item), Probe::Lookup(_));
         self.stack.push(Frame {
             item,
             lookup,
@@ -265,11 +415,8 @@ impl Walk {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::{Entry, Next, Probe, Walk};
-    use crate::{
-        file::FileId,
-        glob::{Glob, Options},
-    };
+    use super::{Entry, Next, Probe, Walk, compile};
+    use crate::{file::FileId, glob::Patterns};
 
     #[derive(Default)]
     struct Dir {
@@ -321,7 +468,6 @@ mod tests {
         run_until(root, patterns, hidden, max_depth, usize::MAX)
     }
 
-    /// Runs a walk until it is over or has found `take` matches.
     fn run_until(
         root: &Dir,
         patterns: &[&str],
@@ -329,9 +475,32 @@ mod tests {
         max_depth: Option<usize>,
         take: usize,
     ) -> Run {
-        let glob = Glob::new(patterns, Options { hidden }).unwrap();
-        let mut walk = Walk::new(glob, max_depth);
+        run_all(root, patterns, &[], hidden, max_depth, take)
+    }
+
+    fn run_without(root: &Dir, patterns: &[&str], exclude: &[&str]) -> Run {
+        run_all(root, patterns, exclude, false, None, usize::MAX)
+    }
+
+    /// Runs a walk until it is over or has found `take` matches.
+    fn run_all(
+        root: &Dir,
+        patterns: &[&str],
+        exclude: &[&str],
+        hidden: bool,
+        max_depth: Option<usize>,
+        take: usize,
+    ) -> Run {
+        let owned = |patterns: &[&str]| patterns.iter().map(|s| (*s).to_owned()).collect();
+        let patterns = Patterns {
+            include: owned(patterns),
+            exclude: owned(exclude),
+        };
+        let mut parts = compile(&patterns, hidden, |_| None).unwrap();
+        let part = parts.pop().unwrap();
+        assert!(parts.is_empty());
         let mut run = Run::default();
+        let mut walk = Walk::new(part.matcher, max_depth);
         let entry = |name: &str, dir: &Dir| Entry {
             name: name.to_owned(),
             dir: !dir.file,
@@ -438,6 +607,122 @@ mod tests {
         assert_eq!(run.matches, ["a/one.txt", "b/three.rs"]);
         assert_eq!(run.listed, ["a", "b"]);
         assert_eq!(run.looked, ["/a", "/b"]);
+    }
+
+    #[test]
+    fn patterns_share_a_directory() {
+        let root = tree(&["src/a.c", "src/a.h", "src/b.c", "doc/x"]);
+        let found = run(&root, &["src/*.c", "src/a.*"]);
+        assert_eq!(found.matches, ["src/a.c", "src/a.h", "src/b.c"]);
+        assert_eq!(found.listed, ["src"]);
+        assert_eq!(found.looked, ["/src"]);
+
+        let found = run(&root, &["**/*.c", "src/*", "*/a.h"]);
+        assert_eq!(found.matches, ["src/a.c", "src/a.h", "src/b.c"]);
+        assert_eq!(found.listed, ["", "doc", "src"]);
+    }
+
+    #[test]
+    fn excluded_directories_are_not_read() {
+        let root = tree(&[
+            "src/main.rs",
+            "target/debug/x.rs",
+            "sub/target/y.rs",
+            "sub/lib.rs",
+        ]);
+        let found = run_without(&root, &["**/*.rs"], &["**/target"]);
+        assert_eq!(found.matches, ["src/main.rs", "sub/lib.rs"]);
+        assert_eq!(found.listed, ["", "src", "sub"]);
+        // Only where the pattern says
+        let found = run_without(&root, &["**/*.rs"], &["target"]);
+        assert_eq!(
+            found.matches,
+            ["src/main.rs", "sub/lib.rs", "sub/target/y.rs"]
+        );
+        assert_eq!(found.listed, ["", "src", "sub", "sub/target"]);
+        // A file is left out as itself
+        let found = run_without(&root, &["**/*.rs"], &["s*/lib.rs", "nothing/**"]);
+        assert_eq!(
+            found.matches,
+            ["src/main.rs", "sub/target/y.rs", "target/debug/x.rs"]
+        );
+    }
+
+    #[test]
+    fn excluded_names_are_not_looked_beneath() {
+        let root = tree(&["a/b/c", "a/d/c"]);
+        let found = run_without(&root, &["a/b/c", "a/d/c"], &["a/b"]);
+        assert_eq!(found.matches, ["a/d/c"]);
+        assert!(found.listed.is_empty());
+        assert_eq!(found.looked, ["/a", "a/b", "a/d", "a/d/c"]);
+    }
+
+    #[test]
+    fn exclusions_match_hidden_entries() {
+        let root = tree(&[".git/x.bak", ".git/config", "src/y.bak", "src/z"]);
+        let found = run_without(&root, &[".git/*", "src/*"], &["**/*.bak"]);
+        assert_eq!(found.matches, [".git/config", "src/z"]);
+        assert!(
+            run_without(&root, &[".git/config"], &["*"])
+                .matches
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn an_excluded_root_holds_nothing() {
+        let root = tree(&["a/b"]);
+        let found = run_without(&root, &["**"], &["**"]);
+        assert_eq!(found, Run::default());
+        let patterns = |exclude: &[&str]| Patterns {
+            include: vec!["**".to_owned()],
+            exclude: exclude.iter().map(|s| (*s).to_owned()).collect(),
+        };
+        let root_matches = |exclude: &[&str]| {
+            let parts = compile(&patterns(exclude), false, |_| None).unwrap();
+            parts[0].matcher.matches_root()
+        };
+        assert!(root_matches(&[]));
+        assert!(root_matches(&["a"]));
+        assert!(!root_matches(&["**"]));
+    }
+
+    #[test]
+    fn patterns_are_compiled_by_where_they_start() {
+        let patterns = |include: &[&str], exclude: &[&str]| {
+            let owned = |patterns: &[&str]| patterns.iter().map(|s| (*s).to_owned()).collect();
+            Patterns {
+                include: owned(include),
+                exclude: owned(exclude),
+            }
+        };
+        fn drive(pattern: &str) -> Option<(&str, &str)> {
+            pattern.starts_with("C:/").then(|| pattern.split_at(2))
+        }
+        let places = |include: &[&str], exclude: &[&str]| {
+            compile(&patterns(include, exclude), false, drive).map(|parts| {
+                parts
+                    .into_iter()
+                    .map(|part| (part.prefix, part.rooted, part.matcher.exclude.is_some()))
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(places(&[], &["x"]).unwrap(), []);
+        assert_eq!(
+            places(&["y", "/x", "C:/w", "/z", "{a,b}/c"], &["/q"]).unwrap(),
+            [
+                ("C:".to_owned(), true, false),
+                (String::new(), true, true),
+                (String::new(), false, false)
+            ]
+        );
+        // An exclusion is checked wherever it starts
+        let error = places(&["y"], &["C:/a/**b"]).unwrap_err();
+        assert_eq!((error.pattern.as_str(), error.index), ("C:/a/**b", 0));
+        assert_eq!(error.offset, 6);
+        let error = places(&["y", "a/[", "/z"], &[]).unwrap_err();
+        assert_eq!((error.pattern.as_str(), error.index), ("a/[", 1));
+        assert!(places(&["{/a,b}"], &[]).is_err());
     }
 
     #[test]

@@ -16,16 +16,15 @@ use crate::{
     error::{Error, ErrorKind, Result},
     file::FileId,
     glob::{
-        self, Glob,
-        walk::{Entry, Item, Next, Probe, Walk},
+        Patterns,
+        walk::{self as engine, Entry, Item, Next, Probe, Walk},
     },
     path,
 };
 
 /// Reads directories for the walk.
+#[derive(Clone, Copy)]
 struct Reader {
-    /// The directory the walk starts from.
-    base: PathBuf,
     bounds: Bounds,
     ignore: bool,
     hidden: bool,
@@ -35,14 +34,6 @@ struct Reader {
 type Listing = (Option<FileId>, Vec<Entry>);
 
 impl Reader {
-    fn path(&self, item: &Item) -> PathBuf {
-        let mut path = self.base.clone();
-        if !item.path.is_empty() {
-            path.extend(item.path.split('/'));
-        }
-        path
-    }
-
     /// Reads from `dir` what `probe` asks for, or `None` if there is nothing
     /// there to read.
     fn read(&self, dir: &Path, item: &Item, probe: Probe<'_>) -> Result<Option<Listing>> {
@@ -108,14 +99,47 @@ impl Reader {
     }
 }
 
-/// A glob in progress.
-pub(super) struct GlobWalk {
+/// The walk from one of the places a glob's patterns start.
+struct Part {
     walk: Walk,
-    reader: Reader,
+    /// The directory the walk starts from.
+    base: PathBuf,
     /// What each result starts with: the root of a rooted pattern.
     prefix: String,
     /// Whether the root is still to be matched.
     root: bool,
+}
+
+/// The directory `item` names in the walk from `base`.
+fn item_path(base: &Path, item: &Item) -> PathBuf {
+    let mut path = base.to_path_buf();
+    if !item.path.is_empty() {
+        path.extend(item.path.split('/'));
+    }
+    path
+}
+
+impl Part {
+    fn result(&self, path: &str) -> path::PathBuf {
+        let mut result = self.prefix.clone();
+        if MAIN_SEPARATOR == '/' {
+            result.push_str(path);
+        } else {
+            result.extend(
+                path.chars()
+                    .map(|c| if c == '/' { MAIN_SEPARATOR } else { c }),
+            );
+        }
+        path::PathBuf::new(result, path::Kind::native())
+    }
+}
+
+/// A glob in progress.
+pub(super) struct GlobWalk {
+    /// The walks still to finish, the one in progress first. Each one's
+    /// matches are in order, and they aren't merged.
+    parts: VecDeque<Part>,
+    reader: Reader,
     /// How many more matches the walk is to find.
     remaining: usize,
 }
@@ -139,35 +163,28 @@ fn filesystem_root(path: &Path) -> PathBuf {
 }
 
 impl GlobWalk {
-    pub(super) fn new(pattern: &str, root: &Path, options: GlobOptions) -> Result<Self> {
-        let (drive, rest) = match split_drive(pattern) {
-            Some((drive, rest)) => (drive, rest),
-            None => ("", pattern),
-        };
-        let compiled = Glob::new(
-            &[rest],
-            glob::Options {
-                hidden: options.hidden,
-            },
-        )
-        .map_err(|mut err| {
-            err.pattern = pattern.to_owned();
-            err.offset += drive.len();
-            Error::new(ErrorKind::InvalidInput, err.to_string())
-        })?;
-        let (base, prefix) = if !drive.is_empty() {
-            let prefix = format!("{drive}{MAIN_SEPARATOR}");
-            (PathBuf::from(&prefix), prefix)
-        } else if compiled.is_rooted() {
-            (filesystem_root(root), MAIN_SEPARATOR.to_string())
-        } else {
-            (root.to_path_buf(), String::new())
-        };
-        let matches_root = compiled.matches_root(&compiled.start());
-        Ok(Self {
-            walk: Walk::new(compiled, options.max_depth),
-            reader: Reader {
+    pub(super) fn new(patterns: &Patterns, root: &Path, options: GlobOptions) -> Result<Self> {
+        let parts = engine::compile(patterns, options.hidden, split_drive)
+            .map_err(|err| Error::new(ErrorKind::InvalidInput, err.to_string()))?;
+        let parts = parts.into_iter().map(|part| {
+            let (base, prefix) = if !part.prefix.is_empty() {
+                let prefix = format!("{}{MAIN_SEPARATOR}", part.prefix);
+                (PathBuf::from(&prefix), prefix)
+            } else if part.rooted {
+                (filesystem_root(root), MAIN_SEPARATOR.to_string())
+            } else {
+                (root.to_path_buf(), String::new())
+            };
+            Part {
+                root: part.matcher.matches_root(),
+                walk: Walk::new(part.matcher, options.max_depth),
                 base,
+                prefix,
+            }
+        });
+        Ok(Self {
+            parts: parts.collect(),
+            reader: Reader {
                 bounds: Bounds {
                     stop: options.stop,
                     follow: options.follow,
@@ -175,23 +192,8 @@ impl GlobWalk {
                 ignore: options.ignore,
                 hidden: options.hidden,
             },
-            prefix,
-            root: matches_root,
             remaining: options.limit.unwrap_or(usize::MAX),
         })
-    }
-
-    fn result(&self, path: &str) -> path::PathBuf {
-        let mut result = self.prefix.clone();
-        if MAIN_SEPARATOR == '/' {
-            result.push_str(path);
-        } else {
-            result.extend(
-                path.chars()
-                    .map(|c| if c == '/' { MAIN_SEPARATOR } else { c }),
-            );
-        }
-        path::PathBuf::new(result, path::Kind::native())
     }
 
     /// Walks on until it has `limit` more matches, or has some and `deadline`
@@ -200,57 +202,66 @@ impl GlobWalk {
         let mut batch = Batch::default();
         let paths = &mut batch.paths;
         let limit = limit.min(self.remaining);
-        if limit > 0
-            && std::mem::take(&mut self.root)
-            && std::fs::metadata(&self.reader.base).is_ok()
-        {
-            paths.push(self.result(""));
-        }
+        let reader = self.reader;
+        // Where the matches of the part in progress start
+        let mut from = 0;
+        let ordered = |paths: &[path::PathBuf]| {
+            debug_assert!(
+                paths
+                    .windows(2)
+                    .all(|pair| Path::new(pair[0].as_str()) < Path::new(pair[1].as_str())),
+                "glob results are out of order: {paths:?}"
+            );
+        };
         while paths.len() < limit {
-            let (dir, read) = match self.walk.next() {
+            let Some(part) = self.parts.front_mut() else {
+                break;
+            };
+            if std::mem::take(&mut part.root) && std::fs::metadata(&part.base).is_ok() {
+                paths.push(part.result(""));
+                continue;
+            }
+            let (dir, read) = match part.walk.next() {
                 Next::Done => {
-                    batch.done = true;
-                    break;
+                    ordered(&paths[from..]);
+                    from = paths.len();
+                    self.parts.pop_front();
+                    continue;
                 }
                 Next::Match(path) => {
-                    paths.push(self.result(&path));
+                    paths.push(part.result(&path));
                     continue;
                 }
                 Next::Read { item, probe } => {
-                    let dir = self.reader.path(item);
-                    let read = self.reader.read(&dir, item, probe);
+                    let dir = item_path(&part.base, item);
+                    let read = reader.read(&dir, item, probe);
                     (dir, read)
                 }
             };
             let supplied = match read {
                 Ok(None) => {
-                    self.walk.skip();
+                    part.walk.skip();
                     Ok(())
                 }
-                Ok(Some((id, entries))) => match self.walk.supply(id, entries) {
+                Ok(Some((id, entries))) => match part.walk.supply(id, entries) {
                     // A link back to a directory the walk is inside
-                    Err(_) if !self.reader.ignore => Err(walk::cycle_error(&dir)),
+                    Err(_) if !reader.ignore => Err(walk::cycle_error(&dir)),
                     _ => Ok(()),
                 },
                 Err(error) => Err(error),
             };
             if let Err(error) = supplied {
                 batch.error = Some(error);
-                batch.done = true;
+                self.parts.clear();
                 break;
             }
             if !paths.is_empty() && deadline.is_some_and(|deadline| Instant::now() >= deadline) {
                 break;
             }
         }
+        ordered(&paths[from..]);
         self.remaining -= paths.len();
-        batch.done |= self.remaining == 0;
-        debug_assert!(
-            paths
-                .windows(2)
-                .all(|pair| Path::new(pair[0].as_str()) < Path::new(pair[1].as_str())),
-            "glob results are out of order: {paths:?}"
-        );
+        batch.done = self.parts.is_empty() || self.remaining == 0;
         batch
     }
 

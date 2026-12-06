@@ -375,6 +375,7 @@ macro_rules! impl_concrete_path {
                 let follow = builder.sym("follow");
                 let merge = builder.sym("merge");
                 let max_depth = builder.sym("max_depth");
+                let exclude = builder.sym("exclude");
                 let resolve = builder.sym("resolve");
                 let replace = builder.sym("replace");
                 let mode = builder.sym("mode");
@@ -990,11 +991,12 @@ macro_rules! impl_concrete_path {
                     .method("glob", async move |this, strand, args, out| {
                         unpack!(
                             strand,
-                            args => pattern, ?block, ?:max_depth, ?:stop, ?:follow, ?:ignore,
-                            ?:hidden, ?:limit, ?:sorted
+                            args => ?:exclude, ?:max_depth, ?:stop, ?:follow, ?:ignore,
+                            ?:hidden, ?:limit, ?:sorted, *patterns
                         );
                         let annex = this.annex();
                         let args = super::GlobArgs {
+                            exclude,
                             max_depth,
                             stop,
                             follow,
@@ -1002,13 +1004,12 @@ macro_rules! impl_concrete_path {
                             hidden,
                             limit,
                             sorted,
-                            block,
                         };
                         super::glob(
                             strand,
                             annex.global,
                             Some(annex.as_path()),
-                            pattern,
+                            patterns.collect(),
                             args,
                             out,
                         )
