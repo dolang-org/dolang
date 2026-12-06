@@ -1,8 +1,6 @@
-use std::collections::VecDeque;
-
 use dolang::runtime::{
-    AllocExt, Error, Instance, Object, Output, Result, Slot, State, Strand, Value,
-    object::TypeBuilder, value::TypeObject, with_instance,
+    AllocExt, Error, Object, Output, Result, Slot, State, Strand, Value, object::TypeBuilder,
+    with_instance,
 };
 use dolang_vfs::file::{XattrEntry as VfsXattrEntry, XattrNamespace};
 use dolang_vfs::metadata::Resolve;
@@ -14,14 +12,6 @@ pub(crate) struct XattrEntry;
 
 pub(crate) struct XattrEntryAnnex {
     pub(crate) inner: VfsXattrEntry,
-}
-
-pub(crate) struct XattrIter {
-    pub(crate) entries: VecDeque<VfsXattrEntry>,
-}
-
-pub(crate) struct XattrIterAnnex<'v> {
-    pub(crate) global: State<'v, FsGlobal<'v>>,
 }
 
 pub(crate) fn create_xattr_entry<'v>(
@@ -38,21 +28,25 @@ pub(crate) fn create_xattr_entry<'v>(
     );
 }
 
-pub(crate) fn create_xattr_iter<'v, 's>(
+pub(crate) fn create_xattr_entries<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, FsGlobal<'v>>,
     entries: Vec<VfsXattrEntry>,
     out: impl Output<'v>,
 ) -> Result<'v, 's, ()> {
-    global.types.xattr_iter.create_with_annex(
-        strand,
-        XattrIter {
-            entries: entries.into(),
+    let len = entries.len();
+    let mut entries = entries.into_iter();
+    strand.tuple_with(
+        len,
+        |strand, _, slot| {
+            let entry = entries
+                .next()
+                .expect("xattr entries fewer than their length");
+            create_xattr_entry(strand, global, entry, slot);
+            Ok(())
         },
-        XattrIterAnnex { global },
         out,
-    );
-    Ok(())
+    )
 }
 
 pub(crate) fn parse_name<'v, 's>(
@@ -144,7 +138,7 @@ pub(crate) async fn path_list<'v, 's>(
         .xattrs(path.to_path(), namespace, resolve)
         .await
         .into_sys(strand)?;
-    create_xattr_iter(strand, global, entries, out)
+    create_xattr_entries(strand, global, entries, out)
 }
 
 pub(crate) async fn path_get<'v, 's>(
@@ -234,41 +228,5 @@ impl<'v> Object<'v> for XattrEntry {
             .get("flags", move |this, strand, out| {
                 util::option_field(strand, this.annex().inner.flags(), flags, out)
             })
-    }
-}
-
-impl<'v> Object<'v> for XattrIter {
-    const NAME: &'v str = "XattrIter";
-    const MODULE: &'v str = "fs";
-    type Annex = XattrIterAnnex<'v>;
-    type Type = ();
-    type TypeAnnex = ();
-
-    fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
-        builder.supertype(TypeObject::Iter)
-    }
-
-    async fn iter<'a, 's>(
-        this: Instance<'v, 'a, Self>,
-        strand: &'a mut Strand<'v, 's>,
-        out: Slot<'v, 'a>,
-    ) -> Result<'v, 's, ()> {
-        strand.store(out, this);
-        Ok(())
-    }
-
-    async fn next<'a, 's>(
-        this: Instance<'v, 'a, Self>,
-        strand: &'a mut Strand<'v, 's>,
-        out: Slot<'v, 'a>,
-    ) -> Result<'v, 's, bool> {
-        let mut borrow = this.borrow_mut(strand)?;
-        match borrow.entries.pop_front() {
-            Some(entry) => {
-                create_xattr_entry(strand, this.annex().global, entry, out);
-                Ok(true)
-            }
-            None => Ok(false),
-        }
     }
 }
