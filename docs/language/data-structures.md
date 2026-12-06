@@ -1,5 +1,18 @@
 # Data Structures
 
+Do's collections differ in whether their items are positional, keyed or both,
+and in whether they can change:
+
+| Type                         | Items                       | Mutable | Literal     |
+| ---------------------------- | --------------------------- | ------- | ----------- |
+| [`Array`](#arrays-array)     | Positional                  | Yes     | `[1, 2]`    |
+| [`Tuple`](#tuples-tuple)     | Positional                  | No      | `(1, 2)`    |
+| [`Dict`](#dictionaries-dict) | Keyed, any key              | Yes     | `{a: 1}`    |
+| [`Pack`](#packs-pack)        | Positional and symbol-keyed | No      | `(1, a: 2)` |
+| [`Record`](#records-record)  | Positional and symbol-keyed | Yes     | `{1, a: 2}` |
+| [`Struct`](#structs-struct)  | Positional and symbol-keyed | Yes     | none        |
+| [`Set`](#sets-set)           | Unique values               | Yes     | none        |
+
 ## Arrays (`Array`)
 
 Arrays are ordered, mutable sequences of values.
@@ -48,16 +61,7 @@ assert_eq $empty.len 0
 assert_eq $single.len 1
 ```
 
-Spread a sequence into a tuple with `...`:
-
-```playground
-#> import test:
-#>   - assert_eq
-let rest = [2, 3]
-assert_eq (1, ...rest) (Tuple [1, 2, 3])
-```
-
-The `Tuple` type object also builds a tuple from an iterable:
+The `Tuple` type object builds a tuple from an iterable:
 
 ```playground
 #> import test:
@@ -70,92 +74,33 @@ See the [Tuple API](std.Tuple) for details.
 
 ## Dictionaries (`Dict`)
 
-Dictionaries are **ordered**, mutable key-value mappings. They preserve
-insertion order and are actually **multi-maps**: a single key can have multiple
-values.
+Dictionaries are mutable mappings from keys to values. They keep their entries
+in insertion order, and a key may have more than one value.
 
-### Literals
+### Keys
 
-Inline with braces:
+A bare key in a dict literal is a symbol. A quoted string, a number, a
+parenthesized expression or a `$` variable is evaluated as the key instead:
 
 ```playground
 #> import test:
 #>   - assert_eq
-let d = {name: "Alice", age: 30}
+let field = "id"
+let d = {name: "Alice", "full name": "Alice Smith", 42: "answer", $field: 7}
 assert_eq $d[:name:] Alice
+assert_eq $d["full name"] "Alice Smith"
+assert_eq $d[42] answer
+assert_eq $d["id"] 7
 ```
 
-### Symbol Keys vs String Keys
-
-A literal `key:` in a dict literal creates a **symbol** key:
-
-```playground
-#> import test:
-#>   - assert_eq
-let d = {name: "Alice"}
-# key is the symbol :name:
-assert_eq $d[:name:] Alice
-```
-
-To interpret the key as a variable instead, prefix it with `$`:
-
-```playground
-#> import test:
-#>   - assert_eq
-let key = "name"
-let d = {$key: "Alice"}
-# key is the string "name"
-assert_eq $d["name"] Alice
-```
-
-Constants, quoted strings, parenthesized expressions, and other literals are
-automatically treated as expressions. Values are always treated as full,
-whitespace-insensitive expressions.
-
-### Keys Only
-
-A dict holds only keyed items. A brace literal with values that have no keys
-makes a [record](#records-record) instead:
-
-```playground
-#> import test:
-#>   - assert
-let r = {1, foo: "bar", 3}
-assert (type r Record)
-```
-
-Integer keys are ordinary keys, never positions, so a pattern names them as
-keys:
-
-```playground
-#> import test:
-#>   - assert_eq
-let d = {0: "a", 1: "b"}
-let 0: first 1: second = d
-assert_eq [first, second] ["a", "b"]
-```
-
-Spreading positional items into a dict raises an error. Adapt pairs with
-`kv()` to build a dict from them:
-
-```playground
-#> import test:
-#>   - assert_eq
-let d = Dict $ [(0, "a"), (1, "b")].kv()
-assert_eq $d {0: "a", 1: "b"}
-```
-
-### Ordering
-
-Dictionaries preserve insertion order. Iteration yields entries in the order
-they were inserted.
+Every item of a dict has a key. A brace literal with a positional item makes a
+[record](#records-record) instead.
 
 ### Multi-Map Semantics
 
-Dicts are multi-maps: a key can map to multiple values. This matters in
-specific cases:
+Since a key can have several values:
 
-- **Construction**: Duplicate keys in a literal or spread preserve all values:
+- **Construction** keeps every value of a duplicate key in a literal or spread:
 
     ```playground
     #> import test:
@@ -164,36 +109,29 @@ specific cases:
     assert_eq $d {a: 1, a: 2}
     ```
 
-- **Plain indexing** (`d[key]`) returns only the last (most recently inserted)
-  value for a key.
+- **Indexing** (`d[key]`) returns the key's latest value.
 
-- **Plain assignment** (`d[key] = value`) replaces all values for a key.
+- **Assignment** (`d[key] = value`) replaces all of the key's values.
 
-- Methods like `insert`, `get`, and `pop` respect the multi-map nature of `dict`
+- **`insert`** adds another value, and **`get`** and **`pop`** take an optional
+  index to select a value associated with a key.
 
 See the [Dict API](std.Dict) for details.
 
 ## Packs (`Pack`)
 
 A `Pack` is an immutable sequence of positional items and symbol-keyed items,
-like a tuple with keys. It is the type of a `...` rest capture and of keyed
-tuple literals. Read an item by indexing with its symbol or position; negative
-positions count from the end:
-
-```playground
-let r = (name: "Alice", age: 30)
-echo $r[:name:] # Alice
-```
-
-Parentheses make a `Pack` rather than a tuple when at least one key is
-specified. Positional items get integer keys counting from 0:
+like a tuple with keys. Parentheses make a `Pack` rather than a tuple when at
+least one item has a key. Index a `Pack` by symbol or by position. A position
+counts only positional items, skipping keyed ones, and a negative position
+counts from the end:
 
 ```playground
 #> import test:
 #>   - assert_eq
 let name = "Alice"
 let r = (:name, age: 30)
-let mixed = (1, 2, tag: "x")
+let mixed = (1, tag: "x", 2)
 assert_eq $r[:name:] Alice
 assert_eq $mixed[1] 2
 ```
@@ -207,32 +145,25 @@ let r = pack name: Alice age: 30
 assert_eq $r (name: "Alice", age: 30)
 ```
 
-A key may repeat, and a lookup finds its latest value. Iterating a `Pack`
-yields key/value tuples in order, with a positional item's position as its key.
+A key may repeat, and indexing finds its latest value. Iterating a `Pack`
+yields `(key, value)` tuples in order, with a positional item's position as its
+key: `(1, a: 2, 3)` yields `(0, 1)`, `(:a:, 2)` and `(1, 3)`.
 
-Use `with` to replace keys and `without` to remove them in a new `Pack`:
+`with` replaces or adds keys and `without` removes them, each returning a new
+`Pack`:
 
 ```
 let updated = r.with status: ready
 let cleaned = updated.without :status:
 ```
 
-`with` keeps each replaced key at its first position, removes later occurrences,
-and appends new keys. `without` removes all occurrences of the supplied keys.
-Both leave the original unchanged.
-
-Spreading a repeated key into a call binds its first value to a parameter of
-that name, and a `**` or `...` rest takes the later ones in order. Without a
-rest, the repeats raise [UnexpectedKeyError](std.UnexpectedKeyError).
-
 See the [Pack API](std.Pack) for details.
 
 ## Records (`Record`)
 
-A `Record` is a mutable sequence of positional items and symbol-keyed items:
-the mutable counterpart of `Pack`, as an array is of a tuple. A brace literal
-with positional items makes one, as does a vertical data block with both dash
-items and keys:
+A `Record` is the mutable counterpart of a `Pack`, as an array is of a tuple. A
+brace literal with positional items makes one, as does a vertical data block
+with both dash items and keys:
 
 ```playground
 #> import test:
@@ -259,12 +190,11 @@ assert_eq (Record $ (1, tag: "x")) {1, tag: "x"}
 ```
 
 A spread alone doesn't make a record, so `{...source}` is still a dict, which
-raises an error if `source` has positional items. Use `Record source` for
+raises an error if `source` has positional items. Use `Record $source` for
 those.
 
-The keys of a record literal must be written symbols, `name: value`, `:name`
-or `:name:: value`, since the literal is a record whatever they evaluate to.
-Spread a dict to add a computed key:
+A record literal's keys must be written as symbols. Spread a dict to add a
+computed key:
 
 ```playground
 #> import test:
@@ -274,11 +204,9 @@ let r = {1, ...{$key: "x"}}
 assert_eq $r {1, tag: "x"}
 ```
 
-An integer always selects a positional item and a symbol always selects a key,
-so the two can't be confused. Negative positions count from the end.
-
+An integer index selects a positional item and a symbol selects a key.
 Positional items behave like an array's: `insert` and `pop` shift the items
-after the one they add or remove, and `push` appends.
+after the one they add or remove, and `push` appends:
 
 ```playground
 #> import test:
@@ -289,31 +217,19 @@ assert_eq (r.pop -1) c
 assert_eq $r[0] z
 ```
 
-Keys follow a dict's [multi-map rules](#multi-map-semantics). Indexing reads a
-key's latest value, assignment replaces all its values, `insert` adds another
-value, and `get` and `pop` take an instance that selects one.
+Keys follow a dict's [multi-map rules](#multi-map-semantics).
 
 Iterating a record yields `(index, value)` for each positional item and
-`(key, value)` for each keyed item, in the order they were added. Spreading
-and unpacking give positional items positionally and keyed items as keys.
-Equality compares the items in that order, so the same items added in a
-different order are unequal. Hashing follows the same order, as a dict's does.
-
-The type `Record` takes its items as type arguments, as `Pack` does:
-`Record[Str, tag: Str]`, or with optional and repeated items,
-`Record[Str, *Int, ?tag: Str]`.
-
-`BaseRecord` is the read-only view of a record. A parameter that only reads
-takes a `BaseRecord`, which accepts records with narrower items, as
-[`BaseDict`](std.BaseDict) does for dicts.
+`(key, value)` for each keyed item, in the order they were added. Equality
+compares items in that order too, so the same items added in a different order
+are unequal.
 
 See the [Record API](std.Record) for details.
 
 ## Structs (`Struct`)
 
-Structs are mutable sequences of positional items and symbol-keyed items,
-like a `Pack` whose keys are fields. A struct has no methods of its own, so a
-name reads or writes the item it keys:
+A `Struct` is like a record whose keys are fields. It has no methods of its
+own, so a name reads or writes the item it keys:
 
 ```playground
 let s = struct host: localhost port: 22
@@ -322,13 +238,11 @@ s.user = "root"
 echo $s.host # localhost
 ```
 
-Reading a name with no item raises [FieldError](std.FieldError). Assigning
-one replaces its item in place, or adds an item at the end. Calling a name
-calls its item. Indexing reads and writes items by symbol or position, and
-negative positions count from the end.
+Reading a name with no item raises [FieldError](std.FieldError). Assigning one
+adds an item at the end. A key appears at most once.
 
 The `struct` function builds a struct from its arguments, and `Struct` from one
-spreadable source, as `Pack` does:
+spreadable source:
 
 ```playground
 #> import test:
@@ -336,10 +250,6 @@ spreadable source, as `Pack` does:
 let s = Struct {host: "localhost", port: 22}
 assert_eq $s.port 22
 ```
-
-A key appears at most once, so building a struct with a repeated key raises
-[ValueError](std.ValueError). Iterating, spreading and unpacking work as for an
-`Pack`.
 
 Since every plain name is an item, operations take the struct as an argument
 to a class method instead:
@@ -350,9 +260,7 @@ if (Struct.contains s :user:)
   echo $s.user
 ```
 
-The type `Struct` takes its items as type arguments, as `Pack` does, including
-optional ones. Reading or writing a name they don't admit
-is an error:
+An annotation tells the type checker which names a struct has:
 
 ```playground
 def connect target @ Struct[host: Str, port: Int, ?user: Str]
@@ -361,18 +269,12 @@ def connect target @ Struct[host: Str, port: Int, ?user: Str]
 connect $ struct host: localhost port: 22
 ```
 
-`BaseStruct` is the read-only view of a struct. A parameter that only reads
-takes a `BaseStruct`, which accepts structs with narrower items, as
-[`BaseDict`](std.BaseDict) does for dicts.
-
 See the [Struct API](std.Struct) for details.
 
 ## Sets (`Set`)
 
-Sets are ordered, mutable collections with unique membership semantics.
-
-Sets do not have a dedicated literal syntax. Construct them with the `Set` type
-object from any iterable:
+Sets are ordered, mutable collections that hold each value at most once. There
+is no set literal; the `Set` type object builds one from any iterable:
 
 ```playground
 #> import test:
@@ -383,16 +285,16 @@ assert_eq $empty.len 0
 assert_eq [...s] [3, 1, 2]
 ```
 
-Iteration preserves insertion order. Adding an existing value is a no-op and
-does not move it to the end.
+Iteration follows insertion order. Adding a value already present leaves it
+where it is.
 
 See the [Set API](std.Set) for methods such as `add`, `contains`,
 `union`, and `diff`.
 
 ## Comprehensions
 
-In an array, tuple, dictionary, record or pack literal, or in a call's
-parenthesized arguments, `for` and `if` elements generate items, as they do in
+In a literal, or in a call's parenthesized arguments, `for` and `if` elements
+generate items, as they do in
 [vertical layout](vertical-layout.md#for-in-vertical-layout):
 
 ```playground
@@ -417,12 +319,10 @@ assert_eq [for d = [[1, 2], [3]] => ...d] [1, 2, 3]
 assert_eq ["build", if verbose => "-v", "src"] ["build", "-v", "src"]
 ```
 
-Without an iteratee, `for x => ...` iterates over the strand's input.
-
-The literal's kind looks through `for` and `if` to the items they generate:
-parentheses make a tuple, or a `Pack` if a static key appears among the items,
-and braces with a positional item make a record. A key item is a symbol, so a
-dictionary comprehension uses a computed key:
+The literal's kind depends on the items `for` and `if` generate: parentheses
+make a tuple, or a `Pack` if a key appears among the items, and braces with a
+positional item make a record. A bare key is a symbol, so a dict comprehension
+over other keys parenthesizes its key:
 
 ```playground
 #> import test:
@@ -437,9 +337,8 @@ could belong to either `if`. Use `&&` and `||` for a conditional value.
 
 ## Spreading
 
-`...` spreads a value into an array, tuple, dictionary, record, or pack literal,
-or into a call's arguments. What it contributes depends on both the value and
-the context:
+`...` spreads a value into a literal or into a call's arguments. What it
+contributes depends on both the value and the context:
 
 | Context                     | Spread input                          | Behavior                                                        |
 | --------------------------- | ------------------------------------- | --------------------------------------------------------------- |
@@ -449,11 +348,11 @@ the context:
 | Array or tuple              | Array, tuple, set, [`Iter`](std.Iter) | Positional elements                                             |
 | Array or tuple              | `Pack`, record, struct                | Positional elements; a keyed entry raises an error              |
 | Array or tuple              | Dict                                  | Raises an error, since every entry is keyed                     |
-| Dictionary                  | Array, tuple, set, [`Iter`](std.Iter) | Raises an error, since every element is positional              |
-| Dictionary                  | Dict, `Pack`, record, struct          | Keyed entries; a positional item raises an error                |
+| Dict                        | Array, tuple, set, [`Iter`](std.Iter) | Raises an error, since every element is positional              |
+| Dict                        | Dict, `Pack`, record, struct          | Keyed entries; a positional item raises an error                |
 | Any                         | `kv()` adapter                        | Keyed entries; arrays and tuples reject them                    |
 
-Spread a dictionary directly to preserve its keys:
+Spread a dict directly to keep its keys, duplicates and order:
 
 ```playground
 #> import test:
@@ -463,9 +362,8 @@ let extended = {...base, age: 30}
 assert_eq $extended {name: "Alice", age: 30}
 ```
 
-Spreading dicts preserves duplicate keys and order. Spreading any `Iter`,
-including a dict or `Pack` pair iterator, gives its elements positionally, so
-`iter()` gives an array of a dict's key/value pairs:
+Spreading any `Iter`, including a dict's or `Pack`'s pair iterator, gives its
+elements positionally:
 
 ```playground
 #> import test:
@@ -474,7 +372,7 @@ let d = {a: 1, b: 2}
 assert_eq [...d.iter()] [(:a:, 1), (:b:, 2)]
 ```
 
-Use `kv()` when you want an iterable of pairs to spread as key/value entries:
+To spread an iterable of pairs as keyed entries, call `kv()` on it:
 
 ```playground
 #> import test:
@@ -484,10 +382,7 @@ let dict = {...entries.kv()}
 assert_eq $dict {"x": 1, "y": 2}
 ```
 
-The adapter returned by `kv()` emits keyed entries in every spread context.
-It supports spreading only: it cannot be iterated or used with iterator methods.
-A keyed spread into an array or tuple raises an error.
+The `kv()` adapter can only be spread, not iterated.
 
 An `Iterable` without spread support must first be converted to an iterator
-with `iter()`. A rest bound by a pattern can be spread repeatedly, unless it is
-the rest of an iterator.
+with `iter()`.
