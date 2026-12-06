@@ -43,6 +43,7 @@ use crate::{
         file::{BaseFile, File, FileObject, RawFile},
         file_lock::FileLock,
         fs_metadata::FsMetadata,
+        glob::GlobIter,
         metadata::{Metadata, Mode},
         open_opts::OpenSyms,
         path::{Path, UnixPath, WindowsPath},
@@ -722,6 +723,7 @@ pub(crate) struct FsTypes<'v> {
     pub(crate) unix_dir_entry: Type<'v, DirEntry<FS_UNIX>>,
     pub(crate) windows_dir_entry: Type<'v, DirEntry<FS_WINDOWS>>,
     pub(crate) dir_entry_iter: Type<'v, DirEntryIter>,
+    pub(crate) glob_iter: Type<'v, GlobIter>,
     pub(crate) mode: Type<'v, Flags<Mode>>,
     pub(crate) file_access_mask: Type<'v, Flags<FileAccessMask>>,
 }
@@ -870,6 +872,7 @@ impl<'v> FsGlobal<'v> {
                 unix_dir_entry,
                 windows_dir_entry,
                 dir_entry_iter: builder.register_type(),
+                glob_iter: builder.register_type(),
                 mode: Mode::register_type(builder),
                 file_access_mask: FileAccessMask::register_type(builder),
             },

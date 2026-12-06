@@ -13,6 +13,7 @@ use crate::{
     GlobOptions, Vfs,
     error::ErrorKind,
     file::{CopyDest, CopyMode, File, FileLockBehavior, FileLockMode, FileLockRange},
+    glob,
     metadata::{FileType, MetadataPatch, Resolve, Stop},
 };
 #[cfg(windows)]
@@ -1622,6 +1623,149 @@ async fn direct_glob_root_that_is_no_directory_holds_nothing() {
     let missing = dir.path().join("missing");
     assert!(glob_with(&direct, "*", &missing, options).await.is_empty());
     assert!(glob_with(&direct, "**", &missing, options).await.is_empty());
+}
+
+async fn drain(stream: &mut glob::Stream) -> Vec<String> {
+    let mut paths = Vec::new();
+    while let Some(path) = stream.next().await.unwrap() {
+        paths.push(path.to_string().replace('\\', "/"));
+    }
+    paths
+}
+
+#[tokio::test]
+async fn direct_glob_stream_yields_what_glob_returns() {
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let tree = dir.path();
+    // More than the first few batches hold
+    for sub in ["a", "b", "c"] {
+        std::fs::create_dir_all(tree.join(sub)).unwrap();
+        for file in 0..200 {
+            std::fs::write(tree.join(format!("{sub}/{file:03}.txt")), "").unwrap();
+        }
+    }
+    let options = GlobOptions::default();
+
+    for pattern in ["**", "*/*5.txt", "b/001.txt", "missing/*"] {
+        let mut stream = direct
+            .glob_stream(pattern, typed(tree), options)
+            .await
+            .unwrap();
+        let expected = glob_with(&direct, pattern, tree, options).await;
+        assert_eq!(drain(&mut stream).await, expected, "{pattern}");
+        // Over stays over
+        assert!(stream.next().await.unwrap().is_none());
+    }
+}
+
+#[tokio::test]
+async fn direct_glob_limit_keeps_the_first_matches() {
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let tree = dir.path();
+    for file in ["a/one.txt", "a/two.txt", "z/three.txt"] {
+        std::fs::create_dir_all(tree.join(file).parent().unwrap()).unwrap();
+        std::fs::write(tree.join(file), "").unwrap();
+    }
+    let all = ["", "a", "a/one.txt", "a/two.txt", "z", "z/three.txt"];
+
+    for limit in [0, 1, 3, 6, 7] {
+        let options = GlobOptions {
+            limit: Some(limit),
+            ..GlobOptions::default()
+        };
+        let expected = &all[..limit.min(all.len())];
+        assert_eq!(glob_with(&direct, "**", tree, options).await, expected);
+        let mut stream = direct
+            .glob_stream("**", typed(tree), options)
+            .await
+            .unwrap();
+        assert_eq!(drain(&mut stream).await, expected, "{limit}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn direct_glob_limit_reads_no_further() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Permissions don't stop the superuser
+    if nix::unistd::geteuid().is_root() {
+        return;
+    }
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let tree = dir.path();
+    for sub in ["a", "locked"] {
+        std::fs::create_dir_all(tree.join(sub)).unwrap();
+        std::fs::write(tree.join(sub).join("f.txt"), "").unwrap();
+    }
+    let locked = tree.join("locked");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let options = GlobOptions {
+        limit: Some(1),
+        ..GlobOptions::default()
+    };
+    // The walk ends before the directory it can't read
+    let found = direct.glob("*/*.txt", typed(tree), options).await;
+    let all = direct
+        .glob("*/*.txt", typed(tree), GlobOptions::default())
+        .await;
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(found.unwrap().len(), 1);
+    assert_eq!(all.unwrap_err().kind(), ErrorKind::PermissionDenied);
+}
+
+#[tokio::test]
+async fn direct_glob_stream_rejects_a_pattern_when_opened() {
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let err = direct
+        .glob_stream("a/**b", typed(dir.path()), GlobOptions::default())
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidInput, "{err}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn direct_glob_stream_raises_after_earlier_matches() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Permissions don't stop the superuser
+    if nix::unistd::geteuid().is_root() {
+        return;
+    }
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let tree = dir.path();
+    for sub in ["a", "locked", "z"] {
+        std::fs::create_dir_all(tree.join(sub)).unwrap();
+        std::fs::write(tree.join(sub).join("f.txt"), "").unwrap();
+    }
+    let locked = tree.join("locked");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let mut stream = direct
+        .glob_stream("**/*.txt", typed(tree), GlobOptions::default())
+        .await
+        .unwrap();
+    let mut found = Vec::new();
+    let err = loop {
+        match stream.next().await {
+            Ok(Some(path)) => found.push(path.to_string()),
+            Ok(None) => panic!("the walk ended without an error"),
+            Err(err) => break err,
+        }
+    };
+    let after = stream.next().await;
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(found, ["a/f.txt"]);
+    assert_eq!(err.kind(), ErrorKind::PermissionDenied, "{err}");
+    // The error ended the walk
+    assert!(after.unwrap().is_none());
 }
 
 #[tokio::test]

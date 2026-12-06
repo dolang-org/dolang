@@ -91,6 +91,7 @@ pub(crate) use unix::ReadDir;
 pub(crate) use windows::ReadDir;
 
 pub(crate) use foreign::{Process, Processes};
+pub(crate) use glob::GlobStream;
 pub(crate) use lock::{FileLock, FileLocks};
 
 /// Local process-spawn options returned by [`Direct::command`](crate::Vfs::command).
@@ -1994,9 +1995,19 @@ impl Direct {
     ) -> Result<Vec<path::PathBuf>> {
         let root = root.to_native()?;
         tokio::task::spawn_blocking(move || {
-            glob::GlobWalk::new(&pattern, &root, options)?.next_batch(usize::MAX)
+            glob::GlobWalk::new(&pattern, &root, options)?.collect()
         })
         .await
         .unwrap_or_else(|e| Err(Error::new(ErrorKind::Other, e.to_string())))
+    }
+
+    pub(crate) fn glob_stream(
+        &self,
+        pattern: &str,
+        root: path::Path<'_>,
+        options: GlobOptions,
+    ) -> Result<GlobStream> {
+        let walk = glob::GlobWalk::new(pattern, &root.to_native()?, options)?;
+        Ok(GlobStream::new(walk))
     }
 }

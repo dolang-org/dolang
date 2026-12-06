@@ -22,7 +22,10 @@
 
 mod compile;
 mod parse;
+mod stream;
 pub(crate) mod walk;
+
+pub use stream::Stream;
 
 use parse::Component;
 use regex::{Regex, RegexSet};

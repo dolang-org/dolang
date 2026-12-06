@@ -4,7 +4,11 @@
 //! by its path, so a name that is looked up needs no permission to list the
 //! directory it is in.
 
-use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+use std::{
+    collections::VecDeque,
+    path::{MAIN_SEPARATOR, Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 use super::walk::{self, Bounds, Kind, WalkDir};
 use crate::{
@@ -112,6 +116,8 @@ pub(super) struct GlobWalk {
     prefix: String,
     /// Whether the root is still to be matched.
     root: bool,
+    /// How many more matches the walk is to find.
+    remaining: usize,
 }
 
 /// Splits a drive from the start of `pattern`, as in `C:/Users/*`. What is
@@ -171,6 +177,7 @@ impl GlobWalk {
             },
             prefix,
             root: matches_root,
+            remaining: options.limit.unwrap_or(usize::MAX),
         })
     }
 
@@ -187,42 +194,141 @@ impl GlobWalk {
         path::PathBuf::new(result, path::Kind::native())
     }
 
-    /// Returns up to `limit` more matches, in order. Fewer means the walk
-    /// is over.
-    pub(super) fn next_batch(&mut self, limit: usize) -> Result<Vec<path::PathBuf>> {
-        let mut paths = Vec::new();
-        if std::mem::take(&mut self.root) && std::fs::metadata(&self.reader.base).is_ok() {
+    /// Walks on until it has `limit` more matches, or has some and `deadline`
+    /// has passed, or the walk is over.
+    fn next_batch(&mut self, limit: usize, deadline: Option<Instant>) -> Batch {
+        let mut batch = Batch::default();
+        let paths = &mut batch.paths;
+        let limit = limit.min(self.remaining);
+        if limit > 0
+            && std::mem::take(&mut self.root)
+            && std::fs::metadata(&self.reader.base).is_ok()
+        {
             paths.push(self.result(""));
         }
         while paths.len() < limit {
             let (dir, read) = match self.walk.next() {
-                Next::Done => break,
+                Next::Done => {
+                    batch.done = true;
+                    break;
+                }
                 Next::Match(path) => {
                     paths.push(self.result(&path));
                     continue;
                 }
                 Next::Read { item, probe } => {
                     let dir = self.reader.path(item);
-                    let read = self.reader.read(&dir, item, probe)?;
+                    let read = self.reader.read(&dir, item, probe);
                     (dir, read)
                 }
             };
-            match read {
-                None => self.walk.skip(),
-                // A link back to a directory the walk is inside
-                Some((id, entries)) => {
-                    if self.walk.supply(id, entries).is_err() && !self.reader.ignore {
-                        return Err(walk::cycle_error(&dir));
-                    }
+            let supplied = match read {
+                Ok(None) => {
+                    self.walk.skip();
+                    Ok(())
                 }
+                Ok(Some((id, entries))) => match self.walk.supply(id, entries) {
+                    // A link back to a directory the walk is inside
+                    Err(_) if !self.reader.ignore => Err(walk::cycle_error(&dir)),
+                    _ => Ok(()),
+                },
+                Err(error) => Err(error),
+            };
+            if let Err(error) = supplied {
+                batch.error = Some(error);
+                batch.done = true;
+                break;
+            }
+            if !paths.is_empty() && deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                break;
             }
         }
+        self.remaining -= paths.len();
+        batch.done |= self.remaining == 0;
         debug_assert!(
             paths
                 .windows(2)
                 .all(|pair| Path::new(pair[0].as_str()) < Path::new(pair[1].as_str())),
             "glob results are out of order: {paths:?}"
         );
-        Ok(paths)
+        batch
+    }
+
+    /// Walks to the end and returns every match, in order.
+    pub(super) fn collect(mut self) -> Result<Vec<path::PathBuf>> {
+        let batch = self.next_batch(usize::MAX, None);
+        match batch.error {
+            Some(error) => Err(error),
+            None => Ok(batch.paths),
+        }
+    }
+}
+
+/// The matches of one stretch of a walk.
+#[derive(Default)]
+struct Batch {
+    paths: Vec<path::PathBuf>,
+    /// Whether the walk is over.
+    done: bool,
+    /// What ended the walk early. The matches found before it still count.
+    error: Option<Error>,
+}
+
+/// The most matches one batch holds.
+const BATCH_LIMIT: usize = 256;
+
+/// How long a batch that has a match keeps walking for more.
+const BATCH_TIME: Duration = Duration::from_millis(10);
+
+/// A glob that walks as its matches are taken, a batch ahead of them.
+pub(crate) struct GlobStream {
+    /// `None` once the walk is over. Boxed to move in and out of a batch.
+    walk: Option<Box<GlobWalk>>,
+    found: VecDeque<path::PathBuf>,
+    /// Raised once `found` is empty.
+    error: Option<Error>,
+}
+
+impl std::fmt::Debug for GlobStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GlobStream").finish_non_exhaustive()
+    }
+}
+
+impl GlobStream {
+    pub(super) fn new(walk: GlobWalk) -> Self {
+        Self {
+            walk: Some(Box::new(walk)),
+            found: VecDeque::new(),
+            error: None,
+        }
+    }
+
+    /// Returns the next match, or `None` once the walk is over.
+    pub(crate) async fn next(&mut self) -> Result<Option<path::PathBuf>> {
+        loop {
+            if let Some(path) = self.found.pop_front() {
+                return Ok(Some(path));
+            }
+            if let Some(error) = self.error.take() {
+                return Err(error);
+            }
+            // Taken for the batch, so a call that is dropped while it waits
+            // leaves a walk that is over
+            let Some(mut walk) = self.walk.take() else {
+                return Ok(None);
+            };
+            let (walk, batch) = tokio::task::spawn_blocking(move || {
+                let batch = walk.next_batch(BATCH_LIMIT, Some(Instant::now() + BATCH_TIME));
+                (walk, batch)
+            })
+            .await
+            .map_err(|e| Error::new(ErrorKind::Other, e.to_string()))?;
+            self.found.extend(batch.paths);
+            self.error = batch.error;
+            if !batch.done {
+                self.walk = Some(walk);
+            }
+        }
     }
 }

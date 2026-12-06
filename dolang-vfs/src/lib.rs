@@ -79,6 +79,9 @@ pub struct GlobOptions {
     /// Lets wildcards match hidden entries: a name that starts with `.`
     /// and, on Windows, an entry with the hidden attribute.
     pub hidden: bool,
+    /// The most matches to find. The walk ends once it has them, so they
+    /// are the first in order.
+    pub limit: Option<usize>,
 }
 
 /// Buffer size used when pumping bulk byte streams (stdio relays, file and
@@ -1144,6 +1147,34 @@ impl Vfs {
             VfsInner::Direct(direct) => direct
                 .glob(pattern, root, options)
                 .await
+                .map_err(|error| error.with_path(root)),
+        }
+    }
+
+    /// As [`glob`](Self::glob), but the tree is walked as matches are taken
+    /// from the result, so a caller that stops early doesn't pay for the
+    /// rest of the walk. The walk can be some way ahead of the matches
+    /// taken. An invalid pattern is an error here; an error reading the
+    /// tree comes from the stream.
+    ///
+    /// A remote target still collects every match before the first is
+    /// returned.
+    pub async fn glob_stream(
+        &self,
+        pattern: impl Into<String>,
+        root: path::Path<'_>,
+        options: GlobOptions,
+    ) -> error::Result<glob::Stream> {
+        let pattern = pattern.into();
+
+        match &self.inner {
+            VfsInner::Client(client) => client
+                .glob(pattern, root, options)
+                .await
+                .map(glob::Stream::collected),
+            VfsInner::Direct(direct) => direct
+                .glob_stream(&pattern, root, options)
+                .map(glob::Stream::direct)
                 .map_err(|error| error.with_path(root)),
         }
     }

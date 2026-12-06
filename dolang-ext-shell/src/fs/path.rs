@@ -391,6 +391,8 @@ macro_rules! impl_concrete_path {
                 let created = builder.sym("created");
                 let readonly = builder.sym("readonly");
                 let hidden = builder.sym("hidden");
+                let sorted = builder.sym("sorted");
+                let limit = builder.sym("limit");
                 let system = builder.sym("system");
                 let archive = builder.sym("archive");
                 let compressed = builder.sym("compressed");
@@ -988,7 +990,8 @@ macro_rules! impl_concrete_path {
                     .method("glob", async move |this, strand, args, out| {
                         unpack!(
                             strand,
-                            args => pattern, ?:max_depth, ?:stop, ?:follow, ?:ignore, ?:hidden
+                            args => pattern, ?block, ?:max_depth, ?:stop, ?:follow, ?:ignore,
+                            ?:hidden, ?:limit, ?:sorted
                         );
                         let annex = this.annex();
                         let args = super::GlobArgs {
@@ -997,6 +1000,9 @@ macro_rules! impl_concrete_path {
                             follow,
                             ignore,
                             hidden,
+                            limit,
+                            sorted,
+                            block,
                         };
                         super::glob(
                             strand,

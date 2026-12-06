@@ -40,6 +40,7 @@ pub(crate) mod file;
 pub(crate) mod file_buf;
 pub(crate) mod file_lock;
 pub(crate) mod fs_metadata;
+pub(crate) mod glob;
 pub(crate) mod metadata;
 pub(crate) mod open_opts;
 pub(crate) mod path;
@@ -51,6 +52,7 @@ use crate::{
     error::{ErrorExt as _, ResultExt as _},
     fs::{
         fs_metadata::create_fs_metadata,
+        glob::{GlobIter, GlobIterAnnex},
         metadata::create_metadata,
         open_opts::OPEN_KEYS,
         path::{
@@ -1172,22 +1174,28 @@ pub(crate) async fn path_canonical<'v, 's>(
     Ok(())
 }
 
-/// The key arguments of `glob`.
+/// The arguments of `glob` after its pattern.
 pub(crate) struct GlobArgs<'v, 'a> {
     pub(crate) max_depth: Option<Slot<'v, 'a>>,
     pub(crate) stop: Option<Slot<'v, 'a>>,
     pub(crate) follow: Option<Slot<'v, 'a>>,
     pub(crate) ignore: Option<Slot<'v, 'a>>,
     pub(crate) hidden: Option<Slot<'v, 'a>>,
+    pub(crate) limit: Option<Slot<'v, 'a>>,
+    pub(crate) sorted: Option<Slot<'v, 'a>>,
+    pub(crate) block: Option<Slot<'v, 'a>>,
 }
 
+/// Expands `pattern` beneath `root`. Without a block, stores a tuple of the
+/// matches. With one, calls it with an iterator that walks as it advances
+/// and is closed when the block exits.
 async fn glob<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, FsGlobal<'v>>,
     root: Option<vfs_path::Path<'_>>,
     pattern: Slot<'v, '_>,
     args: GlobArgs<'v, '_>,
-    out: impl Output<'v>,
+    out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
     let pattern = pattern
         .as_str(strand)
@@ -1202,7 +1210,13 @@ async fn glob<'v, 's>(
         follow: flag(strand, args.follow, "follow")?,
         ignore: flag(strand, args.ignore, "ignore")?,
         hidden: flag(strand, args.hidden, "hidden")?,
+        limit: match args.limit {
+            Some(v) => Some(v.to_usize(strand)?),
+            None => None,
+        },
     };
+    // Every walk is in order so far
+    flag(strand, args.sorted, "sorted")?;
 
     let root = root.unwrap_or_else(
         || match global.local.get(strand).target().os().path_kind() {
@@ -1213,21 +1227,47 @@ async fn glob<'v, 's>(
     let abs_root = prepend_cwd(strand, global, root)?;
     let vfs = global.local.get(strand).vfs();
 
-    let paths = vfs
-        .glob(pattern, abs_root.to_path(), options)
+    // Results are relative to `root`, which `Path.glob` passes as its receiver
+    let Some(block) = args.block else {
+        let paths = vfs
+            .glob(pattern, abs_root.to_path(), options)
+            .await
+            .into_sys(strand)?;
+        return strand.tuple_with(
+            paths.len(),
+            |strand, index, slot| {
+                let annex = PathAnnex::try_new(strand, root.join(paths[index].as_str()), global)?;
+                create_path_annex(strand, annex, slot);
+                Ok(())
+            },
+            out,
+        );
+    };
+
+    let stream = vfs
+        .glob_stream(pattern, abs_root.to_path(), options)
         .await
         .into_sys(strand)?;
-
-    // Results are relative to `root`, which `Path.glob` passes as its receiver
-    strand.tuple_with(
-        paths.len(),
-        |strand, index, slot| {
-            let annex = PathAnnex::try_new(strand, root.join(paths[index].as_str()), global)?;
-            create_path_annex(strand, annex, slot);
-            Ok(())
-        },
-        out,
-    )
+    with_slots!(strand, |mut iter| {
+        global.types.glob_iter.create_with_annex(
+            strand,
+            GlobIter {
+                stream: Some(stream),
+            },
+            GlobIterAnnex {
+                global,
+                root: root.to_path_buf(),
+            },
+            &mut iter,
+        );
+        let result = call!(strand, &block, &iter, out);
+        // Closed however the block exits
+        let cast = global.types.glob_iter.cast(&iter).unwrap();
+        let closed = with_instance!(strand, cast, |iter| {
+            iter.borrow_mut(strand).map(|mut iter| iter.stream = None)
+        });
+        result.and(closed)
+    })
 }
 
 /// Resolves the `parent:` argument shared by `with_temp_dir` and
@@ -1306,6 +1346,8 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
     let created = builder.sym("created");
     let readonly = builder.sym("readonly");
     let hidden = builder.sym("hidden");
+    let sorted = builder.sym("sorted");
+    let limit = builder.sym("limit");
     let system = builder.sym("system");
     let archive = builder.sym("archive");
     let compressed = builder.sym("compressed");
@@ -1742,13 +1784,20 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
             entries(strand, global, path, block.as_ref(), out).await
         })
         .function("glob", async move |strand, args, out| {
-            unpack!(strand, args => pattern, ?:max_depth, ?:stop, ?:follow, ?:ignore, ?:hidden);
+            unpack!(
+                strand,
+                args => pattern, ?block, ?:max_depth, ?:stop, ?:follow, ?:ignore, ?:hidden, ?:limit,
+                ?:sorted
+            );
             let args = GlobArgs {
                 max_depth,
                 stop,
                 follow,
                 ignore,
                 hidden,
+                limit,
+                sorted,
+                block,
             };
             glob(strand, global, None, pattern, args, out).await
         })

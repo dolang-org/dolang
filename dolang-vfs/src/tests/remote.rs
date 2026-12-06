@@ -9,7 +9,7 @@ use bytes::{Bytes, BytesMut};
 use crate::file::XattrNamespace;
 use crate::test_temp::tempdir;
 use crate::{
-    Vfs,
+    GlobOptions, Vfs,
     directory::{DirEntry, ReadDir},
     error::{ErrorKind, Result as VfsResult},
     file::{CopyDest, CopyMode, File, FileLockBehavior, FileLockMode, FileLockRange},
@@ -2295,4 +2295,47 @@ async fn opaque_close_after_cancelled_accept_unlinks() {
         ErrorKind::NotConnected
     );
     stop_pair(outer, outer_task).await;
+}
+
+#[tokio::test]
+async fn remote_glob_stream_yields_what_glob_returns() {
+    let temp = tempdir().unwrap();
+    for file in ["a/one.txt", "a/two.rs", "b/three.txt"] {
+        std::fs::create_dir_all(temp.path().join(file).parent().unwrap()).unwrap();
+        std::fs::write(temp.path().join(file), "").unwrap();
+    }
+    let root = crate::path::PathBuf::from_native(temp.path().to_path_buf()).unwrap();
+    let (client, server_task) = connected_pair().await;
+    let options = GlobOptions::default();
+
+    let expected = client
+        .glob("**/*.txt", root.to_path(), options)
+        .await
+        .unwrap();
+    assert_eq!(expected.len(), 2);
+    let mut stream = client
+        .glob_stream("**/*.txt", root.to_path(), options)
+        .await
+        .unwrap();
+    let mut found = Vec::new();
+    while let Some(path) = stream.next().await.unwrap() {
+        found.push(path);
+    }
+    assert_eq!(found, expected);
+    let limited = GlobOptions {
+        limit: Some(1),
+        ..options
+    };
+    let first = client
+        .glob("**/*.txt", root.to_path(), limited)
+        .await
+        .unwrap();
+    assert_eq!(first, expected[..1]);
+    let err = client
+        .glob_stream("a/**b", root.to_path(), options)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidInput, "{err}");
+
+    stop_pair(client, server_task).await;
 }

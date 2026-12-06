@@ -1,4 +1,4 @@
-import fs sys
+import fs std sys
 import fs.unix: unix
 import test:
   - assert
@@ -84,6 +84,14 @@ assert_eq [for path = fs.glob("opfs-test/g/*.md") => str path] ["opfs-test/g/b.m
 # A pattern that starts with `/` is taken from the root wherever it is used.
 assert_eq [for path = g.glob("/opfs-test/g/*.md") => str path] ["/opfs-test/g/b.md"]
 assert_eq (matches "{*.md,sub/*.txt}") ["$g/b.md", "$g/sub/c.txt"]
+# With a block, the search runs as the iterator advances, and ends with the
+# block.
+let scoped = g.glob "**/*.txt" do |paths|
+  ([for path = paths => str path], paths)
+assert_eq $scoped[0] ["$g/a.txt", "$g/sub/c.txt", "$g/sub/deep/d.txt"]
+assert_throws $std.StateError do scoped[1].next()
+assert_eq (matches "**/*.txt" limit: 2) ["$g/a.txt", "$g/sub/c.txt"]
+assert_eq (g.glob "**/*.txt" limit: 1 do |paths| paths.count()) 1
 assert_eq (matches "sub/{c,missing,deep}*") ["$g/sub/c.txt", "$g/sub/deep"]
 # Wildcards match a name that starts with `.` only with `hidden`.
 fs.create_dir $g/.cache

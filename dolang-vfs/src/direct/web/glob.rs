@@ -69,55 +69,89 @@ async fn read(
         .collect())
 }
 
-/// The paths under `root` that `pattern` matches, in order. There are no
-/// links or mounts, so `stop` and `follow` have nothing to act on.
-pub(super) async fn glob(
-    pattern: &str,
-    root: path::Path<'_>,
-    options: GlobOptions,
-) -> Result<Vec<path::PathBuf>> {
-    let compiled = Glob::new(
-        &[pattern],
-        glob::Options {
-            hidden: options.hidden,
-        },
-    )
-    .map_err(|err| Error::new(ErrorKind::InvalidInput, err.to_string()))?;
-    let (base, prefix) = if compiled.is_rooted() {
-        (Vec::new(), "/")
-    } else {
-        (opfs::names(root), "")
-    };
-    let result = |path: &str| path::PathBuf::new(format!("{prefix}{path}"), path::Kind::native());
+/// A glob that walks as its matches are taken, in order. There are no links
+/// or mounts, so `stop` and `follow` have nothing to act on.
+pub(crate) struct GlobStream {
+    walk: Walk,
+    /// The directory the walk starts from.
+    base: Vec<String>,
+    /// What each result starts with: the root of a rooted pattern.
+    prefix: &'static str,
+    /// The directories the walk is inside.
+    dirs: Vec<FileSystemDirectoryHandle>,
+    /// Whether the root is still to be matched.
+    root: bool,
+    ignore: bool,
+    /// How many more matches the walk is to find.
+    remaining: usize,
+}
 
-    let mut paths = Vec::new();
-    if compiled.matches_root(&compiled.start()) && opfs::entry(&base).await.is_ok() {
-        paths.push(result(""));
+impl std::fmt::Debug for GlobStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GlobStream").finish_non_exhaustive()
     }
-    let mut walk = Walk::new(compiled, options.max_depth);
-    let mut dirs = Vec::new();
-    loop {
-        let read = match walk.next() {
-            Next::Done => break,
-            Next::Match(path) => {
-                paths.push(result(&path));
-                continue;
-            }
-            Next::Read { item, probe } => match open(&base, &mut dirs, item).await {
-                Ok(dir) => read(&dir, probe, options.ignore).await,
-                Err(error) => Err(error),
+}
+
+impl GlobStream {
+    pub(super) fn new(pattern: &str, root: path::Path<'_>, options: GlobOptions) -> Result<Self> {
+        let compiled = Glob::new(
+            &[pattern],
+            glob::Options {
+                hidden: options.hidden,
             },
+        )
+        .map_err(|err| Error::new(ErrorKind::InvalidInput, err.to_string()))?;
+        let (base, prefix) = if compiled.is_rooted() {
+            (Vec::new(), "/")
+        } else {
+            (opfs::names(root), "")
         };
-        match read {
-            Ok(entries) => {
-                // Nothing identifies a directory, and nothing leads back to
-                // one, so no cycle is reported
-                let _ = walk.supply(None, entries);
+        Ok(Self {
+            root: compiled.matches_root(&compiled.start()),
+            walk: Walk::new(compiled, options.max_depth),
+            base,
+            prefix,
+            dirs: Vec::new(),
+            ignore: options.ignore,
+            remaining: options.limit.unwrap_or(usize::MAX),
+        })
+    }
+
+    fn result(&self, path: &str) -> path::PathBuf {
+        path::PathBuf::new(format!("{}{path}", self.prefix), path::Kind::native())
+    }
+
+    /// Returns the next match, or `None` once the walk is over.
+    pub(crate) async fn next(&mut self) -> Result<Option<path::PathBuf>> {
+        if self.remaining == 0 {
+            return Ok(None);
+        }
+        if std::mem::take(&mut self.root) && opfs::entry(&self.base).await.is_ok() {
+            self.remaining -= 1;
+            return Ok(Some(self.result("")));
+        }
+        loop {
+            let read = match self.walk.next() {
+                Next::Done => return Ok(None),
+                Next::Match(path) => {
+                    self.remaining -= 1;
+                    return Ok(Some(self.result(&path)));
+                }
+                Next::Read { item, probe } => match open(&self.base, &mut self.dirs, item).await {
+                    Ok(dir) => read(&dir, probe, self.ignore).await,
+                    Err(error) => Err(error),
+                },
+            };
+            match read {
+                Ok(entries) => {
+                    // Nothing identifies a directory, and nothing leads back
+                    // to one, so no cycle is reported
+                    let _ = self.walk.supply(None, entries);
+                }
+                // Not there, or removed since it was found
+                Err(error) if self.ignore || missing(&error) => self.walk.skip(),
+                Err(error) => return Err(error),
             }
-            // Not there, or removed since it was found
-            Err(error) if options.ignore || missing(&error) => walk.skip(),
-            Err(error) => return Err(error),
         }
     }
-    Ok(paths)
 }

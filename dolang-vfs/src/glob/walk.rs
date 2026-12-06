@@ -318,6 +318,17 @@ mod tests {
     }
 
     fn run_with(root: &Dir, patterns: &[&str], hidden: bool, max_depth: Option<usize>) -> Run {
+        run_until(root, patterns, hidden, max_depth, usize::MAX)
+    }
+
+    /// Runs a walk until it is over or has found `take` matches.
+    fn run_until(
+        root: &Dir,
+        patterns: &[&str],
+        hidden: bool,
+        max_depth: Option<usize>,
+        take: usize,
+    ) -> Run {
         let glob = Glob::new(patterns, Options { hidden }).unwrap();
         let mut walk = Walk::new(glob, max_depth);
         let mut run = Run::default();
@@ -331,6 +342,9 @@ mod tests {
                 Next::Done => break,
                 Next::Match(path) => {
                     run.matches.push(path);
+                    if run.matches.len() == take {
+                        break;
+                    }
                     continue;
                 }
                 Next::Read { item, probe } => {
@@ -400,6 +414,21 @@ mod tests {
         assert_eq!(run.matches, ["a", "a/a", "a/a/f", "a/b", "c/a", "c/a/g"]);
         assert_eq!(run.listed, ["", "a", "a/a", "a/b", "c", "c/a"]);
         assert!(run.looked.is_empty());
+    }
+
+    #[test]
+    fn a_walk_that_stops_reads_no_further() {
+        let root = tree(&["a/f", "a/sub/f", "b/f", "c/f"]);
+        let all = run(&root, &["**/f"]);
+        assert_eq!(all.matches, ["a/f", "a/sub/f", "b/f", "c/f"]);
+        assert_eq!(all.listed, ["", "a", "a/sub", "b", "c"]);
+
+        let first = run_until(&root, &["**/f"], false, None, 1);
+        assert_eq!(first.matches, ["a/f"]);
+        assert_eq!(first.listed, ["", "a"]);
+        let second = run_until(&root, &["**/f"], false, None, 2);
+        assert_eq!(second.matches, ["a/f", "a/sub/f"]);
+        assert_eq!(second.listed, ["", "a", "a/sub"]);
     }
 
     #[test]
