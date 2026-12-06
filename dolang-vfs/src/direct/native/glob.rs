@@ -331,4 +331,21 @@ impl GlobStream {
             }
         }
     }
+
+    /// Ends the walk. Nothing is returned afterward.
+    pub(crate) fn close(&mut self) {
+        self.walk = None;
+        self.found.clear();
+        self.error = None;
+    }
+
+    /// Returns a match that takes no walking to get.
+    pub(crate) fn ready(&mut self) -> Option<path::PathBuf> {
+        self.found.pop_front()
+    }
+
+    /// Whether `next` has nothing left to return, an error included.
+    pub(crate) fn finished(&self) -> bool {
+        self.walk.is_none() && self.found.is_empty() && self.error.is_none()
+    }
 }

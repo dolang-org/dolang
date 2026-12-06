@@ -1263,10 +1263,14 @@ async fn glob<'v, 's>(
         let result = call!(strand, &block, &iter, out);
         // Closed however the block exits
         let cast = global.types.glob_iter.cast(&iter).unwrap();
-        let closed = with_instance!(strand, cast, |iter| {
-            iter.borrow_mut(strand).map(|mut iter| iter.stream = None)
+        let mut stream = with_instance!(strand, cast, |iter| {
+            iter.borrow_mut(strand).map(|mut iter| iter.stream.take())
         });
-        result.and(closed)
+        // A remote target is told now, not whenever the stream is dropped
+        if let Ok(Some(stream)) = &mut stream {
+            stream.close().await;
+        }
+        result.and(stream.map(drop))
     })
 }
 

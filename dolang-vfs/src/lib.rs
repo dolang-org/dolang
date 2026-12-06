@@ -1155,10 +1155,8 @@ impl Vfs {
     /// from the result, so a caller that stops early doesn't pay for the
     /// rest of the walk. The walk can be some way ahead of the matches
     /// taken. An invalid pattern is an error here; an error reading the
-    /// tree comes from the stream.
-    ///
-    /// A remote target still collects every match before the first is
-    /// returned.
+    /// tree comes from the stream. A remote target sends the matches a page
+    /// at a time and keeps the walk until the stream is closed or dropped.
     pub async fn glob_stream(
         &self,
         pattern: impl Into<String>,
@@ -1169,9 +1167,9 @@ impl Vfs {
 
         match &self.inner {
             VfsInner::Client(client) => client
-                .glob(pattern, root, options)
+                .glob_stream(pattern, root, options)
                 .await
-                .map(glob::Stream::collected),
+                .map(glob::Stream::client),
             VfsInner::Direct(direct) => direct
                 .glob_stream(&pattern, root, options)
                 .map(glob::Stream::direct)

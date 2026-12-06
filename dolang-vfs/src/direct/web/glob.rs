@@ -121,6 +121,11 @@ impl GlobStream {
         path::PathBuf::new(format!("{}{path}", self.prefix), path::Kind::native())
     }
 
+    /// Ends the walk. Nothing is returned afterward.
+    pub(crate) fn close(&mut self) {
+        self.remaining = 0;
+    }
+
     /// Returns the next match, or `None` once the walk is over.
     pub(crate) async fn next(&mut self) -> Result<Option<path::PathBuf>> {
         if self.remaining == 0 {

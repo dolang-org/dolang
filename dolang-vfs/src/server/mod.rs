@@ -41,6 +41,7 @@ use crate::{
     extension::{self, ExtContext},
     file::XattrEntry,
     file::{AccessFlags, CopyDest, CopyMode, File, FileLock, FileLockRequest, StreamEntry},
+    glob,
     metadata::{FsMetadata, Metadata},
     path,
     process::{
@@ -61,8 +62,8 @@ use crate::{
     },
     security::{Acl, AclKind},
     session::{
-        ChildMarker, FileLockMarker, FileMarker, ListenerMarker, ProcessEnumMarker, ProcessMarker,
-        ReadDirMarker, StdioRecvMarker, StdioSendMarker, VfsMarker,
+        ChildMarker, FileLockMarker, FileMarker, GlobMarker, ListenerMarker, ProcessEnumMarker,
+        ProcessMarker, ReadDirMarker, StdioRecvMarker, StdioSendMarker, VfsMarker,
     },
 };
 
@@ -286,6 +287,12 @@ impl OpaqueResource for RetainedReadDir {
     type Marker = ReadDirMarker;
 }
 
+struct RetainedGlob(Mutex<glob::Stream>);
+
+impl OpaqueResource for RetainedGlob {
+    type Marker = GlobMarker;
+}
+
 struct RetainedProcesses(Mutex<Processes>);
 
 impl OpaqueResource for RetainedProcesses {
@@ -352,6 +359,10 @@ struct ServerState {
     #[cfg(unix)]
     shutdown_tx: watch::Sender<()>,
 }
+
+/// Rough payload budget for one page of a glob's matches, counted in bytes
+/// of path. A page is also no more than the walk finds in one stretch.
+const GLOB_PAGE_BYTES: usize = 64 * 1024;
 
 /// Rough payload budget for one page of a process enumeration.
 ///
@@ -984,7 +995,9 @@ impl Connection {
             RequestKind::SetJunction(request) => self.handle_set_junction(request).await,
             RequestKind::CreateJunction(request) => self.handle_create_junction(request).await,
             RequestKind::Access(request) => self.handle_access(request).await,
-            RequestKind::Glob(request) => self.handle_glob(request).await,
+            RequestKind::GlobOpen(request) => self.handle_glob_open(context, request).await,
+            RequestKind::GlobNext { glob } => self.handle_glob_next(context, glob).await,
+            RequestKind::GlobClose { glob } => self.handle_glob_close(context, glob),
             RequestKind::Xattrs(request) => self.handle_xattrs(request).await,
             RequestKind::Xattr(request) => self.handle_xattr(request).await,
             RequestKind::SetXattr(request) => self.handle_set_xattr(request).await,
@@ -2366,13 +2379,48 @@ impl Connection {
         Ok(ResponseKind::Access)
     }
 
-    async fn handle_glob(&self, req: GlobRequest) -> Result<ResponseKind> {
-        let paths = self
+    async fn handle_glob_open(
+        &self,
+        context: &CallContext<VfsProtocol>,
+        req: GlobRequest,
+    ) -> Result<ResponseKind> {
+        let mut stream = self
             .server
             .vfs
-            .glob(req.pattern, Into::into(&req.root), req.options)
+            .glob_stream(req.pattern, Into::into(&req.root), req.options)
             .await?;
-        Ok(ResponseKind::Glob(paths))
+        let page = stream.page(GLOB_PAGE_BYTES).await?;
+        // A walk that fits one page is never retained
+        let glob = (!page.done).then(|| context.register(RetainedGlob(Mutex::new(stream))));
+        Ok(ResponseKind::GlobOpen { glob, page })
+    }
+
+    async fn handle_glob_next(
+        &self,
+        context: &CallContext<VfsProtocol>,
+        glob: Cite<GlobMarker>,
+    ) -> Result<ResponseKind> {
+        let retained = context
+            .acquire::<RetainedGlob>(glob.clone())
+            .map_err(|_| Self::invalid_opaque("glob"))?;
+        let page = retained.0.lock().await.page(GLOB_PAGE_BYTES).await;
+        drop(retained);
+        // An error ends the walk as the last page does
+        if page.as_ref().map_or(true, |page| page.done) {
+            let _ = context.unregister::<RetainedGlob>(glob);
+        }
+        Ok(ResponseKind::GlobNext(page?))
+    }
+
+    fn handle_glob_close(
+        &self,
+        context: &CallContext<VfsProtocol>,
+        glob: Cite<GlobMarker>,
+    ) -> Result<ResponseKind> {
+        context
+            .unregister::<RetainedGlob>(glob)
+            .map_err(|_| Self::invalid_opaque("glob"))?;
+        Ok(ResponseKind::GlobClose)
     }
 
     async fn handle_xattrs(&self, req: XattrsRequest) -> Result<ResponseKind> {

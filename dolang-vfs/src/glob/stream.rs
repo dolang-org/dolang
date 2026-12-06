@@ -1,11 +1,8 @@
-use std::vec;
-
-use crate::{direct, error::Result, path};
+use crate::{client, direct, error::Result, path};
 
 #[derive(Debug)]
 enum Inner {
-    /// Matches a remote target has already collected.
-    Collected(vec::IntoIter<path::PathBuf>),
+    Client(client::GlobStream),
     Direct(direct::GlobStream),
 }
 
@@ -17,9 +14,9 @@ pub struct Stream {
 }
 
 impl Stream {
-    pub(crate) fn collected(paths: Vec<path::PathBuf>) -> Self {
+    pub(crate) fn client(stream: client::GlobStream) -> Self {
         Self {
-            inner: Inner::Collected(paths.into_iter()),
+            inner: Inner::Client(stream),
         }
     }
 
@@ -34,8 +31,51 @@ impl Stream {
     /// been, and ends the walk.
     pub async fn next(&mut self) -> Result<Option<path::PathBuf>> {
         match &mut self.inner {
-            Inner::Collected(paths) => Ok(paths.next()),
+            Inner::Client(stream) => stream.next().await,
             Inner::Direct(stream) => stream.next().await,
         }
+    }
+
+    /// Ends the walk and releases what a remote target keeps for it. The
+    /// stream yields nothing afterward. Dropping the stream releases it too,
+    /// but only at some later point.
+    pub async fn close(&mut self) {
+        match &mut self.inner {
+            Inner::Client(stream) => stream.close().await,
+            Inner::Direct(stream) => stream.close(),
+        }
+    }
+
+    /// The remote walk this stream still holds.
+    #[cfg(all(test, not(web)))]
+    pub(crate) fn cite(&self) -> Option<dolang_rpc::session::Cite<crate::session::GlobMarker>> {
+        match &self.inner {
+            Inner::Client(stream) => stream.cite(),
+            Inner::Direct(_) => None,
+        }
+    }
+
+    /// Returns the next matches: at least one unless the walk is over, then
+    /// whatever takes no further walking, up to about `budget` bytes of path.
+    #[cfg(not(web))]
+    pub(crate) async fn page(&mut self, mut budget: usize) -> Result<crate::protocol::GlobPage> {
+        let mut paths = Vec::new();
+        let mut next = self.next().await?;
+        while let Some(path) = next {
+            budget = budget.saturating_sub(path.as_str().len());
+            paths.push(path);
+            if budget == 0 {
+                break;
+            }
+            next = match &mut self.inner {
+                Inner::Client(stream) => stream.ready(),
+                Inner::Direct(stream) => stream.ready(),
+            };
+        }
+        let done = match &self.inner {
+            Inner::Client(stream) => stream.finished(),
+            Inner::Direct(stream) => stream.finished(),
+        };
+        Ok(crate::protocol::GlobPage { paths, done })
     }
 }

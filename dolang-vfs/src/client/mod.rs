@@ -62,9 +62,9 @@ use crate::{
     },
     protocol::{
         AccessRequest, AclRequest, CanonicalizeRequest, ChildExit, CopyRequest, CreateDirRequest,
-        CreateJunctionRequest, ExtensionRequest, ExtensionResponse, FsMetadataRequest, GlobRequest,
-        HardLinkRequest, ListenUnixRequest, MetadataRequest, MoveRequest, OpenFlags, OpenHandle,
-        OpenListenerHandle, OpenRequest, OpenVfsHandle, ProcessPage, QueryResponse,
+        CreateJunctionRequest, ExtensionRequest, ExtensionResponse, FsMetadataRequest, GlobPage,
+        GlobRequest, HardLinkRequest, ListenUnixRequest, MetadataRequest, MoveRequest, OpenFlags,
+        OpenHandle, OpenListenerHandle, OpenRequest, OpenVfsHandle, ProcessPage, QueryResponse,
         ReadJunctionRequest, ReadLinkRequest, RemoveDirRequest, RemoveRequest, RenameRequest,
         Request, RequestKind, ResponseKind, SecDescRequest, SetAclRequest, SetJunctionRequest,
         SetXattrRequest, SpawnRequest, StdioRecvTarget, StdioSendTarget, StreamsRequest,
@@ -74,8 +74,8 @@ use crate::{
     },
     security::{Acl, AclKind, PrincipalId, PrincipalIdKind, SecurityInfo, SidName},
     session::{
-        ChildMarker, FileLockMarker, FileMarker, ListenerMarker, ProcessEnumMarker, ProcessMarker,
-        Query, ReadDirMarker, StdioRecvMarker, StdioSendMarker, VfsMarker,
+        ChildMarker, FileLockMarker, FileMarker, GlobMarker, ListenerMarker, ProcessEnumMarker,
+        ProcessMarker, Query, ReadDirMarker, StdioRecvMarker, StdioSendMarker, VfsMarker,
     },
     target::TargetInfo,
 };
@@ -228,6 +228,93 @@ impl Drop for ReadDir {
                 .request(RequestKind::ReadDirClose {
                     read_dir: read_dir.cite(),
                 })
+                .await;
+        });
+    }
+}
+
+/// Client half of [`crate::glob::Stream`]. Buffers a page at a time.
+pub(crate) struct GlobStream {
+    client: Client,
+    /// The peer's walk, until its last page or an error.
+    handle: Option<Gift<GlobMarker>>,
+    found: VecDeque<path::PathBuf>,
+}
+
+impl fmt::Debug for GlobStream {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GlobStream")
+            .field("handle", &self.handle)
+            .field("buffered", &self.found.len())
+            .finish()
+    }
+}
+
+impl GlobStream {
+    pub(crate) async fn next(&mut self) -> Result<Option<path::PathBuf>> {
+        loop {
+            if let Some(path) = self.found.pop_front() {
+                return Ok(Some(path));
+            }
+            let Some(glob) = self.handle.as_ref().map(Gift::cite) else {
+                return Ok(None);
+            };
+            match self.client.request(RequestKind::GlobNext { glob }).await {
+                Ok(ResponseKind::GlobNext(GlobPage { paths, done })) => {
+                    if done {
+                        self.handle = None;
+                    }
+                    self.found = paths.into();
+                }
+                Ok(response) => return Err(unexpected(response).into()),
+                Err(error) => {
+                    // The peer has let go of a walk that failed
+                    self.handle = None;
+                    return Err(error);
+                }
+            }
+        }
+    }
+
+    /// Ends the walk and has the peer release it.
+    pub(crate) async fn close(&mut self) {
+        self.found.clear();
+        if let Some(glob) = self.handle.take() {
+            let _ = self
+                .client
+                .request(RequestKind::GlobClose { glob: glob.cite() })
+                .await;
+        }
+    }
+
+    /// Returns a match that takes no request to get.
+    pub(crate) fn ready(&mut self) -> Option<path::PathBuf> {
+        self.found.pop_front()
+    }
+
+    /// Whether `next` has nothing left to return.
+    pub(crate) fn finished(&self) -> bool {
+        self.handle.is_none() && self.found.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cite(&self) -> Option<Cite<GlobMarker>> {
+        self.handle.as_ref().map(Gift::cite)
+    }
+}
+
+impl Drop for GlobStream {
+    fn drop(&mut self) {
+        let Some(glob) = self.handle.take() else {
+            return;
+        };
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let client = self.client.clone();
+        runtime.spawn(async move {
+            let _ = client
+                .request(RequestKind::GlobClose { glob: glob.cite() })
                 .await;
         });
     }
@@ -3455,13 +3542,32 @@ impl Client {
         root: path::Path<'_>,
         options: GlobOptions,
     ) -> Result<Vec<path::PathBuf>> {
+        // Paged, so that no response grows with the number of matches
+        let mut stream = self.glob_stream(pattern, root, options).await?;
+        let mut paths = Vec::new();
+        while let Some(path) = stream.next().await? {
+            paths.push(path);
+        }
+        Ok(paths)
+    }
+
+    pub(crate) async fn glob_stream(
+        &self,
+        pattern: String,
+        root: path::Path<'_>,
+        options: GlobOptions,
+    ) -> Result<GlobStream> {
         let request = GlobRequest {
             pattern,
             root: root.into(),
             options,
         };
-        match self.request(RequestKind::Glob(request)).await? {
-            ResponseKind::Glob(result) => Ok(result),
+        match self.request(RequestKind::GlobOpen(request)).await? {
+            ResponseKind::GlobOpen { glob, page } => Ok(GlobStream {
+                client: self.clone(),
+                handle: glob,
+                found: page.paths.into(),
+            }),
             response => Err(unexpected(response).into()),
         }
     }

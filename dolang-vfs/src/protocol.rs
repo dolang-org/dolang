@@ -28,8 +28,8 @@ use crate::{
     },
     security::{Acl, AclKind, PrincipalId, PrincipalIdKind, SecurityInfo, SidName},
     session::{
-        ChildMarker, FileLockMarker, FileMarker, ListenerMarker, ProcessEnumMarker, ProcessMarker,
-        ReadDirMarker, StdioRecvMarker, StdioSendMarker, VfsMarker,
+        ChildMarker, FileLockMarker, FileMarker, GlobMarker, ListenerMarker, ProcessEnumMarker,
+        ProcessMarker, ReadDirMarker, StdioRecvMarker, StdioSendMarker, VfsMarker,
     },
     target::TargetInfo,
 };
@@ -465,6 +465,14 @@ pub(crate) struct GlobRequest {
     pub(crate) options: GlobOptions,
 }
 
+/// One page of a glob's matches. Like [`ProcessPage`], its size is bounded
+/// by payload, and it can be empty without being the last.
+#[derive(Serialize, Deserialize, Debug)]
+pub(crate) struct GlobPage {
+    pub(crate) paths: Vec<path::PathBuf>,
+    pub(crate) done: bool,
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub(crate) struct WellKnownPathRequest {
     pub(crate) key: WellKnownPath,
@@ -839,7 +847,13 @@ pub(crate) enum RequestKind {
     Canonicalize(CanonicalizeRequest),
     ReadLink(ReadLinkRequest),
     Access(AccessRequest),
-    Glob(GlobRequest),
+    GlobOpen(GlobRequest),
+    GlobNext {
+        glob: Cite<GlobMarker>,
+    },
+    GlobClose {
+        glob: Cite<GlobMarker>,
+    },
     Xattrs(XattrsRequest),
     Xattr(XattrRequest),
     SetXattr(SetXattrRequest),
@@ -1000,7 +1014,14 @@ pub(crate) enum ResponseKind {
     Canonicalize(path::PathBuf),
     ReadLink(path::PathBuf),
     Access,
-    Glob(Vec<path::PathBuf>),
+    /// The first page, and the walk to ask for the rest unless that page is
+    /// the last.
+    GlobOpen {
+        glob: Option<Gift<GlobMarker>>,
+        page: GlobPage,
+    },
+    GlobNext(GlobPage),
+    GlobClose,
     Xattrs(Vec<XattrEntry>),
     Xattr(Vec<u8>),
     SetXattr,

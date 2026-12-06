@@ -119,6 +119,10 @@ pub(crate) struct FileLockMarker;
 #[cfg(not(web))]
 #[derive(Debug)]
 pub(crate) struct ReadDirMarker;
+/// Marker for a glob walk retained by a VFS RPC session.
+#[cfg(not(web))]
+#[derive(Debug)]
+pub(crate) struct GlobMarker;
 /// Marker for another VFS retained by a VFS RPC session.
 #[cfg(not(web))]
 #[derive(Debug)]
