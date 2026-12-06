@@ -253,6 +253,9 @@ async fn copy_keeps_holes() {
     file.set_len(SIZE).unwrap();
     std::os::unix::fs::FileExt::write_all_at(&file, b"start", 0).unwrap();
     std::os::unix::fs::FileExt::write_all_at(&file, b"end", SIZE - 3).unwrap();
+    // Allocation is delayed until the data is flushed: until then, the block
+    // count can show holes the filesystem won't keep
+    file.sync_all().unwrap();
     drop(file);
     let allocated = |path: &Path| std::fs::metadata(path).unwrap().blocks() * 512;
     if allocated(&src) >= SIZE / 2 {
@@ -265,7 +268,12 @@ async fn copy_keeps_holes() {
         .await
         .unwrap();
     assert_eq!(std::fs::read(&src).unwrap(), std::fs::read(&dst).unwrap());
-    assert!(allocated(&dst) < SIZE / 2, "{}", allocated(&dst));
+    assert!(
+        allocated(&dst) < SIZE / 2,
+        "source {}, copy {}",
+        allocated(&src),
+        allocated(&dst)
+    );
 }
 
 #[cfg(target_os = "linux")]
