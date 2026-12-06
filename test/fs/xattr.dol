@@ -19,6 +19,7 @@ import sys
     - xattr
     - xattrs
     - write
+    - XattrEntry
 
 #[test]
 #[vfs]
@@ -101,9 +102,34 @@ def rejects_invalid_namespace_argument()
   write $path "payload"
 
   set_xattr $path "known" b"value"
-  let entry = nil
-  for item = xattrs $path
-    entry = item
-    break
-  assert (entry != nil)
+  let entry = xattrs(path)[0]
   assert_throws $UnexpectedKeyError do xattr $path $entry namespace: "user"
+
+def names found
+  let sorted = [...found.map(do |e| e.name.lower())]
+  sorted.sort()
+  sorted
+
+#[test]
+#[vfs]
+def xattrs_is_seq()
+  if (sys.os_info().os == :WINDOWS: && sys.os_info().is_wine)
+    ignore "Windows EA xattr operations are unsupported under Wine"
+  let path = Path "file.txt"
+  write $path "payload"
+  set_xattr $path "one" b"1"
+  set_xattr $path "two" b"2"
+
+  let found = xattrs $path
+  assert (found.len >= 2)
+  assert_type $XattrEntry $found[0]
+  # Not consumed by iteration
+  let first = names $found
+  assert $ first.contains "one"
+  assert $ first.contains "two"
+  assert_eq $names(found) $first
+  assert_eq $names(path.xattrs()) $first
+  open $path r do |file|
+    let from_file = file.xattrs()
+    assert_type $XattrEntry $from_file[0]
+    assert_eq $names(from_file) $first

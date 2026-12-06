@@ -1,8 +1,6 @@
-use std::collections::VecDeque;
-
 use dolang::runtime::{
-    AllocExt, Error, Instance, Object, Output, Result, Slot, State, Strand, Value,
-    object::TypeBuilder, value::TypeObject, with_instance,
+    AllocExt, Error, Object, Output, Result, Slot, State, Strand, Value, object::TypeBuilder,
+    with_instance,
 };
 use dolang_vfs::file::StreamEntry as VfsStreamEntry;
 use dolang_vfs::metadata::Resolve;
@@ -14,14 +12,6 @@ pub(crate) struct StreamEntry;
 
 pub(crate) struct StreamEntryAnnex {
     pub(crate) inner: VfsStreamEntry,
-}
-
-pub(crate) struct StreamIter {
-    pub(crate) entries: VecDeque<VfsStreamEntry>,
-}
-
-pub(crate) struct StreamIterAnnex<'v> {
-    pub(crate) global: State<'v, FsGlobal<'v>>,
 }
 
 pub(crate) fn create_stream_entry<'v>(
@@ -38,21 +28,25 @@ pub(crate) fn create_stream_entry<'v>(
     );
 }
 
-pub(crate) fn create_stream_iter<'v, 's>(
+pub(crate) fn create_stream_entries<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, FsGlobal<'v>>,
     entries: Vec<VfsStreamEntry>,
     out: impl Output<'v>,
 ) -> Result<'v, 's, ()> {
-    global.types.stream_iter.create_with_annex(
-        strand,
-        StreamIter {
-            entries: entries.into(),
+    let len = entries.len();
+    let mut entries = entries.into_iter();
+    strand.tuple_with(
+        len,
+        |strand, _, slot| {
+            let entry = entries
+                .next()
+                .expect("stream entries fewer than their length");
+            create_stream_entry(strand, global, entry, slot);
+            Ok(())
         },
-        StreamIterAnnex { global },
         out,
-    );
-    Ok(())
+    )
 }
 
 pub(crate) fn stream_path(
@@ -94,7 +88,7 @@ pub(crate) async fn path_list<'v, 's>(
         .streams(path.to_path(), resolve)
         .await
         .into_sys(strand)?;
-    create_stream_iter(strand, global, entries, out)
+    create_stream_entries(strand, global, entries, out)
 }
 
 impl<'v> Object<'v> for StreamEntry {
@@ -122,41 +116,5 @@ impl<'v> Object<'v> for StreamEntry {
                 strand.store(out, i128::from(this.annex().inner.alloc_size()));
                 Ok(())
             })
-    }
-}
-
-impl<'v> Object<'v> for StreamIter {
-    const NAME: &'v str = "StreamIter";
-    const MODULE: &'v str = "fs";
-    type Annex = StreamIterAnnex<'v>;
-    type Type = ();
-    type TypeAnnex = ();
-
-    fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
-        builder.supertype(TypeObject::Iter)
-    }
-
-    async fn iter<'a, 's>(
-        this: Instance<'v, 'a, Self>,
-        strand: &'a mut Strand<'v, 's>,
-        out: Slot<'v, 'a>,
-    ) -> Result<'v, 's, ()> {
-        strand.store(out, this);
-        Ok(())
-    }
-
-    async fn next<'a, 's>(
-        this: Instance<'v, 'a, Self>,
-        strand: &'a mut Strand<'v, 's>,
-        out: Slot<'v, 'a>,
-    ) -> Result<'v, 's, bool> {
-        let mut borrow = this.borrow_mut(strand)?;
-        match borrow.entries.pop_front() {
-            Some(entry) => {
-                create_stream_entry(strand, this.annex().global, entry, out);
-                Ok(true)
-            }
-            None => Ok(false),
-        }
     }
 }
