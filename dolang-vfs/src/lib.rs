@@ -36,6 +36,8 @@ pub mod directory;
 pub mod error;
 pub mod extension;
 pub mod file;
+/// Glob pattern compilation and matching.
+pub mod glob;
 mod listener;
 mod macos_acl;
 pub mod metadata;

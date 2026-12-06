@@ -34,6 +34,10 @@ workspace = true
 features = ["io-util", "sync", "rt", "macros", "time"]
 
 
+[dependencies.regex]
+workspace = true
+
+
 [dependencies.wax]
 workspace = true
 

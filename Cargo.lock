@@ -1339,6 +1339,7 @@ dependencies = [
  "nix",
  "postcard",
  "rand",
+ "regex",
  "serde",
  "thiserror",
  "tokio",
