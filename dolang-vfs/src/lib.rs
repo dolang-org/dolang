@@ -79,6 +79,14 @@ pub struct GlobOptions {
     /// Lets wildcards match hidden entries: a name that starts with `.`
     /// and, on Windows, an entry with the hidden attribute.
     pub hidden: bool,
+    /// The most matches to find. The walk ends once it has them, so they
+    /// are the first in order, unless [`unordered`](Self::unordered) is set.
+    pub limit: Option<usize>,
+    /// Gives the matches in whatever order the walk finds them, which lets
+    /// it read several directories at once and spares sorting. The walk
+    /// then ends with whichever error it meets first.
+    #[serde(default)]
+    pub unordered: bool,
 }
 
 /// Buffer size used when pumping bulk byte streams (stdio relays, file and
@@ -1119,10 +1127,22 @@ impl Vfs {
         }
     }
 
-    /// Expands a glob pattern beneath `root`, or from the root of the
+    /// Expands glob patterns beneath `root`, or from the root of the
     /// filesystem for a pattern that starts with `/`. The syntax is that of
     /// [`glob`]. Matches are relative to `root`, sorted, and include `root`
-    /// itself, as an empty path, when the pattern matches it.
+    /// itself, as an empty path, when a pattern matches it. A path that
+    /// several patterns match is returned once.
+    ///
+    /// Patterns that start from different places, a drive, the root of the
+    /// filesystem or `root`, are walked one place after another, in that
+    /// order. The matches from each place are sorted, unless
+    /// [`GlobOptions::unordered`] is set.
+    ///
+    /// The walk reads several directories at once, unless the matches are
+    /// to be sorted and [`GlobOptions::limit`] is set.
+    ///
+    /// What [`Patterns::exclude`](glob::Patterns::exclude) matches is left
+    /// out, and a directory it matches isn't read.
     ///
     /// `root`, and what the pattern's leading literal components name, are
     /// followed when they are links and are never stopped at. Below them the
@@ -1133,17 +1153,56 @@ impl Vfs {
     /// set.
     pub async fn glob(
         &self,
-        pattern: impl Into<String>,
+        patterns: impl Into<glob::Patterns>,
         root: path::Path<'_>,
         options: GlobOptions,
     ) -> error::Result<Vec<path::PathBuf>> {
-        let pattern = pattern.into();
+        let patterns = patterns.into();
 
         match &self.inner {
-            VfsInner::Client(client) => client.glob(pattern, root, options).await,
+            VfsInner::Client(client) => client.glob(patterns, root, options).await,
             VfsInner::Direct(direct) => direct
-                .glob(pattern, root, options)
+                .glob(patterns, root, options)
                 .await
+                .map_err(|error| error.with_path(root)),
+        }
+    }
+
+    /// As [`glob`](Self::glob), but the tree is walked as matches are taken
+    /// from the result, so a caller that stops early doesn't pay for the
+    /// rest of the walk. The walk can be some way ahead of the matches
+    /// taken. It reads one directory at a time, unless
+    /// [`GlobOptions::unordered`] is set. An invalid pattern is an error
+    /// here; an error reading the
+    /// tree comes from the stream. A remote target sends the matches a page
+    /// at a time and keeps the walk until the stream is closed or dropped.
+    pub async fn glob_stream(
+        &self,
+        patterns: impl Into<glob::Patterns>,
+        root: path::Path<'_>,
+        options: GlobOptions,
+    ) -> error::Result<glob::Stream> {
+        self.glob_open(patterns.into(), root, options, false).await
+    }
+
+    /// Opens a glob. `eager` says that every match is wanted before any is
+    /// used, as [`glob`](Self::glob) wants them: the walk can then leave
+    /// sorting to the end.
+    pub(crate) async fn glob_open(
+        &self,
+        patterns: glob::Patterns,
+        root: path::Path<'_>,
+        options: GlobOptions,
+        eager: bool,
+    ) -> error::Result<glob::Stream> {
+        match &self.inner {
+            VfsInner::Client(client) => client
+                .glob_stream(patterns, root, options, eager)
+                .await
+                .map(glob::Stream::client),
+            VfsInner::Direct(direct) => direct
+                .glob_stream(&patterns, root, options, eager)
+                .map(glob::Stream::direct)
                 .map_err(|error| error.with_path(root)),
         }
     }

@@ -1654,13 +1654,12 @@ pub class Path
 
   # The method form of [`fs.glob`](fs.glob), searching within this
   # path.
-  #
-  # Returned paths contain this path as a prefix. This path is always followed,
-  # even when it is a link.
-  pub def glob
+  @def glob
     self
-    # Glob pattern.
-    pattern @ Str
+    # Glob patterns.
+    *patterns @ Str
+    # Patterns for what to leave out. See [`glob`](fs.glob).
+    :exclude @ (Str | Iterable[Str]) = ...
     # Maximum directory depth to traverse. Defaults
     # to unlimited.
     :max_depth @ Int = ...
@@ -1673,7 +1672,46 @@ pub class Path
     :ignore @ Bool = ...
     # Let wildcards match hidden entries. See [`glob`](fs.glob).
     :hidden @ Bool = ...
+    # The most matches to find. Defaults to unlimited.
+    :limit @ Int = ...
+    # Sort the matches. True by default. See [`glob`](fs.glob).
+    :sorted @ Bool = ...
   do -> Seq[Path]
+
+  # The method form of [`fs.glob`](fs.glob) with a block.
+  @def glob[R]
+    self
+    # Glob patterns.
+    *patterns @ Str
+    # Block to run with the iterator.
+    func @ (Iter[Path] -> R)
+    # Patterns for what to leave out. See [`glob`](fs.glob).
+    :exclude @ (Str | Iterable[Str]) = ...
+    # Maximum directory depth to traverse. Defaults
+    # to unlimited.
+    :max_depth @ Int = ...
+    # The crossing points the search stops at, or `false`, the default, to
+    # stop at none. See [`glob`](fs.glob).
+    :stop @ (Stop | false) = ...
+    # Follow symbolic links. See [`glob`](fs.glob).
+    :follow @ Bool = ...
+    # Treat what the search can't read as empty. See [`glob`](fs.glob).
+    :ignore @ Bool = ...
+    # Let wildcards match hidden entries. See [`glob`](fs.glob).
+    :hidden @ Bool = ...
+    # The most matches to find. Defaults to unlimited.
+    :limit @ Int = ...
+    # Pass the matches in sorted order. False by default. See
+    # [`glob`](fs.glob).
+    :sorted @ Bool = ...
+  do -> R
+
+  # The method form of [`fs.glob`](fs.glob), searching within this
+  # path.
+  #
+  # Matches contain this path as a prefix. This path is always followed,
+  # even when it is a link.
+  pub def glob self ...args@Value -> Value
     ...
 
   # The method form of [`fs.create_dir`](fs.create_dir).
@@ -2727,11 +2765,94 @@ do -> R
 pub def entries path@(Str | Path) ...options@Value -> Value
   ...
 
-# Returns the paths matching a glob pattern.
+# Returns the paths matching glob patterns.
+@def glob
+  # Glob patterns, such as `"*.txt"` or `"**/*.rs"`.
+  #
+  # ### Glob pattern syntax
+  #
+  # - `*` — Any run of characters within a path component
+  # - `?` — Any one character within a component
+  # - `[abc]`, `[a-z]`, `[!abc]` — One character in, or not in, the set
+  # - `**` — Any number of whole components, including none; it must be a
+  #   whole component itself
+  # - `{a,b}` — Any one of the alternatives, which can contain `/`
+  # - `\x` — The character `x` itself
+  #
+  # `/` separates components on every target.
+  *patterns @ Str
+  # Patterns for what to leave out. Defaults to none.
+  :exclude @ (Str | Iterable[Str]) = ...
+  # Maximum directory depth to traverse. Defaults to
+  # unlimited.
+  :max_depth @ Int = ...
+  # The crossing points the search stops at, or `false`, the default, to stop
+  # at none.
+  :stop @ (Stop | false) = ...
+  # Follow symbolic links.
+  :follow @ Bool = ...
+  # Treat what the search can't read as empty.
+  :ignore @ Bool = ...
+  # Let wildcards match hidden entries.
+  :hidden @ Bool = ...
+  # The most matches to find. Defaults to unlimited.
+  :limit @ Int = ...
+  # Sort the matches. True by default.
+  :sorted @ Bool = ...
+do -> Seq[Path]
+
+# Runs a block with an iterator over the paths matching glob patterns.
+@def glob[R]
+  # Glob patterns, such as `"*.txt"` or `"**/*.rs"`.
+  #
+  # ### Glob pattern syntax
+  #
+  # - `*` — Any run of characters within a path component
+  # - `?` — Any one character within a component
+  # - `[abc]`, `[a-z]`, `[!abc]` — One character in, or not in, the set
+  # - `**` — Any number of whole components, including none; it must be a
+  #   whole component itself
+  # - `{a,b}` — Any one of the alternatives, which can contain `/`
+  # - `\x` — The character `x` itself
+  #
+  # `/` separates components on every target.
+  *patterns @ Str
+  # Block to run with the iterator.
+  func @ (Iter[Path] -> R)
+  # Patterns for what to leave out. Defaults to none.
+  :exclude @ (Str | Iterable[Str]) = ...
+  # Maximum directory depth to traverse. Defaults to
+  # unlimited.
+  :max_depth @ Int = ...
+  # The crossing points the search stops at, or `false`, the default, to stop
+  # at none.
+  :stop @ (Stop | false) = ...
+  # Follow symbolic links.
+  :follow @ Bool = ...
+  # Treat what the search can't read as empty.
+  :ignore @ Bool = ...
+  # Let wildcards match hidden entries.
+  :hidden @ Bool = ...
+  # The most matches to find. Defaults to unlimited.
+  :limit @ Int = ...
+  # Pass the matches in sorted order. False by default.
+  :sorted @ Bool = ...
+do -> R
+
+# Returns the paths matching any of the given glob patterns, in sorted order.
+# A path that several patterns match is returned once.
 #
 # A relative pattern is searched from the working directory, and a pattern
 # that starts with `/` from the root of the filesystem. On Windows a pattern
-# can start with a drive, as in `"C:/Users/*"`.
+# can start with a drive, as in `"C:/Users/*"`. Patterns that start from
+# different places are searched one place after another: drives, then the root
+# of the filesystem, then the working directory. Only the matches from each
+# place are sorted.
+#
+# A path that an `exclude` pattern matches is left out, along with everything
+# below it, and a directory left out is never read. An `exclude` pattern has
+# the same syntax and starts from the same place as the other patterns, and
+# its wildcards match hidden entries whatever `hidden` is.
 #
 # The pattern's leading literal components, such as `src/lib` in
 # `"src/lib/**/*.rs"`, are always followed, even when they are links, and are
@@ -2756,6 +2877,28 @@ pub def entries path@(Str | Path) ...options@Value -> Value
 # raise, unless `ignore` is set. Then a directory the search can't read
 # matches but holds nothing, and a link it can't follow, or that leads back to
 # a directory the search is inside, matches as itself.
+#
+# With `limit`, the search ends once it has that many matches, which are the
+# first in sorted order.
+#
+# With `sorted: false`, the matches come in no particular order, which can
+# differ from run to run. With `limit`, which matches are returned can differ
+# too, and when several parts of the tree can't be read, so can which error is
+# raised.
+#
+# With a block, passes it an iterator that searches as it advances, and
+# returns the block's result. Use a block to act on matches as they are found,
+# or to stop on a condition without searching the rest of the tree:
+#
+# - Matches arrive in no particular order, as with `sorted: false`, unless
+#   `sorted` is set. In sorted order the search reads one directory at a
+#   time, which is slower over a large tree.
+# - An error reading the tree raises from the step that reaches it, after the
+#   matches found before it. An invalid pattern raises before the block runs.
+# - The search can be some way ahead of the iterator, so it may or may not
+#   find what the block changes in the tree.
+# - The search ends when the block exits, and advancing the iterator after
+#   that raises [`StateError`](std.StateError).
 #
 # ## Example
 #
@@ -2785,35 +2928,21 @@ pub def entries path@(Str | Path) ...options@Value -> Value
 # # Skip what can't be read
 # for path = glob "**/*.log" ignore: true
 #   echo "Log: $path"
+#
+# # Stop at the first match without searching the rest
+# for path = glob "**/*.rs" limit: 1
+#   echo "First: $path"
+#
+# # Several patterns, leaving out a directory
+# for path = glob "**/*.rs" "*.txt" exclude: "**/deep"
+#   echo "Kept: $path"
+#
+# # Act on matches as they are found
+# glob "**/*.rs" do |paths|
+#   for path = paths
+#     echo "Found: $path"
 # ```
-pub def glob
-  # Glob pattern, such as `"*.txt"` or `"**/*.rs"`.
-  #
-  # ### Glob pattern syntax
-  #
-  # - `*` — Any run of characters within a path component
-  # - `?` — Any one character within a component
-  # - `[abc]`, `[a-z]`, `[!abc]` — One character in, or not in, the set
-  # - `**` — Any number of whole components, including none; it must be a
-  #   whole component itself
-  # - `{a,b}` — Any one of the alternatives, which can contain `/`
-  # - `\x` — The character `x` itself
-  #
-  # `/` separates components on every target.
-  pattern @ Str
-  # Maximum directory depth to traverse. Defaults to
-  # unlimited.
-  :max_depth @ Int = ...
-  # The crossing points the search stops at, or `false`, the default, to stop
-  # at none.
-  :stop @ (Stop | false) = ...
-  # Follow symbolic links.
-  :follow @ Bool = ...
-  # Treat what the search can't read as empty.
-  :ignore @ Bool = ...
-  # Let wildcards match hidden entries.
-  :hidden @ Bool = ...
-do -> Seq[Path]
+pub def glob ...args@Value -> Value
   ...
 
 # Creates a directory.

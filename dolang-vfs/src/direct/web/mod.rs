@@ -40,6 +40,7 @@ use dolang_winterop::security::{SecDesc, Sid};
 use wasm_bindgen::JsCast as _;
 use web_sys::{FileSystemReadWriteOptions, FileSystemSyncAccessHandle};
 
+pub(crate) use self::glob::GlobStream;
 use self::opfs::{Entry, SyncHandle, js_error};
 use super::{Direct, OpenOptions};
 use crate::{
@@ -949,11 +950,26 @@ impl Direct {
     /// have nothing to act on.
     pub(crate) async fn glob(
         &self,
-        pattern: String,
+        patterns: crate::glob::Patterns,
         root: path::Path<'_>,
         options: GlobOptions,
     ) -> Result<Vec<path::PathBuf>> {
-        glob::glob(&pattern, root, options).await
+        let mut stream = GlobStream::new(&patterns, root, options, true)?;
+        let mut paths = Vec::new();
+        while let Some(path) = stream.next().await? {
+            paths.push(path);
+        }
+        Ok(paths)
+    }
+
+    pub(crate) fn glob_stream(
+        &self,
+        patterns: &crate::glob::Patterns,
+        root: path::Path<'_>,
+        options: GlobOptions,
+        eager: bool,
+    ) -> Result<GlobStream> {
+        GlobStream::new(patterns, root, options, eager)
     }
 
     pub(crate) async fn group_id(&self, _name: &str) -> Result<u32> {

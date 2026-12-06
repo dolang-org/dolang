@@ -9,7 +9,7 @@ use bytes::{Bytes, BytesMut};
 use crate::file::XattrNamespace;
 use crate::test_temp::tempdir;
 use crate::{
-    Vfs,
+    GlobOptions, Vfs,
     directory::{DirEntry, ReadDir},
     error::{ErrorKind, Result as VfsResult},
     file::{CopyDest, CopyMode, File, FileLockBehavior, FileLockMode, FileLockRange},
@@ -2295,4 +2295,352 @@ async fn opaque_close_after_cancelled_accept_unlinks() {
         ErrorKind::NotConnected
     );
     stop_pair(outer, outer_task).await;
+}
+
+#[tokio::test]
+async fn remote_glob_stream_yields_what_glob_returns() {
+    let temp = tempdir().unwrap();
+    for file in ["a/one.txt", "a/two.rs", "b/three.txt"] {
+        std::fs::create_dir_all(temp.path().join(file).parent().unwrap()).unwrap();
+        std::fs::write(temp.path().join(file), "").unwrap();
+    }
+    let root = crate::path::PathBuf::from_native(temp.path().to_path_buf()).unwrap();
+    let (client, server_task) = connected_pair().await;
+    let options = GlobOptions::default();
+
+    let expected = client
+        .glob("**/*.txt", root.to_path(), options)
+        .await
+        .unwrap();
+    assert_eq!(expected.len(), 2);
+    let mut stream = client
+        .glob_stream("**/*.txt", root.to_path(), options)
+        .await
+        .unwrap();
+    let mut found = Vec::new();
+    while let Some(path) = stream.next().await.unwrap() {
+        found.push(path);
+    }
+    assert_eq!(found, expected);
+    let limited = GlobOptions {
+        limit: Some(1),
+        ..options
+    };
+    let first = client
+        .glob("**/*.txt", root.to_path(), limited)
+        .await
+        .unwrap();
+    assert_eq!(first, expected[..1]);
+    let err = client
+        .glob_stream("a/**b", root.to_path(), options)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidInput, "{err}");
+
+    stop_pair(client, server_task).await;
+}
+
+#[tokio::test]
+async fn remote_glob_takes_several_patterns_and_exclusions() {
+    use crate::glob::Patterns;
+
+    let temp = tempdir().unwrap();
+    for file in ["a/one.txt", "a/two.rs", "b/three.txt", "b/deep/four.txt"] {
+        std::fs::create_dir_all(temp.path().join(file).parent().unwrap()).unwrap();
+        std::fs::write(temp.path().join(file), "").unwrap();
+    }
+    let root = crate::path::PathBuf::from_native(temp.path().to_path_buf()).unwrap();
+    let (client, server_task) = connected_pair().await;
+    let options = GlobOptions::default();
+    let patterns = Patterns {
+        include: vec!["**/*.txt".to_owned(), "a/*.rs".to_owned()],
+        exclude: vec!["*/deep".to_owned(), "a/one.*".to_owned()],
+    };
+
+    let direct = Vfs::direct().unwrap();
+    let expected = direct
+        .glob(patterns.clone(), root.to_path(), options)
+        .await
+        .unwrap();
+    let strings: Vec<_> = expected.iter().map(|path| path.as_str()).collect();
+    let native = |path: &str| path.replace('/', std::path::MAIN_SEPARATOR_STR);
+    assert_eq!(strings, [native("a/two.rs"), native("b/three.txt")]);
+    let found = client
+        .glob(patterns.clone(), root.to_path(), options)
+        .await
+        .unwrap();
+    assert_eq!(found, expected);
+    let mut stream = client
+        .glob_stream(patterns.clone(), root.to_path(), options)
+        .await
+        .unwrap();
+    let mut found = Vec::new();
+    while let Some(path) = stream.next().await.unwrap() {
+        found.push(path);
+    }
+    assert_eq!(found, expected);
+    // Unordered, the server gives the same matches as it finds them
+    let unordered = GlobOptions {
+        unordered: true,
+        ..options
+    };
+    let mut found = client
+        .glob(patterns.clone(), root.to_path(), unordered)
+        .await
+        .unwrap();
+    found.sort_unstable();
+    assert_eq!(found, expected);
+    let mut stream = client
+        .glob_stream(patterns.clone(), root.to_path(), unordered)
+        .await
+        .unwrap();
+    let mut found = Vec::new();
+    while let Some(path) = stream.next().await.unwrap() {
+        found.push(path);
+    }
+    found.sort_unstable();
+    assert_eq!(found, expected);
+    let bad = Patterns {
+        exclude: vec!["a/**b".to_owned()],
+        ..patterns
+    };
+    let err = client
+        .glob_stream(bad, root.to_path(), options)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidInput, "{err}");
+
+    stop_pair(client, server_task).await;
+}
+
+/// A tree whose `**/*.txt` matches take several pages, and those matches.
+fn paged_glob_tree(dir: &Path) -> Vec<String> {
+    let mut expected = Vec::new();
+    for sub in ["a", "b"] {
+        std::fs::create_dir(dir.join(sub)).unwrap();
+        for index in 0..400 {
+            let name = format!("{sub}/f{index:03}.txt");
+            std::fs::write(dir.join(&name), "").unwrap();
+            expected.push(name);
+        }
+    }
+    expected
+}
+
+fn rpc_client(vfs: &Vfs) -> &crate::client::Client {
+    match &vfs.inner {
+        crate::VfsInner::Client(client) => client,
+        crate::VfsInner::Direct(_) => panic!("not a remote VFS"),
+    }
+}
+
+/// Whether the peer no longer holds the walk `glob` names.
+async fn glob_released(
+    vfs: &Vfs,
+    glob: dolang_rpc::session::Cite<crate::session::GlobMarker>,
+) -> bool {
+    use crate::protocol::RequestKind;
+
+    match rpc_client(vfs)
+        .request(RequestKind::GlobNext { glob })
+        .await
+    {
+        Ok(_) => false,
+        Err(err) => {
+            assert_eq!(err.kind(), ErrorKind::InvalidInput, "{err}");
+            true
+        }
+    }
+}
+
+#[tokio::test]
+async fn remote_glob_pages_its_matches() {
+    use crate::protocol::{GlobRequest, RequestKind, ResponseKind};
+
+    let temp = tempdir().unwrap();
+    let expected = paged_glob_tree(temp.path());
+    let root = crate::path::PathBuf::from_native(temp.path().to_path_buf()).unwrap();
+    let (client, server_task) = connected_pair().await;
+    let options = GlobOptions::default();
+    let normal = |paths: Vec<crate::path::PathBuf>| -> Vec<String> {
+        paths
+            .iter()
+            .map(|path| path.to_string().replace('\\', "/"))
+            .collect()
+    };
+
+    // Both forms cross pages
+    let eager = client
+        .glob("**/*.txt", root.to_path(), options)
+        .await
+        .unwrap();
+    assert_eq!(normal(eager), expected);
+    let mut stream = client
+        .glob_stream("**/*.txt", root.to_path(), options)
+        .await
+        .unwrap();
+    assert!(stream.cite().is_some(), "the first page was the last");
+    let mut found = Vec::new();
+    while let Some(path) = stream.next().await.unwrap() {
+        found.push(path);
+    }
+    assert_eq!(normal(found), expected);
+    assert!(stream.cite().is_none());
+
+    // The limit is the peer's to keep, across pages
+    let limited = GlobOptions {
+        limit: Some(700),
+        ..options
+    };
+    let mut stream = client
+        .glob_stream("**/*.txt", root.to_path(), limited)
+        .await
+        .unwrap();
+    let mut found = Vec::new();
+    while let Some(path) = stream.next().await.unwrap() {
+        found.push(path);
+    }
+    assert_eq!(normal(found), expected[..700]);
+
+    // No page holds everything
+    let request = |pattern: &str| {
+        RequestKind::GlobOpen(GlobRequest {
+            patterns: pattern.into(),
+            root: root.clone(),
+            options,
+            eager: false,
+        })
+    };
+    let rpc = rpc_client(&client);
+    let ResponseKind::GlobOpen { glob, page } = rpc.request(request("**/*.txt")).await.unwrap()
+    else {
+        panic!("unexpected response");
+    };
+    let glob = glob.expect("the first page was the last");
+    let mut pages = vec![page.paths.len()];
+    let mut done = page.done;
+    while !done {
+        let next = RequestKind::GlobNext { glob: glob.cite() };
+        let ResponseKind::GlobNext(page) = rpc.request(next).await.unwrap() else {
+            panic!("unexpected response");
+        };
+        pages.push(page.paths.len());
+        done = page.done;
+    }
+    assert!(pages.len() > 1, "{pages:?}");
+    assert_eq!(pages.iter().sum::<usize>(), expected.len());
+    // The last page released the walk
+    assert!(glob_released(&client, glob.cite()).await);
+
+    // A walk that fits one page is never retained
+    let ResponseKind::GlobOpen { glob, page } = rpc.request(request("a/f00?.txt")).await.unwrap()
+    else {
+        panic!("unexpected response");
+    };
+    assert!(glob.is_none());
+    assert!(page.done);
+    assert_eq!(page.paths.len(), 10);
+
+    stop_pair(client, server_task).await;
+}
+
+#[tokio::test]
+async fn remote_glob_stream_releases_the_walk_when_closed() {
+    let temp = tempdir().unwrap();
+    paged_glob_tree(temp.path());
+    let root = crate::path::PathBuf::from_native(temp.path().to_path_buf()).unwrap();
+    let (client, server_task) = connected_pair().await;
+    let options = GlobOptions::default();
+
+    let mut stream = client
+        .glob_stream("**/*.txt", root.to_path(), options)
+        .await
+        .unwrap();
+    assert!(stream.next().await.unwrap().is_some());
+    let glob = stream.cite().unwrap();
+    stream.close().await;
+    assert!(glob_released(&client, glob).await);
+    assert!(stream.next().await.unwrap().is_none());
+
+    // Dropped without being closed, as when its holder is cancelled
+    let mut stream = client
+        .glob_stream("**/*.txt", root.to_path(), options)
+        .await
+        .unwrap();
+    assert!(stream.next().await.unwrap().is_some());
+    let glob = stream.cite().unwrap();
+    drop(stream);
+    // Let the close it left behind go out, and an unrelated request follow it
+    tokio::task::yield_now().await;
+    client.metadata(root.to_path()).await.unwrap();
+    assert!(glob_released(&client, glob).await);
+
+    stop_pair(client, server_task).await;
+}
+
+#[tokio::test]
+async fn remote_session_ends_with_a_glob_open() {
+    let temp = tempdir().unwrap();
+    paged_glob_tree(temp.path());
+    let root = crate::path::PathBuf::from_native(temp.path().to_path_buf()).unwrap();
+    let (client, server_task) = connected_pair().await;
+
+    let mut stream = client
+        .glob_stream("**/*.txt", root.to_path(), GlobOptions::default())
+        .await
+        .unwrap();
+    assert!(stream.next().await.unwrap().is_some());
+    assert!(stream.cite().is_some());
+
+    stop_pair(client, server_task).await;
+    drop(stream);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn remote_glob_stream_raises_after_earlier_matches() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Permissions don't stop the superuser
+    if nix::unistd::geteuid().is_root() {
+        return;
+    }
+    let temp = tempdir().unwrap();
+    let tree = temp.path();
+    for sub in ["a", "locked", "z"] {
+        std::fs::create_dir_all(tree.join(sub)).unwrap();
+        std::fs::write(tree.join(sub).join("f.txt"), "").unwrap();
+    }
+    let root = crate::path::PathBuf::from_native(tree.to_path_buf()).unwrap();
+    let (client, server_task) = connected_pair().await;
+    let locked = tree.join("locked");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let mut stream = client
+        .glob_stream("**/*.txt", root.to_path(), GlobOptions::default())
+        .await
+        .unwrap();
+    let glob = stream.cite().expect("the error was dropped");
+    let mut found = Vec::new();
+    let err = loop {
+        match stream.next().await {
+            Ok(Some(path)) => found.push(path.to_string()),
+            Ok(None) => panic!("the walk ended without an error"),
+            Err(err) => break err,
+        }
+    };
+    let after = stream.next().await;
+    let eager = client
+        .glob("**/*.txt", root.to_path(), GlobOptions::default())
+        .await;
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(found, ["a/f.txt"]);
+    assert_eq!(err.kind(), ErrorKind::PermissionDenied, "{err}");
+    // The error ended the walk, on both ends
+    assert!(after.unwrap().is_none());
+    assert!(glob_released(&client, glob).await);
+    assert_eq!(eager.unwrap_err().kind(), ErrorKind::PermissionDenied);
+
+    stop_pair(client, server_task).await;
 }

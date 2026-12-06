@@ -22,7 +22,10 @@
 
 mod compile;
 mod parse;
+mod stream;
 pub(crate) mod walk;
+
+pub use stream::Stream;
 
 use parse::Component;
 use regex::{Regex, RegexSet};
@@ -36,6 +39,33 @@ use std::{
 pub struct Options {
     /// Lets wildcards match a name that starts with `.`.
     pub hidden: bool,
+}
+
+/// What a glob searches for: a path matches when it matches any pattern in
+/// `include` and neither it nor a directory it is in matches one in
+/// `exclude`.
+///
+/// An exclude pattern starts from the same place as the others and matches
+/// hidden entries, whatever [`Options::hidden`] is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Patterns {
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+}
+
+impl From<&str> for Patterns {
+    fn from(pattern: &str) -> Self {
+        pattern.to_owned().into()
+    }
+}
+
+impl From<String> for Patterns {
+    fn from(pattern: String) -> Self {
+        Self {
+            include: vec![pattern],
+            exclude: Vec::new(),
+        }
+    }
 }
 
 /// Why a pattern was rejected.
@@ -163,6 +193,21 @@ struct Scan {
     set: Option<RegexSet>,
     /// Where any name leads through `**` positions.
     loops: Positions,
+}
+
+/// The edges out of one position set, found ahead of matching names against
+/// them. Only meaningful with the [`Glob`] that resolved it.
+#[derive(Clone)]
+pub(crate) struct Resolved(Arc<Scan>);
+
+/// Whether `pattern` starts with `/`, in each of its alternatives.
+pub(crate) fn rooted(pattern: &str) -> Result<bool, (PatternErrorKind, usize)> {
+    let parsed = parse::parse(pattern, false)?;
+    let rooted = parsed.first().is_some_and(|parsed| parsed.rooted);
+    if parsed.iter().any(|parsed| parsed.rooted != rooted) {
+        return Err((PatternErrorKind::MixedRoots, 0));
+    }
+    Ok(rooted)
 }
 
 /// A compiled set of glob patterns.
@@ -340,18 +385,29 @@ impl Glob {
 
     /// Advances over one component name, which must not be empty.
     pub fn step(&self, at: &Positions, name: &str) -> Step {
-        self.advance(at, name, name.starts_with('.'))
+        self.advance(&self.scan(at), name, name.starts_with('.'))
     }
 
     /// As [`step`](Self::step), for a name that is hidden by something other
     /// than a leading `.`, such as a file attribute: it is matched as a name
     /// that starts with `.` is.
     pub fn step_hidden(&self, at: &Positions, name: &str) -> Step {
-        self.advance(at, name, true)
+        self.advance(&self.scan(at), name, true)
     }
 
-    fn advance(&self, at: &Positions, name: &str, dot: bool) -> Step {
-        let scan = self.scan(at);
+    /// Finds the edges out of `at`. This is the only part of matching that
+    /// takes a lock.
+    pub(crate) fn resolve(&self, at: &Positions) -> Resolved {
+        Resolved(self.scan(at))
+    }
+
+    /// As [`step`](Self::step), or [`step_hidden`](Self::step_hidden) if
+    /// `hidden`, from positions that are resolved.
+    pub(crate) fn step_from(&self, at: &Resolved, name: &str, hidden: bool) -> Step {
+        self.advance(&at.0, name, hidden || name.starts_with('.'))
+    }
+
+    fn advance(&self, scan: &Scan, name: &str, dot: bool) -> Step {
         let mut below = Positions::empty(self.nodes.len());
         if self.hidden || !dot {
             below.union(&scan.loops);

@@ -105,6 +105,15 @@ impl Entry {
     }
 }
 
+/// An entry as a walk that only matches names needs it.
+pub(super) struct Listed {
+    pub(super) name: OsString,
+    /// Whether the walk may descend into it.
+    pub(super) dir: bool,
+    /// Whether it has the Windows hidden attribute.
+    pub(super) hidden: bool,
+}
+
 pub(super) fn cycle_error(path: &Path) -> Error {
     at(path)(Error::new(ErrorKind::Other, "directory cycle"))
 }
@@ -656,7 +665,7 @@ mod unix {
         unistd::{UnlinkatFlags, unlinkat},
     };
 
-    use super::{Bounds, Entry, Kind, at};
+    use super::{Bounds, Entry, Kind, Listed, at};
     use crate::{
         direct::native::mount,
         error::{Error, Result},
@@ -994,43 +1003,109 @@ mod unix {
                     continue;
                 }
                 let name = OsString::from_vec(name.to_vec());
-                let mut stat = match fstatat(
-                    &self.fd,
-                    name.as_os_str(),
-                    nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW,
-                ) {
-                    Ok(stat) => stat,
-                    // Removed since it was listed
-                    Err(nix::errno::Errno::ENOENT) => continue,
-                    Err(err) => return Err(at(&self.path.join(&name))(err)),
-                };
-                let mut followed = false;
-                if self.follow && kind(&stat) == Kind::Symlink {
-                    match fstatat(&self.fd, name.as_os_str(), nix::fcntl::AtFlags::empty()) {
-                        Ok(target) => {
-                            stat = target;
-                            followed = true;
-                        }
-                        // Dangling, or a loop of links
-                        Err(nix::errno::Errno::ENOENT | nix::errno::Errno::ELOOP) => {}
-                        Err(_) if lenient => {}
-                        Err(err) => return Err(at(&self.path.join(&name))(err)),
-                    }
-                }
-                let path = self.path.join(&name);
-                entries.push(
-                    classify(
-                        Some(self.fd.as_fd()),
-                        name,
-                        &path,
-                        &stat,
-                        Some(self.dev),
-                        followed,
-                    )
-                    .map_err(at(&path))?,
-                );
+                let fd = self.fd.as_fd();
+                let entry = Self::entry(fd, &self.path, self.dev, self.follow, name, lenient);
+                entries.extend(entry?);
             }
             Ok(entries)
+        }
+
+        /// Classifies the entry `name`, through `fd`, which is open on the
+        /// directory. Returns `None` if it has been removed since it was
+        /// listed.
+        fn entry(
+            fd: std::os::fd::BorrowedFd<'_>,
+            dir: &Path,
+            dev: u64,
+            follow: bool,
+            name: OsString,
+            lenient: bool,
+        ) -> Result<Option<Entry>> {
+            let mut stat = match fstatat(
+                fd,
+                name.as_os_str(),
+                nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW,
+            ) {
+                Ok(stat) => stat,
+                Err(nix::errno::Errno::ENOENT) => return Ok(None),
+                Err(err) => return Err(at(&dir.join(&name))(err)),
+            };
+            let mut followed = false;
+            if follow && kind(&stat) == Kind::Symlink {
+                match fstatat(fd, name.as_os_str(), nix::fcntl::AtFlags::empty()) {
+                    Ok(target) => {
+                        stat = target;
+                        followed = true;
+                    }
+                    // Dangling, or a loop of links
+                    Err(nix::errno::Errno::ENOENT | nix::errno::Errno::ELOOP) => {}
+                    Err(_) if lenient => {}
+                    Err(err) => return Err(at(&dir.join(&name))(err)),
+                }
+            }
+            let path = dir.join(&name);
+            let entry = classify(Some(fd), name, &path, &stat, Some(dev), followed);
+            entry.map(Some).map_err(at(&path))
+        }
+
+        /// Lists the directory for a walk that needs only each entry's name
+        /// and whether to descend into it. An entry is looked at only where
+        /// the listing doesn't say enough: its kind is unknown, it is a
+        /// directory the walk might stop at, or it is a link to follow.
+        pub(in crate::direct::native) fn into_listing(
+            self,
+            bounds: Bounds,
+            lenient: bool,
+        ) -> Result<Vec<Listed>> {
+            use nix::dir::Type;
+
+            // Read through the one descriptor: each other one made or closed
+            // here is another turn at the lock on the process's table of
+            // them, which a walk on several threads contends for
+            let Self {
+                fd,
+                path,
+                dev,
+                follow,
+                ..
+            } = self;
+            let mut dir = Dir::from_fd(fd).map_err(at(&path))?;
+            let mut found = Vec::new();
+            let mut entries = dir.iter();
+            for entry in entries.by_ref() {
+                let entry = entry.map_err(at(&path))?;
+                let name = entry.file_name().to_bytes();
+                if name != b"." && name != b".." {
+                    found.push((OsString::from_vec(name.to_vec()), entry.file_type()));
+                }
+            }
+            // Dropped, it would rewind the directory, for nothing
+            std::mem::forget(entries);
+            let mut listed = Vec::with_capacity(found.len());
+            for (name, kind) in found {
+                let look = match kind {
+                    Some(Type::Directory) => bounds.stop.is_some(),
+                    Some(Type::Symlink) => follow,
+                    Some(_) => false,
+                    None => true,
+                };
+                if !look {
+                    listed.push(Listed {
+                        name,
+                        dir: kind == Some(Type::Directory),
+                        hidden: false,
+                    });
+                } else if let Some(entry) =
+                    Self::entry(dir.as_fd(), &path, dev, follow, name, lenient)?
+                {
+                    listed.push(Listed {
+                        dir: entry.descends(bounds),
+                        hidden: entry.hidden(),
+                        name: entry.name,
+                    });
+                }
+            }
+            Ok(listed)
         }
 
         pub(super) fn remove(&self, entry: &Entry) -> Result<()> {
@@ -1289,6 +1364,22 @@ mod windows {
                 entries.push(entry);
             }
             Ok(entries)
+        }
+
+        /// Lists the directory for a walk that needs only each entry's name
+        /// and whether to descend into it.
+        pub(in crate::direct::native) fn into_listing(
+            mut self,
+            bounds: Bounds,
+            lenient: bool,
+        ) -> Result<Vec<super::Listed>> {
+            let entries = self.entries(lenient)?.into_iter();
+            let listed = entries.map(|entry| super::Listed {
+                dir: entry.descends(bounds),
+                hidden: entry.hidden(),
+                name: entry.name,
+            });
+            Ok(listed.collect())
         }
 
         pub(super) fn remove(&self, entry: &Entry) -> Result<()> {

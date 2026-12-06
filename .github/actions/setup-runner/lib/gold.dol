@@ -246,14 +246,14 @@ def clean()
       run pkg clean -ay
       # Everything outside `lib` goes wholesale; inside it, only what
       # `llvm_keep` names survives. See its comment for what and why.
-      for path = fs.glob("$LLVM_ROOT/*")
+      for path = fs.glob("$LLVM_ROOT/*", hidden: true)
         if (path.name != "lib")
           fs.remove all: true ignore: true $path
-      for path = fs.glob("$LLVM_ROOT/lib/*")
+      for path = fs.glob("$LLVM_ROOT/lib/*", hidden: true)
         if (!llvm_keep(path.name))
           fs.remove all: true ignore: true $path
       for pattern = [...SCRATCH_PATHS, ...IDENTITY_PATHS]
-        fs.remove all: true ignore: true ...fs.glob(pattern)
+        fs.remove all: true ignore: true ...fs.glob(pattern, hidden: true)
     progress.show icon: 🕳️ message: "zero free space" do |_|
       zero_swap()
       zero_fill()

@@ -62,6 +62,10 @@ pub(crate) struct OpenOptions<'a>(Never, PhantomData<&'a ()>);
 #[derive(Debug)]
 pub(crate) enum ReadDir {}
 
+/// A remote glob walk.
+#[derive(Debug)]
+pub(crate) enum GlobStream {}
+
 /// A remote process builder.
 pub(crate) struct Command<'a>(Never, PhantomData<&'a ()>);
 
@@ -213,10 +217,20 @@ impl Client {
 
     pub async fn glob(
         &self,
-        _pattern: String,
+        _patterns: crate::glob::Patterns,
         _root: path::Path<'_>,
         _options: GlobOptions,
     ) -> Result<Vec<path::PathBuf>> {
+        match *self {}
+    }
+
+    pub(crate) async fn glob_stream(
+        &self,
+        _patterns: crate::glob::Patterns,
+        _root: path::Path<'_>,
+        _options: GlobOptions,
+        _eager: bool,
+    ) -> Result<GlobStream> {
         match *self {}
     }
 
@@ -834,6 +848,16 @@ impl Processes {
 
 impl ReadDir {
     pub(crate) async fn next_entry(&mut self) -> Result<Option<DirEntry>> {
+        match *self {}
+    }
+}
+
+impl GlobStream {
+    pub(crate) async fn next(&mut self) -> Result<Option<path::PathBuf>> {
+        match *self {}
+    }
+
+    pub(crate) async fn close(&mut self) {
         match *self {}
     }
 }

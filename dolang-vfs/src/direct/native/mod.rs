@@ -56,6 +56,7 @@ mod glob;
 mod lock;
 #[cfg(unix)]
 mod mount;
+mod pool;
 mod preserve;
 #[cfg(unix)]
 mod security;
@@ -91,6 +92,7 @@ pub(crate) use unix::ReadDir;
 pub(crate) use windows::ReadDir;
 
 pub(crate) use foreign::{Process, Processes};
+pub(crate) use glob::GlobStream;
 pub(crate) use lock::{FileLock, FileLocks};
 
 /// Local process-spawn options returned by [`Direct::command`](crate::Vfs::command).
@@ -1988,15 +1990,38 @@ impl Direct {
 
     pub(crate) async fn glob(
         &self,
-        pattern: String,
+        patterns: crate::glob::Patterns,
         root: path::Path<'_>,
         options: GlobOptions,
     ) -> Result<Vec<path::PathBuf>> {
         let root = root.to_native()?;
+        if !crate::glob::walk::in_order(options, true) {
+            return glob::SpreadWalk::new(&patterns, &root, options)?
+                .collect()
+                .await;
+        }
         tokio::task::spawn_blocking(move || {
-            glob::GlobWalk::new(&pattern, &root, options)?.next_batch(usize::MAX)
+            glob::GlobWalk::new(&patterns, &root, options)?.collect()
         })
         .await
         .unwrap_or_else(|e| Err(Error::new(ErrorKind::Other, e.to_string())))
+    }
+
+    /// `eager` says that every match is wanted before any is used, so the
+    /// stream may hold them back to sort them.
+    pub(crate) fn glob_stream(
+        &self,
+        patterns: &crate::glob::Patterns,
+        root: path::Path<'_>,
+        options: GlobOptions,
+        eager: bool,
+    ) -> Result<GlobStream> {
+        let root = root.to_native()?;
+        if crate::glob::walk::in_order(options, eager) {
+            let walk = glob::GlobWalk::new(patterns, &root, options)?;
+            return Ok(GlobStream::ordered(walk));
+        }
+        let walk = glob::SpreadWalk::new(patterns, &root, options)?;
+        Ok(GlobStream::spread(walk))
     }
 }

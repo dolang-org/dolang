@@ -21,12 +21,13 @@ mod web;
 
 #[cfg(not(web))]
 pub(crate) use native::{
-    Body, Child, ChildFile, Command, File, FileLock, Process, Processes, ReadDir, ReadOp, SizeOp,
-    WriteOp,
+    Body, Child, ChildFile, Command, File, FileLock, GlobStream, Process, Processes, ReadDir,
+    ReadOp, SizeOp, WriteOp,
 };
 #[cfg(web)]
 pub(crate) use web::{
-    Body, Child, Command, File, FileLock, Process, Processes, ReadDir, ReadOp, SizeOp, WriteOp,
+    Body, Child, Command, File, FileLock, GlobStream, Process, Processes, ReadDir, ReadOp, SizeOp,
+    WriteOp,
 };
 
 /// A [`Vfs`](crate::Vfs) that operates in the local process environment.

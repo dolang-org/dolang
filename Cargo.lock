@@ -1316,6 +1316,7 @@ dependencies = [
  "js-sys",
  "libc",
  "linkme",
+ "mimalloc",
  "nix",
  "postcard",
  "rand",
