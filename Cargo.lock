@@ -4020,7 +4020,6 @@ dependencies = [
  "pori",
  "regex",
  "thiserror",
- "walkdir",
 ]
 
 [[package]]

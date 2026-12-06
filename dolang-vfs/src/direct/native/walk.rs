@@ -20,9 +20,13 @@ use crate::{
 };
 
 #[cfg(unix)]
-use unix::{WalkDir, dir_id, file_links, make_node, remove_root, root_entry};
+pub(super) use unix::WalkDir;
+#[cfg(unix)]
+use unix::{dir_id, file_links, make_node, remove_root, root_entry};
 #[cfg(windows)]
-use windows::{WalkDir, copy_stopped, dir_id, file_links, remove_root, root_entry};
+pub(super) use windows::WalkDir;
+#[cfg(windows)]
+use windows::{copy_stopped, dir_id, file_links, remove_root, root_entry};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -63,7 +67,7 @@ impl Bounds {
 
 /// An entry found by a walk. A symbolic link the walk follows is classified
 /// by what it leads to, and any other entry as itself.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Entry {
     pub(super) name: OsString,
     pub(super) kind: Kind,
@@ -86,8 +90,18 @@ impl Entry {
         self.level.is_some_and(|level| bounds.stops(level))
     }
 
-    fn descends(&self, bounds: Bounds) -> bool {
+    pub(super) fn descends(&self, bounds: Bounds) -> bool {
         self.kind == Kind::Dir && !self.stops(bounds)
+    }
+
+    /// Whether the entry has the Windows hidden attribute.
+    pub(super) fn hidden(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.attrs & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_HIDDEN != 0
+        }
+        #[cfg(unix)]
+        false
     }
 }
 
@@ -133,7 +147,7 @@ fn walk<T>(
     let mut ancestors = Ancestors(HashSet::new());
     ancestors.enter(&root)?;
     let mut root = root;
-    let entries = root.entries()?.into_iter();
+    let entries = root.entries(false)?.into_iter();
     let mut stack = vec![(
         Frame {
             dir: root,
@@ -166,7 +180,7 @@ fn walk<T>(
             Err(err) => return Err(err),
         };
         ancestors.enter(&dir)?;
-        let entries = dir.entries()?.into_iter();
+        let entries = dir.entries(false)?.into_iter();
         stack.push((Frame { dir, entries, data }, Some(entry)));
     }
     Ok(())
@@ -200,9 +214,17 @@ pub(super) fn remove(path: &Path, stop: Stop) -> Result<()> {
     remove_root(path, &root)
 }
 
-/// Returns whether a walk with `bounds` stops at `path`.
-pub(super) fn stops_at(path: &Path, bounds: Bounds) -> Result<bool> {
-    Ok(root_entry(path, bounds.follow)?.stops(bounds))
+/// Classifies the entry at `path` as listing its directory would, following
+/// it with `follow` unless it is a dangling link. An entry that isn't there
+/// is `None`.
+pub(super) fn lookup(path: &Path, follow: bool) -> Result<Option<Entry>> {
+    match root_entry(path, follow) {
+        Ok(entry) => Ok(Some(entry)),
+        Err(err) if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(None)
+        }
+        Err(err) => Err(err),
+    }
 }
 
 /// Removes `path` without descending into it, which fails for a directory a
@@ -881,7 +903,7 @@ mod unix {
 
     /// A directory open for walking, by descriptor, so no component of its
     /// path is looked up again once it is open.
-    pub(super) struct WalkDir {
+    pub(in crate::direct::native) struct WalkDir {
         fd: OwnedFd,
         path: PathBuf,
         dev: u64,
@@ -913,8 +935,14 @@ mod unix {
             })
         }
 
-        pub(super) fn open(path: &Path, bounds: Bounds) -> Result<Self> {
+        pub(in crate::direct::native) fn open(path: &Path, bounds: Bounds) -> Result<Self> {
             let fd = open(path, dir_flags(bounds.follow), Mode::empty()).map_err(at(path))?;
+            Self::new(fd, path.to_path_buf(), bounds.follow)
+        }
+
+        /// Opens `path` through any link there, whatever `bounds` stops at.
+        pub(in crate::direct::native) fn open_through(path: &Path, bounds: Bounds) -> Result<Self> {
+            let fd = open(path, dir_flags(true), Mode::empty()).map_err(at(path))?;
             Self::new(fd, path.to_path_buf(), bounds.follow)
         }
 
@@ -934,15 +962,17 @@ mod unix {
             &self.path
         }
 
-        pub(super) fn id(&self) -> FileId {
+        pub(in crate::direct::native) fn id(&self) -> FileId {
             self.id
         }
 
-        pub(super) fn entries(&mut self) -> Result<Vec<Entry>> {
-            self.list().map_err(at(&self.path))
+        /// Lists the directory. With `lenient`, a link that can't be
+        /// followed is listed as itself.
+        pub(in crate::direct::native) fn entries(&mut self, lenient: bool) -> Result<Vec<Entry>> {
+            self.list(lenient).map_err(at(&self.path))
         }
 
-        fn list(&mut self) -> Result<Vec<Entry>> {
+        fn list(&mut self, lenient: bool) -> Result<Vec<Entry>> {
             // A fresh open file description, so listing doesn't move the
             // offset of the one `self.fd` shares with nothing else. Listing
             // through it leaves the access time alone where Linux allows,
@@ -983,6 +1013,7 @@ mod unix {
                         }
                         // Dangling, or a loop of links
                         Err(nix::errno::Errno::ENOENT | nix::errno::Errno::ELOOP) => {}
+                        Err(_) if lenient => {}
                         Err(err) => return Err(at(&self.path.join(&name))(err)),
                     }
                 }
@@ -1172,7 +1203,7 @@ mod windows {
     /// A directory open for walking. Its handle doesn't share delete access,
     /// so it can't be renamed, or replaced with a link, while the walk is
     /// inside it.
-    pub(super) struct WalkDir {
+    pub(in crate::direct::native) struct WalkDir {
         iter: DirIter,
         path: PathBuf,
         id: FileId,
@@ -1181,15 +1212,25 @@ mod windows {
     }
 
     impl WalkDir {
-        pub(super) fn open(path: &Path, bounds: Bounds) -> Result<Self> {
-            Self::open_at(path, bounds).map_err(at(path))
+        pub(in crate::direct::native) fn open(path: &Path, bounds: Bounds) -> Result<Self> {
+            Self::open_at(path, bounds, false).map_err(at(path))
         }
 
-        fn open_at(path: &Path, bounds: Bounds) -> Result<Self> {
+        /// Opens `path` through any link or junction there, whatever `bounds`
+        /// stops at.
+        pub(in crate::direct::native) fn open_through(path: &Path, bounds: Bounds) -> Result<Self> {
+            Self::open_at(path, bounds, true).map_err(at(path))
+        }
+
+        fn open_at(path: &Path, bounds: Bounds, through: bool) -> Result<Self> {
+            use windows_sys::Win32::Storage::FileSystem::{
+                BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+            };
+
             let handle = win_dir::open_dir(path, true, false)?;
             let handle: OwnedHandle = match Direct::reparse_tag(handle.as_handle())? {
                 None => handle,
-                Some(tag) if !bounds.stops(Resolve::of_reparse_tag(tag)) => {
+                Some(tag) if through || !bounds.stops(Resolve::of_reparse_tag(tag)) => {
                     drop(handle);
                     win_dir::open_dir(path, false, false)?
                 }
@@ -1197,7 +1238,20 @@ mod windows {
                     return Err(Error::new(ErrorKind::Other, "changed while being walked"));
                 }
             };
-            let id = crate::direct::File::handle_id(handle.as_handle())?;
+            let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+            // SAFETY: the handle is open, and `info` is a writable output
+            // buffer of the right size
+            if unsafe { GetFileInformationByHandle(handle.as_raw_handle(), &raw mut info) } == 0 {
+                return Err(Error::last_os_error());
+            }
+            // A file opens too, and only fails once it is listed
+            if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+                return Err(Error::new(ErrorKind::NotADirectory, "not a directory"));
+            }
+            let id = FileId {
+                volume: u64::from(info.dwVolumeSerialNumber),
+                index: (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+            };
             Ok(Self {
                 iter: DirIter::new(handle),
                 path: path.to_path_buf(),
@@ -1214,17 +1268,23 @@ mod windows {
             &self.path
         }
 
-        pub(super) fn id(&self) -> FileId {
+        pub(in crate::direct::native) fn id(&self) -> FileId {
             self.id
         }
 
-        pub(super) fn entries(&mut self) -> Result<Vec<Entry>> {
+        /// Lists the directory. With `lenient`, a link that can't be
+        /// followed is listed as itself.
+        pub(in crate::direct::native) fn entries(&mut self, lenient: bool) -> Result<Vec<Entry>> {
             let mut entries = Vec::new();
             while let Some(raw) = self.iter.next_entry().map_err(at(&self.path))? {
                 let mut entry = classify(raw.name, raw.attrs, raw.tag);
                 if self.follow {
                     let path = self.path.join(&entry.name);
-                    entry = follow_link(&path, entry).map_err(at(&path))?;
+                    entry = match follow_link(&path, entry.clone()) {
+                        Ok(followed) => followed,
+                        Err(_) if lenient => entry,
+                        Err(err) => return Err(at(&path)(err)),
+                    };
                 }
                 entries.push(entry);
             }
@@ -1257,7 +1317,7 @@ mod tests {
         }
         let mut root = WalkDir::open(Path::new("/"), Bounds::remove(Stop::Cross)).unwrap();
         let proc = root
-            .entries()
+            .entries(false)
             .unwrap()
             .into_iter()
             .find(|entry| entry.name == "proc")
@@ -1273,7 +1333,7 @@ mod tests {
         std::os::unix::fs::symlink("dir", dir.path().join("link")).unwrap();
         let mut walk = WalkDir::open(dir.path(), Bounds::remove(Stop::Cross)).unwrap();
         let mut entries: Vec<_> = walk
-            .entries()
+            .entries(false)
             .unwrap()
             .into_iter()
             .map(|entry| (entry.name.into_string().unwrap(), entry.kind, entry.level))

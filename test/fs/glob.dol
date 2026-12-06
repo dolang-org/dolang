@@ -40,14 +40,29 @@ def max_depth()
 def path()
   assert_eq [...Path("src").glob("*.rs")] [Path "src/foo.rs", Path "src/lib.rs"]
 
+# Wildcards match a hidden entry only with `hidden: true`. A component that
+# starts with a literal `.` matches a name that starts with one.
+#[test]
+#[vfs]
+#[populate]
+def hidden()
+  Path(".cache").create_dir()
+  Path(".cache/data").write ""
+  Path("src/.keep").write ""
+  assert_eq [...glob "*"] [Path "build.rs", Path "src"]
+  assert_eq [...glob "**/*.rs"] [Path "build.rs", Path "src/foo.rs", Path "src/lib.rs"]
+  assert_eq [...glob ".*"] [Path ".cache"]
+  assert_eq [...glob ".cache/*"] [Path ".cache/data"]
+  assert_eq [...glob "src/.k*"] [Path "src/.keep"]
+  assert_eq [...glob "*" hidden: true] [Path ".cache", Path "build.rs", Path "src"]
+  assert_eq [...Path("src").glob("*", hidden: true)] $
+    - $Path("src/.keep")
+    - $Path("src/foo.rs")
+    - $Path("src/lib.rs")
+
 # A pattern with no wildcards names one path, so it matches that path and
-# nothing else.
-#
-# It is partitioned entirely into the walk prefix, leaving no glob behind, and
-# that used to be walked as a tree: a literal directory reported its whole
-# subtree, and a literal file came back with a trailing separator (the walk root
-# reports itself with an empty root-relative path, and joining that appends
-# one) — `build.rs/`, which every later `stat` rejects with ENOTDIR.
+# nothing else: a literal directory isn't walked, and a literal file comes back
+# without a trailing separator, which every later `stat` would reject.
 #[test]
 #[vfs]
 #[populate]

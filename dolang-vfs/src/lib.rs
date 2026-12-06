@@ -61,6 +61,26 @@ mod windows;
 
 pub use listener::Listener;
 
+/// How [`Vfs::glob`] walks the tree.
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct GlobOptions {
+    /// The crossing points the walk stops at, or `None` for none of them.
+    /// An entry there can match, but nothing below it is read.
+    pub stop: Option<metadata::Stop>,
+    /// Follows symbolic links rather than matching them as themselves. A
+    /// link that leads nowhere still matches as itself.
+    pub follow: bool,
+    /// The most components a match can have below the root of the walk.
+    pub max_depth: Option<usize>,
+    /// Treats what can't be read as empty: a directory that can't be read
+    /// matches but holds nothing, and a link that can't be followed, or
+    /// leads back to a directory the walk is inside, matches as itself.
+    pub ignore: bool,
+    /// Lets wildcards match hidden entries: a name that starts with `.`
+    /// and, on Windows, an entry with the hidden attribute.
+    pub hidden: bool,
+}
+
 /// Buffer size used when pumping bulk byte streams (stdio relays, file and
 /// stdio trailer transfers).
 ///
@@ -1099,39 +1119,30 @@ impl Vfs {
         }
     }
 
-    /// Expands a glob pattern beneath `root`. The base the walk starts from,
-    /// `root` joined with the pattern's literal prefix, is always followed.
-    /// Below it, the walk stops descending at `stop`, or at nothing when it
-    /// is `None`; an entry there can match, but nothing below it is read.
-    /// Symbolic links are matched as themselves, unless `follow` is set: then
-    /// they are followed, and a link that leads nowhere is matched as itself.
-    /// A pattern without wildcards only checks that its path exists, and
-    /// ignores `stop` and `follow`.
+    /// Expands a glob pattern beneath `root`, or from the root of the
+    /// filesystem for a pattern that starts with `/`. The syntax is that of
+    /// [`glob`]. Matches are relative to `root`, sorted, and include `root`
+    /// itself, as an empty path, when the pattern matches it.
     ///
-    /// A walk root that is missing, or isn't a directory, matches nothing.
-    /// Other errors reading the tree are raised, unless `ignore` is set:
-    /// then a directory that can't be read matches but holds nothing, and a
-    /// link that can't be followed, or leads back to a directory the walk is
-    /// inside, matches as itself.
+    /// `root`, and what the pattern's leading literal components name, are
+    /// followed when they are links and are never stopped at. Below them the
+    /// walk follows [`GlobOptions`].
+    ///
+    /// A directory that is missing, or isn't one, holds nothing. Other
+    /// errors reading the tree are raised, unless [`GlobOptions::ignore`] is
+    /// set.
     pub async fn glob(
         &self,
         pattern: impl Into<String>,
         root: path::Path<'_>,
-        stop: Option<metadata::Stop>,
-        follow: bool,
-        max_depth: Option<usize>,
-        ignore: bool,
+        options: GlobOptions,
     ) -> error::Result<Vec<path::PathBuf>> {
         let pattern = pattern.into();
 
         match &self.inner {
-            VfsInner::Client(client) => {
-                client
-                    .glob(pattern, root, stop, follow, max_depth, ignore)
-                    .await
-            }
+            VfsInner::Client(client) => client.glob(pattern, root, options).await,
             VfsInner::Direct(direct) => direct
-                .glob(pattern, root, stop, follow, max_depth, ignore)
+                .glob(pattern, root, options)
                 .await
                 .map_err(|error| error.with_path(root)),
         }

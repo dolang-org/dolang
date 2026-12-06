@@ -10,7 +10,7 @@ use std::{
 
 use crate::test_temp::tempdir;
 use crate::{
-    Vfs,
+    GlobOptions, Vfs,
     error::Result as VfsResult,
     metadata::MetadataPatch,
     security::{OwnershipIdentity, SecurityInfo},
@@ -535,7 +535,15 @@ async fn glob_strings(
     follow: bool,
 ) -> crate::error::Result<Vec<String>> {
     let paths = direct
-        .glob(pattern, typed(root), stop, follow, None, false)
+        .glob(
+            pattern,
+            typed(root),
+            GlobOptions {
+                stop,
+                follow,
+                ..GlobOptions::default()
+            },
+        )
         .await?;
     Ok(paths
         .iter()
@@ -643,6 +651,62 @@ async fn follow_stops_at_junctions_links_lead_to() {
         .unwrap();
     assert!(metadata.is_mount());
     assert!(copy.join("link/keep.txt").exists());
+}
+
+#[tokio::test]
+async fn glob_skips_hidden_attribute_unless_named() {
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_HIDDEN;
+
+    let dir = tempdir().unwrap();
+    let tree = dir.path();
+    std::fs::create_dir(tree.join("secret")).unwrap();
+    for file in ["secret/in.txt", "veiled.txt", "plain.txt"] {
+        std::fs::write(tree.join(file), "").unwrap();
+    }
+    set_attrs(&tree.join("secret"), FILE_ATTRIBUTE_HIDDEN);
+    set_attrs(&tree.join("veiled.txt"), FILE_ATTRIBUTE_HIDDEN);
+    let direct = Vfs::direct().unwrap();
+    let glob = async |pattern, hidden| {
+        let options = GlobOptions {
+            hidden,
+            ..GlobOptions::default()
+        };
+        let paths = direct.glob(pattern, typed(tree), options).await.unwrap();
+        paths
+            .iter()
+            .map(|path| path.to_string().replace('\\', "/"))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(glob("*", false).await, ["plain.txt"]);
+    assert_eq!(glob("**", false).await, ["", "plain.txt"]);
+    // Naming an entry finds it
+    assert_eq!(glob("veiled.txt", false).await, ["veiled.txt"]);
+    assert_eq!(glob("secret/*", false).await, ["secret/in.txt"]);
+    assert_eq!(
+        glob("**", true).await,
+        ["", "plain.txt", "secret", "secret/in.txt", "veiled.txt"]
+    );
+}
+
+#[tokio::test]
+async fn glob_pattern_names_a_drive() {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("file.txt"), "").unwrap();
+    let direct = Vfs::direct().unwrap();
+    let tree = dir.path().to_str().unwrap().replace('\\', "/");
+    // Only a path that starts with a plain drive can be written as a pattern
+    if tree.as_bytes().get(1) != Some(&b':') {
+        return;
+    }
+
+    let elsewhere = std::env::temp_dir();
+    assert_eq!(
+        glob_strings(&direct, &format!("{tree}/*.txt"), &elsewhere, None, false)
+            .await
+            .unwrap(),
+        [format!("{tree}/file.txt")]
+    );
 }
 
 #[tokio::test]

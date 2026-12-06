@@ -1671,6 +1671,8 @@ pub class Path
     :follow @ Bool = ...
     # Treat what the search can't read as empty. See [`glob`](fs.glob).
     :ignore @ Bool = ...
+    # Let wildcards match hidden entries. See [`glob`](fs.glob).
+    :hidden @ Bool = ...
   do -> Seq[Path]
     ...
 
@@ -2727,26 +2729,33 @@ pub def entries path@(Str | Path) ...options@Value -> Value
 
 # Returns the paths matching a glob pattern.
 #
-# The search starts from the pattern's leading literal components, such as
-# `src/lib` in `"src/lib/**/*.rs"`, taken relative to the working directory.
-# That base is always followed, even when it is a link. Below it, the search
-# never descends into a stopping point: a crossing point `stop` covers, or a
-# symbolic link unless `follow` is set. A stopping point can still match, but
-# nothing below it is searched. By default the search descends into mounts and
-# junctions but not symbolic links, as `find` does without `-L`.
+# A relative pattern is searched from the working directory, and a pattern
+# that starts with `/` from the root of the filesystem. On Windows a pattern
+# can start with a drive, as in `"C:/Users/*"`.
+#
+# The pattern's leading literal components, such as `src/lib` in
+# `"src/lib/**/*.rs"`, are always followed, even when they are links, and are
+# never stopped at. Below them, the search never descends into a stopping
+# point: a crossing point `stop` covers, or a symbolic link unless `follow` is
+# set. A stopping point can still match, but nothing below it is searched. By
+# default the search descends into mounts and junctions but not symbolic
+# links, as `find` does without `-L`.
 #
 # With `follow: true`, the search follows symbolic links, as `find -L` does,
 # and a link that leads nowhere matches as itself. A followed link that leads
 # to a crossing point `stop` covers stops there. A link, junction or mount
 # that leads back to a directory the search is inside raises an error.
 #
-# A pattern without wildcards only checks that its path exists, and ignores
-# `stop` and `follow`.
+# Wildcards don't match hidden entries: a name that starts with `.` and, on
+# Windows, an entry with the hidden attribute. A component that starts with a
+# literal `.` matches a name that starts with one, and a component without
+# wildcards matches whatever it names. With `hidden: true`, wildcards match
+# hidden entries too.
 #
-# A base that doesn't exist, or isn't a directory, matches nothing. Other
-# errors reading the tree raise, unless `ignore` is set. Then a directory the
-# search can't read matches but holds nothing, and a link it can't follow, or
-# that leads back to a directory the search is inside, matches as itself.
+# A directory that doesn't exist holds nothing. Other errors reading the tree
+# raise, unless `ignore` is set. Then a directory the search can't read
+# matches but holds nothing, and a link it can't follow, or that leads back to
+# a directory the search is inside, matches as itself.
 #
 # ## Example
 #
@@ -2782,11 +2791,15 @@ pub def glob
   #
   # ### Glob pattern syntax
   #
-  # - `*` — Match any sequence of characters except the path separator
-  # - `?` — Match a single character
-  # - `**` — Match any sequence of characters including path separators
-  # - `[abc]` — Match any character in the set
-  # - `{a,b,c}` — Match any of the comma-separated patterns
+  # - `*` — Any run of characters within a path component
+  # - `?` — Any one character within a component
+  # - `[abc]`, `[a-z]`, `[!abc]` — One character in, or not in, the set
+  # - `**` — Any number of whole components, including none; it must be a
+  #   whole component itself
+  # - `{a,b}` — Any one of the alternatives, which can contain `/`
+  # - `\x` — The character `x` itself
+  #
+  # `/` separates components on every target.
   pattern @ Str
   # Maximum directory depth to traverse. Defaults to
   # unlimited.
@@ -2798,6 +2811,8 @@ pub def glob
   :follow @ Bool = ...
   # Treat what the search can't read as empty.
   :ignore @ Bool = ...
+  # Let wildcards match hidden entries.
+  :hidden @ Bool = ...
 do -> Seq[Path]
   ...
 

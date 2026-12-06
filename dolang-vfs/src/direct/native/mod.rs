@@ -19,16 +19,8 @@ use std::os::windows::io::AsHandle;
 
 use tokio::{fs, process::Command as TokioCommand, sync::Mutex};
 
-use wax::{
-    Glob, Program as _,
-    query::DepthVariance,
-    walk::{
-        DepthBehavior, DepthMax, Entry, EntryResidue, FileIterator as _, LinkBehavior, WalkBehavior,
-    },
-};
-
 use crate::{
-    Vfs, directory,
+    GlobOptions, Vfs, directory,
     error::{Error, ErrorKind, Result},
     file::{self, AccessFlags, FileId, FileLockRequest, StreamEntry},
     file::{XattrEntry, XattrNamespace},
@@ -60,6 +52,7 @@ mod copy;
 // Named for the concept rather than "process", which `use crate::process` has
 // already claimed at this module's scope.
 mod foreign;
+mod glob;
 mod lock;
 #[cfg(unix)]
 mod mount;
@@ -1995,183 +1988,13 @@ impl Direct {
 
     pub(crate) async fn glob(
         &self,
-        pattern: impl Into<String>,
+        pattern: String,
         root: path::Path<'_>,
-        stop: Option<Stop>,
-        follow: bool,
-        max_depth: Option<usize>,
-        ignore: bool,
+        options: GlobOptions,
     ) -> Result<Vec<path::PathBuf>> {
-        let pattern = pattern.into();
         let root = root.to_native()?;
-        let bounds = walk::Bounds { stop, follow };
         tokio::task::spawn_blocking(move || {
-            let (prefix, glob) = Glob::new(&pattern)
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid glob pattern"))?
-                .partition();
-            let walk_root = root.join(&prefix);
-
-            let mut paths = Vec::new();
-
-            // A pattern with no wildcards is partitioned entirely into
-            // `prefix`, leaving no glob; it matches if it exists, or else not
-            let Some(glob) = glob else {
-                if std::fs::symlink_metadata(&walk_root).is_ok() {
-                    paths.push(prefix.clone());
-                }
-                return paths
-                    .into_iter()
-                    .map(path::PathBuf::from_native)
-                    .collect::<Result<_>>();
-            };
-
-            // The base is always followed. Below it, Unix links are followed
-            // only with `follow`; Windows reports a junction as a link, so a
-            // walk that is to descend into one has to follow, leaving the
-            // filter to stop at real links
-            let mut behavior = WalkBehavior::default();
-            if follow || cfg!(windows) {
-                behavior.link = LinkBehavior::ReadTarget;
-            }
-            // Whether the filter has anything to stop at: a Unix walk that
-            // doesn't follow never descends into a link
-            let filter = stop.is_some() || (cfg!(windows) && !follow);
-            // wax prunes directories that fail to match their pattern
-            // component, but keeps descending below one that matches even
-            // when the path is already deeper than the pattern can reach, so
-            // bound the walk by the deepest match the pattern allows
-            let pattern_depth = match glob.depth() {
-                DepthVariance::Invariant(depth) => Some(depth),
-                DepthVariance::Variant(range) => range.upper().bounded().map(usize::from),
-            };
-            let depth = [
-                max_depth.map(|depth| depth.saturating_sub(prefix.components().count())),
-                pattern_depth,
-            ]
-            .into_iter()
-            .flatten()
-            .min();
-            if let Some(depth) = depth {
-                behavior.depth = DepthBehavior::Max(DepthMax(depth));
-            }
-
-            // Directories the walk stops at are discarded with their trees,
-            // so those that match are collected here
-            let mut stopped = Vec::new();
-            let mut failure = None;
-            let walk = glob
-                .walk_with_behavior(&walk_root, behavior)
-                .filter_entry(|entry| {
-                    if !filter || entry.depth() == 0 || !entry.file_type().is_dir() {
-                        return None;
-                    }
-                    match walk::stops_at(entry.path(), bounds) {
-                        Ok(false) => None,
-                        Ok(true) => {
-                            let relative = entry.root_relative_paths().1;
-                            if glob.is_match(relative) {
-                                stopped.push(relative.to_path_buf());
-                            }
-                            Some(EntryResidue::Tree)
-                        }
-                        // Removed since it was listed
-                        Err(err) if err.kind() == ErrorKind::NotFound => Some(EntryResidue::Tree),
-                        // What can't be checked is stopped at
-                        Err(_) if ignore => {
-                            let relative = entry.root_relative_paths().1;
-                            if glob.is_match(relative) {
-                                stopped.push(relative.to_path_buf());
-                            }
-                            Some(EntryResidue::Tree)
-                        }
-                        Err(err) => {
-                            failure.get_or_insert(err);
-                            Some(EntryResidue::Tree)
-                        }
-                    }
-                });
-            for entry in walk {
-                let relative = match entry {
-                    Ok(entry) => entry.root_relative_paths().1.to_path_buf(),
-                    Err(err) => {
-                        let path = err.path().map(Path::to_path_buf);
-                        let depth = err.depth();
-                        let err = io::Error::from(err);
-                        // A walk root that isn't there, or isn't a directory,
-                        // holds nothing to match: the root and prefix name a
-                        // path, not a promise that anything exists there
-                        if depth == 0
-                            && (ignore
-                                || matches!(
-                                    err.kind(),
-                                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                                ))
-                        {
-                            break;
-                        }
-                        let link = path.as_deref().filter(|path| {
-                            depth > 0
-                                && std::fs::symlink_metadata(path)
-                                    .is_ok_and(|metadata| metadata.file_type().is_symlink())
-                        });
-                        let Some(link) = link else {
-                            // A directory is reported before reading it fails,
-                            // so it has matched already
-                            if ignore {
-                                continue;
-                            }
-                            return Err(err.into());
-                        };
-                        // With `ignore`, any link that can't be followed is
-                        // matched as itself. If reading it is what failed, it
-                        // has matched already, and the duplicate goes below
-                        match err.kind() {
-                            // A link that leads nowhere is matched as itself
-                            io::ErrorKind::NotFound => {}
-                            // A link back to a directory the walk is inside,
-                            // which Windows follows even when it is to stop
-                            // there
-                            io::ErrorKind::Other => {
-                                if !ignore && !walk::stops_at(link, bounds)? {
-                                    return Err(walk::cycle_error(link));
-                                }
-                            }
-                            _ if ignore => {}
-                            _ => return Err(err.into()),
-                        }
-                        let Ok(relative) = link.strip_prefix(&walk_root) else {
-                            if ignore {
-                                continue;
-                            }
-                            return Err(err.into());
-                        };
-                        if !glob.is_match(relative) {
-                            continue;
-                        }
-                        relative.to_path_buf()
-                    }
-                };
-                // The walk root reports itself with an empty root-relative
-                // path, and `PathBuf::join("")` appends a trailing separator,
-                // producing a path every later `stat` of a non-directory
-                // rejects with ENOTDIR.
-                paths.push(if relative.as_os_str().is_empty() {
-                    prefix.clone()
-                } else {
-                    prefix.join(relative)
-                });
-            }
-            if let Some(err) = failure {
-                return Err(err);
-            }
-            paths.extend(stopped.into_iter().map(|relative| prefix.join(relative)));
-
-            paths.sort();
-            paths.dedup();
-            paths
-                .into_iter()
-                .map(path::PathBuf::from_native)
-                .collect::<Result<_>>()
+            glob::GlobWalk::new(&pattern, &root, options)?.next_batch(usize::MAX)
         })
         .await
         .unwrap_or_else(|e| Err(Error::new(ErrorKind::Other, e.to_string())))

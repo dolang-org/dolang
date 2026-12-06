@@ -43,7 +43,7 @@ use web_sys::{FileSystemReadWriteOptions, FileSystemSyncAccessHandle};
 use self::opfs::{Entry, SyncHandle, js_error};
 use super::{Direct, OpenOptions};
 use crate::{
-    Vfs,
+    GlobOptions, Vfs,
     directory::{self, DirEntry, DirEntryFamily},
     error::{Error, ErrorKind, Result},
     extension::ExtensionSet,
@@ -951,14 +951,13 @@ impl Direct {
     /// mounts, so `stop` and `follow` have nothing to act on.
     pub(crate) async fn glob(
         &self,
-        pattern: impl Into<String>,
+        pattern: String,
         root: path::Path<'_>,
-        _stop: Option<Stop>,
-        _follow: bool,
-        max_depth: Option<usize>,
-        ignore: bool,
+        options: GlobOptions,
     ) -> Result<Vec<path::PathBuf>> {
-        let pattern = pattern.into();
+        let GlobOptions {
+            max_depth, ignore, ..
+        } = options;
         let (prefix, glob) = Glob::new(&pattern)
             .map_err(|_| Error::new(ErrorKind::InvalidInput, "invalid glob pattern"))?
             .partition();

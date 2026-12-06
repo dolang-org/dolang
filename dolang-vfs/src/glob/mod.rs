@@ -22,6 +22,7 @@
 
 mod compile;
 mod parse;
+pub(crate) mod walk;
 
 use parse::Component;
 use regex::{Regex, RegexSet};
@@ -339,8 +340,18 @@ impl Glob {
 
     /// Advances over one component name, which must not be empty.
     pub fn step(&self, at: &Positions, name: &str) -> Step {
+        self.advance(at, name, name.starts_with('.'))
+    }
+
+    /// As [`step`](Self::step), for a name that is hidden by something other
+    /// than a leading `.`, such as a file attribute: it is matched as a name
+    /// that starts with `.` is.
+    pub fn step_hidden(&self, at: &Positions, name: &str) -> Step {
+        self.advance(at, name, true)
+    }
+
+    fn advance(&self, at: &Positions, name: &str, dot: bool) -> Step {
         let scan = self.scan(at);
-        let dot = name.starts_with('.');
         let mut below = Positions::empty(self.nodes.len());
         if self.hidden || !dot {
             below.union(&scan.loops);

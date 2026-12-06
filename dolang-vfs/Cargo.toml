@@ -38,10 +38,6 @@ features = ["io-util", "sync", "rt", "macros", "time"]
 workspace = true
 
 
-[dependencies.wax]
-workspace = true
-
-
 [dependencies.serde]
 workspace = true
 features = ["derive"]
@@ -74,11 +70,6 @@ features = ["io-std", "rt-multi-thread", "fs", "net", "process"]
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.tokio-util]
 version = "0.7"
 features = ["compat"]
-
-
-[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.wax]
-workspace = true
-features = ["walk"]
 
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.which]
@@ -114,6 +105,10 @@ features = ["js"]
 
 
 # The origin private file system, which the browser's direct backend is.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies.wax]
+workspace = true
+
+
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies.js-sys]
 version = "0.3"
 

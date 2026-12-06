@@ -10,6 +10,7 @@ use dolang::runtime::{
 use dolang_vfs::file::File as VfsFile;
 use dolang_vfs::path as vfs_path;
 use dolang_vfs::{
+    GlobOptions,
     error::ErrorKind as VfsErrorKind,
     metadata::{AttrFlags, Mode as VfsMode, Resolve, Stop},
     path::WellKnownPath,
@@ -1171,29 +1172,37 @@ pub(crate) async fn path_canonical<'v, 's>(
     Ok(())
 }
 
-#[expect(clippy::too_many_arguments)]
+/// The key arguments of `glob`.
+pub(crate) struct GlobArgs<'v, 'a> {
+    pub(crate) max_depth: Option<Slot<'v, 'a>>,
+    pub(crate) stop: Option<Slot<'v, 'a>>,
+    pub(crate) follow: Option<Slot<'v, 'a>>,
+    pub(crate) ignore: Option<Slot<'v, 'a>>,
+    pub(crate) hidden: Option<Slot<'v, 'a>>,
+}
+
 async fn glob<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, FsGlobal<'v>>,
     root: Option<vfs_path::Path<'_>>,
     pattern: Slot<'v, '_>,
-    max_depth: Option<Slot<'v, '_>>,
-    stop: Option<Slot<'v, '_>>,
-    follow: Option<Slot<'v, '_>>,
-    ignore: Option<Slot<'v, '_>>,
+    args: GlobArgs<'v, '_>,
     out: impl Output<'v>,
 ) -> Result<'v, 's, ()> {
     let pattern = pattern
         .as_str(strand)
         .ok_or_else(|| Error::type_error(strand, "pattern: expected Str"))?
         .to_string();
-    let max_depth = match max_depth {
-        Some(v) => Some(v.to_usize(strand)?),
-        None => None,
+    let options = GlobOptions {
+        max_depth: match args.max_depth {
+            Some(v) => Some(v.to_usize(strand)?),
+            None => None,
+        },
+        stop: stop_or_false(strand, global, args.stop)?,
+        follow: flag(strand, args.follow, "follow")?,
+        ignore: flag(strand, args.ignore, "ignore")?,
+        hidden: flag(strand, args.hidden, "hidden")?,
     };
-    let stop = stop_or_false(strand, global, stop)?;
-    let follow = flag(strand, follow, "follow")?;
-    let ignore = flag(strand, ignore, "ignore")?;
 
     let root = root.unwrap_or_else(
         || match global.local.get(strand).target().os().path_kind() {
@@ -1205,7 +1214,7 @@ async fn glob<'v, 's>(
     let vfs = global.local.get(strand).vfs();
 
     let paths = vfs
-        .glob(pattern, abs_root.to_path(), stop, follow, max_depth, ignore)
+        .glob(pattern, abs_root.to_path(), options)
         .await
         .into_sys(strand)?;
 
@@ -1733,11 +1742,15 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
             entries(strand, global, path, block.as_ref(), out).await
         })
         .function("glob", async move |strand, args, out| {
-            unpack!(strand, args => pattern, ?:max_depth, ?:stop, ?:follow, ?:ignore);
-            glob(
-                strand, global, None, pattern, max_depth, stop, follow, ignore, out,
-            )
-            .await
+            unpack!(strand, args => pattern, ?:max_depth, ?:stop, ?:follow, ?:ignore, ?:hidden);
+            let args = GlobArgs {
+                max_depth,
+                stop,
+                follow,
+                ignore,
+                hidden,
+            };
+            glob(strand, global, None, pattern, args, out).await
         })
         .function("create_dir", async move |strand, args, _out| {
             unpack!(strand, args => path, ?:all);

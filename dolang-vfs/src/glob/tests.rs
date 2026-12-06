@@ -326,6 +326,19 @@ fn pattern_set() {
 }
 
 #[test]
+fn step_hidden() {
+    let set = glob(&["name", "*.txt", ".x*", "**/deep"]);
+    let step = |name| set.step_hidden(&set.start(), name);
+    // Wildcards and `**` pass over a hidden name, as they do a dot name
+    assert!(!step("a.txt").matched);
+    assert!(step("a.txt").below.is_empty());
+    assert!(step("name").matched);
+    assert!(step(".xyz").matched);
+    let open = hidden(&["*.txt"]);
+    assert!(open.step_hidden(&open.start(), "a.txt").matched);
+}
+
+#[test]
 fn send_sync() {
     fn assert<T: Send + Sync>() {}
     assert::<Glob>();

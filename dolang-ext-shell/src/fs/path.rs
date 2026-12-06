@@ -986,17 +986,24 @@ macro_rules! impl_concrete_path {
                         Ok(())
                     })
                     .method("glob", async move |this, strand, args, out| {
-                        unpack!(strand, args => pattern, ?:max_depth, ?:stop, ?:follow, ?:ignore);
+                        unpack!(
+                            strand,
+                            args => pattern, ?:max_depth, ?:stop, ?:follow, ?:ignore, ?:hidden
+                        );
                         let annex = this.annex();
+                        let args = super::GlobArgs {
+                            max_depth,
+                            stop,
+                            follow,
+                            ignore,
+                            hidden,
+                        };
                         super::glob(
                             strand,
                             annex.global,
                             Some(annex.as_path()),
                             pattern,
-                            max_depth,
-                            stop,
-                            follow,
-                            ignore,
+                            args,
                             out,
                         )
                         .await
