@@ -13,7 +13,12 @@ use crate::signature;
 mod doc_build;
 
 #[cfg(test)]
-pub(crate) use doc_build::typelib_build;
+pub(crate) use doc_build::{doc_markdown, typelib_build};
+
+// Shared with build.rs, which declares it itself; tests reach it through there.
+#[cfg(not(test))]
+#[path = "../doc_markdown.rs"]
+pub(crate) mod doc_markdown;
 
 /// One parameter of a documented function or method.
 pub(crate) struct Param {
