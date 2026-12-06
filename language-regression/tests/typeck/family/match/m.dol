@@ -340,13 +340,6 @@ pub def counted()
   #    = note: `{1, 2, 3}` fits no case of `m.Lengths`
   #    = note: case 1: `{std.Int}` doesn't admit positional `2`
   #    = note: case 2: `{std.Int, #0.0}` doesn't admit positional `3`
-  # error: the checker can't verify this
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |   let _ = lengths((1, 2, 3))
-  #    |           ^^^^^^^^^^^^^^^^^^
-  #    |
-  #    = note: it doesn't handle a type nothing determines
   nil
 
 # A binder a case passes through is the family's argument, so one that nothing

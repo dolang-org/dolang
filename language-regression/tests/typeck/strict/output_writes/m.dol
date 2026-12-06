@@ -110,14 +110,6 @@ pub def bounded()
   #    |       written here
   #    |
   #    = note: `std.Str` does not fit `std.Int`
-  # error: the checker can't verify this
-  #   --> m.dol:LL:LL
-  #    |
-  # LL | /   ints do
-  # LL | |     put foo
-  #    | |___________^
-  #    |
-  #    = note: it doesn't handle a type nothing determines
   nil
 
 # A block that writes nothing leaves its output to defaulting

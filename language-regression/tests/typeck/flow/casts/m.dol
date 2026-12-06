@@ -88,8 +88,9 @@ pub def misfits()
 pub class Node
   pub field parent @ (Node | nil) = nil
 
-# An unchecked cast warns where the check would pass, including on a dynamic
-# value; one that wouldn't leaves nothing of the check behind
+# An unchecked cast warns where the check would pass, but not on a dynamic
+# value, which passes any check; one that wouldn't leaves nothing of the check
+# behind
 pub def assertions node @ Node untyped
   let r = (:STABLE: !@ Release)
   # warning: this value fits `m.Release`, so `@` suffices
@@ -100,11 +101,6 @@ pub def assertions node @ Node untyped
   let _ = r
   #       ^: flow m.Release
   let _ = (untyped !@ Int)
-  # warning: this value fits `std.Int`, so `@` suffices
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |   let _ = (untyped !@ Int)
-  #    |            ^^^^^^^
   let _ = ([1, "a"] !@ Array[Int])
   let up = (node.parent !@ Node)
   let _ = up

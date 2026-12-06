@@ -1372,15 +1372,17 @@ impl<'a> Flow<'a, '_> {
                     }
                     _ => FxHashSet::default(),
                 };
+                // In a contradicted run, what nothing determines is dynamic, as
+                // a `do` block's channels are outside a rule, and the
+                // contradiction is the run's diagnostic. A result keeps the rest
+                // of its type, for what expects it to check: unknown in its place
+                // would fit anything.
                 let reified: Vec<_> = run
                     .results
                     .iter()
-                    .map(|&term| {
-                        if apart.is_empty() {
-                            run.solver.reify(term).ok()
-                        } else {
-                            run.solver.reify_apart(term, &apart).ok()
-                        }
+                    .map(|&term| match contradicted {
+                        true => run.solver.reify_open(term, &apart).ok(),
+                        false => run.solver.reify(term).ok(),
                     })
                     .collect();
                 // A strict unit's defaulting leaves what nothing determines

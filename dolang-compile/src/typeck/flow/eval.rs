@@ -174,7 +174,9 @@ impl Flow<'_, '_> {
     }
 
     /// Whether a value can be shown to fit a type it's expected of, on copies of
-    /// its operands and state, leaving nothing the trial reports or records
+    /// its operands and state, leaving nothing the trial reports or records. An
+    /// unknown value fits any type, which says nothing of whether better
+    /// information would show it to fit.
     fn trial(
         &mut self,
         at: At,
@@ -186,7 +188,7 @@ impl Flow<'_, '_> {
         let (mark, diverged) = (self.results.as_ref().map(Results::mark), self.diverged);
         let mut operands = operands.iter().take(super::holes(value)).copied().collect();
         let found = self.expect(at, &mut state.clone(), &mut operands, value, Some(ty));
-        let fits = found != self.db.bottom() && self.below(found, ty);
+        let fits = found != self.db.bottom() && found != self.db.unknown() && self.below(found, ty);
         if let (Some(results), Some(mark)) = (&mut self.results, mark) {
             results.rewind(mark);
         }
