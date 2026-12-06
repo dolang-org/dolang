@@ -858,6 +858,9 @@ bitflags::bitflags! {
         /// It instantiates a binder of a call or a quantified type (see
         /// [`Solver::unconstrained`])
         const BINDER = 1 << 3;
+        /// It's inside a structure related to the dynamic type (see
+        /// [`Solver::dynamic`])
+        const DYNAMIC = 1 << 4;
     }
 }
 
@@ -3120,6 +3123,12 @@ impl<'db> Solver<'db> {
                 }
                 _ => false,
             })
+    }
+
+    /// Whether a variable is inside a structure that was related to the dynamic
+    /// type, which is consistent with it whatever it is
+    pub(crate) fn dynamic(&self, id: InferVarId) -> bool {
+        self.state(id).has(VariableFlags::DYNAMIC)
     }
 
     /// Whether a variable instantiates a binder that nothing bounds either way,

@@ -5020,8 +5020,13 @@ fn default_all(
         // whose bounds don't give a default yet waits a round for it
         let count = bare.len();
         let mut deferred = Vec::new();
+        let gradual = !solver.settings().sound_bodies();
         for id in bare {
-            if !solver.fall_back(id) && solver.default_upper(id).is_err() {
+            // What was related to the dynamic type could be anything, so it
+            // takes neither its binder's default nor its bound
+            if gradual && solver.dynamic(id)
+                || !solver.fall_back(id) && solver.default_upper(id).is_err()
+            {
                 deferred.push(id);
             }
         }

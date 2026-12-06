@@ -56,13 +56,19 @@ impl Solver<'_> {
         }
         // Anything is below top and the dynamic type, even what can't be exposed
         let b = self.head(expected)?;
-        if self.is_unknown(&b)
-            || matches!(&b, Head::Structural(view) if view.ty == self.db.top())
-                && self.kind(actual) == Kind::Type
+        if self.is_unknown(&b) {
+            self.mark_dynamic(actual)?;
+            return Ok(());
+        }
+        if matches!(&b, Head::Structural(view) if view.ty == self.db.top())
+            && self.kind(actual) == Kind::Type
         {
             return Ok(());
         }
         let a = self.head(actual)?;
+        if self.is_unknown(&a) {
+            self.mark_dynamic(expected)?;
+        }
         // What the dynamic schema fits of a schema family isn't known, so neither
         // are the arguments its case would give
         if self.is_unknown(&a)
@@ -112,6 +118,24 @@ impl Solver<'_> {
         }
         let empty = self.closed(self.db.intern(Type::Schema(Default::default())));
         self.derive(obligation, empty, solved, Step::Empty);
+        Ok(())
+    }
+
+    /// Mark each variable inside a structure related to the dynamic type, which
+    /// says nothing of it, so that defaulting gives it the dynamic type rather
+    /// than its bound (see [`Solver::dynamic`])
+    fn mark_dynamic(&self, other: Term) -> Result<(), Issue> {
+        if let Term::Infer(_) = self.resolve(other)? {
+            return Ok(());
+        }
+        let mut leaves = FxHashSet::default();
+        self.leaves(other, 0, 0, &mut leaves)?;
+        for leaf in leaves {
+            let Term::Infer(id) = leaf else {
+                continue;
+            };
+            self.state_mut(id).mark(VariableFlags::DYNAMIC);
+        }
         Ok(())
     }
 
