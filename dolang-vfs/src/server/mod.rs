@@ -2370,14 +2370,7 @@ impl Connection {
         let paths = self
             .server
             .vfs
-            .glob(
-                req.pattern,
-                Into::into(&req.root),
-                req.stop,
-                req.follow,
-                req.max_depth,
-                req.ignore,
-            )
+            .glob(req.pattern, Into::into(&req.root), req.options)
             .await?;
         Ok(ResponseKind::Glob(paths))
     }

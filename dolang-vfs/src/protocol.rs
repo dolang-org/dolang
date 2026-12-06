@@ -13,6 +13,7 @@ use serde::{
 };
 
 use crate::{
+    GlobOptions,
     directory::DirEntry,
     error::Error,
     extension::ExtensionSet,
@@ -461,10 +462,7 @@ pub(crate) struct AccessRequest {
 pub(crate) struct GlobRequest {
     pub(crate) pattern: String,
     pub(crate) root: path::PathBuf,
-    pub(crate) stop: Option<Stop>,
-    pub(crate) follow: bool,
-    pub(crate) max_depth: Option<usize>,
-    pub(crate) ignore: bool,
+    pub(crate) options: GlobOptions,
 }
 
 #[derive(Serialize, Deserialize, Debug)]

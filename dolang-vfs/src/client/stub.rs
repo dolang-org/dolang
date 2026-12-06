@@ -21,7 +21,7 @@ use dolang_winterop::security::{SecDesc, Sid};
 use futures::io::{AsyncRead, AsyncWrite};
 
 use crate::{
-    SessionMode, Vfs,
+    GlobOptions, SessionMode, Vfs,
     directory::{self, DirEntry},
     error::{Error, ErrorKind, Result},
     extension::ExtensionSet,
@@ -213,12 +213,9 @@ impl Client {
 
     pub async fn glob(
         &self,
-        _pattern: impl Into<String>,
+        _pattern: String,
         _root: path::Path<'_>,
-        _stop: Option<Stop>,
-        _follow: bool,
-        _max_depth: Option<usize>,
-        _ignore: bool,
+        _options: GlobOptions,
     ) -> Result<Vec<path::PathBuf>> {
         match *self {}
     }

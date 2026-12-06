@@ -29,8 +29,10 @@ pub(crate) struct DirEntryAnnex<'v> {
     pub(crate) reparse_tag: Option<u32>,
 }
 
+/// The iterator a scoped `entries` call passes to its block.
 pub(crate) struct DirEntryIter {
-    pub(crate) read_dir: ReadDir,
+    /// `None` once the block has exited.
+    pub(crate) read_dir: Option<ReadDir>,
 }
 
 pub(crate) struct DirEntryIterAnnex<'v> {
@@ -154,7 +156,10 @@ impl<'v> Object<'v> for DirEntryIter {
         let annex = this.annex();
         let global = annex.global;
 
-        match borrow.read_dir.next_entry().await {
+        let Some(read_dir) = borrow.read_dir.as_mut() else {
+            return Err(Error::state_error(strand, "directory iterator closed"));
+        };
+        match read_dir.next_entry().await {
             Ok(Some(entry)) => {
                 create_dir_entry(strand, &entry, global, out)?;
                 Ok(true)

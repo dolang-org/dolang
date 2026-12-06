@@ -10,7 +10,7 @@ use crate::metadata::AttrFlags;
 use crate::process::{ProcessControl, Signal, TerminationPolicy};
 use crate::test_temp::tempdir;
 use crate::{
-    Vfs,
+    GlobOptions, Vfs,
     error::ErrorKind,
     file::{CopyDest, CopyMode, File, FileLockBehavior, FileLockMode, FileLockRange},
     metadata::{FileType, MetadataPatch, Resolve, Stop},
@@ -1455,7 +1455,15 @@ async fn glob_strings(
     follow: bool,
 ) -> crate::error::Result<Vec<String>> {
     let paths = direct
-        .glob(pattern, typed(root), stop, follow, None, false)
+        .glob(
+            pattern,
+            typed(root),
+            GlobOptions {
+                stop,
+                follow,
+                ..GlobOptions::default()
+            },
+        )
         .await?;
     Ok(paths
         .iter()
@@ -1544,7 +1552,15 @@ async fn direct_glob_follow_reports_dangling_links_and_raises_on_loops() {
 
 async fn glob_ignoring(direct: &Vfs, pattern: &str, root: &Path, follow: bool) -> Vec<String> {
     let paths = direct
-        .glob(pattern, typed(root), None, follow, None, true)
+        .glob(
+            pattern,
+            typed(root),
+            GlobOptions {
+                follow,
+                ignore: true,
+                ..GlobOptions::default()
+            },
+        )
         .await
         .unwrap();
     paths
@@ -1585,6 +1601,171 @@ async fn direct_glob_ignore_skips_unreadable() {
     assert!(at_root.is_empty(), "{at_root:?}");
 }
 
+async fn glob_with(direct: &Vfs, pattern: &str, root: &Path, options: GlobOptions) -> Vec<String> {
+    let paths = direct.glob(pattern, typed(root), options).await.unwrap();
+    paths
+        .iter()
+        .map(|path| path.to_string().replace('\\', "/"))
+        .collect()
+}
+
+#[tokio::test]
+async fn direct_glob_root_that_is_no_directory_holds_nothing() {
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("file.txt");
+    std::fs::write(&file, "").unwrap();
+    let options = GlobOptions::default();
+
+    assert!(glob_with(&direct, "*", &file, options).await.is_empty());
+    assert!(glob_with(&direct, "a/*", &file, options).await.is_empty());
+    let missing = dir.path().join("missing");
+    assert!(glob_with(&direct, "*", &missing, options).await.is_empty());
+    assert!(glob_with(&direct, "**", &missing, options).await.is_empty());
+}
+
+#[tokio::test]
+async fn direct_glob_hides_dot_files() {
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let tree = dir.path();
+    std::fs::create_dir_all(tree.join(".hidden")).unwrap();
+    std::fs::create_dir_all(tree.join("sub")).unwrap();
+    for file in [".env", ".hidden/in.txt", "plain.txt", "sub/.inner"] {
+        std::fs::write(tree.join(file), "").unwrap();
+    }
+    let glob = async |pattern, hidden| {
+        let options = GlobOptions {
+            hidden,
+            ..GlobOptions::default()
+        };
+        glob_with(&direct, pattern, tree, options).await
+    };
+
+    assert_eq!(glob("*", false).await, ["plain.txt", "sub"]);
+    assert_eq!(glob("**", false).await, ["", "plain.txt", "sub"]);
+    assert!(glob("*.txt", false).await == ["plain.txt"]);
+    // Only a component that starts with a literal `.` matches one
+    assert_eq!(glob(".*", false).await, [".env", ".hidden"]);
+    assert_eq!(glob(".hidden/*", false).await, [".hidden/in.txt"]);
+    assert_eq!(glob("**/.inner", false).await, ["sub/.inner"]);
+    assert_eq!(
+        glob("**", true).await,
+        [
+            "",
+            ".env",
+            ".hidden",
+            ".hidden/in.txt",
+            "plain.txt",
+            "sub",
+            "sub/.inner"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn direct_glob_follows_only_leading_literals() {
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let (tree, outside) = tree_with_outside_link(&direct, dir.path()).await;
+    direct
+        .symlink(
+            typed_str(""),
+            typed(&outside),
+            typed(&tree.join("nested/inner")),
+        )
+        .await
+        .unwrap();
+
+    // Named from the start, a link is gone through
+    assert_eq!(
+        glob_strings(&direct, "nested/inner/keep.txt", &tree, None, false)
+            .await
+            .unwrap(),
+        ["nested/inner/keep.txt"]
+    );
+    assert_eq!(
+        glob_strings(&direct, "nested/inner/*", &tree, None, false)
+            .await
+            .unwrap(),
+        ["nested/inner/keep.txt"]
+    );
+    // Below a wildcard, a name is a link like any other
+    assert_eq!(
+        glob_strings(&direct, "*/inner", &tree, None, false)
+            .await
+            .unwrap(),
+        ["nested/inner"]
+    );
+    assert!(
+        glob_strings(&direct, "*/inner/keep.txt", &tree, None, false)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        glob_strings(&direct, "*/inner/keep.txt", &tree, None, true)
+            .await
+            .unwrap(),
+        ["nested/inner/keep.txt"]
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn direct_glob_rooted_pattern_ignores_root() {
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let (tree, _) = tree_with_outside_link(&direct, dir.path()).await;
+    let tree = tree.to_str().unwrap();
+
+    assert_eq!(
+        glob_strings(
+            &direct,
+            &format!("{tree}/*"),
+            Path::new("/nowhere"),
+            None,
+            false
+        )
+        .await
+        .unwrap(),
+        [format!("{tree}/link"), format!("{tree}/nested")]
+    );
+    assert_eq!(
+        glob_strings(&direct, "/", Path::new("/nowhere"), None, false)
+            .await
+            .unwrap(),
+        ["/"]
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn direct_glob_looks_up_literals_without_listing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Permissions don't stop the superuser
+    if nix::unistd::geteuid().is_root() {
+        return;
+    }
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let sealed = dir.path().join("sealed");
+    std::fs::create_dir_all(sealed.join("open")).unwrap();
+    std::fs::write(sealed.join("open/file.txt"), "").unwrap();
+    // Searchable, but not listable
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o111)).unwrap();
+
+    let named = glob_strings(&direct, "sealed/open/*.txt", dir.path(), None, false).await;
+    let below = glob_strings(&direct, "*/open/file.txt", dir.path(), None, false).await;
+    let listed = glob_strings(&direct, "sealed/*", dir.path(), None, false).await;
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(named.unwrap(), ["sealed/open/file.txt"]);
+    assert_eq!(below.unwrap(), ["sealed/open/file.txt"]);
+    assert_eq!(listed.unwrap_err().kind(), ErrorKind::PermissionDenied);
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn direct_glob_stops_at_mounts() {
@@ -1609,6 +1790,21 @@ async fn direct_glob_stops_at_mounts() {
             .unwrap(),
         ["proc/self"]
     );
+    // Below a wildcard, a name is stopped at as a listed entry is
+    assert_eq!(
+        glob_strings(&direct, "pro?", Path::new("/"), Some(Stop::Mount), false)
+            .await
+            .unwrap(),
+        ["proc"]
+    );
+    let below = async |pattern| {
+        glob_strings(&direct, pattern, Path::new("/"), Some(Stop::Mount), false)
+            .await
+            .unwrap()
+    };
+    assert!(below("{proc,nowhere}/self").await.is_empty());
+    // Leading literals aren't
+    assert_eq!(below("proc/sel?").await, ["proc/self"]);
 }
 
 #[cfg(target_os = "linux")]
@@ -2132,7 +2328,7 @@ async fn direct_copy_move_and_glob() {
     assert!(!copied.exists());
 
     let matches = direct
-        .glob("**/*.txt", typed(dir.path()), None, false, None, false)
+        .glob("**/*.txt", typed(dir.path()), GlobOptions::default())
         .await
         .unwrap();
     assert_eq!(matches.len(), 2);

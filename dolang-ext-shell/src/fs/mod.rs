@@ -5,11 +5,12 @@ use dolang::runtime::{
     unpack,
     value::{BinEmbryo, View},
     vm::Register,
-    with_instance, with_interrupt_mask,
+    with_instance, with_interrupt_mask, with_slots,
 };
 use dolang_vfs::file::File as VfsFile;
 use dolang_vfs::path as vfs_path;
 use dolang_vfs::{
+    GlobOptions,
     error::ErrorKind as VfsErrorKind,
     metadata::{AttrFlags, Mode as VfsMode, Resolve, Stop},
     path::WellKnownPath,
@@ -39,7 +40,6 @@ pub(crate) mod file;
 pub(crate) mod file_buf;
 pub(crate) mod file_lock;
 pub(crate) mod fs_metadata;
-pub(crate) mod glob;
 pub(crate) mod metadata;
 pub(crate) mod open_opts;
 pub(crate) mod path;
@@ -53,7 +53,10 @@ use crate::{
         fs_metadata::create_fs_metadata,
         metadata::create_metadata,
         open_opts::OPEN_KEYS,
-        path::{convert_path_kind, create_path, path_from_value, safe_concat},
+        path::{
+            PathAnnex, convert_path_kind, create_path, create_path_annex, path_from_value,
+            safe_concat,
+        },
         readdir::{DirEntryIter, DirEntryIterAnnex},
     },
     global::{FsGlobal, WindowsSecurityTag},
@@ -200,8 +203,6 @@ async fn update_sec_desc<'v, 's>(
         .await
         .into_sys(strand)
 }
-
-use glob::{GlobIter, GlobIterAnnex};
 
 use dolang::runtime::Value;
 
@@ -625,27 +626,54 @@ async fn exists<'v, 's>(
     Ok(())
 }
 
+/// Reads the directory at `path`. Without a block, stores a tuple of its
+/// entries. With one, calls it with an iterator that reads the directory as it
+/// advances and is closed when the block exits.
 async fn entries<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, FsGlobal<'v>>,
     path: vfs_path::PathBuf,
-    out: impl Output<'v>,
+    block: Option<&Slot<'v, '_>>,
+    out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
     let full = prepend_cwd(strand, global, path.to_path())?;
     let local = global.local.get(strand);
-    let read_dir = local
+    let mut read_dir = local
         .vfs()
         .read_dir(full.to_path())
         .await
         .into_sys(strand)?;
 
-    global.types.dir_entry_iter.create_with_annex(
-        strand,
-        DirEntryIter { read_dir },
-        DirEntryIterAnnex { global },
-        out,
-    );
-    Ok(())
+    let Some(block) = block else {
+        let mut found = Vec::new();
+        while let Some(entry) = read_dir.next_entry().await.into_sys(strand)? {
+            found.push(entry);
+        }
+        drop(read_dir);
+        return strand.tuple_with(
+            found.len(),
+            |strand, index, slot| readdir::create_dir_entry(strand, &found[index], global, slot),
+            out,
+        );
+    };
+
+    with_slots!(strand, |mut iter| {
+        global.types.dir_entry_iter.create_with_annex(
+            strand,
+            DirEntryIter {
+                read_dir: Some(read_dir),
+            },
+            DirEntryIterAnnex { global },
+            &mut iter,
+        );
+        let result = call!(strand, block, &iter, out);
+        // Closed however the block exits
+        let cast = global.types.dir_entry_iter.cast(&iter).unwrap();
+        let closed = with_instance!(strand, cast, |iter| {
+            iter.borrow_mut(strand).map(|mut iter| iter.read_dir = None)
+        });
+        result.and(closed)
+    })
 }
 
 /// Reads the whole file at `path`, as `Bin`, or as `Str` when `text`.
@@ -1144,29 +1172,37 @@ pub(crate) async fn path_canonical<'v, 's>(
     Ok(())
 }
 
-#[expect(clippy::too_many_arguments)]
+/// The key arguments of `glob`.
+pub(crate) struct GlobArgs<'v, 'a> {
+    pub(crate) max_depth: Option<Slot<'v, 'a>>,
+    pub(crate) stop: Option<Slot<'v, 'a>>,
+    pub(crate) follow: Option<Slot<'v, 'a>>,
+    pub(crate) ignore: Option<Slot<'v, 'a>>,
+    pub(crate) hidden: Option<Slot<'v, 'a>>,
+}
+
 async fn glob<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, FsGlobal<'v>>,
     root: Option<vfs_path::Path<'_>>,
     pattern: Slot<'v, '_>,
-    max_depth: Option<Slot<'v, '_>>,
-    stop: Option<Slot<'v, '_>>,
-    follow: Option<Slot<'v, '_>>,
-    ignore: Option<Slot<'v, '_>>,
+    args: GlobArgs<'v, '_>,
     out: impl Output<'v>,
 ) -> Result<'v, 's, ()> {
     let pattern = pattern
         .as_str(strand)
         .ok_or_else(|| Error::type_error(strand, "pattern: expected Str"))?
         .to_string();
-    let max_depth = match max_depth {
-        Some(v) => Some(v.to_usize(strand)?),
-        None => None,
+    let options = GlobOptions {
+        max_depth: match args.max_depth {
+            Some(v) => Some(v.to_usize(strand)?),
+            None => None,
+        },
+        stop: stop_or_false(strand, global, args.stop)?,
+        follow: flag(strand, args.follow, "follow")?,
+        ignore: flag(strand, args.ignore, "ignore")?,
+        hidden: flag(strand, args.hidden, "hidden")?,
     };
-    let stop = stop_or_false(strand, global, stop)?;
-    let follow = flag(strand, follow, "follow")?;
-    let ignore = flag(strand, ignore, "ignore")?;
 
     let root = root.unwrap_or_else(
         || match global.local.get(strand).target().os().path_kind() {
@@ -1178,22 +1214,20 @@ async fn glob<'v, 's>(
     let vfs = global.local.get(strand).vfs();
 
     let paths = vfs
-        .glob(pattern, abs_root.to_path(), stop, follow, max_depth, ignore)
+        .glob(pattern, abs_root.to_path(), options)
         .await
         .into_sys(strand)?;
 
-    global.types.glob_iter.create_with_annex(
-        strand,
-        GlobIter {
-            paths: paths.into(),
-        },
-        GlobIterAnnex {
-            global,
-            prefix: root.to_path_buf(),
+    // Results are relative to `root`, which `Path.glob` passes as its receiver
+    strand.tuple_with(
+        paths.len(),
+        |strand, index, slot| {
+            let annex = PathAnnex::try_new(strand, root.join(paths[index].as_str()), global)?;
+            create_path_annex(strand, annex, slot);
+            Ok(())
         },
         out,
-    );
-    Ok(())
+    )
 }
 
 /// Resolves the `parent:` argument shared by `with_temp_dir` and
@@ -1703,16 +1737,20 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
             symlink_file(strand, global, src.to_path(), dst.to_path()).await
         })
         .function("entries", async move |strand, args, out| {
-            unpack!(strand, args => path);
+            unpack!(strand, args => path, ?block);
             let path = path_from_value(strand, &path)?;
-            entries(strand, global, path, out).await
+            entries(strand, global, path, block.as_ref(), out).await
         })
         .function("glob", async move |strand, args, out| {
-            unpack!(strand, args => pattern, ?:max_depth, ?:stop, ?:follow, ?:ignore);
-            glob(
-                strand, global, None, pattern, max_depth, stop, follow, ignore, out,
-            )
-            .await
+            unpack!(strand, args => pattern, ?:max_depth, ?:stop, ?:follow, ?:ignore, ?:hidden);
+            let args = GlobArgs {
+                max_depth,
+                stop,
+                follow,
+                ignore,
+                hidden,
+            };
+            glob(strand, global, None, pattern, args, out).await
         })
         .function("create_dir", async move |strand, args, _out| {
             unpack!(strand, args => path, ?:all);

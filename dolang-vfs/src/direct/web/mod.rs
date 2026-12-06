@@ -19,6 +19,7 @@
 //! including processes, links, xattrs, streams, ACLs, security descriptors and
 //! locks, fails with [`ErrorKind::Unsupported`].
 
+mod glob;
 mod local;
 mod opfs;
 
@@ -37,13 +38,12 @@ use std::{
 use bytes::{Bytes, BytesMut};
 use dolang_winterop::security::{SecDesc, Sid};
 use wasm_bindgen::JsCast as _;
-use wax::{Glob, Program as _, query::DepthVariance};
 use web_sys::{FileSystemReadWriteOptions, FileSystemSyncAccessHandle};
 
 use self::opfs::{Entry, SyncHandle, js_error};
 use super::{Direct, OpenOptions};
 use crate::{
-    Vfs,
+    GlobOptions, Vfs,
     directory::{self, DirEntry, DirEntryFamily},
     error::{Error, ErrorKind, Result},
     extension::ExtensionSet,
@@ -253,7 +253,7 @@ async fn rename_dir(from: &[String], to: &[String], replace: bool) -> Result<()>
         }
         Err(error) => return Err(error),
     };
-    let copied = match opfs::walk(from, None, false).await {
+    let copied = match opfs::walk(from).await {
         Ok(entries) => copy_tree(from, to, entries).await,
         Err(error) => Err(error),
     };
@@ -892,7 +892,7 @@ impl Direct {
         }
         // Listed before the destination exists, so a copy into the source
         // copies what was there.
-        let entries = opfs::walk(&from_names, None, false).await?;
+        let entries = opfs::walk(&from_names).await?;
         match opfs::entry(&to_names).await {
             Ok(Entry::Dir(_)) if merge && from_names == to_names => {
                 return Err(Error::new(
@@ -945,90 +945,15 @@ impl Direct {
         opfs::estimate().await
     }
 
-    /// As on native, but the walk can't prune directories that fail to
-    /// match, so it lists everything under the pattern's literal prefix, down
-    /// to the deepest match the pattern allows. There are no links or
-    /// mounts, so `stop` and `follow` have nothing to act on.
+    /// As on native. There are no links or mounts, so `stop` and `follow`
+    /// have nothing to act on.
     pub(crate) async fn glob(
         &self,
-        pattern: impl Into<String>,
+        pattern: String,
         root: path::Path<'_>,
-        _stop: Option<Stop>,
-        _follow: bool,
-        max_depth: Option<usize>,
-        ignore: bool,
+        options: GlobOptions,
     ) -> Result<Vec<path::PathBuf>> {
-        let pattern = pattern.into();
-        let (prefix, glob) = Glob::new(&pattern)
-            .map_err(|_| Error::new(ErrorKind::InvalidInput, "invalid glob pattern"))?
-            .partition();
-        let prefix_str = prefix
-            .to_str()
-            .ok_or_else(|| Error::new(ErrorKind::InvalidData, "path is not valid UTF-8"))?;
-        let names = opfs::names(root.join(prefix_str).to_path());
-
-        let mut paths = Vec::new();
-        match glob {
-            // A pattern with no wildcards matches if its path exists
-            None => match opfs::entry(&names).await {
-                Ok(_) => paths.push(prefix),
-                Err(error) if ignore || error.kind() == ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
-            },
-            Some(glob) => {
-                let (pattern_depth, matches_root) = match glob.depth() {
-                    DepthVariance::Invariant(depth) => (Some(depth), depth == 0),
-                    DepthVariance::Variant(range) => (
-                        range.upper().bounded().map(usize::from),
-                        range.lower().bounded().is_none(),
-                    ),
-                };
-                let depth = [
-                    max_depth.map(|depth| depth.saturating_sub(prefix.components().count())),
-                    pattern_depth,
-                ]
-                .into_iter()
-                .flatten()
-                .min();
-                // A walk root that isn't there, or isn't a directory, holds
-                // nothing to match. With `ignore`, a walk that can't start
-                // matches nothing either
-                let walked = match opfs::walk(&names, depth, ignore).await {
-                    Err(error)
-                        if ignore
-                            || matches!(
-                                error.kind(),
-                                ErrorKind::NotFound | ErrorKind::NotADirectory
-                            ) =>
-                    {
-                        Vec::new()
-                    }
-                    walked => walked?,
-                };
-                paths.extend(
-                    walked
-                        .into_iter()
-                        // wax's walk reports its root only for a pattern
-                        // that can match at depth zero, such as `**`, even
-                        // though `*` matches the empty path too
-                        .filter(|(relative, _)| {
-                            (matches_root || !relative.as_os_str().is_empty())
-                                && glob.is_match(relative.as_path())
-                        })
-                        .map(|(relative, _)| {
-                            // `join("")` would append a trailing separator
-                            if relative.as_os_str().is_empty() {
-                                prefix.clone()
-                            } else {
-                                prefix.join(relative)
-                            }
-                        }),
-                );
-            }
-        }
-
-        paths.sort();
-        paths.into_iter().map(path::PathBuf::from_native).collect()
+        glob::glob(&pattern, root, options).await
     }
 
     pub(crate) async fn group_id(&self, _name: &str) -> Result<u32> {

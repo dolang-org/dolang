@@ -44,7 +44,7 @@ use tokio_util::compat::{TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt 
 
 use crate::Listener;
 use crate::{
-    MAX_FILE_READ, STREAM_CHUNK_SIZE, SessionMode, Vfs, client, direct,
+    GlobOptions, MAX_FILE_READ, STREAM_CHUNK_SIZE, SessionMode, Vfs, client, direct,
     directory::{self, DirEntry},
     error::{Error, ErrorKind, Result},
     extension::ExtensionSet,
@@ -3451,20 +3451,14 @@ impl Client {
 
     pub async fn glob(
         &self,
-        pattern: impl Into<String>,
+        pattern: String,
         root: path::Path<'_>,
-        stop: Option<Stop>,
-        follow: bool,
-        max_depth: Option<usize>,
-        ignore: bool,
+        options: GlobOptions,
     ) -> Result<Vec<path::PathBuf>> {
         let request = GlobRequest {
-            pattern: pattern.into(),
+            pattern,
             root: root.into(),
-            stop,
-            follow,
-            max_depth,
-            ignore,
+            options,
         };
         match self.request(RequestKind::Glob(request)).await? {
             ResponseKind::Glob(result) => Ok(result),

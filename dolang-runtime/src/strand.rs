@@ -1668,6 +1668,28 @@ impl<'v, 's> Strand<'v, 's> {
         })
     }
 
+    /// Store a new tuple of `len` items into `out`, building item `index` with
+    /// `fill(strand, index, slot)`.
+    ///
+    /// Use this for items that must be created rather than taken, such as native
+    /// objects. An error from `fill` ends the build and leaves `out` unchanged.
+    pub fn tuple_with(
+        &mut self,
+        len: usize,
+        mut fill: impl FnMut(&mut Strand<'v, 's>, usize, Slot<'v, '_>) -> Result<'v, 's, ()>,
+        out: impl Output<'v>,
+    ) -> Result<'v, 's, ()> {
+        let strand = self;
+        with_slots_dynamic!(strand, len, |mut cells| {
+            for i in 0..len {
+                fill(strand, i, cells.at(i))?;
+            }
+            let embryo = tuple::embryo(strand, len);
+            embryo.finish_moving(strand, cells.iter_mut(), out);
+            Ok(())
+        })
+    }
+
     /// Store a new range from `start` to `end` into `out`.
     pub fn range(&mut self, start: impl Input<'v>, end: impl Input<'v>, out: impl Output<'v>) {
         let strand = self;
@@ -2521,6 +2543,28 @@ mod constructor_tests {
             let tuple = out.as_tuple(strand).expect("a tuple");
             assert_eq!(tuple.len(), 3);
             for (index, expected) in ["a", "b", "c"].into_iter().enumerate() {
+                assert!(tuple.get(strand, index, Slot::reborrow(&mut item)).unwrap());
+                assert_eq!(text(strand, &item), expected);
+            }
+        });
+    }
+
+    #[test]
+    fn tuple_with_builds_each_item() {
+        with_vm(async |strand, [mut out, mut item]| {
+            let names = ["a", "b", "c"];
+            let built = strand.tuple_with(
+                names.len(),
+                |strand, index, slot| {
+                    strand.store(slot, names[index]);
+                    Ok(())
+                },
+                Slot::reborrow(&mut out),
+            );
+            assert!(built.is_ok());
+            let tuple = out.as_tuple(strand).expect("a tuple");
+            assert_eq!(tuple.len(), 3);
+            for (index, expected) in names.into_iter().enumerate() {
                 assert!(tuple.get(strand, index, Slot::reborrow(&mut item)).unwrap());
                 assert_eq!(text(strand, &item), expected);
             }

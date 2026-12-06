@@ -172,7 +172,7 @@ pub(super) async fn estimate() -> Result<FsMetadata> {
 }
 
 /// The directory `name` in `parent`.
-async fn child_dir(
+pub(super) async fn child_dir(
     parent: &FileSystemDirectoryHandle,
     name: &str,
     create: bool,
@@ -287,38 +287,40 @@ pub(super) async fn list(dir: &FileSystemDirectoryHandle) -> Result<Vec<(String,
     Ok(listed)
 }
 
-/// Every entry under the names, with its path relative to them, down to
-/// `max_depth` levels below. The start itself comes first, with an empty
-/// path. A directory removed while the walk is under way is skipped, with
-/// what it held. With `ignore`, a directory that can't be read is listed but
-/// holds nothing, and only failing to reach the start is an error.
-pub(super) async fn walk(
-    names: &[String],
-    max_depth: Option<usize>,
-    ignore: bool,
-) -> Result<Vec<(std::path::PathBuf, FileType)>> {
+/// The kind of the entry `name` in `dir`, if there is one.
+pub(super) async fn lookup(
+    dir: &FileSystemDirectoryHandle,
+    name: &str,
+) -> Result<Option<FileType>> {
+    match child_dir(dir, name, false).await {
+        Ok(_) => Ok(Some(FileType::Dir)),
+        Err(error) if error.kind() == ErrorKind::NotADirectory => Ok(Some(FileType::File)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Every entry under the names, with its path relative to them. The start
+/// itself comes first, with an empty path. A directory removed while the
+/// walk is under way is skipped, with what it held.
+pub(super) async fn walk(names: &[String]) -> Result<Vec<(std::path::PathBuf, FileType)>> {
     let start = match entry(names).await? {
         Entry::File(_) => return Ok(vec![(std::path::PathBuf::new(), FileType::File)]),
         Entry::Dir(dir) => dir,
     };
     let mut found = vec![(std::path::PathBuf::new(), FileType::Dir)];
-    let mut pending = vec![(start, std::path::PathBuf::new(), 0)];
-    while let Some((dir, relative, depth)) = pending.pop() {
-        if max_depth.is_some_and(|max| depth >= max) {
-            continue;
-        }
+    let mut pending = vec![(start, std::path::PathBuf::new())];
+    while let Some((dir, relative)) = pending.pop() {
         let listed = match list(&dir).await {
-            Err(error) if ignore || error.kind() == ErrorKind::NotFound => continue,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
             listed => listed?,
         };
         for (name, file_type) in listed {
             let path = relative.join(&name);
             if file_type == FileType::Dir {
                 match child_dir(&dir, &name, false).await {
-                    Ok(child) => pending.push((child, path.clone(), depth + 1)),
+                    Ok(child) => pending.push((child, path.clone())),
                     Err(error) if error.kind() == ErrorKind::NotFound => continue,
-                    // It was listed, so it matches, holding nothing
-                    Err(_) if ignore => {}
                     Err(error) => return Err(error),
                 }
             }

@@ -81,6 +81,20 @@ assert_eq (matches "**/*.txt" ignore: true) ["$g/a.txt", "$g/sub/c.txt", "$g/sub
 assert_eq (matches "missing/*" ignore: true) []
 # A relative pattern is taken from the root, the working directory.
 assert_eq [for path = fs.glob("opfs-test/g/*.md") => str path] ["opfs-test/g/b.md"]
+# A pattern that starts with `/` is taken from the root wherever it is used.
+assert_eq [for path = g.glob("/opfs-test/g/*.md") => str path] ["/opfs-test/g/b.md"]
+assert_eq (matches "{*.md,sub/*.txt}") ["$g/b.md", "$g/sub/c.txt"]
+assert_eq (matches "sub/{c,missing,deep}*") ["$g/sub/c.txt", "$g/sub/deep"]
+# Wildcards match a name that starts with `.` only with `hidden`.
+fs.create_dir $g/.cache
+(g / ".cache/e.txt").write e
+(g / ".env").write env
+assert_eq (matches "*") ["$g/a.txt", "$g/b.md", "$g/sub"]
+assert_eq (matches "**/*.txt") ["$g/a.txt", "$g/sub/c.txt", "$g/sub/deep/d.txt"]
+assert_eq (matches ".*") ["$g/.cache", "$g/.env"]
+assert_eq (matches ".cache/*") ["$g/.cache/e.txt"]
+assert_eq (matches "*" hidden: true) ["$g/.cache", "$g/.env", "$g/a.txt", "$g/b.md", "$g/sub"]
+assert_eq (matches "**/e.txt" hidden: true) ["$g/.cache/e.txt"]
 
 # Copying
 let c = fs.Path "$root/c"

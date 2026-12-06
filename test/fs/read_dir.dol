@@ -1,14 +1,16 @@
-import
+import std
   testlib.vfs:
     - vfs
   test:
     - assert
     - assert_eq
+    - assert_throws
     - assert_type
     - test
   fs:
     - DirEntry
     - entries
+    - remove
     - Path
 
 def populate_read_dir_tree root
@@ -45,3 +47,72 @@ def path_entries()
       break
 
   assert $found_lib
+
+def names found
+  let sorted = [...found.map(do |entry| entry.name)]
+  sorted.sort()
+  sorted
+
+#[test]
+#[vfs]
+def entries_is_seq()
+  let root = cd()
+  populate_read_dir_tree $root
+  let found = entries "$(str root)/read_dir_case/src"
+  assert_eq $found.len 3
+  assert_type $DirEntry $found[0]
+  # Not consumed by iteration
+  assert_eq $names(found) ["lib.rs", "mod.rs", "nested"]
+  assert_eq $names(found) ["lib.rs", "mod.rs", "nested"]
+  assert_eq ((root / "read_dir_case/src").entries().len) 3
+
+#[test]
+#[vfs]
+def entries_snapshot()
+  let root = cd()
+  populate_read_dir_tree $root
+  let dir = (root / "read_dir_case")
+  let found = dir.entries()
+  remove all: true $dir
+  assert_eq $names(found) ["src"]
+
+#[test]
+#[vfs]
+def scoped_entries()
+  let root = cd()
+  populate_read_dir_tree $root
+  let dir = (root / "read_dir_case/src")
+  let seen = entries $dir do |iter|
+    assert_type $std.Iter $iter
+    names $iter
+  assert_eq $seen ["lib.rs", "mod.rs", "nested"]
+  let count = dir.entries do |iter|
+    iter.count()
+  assert_eq $count 3
+
+#[test]
+#[vfs]
+def scoped_entries_closed_on_exit()
+  let root = cd()
+  populate_read_dir_tree $root
+  let dir = (root / "read_dir_case")
+  # Leave with entries unread, then remove the directory
+  let saved = entries (dir / "src") do |iter|
+    assert_type $DirEntry $iter.next()
+    iter
+  remove all: true $dir
+  assert_throws $std.StateError do
+    saved.next()
+
+#[test]
+#[vfs]
+def scoped_entries_closed_on_error()
+  let root = cd()
+  populate_read_dir_tree $root
+  let saved = nil
+  assert_throws $std.ValueError do
+    entries (root / "read_dir_case/src") do |iter|
+      saved = iter
+      throw std.ValueError "stop"
+  assert_throws $std.StateError do
+    saved.next()
