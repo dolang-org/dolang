@@ -463,6 +463,9 @@ pub(crate) struct GlobRequest {
     pub(crate) patterns: crate::glob::Patterns,
     pub(crate) root: path::PathBuf,
     pub(crate) options: GlobOptions,
+    /// Every match is wanted before any is used, so the walk may leave
+    /// sorting to the end.
+    pub(crate) eager: bool,
 }
 
 /// One page of a glob's matches. Like [`ProcessPage`], its size is bounded

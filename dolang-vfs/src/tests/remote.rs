@@ -2379,6 +2379,27 @@ async fn remote_glob_takes_several_patterns_and_exclusions() {
         found.push(path);
     }
     assert_eq!(found, expected);
+    // Unordered, the server gives the same matches as it finds them
+    let unordered = GlobOptions {
+        unordered: true,
+        ..options
+    };
+    let mut found = client
+        .glob(patterns.clone(), root.to_path(), unordered)
+        .await
+        .unwrap();
+    found.sort_unstable();
+    assert_eq!(found, expected);
+    let mut stream = client
+        .glob_stream(patterns.clone(), root.to_path(), unordered)
+        .await
+        .unwrap();
+    let mut found = Vec::new();
+    while let Some(path) = stream.next().await.unwrap() {
+        found.push(path);
+    }
+    found.sort_unstable();
+    assert_eq!(found, expected);
     let bad = Patterns {
         exclude: vec!["a/**b".to_owned()],
         ..patterns
@@ -2487,6 +2508,7 @@ async fn remote_glob_pages_its_matches() {
             patterns: pattern.into(),
             root: root.clone(),
             options,
+            eager: false,
         })
     };
     let rpc = rpc_client(&client);

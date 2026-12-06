@@ -954,7 +954,7 @@ impl Direct {
         root: path::Path<'_>,
         options: GlobOptions,
     ) -> Result<Vec<path::PathBuf>> {
-        let mut stream = GlobStream::new(&patterns, root, options)?;
+        let mut stream = GlobStream::new(&patterns, root, options, true)?;
         let mut paths = Vec::new();
         while let Some(path) = stream.next().await? {
             paths.push(path);
@@ -967,8 +967,9 @@ impl Direct {
         patterns: &crate::glob::Patterns,
         root: path::Path<'_>,
         options: GlobOptions,
+        eager: bool,
     ) -> Result<GlobStream> {
-        GlobStream::new(patterns, root, options)
+        GlobStream::new(patterns, root, options, eager)
     }
 
     pub(crate) async fn group_id(&self, _name: &str) -> Result<u32> {

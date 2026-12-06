@@ -1718,6 +1718,120 @@ async fn direct_glob_limit_reads_no_further() {
     assert_eq!(all.unwrap_err().kind(), ErrorKind::PermissionDenied);
 }
 
+/// Makes a tree with enough directories that a walk reads many at once.
+fn bushy_tree(root: &Path) {
+    for (a, b, c) in triples(5, 5, 4) {
+        let dir = root.join(format!("d{a}/d{b}/d{c}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("f{c}.txt")), "").unwrap();
+        std::fs::write(dir.join("g-h.rs"), "").unwrap();
+    }
+}
+
+fn triples(a: usize, b: usize, c: usize) -> impl Iterator<Item = (usize, usize, usize)> {
+    (0..a).flat_map(move |a| (0..b).flat_map(move |b| (0..c).map(move |c| (a, b, c))))
+}
+
+/// Options for a walk that reads one directory at a time: a sorted walk
+/// with a limit does.
+fn one_at_a_time() -> GlobOptions {
+    GlobOptions {
+        limit: Some(usize::MAX),
+        ..GlobOptions::default()
+    }
+}
+
+#[tokio::test]
+async fn direct_glob_finds_the_same_reading_many_directories_at_once() {
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    bushy_tree(dir.path());
+    let unordered = GlobOptions {
+        unordered: true,
+        ..GlobOptions::default()
+    };
+    for pattern in ["**", "**/*.txt", "d1/*/d2/*", "**/d3/**", "d0/d0/d0/f0.txt"] {
+        let expected = glob_with(&direct, pattern, dir.path(), one_at_a_time()).await;
+        assert!(!expected.is_empty(), "{pattern}");
+        let found = glob_with(&direct, pattern, dir.path(), GlobOptions::default()).await;
+        assert_eq!(found, expected, "{pattern}");
+
+        let mut found = glob_with(&direct, pattern, dir.path(), unordered).await;
+        found.sort_unstable_by(|a, b| Path::new(a).cmp(Path::new(b)));
+        assert_eq!(found, expected, "{pattern}");
+
+        let mut stream = direct
+            .glob_stream(pattern, typed(dir.path()), unordered)
+            .await
+            .unwrap();
+        let mut found = drain(&mut stream).await;
+        found.sort_unstable_by(|a, b| Path::new(a).cmp(Path::new(b)));
+        assert_eq!(found, expected, "{pattern}");
+    }
+
+    // A limit ends an unordered walk with that many of the matches
+    let all = glob_with(&direct, "**/*.txt", dir.path(), one_at_a_time()).await;
+    let some = GlobOptions {
+        limit: Some(7),
+        ..unordered
+    };
+    let found = glob_with(&direct, "**/*.txt", dir.path(), some).await;
+    assert_eq!(found.len(), 7);
+    assert!(found.iter().all(|path| all.contains(path)), "{found:?}");
+
+    // A stream that is dropped leaves nothing behind that needs the tree
+    let mut stream = direct
+        .glob_stream("**", typed(dir.path()), unordered)
+        .await
+        .unwrap();
+    assert!(stream.next().await.unwrap().is_some());
+    drop(stream);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn direct_glob_raises_the_same_error_reading_many_directories_at_once() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Permissions don't stop the superuser
+    if nix::unistd::geteuid().is_root() {
+        return;
+    }
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let tree = dir.path();
+    bushy_tree(tree);
+    // A file where a directory is looked up is a different error
+    std::fs::remove_dir_all(tree.join("d3/d1")).unwrap();
+    let locked = [tree.join("d1/d2"), tree.join("d4")];
+    for dir in &locked {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    let ignoring = |options| GlobOptions {
+        ignore: true,
+        ..options
+    };
+    let expected = direct.glob("**", typed(tree), one_at_a_time()).await;
+    let found = direct.glob("**", typed(tree), GlobOptions::default()).await;
+    let expected_ignoring = direct
+        .glob("**", typed(tree), ignoring(one_at_a_time()))
+        .await;
+    let found_ignoring = direct
+        .glob("**", typed(tree), ignoring(GlobOptions::default()))
+        .await;
+    for dir in &locked {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let expected = expected.unwrap_err();
+    let found = found.unwrap_err();
+    assert_eq!(expected.kind(), ErrorKind::PermissionDenied, "{expected}");
+    // The first in order, not whichever was read first
+    assert!(expected.to_string().contains("d1/d2"), "{expected}");
+    assert_eq!(found.to_string(), expected.to_string());
+    assert_eq!(found_ignoring.unwrap(), expected_ignoring.unwrap());
+}
+
 #[tokio::test]
 async fn direct_glob_stream_rejects_a_pattern_when_opened() {
     let direct = Vfs::direct().unwrap();

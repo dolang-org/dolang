@@ -229,6 +229,7 @@ impl Client {
         _patterns: crate::glob::Patterns,
         _root: path::Path<'_>,
         _options: GlobOptions,
+        _eager: bool,
     ) -> Result<GlobStream> {
         match *self {}
     }

@@ -2387,7 +2387,7 @@ impl Connection {
         let mut stream = self
             .server
             .vfs
-            .glob_stream(req.patterns, Into::into(&req.root), req.options)
+            .glob_open(req.patterns, Into::into(&req.root), req.options, req.eager)
             .await?;
         let page = stream.page(GLOB_PAGE_BYTES).await?;
         // A walk that fits one page is never retained

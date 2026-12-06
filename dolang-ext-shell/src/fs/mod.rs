@@ -1251,9 +1251,12 @@ async fn glob<'v, 's>(
             Some(v) => Some(v.to_usize(strand)?),
             None => None,
         },
+        // Matches are sorted unless a block takes them as they are found
+        unordered: match args.sorted {
+            Some(_) => !flag(strand, args.sorted, "sorted")?,
+            None => block.is_some(),
+        },
     };
-    // Every walk is in order so far
-    flag(strand, args.sorted, "sorted")?;
 
     let root = root.unwrap_or_else(
         || match global.local.get(strand).target().os().path_kind() {

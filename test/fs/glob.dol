@@ -192,14 +192,14 @@ def rejects_bad_stop()
 #[vfs]
 #[populate]
 def scoped()
-  let found = glob "**/*.rs" do |paths|
+  let found = glob "**/*.rs" sorted: true do |paths|
     assert_type $std.Iter $paths
     [...paths]
   assert_eq $found [Path "build.rs", Path "src/foo.rs", Path "src/lib.rs"]
   let first = glob "**/*.rs" sorted: true do |paths|
     paths.next()
   assert_eq $first $Path("build.rs")
-  let count = Path("src").glob "*.rs" do |paths|
+  let count = Path("src").glob "*.rs" sorted: true do |paths|
     assert_eq $paths.next() $Path("src/foo.rs")
     (1 + paths.count())
   assert_eq $count 2
@@ -254,6 +254,25 @@ def limit()
   assert_eq $found [Path "build.rs", Path "src/foo.rs"]
   assert_throws $std.Error do [...glob "*" limit: -1]
   assert_throws $std.TypeError do [...glob "*" limit: "1"]
+
+# A block gets every match in whatever order they are found, unless it asks
+# for them sorted. `sorted: false` returns them so.
+#[test]
+#[vfs]
+#[populate]
+def unsorted()
+  let expected = [Path "build.rs", Path "src/foo.rs", Path "src/lib.rs"]
+  let streamed = glob "**/*.rs" do |paths| [...paths]
+  let returned = glob "**/*.rs" sorted: false
+  for found = [streamed, [...returned]]
+    assert_eq $found.len 3
+    for path = expected
+      assert $found.any(do |other| other == path)
+  assert_eq $(glob "**/*.rs" sorted: false limit: 2).len 2
+  let some = glob "**/*.rs" limit: 1 do |paths| [...paths]
+  assert_eq $some.len 1
+  assert_eq [...glob "src/*.rs" sorted: true] [Path "src/foo.rs", Path "src/lib.rs"]
+  assert_throws $std.TypeError do [...glob "*" sorted: 1]
 
 # Several patterns are one search: a path is found once, in sorted order.
 #[test]

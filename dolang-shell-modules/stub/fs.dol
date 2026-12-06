@@ -1674,6 +1674,8 @@ pub class Path
     :hidden @ Bool = ...
     # The most matches to find. Defaults to unlimited.
     :limit @ Int = ...
+    # Sort the matches. True by default. See [`glob`](fs.glob).
+    :sorted @ Bool = ...
   do -> Seq[Path]
 
   # The method form of [`fs.glob`](fs.glob) with a block.
@@ -1699,7 +1701,8 @@ pub class Path
     :hidden @ Bool = ...
     # The most matches to find. Defaults to unlimited.
     :limit @ Int = ...
-    # Pass the matches in sorted order. See [`glob`](fs.glob).
+    # Pass the matches in sorted order. False by default. See
+    # [`glob`](fs.glob).
     :sorted @ Bool = ...
   do -> R
 
@@ -2794,6 +2797,8 @@ pub def entries path@(Str | Path) ...options@Value -> Value
   :hidden @ Bool = ...
   # The most matches to find. Defaults to unlimited.
   :limit @ Int = ...
+  # Sort the matches. True by default.
+  :sorted @ Bool = ...
 do -> Seq[Path]
 
 # Runs a block with an iterator over the paths matching glob patterns.
@@ -2830,7 +2835,7 @@ do -> Seq[Path]
   :hidden @ Bool = ...
   # The most matches to find. Defaults to unlimited.
   :limit @ Int = ...
-  # Pass the matches in sorted order.
+  # Pass the matches in sorted order. False by default.
   :sorted @ Bool = ...
 do -> R
 
@@ -2876,12 +2881,18 @@ do -> R
 # With `limit`, the search ends once it has that many matches, which are the
 # first in sorted order.
 #
+# With `sorted: false`, the matches come in no particular order, which can
+# differ from run to run. With `limit`, which matches are returned can differ
+# too, and when several parts of the tree can't be read, so can which error is
+# raised.
+#
 # With a block, passes it an iterator that searches as it advances, and
 # returns the block's result. Use a block to act on matches as they are found,
 # or to stop on a condition without searching the rest of the tree:
 #
-# - Matches arrive in no particular order, which can differ from run to run,
-#   unless `sorted` is set. With `limit`, which matches arrive can differ too.
+# - Matches arrive in no particular order, as with `sorted: false`, unless
+#   `sorted` is set. In sorted order the search reads one directory at a
+#   time, which is slower over a large tree.
 # - An error reading the tree raises from the step that reaches it, after the
 #   matches found before it. An invalid pattern raises before the block runs.
 # - The search can be some way ahead of the iterator, so it may or may not

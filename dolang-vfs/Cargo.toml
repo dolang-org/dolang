@@ -200,3 +200,7 @@ features = ["dir", "fs", "ioctl", "user", "socket"]
 [[bench]]
 name = "remote_file"
 harness = false
+
+[[bench]]
+name = "glob"
+harness = false
