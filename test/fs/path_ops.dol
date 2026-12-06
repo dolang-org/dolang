@@ -192,8 +192,11 @@ def directory_alternate_data_stream_enumeration()
 
   stream.write "stream"
 
-  let entries = [...(streams base)]
+  let entries = streams $base
   assert_eq $entries.len 1
+  # Not consumed by iteration
+  assert_eq [...entries.map(do |e| e.name)] ["zone"]
+  assert_eq [...entries.map(do |e| e.name)] ["zone"]
   assert_eq $entries[0].name "zone"
   assert_eq $entries[0].type "DATA"
   let path = (base / entries[0])

@@ -476,7 +476,7 @@ pub class Path: fs.Path
     self
     # Resolution mode. Defaults to `:TARGET:`.
     :resolve @ fs.Resolve = ...
-  do -> Iter[StreamEntry]
+  do -> Seq[StreamEntry]
     ...
 
 # An NTFS alternate data stream of a file.

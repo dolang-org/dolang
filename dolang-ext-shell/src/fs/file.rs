@@ -1732,7 +1732,7 @@ impl<'v, T: FileKind<'v>> Object<'v> for FileObject<T> {
                     .await
                     .into_sys(strand)?
                 };
-                xattr::create_xattr_iter(strand, global, entries, out)
+                xattr::create_xattr_entries(strand, global, entries, out)
             })
             .method("xattr", async move |this, strand, args, out| {
                 unpack!(strand, args => name, ?:namespace);
@@ -1756,7 +1756,7 @@ impl<'v, T: FileKind<'v>> Object<'v> for FileObject<T> {
                     let file = borrow.open_ref(strand)?;
                     file.streams().await.into_sys(strand)?
                 };
-                stream::create_stream_iter(strand, global, entries, out)
+                stream::create_stream_entries(strand, global, entries, out)
             })
             .method("read_junction", async move |this, strand, args, out| {
                 unpack!(strand, args =>);
