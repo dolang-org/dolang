@@ -105,10 +105,6 @@ features = ["js"]
 
 
 # The origin private file system, which the browser's direct backend is.
-[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies.wax]
-workspace = true
-
-
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies.js-sys]
 version = "0.3"
 

@@ -26,12 +26,73 @@ def matches_method()
   assert_eq (str png) "**/*.png"
 
 #[test]
+def wildcards_stay_in_a_component()
+  assert (matches "*.png" "logo.png")
+  assert (!matches "*.png" "images/logo.png")
+  assert (matches "src/*/mod.rs" "src/fs/mod.rs")
+  assert (!matches "src/*/mod.rs" "src/fs/path/mod.rs")
+  assert (matches "?.txt" "a.txt")
+  assert (!matches "?.txt" "ab.txt")
+  assert (!matches "a?b" "a/b")
+
+#[test]
+def globstar_spans_components()
+  assert (matches "**/*.png" "logo.png")
+  assert (matches "src/**/mod.rs" "src/mod.rs")
+  assert (matches "src/**/mod.rs" "src/fs/path/mod.rs")
+  assert (matches "src/**" "src")
+  assert (!matches "src/**" "test/src")
+
+#[test]
+def wildcards_match_a_leading_dot()
+  assert (matches "*" ".hidden")
+  assert (matches "**/*.toml" ".cargo/config.toml")
+  assert (matches "?gitignore" ".gitignore")
+
+#[test]
+def classes()
+  assert (matches "[abc].txt" "b.txt")
+  assert (!matches "[abc].txt" "d.txt")
+  assert (matches "[a-c][0-9]" "b7")
+  assert (matches "[!abc].txt" "d.txt")
+  assert (!matches "[!abc].txt" "a.txt")
+
+#[test]
+def braces()
+  assert (matches "*.{png,jpg}" "logo.jpg")
+  assert (!matches "*.{png,jpg}" "logo.gif")
+  assert (matches "{src,test/unit}/*.rs" "test/unit/a.rs")
+  assert (!matches "{src,test/unit}/*.rs" "test/a.rs")
+
+#[test]
+def escapes()
+  assert (matches r"\*.txt" "*.txt")
+  assert (!matches r"\*.txt" "a.txt")
+  assert (matches r"a\{b" "a{b")
+
+#[test]
+def rooted_patterns()
+  assert (matches "/etc/*" "/etc/hosts")
+  assert (!matches "/etc/*" "etc/hosts")
+  assert (!matches "etc/*" "/etc/hosts")
+  # A leading `**` spans the root
+  assert (matches "**" "/etc/hosts")
+  assert (matches "**/hosts" "/etc/hosts")
+  assert (!matches "*/hosts" "/etc/hosts")
+
+#[test]
 def invalid_patterns()
   assert_throws $ValueError do
     Glob "["
 
   assert_throws $ValueError do
     matches "[" "foo"
+
+  assert_throws $ValueError do
+    Glob ""
+
+  assert_throws $ValueError do
+    Glob "a**"
 
 #[test]
 def type_errors()

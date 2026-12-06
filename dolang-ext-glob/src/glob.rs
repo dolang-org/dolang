@@ -1,5 +1,3 @@
-use std::str::FromStr;
-
 use dolang::runtime::value::fmt::Format;
 
 use dolang::runtime::object::fmt;
@@ -12,7 +10,7 @@ use dolang::runtime::{
     vm::Register,
     with_instance,
 };
-use wax::{Glob as WaxGlob, Program as _};
+use dolang_vfs::glob::{Glob as Compiled, Options};
 
 use crate::global::Global;
 
@@ -77,7 +75,9 @@ impl<'v, 'a> PatternArg<'v, 'a> {
 pub(crate) struct Glob;
 
 pub(crate) struct GlobAnnex {
-    glob: WaxGlob<'static>,
+    glob: Compiled,
+    /// The text `glob` was compiled from.
+    pattern: String,
 }
 
 impl<'v> Object<'v> for Glob {
@@ -99,7 +99,7 @@ impl<'v> Object<'v> for Glob {
             _ => return Err(Error::type_error(strand, "pattern: expected `Str`")),
         };
         let glob = compile(&pattern, strand)?;
-        this.create_with_annex(strand, Glob, GlobAnnex { glob }, out);
+        this.create_with_annex(strand, Glob, GlobAnnex { glob, pattern }, out);
         Ok(())
     }
 
@@ -122,10 +122,13 @@ impl<'v> Object<'v> for Glob {
         strand: &'a mut Strand<'v, 's>,
         w: &mut dyn Format<'v>,
     ) -> Result<'v, 's, ()> {
-        fmt!(strand, w, "{}", this.annex().glob)
+        fmt!(strand, w, "{}", this.annex().pattern)
     }
 }
 
-fn compile<'v, 's>(pattern: &str, strand: &mut Strand<'v, 's>) -> Result<'v, 's, WaxGlob<'static>> {
-    WaxGlob::from_str(pattern).map_err(|e| Error::value(strand, e.to_string()))
+/// Compiles a pattern for matching strings, which needn't be file names, so
+/// wildcards match a leading `.`.
+fn compile<'v, 's>(pattern: &str, strand: &mut Strand<'v, 's>) -> Result<'v, 's, Compiled> {
+    Compiled::new(&[pattern], Options { hidden: true })
+        .map_err(|e| Error::value(strand, e.to_string()))
 }

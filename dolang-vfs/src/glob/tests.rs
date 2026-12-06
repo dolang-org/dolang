@@ -88,7 +88,7 @@ fn class() {
 
 #[test]
 fn globstar() {
-    check("**", &["", "a", "a/b/c"], &["/a"]);
+    check("**", &["", "a", "a/b/c"], &[]);
     check("**/c", &["c", "a/c", "a/b/c"], &["a", "c/a"]);
     check("a/**", &["a", "a/b", "a/b/c"], &["b", "b/a"]);
     check("a/**/c", &["a/c", "a/b/c", "a/b/b/c"], &["a", "a/b", "c"]);
@@ -110,6 +110,11 @@ fn rooted() {
     check("/a/*", &["/a/b"], &["a/b", "/a"]);
     check("/", &["/"], &["", "/a", "a"]);
     check("/**", &["/", "/a/b"], &["a"]);
+    // A leading `**` spans the root of a path
+    check("**", &["/", "/a/b", "a"], &[]);
+    check("**/b", &["/b", "/a/b", "a/b"], &["/a"]);
+    check("{**/a,b}", &["/a", "/x/a", "b"], &["/b"]);
+    check("*/**", &["a/b"], &["/a/b", "/a"]);
     assert!(glob(&["/a"]).is_rooted());
     assert!(!glob(&["a"]).is_rooted());
     assert!(glob(&["{/a,/b/c}"]).is_rooted());

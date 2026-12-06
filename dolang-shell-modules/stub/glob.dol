@@ -2,6 +2,24 @@
 #
 # This module does not walk the filesystem and does not overlap with the
 # traversal APIs in `fs`.
+#
+# ## Pattern syntax
+#
+# - `*` — Any run of characters within a component
+# - `?` — Any one character within a component
+# - `[abc]`, `[a-z]`, `[!abc]` — One character in, or not in, the set
+# - `**` — Any number of whole components, including none; it must be a
+#   whole component itself
+# - `{a,b}` — Any one of the alternatives, which can contain `/`
+# - `\x` — The character `x` itself
+#
+# `/` separates the components of a pattern and of the string it is matched
+# against, whatever the platform. A pattern that starts with `/` matches only
+# a string that does. Any other pattern matches only a string that doesn't,
+# unless it starts with `**`, which spans a leading `/` too.
+#
+# The syntax is that of [`fs.glob`](fs.glob), but the strings matched needn't
+# be file names, so wildcards match a leading `.` here.
 
 @check strict
 

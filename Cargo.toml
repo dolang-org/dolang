@@ -482,11 +482,6 @@ version = "2"
 version = "1"
 
 
-[workspace.dependencies.wax]
-version = "0.7"
-default-features = false
-
-
 [workspace.dependencies.windows-sys]
 version = "0.61"
 

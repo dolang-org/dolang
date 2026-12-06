@@ -400,14 +400,23 @@ impl Glob {
     }
 
     /// Whether a path, with `/` between its components, matches. A rooted
-    /// pattern matches only a path that starts with `/`, and a relative
-    /// pattern only one that doesn't. Empty components are ignored.
+    /// pattern matches only a path that starts with `/`. A relative pattern
+    /// matches one that doesn't, and where it starts with `**`, which spans
+    /// the root as it does any component, one that does. Empty components
+    /// are ignored.
     pub fn is_match(&self, path: &str) -> bool {
         let relative = path.strip_prefix('/');
-        if relative.is_some() != self.rooted {
+        let mut at = self.start();
+        if relative.is_some() && !self.rooted {
+            // Only what a leading `**` reaches lies past the root
+            let mut spanned = Positions::empty(self.nodes.len());
+            for node in at.iter().filter(|node| self.nodes[*node].looped) {
+                self.enter(&mut spanned, node);
+            }
+            at = spanned;
+        } else if relative.is_none() && self.rooted {
             return false;
         }
-        let mut at = self.start();
         let mut matched = self.matches_root(&at);
         for name in relative.unwrap_or(path).split('/') {
             if name.is_empty() {
