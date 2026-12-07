@@ -26,3 +26,24 @@ pub def arrays()
 #    |
 #    = note: `(std.Int) -> std.Int`: expected `std.Int`, found `std.Array[:C:]`
 #    = note: `(std.Iterable[:A: | :B:]) -> std.Str`: expected `std.Iterable[:A: | :B:]`, found `std.Array[:C:]`
+
+# So does a dict literal, whose class alone rules out an overload that the
+# number of arguments doesn't
+
+@def k x@Int -> Int
+@def k d@Dict[{respond: Value, **}] -> Str
+def k _x @ (Int | Dict[{respond: Value, **}]) -> (Int | Str)
+  ...
+
+@def seven ...items @ Dict[{respond: Value, **}] -> Int
+@def seven ...args @ {*Dict[{respond: Value, **}], Int} -> Str
+def seven ..._args -> (Int | Str)
+  ...
+
+pub def dicts()
+  let _ = k {respond: 1}
+  #   ^: flow std.Str
+  let _ = seven {respond: 1}
+  #   ^: flow std.Int
+  let _ = seven {respond: 1} 2
+  #   ^: flow std.Str

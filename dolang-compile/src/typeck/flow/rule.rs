@@ -2787,8 +2787,7 @@ impl<'a> Flow<'a, '_> {
         let spread = self.designated(Designated::Spread);
         while !rule.held.is_empty() {
             let held = std::mem::take(&mut rule.held);
-            let raisable: Vec<Term> = held.iter().map(|held| held.term).collect();
-            let least = self.least_expectations(rule, &raisable);
+            let least = self.least_expectations(rule, &held);
             for (held, least) in held.into_iter().zip(least) {
                 let expected = self.held_expectation(rule, held.term, least);
                 if let Prepared::Fmt(preview, _) = *held.prepared {
@@ -2883,17 +2882,26 @@ impl<'a> Flow<'a, '_> {
     /// change it. They're found once for the level, before any is released, and
     /// only what the arguments held back reach is defaulted (see
     /// [`Solver::reached`]): the rest, as what an argument released before them
-    /// left unsolved, gives them nothing.
+    /// left unsolved, gives them nothing. A collection held back is already
+    /// known to be of its class, which can rule out overloads of a call it's
+    /// passed to, as `Int` is ruled out for a dict.
     fn least_expectations(
         &self,
         rule: &mut Rule<'_, '_, '_>,
-        held: &[Term],
+        held: &[Held<'_>],
     ) -> Vec<Option<TypeId>> {
+        let held: Vec<(Term, Option<&PreparedCollection>)> = held
+            .iter()
+            .map(|held| match held.prepared {
+                Prepared::Collection(collection) => (held.term, Some(collection)),
+                _ => (held.term, None),
+            })
+            .collect();
         let below = |actual, expected| self.below(actual, expected);
         let solver = &*rule.solver;
         let wanted: Vec<bool> = held
             .iter()
-            .map(|&term| {
+            .map(|&(term, _)| {
                 let open = expectation(solver, term, below, false);
                 !open.is_some_and(|expected| solver.reify(expected).is_ok())
             })
@@ -2908,15 +2916,48 @@ impl<'a> Flow<'a, '_> {
         );
         let gas = Gas::default();
         let mut fork = rule.solver.fork(&gas);
+        let terms: Vec<Term> = held.iter().map(|&(term, _)| term).collect();
         let raised = fork
-            .raised(held)
+            .raised(&terms)
             .unwrap_or_else(|_| fork.unresolved().collect());
-        let reached = fork.reached(held).ok();
+        let reached = fork.reached(&terms).ok();
+        // Its class's own variables are neither raised nor reached, so they're
+        // left open
+        for &(term, collection) in &held {
+            let Some(PreparedCollection {
+                kind,
+                class: Some(class),
+                ..
+            }) = collection
+            else {
+                continue;
+            };
+            let argument = match kind {
+                Collection::Array => fork.infer(),
+                Collection::Tuple => fork.infer_kind(Kind::Schema, Rest::Positional),
+                Collection::Dict | Collection::Record | Collection::Pack => {
+                    fork.infer_kind(Kind::Schema, Rest::All)
+                }
+            };
+            let kind = match kind {
+                Collection::Array => Kind::Type,
+                _ => Kind::Schema,
+            };
+            let mut holes = Holes {
+                db: self.db,
+                group: Vec::new(),
+            };
+            let hole = holes.hole(argument, kind);
+            let ty = holes.apply(*class, vec![hole]);
+            let environment = fork.environment(fork.empty_environment(), holes.group);
+            let shape = fork.view(ty, environment);
+            fork.constrain(shape, term, Provenance::default());
+        }
         let reached = |id| reached.as_ref().is_none_or(|reached| reached.contains(&id));
         default_where(&mut fork, |id| reached(id) && !raised.contains(&id), None);
         held.iter()
             .zip(wanted)
-            .map(|(&term, wanted)| {
+            .map(|(&(term, _), wanted)| {
                 let expected = wanted.then(|| expectation(&fork, term, below, false))??;
                 fork.reify(expected).ok()
             })
