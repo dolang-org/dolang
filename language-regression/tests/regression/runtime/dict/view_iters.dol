@@ -1,0 +1,14 @@
+import regression2:
+  - key_view
+
+# A dict view's keys and the values of one key are iterators.
+let view = key_view().view
+let keys = view.keys()
+assert (type keys std.Iter)
+assert_eq [...keys] [:name:, "HOME"]
+assert_eq [...keys] []
+
+let home = view.values "HOME"
+assert (type home std.Iter)
+assert_eq [...home] ["/home"]
+assert_eq [...view.values "missing"] []

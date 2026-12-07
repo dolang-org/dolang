@@ -1,4 +1,7 @@
-use std::{collections::VecDeque, ops::ControlFlow};
+use std::{
+    collections::VecDeque,
+    ops::{ControlFlow, Range},
+};
 
 use bitvec::bitbox;
 
@@ -84,17 +87,36 @@ fn find_key<'v>(
     find_symbol(symbols, key.as_sym(strand)?)
 }
 
-/// Stores an iterator over the pairs of `fields` into `out`.
-fn create_pairs<'v>(strand: &mut Strand<'v, '_>, fields: &FieldProxy<'v>, out: Slot<'v, '_>) {
-    let embryo = strand.builtin_types().field_pairs.embryo(strand);
+/// What a [`FieldIter`] yields for each member.
+#[derive(Clone, Copy)]
+enum Yields {
+    Keys,
+    Values,
+    Pairs,
+}
+
+/// Stores an iterator over the members of `fields` in `range` into `out`.
+fn create_iter<'v>(
+    strand: &mut Strand<'v, '_>,
+    fields: &FieldProxy<'v>,
+    range: Range<usize>,
+    yields: Yields,
+    out: Slot<'v, '_>,
+) {
+    let embryo = strand.builtin_types().field_iter.embryo(strand);
     // SAFETY: the symbols and the receiver move straight into the allocated iterator
-    let symbols = fields.symbols.iter().map(|s| unsafe { s.dup() }).collect();
+    let symbols = fields
+        .symbols
+        .range(range)
+        .map(|s| unsafe { s.dup() })
+        .collect();
     let receiver = unsafe { fields.receiver.dup() };
     embryo.finish(
         strand,
-        FieldPairs {
+        FieldIter {
             fields: FieldProxy::new(receiver, symbols),
             index: 0,
+            yields,
         },
         out,
     );
@@ -207,11 +229,7 @@ impl<'v> Protocol<'v> for FieldProxy<'v> {
             sym::KEYS => {
                 unpack!(strand, args =>);
                 let fields = this.borrow(strand)?;
-                strand.new_array(&mut out);
-                let array = out.as_array(strand).unwrap();
-                for symbol in &fields.symbols {
-                    array.push(strand, symbol)?;
-                }
+                create_iter(strand, &fields, 0..fields.symbols.len(), Yields::Keys, out);
                 Ok(())
             }
             sym::VALUES => {
@@ -224,20 +242,13 @@ impl<'v> Protocol<'v> for FieldProxy<'v> {
                     },
                     None => 0..fields.symbols.len(),
                 };
-                strand.new_array(&mut out);
-                let array = out.as_array(strand).unwrap();
-                with_slots!(strand, |mut value| {
-                    for symbol in fields.symbols.range(range) {
-                        resolve(strand, &fields.receiver, symbol, Slot::reborrow(&mut value))?;
-                        array.push(strand, &value)?;
-                    }
-                    Ok(())
-                })
+                create_iter(strand, &fields, range, Yields::Values, out);
+                Ok(())
             }
             sym::PAIRS => {
                 unpack!(strand, args =>);
                 let fields = this.borrow(strand)?;
-                create_pairs(strand, &fields, out);
+                create_iter(strand, &fields, 0..fields.symbols.len(), Yields::Pairs, out);
                 Ok(())
             }
             _ => super::iter::iterable_mcall(strand, &this, method, args, out).await,
@@ -278,7 +289,7 @@ impl<'v> Protocol<'v> for FieldProxy<'v> {
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
         let fields = this.borrow(strand)?;
-        create_pairs(strand, &fields, out);
+        create_iter(strand, &fields, 0..fields.symbols.len(), Yields::Pairs, out);
         Ok(())
     }
 
@@ -429,12 +440,15 @@ pub(crate) fn create<'v, 's>(
     })
 }
 
-pub(crate) struct FieldPairs<'v> {
+/// An iterator over a [`fields`](std.fields) proxy's members, resolving each value as
+/// it advances.
+pub(crate) struct FieldIter<'v> {
     fields: FieldProxy<'v>,
     index: usize,
+    yields: Yields,
 }
 
-unsafe impl<'v> Collect for FieldPairs<'v> {
+unsafe impl<'v> Collect for FieldIter<'v> {
     const CYCLIC: bool = true;
     type Annex = ();
 
@@ -447,9 +461,9 @@ unsafe impl<'v> Collect for FieldPairs<'v> {
     }
 }
 
-impl<'v> Protocol<'v> for FieldPairs<'v> {
+impl<'v> Protocol<'v> for FieldIter<'v> {
     const MODULE: &'v str = "std";
-    const NAME: &'v str = "FieldPairs";
+    const NAME: &'v str = "FieldIter";
 
     fn op_get<'a, 's>(
         this: Recv<'v, 'a, Self>,
@@ -505,12 +519,19 @@ impl<'v> Protocol<'v> for FieldPairs<'v> {
         let Some(symbol) = iter.fields.symbols.get(iter.index) else {
             return Ok(false);
         };
-        let receiver = &iter.fields.receiver;
-        with_slots!(strand, |mut value| {
-            resolve(strand, receiver, symbol, Slot::reborrow(&mut value))?;
-            tuple::create_pair(strand, symbol, &value, out);
-            Ok(())
-        })?;
+        if let Yields::Keys = iter.yields {
+            strand.store(out, symbol);
+        } else {
+            let receiver = &iter.fields.receiver;
+            with_slots!(strand, |mut value| {
+                resolve(strand, receiver, symbol, Slot::reborrow(&mut value))?;
+                match iter.yields {
+                    Yields::Pairs => tuple::create_pair(strand, symbol, &value, out),
+                    _ => strand.store(out, &value),
+                }
+                Ok(())
+            })?;
+        }
         iter.index += 1;
         Ok(true)
     }

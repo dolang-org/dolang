@@ -47,6 +47,24 @@ assert_eq [...view.values()] [for k = keys => view[k]]
 assert_eq [...view.pairs()] [for k = keys => (k, view[k])]
 assert_eq [...view.values :y:] ["a"]
 assert_eq [...view.values :missing:] []
+assert (type (view.keys()) std.Iter)
+assert (type (view.values()) std.Iter)
+assert (type (view.values :y:) std.Iter)
+
+# Values are read as iteration reaches them.
+class Counted
+  pub field reads = 0
+
+  #[getter]
+  pub def tick self
+    self.reads = (self.reads + 1)
+    self.reads
+
+let counted = Counted()
+let ticks = fields(counted).values :tick:
+assert_eq $counted.reads 0
+assert_eq [...ticks] [1]
+assert_eq $counted.reads 1
 
 # A rest reads the members left over.
 let x: _ ...rest = view
