@@ -242,6 +242,45 @@ pub def trailing c @ Bool
     fail "no"
   fail "end"
 
+# An assignment through a special method that never returns is that call
+pub class Frozen
+  def (set) _self _name@Value _value@Value -> std.Never
+    throw "frozen"
+
+  def (assign) _self _key@Value _value@Value -> std.Never
+    throw "frozen"
+
+pub def set_last f @ Frozen
+  f.x = 1
+
+pub def assign_last f @ Frozen
+  f[0] = 1
+
+pub def set_in_block f @ Frozen
+  log 1 do f.x = 1
+
+pub def set_then f @ Frozen
+  f.x = 1
+  log 1 2
+  # warning: unreachable code
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   f.x = 1
+  #    |   ------- any code after this call is unreachable
+  # LL |   log 1 2
+  #    |   ^^^^^^^
+
+pub def assign_then f @ Frozen
+  f[0] = 1
+  log 1 2
+  # warning: unreachable code
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   f[0] = 1
+  #    |   -------- any code after this call is unreachable
+  # LL |   log 1 2
+  #    |   ^^^^^^^
+
 # A call nested in a statement makes the rest of it unreachable
 pub def assigned()
   let x = 1
