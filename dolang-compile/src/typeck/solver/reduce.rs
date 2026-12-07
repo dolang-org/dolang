@@ -665,7 +665,8 @@ impl Solver<'_> {
     /// of `obligation`. Testing closed alternatives must never add bounds to
     /// this solver.
     ///
-    /// A literal, class or top is outside a union if every member excludes it.
+    /// A literal, class or top is outside a union if every member excludes it,
+    /// and so is a rigid without a bound, which may be top.
     /// For a class with infinitely many literals, a finite set of literals
     /// cannot cover it either, nor a protocol, which any class may implement.
     /// A class reaching several generic members may be
@@ -692,8 +693,11 @@ impl Solver<'_> {
             if matches!(self.db.ty(view.ty), Type::Function(_) | Type::Quantified { .. }));
         let protocol = matches!(&head, Ok(Head::Nominal(nominal))
             if self.db.declaration(nominal.declaration).source.kind == DeclKind::Protocol);
-        // No members but top and the dynamic type cover top
-        let top = actual == self.db.top();
+        // No members but top and the dynamic type cover top, nor a rigid
+        // without a bound, which may be top
+        let top = actual == self.db.top()
+            || (self.rigid(actual)?.is_some()
+                && self.abstract_bounds(Abstract::Rigid(actual)).is_empty());
         let mut outside = function || top || protocol || self.class_like(actual)?;
         // A literal's, function's or top's rejections are final
         let fixed = function || top || self.db.literal(actual).is_some();
