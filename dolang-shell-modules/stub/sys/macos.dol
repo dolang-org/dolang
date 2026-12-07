@@ -7,11 +7,22 @@ import sys.unix
 # [`sys.unix.Errno`](sys.unix.Errno) originating from macOS.
 pub class Errno: sys.unix.Errno
   # Creates a macOS error number.
-  #
-  # Known codes are available as class fields such as `Errno.ENOENT`.
   pub def (init)
     self
     # Raw error number.
     value @ Int
   do
+    ...
+
+  # Looks up a known code by name, as in `Errno[:ENOENT:]`.
+  #
+  # ## Errors
+  #
+  # Raises [`IndexError`](std.IndexError) if the name is not a known code.
+  #[class]
+  pub def (index)
+    self
+    # Symbolic name of the code.
+    name @ Sym
+  do -> Errno
     ...

@@ -10,6 +10,7 @@ import fs.unix fs.windows sys sys.freebsd sys.linux sys.macos sys.unix sys.windo
   std:
     - DataError
     - FieldError
+    - IndexError
     - TypeError
     - ValueError
   sys:
@@ -75,29 +76,32 @@ def sys_reports_basic_information()
   assert (cpu.logical_count >= 1)
 
 #[test]
-def platform_error_codes_are_lazy_fields_and_constructible()
-  let linux = sys.linux.Errno.EAGAIN
+def platform_error_codes_are_indexable_and_constructible()
+  let linux = sys.linux.Errno[:EAGAIN:]
   assert_type $sys.linux.Errno $linux
   assert_type $ErrorCode $linux
   assert_eq $linux.value 11
   assert_eq (str linux) EAGAIN
   assert_eq $(sys.linux.Errno(11)).value $linux.value
-  assert_eq $sys.linux.Errno.EWOULDBLOCK.value $linux.value
+  assert_eq $sys.linux.Errno[:EWOULDBLOCK:].value $linux.value
 
-  let freebsd = sys.freebsd.Errno.EAGAIN
+  let freebsd = sys.freebsd.Errno[:EAGAIN:]
   assert_type $sys.freebsd.Errno $freebsd
   assert_eq $freebsd.value 35
 
-  let macos = sys.macos.Errno.EAGAIN
+  let macos = sys.macos.Errno[:EAGAIN:]
   assert_type $sys.macos.Errno $macos
   assert_eq $macos.value 35
 
-  let windows = sys.windows.WinError.ERROR_FILE_NOT_FOUND
+  let windows = sys.windows.WinError[:ERROR_FILE_NOT_FOUND:]
   assert_type $sys.windows.WinError $windows
   assert_eq $windows.value 2
   assert_eq $(sys.windows.WinError(2)).value $windows.value
 
-  assert_throws $FieldError do sys.linux.Errno.NOT_A_REAL_ERRNO
+  assert_throws $IndexError do sys.linux.Errno[:NOT_A_REAL_ERRNO:]
+  assert_throws $TypeError do sys.linux.Errno[("EAGAIN" @ std.Unknown)]
+  let abstract = (sys.unix.Errno @ std.Unknown)
+  assert_throws $TypeError do abstract[:EAGAIN:]
   assert_throws $TypeError do sys.ErrorCode 1
   assert_throws $TypeError do sys.unix.Errno 1
   assert_throws $ValueError do sys.windows.WinError -1
@@ -109,10 +113,10 @@ def system_errors_are_constructible_and_subclassable()
   assert_eq (str plain) synthetic
   assert_eq $plain.code nil
 
-  let missing = NotFoundError "library lookup failed" code: $sys.linux.Errno.ENOENT
+  let missing = NotFoundError "library lookup failed" code: $sys.linux.Errno[:ENOENT:]
   assert_type $NotFoundError $missing
   assert_type $Error $missing
-  assert_eq $missing.code.value $sys.linux.Errno.ENOENT.value
+  assert_eq $missing.code.value $sys.linux.Errno[:ENOENT:].value
   assert_eq (str missing) "library lookup failed (ENOENT)"
 
   let invalid = InvalidInputError "invalid argument"
@@ -164,10 +168,10 @@ def system_errors_are_constructible_and_subclassable()
     assert_type $error_type $error
     assert_type $Error $error
 
-  let custom = LibraryError "library failed" $sys.windows.WinError.ERROR_ACCESS_DENIED
+  let custom = LibraryError "library failed" $sys.windows.WinError[:ERROR_ACCESS_DENIED:]
   assert_type $LibraryError $custom
   assert_type $Error $custom
-  assert_eq $custom.code.value $sys.windows.WinError.ERROR_ACCESS_DENIED.value
+  assert_eq $custom.code.value $sys.windows.WinError[:ERROR_ACCESS_DENIED:].value
   assert_eq (str custom) "library failed (ERROR_ACCESS_DENIED)"
   assert_throws $LibraryError do
     throw custom
@@ -179,7 +183,7 @@ def system_errors_carry_paths()
 
   let unix = fs.unix.Path /src
   let windows = fs.windows.Path r"C:\dst"
-  let both = NotFoundError "copy failed" code: $sys.linux.Errno.ENOENT paths: (unix, windows)
+  let both = NotFoundError "copy failed" code: $sys.linux.Errno[:ENOENT:] paths: (unix, windows)
   let src dst = both.paths
   assert_type $fs.unix.Path $src
   assert_type $fs.windows.Path $dst
