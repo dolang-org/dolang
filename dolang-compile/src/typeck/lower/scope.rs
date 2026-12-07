@@ -367,6 +367,20 @@ impl<'u> Scope<'_, '_, 'u> {
         }
     }
 
+    /// Whether an annotation writes a name that brings in `Unknown`
+    pub(super) fn dynamic(&self, annot: &ast::Annot) -> bool {
+        use crate::ast::visit::Node;
+
+        let lower = self.lower;
+        lower
+            .sites
+            .get(&lower.locate(annot.ty.span()))
+            .is_some_and(|&site| {
+                let site = lower.tables.site(site);
+                lower.tables.written_unknown(&site.ty).is_some()
+            })
+    }
+
     /// An annotation's type, with its group's binders as the rigids its body is
     /// checked under
     pub(super) fn annotation(&self, annot: &ast::Annot) -> Option<TypeId> {

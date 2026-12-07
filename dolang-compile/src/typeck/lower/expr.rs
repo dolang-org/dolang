@@ -79,6 +79,7 @@ impl<'u> Scope<'_, '_, 'u> {
                     .annotation(annot)
                     .unwrap_or_else(|| self.lower.db.unknown()),
                 checked: *checked,
+                dynamic: self.dynamic(annot),
             },
             ast::Expr::Ident(ident) => match self.ident(ident) {
                 kind @ ExprKind::Var(_) => return self.spill(expr(kind, self.locate(span))),

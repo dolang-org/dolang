@@ -420,7 +420,7 @@ impl Visit for Site {
         match &mut self.role {
             Role::Bound(binder) | Role::Default(binder) => binder.visit(ids),
             Role::Alias(decl) | Role::CaseBody(decl) | Role::CaseResult(decl) => decl.visit(ids),
-            Role::Type | Role::Rest | Role::Pattern => {}
+            Role::Type | Role::Cast | Role::Rest | Role::Pattern => {}
         }
         self.ambient.visit(ids);
         self.owner.visit(ids);

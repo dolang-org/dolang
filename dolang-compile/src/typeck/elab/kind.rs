@@ -303,7 +303,7 @@ impl<'t> Check<'_, 't, '_> {
     fn site(&mut self, site: &'t Site) {
         self.unit = site.unit;
         match site.role {
-            Role::Type => self.check(&site.ty, Some(Kind::Type)),
+            Role::Type | Role::Cast => self.check(&site.ty, Some(Kind::Type)),
             // A case's result is checked to apply its family, which is a schema
             Role::Rest | Role::Alias(_) | Role::CaseResult(_) => self.check(&site.ty, None),
             Role::CaseBody(_) => self.check(&site.ty, Some(Kind::Schema)),

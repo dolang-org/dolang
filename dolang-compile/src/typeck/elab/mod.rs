@@ -31,7 +31,7 @@ use std::{
 };
 
 use bitvec::boxed::BitBox;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::report::{Annotation, Report};
 use super::settings::Settings;
@@ -47,7 +47,7 @@ use crate::{
 };
 use surface::{
     Alias, Binder, BinderKind, Class, Closure, Def, Family, Interned, LinkId, Method, ModuleId,
-    Name, ParamKind, Quantifier, Signature, SiteId, StrId, TypeExpr,
+    Name, ParamKind, Quantifier, Ref, Signature, SiteId, StrId, TypeExpr,
 };
 
 pub(crate) use super::report::{Diag, UnitDiag};
@@ -491,6 +491,41 @@ impl<'u> Tables<'u> {
             .map(|(&decl, _)| decl)
     }
 
+    /// The first name written in a type that brings in the dynamic type: `std.Unknown`,
+    /// or a transparent alias that writes it within its body
+    pub(crate) fn written_unknown(&self, ty: &TypeExpr) -> Option<Span> {
+        let mut found = None;
+        ty.names(&mut |name| {
+            if found.is_none() && self.names_unknown(name, &mut FxHashSet::default()) {
+                found = Some(name.span);
+            }
+        });
+        found
+    }
+
+    /// Whether a name brings in the dynamic type, looking through the aliases
+    /// not in `seen`
+    fn names_unknown(&self, name: &Ref, seen: &mut FxHashSet<DeclId>) -> bool {
+        let Some(&Referent::Decl(decl)) = self.linked(name.link) else {
+            return false;
+        };
+        if self.designated.get(&decl) == Some(&Designated::Unknown) {
+            return true;
+        }
+        match &self.decl(decl).node {
+            DeclNode::Alias(Alias {
+                body: Some(body), ..
+            }) if seen.insert(decl) => {
+                let mut found = false;
+                self.site(*body)
+                    .ty
+                    .names(&mut |name| found = found || self.names_unknown(name, seen));
+                found
+            }
+            _ => false,
+        }
+    }
+
     /// Signature `sig` of a method declaration
     pub(crate) fn method(&self, decl: DeclId, sig: usize) -> &Method {
         match &self.decl(decl).node {
@@ -669,7 +704,7 @@ impl Site {
         match self.role {
             Role::Bound(binder) | Role::Default(binder) => Some((binder.decl, binder.sig)),
             Role::Alias(decl) | Role::CaseBody(decl) | Role::CaseResult(decl) => Some((decl, 0)),
-            Role::Type | Role::Rest | Role::Pattern => self.owner,
+            Role::Type | Role::Cast | Role::Rest | Role::Pattern => self.owner,
         }
     }
 }
@@ -678,6 +713,8 @@ impl Site {
 pub(crate) enum Role {
     /// The annotation of a binding, or a return type or ambient channel: a type
     Type,
+    /// The type of a checked cast
+    Cast,
     /// The annotation of a rest binding: a type for each item, or a schema for the
     /// whole pack
     Rest,
@@ -1783,6 +1820,24 @@ impl Report for KeyedPatternPacks {
 struct QuantifiedArgument(Span);
 
 /// A `Repeat` written with a negative count
+/// A checked cast whose type brings in the dynamic type, which any value fits, so
+/// only an unchecked cast can assert it
+struct DynamicCast(Span);
+
+impl Report for DynamicCast {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "a checked cast can't bring in `Unknown`; use `!@`")
+    }
+
+    fn span(&self) -> Span {
+        self.0
+    }
+}
+
 struct NegativeCount(Span);
 
 impl Report for NegativeCount {

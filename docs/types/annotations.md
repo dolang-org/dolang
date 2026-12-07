@@ -112,7 +112,17 @@ let dir = (path.parent !@ Path)
 ```
 
 The checker warns about a `!@` cast whose value it can show fits the type, since
-`@` would do. That includes a value whose type is unknown.
+`@` would do. A value whose type is unknown fits every type, so it shows
+nothing, and no warning follows.
+
+Only `!@` can bring in [`Unknown`](std.Unknown): a `@` cast whose type writes
+`Unknown`, even within another type or through an alias, is an error, since
+every value would pass its check.
+
+```
+let anything = (value !@ std.Unknown)
+let items = (values !@ Array[std.Unknown])
+```
 
 Casts, like all type checker annotations, have no effect at runtime.
 

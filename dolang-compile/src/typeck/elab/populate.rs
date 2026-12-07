@@ -128,7 +128,7 @@ pub(crate) fn populate(db: &mut Database, tables: &mut Tables<'_>, diags: &mut V
     for (id, site) in tables.sites() {
         let scope = populate.scope(site.group(), site.unit);
         let ty = match site.role {
-            Role::Type => populate.site(scope, id, Kind::Type, 0),
+            Role::Type | Role::Cast => populate.site(scope, id, Kind::Type, 0),
             Role::Rest => {
                 let kind = tables.kind_of(&site.ty).unwrap_or(Kind::Type);
                 populate.site(scope, id, kind, 0)
