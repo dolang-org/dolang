@@ -86,7 +86,15 @@ impl Flow<'_, '_> {
                 ref value,
                 ty,
                 checked,
-            } => self.cast(at, state, operands, value, ty, checked),
+                dynamic,
+            } => {
+                // An unchecked cast warns where the check would pass, unless
+                // what it asserts is dynamic, which no check can show
+                if !checked && !dynamic {
+                    self.assertion(at, state, operands, value, ty);
+                }
+                self.cast(at, state, operands, value, ty, checked)
+            }
             &ExprKind::Class(decl) => class_object(self.db, decl),
             &ExprKind::Settled(decl) => self.settled_decl(decl).unwrap_or(unknown),
             ExprKind::Import { module, item } => self.import(*module, *item, expr.span),
@@ -132,9 +140,26 @@ impl Flow<'_, '_> {
         ty
     }
 
+    /// When reporting, warn of an unchecked cast whose check would pass
+    fn assertion(
+        &mut self,
+        at: At,
+        state: &State,
+        operands: &VecDeque<TypeId>,
+        value: &Expr,
+        ty: TypeId,
+    ) {
+        let span = value.span;
+        if self.observing() && span != INVALID_SPAN && self.trial(at, state, operands, value, ty) {
+            self.problem(Problem::Assertion {
+                span,
+                ty: self.subject(ty),
+            });
+        }
+    }
+
     /// A cast's type, unless its value never arrives. A checked cast gives its value
-    /// the type as an expectation, and reports a value that doesn't fit it. When
-    /// reporting, an unchecked cast first tries the check, and warns if it passes.
+    /// the type as an expectation, and reports a value that doesn't fit it.
     fn cast(
         &mut self,
         at: At,
@@ -145,16 +170,6 @@ impl Flow<'_, '_> {
         checked: bool,
     ) -> TypeId {
         let span = value.span;
-        if !checked
-            && self.observing()
-            && span != INVALID_SPAN
-            && self.trial(at, state, operands, value, ty)
-        {
-            self.problem(Problem::Assertion {
-                span,
-                ty: self.subject(ty),
-            });
-        }
         let found = match checked {
             true => self.expect(at, state, operands, value, Some(ty)),
             false => self.eval(at, state, operands, value),
@@ -174,7 +189,9 @@ impl Flow<'_, '_> {
     }
 
     /// Whether a value can be shown to fit a type it's expected of, on copies of
-    /// its operands and state, leaving nothing the trial reports or records
+    /// its operands and state, leaving nothing the trial reports or records. An
+    /// unknown value fits any type, which says nothing of whether better
+    /// information would show it to fit.
     fn trial(
         &mut self,
         at: At,
@@ -186,7 +203,7 @@ impl Flow<'_, '_> {
         let (mark, diverged) = (self.results.as_ref().map(Results::mark), self.diverged);
         let mut operands = operands.iter().take(super::holes(value)).copied().collect();
         let found = self.expect(at, &mut state.clone(), &mut operands, value, Some(ty));
-        let fits = found != self.db.bottom() && self.below(found, ty);
+        let fits = found != self.db.bottom() && found != self.db.unknown() && self.below(found, ty);
         if let (Some(results), Some(mark)) = (&mut self.results, mark) {
             results.rewind(mark);
         }

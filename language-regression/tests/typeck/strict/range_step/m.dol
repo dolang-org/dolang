@@ -31,24 +31,18 @@ pub def floats()
   nil
 
 pub def symbols()
-  Range :a: :b:
+  let _ = Range :a: :b:
 # error: `:a:` does not fit this parameter
 #   --> m.dol:LL:LL
 #    |
-# LL |   Range :a: :b:
-#    |         ^^^
+# LL |   let _ = Range :a: :b:
+#    |                 ^^^
 # error: `:b:` does not fit this parameter
 #   --> m.dol:LL:LL
 #    |
-# LL |   Range :a: :b:
-#    |             ^^^
-# error: the checker can't verify this
-#   --> m.dol:LL:LL
-#    |
-# LL |   Range :a: :b:
-#    |   ^^^^^^^^^^^^^
-#    |
-#    = note: it doesn't handle a type nothing determines
+# LL |   let _ = Range :a: :b:
+#    |                     ^^^
+  nil
 
 pub def contains() -> Bool
   (Range 0 10 2).contains 4

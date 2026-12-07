@@ -268,3 +268,9 @@ pub def xml_document() -> xml.Element
   children.push "\n"
   let parsed @ xml.Document = xml.decode(xml.encode(document))
   parsed.root
+
+# A native class object indexes through its class's own `(index)`, and compares
+# through `Type`'s `(eq)`
+pub def month() -> time.Month
+  let _ = (time.Month == time.Weekday)
+  time.Month[1]

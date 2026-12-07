@@ -1,0 +1,26 @@
+# A `do` block expected of a type that isn't a function doesn't fit it, though
+# nothing determines its channels, and an unchecked cast to that type doesn't
+# claim that a checked one would pass.
+
+@check strict
+
+pub class Tool
+  pub field name @ Str = ""
+
+pub def casts()
+  let _ = ((do 1) @ Tool)
+  # error: `(<Unknown, >Unknown) -> 1` does not fit the cast's type `m.Tool`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = ((do 1) @ Tool)
+  #    |             ^^^^
+  let _ = ((do 1) !@ Tool)
+  # Nor does one to the dynamic type, which nothing shows the block to fit
+  let _ = ((do 1) !@ std.Unknown)
+  let _ @ Int = do 1
+  # error: `(<Unknown, >Unknown) -> 1` does not fit the annotation `std.Int`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ Int = do 1
+  #    |                 ^^^^
+  nil

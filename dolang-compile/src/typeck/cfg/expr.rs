@@ -31,11 +31,13 @@ pub(crate) enum ExprKind {
         class: Option<DeclId>,
     },
     /// A cast, `(value @ ty)`, or an unchecked one, `(value !@ ty)`, whose result
-    /// is `ty`
+    /// is `ty`. A `dynamic` one's type writes `Unknown`, which no check can show a
+    /// value to be.
     Cast {
         value: Box<Expr>,
         ty: TypeId,
         checked: bool,
+        dynamic: bool,
     },
     Literal(Literal),
     Float,

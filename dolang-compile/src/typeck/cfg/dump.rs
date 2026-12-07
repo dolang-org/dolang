@@ -563,7 +563,9 @@ impl Dump<'_> {
                 self.expr(out, value)?;
                 write!(out, ", {class:?})")
             }
-            ExprKind::Cast { value, ty, checked } => {
+            ExprKind::Cast {
+                value, ty, checked, ..
+            } => {
                 write!(out, "{}(", if *checked { "cast" } else { "assert" })?;
                 self.expr(out, value)?;
                 write!(out, ", {ty:?})")

@@ -1007,7 +1007,7 @@ impl<'u> Walk<'_, 'u> {
         let group = match role {
             Role::Bound(binder) | Role::Default(binder) => Some((binder.decl, binder.sig)),
             Role::Alias(decl) | Role::CaseBody(decl) | Role::CaseResult(decl) => Some((decl, 0)),
-            Role::Type | Role::Rest | Role::Pattern => self.owner,
+            Role::Type | Role::Cast | Role::Rest | Role::Pattern => self.owner,
         };
         let outer = std::mem::replace(&mut self.group, group);
         self.names(frame, ty);
@@ -1793,9 +1793,15 @@ impl<'u> Walk<'_, 'u> {
     fn expr(&mut self, frame: &Frame<'_, 'u>, expr: &'u Expr) {
         match expr {
             Expr::Group { expr, .. } | Expr::Unary { expr, .. } => self.expr(frame, expr),
-            Expr::Cast { expr, annot, .. } => {
+            Expr::Cast {
+                expr,
+                annot,
+                checked,
+                ..
+            } => {
                 self.expr(frame, expr);
-                self.ty(frame, &annot.ty, Role::Type);
+                let role = if *checked { Role::Cast } else { Role::Type };
+                self.ty(frame, &annot.ty, role);
             }
             Expr::Binary { exprs, .. } | Expr::Index { exprs, .. } => {
                 for expr in exprs.iter() {

@@ -88,8 +88,10 @@ pub def misfits()
 pub class Node
   pub field parent @ (Node | nil) = nil
 
-# An unchecked cast warns where the check would pass, including on a dynamic
-# value; one that wouldn't leaves nothing of the check behind
+# An unchecked cast warns where the check would pass, but not on a dynamic
+# value, which passes any check, nor to a type that writes `Unknown`, which
+# only an unchecked cast can bring in; one that wouldn't leaves nothing of the
+# check behind
 pub def assertions node @ Node untyped
   let r = (:STABLE: !@ Release)
   # warning: this value fits `m.Release`, so `@` suffices
@@ -100,12 +102,34 @@ pub def assertions node @ Node untyped
   let _ = r
   #       ^: flow m.Release
   let _ = (untyped !@ Int)
-  # warning: this value fits `std.Int`, so `@` suffices
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |   let _ = (untyped !@ Int)
-  #    |            ^^^^^^^
+  let _ = (1 !@ std.Unknown)
+  let _ = ([1] !@ Array[std.Unknown])
+  let _ = ([1] !@ Loose)
   let _ = ([1, "a"] !@ Array[Int])
   let up = (node.parent !@ Node)
   let _ = up
   #       ^~: flow m.Node
+
+pub @let Loose = Array[std.Unknown]
+
+# A checked cast can't bring in `Unknown`, written in its type or in an alias
+# it names, since every value would pass the check
+pub def dynamic_checks()
+  let _ = (1 @ std.Unknown)
+  # error: a checked cast can't bring in `Unknown`; use `!@`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = (1 @ std.Unknown)
+  #    |                ^^^^^^^^^^^
+  let _ = ([1] @ Array[std.Unknown])
+  # error: a checked cast can't bring in `Unknown`; use `!@`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = ([1] @ Array[std.Unknown])
+  #    |                        ^^^^^^^^^^^
+  let _ = ([1] @ Loose)
+  # error: a checked cast can't bring in `Unknown`; use `!@`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = ([1] @ Loose)
+  #    |                  ^^^^^

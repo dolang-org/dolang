@@ -262,10 +262,3 @@ pub def inferred u @ (Int | Str)
 #    |                    ^
 #    |
 #    = note: `std.Int` does not fit `std.Str`
-# error: the checker can't verify this
-#   --> m.dol:LL:LL
-#    |
-# LL |   let _ = bounded $u
-#    |           ^^^^^^^^^^
-#    |
-#    = note: it doesn't handle a type nothing determines

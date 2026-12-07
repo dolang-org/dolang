@@ -858,6 +858,9 @@ bitflags::bitflags! {
         /// It instantiates a binder of a call or a quantified type (see
         /// [`Solver::unconstrained`])
         const BINDER = 1 << 3;
+        /// It's inside a structure related to the dynamic type (see
+        /// [`Solver::dynamic`])
+        const DYNAMIC = 1 << 4;
     }
 }
 
@@ -1142,6 +1145,17 @@ macro_rules! trace {
             indent = 2 * $solver.indent
         )
     };
+}
+
+/// How [`Solver::reify_scoped`] takes an unsolved variable: as the join of its
+/// lower bounds, leaving out those that only the obligations in `apart` imposed,
+/// and if `open`, as the dynamic type when none is left. A solved variable that
+/// one of them bounds from below is found the same way: what it's solved as took
+/// that bound in.
+#[derive(Clone, Copy)]
+struct Reified<'a> {
+    apart: &'a FxHashSet<ObligationId>,
+    open: bool,
 }
 
 impl<'db> Solver<'db> {
@@ -1985,7 +1999,16 @@ impl<'db> Solver<'db> {
     /// [`Self::reify`], taking each unsolved variable as the join of its lower
     /// bounds: what's found of it so far, as a diagnostic shows it
     pub(crate) fn reify_found(&self, term: Term) -> Result<TypeId, Residual> {
-        self.reify_scoped(term, 0, 0, Some(&FxHashSet::default()))
+        let apart = FxHashSet::default();
+        self.reify_scoped(
+            term,
+            0,
+            0,
+            Some(Reified {
+                apart: &apart,
+                open: false,
+            }),
+        )
     }
 
     /// [`Self::reify_found`], leaving out each lower bound that only the
@@ -1995,7 +2018,17 @@ impl<'db> Solver<'db> {
         term: Term,
         apart: &FxHashSet<ObligationId>,
     ) -> Result<TypeId, Residual> {
-        self.reify_scoped(term, 0, 0, Some(apart))
+        self.reify_scoped(term, 0, 0, Some(Reified { apart, open: false }))
+    }
+
+    /// [`Self::reify_apart`], taking an unsolved variable that nothing else bounds
+    /// from below as the dynamic type, which says nothing of it
+    pub(crate) fn reify_open(
+        &self,
+        term: Term,
+        apart: &FxHashSet<ObligationId>,
+    ) -> Result<TypeId, Residual> {
+        self.reify_scoped(term, 0, 0, Some(Reified { apart, open: true }))
     }
 
     /// The obligations that derive from `root`, itself among them, apart from
@@ -2020,18 +2053,16 @@ impl<'db> Solver<'db> {
         term: Term,
         local: u32,
         depth: usize,
-        // Whether an unsolved variable is the join of its lower bounds, leaving
-        // out those that only these obligations imposed. A solved variable that
-        // one of them bounds from below is found the same way: what it's
-        // solved as took that bound in.
-        found: Option<&FxHashSet<ObligationId>>,
+        // Whether an unsolved variable is the join of its lower bounds (see
+        // [`Reified`])
+        found: Option<Reified<'_>>,
     ) -> Result<TypeId, Residual> {
         self.depth(depth)?;
         self.spend()?;
         match term {
             Term::Infer(id) => {
                 let assignment = self.assignment(id);
-                let Some(apart) = found else {
+                let Some(Reified { apart, open }) = found else {
                     let term = assignment.ok_or(Residual::Inference)?;
                     return self.reify_scoped(term, 0, depth + 1, found);
                 };
@@ -2043,6 +2074,7 @@ impl<'db> Solver<'db> {
                     Some(term) if imposed.is_empty() || lower.is_empty() => {
                         self.reify_scoped(term, 0, depth + 1, found)
                     }
+                    _ if open && lower.is_empty() => Ok(self.db.unknown_of(self.variable(id).kind)),
                     _ => {
                         let lower = lower
                             .into_iter()
@@ -2684,6 +2716,10 @@ impl<'db> Solver<'db> {
         if lower.is_empty() || upper.is_empty() {
             return Ok(false);
         }
+        // A lower bound that's also an upper bound, as an invariant expectation
+        // gives, is joined first: whatever is below it is then compared only
+        // with it, rather than pairwise, as many literals would be
+        lower.sort_by_key(|ty| !upper.contains(ty));
         let Some(candidate) = self.join(self.variable(id).kind, &lower) else {
             return Ok(false);
         };
@@ -3120,6 +3156,12 @@ impl<'db> Solver<'db> {
                 }
                 _ => false,
             })
+    }
+
+    /// Whether a variable is inside a structure that was related to the dynamic
+    /// type, which is consistent with it whatever it is
+    pub(crate) fn dynamic(&self, id: InferVarId) -> bool {
+        self.state(id).has(VariableFlags::DYNAMIC)
     }
 
     /// Whether a variable instantiates a binder that nothing bounds either way,

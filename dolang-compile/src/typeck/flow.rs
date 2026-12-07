@@ -1963,12 +1963,26 @@ impl<'a, 'u> Flow<'a, 'u> {
             {
                 None
             }
+            // An assignment through `(set)` or `(assign)` is that call
+            Some(Step::Assign(Target::Field { span, .. } | Target::Index { span, .. }))
+                if *span == call =>
+            {
+                None
+            }
             Some(step) => Some(step_span(step)),
             None => Some(data.terminal.span()),
         };
         let span = span.or_else(|| {
+            // What lowering made up, as an assignment's `nil` value, isn't code
             data.steps[index + 1..]
                 .iter()
+                .filter(|step| {
+                    !matches!(
+                        step,
+                        Step::Eval(value) | Step::Push(value) | Step::Assign(Target::Var { value, .. })
+                            if value.synthetic
+                    )
+                })
                 .map(step_span)
                 .chain([data.terminal.span()])
                 .find(|&span| span != INVALID_SPAN)

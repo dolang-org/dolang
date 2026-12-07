@@ -12,7 +12,8 @@
 //! Written types are checked where they are written, to point diagnostics at the
 //! offending application: each type argument, including defaults and variadic
 //! items, against its binder's bound; each function type's parameters for symbol
-//! keys, except within a `Phantom` argument, which only marks variance. An
+//! keys, except within a `Phantom` argument, which only marks variance; a checked
+//! cast's type for a name that brings in `Unknown`, which only `!@` can assert. An
 //! ambient channel may be any type, except that a getter's or setter's must admit
 //! `Value`, since it runs with none wherever its field is accessed; reading or
 //! writing a channel is checked where that happens. A declaration's own signature
@@ -27,9 +28,10 @@ use dolang_util::sort::SortDyn;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
-    AccessorChannel, BadRecursion, BinderRef, BoundViolation, DeclNode, Designated, Diag, Fill,
-    Head, KeyedPatternPacks, NegativeCount, ParameterKeys, QuantifiedArgument, Referent, RestLanes,
-    Role, SettledCycle, SettledValue, Tables, UnitDiag, UnquotableResult, interface,
+    AccessorChannel, BadRecursion, BinderRef, BoundViolation, DeclNode, Designated, Diag,
+    DynamicCast, Fill, Head, KeyedPatternPacks, NegativeCount, ParameterKeys, QuantifiedArgument,
+    Referent, RestLanes, Role, SettledCycle, SettledValue, Tables, UnitDiag, UnquotableResult,
+    interface,
     quote::Unquotable,
     sig::{self, Form},
     surface::{Class, Interned, ParamKind, Ref, TypeExpr, TypeKey, TypeParam, TypeQuant},
@@ -75,6 +77,15 @@ pub(crate) fn wellformed(
         }
         let scope = site.group().map(|key| check.declaration(key));
         check.ty(site.unit, scope, &site.ty, false);
+        if site.role == Role::Cast
+            && let Some(span) = tables.written_unknown(&site.ty)
+        {
+            let at = UnitSpan {
+                unit: site.unit,
+                span,
+            };
+            check.report(Verdict::Fails, at, DynamicCast(span));
+        }
     }
     for id in tables.unit_decl_ids(unit) {
         for sig in 0..tables.sig_count(id) {

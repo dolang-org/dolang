@@ -511,6 +511,13 @@ impl Solver<'_> {
                 .any(|o| o.opacity == Opacity::Unknown && lane(o))
         };
         if unknown(b, Opaque::positional) || unknown(b, Opaque::keyed) {
+            // What the expected variables take beside the dynamic schema can't
+            // be told, so they may be anything
+            for o in [positional, keyed].into_iter().flatten() {
+                if let Opacity::Infer(id) = b.opaque[o].opacity {
+                    self.state_mut(id).mark(VariableFlags::DYNAMIC);
+                }
+            }
             return Err(Residual::Inference.into());
         }
         let mut taken = Vec::new();
@@ -713,9 +720,15 @@ impl Solver<'_> {
                 .any(|o| o.opacity == Opacity::Unknown && lane(o))
         };
         let mut left = Vec::new();
+        // Beside the dynamic schema in its lane, what the variable takes can't
+        // be told, so it may be anything
+        let dynamic = || {
+            self.state_mut(id).mark(VariableFlags::DYNAMIC);
+            Err(Residual::Inference.into())
+        };
         if var.positional() {
             if unknown(a, Opaque::positional) || unknown(b, Opaque::positional) {
-                return Err(Residual::Inference.into());
+                return dynamic();
             }
             left = self.positional_remainder(a, b, variable, obligation)?;
         } else if !unknown(a, Opaque::positional) && !unknown(b, Opaque::positional) {
@@ -725,7 +738,7 @@ impl Solver<'_> {
         }
         if var.keyed() {
             if unknown(a, Opaque::keyed) || unknown(b, Opaque::keyed) {
-                return Err(Residual::Inference.into());
+                return dynamic();
             }
             left.extend(self.keyed_remainder(a, b, obligation)?);
         } else {

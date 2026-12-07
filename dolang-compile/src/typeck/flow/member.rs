@@ -354,8 +354,9 @@ impl Flow<'_, '_> {
                     Resolved::Field,
                 ),
                 ref kind @ FoundKind::Method(_) => {
-                    // A class object reaches an instance method unbound
-                    let object = self.class_of(receiver).is_some();
+                    // A class object reaches an instance method unbound, but
+                    // dispatches a special method to its metatype's, bound
+                    let object = access != Access::Dispatch && self.class_of(receiver).is_some();
                     let bound = !found.bound
                         && match found.scope {
                             Scope::Instance => !object,
@@ -871,6 +872,7 @@ impl Flow<'_, '_> {
             *member,
             &[],
             call,
+            Access::Any,
         )
     }
 
@@ -1151,6 +1153,7 @@ impl Flow<'_, '_> {
             member,
             &[],
             call,
+            Access::Dispatch,
         )
     }
 
@@ -1195,6 +1198,7 @@ impl Flow<'_, '_> {
                     &[],
                     span,
                     false,
+                    Access::Dispatch,
                 );
                 let given = flow.call_targets(at, state, &mut operands, targets, call);
                 (alternative, given)
@@ -1214,13 +1218,14 @@ impl Flow<'_, '_> {
         member: Member,
         leading: &[(TypeId, Span)],
         call: Call<'_>,
+        access: Access,
     ) -> TypeId {
         let bottom = self.db.bottom();
         if receiver.0 == bottom {
             return self.call_with(at, state, operands, bottom, leading, call);
         }
         let targets = self.member_targets(
-            at, state, operands, receiver, member, leading, call.span, call.logs,
+            at, state, operands, receiver, member, leading, call.span, call.logs, access,
         );
         self.call_targets(at, state, operands, targets, call)
     }
@@ -1241,10 +1246,11 @@ impl Flow<'_, '_> {
         leading: &[(TypeId, Span)],
         span: Span,
         logs: bool,
+        access: Access,
     ) -> Vec<CallTarget> {
         let Some(alternatives) = self.alternatives(receiver.0, span) else {
             return self.reached(
-                at, state, operands, receiver, None, member, leading, span, logs,
+                at, state, operands, receiver, None, member, leading, span, logs, access,
             );
         };
         let targets = self.each_alternative(alternatives, |flow, alternative| match alternative {
@@ -1258,6 +1264,7 @@ impl Flow<'_, '_> {
                 leading,
                 span,
                 logs,
+                access,
             ),
             None => vec![CallTarget::dynamic(leading)],
         });
@@ -1278,6 +1285,7 @@ impl Flow<'_, '_> {
         leading: &[(TypeId, Span)],
         span: Span,
         logs: bool,
+        access: Access,
     ) -> Vec<CallTarget> {
         // A getter's result, or `(get)`'s, called with the arguments
         let got = Call {
@@ -1288,7 +1296,7 @@ impl Flow<'_, '_> {
             logs: false,
             isolated: false,
         };
-        match self.resolve(receiver.0, member, Access::Any, span, logs) {
+        match self.resolve(receiver.0, member, access, span, logs) {
             Resolved::Dynamic => vec![CallTarget::dynamic(leading)],
             Resolved::Missing | Resolved::Fallback { get: None, .. } => {
                 self.missing(receiver.0, within, member, span, Vec::new());
@@ -1558,7 +1566,16 @@ impl Flow<'_, '_> {
         };
         let member = self.special("index");
         let receiver = (receiver, object.span);
-        self.send(at, state, operands, receiver, member, &[], call)
+        self.send(
+            at,
+            state,
+            operands,
+            receiver,
+            member,
+            &[],
+            call,
+            Access::Dispatch,
+        )
     }
 
     /// Assigning at an index: `(assign)` called with `args`, the index and the
@@ -1583,7 +1600,16 @@ impl Flow<'_, '_> {
         };
         let member = self.special("assign");
         let receiver = (receiver, object.span);
-        self.send(at, state, operands, receiver, member, &[], call);
+        self.send(
+            at,
+            state,
+            operands,
+            receiver,
+            member,
+            &[],
+            call,
+            Access::Dispatch,
+        );
     }
 
     /// A unary operator: `!` is a `Bool`, and the others call the operand's
@@ -1618,15 +1644,18 @@ impl Flow<'_, '_> {
             isolated: false,
         };
         let member = self.special(name);
-        self.send(
+        let targets = self.member_targets(
             at,
             state,
             operands,
             (value, operand.span),
             member,
             &[],
-            call,
-        )
+            call.span,
+            call.logs,
+            Access::Dispatch,
+        );
+        self.call_targets(at, state, operands, targets, call)
     }
 
     /// A binary operator: `==` and `!=` are `Bool`s, and the comparisons require
@@ -1712,6 +1741,7 @@ impl Flow<'_, '_> {
                     &[alternative],
                     span,
                     false,
+                    Access::Dispatch,
                 ),
                 false => flow.reached(
                     at,
@@ -1723,6 +1753,7 @@ impl Flow<'_, '_> {
                     &[rhs],
                     span,
                     false,
+                    Access::Dispatch,
                 ),
             }
         });
@@ -1734,19 +1765,19 @@ impl Flow<'_, '_> {
         }
     }
 
-    /// Whether `ty` lacks a member: each alternative, if it's a union
+    /// Whether `ty` lacks an operator: each alternative, if it's a union
     fn lacks(&mut self, ty: TypeId, member: Member, span: Span) -> bool {
         match self.alternatives(ty, span) {
             Some(alternatives) => alternatives.into_iter().all(|alternative| {
                 alternative.is_some_and(|ty| {
                     matches!(
-                        self.resolve(ty, member, Access::Any, span, false),
+                        self.resolve(ty, member, Access::Dispatch, span, false),
                         Resolved::Missing
                     )
                 })
             }),
             None => matches!(
-                self.resolve(ty, member, Access::Any, span, false),
+                self.resolve(ty, member, Access::Dispatch, span, false),
                 Resolved::Missing
             ),
         }

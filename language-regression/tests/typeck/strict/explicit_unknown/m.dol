@@ -27,6 +27,13 @@ pub def caller() -> Str
   #       ^: flow Unknown
   r
 
+# What only a dynamic value determines is dynamic too
+pub def spread x @ Unknown
+  let a = [...x]
+  let _ = a
+  #       ^: flow std.Array[Unknown]
+  nil
+
 # `Value` is top: it admits every value, but a use needs narrowing
 pub def top v @ Value -> (Int | Float)
   (v * 2)

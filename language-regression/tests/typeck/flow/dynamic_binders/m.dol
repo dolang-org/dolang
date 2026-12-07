@@ -1,0 +1,49 @@
+# A binder that only an unannotated value determines is unknown, not its
+# bound, wherever the dynamic type meets it.
+
+pub def elements[K @ Int] items @ Array[K] -> Array[K]
+  items
+
+pub def nested untyped
+  let e = elements $untyped
+  #   ^: flow std.Array[Unknown]
+  e.push "x"
+
+pub @let TestFn[S @ {*(Sym): Value}] = ((...S, <Iter[Never], >Sink[Value]) -> nil)
+
+# A rank-2 parameter given an unannotated function
+pub def lift[K @ {*(Sym): Value}]
+  wrap @ (@[R @ {*(Sym): Value}] ((...K, ...R) -> nil, ...R) -> nil)
+do -> (@[R @ {*(Sym): Value}] ((...K, ...R) -> nil) -> ((...R) -> nil))
+  (do |f| do |...args| wrap f ...args)
+
+pub def untyped f ...rest
+  f(...rest)
+
+pub def target()
+  nil
+
+let lifted = lift $untyped
+let _ = lifted(target)
+
+# The same as an untyped fixture: what the test takes beside the dynamic
+# keys the fixture passes is unknown too
+pub def fixture[In @ {*(Sym): Value}, Out @ {*(Sym): Value}]
+  wrap @ (@[R @ {*(Sym): Value}] (TestFn[{...Out, ...R}], ...In, ...R, <Iter[Never], >Sink[Value]) -> nil)
+do -> (@[R @ {*(Sym): Value}] TestFn[{...Out, ...R}] -> TestFn[{...In, ...R}])
+  def wrapped[R @ {*(Sym): Value}] func @ TestFn[{...Out, ...R}] -> TestFn[{...In, ...R}]
+    do |...args @ {...In, ...R} <Iter[Never] >Sink[Value]| wrap $func ...args
+  wrapped
+
+pub def run_test func @ TestFn[{}]
+  let _ = func
+
+#[fixture]
+pub def service block ...rest
+  block service: 1 ...rest
+
+#[service]
+pub def wants_service :service
+  let _ = service
+
+run_test $wants_service
