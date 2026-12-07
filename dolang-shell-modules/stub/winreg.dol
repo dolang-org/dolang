@@ -501,7 +501,7 @@ pub class Key
   # for name = key.subkeys()
   #   echo $name
   # ```
-  pub def subkeys self -> Iter[Str]
+  pub def subkeys self -> SubKeys
     ...
 
   # Applies the components a Windows security descriptor's `mask` selects,
@@ -534,7 +534,7 @@ pub class Key
   # for entry = key.values()
   #   echo "$(entry.name) ($(entry.kind)): $(entry.value)"
   # ```
-  pub def values self -> Iter[Value]
+  pub def values self -> Values
     ...
 
 # A registry link's target, kept in both its native and canonical forms.
@@ -557,6 +557,15 @@ pub class LinkTarget
   #[getter]
   pub def subpath self -> (Str | nil)
     ...
+
+# The type of [`Key.subkeys`](winreg.Key.subkeys), a live enumeration of a
+# key's subkey names.
+#
+# Entries are fetched as iteration advances.
+pub @class SubKeys: Iter[Str]
+  # The number of entries when the enumeration opened.
+  #[getter]
+  pub def len self -> Int
 
 # One named value read from a key.
 #
@@ -596,6 +605,15 @@ pub class Value
   #[getter]
   pub def value self -> Data
     ...
+
+# The type of [`Key.values`](winreg.Key.values), a live enumeration of a
+# key's values.
+#
+# Entries are fetched as iteration advances.
+pub @class Values: Iter[Value]
+  # The number of entries when the enumeration opened.
+  #[getter]
+  pub def len self -> Int
 
 # Opens a predefined registry root.
 #

@@ -1,4 +1,6 @@
 import
+  fs.unix: unix_fs
+  fs.windows: windows_fs
   io:
     - Io
   testlib.vfs:
@@ -18,6 +20,9 @@ import
     - BaseFile
     - File
     - RawFile
+    - @OpenHow
+  security.windows:
+    - @SecDescSpec
   std:
     - StateError
     - TypeError
@@ -94,13 +99,13 @@ def buffer_chooses_types()
 def b_modes_are_rejected()
   open modes.txt w do |file| file.write "hello"
   for mode = ["rb", "wb", "r+b", "a+b"]
-    let err = assert_throws $ValueError do open modes.txt $mode
+    let err = assert_throws $ValueError do open modes.txt (mode !@ std.Unknown)
     assert ((str err).contains "buffer: false")
-    assert_throws $ValueError do (Path "modes.txt").open $mode
-  let err = assert_throws $ValueError do open modes.txt q
+    assert_throws $ValueError do (Path "modes.txt").open (mode !@ std.Unknown)
+  let err = assert_throws $ValueError do open modes.txt ("q" !@ std.Unknown)
   assert $!((str err).contains "buffer")
-  assert_throws $TypeError do open modes.txt buffer: 1
-  assert_throws $TypeError do open modes.txt buffer: nil
+  assert_throws $TypeError do open modes.txt buffer: (1 !@ std.Unknown)
+  assert_throws $TypeError do open modes.txt buffer: (nil !@ std.Unknown)
 
 #[test]
 #[vfs]
@@ -129,16 +134,19 @@ def default_modes_and_block_cleanup()
   path.open do |file| assert (type file File)
   open default.txt buffer: false do |file| assert (type file RawFile)
   path.open buffer: false do |file| assert (type file RawFile)
-  for buffer = [true, false]
-    let held = nil
-    open default.txt :buffer do |file|
-      held = file
-    assert_throws $StateError do held.read()
-    assert_throws $ValueError do
-      path.open :buffer do |file|
-        held = file
-        throw (ValueError "test error")
-    assert_throws $StateError do held.read()
+  let held @ Array[File | RawFile] = []
+  open default.txt do |file| held.push $file
+  open default.txt buffer: false do |file| held.push $file
+  assert_throws $ValueError do
+    path.open do |file|
+      held.push $file
+      throw (ValueError "test error")
+  assert_throws $ValueError do
+    path.open buffer: false do |file|
+      held.push $file
+      throw (ValueError "test error")
+  for file = held
+    assert_throws $StateError do file.read()
 
 #[test]
 #[vfs]
@@ -169,37 +177,39 @@ def reads_and_iteration_depend_on_buffering()
 #[vfs]
 def kinds_can_be_matched()
   open match.txt w do |file| file.write "hello"
-  for buffer = [true, false]
-    open match.txt :buffer do |file|
-      let label = match file
-        File(_) => "buffered"
-        RawFile(_) => "raw"
-      assert_eq $label (buffer && "buffered" || "raw")
+  def label file @ (File | RawFile)
+    match file
+      File(_) => "buffered"
+      RawFile(_) => "raw"
+  assert_eq (open "match.txt" buffer: true label) buffered
+  assert_eq (open "match.txt" buffer: false label) raw
 
 #[test]
 #[vfs]
 def files_are_io_streams()
   open io.txt w do |file| file.write "hello"
-  for buffer = [true, false]
-    open io.txt :buffer do |file|
-      assert (type file BaseFile)
-      assert (type file Io)
+  def check file @ (File | RawFile)
+    assert (type file BaseFile)
+    assert (type file Io)
+  open io.txt buffer: true $check
+  open io.txt buffer: false $check
 
 #[test]
 #[vfs]
 def capabilities_follow_the_mode()
   open caps.txt w do |file| file.write "hello"
-  let cases = $
+  let cases @ Array[(OpenHow, Array[Bool])] = $
     - ("r", [true, false, true])
     - ("w", [false, true, true])
     - ("r+", [true, true, true])
     - ("a", [false, true, false])
-  for buffer = [true, false]
-    for mode caps = cases
-      let file = open caps.txt $mode :buffer
-      assert_eq [file.readable, file.writable, file.seekable] $caps
-      file.close()
-      assert_eq [file.readable, file.writable, file.seekable] [false, false, false]
+  def check file@(File | RawFile) caps
+    assert_eq [file.readable, file.writable, file.seekable] $caps
+    file.close()
+    assert_eq [file.readable, file.writable, file.seekable] [false, false, false]
+  for mode caps = cases
+    check (open "caps.txt" mode) $caps
+    check (open "caps.txt" mode buffer: false) $caps
 
 #[test]
 #[vfs]
@@ -220,7 +230,7 @@ def granular_access()
   open access.txt write: :APPEND: buffer: false do |file|
     file.write "?"
   assert_eq (read_str "access.txt") "Jello!?"
-  assert_throws $TypeError do open access.txt write: :TRUNCATE:
+  assert_throws $TypeError do open access.txt write: (:TRUNCATE: !@ std.Unknown)
 
 #[test]
 #[vfs]
@@ -250,11 +260,11 @@ def granular_conflicts()
   assert_throws $ValueError do open conflicts.txt exists: :FAIL: missing: :FAIL:
   assert_throws $ValueError do open conflicts.txt write: :APPEND: exists: :TRUNCATE:
   assert_throws $ValueError do open conflicts.txt exists: :TRUNCATE:
-  assert_throws $ValueError do open conflicts.txt exists: :OVERWRITE:
+  assert_throws $ValueError do open conflicts.txt exists: (:OVERWRITE: !@ std.Unknown)
   # A mode string combines with none of the granular keywords
   for options = [(read: true), (exists: :OPEN:), (mode: 0o600), (backup: false)]
-    assert_throws $ValueError do open conflicts.txt r ...options
-    assert_throws $ValueError do (Path "conflicts.txt").open r ...options
+    assert_throws $ValueError do open conflicts.txt r ...(options !@ std.Unknown)
+    assert_throws $ValueError do (Path "conflicts.txt").open r ...(options !@ std.Unknown)
 
 #[test]
 #[vfs]
@@ -263,10 +273,12 @@ def creation_mode()
     assert_throws $UnsupportedError do open mode.txt write: true missing: :CREATE: mode: 0o600
     return nil
   open mode.txt write: true exists: :FAIL: mode: 0o600 do |_| nil
-  assert_eq (metadata("mode.txt").mode.int & 0o777) 0o600
+  let unix_fs.Metadata(created) = metadata mode.txt
+  assert_eq (created.mode.int & 0o777) 0o600
   # Only a created file gets it
   open mode.txt write: true missing: :CREATE: mode: 0o644 do |_| nil
-  assert_eq (metadata("mode.txt").mode.int & 0o777) 0o600
+  let unix_fs.Metadata(opened) = metadata mode.txt
+  assert_eq (opened.mode.int & 0o777) 0o600
 
 #[test]
 #[vfs]
@@ -281,7 +293,7 @@ def windows_only_options()
     - (hidden: true)
     - (sec_desc: {})
   for options = cases
-    assert_throws $UnsupportedError do open windows.txt ...options
+    assert_throws $UnsupportedError do open windows.txt ...(options !@ std.Unknown)
   # Sharing everything is the default everywhere
   open windows.txt share: [:READ:, :WRITE:, :DELETE:] do |file|
     assert_eq (file.read_str()) "x"
@@ -310,14 +322,16 @@ def windows_options()
 
   # Attributes apply only to a created file
   open hidden.txt write: true exists: :FAIL: hidden: true do |_| nil
-  assert_eq (metadata("hidden.txt").hidden) true
+  let windows_fs.Metadata(hidden) = metadata hidden.txt
+  assert_eq $hidden.hidden true
   open shared.txt write: true missing: :CREATE: hidden: true do |_| nil
-  assert_eq (metadata("shared.txt").hidden) false
+  let windows_fs.Metadata(shared) = metadata shared.txt
+  assert_eq $shared.hidden false
 
   # The security descriptor is set as the file is created. Wine doesn't keep
   # descriptors faithfully, so only the open itself is checked there.
   let sd_path = (Path "created_sd.txt")
-  let spec = $
+  let spec @ SecDescSpec = $
     dacl:
       - allow: :EVERYONE:
         mask: :GENERIC_ALL:

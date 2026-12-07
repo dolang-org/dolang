@@ -91,7 +91,7 @@ def rejects_invalid_argument_types()
   let path = Path "file.txt"
   write $path "payload"
 
-  assert_throws $TypeError do set_xattr $path bad 1
+  assert_throws $TypeError do set_xattr $path bad (1 !@ std.Unknown)
 
 #[test]
 #[vfs]

@@ -20,7 +20,7 @@ def quote_rejects_nul()
 # Each case's expected words are Bash 5.3's for the same unquoted word.
 #[test]
 def expand_matches_bash()
-  let cases = [
+  let cases @ Array[(Str, Array[Str])] = [
     # Groups that aren't alternations or sequences stay literal.
     ("plain", ["plain"]),
     ("", [""]),
@@ -103,4 +103,4 @@ def expand_is_lazy()
 
 #[test]
 def expand_rejects_non_strings()
-  assert_throws $std.TypeError do shlex.expand 1
+  assert_throws $std.TypeError do shlex.expand (1 !@ std.Unknown)

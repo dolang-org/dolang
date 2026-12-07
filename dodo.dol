@@ -8,6 +8,7 @@ import sys admin dodo exec toml json proc shlex
     - update_metadata
     - symlink_file
     - home_dir
+    - glob
 
 let MIRI_CRATES = $
   - dolang-bytecode
@@ -379,19 +380,23 @@ def with_build_env spec block
     do block()
 
 def typecheck spec rest :all = false
-  let dirs = ["dolang-shell/stub"]
+  let dirs = ["dolang-shell/stub", "testlib", "teststub"]
   # The bundle's build checks the bundled libraries and stubs, so only what
-  # it doesn't bundle is checked here: the provisioning script and the shell's
-  # entrypoints. Both are outside the lookup roots, so they use script mode
-  # and the shell prelude. The provisioning script's imports resolve against
+  # it doesn't bundle is checked here: the provisioning script, the shell's
+  # entrypoints, the shell tests and their support library. All but the
+  # support library are outside the lookup roots, so they use script mode and
+  # the shell prelude. The provisioning script's imports resolve against
   # host-independent stubs, including Windows APIs; checking never runs the
   # guest operations. `dolang-shell/stub` declares the modules the boot
-  # entrypoint supplies at runtime.
+  # entrypoint supplies at runtime, and `teststub` those the shell tests
+  # supply through import handlers.
   let sources = $
     if all
       - dolang-shell-modules/resource/provision.dol
       for name = ["boot", "compile", "dodo", "doze", "fs", "libvirt", "proc", "repl", "ssh", "test"]
         - "dolang-shell/entrypoint/$name.dol"
+      ...glob("testlib/testlib/*.dol")
+      ...glob("test/**/*.dol")
   with_build_env $spec do
     spec.cargo build --bin dolang
     spec.dolang -m compile check --fail warning
@@ -601,8 +606,8 @@ dodo.rules $
       typecheck (Spec args) $args.rest
 
   "typecheck-test":
-    help: type check the provisioning script and shell entrypoints, which the
-      build doesn't, with zero diagnostics
+    help: type check the provisioning script, shell entrypoints and shell
+      tests, which the build doesn't, with zero diagnostics
     profile:
       kind: :OPT:
       default: debug

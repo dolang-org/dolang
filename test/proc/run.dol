@@ -87,9 +87,9 @@ def termination_policy_options()
     run sh -c "exit 0" policy: {signal: 15}
 
   assert_throws $ValueError do
-    with_policy signal: :lower: do assert true
+    with_policy signal: (:lower: !@ std.Unknown) do assert true
   assert_throws $ValueError do
-    with_policy signal: 15 do assert true
+    with_policy signal: (15 !@ std.Unknown) do assert true
   assert_throws $TypeError do
     with_policy grace: 1 do assert true
 
@@ -220,16 +220,16 @@ def program_proxies()
 
 #[test]
 def symbol_program_names_rejected()
-  assert_throws $TypeError do run[:echo:]
-  assert_throws $TypeError do run :echo:
-  assert_throws $TypeError do proc.Program :echo:
+  assert_throws $TypeError do run[(:echo: !@ std.Unknown)]
+  assert_throws $TypeError do (run !@ std.Unknown) :echo:
+  assert_throws $TypeError do proc.Program (:echo: !@ std.Unknown)
 
 #[test]
 def run_unpack_and_spread_rejected()
   assert_throws $RuntimeError do
-    let echo: _echo ... = run
-  assert_throws $RuntimeError do {...run}
-  assert_throws $RuntimeError do [...run]
+    let echo: _echo ... = (run !@ std.Unknown)
+  assert_throws $RuntimeError do {...(run !@ std.Unknown)}
+  assert_throws $RuntimeError do [...(run !@ std.Unknown)]
 
 
 #[test]
@@ -519,10 +519,10 @@ def missing_program_yields_sys_error()
     assert_type $sys.windows.WinError $code
     assert_eq (str code) ERROR_FILE_NOT_FOUND
   else
-    assert_type $sys.unix.Errno $code
-    assert_eq $code.value 2
-    assert_eq $code.os $sys.os_info().os
-    assert_eq (str code) ENOENT
+    let sys.unix.Errno(errno) = code
+    assert_eq $errno.value 2
+    assert_eq $errno.os $sys.os_info().os
+    assert_eq (str errno) ENOENT
 
 #[test]
 #[vfs]

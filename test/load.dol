@@ -165,9 +165,10 @@ def retained_function_uses_program_importer()
       import retained_dependency: dependency
       dependency.answer
   let bytecode = (compile.compile "retained.dol" source module: "retained").emit()
-  let module = load.run $bytecode importer: $importer
+  let std.Module(module) = load.run $bytecode importer: $importer
 
-  assert_eq $module.later() 42
+  let later = (module.later !@ (() -> std.Int))
+  assert_eq $later() 42
   assert_eq $seen ["retained_dependency"]
 
 #[test]
@@ -250,21 +251,22 @@ def fallback_and_nested_import_channels()
   let seen = []
   let first = load.import_handler do |name|
     if (name == "isolated_outer" || name == "isolated_inner")
-      seen.push [...strand.input()]
-      strand.put declined_output
+      # Probes the channels a handler runs with
+      seen.push [...(strand.input() !@ std.Unknown)]
+      (strand.put !@ std.Unknown) declined_output
     throw ImportError(name)
   let second = load.import_handler do |name|
     if (name == "isolated_outer")
       let code = (compile.compile "outer.dol" "import isolated_inner: inner\ninner\n").emit()
-      load.run $code
+      (load.run !@ std.Unknown) $code
     else if (name == "isolated_inner")
-      load.run $ channel_module $name
+      (load.run !@ std.Unknown) $ channel_module $name
     else
       throw ImportError(name)
   let output = []
   try
     strand.redirect input: [42] output: $output do
-      let module = global_import isolated_outer
+      let std.Module(module) = global_import isolated_outer
       assert_eq $module.seen []
       assert_eq $seen [[], []]
       # Exhausted fallback also restores the caller's channels.
@@ -284,8 +286,11 @@ def script_channels_survive_import()
     strand.put $strand.input().next()
   let code = (compile.compile "script.dol" source).emit()
   let output = []
+  # A script reads and writes the script channels; feeding it plain values
+  # shows that its imports leave the caller's channels in place.
+  let run = (load.run !@ std.Unknown)
   strand.redirect input: [1, 2] output: $output do
-    load.run $code
+    run $code
   assert_eq $output [1, 2]
 
 #[test]
@@ -302,7 +307,8 @@ def registration_during_import_applies_to_the_next_resolution()
     throw ImportError(name)
   try
     assert_throws $ImportError do global_import synthetic_append
-    assert_eq $global_import("synthetic_append").answer 42
+    let Answer(imported) = global_import synthetic_append
+    assert_eq $imported.answer 42
   finally
     first.unregister()
     for handle = added
@@ -352,8 +358,10 @@ def callback_can_unregister_itself_and_fall_back()
     else
       throw ImportError(name)
   try
-    assert_eq $global_import("synthetic_self_removed").answer 2
-    assert_eq $global_import("synthetic_self_removed").answer 2
+    let Answer(imported) = global_import synthetic_self_removed
+    assert_eq $imported.answer 2
+    let Answer(imported) = global_import synthetic_self_removed
+    assert_eq $imported.answer 2
   finally
     first.unregister()
     second.unregister()
@@ -376,7 +384,8 @@ def removing_a_pending_handler_preserves_following_handlers()
     else
       throw ImportError(name)
   try
-    assert_eq $global_import("synthetic_gravestones").answer 42
+    let Answer(imported) = global_import synthetic_gravestones
+    assert_eq $imported.answer 42
   finally
     first.unregister()
     removed.unregister()
@@ -406,7 +415,8 @@ def canceled_imports_allow_later_registry_compaction()
     else
       throw ImportError(name)
   try
-    assert_eq $global_import("synthetic_gravestone_cancel").answer 2
+    let Answer(imported) = global_import synthetic_gravestone_cancel
+    assert_eq $imported.answer 2
   finally
     replacement.unregister()
 
@@ -437,12 +447,14 @@ def compaction_waits_for_the_last_executor()
   let added = []
   try
     left_send.put true
-    assert_eq $left.join().answer 42
+    let Answer(left_answer) = left.join()
+    assert_eq $left_answer.answer 42
     # The other cursor is past `earlier`; compacting now would skip `last`.
     let late = load.import_handler do |name| throw ImportError(name)
     added.push $late
     right_send.put true
-    assert_eq $right.join().answer 42
+    let Answer(right_answer) = right.join()
+    assert_eq $right_answer.answer 42
   finally
     left_send.close()
     right_send.close()

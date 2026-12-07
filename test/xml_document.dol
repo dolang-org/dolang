@@ -25,8 +25,8 @@ def comments()
     assert_throws $ValueError do xml.Comment $invalid
     assert_throws $ValueError do c.text = invalid
     assert_eq $c.text ""
-  assert_throws $TypeError do xml.Comment 1
-  assert_throws $TypeError do c.text = 1
+  assert_throws $TypeError do xml.Comment (1 !@ std.Unknown)
+  assert_throws $TypeError do c.text = (1 !@ std.Unknown)
   assert_eq $str(xml.Comment "&amp;") "&amp;"
 
 #[test]
@@ -64,10 +64,10 @@ def document_mutations()
   assert_throws $StateError do children.clear()
   assert_eq $xml.encode(doc) $original
   assert_eq $doc.root $root
-  assert_throws $TypeError do doc.root = nil
-  assert_throws $TypeError do children.push $doc
-  assert_throws $TypeError do children.push (xml.Comment "extra") 1
-  assert_throws $TypeError do children.insert 0 (xml.Comment "extra") 1
+  assert_throws $TypeError do doc.root = (nil !@ std.Unknown)
+  assert_throws $TypeError do children.push (doc !@ std.Unknown)
+  assert_throws $TypeError do children.push (xml.Comment "extra") (1 !@ std.Unknown)
+  assert_throws $TypeError do children.insert 0 (xml.Comment "extra") (1 !@ std.Unknown)
   assert_throws $ValueError do children.push $root
   assert_throws $ValueError do children.push "no"
   assert_throws $ValueError do children.push "\u{a0}"
@@ -100,9 +100,9 @@ def document_validation()
   let root = xml.Element root
   assert_throws $ValueError do xml.Document $root $root
   assert_throws $ValueError do xml.Document "text" $root
-  assert_throws $TypeError do xml.Document 1 $root
-  assert_throws $TypeError do xml.Document (xml.Document root) $root
+  assert_throws $TypeError do xml.Document (1 !@ std.Unknown) $root
+  assert_throws $TypeError do xml.Document (xml.Document(root) !@ std.Unknown) $root
   for input = ["", "<!--only-->", "<a/><b/>", "x<a/>", "<a/>x", "<a/><", "<a/><!--bad--body-->", "<a/><!--bad--->", "<![CDATA[ ]]><a/>", "<a/>&#32;"]
     assert_throws $xml.DecodeError do xml.decode $input
   for value = [root, (xml.Comment "hi"), "text", nil]
-    assert_throws $TypeError do xml.encode $value
+    assert_throws $TypeError do xml.encode (value !@ std.Unknown)

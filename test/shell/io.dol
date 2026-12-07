@@ -6,6 +6,8 @@ import term
 import fs:
   - open
   - with_temp_dir
+  - @File
+  - @RawFile
 import test:
   - assert
   - assert_eq
@@ -42,9 +44,9 @@ def handle_identity()
 
 #[test]
 def write_rejects_non_byte_values()
-  assert_throws $TypeError do shell.stdout.write 42
-  assert_throws $TypeError do shell.stderr.write [1, 2]
-  assert_throws $TypeError do term.console.write nil
+  assert_throws $TypeError do shell.stdout.write (42 !@ std.Unknown)
+  assert_throws $TypeError do shell.stderr.write ([1, 2] !@ std.Unknown)
+  assert_throws $TypeError do term.console.write (nil !@ std.Unknown)
 
 #[test]
 def stdin_handle_shares_the_buffered_reader()
@@ -98,8 +100,8 @@ def standard_streams_are_io()
   assert $shell.stdout.writable
   assert $shell.stderr.writable
   # A bad piece fails the write before anything is written.
-  assert_throws $TypeError do shell.stdout.write "a" 42
-  assert_throws $Error do shell.stdout.write x: "a"
+  assert_throws $TypeError do shell.stdout.write "a" (42 !@ std.Unknown)
+  assert_throws $Error do (shell.stdout.write !@ std.Unknown) x: "a"
 
 # A write takes its data in pieces, and closing the process's stream only
 # flushes it.
@@ -384,15 +386,17 @@ def output_continues_after_a_child()
     let stream = (shell.args[0] == "err" && shell.stderr || shell.stdout)
     stream.put "$(shell.args[0])\n"
 
-  for buffer = [true, false]
-    let log = (cd() / "log.txt")
-    open $log w :buffer do |file|
-      file.write "a\n"
-      run $shell.exe --no-cache $path out stdout: $file
-      file.write "b\n"
-      run $shell.exe --no-cache $path err stderr: $file
-      file.write "c\n"
-    assert_eq $log.read_str() "a\nout\nb\nerr\nc\n"
+  let log = (cd() / "log.txt")
+  def check file @ (File | RawFile)
+    file.write "a\n"
+    run $shell.exe --no-cache $path out stdout: $file
+    file.write "b\n"
+    run $shell.exe --no-cache $path err stderr: $file
+    file.write "c\n"
+  open $log w buffer: true $check
+  assert_eq $log.read_str() "a\nout\nb\nerr\nc\n"
+  open $log w buffer: false $check
+  assert_eq $log.read_str() "a\nout\nb\nerr\nc\n"
 
 #[test]
 def sub_captures_the_output_stream()

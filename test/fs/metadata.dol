@@ -100,7 +100,7 @@ def unix_fields()
     f.write "unix metadata test"
 
   open $test_path r do |f|
-    let meta = f.metadata()
+    let UnixMetadata(meta) = f.metadata()
     assert_type $Metadata $meta
     assert (meta.mode != Mode())
     assert (meta.dev >= 0)
@@ -129,7 +129,7 @@ def windows_attrs()
     f.write "windows metadata test"
 
   open $test_path r do |f|
-    let meta = f.metadata()
+    let WindowsMetadata(meta) = f.metadata()
     assert_type $Metadata $meta
     assert_type $Sid $meta.owner
     assert_type $Sid $meta.group
@@ -145,14 +145,14 @@ def windows_attrs()
     assert_type $Bool $meta.offline
     assert_type $Bool $meta.not_content_indexed
 
-    let path_meta = Path(test_path).metadata()
+    let WindowsMetadata(path_meta) = Path(test_path).metadata()
     assert_eq $meta.win_attrs $path_meta.win_attrs
 
     update_metadata $test_path readonly: true
-    let readonly_meta = metadata $test_path
+    let WindowsMetadata(readonly_meta) = metadata $test_path
     assert_eq $readonly_meta.readonly true
     Path(test_path).update_metadata readonly: false
-    let writable_meta = Path(test_path).metadata()
+    let WindowsMetadata(writable_meta) = Path(test_path).metadata()
     assert_eq $writable_meta.readonly false
 
   if !sys.os_info().is_wine
@@ -164,10 +164,10 @@ def windows_attrs()
     assert_eq $uncompressed_meta.compressed false
 
     update_metadata $test_path sparse: true
-    let sparse_meta = metadata $test_path
+    let WindowsMetadata(sparse_meta) = metadata $test_path
     assert_eq $sparse_meta.sparse true
     Path(test_path).update_metadata sparse: false
-    let dense_meta = Path(test_path).metadata()
+    let WindowsMetadata(dense_meta) = Path(test_path).metadata()
     assert_eq $dense_meta.sparse false
 
   remove $test_path
@@ -185,8 +185,10 @@ def windows_batch_attrs()
     f.write "two"
 
   update_metadata $first $second readonly: true
-  assert_eq (metadata(first).readonly) true
-  assert_eq (metadata(second).readonly) true
+  let WindowsMetadata(first_meta) = metadata $first
+  let WindowsMetadata(second_meta) = metadata $second
+  assert_eq $first_meta.readonly true
+  assert_eq $second_meta.readonly true
   update_metadata $first $second readonly: false
 
   remove $first
@@ -201,7 +203,7 @@ def linux_attrs()
   open $test_path w do |f|
     f.write "linux attrs test"
 
-  let meta = metadata $test_path
+  let UnixMetadata(meta) = metadata $test_path
   assert_type $Metadata $meta
   assert_type $Int $meta.linux_attrs
   assert_type $Bool $meta.immutable
@@ -223,10 +225,10 @@ def linux_attrs()
   assert_type $Bool $meta.extent_format
 
   update_metadata $test_path no_dump: true
-  let no_dump_meta = metadata $test_path
+  let UnixMetadata(no_dump_meta) = metadata $test_path
   assert_eq $no_dump_meta.no_dump true
   Path(test_path).update_metadata no_dump: false
-  let normal_meta = Path(test_path).metadata()
+  let UnixMetadata(normal_meta) = Path(test_path).metadata()
   assert_eq $normal_meta.no_dump false
 
   remove $test_path
@@ -240,7 +242,7 @@ def macos_attrs()
   open $test_path w do |f|
     f.write "macos attrs test"
 
-  let meta = metadata $test_path
+  let UnixMetadata(meta) = metadata $test_path
   assert_type $Metadata $meta
   assert_type $Int $meta.macos_attrs
   assert_type $Bool $meta.hidden
@@ -251,11 +253,11 @@ def macos_attrs()
   assert_type $Bool $meta.opaque
 
   update_metadata $test_path hidden: true no_dump: true
-  let hidden_meta = metadata $test_path
+  let UnixMetadata(hidden_meta) = metadata $test_path
   assert_eq $hidden_meta.hidden true
   assert_eq $hidden_meta.no_dump true
   Path(test_path).update_metadata hidden: false no_dump: false
-  let normal_meta = Path(test_path).metadata()
+  let UnixMetadata(normal_meta) = Path(test_path).metadata()
   assert_eq $normal_meta.hidden false
   assert_eq $normal_meta.no_dump false
 
@@ -316,7 +318,7 @@ def freebsd_attrs()
   open $test_path w do |f|
     f.write "freebsd attrs test"
 
-  let meta = metadata $test_path
+  let UnixMetadata(meta) = metadata $test_path
   assert_type $Metadata $meta
   assert_type $Int $meta.freebsd_attrs
   assert_type $Bool $meta.readonly
@@ -331,10 +333,10 @@ def freebsd_attrs()
   assert_type $Bool $meta.opaque
 
   update_metadata $test_path no_dump: true
-  let no_dump_meta = metadata $test_path
+  let UnixMetadata(no_dump_meta) = metadata $test_path
   assert_eq $no_dump_meta.no_dump true
   Path(test_path).update_metadata no_dump: false
-  let normal_meta = Path(test_path).metadata()
+  let UnixMetadata(normal_meta) = Path(test_path).metadata()
   assert_eq $normal_meta.no_dump false
 
   remove $test_path
@@ -348,7 +350,7 @@ def unix_raw()
   open $test_path w do |f|
     f.write "test"
 
-  let meta = fs_metadata $test_path
+  let UnixFsMetadata(meta) = fs_metadata $test_path
   assert_type $Int $meta.blocks
   assert_type $Int $meta.blocks_free
   assert_type $Int $meta.blocks_available
@@ -373,42 +375,46 @@ def nominal_platform_classes()
   let filesystem = fs_metadata entry.txt
   let directory = [...entries(".")][0]
   assert_eq (Path(".") / directory) (Path(".") / directory.name)
+  # For accesses the platform class lacks, which must fail.
+  let unchecked_meta = (meta !@ std.Unknown)
+  let unchecked_filesystem = (filesystem !@ std.Unknown)
+  let unchecked_directory = (directory !@ std.Unknown)
   if (sys.os_info().family == :WINDOWS:)
-    assert_type $WindowsMetadata $meta
+    let WindowsMetadata(windows_meta) = meta
     assert_type $WindowsFsMetadata $filesystem
     assert_type $WindowsDirEntry $directory
     assert_eq (type meta UnixMetadata) false
     assert_eq (type filesystem UnixFsMetadata) false
     assert_eq (type directory UnixDirEntry) false
-    assert_eq $meta.readonly false
-    assert_throws $FieldError do meta.mode
-    assert_throws $FieldError do meta.linux_attrs
-    assert_throws $FieldError do filesystem.blocks
-    assert_throws $FieldError do directory.ino
+    assert_eq $windows_meta.readonly false
+    assert_throws $FieldError do unchecked_meta.mode
+    assert_throws $FieldError do unchecked_meta.linux_attrs
+    assert_throws $FieldError do unchecked_filesystem.blocks
+    assert_throws $FieldError do unchecked_directory.ino
   else
-    assert_type $UnixMetadata $meta
-    assert_type $UnixFsMetadata $filesystem
+    let UnixMetadata(unix_meta) = meta
+    let UnixFsMetadata(unix_filesystem) = filesystem
     assert_type $UnixDirEntry $directory
     assert_eq (type meta WindowsMetadata) false
     assert_eq (type filesystem WindowsFsMetadata) false
     assert_eq (type directory WindowsDirEntry) false
-    assert_throws $FieldError do meta.win_attrs
-    assert_throws $FieldError do meta.encrypted
-    assert_throws $FieldError do filesystem.win_flags
+    assert_throws $FieldError do unchecked_meta.win_attrs
+    assert_throws $FieldError do unchecked_meta.encrypted
+    assert_throws $FieldError do unchecked_filesystem.win_flags
     if (sys.os_info().os == :LINUX:)
-      assert_eq $meta.macos_attrs nil
-      assert_eq $meta.freebsd_attrs nil
-      assert_eq $meta.opaque nil
-      assert_eq $meta.hidden nil
+      assert_eq $unix_meta.macos_attrs nil
+      assert_eq $unix_meta.freebsd_attrs nil
+      assert_eq $unix_meta.opaque nil
+      assert_eq $unix_meta.hidden nil
     else
-      assert_eq $meta.linux_attrs nil
-      assert_eq $meta.no_atime nil
-      assert_eq $filesystem.relatime nil
-      assert_eq $filesystem.no_dir_atime nil
-      assert_eq $filesystem.no_exec nil
-      assert_eq $filesystem.synchronous nil
-      assert_eq $filesystem.no_dev nil
-      assert_eq $filesystem.no_atime nil
+      assert_eq $unix_meta.linux_attrs nil
+      assert_eq $unix_meta.no_atime nil
+      assert_eq $unix_filesystem.relatime nil
+      assert_eq $unix_filesystem.no_dir_atime nil
+      assert_eq $unix_filesystem.no_exec nil
+      assert_eq $unix_filesystem.synchronous nil
+      assert_eq $unix_filesystem.no_dev nil
+      assert_eq $unix_filesystem.no_atime nil
   remove entry.txt
 
 #[test]

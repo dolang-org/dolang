@@ -68,7 +68,7 @@ def command_login_env()
     -o IdentitiesOnly=no -o BatchMode=no -a
     -- example dolang-vfs --login-env=/bin/zsh --stdio
 
-  assert_throws $ValueError do _ssh.build_command example host_key: :UNKNOWN:
+  assert_throws $ValueError do _ssh.build_command example host_key: (:UNKNOWN: !@ std.Unknown)
   assert_throws $UnexpectedKeyError do _ssh.build_command example unknown: value
   assert_throws $UnexpectedPosError do _ssh.build_command example extra
 

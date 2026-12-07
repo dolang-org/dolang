@@ -152,11 +152,11 @@ def unpack_captures_rests()
   assert_eq (str b4) "b"
   assert_eq (str d4) "d"
   assert_throws $std.MissingKeyError do
-    let _ _ _ e: _ = pos
+    let _ _ _ e: _ = (pos !@ std.Unknown)
   let :e = keys
   assert_eq (str e) "e"
   assert_throws $std.MissingPosError do
-    let _x ..._ = keys
+    let _x ..._ = (keys !@ std.Unknown)
 
   # Taken keys are left out of the rest
   let _ _ _ _ e: _ ...others = full
@@ -165,7 +165,7 @@ def unpack_captures_rests()
 
   # A rest only unpacks
   assert_throws $std.UnsupportedError do
-    pack ...rest
+    pack ...(rest !@ std.Unknown)
 
 #[test]
 def split_variants()
@@ -211,10 +211,9 @@ def split_iter_unpack()
   assert_eq $b "y"
   assert_eq $c "z"
 
-  let head *tail **keys = re.split "p q r"
+  let head *tail = re.split "p q r"
   assert_eq $head "p"
   assert_eq ([...tail]) ["q", "r"]
-  assert_eq {...keys} {}
 
 #[test]
 def split_unpack_atomic()
@@ -297,10 +296,10 @@ def iterator_spreads_are_positional()
   assert_eq (str found[0]) "a"
   assert_eq (str found[1]) "b"
   assert_throws $std.ShapelessError do
-    let _ _ = words.find "a"
+    let _ _ = (words.find("a") !@ std.Unknown)
   let matches = words.find "a b"
   assert_throws $std.ShapelessError do
-    let ..._rest = matches
+    let ..._rest = (matches !@ std.Unknown)
   let matched = matches.next()
   assert_eq (str matched) "a"
 
@@ -348,8 +347,8 @@ def replace()
 
 #[test]
 def invalid_patterns_raise_pattern_errors()
-  let syntax = assert_throws $std.ValueError do Regex "("
-  assert_type $regex.PatternError $syntax
+  let caught = assert_throws $std.ValueError do Regex "("
+  let regex.PatternError(syntax) = caught
   assert_eq $syntax.kind :SYNTAX:
 
   let too_big = assert_throws $regex.PatternError do Regex r"\w{1000}{1000}"

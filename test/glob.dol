@@ -99,13 +99,13 @@ def type_errors()
   let png = Glob "**/*.png"
 
   let pattern_err = assert_throws $TypeError do
-    matches 1 "foo"
+    matches (1 !@ std.Unknown) "foo"
   assert_eq (str pattern_err) "type error: pattern: expected `Glob` or `Str`"
 
   let value_err = assert_throws $TypeError do
-    matches "*.png" 1
+    matches "*.png" (1 !@ std.Unknown)
   assert_eq (str value_err) "type error: value: expected `Str`"
 
   let method_err = assert_throws $TypeError do
-    png.matches 1
+    png.matches (1 !@ std.Unknown)
   assert_eq (str method_err) "type error: value: expected `Str`"

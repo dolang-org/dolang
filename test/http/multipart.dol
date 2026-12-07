@@ -207,7 +207,7 @@ def file_backed_part_round_trips()
             file.write b"file-backed upload"
 
           open $path buffer: false do |file|
-            let file_parts = $
+            let file_parts @ Array[Dict[{name: Str, **}]] = $
               - name: "file"
                 filename: report.txt
                 content_type: text/plain

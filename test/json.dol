@@ -4,6 +4,7 @@ import
     - EncodeError
     - encode
     - decode
+    - @EncodeValue
   test:
     - assert
     - assert_eq
@@ -131,7 +132,7 @@ def structs_as_objects()
   let parsed = decode $ encode $ struct inner: (struct a: 1)
   assert_eq $parsed["inner"]["a"] 1
 
-  let cyclic = struct()
+  let cyclic @ Struct[**EncodeValue] = struct()
   cyclic.self = cyclic
   let err = assert_throws $EncodeError do
     encode $cyclic
@@ -199,19 +200,19 @@ def scalar_keys_quoted()
     encode {(Float.NAN): 1}
   assert_eq $err.kind :KEY:
   assert_throws $TypeError do
-    encode {(nil): 1}
+    encode ({(nil): 1} !@ std.Unknown)
   assert_throws $TypeError do
-    encode {(1, 2): 1}
+    encode ({(1, 2): 1} !@ std.Unknown)
 
 #[test]
 def unsupported_values()
   let err = assert_throws $TypeError do
-    encode b"\x01"
+    encode (b"\x01" !@ std.Unknown)
   assert ((str err).contains "binary")
   assert_throws $TypeError do
-    encode $ (do 1)
+    encode ((do 1) !@ std.Unknown)
   let err = assert_throws $TypeError do
-    encode (record 1 a: 2)
+    encode ((record 1 a: 2) !@ std.Unknown)
   assert ((str err).contains "Record")
 
   let array = []

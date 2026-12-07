@@ -69,7 +69,7 @@ def error_no_backtrace()
 #[test]
 def error_bad_type()
   let type_err = try
-    shell.render_error "boom" backtrace: "bad"
+    shell.render_error "boom" backtrace: ("bad" !@ std.Unknown)
   catch e
     e
   assert_eq (str type_err) "type error: expected inspect.Backtrace"
@@ -142,7 +142,7 @@ def backtrace_empty()
 #[test]
 def backtrace_bad_type()
   let type_err = try
-    shell.render_backtrace "bad"
+    shell.render_backtrace ("bad" !@ std.Unknown)
   catch e
     e
   assert_eq (str type_err) "type error: expected inspect.Backtrace"
@@ -199,7 +199,7 @@ def frame_of_snapshot()
 #[test]
 def frame_bad_type()
   let type_err = try
-    shell.render_frame $strand.backtrace()
+    shell.render_frame (strand.backtrace() !@ std.Unknown)
   catch e
     e
   assert_eq (str type_err) "type error: expected inspect.Frame"

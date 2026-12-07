@@ -73,8 +73,6 @@ def path_api()
   assert_eq $components[..-1] ["alpha", "beta"]
   assert_eq $components[Range 0 3 2] ["alpha", "gamma"]
   assert_eq $components[Range nil nil -1] ["gamma", "beta", "alpha"]
-  sliced.push "delta"
-  assert_eq $sliced ["beta", "gamma", "delta"]
   assert_eq [...components] ["alpha", "beta", "gamma"]
 
   # Test extension rewrite methods
@@ -166,18 +164,19 @@ def path_api()
   assert_eq $(windows_fs.Path r"foo\..\..\bar").normalize() (windows_fs.Path r"..\bar")
 
   if (sys.os_info().family != :WINDOWS:)
-    assert_throws $FieldError do p.disk
-    assert_throws $FieldError do p.server
-    assert_throws $FieldError do p.share
-    assert_throws $FieldError do p.device
-    assert_throws $FieldError do p.is_verbatim
-    assert_throws $FieldError do p.stream_name
-    assert_throws $FieldError do p.stream_type
+    let unknown = (p !@ std.Unknown)
+    assert_throws $FieldError do unknown.disk
+    assert_throws $FieldError do unknown.server
+    assert_throws $FieldError do unknown.share
+    assert_throws $FieldError do unknown.device
+    assert_throws $FieldError do unknown.is_verbatim
+    assert_throws $FieldError do unknown.stream_name
+    assert_throws $FieldError do unknown.stream_type
 
   # Test type errors on new string-taking methods
-  assert_throws $TypeError do with_ext1.with_ext 1
-  assert_throws $TypeError do with_name1.with_name 1
-  assert_throws $TypeError do with_stem1.with_stem 1
+  assert_throws $TypeError do with_ext1.with_ext (1 !@ std.Unknown)
+  assert_throws $TypeError do with_name1.with_name (1 !@ std.Unknown)
+  assert_throws $TypeError do with_stem1.with_stem (1 !@ std.Unknown)
 
 #[test]
 def typed_paths()

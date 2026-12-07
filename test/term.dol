@@ -46,8 +46,8 @@ class Collect: term.Console
   pub field out
 
   def (init) self out
-    self.out = out
     term.Console.(init) $self
+    self.out = out
 
   pub def write self *data
     let line = ""
@@ -181,12 +181,12 @@ def text_string_coercion()
   assert_eq (term.text("indexed", fg: 123).encode()) "$ESC[38;5;123mindexed$ESC[0m"
   assert_eq (term.text("rgb", fg: [1, 2, 3]).encode()) "$ESC[38;2;1;2;3mrgb$ESC[0m"
   assert_eq (
-    term.text("rgb", bg: Tuple([4, 5, 6])).encode()
+    term.text("rgb", bg: (4, 5, 6)).encode()
   ) "$ESC[48;2;4;5;6mrgb$ESC[0m"
 
   assert_throws $ValueError do term.text fg: 256 "text"
   assert_throws $ValueError do term.text fg: [1, 2] "text"
-  assert_throws $TypeError do term.text fg: [1, "x", 3] "text"
+  assert_throws $TypeError do term.text fg: ([1, "x", 3] !@ std.Unknown) "text"
 
 #[test]
 def reusable_styles()
@@ -205,7 +205,7 @@ def reusable_styles()
   assert_eq (str $ plain("plain")) "plain"
   assert_eq (str $ term.text("text", fg: :INHERIT:)) text
 
-  assert_throws $ValueError do warning bold: false
+  assert_throws $ValueError do warning bold: (false !@ std.Unknown)
 
 #[test]
 def nested_styles()
@@ -217,8 +217,8 @@ def nested_styles()
   # Stripping leaves the content of every layer, in order.
   assert_eq (str text) "outer inner after outer"
 
-  assert_throws $ValueError do term.text bold: false "text"
-  assert_throws $TypeError do term.text fg: RED "text"
+  assert_throws $ValueError do term.text bold: (false !@ std.Unknown) "text"
+  assert_throws $TypeError do term.text fg: ("RED" !@ std.Unknown) "text"
 
 #[test]
 def preformatted_text()
@@ -239,7 +239,7 @@ def text_indent()
   assert_eq (str blank) "  a\n  \n  b"
 
   assert_throws $ValueError do text.indent(-1)
-  assert_throws $TypeError do text.indent("2")
+  assert_throws $TypeError do text.indent(("2" !@ std.Unknown))
 
 #[test]
 def text_join()
@@ -269,7 +269,7 @@ def text_join()
   # Measured in cells, like everything else a `Text` reports.
   assert_eq ((term.text "|").join(["界", "a"]).width()) 4
 
-  assert_throws $TypeError do sep.join(7)
+  assert_throws $TypeError do sep.join((7 !@ std.Unknown))
 
 #[test]
 def text_width()
@@ -316,7 +316,7 @@ def text_clip()
   assert_eq (str(term.text("ab\n界x").clip(4))) "ab\n界"
 
   assert_throws $ValueError do plain.clip(-1)
-  assert_throws $TypeError do plain.clip(2, suffix: 1)
+  assert_throws $TypeError do plain.clip(2, suffix: (1 !@ std.Unknown))
 
 #[test]
 def text_format_measures_cells()
@@ -481,7 +481,7 @@ def capture_wraps_an_io()
   assert_eq $log.writes ["warn\n", "hi"]
   assert_eq $log.closed false
 
-  assert_throws $TypeError do term.capture 42 do nil
+  assert_throws $TypeError do term.capture (42 !@ std.Unknown) do nil
 
 #[test]
 def io_console()
@@ -492,7 +492,7 @@ def io_console()
   assert_eq $console.can_style false
   assert_eq (console.write "a" b"b" "\n") 3
   assert_eq $log.writes ["ab\n"]
-  assert_throws $TypeError do console.write "a" 1
+  assert_throws $TypeError do console.write "a" (1 !@ std.Unknown)
 
   # A stream without `flush` has nothing to flush.
   console.flush()
@@ -504,7 +504,7 @@ def io_console()
   assert_eq $log.closed false
   assert_throws $StateError do console.write "x"
 
-  assert_throws $TypeError do term.IoConsole 42
+  assert_throws $TypeError do term.IoConsole (42 !@ std.Unknown)
 
 #[test]
 def io_console_flushes_its_stream()
@@ -857,7 +857,7 @@ def geometry_dimensions()
   let unknown = term.Geometry()
   assert_eq $unknown.rows nil
   assert_eq $unknown.cols nil
-  assert_throws $std.ShapelessError do let ..._ = unknown
+  assert_throws $std.ShapelessError do let ..._ = (unknown !@ std.Unknown)
   let :rows :cols = fields(unknown)
   assert_eq $rows nil
   assert_eq $cols nil

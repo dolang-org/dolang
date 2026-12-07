@@ -29,13 +29,13 @@ def round_trip()
 #[test]
 def encode_type_error()
   let err = assert_throws $TypeError do
-    encode 123
+    encode (123 !@ std.Unknown)
   assert_eq (str err) "type error: expected Str or Bin"
 
 #[test]
 def decode_type_error()
   let err = assert_throws $TypeError do
-    decode 123
+    decode (123 !@ std.Unknown)
   assert_eq (str err) "type error: expected Str or Bin"
 
 def assert_decode_error err kind offset
@@ -127,14 +127,14 @@ def decode_bin_input()
 #[test]
 def option_errors()
   let err = assert_throws $ValueError do
-    encode "hello" alphabet: :AUTO:
+    encode "hello" alphabet: (:AUTO: !@ std.Unknown)
   assert_eq (str err) "value error: alphabet: expected :STANDARD: or :URL:"
   let err = assert_throws $ValueError do
-    decode "aGVsbG8=" alphabet: :NOPE:
+    decode "aGVsbG8=" alphabet: (:NOPE: !@ std.Unknown)
   assert_eq (str err) "value error: alphabet: expected :STANDARD:, :URL:, or :AUTO:"
   let err = assert_throws $TypeError do
-    encode "hello" alphabet: "STANDARD"
+    encode "hello" alphabet: ("STANDARD" !@ std.Unknown)
   assert_eq (str err) "type error: alphabet: expected Sym"
   let err = assert_throws $TypeError do
-    encode "hello" pad: 1
+    encode "hello" pad: (1 !@ std.Unknown)
   assert_eq (str err) "type error: pad: expected Bool"

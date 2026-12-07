@@ -19,7 +19,8 @@ def module_defaults_app_from_program_module_name()
     let m = exec.module $mod_path
     assert_type $std.Module $m
     assert_eq $m.answer 42
-    assert_eq $m.get() 42
+    let get = (m.get !@ (() -> std.Int))
+    assert_eq $get() 42
 
 #[test]
 def run_injects_globals()
@@ -84,7 +85,7 @@ def run_rejects_non_dict_inject()
     let script = (dir / "script.dol")
     script.write "0\n"
     let ok = try
-      exec.run $script inject: 1
+      exec.run $script inject: (1 !@ std.Unknown)
       false
     catch TypeError: err
       assert_eq (str err) "type error: inject: expected `Dict`"
@@ -97,7 +98,7 @@ def run_rejects_non_dict_import()
     let script = (dir / "script.dol")
     script.write "0\n"
     let ok = try
-      exec.run $script import: 1
+      exec.run $script import: (1 !@ std.Unknown)
       false
     catch TypeError: err
       assert_eq (str err) "type error: import: expected `Dict`"
@@ -110,7 +111,7 @@ def run_rejects_non_symbol_inject_key()
     let script = (dir / "script.dol")
     script.write "0\n"
     let ok = try
-      exec.run $script inject: {"answer": 1}
+      exec.run $script inject: ({"answer": 1} !@ std.Unknown)
       false
     catch TypeError: err
       assert_eq (str err) "type error: inject key: expected `Sym`"
@@ -200,7 +201,8 @@ def check_module_channels fail
           else
             let module = exec.module $path :app
             assert_eq $module.seen []
-            module.forward()
+            let forward = (module.forward !@ (() -> nil))
+            forward()
           assert_eq (strand.input()) $input
           assert_eq (strand.output()) $sink
           if fail
@@ -227,8 +229,11 @@ def run_passes_channels_through()
       strand.put $strand.input().next()
     channel_cache_phases $path $cache $source do
       let output = []
+      # A script reads and writes the script channels; feeding it plain values
+      # shows that the run passes the caller's channels through unchanged.
+      let run = (exec.run !@ std.Unknown)
       strand.pipeline input: [1, 2] output: $output
-        do exec.run $path :app
+        do run $path :app
       assert_eq $output [1, 2]
 
 # A bytecode error raised while cached bytecode runs is the script's own, so it

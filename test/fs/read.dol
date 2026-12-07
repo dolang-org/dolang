@@ -62,7 +62,7 @@ def read_returns_bin()
     assert $ type $contents $Bin
     assert (contents.len > 0)
     # The bytes match what was written
-    assert (contents.contains "[" )
+    assert (contents.contains b"[")
 
 #[test]
 #[vfs]
@@ -224,7 +224,7 @@ def missing_file_yields_sys_error()
     assert_eq (str code) ERROR_FILE_NOT_FOUND
     assert (str(err).ends_with("(ERROR_FILE_NOT_FOUND)"))
   else
-    assert_type $sys.unix.Errno $code
+    let sys.unix.Errno(errno) = code
     if (sys.os_info().os == :LINUX:)
       assert_type $sys.linux.Errno $code
     else if (sys.os_info().os == :FREEBSD:)
@@ -232,7 +232,7 @@ def missing_file_yields_sys_error()
     else
       assert_type $sys.macos.Errno $code
     assert_eq $code.value 2
-    assert_eq $code.os $sys.os_info().os
+    assert_eq $errno.os $sys.os_info().os
     assert_eq (str code) ENOENT
     assert (str(err).ends_with("(ENOENT)"))
 

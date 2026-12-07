@@ -82,7 +82,7 @@ def eq_ord_hash()
 #[test]
 def constructor_bad_type()
   let err = assert_throws $TypeError do
-    uuid.Uuid 1
+    uuid.Uuid (1 !@ std.Unknown)
   assert_eq (str err) "type error: expected Uuid, Str, or Bin"
 
 #[test]
@@ -143,5 +143,5 @@ def guid_eq_ord_hash()
 #[test]
 def guid_constructor_bad_type()
   let err = assert_throws $TypeError do
-    uuid.Guid 1
+    uuid.Guid (1 !@ std.Unknown)
   assert_eq (str err) "type error: expected Guid, Str, or Bin"

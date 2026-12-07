@@ -4,6 +4,7 @@ import
     - EncodeError
     - decode
     - encode
+    - @EncodeValue
   test:
     - assert
     - assert_eq
@@ -11,6 +12,7 @@ import
     - test
   std:
     - @BaseArray
+    - @Unknown
     - DataError
     - TypeError
     - ValueError
@@ -127,7 +129,7 @@ def structs_as_mappings()
   let rt = decode $ encode $ struct inner: (struct a: 1)
   assert_eq $rt["inner"]["a"] 1
 
-  let cyclic = struct()
+  let cyclic @ Struct[**EncodeValue] = struct()
   cyclic.self = cyclic
   let err = assert_throws $EncodeError do
     encode $cyclic
@@ -142,13 +144,13 @@ def serialize_error_cases()
   assert_eq $overflow_err.path ()
 
   assert_throws $TypeError do
-    encode b"\x01\x02"
+    encode (b"\x01\x02" !@ Unknown)
 
   assert_throws $TypeError do
-    encode $ Range 10
+    encode (Range(10) !@ Unknown)
 
   let record_err = assert_throws $TypeError do
-    encode (record 1 a: 2)
+    encode (record(1, a: 2) !@ Unknown)
   assert ((str record_err).contains "Record")
 
 #[test]

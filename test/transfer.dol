@@ -478,11 +478,11 @@ def archive_round_trips()
   if (os_info().family != :WINDOWS:)
     symlink_file (Path "../hello.txt") (source / "nested/link")
 
-  let formats = $
-    - [:TAR:, "archive.tar"]
-    - [:TAR_GZIP:, "archive.tar.gz"]
-    - [:TAR_ZSTD:, "archive.tar.zst"]
-    - [:ZIP:, "archive.zip"]
+  let formats @ Array[(transfer.ArchiveFormat, Str)] = $
+    - (:TAR:, "archive.tar")
+    - (:TAR_GZIP:, "archive.tar.gz")
+    - (:TAR_ZSTD:, "archive.tar.zst")
+    - (:ZIP:, "archive.zip")
   for format name = formats
     transfer.pack $source $name format: $format prefix: root
     let destination = Path "out-$(str format)"
@@ -504,9 +504,9 @@ def pack_omits_source_directory()
   (source / "hello.txt").write hello
   (source / "nested/data.bin").write b"\x01\x02"
 
-  let formats = $
-    - [:TAR:, "archive.tar"]
-    - [:ZIP:, "archive.zip"]
+  let formats @ Array[(transfer.ArchiveFormat, Str)] = $
+    - (:TAR:, "archive.tar")
+    - (:ZIP:, "archive.zip")
   for format name = formats
     transfer.pack $source $name format: $format
     let destination = Path "out-$(str format)"

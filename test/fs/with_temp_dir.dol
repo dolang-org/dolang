@@ -109,7 +109,7 @@ def with_temp_dir_cleans_up_on_error()
 def each_with_temp_dir_gets_unique_directory()
   let paths = []
 
-  for _ = Range end: 5
+  for _ = Range 5
     with_temp_dir do |dir|
       paths.push (str dir)
 
@@ -208,7 +208,7 @@ def create_temp_dir_with_parent_creates_temp_in_custom_location()
 def each_create_temp_dir_gets_unique_directory()
   let paths = []
 
-  for _ = Range end: 5
+  for _ = Range 5
     let dir = create_temp_dir()
     paths.push (str dir)
 

@@ -75,15 +75,15 @@ def remove_without_all()
 #[vfs]
 def recursion_rejects_bad_stop()
   let tree _ = make_tree()
-  assert_throws $ValueError do remove $tree all: true stop: :LINK:
-  assert_throws $ValueError do copy $tree copy all: true stop: :LINK:
-  assert_throws $ValueError do move $tree moved all: true stop: :NEVER:
+  assert_throws $ValueError do remove $tree all: true stop: (:LINK: !@ std.Unknown)
+  assert_throws $ValueError do copy $tree copy all: true stop: (:LINK: !@ std.Unknown)
+  assert_throws $ValueError do move $tree moved all: true stop: (:NEVER: !@ std.Unknown)
   assert_throws $ValueError do tree.remove all: true stop: :BOGUS:
   # Only `glob` and `copy` can stop at nothing
-  assert_throws $TypeError do remove $tree all: true stop: false
-  assert_throws $TypeError do move $tree moved all: true stop: false
-  assert_throws $ValueError do copy $tree copy all: true stop: true
-  assert_throws $TypeError do copy $tree copy all: true follow: 1
+  assert_throws $TypeError do remove $tree all: true stop: (false !@ std.Unknown)
+  assert_throws $TypeError do move $tree moved all: true stop: (false !@ std.Unknown)
+  assert_throws $ValueError do copy $tree copy all: true stop: (true !@ std.Unknown)
+  assert_throws $TypeError do copy $tree copy all: true follow: (1 !@ std.Unknown)
   assert $exists(tree)
   assert $!exists("moved")
   assert $!exists("copy")

@@ -4,6 +4,7 @@ import
     - encode
     - DecodeError
     - EncodeError
+    - @EncodeValue
   test:
     - assert
     - assert_eq
@@ -64,7 +65,7 @@ def round_trip_structs()
   assert_eq $rt["enabled"] true
   assert_eq $rt["server"]["port"] 8080
 
-  let cyclic = struct()
+  let cyclic @ Struct[**EncodeValue] = struct()
   cyclic.self = cyclic
   let err = assert_throws $EncodeError do
     encode $cyclic
@@ -94,27 +95,27 @@ def round_trip_nested_structures()
 #[test]
 def encode_unsupported()
   let nil_err = assert_throws $TypeError do
-    encode nil
+    encode (nil !@ std.Unknown)
   assert ((str nil_err).contains "nil values are not TOML-representable")
 
   let nested_nil_err = assert_throws $TypeError do
-    encode {a: nil}
+    encode ({a: nil} !@ std.Unknown)
   assert ((str nested_nil_err).contains "nil values are not TOML-representable")
 
   let key_err = assert_throws $TypeError do
-    encode {1: "bad"}
+    encode ({1: "bad"} !@ std.Unknown)
   assert ((str key_err).contains "TOML table keys must be Str or Sym values")
 
   let record_err = assert_throws $TypeError do
-    encode {a: (record 1 b: 2)}
+    encode ({a: (record 1 b: 2)} !@ std.Unknown)
   assert ((str record_err).contains "Record")
 
   let bin_err = assert_throws $TypeError do
-    encode b"\x01\x02"
+    encode (b"\x01\x02" !@ std.Unknown)
   assert ((str bin_err).contains "binary values are not TOML-representable")
 
   let type_err = assert_throws $TypeError do
-    encode $ Range 10
+    encode (Range(10) !@ std.Unknown)
   assert ((str type_err).contains "unsupported TOML type")
 
   let int_err = assert_throws $EncodeError do
@@ -126,9 +127,10 @@ def encode_unsupported()
 def decode_and_encode_errors()
   let arr = []
   arr.push $arr
-  let cycle_err = assert_throws $ValueError do
+  let caught = assert_throws $ValueError do
     encode $arr
-  assert ((type cycle_err) == EncodeError)
+  assert ((type caught) == EncodeError)
+  let EncodeError(cycle_err) = caught
   assert_eq $cycle_err.kind :CYCLE:
   assert_eq $cycle_err.path (0,)
 
@@ -139,9 +141,10 @@ def decode_and_encode_errors()
   assert_eq $table_err.kind :CYCLE:
   assert_eq $table_err.path ("self",)
 
-  let parse_err = assert_throws $DataError do
+  let caught_parse = assert_throws $DataError do
     decode "{ a = "
-  assert ((type parse_err) == DecodeError)
+  assert ((type caught_parse) == DecodeError)
+  let DecodeError(parse_err) = caught_parse
   assert_eq $parse_err.kind :SYNTAX:
 
 #[test]
@@ -174,7 +177,7 @@ def encode_error_paths()
       encode $value
     assert_eq (err.kind, err.path) (kind, path)
 
-  let items = [{n: 1}]
+  let items @ Array[Dict[Sym, EncodeValue]] = [{n: 1}]
   items.push {n: items}
   check {a: items} :CYCLE: (:a:, 1, :n:, 1)
   check {a: [{n: 1}, {n: 99999999999999999999}]} :RANGE: (:a:, 1, :n:)
