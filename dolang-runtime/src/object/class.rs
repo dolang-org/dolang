@@ -89,7 +89,7 @@ fn unwrap_member_scope<'v, 's>(
     if scopes.class.cast(value).is_some() || scopes.statik.cast(value).is_some() {
         return Err(Error::type_error(
             strand,
-            "class_create: `class` and `static` cannot be combined",
+            "`class` and `static` cannot be combined",
         ));
     }
     Ok(scope)
@@ -110,14 +110,14 @@ fn reject_disallowed_type_member<'v, 's>(
     if sym == Sym::well_known(sym::INIT_METHOD) {
         return Err(Error::type_error(
             strand,
-            "class_create: `(init)` is never a class or static member",
+            "`(init)` is never a class or static member",
         ));
     }
     let name = sym.as_str(strand);
     if name.starts_with('(') {
         return Err(Error::type_error(
             strand,
-            format!("class_create: `{name}` cannot be a class or static member"),
+            format!("`{name}` cannot be a class or static member"),
         ));
     }
     Ok(())
@@ -184,10 +184,7 @@ fn insert_entry<'v>(
 fn duplicate_member<'v, 's>(strand: &mut Strand<'v, 's>, sym: Sym<'v, '_>) -> Error<'v, 's> {
     Error::runtime(
         strand,
-        format!(
-            "class_create: duplicate class member `{}`",
-            sym.as_str(strand)
-        ),
+        format!("duplicate class member `{}`", sym.as_str(strand)),
     )
 }
 
@@ -261,11 +258,11 @@ pub(crate) async fn create<'v, 's>(
     // Extract class name
     let name = name
         .as_str(strand)
-        .ok_or_else(|| Error::type_error(strand, "class_create: expected string name"))?;
+        .ok_or_else(|| Error::type_error(strand, "expected string name"))?;
     let name: alias::Box<str> = with_str!(strand, name, |name| name.into());
     let module_name = module_name
         .as_str(strand)
-        .ok_or_else(|| Error::type_error(strand, "class_create: expected string module name"))?;
+        .ok_or_else(|| Error::type_error(strand, "expected string module name"))?;
     let module_name = if module_name.is_empty() {
         None
     } else {
@@ -299,10 +296,7 @@ async fn build<'v, 's>(
     while let Some(arg) = args.next() {
         let (key, mut slot) = match arg {
             Arg::Pos(_slot) => {
-                return Err(Error::type_error(
-                    strand,
-                    "class_create: unexpected positional argument",
-                ));
+                return Err(Error::type_error(strand, "unexpected positional argument"));
             }
             Arg::Key(key, slot) => (key, slot),
         };
@@ -312,7 +306,7 @@ async fn build<'v, 's>(
                 if !slot.is_instance_of(strand, &strand.singletons().type_obj) {
                     return Err(Error::type_error(
                         strand,
-                        "class_create: superclass must be a type object",
+                        "superclass must be a type object",
                     ));
                 }
                 // SAFETY: the value moves straight into the scanned builder tables
@@ -333,9 +327,7 @@ async fn build<'v, 's>(
                 };
                 let sym = unsafe {
                     slot.as_sym(strand)
-                        .ok_or_else(|| {
-                            Error::type_error(strand, "class_create: field name must be a symbol")
-                        })?
+                        .ok_or_else(|| Error::type_error(strand, "field name must be a symbol"))?
                         .into_static_scope_unchecked()
                 };
                 // SAFETY: the symbol moves straight into the scanned tables
@@ -344,15 +336,12 @@ async fn build<'v, 's>(
                 let Some(Arg::Pos(mut default)) = args.next() else {
                     return Err(Error::type_error(
                         strand,
-                        "class_create: field entry must include a default value",
+                        "field entry must include a default value",
                     ));
                 };
                 let is_thunk = matches!(key.tag(), sym::FIELD_THUNK | sym::CLASS_FIELD_THUNK);
                 if is_thunk && !is_function(strand, &default) {
-                    return Err(Error::type_error(
-                        strand,
-                        "class_create: field thunk must be a function",
-                    ));
+                    return Err(Error::type_error(strand, "field thunk must be a function"));
                 }
                 let defaults = match scope {
                     MemberScope::Instance => &tables.field_defaults,
@@ -387,9 +376,7 @@ async fn build<'v, 's>(
             sym::METHOD => {
                 let sym = unsafe {
                     slot.as_sym(strand)
-                        .ok_or_else(|| {
-                            Error::type_error(strand, "class_create: method name must be a symbol")
-                        })?
+                        .ok_or_else(|| Error::type_error(strand, "method name must be a symbol"))?
                         .into_static_scope_unchecked()
                 };
                 // SAFETY: the symbol moves straight into the scanned tables
@@ -398,7 +385,7 @@ async fn build<'v, 's>(
                 let Some(Arg::Pos(mut value)) = args.next() else {
                     return Err(Error::type_error(
                         strand,
-                        "class_create: method entry must include a value",
+                        "method entry must include a value",
                     ));
                 };
 
@@ -408,10 +395,7 @@ async fn build<'v, 's>(
                 // An accessor may wrap any callable, such as an object with `(call)`
                 let accessor = unwrap_accessor(strand, &mut value);
                 if accessor.is_none() && !is_function(strand, &value) {
-                    return Err(Error::type_error(
-                        strand,
-                        "class_create: method value must be a function",
-                    ));
+                    return Err(Error::type_error(strand, "method value must be a function"));
                 }
                 let property = |value| match accessor {
                     Some(AccessorKind::Getter) => Some(Property {
@@ -946,13 +930,13 @@ pub(crate) fn make_final<'v, 's>(
     class: &Value<'v>,
 ) -> Result<'v, 's, ()> {
     let Some(class) = class.downcast_ref(strand.builtin_types().class_object) else {
-        return Err(Error::type_error(strand, "final: expected a class"));
+        return Err(Error::type_error(strand, "expected a class"));
     };
     let annex = class.annex();
     if annex.inherited.get() {
         return Err(Error::state_error(
             strand,
-            "final: a class already inherits from this one",
+            "a class already inherits from this one",
         ));
     }
     annex.is_final.set(true);
@@ -966,12 +950,12 @@ pub(crate) fn make_mixable<'v, 's>(
     class: &Value<'v>,
 ) -> Result<'v, 's, ()> {
     let Some(class) = class.downcast_ref(strand.builtin_types().class_object) else {
-        return Err(Error::type_error(strand, "mixable: expected a class"));
+        return Err(Error::type_error(strand, "expected a class"));
     };
     if class.annex().inherited.get() {
         return Err(Error::state_error(
             strand,
-            "mixable: a class already inherits from this one",
+            "a class already inherits from this one",
         ));
     }
     Ok(())
@@ -2359,10 +2343,9 @@ fn default_fmt<'v, 's>(
         .kind
         .ok_or_else(|| crate::value::fmt::unresolved_kind(strand))?;
     if !kind.is_text() {
-        let name = &this.annex().prefix.class.annex().name;
         return Err(Error::type_error(
             strand,
-            format!("{name}: unsupported format kind `:{}`", kind.symbol()),
+            format!("unsupported format kind `:{}`", kind.symbol()),
         ));
     }
     if spec.sign.is_some() || spec.alt || spec.fill == Fill::Zero {

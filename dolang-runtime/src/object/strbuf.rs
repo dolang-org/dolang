@@ -154,7 +154,7 @@ impl<'v> StrBuf<'v> {
         if self.copy_from_value(strand, value) {
             Ok(())
         } else {
-            Err(Error::type_error(strand, "StrBuf.extend: expected Str"))
+            Err(Error::type_error(strand, "expected Str"))
         }
     }
 
@@ -337,7 +337,7 @@ impl<'v> Protocol<'v> for StrBuf<'v> {
                 unpack!(strand, args => idx, s);
                 let idx_i64 = idx.to_i64(strand).map_err(|_| Error::index(strand))?;
                 let Some(s) = s.as_str(strand.vm()) else {
-                    return Err(Error::type_error(strand, "StrBuf.insert: expected Str"));
+                    return Err(Error::type_error(strand, "expected Str"));
                 };
                 let len = this.borrow(strand)?.len();
                 let idx = index::position(len, idx_i64).ok_or_else(|| Error::index(strand))?;
@@ -356,7 +356,7 @@ impl<'v> Protocol<'v> for StrBuf<'v> {
                 unpack!(strand, args => r);
                 let len = this.borrow(strand)?.len();
                 let Some((start, end)) = range::slice_bounds(&r, strand, len)? else {
-                    return Err(Error::type_error(strand, "StrBuf.remove: expected a range"));
+                    return Err(Error::type_error(strand, "expected a range"));
                 };
                 let mut borrow = this.borrow_mut(strand)?;
                 borrow.settle(strand);
@@ -395,7 +395,7 @@ impl<'v> Protocol<'v> for StrBuf<'v> {
                 let borrow = this.borrow(strand)?;
                 let prefix = prefix
                     .as_str(strand)
-                    .ok_or_else(|| Error::type_error(strand, "str.starts_with: not a string"))?;
+                    .ok_or_else(|| Error::type_error(strand, "not a string"))?;
                 let input = with_str!(strand, prefix, |prefix| borrow.as_str().starts_with(prefix));
                 strand.store(out, input);
                 Ok(())
@@ -405,7 +405,7 @@ impl<'v> Protocol<'v> for StrBuf<'v> {
                 let borrow = this.borrow(strand)?;
                 let suffix = suffix
                     .as_str(strand)
-                    .ok_or_else(|| Error::type_error(strand, "str.ends_with: not a string"))?;
+                    .ok_or_else(|| Error::type_error(strand, "not a string"))?;
                 let input = with_str!(strand, suffix, |suffix| borrow.as_str().ends_with(suffix));
                 strand.store(out, input);
                 Ok(())
@@ -549,7 +549,7 @@ impl<'v> Protocol<'v> for Type {
         if let Some(initial) = &initial
             && !buf.copy_from_value(strand, initial)
         {
-            return Err(Error::type_error(strand, "StrBuf: expected Str"));
+            return Err(Error::type_error(strand, "expected Str"));
         }
         strand.builtin_types().strbuf.create(strand, buf, out);
         Ok(())
@@ -601,7 +601,7 @@ impl<'v> Protocol<'v> for Type {
                 if let Some(initial) = &initial
                     && !buf.copy_from_value(strand, initial)
                 {
-                    return Err(Error::type_error(strand, "StrBuf: expected Str"));
+                    return Err(Error::type_error(strand, "expected Str"));
                 }
                 strand
                     .builtin_types()

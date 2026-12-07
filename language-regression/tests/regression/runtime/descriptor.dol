@@ -87,6 +87,6 @@ let duplicate_setter = false
 try
   import descriptor_duplicatesetter: _
 catch err
-  assert_eq (str err) "class_create: duplicate class member `value`"
+  assert_eq (str err) "duplicate class member `value`"
   duplicate_setter = true
 assert $duplicate_setter

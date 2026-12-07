@@ -722,7 +722,7 @@ impl<'v> Object<'v> for Acl {
         let mut aces = Vec::new();
         while out.next(strand, &mut iterable).await? {
             let value = ace_value_to_owned(strand, global, &iterable).ok_or_else(|| {
-                Error::type_error(strand, "Acl: iterable must contain security.windows.Ace")
+                Error::type_error(strand, "iterable must contain security.windows.Ace")
             })??;
             aces.push(value);
         }
@@ -2618,12 +2618,12 @@ impl<'v> Object<'v> for SecDesc {
             if components_supplied {
                 return Err(Error::value(
                     strand,
-                    "SecDesc: packet form does not accept component options",
+                    "packet form does not accept component options",
                 ));
             }
             let value = value
                 .as_bin(strand)
-                .ok_or_else(|| Error::type_error(strand, "SecDesc: expected Bin"))?;
+                .ok_or_else(|| Error::type_error(strand, "expected Bin"))?;
             VfsSecDesc::from_bytes(&value.to_vec())
                 .map_err(|error| Error::data(strand, error.to_string()))?
         } else {
@@ -3155,10 +3155,7 @@ impl<'v> Object<'v> for SidName {
                     let value = value.to_string();
                     error::io_result(strand, vfs.account_name(&value).await)?
                 } else {
-                    return Err(Error::type_error(
-                        strand,
-                        "SidName.lookup: expected Sid, Str, Sym, or Bin",
-                    ));
+                    return Err(Error::type_error(strand, "expected Sid, Str, Sym, or Bin"));
                 };
                 create_sid_name(strand, global, name, &mut out);
                 Ok(())

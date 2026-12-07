@@ -1568,7 +1568,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Builder<'v>, global: State<'v, Glob
                 } else {
                     return Err(Error::type_error(
                         strand,
-                        "capture: expected `term.Console` or `io.Io`",
+                        "expected `term.Console` or `io.Io`",
                     ));
                 }
                 let can_style = console::can_style(strand, &console)?;
@@ -1750,7 +1750,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Builder<'v>, global: State<'v, Glob
             unpack!(strand, args => value);
             let value = value
                 .as_str(strand)
-                .ok_or_else(|| Error::type_error(strand, "preformat: expected Str"))?
+                .ok_or_else(|| Error::type_error(strand, "expected Str"))?
                 .pin();
             create_preformatted_text(strand, global, &value, out)
         })

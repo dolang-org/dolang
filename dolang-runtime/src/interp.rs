@@ -494,7 +494,7 @@ impl<'v> Vm<'v> {
             (Some(Arg::Pos(body)), Some(Arg::Pos(catch_all)), Some(Arg::Pos(finally))) => {
                 (body, catch_all, finally)
             }
-            _ => return Err(Error::runtime(strand, "guard: invalid argument count")),
+            _ => return Err(Error::runtime(strand, "invalid argument count")),
         };
         with_slots!(strand, |mut tmp| {
             // 1. Call body
@@ -522,10 +522,7 @@ impl<'v> Vm<'v> {
                             }
                             (Some(Arg::Pos(c)), Some(Arg::Pos(h))) => (c, h),
                             _ => {
-                                return Err(Error::runtime(
-                                    strand,
-                                    "guard: invalid argument count",
-                                ));
+                                return Err(Error::runtime(strand, "invalid argument count"));
                             }
                         };
                         if tmp.is_instance_of(strand, &ty) {

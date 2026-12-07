@@ -626,10 +626,7 @@ pub trait Object<'v>: Sized + 'v {
         index: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            format!("indexing not supported: {}", Self::NAME),
-        ))
+        Err(Error::type_error(strand, "indexing not supported"))
     }
 
     /// Implements Do method call (`func.meth arg...`) operations
@@ -682,10 +679,7 @@ pub trait Object<'v>: Sized + 'v {
         index: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            format!("indexing not supported: {}", Self::NAME),
-        ))
+        Err(Error::type_error(strand, "indexing not supported"))
     }
 
     /// Implements Do index assignment (`obj[index] = value`) operations
@@ -698,10 +692,7 @@ pub trait Object<'v>: Sized + 'v {
         index: Slot<'v, 'a>,
         value: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            format!("index assignment not supported: {}", Self::NAME),
-        ))
+        Err(Error::type_error(strand, "index assignment not supported"))
     }
 
     /// Implements Do iteration (`for value = iteratee`), setting `out` to an
@@ -714,10 +705,7 @@ pub trait Object<'v>: Sized + 'v {
         strand: &'a mut Strand<'v, 's>,
         out: Slot<'v, 'a>,
     ) -> impl Future<Output = Result<'v, 's, ()>> {
-        future::ready(Err(Error::type_error(
-            strand,
-            format!("iteration not supported: {}", Self::NAME),
-        )))
+        future::ready(Err(Error::type_error(strand, "iteration not supported")))
     }
 
     /// Implements Do iteration (`for value = iteratee`), setting `out` to the
@@ -860,10 +848,7 @@ pub trait Object<'v>: Sized + 'v {
         strand: &'a mut Strand<'v, 's>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            format!("negation not supported: {}", Self::NAME),
-        ))
+        Err(Error::type_error(strand, "negation not supported"))
     }
 
     /// Computes the bitwise complement of this object.
@@ -875,10 +860,7 @@ pub trait Object<'v>: Sized + 'v {
         strand: &'a mut Strand<'v, 's>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            format!("bitwise inverse not supported: {}", Self::NAME),
-        ))
+        Err(Error::type_error(strand, "bitwise inverse not supported"))
     }
 
     /// Computes the sum of this object and another.
@@ -891,10 +873,7 @@ pub trait Object<'v>: Sized + 'v {
         other: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            format!("addition not supported: {}", Self::NAME),
-        ))
+        Err(Error::type_error(strand, "addition not supported"))
     }
     /// Implements reflected add: `other` is the left operand and this object is the right.
     ///
@@ -919,10 +898,7 @@ pub trait Object<'v>: Sized + 'v {
         other: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            format!("subtraction not supported: {}", Self::NAME),
-        ))
+        Err(Error::type_error(strand, "subtraction not supported"))
     }
 
     /// Computes the difference of another and this object (reverse subtraction).
@@ -935,10 +911,7 @@ pub trait Object<'v>: Sized + 'v {
         other: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            format!("subtraction not supported: {}", Self::NAME),
-        ))
+        Err(Error::type_error(strand, "subtraction not supported"))
     }
 
     /// Computes the product of this object and another.
@@ -951,10 +924,7 @@ pub trait Object<'v>: Sized + 'v {
         other: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            format!("multiplication not supported: {}", Self::NAME),
-        ))
+        Err(Error::type_error(strand, "multiplication not supported"))
     }
     /// Implements reflected mul: `other` is the left operand and this object is the right.
     ///
@@ -979,10 +949,7 @@ pub trait Object<'v>: Sized + 'v {
         other: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            format!("division not supported: {}", Self::NAME),
-        ))
+        Err(Error::type_error(strand, "division not supported"))
     }
 
     /// Computes the quotient of another and this object (reverse division).
@@ -995,10 +962,7 @@ pub trait Object<'v>: Sized + 'v {
         other: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            format!("division not supported: {}", Self::NAME),
-        ))
+        Err(Error::type_error(strand, "division not supported"))
     }
 
     /// Computes the Euclidean quotient of this object and another.
@@ -1013,7 +977,7 @@ pub trait Object<'v>: Sized + 'v {
     ) -> Result<'v, 's, ()> {
         Err(Error::type_error(
             strand,
-            format!("Euclidean division not supported: {}", Self::NAME),
+            "Euclidean division not supported",
         ))
     }
 
@@ -1029,7 +993,7 @@ pub trait Object<'v>: Sized + 'v {
     ) -> Result<'v, 's, ()> {
         Err(Error::type_error(
             strand,
-            format!("Euclidean division not supported: {}", Self::NAME),
+            "Euclidean division not supported",
         ))
     }
 
@@ -1043,10 +1007,7 @@ pub trait Object<'v>: Sized + 'v {
         other: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            format!("remainder not supported: {}", Self::NAME),
-        ))
+        Err(Error::type_error(strand, "remainder not supported"))
     }
 
     /// Computes the remainder of another divided by this object.
@@ -1059,10 +1020,7 @@ pub trait Object<'v>: Sized + 'v {
         other: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            format!("remainder not supported: {}", Self::NAME),
-        ))
+        Err(Error::type_error(strand, "remainder not supported"))
     }
 
     /// Computes the bitwise AND of this object and another.
@@ -1075,10 +1033,7 @@ pub trait Object<'v>: Sized + 'v {
         other: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            format!("bitwise and not supported: {}", Self::NAME),
-        ))
+        Err(Error::type_error(strand, "bitwise and not supported"))
     }
     /// Implements reflected band: `other` is the left operand and this object is the right.
     ///
@@ -1103,10 +1058,7 @@ pub trait Object<'v>: Sized + 'v {
         other: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            format!("bitwise or not supported: {}", Self::NAME),
-        ))
+        Err(Error::type_error(strand, "bitwise or not supported"))
     }
     /// Implements reflected bor: `other` is the left operand and this object is the right.
     ///
@@ -1131,10 +1083,7 @@ pub trait Object<'v>: Sized + 'v {
         other: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            format!("bitwise xor not supported: {}", Self::NAME),
-        ))
+        Err(Error::type_error(strand, "bitwise xor not supported"))
     }
     /// Implements reflected bxor: `other` is the left operand and this object is the right.
     ///
@@ -1159,10 +1108,7 @@ pub trait Object<'v>: Sized + 'v {
         other: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            format!("left shift not supported: {}", Self::NAME),
-        ))
+        Err(Error::type_error(strand, "left shift not supported"))
     }
     /// Implements reflected shl: `other` is the left operand and this object is the right.
     ///
@@ -1188,10 +1134,7 @@ pub trait Object<'v>: Sized + 'v {
         other: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            format!("right shift not supported: {}", Self::NAME),
-        ))
+        Err(Error::type_error(strand, "right shift not supported"))
     }
     /// Implements reflected shr: `other` is the left operand and this object is the right.
     ///
@@ -1216,10 +1159,7 @@ pub trait Object<'v>: Sized + 'v {
         strand: &'a mut Strand<'v, 's>,
         other: &Value<'v>,
     ) -> Result<'v, 's, bool> {
-        Err(Error::type_error(
-            strand,
-            format!("comparison not supported: {}", Self::NAME),
-        ))
+        Err(Error::type_error(strand, "comparison not supported"))
     }
 
     /// Compares this object to another for less-than-or-equal ordering.
@@ -1245,10 +1185,9 @@ pub trait Object<'v>: Sized + 'v {
             strand.store(&mut receiver, this);
             match other.op_lt_direct(strand, &receiver, Slot::reborrow(&mut result)) {
                 Ok(()) => result.op_bool(strand),
-                Err(error) if error.kind() == ErrorKind::Unsupported => Err(Error::type_error(
-                    strand,
-                    format!("comparison not supported: {}", Self::NAME),
-                )),
+                Err(error) if error.kind() == ErrorKind::Unsupported => {
+                    Err(Error::type_error(strand, "comparison not supported"))
+                }
                 Err(error) => Err(error),
             }
         })
@@ -1266,10 +1205,9 @@ pub trait Object<'v>: Sized + 'v {
             strand.store(&mut receiver, this);
             match other.op_lte_direct(strand, &receiver, Slot::reborrow(&mut result)) {
                 Ok(()) => result.op_bool(strand),
-                Err(error) if error.kind() == ErrorKind::Unsupported => Err(Error::type_error(
-                    strand,
-                    format!("comparison not supported: {}", Self::NAME),
-                )),
+                Err(error) if error.kind() == ErrorKind::Unsupported => {
+                    Err(Error::type_error(strand, "comparison not supported"))
+                }
                 Err(error) => Err(error),
             }
         })

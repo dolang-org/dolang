@@ -7,29 +7,18 @@ use crate::{
     vm::{AllocExt, Builder, StateTag},
 };
 
-fn as_float<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    value: &Value<'v>,
-    name: &str,
-) -> Result<'v, 's, f64> {
+fn as_float<'v, 's>(strand: &mut Strand<'v, 's>, value: &Value<'v>) -> Result<'v, 's, f64> {
     match value.to_prim(strand)? {
         Prim::Int(value) => Ok(value as f64),
         Prim::F64(value) => Ok(value),
-        _ => Err(Error::type_error(
-            strand,
-            format!("{name}: expected Int or Float"),
-        )),
+        _ => Err(Error::type_error(strand, "expected Int or Float")),
     }
 }
 
-fn as_int<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    value: &Value<'v>,
-    name: &str,
-) -> Result<'v, 's, i128> {
+fn as_int<'v, 's>(strand: &mut Strand<'v, 's>, value: &Value<'v>) -> Result<'v, 's, i128> {
     match value.to_prim(strand)? {
         Prim::Int(value) => Ok(value),
-        _ => Err(Error::type_error(strand, format!("{name}: expected Int"))),
+        _ => Err(Error::type_error(strand, "expected Int")),
     }
 }
 
@@ -37,11 +26,10 @@ async fn unary<'v, 'a, 's>(
     strand: &mut Strand<'v, 's>,
     args: Args<'v, 'a>,
     out: Slot<'v, 'a>,
-    name: &'static str,
     op: fn(f64) -> f64,
 ) -> Result<'v, 's, ()> {
     unpack!(strand, args => value);
-    let value = as_float(strand, &value, name)?;
+    let value = as_float(strand, &value)?;
     strand.store(out, op(value));
     Ok(())
 }
@@ -50,12 +38,11 @@ async fn binary<'v, 'a, 's>(
     strand: &mut Strand<'v, 's>,
     args: Args<'v, 'a>,
     out: Slot<'v, 'a>,
-    name: &'static str,
     op: fn(f64, f64) -> f64,
 ) -> Result<'v, 's, ()> {
     unpack!(strand, args => left, right);
-    let left = as_float(strand, &left, name)?;
-    let right = as_float(strand, &right, name)?;
+    let left = as_float(strand, &left)?;
+    let right = as_float(strand, &right)?;
     strand.store(out, op(left, right));
     Ok(())
 }
@@ -73,9 +60,9 @@ async fn gcd<'v, 'a, 's>(
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
     unpack!(strand, args => first, *rest);
-    let mut result = as_int(strand, &first, "gcd")?.unsigned_abs();
+    let mut result = as_int(strand, &first)?.unsigned_abs();
     for value in rest {
-        result = gcd_pair(result, as_int(strand, &value, "gcd")?.unsigned_abs());
+        result = gcd_pair(result, as_int(strand, &value)?.unsigned_abs());
     }
     let result = i128::try_from(result).map_err(|_| Error::overflow(strand))?;
     strand.store(out, result);
@@ -88,12 +75,12 @@ async fn lcm<'v, 'a, 's>(
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
     unpack!(strand, args => first, *rest);
-    let mut result = as_int(strand, &first, "lcm")?.unsigned_abs();
+    let mut result = as_int(strand, &first)?.unsigned_abs();
     if result > i128::MAX as u128 {
         return Err(Error::overflow(strand));
     }
     for value in rest {
-        let value = as_int(strand, &value, "lcm")?.unsigned_abs();
+        let value = as_int(strand, &value)?.unsigned_abs();
         result = if result == 0 || value == 0 {
             0
         } else {
@@ -157,7 +144,7 @@ async fn pow<'v, 'a, 's>(
         (Prim::F64(base), Prim::F64(exponent)) => {
             strand.store(out, base.powf(exponent));
         }
-        _ => return Err(Error::type_error(strand, "pow: expected Int or Float")),
+        _ => return Err(Error::type_error(strand, "expected Int or Float")),
     }
     Ok(())
 }
@@ -168,9 +155,9 @@ async fn hypot<'v, 'a, 's>(
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
     unpack!(strand, args => first, second, *rest);
-    let mut result = as_float(strand, &first, "hypot")?.hypot(as_float(strand, &second, "hypot")?);
+    let mut result = as_float(strand, &first)?.hypot(as_float(strand, &second)?);
     for value in rest {
-        result = result.hypot(as_float(strand, &value, "hypot")?);
+        result = result.hypot(as_float(strand, &value)?);
     }
     strand.store(out, result);
     Ok(())
@@ -179,7 +166,7 @@ async fn hypot<'v, 'a, 's>(
 macro_rules! unary {
     ($builder:expr, $name:literal, $method:ident) => {
         $builder.function($name, async |strand, args, out| {
-            unary(strand, args, out, $name, f64::$method).await
+            unary(strand, args, out, f64::$method).await
         })
     };
 }
@@ -221,15 +208,15 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
         let module = unary!(module, "radians", to_radians);
         module
             .function("atan2", async |strand, args, out| {
-                binary(strand, args, out, "atan2", f64::atan2).await
+                binary(strand, args, out, f64::atan2).await
             })
             .function("copysign", async |strand, args, out| {
-                binary(strand, args, out, "copysign", f64::copysign).await
+                binary(strand, args, out, f64::copysign).await
             })
             .function("log", async move |strand, args, out| {
                 unpack!(strand, args => value, :base);
-                let value = as_float(strand, &value, "log")?;
-                let base = as_float(strand, &base, "log")?;
+                let value = as_float(strand, &value)?;
+                let base = as_float(strand, &base)?;
                 strand.store(out, value.log(base));
                 Ok(())
             })

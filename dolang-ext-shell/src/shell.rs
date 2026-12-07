@@ -581,7 +581,7 @@ impl<'v> Object<'v> for Capture {
     ) -> Result<'v, 's, ()> {
         let bytes = encode_value(strand, &value)?;
         let value = std::str::from_utf8(&bytes)
-            .map_err(|_| Error::data(strand, "sub: captured invalid UTF-8"))?;
+            .map_err(|_| Error::data(strand, "captured invalid UTF-8"))?;
         let mut capture = this.borrow_mut(strand)?;
         capture.append(value);
         Ok(())
@@ -647,7 +647,7 @@ pub(crate) fn configure_vm<'v>(
                 let rc = match code {
                     Some(slot) => slot
                         .to_i64(strand)
-                        .map_err(|_| Error::type_error(strand, "exit: not an integer"))?,
+                        .map_err(|_| Error::type_error(strand, "not an integer"))?,
                     None => 0i64,
                 };
                 let code = rc.try_into().map_err(|_| Error::overflow(strand))?;

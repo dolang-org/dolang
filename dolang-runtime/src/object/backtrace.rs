@@ -485,10 +485,7 @@ impl<'v> Protocol<'v> for Type {
         _args: Args<'v, 'a>,
         _out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            "inspect.Backtrace is not instantiable",
-        ))
+        Err(Error::type_error(strand, "not instantiable"))
     }
 }
 
@@ -547,9 +544,6 @@ impl<'v> Protocol<'v> for FrameType {
         _args: Args<'v, 'a>,
         _out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            "inspect.Frame is not instantiable",
-        ))
+        Err(Error::type_error(strand, "not instantiable"))
     }
 }

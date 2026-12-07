@@ -219,7 +219,7 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
                 .map(|base| {
                     let base = base.to_int(strand)?;
                     if !(2..=36).contains(&base) {
-                        return Err(Error::value(strand, "int: base must be between 2 and 36"));
+                        return Err(Error::value(strand, "base must be between 2 and 36"));
                     }
                     Ok(base as u32)
                 })
@@ -256,7 +256,7 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
                 with_str!(strand, value, |value| strand.intern_sym(value, out));
                 Ok(())
             } else {
-                Err(Error::type_error(strand, "sym: expected Str or Sym"))
+                Err(Error::type_error(strand, "expected Str or Sym"))
             }
         })
         // Core functions

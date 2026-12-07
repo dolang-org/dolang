@@ -413,7 +413,7 @@ async fn iter_find<'v, 'a, 's>(
         if let Some(or_else) = or_else {
             return call!(strand, or_else, out);
         }
-        Err(Error::runtime(strand, "find: no matching item"))
+        Err(Error::runtime(strand, "no matching item"))
     })
 }
 

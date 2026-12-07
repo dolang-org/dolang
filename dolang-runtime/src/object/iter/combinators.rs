@@ -409,7 +409,7 @@ impl<'v> Protocol<'v> for Tuples<'v> {
                     }
                     return Err(Error::value(
                         strand,
-                        format!("tuples: the source ended {read} items into a tuple of {n}"),
+                        format!("the source ended {read} items into a tuple of {n}"),
                     ));
                 }
                 strand.check_trap_gc()?;

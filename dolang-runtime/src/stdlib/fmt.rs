@@ -639,7 +639,7 @@ impl<'v> Object<'v> for Fmt {
     ) -> Result<'v, 's, ()> {
         Err(Error::type_error(
             strand,
-            "Fmt: no implicit string conversion; use .format()",
+            "no implicit string conversion; use .format()",
         ))
     }
 
@@ -1054,7 +1054,7 @@ fn append_segment<'v, 's>(
     {
         return Err(Error::type_error(
             strand,
-            "Fmt: expected Str, FmtValue, or FmtParam",
+            "expected Str, FmtValue, or FmtParam",
         ));
     }
     segments.as_array(strand).unwrap().push(strand, segment)
@@ -1156,7 +1156,7 @@ where
             unpack!(strand, args => value);
             let value = value
                 .as_str(strand)
-                .ok_or_else(|| Error::type_error(strand, "FmtSpec.pad: expected Str"))?;
+                .ok_or_else(|| Error::type_error(strand, "expected Str"))?;
             let spec = this.annex().spec;
             let mut embryo = StrEmbryo::new();
             let mut pad = Pad::new(spec, &mut embryo);
@@ -1297,10 +1297,7 @@ fn create_param<'v, 's>(
     mut out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
     if name.as_sym(strand.vm()).is_none() && !name.is_int(strand) {
-        return Err(Error::type_error(
-            strand,
-            "FmtParam: expected Int or Sym name",
-        ));
+        return Err(Error::type_error(strand, "expected Int or Sym name"));
     }
     let ty = global.types.param;
     ty.create_with_annex(strand, FmtParam, SpecAnnex { global, spec }, &mut out);

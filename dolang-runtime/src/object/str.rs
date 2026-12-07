@@ -222,14 +222,11 @@ impl<'v> Protocol<'v> for StrObj {
             sym::SCALAR => {
                 unpack!(strand, args =>);
                 let mut scalars = me.chars();
-                let scalar = scalars.next().ok_or_else(|| {
-                    Error::value(strand, "str.scalar: expected exactly one Unicode scalar")
-                })?;
+                let scalar = scalars
+                    .next()
+                    .ok_or_else(|| Error::value(strand, "expected exactly one Unicode scalar"))?;
                 if scalars.next().is_some() {
-                    return Err(Error::value(
-                        strand,
-                        "str.scalar: expected exactly one Unicode scalar",
-                    ));
+                    return Err(Error::value(strand, "expected exactly one Unicode scalar"));
                 }
                 strand.store(out, scalar as u32 as usize);
                 Ok(())
@@ -238,7 +235,7 @@ impl<'v> Protocol<'v> for StrObj {
                 unpack!(strand, args => prefix);
                 let prefix = prefix
                     .as_str(strand)
-                    .ok_or_else(|| Error::type_error(strand, "str.starts_with: not a string"))?;
+                    .ok_or_else(|| Error::type_error(strand, "not a string"))?;
                 let input = with_str!(strand, prefix, |prefix| this.str().starts_with(prefix));
                 strand.store(out, input);
                 Ok(())
@@ -248,7 +245,7 @@ impl<'v> Protocol<'v> for StrObj {
                 let borrow = this.str();
                 let prefix = prefix
                     .as_str(strand)
-                    .ok_or_else(|| Error::type_error(strand, "str.without_prefix: not a string"))?;
+                    .ok_or_else(|| Error::type_error(strand, "not a string"))?;
                 with_str!(strand, prefix, |prefix| {
                     strand.store(out, borrow.strip_prefix(prefix).unwrap_or(borrow))
                 });
@@ -258,7 +255,7 @@ impl<'v> Protocol<'v> for StrObj {
                 unpack!(strand, args => suffix);
                 let suffix = suffix
                     .as_str(strand)
-                    .ok_or_else(|| Error::type_error(strand, "str.ends_with: not a string"))?;
+                    .ok_or_else(|| Error::type_error(strand, "not a string"))?;
                 let input = with_str!(strand, suffix, |suffix| this.str().ends_with(suffix));
                 strand.store(out, input);
                 Ok(())
@@ -268,7 +265,7 @@ impl<'v> Protocol<'v> for StrObj {
                 let borrow = this.str();
                 let suffix = suffix
                     .as_str(strand)
-                    .ok_or_else(|| Error::type_error(strand, "str.without_suffix: not a string"))?;
+                    .ok_or_else(|| Error::type_error(strand, "not a string"))?;
                 with_str!(strand, suffix, |suffix| {
                     strand.store(out, borrow.strip_suffix(suffix).unwrap_or(borrow))
                 });
@@ -980,13 +977,13 @@ impl<'v> Protocol<'v> for Type {
             Ok(())
         } else if let Some(value) = value.as_bin(strand) {
             with_slice!(strand, value, |value| {
-                let value = std::str::from_utf8(value)
-                    .map_err(|_| Error::data(strand, "Str: invalid UTF-8"))?;
+                let value =
+                    std::str::from_utf8(value).map_err(|_| Error::data(strand, "invalid UTF-8"))?;
                 strand.store(out, value);
                 Ok(())
             })
         } else {
-            Err(Error::type_error(strand, "Str: expected Str or Bin"))
+            Err(Error::type_error(strand, "expected Str or Bin"))
         }
     }
 
@@ -1095,12 +1092,12 @@ impl<'v> Protocol<'v> for Type {
                 } else if let Some(value) = value.as_bin(strand) {
                     with_slice!(strand, value, |value| {
                         let value = std::str::from_utf8(value)
-                            .map_err(|_| Error::data(strand, "Str: invalid UTF-8"))?;
+                            .map_err(|_| Error::data(strand, "invalid UTF-8"))?;
                         strand.store(&mut out, value);
                         Ok(())
                     })?;
                 } else {
-                    return Err(Error::type_error(strand, "Str: expected Str or Bin"));
+                    return Err(Error::type_error(strand, "expected Str or Bin"));
                 }
                 self_val.op_fill(strand, &strand.singletons().str, out)?;
                 Ok(())

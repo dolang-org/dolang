@@ -117,7 +117,7 @@ impl<'v> Object<'v> for MacosAclObject {
         let mut entries = Vec::new();
         while out.next(strand, &mut iterable).await? {
             let ace = global.types.macos_ace.cast(&iterable).ok_or_else(|| {
-                Error::type_error(strand, "Acl: iterable must contain security.macos.Ace")
+                Error::type_error(strand, "iterable must contain security.macos.Ace")
             })?;
             entries.push(with_instance!(strand, ace, |ace| *ace.annex()));
         }

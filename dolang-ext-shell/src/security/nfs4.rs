@@ -121,7 +121,7 @@ impl<'v> Object<'v> for Nfs4AclObject {
         let mut entries = Vec::new();
         while out.next(strand, &mut iterable).await? {
             let ace = global.types.nfs4_ace.cast(&iterable).ok_or_else(|| {
-                Error::type_error(strand, "Acl: iterable must contain security.nfs4.Ace")
+                Error::type_error(strand, "iterable must contain security.nfs4.Ace")
             })?;
             entries.push(with_instance!(strand, ace, |ace| *ace.annex()));
         }

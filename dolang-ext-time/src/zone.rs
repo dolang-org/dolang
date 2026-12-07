@@ -193,7 +193,7 @@ impl<'v> Object<'v> for TimeZone {
             })
             .type_method("get", async move |this, strand, args, out| {
                 unpack!(strand, args => name);
-                let name = str_arg(strand, &name, "get: expected Str name")?;
+                let name = str_arg(strand, &name, "expected Str name")?;
                 let tz = JiffTimeZone::get(&name)
                     .map_err(|_| Error::data(strand, format!("unknown time zone: {name}")))?;
                 this.create_with_annex(strand, TimeZone, tz, out);
@@ -416,7 +416,7 @@ impl<'v> Object<'v> for Zoned {
             })
             .method("format", async move |this, strand, args, out| {
                 unpack!(strand, args => pattern);
-                let pattern = str_arg(strand, &pattern, "format: expected Str pattern")?;
+                let pattern = str_arg(strand, &pattern, "expected Str pattern")?;
                 let text = format_zoned(strand, &this.annex(), &pattern)?;
                 strand.store(out, text.as_str());
                 Ok(())
