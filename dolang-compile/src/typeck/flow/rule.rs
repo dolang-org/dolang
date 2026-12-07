@@ -780,7 +780,8 @@ enum Candidate {
 /// What a collection's rule builds
 #[derive(Clone, Copy)]
 enum Shape {
-    Array,
+    /// An array, with the element type expected of it, if one is
+    Array(Option<TypeId>),
     /// A dict whose schema is chosen: its type, and the schema
     Chosen(Term, Term),
     /// A dict with the lanes its items can fill, positional then keyed
@@ -3567,13 +3568,15 @@ impl<'a> Flow<'a, '_> {
     }
 
     /// A collection literal of a designated class. An array joins its items into
-    /// its element type, whether a comprehension repeats them or not, and so does a
-    /// dict, unless something is expected of it: then its schema is its items'. A
-    /// union expects several schemas of a dict; it takes the one its items fit,
-    /// or else the one its keys do, and its items held back take what that
-    /// schema expects of them. A tuple or `Pack` takes its items' schema; neither
-    /// has a vertical form, so neither holds a comprehension. With an expected
-    /// type, the collection types the `do` blocks among its items.
+    /// its element type, whether a comprehension repeats them or not, unless
+    /// they all fit an element type expected of it: then they decay to that. So
+    /// does a dict, unless something is expected of it: then its schema is its
+    /// items'. A union expects several schemas of a dict; it takes the one its
+    /// items fit, or else the one its keys do, and its items held back take
+    /// what that schema expects of them. A tuple or `Pack` takes its items'
+    /// schema; neither has a vertical form, so neither holds a comprehension.
+    /// With an expected type, the collection types the `do` blocks among its
+    /// items.
     pub(super) fn collection(
         &mut self,
         at: At,
@@ -3722,11 +3725,11 @@ impl<'a> Flow<'a, '_> {
         let mut seed = None;
         let shape = match kind {
             Collection::Array => {
-                seed = expected
+                let fresh = expected
                     .and_then(|expected| rule.solver.reify(expected).ok())
-                    .and_then(|expected| self.fresh_expected(class, Kind::Type, expected))
-                    .map(|(ty, _)| rule.closed(ty));
-                Shape::Array
+                    .and_then(|expected| self.fresh_expected(class, Kind::Type, expected));
+                seed = fresh.map(|(ty, _)| rule.closed(ty));
+                Shape::Array(fresh.map(|(_, element)| element))
             }
             Collection::Dict | Collection::Record => {
                 let mut candidates = expected
@@ -5306,17 +5309,33 @@ fn collection_constraint<'p>(
 ) -> Term {
     let unknown = rule.db.unknown();
     match shape {
-        Shape::Array => {
+        Shape::Array(expected) => {
             // An empty array's element is the least that what it's in allows
             let element = match values.values.is_empty() {
                 true => rule.solver.infer_fresh(Kind::Type, Rest::All),
                 false => rule.solver.infer(),
             };
+            // Items that all fit the expected element type decay to it, rather
+            // than leaving their own types for the element to join. If any
+            // doesn't, each keeps its own, which is what's reported against
+            // what's expected.
+            let decay = expected.filter(|&expected| {
+                values.values.iter().all(|placed| match placed.value {
+                    Value::Pos(ty, _) => rule.solver.holds(ty, expected) == Status::Proven,
+                    _ => true,
+                })
+            });
+            let mut decayed = false;
             for placed in &values.values {
                 match placed.value {
-                    Value::Pos(ty, _) => {
-                        rule.constrain(rule.closed(ty), element, Provenance::default())
-                    }
+                    Value::Pos(ty, _) => match decay {
+                        Some(_) if decayed => {}
+                        Some(ty) => {
+                            decayed = true;
+                            rule.constrain(rule.closed(ty), element, Provenance::default());
+                        }
+                        None => rule.constrain(rule.closed(ty), element, Provenance::default()),
+                    },
                     Value::Lambda(at, ref lambda, span) => {
                         let term = rule.lambda(lambda, span);
                         let element = match at {
