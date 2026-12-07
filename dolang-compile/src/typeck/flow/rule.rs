@@ -1798,7 +1798,7 @@ impl<'a> Flow<'a, '_> {
                             }
                         })
                 }
-                Relation::Empty(_) | Relation::Case { .. } => None,
+                Relation::Empty(_) | Relation::Case { .. } | Relation::Assigned(_) => None,
             };
             match problem {
                 Some(problem) => problems.push(problem),

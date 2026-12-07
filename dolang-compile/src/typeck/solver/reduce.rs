@@ -31,6 +31,8 @@ impl Solver<'_> {
             } => (actual, expected),
             Relation::Call(call) => return self.call(obligation, call),
             Relation::Empty(schema) => return self.empty(obligation, schema),
+            // An assignment's hub judges nothing
+            Relation::Assigned(_) => return Ok(()),
             Relation::Case {
                 actual,
                 expected,

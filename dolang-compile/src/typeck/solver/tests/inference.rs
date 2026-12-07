@@ -446,6 +446,38 @@ fn assignments_wake_nested_applications_functions_and_channels() {
 
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn an_assignment_links_its_sources_to_what_it_wakes_through_a_hub() {
+    let mut db = Database::new();
+    let literals: Vec<TypeId> = (0..16).map(|value| literal(&db, value)).collect();
+    let union = db.intern(Type::Union(
+        literals.iter().copied().map(UnionMember::Type).collect(),
+    ));
+    db.seal();
+    let gas = Gas::default();
+    let mut s = Solver::new(&db, &gas);
+    let v = s.infer();
+    for &ty in &literals {
+        s.constrain(s.closed(ty), v, Provenance::default());
+    }
+    s.constrain(v, s.closed(union), Provenance::default());
+    assert!(s.solve().iter().all(|o| o.status == Status::Proven));
+    // Each bound's obligation is woken by the assignment its bound supports,
+    // which links each once, into the hub or out of it
+    let hub = |id: ObligationId| matches!(s.relation(id), Relation::Assigned(_));
+    let mut edges = 0;
+    for id in (0..s.obligation_count()).map(ObligationId::new) {
+        for dependency in s.dependencies(id) {
+            if dependency.step == Step::Assignment {
+                assert!(hub(id) != hub(dependency.obligation));
+                edges += 1;
+            }
+        }
+    }
+    assert!(edges > literals.len() && edges <= 2 * (literals.len() + 1));
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn resolution_contradictions_retain_all_roots_and_assignment_paths() {
     let mut db = Database::new();
     let one = literal(&db, 1);
