@@ -129,60 +129,6 @@ pub trait DictLike<'v>: 'v {
         strand: &mut Strand<'v, 's>,
         sink: &mut DictViewSink<'v, '_>,
     ) -> Result<'v, 's, ()>;
-
-    /// Writes an array of every distinct key (first-seen order, no
-    /// duplicates) to `out`. Default implementation flattens and
-    /// deduplicates — override if there's a cheaper way to enumerate unique
-    /// keys for this particular projection.
-    fn keys<'s>(
-        &self,
-        this: Instance<'v, '_, Self::Object>,
-        strand: &mut Strand<'v, 's>,
-        mut out: Slot<'v, '_>,
-    ) -> Result<'v, 's, ()> {
-        with_slots!(strand, |mut rest| {
-            flatten(self, this, strand, &mut rest)?;
-            strand.new_array(&mut out);
-            let array = out.as_array(strand).unwrap();
-            with_rest_pairs(strand, &rest, |strand, pairs| {
-                // Indices of the first instance of each key so far
-                let mut seen: Vec<usize> = Vec::with_capacity(pairs.len());
-                'keys: for (index, (key, _)) in pairs.iter().enumerate() {
-                    for &seen in &seen {
-                        if pairs[seen].0.eq(strand, key)? {
-                            continue 'keys;
-                        }
-                    }
-                    array.push(strand, key)?;
-                    seen.push(index);
-                }
-                Ok(())
-            })
-        })
-    }
-
-    /// Writes an array of every value stored for `key`, in insertion order,
-    /// to `out`. Default implementation never flattens: it just calls
-    /// [`get`](Self::get) at increasing non-negative instances (`0`, `1`,
-    /// `2`, ...) until one comes back not-found.
-    fn values<'s>(
-        &self,
-        this: Instance<'v, '_, Self::Object>,
-        strand: &mut Strand<'v, 's>,
-        key: &Value<'v>,
-        mut out: Slot<'v, '_>,
-    ) -> Result<'v, 's, ()> {
-        strand.new_array(&mut out);
-        let array = out.as_array(strand).unwrap();
-        with_slots!(strand, |mut tmp| {
-            let mut instance = 0i64;
-            while self.get(this, strand, key, instance, Slot::reborrow(&mut tmp))? {
-                array.push(strand, &tmp)?;
-                instance += 1;
-            }
-            Ok(())
-        })
-    }
 }
 
 /// [`Object`] method implementations over a [`DictLike`] projection of a native object.
@@ -316,19 +262,6 @@ trait DictViewGlue<'v>: 'v {
         strand: &mut Strand<'v, 's>,
         sink: &mut DictViewSink<'v, '_>,
     ) -> Result<'v, 's, ()>;
-    fn keys<'s>(
-        &self,
-        owner: &Value<'v>,
-        strand: &mut Strand<'v, 's>,
-        out: Slot<'v, '_>,
-    ) -> Result<'v, 's, ()>;
-    fn values<'s>(
-        &self,
-        owner: &Value<'v>,
-        strand: &mut Strand<'v, 's>,
-        key: &Value<'v>,
-        out: Slot<'v, '_>,
-    ) -> Result<'v, 's, ()>;
 }
 
 struct Glue<'v, I: DictLike<'v>> {
@@ -408,27 +341,6 @@ impl<'v, I: DictLike<'v>> DictViewGlue<'v> for Glue<'v, I> {
             self.view.flatten(inst, strand, sink)
         })
     }
-    fn keys<'s>(
-        &self,
-        owner: &Value<'v>,
-        strand: &mut Strand<'v, 's>,
-        out: Slot<'v, '_>,
-    ) -> Result<'v, 's, ()> {
-        Instance::with_native_value(owner, strand, self.ty, |strand, inst| {
-            self.view.keys(inst, strand, out)
-        })
-    }
-    fn values<'s>(
-        &self,
-        owner: &Value<'v>,
-        strand: &mut Strand<'v, 's>,
-        key: &Value<'v>,
-        out: Slot<'v, '_>,
-    ) -> Result<'v, 's, ()> {
-        Instance::with_native_value(owner, strand, self.ty, |strand, inst| {
-            self.view.values(inst, strand, key, out)
-        })
-    }
 }
 
 pub(crate) struct View<'v> {
@@ -440,6 +352,20 @@ pub(crate) struct View<'v> {
 pub(crate) struct Iter<'v> {
     rest: GcObj<'v, RestObj<'v>>,
     index: usize,
+}
+
+/// An iterator over the distinct keys of a [`Rest`], in first-seen order, from `index` on.
+pub(crate) struct Keys<'v> {
+    rest: GcObj<'v, RestObj<'v>>,
+    index: usize,
+}
+
+/// An iterator over the values a view holds for `key`, from `instance` on, looked up as
+/// it advances.
+pub(crate) struct Values<'v> {
+    view: GcObj<'v, ViewObj<'v>>,
+    key: Value<'v>,
+    instance: i64,
 }
 
 /// A snapshot of a view's pairs, or of the pairs an unpack left over, which never changes
@@ -485,6 +411,30 @@ unsafe impl<'v> Collect for Iter<'v> {
     // A cycle through the iterator also passes through its immutable rest, and so through
     // mutable state older than the rest, which is cleared
     fn clear(&mut self) {}
+}
+
+unsafe impl<'v> Collect for Keys<'v> {
+    const CYCLIC: bool = true;
+    type Annex = ();
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
+        self.rest.accept(visit)
+    }
+    // As for `Iter`, a cycle passes through the immutable rest
+    fn clear(&mut self) {}
+}
+
+unsafe impl<'v> Collect for Values<'v> {
+    const CYCLIC: bool = true;
+    type Annex = ();
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
+        self.view.accept(visit)?;
+        self.key.accept(visit)
+    }
+    // The view is immutable, so a cycle through it passes through its owner, which is
+    // cleared
+    fn clear(&mut self) {
+        self.key = Value::NIL;
+    }
 }
 
 /// Flattens `view` of `owner` into a new [`Rest`] in `out`.
@@ -904,23 +854,41 @@ impl<'v> Protocol<'v> for ViewObj<'v> {
         }
         if method.tag() == sym::KEYS {
             unpack!(strand, args =>);
-            let view = this.get();
-            return view.glue.keys(&view.owner, strand, out);
+            return with_slots!(strand, |mut rest| {
+                flatten_glue(this.get(), strand, &mut rest)?;
+                let embryo = strand.builtin_types().dict_view_keys.embryo(strand);
+                let rest = rest
+                    .downcast_ref(strand.builtin_types().dict_view_rest)
+                    .expect("flattened rest");
+                // SAFETY: the handle moves straight into the allocated iterator
+                let rest = unsafe { rest.dup() };
+                embryo.finish(strand, Keys { rest, index: 0 }, out);
+                Ok(())
+            });
         }
         if method.tag() == sym::VALUES && args.len() > 0 {
-            // Only handled lazily when a key is given; `.values()` with no
-            // key (every value, unfiltered) falls through to the generic
-            // flatten-based path below, same as every other method here.
+            // Only lazy when a key is given; `.values()` with no key (every
+            // value, unfiltered) falls through to the snapshot below
             if args.len() > 1 {
                 return Err(Error::unexpected_positional(strand, 1));
             }
-            let key = match args.next() {
+            let mut key = match args.next() {
                 Some(Arg::Pos(slot)) => slot,
                 Some(Arg::Key(key, _)) => return Err(Error::unexpected_key(strand, key)),
                 None => unreachable!(),
             };
-            let view = this.get();
-            return view.glue.values(&view.owner, strand, &key, out);
+            let embryo = strand.builtin_types().dict_view_values.embryo(strand);
+            // SAFETY: the iterator is allocated; the receiver and the key move straight
+            // into it
+            let values = unsafe {
+                Values {
+                    view: this.to_strong(),
+                    key: key.take(strand),
+                    instance: 0,
+                }
+            };
+            embryo.finish(strand, values, out);
+            return Ok(());
         }
         // The snapshot is called across an await, so it lives in a scanned slot.
         with_slots!(strand, |mut rest, mut snapshot| {
@@ -1069,6 +1037,140 @@ impl<'v> Protocol<'v> for Iter<'v> {
         out: Slot<'v, 'a>,
     ) {
         strand.store(out, &strand.singletons().input_iter)
+    }
+}
+
+impl<'v> Protocol<'v> for Keys<'v> {
+    const MODULE: &'v str = "std";
+    const NAME: &'v str = "DictViewKeys";
+
+    async fn op_iter<'a, 's>(
+        this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        strand.store(out, &this);
+        Ok(())
+    }
+    async fn op_next<'a, 's>(
+        this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        mut out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, bool> {
+        let mut iter = this.borrow_mut(strand)?;
+        let start = iter.index;
+        let next = with_pin!(strand, iter.rest, |rest| 'next: {
+            let pairs = &rest.get().pairs;
+            // A key is yielded where it first appears
+            'pairs: for (index, (key, _)) in pairs.iter().enumerate().skip(start) {
+                for (earlier, _) in &pairs[..index] {
+                    if earlier.eq(strand, key)? {
+                        continue 'pairs;
+                    }
+                }
+                strand.store(&mut out, key);
+                break 'next Some(index);
+            }
+            None
+        });
+        iter.index = next.map_or(usize::MAX, |index| index + 1);
+        Ok(next.is_some())
+    }
+    async fn op_spread<'a, 's>(
+        this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        _context: SpreadContext,
+        sink: &'a mut dyn Spread<'v, 's>,
+    ) -> Result<'v, 's, ()> {
+        super::iter::spread_iter(strand, this, sink).await
+    }
+    fn op_get<'a, 's>(
+        this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        field: Sym<'v, 'a>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        super::iter::iter_get(strand, &this, field, out)
+    }
+    async fn op_mcall<'a, 's>(
+        this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        method: Sym<'v, 'a>,
+        args: Args<'v, 'a>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        super::iter::iter_mcall(strand, &this, method, args, out).await
+    }
+    fn op_type<'a, 's>(
+        _this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        out: Slot<'v, 'a>,
+    ) {
+        strand.store(out, TypeObject::Iter)
+    }
+}
+
+impl<'v> Protocol<'v> for Values<'v> {
+    const MODULE: &'v str = "std";
+    const NAME: &'v str = "DictViewValues";
+
+    async fn op_iter<'a, 's>(
+        this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        strand.store(out, &this);
+        Ok(())
+    }
+    async fn op_next<'a, 's>(
+        this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, bool> {
+        let mut iter = this.borrow_mut(strand)?;
+        // Exhausted, so a value added later stays unseen
+        if iter.instance < 0 {
+            return Ok(false);
+        }
+        let found = with_pin!(strand, iter.view, |view| {
+            let view = view.get();
+            view.glue
+                .get(&view.owner, strand, &iter.key, iter.instance, out)
+        })?;
+        iter.instance = if found { iter.instance + 1 } else { -1 };
+        Ok(found)
+    }
+    async fn op_spread<'a, 's>(
+        this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        _context: SpreadContext,
+        sink: &'a mut dyn Spread<'v, 's>,
+    ) -> Result<'v, 's, ()> {
+        super::iter::spread_iter(strand, this, sink).await
+    }
+    fn op_get<'a, 's>(
+        this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        field: Sym<'v, 'a>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        super::iter::iter_get(strand, &this, field, out)
+    }
+    async fn op_mcall<'a, 's>(
+        this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        method: Sym<'v, 'a>,
+        args: Args<'v, 'a>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        super::iter::iter_mcall(strand, &this, method, args, out).await
+    }
+    fn op_type<'a, 's>(
+        _this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        out: Slot<'v, 'a>,
+    ) {
+        strand.store(out, TypeObject::Iter)
     }
 }
 

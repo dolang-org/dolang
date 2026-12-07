@@ -58,7 +58,7 @@ class ServiceError: sys.Error
   def (init) self message code
     sys.Error.(init) $self $message code: $code
 
-throw ServiceError "service failed" $sys.linux.Errno.EIO
+throw ServiceError "service failed" $sys.linux.Errno[:EIO:]
 ```
 
 Errors reflect the current [VFS](./vfs.md) target, not the shell host. A Linux

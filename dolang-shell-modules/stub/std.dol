@@ -726,12 +726,12 @@ pub @class Map[S @ {**}]: Mixed[S]
   do -> (IndexItem[S, K] | D)
 
   # Yields each distinct key once.
-  pub def keys self -> Iterable[Keys[S]]
+  pub def keys self -> Iter[Keys[S]]
 
   # Yields all values, or the values of one key.
-  @def values self -> Iterable[Values[S]]
-  @def values[K] self key @ K -> Iterable[IndexItem[S, K]]
-  pub def values self key @ Value = ... -> Iterable[Values[S]]
+  @def values self -> Iter[Values[S]]
+  @def values[K] self key @ K -> Iter[IndexItem[S, K]]
+  pub def values self key @ Value = ... -> Iter[Values[S]]
 
   # Yields key-value pairs, as ordinary iteration does.
   pub def pairs self -> Iter[Entries[S]]

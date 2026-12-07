@@ -105,24 +105,25 @@ impl<'v, T: CodeType<'v>> Object<'v> for CodeObject<T> {
             .as_int(strand)
             .and_then(T::raw)
             .ok_or_else(|| Error::value(strand, "system error code is out of range"))?;
-        let operating_system = T::OPERATING_SYSTEM.ok_or_else(|| {
-            Error::type_error(
-                strand,
-                format!("{}.{} is not instantiable", T::MODULE, T::NAME),
-            )
-        })?;
+        let operating_system = T::OPERATING_SYSTEM
+            .ok_or_else(|| Error::type_error(strand, "type is not instantiable"))?;
         create(strand, this, operating_system, value, out);
         Ok(())
     }
 
-    fn type_get<'a, 's>(
+    fn type_index<'a, 's>(
         this: Type<'v, Self>,
         strand: &'a mut Strand<'v, 's>,
-        field: dolang::runtime::Sym<'v, 'a>,
+        index: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        let raw = T::code(field.as_str(strand)).ok_or_else(|| Error::field(strand, field))?;
-        let operating_system = T::OPERATING_SYSTEM.expect("code lookup on abstract code type");
+        let Some(operating_system) = T::OPERATING_SYSTEM else {
+            return Err(Error::type_error(strand, "indexing not supported"));
+        };
+        let name = index
+            .as_sym(strand)
+            .ok_or_else(|| Error::type_error(strand, "expected `Sym`"))?;
+        let raw = T::code(name.as_str(strand)).ok_or_else(|| Error::index(strand))?;
         create(strand, this, operating_system, raw, out);
         Ok(())
     }

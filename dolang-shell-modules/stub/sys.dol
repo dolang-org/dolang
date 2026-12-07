@@ -20,7 +20,7 @@ pub class Error: std.RuntimeError
   # #> import sys.linux
   # #> import sys:
   # #>   - Error
-  # let error = Error "operation failed" code: $sys.linux.Errno.EIO
+  # let error = Error "operation failed" code: $sys.linux.Errno[:EIO:]
   # echo "$error"
   # ```
   #

@@ -7,11 +7,22 @@ import sys
 # [`sys.ErrorCode`](sys.ErrorCode) containing a Windows system error code.
 pub class WinError: sys.ErrorCode
   # Creates a Windows system error code.
-  #
-  # Known codes are available as class fields such as `WinError.ERROR_FILE_NOT_FOUND`.
   pub def (init)
     self
     # Unsigned raw code.
     value @ Int
   do
+    ...
+
+  # Looks up a known code by name, as in `WinError[:ERROR_FILE_NOT_FOUND:]`.
+  #
+  # ## Errors
+  #
+  # Raises [`IndexError`](std.IndexError) if the name is not a known code.
+  #[class]
+  pub def (index)
+    self
+    # Symbolic name of the code.
+    name @ Sym
+  do -> WinError
     ...

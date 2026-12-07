@@ -232,9 +232,9 @@ pub def maps p @ Point
   let _ = view.get :x:
   #   ^: flow nil | std.Int
   let _ = view.keys()
-  #   ^: flow std.Iterable[:label: | :x: | :y:]
+  #   ^: flow std.Iter[:label: | :x: | :y:]
   let _ = view.values()
-  #   ^: flow std.Iterable[std.Int | std.Str]
+  #   ^: flow std.Iter[std.Int | std.Str]
   let _ = view.len
   #   ^: flow std.Int
 

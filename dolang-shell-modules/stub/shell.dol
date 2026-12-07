@@ -504,6 +504,12 @@ pub @class Env: MutMap[Str, Str] Func
   # returns.
   pub def (call)[R] self *args@Value ...vars@Value -> R
 
+  # Yields the names of the variables that are set.
+  pub def keys self -> Iter[Str]
+
+  # Yields the values of the variables that are set, or with `name`, the value
+  # of that variable if it is set.
+  pub def values self name@Str = ... -> Iter[Str]
 
 # The environment of the current context.
 #
