@@ -167,6 +167,14 @@ fn nominal(db: &mut Database, name: &str, binders: Vec<Binder>, supers: Vec<Type
     ty
 }
 
+/// A class that shares a subclass with no class it doesn't reach or isn't
+/// reached by
+fn disjoint_class(db: &mut Database, name: &str) -> TypeId {
+    let (id, ty, source) = reserve(db, DeclKind::Class, name);
+    populate(db, id, source, ty, vec![]);
+    ty
+}
+
 /// A class the runtime forbids subclassing
 fn final_class(db: &mut Database, name: &str, supers: Vec<TypeId>) -> TypeId {
     let (id, ty, mut source) = reserve(db, DeclKind::Class, name);

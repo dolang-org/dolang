@@ -661,7 +661,9 @@ impl Solver<'_> {
 
     /// The meet of two closed types, where it needs no intersection: the lower
     /// of two that are ordered, and otherwise the dynamic type, or unresolved for
-    /// a strict unit's solver. Two classes neither below the other share the
+    /// a strict unit's solver. Unions meet member by member, so `Str | Int` and
+    /// `Str | Bin` meet in `Str`, and need an intersection only where a pair of
+    /// their members does. Two classes neither below the other share the
     /// values of a subclass of both, so they meet in the bottom type only when
     /// one is a literal, or final and doesn't reach the other, or when their
     /// nearest disjoint ancestors are unrelated.
@@ -676,6 +678,23 @@ impl Solver<'_> {
         let above = self.probe(b, a)?;
         if above == Status::Proven {
             return Ok(b);
+        }
+        // An exposed member exposes only itself, so this recurses one level
+        let (left, right) = (self.exposed(a), self.exposed(b));
+        if left.len() > 1 || right.len() > 1 {
+            let bottom = self.db.bottom();
+            let mut met = bottom;
+            for &x in &left {
+                for &y in &right {
+                    let pair = self.meet(x, y)?;
+                    met = match (met == bottom, pair == bottom) {
+                        (_, true) => met,
+                        (true, false) => pair,
+                        (false, false) => self.lub(met, pair),
+                    };
+                }
+            }
+            return Ok(met);
         }
         let disjoint = below == Status::Contradicted
             && above == Status::Contradicted

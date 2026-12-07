@@ -1154,8 +1154,7 @@ pub class Sinkable[T]: @BaseSinkable[T]
   pub def put self value @ T
     ...
 
-  @def prechomp self @ Sinkable[Str] -> Sink[Str]
-  @def prechomp self @ Sinkable[Bin] -> Sink[Bin]
+  @def prechomp[U @ (Str | Bin)] self @ Sinkable[U] -> Sink[U]
 
   # Returns a sink that removes one trailing line terminator (`\n` or `\r\n`)
   # from each value, if present, before writing it.
@@ -1178,8 +1177,7 @@ pub class Sinkable[T]: @BaseSinkable[T]
   pub def prechomp self -> Sink[T]
     ...
 
-  @def precrimp self@Sinkable[Str] terminator@(Str | Bin) = ... -> Sink[Str]
-  @def precrimp self@Sinkable[Bin] terminator@(Str | Bin) = ... -> Sink[Bin]
+  @def precrimp[U @ (Str | Bin)] self@Sinkable[U] terminator@(Str | Bin) = ... -> Sink[U]
 
   # Returns a sink that appends a line terminator to each value before writing
   # it. The append is unconditional, so a value that already ends in one gets a
@@ -1280,16 +1278,14 @@ pub class Sinkable[T]: @BaseSinkable[T]
 # ```
 #[mixable]
 pub class Sink[T]: Sinkable[T] @BaseSink[T]
-  @def prechomp self @ Sink[Str] -> Sink[Str]
-  @def prechomp self @ Sink[Bin] -> Sink[Bin]
+  @def prechomp[U @ (Str | Bin)] self @ Sink[U] -> Sink[U]
 
   # Returns a sink that removes one trailing line terminator from each value
   # before writing it, as [`Sinkable.prechomp`](std.Sinkable.prechomp) does.
   pub def prechomp self -> Sink[T]
     ...
 
-  @def precrimp self@Sink[Str] terminator@(Str | Bin) = ... -> Sink[Str]
-  @def precrimp self@Sink[Bin] terminator@(Str | Bin) = ... -> Sink[Bin]
+  @def precrimp[U @ (Str | Bin)] self@Sink[U] terminator@(Str | Bin) = ... -> Sink[U]
 
   # Returns a sink that appends a line terminator to each value before writing
   # it, as [`Sinkable.precrimp`](std.Sinkable.precrimp) does.

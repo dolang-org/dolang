@@ -1,0 +1,22 @@
+# A binder known only from above, as one whose argument is a sink, solves to
+# the meet of its bound and what the argument accepts: unions meet member by
+# member, and classes that are disjoint meet in `Never`
+
+def pre[U @ (Str | Bin)] _sink@Sinkable[U] -> Sink[U]
+  ...
+
+pub def sinks()
+  let _ = pre ([] @ Array[Str])
+  #   ^: flow std.Sink[std.Str]
+  let _ = pre ([] @ Array[(Str | Bin)])
+  #   ^: flow std.Sink[std.Bin | std.Str]
+  let _ = pre ([] @ Array[(Str | Int)])
+  #   ^: flow std.Sink[std.Str]
+  let none = pre ([] @ Array[Int])
+  #   ^~~~: flow std.Sink[Never]
+  none.put 1
+# error: expected `Never`, found `1`
+#   --> m.dol:LL:LL
+#    |
+# LL |   none.put 1
+#    |            ^

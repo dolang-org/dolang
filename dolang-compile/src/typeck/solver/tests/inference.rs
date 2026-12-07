@@ -148,6 +148,73 @@ fn unrelated_classes_meet_only_through_an_intersection() {
 
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn unions_meet_member_by_member() {
+    let mut db = Database::new();
+    let a = disjoint_class(&mut db, "A");
+    let b = disjoint_class(&mut db, "B");
+    let c = disjoint_class(&mut db, "C");
+    let d = disjoint_class(&mut db, "D");
+    db.seal();
+    let union = |types: &[TypeId]| {
+        db.intern(Type::Union(
+            types.iter().copied().map(UnionMember::Type).collect(),
+        ))
+    };
+    let cases = [
+        (vec![union(&[a, b]), union(&[a, c])], a),
+        (vec![union(&[a, b]), c], db.bottom()),
+        (vec![union(&[a, b, c]), union(&[b, c, d])], union(&[b, c])),
+        (vec![union(&[a, b]), union(&[b, c]), union(&[a, b, d])], b),
+    ];
+    for gradual in [true, false] {
+        for (upper, met) in &cases {
+            let gas = Gas::default();
+            let mut s = Solver::new(&db, &gas);
+            if gradual {
+                s.under(&GRADUAL);
+            }
+            let var = s.infer();
+            for &bound in upper {
+                s.constrain(var, s.closed(bound), Provenance::default());
+            }
+            s.solve();
+            assert_eq!(s.default_upper(variable_id(var)), Ok(*met), "{upper:?}");
+        }
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn unions_need_an_intersection_only_where_members_do() {
+    let mut db = Database::new();
+    // `A` and `M` share the values of a subclass of both
+    let a = disjoint_class(&mut db, "A");
+    let b = disjoint_class(&mut db, "B");
+    let m = nominal(&mut db, "M", vec![], vec![]);
+    db.seal();
+    let ab = db.intern(Type::Union(
+        vec![UnionMember::Type(a), UnionMember::Type(b)].into(),
+    ));
+    for gradual in [true, false] {
+        let gas = Gas::default();
+        let mut s = Solver::new(&db, &gas);
+        if gradual {
+            s.under(&GRADUAL);
+        }
+        let var = s.infer();
+        s.constrain(var, s.closed(ab), Provenance::default());
+        s.constrain(var, s.closed(m), Provenance::default());
+        s.solve();
+        let met = s.default_upper(variable_id(var));
+        match gradual {
+            true => assert_eq!(met, Ok(db.unknown())),
+            false => assert!(met.is_err(), "{met:?}"),
+        }
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn bare_variables_default_to_the_meet_of_their_upper_bounds() {
     let mut db = Database::new();
     let a = nominal(&mut db, "A", vec![], vec![]);

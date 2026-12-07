@@ -171,7 +171,7 @@ impl Solver<'_> {
     }
 
     /// A type's exposed members, each as a type of its own
-    fn exposed(&self, ty: TypeId) -> Vec<TypeId> {
+    pub(super) fn exposed(&self, ty: TypeId) -> Vec<TypeId> {
         let mut members = Vec::new();
         self.exposed_members(ty, &mut FxHashSet::default(), &mut members);
         members
