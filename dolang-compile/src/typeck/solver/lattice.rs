@@ -195,7 +195,7 @@ impl Solver<'_> {
     /// A declaration as the head of its own ancestor walk. Its arguments are
     /// irrelevant, since only whether it reaches another declaration is asked,
     /// but its supertypes are viewed in their environment.
-    fn bare(&self, decl: DeclId) -> Nominal {
+    pub(super) fn bare(&self, decl: DeclId) -> Nominal {
         let arguments: Vec<Term> = match self.db.ty(self.db.declaration(decl).ty) {
             Type::Quantified { binders, .. } => binders
                 .iter()

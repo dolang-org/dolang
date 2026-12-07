@@ -184,3 +184,76 @@ pub def keyed shape @ Shape
   let _ = held
   let _ = passed
   nil
+
+# The runtime dispatches an operator, indexing, iteration, a spread or an
+# unpacking of a class object through its metatype, `Type`, never the class's
+# own instance method
+pub class Sum
+  pub def (add) self _other @ Sum -> Sum
+    self
+
+  pub def (index) _self _i @ Int -> Int
+    1
+
+  pub def (assign) _self _i @ Int _v @ Int
+    nil
+
+  pub def (iter) _self -> Iter[Int]
+    [1].iter()
+
+  pub def (spread) _self -> Array[Int]
+    [1]
+
+  pub def (unpack) _self -> Tuple[Int, Int]
+    (1, 2)
+
+  pub def (eq) _self _other @ Value -> Bool
+    true
+
+pub def compared cls @ Type[Shape] -> Bool
+  let same = (cls == Shape)
+  let _ = same
+  #       ^~~~: flow std.Bool
+  let _ = (Sum != Shape)
+  let _ = (1 == Sum)
+  let _ = (Sum + Sum)
+  # error: `<type m.Sum>` has no member `(add)`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = (Sum + Sum)
+  #    |            ^^^^^^^^^
+  (Sum == Sum)
+
+pub def dispatched()
+  let _ = Sum[0]
+  # error: `<type m.Sum>` has no member `(index)`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = Sum[0]
+  #    |           ^^^^^^
+  Sum[0] = 1
+  # error: `<type m.Sum>` has no member `(assign)`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   Sum[0] = 1
+  #    |   ^^^^^^^^^^
+  let _ = [for x = Sum => x]
+  # error: `<type m.Sum>` has no member `(iter)`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = [for x = Sum => x]
+  #    |                    ^^^
+  let _ = [...Sum]
+  # error: `<type m.Sum>` is not spreadable
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = [...Sum]
+  #    |               ^^^
+  let a b = Sum
+  # error: `<type m.Sum>` is not unpackable
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let a b = Sum
+  #    |             ^^^
+  let _ = (a, b)
+  nil

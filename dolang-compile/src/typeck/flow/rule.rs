@@ -5034,12 +5034,19 @@ fn default_all(
         }
         if deferred.len() == count {
             if solver.settings().sound_bodies() {
-                // An unconstrained binder can be anything here, so it takes
-                // the top type, which a later use reports a mismatch against
+                // What met the dynamic type, which only `!@` or a reported
+                // error brings in here, is dynamic too. An unconstrained binder
+                // can be anything here, so it takes the top type, which a later
+                // use reports a mismatch against.
                 let top = solver.closed(db.top());
                 let mut any = false;
                 for id in deferred {
-                    if solver.variable_kind(id) == Kind::Type && solver.unconstrained(id) {
+                    let kind = solver.variable_kind(id);
+                    if solver.dynamic(id) {
+                        let unknown = solver.closed(db.unknown_of(kind));
+                        solver.constrain(unknown, Term::Infer(id), Provenance::default());
+                        any = true;
+                    } else if kind == Kind::Type && solver.unconstrained(id) {
                         solver.constrain(top, Term::Infer(id), Provenance::default());
                         any = true;
                     }

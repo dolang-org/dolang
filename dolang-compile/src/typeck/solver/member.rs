@@ -113,6 +113,11 @@ pub(crate) enum Access {
     /// An assignment, or the class's own `(call)` constructing it: only a class
     /// member
     Class,
+    /// A special method the runtime dispatches for an operator, indexing,
+    /// iteration, a spread or an unpacking: a class object's is its class or
+    /// static member, which only a native class declares for these, or else
+    /// its metatype's, `Type`'s, but never the class's instance method
+    Dispatch,
 }
 
 impl Solver<'_> {
@@ -140,6 +145,14 @@ impl Solver<'_> {
         }
         match self.receiver(receiver)? {
             Receiver::Instance(nominal) => self.instance_member(nominal, key),
+            Receiver::Object { class, exact } if access == Access::Dispatch => {
+                let lookup = self.object_member(class, exact, key, Access::Class)?;
+                self.or_metatype(lookup, key)
+            }
+            Receiver::Generic(class) if access == Access::Dispatch => {
+                let lookup = self.generic_member(class, None, key, Access::Class)?;
+                self.or_metatype(lookup, key)
+            }
             Receiver::Object { class, exact } => self.object_member(class, exact, key, access),
             Receiver::Generic(class) => self.generic_member(class, None, key, access),
             Receiver::Missing => Ok(Lookup::Missing),
@@ -173,6 +186,22 @@ impl Solver<'_> {
                 function: None,
             }),
         }))
+    }
+
+    /// A class object's special method the runtime dispatches to, when its
+    /// class has none at class level: `Type`'s instance member. `Type`'s
+    /// argument is `Unknown`, as no special method it has or inherits mentions
+    /// it.
+    fn or_metatype(&self, lookup: Lookup, key: MemberKey) -> Result<Lookup, Issue> {
+        if !matches!(lookup, Lookup::Missing) {
+            return Ok(lookup);
+        }
+        let missing = || Residual::MissingIntrinsic(Intrinsic::Type);
+        let class_type = self.db.intrinsic(Intrinsic::Type).ok_or_else(missing)?;
+        let &Type::Decl(class_type) = self.db.ty(class_type) else {
+            return Err(missing().into());
+        };
+        self.instance_member(self.bare(class_type), key)
     }
 
     /// Look up a private member of `class` through `receiver`. Private access is
@@ -228,6 +257,8 @@ impl Solver<'_> {
                 .filter(|member| matches!(member, Member::Method { .. } | Member::Decorated { .. }))
                 .or_else(|| member(false)),
             (true, Access::Class) => member(false),
+            // No operator is private
+            (true, Access::Dispatch) => None,
         };
         let lookup = match found {
             Some(member) => Lookup::Found(self.found(&nominal, member)),
