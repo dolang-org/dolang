@@ -68,6 +68,13 @@ use crate::{
     },
 };
 
+/// Whether a numbered format hole after a missing one is reported.
+///
+/// FIXME(#2135): off until format holes are redesigned. Consumers such as
+/// `regex.Regex.replace` read numbered holes by name, so a template that skips
+/// `#0` is normal for them.
+const FMT_GAP_LINT: bool = false;
+
 /// What a rule is blamed for of `outcome`, a contradiction it diagnoses: its
 /// causes, if any remain. What derives from what's expected of the rule's
 /// result is left to whatever expects it, and what derives from what's
@@ -4458,7 +4465,7 @@ impl<'a> Flow<'a, '_> {
                     continue;
                 }
                 Literal::Int(index) => {
-                    if self.observing() {
+                    if FMT_GAP_LINT && self.observing() {
                         self.problem(Problem::FmtGap {
                             span,
                             index,

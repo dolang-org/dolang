@@ -53,11 +53,6 @@ pub def inferred n @ Int text @ Str
   #       ^~~~~~~~~: flow std.Fmt[Never, {Unknown, Unknown}]
   reordered.format 1 2
   let lone = t"${#1}"
-  # warning: format hole `#1` follows missing `#0`; it is an integer key, not a positional item
-  #   --> main.dol:LL:LL
-  #    |
-  # LL |   let lone = t"${#1}"
-  #    |                   ^
   let _ = lone
   #       ^~~~: flow std.Fmt[Never, {1: Unknown}]
   lone.format 1
@@ -67,11 +62,6 @@ pub def inferred n @ Int text @ Str
   # LL |   lone.format 1
   #    |               ^
   let gap = t"${#0} ${#2} ${#2}"
-  # warning: format hole `#2` follows missing `#1`; it is an integer key, not a positional item
-  #   --> main.dol:LL:LL
-  #    |
-  # LL |   let gap = t"${#0} ${#2} ${#2}"
-  #    |                        ^
   let _ = gap
   #       ^~~: flow std.Fmt[Never, {Unknown, 2: Unknown}]
 
