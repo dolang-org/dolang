@@ -55,7 +55,14 @@ impl Solver<'_> {
     /// join compares it with each of the join's once.
     pub(crate) fn lub(&self, a: TypeId, b: TypeId) -> TypeId {
         let unknown = self.db.unknown();
-        let below = |x: TypeId, y: TypeId| self.probe(x, y) == Ok(Status::Proven);
+        // Distinct literals are never below one another, which a join of many
+        // needn't spend a probe on each pair of to find
+        let below = |x: TypeId, y: TypeId| {
+            let distinct = self.db.literal(x).is_some()
+                && self.db.literal(y).is_some()
+                && self.db.regular(x) != self.db.regular(y);
+            !distinct && self.probe(x, y) == Ok(Status::Proven)
+        };
         let comparable = |member: &UnionMember| match *member {
             UnionMember::Type(ty) => (!self.db.contains_unknown(ty)).then_some(ty),
             _ => None,

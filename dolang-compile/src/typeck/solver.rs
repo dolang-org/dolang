@@ -2716,6 +2716,10 @@ impl<'db> Solver<'db> {
         if lower.is_empty() || upper.is_empty() {
             return Ok(false);
         }
+        // A lower bound that's also an upper bound, as an invariant expectation
+        // gives, is joined first: whatever is below it is then compared only
+        // with it, rather than pairwise, as many literals would be
+        lower.sort_by_key(|ty| !upper.contains(ty));
         let Some(candidate) = self.join(self.variable(id).kind, &lower) else {
             return Ok(false);
         };
