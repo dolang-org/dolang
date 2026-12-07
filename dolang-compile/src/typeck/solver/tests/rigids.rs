@@ -92,6 +92,41 @@ fn f_bounds_and_unions_hold_through_bounds() {
 
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn unbounded_rigids_are_below_unions_admitting_anything() {
+    let mut db = Database::new();
+    let nil = db.intern(Type::Literal(Literal::Nil));
+    let int = nominal(&mut db, "Int", vec![], vec![]);
+    let str = nominal(&mut db, "Str", vec![], vec![]);
+    let boxed = nominal(&mut db, "Box", vec![binder(Variance::Covariant)], vec![]);
+    let t = reference(&db, 0, 0);
+    let body = function(&db, &[t], t);
+    // f[T]
+    let f = generic(&mut db, vec![binder(Variance::Invariant)], body);
+    let union = |db: &Database, members: &[TypeId]| {
+        db.intern(Type::Union(
+            members.iter().copied().map(UnionMember::Type).collect(),
+        ))
+    };
+    let box_int = apply(&db, boxed, &[int]);
+    let with_top = union(&db, &[int, db.top()]);
+    let with_unknown = union(&db, &[str, db.unknown()]);
+    let with_t = union(&db, &[t, nil]);
+    let classes = union(&db, &[int, str]);
+    let with_nil = union(&db, &[int, nil]);
+    let generic_member = union(&db, &[box_int, nil]);
+    db.seal();
+    for b in [with_top, with_unknown, with_t] {
+        assert_eq!(under(&db, f, t, b).status, Status::Proven, "T <: {b:?}");
+    }
+    // `T` may be top, which no other union covers
+    for b in [classes, with_nil, generic_member] {
+        let outcome = under(&db, f, t, b);
+        assert_eq!(outcome.status, Status::Contradicted, "T <: {b:?}");
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn rest_rigids_are_bounded_by_their_shapes() {
     for registered in [false, true] {
         let mut db = Database::new();

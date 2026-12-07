@@ -45,6 +45,14 @@ pub class Box[T]
     #    |                           ^^^^^^^^
     ...
 
+  pub def optional _self @ Box[(Int | nil)] -> T
+    # error: only an `@def` overload may narrow `self` below a `Box`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   pub def optional _self @ Box[(Int | nil)] -> T
+    #    |                            ^^^^^^^^^^^^^^^^
+    ...
+
   # A receiver that doesn't reach its class keeps the unspecialized signature.
   pub def wrong _self @ Int -> T
     #     ^~~~~: decl [^T +, in -, out -] (m.Int, <in, >out) -> T
