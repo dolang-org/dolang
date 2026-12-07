@@ -3307,7 +3307,7 @@ impl<'db> Solver<'db> {
     /// schema the one the others lie below, since there are no schema unions
     fn join(&self, kind: Kind, lower: &[TypeId]) -> Option<TypeId> {
         match kind {
-            Kind::Type => lower.iter().copied().reduce(|a, b| self.lub(a, b)),
+            Kind::Type => self.join_all(lower.iter().copied()),
             Kind::Schema => lower.iter().copied().find(|&top| {
                 lower
                     .iter()

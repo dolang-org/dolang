@@ -244,4 +244,15 @@ fn a_fresh_literal_relates_as_its_regular_twin() {
     assert_eq!(s.lub(fresh_one, one), one);
     assert_eq!(s.lub(one, fresh_one), one);
     assert_eq!(s.lub(fresh_one, fresh_one), fresh_one);
+    // So does a join of several, which drops literals below a class joined
+    // before or after them
+    let join = |types: &[TypeId]| s.join_all(types.iter().copied());
+    assert_eq!(join(&[fresh_one, two, one]), Some(one_two));
+    assert_eq!(
+        join(&[fresh_three, one, fresh_one, two]),
+        Some(union(&db, &[fresh_three, one, two]))
+    );
+    assert_eq!(join(&[int, fresh_one, two]), Some(int));
+    assert_eq!(join(&[fresh_one, fresh_three, int, two]), Some(int));
+    assert_eq!(join(&[]), None);
 }

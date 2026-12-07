@@ -48,54 +48,142 @@ impl Widening {
     }
 }
 
+/// A join being built: its members, indexed so that a member joined in is
+/// compared only with those it may be below or above
+#[derive(Default)]
+struct Joined {
+    /// The members, `None` where one was dropped
+    members: Vec<Option<UnionMember>>,
+    /// Where each member is
+    positions: FxHashMap<UnionMember, usize>,
+    /// Where the member with each regular literal is, fresh or regular: a join
+    /// holds at most one of each
+    literals: FxHashMap<TypeId, usize>,
+    /// Where the members that are compared and aren't literals are
+    others: Vec<usize>,
+}
+
+impl Joined {
+    /// Add a member, with its literal's regular twin if it's a literal, and
+    /// whether it's compared
+    fn push(&mut self, member: UnionMember, regular: Option<TypeId>, comparable: bool) {
+        let index = self.members.len();
+        self.members.push(Some(member));
+        self.positions.insert(member, index);
+        match regular {
+            Some(regular) => {
+                self.literals.entry(regular).or_insert(index);
+            }
+            None if comparable => self.others.push(index),
+            None => {}
+        }
+    }
+
+    /// Put a regular literal in place of its fresh twin
+    fn replace(&mut self, index: usize, member: UnionMember) {
+        let old = self.members[index].replace(member).expect("a member");
+        self.positions.remove(&old);
+        self.positions.insert(member, index);
+    }
+
+    /// Drop a member
+    fn remove(&mut self, index: usize, regular: Option<TypeId>) {
+        let old = self.members[index].take().expect("a member");
+        self.positions.remove(&old);
+        match regular {
+            Some(regular) => {
+                if self.literals.get(&regular) == Some(&index) {
+                    self.literals.remove(&regular);
+                }
+            }
+            None => self.others.retain(|&other| other != index),
+        }
+    }
+}
+
 impl Solver<'_> {
-    /// The join of two closed types: their union, without members that are below
-    /// another member. `a`'s members are taken as a join leaves them, none below
-    /// another, so only `b`'s are compared, and joining one more member into a
-    /// join compares it with each of the join's once.
+    /// The join of two closed types (see [`Self::join_all`])
     pub(crate) fn lub(&self, a: TypeId, b: TypeId) -> TypeId {
-        let unknown = self.db.unknown();
-        // Distinct literals are never below one another, which a join of many
-        // needn't spend a probe on each pair of to find
-        let below = |x: TypeId, y: TypeId| {
-            let distinct = self.db.literal(x).is_some()
-                && self.db.literal(y).is_some()
-                && self.db.regular(x) != self.db.regular(y);
-            !distinct && self.probe(x, y) == Ok(Status::Proven)
-        };
-        let comparable = |member: &UnionMember| match *member {
+        self.join_all([a, b]).expect("two types")
+    }
+
+    /// The join of closed types: their union, without members that are below
+    /// another member. `None` without any. The first's members are taken as a
+    /// join leaves them, none below another, so only the others' are compared,
+    /// each with the members joined before it that it may be below or above.
+    /// Distinct literals are neither, so a literal is compared only with the
+    /// members that aren't literals and its own fresh or regular twin: a join
+    /// of many literals is linear in their number.
+    pub(crate) fn join_all(&self, types: impl IntoIterator<Item = TypeId>) -> Option<TypeId> {
+        let unknown = UnionMember::Type(self.db.unknown());
+        let below = |x: TypeId, y: TypeId| self.probe(x, y) == Ok(Status::Proven);
+        let comparable = |member: UnionMember| match member {
             UnionMember::Type(ty) => (!self.db.contains_unknown(ty)).then_some(ty),
             _ => None,
         };
-        let mut kept: Vec<UnionMember> = self.union_members(a);
-        if kept.contains(&UnionMember::Type(unknown)) {
-            return unknown;
+        let regular = |member: UnionMember| match member {
+            UnionMember::Type(ty) if self.db.literal(ty).is_some() => Some(self.db.regular(ty)),
+            _ => None,
+        };
+        let mut types = types.into_iter();
+        let mut joined = Joined::default();
+        for member in self.union_members(types.next()?) {
+            if member == unknown {
+                return Some(self.db.unknown());
+            }
+            joined.push(member, regular(member), comparable(member).is_some());
         }
-        for member in self.union_members(b) {
-            if member == UnionMember::Type(unknown) {
-                return unknown;
-            }
-            if kept.contains(&member) {
-                continue;
-            }
-            // A regular literal replaces its fresh twin, as normalization keeps it
-            if let UnionMember::Type(ty) = member
-                && let Some(twin) = kept.iter_mut().find(|kept| {
-                    matches!(**kept, UnionMember::Type(kept) if kept != ty && self.db.regular(kept) == ty)
-                })
-            {
-                *twin = member;
-                continue;
-            }
-            if let Some(ty) = comparable(&member) {
-                if kept.iter().filter_map(comparable).any(|k| below(ty, k)) {
+        for ty in types {
+            for member in self.union_members(ty) {
+                if member == unknown {
+                    return Some(self.db.unknown());
+                }
+                if joined.positions.contains_key(&member) {
                     continue;
                 }
-                kept.retain(|k| comparable(k).is_none_or(|k| !below(k, ty)));
+                let class = regular(member);
+                let twin = class.and_then(|class| joined.literals.get(&class).copied());
+                // A regular literal replaces its fresh twin, as normalization
+                // keeps it
+                if let Some(twin) = twin
+                    && Some(member) == class.map(UnionMember::Type)
+                {
+                    joined.replace(twin, member);
+                    continue;
+                }
+                let Some(ty) = comparable(member) else {
+                    joined.push(member, class, false);
+                    continue;
+                };
+                let candidates: Vec<usize> = match class {
+                    Some(_) => joined.others.iter().copied().chain(twin).collect(),
+                    None => joined
+                        .others
+                        .iter()
+                        .copied()
+                        .chain(joined.literals.values().copied())
+                        .collect(),
+                };
+                let kept = |index: usize| {
+                    let member = joined.members[index].expect("a member");
+                    comparable(member).expect("a compared member")
+                };
+                if candidates.iter().any(|&index| below(ty, kept(index))) {
+                    continue;
+                }
+                let dropped: Vec<(usize, Option<TypeId>)> = candidates
+                    .into_iter()
+                    .filter(|&index| below(kept(index), ty))
+                    .map(|index| (index, regular(joined.members[index].expect("a member"))))
+                    .collect();
+                for (index, regular) in dropped {
+                    joined.remove(index, regular);
+                }
+                joined.push(member, class, true);
             }
-            kept.push(member);
         }
-        self.db.intern(Type::Union(kept.into()))
+        let members: Vec<UnionMember> = joined.members.into_iter().flatten().collect();
+        Some(self.db.intern(Type::Union(members.into())))
     }
 
     /// The members of a closed type, as a union's
@@ -264,10 +352,7 @@ impl Solver<'_> {
             return same.then_some(first);
         }
         match binder.variance {
-            Variance::Covariant => Some(
-                rest.iter()
-                    .fold(first, |joined, &arg| self.lub(joined, arg)),
-            ),
+            Variance::Covariant => self.join_all(args.iter().copied()),
             Variance::Contravariant => args.iter().copied().find(|&lowest| {
                 args.iter()
                     .all(|&arg| self.probe(lowest, arg) == Ok(Status::Proven))
