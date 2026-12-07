@@ -49,7 +49,9 @@ def receiver_io_never_leaves_a_fragment()
 # has arrived.
 #[test]
 def receiver_io_reads_to_size()
-  let s = stream do
+  # FIXME(#2073): the annotation supplies the output type the nested `put`s
+  # can't.
+  let s @ strand.Stream[Value, Bin, Str] = stream do
     strand.input().io do |io|
       strand.put (io.read_some 10)
       strand.put (io.read 4)
@@ -106,7 +108,9 @@ def receiver_closed_under_stream()
 # values follow once the stream is closed.
 #[test]
 def sender_io_writes_lines_then_values()
-  let s = stream do
+  # FIXME(#2073): the annotation supplies the output type the nested `put`s
+  # can't.
+  let s @ strand.Stream[Value, (Bin | Str), Value] = stream do
     let output = strand.output()
     let stream = output.io()
     assert_throws $ConcurrencyError do output.put "v"

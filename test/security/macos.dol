@@ -47,18 +47,19 @@ def constructs_macos_acls_on_every_platform()
   assert_eq $acl.aces.len 2
   assert_eq $acl.aces[0].principal $owner
   assert_eq $acl.aces[1].principal $other
+  let aces = (acl.aces !@ std.Unknown)
   assert_throws $ImmutableError do
-    acl.aces[0] = nil
+    aces[0] = nil
 
   # Like NFSv4 ACLs, macOS extended ACLs have no required entries or
   # completeness invariant to validate: an empty ACL and a single-entry ACL
   # both construct without error.
   assert_eq $(macos_security.Acl []).aces.len 0
 
-  assert_throws $TypeError do macos_security.Ace.allow $owner mask: 5
-  assert_throws $TypeError do macos_security.Acl [allow, 5]
-  assert_throws $TypeError do macos_security.Ace.allow 5 mask: $r
-  assert_throws $TypeError do macos_security.Ace.allow "not-a-uuid" mask: $r
+  assert_throws $TypeError do macos_security.Ace.allow $owner mask: (5 !@ std.Unknown)
+  assert_throws $TypeError do macos_security.Acl ([allow, 5] !@ std.Unknown)
+  assert_throws $TypeError do macos_security.Ace.allow (5 !@ std.Unknown) mask: $r
+  assert_throws $TypeError do macos_security.Ace.allow ("not-a-uuid" !@ std.Unknown) mask: $r
 
 #[test]
 def constructs_declarative_macos_aces_and_acls()
@@ -71,13 +72,13 @@ def constructs_declarative_macos_aces_and_acls()
   assert_eq $acl.aces.len 3
   assert_eq $acl.aces[0].principal $principal
   assert_eq $(macos_security.acl()).aces.len 0
-  assert_throws $TypeError do macos_security.acl [allow, deny]
+  assert_throws $TypeError do macos_security.acl ([allow, deny] !@ std.Unknown)
   assert_throws $ValueError do macos_security.ace allow: $principal deny: $principal mask: []
-  assert_throws $MissingKeyError do macos_security.ace allow: $principal
-  assert_throws $UnexpectedPosError do macos_security.ace $principal mask: []
-  assert_throws $UnexpectedKeyError do macos_security.ace allow: $principal mask: [] bogus: true
-  assert_throws $TypeError do macos_security.Ace.allow $text mask: (macos_security.Mask())
-  assert_throws $TypeError do macos_security.Ace.allow $principal mask: [:READ_DATA:]
+  assert_throws $MissingKeyError do (macos_security.ace !@ std.Unknown) allow: $principal
+  assert_throws $UnexpectedPosError do (macos_security.ace !@ std.Unknown) $principal mask: []
+  assert_throws $UnexpectedKeyError do (macos_security.ace !@ std.Unknown) allow: $principal mask: [] bogus: true
+  assert_throws $TypeError do macos_security.Ace.allow (text !@ std.Unknown) mask: (macos_security.Mask())
+  assert_throws $TypeError do macos_security.Ace.allow $principal mask: ([:READ_DATA:] !@ std.Unknown)
 
 #[test]
 def resolves_macos_principal_ids()

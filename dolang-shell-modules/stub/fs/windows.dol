@@ -414,54 +414,6 @@ pub class Path: fs.Path
   pub def stream_type self -> (Str | nil)
     ...
 
-  # Gets selected parts of the Windows security descriptor.
-  #
-  # SACL access requires `SeSecurityPrivilege`.
-  pub def sec_desc
-    self
-    # Load the owner SID. Defaults to `true`.
-    :owner @ Bool = ...
-    # Load the primary group SID. Defaults to
-    # `true`.
-    :group @ Bool = ...
-    # Load the discretionary ACL. Defaults to
-    # `true`.
-    :dacl @ Bool = ...
-    # Load the system ACL. Defaults to `false`.
-    :sacl @ Bool = ...
-    # Resolution mode. Defaults to `:TARGET:`.
-    :resolve @ fs.Resolve = ...
-  do -> SecDesc
-    ...
-
-  # Applies the components selected by a `SecDesc`'s `mask`.
-  #
-  # Windows may normalize the descriptor when associating it with the
-  # filesystem object.
-  #
-  # ## Example
-  #
-  # ```
-  # path.update_sec_desc
-  #   owner: :BUILTIN_ADMINISTRATORS:
-  #   dacl_protected: true
-  #   dacl:
-  #     - allow: :LOCAL_SYSTEM:
-  #       mask: :GENERIC_ALL:
-  #     - allow: :BUILTIN_ADMINISTRATORS:
-  #       mask: :GENERIC_ALL:
-  # ```
-  pub def update_sec_desc
-    self
-    # Descriptor to apply.
-    desc @ SecDescSpec = ...
-    # Resolution mode. Defaults to `:TARGET:`.
-    :resolve @ fs.Resolve = ...
-    # Components and control flags, instead of or alongside `desc`.
-    ...options @ SecDescOptions
-  do
-    ...
-
   # Lists alternate data streams for this path.
   #
   # ## Example
@@ -528,7 +480,7 @@ pub class StreamEntry
 # Gets selected parts of a Windows security descriptor.
 pub def sec_desc
   # Path to query.
-  path @ (Str | Path)
+  path @ (Str | fs.Path)
   # Load the owner SID. Defaults to `true`.
   :owner @ Bool = ...
   # Load the primary group SID. Defaults to
@@ -547,7 +499,7 @@ do -> SecDesc
 # Applies the components selected by a Windows security descriptor's `mask`.
 pub def update_sec_desc
   # Path to update.
-  path @ (Str | Path)
+  path @ (Str | fs.Path)
   # Descriptor to apply.
   desc @ SecDescSpec = ...
   # Resolution mode. Defaults to `:TARGET:`.

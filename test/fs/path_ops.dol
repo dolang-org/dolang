@@ -99,7 +99,7 @@ def components_absolute_path()
 def alternate_data_stream_io()
   if !(sys.os_info().family == :WINDOWS: && !sys.os_info().is_wine)
     ignore "requires Windows outside Wine"
-  let base = Path "ads.txt"
+  let windows_fs.Path(base) = Path "ads.txt"
   let stream = Path "ads.txt:zone"
 
   base.write "base"
@@ -113,7 +113,7 @@ def alternate_data_stream_io()
   stream.open r do |f|
     assert_eq $f.read_str() "stream"
 
-  let parsed = Path $stream
+  let windows_fs.Path(parsed) = Path $stream
   assert_eq $parsed.name "ads.txt"
   assert_eq $parsed.stream_name "zone"
 
@@ -122,7 +122,7 @@ def alternate_data_stream_io()
 def alternate_data_stream_enumeration()
   if !(sys.os_info().family == :WINDOWS: && !sys.os_info().is_wine)
     ignore "requires Windows outside Wine"
-  let base = Path "ads.txt"
+  let windows_fs.Path(base) = Path "ads.txt"
   let stream = Path "ads.txt:zone"
 
   base.write "base"
@@ -154,7 +154,7 @@ def alternate_data_stream_enumeration()
 
   assert $saw_base
   assert $saw_named
-  assert (file_entry != nil)
+  let windows_fs.StreamEntry(found) = file_entry
 
   let saw_file_named = false
   open $base r do |file|
@@ -173,7 +173,7 @@ def alternate_data_stream_enumeration()
       break
   assert $saw_path_named
 
-  remove (base / file_entry)
+  remove (base / found)
   assert_eq $base.read_str() "base"
   assert_throws $RuntimeError do
     stream.read()
@@ -183,7 +183,7 @@ def alternate_data_stream_enumeration()
 def directory_alternate_data_stream_enumeration()
   if !(sys.os_info().family == :WINDOWS: && !sys.os_info().is_wine)
     ignore "requires Windows outside Wine"
-  let base = Path "adsdir"
+  let windows_fs.Path(base) = Path "adsdir"
   let stream = Path "adsdir:zone"
   base.create_dir()
 

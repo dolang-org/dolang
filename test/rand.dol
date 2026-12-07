@@ -70,7 +70,7 @@ def int_invalid_args()
   throws_value "expected a non-empty range" do rand.int (Range 0 10 -1)
   throws_value "expected a non-zero range step" do rand.int (Range 0 10 0)
 
-  let range_err = assert_throws $TypeError do rand.int 3
+  let range_err = assert_throws $TypeError do rand.int (3 !@ std.Unknown)
   assert_eq (str range_err) "type error: expected `Range`"
 
   let bound_err = assert_throws $TypeError do rand.int (0.5..2)
@@ -138,11 +138,11 @@ def str_invalid_args()
   throws_value "expected alphabet to be non-empty" do rand.str 4 alphabet: ""
 
   let len_type_err = assert_throws $TypeError do
-    rand.str foo alphabet: abc
+    rand.str ("foo" !@ std.Unknown) alphabet: abc
   assert_eq (str len_type_err) "type error: expected `Int`"
 
   let alpha_type_err = assert_throws $TypeError do
-    rand.str 4 alphabet: 123
+    rand.str 4 alphabet: (123 !@ std.Unknown)
   assert_eq (str alpha_type_err) "type error: expected `Str`"
 
 #[test]
@@ -160,8 +160,8 @@ def pick_func()
 #[test]
 def pick_invalid_args()
   throws_value "expected a non-empty sequence" do rand.pick []
-  throws_value "expected a non-empty sequence" do rand.pick ()
-  assert_throws $FieldError do rand.pick 123
+  throws_value "expected a non-empty sequence" do rand.pick (() !@ std.Unknown)
+  assert_throws $FieldError do rand.pick (123 !@ std.Unknown)
 
 #[test]
 def sample_func()
@@ -220,9 +220,9 @@ def shuffle_preserves_elements_and_mutates_in_place()
 
 #[test]
 def shuffle_rejects_non_arrays()
-  let err = assert_throws $TypeError do rand.shuffle 123
+  let err = assert_throws $TypeError do rand.shuffle (123 !@ std.Unknown)
   assert_eq (str err) "type error: expected `Array`"
-  assert_throws $TypeError do rand.shuffle (1, 2)
+  assert_throws $TypeError do rand.shuffle ((1, 2) !@ std.Unknown)
 
 def draws rng
   $
@@ -292,8 +292,8 @@ def rng_invalid_args()
   throws_value "expected seed to be in the range 0..2**64" do Rng seed: 18446744073709551616
   assert_eq (type (Rng seed: 18446744073709551615)) $Rng
 
-  let seed_err = assert_throws $TypeError do Rng seed: abc
+  let seed_err = assert_throws $TypeError do Rng seed: ("abc" !@ std.Unknown)
   assert_eq (str seed_err) "type error: expected `Int`"
 
-  let algorithm_err = assert_throws $ValueError do Rng algorithm: :FOO:
+  let algorithm_err = assert_throws $ValueError do Rng algorithm: (:FOO: !@ std.Unknown)
   assert ((str algorithm_err).starts_with "value error: algorithm must be")

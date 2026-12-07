@@ -239,7 +239,7 @@ def describe_the_target_process_without_a_pid()
 #[vfs]
 def info_rejects_absent_and_malformed_targets()
   assert_throws $sys.NotFoundError do proc.info $absent_pid
-  assert_throws $TypeError do proc.info "not a pid"
+  assert_throws $TypeError do proc.info ("not a pid" !@ std.Unknown)
   assert_throws $ValueError do proc.info -1
 
 #[test]
@@ -308,5 +308,5 @@ def open_an_enumerated_record()
 #[vfs]
 def open_rejects_absent_and_malformed_targets()
   assert_throws $sys.NotFoundError do proc.open $absent_pid
-  assert_throws $TypeError do proc.open "not a pid"
+  assert_throws $TypeError do proc.open ("not a pid" !@ std.Unknown)
   assert_throws $ValueError do proc.open -1

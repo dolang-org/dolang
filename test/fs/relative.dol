@@ -94,7 +94,8 @@ def current_directory()
   assert_eq $(cwd / "missing/file").relative() (Path "missing/file")
 
   if (sys.os_info().family == :WINDOWS:)
-    let other = (cwd.disk == "Z" && "Y" || "Z")
+    let windows_fs.Path(windows_cwd) = cwd
+    let other = (windows_cwd.disk == "Z" && "Y" || "Z")
     assert_throws $ValueError do relative "$other:child" $cwd
     check (unix_fs.Path "a/x") (Path "a/b") (Path "../x")
   else
@@ -108,8 +109,8 @@ def incompatible_types()
   assert_throws $TypeError do unix.relative $windows
   assert_throws $TypeError do relative $windows $unix
   assert_throws $TypeError do windows.relative $unix
-  assert_throws $TypeError do relative 42
-  assert_throws $TypeError do (Path "a").relative 42
+  assert_throws $TypeError do relative (42 !@ std.Unknown)
+  assert_throws $TypeError do (Path "a").relative (42 !@ std.Unknown)
 
 #[test]
 #[vfs]
@@ -164,9 +165,10 @@ def shorten_current_directory()
   assert_eq (shorten "a" "x/y/z") (Path "a")
   assert_eq (shorten "" "") (Path "")
   if (sys.os_info().family == :WINDOWS:)
-    let other = (cwd.disk == "Z" && "Y" || "Z")
+    let windows_fs.Path(windows_cwd) = cwd
+    let other = (windows_cwd.disk == "Z" && "Y" || "Z")
     let path = Path "$other:child"
     assert_eq $path.shorten() $path
-  assert_throws $TypeError do shorten 42
-  assert_throws $TypeError do (Path "a").shorten 42
+  assert_throws $TypeError do shorten (42 !@ std.Unknown)
+  assert_throws $TypeError do (Path "a").shorten (42 !@ std.Unknown)
   assert_throws $TypeError do shorten (unix_fs.Path "/a") (windows_fs.Path r"C:\a")

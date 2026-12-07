@@ -53,7 +53,8 @@ def wal()
           reader.prepare t"SELECT COUNT(*) AS cnt FROM test" do |stmt|
             for _ = Range 5
               let rows = [...stmt.query()]
-              assert (rows[0]["cnt"] >= 0)
+              let Int(count) = rows[0]["cnt"]
+              assert (count >= 0)
 
     let total = (WAL_STRAND_COUNT * WAL_INSERTS_PER_STRAND)
 

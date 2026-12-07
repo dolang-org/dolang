@@ -53,11 +53,11 @@ def namespaces_select_distinct_payloads()
 
 #[test]
 def requires_string_keys()
-  assert_throws $std.TypeError do _shell.resource 42 test
-  assert_throws $std.TypeError do _shell.resource dolang.module 42
+  assert_throws $std.TypeError do _shell.resource (42 !@ std.Unknown) test
+  assert_throws $std.TypeError do _shell.resource dolang.module (42 !@ std.Unknown)
 
 #[test]
 def requires_two_positional_arguments()
-  assert_throws $std.MissingPosError do _shell.resource dolang.module
-  assert_throws $std.UnexpectedPosError do _shell.resource dolang.module test extra
-  assert_throws $std.UnexpectedKeyError do _shell.resource dolang.module test unused: true
+  assert_throws $std.MissingPosError do (_shell.resource !@ std.Unknown) dolang.module
+  assert_throws $std.UnexpectedPosError do (_shell.resource !@ std.Unknown) dolang.module test extra
+  assert_throws $std.UnexpectedKeyError do (_shell.resource !@ std.Unknown) dolang.module test unused: true

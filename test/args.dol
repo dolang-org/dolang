@@ -395,9 +395,9 @@ def meta_names_a_positional_argument()
 #[test]
 def a_parameter_needs_a_kind()
   assert_throws $args.Error do
-    args.parse args: [] verbose: {short: "v"}
+    args.parse args: [] verbose: ({short: "v"} !@ std.Unknown)
   assert_throws $args.Error do
-    args.parse args: [] verbose: {kind: :BOOL:}
+    args.parse args: [] verbose: ({kind: :BOOL:} !@ std.Unknown)
 
 #[test]
 def args_hold_only_parameters()
@@ -409,7 +409,7 @@ def args_hold_only_parameters()
   assert_eq {...p} {verbose: true}
   assert_eq $p.help nil
   assert_eq $p.parent nil
-  assert_throws $std.FieldError do p.deploy
+  assert_throws $std.FieldError do (p !@ std.Unknown).deploy
   let sub = args.with
     args: ["-v", "deploy", "api"]
     exit: false
@@ -472,10 +472,7 @@ def env_value_sets_or_clears_a_flag()
 
 #[test]
 def error_is_a_runtime_error()
-  let caught = try
+  let caught = assert_throws $std.RuntimeError do
     args.parse args: ["--nope"]
-    nil
-  catch std.RuntimeError: e
-    e
-  assert (type caught args.Error)
-  assert_eq $caught.message "unknown option: --nope"
+  let args.Error(error) = caught
+  assert_eq $error.message "unknown option: --nope"

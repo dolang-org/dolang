@@ -28,8 +28,9 @@ def args_is_an_immutable_sequence()
     assert_eq $first "0"
     assert_eq [...rest] ["1", "2"]
 
+    let args = (shell.args !@ std.Unknown)
     assert_throws $ImmutableError do
-      shell.args[0] = "changed"
+      args[0] = "changed"
 
   with_override args: [] do
     assert_eq $shell.args.len 0
@@ -82,9 +83,9 @@ def invalid_overrides_do_not_change_context()
   let original_program = shell.program
 
   assert_throws $TypeError do
-    with_override args: 1 do nil
+    with_override args: (1 !@ std.Unknown) do nil
   assert_throws $TypeError do
-    with_override program: 42 do nil
+    with_override program: (42 !@ std.Unknown) do nil
 
   assert_eq [...shell.args] $original_args
   assert_eq $shell.program $original_program

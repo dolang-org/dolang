@@ -17,6 +17,7 @@ import
     - open
     - remove
     - symlink
+  fs.unix: unix_fs
   security.unix:
     - Permission
 import std:
@@ -30,9 +31,9 @@ def numeric_id()
   open $test_path w do |f|
     f.write "ownership"
 
-  let before = Path(test_path).metadata()
+  let unix_fs.Metadata(before) = Path(test_path).metadata()
   update_metadata $test_path mode: 0o600 owner: $before.uid group: $before.gid
-  let after = Path(test_path).metadata()
+  let unix_fs.Metadata(after) = Path(test_path).metadata()
   assert_eq $after.uid $before.uid
   assert_eq $after.gid $before.gid
   assert_eq $after.mode.owner (Permission :READ: :WRITE:)
@@ -53,8 +54,9 @@ def multiple_paths()
     f.write "second"
 
   update_metadata $first $second mode: 0o600
-  assert_eq $Path(first).metadata().mode.owner (Permission :READ: :WRITE:)
-  assert_eq $Path(second).metadata().mode.owner (Permission :READ: :WRITE:)
+  for path = [first, second]
+    let unix_fs.Metadata(meta) = Path(path).metadata()
+    assert_eq $meta.mode.owner (Permission :READ: :WRITE:)
 
   remove $first $second
 
@@ -71,7 +73,7 @@ def owner_and_group_name()
   let uid = int $ sub do run id -u
   let gid = int $ sub do run id -g
   Path(test_path).update_metadata owner: $owner group: $group
-  let after = Path(test_path).metadata()
+  let unix_fs.Metadata(after) = Path(test_path).metadata()
   assert_eq $after.uid $uid
   assert_eq $after.gid $gid
 
@@ -85,9 +87,9 @@ def group_only()
   open $test_path w do |f|
     f.write "ownership"
 
-  let before = Path(test_path).metadata()
+  let unix_fs.Metadata(before) = Path(test_path).metadata()
   update_metadata $test_path group: $before.gid
-  let after = Path(test_path).metadata()
+  let unix_fs.Metadata(after) = Path(test_path).metadata()
   assert_eq $after.uid $before.uid
   assert_eq $after.gid $before.gid
 

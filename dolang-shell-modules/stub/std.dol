@@ -3841,6 +3841,10 @@ pub class Fmt[V, S @ {*, *(Int | Sym): Value}]: @Index[FmtSegment[V]] @Spread[Fm
 # A module object, produced by `import` or by loading a compiled module. Its
 # fields are the module's exported bindings.
 pub class Module: @Spread[Tuple[Sym, Value]]
+  # Gets an exported binding.
+  pub def (get) self name@Sym -> Value
+    ...
+
   # Spreads exported name/value pairs positionally.
   pub def (spread) self -> Spread[Tuple[Sym, Value]]
     ...

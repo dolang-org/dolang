@@ -1,0 +1,6 @@
+# A module that `test/load.dol` supplies at runtime through an import handler.
+
+@check strict
+
+# The answer the handler's module carries.
+pub let answer @ Int = ...

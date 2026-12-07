@@ -15,10 +15,10 @@ import compress
     - DataError
     - ValueError
 
-let FORMATS = $
-  - [:GZIP:, "gz"]
-  - [:ZSTD:, "zst"]
-  - [:XZ:, "xz"]
+let FORMATS @ Array[(compress.Format, Str)] = $
+  - (:GZIP:, "gz")
+  - (:ZSTD:, "zst")
+  - (:XZ:, "xz")
 
 # Larger than one read chunk, and compressible.
 def payload() -> Bin
@@ -67,7 +67,7 @@ def levels()
   for level = [:FASTEST:, :BEST:, :DEFAULT:, 3]
     compress.compress data.zst :ZSTD: :level do |stream| stream.write $data
     compress.decompress data.zst do |stream| assert_eq $stream.read() $data
-  assert_throws $ValueError do compress.compress data.gz :GZIP: level: :HIGH:
+  assert_throws $ValueError do compress.compress data.gz :GZIP: level: (:HIGH: !@ std.Unknown)
 
 #[test]
 #[vfs]
@@ -90,8 +90,8 @@ def auto_detects_format()
 #[vfs]
 def invalid_format()
   fs.Path("data").write ""
-  assert_throws $ValueError do compress.decompress data :BZIP2:
-  assert_throws $ValueError do compress.compress out :AUTO:
+  assert_throws $ValueError do compress.decompress data (:BZIP2: !@ std.Unknown)
+  assert_throws $ValueError do compress.compress out (:AUTO: !@ std.Unknown)
 
 #[test]
 #[vfs]

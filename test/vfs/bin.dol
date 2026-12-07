@@ -40,7 +40,7 @@ def rejects_non_regular_sibling()
     make_file $exe 0o755
     helper.create_dir()
 
-    assert $fails do _vfs.bin $exe
+    assert $ fails do _vfs.bin $exe
 
 #[test]
 def rejects_symlink_sibling()
@@ -52,7 +52,7 @@ def rejects_symlink_sibling()
     make_file $target 0o755
     symlink_file $target $helper
 
-    assert $fails do _vfs.bin $exe
+    assert $ fails do _vfs.bin $exe
 
 #[test]
 def rejects_permission_mismatch()
@@ -62,7 +62,7 @@ def rejects_permission_mismatch()
     make_file $exe 0o755
     make_file $helper 0o700
 
-    assert $fails do _vfs.bin $exe
+    assert $ fails do _vfs.bin $exe
 
 #[test]
 def rejects_missing_sibling()
@@ -70,4 +70,4 @@ def rejects_missing_sibling()
     let exe = (dir / "dolang")
     make_file $exe 0o755
 
-    assert $fails do _vfs.bin $exe
+    assert $ fails do _vfs.bin $exe

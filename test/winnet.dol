@@ -679,8 +679,12 @@ def credential_storage_policy()
     (false, true, "secret", true),
     (true, true, nil, false)
   ]
-    let options = {local: "invalid-device", persistent: persistent, password: password}
-    if (save != nil)
+    let options @ Dict[{local: Str, persistent: Bool, ?password: Str, ?save_credentials: Bool}] = (
+      {local: "invalid-device", persistent: persistent}
+    )
+    if let Str(password) = password
+      options[:password:] = password
+    if let Bool(save) = save
       options[:save_credentials:] = save
     let error = try
       let connection = winnet.connect not-a-UNC-path ...options

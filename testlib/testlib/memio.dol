@@ -1,3 +1,5 @@
+@check strict
+
 import io:
   - Io
 
@@ -6,12 +8,12 @@ import io:
 # It reads, writes and seeks unless told otherwise, and records whether it was
 # closed.
 pub class MemIo: Io
-  pub field data @ Bin
-  pub field pos @ Int
-  pub field closed @ Bool
-  field read @ Bool
-  field write @ Bool
-  field seek @ Bool
+  pub field data @ Bin = b""
+  pub field pos @ Int = 0
+  pub field closed @ Bool = false
+  field read @ Bool = true
+  field write @ Bool = true
+  field seek @ Bool = true
 
   def (init)
     self
@@ -21,8 +23,6 @@ pub class MemIo: Io
     :seek @ Bool = true
   do
     self.data = data
-    self.pos = 0
-    self.closed = false
     self.#read = read
     self.#write = write
     self.#seek = seek

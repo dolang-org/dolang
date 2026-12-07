@@ -1,4 +1,5 @@
 import sys
+  fs.unix: unix_fs
   testlib.vfs:
     - vfs
   test:
@@ -28,8 +29,10 @@ def fs_hard_link_creates_linked_file()
     assert_eq (f.read_str()) "hello"
 
   if (sys.os_info().family != :WINDOWS:)
-    assert (target.metadata().nlink >= 2)
-    assert (link.metadata().nlink >= 2)
+    let unix_fs.Metadata(target_metadata) = target.metadata()
+    let unix_fs.Metadata(link_metadata) = link.metadata()
+    assert (target_metadata.nlink >= 2)
+    assert (link_metadata.nlink >= 2)
 
 #[test]
 #[vfs]

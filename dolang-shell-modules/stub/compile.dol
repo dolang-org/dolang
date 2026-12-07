@@ -1040,6 +1040,11 @@ pub class SourceSpan
   pub def span self -> Span
     ...
 
+  # Orders by unit index, then by span. A location in the reporting unit comes
+  # first.
+  pub def (lt) self other @ SourceSpan -> Bool
+    ...
+
 # A region of source text: where it starts, and its length in characters.
 #
 # The length counts each line break the span crosses, so where a span ends is
@@ -1059,6 +1064,10 @@ pub class Span
   pub def start self -> Pos
     ...
 
+  # Orders by start, then by length.
+  pub def (lt) self other @ Span -> Bool
+    ...
+
 # A position within source text. All coordinates are zero-based.
 pub class Pos
   # Column offset within the line, in characters. A tab counts as one.
@@ -1069,6 +1078,10 @@ pub class Pos
   # Line offset from the start of the source.
   #[getter]
   pub def line self -> Int
+    ...
+
+  # Orders by line, then by column.
+  pub def (lt) self other @ Pos -> Bool
     ...
 
 # Parses and elaborates Do source into a staged compilation unit.
@@ -1258,7 +1271,7 @@ pub class Check
   # they import, by statement or through the prelude bindings they use, and
   # `std`, which holds the types of literals. Once `strand` is added, they
   # include `proc`, whose pipes [`check`](compile.check) describes.
-  pub def missing self -> Iterable[Str]
+  pub def missing self -> Seq[Str]
     ...
 
   # Checks the units added together.

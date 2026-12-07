@@ -472,7 +472,7 @@ pub @class Env: MutMap[Str, Str] Func
   @def (call)[R]
     self
     # The overrides, as for key arguments.
-    vars @ BaseDict[Str | Sym, Str | :INHERIT: | nil]
+    vars @ BaseDict[Str | Sym, Value]
     # The block to call.
     body @ (() -> R)
   do -> R

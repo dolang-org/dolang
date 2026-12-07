@@ -138,16 +138,10 @@ def partial_unpack()
         let :a ...rest = row
         assert_eq $a 1
 
-        let remaining = [...rest]
-        assert_eq $remaining.len 3
-        assert_eq $remaining[0] "two"
-        assert_eq $remaining[1] 3.0
-        assert_eq $remaining[2] 4
-
-        let iterated = $
-          for value = rest
-            - $value
-        assert_eq $iterated $remaining
+        let :b :c :d = rest
+        assert_eq $b "two"
+        assert_eq $c 3.0
+        assert_eq $d 4
 
 #[test]
 def query_star_unpack()
@@ -158,7 +152,7 @@ def query_star_unpack()
     conn.prepare t"SELECT n FROM test ORDER BY n" do |stmt|
       let rows = stmt.query()
       assert_throws $ShapelessError do
-        let ..._rest = rows
+        let ..._rest = (rows !@ std.Unknown)
       bind [...rows]
         - first = nil
         *others
@@ -180,7 +174,7 @@ def split_rest_unpack()
         assert_eq $a 1
         assert_eq ([...rest]) ["two", 3.0]
         assert_eq $rest.iter().count() 2
-        assert_eq ([...keys]) []
+        assert_eq ([...(keys !@ std.Unknown)]) []
 
       for row = stmt.query()
         # `**` alone takes them by name
@@ -190,7 +184,7 @@ def split_rest_unpack()
 
       for row = stmt.query()
         let **named = row
-        assert_throws $UnexpectedKeyError do [...named]
+        assert_throws $UnexpectedKeyError do [...(named !@ std.Unknown)]
         let pairs = $
           for k v = [...named.iter()]
             - (Tuple [k, v])
@@ -206,7 +200,7 @@ def split_rest_unpack()
         # A keyed rest has no positional items
         let **named = row
         assert_throws $MissingPosError do
-          let _x ** = named
+          let _x ** = (named !@ std.Unknown)
         let :b *none **more = named
         assert_eq $b "two"
         assert_eq $none ()
@@ -225,11 +219,12 @@ def repeat_unpack_readonly()
 
         let :y ...tail = rest
         assert_eq $y "twenty"
-        assert_eq ([...rest]) ["twenty", 30.0]
+        let :z = tail
+        assert_eq $z 30.0
 
-        let remaining = [...tail]
-        assert_eq $remaining.len 1
-        assert_eq $remaining[0] 30.0
+        let y: y_again z: z_again = rest
+        assert_eq $y_again "twenty"
+        assert_eq $z_again 30.0
 
 #[test]
 def interpolation_binds()
@@ -306,7 +301,7 @@ def prebound_parameter()
     conn.prepare (insert 7) do |stmt|
       assert_eq (stmt.execute b: "seven") 1
       assert_throws $UnexpectedKeyError do
-        stmt.execute a: 8 b: "eight"
+        (stmt.execute !@ std.Unknown) a: 8 b: "eight"
 
     conn.prepare t"SELECT a, b FROM t" do |stmt|
       let rows = [...stmt.query()]
@@ -320,13 +315,13 @@ def parameter_mismatch()
 
     conn.prepare t"INSERT INTO t VALUES (${#0}, ${#name})" do |stmt|
       assert_throws $MissingPosError do
-        stmt.execute name: 1
+        (stmt.execute !@ std.Unknown) name: 1
       assert_throws $MissingKeyError do
-        stmt.execute 1
+        (stmt.execute !@ std.Unknown) 1
       assert_throws $UnexpectedPosError do
-        stmt.execute 1 2 name: 3
+        (stmt.execute !@ std.Unknown) 1 2 name: 3
       assert_throws $UnexpectedKeyError do
-        stmt.execute 1 name: 2 other: 3
+        (stmt.execute !@ std.Unknown) 1 name: 2 other: 3
 
 #[test]
 def rejects_plain_string()
@@ -334,7 +329,7 @@ def rejects_plain_string()
   # spelling of the injection-shaped path.
   sqlite.open ":memory:" do |conn|
     assert_throws $TypeError do
-      conn.execute "CREATE TABLE t (a INTEGER)"
+      conn.execute ("CREATE TABLE t (a INTEGER)" !@ std.Unknown)
 
 #[test]
 def rejects_native_placeholder()

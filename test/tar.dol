@@ -257,7 +257,7 @@ def entries_are_io()
       assert (type entry io.Io)
       assert $entry.writable
       assert_eq (entry.write "ab" b"c" "\n") 4
-      assert_throws $TypeError do entry.write "a" 1
+      assert_throws $TypeError do entry.write "a" (1 !@ std.Unknown)
       # A write that would go past the size writes none of its pieces.
       assert_throws $ValueError do entry.write "de" "fg"
       entry.put 42

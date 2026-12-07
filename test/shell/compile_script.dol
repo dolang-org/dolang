@@ -33,7 +33,7 @@ def compile_entrypoint_precompiles_scripts_and_modules()
     module.write "pub let answer = 42\n"
     let output = (dir / "out.bytes")
     run $exe -m compile bytecode --module example -o $output $module
-    let result = load.run $output.read()
+    let std.Module(result) = load.run $output.read()
     assert_eq $result.answer 42
 
 #[test]
@@ -59,13 +59,13 @@ def explicit_source_and_modes()
   let script = compile "<script>" "(40 + 2)"
   assert_eq (load.run script) 42
   let module = compile "<module>" "pub let answer = 42" mode: example
-  let result = load.run $module
+  let std.Module(result) = load.run $module
   assert_eq $result.answer 42
   let turn = compile "<repl>" "let answer = 42" mode: :REPL:
-  let result = load.run $turn
+  let std.Module(result) = load.run $turn
   assert_eq $result.answer 42
   assert_throws $std.ValueError do compile "<repl>" mode: :REPL:
-  assert_throws $std.TypeError do compile "<script>" "nil" mode: 42
+  assert_throws $std.TypeError do compile "<script>" "nil" mode: (42 !@ std.Unknown)
 
 #[test]
 def supplied_source_is_compiled_each_time()
@@ -99,4 +99,4 @@ def fail_level_rejects_warnings()
 #[test]
 def invalid_level_is_a_type_error()
   assert_throws $std.TypeError do
-    compile "<module>" "nil\n" fail: :SEVERE:
+    compile "<module>" "nil\n" fail: (:SEVERE: !@ std.Unknown)

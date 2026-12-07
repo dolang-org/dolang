@@ -174,18 +174,18 @@ def ignore_cycles()
   let expected = [Path "src", Path "src/foo.rs", Path "src/lib.rs", Path "src/up"]
   assert_eq [...glob "src/**" follow: true ignore: true] $expected
   assert_eq [...Path("src").glob("**", follow: true, ignore: true)] $expected
-  assert_throws $std.TypeError do [...glob "*" ignore: 1]
+  assert_throws $std.TypeError do [...glob "*" ignore: (1 !@ std.Unknown)]
 
 #[test]
 #[vfs]
 #[populate]
 def rejects_bad_stop()
-  assert_throws $ValueError do [...glob "*" stop: :TARGET:]
-  assert_throws $ValueError do [...glob "*" stop: :LINK:]
-  assert_throws $ValueError do [...glob "*" stop: :NEVER:]
-  assert_throws $ValueError do [...glob "*" stop: true]
-  assert_throws $std.TypeError do [...glob "*" follow: 1]
-  assert_throws $std.Error do [...glob "*" resolve: :LINK:]
+  assert_throws $ValueError do [...glob "*" stop: (:TARGET: !@ std.Unknown)]
+  assert_throws $ValueError do [...glob "*" stop: (:LINK: !@ std.Unknown)]
+  assert_throws $ValueError do [...glob "*" stop: (:NEVER: !@ std.Unknown)]
+  assert_throws $ValueError do [...glob "*" stop: (true !@ std.Unknown)]
+  assert_throws $std.TypeError do [...glob "*" follow: (1 !@ std.Unknown)]
+  assert_throws $std.Error do [...(glob !@ std.Unknown) "*" resolve: :LINK:]
 
 # With a block, `glob` passes it an iterator and returns its result.
 #[test]
@@ -205,7 +205,7 @@ def scoped()
   assert_eq $count 2
   assert_eq (glob "*.none" do |paths| [...paths]) []
   assert_throws $std.TypeError do
-    glob "*" sorted: 1 do |paths| paths.next()
+    glob "*" sorted: (1 !@ std.Unknown) do |paths| paths.next()
 
 #[test]
 #[vfs]
@@ -253,7 +253,7 @@ def limit()
     [...paths]
   assert_eq $found [Path "build.rs", Path "src/foo.rs"]
   assert_throws $std.Error do [...glob "*" limit: -1]
-  assert_throws $std.TypeError do [...glob "*" limit: "1"]
+  assert_throws $std.TypeError do [...glob "*" limit: ("1" !@ std.Unknown)]
 
 # A block gets every match in whatever order they are found, unless it asks
 # for them sorted. `sorted: false` returns them so.
@@ -272,7 +272,7 @@ def unsorted()
   let some = glob "**/*.rs" limit: 1 do |paths| [...paths]
   assert_eq $some.len 1
   assert_eq [...glob "src/*.rs" sorted: true] [Path "src/foo.rs", Path "src/lib.rs"]
-  assert_throws $std.TypeError do [...glob "*" sorted: 1]
+  assert_throws $std.TypeError do [...glob "*" sorted: (1 !@ std.Unknown)]
 
 # Several patterns are one search: a path is found once, in sorted order.
 #[test]
@@ -292,7 +292,7 @@ def several_patterns()
   assert_eq $found [Path "build.rs", Path "src/lib.rs"]
   assert_eq (glob ...[] do |paths| [...paths]) []
   assert_throws $std.Error do [...glob "*.rs" "src/**x"]
-  assert_throws $std.TypeError do [...glob 1 "*.rs"]
+  assert_throws $std.TypeError do [...glob((1 !@ std.Unknown), "*.rs")]
 
 # `exclude:` leaves out what its patterns match and everything below.
 #[test]
@@ -326,5 +326,5 @@ def exclude()
     [...paths]
   assert_eq $found [Path "build.rs"]
   assert_throws $std.Error do [...glob "*" exclude: "a/**b"]
-  assert_throws $std.TypeError do [...glob "*" exclude: ["a", 1]]
-  assert_throws $std.Error do [...glob "*" exclude: 1]
+  assert_throws $std.TypeError do [...glob "*" exclude: (["a", 1] !@ std.Unknown)]
+  assert_throws $std.Error do [...glob "*" exclude: (1 !@ std.Unknown)]

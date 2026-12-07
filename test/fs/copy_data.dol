@@ -189,7 +189,7 @@ def rejects_a_malformed_range()
       assert_throws $ValueError do
         copy_data $src $dst range: (9..3)
       assert_throws $TypeError do
-        copy_data $src $dst range: "0..5"
+        copy_data $src $dst range: ("0..5" !@ std.Unknown)
 
 #[test]
 #[vfs]
@@ -197,9 +197,9 @@ def rejects_a_non_file_argument()
   seeded "non-file-src.txt" "0123456789"
   open "non-file-src.txt" r do |src|
     assert_throws $TypeError do
-      copy_data $src "not-a-handle"
+      copy_data $src ("not-a-handle" !@ std.Unknown)
     assert_throws $TypeError do
-      src.copy_data "not-a-handle"
+      src.copy_data ("not-a-handle" !@ std.Unknown)
 
 #[test]
 #[vfs]
@@ -263,9 +263,9 @@ def clone_modes_are_accepted_and_require_is_conditional()
         0
     open "clone-bad.txt" w do |dst|
       assert_throws $ValueError do
-        copy_data $src $dst range: (0..4) clone: :SOMETIMES:
+        copy_data $src $dst range: (0..4) clone: (:SOMETIMES: !@ std.Unknown)
       assert_throws $TypeError do
-        copy_data $src $dst range: (0..4) clone: "AUTO"
+        copy_data $src $dst range: (0..4) clone: ("AUTO" !@ std.Unknown)
   let auto = fs.read_str "clone-auto.txt"
   let never = fs.read_str "clone-never.txt"
   assert_eq $auto $never
@@ -356,12 +356,16 @@ def relays_between_two_sessions()
 #[test]
 #[vfs]
 def copies_between_file_kinds()
-  for source_buffer = [true, false]
-    for dest_buffer = [true, false]
-      seeded mixed-src.txt "hello"
-      open mixed-src.txt buffer: $source_buffer do |src|
-        open mixed-dst.txt w+ buffer: $dest_buffer do |dst|
-          assert_eq (copy_data src dst) 5
-          src.seek start: 0
-          assert_eq (src.copy_data dst offset: 5) 5
-      assert_eq (fs.read_str "mixed-dst.txt") "hellohello"
+  seeded mixed-src.txt "hello"
+  def copy src@(fs.File | fs.RawFile) dst@(fs.File | fs.RawFile)
+    src.seek start: 0
+    assert_eq (copy_data src dst) 5
+    src.seek start: 0
+    assert_eq (src.copy_data dst offset: 5) 5
+  def from src @ (fs.File | fs.RawFile)
+    open mixed-dst.txt w+ buffer: true do |dst| copy $src $dst
+    assert_eq (fs.read_str "mixed-dst.txt") "hellohello"
+    open mixed-dst.txt w+ buffer: false do |dst| copy $src $dst
+    assert_eq (fs.read_str "mixed-dst.txt") "hellohello"
+  open mixed-src.txt buffer: true $from
+  open mixed-src.txt buffer: false $from

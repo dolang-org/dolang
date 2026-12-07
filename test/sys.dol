@@ -99,11 +99,11 @@ def platform_error_codes_are_indexable_and_constructible()
   assert_eq $(sys.windows.WinError(2)).value $windows.value
 
   assert_throws $IndexError do sys.linux.Errno[:NOT_A_REAL_ERRNO:]
-  assert_throws $TypeError do sys.linux.Errno[("EAGAIN" @ std.Unknown)]
-  let abstract = (sys.unix.Errno @ std.Unknown)
+  assert_throws $TypeError do sys.linux.Errno[("EAGAIN" !@ std.Unknown)]
+  let abstract = (sys.unix.Errno !@ std.Unknown)
   assert_throws $TypeError do abstract[:EAGAIN:]
-  assert_throws $TypeError do sys.ErrorCode 1
-  assert_throws $TypeError do sys.unix.Errno 1
+  assert_throws $TypeError do (sys.ErrorCode !@ std.Unknown) 1
+  assert_throws $TypeError do (sys.unix.Errno !@ std.Unknown) 1
   assert_throws $ValueError do sys.windows.WinError -1
 
 #[test]
@@ -197,6 +197,6 @@ def system_errors_carry_paths()
   assert_eq (str named) "name: lookup failed"
 
   assert_throws $TypeError do
-    Error bad paths: ("a", "b", "c")
+    Error bad paths: (("a", "b", "c") !@ std.Unknown)
   assert_throws $TypeError do
-    Error bad paths: ["a"]
+    Error bad paths: (["a"] !@ std.Unknown)

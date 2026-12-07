@@ -99,8 +99,8 @@ def symlink_metadata_nofollow()
 
   let meta = link.metadata resolve: :LINK:
   assert_eq $meta.type :SYMLINK:
-  assert_throws $UnexpectedPosError do link.metadata false
-  assert_throws $UnexpectedPosError do metadata $link false
+  assert_throws $UnexpectedPosError do (link !@ std.Unknown).metadata false
+  assert_throws $UnexpectedPosError do (metadata !@ std.Unknown) $link false
 
 #[test]
 #[vfs]
@@ -129,4 +129,4 @@ def symlink_metadata_resolve_scale()
     let meta = metadata $link resolve: $resolve
     assert_eq $meta.type :SYMLINK:
     assert_eq $meta.is_mount false
-  assert_throws $ValueError do metadata $link resolve: :BOGUS:
+  assert_throws $ValueError do metadata $link resolve: (:BOGUS: !@ std.Unknown)

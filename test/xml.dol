@@ -364,18 +364,18 @@ def mutations_reject_malformed_trees()
   assert_throws $ValueError do node["id"] = "\u{1}"
   assert_throws $ValueError do node.attrs["id"] = "\u{1}"
   assert_throws $ValueError do node.attrs[("http://www.w3.org/2000/xmlns/", "a")] = "1"
-  assert_throws $TypeError do node.attrs[1] = "1"
-  assert_throws $TypeError do node.attrs["id"] = 1
+  assert_throws $TypeError do node.attrs[(1 !@ std.Unknown)] = "1"
+  assert_throws $TypeError do node.attrs["id"] = (1 !@ std.Unknown)
   assert_eq $encode(node) r#"<root id="1"></root>"#
 
-  assert_throws $TypeError do node.push 42
-  assert_throws $TypeError do node.children.push 42
-  assert_throws $TypeError do Element "root" 42
+  assert_throws $TypeError do node.push (42 !@ std.Unknown)
+  assert_throws $TypeError do node.children.push (42 !@ std.Unknown)
+  assert_throws $TypeError do Element "root" (42 !@ std.Unknown)
   assert_throws $ValueError do node.push "\u{1}"
   assert_throws $ValueError do node.children.insert 0 "ok" "\u{1}"
   assert_eq $node.children.len 0
   node.push "ok"
-  assert_throws $TypeError do node.children[0] = 42
+  assert_throws $TypeError do node.children[0] = (42 !@ std.Unknown)
   let ref_err = assert_throws $DecodeError do decode "<root>&#1;</root>"
   assert_eq $ref_err.kind :REFERENCE:
   assert_throws $ValueError do encode "\u{1}"
@@ -394,7 +394,7 @@ def mutations_reject_malformed_trees()
 #[test]
 def namespaces_are_a_checked_view()
   let node = Element "root"
-  assert_throws $TypeError do node.namespaces["x"] = 42
+  assert_throws $TypeError do node.namespaces["x"] = (42 !@ std.Unknown)
   assert_throws $ValueError do node.namespaces["xmlns"] = "urn:x"
   assert_throws $ValueError do node.namespaces["x"] = ""
   assert_throws $ValueError do node.namespaces["x"] = "http://www.w3.org/XML/1998/namespace"
@@ -531,10 +531,10 @@ def construct_vertical_layout()
 
 #[test]
 def construct_rejects_invalid_arguments()
-  assert_throws $TypeError do Element "root" attrs: {x: 42}
-  assert_throws $TypeError do Element "root" attrs: {1: "x"}
-  assert_throws $TypeError do Element "root" namespaces: "nope"
-  assert_throws $TypeError do Element "root" {x: "1"}
+  assert_throws $TypeError do Element "root" attrs: ({x: 42} !@ std.Unknown)
+  assert_throws $TypeError do Element "root" attrs: ({1: "x"} !@ std.Unknown)
+  assert_throws $TypeError do Element "root" namespaces: ("nope" !@ std.Unknown)
+  assert_throws $TypeError do Element "root" ({x: "1"} !@ std.Unknown)
 
 #[test]
 def construct_variadically_through_subclass()
@@ -614,11 +614,12 @@ def attribute_keys_are_structured()
   assert_eq [...node.attrs.keys()] ["id", ("urn:a", "id"), ("urn:b", "id")]
   assert_eq (node.attrs.pop(("urn:b", "id"))) "two"
   assert (!(node.attrs.delete(("urn:b", "id"))))
-  assert_eq (node.attrs.get :id:) nil
-  assert (!(node.attrs.delete :id:))
-  assert_throws $TypeError do node.attrs[:id:] = "bad"
-  assert_throws $TypeError do node[:id:] = "bad"
-  for key = [(), ("urn:a",), ("urn:a", "id", "extra"), (nil, "id"), ("urn:a", :id:), ["urn:a", "id"]]
+  assert_eq (node.attrs.get((:id: !@ std.Unknown))) nil
+  assert (!(node.attrs.delete((:id: !@ std.Unknown))))
+  assert_throws $TypeError do node.attrs[(:id: !@ std.Unknown)] = "bad"
+  assert_throws $TypeError do node[(:id: !@ std.Unknown)] = "bad"
+  let bad_keys = [(), ("urn:a",), ("urn:a", "id", "extra"), (nil, "id"), ("urn:a", :id:), ["urn:a", "id"]]
+  for key = (bad_keys !@ std.Array[std.Unknown])
     assert_eq (node.attrs.get key) nil
     assert (!(node.attrs.delete key))
     assert_throws $TypeError do node.attrs[key] = "bad"
@@ -626,8 +627,8 @@ def attribute_keys_are_structured()
   assert_throws $ValueError do node.attrs["{urn:a}id"] = "bad"
   assert_throws $ValueError do Element root attrs: {"{urn:a}id": "bad"}
   assert_throws $ValueError do Element root attrs: {("", "id"): "bad"}
-  assert_throws $TypeError do Element root attrs: nil
-  assert_throws $TypeError do Element root attrs: "bad"
+  assert_throws $TypeError do Element root attrs: (nil !@ std.Unknown)
+  assert_throws $TypeError do Element root attrs: ("bad" !@ std.Unknown)
   assert_eq $Element("root").attrs.len 0
   assert_eq $Element("root", attrs: {}).attrs.len 0
 

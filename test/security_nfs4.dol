@@ -55,16 +55,17 @@ def constructs_nfs4_acls_on_every_platform()
   assert_eq $acl.aces.len 5
   assert_eq $acl.aces[0].principal :OWNER:
   assert_eq $acl.aces[1].id 1234
+  let aces = (acl.aces !@ std.Unknown)
   assert_throws $ImmutableError do
-    acl.aces[0] = nil
+    aces[0] = nil
 
   # Unlike POSIX ACLs, NFSv4 ACLs have no required entries or completeness
   # invariant to validate: an empty ACL and a single-entry ACL both construct
   # without error.
   assert_eq $(nfs4_security.Acl []).aces.len 0
 
-  assert_throws $TypeError do nfs4_security.Ace.user 1234 type: :ALLOW: mask: 5
-  assert_throws $TypeError do nfs4_security.Acl [owner, 5]
+  assert_throws $TypeError do nfs4_security.Ace.user 1234 type: :ALLOW: mask: (5 !@ std.Unknown)
+  assert_throws $TypeError do nfs4_security.Acl ([owner, 5] !@ std.Unknown)
 
 #[test]
 def constructs_declarative_nfs4_aces_and_acls()
@@ -77,9 +78,9 @@ def constructs_declarative_nfs4_aces_and_acls()
   assert_eq $acl.aces[1].principal :GROUP:
   assert_eq $acl.aces[1].id 5678
   assert_eq $(nfs4_security.acl()).aces.len 0
-  assert_throws $TypeError do nfs4_security.acl [owner, user]
+  assert_throws $TypeError do nfs4_security.acl ([owner, user] !@ std.Unknown)
   assert_throws $ValueError do nfs4_security.ace allow: :OWNER: deny: :EVERYONE: mask: []
-  assert_throws $MissingKeyError do nfs4_security.ace allow: :OWNER:
-  assert_throws $UnexpectedPosError do nfs4_security.ace :OWNER: mask: []
-  assert_throws $UnexpectedKeyError do nfs4_security.ace allow: :OWNER: mask: [] bogus: true
-  assert_throws $TypeError do nfs4_security.Ace.owner type: :ALLOW: mask: [:READ_DATA:]
+  assert_throws $MissingKeyError do (nfs4_security.ace !@ std.Unknown) allow: :OWNER:
+  assert_throws $UnexpectedPosError do (nfs4_security.ace !@ std.Unknown) :OWNER: mask: []
+  assert_throws $UnexpectedKeyError do (nfs4_security.ace !@ std.Unknown) allow: :OWNER: mask: [] bogus: true
+  assert_throws $TypeError do nfs4_security.Ace.owner type: :ALLOW: mask: ([:READ_DATA:] !@ std.Unknown)

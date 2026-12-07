@@ -147,11 +147,11 @@ def security_descriptor_exposes_acl_and_ace_views()
   assert_eq $acl.size 88
   assert_eq $acl.to_bin() $packet[20..]
   assert_eq $acl.aces.len 3
+  let aces = (acl.aces !@ std.Unknown)
   assert_throws $ImmutableError do
-    acl.aces[0] = nil
+    aces[0] = nil
 
-  let allowed = acl.aces[0]
-  assert_type $Ace $allowed
+  let CommonAce(allowed) = acl.aces[0]
   assert_eq $allowed.type :ACCESS_ALLOWED:
   assert_eq $allowed.type_code 0
   assert_type $AceFlags $allowed.flags
@@ -165,10 +165,11 @@ def security_descriptor_exposes_acl_and_ace_views()
   assert_eq $allowed.container_inherit true
   assert_eq $allowed.inherited true
   assert_eq $allowed.application_data b"\xde\xad\xbe\xef"
-  assert_throws $FieldError do allowed.object_type
+  let unchecked_allowed = (allowed !@ std.Unknown)
+  assert_throws $FieldError do unchecked_allowed.object_type
   assert_eq $allowed.successful_access false
 
-  let object = acl.aces[1]
+  let ObjectAce(object) = acl.aces[1]
   assert_eq $object.type :ACCESS_ALLOWED_CALLBACK_OBJECT:
   assert_eq $object.mask.int 2427178479
   assert_eq $object.object_flags 1
@@ -183,8 +184,10 @@ def security_descriptor_exposes_acl_and_ace_views()
   assert_eq $unknown.type_code 127
   assert_eq $unknown.flags.int 160
   assert_eq $unknown.to_bin() b"\x7f\xa0\x08\x00\x11\x22\x33\x44"
-  assert_throws $FieldError do unknown.mask
-  assert_throws $FieldError do unknown.application_data
+  assert_type $CustomAce $unknown
+  let unchecked_unknown = (unknown !@ std.Unknown)
+  assert_throws $FieldError do unchecked_unknown.mask
+  assert_throws $FieldError do unchecked_unknown.application_data
 
   assert_eq $descriptor.sacl nil
   let null_dacl = SecDesc b"\x01\x00\x04\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
@@ -234,13 +237,14 @@ def constructs_aces_and_acls()
     CommonAce qualifier: :AUDIT: sid: $sid mask: $mask_two successful: false failed: false
   assert_throws $ValueError do
     CommonAce qualifier: :AUDIT: sid: $sid mask: $mask_two successful: true failed: false flags: (AceFlags 64)
-  assert_throws $MissingKeyError do CommonAce mask: $mask_one
-  assert_throws $UnexpectedKeyError do CommonAce qualifier: :ALLOW: sid: $sid mask: $mask_one unexpected: true
+  let unchecked_common_ace = (CommonAce !@ std.Unknown)
+  assert_throws $MissingKeyError do unchecked_common_ace mask: $mask_one
+  assert_throws $UnexpectedKeyError do unchecked_common_ace qualifier: :ALLOW: sid: $sid mask: $mask_one unexpected: true
   assert_throws $ValueError do CommonAce qualifier: :ALLOW: sid: $sid mask: $mask_one successful: true
-  assert_throws $TypeError do CommonAce qualifier: :ALLOW: sid: :EVERYONE: mask: $mask_one
-  assert_throws $TypeError do CommonAce qualifier: :ALLOW: sid: $sid mask: 1
-  assert_throws $TypeError do CommonAce qualifier: :ALLOW: sid: $sid mask: $mask_one flags: :INHERIT_ONLY:
-  assert_throws $TypeError do ObjectAce qualifier: :DENY: sid: $sid mask: $mask_one object_type: 00112233-4455-6677-8899-aabbccddeeff
+  assert_throws $TypeError do CommonAce qualifier: :ALLOW: sid: (:EVERYONE: !@ std.Unknown) mask: $mask_one
+  assert_throws $TypeError do CommonAce qualifier: :ALLOW: sid: $sid mask: (1 !@ std.Unknown)
+  assert_throws $TypeError do CommonAce qualifier: :ALLOW: sid: $sid mask: $mask_one flags: (:INHERIT_ONLY: !@ std.Unknown)
+  assert_throws $TypeError do ObjectAce qualifier: :DENY: sid: $sid mask: $mask_one object_type: ("00112233-4455-6677-8899-aabbccddeeff" !@ std.Unknown)
 
   let acl = Acl [allowed, denied, audited]
   assert_type $Acl $acl
@@ -291,7 +295,8 @@ def functionally_updates_security_descriptors()
   assert_throws $ValueError do updated.with(dacl: acl, dacl_present: false)
   let loaded_absent = SecDesc(dacl_present: false)
   assert_eq $loaded_absent.dacl_present false
-  assert_throws $ValueError do SecDesc(empty.to_bin(), dacl: acl)
+  let unchecked_sec_desc = (SecDesc !@ std.Unknown)
+  assert_throws $ValueError do unchecked_sec_desc(empty.to_bin(), dacl: acl)
 
 #[test]
 def coerces_well_known_sid_symbols()
@@ -301,7 +306,7 @@ def coerces_well_known_sid_symbols()
   assert_eq (str(Sid(:MEDIUM_LABEL:))) S-1-16-8192
   assert_eq (str(Sid(:LOCAL_SERVICE:))) (str(Sid("S-1-5-19")))
   # Domain-relative SIDs need a lookup, so no symbol names one.
-  assert_throws $ValueError do Sid :DOMAIN_ADMINS:
+  assert_throws $ValueError do Sid (:DOMAIN_ADMINS: !@ std.Unknown)
 
 #[test]
 def coerces_masks_and_ace_flags_from_symbols()
@@ -344,11 +349,12 @@ def coerces_declarative_ace_specs()
   # Exactly one of allow/deny/audit, a mask, and nothing unrecognized.
   assert_throws $ValueError do ace allow: :EVERYONE: deny: :EVERYONE: mask: :GENERIC_ALL:
   assert_throws $ValueError do ace mask: :GENERIC_ALL:
-  assert_throws $MissingKeyError do ace allow: :EVERYONE:
-  assert_throws $UnexpectedKeyError do ace allow: :EVERYONE: mask: :GENERIC_ALL: masc: 1
+  let unchecked_ace = (ace !@ std.Unknown)
+  assert_throws $MissingKeyError do unchecked_ace allow: :EVERYONE:
+  assert_throws $UnexpectedKeyError do unchecked_ace allow: :EVERYONE: mask: :GENERIC_ALL: masc: 1
   assert_throws $ValueError do ace audit: :EVERYONE: mask: :GENERIC_ALL:
   assert_throws $ValueError do ace allow: :EVERYONE: mask: :GENERIC_ALL: successful: true
-  assert_throws $UnexpectedPosError do ace {allow: :EVERYONE:, mask: :GENERIC_ALL:}
+  assert_throws $UnexpectedPosError do unchecked_ace {allow: :EVERYONE:, mask: :GENERIC_ALL:}
 
 #[test]
 def coerces_declarative_acl_specs()
@@ -360,7 +366,8 @@ def coerces_declarative_acl_specs()
   assert_type $Acl $entries
   assert_eq $entries.aces.len 2
   assert_eq $entries.revision :BASIC:
-  assert_eq (str entries.aces[1].sid) S-1-5-32-544
+  let CommonAce(second) = entries.aces[1]
+  assert_eq (str second.sid) S-1-5-32-544
 
   # Entries and named options share one call.
   let revised = acl
@@ -373,10 +380,10 @@ def coerces_declarative_acl_specs()
   # Iterables can be spread, and an empty call is an empty ACL.
   assert_eq $(acl ...entries.aces).aces.len 2
   assert_eq $(acl()).aces.len 0
-  assert_throws $ValueError do acl revison: :BASIC:
+  assert_throws $ValueError do acl revison: (:BASIC: !@ std.Unknown)
 
   # The rigid constructor keeps its strict signature.
-  assert_throws $TypeError do Acl [{allow: :EVERYONE:, mask: :GENERIC_ALL:}]
+  assert_throws $TypeError do Acl ([{allow: :EVERYONE:, mask: :GENERIC_ALL:}] !@ std.Unknown)
 
 #[test]
 def coerces_declarative_security_descriptors()
@@ -391,7 +398,8 @@ def coerces_declarative_security_descriptors()
   assert_eq (str descriptor.owner) S-1-5-32-544
   assert_eq $descriptor.dacl_protected true
   assert_eq $descriptor.dacl.aces.len 2
-  assert_eq (str descriptor.dacl.aces[0].sid) S-1-5-18
+  let CommonAce(first) = descriptor.dacl.aces[0]
+  assert_eq (str first.sid) S-1-5-18
 
   # Options amend a descriptor given positionally.
   let amended = sec_desc $descriptor dacl_protected: false
@@ -402,15 +410,15 @@ def coerces_declarative_security_descriptors()
 
   # Errors name where in the spec they happened.
   assert_throws $ValueError do sec_desc()
-  assert_throws $ValueError do sec_desc {dacl_protectd: true}
+  assert_throws $ValueError do sec_desc ({dacl_protectd: true} !@ std.Unknown)
   assert_throws $TypeError do
     sec_desc $
       dacl:
         - allow: :EVERYONE:
-          mask: nope
+          mask: ("nope" !@ std.Unknown)
 
   # The rigid constructor keeps its strict signature.
-  assert_throws $TypeError do SecDesc dacl: [{allow: :EVERYONE:, mask: :GENERIC_ALL:}]
+  assert_throws $TypeError do SecDesc dacl: ([{allow: :EVERYONE:, mask: :GENERIC_ALL:}] !@ std.Unknown)
 
 #[test]
 def constructs_posix_acls_on_every_platform()
@@ -433,8 +441,9 @@ def constructs_posix_acls_on_every_platform()
   assert_eq $acl.aces[0].id nil
   assert_eq $acl.aces[1].type :USER:
   assert_eq $acl.aces[1].id 1234
+  let aces = (acl.aces !@ std.Unknown)
   assert_throws $ImmutableError do
-    acl.aces[0] = nil
+    aces[0] = nil
   assert_throws $ValueError do unix_security.Acl []
   assert_throws $ValueError do unix_security.Acl [owner, named, group, other]
 
@@ -453,10 +462,11 @@ def constructs_declarative_posix_aces_and_acls()
   assert_throws $ValueError do unix_security.ace user: 1 group: 2
   assert_throws $ValueError do unix_security.ace user_obj: :READ: permissions: :WRITE:
   assert_throws $ValueError do unix_security.acl()
-  assert_throws $TypeError do unix_security.acl [owner, named, group, mask, other]
-  assert_throws $TypeError do unix_security.Ace.user_obj :READ:
-  assert_throws $UnexpectedPosError do unix_security.ace 1 user: 1
-  assert_throws $UnexpectedKeyError do unix_security.ace bogus: 1
+  assert_throws $TypeError do unix_security.acl ([owner, named, group, mask, other] !@ std.Unknown)
+  assert_throws $TypeError do unix_security.Ace.user_obj (:READ: !@ std.Unknown)
+  let unchecked_ace = (unix_security.ace !@ std.Unknown)
+  assert_throws $UnexpectedPosError do unchecked_ace 1 user: 1
+  assert_throws $UnexpectedKeyError do unchecked_ace bogus: 1
 
 #[test]
 def reports_security_information_for_target()
@@ -504,7 +514,7 @@ def reports_security_information_for_target()
     # A symbol names a well-known SID; a string is always an account name.
     let by_sym = SidName.lookup :BUILTIN_ADMINISTRATORS:
     assert_eq (str by_sym.sid) S-1-5-32-544
-    assert_throws $ValueError do SidName.lookup :NOT_A_WELL_KNOWN_SID:
+    assert_throws $ValueError do SidName.lookup (:NOT_A_WELL_KNOWN_SID: !@ std.Unknown)
     # Resolving a well-known SID built from its symbol: what VM provisioning
     # does to find the local Administrators group.
     let admins = Sid(:BUILTIN_ADMINISTRATORS:).lookup()
@@ -522,8 +532,9 @@ def reports_security_information_for_target()
     let first ...rest = groups
     assert_type $TokenGroup $first
     assert_eq (snapshot[1..].len) (Array(rest).len)
+    let unchecked_groups = (groups !@ std.Unknown)
     assert_throws $ImmutableError do
-      groups[0] = nil
+      unchecked_groups[0] = nil
     for group = groups
       assert_type $TokenGroup $group
       assert_type $Sid $group.sid
@@ -583,33 +594,37 @@ def ace_runtime_classes()
       assert_eq $object_type $entry.object_type
     else
       assert_eq $object_type nil
-    assert_throws $ShapelessError do let ..._ = entry
+    # For accesses whose outcome depends on the entry's runtime kind.
+    let unchecked = (entry !@ std.Unknown)
+    assert_throws $ShapelessError do let ..._ = unchecked
     assert_eq (Acl([entry]).aces[0].to_bin()) $entry.to_bin()
-    if (type entry CustomAce)
-      assert_throws $FieldError do entry.sid
-      assert_throws $FieldError do entry.mask
-    else
-      assert_type $KnownAce $entry
+    if (type entry KnownAce)
       assert_eq $entry.mask.int 1
       assert_eq (str entry.sid) S-1-1-0
-      assert_eq $entry.application_data b""
+      # Every concrete known kind has application data, but `KnownAce` doesn't
+      # declare it.
+      assert_eq $unchecked.application_data b""
+    else
+      assert_type $CustomAce $entry
+      assert_throws $FieldError do unchecked.sid
+      assert_throws $FieldError do unchecked.mask
     if (type entry QualifiedAce)
       assert_eq $entry.callback (code >= 9 && code <= 16)
       assert_eq $entry.successful_access false
       assert_eq $entry.failed_access false
     else
-      assert_throws $FieldError do entry.qualifier
+      assert_throws $FieldError do unchecked.qualifier
     if (type entry ObjectAce)
       assert_eq $entry.object_flags 0
       assert_eq $entry.object_type nil
       assert_eq $entry.inherited_object_type nil
     else
-      assert_throws $FieldError do entry.object_type
-      assert_throws $FieldError do entry.inherited_object_type
+      assert_throws $FieldError do unchecked.object_type
+      assert_throws $FieldError do unchecked.inherited_object_type
     if (type entry AccessFilterAce)
       assert_eq $entry.trust_protected_filter false
     else
-      assert_throws $FieldError do entry.trust_protected_filter
+      assert_throws $FieldError do unchecked.trust_protected_filter
 
 #[test]
 def qualified_ace_constructors()
@@ -639,17 +654,18 @@ def qualified_ace_constructors()
       assert_type $ObjectAce $entries.aces[1]
       assert_eq $entries.aces[0].to_bin() $common.to_bin()
       assert_eq $entries.aces[1].to_bin() $object.to_bin()
+  let unchecked_common_ace = (CommonAce !@ std.Unknown)
   assert_throws $UnexpectedKeyError do
-    CommonAce qualifier: :ALLOW: :sid :mask object_type: (Guid "00112233-4455-6677-8899-aabbccddeeff")
+    unchecked_common_ace qualifier: :ALLOW: :sid :mask object_type: (Guid "00112233-4455-6677-8899-aabbccddeeff")
   assert_throws $ValueError do CommonAce qualifier: :ALARM: :sid :mask
 
 #[test]
 def acl_view_keeps_parent_alive()
   let sid = Sid :EVERYONE:
   let mask = AccessMask :GENERIC_READ:
-  let entry = Acl([CommonAce(qualifier: :ALLOW:, sid: sid, mask: mask)]).aces[0]
+  let CommonAce(entry) = Acl([CommonAce(qualifier: :ALLOW:, sid: sid, mask: mask)]).aces[0]
   for i = (0..10000)
-    let garbage = [i]
+    let garbage @ Array[Value] = [i]
     garbage.push $garbage
   assert_type $CommonAce $entry
   assert_eq $entry.sid $sid

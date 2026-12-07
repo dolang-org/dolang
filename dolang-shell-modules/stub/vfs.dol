@@ -9,6 +9,9 @@
 
 import fs:
   - @Path
+import proc:
+  - @PipeReceiver
+  - @PipeSender
 
 # An execution context: another machine, container, or privilege level.
 #
@@ -35,7 +38,7 @@ pub class Vfs
   pub def (init)
     self
     # VFS server launcher. Its input and output are the connection.
-    func @ ((<Iter[Value], >Sink[Value]) -> Value)
+    func @ ((<PipeReceiver[Value], >PipeSender[Value]) -> Value)
   do
     ...
 
@@ -283,6 +286,9 @@ pub def listen_unix ...args @ Value -> Value
 # let admin = vfs.windows_admin()
 # ```
 pub def windows_admin
+  # Whether to launch elevated. `false` launches without a User Account Control
+  # prompt, which only tests need.
+  :elevate @ Bool = true
   # Initial working directory. Defaults to the
   # calling strand's.
   :cd @ (Str | Path) = ...

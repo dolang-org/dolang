@@ -205,7 +205,7 @@ def wrong_direction()
   let buf = Buffered $fs.open("ap.txt", "a", buffer: false)
   assert_throws $StateError do buf.tell()
   buf.close()
-  assert_throws $TypeError do Buffered 1
+  assert_throws $TypeError do Buffered (1 !@ std.Unknown)
 
 #[test]
 #[vfs]
@@ -411,7 +411,7 @@ def concat_appends_end()
   assert_eq (Concat(["x", "y"], end: "\n").read_all_str()) "x\ny\n"
   assert_eq (Concat([b"x"], end: b"\0").read_all()) b"x\0"
   assert_eq (Concat([]).read_all()) b""
-  assert_throws $TypeError do Concat [] end: 1
+  assert_throws $TypeError do Concat [] end: (1 !@ std.Unknown)
 
 def recording pulled items
   items.map do |item|
@@ -515,8 +515,8 @@ def window_over_do_stream()
   window.close()
   assert_eq $source.closed false
   assert_throws $ValueError do Window (MemIo seek: false)
-  assert_throws $TypeError do Window 42
-  assert_throws $TypeError do Cursor $source
+  assert_throws $TypeError do Window (42 !@ std.Unknown)
+  assert_throws $TypeError do Cursor (source !@ std.Unknown)
 
 # A window starts at the target's position, moved into the window if outside
 #[test]

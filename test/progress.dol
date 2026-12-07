@@ -88,44 +88,44 @@ def indicator_update_units()
     assert_eq $indicator.position 4
     indicator.update units: :COUNT:
     indicator.update units: :PERCENT:
-    assert_throws $ValueError do indicator.update units: :SECONDS:
-    assert_throws $TypeError do indicator.update units: BYTES
+    assert_throws $ValueError do indicator.update units: (:SECONDS: !@ std.Unknown)
+    assert_throws $TypeError do indicator.update units: ("BYTES" !@ std.Unknown)
 
 #[test]
 def style_attributes_require_symbols()
   assert_throws $TypeError do
-    progress.with style: {message: {attrs: ["bold"]}} do nil
+    progress.with style: ({message: {attrs: ["bold"]}} !@ std.Unknown) do nil
   assert_throws $ValueError do
-    progress.with style: {message: {attrs: [:UNKNOWN:]}} do nil
+    progress.with style: ({message: {attrs: [:UNKNOWN:]}} !@ std.Unknown) do nil
 
 #[test]
 def invalid_step_specs()
-  assert_throws $TypeError do progress.steps message: 1
-  assert_throws $TypeError do progress.steps icon: 1
+  assert_throws $TypeError do progress.steps message: (1 !@ std.Unknown)
+  assert_throws $TypeError do progress.steps icon: (1 !@ std.Unknown)
 
-  assert_throws $MissingPosError do progress.steps
+  assert_throws $MissingPosError do (progress.steps !@ std.Unknown)
     - name: missing
 
   assert_throws $UnexpectedPosError do
-    progress.steps {(do nil), (do nil)}
+    (progress.steps !@ std.Unknown) {(do nil), (do nil)}
 
   # A dict holds no positions, so its integer keys are unknown keys
   assert_throws $UnexpectedKeyError do
-    progress.steps {0: (do nil)}
+    (progress.steps !@ std.Unknown) {0: (do nil)}
 
-  assert_throws $UnexpectedKeyError do progress.steps
+  assert_throws $UnexpectedKeyError do (progress.steps !@ std.Unknown)
     - unknown: value
       do nil
 
-  assert_throws $TypeError do progress.steps
+  assert_throws $TypeError do (progress.steps !@ std.Unknown)
     - name: 1
       do nil
 
-  assert_throws $TypeError do progress.steps
+  assert_throws $TypeError do (progress.steps !@ std.Unknown)
     - icon: 1
       do nil
 
-  assert_throws $UnexpectedKeyError do progress.steps unknown: value do nil
+  assert_throws $UnexpectedKeyError do (progress.steps !@ std.Unknown) unknown: value do nil
 
 #[test]
 def style_array_read_view()
@@ -133,7 +133,7 @@ def style_array_read_view()
   assert_eq (progress.with style: {message: {attrs: attrs}} do 42) 42
   for non_array = [(:BOLD:,), (0..2)]
     assert_throws $TypeError do
-      progress.with style: {message: {attrs: non_array}} do nil
+      progress.with style: {message: {attrs: (non_array !@ std.Unknown)}} do nil
 
 #[test]
 def percent_status_uses_total()

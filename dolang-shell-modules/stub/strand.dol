@@ -304,6 +304,35 @@ pub class Stream[R, I, O]: Task[R] Iterable[I] Sinkable[O] @Spread[I]
   pub def (spread) self -> Spread[I]
     ...
 
+  # Returns an iterator over the strand's output.
+  pub def iter self -> StreamIter[I]
+    ...
+
+  # Returns a sink into the strand's input.
+  pub def sink self -> StreamSink[O]
+    ...
+
+# The type of [`Stream.iter`](strand.Stream.iter), an iterator over a stream
+# strand's output.
+pub @class StreamIter[T]: std.Iter[T]
+  # Closes the strand's output and stops the strand's writes to it.
+  pub def close self
+
+# The type of [`Stream.sink`](strand.Stream.sink), a sink into a stream
+# strand's input.
+pub @class StreamSink[T]: std.Sink[T]
+  # Closes the strand's input, signaling end of input to the strand.
+  #
+  # If an error is given, the strand re-raises it after draining any buffered
+  # values.
+  pub def close
+    self
+    # Error for the strand to raise.
+    error @ Value = ...
+    # Backtrace to report with `error`.
+    :backtrace @ Backtrace = ...
+  do
+
 # A strand's state, captured by [`snapshot`](strand.snapshot) or
 # [`Strand.info`](strand.Strand.info).
 pub class StrandInfo

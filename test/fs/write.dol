@@ -12,6 +12,8 @@ import fs:
   - append
   - remove
   - Path
+  - @File
+  - @RawFile
 
 import testlib.vfs:
   - vfs
@@ -21,6 +23,7 @@ import std:
   - RuntimeError
   - StateError
   - TypeError
+  - @Unknown
 
 #[test]
 #[vfs]
@@ -123,11 +126,13 @@ def write_at_offset()
 #[vfs]
 def write_pieces()
     let test_path = "test_write_pieces.txt"
-    for buffer = [true, false]
-      open $test_path w :buffer do |f|
-        assert_eq (f.write "one" b"\n" "two") 7
-        assert_eq (f.write()) 0
-      assert_eq (read_str test_path) "one\ntwo"
+    def write_pieces f @ (File | RawFile)
+      assert_eq (f.write "one" b"\n" "two") 7
+      assert_eq (f.write()) 0
+    open $test_path w buffer: true $write_pieces
+    assert_eq (read_str test_path) "one\ntwo"
+    open $test_path w buffer: false $write_pieces
+    assert_eq (read_str test_path) "one\ntwo"
 
     # With an offset, the pieces go to consecutive offsets.
     open $test_path "r+" do |f|
@@ -135,7 +140,7 @@ def write_pieces()
     assert_eq (read_str test_path) "oABCtwo"
 
     assert_throws $TypeError do
-      open $test_path w do |f| f.write "a" 1
+      open $test_path w do |f| f.write "a" (1 !@ Unknown)
     remove $test_path
 
 #[test]

@@ -162,7 +162,7 @@ def read_to_end()
 def invalid_compression_is_rejected()
   zip.open "invalid.zip" "w" do |archive|
     assert_throws $ValueError do
-      archive.open "bogus.txt" compression: :BOGUS: do |_| nil
+      archive.open "bogus.txt" compression: (:BOGUS: !@ std.Unknown) do |_| nil
 
 # `size:` reserves the ZIP64 size fields in the local file header. Without the
 # reservation an entry over 4 GiB cannot be written at all, since the seekable
@@ -308,7 +308,7 @@ def write_takes_pieces()
       assert_eq $file.readable false
       assert_eq (file.write "line" b"\x00" "\n") 6
       assert_eq (file.write()) 0
-      assert_throws $TypeError do file.write "a" 1
+      assert_throws $TypeError do file.write "a" (1 !@ std.Unknown)
 
   zip.open "pieces.zip" do |archive|
     archive.open "a.txt" do |file|

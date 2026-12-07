@@ -134,13 +134,13 @@ def state_type_is_not_instantiable()
 def update_rejects_non_string_non_binary()
   let bad = digest.Blake3()
   let err = assert_throws $TypeError do
-    bad.update 123
+    bad.update (123 !@ std.Unknown)
   assert_eq (str err) "type error: expected `Str`, `Bin`, or a byte I/O provider"
 
 #[test]
 def digest_functions_reject_non_string_non_binary()
   let md5_err = assert_throws $TypeError do
-    digest.md5 123
+    digest.md5 (123 !@ std.Unknown)
   assert_eq (str md5_err) "type error: expected `Str`, `Bin`, or a byte I/O provider"
 
 #[test]
@@ -149,16 +149,18 @@ def hashes_open_files()
   let data = b"file contents"
   fs.Path("data.txt").write $data
   for func ty = ALGORITHMS
-    for buffer = [true, false]
-      fs.open data.txt buffer: $buffer do |file|
-        assert_eq (func file) (func data)
-        assert_eq $file.read() b""
-        assert $file.readable
-      fs.open data.txt :buffer do |file|
-        let state = ty()
-        state.update $file
-        assert_eq (state.digest()) (func data)
-        assert $file.readable
+    def hashes file @ (fs.File | fs.RawFile)
+      assert_eq (func file) (func data)
+      assert_eq $file.read() b""
+      assert $file.readable
+    def updates file @ (fs.File | fs.RawFile)
+      let state = ty()
+      state.update $file
+      assert_eq (state.digest()) (func data)
+      assert $file.readable
+    for check = [hashes, updates]
+      fs.open data.txt buffer: true $check
+      fs.open data.txt buffer: false $check
 
 #[test]
 def hashes_do_streams()

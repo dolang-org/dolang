@@ -1,24 +1,31 @@
-import sys
+@check strict
+
+import sys @fs
   shell:
     - exe
+  proc:
+    - @Program
 
-pub let echo = nil
-pub let grep = nil
-pub let cat = nil
+let bin_dir = exe.parent
+else throw std.RuntimeError "no directory contains $exe"
+
+pub let echo @ Program = run["echo"]
+pub let grep @ Program = run["grep"]
+pub let cat @ Program = run["cat"]
 
 if (sys.os_info().family == :WINDOWS:)
   # cmd.exe has no reliable byte-exact stdin/stdout utilities: `more` and
   # `findstr` are line-oriented, drop an unterminated final line, and behave
   # differently under Wine than on real Windows. Use our own helper instead.
-  let helper = run[exe.parent / "dolang-private-polyfill.exe"]
-  cat = do |...args| helper cat ...args
-  echo = do |...args| helper echo ...args
-  grep = do |...args| helper grep ...args
-else
-  cat = run["cat"]
-  echo = run["echo"]
-  grep = run["grep"]
+  # Each closure forwards its arguments and channels to the helper, so it
+  # stands in for a program wherever the tests call one. The helper is
+  # unchecked because forwarding a keyed rest fits none of a program's
+  # overloads.
+  let helper = (run[bin_dir / "dolang-private-polyfill.exe"] !@ std.Unknown)
+  cat = ((do |...args @ Value <Iter[Value] >Sink[Value]| helper "cat" ...args) !@ Program)
+  echo = ((do |...args @ Value <Iter[Value] >Sink[Value]| helper "echo" ...args) !@ Program)
+  grep = ((do |...args @ Value <Iter[Value] >Sink[Value]| helper "grep" ...args) !@ Program)
 
 # Unix socket relay; --silent keeps a connection open without sending a handshake.
-pub def unix_connect ...args
-  run (exe.parent / "dolang-private-polyfill") unix-connect ...args
+pub def unix_connect *args @ (Str | fs.Path) <Iter[Value] >Sink[Bin]
+  run (bin_dir / "dolang-private-polyfill") unix-connect ...args mode: :CHUNK:

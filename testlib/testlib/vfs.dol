@@ -1,3 +1,5 @@
+@check strict
+
 import test: unittest _vfs
   vfs:
     - Vfs
@@ -18,7 +20,7 @@ let vfs_bin = _vfs.bin()
 # Exported so a test can nest a *second* connection inside the one `vfs`
 # parametrized it with, which is the only way to get two handles from two
 # different sessions.
-pub def with_vfs remote block
+pub def with_vfs[R] remote@Bool block@(() -> R) >Sink[Value] -> R
   if remote
     let vfs = Vfs do run $vfs_bin --stdio
     try
@@ -52,25 +54,13 @@ pub def with_vfs remote block
 
 # Runs `block` inside a fresh temp directory since a test will likely create
 # files.
-def in_temp_dir block ...rest
+def in_temp_dir[R @ {*(Sym): Value}]
+  block @ unittest.TestFn[R]
+  ...rest @ R
+  <Iter[Never] >Sink[Value]
+do
   fs.with_temp_dir do |dir|
     cd $dir do block(...rest)
-
-# Dispatches on the `vfs` axis registered by `vfs` below: runs the test
-# directly, or through a local/remote VFS connection, skipping variants that
-# aren't available on the current platform or weren't requested.
-def vfs_dispatch windows remote
-  do |block :vfs ...remainder|
-    if (sys.os_info().family == :WINDOWS: && !windows && vfs != "direct")
-      unittest.skip "Windows functionality not ready"
-    else if (vfs == "remote" && !remote)
-      unittest.skip "remote functionality not ready"
-    else if (vfs == "local")
-      with_vfs false do block(...remainder)
-    else if (vfs == "remote")
-      with_vfs true do block(...remainder)
-    else
-      block(...remainder)
 
 # Composes with `#[test]` to parametrize a test over three variants: run
 # directly, through a local VFS connection, and through a remote (piped) VFS
@@ -86,16 +76,49 @@ def vfs_dispatch windows remote
 # def creates_a_file()
 #   ...
 # ```
+@def vfs
+  # Whether to run the Windows variants rather than skip them.
+  :windows @ Bool = true
+  # Whether to run the remote variant rather than skip it.
+  :remote @ Bool = true
+do -> (unittest.TestFn[{}] -> unittest.TestFn[{}])
+
+# Parametrizes `func` over the VFS variants, returning it for `#[test]`.
+@def vfs
+  :windows @ Bool = true
+  :remote @ Bool = true
+  func @ unittest.TestFn[{}]
+do -> unittest.TestFn[{}]
+
 pub def vfs
-  :windows = true
-  :remote = true
-  func = nil
-do
-  if (func == nil)
-    return do |func| vfs :windows :remote $func
-  let with_temp_dir_fixture = unittest.fixture $in_temp_dir
-  let wrapped = with_temp_dir_fixture $func
-  let dispatch = vfs_dispatch $windows $remote
-  let with_vfs_fixture = unittest.fixture $dispatch
-  wrapped = with_vfs_fixture $wrapped
-  unittest.parametrize $wrapped vfs: ["local", "remote", "direct"]
+  :windows @ Bool = true
+  :remote @ Bool = true
+  func @ unittest.TestFn[{}] = nil
+do -> Value
+  if type(func, std.Nil)
+    return do |func @ unittest.TestFn[{}] <Value >Value| vfs :windows :remote $func
+
+  # Dispatches on the `vfs` axis: runs the test directly, or through a local
+  # or remote VFS connection, skipping variants that aren't available on the
+  # current platform or weren't requested.
+  def dispatch[R @ {*(Sym): Value}]
+    block @ unittest.TestFn[R]
+    :vfs @ Str
+    ...remainder @ R
+    <Iter[Never] >Sink[Value]
+  do
+    if (sys.os_info().family == :WINDOWS: && !windows && vfs != "direct")
+      unittest.skip "Windows functionality not ready"
+    else if (vfs == "remote" && !remote)
+      unittest.skip "remote functionality not ready"
+    else if (vfs == "local")
+      with_vfs false do block(...remainder)
+    else if (vfs == "remote")
+      with_vfs true do block(...remainder)
+    else
+      block(...remainder)
+
+  let in_temp_dir_fixture = unittest.fixture $in_temp_dir
+  let dispatch_fixture = unittest.fixture $dispatch
+  let dispatched = dispatch_fixture (in_temp_dir_fixture func)
+  unittest.parametrize $dispatched vfs: ["local", "remote", "direct"]
