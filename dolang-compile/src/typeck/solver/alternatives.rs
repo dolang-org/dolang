@@ -164,7 +164,7 @@ impl<'db> Solver<'db> {
     fn alternative(&self, obligation: ObligationId, actual: Term, expected: Term) -> Relation {
         let fill = match self.relation(obligation) {
             Relation::Subtype { fill, .. } | Relation::Case { fill, .. } => fill,
-            Relation::Call(_) | Relation::Empty(_) => Fill::Arguments,
+            Relation::Call(_) | Relation::Empty(_) | Relation::Assigned(_) => Fill::Arguments,
         };
         Relation::Subtype {
             actual,
@@ -187,7 +187,7 @@ impl<'db> Solver<'db> {
         let count = self.db.declaration(family).cases.len();
         let fill = match self.relation(obligation) {
             Relation::Subtype { fill, .. } | Relation::Case { fill, .. } => fill,
-            Relation::Call(_) | Relation::Empty(_) => Fill::Arguments,
+            Relation::Call(_) | Relation::Empty(_) | Relation::Assigned(_) => Fill::Arguments,
         };
         let judgments = (0..count)
             .map(|index| Relation::Case {
@@ -246,7 +246,10 @@ impl<'db> Solver<'db> {
                 .iter()
                 .filter_map(|&index| match record.judgments[index] {
                     Relation::Subtype { actual, .. } => Some((index, actual)),
-                    Relation::Call(_) | Relation::Empty(_) | Relation::Case { .. } => None,
+                    Relation::Call(_)
+                    | Relation::Empty(_)
+                    | Relation::Case { .. }
+                    | Relation::Assigned(_) => None,
                 })
                 .collect()
         })

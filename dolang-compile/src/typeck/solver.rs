@@ -130,6 +130,10 @@ pub(crate) enum Relation {
         index: usize,
         fill: Fill,
     },
+    /// A variable's assignment: no judgment, but the hub that links the
+    /// obligations it was drawn from to those it wakes, so that they're linear
+    /// in number (see [`Solver::assignment_hub`])
+    Assigned(InferVarId),
 }
 
 /// How the schemas of a subtype relation fill their multiplicities. A parameter
@@ -155,6 +159,7 @@ impl Relation {
             Relation::Subtype { actual, .. } | Relation::Case { actual, .. } => actual,
             Relation::Call(call) => call.callee,
             Relation::Empty(schema) => schema,
+            Relation::Assigned(id) => Term::Infer(id),
         }
     }
 
@@ -167,7 +172,7 @@ impl Relation {
             | Relation::Case {
                 actual, expected, ..
             } => Some((actual, expected)),
-            Relation::Call(_) | Relation::Empty(_) => None,
+            Relation::Call(_) | Relation::Empty(_) | Relation::Assigned(_) => None,
         }
     }
 }
@@ -1291,6 +1296,7 @@ impl<'db> Solver<'db> {
                 )
             }
             Relation::Empty(schema) => format!("{{}} <: {}", self.render(schema)),
+            Relation::Assigned(id) => format!("assignment of {}", self.render(Term::Infer(id))),
             Relation::Case {
                 actual,
                 expected,
@@ -2187,6 +2193,7 @@ impl<'db> Solver<'db> {
             // A call waits only on its callee: what it derives waits on the rest
             Relation::Call(call) => self.leaves(call.callee, 0, 0, &mut leaves)?,
             Relation::Empty(schema) => self.leaves(schema, 0, 0, &mut leaves)?,
+            Relation::Assigned(_) => {}
         }
         for leaf in leaves {
             let Term::Infer(variable) = leaf else {
@@ -2194,12 +2201,35 @@ impl<'db> Solver<'db> {
             };
             self.add_subscriber(variable, obligation);
             if self.assignment(variable).is_some() {
-                for source in self.support(variable) {
-                    self.link(source, obligation, Step::Assignment, None);
-                }
+                let hub = self.assignment_hub(variable);
+                self.link(hub, obligation, Step::Assignment, None);
             }
         }
         Ok(())
+    }
+
+    /// The obligation that stands for an assigned variable's assignment,
+    /// linked from each that supported it. What the assignment wakes is linked
+    /// from it, rather than from each of those, which would make their number
+    /// the product of the two. It's judged as soon as it's made, as it judges
+    /// nothing.
+    fn assignment_hub(&self, variable: InferVarId) -> ObligationId {
+        let key = (
+            Relation::Assigned(variable),
+            Route {
+                guarded: false,
+                lenient: false,
+            },
+        );
+        if let Some(hub) = self.interned(&key) {
+            return hub;
+        }
+        let hub = self.push_obligation(key);
+        self.progress_mut(hub).state.set(State::Reduced);
+        for source in self.support(variable) {
+            self.link(source, hub, Step::Assignment, None);
+        }
+        hub
     }
 
     fn schedule(&self, id: ObligationId) {
@@ -3307,7 +3337,7 @@ impl<'db> Solver<'db> {
     /// schema the one the others lie below, since there are no schema unions
     fn join(&self, kind: Kind, lower: &[TypeId]) -> Option<TypeId> {
         match kind {
-            Kind::Type => lower.iter().copied().reduce(|a, b| self.lub(a, b)),
+            Kind::Type => self.join_all(lower.iter().copied()),
             Kind::Schema => lower.iter().copied().find(|&top| {
                 lower
                     .iter()
@@ -3369,7 +3399,9 @@ impl<'db> Solver<'db> {
     }
 
     /// A path of an outcome's diagnostic from its root, resolved as diagnostics
-    /// read it, carrying what's found of each node's sides in `found`
+    /// read it, carrying what's found of each node's sides in `found`. An
+    /// assignment's hub is left out: the node after it is reached by the
+    /// assignment.
     pub(crate) fn trace(
         &self,
         outcome: &Outcome,
@@ -3392,6 +3424,9 @@ impl<'db> Solver<'db> {
         path.iter()
             .zip(self.carry(outcome.provenance.clone(), path, found))
             .enumerate()
+            .filter(|&(_, (&obligation, _))| {
+                !matches!(self.relation(obligation), Relation::Assigned(_))
+            })
             .map(|(index, (&obligation, origins))| Node {
                 obligation,
                 step: index
@@ -3690,7 +3725,7 @@ impl<'db> Solver<'db> {
             (Step::Parameters, _) => Fill::Parameters,
             (Step::Arguments | Step::BoundPropagation | Step::Assignment, _) => Fill::Arguments,
             (_, Relation::Subtype { fill, .. } | Relation::Case { fill, .. }) => fill,
-            (_, Relation::Call(_) | Relation::Empty(_)) => Fill::Arguments,
+            (_, Relation::Call(_) | Relation::Empty(_) | Relation::Assigned(_)) => Fill::Arguments,
         };
         let relation = Relation::Subtype {
             actual,
@@ -3767,7 +3802,10 @@ impl<'db> Solver<'db> {
             }
             Step::Item(_) | Step::Key(_) => match child {
                 Relation::Subtype { actual, .. } => self.kind(actual) == Kind::Type,
-                Relation::Call(_) | Relation::Empty(_) | Relation::Case { .. } => false,
+                Relation::Call(_)
+                | Relation::Empty(_)
+                | Relation::Case { .. }
+                | Relation::Assigned(_) => false,
             },
             _ => false,
         }
@@ -4659,7 +4697,7 @@ impl<'db> Solver<'db> {
             | Relation::Case {
                 actual, expected, ..
             } => self.reify(actual).is_ok() && self.reify(expected).is_ok(),
-            Relation::Call(_) | Relation::Empty(_) => false,
+            Relation::Call(_) | Relation::Empty(_) | Relation::Assigned(_) => false,
         }
     }
 
@@ -4999,7 +5037,8 @@ impl Solver<'_> {
     ///   its partner, and the other from its parent.
     /// - An assignment's child takes its actual side from its parent, a
     ///   source of the variable's bounds: what the variable was drawn from,
-    ///   or where it stands. It takes its expected side from its own path.
+    ///   or where it stands, through the assignment's hub. It takes its
+    ///   expected side from its own path.
     ///
     /// - A step into a contravariant position swaps them, as it does the
     ///   sides. Which one is found is a reader's to track.
@@ -5093,6 +5132,14 @@ impl Solver<'_> {
                         },
                     }
                 }
+                // An assignment's hub passes its source's on
+                (
+                    Some(Dependency {
+                        step: Step::Assignment,
+                        ..
+                    }),
+                    _,
+                ) if matches!(self.relation(child), Relation::Assigned(_)) => carried,
                 (
                     Some(Dependency {
                         step: Step::Assignment,
