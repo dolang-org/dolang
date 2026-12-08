@@ -352,10 +352,7 @@ impl<'v> Protocol<'v> for VariantTypeObj {
         match method.tag() {
             sym::INIT_METHOD => {
                 if !is_constructible(kind) {
-                    return Err(Error::type_error(
-                        strand,
-                        format!("std.{} cannot be subclassed", type_name(kind)),
-                    ));
+                    return Err(Error::type_error(strand, "cannot be subclassed"));
                 }
                 unpack!(strand, args => self_val, ...rest);
                 let mut error = construct(kind, strand, rest)?;
@@ -494,10 +491,7 @@ fn construct<'v, 's>(
         | ErrorKind::Shape
         | ErrorKind::MissingItem
         | ErrorKind::UnexpectedItem => {
-            return Err(Error::type_error(
-                strand,
-                format!("std.{} is not instantiable", type_name(kind)),
-            ));
+            return Err(Error::type_error(strand, "not instantiable"));
         }
         ErrorKind::Runtime => {
             unpack!(strand, args => msg);

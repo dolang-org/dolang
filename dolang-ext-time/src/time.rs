@@ -658,7 +658,7 @@ impl<'v> Object<'v> for Date {
                 unpack!(strand, args => text);
                 let text = text
                     .as_str(strand)
-                    .ok_or_else(|| Error::type_error(strand, "parse_rfc: expected string"))?
+                    .ok_or_else(|| Error::type_error(strand, "expected string"))?
                     .to_string();
                 let date = date_from_rfc(strand, &text)?;
                 this.create_with_annex(strand, Date, date, out);
@@ -685,7 +685,7 @@ impl<'v> Object<'v> for Date {
                 let days = days
                     .as_int(strand)
                     .and_then(|days| i64::try_from(days).ok())
-                    .ok_or_else(|| Error::type_error(strand, "add_days: expected Int days"))?;
+                    .ok_or_else(|| Error::type_error(strand, "expected Int days"))?;
                 let date = add_days(strand, *this.annex(), Some(days))?;
                 let global = strand.state::<Tag>();
                 create_date(strand, global, date, out);
@@ -696,7 +696,7 @@ impl<'v> Object<'v> for Date {
                 let days = days
                     .as_int(strand)
                     .and_then(|days| i64::try_from(days).ok())
-                    .ok_or_else(|| Error::type_error(strand, "sub_days: expected Int days"))?;
+                    .ok_or_else(|| Error::type_error(strand, "expected Int days"))?;
                 let date = add_days(strand, *this.annex(), days.checked_neg())?;
                 let global = strand.state::<Tag>();
                 create_date(strand, global, date, out);
@@ -1028,7 +1028,7 @@ impl<'v> Object<'v> for DateTime {
             })
             .method("format", async move |this, strand, args, out| {
                 unpack!(strand, args => pattern, ?:zone);
-                let pattern = str_arg(strand, &pattern, "format: expected Str pattern")?;
+                let pattern = str_arg(strand, &pattern, "expected Str pattern")?;
                 let global = strand.state::<Tag>();
                 let tz = zone::zone_arg(strand, global, zone.as_deref())?;
                 let ts = timestamp(strand, this.annex().total_nanos())?;
@@ -1047,7 +1047,7 @@ impl<'v> Object<'v> for DateTime {
                 let nanos = nanos.map_or(Ok(None), |value| {
                     value
                         .as_int(strand)
-                        .ok_or_else(|| Error::type_error(strand, "from_unix: expected Int nanos"))
+                        .ok_or_else(|| Error::type_error(strand, "expected Int nanos"))
                         .map(Some)
                 })?;
                 let total_nanos = if let Some(secs) = secs {
@@ -1060,7 +1060,7 @@ impl<'v> Object<'v> for DateTime {
                 } else {
                     return Err(Error::type_error(
                         strand,
-                        "from_unix: expected seconds, nanos, or both",
+                        "expected seconds, nanos, or both",
                     ));
                 };
                 this.create_with_annex(
@@ -1075,7 +1075,7 @@ impl<'v> Object<'v> for DateTime {
                 unpack!(strand, args => text);
                 let text = text
                     .as_str(strand)
-                    .ok_or_else(|| Error::type_error(strand, "parse_rfc: expected string"))?
+                    .ok_or_else(|| Error::type_error(strand, "expected string"))?
                     .to_string();
                 let ts = parse_rfc3339(&text)
                     .ok_or_else(|| Error::data(strand, "expected RFC 3339 date-time"))?;
@@ -1085,8 +1085,8 @@ impl<'v> Object<'v> for DateTime {
             })
             .type_method("parse", async move |this, strand, args, out| {
                 unpack!(strand, args => pattern, text, ?:zone);
-                let pattern = str_arg(strand, &pattern, "parse: expected Str pattern")?;
-                let text = str_arg(strand, &text, "parse: expected Str text")?;
+                let pattern = str_arg(strand, &pattern, "expected Str pattern")?;
+                let text = str_arg(strand, &text, "expected Str text")?;
                 let global = strand.state::<Tag>();
                 let tz = zone::zone_arg(strand, global, zone.as_deref())?;
                 let ts = parse_with_pattern(&pattern, &text, &tz)

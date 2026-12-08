@@ -15,9 +15,9 @@ assert_eq [..."".graphemes()] []
 assert_eq ("A".scalar()) 65
 assert_eq ("́".scalar()) 769
 assert_eq ("😀".scalar()) 128512
-assert_throws $std.RuntimeError str: "value error: str.scalar: expected exactly one Unicode scalar" do
+assert_throws $std.RuntimeError str: "value error: expected exactly one Unicode scalar" do
   "".scalar()
-assert_throws $std.RuntimeError str: "value error: str.scalar: expected exactly one Unicode scalar" do
+assert_throws $std.RuntimeError str: "value error: expected exactly one Unicode scalar" do
   "é".scalar()
 let a b ...rest = text.graphemes()
 assert_eq $a "A"

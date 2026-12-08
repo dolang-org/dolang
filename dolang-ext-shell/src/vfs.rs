@@ -50,7 +50,7 @@ async fn negotiate_stream_pipes<'v, 's>(
 > {
     let recv_guard = pipe_channel::negotiate_recv(input, strand)
         .await?
-        .ok_or_else(|| Error::type_error(strand, "Vfs: stream iterator is not a pipe channel"))?;
+        .ok_or_else(|| Error::type_error(strand, "stream iterator is not a pipe channel"))?;
     // Stolen, not duplicated: the session outlives the pipeline stage that
     // would otherwise close the channel's own descriptors, so a copy left in
     // the channel would keep the pipe open past the server's exit and turn a
@@ -59,7 +59,7 @@ async fn negotiate_stream_pipes<'v, 's>(
 
     let send_guard = pipe_channel::negotiate_send(output, strand)
         .await?
-        .ok_or_else(|| Error::type_error(strand, "Vfs: stream sink is not a pipe channel"))?;
+        .ok_or_else(|| Error::type_error(strand, "stream sink is not a pipe channel"))?;
     let send = send_guard.steal_send_pipe().into_sys(strand)?;
 
     Ok((recv_guard, recv, send_guard, send))

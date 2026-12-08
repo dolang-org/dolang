@@ -1030,7 +1030,7 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
                     );
                     let count = count.to_index(strand)?;
                     if count == 0 {
-                        return Err(Error::value(strand, "strand.map: count must be positive"));
+                        return Err(Error::value(strand, "count must be positive"));
                     }
                     let disconnect_input = arg_input.is_none();
                     let disconnect_output = arg_output.is_none();
@@ -1071,7 +1071,7 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
                     };
                     let count = count.to_index(strand)?;
                     if count == 0 {
-                        return Err(Error::value(strand, "strand.pool: count must be positive"));
+                        return Err(Error::value(strand, "count must be positive"));
                     }
                     strand.store(&mut output, Singleton::Null);
                     map_workers(

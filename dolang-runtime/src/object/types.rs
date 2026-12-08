@@ -353,7 +353,7 @@ impl<'v> Protocol<'v> for Bool {
         unpack!(strand, args => value);
         let value = value
             .as_bool(strand)
-            .ok_or_else(|| Error::type_error(strand, "Bool: expected Bool"))?;
+            .ok_or_else(|| Error::type_error(strand, "expected Bool"))?;
         strand.store(out, value);
         Ok(())
     }

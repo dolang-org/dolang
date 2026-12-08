@@ -414,12 +414,8 @@ fn int_error<'v, 's, F: FlagLike>(strand: &mut Strand<'v, 's>) -> Error<'v, 's> 
 }
 
 fn from_int<'v, 's, F: FlagLike>(strand: &mut Strand<'v, 's>, value: i128) -> Result<'v, 's, F> {
-    F::from_i128(value).ok_or_else(|| {
-        Error::value(
-            strand,
-            format!("invalid `{}.{}` integer: {value}", F::MODULE, F::NAME),
-        )
-    })
+    F::from_i128(value)
+        .ok_or_else(|| Error::value(strand, format!("invalid flags integer: {value}")))
 }
 
 /// Whether `ty` is a nominal subtype of `value`'s type.

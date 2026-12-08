@@ -83,10 +83,7 @@ fn default_mcall<'v, 'a, 's>(
         sym::CLAMP => {
             unpack!(strand, args => mut value, mut lower, mut upper);
             if upper.lt(strand, &lower)? {
-                return Err(Error::value(
-                    strand,
-                    "clamp: lower bound exceeds upper bound",
-                ));
+                return Err(Error::value(strand, "lower bound exceeds upper bound"));
             }
             if value.lt(strand, &lower)? {
                 strand.store(&mut out, &mut lower);

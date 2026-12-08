@@ -139,7 +139,7 @@ impl<'v> Object<'v> for PosixAclObject {
         let mut entries = Vec::new();
         while out.next(strand, &mut iterable).await? {
             let ace = global.types.posix_ace.cast(&iterable).ok_or_else(|| {
-                Error::type_error(strand, "Acl: iterable must contain security.unix.Ace")
+                Error::type_error(strand, "iterable must contain security.unix.Ace")
             })?;
             entries.push(with_instance!(strand, ace, |ace| *ace.annex()));
         }

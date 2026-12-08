@@ -888,10 +888,7 @@ impl<'v> Object<'v> for Indicator {
                 unpack!(strand, args => ?:icon, ?:message, ?:total, ?:position, ?:delta, ?:units);
 
                 if position.is_some() && delta.is_some() {
-                    return Err(Error::value(
-                        strand,
-                        "update: position: and delta: are exclusive",
-                    ));
+                    return Err(Error::value(strand, "position: and delta: are exclusive"));
                 }
 
                 // Message/icon/units changes always go through immediately

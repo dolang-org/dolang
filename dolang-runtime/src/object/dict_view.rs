@@ -1235,10 +1235,7 @@ impl<'v> Protocol<'v> for Type {
         _args: Args<'v, 'a>,
         _out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        Err(Error::type_error(
-            strand,
-            "std.DictView is not instantiable",
-        ))
+        Err(Error::type_error(strand, "not instantiable"))
     }
 }
 

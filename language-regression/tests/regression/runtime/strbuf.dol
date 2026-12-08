@@ -28,7 +28,7 @@ let buf5 = StrBuf()
 buf5.extend "abc"
 buf5.extend "def"
 assert_eq $buf5.freeze() "abcdef"
-assert_throws $std.RuntimeError str: "type error: StrBuf.extend: expected Str" do
+assert_throws $std.RuntimeError str: "type error: expected Str" do
   let b = StrBuf()
   b.extend 42
 
@@ -58,7 +58,7 @@ assert_throws $std.RuntimeError str: "invalid UTF-8 substring boundaries" do buf
 let buf13 = StrBuf("foobar")
 assert_eq (buf13.remove (1..3)) "oo"
 assert_eq $buf13.freeze() "fbar"
-assert_throws $std.RuntimeError str: "type error: StrBuf.remove: expected a range" do
+assert_throws $std.RuntimeError str: "type error: expected a range" do
   let b = StrBuf("foobar")
   b.remove 0
 

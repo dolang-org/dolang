@@ -90,7 +90,7 @@ let sealed = try
   nil
 catch e
   str $e
-assert_eq $sealed "type error: std.AbortError cannot be subclassed"
+assert_eq $sealed "type error: cannot be subclassed"
 
 # `DataError` is subclassable like `ValueError`, and is not a `ValueError`.
 class DocError: DataError
@@ -123,7 +123,7 @@ class SubShape: ShapeError
   def (init) self
     ShapeError.(init) $self
 
-assert_throws $TypeError str: "type error: std.ShapeError cannot be subclassed" do SubShape()
+assert_throws $TypeError str: "type error: cannot be subclassed" do SubShape()
 
 # `ShapelessError` is concrete, so it can be subclassed.
 class NoItems: ShapelessError

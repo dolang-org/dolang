@@ -537,14 +537,14 @@ pub(crate) fn coerce<'v, 's>(
     if let Some(str) = value.as_str(strand) {
         with_str!(strand, str, |str| {
             str.parse::<f64>()
-                .map_err(|_| Error::data(strand, format!("float: not a valid float: {:?}", str)))
+                .map_err(|_| Error::data(strand, format!("not a valid float: {:?}", str)))
         })
     } else {
         match value.to_prim(strand)? {
             Prim::Int(v) => Ok(v as f64),
             Prim::F64(v) => Ok(v),
             Prim::Bool(v) => Ok(v as i32 as f64),
-            Prim::Nil => Err(Error::type_error(strand, "float: `nil` can't be converted")),
+            Prim::Nil => Err(Error::type_error(strand, "`nil` can't be converted")),
         }
     }
 }
@@ -564,14 +564,11 @@ fn construct<'v, 's>(value: &Value<'v>, strand: &mut Strand<'v, 's>) -> Result<'
             } else {
                 Err(Error::type_error(
                     strand,
-                    "Float: Int cannot be represented exactly",
+                    "Int cannot be represented exactly",
                 ))
             }
         }
-        _ => Err(Error::type_error(
-            strand,
-            "Float: expected Float, Int, or Bool",
-        )),
+        _ => Err(Error::type_error(strand, "expected Float, Int, or Bool")),
     }
 }
 

@@ -105,8 +105,8 @@ impl<'v, T: CodeType<'v>> Object<'v> for CodeObject<T> {
             .as_int(strand)
             .and_then(T::raw)
             .ok_or_else(|| Error::value(strand, "system error code is out of range"))?;
-        let operating_system = T::OPERATING_SYSTEM
-            .ok_or_else(|| Error::type_error(strand, "type is not instantiable"))?;
+        let operating_system =
+            T::OPERATING_SYSTEM.ok_or_else(|| Error::type_error(strand, "not instantiable"))?;
         create(strand, this, operating_system, value, out);
         Ok(())
     }

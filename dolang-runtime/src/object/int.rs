@@ -808,18 +808,18 @@ pub(crate) fn coerce<'v, 's>(
                 if matches!(error, IntErrorKind::PosOverflow | IntErrorKind::NegOverflow) {
                     Error::overflow(strand)
                 } else {
-                    Error::data(strand, format!("int: not a valid integer: {:?}", text))
+                    Error::data(strand, format!("not a valid integer: {:?}", text))
                 }
             })
         })
     } else if base.is_some() {
-        Err(Error::type_error(strand, "int: base requires a Str value"))
+        Err(Error::type_error(strand, "base requires a Str value"))
     } else {
         match value.to_prim(strand)? {
             Prim::Int(v) => Ok(v),
             Prim::F64(v) => Ok(v as i128),
             Prim::Bool(v) => Ok(v as i128),
-            Prim::Nil => Err(Error::type_error(strand, "int: `nil` can't be converted")),
+            Prim::Nil => Err(Error::type_error(strand, "`nil` can't be converted")),
         }
     }
 }
@@ -838,7 +838,7 @@ fn construct<'v, 's>(value: &Value<'v>, strand: &mut Strand<'v, 's>) -> Result<'
         }
         _ => Err(Error::type_error(
             strand,
-            "Int: expected Int, Bool, or integral Float",
+            "expected Int, Bool, or integral Float",
         )),
     }
 }

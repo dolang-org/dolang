@@ -374,11 +374,11 @@ pub(crate) async fn open_value<'v, 's>(
     let Some(pid) = value.as_int(strand) else {
         return Err(Error::type_error(
             strand,
-            "open: expected a proc.Info or an Int pid",
+            "expected a proc.Info or an Int pid",
         ));
     };
     let pid = u32::try_from(pid)
-        .map_err(|_| Error::value(strand, "open: pid must fit in an unsigned 32-bit integer"))?;
+        .map_err(|_| Error::value(strand, "pid must fit in an unsigned 32-bit integer"))?;
     vfs.open_process(pid).await.into_sys(strand)
 }
 
@@ -403,11 +403,10 @@ pub(crate) async fn describe<'v, 's>(
     let pid = match pid {
         Some(pid) => {
             let Some(pid) = pid.as_int(strand) else {
-                return Err(Error::type_error(strand, "info: expected an Int pid"));
+                return Err(Error::type_error(strand, "expected an Int pid"));
             };
-            u32::try_from(pid).map_err(|_| {
-                Error::value(strand, "info: pid must fit in an unsigned 32-bit integer")
-            })?
+            u32::try_from(pid)
+                .map_err(|_| Error::value(strand, "pid must fit in an unsigned 32-bit integer"))?
         }
         None => vfs.pid(),
     };

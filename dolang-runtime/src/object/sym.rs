@@ -171,7 +171,7 @@ impl<'v> Protocol<'v> for Type {
         unpack!(strand, args => value);
         value
             .as_sym(strand)
-            .ok_or_else(|| Error::type_error(strand, "Sym: expected Sym"))?;
+            .ok_or_else(|| Error::type_error(strand, "expected Sym"))?;
         strand.store(out, value);
         Ok(())
     }

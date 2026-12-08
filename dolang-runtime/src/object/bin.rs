@@ -826,7 +826,7 @@ impl<'v> Protocol<'v> for Class {
     ) -> Result<'v, 's, ()> {
         unpack!(strand, args => value);
         with_u8_slice!(strand, value, |slice| strand.store(out, slice))
-            .ok_or_else(|| Error::type_error(strand, "Bin: expected Str or Bin"))
+            .ok_or_else(|| Error::type_error(strand, "expected Str or Bin"))
     }
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
@@ -882,7 +882,7 @@ impl<'v> Protocol<'v> for Class {
                     with_u8_slice!(strand, value, |slice| {
                         strand.store(Slot::reborrow(&mut native), slice)
                     })
-                    .ok_or_else(|| Error::type_error(strand, "Bin: expected Str or Bin"))?;
+                    .ok_or_else(|| Error::type_error(strand, "expected Str or Bin"))?;
                     self_val.op_fill(
                         strand,
                         &strand.singletons().bin,
