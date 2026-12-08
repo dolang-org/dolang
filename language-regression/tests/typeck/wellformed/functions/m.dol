@@ -148,11 +148,6 @@ pub class Rec[S @ {...}]
   field items @ Phantom[...S]
 
 pub def keyed_value[*K @ Sym, V @ {*(Sym): Int}] x @ Rec[{...(K): Box[V]}]
-  # error: this does not satisfy `S @ {...}`
-  #   --> m.dol:LL:LL
-  #    |
-  # LL | pub def keyed_value[*K @ Sym, V @ {*(Sym): Int}] x @ Rec[{...(K): Box[V]}]
-  #    |                                                          ^^^^^^^^^^^^^^^^
   # error: a keyed `...` pattern must map over packs of only positional items
   #   --> m.dol:LL:LL
   #    |
@@ -161,14 +156,17 @@ pub def keyed_value[*K @ Sym, V @ {*(Sym): Int}] x @ Rec[{...(K): Box[V]}]
   x
 
 pub def keyed_key[K @ {*(Sym): Sym}] x @ Rec[{...(K): Int}]
-  # error: this does not satisfy `S @ {...}`
-  #   --> m.dol:LL:LL
-  #    |
-  # LL | pub def keyed_key[K @ {*(Sym): Sym}] x @ Rec[{...(K): Int}]
-  #    |                                              ^^^^^^^^^^^^^
   # error: a keyed `...` pattern must map over packs of only positional items
   #   --> m.dol:LL:LL
   #    |
   # LL | pub def keyed_key[K @ {*(Sym): Sym}] x @ Rec[{...(K): Int}]
   #    |                                                  ^^^
   x
+
+pub def keyed_rest[K @ {*(Sym): Sym}] ...items @ {...(K): Int}
+  # error: a keyed `...` pattern must map over packs of only positional items
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub def keyed_rest[K @ {*(Sym): Sym}] ...items @ {...(K): Int}
+  #    |                                                      ^^^
+  items

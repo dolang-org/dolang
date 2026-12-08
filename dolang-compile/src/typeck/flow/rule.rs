@@ -1384,12 +1384,27 @@ impl<'a> Flow<'a, '_> {
                 // a `do` block's channels are outside a rule, and the
                 // contradiction is the run's diagnostic. A result keeps the rest
                 // of its type, for what expects it to check: unknown in its place
-                // would fit anything.
+                // would fit anything. What an argument that doesn't fit imposes
+                // is left out, as it would otherwise be checked again in the
+                // result.
+                let mut excluded = apart.clone();
+                if contradicted {
+                    for outcome in &run.outcomes {
+                        if outcome.status != Status::Contradicted {
+                            continue;
+                        }
+                        for cause in run.solver.explain(outcome).iter() {
+                            if let Some(argument) = misfit_argument(&cause.path) {
+                                excluded.extend(run.solver.derived(argument));
+                            }
+                        }
+                    }
+                }
                 let reified: Vec<_> = run
                     .results
                     .iter()
                     .map(|&term| match contradicted {
-                        true => run.solver.reify_open(term, &apart).ok(),
+                        true => run.solver.reify_open(term, &excluded).ok(),
                         false => run.solver.reify(term).ok(),
                     })
                     .collect();
@@ -1575,6 +1590,14 @@ impl<'a> Flow<'a, '_> {
                 held.extend(solver.derived(root(outcome)));
             }
         }
+        // A contradiction leaves undetermined what the contradicted check would
+        // have determined, and is the run's diagnostic, so a type nothing
+        // determines isn't also reported
+        let contradicted = outcomes.iter().any(|outcome| {
+            outcome.status == Status::Contradicted
+                && diagnosed(&outcome.provenance).is_some()
+                && blamed(solver, outcome, apart, isolated).is_some()
+        });
         for outcome in outcomes {
             let Some((span, kind)) = diagnosed(&outcome.provenance) else {
                 continue;
@@ -1583,7 +1606,12 @@ impl<'a> Flow<'a, '_> {
                 // Its rule reports it left undecided
                 (OriginKind::Empty, Status::Unresolved) | (_, Status::Proven) => {}
                 (_, Status::Unresolved) => {
-                    let unsettled = self.unsettled(span, solver, outcome);
+                    let mut unsettled = self.unsettled(span, solver, outcome);
+                    if contradicted {
+                        unsettled
+                            .residuals
+                            .retain(|residual| *residual != Residual::Inference);
+                    }
                     self.settle_unresolved(unsettled);
                 }
                 (kind, Status::Contradicted) => {
@@ -4913,6 +4941,17 @@ fn merge(problems: &mut Vec<Problem>, problem: Problem) {
 }
 
 /// The obligation of a contradicted constraint: the root of its diagnostics' paths
+/// The obligation of the argument a call's contradiction is in: the one past its
+/// arguments' list on the path, or the list itself if none is
+fn misfit_argument(path: &[Node]) -> Option<ObligationId> {
+    let at = path
+        .iter()
+        .position(|node| node.step == Some(Derivation::Arguments))?;
+    path.get(at + 1)
+        .or(path.get(at))
+        .map(|node| node.obligation)
+}
+
 fn root(outcome: &Outcome) -> ObligationId {
     outcome
         .diagnostics

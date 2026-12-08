@@ -138,6 +138,17 @@ pub def structure s @ Struct[a: Int]
   #   ^: flow std.Int
   s.(set) :a: 1
 
+# A call of another shape is checked as the accessor read without a call is
 pub def shapes p @ Plain
   let _ = p.(get) :x: :m:
+  # error: the callee takes no such argument
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = p.(get) :x: :m:
+  #    |                       ^^^
   let _ = p.(get)()
+  # error: this call is missing an argument
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = p.(get)()
+  #    |           ^^^^^^^^^
