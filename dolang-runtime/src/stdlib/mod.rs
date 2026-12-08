@@ -94,6 +94,7 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
         // Core types
         .value("Value", value)
         .value("Type", type_obj)
+        .value("Impl", &bc.impl_type)
         .value("Int", int)
         .value("Float", float)
         .value("Bool", bool)
@@ -202,6 +203,10 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
         })
         .function("struct", async move |strand, args, out| {
             Struct::from_args(strand, args, out)
+        })
+        .function("impl", async move |strand, args, out| {
+            unpack!(strand, args => class);
+            crate::object::impl_proxy::impl_of(strand, &class, out)
         })
         .function("type", async move |strand, args, out| {
             unpack!(strand, args => obj, ?ty);

@@ -22,7 +22,7 @@ class Gated: Iter
   field gate = nil
 
   def (init) self items gate
-    Iter.(init) $self
+    impl(Iter).(init) $self
     self.#items = items
     self.#gate = gate
 
@@ -47,7 +47,7 @@ class GatedSink: Sink
   field gate = nil
 
   def (init) self gate
-    Sink.(init) $self
+    impl(Sink).(init) $self
     self.items = []
     self.#gate = gate
 

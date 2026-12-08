@@ -1,7 +1,7 @@
 # Calling `(get)` or `(set)` is field access by name: `x.(get) :n:` reads
 # `x.n` and `x.(set) :n: v` writes it, so a class's own `(get)` and `(set)` are
-# reached only as the fallback for a name without a member. Through a class
-# object, the instance comes first.
+# reached only as the fallback for a name without a member. Through `impl`, the
+# instance comes first.
 
 pub class Bag
   pub field x @ Int = 0
@@ -76,17 +76,21 @@ pub def several b @ Bag name @ (:x: | :other:)
 #    |                 ^^^
 
 pub def unbound p @ Plain
-  let _ = Plain.(get) $p :x:
+  let _ = impl(Plain).(get) $p :x:
   #   ^: flow std.Int
-  Plain.(set) $p :x: 2
-  let _ = Plain.(get) 1 :x:
+  impl(Plain).(set) $p :x: 2
+  let _ = impl(Plain).(get) 1 :x:
   # error: expected `m.Plain`, found `1`
   #   --> m.dol:LL:LL
   #    |
-  # LL |   let _ = Plain.(get) 1 :x:
-  #    |                       ^
-  let _ = type(Plain).(get) $Plain :m:
-  #   ^: flow (m.Plain) -> std.Str
+  # LL |   let _ = impl(Plain).(get) 1 :x:
+  #    |                             ^
+  let _ = Plain.(get) :m:
+# error: `<type m.Plain>` has no member `m`
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _ = Plain.(get) :m:
+#    |           ^^^^^^^^^^^^^^^
 
 # Read without a call, they're a function of the name it's called with, which
 # reads or writes the member it names, never the class's own `(get)` or `(set)`
@@ -114,7 +118,7 @@ pub def read f @ Final
   #    |
   # LL |   set :x: "s"
   #    |           ^^^
-  let unbound = Final.(get)
+  let unbound = impl(Final).(get)
   let _ = unbound $f :s:
   #   ^: flow std.Str
   let _ = [1, 2].(get) :len:

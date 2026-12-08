@@ -55,7 +55,7 @@ import fs.unix fs.windows sys sys.freebsd sys.linux sys.macos sys.unix sys.windo
 
 class LibraryError: Error
   def (init) self message code
-    Error.(init) $self $message code: $code
+    impl(Error).(init) $self $message code: $code
 
 #[test]
 def sys_reports_basic_information()

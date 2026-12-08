@@ -10,8 +10,8 @@ use crate::{
         Const, Decorator, Def, DictElem, Expand, Expr, ExprBody, FieldInit, FmtParamName, For,
         FormatAlign, FormatKind, FormatSign, FormatSpec, Function, GetVariant, Guard, Ident, If,
         Import, ImportElement, ImportItem, Key, LValue, Let, Match, MemberScope, Method, NlGuard,
-        Pair, PatBind, PatDefault, PatIdent, PatItem, Pattern, PrimStmt, Res, Return, Root, Single,
-        Stmt, Try, VarFlags, While, visit::Node,
+        Origin, Pair, PatBind, PatDefault, PatIdent, PatItem, Pattern, PrimStmt, Res, Return, Root,
+        Single, Stmt, Try, VarFlags, While, visit::Node,
     },
     cfg::{self, BlockRefMut, Inst, InstInfo, Term, TermInfo},
     constant::{self, ConstantExt},
@@ -362,6 +362,39 @@ impl<'a, 'c> Scope<'a, 'c> {
 
     fn resolve_var(&self, index: usize, depth: usize) -> Var {
         self.resolve_var_in_scope(self.graph.scope(self.block.scope), index, depth)
+    }
+
+    /// Where the variable a resolution names was bound
+    fn var_origin(&self, res: &Res) -> Origin {
+        let mut scope = self.graph.scope(self.block.scope);
+        let mut remaining = res.depth;
+        loop {
+            if !scope.is_nl_guard {
+                if remaining == 0 {
+                    break;
+                }
+                remaining -= 1;
+            }
+            scope = self
+                .graph
+                .scope(scope.parent.expect("var depth exceeds scope depth"));
+        }
+        scope.vars[res.index].origin
+    }
+
+    /// The class `object` names if it's `impl(C)`, with `impl` the prelude's, whose
+    /// member a call reaches directly
+    fn impl_class<'e>(&self, object: &'e Expr) -> Option<&'e Expr> {
+        let Expr::Call { arg0, args, .. } = object else {
+            return None;
+        };
+        let (Expr::Ident(ident), [Arg::Pos(class)]) = (&**arg0, &args[..]) else {
+            return None;
+        };
+        let Origin::PreludeItem { module, item } = self.var_origin(ident.res.as_ref()?) else {
+            return None;
+        };
+        (&self.bintab[module] == "std" && &self.bintab[item] == "impl").then_some(&class.expr)
     }
 
     // The logic here is similar to the resolution algorithm above, but we only care about upvar
@@ -794,16 +827,20 @@ impl<'a, 'c> Scope<'a, 'c> {
                         GetVariant::Private { res: Some(id), .. } => *id,
                         GetVariant::Private { res: None, .. } => unreachable!(),
                     };
-                    self.lower_expr(object)?;
+                    // `impl(C).m x ...` runs `C`'s `m` without building the proxy
+                    let class = self.impl_class(object);
+                    self.lower_expr(class.unwrap_or(object))?;
                     let mut sig = Vec::new();
                     for arg in args.iter() {
                         sig.push(self.lower_arg(arg)?);
                     }
                     let sig = sig::Pack::new(sig.into_iter());
-                    self.block.insts.push(Inst(
-                        InstInfo::MethodCall(sym, self.packtab.id(&sig)),
-                        expr.span(),
-                    ));
+                    let sig = self.packtab.id(&sig);
+                    let inst = match class {
+                        Some(_) => InstInfo::TypeCall(sym, sig),
+                        None => InstInfo::MethodCall(sym, sig),
+                    };
+                    self.block.insts.push(Inst(inst, expr.span()));
                 }
                 _ => {
                     self.lower_expr(arg0)?;

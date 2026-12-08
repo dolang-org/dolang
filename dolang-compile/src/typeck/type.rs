@@ -441,6 +441,10 @@ pub(crate) enum Type {
     /// `Type[C]`. It's applied to the class's arguments as the class is, and is
     /// invariant in them. Never written; a class's name has it.
     Meta(DeclId),
+    /// What `impl` gives for a class's object: the class's instance methods,
+    /// unbound. Applied to the class's arguments as the class is, and invariant
+    /// in them. Never written; it reaches the class `std.Impl`.
+    Impl(DeclId),
     /// An erased argument, `*`: an application's whole positional argument the
     /// type says nothing of, as a generic class's object has for each of its
     /// class's binders. Never written. Only `*` and the dynamic type are known
@@ -524,6 +528,7 @@ impl Type {
             | Self::Fresh(_)
             | Self::Decl(_)
             | Self::Meta(_)
+            | Self::Impl(_)
             | Self::Star(_)
             | Self::Bound { .. }
             | Self::Rigid { .. } => {}
@@ -727,6 +732,7 @@ impl Type {
             | Self::Fresh(_)
             | Self::Decl(_)
             | Self::Meta(_)
+            | Self::Impl(_)
             | Self::Star(_)
             | Self::Bound { .. }
             | Self::Rigid { .. } => {}
@@ -1096,13 +1102,15 @@ pub(crate) enum Intrinsic {
     Str,
     /// `Type[C]`, the type of the class object whose instances are `C`
     Type,
+    /// `Impl`, the class of what `impl` gives, which a `Type::Impl` reaches
+    Impl,
     /// The class whose members every value has, which top's members are
     /// looked up on and every class's lookup falls back to
     Value,
 }
 
 impl Intrinsic {
-    const ALL: [Self; 23] = [
+    const ALL: [Self; 24] = [
         Self::Union,
         Self::Keys,
         Self::IndexKeys,
@@ -1125,6 +1133,7 @@ impl Intrinsic {
         Self::Nil,
         Self::Str,
         Self::Type,
+        Self::Impl,
         Self::Value,
     ];
 }
@@ -1154,6 +1163,7 @@ struct Intrinsics {
     nil: Option<TypeId>,
     str: Option<TypeId>,
     ty: Option<TypeId>,
+    implementation: Option<TypeId>,
     value: Option<TypeId>,
 }
 
@@ -1182,6 +1192,7 @@ impl Intrinsics {
             Intrinsic::Nil => self.nil,
             Intrinsic::Str => self.str,
             Intrinsic::Type => self.ty,
+            Intrinsic::Impl => self.implementation,
             Intrinsic::Value => self.value,
         }
     }
@@ -1210,6 +1221,7 @@ impl Intrinsics {
             Intrinsic::Nil => &mut self.nil,
             Intrinsic::Str => &mut self.str,
             Intrinsic::Type => &mut self.ty,
+            Intrinsic::Impl => &mut self.implementation,
             Intrinsic::Value => &mut self.value,
         }
     }
@@ -1673,6 +1685,31 @@ impl Database {
                 args: args.into(),
                 kind: Kind::Type,
             }),
+        }
+    }
+
+    /// What `impl` gives for a class's object applied to `args`
+    pub(crate) fn implemented(&self, class: DeclId, args: Vec<Argument>) -> TypeId {
+        let base = self.intern(Type::Impl(class));
+        match args.is_empty() {
+            true => base,
+            false => self.intern(Type::Apply {
+                base,
+                args: args.into(),
+                kind: Kind::Type,
+            }),
+        }
+    }
+
+    /// The class whose instance methods a type is `impl` of, with its arguments
+    pub(crate) fn implemented_of(&self, ty: TypeId) -> Option<(DeclId, &[Argument])> {
+        match self.ty(ty) {
+            &Type::Impl(class) => Some((class, &[])),
+            Type::Apply { base, args, .. } => match *self.ty(*base) {
+                Type::Impl(class) => Some((class, &args[..])),
+                _ => None,
+            },
+            _ => None,
         }
     }
 
@@ -2824,7 +2861,7 @@ impl Database {
             | Type::Fresh(_)
             | Type::Star(_)
             | Type::Bound { .. } => {}
-            Type::Decl(id) | Type::Meta(id) | Type::Rigid { decl: id, .. } => {
+            Type::Decl(id) | Type::Meta(id) | Type::Impl(id) | Type::Rigid { decl: id, .. } => {
                 self.try_declaration(*id);
             }
             Type::Apply { base, args, .. } => {

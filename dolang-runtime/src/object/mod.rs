@@ -14,6 +14,7 @@ pub(crate) mod field_proxy;
 pub mod flags;
 pub(crate) mod float;
 pub(crate) mod function;
+pub(crate) mod impl_proxy;
 pub(crate) mod index;
 pub(crate) mod int;
 pub mod interface;
@@ -178,6 +179,8 @@ pub(crate) struct BuiltinTypes<'v> {
     pub(crate) channel_send: TypeHandle<'v, channel::SenderObj<'v>>,
     pub(crate) class_object: TypeHandle<'v, class::ClassObject<'v>>,
     pub(crate) class_type_proxy: TypeHandle<'v, class::ClassTypeProxyObj<'v>>,
+    pub(crate) impl_proxy: TypeHandle<'v, impl_proxy::ImplProxyObj<'v>>,
+    pub(crate) impl_type: TypeHandle<'v, impl_proxy::ImplTypeObj>,
     pub(crate) class_instance: TypeHandle<'v, class::ClassInstance<'v>>,
     pub(crate) accessor: TypeHandle<'v, class::AccessorObj<'v>>,
     pub(crate) accessor_type: TypeHandle<'v, class::AccessorTypeObj>,
@@ -279,6 +282,8 @@ impl<'v> BuiltinTypes<'v> {
             channel_send: types.register_type_handle(),
             class_object: types.register_type_handle(),
             class_type_proxy: types.register_type_handle(),
+            impl_proxy: types.register_type_handle(),
+            impl_type: types.register_type_handle(),
             class_instance: types.register_type_handle(),
             accessor: types.register_type_handle(),
             accessor_type: types.register_type_handle(),
@@ -408,6 +413,7 @@ pub(crate) struct Singletons<'v> {
     pub(crate) iterable: Value<'v>,
     pub(crate) io: Value<'v>,
     pub(crate) sinkable: Value<'v>,
+    pub(crate) impl_type: Value<'v>,
     pub(crate) getter: Value<'v>,
     pub(crate) setter: Value<'v>,
     pub(crate) input_iter: Value<'v>,
@@ -503,6 +509,7 @@ impl<'v> Singletons<'v> {
             iterable: v!(builtin_types.iterable, iter::Iterable),
             io: v!(builtin_types.io, io::Io),
             sinkable: v!(builtin_types.sinkable, iter::Sinkable),
+            impl_type: imm!(builtin_types.impl_type, impl_proxy::ImplType),
             getter: imm!(
                 builtin_types.accessor_type,
                 class::AccessorType(class::AccessorKind::Getter)

@@ -159,7 +159,9 @@ impl Solver<'_> {
             Head::Infer(_) => return Err(Residual::Inference.into()),
             Head::Skolem(_) => return Err(Residual::Escape.into()),
             Head::Structural(view) => view,
-            Head::Nominal(_) | Head::Meta(_) => return self.class_members(term, access),
+            Head::Nominal(_) | Head::Meta(_) | Head::Impl(_) => {
+                return self.class_members(term, access);
+            }
         };
         match self.db.ty(view.ty) {
             Type::Rigid { .. } => Err(Residual::Escape.into()),
@@ -232,7 +234,10 @@ impl Solver<'_> {
     fn class_members(&self, term: Term, access: FieldAccess) -> Result<Option<Members>, Issue> {
         let nominal = match self.receiver(term)? {
             Receiver::Instance(nominal) => nominal,
-            Receiver::Object { .. } | Receiver::Generic(_) => {
+            Receiver::Object { .. }
+            | Receiver::Generic(_)
+            | Receiver::Impl(_)
+            | Receiver::ImplGeneric(_) => {
                 return Err(Residual::Unsupported("the members of a type object").into());
             }
             // Without std, no class has members

@@ -1821,8 +1821,9 @@ impl<'u> Walk<'_, 'u> {
             Expr::Lambda { func, .. } => self.closure(frame, func),
             Expr::Call { arg0, args, .. } => {
                 self.expr(frame, arg0);
-                // What a class's `(init)` is called on, which lowering compares with
-                // the superclasses of an `(init)` making the call
+                // The class whose `(init)` is called through `impl(C)`, which
+                // lowering compares with the superclasses of an `(init)` making the
+                // call once it knows `impl` is std's
                 if let Expr::Get {
                     object,
                     field:
@@ -1832,7 +1833,11 @@ impl<'u> Walk<'_, 'u> {
                         },
                     ..
                 } = &**arg0
-                    && let Some((head, fields)) = path(object)
+                    && let Expr::Call {
+                        args: implemented, ..
+                    } = &**object
+                    && let [Arg::Pos(class)] = &implemented[..]
+                    && let Some((head, fields)) = path(&class.expr)
                     && let Some(res) = head.res
                     && let Some(entry) = frame.value_entry(res)
                 {

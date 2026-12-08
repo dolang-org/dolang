@@ -458,6 +458,10 @@ impl<'a> Renderer<'a> {
                 self.unwritable();
                 let _ = write!(out, "<type {}>", self.names.declaration(*id));
             }
+            Type::Impl(id) => {
+                self.unwritable();
+                let _ = write!(out, "<impl {}>", self.names.declaration(*id));
+            }
             // Where it varies, an erased argument is written as what bounds it
             Type::Star(_) if self.style == Style::Source => match here {
                 Variance::Covariant => self.builtin("Value", out),
@@ -477,15 +481,19 @@ impl<'a> Renderer<'a> {
                 }
             },
             Type::Apply { base, args, kind } => {
-                // A metatype's application is spelled around its class's
-                if let &Type::Meta(id) = db.ty(*base) {
+                // A metatype's or implementation's application is spelled
+                // around its class's
+                if let &Type::Meta(id) | &Type::Impl(id) = db.ty(*base) {
                     let class = db.intern(Type::Apply {
                         base: db.intern(Type::Decl(id)),
                         args: args.clone(),
                         kind: *kind,
                     });
                     self.unwritable();
-                    out.push_str("<type ");
+                    out.push_str(match db.ty(*base) {
+                        Type::Meta(_) => "<type ",
+                        _ => "<impl ",
+                    });
                     self.render_into(class, naming, out);
                     out.push('>');
                     return;

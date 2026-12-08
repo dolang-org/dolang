@@ -138,6 +138,7 @@ pub(crate) enum Ty {
         item: u32,
         count: u32,
     },
+    Impl(DeclRef),
 }
 
 /// A declaration a type names: one the typelib declares, by its index among the
@@ -279,7 +280,7 @@ impl Ty {
         match &mut node {
             Ty::Literal(Lit::Str(text) | Lit::Sym(text))
             | Ty::Fresh(Lit::Str(text) | Lit::Sym(text)) => *text = f(*text)?,
-            Ty::Decl(decl) | Ty::Meta(decl) => named(decl, &mut f)?,
+            Ty::Decl(decl) | Ty::Meta(decl) | Ty::Impl(decl) => named(decl, &mut f)?,
             Ty::Overloaded {
                 function: Some(function),
                 ..
@@ -312,6 +313,7 @@ impl Ty {
             | Ty::Fresh(_)
             | Ty::Decl(_)
             | Ty::Meta(_)
+            | Ty::Impl(_)
             | Ty::Star(_)
             | Ty::Bound { .. } => {}
             Ty::Apply { base, args, .. } => {
@@ -506,7 +508,7 @@ impl Table {
             Ty::Top | Ty::Literal(_) | Ty::Fresh(_) => WireKind::Type,
             &Ty::Unknown(kind) | &Ty::Star(kind) => kind,
             Ty::Decl(decl) => of(decl)?.1,
-            Ty::Meta(decl) => match of(decl)?.0 {
+            Ty::Meta(decl) | Ty::Impl(decl) => match of(decl)?.0 {
                 WireDeclKind::Class | WireDeclKind::Protocol => WireKind::Type,
                 _ => return Err("a class object is of what is not a class"),
             },
@@ -516,7 +518,10 @@ impl Table {
             }
             Ty::Apply { base, args, kind } => {
                 // Only a declaration takes arguments
-                if !matches!(self.types[*base as usize], Ty::Decl(_) | Ty::Meta(_)) {
+                if !matches!(
+                    self.types[*base as usize],
+                    Ty::Decl(_) | Ty::Meta(_) | Ty::Impl(_)
+                ) {
                     return Err("an application is of what isn't a declaration");
                 }
                 take(&mut free, *base);
@@ -710,7 +715,8 @@ impl Table {
             }
         };
         let fits = |base: u32, args: &[Arg]| {
-            let (Ty::Decl(base) | Ty::Meta(base)) = &self.types[base as usize] else {
+            let (Ty::Decl(base) | Ty::Meta(base) | Ty::Impl(base)) = &self.types[base as usize]
+            else {
                 return true;
             };
             let Some(decl) = found(base) else {
@@ -752,6 +758,10 @@ impl Table {
                 },
                 Ty::Meta(decl) => match found(decl) {
                     Some(decl) => Type::Meta(decl),
+                    None => Type::Unknown(Kind::Type),
+                },
+                Ty::Impl(decl) => match found(decl) {
+                    Some(decl) => Type::Impl(decl),
                     None => Type::Unknown(Kind::Type),
                 },
                 &Ty::Bound { depth, slot, kind } => Type::Bound {
@@ -959,6 +969,7 @@ impl<'a> Encode<'a> {
                 None => return None,
             },
             &Type::Meta(decl) => Ty::Meta(self.decl(decl)?),
+            &Type::Impl(decl) => Ty::Impl(self.decl(decl)?),
             &Type::Bound {
                 reference,
                 kind: of,

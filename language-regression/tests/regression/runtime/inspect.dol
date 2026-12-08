@@ -61,7 +61,7 @@ located (inspect.definition typed) 50 13 19
 located (inspect.definition block) 51 12 9
 located (inspect.definition bare) 53 11 2
 located (inspect.definition obj.greet) 38 6 9
-located (inspect.definition Base.greet) 38 6 9
+located (inspect.definition (impl(Base).greet)) 38 6 9
 located (inspect.definition Derived.make) 42 6 8
 assert_eq (inspect.definition plain) (inspect.definition plain)
 

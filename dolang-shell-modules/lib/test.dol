@@ -245,7 +245,7 @@ class ModuleCompileError: std.RuntimeError
   def (init) self path@Path output@compile.Unit
     self.path = path
     self.output = output
-    std.RuntimeError.(init) $self "compilation failed: $path"
+    impl(std.RuntimeError).(init) $self "compilation failed: $path"
 
 #[final]
 class Failure
@@ -943,7 +943,7 @@ pub class Assert: std.RuntimeError
   pub field expected @ (Str | nil) = nil
 
   def (init) self message@(Str | nil) :actual@Str = nil :expected@Str = nil
-    std.RuntimeError.(init) $self
+    impl(std.RuntimeError).(init) $self
       if (message != nil)
         "assertion failed: $message"
       else
@@ -961,7 +961,7 @@ pub class Skip: std.RuntimeError
   pub field message @ (Str | nil) = nil
 
   def (init) self message @ (Str | nil) = nil
-    std.RuntimeError.(init) $self
+    impl(std.RuntimeError).(init) $self
       if (message != nil)
         "test skipped: $message"
       else
@@ -981,7 +981,7 @@ pub class Ignore: std.RuntimeError
   pub field message @ (Str | nil) = nil
 
   def (init) self message @ (Str | nil) = nil
-    std.RuntimeError.(init) $self
+    impl(std.RuntimeError).(init) $self
       if (message != nil)
         "test ignored: $message"
       else

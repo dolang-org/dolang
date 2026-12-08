@@ -9,7 +9,7 @@ class Counted: Iter
   pub field reads = 0
 
   def (init) self items
-    Iter.(init) $self
+    impl(Iter).(init) $self
     self.inner = items.iter()
 
   def (next) self

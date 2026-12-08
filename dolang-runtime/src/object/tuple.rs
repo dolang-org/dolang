@@ -18,7 +18,7 @@ use crate::{
 
 use super::{
     BoundMethod, index, iter,
-    protocol::{GcObj, GcObjPin, Header, Inspect, Spread, SpreadContext, type_mcall_fallback},
+    protocol::{GcObj, GcObjPin, Header, Inspect, Spread, SpreadContext, concrete_tcall},
     range,
 };
 
@@ -923,30 +923,10 @@ impl<'v> Protocol<'v> for Type {
         field: Sym<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        match field.tag() {
-            sym::INIT_METHOD
-            | sym::STR_METHOD
-            | sym::DBG_METHOD
-            | sym::FMT_METHOD
-            | sym::EQ_METHOD
-            | sym::LT_METHOD
-            | sym::HASH_METHOD
-            | sym::LEN
-            | sym::GET
-            | sym::PAIRS
-            | sym::COPY
-            | sym::CONTAINS
-            | sym::INDEX_METHOD
-            | sym::ITER_METHOD
-            | sym::UNPACK_METHOD => {
-                BoundMethod::create(strand, &this, field, out);
-                Ok(())
-            }
-            _ => instance_get_fallback(strand, &this, field, out),
-        }
+        instance_get_fallback(strand, &this, field, out)
     }
 
-    async fn op_mcall<'a, 's>(
+    async fn op_tcall<'a, 's>(
         _this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
@@ -968,7 +948,7 @@ impl<'v> Protocol<'v> for Type {
             }
             _ => {
                 let vm = strand.vm();
-                type_mcall_fallback(strand, &vm.singletons().tuple, method, args, out).await
+                concrete_tcall(strand, &vm.singletons().tuple, method, args, out).await
             }
         }
     }

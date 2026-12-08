@@ -294,6 +294,33 @@ pub def hash
 do -> Int
   ...
 
+# Returns a type's instance methods, to call one without dispatching on the
+# instance. Each takes the instance as its first argument.
+#
+# The checker types a call of `impl` from the class it's given, which must be the
+# class's own object: a `Type[C]` may hold a subclass's object, whose methods
+# needn't take every `C`.
+#
+# ## Example
+#
+# An override delegates to the implementation it replaces:
+#
+# ```playground
+# #> import test:
+# #>   - assert_eq
+# class Base
+#   pub def describe _self
+#     "base"
+#
+# class Derived: Base
+#   pub def describe self
+#     "derived $(impl(Base).describe(self))"
+#
+# assert_eq $Derived().describe() "derived base"
+# ```
+pub def impl cls @ Type[Value] -> Impl
+  ...
+
 @def int value @ (Bool | Int | Float | Str) -> Int
 @def int value@Str :base@Int -> Int
 
@@ -505,7 +532,7 @@ pub class Error
 #   pub field name = nil
 #
 #   def (init) self name
-#     RuntimeError.(init) $self "domain does not exist: $name"
+#     impl(RuntimeError).(init) $self "domain does not exist: $name"
 #     self.name = name
 #
 # try
@@ -3866,6 +3893,12 @@ pub class ImmutableError: RuntimeError
     ...
 
 
+# A type's instance methods, as [`impl`](std.impl) returns them. Reading a
+# method gives it unbound, taking the instance as its first argument.
+#[final]
+pub class Impl
+
+
 # Raised when a module import fails (e.g. module not found).
 #[mixable]
 pub class ImportError: RuntimeError
@@ -4329,7 +4362,7 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   #
   #   def (spread) self
   #     self.spreads = (self.spreads + 1)
-  #     Iter.(spread) $self
+  #     impl(Iter).(spread) $self
   #
   # let countdown = Countdown()
   # assert_eq [...countdown] [2, 1, 0]
@@ -4892,7 +4925,7 @@ pub @class StaticSetter[V]
 #
 #   #[static]
 #   pub def (call) kind
-#     Type.(call) $Shape $kind
+#     impl(Type).(call) $Shape $kind
 #
 # class Circle: Shape
 #
@@ -6123,7 +6156,7 @@ pub class Value
 
   # Compares with another value of any type.
   #
-  # Called unbound as `Value.(eq) a b`, it skips the operands' own comparisons
+  # Called as `impl(Value).(eq) a b`, it skips the operands' own comparisons
   # and is true only when `a` and `b` are the same value: the same object, or
   # immediates of the same type and value.
   pub def (eq) self other @ Value -> Bool
@@ -6135,7 +6168,7 @@ pub class Value
 
   # Compares with another value for inequality.
   #
-  # Called unbound as `Value.(ne) a b`, it negates `Value.(eq) a b`.
+  # Called as `impl(Value).(ne) a b`, it negates `impl(Value).(eq) a b`.
   pub def (ne) self other @ Value -> Bool
     ...
 

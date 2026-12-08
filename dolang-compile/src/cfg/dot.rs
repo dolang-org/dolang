@@ -123,6 +123,10 @@ impl Inst {
                 write!(w, "mcll {} ", &compiler.bintab[compiler.symtab[*sym]],)?;
                 compiler.packtab[*sig].dump(compiler, w)
             }
+            TypeCall(sym, sig) => {
+                write!(w, "tcll {} ", &compiler.bintab[compiler.symtab[*sym]],)?;
+                compiler.packtab[*sig].dump(compiler, w)
+            }
             Builtin(idx, sig) => {
                 write!(w, "bltn {} ", BUILTINS[*idx])?;
                 compiler.packtab[*sig].dump(compiler, w)

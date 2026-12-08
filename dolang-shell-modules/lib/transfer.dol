@@ -1210,7 +1210,7 @@ pub class ArchiveError: std.RuntimeError
   def (init) self source@Path detail@Str = nil
     self.source = source
     self.detail = detail
-    std.RuntimeError.(init) $self
+    impl(std.RuntimeError).(init) $self
       if detail
         "archive operation failed: $source: $detail"
       else

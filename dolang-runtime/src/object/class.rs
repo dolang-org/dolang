@@ -22,7 +22,7 @@ use crate::{
         native,
         protocol::{
             Delegated, Dispatch, Inspect, Member, MemberKind, Recv, Spread, SpreadContext,
-            instance_mcall_fallback, is_special_mcall,
+            instance_get_fallback, instance_mcall_fallback, is_special_mcall, recv_mcall,
         },
         sym::SymObj,
     },
@@ -1306,7 +1306,7 @@ impl<'v> ClassObject<'v> {
                     Delegated::new(type_obj, &delegator).op_get(strand, field, out)
                 })
             }
-            None => Err(Error::field(strand, field)),
+            None => instance_get_fallback(strand, &this, field, out),
         }
     }
 }
@@ -1350,33 +1350,8 @@ impl<'v> Protocol<'v> for ClassObject<'v> {
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         field: Sym<'v, 'a>,
-        mut out: Slot<'v, 'a>,
+        out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        // `(get)` and `(set)` are field access by name, taking the instance
-        // first, as a call of them is; never the class's own fallback
-        if matches!(field.tag(), sym::GET_METHOD | sym::SET_METHOD) {
-            BoundMethod::create(strand, &this, field, out);
-            return Ok(());
-        }
-        let me = this.annex();
-        // Instance methods take priority, unbound
-        match me.entry(field) {
-            Some(ClassEntry::Method(v)) => {
-                strand.store(&mut out, v);
-                return Ok(());
-            }
-            // An inherited native method has no function of its own. Bind it to
-            // the class, whose `op_mcall` takes the instance first, as a native
-            // type object's unbound methods do.
-            Some(
-                ClassEntry::Abstract(_, MemberKind::Method)
-                | ClassEntry::Delegate(_, MemberKind::Method),
-            ) => {
-                BoundMethod::create(strand, &this, field, out);
-                return Ok(());
-            }
-            _ => (),
-        }
         Self::type_get(this, strand, field, out)
     }
 
@@ -1439,11 +1414,11 @@ impl<'v> Protocol<'v> for ClassObject<'v> {
                 .unwrap_or(false)
     }
 
-    async fn op_mcall<'a, 's>(
+    async fn op_tcall<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
-        mut args: Args<'v, 'a>,
+        args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
         let me = this.annex();
@@ -1590,7 +1565,6 @@ impl<'v> Protocol<'v> for ClassObject<'v> {
                 }
             }
             _ => {
-                // Instance methods take priority, called unbound on an explicit instance.
                 if let Some(v) = me.method(method) {
                     return v.op_call(strand, args, out).await;
                 }
@@ -1608,68 +1582,85 @@ impl<'v> Protocol<'v> for ClassObject<'v> {
                     if !instance.is_instance_of(strand, &this) {
                         return Err(Error::type_error(strand, "invalid class object type"));
                     }
-                    if method.tag() == sym::INIT_METHOD {
+                    // An abstract supertype's method, and a native one's `(init)`, which
+                    // fills the native slot, are the supertype's implementation
+                    if !native || method.tag() == sym::INIT_METHOD {
                         trailing.prepend_self(strand, &instance);
-                        return supertype.op_mcall(strand, method, trailing, out).await;
+                        return supertype.op_tcall(strand, method, trailing, out).await;
                     }
-                    let receiver = if native {
-                        // The instance may be of a subclass, whose native slots differ.
-                        let borrow = instance
-                            .downcast_ref(strand.builtin_types().class_instance)
-                            .ok_or_else(|| {
-                                Error::type_error(strand, "invalid class object type")
-                            })?;
-                        get_native_slot(borrow, supertype)
-                            .ok_or_else(|| Error::type_error(strand, "native slot uninitialized"))?
-                    } else {
-                        supertype
-                    };
+                    // The instance may be of a subclass, whose native slots differ.
+                    let borrow = instance
+                        .downcast_ref(strand.builtin_types().class_instance)
+                        .ok_or_else(|| Error::type_error(strand, "invalid class object type"))?;
+                    let receiver = get_native_slot(borrow, supertype)
+                        .ok_or_else(|| Error::type_error(strand, "native slot uninitialized"))?;
                     return Delegated::new(receiver, &instance)
                         .op_mcall(strand, method, trailing, out)
                         .await;
                 }
-                match me.type_entry(method) {
-                    // A class method receives the class it was reached through as
-                    // its first argument. Inherited entries are copied into the
-                    // subclass's own table, so `this` is already the derived class.
-                    // A static method gets only its own arguments.
-                    Some(ClassTypeEntry::Method { .. }) => {
-                        let this = this.clone();
-                        return with_slots!(strand, |mut func| {
-                            let Some(ClassTypeEntry::Method { value, inherited }) =
-                                this.annex().type_entry(method)
-                            else {
-                                unreachable!("checked above")
-                            };
-                            strand.store(Slot::reborrow(&mut func), value);
-                            if *inherited {
-                                args.prepend_self(strand, &this);
-                            }
-                            func.op_call(strand, args, out).await
-                        });
+                // A special method the class doesn't define is `Value`'s
+                if is_special_mcall(method.tag()) {
+                    unpack!(strand, args => instance, ...mut trailing);
+                    if !instance.is_instance_of(strand, &this) {
+                        return Err(Error::type_error(strand, "invalid class object type"));
                     }
-                    // A class-level field or property holding a callable: read it,
-                    // then call the result.
-                    Some(ClassTypeEntry::Field { .. } | ClassTypeEntry::Property { .. }) => {
-                        let this = this.clone();
-                        return with_slots!(strand, |mut callee| {
-                            Self::op_get(this, strand, method, Slot::reborrow(&mut callee))?;
-                            callee.op_call(strand, args, out).await
-                        });
-                    }
-                    Some(ClassTypeEntry::Delegate(type_obj, _)) => {
-                        let delegator_obj = this.clone();
-                        with_slots!(strand, |mut ty, mut delegator| {
-                            strand.store(Slot::reborrow(&mut ty), type_obj);
-                            strand.store(Slot::reborrow(&mut delegator), &delegator_obj);
-                            Delegated::new(&*ty, &delegator)
-                                .op_mcall(strand, method, args, out)
-                                .await
-                        })
-                    }
-                    None => Err(Error::field(strand, method)),
+                    trailing.prepend_self(strand, &instance);
+                    let value = &strand.singletons().value;
+                    return value.op_tcall(strand, method, trailing, out).await;
                 }
+                Err(Error::field(strand, method))
             }
+        }
+    }
+
+    async fn op_mcall<'a, 's>(
+        this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        method: Sym<'v, 'a>,
+        mut args: Args<'v, 'a>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        let me = this.annex();
+        match me.type_entry(method) {
+            // A class method receives the class it was reached through as
+            // its first argument. Inherited entries are copied into the
+            // subclass's own table, so `this` is already the derived class.
+            // A static method gets only its own arguments.
+            Some(ClassTypeEntry::Method { .. }) => {
+                let this = this.clone();
+                with_slots!(strand, |mut func| {
+                    let Some(ClassTypeEntry::Method { value, inherited }) =
+                        this.annex().type_entry(method)
+                    else {
+                        unreachable!("checked above")
+                    };
+                    strand.store(Slot::reborrow(&mut func), value);
+                    if *inherited {
+                        args.prepend_self(strand, &this);
+                    }
+                    func.op_call(strand, args, out).await
+                })
+            }
+            // A class-level field or property holding a callable: read it,
+            // then call the result.
+            Some(ClassTypeEntry::Field { .. } | ClassTypeEntry::Property { .. }) => {
+                let this = this.clone();
+                with_slots!(strand, |mut callee| {
+                    Self::op_get(this, strand, method, Slot::reborrow(&mut callee))?;
+                    callee.op_call(strand, args, out).await
+                })
+            }
+            Some(ClassTypeEntry::Delegate(type_obj, _)) => {
+                let delegator_obj = this.clone();
+                with_slots!(strand, |mut ty, mut delegator| {
+                    strand.store(Slot::reborrow(&mut ty), type_obj);
+                    strand.store(Slot::reborrow(&mut delegator), &delegator_obj);
+                    Delegated::new(&*ty, &delegator)
+                        .op_mcall(strand, method, args, out)
+                        .await
+                })
+            }
+            None => recv_mcall(strand, this, method, args, out).await,
         }
     }
 
@@ -1679,7 +1670,7 @@ impl<'v> Protocol<'v> for ClassObject<'v> {
         mut args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        // A class-level `(call)` replaces instantiation. `Type.(call) Class ...`
+        // A class-level `(call)` replaces instantiation. `impl(Type).(call) Class ...`
         // still reaches the default below, so an override can delegate to it.
         let call_sym = Sym::well_known(sym::CALL_METHOD);
         if matches!(
@@ -1706,7 +1697,7 @@ impl<'v> Protocol<'v> for ClassObject<'v> {
 
 /// Default instantiation: allocate the instance, seed its fields, and run `(init)`.
 ///
-/// Reachable explicitly as `Type.(call) Class ...` even when the class overrides
+/// Reachable explicitly as `impl(Type).(call) Class ...` even when the class overrides
 /// `(call)` at the class level.
 pub(crate) async fn instantiate<'v, 'a, 's>(
     this: Recv<'v, 'a, ClassObject<'v>>,
@@ -1761,12 +1752,12 @@ pub(crate) async fn instantiate<'v, 'a, 's>(
                 // exists; `(init)` fills that slot on the derived instance.
                 args.prepend_self(strand, &inst);
                 me.native_supers[*slot]
-                    .op_mcall(strand, init, args, tmp)
+                    .op_tcall(strand, init, args, tmp)
                     .await?;
             }
             Some(ClassEntry::Abstract(type_obj, MemberKind::Method)) => {
                 args.prepend_self(strand, &inst);
-                type_obj.op_mcall(strand, init, args, tmp).await?;
+                type_obj.op_tcall(strand, init, args, tmp).await?;
             }
             _ => {
                 unpack!(strand, args =>);
@@ -2732,6 +2723,12 @@ impl<'v> Protocol<'v> for ClassInstance<'v> {
                         .op_mcall(strand, method, args, out)
                         .await
                 });
+            }
+            // An abstract supertype's method is its implementation, run on this
+            Some(ClassEntry::Abstract(type_obj, MemberKind::Method)) => {
+                let mut args = args;
+                args.prepend_self(strand, &this);
+                return type_obj.op_tcall(strand, method, args, out).await;
             }
             Some(ClassEntry::Abstract(type_obj, _)) => {
                 return with_slots!(strand, |mut delegator| {

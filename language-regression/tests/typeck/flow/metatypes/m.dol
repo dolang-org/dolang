@@ -26,7 +26,7 @@ pub class Shape
 
 pub class Circle: Shape
   def (init) self _radius @ Int
-    Shape.(init) $self circle
+    impl(Shape).(init) $self circle
 
   # Its receiver is `Type[Circle]`, which overrides `Type[Shape]`'s
   #[class]
@@ -157,7 +157,7 @@ pub def unstored cls @ Type[Shape]
 # doesn't refute a key it gives, whether the key is held back in the call or not
 pub class Square: Shape
   def (init) self
-    Shape.(init) $self square
+    impl(Shape).(init) $self square
 
 let SHAPES = $
   $Circle: circle

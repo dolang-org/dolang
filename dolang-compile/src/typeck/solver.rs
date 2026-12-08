@@ -47,7 +47,9 @@ use super::r#type::{
 
 /// A member of a generic class's object: its class, the class a private one is
 /// looked up through, and its key
-type GenericMember = (DeclId, Option<DeclId>, MemberKey, member::Access);
+/// A generic class's object's member: its class, the class whose private member
+/// it is, if any, its key, and whether it's reached through `impl`
+type GenericMember = (DeclId, Option<DeclId>, MemberKey, bool);
 
 macro_rules! id {
     ($name:ident) => {
@@ -1007,6 +1009,9 @@ enum Head {
     Nominal(Nominal),
     /// A class's metatype, with the class applied to its arguments
     Meta(Nominal),
+    /// What `impl` gives for a class's object, with the class applied to its
+    /// arguments
+    Impl(Nominal),
 }
 
 /// All solver IDs are local to this solver and those nested in it, just as type
@@ -1602,7 +1607,7 @@ impl<'db> Solver<'db> {
             self.depth(depth)?;
             self.spend()?;
             match self.widened_head(term)? {
-                Head::Meta(_) => unreachable!("a metatype is widened"),
+                Head::Meta(_) | Head::Impl(_) => unreachable!("a metatype is widened"),
                 Head::Infer(_) => return Err(Residual::Inference.into()),
                 Head::Skolem(id) => match self.abstract_bound(Abstract::Skolem(id)) {
                     Some((bound, _)) => term = bound,
@@ -2539,6 +2544,7 @@ impl<'db> Solver<'db> {
             | Type::Fresh(_)
             | Type::Decl(_)
             | Type::Meta(_)
+            | Type::Impl(_)
             | Type::Star(_)
             | Type::Rigid { .. } => Ok(()),
             // A metatype's arguments are invariant, as any whose binders aren't known
@@ -4096,18 +4102,22 @@ impl<'db> Solver<'db> {
                     }
                     term = self.closed(decl.ty);
                 }
-                Type::Meta(id) => {
+                Type::Meta(id) | Type::Impl(id) => {
                     if matches!(
                         self.db.ty(self.db.declaration(id).ty),
                         Type::Quantified { .. }
                     ) {
                         return Err(Residual::Malformed.into());
                     }
-                    return Ok(Head::Meta(Nominal {
+                    let nominal = Nominal {
                         declaration: id,
                         arguments: vec![],
                         environment: EnvironmentId::new(0),
-                    }));
+                    };
+                    return Ok(match self.db.ty(view.ty) {
+                        Type::Meta(_) => Head::Meta(nominal),
+                        _ => Head::Impl(nominal),
+                    });
                 }
                 Type::Apply { base, ref args, .. } => {
                     if !exposed.insert(term) {
@@ -4117,25 +4127,26 @@ impl<'db> Solver<'db> {
                     // arguments can legitimately expose the same constructor.
                     let mut constructors = FxHashSet::default();
                     let mut base = view.child(base);
-                    let (nominal, meta, constructor) = loop {
+                    let (nominal, form, constructor) = loop {
                         self.spend()?;
                         base = self.resolve(base)?;
                         let Term::View(base_view) = base else {
                             return Err(Residual::Malformed.into());
                         };
-                        // A metatype is applied as its class is
-                        let (id, meta) = match *self.db.ty(base_view.ty) {
-                            Type::Decl(id) => (id, false),
-                            Type::Meta(id) => (id, true),
-                            _ => break (None, false, base_view),
+                        // A metatype or implementation is applied as its class is
+                        let (id, form) = match *self.db.ty(base_view.ty) {
+                            Type::Decl(id) => (id, None),
+                            Type::Meta(id) => (id, Some(true)),
+                            Type::Impl(id) => (id, Some(false)),
+                            _ => break (None, None, base_view),
                         };
                         let decl = self.db.declaration(id);
                         let constructor = TypeView {
                             ty: decl.ty,
                             environment: EnvironmentId::new(0),
                         };
-                        if meta || decl.source.kind.nominal() {
-                            break (Some(id), meta, constructor);
+                        if form.is_some() || decl.source.kind.nominal() {
+                            break (Some(id), form, constructor);
                         }
                         if !constructors.insert(id) {
                             return Err(Residual::Recursive.into());
@@ -4153,9 +4164,10 @@ impl<'db> Solver<'db> {
                             arguments,
                             environment,
                         };
-                        return Ok(match meta {
-                            true => Head::Meta(nominal),
-                            false => Head::Nominal(nominal),
+                        return Ok(match form {
+                            Some(true) => Head::Meta(nominal),
+                            Some(false) => Head::Impl(nominal),
+                            None => Head::Nominal(nominal),
                         });
                     }
                     term = self.view(*body, environment);
@@ -4308,12 +4320,23 @@ impl<'db> Solver<'db> {
         self.widened(head)
     }
 
-    /// What a metatype's head reaches: `Type[C[A]]`'s. Any other is itself.
+    /// What a metatype's head reaches: `Type[C[A]]`'s, and an implementation's:
+    /// `std.Impl`'s. Any other is itself.
     fn widened(&self, head: Head) -> Result<Head, Issue> {
         match head {
             Head::Meta(nominal) => self.head(self.metatype_reach(&nominal)?),
+            Head::Impl(_) => self.head(self.implementation_reach()?),
             head => Ok(head),
         }
+    }
+
+    /// What an implementation reaches: the class `std.Impl`
+    fn implementation_reach(&self) -> Result<Term, Issue> {
+        let class = self
+            .db
+            .intrinsic(Intrinsic::Impl)
+            .ok_or(Residual::MissingIntrinsic(Intrinsic::Impl))?;
+        Ok(self.closed(class))
     }
 
     /// What a metatype reaches, `Type[C[A]]`, given its class applied to its
@@ -5192,7 +5215,7 @@ use alternatives::Alternatives;
 pub(crate) use callable::{Constructor, Signature, bound_method};
 pub(crate) use conform::{Inheritance, Masked, Requirement, RequirementKind};
 pub(crate) use lattice::Widening;
-pub(crate) use member::{Access, Found, FoundKind, Lookup, Signatures};
+pub(crate) use member::{FoundKind, Lookup, Signatures};
 pub(crate) use narrow::Target as NarrowTarget;
 pub(crate) use nest::{Gas, Verdicts};
 use nest::{Nesting, Parent, Revisit};

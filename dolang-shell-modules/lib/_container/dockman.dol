@@ -477,7 +477,7 @@ pub class InvalidImageReferenceError: RuntimeError
 
   def (init) self ref @ Str
     self.ref = ref
-    RuntimeError.(init) $self "invalid image reference: $ref"
+    impl(RuntimeError).(init) $self "invalid image reference: $ref"
 
 # Raised when a registry rejects the credentials for an image.
 #[final]
@@ -487,7 +487,7 @@ pub class RegistryAuthError: RuntimeError
 
   def (init) self ref @ Str
     self.ref = ref
-    RuntimeError.(init) $self "registry authentication failed: $ref"
+    impl(RuntimeError).(init) $self "registry authentication failed: $ref"
 
 # Raised when an image archive cannot be read or written.
 #[final]
@@ -497,7 +497,7 @@ pub class ArchiveError: RuntimeError
 
   def (init) self source @ (Str | Path)
     self.source = source
-    RuntimeError.(init) $self "archive operation failed: $source"
+    impl(RuntimeError).(init) $self "archive operation failed: $source"
 
 # Raised when an image reference cannot be found.
 #
@@ -514,7 +514,7 @@ pub class NoImageError: RuntimeError
 
   def (init) self ref @ Str
     self.ref = ref
-    RuntimeError.(init) $self "image not found: $ref"
+    impl(RuntimeError).(init) $self "image not found: $ref"
 
   pub def (dbg) self -> Str
     "<NoImageError ref: $(dbg self.ref)>"
@@ -527,7 +527,7 @@ pub class NoContainerError: RuntimeError
 
   def (init) self ref @ Str
     self.ref = ref
-    RuntimeError.(init) $self "container not found: $ref"
+    impl(RuntimeError).(init) $self "container not found: $ref"
 
   pub def (dbg) self -> Str
     "<NoContainerError ref: $(dbg self.ref)>"
@@ -540,7 +540,7 @@ pub class ContainerExitError: RuntimeError
 
   def (init) self rc @ Int
     self.rc = rc
-    RuntimeError.(init) $self "container exited with status: $rc"
+    impl(RuntimeError).(init) $self "container exited with status: $rc"
 
   pub def (dbg) self -> Str
     "<ContainerExitError rc: $(self.rc)>"

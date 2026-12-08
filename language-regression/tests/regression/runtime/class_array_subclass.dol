@@ -1,7 +1,7 @@
 # Basic subclassing of array
 class MyArray: Array
   def (init) self source
-    Array.(init) $self $source
+    impl(Array).(init) $self $source
 
 let a = MyArray [1, 2, 3]
 

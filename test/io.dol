@@ -345,7 +345,7 @@ class Waiting: MemIo
   field started go ends
 
   def (init) self started go ends
-    MemIo.(init) $self write: false seek: false
+    impl(MemIo).(init) $self write: false seek: false
     self.#started = started
     self.#go = go
     self.#ends = ends
@@ -377,7 +377,7 @@ class Fed: MemIo
   field started chunks
 
   def (init) self started chunks
-    MemIo.(init) $self write: false seek: false
+    impl(MemIo).(init) $self write: false seek: false
     self.#started = started
     self.#chunks = chunks
 

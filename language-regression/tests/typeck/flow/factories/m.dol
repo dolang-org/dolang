@@ -13,12 +13,12 @@ pub class Shape
 
   #[static]
   pub def (call) kind @ Str -> Shape
-    Type.(call) $Shape $kind
+    impl(Type).(call) $Shape $kind
 
   # A block inside the class may bypass the factory too
   #[static]
   pub def maker() -> (Str -> Shape)
-    do |kind @ Str| Type.(call) $Shape $kind
+    do |kind @ Str| impl(Type).(call) $Shape $kind
 
 pub class Circle: Shape
 
@@ -45,18 +45,18 @@ pub class Node
 
   #[class]
   pub def (call) _cls n @ Int -> Node
-    Type.(call) $Node $n
+    impl(Type).(call) $Node $n
 
 pub class Leaf: Node
   #[class]
   pub def (call) cls n @ Int -> Leaf
-    let _ = Type.(call) $cls $n
-    # error: `Type.(call)` needs a class's own object, but `std.Type[m.Leaf]` may hold a subclass's
+    let _ = impl(Type).(call) $cls $n
+    # error: `impl(Type).(call)` needs a class's own object, but `std.Type[m.Leaf]` may hold a subclass's
     #   --> m.dol:LL:LL
     #    |
-    # LL |     let _ = Type.(call) $cls $n
-    #    |                          ^^^
-    Type.(call) $Leaf $n
+    # LL |     let _ = impl(Type).(call) $cls $n
+    #    |                                ^^^
+    impl(Type).(call) $Leaf $n
 
 pub def calls
   shape @ Type[Shape]
@@ -96,40 +96,40 @@ do
 pub def constructions
   shape @ Type[Shape]
 do
-  let _ = Type.(call) $Circle "arc"
+  let _ = impl(Type).(call) $Circle "arc"
   #   ^: flow m.Circle
-  let _ = Type.(call) $Box 1
+  let _ = impl(Type).(call) $Box 1
   #   ^: flow m.Box[std.Int]
-  let _ = Type.(call) $Shape "round"
-  # error: `Type.(call)` bypasses `m.Shape`'s `(call)`, which only `m.Shape` itself may do
+  let _ = impl(Type).(call) $Shape "round"
+  # error: `impl(Type).(call)` bypasses `m.Shape`'s `(call)`, which only `m.Shape` itself may do
   #   --> m.dol:LL:LL
   #    |
-  # LL |   let _ = Type.(call) $Shape "round"
-  #    |                        ^^^^^
-  let _ = Type.(call) $shape "round"
-  # error: `Type.(call)` needs a class's own object, but `std.Type[m.Shape]` may hold a subclass's
+  # LL |   let _ = impl(Type).(call) $Shape "round"
+  #    |                              ^^^^^
+  let _ = impl(Type).(call) $shape "round"
+  # error: `impl(Type).(call)` needs a class's own object, but `std.Type[m.Shape]` may hold a subclass's
   #   --> m.dol:LL:LL
   #    |
-  # LL |   let _ = Type.(call) $shape "round"
-  #    |                        ^^^^^
-  let _ = Type.(call) $Circle 1
+  # LL |   let _ = impl(Type).(call) $shape "round"
+  #    |                              ^^^^^
+  let _ = impl(Type).(call) $Circle 1
   # error: expected `std.Str`, found `1`
   #   --> m.dol:LL:LL
   #    |
-  # LL |   let _ = Type.(call) $Circle 1
-  #    |                               ^
-  let _ = Type.(call) 1 2
+  # LL |   let _ = impl(Type).(call) $Circle 1
+  #    |                                     ^
+  let _ = impl(Type).(call) 1 2
   # error: `1` is not a class object
   #   --> m.dol:LL:LL
   #    |
-  # LL |   let _ = Type.(call) 1 2
-  #    |                       ^
-  let _ = Type.(call)()
-# error: `<type std.Type[*]>` has no member `(call)`
+  # LL |   let _ = impl(Type).(call) 1 2
+  #    |                             ^
+  let _ = impl(Type).(call)()
+# error: `<impl std.Type[*]>` has no member `(call)`
 #   --> m.dol:LL:LL
 #    |
-# LL |   let _ = Type.(call)()
-#    |           ^^^^^^^^^^^^^
+# LL |   let _ = impl(Type).(call)()
+#    |           ^^^^^^^^^^^^^^^^^^^
 
 pub def relations()
   # Relations see the static `(call)` too

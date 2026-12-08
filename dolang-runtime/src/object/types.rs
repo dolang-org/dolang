@@ -9,10 +9,10 @@ use crate::{
     error::{Error, Result},
     gc::{self, Collect, arena::Visit, with_pin},
     object::{
-        BoundMethod, class,
+        class,
         protocol::{
-            Inspect, Protocol, Recv, abstract_call, abstract_init, instance_get_fallback, members,
-            recv_special_mcall, type_mcall_fallback, value_members,
+            Inspect, Protocol, Recv, abstract_call, abstract_tcall, instance_get_fallback, members,
+            value_members,
         },
     },
     strand::Strand,
@@ -131,15 +131,10 @@ impl<'v> Protocol<'v> for Value {
         field: Sym<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        if field.tag() == sym::INIT_METHOD && this.delegator().is_none() {
-            BoundMethod::create(strand, &this, field, out);
-            Ok(())
-        } else {
-            instance_get_fallback(strand, &this, field, out)
-        }
+        instance_get_fallback(strand, &this, field, out)
     }
 
-    async fn op_mcall<'a, 's>(
+    async fn op_tcall<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
@@ -147,16 +142,15 @@ impl<'v> Protocol<'v> for Value {
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
         match method.tag() {
-            sym::INIT_METHOD if this.delegator().is_none() => abstract_init(strand, &this, args),
-            // Unbound `Value.(eq)` and `Value.(ne)` skip the operands' own
+            // `impl(Value).(eq)` and `impl(Value).(ne)` skip the operands' own
             // comparisons and test for the same value.
-            tag @ (sym::EQ_METHOD | sym::NE_METHOD) if this.delegator().is_none() => {
+            tag @ (sym::EQ_METHOD | sym::NE_METHOD) => {
                 unpack!(strand, args => left, right);
                 let same = left.repr_eq(&right);
                 strand.store(out, same == (tag == sym::EQ_METHOD));
                 Ok(())
             }
-            _ => recv_special_mcall(strand, this, method, args, out).await,
+            _ => abstract_tcall(strand, this, method, args, out).await,
         }
     }
 
@@ -231,13 +225,12 @@ impl<'v> Protocol<'v> for Type {
             || supertype.eq(strand, TypeObject::Value).unwrap_or(false)
     }
 
-    /// `Type.(call) SomeType ...` performs default instantiation.
+    /// `impl(Type).(call) SomeType ...` performs default instantiation.
     ///
-    /// This is the ordinary unbound-method idiom — `Class` is an instance of
-    /// `Type`, so this invokes `Type`'s `(call)` rather than the receiver's
-    /// override, the same way `Base.method $self` does. It is how a class-level
-    /// `(call)` delegates to the construction it replaced.
-    async fn op_mcall<'a, 's>(
+    /// `Class` is an instance of `Type`, so this runs `Type`'s `(call)` rather than
+    /// the class's override. It is how a class-level `(call)` delegates to the
+    /// construction it replaced.
+    async fn op_tcall<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
@@ -248,10 +241,7 @@ impl<'v> Protocol<'v> for Type {
             sym::CALL_METHOD => {
                 unpack!(strand, args => receiver, ...trailing);
                 if !receiver.is_instance_of(strand, &strand.singletons().type_obj) {
-                    return Err(Error::type_error(
-                        strand,
-                        "Type.(call): expected a type object",
-                    ));
+                    return Err(Error::type_error(strand, "expected a type object"));
                 }
                 match receiver.downcast_ref(strand.builtin_types().class_object) {
                     Some(class) => {
@@ -264,8 +254,7 @@ impl<'v> Protocol<'v> for Type {
                     None => receiver.op_call(strand, trailing, out).await,
                 }
             }
-            sym::INIT_METHOD if this.delegator().is_none() => abstract_init(strand, &this, args),
-            _ => recv_special_mcall(strand, this, method, args, out).await,
+            _ => abstract_tcall(strand, this, method, args, out).await,
         }
     }
 
@@ -275,12 +264,7 @@ impl<'v> Protocol<'v> for Type {
         field: Sym<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        if field.tag() == sym::INIT_METHOD && this.delegator().is_none() {
-            BoundMethod::create(strand, &this, field, out);
-            Ok(())
-        } else {
-            instance_get_fallback(strand, &this, field, out)
-        }
+        instance_get_fallback(strand, &this, field, out)
     }
 
     async fn op_call<'a, 's>(
@@ -389,39 +373,7 @@ impl<'v> Protocol<'v> for Bool {
         field: Sym<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        match field.tag() {
-            sym::STR_METHOD
-            | sym::DBG_METHOD
-            | sym::FMT_METHOD
-            | sym::EQ_METHOD
-            | sym::REQ_METHOD
-            | sym::NE_METHOD
-            | sym::RNE_METHOD
-            | sym::BAND_METHOD
-            | sym::RBAND_METHOD
-            | sym::BOR_METHOD
-            | sym::RBOR_METHOD
-            | sym::BXOR_METHOD
-            | sym::RBXOR_METHOD
-            | sym::BNOT_METHOD
-            | sym::BOOL_METHOD
-            | sym::HASH_METHOD => {
-                BoundMethod::create(strand, &this, field, out);
-                Ok(())
-            }
-            _ => instance_get_fallback(strand, &this, field, out),
-        }
-    }
-
-    async fn op_mcall<'a, 's>(
-        _this: Recv<'v, 'a, Self>,
-        strand: &'a mut Strand<'v, 's>,
-        method: Sym<'v, 'a>,
-        args: Args<'v, 'a>,
-        out: Slot<'v, 'a>,
-    ) -> Result<'v, 's, ()> {
-        let vm = strand.vm();
-        type_mcall_fallback(strand, &vm.singletons().bool, method, args, out).await
+        instance_get_fallback(strand, &this, field, out)
     }
 }
 

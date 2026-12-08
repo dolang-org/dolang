@@ -60,8 +60,8 @@ def encode_error_paths()
   assert_eq $err.kind :CYCLE:
   assert_eq $err.path ("items", 3, "name")
   # The path holds the caller's own key, not an equal copy.
-  assert (Value.(eq) err.path[0] key)
-  assert (!Value.(eq)(err.path[0], "$(prefix)ems"))
+  assert (impl(Value).(eq) err.path[0] key)
+  assert (!impl(Value).(eq)(err.path[0], "$(prefix)ems"))
   # Faults in the encoded value are value errors.
   assert_throws $ValueError do
     encode {"items": [0, 0, 0, inner]}

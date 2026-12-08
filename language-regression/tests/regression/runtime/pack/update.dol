@@ -33,18 +33,18 @@ let update = original.with
 let remove = original.without
 assert_eq (update a: 9) (original.with a: 9)
 assert_eq (remove :a:) (original.without :a:)
-assert_eq (Pack.with original a: 9) (original.with a: 9)
-assert_eq (Pack.without original :a:) (original.without :a:)
+assert_eq (impl(Pack).with original a: 9) (original.with a: 9)
+assert_eq (impl(Pack).without original :a:) (original.without :a:)
 
 class Custom: Pack
   def (init) self source
-    Pack.(init) $self $source
+    impl(Pack).(init) $self $source
 let custom = Custom $original
 assert_eq (type (custom.with a: 9)) $Pack
 assert_eq (custom.with a: 9) (original.with a: 9)
 assert_eq (type (custom.without :a:)) $Pack
 assert_eq (custom.without :a:) (original.without :a:)
-assert_eq [...Iterable.iter(custom)] [...Iterable.iter(original)]
+assert_eq [...impl(Iterable).iter(custom)] [...impl(Iterable).iter(original)]
 
 def consume :status
   status

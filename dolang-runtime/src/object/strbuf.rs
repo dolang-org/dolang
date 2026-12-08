@@ -20,7 +20,7 @@ use crate::{
 
 use super::{
     BoundMethod, index, iter,
-    protocol::{GcObj, Inspect, Protocol, Recv, instance_get_fallback, type_mcall_fallback},
+    protocol::{GcObj, Inspect, Protocol, Recv, concrete_tcall, instance_get_fallback},
     range,
 };
 
@@ -587,7 +587,7 @@ impl<'v> Protocol<'v> for Type {
         })
     }
 
-    async fn op_mcall<'a, 's>(
+    async fn op_tcall<'a, 's>(
         _this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
@@ -610,7 +610,7 @@ impl<'v> Protocol<'v> for Type {
                 self_val.op_fill(strand, &strand.singletons().strbuf, out)?;
                 Ok(())
             }
-            _ => type_mcall_fallback(strand, &strand.singletons().strbuf, method, args, out).await,
+            _ => concrete_tcall(strand, &strand.singletons().strbuf, method, args, out).await,
         }
     }
 
@@ -620,32 +620,7 @@ impl<'v> Protocol<'v> for Type {
         field: Sym<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        match field.tag() {
-            sym::INIT_METHOD
-            | sym::STR_METHOD
-            | sym::DBG_METHOD
-            | sym::FMT_METHOD
-            | sym::EQ_METHOD
-            | sym::LT_METHOD
-            | sym::BOOL_METHOD
-            | sym::HASH_METHOD
-            | sym::LEN
-            | sym::APPEND
-            | sym::EXTEND
-            | sym::INSERT
-            | sym::REMOVE
-            | sym::TRUNCATE
-            | sym::CLEAR
-            | sym::FREEZE
-            | sym::STARTS_WITH
-            | sym::ENDS_WITH
-            | sym::CONTAINS
-            | sym::DRAIN => {
-                BoundMethod::create(strand, &this, field, out);
-                Ok(())
-            }
-            _ => instance_get_fallback(strand, &this, field, out),
-        }
+        instance_get_fallback(strand, &this, field, out)
     }
 }
 

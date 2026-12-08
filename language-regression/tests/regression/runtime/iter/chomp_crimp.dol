@@ -119,8 +119,8 @@ assert_eq (b"b\r\n".chomp()) b"b"
 assert_eq (b"\x00\xff".chomp()) b"\x00\xff"
 
 # Reachable through the type object too, as every other Str/Bin method is.
-assert_eq (Str.chomp "a\n") "a"
-assert_eq (Bin.chomp b"a\n") b"a"
+assert_eq (impl(Str).chomp "a\n") "a"
+assert_eq (impl(Bin).chomp b"a\n") b"a"
 
 # The scalar method and the combinator agree item for item.
 let items = ["a\n", "b\r\n", "c"]

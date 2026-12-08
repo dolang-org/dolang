@@ -142,9 +142,8 @@ pub(crate) trait Protocol<'v>: Boxable<Header> + Collect + 'v {
     /// interpreter frames, or that frames itself turns it off. An impl with frames on
     /// must set [`NAME`](Self::NAME).
     const NATIVE_FRAMES: bool = true;
-    /// Whether this impl is a type object, whose special methods called by name take
-    /// the instance as their first argument; see [`type_mcall_fallback`]. It also
-    /// selects the type-object forms of the default [`op_display`](Self::op_display)
+    /// Whether this impl is a type object, whose [`op_tcall`](Self::op_tcall) runs
+    /// its instances' methods. It also selects the type-object forms of the default [`op_display`](Self::op_display)
     /// and [`op_debug`](Self::op_debug).
     const TYPE_OBJECT: bool = false;
     /// Whether the vtbl glue dispatches a special method called by name, such as
@@ -170,12 +169,26 @@ pub(crate) trait Protocol<'v>: Boxable<Header> + Collect + 'v {
         args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        if is_special_mcall(method.tag()) {
-            return recv_special_mcall(strand, this, method, args, out).await;
+        recv_mcall(strand, this, method, args, out).await
+    }
+
+    /// Call `method` as this type's own instance implementation, on the instance that
+    /// `args` begins with, without dispatching on that instance: what `impl(T).m x ...`
+    /// runs. Only a type object implements it; the default treats it as a concrete
+    /// type (see [`concrete_tcall`]).
+    async fn op_tcall<'a, 's>(
+        this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        method: Sym<'v, 'a>,
+        args: Args<'v, 'a>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        if !Self::TYPE_OBJECT {
+            return Err(Error::type_error(strand, "not a type"));
         }
-        with_slots!(strand, |mut func| {
-            Self::op_get(this, strand, method, Slot::reborrow(&mut func))?;
-            func.op_call(strand, args, out).await
+        with_slots!(strand, |mut ty| {
+            strand.store(Slot::reborrow(&mut ty), &this);
+            concrete_tcall(strand, &ty, method, args, out).await
         })
     }
 
@@ -1278,6 +1291,14 @@ pub(crate) struct Vtbl<'v> {
         out: Slot<'v, 'a>,
         _: &'a &'v (),
     ) -> Pinned<'v, 's, 'a, ()>,
+    op_tcall: for<'a, 's> fn(
+        this: ErasedRecv<'v, 'a>,
+        strand: &'a mut Strand<'v, 's>,
+        method: Sym<'v, 'a>,
+        args: Args<'v, 'a>,
+        out: Slot<'v, 'a>,
+        _: &'a &'v (),
+    ) -> Pinned<'v, 's, 'a, ()>,
     op_convert: for<'a, 's> fn(
         this: ErasedRecv<'v, 'a>,
         strand: &'a mut Strand<'v, 's>,
@@ -1411,6 +1432,7 @@ impl<'v> Vtbl<'v> {
             op_provide: op_provide_glue::<T>,
             op_call: op_call_glue::<T>,
             op_mcall: op_mcall_glue::<T>,
+            op_tcall: op_tcall_glue::<T>,
             op_convert: op_convert_glue::<T>,
             op_fmt: op_fmt_glue::<T>,
             op_bool: to_bool_glue::<T>,
@@ -1974,6 +1996,25 @@ fn op_mcall_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     }
 }
 
+fn op_tcall_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
+    this: ErasedRecv<'v, 'a>,
+    strand: &'a mut Strand<'v, 's>,
+    method: Sym<'v, 'a>,
+    args: Args<'v, 'a>,
+    out: Slot<'v, 'a>,
+    _: &'a &'v (),
+) -> Pinned<'v, 's, 'a, ()> {
+    unsafe {
+        strand.pin_future_call(async move |strand| {
+            // SAFETY: the frame lives within the call, and `owning` copies the name out
+            let name = frame_method(method, strand.vm());
+            glue_frame!(owning T, this, strand, Some(Cow::Borrowed(name)), {
+                T::op_tcall(Recv::from_erased(this), strand, method, args, out).await
+            })
+        })
+    }
+}
+
 fn op_convert_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     this: ErasedRecv<'v, 'a>,
     strand: &'a mut Strand<'v, 's>,
@@ -2488,6 +2529,14 @@ pub(crate) trait Dispatch<'v, 'a> {
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()>;
 
+    async fn op_tcall<'s>(
+        &self,
+        strand: &'a mut Strand<'v, 's>,
+        method: Sym<'v, 'a>,
+        args: Args<'v, 'a>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()>;
+
     fn op_fill<'s>(
         &self,
         strand: &'a mut Strand<'v, 's>,
@@ -2827,6 +2876,16 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         out: Slot<'v, 'a>,
     ) -> impl Future<Output = Result<'v, 's, ()>> {
         unsafe { invoke!(self, op_mcall, strand, method, args, out) }
+    }
+
+    fn op_tcall<'s>(
+        &self,
+        strand: &'a mut Strand<'v, 's>,
+        method: Sym<'v, 'a>,
+        args: Args<'v, 'a>,
+        out: Slot<'v, 'a>,
+    ) -> impl Future<Output = Result<'v, 's, ()>> {
+        unsafe { invoke!(self, op_tcall, strand, method, args, out) }
     }
 
     fn op_fill<'s>(
@@ -3276,16 +3335,14 @@ pub(crate) fn abstract_call<'v, 's>(strand: &mut Strand<'v, 's>, name: &str) -> 
     Error::type_error(strand, format!("{name} is abstract"))
 }
 
-/// Dispatch a method called unbound on the type object `ty`, which takes the instance
-/// as its first argument.
+/// Run `method` as the concrete type `ty`'s own instance implementation on the
+/// instance `args` begins with, for [`Protocol::op_tcall`].
 ///
 /// The instance is type-tested here, under the type object's frame, so a wrong or
-/// missing instance is blamed on the type. An instance of a concrete type then runs
+/// missing instance is blamed on the type. An instance of the type itself then runs
 /// its own impl of `method`, and the native slot of a Do subclass instance runs it
-/// with the instance as delegator. An abstract type runs its own impl of `method` on
-/// the instance, which it receives as the delegator, as a supertype call does:
-/// `Value.(hash) x` is `Value`'s default hash of `x`, whatever `x`'s own.
-pub(crate) async fn type_mcall_fallback<'v, 's>(
+/// with the instance as delegator.
+pub(crate) async fn concrete_tcall<'v, 's>(
     strand: &mut Strand<'v, 's>,
     ty: &Value<'v>,
     method: Sym<'v, '_>,
@@ -3297,17 +3354,6 @@ pub(crate) async fn type_mcall_fallback<'v, 's>(
     strand
         .pin_future_call(async |strand| {
             unpack!(strand, args => this, ...trailing);
-            if ty
-                .op_inspect(strand)
-                .is_some_and(|inspect| inspect.is_abstract)
-            {
-                if !this.is_instance_of(strand, ty) {
-                    return Err(Error::type_error(strand, "invalid type for unbound method"));
-                }
-                return Delegated::new(ty, &this)
-                    .op_mcall(strand, method, trailing, out)
-                    .await;
-            }
             if let Some(inst) = this.downcast_ref(strand.builtin_types().class_instance) {
                 let receiver = get_native_slot(inst, ty)
                     .ok_or_else(|| Error::type_error(strand, "not a native object subclass"))?;
@@ -3325,6 +3371,40 @@ pub(crate) async fn type_mcall_fallback<'v, 's>(
             this.op_mcall(strand, method, trailing, out).await
         })
         .await
+}
+
+/// Run `method` as the abstract type `this`'s own instance implementation on the
+/// instance `args` begins with, for a [`Protocol::op_tcall`] that has answered its
+/// named methods itself: `(init)` accepts the instance and does nothing, so a
+/// subclass can chain to it, and a special method runs `T`'s own operation with the
+/// instance as delegator, as an inherited one does: `impl(Value).(hash) x` is
+/// `Value`'s default hash of `x`, whatever `x`'s own. Any other symbol is a missing
+/// member.
+pub(crate) async fn abstract_tcall<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
+    strand: &mut Strand<'v, 's>,
+    this: Recv<'v, 'a, T>,
+    method: Sym<'v, 'a>,
+    args: Args<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    if method.tag() == sym::INIT_METHOD {
+        return abstract_init(strand, &this, args);
+    }
+    if !is_special_mcall(method.tag()) {
+        return Err(Error::field(strand, method));
+    }
+    unpack!(strand, args => instance, ...trailing);
+    if !instance.is_instance_of(strand, &this) {
+        return Err(Error::type_error(strand, "invalid type for unbound method"));
+    }
+    special_mcall_direct(
+        this.with_delegator(&instance),
+        strand,
+        method,
+        trailing,
+        out,
+    )
+    .await
 }
 
 /// The members every value has, which `Value` advertises. Any value can be
@@ -3373,10 +3453,8 @@ pub(crate) fn instance_mcall_fallback<'v, 'a, 's>(
 }
 
 /// Handle a special method called by name on `this`, for an impl that turns
-/// [`Protocol::SPECIAL_MCALL`] off. A type object called directly takes the instance as
-/// its first argument, as for [`type_mcall_fallback`]; anything else, including a type
-/// object reached through a delegator, runs `T`'s own operation. Any other symbol is a
-/// missing field.
+/// [`Protocol::SPECIAL_MCALL`] off: `T`'s own operation. Any other symbol is a missing
+/// field.
 pub(crate) async fn recv_special_mcall<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     strand: &mut Strand<'v, 's>,
     this: Recv<'v, 'a, T>,
@@ -3387,15 +3465,26 @@ pub(crate) async fn recv_special_mcall<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     if !is_special_mcall(method.tag()) {
         return Err(Error::field(strand, method));
     }
-    match this.delegator() {
-        None if T::TYPE_OBJECT => {
-            with_slots!(strand, |mut receiver| {
-                strand.store(Slot::reborrow(&mut receiver), &this);
-                type_mcall_fallback(strand, &receiver, method, args, out).await
-            })
-        }
-        _ => special_mcall_direct(this, strand, method, args, out).await,
+    special_mcall_direct(this, strand, method, args, out).await
+}
+
+/// The default [`Protocol::op_mcall`], for an impl that answers some methods itself: a
+/// special method runs `T`'s own operation, and any other is read with
+/// [`Protocol::op_get`] and called.
+pub(crate) async fn recv_mcall<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
+    strand: &'a mut Strand<'v, 's>,
+    this: Recv<'v, 'a, T>,
+    method: Sym<'v, 'a>,
+    args: Args<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    if is_special_mcall(method.tag()) {
+        return recv_special_mcall(strand, this, method, args, out).await;
     }
+    with_slots!(strand, |mut func| {
+        T::op_get(this, strand, method, Slot::reborrow(&mut func))?;
+        func.op_call(strand, args, out).await
+    })
 }
 
 /// Whether `this` displays as a type: a type object reached directly, or through a

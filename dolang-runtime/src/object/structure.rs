@@ -24,8 +24,8 @@ use super::{
     BoundMethod,
     pack::{self, ArgItem},
     protocol::{
-        GcObj, Inspect, Protocol, Recv, Spread, SpreadContext, instance_get_fallback,
-        type_mcall_fallback,
+        GcObj, Inspect, Protocol, Recv, Spread, SpreadContext, concrete_tcall,
+        instance_get_fallback, recv_mcall,
     },
     sym::SymObj,
 };
@@ -409,25 +409,13 @@ impl<'v> Protocol<'v> for Class {
     }
 
     async fn op_mcall<'a, 's>(
-        _this: Recv<'v, 'a, Self>,
+        this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
         args: Args<'v, 'a>,
         mut out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
         match method.tag() {
-            sym::INIT_METHOD => {
-                unpack!(strand, args => self_val, items);
-                with_slots!(strand, |mut native| {
-                    call!(strand, &strand.singletons().structure, items, &mut native)?;
-                    self_val.op_fill(
-                        strand,
-                        &strand.singletons().structure,
-                        Slot::reborrow(&mut native),
-                    )?;
-                    Ok(())
-                })
-            }
             sym::GET => {
                 let default = Sym::well_known(sym::DEFAULT);
                 let else_key = Sym::well_known(sym::ELSE);
@@ -466,9 +454,33 @@ impl<'v> Protocol<'v> for Class {
                 strand.store(out, found);
                 Ok(())
             }
+            _ => recv_mcall(strand, this, method, args, out).await,
+        }
+    }
+
+    async fn op_tcall<'a, 's>(
+        _this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        method: Sym<'v, 'a>,
+        args: Args<'v, 'a>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        match method.tag() {
+            sym::INIT_METHOD => {
+                unpack!(strand, args => self_val, items);
+                with_slots!(strand, |mut native| {
+                    call!(strand, &strand.singletons().structure, items, &mut native)?;
+                    self_val.op_fill(
+                        strand,
+                        &strand.singletons().structure,
+                        Slot::reborrow(&mut native),
+                    )?;
+                    Ok(())
+                })
+            }
             _ => {
                 let vm = strand.vm();
-                type_mcall_fallback(strand, &vm.singletons().structure, method, args, out).await
+                concrete_tcall(strand, &vm.singletons().structure, method, args, out).await
             }
         }
     }
@@ -480,20 +492,7 @@ impl<'v> Protocol<'v> for Class {
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
         match field.tag() {
-            sym::INIT_METHOD
-            | sym::GET
-            | sym::CONTAINS
-            | sym::STR_METHOD
-            | sym::DBG_METHOD
-            | sym::FMT_METHOD
-            | sym::EQ_METHOD
-            | sym::LT_METHOD
-            | sym::HASH_METHOD
-            | sym::INDEX_METHOD
-            | sym::ASSIGN_METHOD
-            | sym::ITER_METHOD
-            | sym::UNPACK_METHOD
-            | sym::SPREAD_METHOD => {
+            sym::GET | sym::CONTAINS => {
                 BoundMethod::create(strand, &this, field, out);
                 Ok(())
             }

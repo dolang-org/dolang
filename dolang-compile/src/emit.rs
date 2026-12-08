@@ -184,6 +184,7 @@ impl<'a, 'b> FuncEmitter<'a, 'b> {
                 PopUpvars => BcInst::PopUpvars,
                 Call(id) => BcInst::Call(id.index()),
                 MethodCall(sym, sig) => BcInst::MethodCall(sym.index(), sig.index()),
+                TypeCall(sym, sig) => BcInst::TypeCall(sym.index(), sig.index()),
                 Builtin(idx, sig) => BcInst::Builtin(idx, sig.index()),
                 LoadConst(id) => BcInst::LoadConst(id.index()),
                 Close(id) => BcInst::Close(id.index()),
@@ -632,9 +633,9 @@ impl<'a> Emitter<'a> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::{io::Cursor, path::Path};
 
-    use dolang_bytecode::{file, span::Span};
+    use dolang_bytecode::{Inst, InstDecoder, file, span::Span};
 
     use crate::{Config, Mode};
 
@@ -657,6 +658,57 @@ mod tests {
                 (name, entry)
             })
             .collect()
+    }
+
+    /// Each function's instructions, from compiling `source`
+    fn instructions(source: &str) -> Vec<Vec<Inst>> {
+        let mut config = Config::new();
+        config.mode(Mode::Script);
+        let unit = config.unit(Path::new("t.dol"), source);
+        let mut bytes = Vec::new();
+        unit.emit(&mut bytes).unwrap();
+        let content = file::deserialize(&bytes).unwrap().into_inner();
+        let main = content.main(&bytes);
+        content
+            .index
+            .functab
+            .content
+            .iter()
+            .map(|entry| {
+                let code = Cursor::new(&main[entry.func.bytecode.clone()]);
+                InstDecoder::new(code).map(Result::unwrap).collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn prelude_impl_calls_are_type_calls() {
+        let source = "\
+class Base
+  pub def m self
+    1
+let b = Base()
+impl(Base).m(b)
+impl(Base).(str) $b
+let f = impl(Base).m
+def shadowed()
+  let impl = do |c| c
+  impl(Base).m(b)
+";
+        let funcs = instructions(source);
+        let count =
+            |insts: &[Inst], pred: fn(&Inst) -> bool| insts.iter().filter(|i| pred(i)).count();
+        let tcalls: usize = funcs
+            .iter()
+            .map(|insts| count(insts, |inst| matches!(inst, Inst::TypeCall(..))))
+            .sum();
+        // The two direct calls, but not the read, nor the call through a local `impl`
+        assert_eq!(tcalls, 2);
+        let mcalls: usize = funcs
+            .iter()
+            .map(|insts| count(insts, |inst| matches!(inst, Inst::MethodCall(..))))
+            .sum();
+        assert_eq!(mcalls, 1);
     }
 
     #[test]

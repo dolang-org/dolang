@@ -4,10 +4,10 @@ import std:
 # Basic subclassing of Str
 class MyStr: Str
   def (init) self value
-    Str.(init) $self $value
+    impl(Str).(init) $self $value
 
   def (dbg) self
-    "<MyStr $(Str.(dbg) self)>"
+    "<MyStr $(impl(Str).(dbg) self)>"
 
 let x = MyStr "hello"
 let y = MyStr "world"

@@ -53,10 +53,10 @@ assert_eq (wget :missing:) "fallback"
 let wset = w.(set)
 wset :x: 6
 assert_eq $w.x 6
-let class_wget = WithPub.(get)
+let class_wget = impl(WithPub).(get)
 assert_eq (class_wget w :x:) 6
 assert_eq (class_wget w :missing:) "fallback"
-let class_wset = WithPub.(set)
+let class_wset = impl(WithPub).(set)
 class_wset $w :x: 7
 assert_eq $w.x 7
 
@@ -87,10 +87,10 @@ class Parent
 
 class Child: Parent
   pub def write_parent self value
-    Parent.(set) $self :value: $value
+    impl(Parent).(set) $self :value: $value
 
   pub def read_parent self
-    (Parent.(get) self :value:)
+    (impl(Parent).(get) self :value:)
 
 let c = Child()
 c.write_parent 123
@@ -105,8 +105,8 @@ class Settings
   pub field version = 2
 
 let settings = Settings()
-assert_eq (Settings.(get) settings :value:) 1
-Settings.(set) $settings :value: 3
+assert_eq (impl(Settings).(get) settings :value:) 1
+impl(Settings).(set) $settings :value: 3
 assert_eq $settings.value 3
 assert_eq (type(Settings).(get) Settings :version:) 2
 type(Settings).(set) $Settings :version: 4
@@ -117,19 +117,19 @@ assert_eq (class_get Settings :version:) 4
 class_set $Settings :version: 5
 assert_eq $Settings.version 5
 
-assert_throws $std.MissingPosError do Settings.(get) :version:
-assert_throws $std.MissingPosError do Settings.(set) :version: 6
-assert_throws $std.TypeError do Settings.(get) 1 :value:
+assert_throws $std.MissingPosError do impl(Settings).(get) :version:
+assert_throws $std.MissingPosError do impl(Settings).(set) :version: 6
+assert_throws $std.TypeError do impl(Settings).(get) 1 :value:
 assert_throws $std.TypeError do type(Settings).(get) 1 :version:
 
 # Native type accessors follow the same convention.
 let array = [1, 2]
-assert_eq (Array.(get) array :len:) 2
-let native_get = Array.(get)
+assert_eq (impl(Array).(get) array :len:) 2
+let native_get = impl(Array).(get)
 assert_eq (native_get array :len:) 2
-assert_throws $std.RuntimeError do Array.(get) :len:
-assert_throws $std.RuntimeError do Array.(set) :len: 6
-assert_throws $std.TypeError do Array.(get) 1 :len:
+assert_throws $std.RuntimeError do impl(Array).(get) :len:
+assert_throws $std.RuntimeError do impl(Array).(set) :len: 6
+assert_throws $std.TypeError do impl(Array).(get) 1 :len:
 
 class DerivedSettings: Settings
 assert_eq (type(Settings).(get) DerivedSettings :version:) 2

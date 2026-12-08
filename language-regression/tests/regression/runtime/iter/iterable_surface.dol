@@ -88,7 +88,7 @@ class MyIterable: Iterable
   pub field items = nil
 
   def (init) self items
-    Iterable.(init) $self
+    impl(Iterable).(init) $self
     self.items = items
 
   def (iter) self
@@ -106,7 +106,7 @@ class MySinkable: Sinkable
   pub field dest = nil
 
   def (init) self dest
-    Sinkable.(init) $self
+    impl(Sinkable).(init) $self
     self.dest = dest
 
   def (sink) self
@@ -126,6 +126,6 @@ assert_eq {...pairs.kv()} {...pairs.iter().kv()}
 assert_eq {...((:a:, 1), (:b:, 2)).kv()} {a: 1, b: 2}
 let keyed = pairs.kv
 assert_eq {...keyed()} {a: 1, b: 2}
-assert_eq {...Iterable.kv(pairs)} {a: 1, b: 2}
+assert_eq {...impl(Iterable).kv(pairs)} {a: 1, b: 2}
 let custom = MyIterable $pairs
 assert_eq {...custom.kv()} {a: 1, b: 2}

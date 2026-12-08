@@ -13,7 +13,7 @@ class Counter: Iter
   pub field stop = 0
 
   def (init) self start stop
-    Iter.(init) $self
+    impl(Iter).(init) $self
     self.current = start
     self.stop = stop
 

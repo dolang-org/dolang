@@ -24,7 +24,7 @@ use crate::{
 
 use super::{
     BoundMethod, iter,
-    protocol::{Inspect, Protocol, Recv, type_mcall_fallback},
+    protocol::{Inspect, Protocol, Recv, concrete_tcall},
     range,
 };
 
@@ -1037,47 +1037,10 @@ impl<'v> Protocol<'v> for Type {
         field: Sym<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        match field.tag() {
-            sym::INIT_METHOD
-            | sym::STR_METHOD
-            | sym::DBG_METHOD
-            | sym::FMT_METHOD
-            | sym::EQ_METHOD
-            | sym::LT_METHOD
-            | sym::BOOL_METHOD
-            | sym::HASH_METHOD
-            | sym::LEN
-            | sym::SCALARS
-            | sym::SCALAR_BOUNDS
-            | sym::GRAPHEME_BOUNDS
-            | sym::SCALAR
-            | sym::GRAPHEMES
-            | sym::STARTS_WITH
-            | sym::WITHOUT_PREFIX
-            | sym::ENDS_WITH
-            | sym::WITHOUT_SUFFIX
-            | sym::SPLIT
-            | sym::RSPLIT
-            | sym::JOIN
-            | sym::CHOMP
-            | sym::TRIM
-            | sym::TRIM_START
-            | sym::TRIM_END
-            | sym::UPPER
-            | sym::LOWER
-            | sym::REPLACE
-            | sym::REPEAT
-            | sym::FIND
-            | sym::RFIND
-            | sym::CONTAINS => {
-                BoundMethod::create(strand, &this, field, out);
-                Ok(())
-            }
-            _ => instance_get_fallback(strand, &this, field, out),
-        }
+        instance_get_fallback(strand, &this, field, out)
     }
 
-    async fn op_mcall<'a, 's>(
+    async fn op_tcall<'a, 's>(
         _this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
@@ -1104,7 +1067,7 @@ impl<'v> Protocol<'v> for Type {
             }
             _ => {
                 let vm = strand.vm();
-                type_mcall_fallback(strand, &vm.singletons().str, method, args, out).await
+                concrete_tcall(strand, &vm.singletons().str, method, args, out).await
             }
         }
     }

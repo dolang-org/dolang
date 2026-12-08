@@ -28,12 +28,12 @@ def check value
 # naming its type, a string form that is its debug form, a source form that is
 # its string form, and identity
 def check_value_defaults value
-  assert_eq (Value.(dbg) value) "<$(type value)>"
-  assert_eq (Value.(str) value) (dbg value)
-  assert_eq (Value.(verbatim) value) (str value)
-  assert_eq (Value.(hash) value) (Value.(hash) value)
-  assert (Value.(eq) value value)
-  assert_eq (Value.(ne) value value) false
+  assert_eq (impl(Value).(dbg) value) "<$(type value)>"
+  assert_eq (impl(Value).(str) value) (dbg value)
+  assert_eq (impl(Value).(verbatim) value) (str value)
+  assert_eq (impl(Value).(hash) value) (impl(Value).(hash) value)
+  assert (impl(Value).(eq) value value)
+  assert_eq (impl(Value).(ne) value value) false
 
 class Plain
 class Explicit: Value
@@ -41,7 +41,7 @@ class Derived: Plain
 class Callable: Func
 class Native: Array
   def (init) self
-    Array.(init) $self []
+    impl(Array).(init) $self []
 
 let plain = Plain()
 let explicit = Explicit()
@@ -62,26 +62,26 @@ for value = values
 
 # A class without its own special methods inherits `Value`'s
 assert (plain != Plain())
-assert_eq (Plain.(str) plain) "<Plain>"
-let unbound = Plain.(str)
+assert_eq (impl(Plain).(str) plain) "<Plain>"
+let unbound = impl(Plain).(str)
 assert_eq (unbound plain) "<Plain>"
-assert_eq (Plain.(eq) plain plain) true
+assert_eq (impl(Plain).(eq) plain plain) true
 let other_plain = Plain()
-assert_eq (Plain.(eq) plain other_plain) false
-assert_eq (Plain.(hash) plain) (Value.(hash) plain)
-assert_eq (Plain.(dbg) plain) "<Plain>"
-assert_eq (Plain.(verbatim) plain) "<Plain>"
-assert_eq (Array.(verbatim)([1])) (verbatim([1]))
-assert_eq (Int.(verbatim) 1) "1"
-assert_eq (Bool.(eq) true false) false
+assert_eq (impl(Plain).(eq) plain other_plain) false
+assert_eq (impl(Plain).(hash) plain) (impl(Value).(hash) plain)
+assert_eq (impl(Plain).(dbg) plain) "<Plain>"
+assert_eq (impl(Plain).(verbatim) plain) "<Plain>"
+assert_eq (impl(Array).(verbatim)([1])) (verbatim([1]))
+assert_eq (impl(Int).(verbatim) 1) "1"
+assert_eq (impl(Bool).(eq) true false) false
 let function = do 1
-assert_eq (Func.(hash) function) (hash function)
+assert_eq (impl(Func).(hash) function) (hash function)
 
 # Type objects are values too, and `Value`'s defaults ignore their names
 for value = [Value, Type, Int, Bool, Func, Array, Plain, type(Plain)]
   check_value_defaults $value
-assert_eq (Value.(dbg) Int) "<std.Type>"
-assert_eq (Value.(str) Int) "<type std.Int>"
+assert_eq (impl(Value).(dbg) Int) "<std.Type>"
+assert_eq (impl(Value).(str) Int) "<type std.Int>"
 
 # Overrides still receive self, including inherited and extracted methods.
 class Custom
@@ -107,18 +107,18 @@ assert_eq $custom.(hash)() 42
 assert_eq $custom.(eq)(Custom()) true
 let saved = custom.(hash)
 assert_eq (saved()) 42
-assert_eq (Custom.(hash) custom) 42
-assert_eq (CustomChild.(str) custom) "custom"
-assert_eq (Value.(dbg) custom) "<CustomChild>"
-assert_eq (Value.(str) custom) "debug"
-assert_eq (Value.(verbatim) custom) "custom"
+assert_eq (impl(Custom).(hash) custom) 42
+assert_eq (impl(CustomChild).(str) custom) "custom"
+assert_eq (impl(Value).(dbg) custom) "<CustomChild>"
+assert_eq (impl(Value).(str) custom) "debug"
+assert_eq (impl(Value).(verbatim) custom) "custom"
 let other_custom = Custom()
-assert_eq (Value.(eq) custom other_custom) false
+assert_eq (impl(Value).(eq) custom other_custom) false
 
 class NativeChild: Native
 let native_child = NativeChild()
 check $native_child
-assert_eq (Native.(str) native_child) (str native_child)
+assert_eq (impl(Native).(str) native_child) (str native_child)
 
 # A subclass of a concrete type inherits the type's own universal members, not
 # `Value`'s, so equal items compare equal
@@ -127,22 +127,26 @@ let items = Items([1])
 let twin = Items([1])
 check $items
 assert_eq $items.(ne)(twin) false
-assert_eq (Items.(ne) items twin) false
+assert_eq (impl(Items).(ne) items twin) false
 assert_eq $items.(verbatim)() "[1]"
 
 # Concrete type calls keep their receiver validation.
-assert_throws $std.TypeError do Int.(str) "text"
-assert_throws $std.TypeError do Plain.(str) 1
-assert_throws $std.MissingPosError do Value.(eq) 1
-assert_throws $std.MissingPosError do Value.(str)()
+assert_throws $std.TypeError do impl(Int).(str) "text"
+assert_throws $std.TypeError do impl(Plain).(str) 1
+assert_throws $std.MissingPosError do impl(Value).(eq) 1
+assert_throws $std.MissingPosError do impl(Value).(str)()
 
-let universal_str = Value.(str)
+let universal_str = impl(Value).(str)
 assert_eq (universal_str nil) "nil"
 assert_eq (universal_str plain) "<Plain>"
 assert_eq (universal_str function) (dbg function)
-let type_get = Type.(get)
+# A class object's special member is its metatype's, bound to it
+let type_get = impl(Type).(get)
 let class_str = type_get $Plain (sym "(str)")
-assert_eq (class_str plain) (str plain)
+assert_eq (class_str()) (str Plain)
+let plain_get = impl(Plain).(get)
+let instance_str = plain_get $plain (sym "(str)")
+assert_eq (instance_str()) (str plain)
 
 # Explicit type calls select that type's implementation, including super calls.
 class BaseText
@@ -150,12 +154,12 @@ class BaseText
     "base"
 class ChildText: BaseText
   pub def (str) self
-    "$(BaseText.(str) self) child"
+    "$(impl(BaseText).(str) self) child"
 let child_text = ChildText()
 check $child_text
 assert_eq $child_text.(str)() "base child"
-assert_eq (BaseText.(str) child_text) "base"
-let base_str = BaseText.(str)
+assert_eq (impl(BaseText).(str) child_text) "base"
+let base_str = impl(BaseText).(str)
 assert_eq (base_str child_text) "base"
 
 # Metaclass defaults also come from their inspected inventory.
@@ -183,8 +187,8 @@ assert_eq (Wide().(str)("x")) "wide x"
 # Unbound `Value.(eq)` and `Value.(ne)` test for the same value, skipping the
 # operands' own comparisons.
 def same a b
-  let result = Value.(eq) $a $b
-  assert_eq (Value.(ne) a b) (!result)
+  let result = impl(Value).(eq) $a $b
+  assert_eq (impl(Value).(ne) a b) (!result)
   result
 
 let one = [1]
@@ -211,12 +215,12 @@ assert (!same(left, right))
 # An override can delegate to identity without re-entering itself.
 class Identity
   pub def (eq) self other
-    Value.(eq) $self $other
+    impl(Value).(eq) $self $other
 let identity = Identity()
 assert (identity == identity)
 assert (identity != Identity())
 
-let saved_eq = Value.(eq)
+let saved_eq = impl(Value).(eq)
 assert (saved_eq one one)
 assert (!saved_eq(one, [1]))
-assert_throws $std.MissingPosError do Value.(ne) 1
+assert_throws $std.MissingPosError do impl(Value).(ne) 1

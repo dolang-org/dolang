@@ -20,7 +20,7 @@ use crate::{
 
 use super::{
     BoundMethod, iter,
-    protocol::{Inspect, Protocol, Recv, type_mcall_fallback},
+    protocol::{Inspect, Protocol, Recv, concrete_tcall, recv_mcall},
     range,
 };
 
@@ -869,6 +869,34 @@ impl<'v> Protocol<'v> for Class {
     }
 
     async fn op_mcall<'a, 's>(
+        this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        method: Sym<'v, 'a>,
+        args: Args<'v, 'a>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        match method.tag() {
+            sym::PACK => {
+                unpack!(strand, args => obj);
+                with_slots!(strand, |mut iter, mut value| {
+                    let mut acc = Vec::new();
+                    obj.iter(strand, &mut iter).await?;
+                    while iter.next(strand, &mut value).await? {
+                        let value = value
+                            .to_i64(strand)
+                            .map_err(|_| Error::type_error(strand, "non-integer element"))?;
+                        let value: u8 = value.try_into().map_err(|_| Error::overflow(strand))?;
+                        acc.push(value);
+                    }
+                    strand.store(out, acc.as_slice());
+                    Ok(())
+                })
+            }
+            _ => recv_mcall(strand, this, method, args, out).await,
+        }
+    }
+
+    async fn op_tcall<'a, 's>(
         _this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
@@ -890,23 +918,10 @@ impl<'v> Protocol<'v> for Class {
                     )
                 })
             }
-            sym::PACK => {
-                unpack!(strand, args => obj);
-                with_slots!(strand, |mut iter, mut value| {
-                    let mut acc = Vec::new();
-                    obj.iter(strand, &mut iter).await?;
-                    while iter.next(strand, &mut value).await? {
-                        let value = value
-                            .to_i64(strand)
-                            .map_err(|_| Error::type_error(strand, "non-integer element"))?;
-                        let value: u8 = value.try_into().map_err(|_| Error::overflow(strand))?;
-                        acc.push(value);
-                    }
-                    strand.store(out, acc.as_slice());
-                    Ok(())
-                })
+            _ => {
+                let vm = strand.vm();
+                concrete_tcall(strand, &vm.singletons().bin, method, args, out).await
             }
-            _ => type_mcall_fallback(strand, &strand.singletons().bin, method, args, out).await,
         }
     }
 
@@ -917,34 +932,7 @@ impl<'v> Protocol<'v> for Class {
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
         match field.tag() {
-            sym::INIT_METHOD
-            | sym::PACK
-            | sym::UNPACK
-            | sym::STR_METHOD
-            | sym::DBG_METHOD
-            | sym::FMT_METHOD
-            | sym::EQ_METHOD
-            | sym::LT_METHOD
-            | sym::BOOL_METHOD
-            | sym::HASH_METHOD
-            | sym::LEN
-            | sym::STARTS_WITH
-            | sym::WITHOUT_PREFIX
-            | sym::ENDS_WITH
-            | sym::WITHOUT_SUFFIX
-            | sym::SPLIT
-            | sym::RSPLIT
-            | sym::JOIN
-            | sym::CHOMP
-            | sym::TRIM
-            | sym::TRIM_START
-            | sym::TRIM_END
-            | sym::CONTAINS
-            | sym::FIND
-            | sym::RFIND
-            | sym::REPLACE
-            | sym::REPEAT
-            | sym::UNPACK => {
+            sym::PACK => {
                 BoundMethod::create(strand, &this, field, out);
                 Ok(())
             }

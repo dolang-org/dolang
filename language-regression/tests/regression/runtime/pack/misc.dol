@@ -23,7 +23,7 @@ assert_eq (rec.get :b:) "second"
 assert_eq (rec.get :z: default: 42) 42
 assert_eq (rec.get :z: else: do 43) 43
 assert_eq (rec.get "a") nil
-assert_eq (Pack.get rec :b:) "second"
+assert_eq (impl(Pack).get rec :b:) "second"
 
 # Indexing takes a position or a symbol
 assert_eq $rec[1] 2
@@ -52,7 +52,7 @@ assert_throws $std.FieldError do Pack.pop
 
 class MyRecord: Pack
   def (init) self source
-    Pack.(init) $self $source
+    impl(Pack).(init) $self $source
 
 let custom = MyRecord {name: "Alice", age: 30}
 assert_eq $custom[:name:] "Alice"

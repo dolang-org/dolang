@@ -429,7 +429,7 @@ impl<'a, C: Context> FuncVerifier<'a, C> {
                     InstError::PackIndexOutOfBounds,
                 ))?,
                 // Symbol, call signature must be valid
-                MethodCall(sym, sig) => {
+                MethodCall(sym, sig) | TypeCall(sym, sig) => {
                     if !self.ctx.symbol_valid(sym) {
                         return Err(FuncError::inst(
                             bytecode,
@@ -728,7 +728,7 @@ impl<'a, C: Context> FuncVerifier<'a, C> {
                 block.pop()?;
                 block.locals[*index] = LocalState::Value
             }
-            Call(index) | MethodCall(_, index) => {
+            Call(index) | MethodCall(_, index) | TypeCall(_, index) => {
                 let arity = self.ctx.pack(*index).unwrap().count();
                 for _ in 0..arity {
                     block.pop()?;

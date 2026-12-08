@@ -24,7 +24,7 @@ use super::{
     BoundMethod, index,
     io::{provide_bridge, recv_get, recv_mcall},
     iter,
-    protocol::{GcObj, Inspect, Protocol, Recv, instance_get_fallback, type_mcall_fallback},
+    protocol::{GcObj, Inspect, Protocol, Recv, concrete_tcall, instance_get_fallback},
     range,
 };
 
@@ -734,7 +734,7 @@ impl<'v> Protocol<'v> for Class {
         })
     }
 
-    async fn op_mcall<'a, 's>(
+    async fn op_tcall<'a, 's>(
         _this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
@@ -755,7 +755,7 @@ impl<'v> Protocol<'v> for Class {
                 self_val.op_fill(strand, &strand.singletons().binbuf, out)?;
                 Ok(())
             }
-            _ => type_mcall_fallback(strand, &strand.singletons().binbuf, method, args, out).await,
+            _ => concrete_tcall(strand, &strand.singletons().binbuf, method, args, out).await,
         }
     }
 
@@ -765,37 +765,7 @@ impl<'v> Protocol<'v> for Class {
         field: Sym<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        match field.tag() {
-            sym::INIT_METHOD
-            | sym::STR_METHOD
-            | sym::DBG_METHOD
-            | sym::FMT_METHOD
-            | sym::EQ_METHOD
-            | sym::LT_METHOD
-            | sym::BOOL_METHOD
-            | sym::HASH_METHOD
-            | sym::LEN
-            | sym::APPEND
-            | sym::PUSH
-            | sym::EXTEND
-            | sym::INSERT
-            | sym::REMOVE
-            | sym::TRUNCATE
-            | sym::CLEAR
-            | sym::FREEZE
-            | sym::STARTS_WITH
-            | sym::ENDS_WITH
-            | sym::CONTAINS
-            | sym::DRAIN
-            | sym::FREEZE_STR
-            | sym::WRITE
-            | sym::WRITE_SOME
-            | sym::FLUSH => {
-                BoundMethod::create(strand, &this, field, out);
-                Ok(())
-            }
-            _ => instance_get_fallback(strand, &this, field, out),
-        }
+        instance_get_fallback(strand, &this, field, out)
     }
 }
 

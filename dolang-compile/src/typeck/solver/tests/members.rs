@@ -375,7 +375,7 @@ fn private_members_are_their_class_own() {
 
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
-fn class_objects_have_class_and_static_members_and_unbound_methods() {
+fn class_objects_have_class_and_static_members_and_impl_unbound_methods() {
     let mut db = Database::new();
     let int = int(&mut db);
     let ty = nominal(&mut db, "Type", vec![binder(Variance::Covariant)], vec![]);
@@ -399,6 +399,7 @@ fn class_objects_have_class_and_static_members_and_unbound_methods() {
     let s = Solver::new(&db, &gas);
     let object = |class| s.closed(apply(&db, ty, &[class]));
     let meta = |class| s.closed(db.meta(class, vec![]));
+    let implemented = |class| s.closed(db.implemented(class, vec![]));
     assert_eq!(
         found(s.member(object(sub), key(&db, "count"))).scope,
         Scope::Class
@@ -418,10 +419,15 @@ fn class_objects_have_class_and_static_members_and_unbound_methods() {
         Scope::Static
     );
     assert!(missing(s.private_member(object(base), base_id, secret)));
-    // An instance method is reached unbound, but an instance field is not
-    let run = found(s.member(object(sub), key(&db, "run")));
-    assert!(matches!(run.kind, FoundKind::Method(_)));
+    // A class object reaches no instance member
+    assert!(missing(s.member(object(sub), key(&db, "run"))));
     assert!(missing(s.member(object(sub), key(&db, "size"))));
+    // `impl` reaches an instance method, unbound, and nothing else
+    let run = found(s.member(implemented(sub_id), key(&db, "run")));
+    assert!(matches!(run.kind, FoundKind::Method(_)));
+    assert!(!run.bound);
+    assert!(missing(s.member(implemented(sub_id), key(&db, "size"))));
+    assert!(missing(s.member(implemented(sub_id), key(&db, "count"))));
     // Instances don't see the type object's members
     assert!(missing(s.member(s.closed(sub), key(&db, "count"))));
 }
@@ -484,7 +490,15 @@ fn generic_class_objects_have_members_quantified_over_its_binders() {
         db.meta(decl, vec![Argument::Positional(star)])
     };
     let box_object = object(boxed);
-    let sub_object = object(sub);
+    // What `impl` gives for them
+    let implemented = |class_ty| {
+        let &Type::Decl(decl) = db.ty(class_ty) else {
+            unreachable!("a class")
+        };
+        db.implemented(decl, vec![Argument::Positional(star)])
+    };
+    let box_impl = implemented(boxed);
+    let sub_impl = implemented(sub);
     let gas = Gas::default();
     let mut s = Solver::new(&db, &gas);
     let signature = |s: &Solver<'_>, found: Found| {
@@ -499,22 +513,25 @@ fn generic_class_objects_have_members_quantified_over_its_binders() {
     };
     let generic = |binders, body| quantified(&db, binders, body);
 
-    // An instance method is reached unbound, quantified over the class's binders
-    let found_get = found(s.member(s.closed(box_object), key(&db, "get")));
+    // A class object reaches no instance method
+    assert!(missing(s.member(s.closed(box_object), key(&db, "get"))));
+    assert!(missing(s.member(s.closed(object(sub)), key(&db, "get"))));
+    // `impl` reaches it unbound, quantified over the class's binders
+    let found_get = found(s.member(s.closed(box_impl), key(&db, "get")));
     assert!(!found_get.bound);
     assert_eq!(
         signature(&s, found_get),
         generic(vec![class.clone()], function(&db, &[box_t], t))
     );
     // The method's own binders follow the class's
-    let found_map = found(s.member(s.closed(box_object), key(&db, "map")));
+    let found_map = found(s.member(s.closed(box_impl), key(&db, "map")));
     let expected = generic(
         vec![class.clone(), binder(Variance::Invariant)],
         function(&db, &[box_t, mapper], u),
     );
     assert_eq!(signature(&s, found_map.clone()), expected);
     // An inherited method has the class's arguments in terms of its binders
-    let inherited = found(s.member(s.closed(sub_object), key(&db, "get")));
+    let inherited = found(s.member(s.closed(sub_impl), key(&db, "get")));
     assert_eq!(
         signature(&s, inherited),
         generic(vec![class.clone()], function(&db, &[box_array_t], array_t))

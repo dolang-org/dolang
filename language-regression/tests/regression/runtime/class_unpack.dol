@@ -186,7 +186,7 @@ assert_eq $nested_count 16
 class NativeFields: Array
   pub field extra = 7
   def (init) self
-    Array.(init) $self [10, 20]
+    impl(Array).(init) $self [10, 20]
 class NativeChild: NativeFields
 let native_fields = NativeChild()
 let a b = native_fields

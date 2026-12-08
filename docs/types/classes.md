@@ -238,7 +238,7 @@ overridden, so they're accessed as private fields are.
 
 `(init)` must call each direct superclass's `(init)`, where the superclass has
 or inherits one, before `self` otherwise escapes or `(init)` returns. The call
-must name the superclass directly, as in `Animal.(init) $self`. This is
+must name the superclass directly, as in `impl(Animal).(init) $self`. This is
 considered a `self` escape for the purpose of field initialization, so fields
 directly declared by the class must be initialized first:
 
@@ -254,7 +254,7 @@ class Dog: Animal
 
   def (init) self name@Str breed@Str
     self.#breed = breed
-    Animal.(init) $self $name
+    impl(Animal).(init) $self $name
     echo "$(self.name) the $(self.#breed)"
 ```
 
@@ -286,3 +286,18 @@ A `Type[Shape]` may hold a subclass's object, so it neither constructs through
 name `Shape` does both, including when it's passed where a function is
 expected. A `Type[Shape]` can be called only through a `#[class]` `(call)`
 method. A class method's unannotated first parameter is `Type` of its class.
+
+[`impl`](std.impl) of a class's own object reaches its instance methods, each
+taking an instance first. A `Type[Shape]` may hold a subclass's object, whose
+methods needn't take every `Shape`, so `impl` rejects it:
+
+```
+class Square
+  pub def area _self -> Int
+    4
+
+let area @ ((Square) -> Int) = impl(Square).area
+
+def areas cls @ Type[Square]
+  impl(cls)   # error: `cls` may hold a subclass's object
+```

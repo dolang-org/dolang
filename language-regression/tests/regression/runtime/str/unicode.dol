@@ -70,4 +70,4 @@ for empty = ["".scalar_bounds(), "".grapheme_bounds()]
   assert_eq [...empty] []
 let bound_method = text.scalar_bounds
 assert_eq [...bound_method()] $scalar_bounds
-assert_eq [...Str.grapheme_bounds(text)] $grapheme_bounds
+assert_eq [...impl(Str).grapheme_bounds(text)] $grapheme_bounds

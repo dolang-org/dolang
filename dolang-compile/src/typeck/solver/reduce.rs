@@ -810,7 +810,16 @@ impl Solver<'_> {
             return Err(Residual::Unsupported("an erased argument").into());
         }
         match (a, b) {
-            (Head::Meta(a), Head::Meta(b)) => self.metatypes(a, b, obligation),
+            (Head::Meta(a), Head::Meta(b)) | (Head::Impl(a), Head::Impl(b)) => {
+                self.metatypes(a, b, obligation)
+            }
+            // Only `impl` of a class's object is its implementation
+            (_, Head::Impl(_)) => Err(Issue::Contradiction(Contradiction::Outside)),
+            (Head::Impl(_), _) => {
+                let widened = self.implementation_reach()?;
+                self.derive(obligation, widened, expected, Step::Metatype);
+                Ok(())
+            }
             (Head::Structural(view), Head::Meta(_)) => {
                 self.structural_below_class(view, expected, obligation)
             }

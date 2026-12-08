@@ -5,7 +5,7 @@ import std:
 # Basic subclassing of Int
 class MyInt: Int
   def (init) self value
-    Int.(init) $self $value
+    impl(Int).(init) $self $value
 
 let x = MyInt 21
 let y = MyInt 7
@@ -68,7 +68,7 @@ assert_eq (str (FmtValue x kind: :HEX:)) "15"
 # delegates to the native supertype.
 class NonReflexiveInt: Int
   def (init) self value
-    Int.(init) $self $value
+    impl(Int).(init) $self $value
 
   def (eq) _self _other
     false

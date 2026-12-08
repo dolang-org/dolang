@@ -14,7 +14,7 @@ assert_eq $s.host localhost
 s.port = 2222
 assert_eq $s.port 2222
 s.user = "root"
-assert_eq [...Iterable.iter(s)] [(:host:, "localhost"), (:port:, 2222), (:user:, "root")]
+assert_eq [...impl(Iterable).iter(s)] [(:host:, "localhost"), (:port:, 2222), (:user:, "root")]
 
 # No plain name is a method, so an absent name is a missing field
 assert_throws $FieldError str: "no such field: len" do s.len
@@ -37,7 +37,7 @@ assert_eq $p[:a:] 3
 p[0] = 9
 p[:a:] = 4
 p[:b:] = 5
-assert_eq [...Iterable.iter(p)] [(0, 9), (1, 2), (:a:, 4), (:b:, 5)]
+assert_eq [...impl(Iterable).iter(p)] [(0, 9), (1, 2), (:a:, 4), (:b:, 5)]
 assert_throws $IndexError do p[2]
 assert_throws $IndexError do p[:z:]
 assert_throws $IndexError do p[2] = 0
@@ -84,7 +84,7 @@ assert_eq (type s) $Struct
 
 class MyStruct: Struct
   def (init) self source
-    Struct.(init) $self $source
+    impl(Struct).(init) $self $source
 
 let custom = MyStruct {name: "Alice"}
 assert_eq $custom[:name:] Alice
@@ -96,7 +96,7 @@ assert (type custom MyStruct)
 custom.name = "Bob"
 assert_eq $custom.name Bob
 custom.age = 30
-assert_eq [...Iterable.iter(custom)] [(:name:, "Bob"), (:age:, 30)]
+assert_eq [...impl(Iterable).iter(custom)] [(:name:, "Bob"), (:age:, 30)]
 assert_throws $FieldError str: "no such field: missing" do custom.missing
 
 class Named: MyStruct
@@ -108,17 +108,17 @@ assert_eq $named.name Carol
 assert_eq $named.greeting() "hi Carol"
 named.name = "Dan"
 assert_eq $named[:name:] Dan
-assert_eq (Named.(get) named :name:) Dan
-Named.(set) $named :name: "Eve"
+assert_eq (impl(Named).(get) named :name:) Dan
+impl(Named).(set) $named :name: "Eve"
 assert_eq $named.name Eve
 
 # The first `(get)` or `(set)` in MRO order handles the access
 class Upper: MyStruct
   def (get) self key
-    Struct.(get)(self, key).upper()
+    impl(Struct).(get)(self, key).upper()
 
   def (set) self key value
-    Struct.(set) $self $key "set:$value"
+    impl(Struct).(set) $self $key "set:$value"
 
 class Lower: Upper
 

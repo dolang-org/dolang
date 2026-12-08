@@ -377,6 +377,21 @@ impl<'v> Value<'v> {
         }
     }
 
+    /// Call `method` as this type's own instance implementation on the instance `args`
+    /// begins with; see [`Protocol::op_tcall`](crate::object::protocol::Protocol::op_tcall)
+    pub(crate) async fn op_tcall<'a, 's>(
+        &self,
+        strand: &'a mut Strand<'v, 's>,
+        method: Sym<'v, 'a>,
+        args: Args<'v, 'a>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        match self.case() {
+            Case::Object(o) => o.op_tcall(strand, method, args, out).await,
+            Case::Prim(_) => Err(Error::type_error(strand, "not a type")),
+        }
+    }
+
     pub(crate) fn op_fill<'a, 's>(
         &self,
         strand: &'a mut Strand<'v, 's>,
@@ -2392,6 +2407,23 @@ impl<'v, 'a> Dispatch<'v, 'a> for Delegated<'v, 'a, &'a Value<'v>> {
                     .await
             }
             Case::Prim(_) => self.receiver.op_mcall(strand, method, args, out).await,
+        }
+    }
+
+    async fn op_tcall<'s>(
+        &self,
+        strand: &'a mut Strand<'v, 's>,
+        method: Sym<'v, 'a>,
+        args: Args<'v, 'a>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        match self.receiver.case() {
+            Case::Object(receiver) => {
+                Delegated::new(receiver, self.delegator)
+                    .op_tcall(strand, method, args, out)
+                    .await
+            }
+            Case::Prim(_) => self.receiver.op_tcall(strand, method, args, out).await,
         }
     }
 

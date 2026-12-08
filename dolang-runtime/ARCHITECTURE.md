@@ -222,12 +222,18 @@ the type's constructor) and supports subtype checks for exception catching,
 etc. `Instance<'v, 'a, T>` and `Type<'v, T>` are the safe handle types for
 instances and singletons respectively.
 
+A type object's own members are its type namespace, never its instance methods.
+`impl(T)` returns a proxy (`object/impl_proxy.rs`) whose method calls go to
+`Protocol::op_tcall` on `T`: the method runs as `T`'s implementation on the
+instance passed first, which must be one of `T`'s. The compiler emits `TypeCall`
+for `impl(T).m(...)` when `impl` is the prelude's, so the direct form creates no
+proxy.
+
 Calling `type` on a native singleton returns a metaclass proxy. Its methods are
-unbound and take the native type or a subtype's type object first. The proxy
-looks up only the type namespace, so it can reach a type method hidden by an
-instance method. Its `(get)` and `(set)` accessors likewise address type
-properties and dynamic type hooks. Equality and hashing identify the proxied
-singleton; the proxy's own type is `Type`.
+unbound and take the native type or a subtype's type object first. Its `(get)`
+and `(set)` accessors likewise address type properties and dynamic type hooks.
+Equality and hashing identify the proxied singleton; the proxy's own type is
+`Type`.
 
 Rust code can query a value for a Rust interface named by an `InterfaceTag`
 (`object/interface.rs`). `Value::query` passes a `Request` to the object's

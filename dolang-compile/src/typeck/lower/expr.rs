@@ -342,6 +342,11 @@ impl<'u> Scope<'_, '_, 'u> {
     }
 
     fn call(&mut self, callee: &'u ast::Expr, args: &'u [Arg]) -> ExprKind {
+        if let [Arg::Pos(class)] = args
+            && self.is_std(callee, "impl")
+        {
+            return ExprKind::Impl(Box::new(self.expr(&class.expr)));
+        }
         if let Some(import) = self.import_path(callee) {
             let callee = expr(import, self.locate(callee.span()));
             return ExprKind::Call {
@@ -385,10 +390,19 @@ impl<'u> Scope<'_, '_, 'u> {
     }
 
     /// The flag of the superclass whose `(init)` is called on `object`, when it's
-    /// named directly in an `(init)`
+    /// `impl(C)` naming the superclass directly in an `(init)`
     fn super_flag(&self, object: &ast::Expr) -> Option<VarId> {
         let init = self.ctx.init.as_ref()?;
-        let mut head = strip(object);
+        let ast::Expr::Call { arg0, args, .. } = strip(object) else {
+            return None;
+        };
+        let [Arg::Pos(class)] = &args[..] else {
+            return None;
+        };
+        if !self.is_std(arg0, "impl") {
+            return None;
+        }
+        let mut head = strip(&class.expr);
         while let ast::Expr::Get {
             object,
             field: GetVariant::Normal(_),
@@ -902,6 +916,11 @@ impl<'u> Scope<'_, '_, 'u> {
 
     /// Whether a callee is std's `type`
     fn is_type(&self, node: &ast::Expr) -> bool {
+        self.is_std(node, "type")
+    }
+
+    /// Whether a callee is std's item `name`
+    fn is_std(&self, node: &ast::Expr, name: &str) -> bool {
         let ast::Expr::Ident(ident) = strip(node) else {
             return false;
         };
@@ -909,9 +928,9 @@ impl<'u> Scope<'_, '_, 'u> {
             self.entry(ident.res),
             Some(Entry::Item {
                 module: "std",
-                item: "type",
+                item,
                 ..
-            })
+            }) if item == name
         )
     }
 

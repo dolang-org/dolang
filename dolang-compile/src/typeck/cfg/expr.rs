@@ -21,6 +21,9 @@ pub(crate) struct Expr {
 }
 
 pub(crate) enum ExprKind {
+    /// The prelude's `impl` called with a class's object, whose instance
+    /// methods it gives
+    Impl(Box<Expr>),
     /// A runtime class test; its branch assumptions carry the narrowing.
     TypeTest {
         value: Box<Expr>,
@@ -244,7 +247,9 @@ impl Expr {
                 receiver.walk(visit);
                 Item::walk_all(args, visit);
             }
-            ExprKind::TypeTest { value, .. } | ExprKind::Cast { value, .. } => value.walk(visit),
+            ExprKind::TypeTest { value, .. }
+            | ExprKind::Cast { value, .. }
+            | ExprKind::Impl(value) => value.walk(visit),
             ExprKind::Get { object, .. } => object.walk(visit),
             ExprKind::Index { object, index, .. } => {
                 object.walk(visit);
@@ -277,6 +282,7 @@ impl Expr {
         matches!(
             self.kind,
             ExprKind::TypeTest { .. }
+                | ExprKind::Impl(_)
                 | ExprKind::Call { .. }
                 | ExprKind::Invoke { .. }
                 | ExprKind::Get { .. }

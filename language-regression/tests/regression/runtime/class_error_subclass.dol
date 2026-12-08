@@ -15,7 +15,7 @@ class ParseError: ValueError
   pub field line = nil
 
   def (init) self line
-    ValueError.(init) $self "bad syntax on line $line"
+    impl(ValueError).(init) $self "bad syntax on line $line"
     self.line = line
 
 let parse = ParseError 12
@@ -30,7 +30,7 @@ class Quiet: ValueError
   pub field tag = nil
 
   def (init) self tag
-    ValueError.(init) $self "loud"
+    impl(ValueError).(init) $self "loud"
     self.tag = tag
 
   pub def (str) self
@@ -43,7 +43,7 @@ class GuestTimeout: TimedOutError
   pub field guest = nil
 
   def (init) self guest
-    TimedOutError.(init) $self
+    impl(TimedOutError).(init) $self
     self.guest = guest
 
 let timeout = GuestTimeout "builder"
@@ -83,7 +83,7 @@ assert_eq $unchained "native supertypes not initialized"
 # `AbortError` is sealed: it has no constructor to chain to.
 class SubAbort: AbortError
   def (init) self
-    AbortError.(init) $self "stop"
+    impl(AbortError).(init) $self "stop"
 
 let sealed = try
   SubAbort()
@@ -97,7 +97,7 @@ class DocError: DataError
   pub field line = nil
 
   def (init) self line
-    DataError.(init) $self "bad document at line $line"
+    impl(DataError).(init) $self "bad document at line $line"
     self.line = line
 
 let doc = DocError 3
@@ -110,8 +110,8 @@ assert (!(type doc ValueError))
 # decoded document.
 class MissingDocKey: DataError MissingKeyError
   def (init) self key
-    DataError.(init) $self "missing key: $key"
-    MissingKeyError.(init) $self $key
+    impl(DataError).(init) $self "missing key: $key"
+    impl(MissingKeyError).(init) $self $key
 
 let missing = MissingDocKey :name:
 assert (type missing DataError)
@@ -121,14 +121,14 @@ assert (type missing ShapeError)
 # The abstract shape types have no constructor to chain to.
 class SubShape: ShapeError
   def (init) self
-    ShapeError.(init) $self
+    impl(ShapeError).(init) $self
 
 assert_throws $TypeError str: "type error: cannot be subclassed" do SubShape()
 
 # `ShapelessError` is concrete, so it can be subclassed.
 class NoItems: ShapelessError
   def (init) self what
-    ShapelessError.(init) $self "nothing to unpack in $what"
+    impl(ShapelessError).(init) $self "nothing to unpack in $what"
 
 let no_items = NoItems widget
 assert_eq (str no_items) "shape error: nothing to unpack in widget"

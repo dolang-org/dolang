@@ -35,14 +35,14 @@ assert_eq (str $ FmtValue p kind: :HEX:) "HEX"
 # (fmt) is inherited like any other method.
 class Tagged: Field
   def (init) self name
-    Field.(init) $self $name
+    impl(Field).(init) $self $name
 
 assert_eq (str $ FmtValue (Tagged "x") width: 3) "x  "
 
 # ...and can be overridden.
 class Loud: Field
   def (init) self name
-    Field.(init) $self $name
+    impl(Field).(init) $self $name
 
   pub def (fmt) self spec
     spec.pad(self.name.upper())
@@ -61,7 +61,7 @@ assert_eq (str $ FmtValue (Plain()) precision: 2) "pl"
 # so the numeric options the default formatter rejects still work.
 class Money: Float
   def (init) self value
-    Float.(init) $self $value
+    impl(Float).(init) $self $value
 
 let m = Money 1.5
 assert_eq (str $ FmtValue m precision: 2 kind: :FIXED: sign: :PLUS:) "+1.50"
@@ -69,7 +69,7 @@ assert_eq (str $ FmtValue m width: 8 precision: 2 kind: :FIXED: fill: :ZERO:) "0
 
 class Tag: Str
   def (init) self value
-    Str.(init) $self $value
+    impl(Str).(init) $self $value
 
 assert_eq (str $ FmtValue (Tag "abc") width: 5) "abc  "
 assert_eq (str $ FmtValue (Tag "abcdef") precision: 3) "abc"
@@ -77,15 +77,15 @@ assert_eq (str $ FmtValue (Tag "abcdef") precision: 3) "abc"
 # The delegated implementation is reachable as an explicit qualified call.
 # A specification used this way must name a kind: there is no surrounding
 # conversion to supply one.
-assert_eq (Str.(fmt) (Tag "abcdef") (FmtSpec precision: 3 kind: :STR:)) "abc"
-assert_throws $std.RuntimeError do Str.(fmt) (Tag "abc") (FmtSpec())
+assert_eq (impl(Str).(fmt) (Tag "abcdef") (FmtSpec precision: 3 kind: :STR:)) "abc"
+assert_throws $std.RuntimeError do impl(Str).(fmt) (Tag "abc") (FmtSpec())
 
 # An overriding (fmt) wins over the native delegate.
 class Loud2: Str
   def (init) self value
-    Str.(init) $self $value
+    impl(Str).(init) $self $value
 
   pub def (fmt) self spec
-    spec.pad(Str.(str)(self).upper())
+    spec.pad(impl(Str).(str)(self).upper())
 
 assert_eq (str $ FmtValue (Loud2 "hi") width: 4) "HI  "

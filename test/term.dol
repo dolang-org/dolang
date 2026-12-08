@@ -23,7 +23,7 @@ class Recorder: term.Console
   pub field lines
 
   def (init) self
-    term.Console.(init) $self
+    impl(term.Console).(init) $self
     self.lines = []
 
   pub def write self *data
@@ -46,7 +46,7 @@ class Collect: term.Console
   pub field out
 
   def (init) self out
-    term.Console.(init) $self
+    impl(term.Console).(init) $self
     self.out = out
 
   pub def write self *data
@@ -90,7 +90,7 @@ class Fancy: term.Console
   pub field can_style = true
 
   def (init) self
-    term.Console.(init) $self
+    impl(term.Console).(init) $self
     self.lines = []
 
   pub def write self *data
@@ -111,7 +111,7 @@ class Crlf: term.Console
   pub field line_ending = "\r\n"
 
   def (init) self
-    term.Console.(init) $self
+    impl(term.Console).(init) $self
     self.lines = []
 
   pub def write self *data
@@ -129,7 +129,7 @@ class Shifty: term.Console
   pub field line_ending = "\n"
 
   def (init) self
-    term.Console.(init) $self
+    impl(term.Console).(init) $self
     self.lines = []
 
   pub def write self *data
@@ -143,7 +143,7 @@ class Bad: term.Console
   pub field line_ending = 42
 
   def (init) self
-    term.Console.(init) $self
+    impl(term.Console).(init) $self
 
 #[test]
 def console_geometry()
@@ -882,7 +882,7 @@ def reentrant_console_does_not_recurse()
         pub field seen
 
         def (init) self
-          term.Console.(init) $self
+          impl(term.Console).(init) $self
           self.seen = []
 
         pub def write self *data

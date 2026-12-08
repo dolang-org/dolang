@@ -2039,42 +2039,6 @@ impl Report for TrivialProtocol {
     }
 }
 
-/// An instance method that a class object reaches before a class or static
-/// member of the same name, leaving that member reachable only through
-/// `type(C)`
-struct Hidden {
-    span: Span,
-    /// The instance method, qualified by its class
-    method: String,
-    /// The member it hides, qualified by its class
-    member: String,
-    scope: Scope,
-    /// The class whose object hides it
-    class: String,
-}
-
-impl Report for Hidden {
-    fn severity(&self) -> Severity {
-        Severity::Warning
-    }
-
-    fn message(&self, w: &mut dyn Write) -> fmt::Result {
-        let scope = match self.scope {
-            Scope::Static => "static",
-            Scope::Class | Scope::Instance => "class",
-        };
-        write!(
-            w,
-            "instance method `{}` hides {scope} member `{}`, which is reachable only through `type({})`",
-            self.method, self.member, self.class
-        )
-    }
-
-    fn span(&self) -> Span {
-        self.span
-    }
-}
-
 /// A rest binding's `@...` pattern that names no pack
 struct PatternWithoutPack(Span);
 

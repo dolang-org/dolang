@@ -12,7 +12,7 @@ pub class Base
 
 pub class Sub: Base
   def (init) self
-    Base.(init) $self
+    impl(Base).(init) $self
 
 pub def caught[E] t @ Type[E] block @ (() -> Value) -> (E | nil)
   try

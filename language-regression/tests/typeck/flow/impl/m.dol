@@ -1,0 +1,74 @@
+# `impl(C)` gives `C`'s instance methods, unbound, for `C`'s own object. The
+# class object has only its class members.
+
+pub class Base
+  def (init) _self
+    nil
+
+  pub def describe _self -> Str
+    "base"
+
+  #[class]
+  pub def describe _cls -> Int
+    1
+
+pub class Derived: Base
+  def (init) self
+    impl(Base).(init) $self
+
+  pub def describe self -> Str
+    impl(Base).describe $self
+
+pub class Box[T]
+  pub field v @ T
+
+  def (init) self v @ T
+    self.v = v
+
+  pub def get self -> T
+    self.v
+
+pub def members d @ Derived b @ Box[Int]
+  let i = impl(Base)
+  let _ = i
+  #       ^: flow <impl m.Base>
+  let m = impl(Base).describe
+  let _ = m
+  #       ^: flow (m.Base) -> std.Str
+  let c = Base.describe()
+  let _ = c
+  #       ^: flow std.Int
+  let s = impl(Base).describe $d
+  let _ = s
+  #       ^: flow std.Str
+  let g = impl(Box).get $b
+  let _ = g
+  #       ^: flow std.Int
+  let h = impl(Box).get
+  let _ = h
+  #       ^: flow @[T1] (m.Box[T1]) -> T1
+  impl(Base).describe 1
+# error: expected `m.Base`, found `1`
+#   --> m.dol:LL:LL
+#    |
+# LL |   impl(Base).describe 1
+#    |                       ^
+
+# A `Type[Base]` may hold `Derived`'s object, whose methods needn't take every
+# `Base`
+pub def inexact cls @ Type[Base]
+  let _ = impl(cls)
+# error: `impl` needs a class's own object, but `std.Type[m.Base]` may hold a subclass's
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _ = impl(cls)
+#    |                ^^^
+
+# Only `impl` of a class's object is its implementation
+pub def unwritten i @ Impl
+  let _base @ Str = i.describe
+# error: `std.Impl` has no member `describe`
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _base @ Str = i.describe
+#    |                     ^^^^^^^^^^

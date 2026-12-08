@@ -627,7 +627,12 @@ ancestry and subtyping never see it. Instance members and type-object members
 are separate namespaces. An instance with no member of an ordinary name falls
 back to its class's `(get)` and `(set)` methods. A class object has type
 `Type[C]`: its members are `C`'s class members, its static members only on `C`
-itself, and then `C`'s instance methods, unbound. A private member is its
+itself, and then `Type`'s instance members. `impl` is designated: given `C`'s
+own object, it gives `C`'s implementation, `<impl C>`, which like a metatype is
+applied to the class's arguments, invariant in them, and never written. Its
+members are `C`'s instance methods, unbound, and it otherwise reaches the class
+`std.Impl`. A `Type[C]` has none, since it may hold a subclass's object, whose
+methods needn't take every `C`. A private member is its
 class's own, so private access names that class, and the receiver is walked to
 it.
 

@@ -46,6 +46,8 @@ pub(crate) enum InstInfo {
     Add,
     Call(sig::PackId),
     MethodCall(sym::Id, sig::PackId),
+    /// Call a method as a type's own instance implementation, as `impl(T).m x ...`
+    TypeCall(sym::Id, sig::PackId),
     Builtin(usize, sig::PackId),
     Div,
     Ediv,

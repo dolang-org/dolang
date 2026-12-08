@@ -1,0 +1,66 @@
+# `impl(C)` reaches `C`'s instance methods, unbound, running `C`'s
+# implementation whatever the instance's class overrides.
+
+class Base
+  pub def describe _self
+    "base"
+
+  #[class]
+  pub def describe _cls
+    "class"
+
+  pub def (str) _self
+    "Base!"
+
+  pub def only _self
+    1
+
+class Derived: Base
+  pub def describe self
+    "derived $(impl(Base).describe(self))"
+
+let d = Derived()
+assert_eq $d.describe() "derived base"
+assert_eq $Base.describe() class
+assert_eq $Derived.describe() class
+assert_eq (impl(Base).describe d) base
+assert_eq (impl(Derived).describe d) "derived base"
+
+# A special method through `impl` is the class's own, not the metatype's
+assert_eq (impl(Base).(str) d) "Base!"
+assert_eq (str Base) "Base"
+
+# A class object reaches no instance method
+assert_throws $std.FieldError do Base.only
+assert_throws $std.FieldError do Base.only(d)
+
+# The proxy is a value, and its methods are first-class
+let proxy = impl(Base)
+assert_eq (str proxy) "impl(Base)"
+assert (type proxy std.Impl)
+assert_eq (proxy.describe d) base
+let describe = impl(Base).describe
+assert_eq (describe d) base
+assert_eq [...[d, Base()].map(impl(Base).describe)] ["base", "base"]
+
+# A computed class
+let classes = [Base, Derived]
+assert_eq (impl(classes[1]).describe d) "derived base"
+
+# A native method rejects an instance of another type, and `impl` a non-type
+assert_throws $std.TypeError do impl(Str).upper 1
+assert_throws $std.TypeError do impl(5)
+
+# A local `impl` is an ordinary function
+def shadowed()
+  let impl = do |c| c
+  impl(Base).describe()
+assert_eq $shadowed() class
+
+# Native and abstract types
+assert_eq (impl(Str).upper "a") A
+assert_eq (impl(Int).(str) 5) "5"
+assert_eq [...impl(Iterable).map [1, 2] (do |x| x * 2)] [2, 4]
+let a = [1, 2]
+assert (impl(Value).(eq) a a)
+assert (!impl(Value).(eq)(a, [1, 2]))

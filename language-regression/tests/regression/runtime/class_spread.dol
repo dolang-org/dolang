@@ -21,7 +21,7 @@ class Numbers
 
 # `(iter)` alone does not enable spreading.
 assert_throws $std.UnsupportedError do [...Numbers()]
-assert_eq [...std.Iterable.iter(Numbers())] [3, 4]
+assert_eq [...impl(std.Iterable).iter(Numbers())] [3, 4]
 
 class Countdown: std.Iter
   pub field n = 3
@@ -34,7 +34,7 @@ class Countdown: std.Iter
 
   def (spread) self
     self.spreads = (self.spreads + 1)
-    std.Iter.(spread) $self
+    impl(std.Iter).(spread) $self
 
 # An override defers to the inherited `(spread)` without re-entering itself.
 let countdown = Countdown()

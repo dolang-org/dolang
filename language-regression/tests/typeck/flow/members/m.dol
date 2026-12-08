@@ -183,13 +183,13 @@ pub def generic b @ Box[Int]
 # which a call infers from its arguments. A class-level method or property is
 # bound to the object, which is every application of the class.
 pub def generic_objects b @ Box[Int] items @ Array[Str] cls @ Type[Box[Int]]
-  let c = Box.map $b do |y|
+  let c = impl(Box).map $b do |y|
     let _ = y
     #       ^: flow std.Int
     "a"
   let _ = c
   #       ^: flow m.Box[std.Str]
-  let m = Box.map
+  let m = impl(Box).map
   let _ = m
   #       ^: flow @[T1, T2] (m.Box[T1], (T1) -> T2) -> m.Box[T2]
   let n = Box.make 1
@@ -199,7 +199,7 @@ pub def generic_objects b @ Box[Int] items @ Array[Str] cls @ Type[Box[Int]]
   let f = Box.first
   let _ = f
   #       ^: flow Unknown
-  let i = Iterable.iter $items
+  let i = impl(Iterable).iter $items
   let _ = i
   #       ^: flow std.Iter[std.Str]
   # An applied type object's members are its class's, applied
@@ -209,15 +209,15 @@ pub def generic_objects b @ Box[Int] items @ Array[Str] cls @ Type[Box[Int]]
   let g = cls.first
   let _ = g
   #       ^: flow std.Int
-  let d = Box.map $b do |y| y
+  let d = impl(Box).map $b do |y| y
   let _ = d
   #       ^: flow m.Box[std.Int]
-  Box.map 1 do |y| y
+  impl(Box).map 1 do |y| y
 # error: expected `m.Box[Unknown]`, found `1`
 #   --> m.dol:LL:LL
 #    |
-# LL |   Box.map 1 do |y| y
-#    |           ^
+# LL |   impl(Box).map 1 do |y| y
+#    |                 ^
 
 pub def reflected d @ Dir
   let a = (d / "x")
@@ -606,11 +606,6 @@ do
 
 pub class Shadow: Func
   pub def tag self -> Int
-    # warning: instance method `Shadow.tag` hides class member `Shadow.tag`, which is reachable only through `type(Shadow)`
-    #   --> m.dol:LL:LL
-    #    |
-    # LL |   pub def tag self -> Int
-    #    |           ^^^
     ...
 
   #[class]
@@ -618,11 +613,6 @@ pub class Shadow: Func
     ...
 
   pub def mode self -> Int
-    # warning: instance method `Shadow.mode` hides class member `Shadow.mode`, which is reachable only through `type(Shadow)`
-    #   --> m.dol:LL:LL
-    #    |
-    # LL |   pub def mode self -> Int
-    #    |           ^^^^
     ...
 
   #[class]
@@ -649,23 +639,28 @@ pub class Labelled
 pub class Relabelled: Labelled
   #[class]
   pub def label cls -> Str
-    # warning: instance method `Labelled.label` hides class member `Relabelled.label`, which is reachable only through `type(Relabelled)`
-    #   --> m.dol:LL:LL
-    #    |
-    # LL |   pub def label cls -> Str
-    #    |           ^^^^^
     ...
 
-# Through a class object, an instance method is found first, unbound. An
-# instance field isn't reached, and an assignment reaches only class members.
+# A class object reaches only class members, bound to it; `impl` reaches an
+# instance method of the same name, unbound. An assignment reaches only class
+# members.
 pub def shadowed()
   let t = Shadow.tag
+  let _ = t
+  #       ^: flow () -> std.Str
+  let t = impl(Shadow).tag
   let _ = t
   #       ^: flow (m.Shadow) -> std.Int
   let i = Inherits.tag
   let _ = i
+  #       ^: flow () -> std.Str
+  let i = impl(Inherits).tag
+  let _ = i
   #       ^: flow (m.Shadow) -> std.Int
   let r = Relabelled.label
+  let _ = r
+  #       ^: flow () -> std.Str
+  let r = impl(Relabelled).label
   let _ = r
   #       ^: flow (m.Labelled) -> std.Int
   let l = Shadow.level
