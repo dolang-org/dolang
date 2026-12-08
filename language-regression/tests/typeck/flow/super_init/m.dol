@@ -124,7 +124,7 @@ pub class Indirect: Base
   def (init) self
     let base = Base
     base.(init) $self
-# error: `<type m.Base>` has no member `(init)`
+# error: `std.Meta[m.Base]` has no member `(init)`
 #   --> m.dol:LL:LL
 #    |
 # LL |     base.(init) $self

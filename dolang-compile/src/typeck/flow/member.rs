@@ -144,7 +144,10 @@ impl Flow<'_, '_> {
                     self.missing(ty, None, self.special("call"), span, Vec::new());
                     CallTarget::new(None)
                 }
-                Constructor::Init(signature) => self.init_target(class, signature, generic, span),
+                Constructor::Init(signature) => {
+                    let signature = signature.map(|signature| self.construction_at(ty, signature));
+                    self.init_target(class, signature, generic, span)
+                }
                 _ => {
                     self.gap(span, "a constructor the checker can't type");
                     CallTarget::new(None)
@@ -169,6 +172,35 @@ impl Flow<'_, '_> {
                 self.gap(span, "a `(call)` that isn't a method");
                 CallTarget::new(None)
             }
+        }
+    }
+
+    /// A construction's signatures, quantified over its class's binders, applied
+    /// to the arguments a class object's type gives the class: `Meta[Box[Int]]`
+    /// constructs a `Box[Int]`. An erased object is every application's, so its
+    /// signatures stay quantified.
+    fn construction_at(&self, object: TypeId, signature: Signature) -> Signature {
+        let Some((_, args)) = self.db.meta_of(object) else {
+            return signature;
+        };
+        let Some(args) = args
+            .iter()
+            .map(|arg| match *arg {
+                Argument::Positional(ty) if !self.db.is_star(ty) => Some(ty),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            return signature;
+        };
+        if args.is_empty() {
+            return signature;
+        }
+        let apply = |ty| self.db.substitute(self.db.split(ty, args.len()), &args);
+        Signature {
+            overloads: signature.overloads.into_iter().map(apply).collect(),
+            implementation: signature.implementation.map(apply),
+            ..signature
         }
     }
 
@@ -236,29 +268,25 @@ impl Flow<'_, '_> {
                 }
                 let generic = matches!(self.db.ty(object), Type::Quantified { .. });
                 match self.solver(&Gas::default()).default_construction(class) {
-                    Some(signature) => self.init_target(class, signature, generic, first.span),
+                    Some(signature) => {
+                        let signature =
+                            signature.map(|signature| self.construction_at(object, signature));
+                        self.init_target(class, signature, generic, first.span)
+                    }
                     None => CallTarget::new(None),
                 }
             }
-            Some((_, false)) => {
-                if self.observing() {
-                    let found = self.subject(object);
-                    self.problem(Problem::InexactConstruction {
-                        span: first.span,
-                        found,
-                    });
-                }
-                CallTarget::new(None)
-            }
-            None => {
-                if self.observing() {
-                    let found = self.subject(object);
-                    self.problem(Problem::Misfit {
-                        span: first.span,
-                        found,
-                        misfit: Misfit::Class,
-                    });
-                }
+            // Only a class's own object constructs: a `Type[C]` may hold a
+            // subclass's, whose `(init)` needn't conform
+            _ => {
+                let meta = self.db.intrinsic(Intrinsic::Meta).map(|base| {
+                    self.db.intern(Type::Apply {
+                        base,
+                        args: vec![Argument::Positional(unknown)].into(),
+                        kind: Kind::Type,
+                    })
+                });
+                self.fits(at, &[(object, first.span)], meta, Misfit::Class, unknown);
                 CallTarget::new(None)
             }
         };
@@ -348,11 +376,7 @@ impl Flow<'_, '_> {
                 ),
                 ref kind @ FoundKind::Method(_) => {
                     // `impl` reaches an instance method unbound
-                    let body = match self.db.ty(receiver) {
-                        Type::Quantified { body, .. } => *body,
-                        _ => receiver,
-                    };
-                    let implementation = self.implementation_of(body).is_some();
+                    let implementation = self.implementation_of(receiver).is_some();
                     let bound = !found.bound
                         && match found.scope {
                             Scope::Instance => !implementation,
@@ -845,6 +869,14 @@ impl Flow<'_, '_> {
             logs: true,
             isolated: false,
         };
+        // `C.(call) ...` calls the class object, as `C ...` does, so it's typed
+        // by the class's `(call)` or `(init)`, not `Type`'s placeholder
+        if member.key == self.special("call").key
+            && member.class.is_none()
+            && self.class_of(receiver).is_some()
+        {
+            return self.call_value(at, state, operands, (receiver, object.span), &[], call);
+        }
         // `impl(Type).(call) cls ...` constructs through `cls` as its default does
         if member.key == self.special("call").key
             && let Some(instance) = self.implementation_of(receiver)
@@ -1053,9 +1085,6 @@ impl Flow<'_, '_> {
     /// `receiver` is one: `Some(None)` for `impl` of a generic class's object,
     /// whose instances aren't a single type
     fn unbound_instance(&self, receiver: TypeId) -> Option<Option<TypeId>> {
-        if let Type::Quantified { body, .. } = self.db.ty(receiver) {
-            return self.implementation_of(*body).map(|_| None);
-        }
         let instance = self.implementation_of(receiver)?;
         let erased = match self.db.ty(instance) {
             Type::Apply { args, .. } => args

@@ -4159,6 +4159,19 @@ impl<'db> Solver<'db> {
                     let (arguments, environment) =
                         self.instantiate(binders, args, view, constructor.environment)?;
                     if let Some(declaration) = nominal {
+                        // A written `Meta[C[A]]` or `Impl[C[A]]` of a class known
+                        // only here, such as a binder's, is the class's metatype or
+                        // implementation. Of anything else, it's as written.
+                        if let Some(meta) = self.written_metatype(declaration)
+                            && let [argument] = arguments[..]
+                            && let Head::Nominal(class) = self.head(argument)?
+                            && self.db.declaration(class.declaration).source.kind == DeclKind::Class
+                        {
+                            return Ok(match meta {
+                                true => Head::Meta(class),
+                                false => Head::Impl(class),
+                            });
+                        }
                         let nominal = Nominal {
                             declaration,
                             arguments,
@@ -4320,23 +4333,87 @@ impl<'db> Solver<'db> {
         self.widened(head)
     }
 
-    /// What a metatype's head reaches: `Type[C[A]]`'s, and an implementation's:
-    /// `std.Impl`'s. Any other is itself.
+    /// What a metatype's head reaches: `Type[C[A]]`'s, `Meta[X]`'s of what isn't
+    /// a class: `Type[X]`'s, and an implementation's: `Value`'s. Any other is
+    /// itself.
     fn widened(&self, head: Head) -> Result<Head, Issue> {
         match head {
             Head::Meta(nominal) => self.head(self.metatype_reach(&nominal)?),
             Head::Impl(_) => self.head(self.implementation_reach()?),
+            Head::Nominal(nominal) if self.written_metatype(nominal.declaration) == Some(true) => {
+                self.head(self.written_meta_reach(&nominal)?)
+            }
             head => Ok(head),
         }
     }
 
-    /// What an implementation reaches: the class `std.Impl`
+    /// What an implementation reaches besides its class's methods: `std.Impl`'s
+    /// superclass, `Value`, since `std.Impl` itself is applied to the class
     fn implementation_reach(&self) -> Result<Term, Issue> {
         let class = self
             .db
-            .intrinsic(Intrinsic::Impl)
-            .ok_or(Residual::MissingIntrinsic(Intrinsic::Impl))?;
+            .intrinsic(Intrinsic::Value)
+            .ok_or(Residual::MissingIntrinsic(Intrinsic::Value))?;
         Ok(self.closed(class))
+    }
+
+    /// What `Meta[X]` reaches when `X` isn't a class: `Type[X]`
+    fn written_meta_reach(&self, nominal: &Nominal) -> Result<Term, Issue> {
+        let class_type = self
+            .db
+            .intrinsic(Intrinsic::Type)
+            .ok_or(Residual::MissingIntrinsic(Intrinsic::Type))?;
+        let [argument] = nominal.arguments[..] else {
+            return Err(Residual::Malformed.into());
+        };
+        let bound = self.db.intern(Type::Bound {
+            reference: BoundRef::new(0, 0),
+            kind: self.kind(argument),
+        });
+        let widened = self.db.intern(Type::Apply {
+            base: class_type,
+            args: vec![Argument::Positional(bound)].into(),
+            kind: Kind::Type,
+        });
+        Ok(self.view(widened, nominal.environment))
+    }
+
+    /// Whether a declaration is the intrinsic `Meta` (`true`) or `Impl`
+    /// (`false`), whose application to a class is its metatype or
+    /// implementation
+    fn written_metatype(&self, declaration: DeclId) -> Option<bool> {
+        let decl = self.db.intern(Type::Decl(declaration));
+        match Some(decl) {
+            ty if ty == self.db.intrinsic(Intrinsic::Meta) => Some(true),
+            ty if ty == self.db.intrinsic(Intrinsic::Impl) => Some(false),
+            _ => None,
+        }
+    }
+
+    /// The instance a metatype's or implementation's nominal is of, `C[A]`
+    fn instance_of(&self, nominal: &Nominal) -> Term {
+        // The class's arguments are the environment's, in order
+        let args: Vec<_> = nominal
+            .arguments
+            .iter()
+            .enumerate()
+            .map(|(slot, &argument)| {
+                Argument::Positional(self.db.intern(Type::Bound {
+                    reference: BoundRef::new(0, slot),
+                    kind: self.kind(argument),
+                }))
+            })
+            .collect();
+        let base = self.db.intern(Type::Decl(nominal.declaration));
+        let instance = match args.is_empty() {
+            true => base,
+            false => self.db.intern(Type::Apply {
+                base,
+                args: args.into(),
+                kind: Kind::Type,
+            }),
+        };
+        self.view(instance, nominal.environment)
     }
 
     /// What a metatype reaches, `Type[C[A]]`, given its class applied to its

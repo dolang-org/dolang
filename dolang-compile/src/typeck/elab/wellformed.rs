@@ -29,9 +29,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
     AccessorChannel, BadRecursion, BinderRef, BoundViolation, DeclNode, Designated, Diag,
-    DynamicCast, Fill, Head, KeyedPatternPacks, NegativeCount, ParameterKeys, QuantifiedArgument,
-    Referent, RestLanes, Role, SettledCycle, SettledValue, Tables, UnitDiag, UnquotableResult,
-    interface,
+    DynamicCast, Fill, Head, KeyedPatternPacks, NegativeCount, NotAClass, ParameterKeys,
+    QuantifiedArgument, Referent, RestLanes, Role, SettledCycle, SettledValue, Tables, UnitDiag,
+    UnquotableResult, interface,
     quote::Unquotable,
     sig::{self, Form},
     surface::{Class, Interned, ParamKind, Ref, TypeExpr, TypeKey, TypeParam, TypeQuant},
@@ -422,6 +422,20 @@ impl Check<'_, '_> {
         }
     }
 
+    /// Whether `Meta` or `Impl` may be written of a type: a class's application,
+    /// a binder, or the dynamic type
+    fn class_or_binder(&self, ty: TypeId) -> bool {
+        let base = match *self.db.ty(ty) {
+            Type::Apply { base, .. } => base,
+            _ => ty,
+        };
+        match *self.db.ty(base) {
+            Type::Decl(decl) => self.db.declaration(decl).source.kind == DeclKind::Class,
+            Type::Rigid { .. } | Type::Bound { .. } | Type::Unknown(_) => true,
+            _ => false,
+        }
+    }
+
     /// Diagnose a failed check, or record an undecided one
     fn report(&mut self, verdict: Verdict, span: UnitSpan, diag: impl Report + Send + 'static) {
         #[cfg(feature = "debug")]
@@ -540,6 +554,32 @@ impl Check<'_, '_> {
         // shape to satisfy
         if self.tables.designated.get(&decl) == Some(&Designated::Phantom) {
             return true;
+        }
+        // An application of `Meta` or `Impl` to a class is its metatype or
+        // implementation, which isn't this application. A binder's is checked
+        // where the binder is solved, which only a class's object fits.
+        let former = match self.tables.designated.get(&decl) {
+            Some(Designated::Intrinsic(Intrinsic::Meta)) => Some("Meta"),
+            Some(Designated::Intrinsic(Intrinsic::Impl)) => Some("Impl"),
+            _ => None,
+        };
+        if let Some(former) = former
+            && let [Argument::Positional(argument)] = args[..]
+            && !self.class_or_binder(argument)
+        {
+            let at = written.first().map_or(span, |arg| UnitSpan {
+                unit,
+                span: arg.span(),
+            });
+            self.report(
+                Verdict::Fails,
+                at,
+                NotAClass {
+                    span: at.span,
+                    former,
+                },
+            );
+            return false;
         }
         // Where arguments after an expansion go is not known
         let Some(args) = args

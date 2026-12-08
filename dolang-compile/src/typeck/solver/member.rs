@@ -8,11 +8,11 @@
 //! in MRO order, as overloads, and a field must have one type in all of them. Instance members and type-object members are
 //! separate namespaces. An instance falls back to its class's `(get)` and `(set)`
 //! methods when it has no member of an ordinary name. A class object, whose type
-//! is `Type[C]`, has `C`'s class members, its static members only on `C` itself,
-//! and then `Type`'s instance members, as any instance of its metatype has. What
-//! `impl(C)` gives for `C`'s own object, `<impl C>`, has `C`'s instance methods,
-//! unbound. A `Type[C]` has no implementation, since it may hold a subclass's
-//! object, whose methods needn't take every `C`.
+//! is `Meta[C]` or `Type[C]`, has `C`'s class members, its static members only on
+//! `C` itself, and then `Type[C]`'s instance members, as any instance of its
+//! metatype has. What `impl(C)` gives for `C`'s own object, `Impl[C]`, has `C`'s
+//! instance methods, unbound. A `Type[C]` has no implementation, since it may
+//! hold a subclass's object, whose methods needn't take every `C`.
 //!
 //! A found member is interpreted with the arguments its class is reached with. A
 //! method is lifted over its class's binders, so those are split off its group
@@ -137,8 +137,8 @@ impl Solver<'_> {
         match self.receiver(receiver)? {
             Receiver::Instance(nominal) => self.instance_member(nominal, key),
             Receiver::Object { class, exact } => {
-                let lookup = self.object_member(class, exact, key)?;
-                self.or_metatype(lookup, key)
+                let lookup = self.object_member(class.clone(), exact, key)?;
+                self.or_metatype(lookup, &class, key)
             }
             // The lifted object's lookup falls back to `Type`'s itself
             Receiver::Generic(class) => self.generic_member(class, None, key, false),
@@ -178,18 +178,20 @@ impl Solver<'_> {
     }
 
     /// A class object's member when its class has none at class level:
-    /// `Type`'s instance member, as for any instance of its metatype. `Type`'s
-    /// argument is `Unknown`, as no member it has or inherits mentions it.
-    fn or_metatype(&self, lookup: Lookup, key: MemberKey) -> Result<Lookup, Issue> {
+    /// `Type[C]`'s instance member, as for any instance of its metatype
+    fn or_metatype(
+        &self,
+        lookup: Lookup,
+        class: &Nominal,
+        key: MemberKey,
+    ) -> Result<Lookup, Issue> {
         if !matches!(lookup, Lookup::Missing) {
             return Ok(lookup);
         }
-        let missing = || Residual::MissingIntrinsic(Intrinsic::Type);
-        let class_type = self.db.intrinsic(Intrinsic::Type).ok_or_else(missing)?;
-        let &Type::Decl(class_type) = self.db.ty(class_type) else {
-            return Err(missing().into());
-        };
-        self.instance_member(self.bare(class_type), key)
+        match self.head(self.metatype_reach(class)?)? {
+            Head::Nominal(class_type) => self.instance_member(class_type, key),
+            _ => Err(Residual::MissingIntrinsic(Intrinsic::Type).into()),
+        }
     }
 
     /// Look up a private member of `class` through `receiver`. Private access is
@@ -326,6 +328,12 @@ impl Solver<'_> {
                         return Ok(Receiver::ImplGeneric(class.declaration));
                     }
                     return Ok(Receiver::Impl(class));
+                }
+                Head::Nominal(nominal)
+                    if self.written_metatype(nominal.declaration) == Some(true) =>
+                {
+                    term = self.written_meta_reach(&nominal)?;
+                    continue;
                 }
                 Head::Nominal(nominal) => {
                     // What an erased argument stands for isn't known (#993)

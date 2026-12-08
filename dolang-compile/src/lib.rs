@@ -92,6 +92,7 @@ const STD_TYPE_PRELUDE: &[&str] = &[
     "BaseDict",
     "BaseRecord",
     "Impl",
+    "Meta",
 ];
 
 #[derive(Debug)]

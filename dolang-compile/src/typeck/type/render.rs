@@ -409,6 +409,30 @@ impl<'a> Renderer<'a> {
         }
     }
 
+    /// A metatype or implementation of the class whose instance is `instance`,
+    /// spelled as the `Meta` or `Impl` written of it, or as no type is without
+    /// them
+    fn metatype(&self, meta: bool, instance: TypeId, naming: Naming<'_>, out: &mut String) {
+        let intrinsic = match meta {
+            true => Intrinsic::Meta,
+            false => Intrinsic::Impl,
+        };
+        let Some(base) = self.db.intrinsic(intrinsic) else {
+            self.unwritable();
+            out.push_str(match meta {
+                true => "<type ",
+                false => "<impl ",
+            });
+            self.render_into(instance, naming, out);
+            out.push('>');
+            return;
+        };
+        self.render_into(base, naming, out);
+        out.push('[');
+        self.render_into(instance, naming, out);
+        out.push(']');
+    }
+
     fn render_into(&self, ty: TypeId, naming: Naming<'_>, out: &mut String) {
         let db = self.db;
         let here = self.position.replace(Variance::Invariant);
@@ -453,14 +477,9 @@ impl<'a> Renderer<'a> {
                 }
             },
             Type::Decl(id) => out.push_str(&self.names.declaration(*id)),
-            // A metatype can't be written, so it's spelled as no type is
-            Type::Meta(id) => {
-                self.unwritable();
-                let _ = write!(out, "<type {}>", self.names.declaration(*id));
-            }
-            Type::Impl(id) => {
-                self.unwritable();
-                let _ = write!(out, "<impl {}>", self.names.declaration(*id));
+            &Type::Meta(id) | &Type::Impl(id) => {
+                let meta = matches!(db.ty(ty), Type::Meta(_));
+                self.metatype(meta, db.intern(Type::Decl(id)), naming, out);
             }
             // Where it varies, an erased argument is written as what bounds it
             Type::Star(_) if self.style == Style::Source => match here {
@@ -484,18 +503,13 @@ impl<'a> Renderer<'a> {
                 // A metatype's or implementation's application is spelled
                 // around its class's
                 if let &Type::Meta(id) | &Type::Impl(id) = db.ty(*base) {
-                    let class = db.intern(Type::Apply {
+                    let instance = db.intern(Type::Apply {
                         base: db.intern(Type::Decl(id)),
                         args: args.clone(),
                         kind: *kind,
                     });
-                    self.unwritable();
-                    out.push_str(match db.ty(*base) {
-                        Type::Meta(_) => "<type ",
-                        _ => "<impl ",
-                    });
-                    self.render_into(class, naming, out);
-                    out.push('>');
+                    let meta = matches!(db.ty(*base), Type::Meta(_));
+                    self.metatype(meta, instance, naming, out);
                     return;
                 }
                 if let Type::Decl(id) = db.ty(*base)

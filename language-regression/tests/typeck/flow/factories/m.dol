@@ -51,7 +51,7 @@ pub class Leaf: Node
   #[class]
   pub def (call) cls n @ Int -> Leaf
     let _ = impl(Type).(call) $cls $n
-    # error: `impl(Type).(call)` needs a class's own object, but `std.Type[m.Leaf]` may hold a subclass's
+    # error: `std.Type[m.Leaf]` is not a class's own object
     #   --> m.dol:LL:LL
     #    |
     # LL |     let _ = impl(Type).(call) $cls $n
@@ -107,7 +107,7 @@ do
   # LL |   let _ = impl(Type).(call) $Shape "round"
   #    |                              ^^^^^
   let _ = impl(Type).(call) $shape "round"
-  # error: `impl(Type).(call)` needs a class's own object, but `std.Type[m.Shape]` may hold a subclass's
+  # error: `std.Type[m.Shape]` is not a class's own object
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = impl(Type).(call) $shape "round"
@@ -119,13 +119,13 @@ do
   # LL |   let _ = impl(Type).(call) $Circle 1
   #    |                                     ^
   let _ = impl(Type).(call) 1 2
-  # error: `1` is not a class object
+  # error: `1` is not a class's own object
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = impl(Type).(call) 1 2
   #    |                             ^
   let _ = impl(Type).(call)()
-# error: `<impl std.Type[*]>` has no member `(call)`
+# error: this call is missing an argument
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = impl(Type).(call)()
@@ -135,7 +135,7 @@ pub def relations()
   # Relations see the static `(call)` too
   let _f @ (Str -> Shape) = Shape
   let _g @ (Int -> Shape) = Shape
-# error: `<type m.Shape>` does not fit the annotation `(std.Int) -> m.Shape`
+# error: `std.Meta[m.Shape]` does not fit the annotation `(std.Int) -> m.Shape`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _g @ (Int -> Shape) = Shape

@@ -7,7 +7,7 @@ def use b @ m.Box
   let hidden = m.hidden
   #   ^~~~~~: flow Unknown
   let paired = m.Paired
-  #   ^~~~~~: flow Unknown
+  #   ^~~~~~: flow (std.Meta[m.Paired], std.Meta[m.Paired])
   let doubled = m.doubled
   #   ^~~~~~~: flow Unknown
   let leaked = b.leaked

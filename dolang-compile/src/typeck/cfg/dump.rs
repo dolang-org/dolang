@@ -558,11 +558,6 @@ impl Dump<'_> {
             ExprKind::Operand => write!(out, "<pop>"),
             ExprKind::Never => write!(out, "never"),
             ExprKind::Namespace => write!(out, "<namespace>"),
-            ExprKind::Impl(class) => {
-                write!(out, "impl(")?;
-                self.expr(out, class)?;
-                write!(out, ")")
-            }
             ExprKind::TypeTest { value, class } => {
                 write!(out, "type_test(")?;
                 self.expr(out, value)?;

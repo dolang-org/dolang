@@ -165,18 +165,6 @@ pub(crate) enum Problem {
         span: Span,
         class: String,
     },
-    /// `impl(Type).(call)` passed a `Type[C]`, which may hold a subclass's object
-    InexactConstruction {
-        span: Span,
-        found: Shown,
-    },
-    /// `impl` passed what isn't a class's own object: a `Type[C]`, which may hold
-    /// a subclass's object, when `inexact`
-    InexactImpl {
-        span: Span,
-        found: Shown,
-        inexact: bool,
-    },
     /// An item a checked module doesn't export
     MissingExport {
         span: Span,
@@ -297,8 +285,6 @@ impl Report for Problem {
             | Problem::MissingMember { span, .. }
             | Problem::MemberUse { span, .. }
             | Problem::BypassedFactory { span, .. }
-            | Problem::InexactConstruction { span, .. }
-            | Problem::InexactImpl { span, .. }
             | Problem::MissingExport { span, .. }
             | Problem::Unassigned { span, .. }
             | Problem::Uninitialized { span, .. }
@@ -496,7 +482,7 @@ impl Report for Problem {
                     Misfit::Int => "an `Int`",
                     Misfit::Spreadable => "spreadable",
                     Misfit::Unpackable => "unpackable",
-                    Misfit::Class => "a class object",
+                    Misfit::Class => "a class's own object",
                 };
                 write!(w, "{found} is not {required}")
             }
@@ -578,21 +564,6 @@ impl Report for Problem {
                 w,
                 "`impl(Type).(call)` bypasses `{class}`'s `(call)`, which only `{class}` itself may do"
             ),
-            Problem::InexactConstruction { found, .. } => write!(
-                w,
-                "`impl(Type).(call)` needs a class's own object, but {found} may hold a subclass's"
-            ),
-            Problem::InexactImpl {
-                found,
-                inexact: true,
-                ..
-            } => write!(
-                w,
-                "`impl` needs a class's own object, but {found} may hold a subclass's"
-            ),
-            Problem::InexactImpl { found, .. } => {
-                write!(w, "`impl` needs a class's own object, but found {found}")
-            }
             Problem::MissingExport { module, item, .. } => {
                 write!(w, "module `{module}` has no export `{item}`")
             }

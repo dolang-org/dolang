@@ -1,4 +1,4 @@
-# A class's name is exactly its object, typed by its metatype `<type C>`, which
+# A class's name is exactly its object, typed by its metatype `std.Meta[C]`, which
 # fits `Type[C]`. A `Type[C]` may hold a subclass's object, so only the metatype
 # constructs through `(init)` or reaches static members; a `Type[C]` is called
 # only through a class-level `(call)`.
@@ -52,15 +52,15 @@ pub class Box[T]
 
 pub def names()
   let _ = Shape
-  #       ^~~~~: flow <type m.Shape>
+  #       ^~~~~: flow std.Meta[m.Shape]
   # A generic class's one object is every application's, so its arguments
   # are erased
   let _ = Box
-  #       ^~~: flow <type m.Box[*]>
+  #       ^~~: flow std.Meta[m.Box[*]]
   # A metatype doesn't decay where it's stored
   let a = [Shape]
   let _ = a
-  #       ^: flow std.Array[<type m.Shape>]
+  #       ^: flow std.Array[std.Meta[m.Shape]]
   let b = Box 1
   let _ = b
   #       ^: flow m.Box[std.Int]
@@ -76,7 +76,7 @@ pub class Sealed[T]
 pub def decorated()
   let d = final $Box
   let _ = d
-  #       ^: flow <type m.Box[*]>
+  #       ^: flow std.Meta[m.Box[*]]
   let b = d 1
   let _ = b
   #       ^: flow m.Box[std.Int]
@@ -217,7 +217,7 @@ pub def compared cls @ Type[Shape] -> Bool
   let _ = (Sum != Shape)
   let _ = (1 == Sum)
   let _ = (Sum + Sum)
-  # error: `<type m.Sum>` has no member `(add)`
+  # error: `std.Meta[m.Sum]` has no member `(add)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = (Sum + Sum)
@@ -226,31 +226,31 @@ pub def compared cls @ Type[Shape] -> Bool
 
 pub def dispatched()
   let _ = Sum[0]
-  # error: `<type m.Sum>` has no member `(index)`
+  # error: `std.Meta[m.Sum]` has no member `(index)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = Sum[0]
   #    |           ^^^^^^
   Sum[0] = 1
-  # error: `<type m.Sum>` has no member `(assign)`
+  # error: `std.Meta[m.Sum]` has no member `(assign)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   Sum[0] = 1
   #    |   ^^^^^^^^^^
   let _ = [for x = Sum => x]
-  # error: `<type m.Sum>` has no member `(iter)`
+  # error: `std.Meta[m.Sum]` has no member `(iter)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = [for x = Sum => x]
   #    |                    ^^^
   let _ = [...Sum]
-  # error: `<type m.Sum>` is not spreadable
+  # error: `std.Meta[m.Sum]` is not spreadable
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = [...Sum]
   #    |               ^^^
   let a b = Sum
-  # error: `<type m.Sum>` is not unpackable
+  # error: `std.Meta[m.Sum]` is not unpackable
   #   --> m.dol:LL:LL
   #    |
   # LL |   let a b = Sum

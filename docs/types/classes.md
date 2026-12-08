@@ -263,8 +263,9 @@ first superclass's `(init)`.
 
 ## Class Objects
 
-A class's name is exactly its class object. It is a subtype of `Type[Name]`,
-the type of the class object of `Name` or of any subclass:
+A class's name is exactly its class object, of type `Meta[Name]`. That is a
+subtype of `Type[Name]`, the type of the class object of `Name` or of any
+subclass:
 
 ```
 class Shape
@@ -282,14 +283,18 @@ measure $Circle
 ```
 
 A `Type[Shape]` may hold a subclass's object, so it neither constructs through
-`(init)` nor reaches static members, which subclasses don't inherit. Only the
-name `Shape` does both, including when it's passed where a function is
-expected. A `Type[Shape]` can be called only through a `#[class]` `(call)`
-method. A class method's unannotated first parameter is `Type` of its class.
+`(init)` nor reaches static members, which subclasses don't inherit. Only a
+`Meta[Shape]`, such as the name `Shape`, does both, including when it's passed
+where a function is expected. A `Type[Shape]` can be called only through a
+`#[class]` `(call)` method. A class method's unannotated first parameter is
+`Type` of its class. The argument of `Meta` must be a class. A generic class's
+object fits each of its applications, so `Array` is a `Meta[Array[Int]]`, which
+constructs an `Array[Int]`.
 
-[`impl`](std.impl) of a class's own object reaches its instance methods, each
-taking an instance first. A `Type[Shape]` may hold a subclass's object, whose
-methods needn't take every `Shape`, so `impl` rejects it:
+[`impl`](std.impl) takes a class's own object, a `Meta[C]`, and gives an
+`Impl[C]`, which reaches `C`'s instance methods, each taking a `C` first. A
+`Type[Square]` may hold a subclass's object, whose methods needn't take every
+`Square`, so `impl` rejects it:
 
 ```
 class Square
@@ -299,5 +304,5 @@ class Square
 let area @ ((Square) -> Int) = impl(Square).area
 
 def areas cls @ Type[Square]
-  impl(cls)   # error: `cls` may hold a subclass's object
+  impl(cls)   # error: expected `std.Meta[Unknown]`, found `std.Type[Square]`
 ```

@@ -813,6 +813,44 @@ impl Solver<'_> {
             (Head::Meta(a), Head::Meta(b)) | (Head::Impl(a), Head::Impl(b)) => {
                 self.metatypes(a, b, obligation)
             }
+            // A metatype or implementation fits `Meta[X]` or `Impl[X]` written of
+            // what isn't yet a class, such as a variable, when its class's
+            // instance is exactly `X`
+            (Head::Meta(a), Head::Nominal(b))
+                if self.written_metatype(b.declaration) == Some(true) =>
+            {
+                self.written_argument(self.instance_of(&a), b, false, obligation)
+            }
+            (Head::Impl(a), Head::Nominal(b))
+                if self.written_metatype(b.declaration) == Some(false) =>
+            {
+                self.written_argument(self.instance_of(&a), b, false, obligation)
+            }
+            (Head::Nominal(a), Head::Meta(b))
+                if self.written_metatype(a.declaration) == Some(true) =>
+            {
+                self.written_argument(self.instance_of(&b), a, true, obligation)
+            }
+            (Head::Nominal(a), Head::Impl(b))
+                if self.written_metatype(a.declaration) == Some(false) =>
+            {
+                self.written_argument(self.instance_of(&b), a, true, obligation)
+            }
+            // `Meta[X]` of a rigid reaches `Type[X]`, as a metatype does
+            (Head::Nominal(a), Head::Nominal(b))
+                if self.written_metatype(a.declaration) == Some(true)
+                    && a.declaration == b.declaration =>
+            {
+                self.nominal(a, b, obligation)
+            }
+            (Head::Nominal(a), _) if self.written_metatype(a.declaration) == Some(true) => {
+                let widened = self.written_meta_reach(&a)?;
+                self.derive(obligation, widened, expected, Step::Metatype);
+                Ok(())
+            }
+            (_, Head::Nominal(b)) if self.written_metatype(b.declaration) == Some(true) => {
+                Err(Issue::Contradiction(Contradiction::Outside))
+            }
             // Only `impl` of a class's object is its implementation
             (_, Head::Impl(_)) => Err(Issue::Contradiction(Contradiction::Outside)),
             (Head::Impl(_), _) => {
@@ -1493,6 +1531,27 @@ impl Solver<'_> {
             self.derive(obligation, a, b, step(false));
             self.derive(obligation, b, a, step(true));
         }
+        Ok(())
+    }
+
+    /// Relate a class's instance to the argument `X` of `Meta[X]` or `Impl[X]`,
+    /// both ways, since both are invariant
+    fn written_argument(
+        &self,
+        instance: Term,
+        written: Nominal,
+        reversed: bool,
+        obligation: ObligationId,
+    ) -> Result<(), Issue> {
+        let [argument] = written.arguments[..] else {
+            return Err(Residual::Malformed.into());
+        };
+        let step = |flip: bool| Step::Argument {
+            index: 0,
+            reversed: reversed != flip,
+        };
+        self.derive(obligation, instance, argument, step(false));
+        self.derive(obligation, argument, instance, step(true));
         Ok(())
     }
 

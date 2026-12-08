@@ -23,7 +23,7 @@ let f1 = m.f(1)
 let g1 = m.g(1)
 #   ^~: flow std.Str
 let m1 = m.M
-#   ^~: flow <type m.M>
+#   ^~: flow std.Meta[m.M]
 let h1 = m.h(1)
 #   ^~: flow std.Int
 let over1 = m.over(1)

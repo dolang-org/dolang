@@ -31,7 +31,7 @@ pub class Box[T]
 pub def members d @ Derived b @ Box[Int]
   let i = impl(Base)
   let _ = i
-  #       ^: flow <impl m.Base>
+  #       ^: flow std.Impl[m.Base]
   let m = impl(Base).describe
   let _ = m
   #       ^: flow (m.Base) -> std.Str
@@ -58,17 +58,59 @@ pub def members d @ Derived b @ Box[Int]
 # `Base`
 pub def inexact cls @ Type[Base]
   let _ = impl(cls)
-# error: `impl` needs a class's own object, but `std.Type[m.Base]` may hold a subclass's
+# error: expected `std.Meta[Unknown]`, found `std.Type[m.Base]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = impl(cls)
 #    |                ^^^
 
-# Only `impl` of a class's object is its implementation
-pub def unwritten i @ Impl
-  let _base @ Str = i.describe
-# error: `std.Impl` has no member `describe`
+# A class's own object is a `Meta`, and what `impl` gives for it an `Impl`
+pub def written cls @ Meta[Box[Int]] i @ Impl[Base]
+  let g = impl(cls).get
+  let _ = g
+  #       ^: flow (m.Box[std.Int]) -> std.Int
+  let b = cls 1
+  let _ = b
+  #       ^: flow m.Box[std.Int]
+  let d = i.describe
+  let _ = d
+  #       ^: flow (m.Base) -> std.Str
+  let _ = written $Box $impl(Base)
+
+# Of a binder, `Meta[T]` is a `Type[T]`, and `impl` gives `Impl[T]`
+pub def generic[T] cls @ Meta[T]
+  let i = impl(cls)
+  let _ = i
+  #       ^: flow std.Impl[m.generic.#0]
+  let _ty @ Type[T] = cls
+
+# `impl` as a value
+pub def first_class()
+  let f = impl
+  let _ = f
+  #       ^: flow @[T1] (std.Meta[T1]) -> std.Impl[T1]
+  let d = f(Base).describe
+  let _ = d
+  #       ^: flow (m.Base) -> std.Str
+
+# `Meta` and `Impl` need a class
+pub def unclassy m @ Meta[(Int | Str)]
+  # error: `Meta` needs a class
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub def unclassy m @ Meta[(Int | Str)]
+  #    |                           ^^^^^^^^^^^
+  m
+
+# `C.(call)` calls the class object as `C` does, so its `(init)` types the
+# arguments, not `Type`'s `(call)`
+pub def called()
+  let b = Box.(call) 1
+  let _ = b
+  #       ^: flow m.Box[std.Int]
+  Base.(call) 1
+# error: the callee takes no such argument
 #   --> m.dol:LL:LL
 #    |
-# LL |   let _base @ Str = i.describe
-#    |                     ^^^^^^^^^^
+# LL |   Base.(call) 1
+#    |               ^

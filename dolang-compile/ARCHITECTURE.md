@@ -626,15 +626,19 @@ on `Value`, last. `Value` ends every search without being anyone's supertype, so
 ancestry and subtyping never see it. Instance members and type-object members
 are separate namespaces. An instance with no member of an ordinary name falls
 back to its class's `(get)` and `(set)` methods. A class object has type
-`Type[C]`: its members are `C`'s class members, its static members only on `C`
-itself, and then `Type`'s instance members. `impl` is designated: given `C`'s
-own object, it gives `C`'s implementation, `<impl C>`, which like a metatype is
-applied to the class's arguments, invariant in them, and never written. Its
-members are `C`'s instance methods, unbound, and it otherwise reaches the class
-`std.Impl`. A `Type[C]` has none, since it may hold a subclass's object, whose
-methods needn't take every `C`. A private member is its
-class's own, so private access names that class, and the receiver is walked to
-it.
+`Meta[C]`, `C`'s metatype, which reaches `Type[C]`: its members are `C`'s class
+members, its static members only on `C` itself, and then `Type[C]`'s instance
+members. `impl` is an ordinary function, `[T] (Meta[T]) -> Impl[T]`. `Meta` and
+`Impl` are intrinsics, and an application of either to a class interns as the
+internal `Type::Meta` or `Type::Impl` applied to the class's arguments,
+invariant in them; the solver's `head` does the same for an argument known only
+under an environment, such as a solved binder. Written of anything else, they're
+ill-formed, except of a binder: `Meta[T]` of a rigid reaches `Type[T]`, and a
+class's metatype fits `Meta[X]` of a variable by solving `X` to its instance. An
+implementation's members are `C`'s instance methods, unbound, and it otherwise
+reaches `Value`. A `Type[C]` is no `Meta[C]`, since it may hold a subclass's
+object, whose methods needn't take every `C`. A private member is its class's
+own, so private access names that class, and the receiver is walked to it.
 
 A found member is interpreted with the arguments its class is reached with. A
 method is lifted over its class's binders, so `Database::split` separates them

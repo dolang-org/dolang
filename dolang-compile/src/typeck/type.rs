@@ -439,11 +439,11 @@ pub(crate) enum Type {
     Decl(DeclId),
     /// A class's canonical metatype: the exact type of its object, which reaches
     /// `Type[C]`. It's applied to the class's arguments as the class is, and is
-    /// invariant in them. Never written; a class's name has it.
+    /// invariant in them. A class's name has it; it's written `Meta[C]`.
     Meta(DeclId),
     /// What `impl` gives for a class's object: the class's instance methods,
     /// unbound. Applied to the class's arguments as the class is, and invariant
-    /// in them. Never written; it reaches the class `std.Impl`.
+    /// in them. It's written `Impl[C]`, and otherwise reaches `Value`.
     Impl(DeclId),
     /// An erased argument, `*`: an application's whole positional argument the
     /// type says nothing of, as a generic class's object has for each of its
@@ -1102,7 +1102,11 @@ pub(crate) enum Intrinsic {
     Str,
     /// `Type[C]`, the type of the class object whose instances are `C`
     Type,
-    /// `Impl`, the class of what `impl` gives, which a `Type::Impl` reaches
+    /// `Type[C]`'s exact form, `Meta[C]`: what a class's applied metatype is
+    /// written as
+    Meta,
+    /// `Impl[C]`, what `impl` gives for `C`'s own object: an application of a
+    /// class to `C` is written for `C`'s implementation, `Type::Impl`
     Impl,
     /// The class whose members every value has, which top's members are
     /// looked up on and every class's lookup falls back to
@@ -1110,7 +1114,7 @@ pub(crate) enum Intrinsic {
 }
 
 impl Intrinsic {
-    const ALL: [Self; 24] = [
+    const ALL: [Self; 25] = [
         Self::Union,
         Self::Keys,
         Self::IndexKeys,
@@ -1133,6 +1137,7 @@ impl Intrinsic {
         Self::Nil,
         Self::Str,
         Self::Type,
+        Self::Meta,
         Self::Impl,
         Self::Value,
     ];
@@ -1163,6 +1168,7 @@ struct Intrinsics {
     nil: Option<TypeId>,
     str: Option<TypeId>,
     ty: Option<TypeId>,
+    meta: Option<TypeId>,
     implementation: Option<TypeId>,
     value: Option<TypeId>,
 }
@@ -1192,6 +1198,7 @@ impl Intrinsics {
             Intrinsic::Nil => self.nil,
             Intrinsic::Str => self.str,
             Intrinsic::Type => self.ty,
+            Intrinsic::Meta => self.meta,
             Intrinsic::Impl => self.implementation,
             Intrinsic::Value => self.value,
         }
@@ -1221,6 +1228,7 @@ impl Intrinsics {
             Intrinsic::Nil => &mut self.nil,
             Intrinsic::Str => &mut self.str,
             Intrinsic::Type => &mut self.ty,
+            Intrinsic::Meta => &mut self.meta,
             Intrinsic::Impl => &mut self.implementation,
             Intrinsic::Value => &mut self.value,
         }
@@ -1707,7 +1715,10 @@ impl Database {
             &Type::Impl(class) => Some((class, &[])),
             Type::Apply { base, args, .. } => match *self.ty(*base) {
                 Type::Impl(class) => Some((class, &args[..])),
-                _ => None,
+                _ => match self.written_metatype(*base, args) {
+                    Some((false, class, args)) => Some((class, args)),
+                    _ => None,
+                },
             },
             _ => None,
         }
@@ -1751,7 +1762,10 @@ impl Database {
             &Type::Meta(class) => Some((class, &[])),
             Type::Apply { base, args, .. } => match *self.ty(*base) {
                 Type::Meta(class) => Some((class, &args[..])),
-                _ => None,
+                _ => match self.written_metatype(*base, args) {
+                    Some((true, class, args)) => Some((class, args)),
+                    _ => None,
+                },
             },
             _ => None,
         }
@@ -2246,6 +2260,20 @@ impl Database {
                 Type::Schema(items.collect())
             }
             Type::Apply { base, args, kind } => {
+                if let Some((meta, class, args)) = self.written_metatype(base, &args) {
+                    let base = self.intern(match meta {
+                        true => Type::Meta(class),
+                        false => Type::Impl(class),
+                    });
+                    return match args.is_empty() {
+                        true => self.ty(base).clone(),
+                        false => Type::Apply {
+                            base,
+                            args: args.to_vec().into(),
+                            kind,
+                        },
+                    };
+                }
                 if let Some(restricted) = self.restriction(base, &args) {
                     return self.normalize(restricted);
                 }
@@ -2331,6 +2359,36 @@ impl Database {
             }
             ty => ty,
         }
+    }
+
+    /// What a written `Meta[C[A]]` or `Impl[C[A]]` stands for, when its argument
+    /// is a populated class's application: whether it's `Meta`, the class, and
+    /// its arguments. Anything else, such as a binder, stays as written.
+    fn written_metatype(
+        &self,
+        base: TypeId,
+        args: &[Argument],
+    ) -> Option<(bool, DeclId, &[Argument])> {
+        let meta = match Some(base) {
+            ty if ty == self.intrinsic(Intrinsic::Meta) => true,
+            ty if ty == self.intrinsic(Intrinsic::Impl) => false,
+            _ => return None,
+        };
+        let [Argument::Positional(instance)] = *args else {
+            return None;
+        };
+        let (class, args) = match self.ty(instance) {
+            &Type::Decl(class) => (class, &[][..]),
+            Type::Apply { base, args, .. } => match *self.ty(*base) {
+                Type::Decl(class) => (class, &args[..]),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let declaration = self.try_declaration(class)?;
+        let generic = matches!(self.ty(declaration.ty), Type::Quantified { .. });
+        (declaration.source.kind == DeclKind::Class && generic != args.is_empty())
+            .then_some((meta, class, args))
     }
 
     /// The restricted schema an application of `Deletable` or `Clearable` stands

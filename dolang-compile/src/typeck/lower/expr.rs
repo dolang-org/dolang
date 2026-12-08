@@ -342,11 +342,6 @@ impl<'u> Scope<'_, '_, 'u> {
     }
 
     fn call(&mut self, callee: &'u ast::Expr, args: &'u [Arg]) -> ExprKind {
-        if let [Arg::Pos(class)] = args
-            && self.is_std(callee, "impl")
-        {
-            return ExprKind::Impl(Box::new(self.expr(&class.expr)));
-        }
         if let Some(import) = self.import_path(callee) {
             let callee = expr(import, self.locate(callee.span()));
             return ExprKind::Call {

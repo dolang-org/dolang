@@ -71,15 +71,12 @@ fn a_generic_function_is_quoted_as_a_functions_result() {
 
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
-fn a_class_object_is_not_quoted_inside_another_type() {
+fn a_class_object_is_quoted_inside_another_type_as_its_metatype() {
     let mut db = Database::new();
     let class = db.allocate();
     let meta = db.intern(Type::Meta(class));
     let nested = nest(&db, meta);
-    assert_eq!(
-        quote(&db, nested),
-        Some(Unquotable::Form("a class object inside another type"))
-    );
+    assert_eq!(quote(&db, nested), None);
 }
 
 #[test]

@@ -86,7 +86,7 @@ pub def unbound p @ Plain
   # LL |   let _ = impl(Plain).(get) 1 :x:
   #    |                             ^
   let _ = Plain.(get) :m:
-# error: `<type m.Plain>` has no member `m`
+# error: `std.Meta[m.Plain]` has no member `m`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = Plain.(get) :m:

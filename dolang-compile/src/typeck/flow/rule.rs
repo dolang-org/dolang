@@ -4187,7 +4187,7 @@ impl<'a> Flow<'a, '_> {
 
     /// Values that must each fit a type, giving a known result. Without the type,
     /// a value is unchecked.
-    fn fits(
+    pub(super) fn fits(
         &mut self,
         at: At,
         values: &[(TypeId, Span)],

@@ -82,7 +82,6 @@ impl Flow<'_, '_> {
                 self.eval(at, state, operands, value);
                 self.intrinsic(Intrinsic::Bool)
             }
-            ExprKind::Impl(class) => self.implementation(at, state, operands, class),
             &ExprKind::Cast {
                 ref value,
                 ty,
@@ -311,46 +310,6 @@ impl Flow<'_, '_> {
             },
             _ => None,
         }
-    }
-
-    /// What `impl` gives for a class's object: its implementation, applied to
-    /// the object's arguments. Only a class's own object has one, since a
-    /// `Type[C]` may hold a subclass's, whose methods needn't take every `C`.
-    fn implementation(
-        &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        class: &Expr,
-    ) -> TypeId {
-        let ty = self.eval(at, state, operands, class);
-        if ty == self.db.bottom() || matches!(self.db.ty(ty), Type::Unknown(_)) {
-            return ty;
-        }
-        let (binders, body) = match self.db.ty(ty) {
-            Type::Quantified { binders, body } => (Some(binders.clone()), *body),
-            _ => (None, ty),
-        };
-        if let Some((decl, args)) = self.db.meta_of(body) {
-            let implemented = self.db.implemented(decl, args.to_vec());
-            return match binders {
-                Some(binders) => self.db.intern(Type::Quantified {
-                    binders,
-                    body: implemented,
-                }),
-                None => implemented,
-            };
-        }
-        if self.observing() {
-            let inexact = self.class_of(ty).is_some() || self.object_target(ty).is_some();
-            let found = self.subject(ty);
-            self.problem(Problem::InexactImpl {
-                span: class.span,
-                found,
-                inexact,
-            });
-        }
-        self.db.unknown()
     }
 
     /// The instance type `C[A]` whose methods `impl` gives, if `ty` is

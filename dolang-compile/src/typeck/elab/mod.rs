@@ -1626,6 +1626,27 @@ impl Report for BoundViolation {
     }
 }
 
+/// `Meta` or `Impl` written of what isn't a class
+struct NotAClass {
+    span: Span,
+    /// `Meta` or `Impl`, as written
+    former: &'static str,
+}
+
+impl Report for NotAClass {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "`{}` needs a class", self.former)
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
 /// A channel written on a getter or setter that doesn't admit `Value`
 struct AccessorChannel {
     span: Span,
