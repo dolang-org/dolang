@@ -1,0 +1,85 @@
+# A class object conforms to a protocol by the members it's accessed with: its
+# class's class-level members, its static ones, and `Type`'s, each called
+# without a receiver
+
+pub @class Sized
+  pub def size self -> Int
+
+pub @class Walkable
+  pub def (iter) self -> Iter[Int]
+
+pub class Classy
+  #[class]
+  pub def size _cls -> Int
+    1
+
+  #[class]
+  pub def (iter) _cls -> Iter[Int]
+    [1].iter()
+
+pub class Fixed
+  #[static]
+  pub def size() -> Int
+    1
+
+pub class Owned
+  pub def size _self -> Int
+    1
+
+pub class Wordy
+  #[class]
+  pub def size _cls -> Str
+    "big"
+
+pub class Box[T]
+  # warning: unused binder
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub class Box[T]
+  #    |               ^
+  #[class]
+  pub def size _cls -> Int
+    1
+
+pub def measure s @ Sized -> Int
+  s.size()
+
+pub def walk w @ Walkable -> Iter[Int]
+  w.(iter)()
+
+pub def exact()
+  measure $Classy
+  measure $Fixed
+  measure $Box
+  walk $Classy
+  measure $Owned
+  # error: expected `m.Sized`, found `std.Meta[m.Owned]`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   measure $Owned
+  #    |            ^^^^^
+  #    |
+  #    = note: `std.Meta[m.Owned]` has no `size`, which `m.Sized` requires
+  measure $Wordy
+  # error: expected `m.Sized`, found `std.Meta[m.Wordy]`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   measure $Wordy
+  #    |            ^^^^^
+  #    |
+  #    = note: `std.Str` does not fit `std.Int`
+  #    = note: in member `size`
+  nil
+
+# `Type[C]` may hold a subclass's object, which inherits no static member
+pub def inexact classy@Type[Classy] fixed@Type[Fixed]
+  measure $classy
+  measure $fixed
+  # error: expected `m.Sized`, found `std.Type[m.Fixed]`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   measure $fixed
+  #    |            ^^^^^
+  #    |
+  #    = note: `std.Type[m.Fixed]` has no `size`, which `m.Sized` requires
+  nil

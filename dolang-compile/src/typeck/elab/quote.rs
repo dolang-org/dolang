@@ -4,11 +4,11 @@
 //! A typelib holds a declaration's value to what could be written as a def's
 //! signatures, or as a type expression. So at the top of a value, a function may
 //! have binders, as a def's signature does, though a type expression can't: a
-//! generic function, and each signature of an overloaded one. So may a class
-//! object, which is its class's. Anywhere else, the value must be what a type
-//! expression writes: it
-//! has no quantifier, overloaded function or class object, no type parameter of a
-//! declaration being checked, and names only what its unit exports.
+//! generic function, and each signature of an overloaded one. Anywhere else, the
+//! value must be what a type expression writes: it has no quantifier or
+//! overloaded function, no type parameter of a declaration being checked, and
+//! names only what its unit exports. A class object's metatype is written
+//! `Meta[C]`.
 //!
 //! What a typelib can't write, an importer reads as `Unknown`.
 
@@ -153,7 +153,8 @@ impl Quote<'_> {
             Type::Overloaded { .. } => Err(Unquotable::Form(
                 "an overloaded function inside another type",
             )),
-            Type::Meta(_) => Err(Unquotable::Form("a class object inside another type")),
+            // Written `Meta[C]` and `Impl[C]`, so quoted as their class is
+            Type::Meta(decl) | Type::Impl(decl) => self.named(decl),
             Type::Star(_) => Err(Unquotable::Form("an erased argument")),
             Type::Unsupported { .. } => Err(Unquotable::Form("a type the checker can't represent")),
             Type::Decl(decl) => match self.db.declaration(decl).source.kind {

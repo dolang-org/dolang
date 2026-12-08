@@ -428,6 +428,7 @@ pub enum Opcode {
     Shr,
     UnpackBranch,    // unpack: uvar, offset: ivar
     ElseFallthrough, // statement: uvar (0 = let, 1 = bind)
+    TypeCall,        // sym: uvar, sig: uvar
 }
 
 // Decoded instruction
@@ -483,6 +484,9 @@ pub enum Inst {
     Shr,
     UnpackBranch(usize, isize),
     ElseFallthrough(usize),
+    /// Call a method as a type's own instance implementation: the type is below
+    /// the arguments, the first of which is the instance
+    TypeCall(usize, usize),
 }
 
 impl Inst {
@@ -496,7 +500,7 @@ impl Inst {
         match self {
             Add | Sub | Mul | Div | Ediv | Mod | Neg | Not | BitNot | BitAnd | BitOr | BitXor
             | Shl | Shr | Eq | Ne | Gt | Lt | Gte | Lte => true,
-            Call(_) | MethodCall(_, _) | Builtin(_, _) => true,
+            Call(_) | MethodCall(_, _) | TypeCall(_, _) | Builtin(_, _) => true,
             Get(_) | Set(_) | Index | Assign => true,
             Next | Unpack(_) | UnpackBranch(_, _) => true,
             // Truthiness dispatches
@@ -551,6 +555,7 @@ impl Display for Inst {
             Assign => write!(f, "assn"),
             Call(id) => write!(f, "call #{id}"),
             MethodCall(sym, sig) => write!(f, "mcll #{sym} #{sig}"),
+            TypeCall(sym, sig) => write!(f, "tcll #{sym} #{sig}"),
             Builtin(idx, sig) => write!(
                 f,
                 "bltn #{idx}({}) #{sig}",
@@ -642,8 +647,8 @@ impl Decode for Opcode {
                 Some(Shr),
                 Some(UnpackBranch),
                 Some(ElseFallthrough),
+                Some(TypeCall),
                 // This is worse than anything
-                None,
                 None,
                 None,
                 None,
@@ -908,6 +913,11 @@ impl Inst {
                 w.usize(*sym)?;
                 w.usize(*sig)
             }
+            TypeCall(sym, sig) => {
+                w.opcode(Opcode::TypeCall)?;
+                w.usize(*sym)?;
+                w.usize(*sig)
+            }
             Builtin(idx, sig) => {
                 w.opcode(Opcode::Builtin)?;
                 w.usize(*idx)?;
@@ -1121,6 +1131,7 @@ impl<R: io::Read + io::Seek> Iterator for InstDecoder<R> {
                 Add => Inst::Add,
                 Call => Inst::Call(self.usize()?),
                 MethodCall => Inst::MethodCall(self.usize()?, self.usize()?),
+                TypeCall => Inst::TypeCall(self.usize()?, self.usize()?),
                 Builtin => Inst::Builtin(self.usize()?, self.usize()?),
                 Div => Inst::Div,
                 Ediv => Inst::Ediv,

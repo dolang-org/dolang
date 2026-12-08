@@ -34,7 +34,7 @@ pub class Complete: Base
     #    |          ^^^^
     let _ = self.#b
     #       ^~~~~~~: flow std.Str
-    Base.(init) $self
+    impl(Base).(init) $self
 
 pub class Partial
   field a @ Int = nil
@@ -94,12 +94,12 @@ pub class Super: Base
   field a @ Int = nil
 
   def (init) self
-    Base.(init) $self
+    impl(Base).(init) $self
     # error: `self` escapes while field `#a` is `nil | std.Int`, which doesn't fit `std.Int`
     #   --> m.dol:LL:LL
     #    |
-    # LL |     Base.(init) $self
-    #    |                  ^^^^
+    # LL |     impl(Base).(init) $self
+    #    |                        ^^^^
     self.#a = 1
 
 pub class Captured

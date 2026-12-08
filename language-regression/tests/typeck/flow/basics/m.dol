@@ -166,11 +166,11 @@ pub let id = do |a| a
 #                ^: flow Unknown
 
 pub let i = Int
-#       ^: flow <type std.Int>
+#       ^: flow std.Meta[std.Int]
 class P
   pub field q = 1
 pub let p = P
-#       ^: flow <type m.P>
+#       ^: flow std.Meta[m.P]
 
 pub def partial c @ Bool
   let y = if c

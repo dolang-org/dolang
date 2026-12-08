@@ -114,6 +114,14 @@ pub @let MutFields[T] = ...
 # ```
 pub @let Repeat[T, N @ Int] = ...
 
+# The type of class `T`'s own object, exactly. A [`Type[T]`](std.Type) may hold
+# a subclass's object, but a `Meta[T]` holds only `T`'s, so it constructs a `T`
+# and [`impl`](std.impl) gives `T`'s methods. A class's name has its `Meta`, and
+# every `Meta[C]` is a `Type[C]`. `T` must be a class. A generic class's object
+# fits each of its applications: `Array` is a `Meta[Array[Int]]`, which
+# constructs an `Array[Int]`.
+pub @let Meta[T] = ...
+
 # The singleton [`Null`](std.Null) value.
 #
 # As an iterator it ends immediately; as a sink it discards every value.
@@ -200,7 +208,7 @@ pub def fields[T] value @ T -> FieldProxy[Fields[T], MutFields[T]]
 # | --- | --- |
 # | [`TypeError`](std.TypeError) | `cls` isn't a class written in Do. |
 # | [`StateError`](std.StateError) | A class already inherits from `cls`. |
-pub def final[T @ Type[Value]] cls @ T -> T
+pub def final[T] cls @ Meta[T] -> Meta[T]
   ...
 
 # Decorator letting a class be combined with classes unrelated to it.
@@ -232,7 +240,7 @@ pub def final[T @ Type[Value]] cls @ T -> T
 # | --- | --- |
 # | [`TypeError`](std.TypeError) | `cls` isn't a class written in Do. |
 # | [`StateError`](std.StateError) | A class already inherits from `cls`. |
-pub def mixable[T @ Type[Value]] cls @ T -> T
+pub def mixable[T] cls @ Meta[T] -> Meta[T]
   ...
 
 # Coerces or parses a value as a [`Float`](std.Float).
@@ -292,6 +300,32 @@ pub def hash
   # Values to hash.
   *values @ Value
 do -> Int
+  ...
+
+# Returns a type's instance methods, to call one without dispatching on the
+# instance. Each takes the instance as its first argument.
+#
+# `cls` must be the class's own object, a [`Meta`](std.Meta): a `Type[C]` may
+# hold a subclass's object, whose methods needn't take every `C`.
+#
+# ## Example
+#
+# An override delegates to the implementation it replaces:
+#
+# ```playground
+# #> import test:
+# #>   - assert_eq
+# class Base
+#   pub def describe _self
+#     "base"
+#
+# class Derived: Base
+#   pub def describe self
+#     "derived $(impl(Base).describe(self))"
+#
+# assert_eq $Derived().describe() "derived base"
+# ```
+pub def impl[T] cls @ Meta[T] -> Impl[T]
   ...
 
 @def int value @ (Bool | Int | Float | Str) -> Int
@@ -505,7 +539,7 @@ pub class Error
 #   pub field name = nil
 #
 #   def (init) self name
-#     RuntimeError.(init) $self "domain does not exist: $name"
+#     impl(RuntimeError).(init) $self "domain does not exist: $name"
 #     self.name = name
 #
 # try
@@ -3866,6 +3900,13 @@ pub class ImmutableError: RuntimeError
     ...
 
 
+# Class `T`'s instance methods, as [`impl`](std.impl) returns them. Reading a
+# method gives it unbound, taking a `T` as its first argument.
+#[final]
+pub class Impl[T]
+  field implementation @ Phantom[(T -> T)]
+
+
 # Raised when a module import fails (e.g. module not found).
 #[mixable]
 pub class ImportError: RuntimeError
@@ -4329,7 +4370,7 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   #
   #   def (spread) self
   #     self.spreads = (self.spreads + 1)
-  #     Iter.(spread) $self
+  #     impl(Iter).(spread) $self
   #
   # let countdown = Countdown()
   # assert_eq [...countdown] [2, 1, 0]
@@ -4892,7 +4933,7 @@ pub @class StaticSetter[V]
 #
 #   #[static]
 #   pub def (call) kind
-#     Type.(call) $Shape $kind
+#     impl(Type).(call) $Shape $kind
 #
 # class Circle: Shape
 #
@@ -6053,6 +6094,14 @@ pub class TypeError: RuntimeError
 pub class Type[T]: Func
   field instance @ Phantom[T]
 
+  # Constructs an instance of the class, running its `(init)` with `args`
+  # whatever `(call)` the class has. Only a class's own object constructs, so
+  # through [`impl`](std.impl), `impl(Type).(call) cls ...args` needs `cls` to be
+  # a [`Meta`](std.Meta).
+  @def (call) self @ Meta[T] *args @ Value **opts @ Value -> T
+  pub def (call) self *args @ Value **opts @ Value -> T
+    ...
+
 # Supertype of errors for an unexpected positional or key item. Abstract, like
 # [`ShapeError`](std.ShapeError).
 pub class UnexpectedItemError: ShapeError
@@ -6123,7 +6172,7 @@ pub class Value
 
   # Compares with another value of any type.
   #
-  # Called unbound as `Value.(eq) a b`, it skips the operands' own comparisons
+  # Called as `impl(Value).(eq) a b`, it skips the operands' own comparisons
   # and is true only when `a` and `b` are the same value: the same object, or
   # immediates of the same type and value.
   pub def (eq) self other @ Value -> Bool
@@ -6135,7 +6184,7 @@ pub class Value
 
   # Compares with another value for inequality.
   #
-  # Called unbound as `Value.(ne) a b`, it negates `Value.(eq) a b`.
+  # Called as `impl(Value).(ne) a b`, it negates `impl(Value).(eq) a b`.
   pub def (ne) self other @ Value -> Bool
     ...
 

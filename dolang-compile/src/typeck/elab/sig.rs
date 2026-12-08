@@ -603,6 +603,11 @@ pub(super) fn designation(tables: &Tables<'_>, decl: DeclId) -> Option<(Designat
         ("std", "Nil") => (Designated::Intrinsic(Intrinsic::Nil), DeclKind::Class),
         ("std", "Str") => (Designated::Intrinsic(Intrinsic::Str), DeclKind::Class),
         ("std", "Type") => (Designated::Intrinsic(Intrinsic::Type), DeclKind::Class),
+        ("std", "Meta") => (
+            Designated::Intrinsic(Intrinsic::Meta),
+            DeclKind::OpaqueAlias,
+        ),
+        ("std", "Impl") => (Designated::Intrinsic(Intrinsic::Impl), DeclKind::Class),
         ("std", "Fmt") => (Designated::Fmt, DeclKind::Class),
         ("std", "FmtValue") => (Designated::FmtValue, DeclKind::Class),
         ("std", "FmtParam") => (Designated::FmtParam, DeclKind::Class),

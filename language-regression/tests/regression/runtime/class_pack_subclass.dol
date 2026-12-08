@@ -6,7 +6,7 @@ def (init) self
   #    |
   # LL | def (init) self
   #    |      ^^^^
-  Pack.(init) $self {}
+  impl(Pack).(init) $self {}
 
 let r = MyPack()
 r.name = "Alice"

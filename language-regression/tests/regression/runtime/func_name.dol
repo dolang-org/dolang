@@ -21,7 +21,7 @@ assert_eq (str outer) "outer"
 assert_eq (str(outer())) "outer.inner"
 
 # Methods are qualified by their class, not the other way around.
-assert_eq (str Traced.frames) "Traced.frames"
+assert_eq (str (impl(Traced).frames)) "Traced.frames"
 
 # Lambdas nested in a method keep the class qualification too.
 assert (str(Traced().nested()).starts_with "Traced.nested.")

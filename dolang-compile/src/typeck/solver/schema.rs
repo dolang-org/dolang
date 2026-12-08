@@ -1409,7 +1409,7 @@ impl Solver<'_> {
                 };
                 return self.include_rigid(term, bound, multiplicity, item, keep, shape, depth);
             }
-            Head::Nominal(_) | Head::Meta(_) => {
+            Head::Nominal(_) | Head::Meta(_) | Head::Impl(_) => {
                 return Err(Residual::Unsupported("a class included in a schema").into());
             }
         };

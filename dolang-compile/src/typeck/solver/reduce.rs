@@ -810,7 +810,54 @@ impl Solver<'_> {
             return Err(Residual::Unsupported("an erased argument").into());
         }
         match (a, b) {
-            (Head::Meta(a), Head::Meta(b)) => self.metatypes(a, b, obligation),
+            (Head::Meta(a), Head::Meta(b)) | (Head::Impl(a), Head::Impl(b)) => {
+                self.metatypes(a, b, obligation)
+            }
+            // A metatype or implementation fits `Meta[X]` or `Impl[X]` written of
+            // what isn't yet a class, such as a variable, when its class's
+            // instance is exactly `X`
+            (Head::Meta(a), Head::Nominal(b))
+                if self.written_metatype(b.declaration) == Some(true) =>
+            {
+                self.written_argument(self.instance_of(&a), b, false, obligation)
+            }
+            (Head::Impl(a), Head::Nominal(b))
+                if self.written_metatype(b.declaration) == Some(false) =>
+            {
+                self.written_argument(self.instance_of(&a), b, false, obligation)
+            }
+            (Head::Nominal(a), Head::Meta(b))
+                if self.written_metatype(a.declaration) == Some(true) =>
+            {
+                self.written_argument(self.instance_of(&b), a, true, obligation)
+            }
+            (Head::Nominal(a), Head::Impl(b))
+                if self.written_metatype(a.declaration) == Some(false) =>
+            {
+                self.written_argument(self.instance_of(&b), a, true, obligation)
+            }
+            // `Meta[X]` of a rigid reaches `Type[X]`, as a metatype does
+            (Head::Nominal(a), Head::Nominal(b))
+                if self.written_metatype(a.declaration) == Some(true)
+                    && a.declaration == b.declaration =>
+            {
+                self.nominal(a, b, obligation)
+            }
+            (Head::Nominal(a), _) if self.written_metatype(a.declaration) == Some(true) => {
+                let widened = self.written_meta_reach(&a)?;
+                self.derive(obligation, widened, expected, Step::Metatype);
+                Ok(())
+            }
+            (_, Head::Nominal(b)) if self.written_metatype(b.declaration) == Some(true) => {
+                Err(Issue::Contradiction(Contradiction::Outside))
+            }
+            // Only `impl` of a class's object is its implementation
+            (_, Head::Impl(_)) => Err(Issue::Contradiction(Contradiction::Outside)),
+            (Head::Impl(_), _) => {
+                let widened = self.implementation_reach()?;
+                self.derive(obligation, widened, expected, Step::Metatype);
+                Ok(())
+            }
             (Head::Structural(view), Head::Meta(_)) => {
                 self.structural_below_class(view, expected, obligation)
             }
@@ -826,6 +873,13 @@ impl Solver<'_> {
                     return Ok(());
                 }
                 self.callable(Head::Meta(a), actual, view, expected, obligation)
+            }
+            // A class object conforms to a protocol `Type` doesn't reach by the
+            // members it's accessed with, which `Type[C]` would lose its static
+            // ones from
+            (Head::Meta(a), Head::Nominal(b)) if self.object_protocol(&a, &b)? => {
+                let closed = self.reify(actual)?;
+                self.structural_conformance(obligation, closed, expected, true)
             }
             (Head::Meta(a), _) => {
                 let widened = self.metatype_reach(&a)?;
@@ -1466,6 +1520,20 @@ impl Solver<'_> {
         self.structural_conformance(obligation, closed, protocol, runtime)
     }
 
+    /// Whether the metatype of `class` is judged below `protocol` by the members
+    /// it has itself: `protocol` isn't trivial, and `Type` doesn't reach it
+    fn object_protocol(&self, class: &Nominal, protocol: &Nominal) -> Result<bool, Issue> {
+        let declaration = protocol.declaration;
+        if !self.is_protocol(declaration) || self.db.trivial_protocol(declaration) {
+            return Ok(false);
+        }
+        let Head::Nominal(class_type) = self.head(self.metatype_reach(class)?)? else {
+            return Ok(false);
+        };
+        let reached = self.ancestor(class_type, declaration, &mut FxHashSet::default(), 0)?;
+        Ok(reached.is_none())
+    }
+
     /// Relate two metatypes, given their classes applied to their arguments: only
     /// a class's own relates, invariant in every argument
     fn metatypes(
@@ -1484,6 +1552,27 @@ impl Solver<'_> {
             self.derive(obligation, a, b, step(false));
             self.derive(obligation, b, a, step(true));
         }
+        Ok(())
+    }
+
+    /// Relate a class's instance to the argument `X` of `Meta[X]` or `Impl[X]`,
+    /// both ways, since both are invariant
+    fn written_argument(
+        &self,
+        instance: Term,
+        written: Nominal,
+        reversed: bool,
+        obligation: ObligationId,
+    ) -> Result<(), Issue> {
+        let [argument] = written.arguments[..] else {
+            return Err(Residual::Malformed.into());
+        };
+        let step = |flip: bool| Step::Argument {
+            index: 0,
+            reversed: reversed != flip,
+        };
+        self.derive(obligation, instance, argument, step(false));
+        self.derive(obligation, argument, instance, step(true));
         Ok(())
     }
 

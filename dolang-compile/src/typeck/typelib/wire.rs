@@ -527,7 +527,7 @@ pub(super) fn encode(source: &Source<'_, '_>) -> Option<Content<String>> {
             }
         };
         match ty {
-            Ty::Decl(decl) | Ty::Meta(decl) => named(decl),
+            Ty::Decl(decl) | Ty::Meta(decl) | Ty::Impl(decl) => named(decl),
             Ty::Overloaded {
                 function: Some(function),
                 ..

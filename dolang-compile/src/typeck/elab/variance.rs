@@ -442,7 +442,8 @@ impl<'t> Collect<'t, '_> {
                 | Intrinsic::Clearable
                 | Intrinsic::Fields
                 | Intrinsic::MutFields
-                | Intrinsic::Repeat,
+                | Intrinsic::Repeat
+                | Intrinsic::Meta,
             )),
         ) = tables.designated.get(&id)
         {
@@ -463,7 +464,10 @@ impl<'t> Collect<'t, '_> {
                     slot,
                 };
                 let used = match slot {
-                    0 if antitone => Use::BOTH,
+                    // An exact class object is invariant: only its own class's
+                    0 if antitone || *designated == Designated::Intrinsic(Intrinsic::Meta) => {
+                        Use::BOTH
+                    }
                     0 if *designated == Designated::Intrinsic(Intrinsic::MutFields) => Use::CONTRA,
                     1 if *designated == Designated::Intrinsic(Intrinsic::Repeat) => Use::BOTH,
                     1 if antitone => Use::CONTRA,

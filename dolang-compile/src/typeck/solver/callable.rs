@@ -128,7 +128,7 @@ impl Solver<'_> {
         };
         {
             let solver = self.side_query(class);
-            match solver.reach_member(solver.closed(object), None, self.call_key(), Access::Class) {
+            match solver.reach_member(solver.closed(object), None, self.call_key()) {
                 Ok(Lookup::Found(found)) if found.scope != Scope::Instance => {
                     let signature = match &found.kind {
                         FoundKind::Method(signatures) => solver.reified(signatures),
@@ -182,7 +182,7 @@ impl Solver<'_> {
     }
 
     /// A class's default construction, which runs `(init)` whatever `(call)`
-    /// the class has: `Type.(call)`'s, and a class object's without a `(call)`.
+    /// the class has: `impl(Type).(call)`'s, and a class object's without a `(call)`.
     /// `None` if it's dynamic, and `Some(None)` if a signature doesn't reify or
     /// take a receiver.
     pub(crate) fn default_construction(&self, class: DeclId) -> Option<Option<Signature>> {
@@ -397,7 +397,7 @@ impl Solver<'_> {
     /// subclass's object, which inherits no static and whose `(init)` needn't
     /// conform, so without a class-level `(call)` it isn't callable.
     fn object_signatures(&self, class: Nominal, exact: bool) -> Result<Option<Signatures>, Issue> {
-        match self.object_member(class.clone(), exact, self.call_key(), Access::Class)? {
+        match self.object_member(class.clone(), exact, self.call_key(), false)? {
             Lookup::Found(found) if found.scope == Scope::Class => {
                 return self.bound(&found.kind);
             }

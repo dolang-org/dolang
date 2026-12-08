@@ -40,6 +40,8 @@ impl Solver<'_> {
                 }
                 return self.call_nominal(obligation, call, head);
             }
+            // An implementation is called as `std.Impl` is
+            Head::Impl(_) => return through(self.implementation_reach()?, Step::Metatype),
             Head::Structural(view) => view,
         };
         if let Type::Unsupported { .. } = self.db.ty(view.ty) {

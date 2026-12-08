@@ -23,8 +23,8 @@ assert_throws $std.TypeError do adapter.map(do |x| x)
 assert_throws $std.UnexpectedKeyError do [...{a: 1, b: 2}]
 assert_eq (Tuple(pack(a: 1, b: 2))) ((:a:, 1), (:b:, 2))
 assert_eq [...{a: 1, b: 2}.iter()] [(:a:, 1), (:b:, 2)]
-assert_eq (capture(...Iterable.iter(pack(a: 1, b: 2)))) (pack (:a:, 1) (:b:, 2))
-assert_throws $std.UnexpectedPosError do {...Iterable.iter(pack(a: 1, b: 2))}
+assert_eq (capture(...impl(Iterable).iter(pack(a: 1, b: 2)))) (pack (:a:, 1) (:b:, 2))
+assert_throws $std.UnexpectedPosError do {...impl(Iterable).iter(pack(a: 1, b: 2))}
 assert_throws $std.UnexpectedKeyError do capture ...[(0, "zero")].kv()
 
 # A dict spreads every pair keyed: into a call, symbol keys become keywords

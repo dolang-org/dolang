@@ -514,3 +514,67 @@ fn reached_generic_members_refute_only_alone() {
     // A `Both` may be a `G[Int]` or an `H[Str]`
     assert_eq!(check(&db, both, split).status, Status::Unresolved);
 }
+
+/// An invariant opaque intrinsic of one argument, as `Meta` is
+fn written_former(db: &mut Database, name: &str, intrinsic: Intrinsic) -> TypeId {
+    let (id, ty, source) = reserve(db, DeclKind::OpaqueAlias, name);
+    let body = quantified(db, vec![binder(Variance::Invariant)], ty);
+    populate(db, id, source, body, vec![]);
+    db.set_intrinsic(intrinsic, ty);
+    ty
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn written_metatypes_are_their_classes_metatypes() {
+    let mut db = Database::new();
+    let ty = nominal(&mut db, "Type", vec![binder(Variance::Covariant)], vec![]);
+    db.set_intrinsic(Intrinsic::Type, ty);
+    let meta = written_former(&mut db, "Meta", Intrinsic::Meta);
+    let base = nominal(&mut db, "Base", vec![], vec![]);
+    let sub = nominal(&mut db, "Sub", vec![], vec![base]);
+    let boxed = nominal(&mut db, "Box", vec![binder(Variance::Covariant)], vec![]);
+    let decl = |class| match *db.ty(class) {
+        Type::Decl(decl) => decl,
+        _ => unreachable!("a class"),
+    };
+    let star = db.star(Kind::Type);
+    let base_meta = db.meta(decl(base), vec![]);
+    let sub_meta = db.meta(decl(sub), vec![]);
+    let box_object = db.meta(decl(boxed), vec![Argument::Positional(star)]);
+    let base_object = apply(&db, ty, &[base]);
+    // Written of a class, `Meta` is its metatype
+    assert_eq!(apply(&db, meta, &[base]), base_meta);
+    let open = apply(&db, meta, &[reference(&db, 0, 0)]);
+    let open_object = apply(&db, ty, &[reference(&db, 0, 0)]);
+    let rigid = generic(&mut db, vec![binder(Variance::Invariant)], open);
+    db.seal();
+    let solved = |actual: TypeId| {
+        let gas = Gas::default();
+        let mut s = Solver::new(&db, &gas);
+        let class = s.infer();
+        let e = s.intern_environment(s.empty_environment(), vec![class]);
+        s.constrain(s.closed(actual), s.view(open, e), Provenance::default());
+        let status = s
+            .solve()
+            .iter()
+            .map(|outcome| outcome.status)
+            .find(|&status| status != Status::Proven)
+            .unwrap_or(Status::Proven);
+        (status, s.reify(class).ok())
+    };
+    // A class's own object solves what it's written of, even an erased one
+    assert_eq!(solved(sub_meta), (Status::Proven, Some(sub)));
+    assert_eq!(
+        solved(box_object),
+        (Status::Proven, Some(apply(&db, boxed, &[star])))
+    );
+    // A `Type[C]` may hold a subclass's object, so it's no class's own
+    assert_eq!(solved(base_object).0, Status::Contradicted);
+    // Of a binder, `Meta[T]` is a `Type[T]`, but not the reverse
+    assert_eq!(under(&db, rigid, open, open_object).status, Status::Proven);
+    assert_eq!(
+        under(&db, rigid, open_object, open).status,
+        Status::Contradicted
+    );
+}

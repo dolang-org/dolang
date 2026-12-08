@@ -119,8 +119,8 @@ strand.with_io input: $channel_input output: $channel_output do
   obj.observed = 1
   assert_eq $obj.seen $isolated
   obj.seen = nil
-  assert_eq (Channels.(get) obj :observed:) $isolated
-  Channels.(set) $obj :observed: 1
+  assert_eq (impl(Channels).(get) obj :observed:) $isolated
+  impl(Channels).(set) $obj :observed: 1
   assert_eq $obj.seen $isolated
   assert_eq $obj.observer() $isolated
   assert_eq $Channels.class_observed $isolated

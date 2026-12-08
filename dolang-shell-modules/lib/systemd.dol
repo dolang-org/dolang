@@ -47,7 +47,7 @@ def read_keys path @ (Str | Path) -> Dict[Str, Str]
     res
 
 def words value @ Str -> Iter[Str]
-  value.split(" ").map(Str.trim).filter do |x| x
+  value.split(" ").map(impl(Str).trim).filter do |x| x
 
 def url_value value @ (Str | nil) -> (Url | nil)
   if (value == nil)

@@ -26,8 +26,8 @@ use super::{
     arg::ArgAcc,
     iter,
     protocol::{
-        GcObj, Inspect, Protocol, Recv, Spread, SpreadContext, instance_get_fallback,
-        type_mcall_fallback,
+        GcObj, Inspect, Protocol, Recv, Spread, SpreadContext, concrete_tcall,
+        instance_get_fallback,
     },
     sym::SymObj,
     tuple,
@@ -1206,7 +1206,7 @@ impl<'v> Protocol<'v> for Class {
         })
     }
 
-    async fn op_mcall<'a, 's>(
+    async fn op_tcall<'a, 's>(
         _this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
@@ -1228,7 +1228,7 @@ impl<'v> Protocol<'v> for Class {
             }
             _ => {
                 let vm = strand.vm();
-                type_mcall_fallback(strand, &vm.singletons().pack, method, args, out).await
+                concrete_tcall(strand, &vm.singletons().pack, method, args, out).await
             }
         }
     }
@@ -1239,27 +1239,7 @@ impl<'v> Protocol<'v> for Class {
         field: Sym<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        match field.tag() {
-            sym::INIT_METHOD
-            | sym::LEN
-            | sym::GET
-            | sym::WITH
-            | sym::WITHOUT
-            | sym::STR_METHOD
-            | sym::DBG_METHOD
-            | sym::FMT_METHOD
-            | sym::EQ_METHOD
-            | sym::LT_METHOD
-            | sym::HASH_METHOD
-            | sym::INDEX_METHOD
-            | sym::ITER_METHOD
-            | sym::UNPACK_METHOD
-            | sym::SPREAD_METHOD => {
-                BoundMethod::create(strand, &this, field, out);
-                Ok(())
-            }
-            _ => instance_get_fallback(strand, &this, field, out),
-        }
+        instance_get_fallback(strand, &this, field, out)
     }
 
     async fn op_call<'a, 's>(

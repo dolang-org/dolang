@@ -35,13 +35,13 @@ pub class NotFound: RuntimeError
     else "release $release of $product"
     self.product = product
     self.release = release
-    RuntimeError.(init) $self "not found: $what"
+    impl(RuntimeError).(init) $self "not found: $what"
 
 # Raised when a response isn't what the API documents.
 #[final]
 pub class ResponseError: RuntimeError
   def (init) self message @ Str
-    RuntimeError.(init) $self "unexpected response: $message"
+    impl(RuntimeError).(init) $self "unexpected response: $message"
 
 # The newest version in a release cycle.
 #[final]

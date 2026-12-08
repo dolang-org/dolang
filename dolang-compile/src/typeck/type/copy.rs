@@ -159,7 +159,7 @@ impl Copier<'_> {
             Type::Literal(Literal::Sym(name)) | Type::Fresh(Literal::Sym(name)) => {
                 *name = self.symbol(*name)
             }
-            Type::Decl(decl) | Type::Meta(decl) | Type::Rigid { decl, .. } => {
+            Type::Decl(decl) | Type::Meta(decl) | Type::Impl(decl) | Type::Rigid { decl, .. } => {
                 *decl = self.decl(*decl)
             }
             Type::Apply { args, .. } => {

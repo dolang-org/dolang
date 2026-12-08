@@ -28,7 +28,7 @@ pub def bound c @ Conv
   #   ^: flow std.Array[std.Str]
 
 pub def unbound c @ Conv
-  let _ = Conv.conv
+  let _ = impl(Conv).conv
   #   ^: flow ((m.Conv, std.Int) -> std.Int) & ((m.Conv, std.Str) -> std.Str)
-  let _ = zip_each $c [1] $Conv.conv
+  let _ = zip_each $c [1] $impl(Conv).conv
   #   ^: flow std.Array[std.Int]

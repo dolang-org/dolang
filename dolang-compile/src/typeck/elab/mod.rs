@@ -1626,6 +1626,27 @@ impl Report for BoundViolation {
     }
 }
 
+/// `Meta` or `Impl` written of what isn't a class
+struct NotAClass {
+    span: Span,
+    /// `Meta` or `Impl`, as written
+    former: &'static str,
+}
+
+impl Report for NotAClass {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "`{}` needs a class", self.former)
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
 /// A channel written on a getter or setter that doesn't admit `Value`
 struct AccessorChannel {
     span: Span,
@@ -2036,42 +2057,6 @@ impl Report for TrivialProtocol {
                     .to_owned(),
             ),
         ]
-    }
-}
-
-/// An instance method that a class object reaches before a class or static
-/// member of the same name, leaving that member reachable only through
-/// `type(C)`
-struct Hidden {
-    span: Span,
-    /// The instance method, qualified by its class
-    method: String,
-    /// The member it hides, qualified by its class
-    member: String,
-    scope: Scope,
-    /// The class whose object hides it
-    class: String,
-}
-
-impl Report for Hidden {
-    fn severity(&self) -> Severity {
-        Severity::Warning
-    }
-
-    fn message(&self, w: &mut dyn Write) -> fmt::Result {
-        let scope = match self.scope {
-            Scope::Static => "static",
-            Scope::Class | Scope::Instance => "class",
-        };
-        write!(
-            w,
-            "instance method `{}` hides {scope} member `{}`, which is reachable only through `type({})`",
-            self.method, self.member, self.class
-        )
-    }
-
-    fn span(&self) -> Span {
-        self.span
     }
 }
 

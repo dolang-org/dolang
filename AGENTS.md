@@ -608,7 +608,7 @@ class Dog: Animal              # inheritance (single parent)
   pub field breed = nil
 
   def (init) self name breed
-    Animal.(init) $self $name dog
+    impl(Animal).(init) $self $name dog
     self.breed = breed
 
 let p = Point 3 4

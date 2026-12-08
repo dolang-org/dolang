@@ -32,8 +32,8 @@ use super::{
     BoundMethod,
     interface::Request,
     protocol::{
-        self, GcObj, Inspect, Member, MemberKind, Protocol, TypeHandle, is_special_mcall,
-        special_mcall_direct, type_mcall_fallback,
+        self, GcObj, Inspect, Member, MemberKind, Protocol, TypeHandle, concrete_tcall,
+        is_special_mcall, recv_special_mcall, special_mcall_direct,
     },
 };
 use dolang_util::alias;
@@ -1499,14 +1499,13 @@ impl<'v, T: Object<'v>> Protocol<'v> for ObjectWrap<'v, T> {
                         .call(this.as_header(), this.delegator(), strand, args, out)
                         .await
                 },
+                // A method inherited from an abstract supertype is its implementation,
+                // run on this
                 Entry::Delegate(idx, MemberKind::Method) => {
                     let supertype = instance_supertype::<T>(this.clone(), strand, *idx);
-                    with_slots!(strand, |mut delegator| {
-                        strand.store(Slot::reborrow(&mut delegator), &this);
-                        Delegated::new(supertype, &delegator)
-                            .op_mcall(strand, method, args, out)
-                            .await
-                    })
+                    let mut args = args;
+                    args.prepend_self(strand, &this);
+                    supertype.op_tcall(strand, method, args, out).await
                 }
                 _ => Err(Error::field(strand, method)),
             }
@@ -3176,7 +3175,14 @@ impl<'v, T: Object<'v>> TypeObjectWrap<'v, T> {
                         .call(this.as_header(), this.delegator(), strand, args, out)
                         .await
                 },
-                _ => Err(Error::field(strand, method)),
+                // A property holding a callable: read it, then call the result
+                Entry::Getter(_) | Entry::Property(..) => {
+                    with_slots!(strand, |mut callee| {
+                        Self::type_get(this, strand, method, Slot::reborrow(&mut callee))?;
+                        callee.op_call(strand, args, out).await
+                    })
+                }
+                Entry::Setter(_) | Entry::Delegate(..) => Err(Error::field(strand, method)),
             }
         } else if method.tag() == sym::CALL_METHOD {
             Self::op_call(this, strand, args, out).await
@@ -3306,57 +3312,52 @@ impl<'v, T: Object<'v>> Protocol<'v> for TypeObjectWrap<'v, T> {
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
         // A Do class delegates its class namespace to this native type.
-        if this.delegator().is_some() {
-            return Self::type_mcall(this, strand, method, args, out).await;
-        }
-        // Instance methods take priority, called unbound on an explicit instance
-        // A special name inherited from an abstract supertype is the instance's
-        // operation, which `type_mcall_fallback` runs
-        let unbound = match this.inst_entry(method) {
-            Some(Entry::Method(_)) => true,
-            Some(Entry::Delegate(_, MemberKind::Method)) => !is_special_mcall(method.tag()),
-            _ => false,
-        };
-        if unbound && let Some(entry) = this.inst_vtbl().entry(method) {
-            async {
-                match entry {
-                    Entry::Method(handler) => {
-                        // Downcast the explicit self argument to the precise native
-                        // type (handling Do subclasses via native slots) and invoke
-                        // the handler directly.
-                        unpack!(strand, args => inst, ...trailing);
-                        let inst = inst
-                            .downcast_native(strand, unsafe {
-                                TypeHandle::<ObjectWrap<'v, T>>::new(this.vtbl().inst_vtbl.cast())
-                            })
-                            .ok_or_else(|| {
-                                Error::type_error(
-                                    strand,
-                                    format!("expected {}.{}", T::MODULE, T::NAME),
-                                )
-                            })
-                            .map(gc::Base::as_ptr)?
-                            .cast();
-                        unsafe { handler.call(inst, None, strand, trailing, out).await }
-                    }
-                    Entry::Delegate(idx, MemberKind::Method) => {
-                        unpack!(strand, args => instance, ...trailing);
-                        if !instance.is_instance_of(strand, this.singleton(strand.vm())) {
-                            return Err(Error::type_error(strand, "invalid native object type"));
-                        }
-                        let supertype = &this.annex().supertypes[*idx];
-                        Delegated::new(supertype, &instance)
-                            .op_mcall(strand, method, trailing, out)
-                            .await
-                    }
-                    _ => unreachable!("an instance method"),
-                }
-            }
-            .await
-        } else if this.entry(method).is_some() {
+        if this.delegator().is_some() || this.entry(method).is_some() {
             Self::type_mcall(this, strand, method, args, out).await
-        } else if method.tag() == sym::INIT_METHOD {
-            async {
+        } else if is_special_mcall(method.tag()) {
+            recv_special_mcall(strand, this, method, args, out).await
+        } else {
+            T::type_method(this.ty(strand.vm()), strand, method, args, out).await
+        }
+    }
+
+    async fn op_tcall<'a, 's>(
+        this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        method: Sym<'v, 'a>,
+        args: Args<'v, 'a>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        match this.inst_entry(method) {
+            Some(Entry::Method(handler)) => {
+                // Downcast the explicit self argument to the precise native type
+                // (handling Do subclasses via native slots) and invoke the handler
+                // directly.
+                unpack!(strand, args => inst, ...trailing);
+                let inst = inst
+                    .downcast_native(strand, unsafe {
+                        TypeHandle::<ObjectWrap<'v, T>>::new(this.vtbl().inst_vtbl.cast())
+                    })
+                    .ok_or_else(|| {
+                        Error::type_error(strand, format!("expected {}.{}", T::MODULE, T::NAME))
+                    })
+                    .map(gc::Base::as_ptr)?
+                    .cast();
+                unsafe { handler.call(inst, None, strand, trailing, out).await }
+            }
+            // A method inherited from an abstract supertype is its implementation.
+            // A special method is the type's own protocol operation, which may
+            // override the supertype's.
+            Some(Entry::Delegate(idx, MemberKind::Method)) if !is_special_mcall(method.tag()) => {
+                unpack!(strand, args => instance, ...mut trailing);
+                if !instance.is_instance_of(strand, this.singleton(strand.vm())) {
+                    return Err(Error::type_error(strand, "invalid native object type"));
+                }
+                trailing.prepend_self(strand, &instance);
+                let supertype = &this.annex().supertypes[*idx];
+                supertype.op_tcall(strand, method, trailing, out).await
+            }
+            _ if method.tag() == sym::INIT_METHOD => {
                 let mut out = out;
                 unpack!(strand, args => inst, ...trailing);
                 let ty = this.ty(strand.vm());
@@ -3364,15 +3365,9 @@ impl<'v, T: Object<'v>> Protocol<'v> for TypeObjectWrap<'v, T> {
                 let singleton = this.singleton(strand.vm());
                 inst.op_fill(strand, singleton, out)
             }
-            .await
-        } else {
-            // A special method takes the instance first, and runs the instance's own
-            // operation
-            if is_special_mcall(method.tag()) {
+            _ => {
                 let singleton = this.singleton(strand.vm());
-                type_mcall_fallback(strand, singleton, method, args, out).await
-            } else {
-                T::type_method(this.ty(strand.vm()), strand, method, args, out).await
+                concrete_tcall(strand, singleton, method, args, out).await
             }
         }
     }
@@ -3383,18 +3378,6 @@ impl<'v, T: Object<'v>> Protocol<'v> for TypeObjectWrap<'v, T> {
         field: Sym<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        // Instance methods take priority, unbound
-        if this.delegator().is_none()
-            && let Some(Entry::Method(_) | Entry::Delegate(_, MemberKind::Method)) =
-                this.inst_entry(field)
-        {
-            BoundMethod::create(strand, &this, field, out);
-            return Ok(());
-        }
-        if field.tag() == sym::INIT_METHOD {
-            BoundMethod::create(strand, &this, field, out);
-            return Ok(());
-        }
         Self::type_get(this, strand, field, out)
     }
 
@@ -4689,7 +4672,14 @@ mod tests {
                             .unwrap();
                         call!(strand, &bound, &mut out).unwrap();
                         assert_eq!(out.to_string(strand).unwrap(), "registered");
-                        method!(strand, &type_slot, method, &object, &mut out).unwrap();
+                        // `impl(Override).(str) object`
+                        crate::object::impl_proxy::impl_of(
+                            strand,
+                            &type_slot,
+                            Slot::reborrow(&mut bound),
+                        )
+                        .unwrap();
+                        method!(strand, &bound, method, &object, &mut out).unwrap();
                         assert_eq!(out.to_string(strand).unwrap(), "registered");
                     },
                 )
@@ -4761,7 +4751,7 @@ mod tests {
     }
 
     #[test]
-    fn type_object_op_mcall_type_method_unbound_method_and_default_field() {
+    fn type_object_op_mcall_type_method_op_tcall_unbound_method_and_default_field() {
         with_fixture_vm(async |strand, [mut ty_slot, mut inst_slot, mut out]| {
             let state = strand.vm().state::<FixtureStateTag>();
             type_value(strand, state.slot_ty, Slot::reborrow(&mut ty_slot));
@@ -4790,12 +4780,29 @@ mod tests {
                     });
                     assert!(state.slot_ty.cast(&out).is_some());
 
-                    // Unbound instance-method call: `SlotFixture.bump(instance)`.
+                    // An instance method isn't the type object's own
                     with_cells!(strand, 1, |arg_slots| {
                         strand.store(unsafe { arg_slots[0].slot() }, inst_value);
                         let sig = [None];
                         let args = unsafe { Args::new(arg_slots, &sig, 0) };
-                        TypeObjectWrap::<SlotFixture>::op_mcall(
+                        let err = TypeObjectWrap::<SlotFixture>::op_mcall(
+                            recv.clone(),
+                            strand,
+                            state.bump_sym,
+                            args,
+                            Slot::reborrow(&mut out),
+                        )
+                        .await
+                        .unwrap_err();
+                        assert_eq!(err.kind(), ErrorKind::Field);
+                    });
+
+                    // Unbound instance-method call: `impl(SlotFixture).bump(instance)`.
+                    with_cells!(strand, 1, |arg_slots| {
+                        strand.store(unsafe { arg_slots[0].slot() }, inst_value);
+                        let sig = [None];
+                        let args = unsafe { Args::new(arg_slots, &sig, 0) };
+                        TypeObjectWrap::<SlotFixture>::op_tcall(
                             recv.clone(),
                             strand,
                             state.bump_sym,
@@ -4867,14 +4874,15 @@ mod tests {
                     .unwrap();
                     assert_eq!(out.to_i64(strand).unwrap(), 7);
 
-                    // Unbound instance entries: bound-method creation via `op_get`.
-                    TypeObjectWrap::<SlotFixture>::op_get(
+                    // An instance method isn't reached through the type object
+                    let err = TypeObjectWrap::<SlotFixture>::op_get(
                         recv.clone(),
                         strand,
                         state.bump_sym,
                         Slot::reborrow(&mut out),
                     )
-                    .unwrap();
+                    .unwrap_err();
+                    assert_eq!(err.kind(), ErrorKind::Field);
 
                     // `GET_METHOD`/protocol syms are always resolvable to a bound method.
                     TypeObjectWrap::<SlotFixture>::op_get(

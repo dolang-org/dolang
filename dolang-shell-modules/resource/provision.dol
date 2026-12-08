@@ -192,7 +192,7 @@ class Tee: term.Console
   def (init) self console @ term.Console log @ io.Buffered
     self.#console = console
     self.#log = log
-    term.Console.(init) $self
+    impl(term.Console).(init) $self
 
   # Every target gets all of `data` in one `write`, so a line and its
   # terminator stay together.

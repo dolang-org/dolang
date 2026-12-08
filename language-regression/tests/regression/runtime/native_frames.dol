@@ -86,15 +86,15 @@ assert_eq (str.(call) 5) "5"
 # Do subclass's native part, under the type's frame
 class Sub: Dict
   def (init) self
-    Dict.(init) $self {a: 1}
+    impl(Dict).(init) $self {a: 1}
 let sub = Sub()
-assert_eq (Dict.(index) sub :a:) 1
-assert_eq (native_frames do Dict.(index) {a: 1} :b:) ["std.Dict (index)"]
-assert_eq (native_frames do Dict.(index) sub :b:) ["std.Dict (index)"]
-assert_eq (native_frames do Dict.keys 5) ["std.Dict keys"]
-assert_throws $std.TypeError do Array.(get) "x" :f:
+assert_eq (impl(Dict).(index) sub :a:) 1
+assert_eq (native_frames do impl(Dict).(index) {a: 1} :b:) ["std.Dict (index)"]
+assert_eq (native_frames do impl(Dict).(index) sub :b:) ["std.Dict (index)"]
+assert_eq (native_frames do impl(Dict).keys 5) ["std.Dict keys"]
+assert_throws $std.TypeError do impl(Array).(get) "x" :f:
 
 # Unbound operators keep their meaning
-assert_eq (Int.(add) 1 2) 3
-let same = Value.(eq) [1] [1]
+assert_eq (impl(Int).(add) 1 2) 3
+let same = impl(Value).(eq) [1] [1]
 assert_eq $same false

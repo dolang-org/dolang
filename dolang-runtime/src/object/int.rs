@@ -6,10 +6,7 @@ use crate::{
     arg::Args,
     error::{Error, Result},
     gc::{Collect, arena::Visit},
-    object::{
-        BoundMethod,
-        protocol::{Inspect, Protocol, Recv, instance_get_fallback, members, type_mcall_fallback},
-    },
+    object::protocol::{Inspect, Protocol, Recv, concrete_tcall, instance_get_fallback, members},
     strand::Strand,
     sym::{self, Sym},
     unpack,
@@ -952,59 +949,7 @@ impl<'v> Protocol<'v> for Int {
             }
             _ => {}
         }
-        match field.tag() {
-            sym::INIT_METHOD
-            | sym::STR_METHOD
-            | sym::DBG_METHOD
-            | sym::FMT_METHOD
-            | sym::ADD_METHOD
-            | sym::RADD_METHOD
-            | sym::SUB_METHOD
-            | sym::RSUB_METHOD
-            | sym::MUL_METHOD
-            | sym::RMUL_METHOD
-            | sym::DIV_METHOD
-            | sym::RDIV_METHOD
-            | sym::EDIV_METHOD
-            | sym::REDIV_METHOD
-            | sym::MOD_METHOD
-            | sym::RMOD_METHOD
-            | sym::BAND_METHOD
-            | sym::RBAND_METHOD
-            | sym::BOR_METHOD
-            | sym::RBOR_METHOD
-            | sym::BXOR_METHOD
-            | sym::RBXOR_METHOD
-            | sym::SHL_METHOD
-            | sym::RSHL_METHOD
-            | sym::SHR_METHOD
-            | sym::RSHR_METHOD
-            | sym::NEG_METHOD
-            | sym::BNOT_METHOD
-            | sym::EQ_METHOD
-            | sym::REQ_METHOD
-            | sym::NE_METHOD
-            | sym::RNE_METHOD
-            | sym::LT_METHOD
-            | sym::BOOL_METHOD
-            | sym::HASH_METHOD => {
-                BoundMethod::create(strand, &this, field, out);
-                Ok(())
-            }
-            sym::ABS
-            | sym::SIGNUM
-            | sym::ROUND
-            | sym::FLOOR
-            | sym::CEIL
-            | sym::TRUNC
-            | sym::MIN
-            | sym::MAX
-            | sym::CLAMP => {
-                BoundMethod::create(strand, &this, field, out);
-                Ok(())
-            }
-            _ => instance_get_fallback(strand, &this, field, out),
-        }
+        instance_get_fallback(strand, &this, field, out)
     }
 
     async fn op_call<'a, 's>(
@@ -1019,7 +964,7 @@ impl<'v> Protocol<'v> for Int {
         Ok(())
     }
 
-    async fn op_mcall<'a, 's>(
+    async fn op_tcall<'a, 's>(
         _this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
@@ -1039,7 +984,7 @@ impl<'v> Protocol<'v> for Int {
                     )
                 })
             }
-            _ => type_mcall_fallback(strand, &strand.singletons().int, method, args, out).await,
+            _ => concrete_tcall(strand, &strand.singletons().int, method, args, out).await,
         }
     }
 }

@@ -17,7 +17,7 @@ class Dog: Animal
 
   def (init) self name breed
     # Call parent init to set up inherited fields
-    Animal.(init) $self $name dog
+    impl(Animal).(init) $self $name dog
     # Set up child-specific field
     self.breed = breed
 
@@ -25,7 +25,7 @@ class Dog: Animal
     "woof!"
 
   pub def describe self
-    "$(Animal.describe self) ($(self.breed))"
+    "$(impl(Animal).describe self) ($(self.breed))"
 
 let rex = Dog "Rex" "German Shepherd"
 
@@ -41,14 +41,14 @@ assert_eq $rex.speak() "woof!"
 assert_eq $rex.describe() "Rex is a dog (German Shepherd)"
 
 # Direct parent method call
-assert_eq (Animal.speak rex) "..."
+assert_eq (impl(Animal).speak rex) "..."
 
 # Test explicit parent init call pattern
 class Cat: Animal
   pub field indoor = false
 
   def (init) self name indoor
-    Animal.(init) $self $name cat
+    impl(Animal).(init) $self $name cat
     self.indoor = indoor
 
 let whiskers = Cat "Whiskers" true

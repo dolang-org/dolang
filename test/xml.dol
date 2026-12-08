@@ -26,15 +26,15 @@ def encode element
 
 class MyNode: Element
   def (init) self tag
-    Element.(init) $self $tag
+    impl(Element).(init) $self $tag
 
 class CustomElement: Element
   def (init) self tag ...items
-    Element.(init) $self $tag ...items
+    impl(Element).(init) $self $tag ...items
 
 class NativeNode: Element
   def (init) self tag
-    Element.(init) $self $tag
+    impl(Element).(init) $self $tag
 
 #[test]
 def parse_basic_elements()

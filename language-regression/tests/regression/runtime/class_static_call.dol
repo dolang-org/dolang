@@ -14,7 +14,7 @@ class Shape
   pub def (call) kind
     calls.push $kind
     # `Type.(call)` reaches the default instantiation the override replaced.
-    Type.(call) $Shape $kind
+    impl(Type).(call) $Shape $kind
 
 class Circle: Shape
 
@@ -43,7 +43,7 @@ class Plain
   def (init) self n
     self.n = n
 
-assert_eq $(Type.(call) Plain 7).n 7
+assert_eq $(impl(Type).(call) Plain 7).n 7
 
 # A class-level `(call)` is inherited when declared with `class` rather than
 # `static`.
@@ -55,7 +55,7 @@ class Inherited
 
   #[class]
   pub def (call) cls kind
-    Type.(call) $cls "wrapped-$kind"
+    impl(Type).(call) $cls "wrapped-$kind"
 
 class Sub: Inherited
 

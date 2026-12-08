@@ -542,7 +542,7 @@ pub def make[R]
   :outputs @ Iterable[fs.Path | Str]
 do -> (R | nil)
   let root = (root_key.value || fs.absolute("."))
-  let outs = Dict $ Iter.kv $ outputs.map do |out| resolve $root $out
+  let outs = Dict $ impl(Iter).kv $ outputs.map do |out| resolve $root $out
   if (outs.len == 0)
     throw std.ValueError "no outputs"
   let out_keys = [...outs.keys()]

@@ -18,7 +18,7 @@ class Base
 class Child: Base
   def (init) instance value
     if true
-      (Base.(init)) (instance) $value
+      (impl(Base).(init)) (instance) $value
 
 let obj = Child 42
 let captured = obj.captured()
@@ -36,7 +36,7 @@ assert_eq $(Shadow().run()) 2
 
 class Spread: Base
   def (init) obj value
-    Base.(init)(obj, ...[value])
+    impl(Base).(init)(obj, ...[value])
 assert_eq $(Spread(7).named()) 7
 
 class Counter

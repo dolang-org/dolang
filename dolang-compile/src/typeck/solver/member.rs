@@ -8,8 +8,12 @@
 //! in MRO order, as overloads, and a field must have one type in all of them. Instance members and type-object members are
 //! separate namespaces. An instance falls back to its class's `(get)` and `(set)`
 //! methods when it has no member of an ordinary name. A class object, whose type
-//! is `Type[C]`, has `C`'s class members, its static members only on `C` itself,
-//! and then `C`'s instance methods, unbound.
+//! is `Meta[C]` or `Type[C]`, has `C`'s class members, its static members only on
+//! `C` itself, and then `Type[C]`'s instance members, as any instance of its
+//! metatype has, which is also what it provides a protocol. What `impl(C)`
+//! gives for `C`'s own object, `Impl[C]`, has `C`'s instance methods, unbound.
+//! A `Type[C]` has no implementation, since it may hold a subclass's object,
+//! whose methods needn't take every `C`.
 //!
 //! A found member is interpreted with the arguments its class is reached with. A
 //! method is lifted over its class's binders, so those are split off its group
@@ -20,7 +24,8 @@
 //! applied to its rigids, quantified over `C`'s binders before their own. Since
 //! the object is every application of `C`, a class-level method or property is
 //! bound to it, dropping its receiver parameter, and a class-level field's type
-//! takes `C`'s binders as `Unknown`.
+//! takes `C`'s binders as `Unknown`. `impl` of it has `C`'s instance methods,
+//! lifted over `C`'s binders the same way, each keeping its receiver parameter.
 
 use super::{callable::drop_receiver, *};
 use crate::typeck::r#type::{Member, MemberKey, Scope, SettledMember};
@@ -101,60 +106,64 @@ pub(super) enum Receiver {
     },
     /// A generic class's object, `<type C[*]>`, with its class
     Generic(DeclId),
+    /// `impl(C)`, `<impl C>`, with `C`
+    Impl(Nominal),
+    /// `impl` of a generic class's object, with its class
+    ImplGeneric(DeclId),
     Missing,
     Dynamic,
-}
-
-/// What a use of a member reaches through a class object
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Access {
-    /// A read or call: an instance method first, unbound, then a class member
-    Any,
-    /// An assignment, or the class's own `(call)` constructing it: only a class
-    /// member
-    Class,
-    /// A special method the runtime dispatches for an operator, indexing,
-    /// iteration, a spread or an unpacking: a class object's is its class or
-    /// static member, which only a native class declares for these, or else
-    /// its metatype's, `Type`'s, but never the class's instance method
-    Dispatch,
 }
 
 impl Solver<'_> {
     /// Look up an ordinary or special member of `receiver`. A private member is
     /// found with [`Self::private_member`].
     pub(crate) fn member(&self, receiver: Term, key: MemberKey) -> Result<Lookup, Issue> {
-        self.reach_member(receiver, None, key, Access::Any)
+        self.reach_member(receiver, None, key)
     }
 
-    /// Look up a member of `receiver` as `access` reaches it, a private one of
-    /// `private`
+    /// Look up a member of `receiver`, a private one of `private`
     pub(crate) fn reach_member(
         &self,
         receiver: Term,
         private: Option<DeclId>,
         key: MemberKey,
-        access: Access,
+    ) -> Result<Lookup, Issue> {
+        self.reach_member_in(receiver, private, key, false)
+    }
+
+    /// [`Self::reach_member`], searching a class object's class only along the
+    /// supertypes the runtime inherits from when `runtime`
+    fn reach_member_in(
+        &self,
+        receiver: Term,
+        private: Option<DeclId>,
+        key: MemberKey,
+        runtime: bool,
     ) -> Result<Lookup, Issue> {
         if let Some(class) = private {
-            return self.private_lookup(receiver, class, key, access);
+            return self.private_lookup(receiver, class, key);
         }
         assert!(!key.private, "a private member is its class's own");
         if let Some(found) = self.function_call(receiver, key)? {
             return Ok(Lookup::Found(found));
         }
+        let generic = |class, implementation| GenericMember {
+            class,
+            private: None,
+            key,
+            implementation,
+            runtime,
+        };
         match self.receiver(receiver)? {
             Receiver::Instance(nominal) => self.instance_member(nominal, key),
-            Receiver::Object { class, exact } if access == Access::Dispatch => {
-                let lookup = self.object_member(class, exact, key, Access::Class)?;
-                self.or_metatype(lookup, key)
+            Receiver::Object { class, exact } => {
+                let lookup = self.object_member(class.clone(), exact, key, runtime)?;
+                self.or_metatype(lookup, &class, key)
             }
-            Receiver::Generic(class) if access == Access::Dispatch => {
-                let lookup = self.generic_member(class, None, key, Access::Class)?;
-                self.or_metatype(lookup, key)
-            }
-            Receiver::Object { class, exact } => self.object_member(class, exact, key, access),
-            Receiver::Generic(class) => self.generic_member(class, None, key, access),
+            // The lifted object's lookup falls back to `Type`'s itself
+            Receiver::Generic(class) => self.generic_member(generic(class, false)),
+            Receiver::Impl(class) => self.impl_member(class, key),
+            Receiver::ImplGeneric(class) => self.generic_member(generic(class, true)),
             Receiver::Missing => Ok(Lookup::Missing),
             Receiver::Dynamic => Ok(Lookup::Dynamic),
         }
@@ -188,20 +197,21 @@ impl Solver<'_> {
         }))
     }
 
-    /// A class object's special method the runtime dispatches to, when its
-    /// class has none at class level: `Type`'s instance member. `Type`'s
-    /// argument is `Unknown`, as no special method it has or inherits mentions
-    /// it.
-    fn or_metatype(&self, lookup: Lookup, key: MemberKey) -> Result<Lookup, Issue> {
+    /// A class object's member when its class has none at class level:
+    /// `Type[C]`'s instance member, as for any instance of its metatype
+    fn or_metatype(
+        &self,
+        lookup: Lookup,
+        class: &Nominal,
+        key: MemberKey,
+    ) -> Result<Lookup, Issue> {
         if !matches!(lookup, Lookup::Missing) {
             return Ok(lookup);
         }
-        let missing = || Residual::MissingIntrinsic(Intrinsic::Type);
-        let class_type = self.db.intrinsic(Intrinsic::Type).ok_or_else(missing)?;
-        let &Type::Decl(class_type) = self.db.ty(class_type) else {
-            return Err(missing().into());
-        };
-        self.instance_member(self.bare(class_type), key)
+        match self.head(self.metatype_reach(class)?)? {
+            Head::Nominal(class_type) => self.instance_member(class_type, key),
+            _ => Err(Residual::MissingIntrinsic(Intrinsic::Type).into()),
+        }
     }
 
     /// Look up a private member of `class` through `receiver`. Private access is
@@ -212,7 +222,7 @@ impl Solver<'_> {
         class: DeclId,
         key: MemberKey,
     ) -> Result<Lookup, Issue> {
-        self.private_lookup(receiver, class, key, Access::Any)
+        self.private_lookup(receiver, class, key)
     }
 
     fn private_lookup(
@@ -220,16 +230,25 @@ impl Solver<'_> {
         receiver: Term,
         class: DeclId,
         key: MemberKey,
-        access: Access,
     ) -> Result<Lookup, Issue> {
         assert!(key.private, "an ordinary member is looked up by name");
         let (nominal, object, exact) = match self.receiver(receiver)? {
             Receiver::Instance(nominal) => (nominal, false, false),
             Receiver::Object { class, exact } => (class, true, exact),
             Receiver::Generic(generic) => {
-                return self.generic_member(generic, Some(class), key, access);
+                return self.generic_member(GenericMember {
+                    class: generic,
+                    private: Some(class),
+                    key,
+                    implementation: false,
+                    runtime: false,
+                });
             }
-            Receiver::Missing => return Ok(Lookup::Missing),
+            // A private member is named only where it's declared, through the
+            // receiver, so `impl` reaches none
+            Receiver::Impl(_) | Receiver::ImplGeneric(_) | Receiver::Missing => {
+                return Ok(Lookup::Missing);
+            }
             Receiver::Dynamic => return Ok(Lookup::Dynamic),
         };
         // A static member belongs to its class alone, so only the class's own
@@ -250,17 +269,7 @@ impl Solver<'_> {
                 })
                 .map(|(_, member)| member)
         };
-        let found = match (object, access) {
-            (false, _) => member(true),
-            // A class object reaches an instance method first, unbound
-            (true, Access::Any) => member(true)
-                .filter(|member| matches!(member, Member::Method { .. } | Member::Decorated { .. }))
-                .or_else(|| member(false)),
-            (true, Access::Class) => member(false),
-            // No operator is private
-            (true, Access::Dispatch) => None,
-        };
-        let lookup = match found {
+        let lookup = match member(!object) {
             Some(member) => Lookup::Found(self.found(&nominal, member)),
             None => Lookup::Missing,
         };
@@ -274,7 +283,9 @@ impl Solver<'_> {
     /// subclass inherits it: a class-scope member is its type object's, and a
     /// static member is only its own class's. With `runtime`, only what the
     /// runtime inherits is searched, so what a class claims to be is not an
-    /// implementation. Nothing falls back to `(get)` or `(set)`.
+    /// implementation. Nothing falls back to `(get)` or `(set)`. A class
+    /// object's instance-scope member is the one it's accessed as: its class's
+    /// class-level or static member, or `Type`'s.
     pub(crate) fn inherited_member(
         &self,
         instance: Term,
@@ -284,8 +295,14 @@ impl Solver<'_> {
     ) -> Result<Lookup, Issue> {
         let nominal = match self.receiver(instance)? {
             Receiver::Instance(nominal) => nominal,
+            Receiver::Object { .. } | Receiver::Generic(_) if scope == Scope::Instance => {
+                return self.reach_member_in(instance, None, key, runtime);
+            }
             Receiver::Object { .. } | Receiver::Generic(_) => {
-                return Err(Residual::Unsupported("the members a type object inherits").into());
+                return Err(Residual::Unsupported("a class-level member of a class object").into());
+            }
+            Receiver::Impl(_) | Receiver::ImplGeneric(_) => {
+                return Err(Residual::Unsupported("the members an implementation inherits").into());
             }
             Receiver::Missing => return Ok(Lookup::Missing),
             Receiver::Dynamic => return Ok(Lookup::Dynamic),
@@ -303,6 +320,8 @@ impl Solver<'_> {
             Receiver::Instance(nominal) => nominal,
             Receiver::Object { .. }
             | Receiver::Generic(_)
+            | Receiver::Impl(_)
+            | Receiver::ImplGeneric(_)
             | Receiver::Missing
             | Receiver::Dynamic => {
                 return Ok(Vec::new());
@@ -335,6 +354,18 @@ impl Solver<'_> {
                     }
                     return Ok(Receiver::Object { class, exact: true });
                 }
+                Head::Impl(class) => {
+                    if self.erased_object(&class)?.is_some() {
+                        return Ok(Receiver::ImplGeneric(class.declaration));
+                    }
+                    return Ok(Receiver::Impl(class));
+                }
+                Head::Nominal(nominal)
+                    if self.written_metatype(nominal.declaration) == Some(true) =>
+                {
+                    term = self.written_meta_reach(&nominal)?;
+                    continue;
+                }
                 Head::Nominal(nominal) => {
                     // What an erased argument stands for isn't known (#993)
                     if self.partly_erased(&nominal)? {
@@ -353,7 +384,7 @@ impl Solver<'_> {
                         Head::Skolem(_) => {
                             Err(Residual::Unsupported("a type object of a skolem").into())
                         }
-                        Head::Meta(_) => {
+                        Head::Meta(_) | Head::Impl(_) => {
                             Err(Residual::Unsupported("a type object of a metatype").into())
                         }
                         Head::Nominal(class) if self.partly_erased(&class)? => {
@@ -435,47 +466,45 @@ impl Solver<'_> {
         unreachable!()
     }
 
-    /// A member of a generic class's object, or a private member of `private`
-    /// through it, looked up on the object of the class applied to its rigids and
-    /// quantified over its binders again
-    fn generic_member(
-        &self,
-        class: DeclId,
-        private: Option<DeclId>,
-        key: MemberKey,
-        access: Access,
-    ) -> Result<Lookup, Issue> {
-        let cached = (class, private, key, access);
-        if let Some(lookup) = self.cached(|solver| &solver.generic_members, &cached) {
+    /// A member of a generic class's object, or with `implementation`, of `impl`
+    /// of it, or a private member of `private` through the object, looked up on
+    /// the class's object or implementation applied to its rigids and quantified
+    /// over its binders again
+    fn generic_member(&self, member: GenericMember) -> Result<Lookup, Issue> {
+        if let Some(lookup) = self.cached(|solver| &solver.generic_members, &member) {
             return lookup;
         }
-        let lookup = self.lift_member(class, private, key, access);
+        let lookup = self.lift_member(member);
         self.generic_members
             .borrow_mut()
-            .insert(cached, lookup.clone());
+            .insert(member, lookup.clone());
         lookup
     }
 
-    fn lift_member(
-        &self,
-        class: DeclId,
-        private: Option<DeclId>,
-        key: MemberKey,
-        access: Access,
-    ) -> Result<Lookup, Issue> {
+    fn lift_member(&self, member: GenericMember) -> Result<Lookup, Issue> {
+        let GenericMember {
+            class,
+            private,
+            key,
+            implementation,
+            runtime,
+        } = member;
         let db = self.db;
         let Type::Quantified { binders, .. } = db.ty(db.declaration(class).ty) else {
             unreachable!("a generic class without binders")
         };
-        let args = db
+        let args: Vec<_> = db
             .rigids(class)
             .into_iter()
             .map(Argument::Positional)
             .collect();
-        let object = db.meta(class, args);
+        let receiver = match implementation {
+            true => db.implemented(class, args),
+            false => db.meta(class, args),
+        };
         let solver = self.side_query(class);
-        let receiver = solver.closed(object);
-        let found = solver.reach_member(receiver, private, key, access)?;
+        let receiver = solver.closed(receiver);
+        let found = solver.reach_member_in(receiver, private, key, runtime)?;
         let Lookup::Found(found) = found else {
             return Ok(found);
         };
@@ -528,6 +557,21 @@ impl Solver<'_> {
         }))
     }
 
+    /// An instance method of `nominal`, through `impl` of its class object,
+    /// unbound. Whatever subclass a `Type[C]` holds, its override is below `C`'s.
+    fn impl_member(&self, nominal: Nominal, key: MemberKey) -> Result<Lookup, Issue> {
+        let found = self.search(nominal, key, |_, member| member.scope() == Scope::Instance)?;
+        Ok(match found {
+            Lookup::Found(found)
+                if matches!(found.kind, FoundKind::Method(_) | FoundKind::Unknown(_)) =>
+            {
+                Lookup::Found(found)
+            }
+            Lookup::Dynamic => Lookup::Dynamic,
+            Lookup::Found(_) | Lookup::Fallback { .. } | Lookup::Missing => Lookup::Missing,
+        })
+    }
+
     pub(super) fn is_intrinsic(&self, decl: DeclId, intrinsic: Intrinsic) -> bool {
         self.db
             .intrinsic(intrinsic)
@@ -571,36 +615,24 @@ impl Solver<'_> {
         })
     }
 
-    /// A member of `nominal`'s class object. As at runtime, a read or call
-    /// reaches an instance method first, unbound, and then a class member. An
-    /// instance field or property isn't reached and hides nothing. A static
-    /// member is reached only through the `exact` object, the class's own.
+    /// A class member of `nominal`'s class object. A static member is reached
+    /// only through the `exact` object, the class's own. With `runtime`, only
+    /// what the runtime inherits is searched.
     pub(super) fn object_member(
         &self,
         nominal: Nominal,
         exact: bool,
         key: MemberKey,
-        access: Access,
+        runtime: bool,
     ) -> Result<Lookup, Issue> {
-        if access == Access::Any {
-            match self.search(nominal.clone(), key, |_, member| {
-                member.scope() == Scope::Instance
-            })? {
-                Lookup::Found(found)
-                    if matches!(found.kind, FoundKind::Method(_) | FoundKind::Unknown(_)) =>
-                {
-                    return Ok(Lookup::Found(found));
-                }
-                Lookup::Dynamic => return Ok(Lookup::Dynamic),
-                _ => {}
-            }
-        }
         // A static member belongs to its class alone
         let class = nominal.declaration;
-        let lookup = self.search(nominal, key, |owner, member| match member.scope() {
-            Scope::Instance => false,
-            Scope::Class => true,
-            Scope::Static => exact && owner == class,
+        let lookup = self.search_in(nominal, key, runtime, |owner, member| {
+            match member.scope() {
+                Scope::Instance => false,
+                Scope::Class => true,
+                Scope::Static => exact && owner == class,
+            }
         })?;
         self.object_field(lookup, key)
     }
@@ -872,7 +904,7 @@ impl Solver<'_> {
 /// A signature without its receiver parameter, keeping all its binders. Unlike
 /// [`bound_method`], the receiver may mention them: a generic class's object,
 /// which is every application of its class, is passed for it.
-fn unbind(db: &Database, signature: TypeId) -> Option<TypeId> {
+pub(super) fn unbind(db: &Database, signature: TypeId) -> Option<TypeId> {
     let (binders, body) = match db.ty(signature) {
         Type::Quantified { binders, body } => (Some(binders.clone()), *body),
         _ => (None, signature),

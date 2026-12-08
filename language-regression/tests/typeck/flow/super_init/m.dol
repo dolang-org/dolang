@@ -15,9 +15,9 @@ pub class Base
 pub class All: Base
   def (init) self flag @ Bool
     if flag
-      Base.(init) $self
+      impl(Base).(init) $self
     else
-      Base.(init) $self
+      impl(Base).(init) $self
     self.method()
 
 pub class Some: Base
@@ -28,7 +28,7 @@ pub class Some: Base
     # LL |   def (init) self flag @ Bool
     #    |        ^^^^
     if flag
-      Base.(init) $self
+      impl(Base).(init) $self
 
 pub class Early: Base
   def (init) self
@@ -38,7 +38,7 @@ pub class Early: Base
     #    |
     # LL |     self.method()
     #    |     ^^^^
-    Base.(init) $self
+    impl(Base).(init) $self
 
 pub class Captured: Base
   def (init) self
@@ -48,7 +48,7 @@ pub class Captured: Base
     #    |
     # LL |     let _ = (do self.method())
     #    |              ^^^^^^^^^^^^^^^^
-    Base.(init) $self
+    impl(Base).(init) $self
 
 # Private fields don't dispatch, so accessing them doesn't escape
 pub class Private: Base
@@ -57,7 +57,7 @@ pub class Private: Base
   def (init) self
     self.#b = 2
     let _ = self.#b
-    Base.(init) $self
+    impl(Base).(init) $self
 
 # Writing a public field may run a setter overriding it
 pub class Public: Base
@@ -70,7 +70,7 @@ pub class Public: Base
     #    |
     # LL |     self.b = 2
     #    |     ^^^^
-    Base.(init) $self
+    impl(Base).(init) $self
 
 #[final]
 pub class FinalPublic: Base
@@ -78,7 +78,7 @@ pub class FinalPublic: Base
 
   def (init) self
     self.b = 2
-    Base.(init) $self
+    impl(Base).(init) $self
 
 #[mixable]
 pub class Other
@@ -92,7 +92,7 @@ pub class Both: Base Other
     #    |
     # LL |   def (init) self
     #    |        ^^^^
-    Base.(init) $self
+    impl(Base).(init) $self
 
 # A class without an `(init)` anywhere needs no call
 #[mixable]
@@ -102,7 +102,7 @@ pub class Mixin
 
 pub class Mixed: Base Mixin
   def (init) self
-    Base.(init) $self
+    impl(Base).(init) $self
     self.mixed()
 
 # An inherited `(init)` must be called too
@@ -124,6 +124,11 @@ pub class Indirect: Base
   def (init) self
     let base = Base
     base.(init) $self
+# error: `std.Meta[m.Base]` has no member `(init)`
+#   --> m.dol:LL:LL
+#    |
+# LL |     base.(init) $self
+#    |     ^^^^^^^^^^^^^^^^^
 # error: `self` escapes before superclass `m.Base` is initialized
 #   --> m.dol:LL:LL
 #    |
@@ -132,7 +137,7 @@ pub class Indirect: Base
 
 pub class Dotted: std.RuntimeError
   def (init) self
-    std.RuntimeError.(init) $self "dotted"
+    impl(std.RuntimeError).(init) $self "dotted"
 
 pub class DottedMissing: std.RuntimeError
   def (init) _self

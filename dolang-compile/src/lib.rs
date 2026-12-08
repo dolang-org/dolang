@@ -59,8 +59,9 @@ use ast::Res;
 const STD_PRELUDE: &[&str] = &[
     "Array", "Bin", "BinBuf", "Bool", "Dict", "Float", "Func", "Int", "Iter", "Iterable", "Range",
     "Pack", "Record", "Set", "Sink", "Sinkable", "Str", "StrBuf", "Struct", "Sym", "Tuple", "Type",
-    "Value", "array", "bool", "class", "dbg", "dict", "fields", "final", "float", "getter", "int",
-    "mixable", "pack", "record", "setter", "static", "str", "struct", "sym", "tuple", "type",
+    "Value", "array", "bool", "class", "dbg", "dict", "fields", "final", "float", "getter", "impl",
+    "int", "mixable", "pack", "record", "setter", "static", "str", "struct", "sym", "tuple",
+    "type",
 ];
 
 const STD_TYPE_PRELUDE: &[&str] = &[
@@ -90,6 +91,8 @@ const STD_TYPE_PRELUDE: &[&str] = &[
     "BaseArray",
     "BaseDict",
     "BaseRecord",
+    "Impl",
+    "Meta",
 ];
 
 #[derive(Debug)]

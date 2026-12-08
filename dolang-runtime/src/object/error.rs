@@ -22,12 +22,8 @@ use crate::{
     with_slots,
 };
 
-use super::{
-    BoundMethod,
-    protocol::{
-        Inspect, Protocol, Recv, abstract_call, abstract_init, instance_get_fallback,
-        recv_special_mcall,
-    },
+use super::protocol::{
+    Inspect, Protocol, Recv, abstract_call, abstract_tcall, concrete_tcall, instance_get_fallback,
 };
 
 #[derive(Debug)]
@@ -223,25 +219,17 @@ impl<'v> Protocol<'v> for Type {
         field: Sym<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        if field.tag() == sym::INIT_METHOD {
-            BoundMethod::create(strand, &this, field, out);
-            Ok(())
-        } else {
-            instance_get_fallback(strand, &this, field, out)
-        }
+        instance_get_fallback(strand, &this, field, out)
     }
 
-    async fn op_mcall<'a, 's>(
+    async fn op_tcall<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
         args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        match method.tag() {
-            sym::INIT_METHOD => abstract_init(strand, &this, args),
-            _ => recv_special_mcall(strand, this, method, args, out).await,
-        }
+        abstract_tcall(strand, this, method, args, out).await
     }
 
     async fn op_call<'a, 's>(
@@ -341,7 +329,7 @@ impl<'v> Protocol<'v> for VariantTypeObj {
         Ok(())
     }
 
-    async fn op_mcall<'a, 's>(
+    async fn op_tcall<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
@@ -359,12 +347,10 @@ impl<'v> Protocol<'v> for VariantTypeObj {
                 error.get_value(strand, Slot::reborrow(&mut out));
                 self_val.op_fill(strand, variant_singleton(strand, kind), out)
             }
-            _ => {
-                with_slots!(strand, |mut func| {
-                    Self::op_get(this, strand, method, Slot::reborrow(&mut func))?;
-                    func.op_call(strand, args, out).await
-                })
-            }
+            _ => with_slots!(strand, |mut ty| {
+                strand.store(Slot::reborrow(&mut ty), &this);
+                concrete_tcall(strand, &ty, method, args, out).await
+            }),
         }
     }
 }
@@ -372,7 +358,7 @@ impl<'v> Protocol<'v> for VariantTypeObj {
 /// Builds the boxed error a variant type's constructor produces.
 ///
 /// Shared by [`VariantType::op_call`] and the `(init)` case of
-/// [`VariantType::op_mcall`], so a Do subclass chaining to its supertype gets
+/// [`VariantType::op_tcall`], so a Do subclass chaining to its supertype gets
 /// exactly the arguments the direct constructor takes.
 fn construct<'v, 's>(
     kind: ErrorKind,

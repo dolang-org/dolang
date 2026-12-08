@@ -250,7 +250,7 @@ impl Solver<'_> {
             // A metatype's ancestors are `Type[C]`'s
             let view = match self.widened_head(term)? {
                 Head::Nominal(nominal) => return Ok(Some(nominal)),
-                Head::Meta(_) => unreachable!("a metatype is widened"),
+                Head::Meta(_) | Head::Impl(_) => unreachable!("a metatype is widened"),
                 Head::Infer(_) | Head::Skolem(_) => return Ok(None),
                 Head::Structural(view) => view,
             };

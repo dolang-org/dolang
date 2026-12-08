@@ -41,22 +41,26 @@ DerivedFlags.type_property = 7
 FurtherDerivedFlags.type_property = 8
 DerivedFlags.type_writeonly = 9
 
-# An unbound instance method wins over a native type member with the same name.
-# The metaclass proxy still reaches the type member.
+# A class object reaches its type members, never an instance method of the same
+# name, which `impl` reaches unbound.
 class ShadowFlags: TestFlags
   pub def from_raw _self _value
     "instance method"
 
-let from_raw = ShadowFlags.from_raw
+assert_eq (ShadowFlags.from_raw 4) $exec
+let from_raw = impl(ShadowFlags).from_raw
 assert_eq (from_raw nil 4) "instance method"
 assert_eq (type(ShadowFlags).from_raw ShadowFlags 4) $exec
 
-# Through a native type object too, an instance method wins over a type member,
-# both read and called.
-assert_eq (TestFlags.is_exec(exec)) true
-let is_exec = TestFlags.is_exec
+# Through a native type object too, both read and called
+assert_eq (TestFlags.is_exec()) "type method"
+assert_eq (DerivedFlags.is_exec()) "type method"
+assert_eq (impl(TestFlags).is_exec(exec)) true
+let is_exec = impl(TestFlags).is_exec
 assert_eq (is_exec(r)) false
-# Native metaclasses expose type methods without the instance namespace.
+assert_eq (impl(DerivedFlags).is_exec(DerivedFlags(:EXEC:))) true
+assert_throws $std.TypeError do impl(DerivedFlags).is_exec(exec)
+# Native metaclasses expose type methods, unbound
 assert_eq (type(TestFlags).is_exec TestFlags) "type method"
 assert_eq (type(TestFlags).is_exec DerivedFlags) "type method"
 assert_eq (type(TestFlags).is_exec FurtherDerivedFlags) "type method"
@@ -93,7 +97,9 @@ let hidden_type_method = type_get $TestFlags :is_exec:
 assert_eq (hidden_type_method()) "type method"
 let inherited_type_method = type_get $FurtherDerivedFlags :is_exec:
 assert_eq (inherited_type_method()) "type method"
-assert_eq (TestFlags.hidden_property exec) "instance method"
+assert_eq $TestFlags.hidden_property 44
+assert_throws $std.TypeError do TestFlags.hidden_property()
+assert_eq (impl(TestFlags).hidden_property exec) "instance method"
 type_set $TestFlags :hidden_property: 7
 type_set $FurtherDerivedFlags :hidden_property: 8
 type_set $TestFlags :type_writeonly: 9

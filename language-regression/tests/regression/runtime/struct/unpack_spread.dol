@@ -28,4 +28,4 @@ for k v = s
   s.b = 2
   pairs.push (k, v)
 assert_eq $pairs [(:a:, 1)]
-assert_eq [...Iterable.iter(s)] [(:a:, 1), (:b:, 2)]
+assert_eq [...impl(Iterable).iter(s)] [(:a:, 1), (:b:, 2)]

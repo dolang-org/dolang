@@ -18,9 +18,8 @@ use crate::{
         interface::Request,
         io::{provide_bridge, recv_get, recv_mcall},
         protocol::{
-            Delegated, Dispatch, Inspect, Member, Protocol, Recv, Spread, SpreadContext, Unpack,
-            abstract_call, abstract_init, instance_get_fallback, is_special_mcall, members,
-            recv_special_mcall,
+            Inspect, Member, Protocol, Recv, Spread, SpreadContext, Unpack, abstract_call,
+            abstract_tcall, instance_get_fallback, is_special_mcall, members,
         },
         tuple,
     },
@@ -524,13 +523,10 @@ pub(crate) async fn iter_mcall<'v, 'a, 's>(
     if method.tag() == sym::ITER {
         iterable_mcall(strand, rcvr, method, args, out).await
     } else {
-        with_slots!(strand, |mut delegator| {
-            strand.store(Slot::reborrow(&mut delegator), rcvr);
-            let receiver = &strand.vm().singletons().input_iter;
-            Delegated::new(receiver, &delegator)
-                .op_mcall(strand, method, args, out)
-                .await
-        })
+        let mut args = args;
+        args.prepend_self(strand, rcvr);
+        let ty = &strand.vm().singletons().input_iter;
+        ty.op_tcall(strand, method, args, out).await
     }
 }
 
@@ -584,30 +580,21 @@ impl<'v> Protocol<'v> for Iterable {
         field: Sym<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        if field.tag() == sym::INIT_METHOD {
-            BoundMethod::create(strand, &this, field, out);
-            Ok(())
-        } else {
-            iterable_get(strand, &this, field, out)
+        match this.delegator() {
+            Some(_) => iterable_get(strand, &this, field, out),
+            None => instance_get_fallback(strand, &this, field, out),
         }
     }
 
-    async fn op_mcall<'a, 's>(
+    async fn op_tcall<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
-        mut args: Args<'v, 'a>,
+        args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        if method.tag() == sym::INIT_METHOD && this.delegator().is_none() {
-            return abstract_init(strand, &this, args);
-        }
-        if is_special_mcall(method.tag()) {
-            return recv_special_mcall(strand, this, method, args, out).await;
-        }
-
-        if let Some(delegator) = this.delegator() {
-            args.prepend_self(strand, delegator);
+        if method.tag() == sym::INIT_METHOD || is_special_mcall(method.tag()) {
+            return abstract_tcall(strand, this, method, args, out).await;
         }
         match method.tag() {
             sym::ITER => {
@@ -666,30 +653,21 @@ impl<'v> Protocol<'v> for Sinkable {
         field: Sym<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        if field.tag() == sym::INIT_METHOD {
-            BoundMethod::create(strand, &this, field, out);
-            Ok(())
-        } else {
-            sinkable_get(strand, &this, field, out)
+        match this.delegator() {
+            Some(_) => sinkable_get(strand, &this, field, out),
+            None => instance_get_fallback(strand, &this, field, out),
         }
     }
 
-    async fn op_mcall<'a, 's>(
+    async fn op_tcall<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
-        mut args: Args<'v, 'a>,
+        args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        if method.tag() == sym::INIT_METHOD && this.delegator().is_none() {
-            return abstract_init(strand, &this, args);
-        }
-        if is_special_mcall(method.tag()) {
-            return recv_special_mcall(strand, this, method, args, out).await;
-        }
-
-        if let Some(delegator) = this.delegator() {
-            args.prepend_self(strand, delegator);
+        if method.tag() == sym::INIT_METHOD || is_special_mcall(method.tag()) {
+            return abstract_tcall(strand, this, method, args, out).await;
         }
         match method.tag() {
             sym::SINK => {
@@ -738,13 +716,10 @@ pub(crate) async fn sink_mcall<'v, 'a, 's>(
     if method.tag() == sym::SINK {
         sinkable_mcall(strand, rcvr, method, args, out).await
     } else {
-        with_slots!(strand, |mut delegator| {
-            strand.store(Slot::reborrow(&mut delegator), rcvr);
-            let receiver = &strand.vm().singletons().output_iter;
-            Delegated::new(receiver, &delegator)
-                .op_mcall(strand, method, args, out)
-                .await
-        })
+        let mut args = args;
+        args.prepend_self(strand, rcvr);
+        let ty = &strand.vm().singletons().output_iter;
+        ty.op_tcall(strand, method, args, out).await
     }
 }
 
@@ -776,13 +751,10 @@ pub(crate) async fn iterable_mcall<'v, 'a, 's>(
     args: Args<'v, 'a>,
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
-    with_slots!(strand, |mut delegator| {
-        strand.store(Slot::reborrow(&mut delegator), rcvr);
-        let receiver = &strand.vm().singletons().iterable;
-        Delegated::new(receiver, &delegator)
-            .op_mcall(strand, method, args, out)
-            .await
-    })
+    let mut args = args;
+    args.prepend_self(strand, rcvr);
+    let ty = &strand.vm().singletons().iterable;
+    ty.op_tcall(strand, method, args, out).await
 }
 
 /// Field access for the `Sinkable` surface.
@@ -809,13 +781,10 @@ pub(crate) async fn sinkable_mcall<'v, 'a, 's>(
     args: Args<'v, 'a>,
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
-    with_slots!(strand, |mut delegator| {
-        strand.store(Slot::reborrow(&mut delegator), rcvr);
-        let receiver = &strand.vm().singletons().sinkable;
-        Delegated::new(receiver, &delegator)
-            .op_mcall(strand, method, args, out)
-            .await
-    })
+    let mut args = args;
+    args.prepend_self(strand, rcvr);
+    let ty = &strand.vm().singletons().sinkable;
+    ty.op_tcall(strand, method, args, out).await
 }
 
 /// Run an `Iterable`/`Sinkable` method as `Iter`'s/`Sink`'s on the value the
@@ -1557,30 +1526,21 @@ impl<'v> Protocol<'v> for Iter {
         field: Sym<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        if field.tag() == sym::INIT_METHOD {
-            BoundMethod::create(strand, &this, field, out);
-            Ok(())
-        } else {
-            iter_get(strand, &this, field, out)
+        match this.delegator() {
+            Some(_) => iter_get(strand, &this, field, out),
+            None => instance_get_fallback(strand, &this, field, out),
         }
     }
 
-    async fn op_mcall<'a, 's>(
+    async fn op_tcall<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
-        mut args: Args<'v, 'a>,
+        args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        if method.tag() == sym::INIT_METHOD && this.delegator().is_none() {
-            return abstract_init(strand, &this, args);
-        }
-        if is_special_mcall(method.tag()) {
-            return recv_special_mcall(strand, this, method, args, out).await;
-        }
-
-        if let Some(delegator) = this.delegator() {
-            args.prepend_self(strand, delegator);
+        if method.tag() == sym::INIT_METHOD || is_special_mcall(method.tag()) {
+            return abstract_tcall(strand, this, method, args, out).await;
         }
         let default = Sym::well_known(sym::DEFAULT);
         let else_key = Sym::well_known(sym::ELSE);
@@ -1805,30 +1765,21 @@ impl<'v> Protocol<'v> for Sink {
         field: Sym<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        if field.tag() == sym::INIT_METHOD {
-            BoundMethod::create(strand, &this, field, out);
-            Ok(())
-        } else {
-            sink_get(strand, &this, field, out)
+        match this.delegator() {
+            Some(_) => sink_get(strand, &this, field, out),
+            None => instance_get_fallback(strand, &this, field, out),
         }
     }
 
-    async fn op_mcall<'a, 's>(
+    async fn op_tcall<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
-        mut args: Args<'v, 'a>,
+        args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        if method.tag() == sym::INIT_METHOD && this.delegator().is_none() {
-            return abstract_init(strand, &this, args);
-        }
-        if is_special_mcall(method.tag()) {
-            return recv_special_mcall(strand, this, method, args, out).await;
-        }
-
-        if let Some(delegator) = this.delegator() {
-            args.prepend_self(strand, delegator);
+        if method.tag() == sym::INIT_METHOD || is_special_mcall(method.tag()) {
+            return abstract_tcall(strand, this, method, args, out).await;
         }
         match method.tag() {
             // Reached only when the class doesn't define its own `(sink)`.

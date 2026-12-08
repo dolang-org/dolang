@@ -266,7 +266,7 @@ pub class Error: std.RuntimeError
   def (init) self message@Str hint@(Str | nil) = nil
     self.message = message
     self.hint = hint
-    std.RuntimeError.(init) $self $message
+    impl(std.RuntimeError).(init) $self $message
 
   pub def (str) self -> Str
     self.message
@@ -360,7 +360,7 @@ class Named: Param
     :short @ (Str | nil) = nil
     :env @ (Str | nil) = nil
   do
-    Param.(init) $self :key :parse :help :collect :default :divider :values :meta
+    impl(Param).(init) $self :key :parse :help :collect :default :divider :values :meta
     self.long = if (long == :UNSET:)
       self.name
     else
@@ -389,7 +389,7 @@ class Flag: Named
     :divider @ Bool = false
     :env @ (Str | nil) = nil
   do
-    Named.(init) $self :key :long :help :default :divider :short :env
+    impl(Named).(init) $self :key :long :help :default :divider :short :env
 
 # ===========================================================================
 # Formatting helpers

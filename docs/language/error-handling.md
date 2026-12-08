@@ -190,7 +190,7 @@ class NoDomainError: RuntimeError
   pub field name = nil
 
   def (init) self name
-    RuntimeError.(init) $self "domain does not exist: $name"
+    impl(RuntimeError).(init) $self "domain does not exist: $name"
     self.name = name
 ```
 

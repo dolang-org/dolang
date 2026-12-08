@@ -56,7 +56,7 @@ code:
 ```
 class ServiceError: sys.Error
   def (init) self message code
-    sys.Error.(init) $self $message code: $code
+    impl(sys.Error).(init) $self $message code: $code
 
 throw ServiceError "service failed" $sys.linux.Errno[:EIO:]
 ```

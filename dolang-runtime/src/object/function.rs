@@ -17,12 +17,8 @@ use crate::{
     vm::{AllocExt, Vm},
 };
 
-use super::{
-    BoundMethod,
-    protocol::{
-        Inspect, Protocol, Recv, abstract_call, abstract_init, instance_get_fallback,
-        recv_special_mcall,
-    },
+use super::protocol::{
+    Inspect, Protocol, Recv, abstract_call, abstract_tcall, instance_get_fallback,
 };
 
 /// Type-erased native function. The closure `F` is stored behind a `NonNull<()>`
@@ -401,26 +397,17 @@ impl<'v> Protocol<'v> for Type {
         field: Sym<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        match field.tag() {
-            sym::INIT_METHOD => {
-                BoundMethod::create(strand, &this, field, out);
-                Ok(())
-            }
-            _ => instance_get_fallback(strand, &this, field, out),
-        }
+        instance_get_fallback(strand, &this, field, out)
     }
 
-    async fn op_mcall<'a, 's>(
+    async fn op_tcall<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
         args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        match method.tag() {
-            sym::INIT_METHOD => abstract_init(strand, &this, args),
-            _ => recv_special_mcall(strand, this, method, args, out).await,
-        }
+        abstract_tcall(strand, this, method, args, out).await
     }
 
     async fn op_call<'a, 's>(

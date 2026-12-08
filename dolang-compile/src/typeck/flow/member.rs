@@ -31,7 +31,7 @@ use crate::{
         report::Report,
         settings::Unions,
         solver::{
-            Access, Constructor, FoundKind, Gas, Issue, Lookup, Residual, Signature, Signatures,
+            Constructor, FoundKind, Gas, Issue, Lookup, Residual, Signature, Signatures,
             bound_method,
         },
         r#type::{
@@ -144,7 +144,10 @@ impl Flow<'_, '_> {
                     self.missing(ty, None, self.special("call"), span, Vec::new());
                     CallTarget::new(None)
                 }
-                Constructor::Init(signature) => self.init_target(class, signature, generic, span),
+                Constructor::Init(signature) => {
+                    let signature = signature.map(|signature| self.construction_at(ty, signature));
+                    self.init_target(class, signature, generic, span)
+                }
                 _ => {
                     self.gap(span, "a constructor the checker can't type");
                     CallTarget::new(None)
@@ -152,7 +155,7 @@ impl Flow<'_, '_> {
             };
         }
         let member = self.special("call");
-        match self.resolve(ty, member, Access::Any, span, false) {
+        match self.resolve(ty, member, span, false) {
             Resolved::Method(signature, bound) => CallTarget {
                 signature,
                 receivers: if bound { vec![callee] } else { Vec::new() },
@@ -169,6 +172,35 @@ impl Flow<'_, '_> {
                 self.gap(span, "a `(call)` that isn't a method");
                 CallTarget::new(None)
             }
+        }
+    }
+
+    /// A construction's signatures, quantified over its class's binders, applied
+    /// to the arguments a class object's type gives the class: `Meta[Box[Int]]`
+    /// constructs a `Box[Int]`. An erased object is every application's, so its
+    /// signatures stay quantified.
+    fn construction_at(&self, object: TypeId, signature: Signature) -> Signature {
+        let Some((_, args)) = self.db.meta_of(object) else {
+            return signature;
+        };
+        let Some(args) = args
+            .iter()
+            .map(|arg| match *arg {
+                Argument::Positional(ty) if !self.db.is_star(ty) => Some(ty),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            return signature;
+        };
+        if args.is_empty() {
+            return signature;
+        }
+        let apply = |ty| self.db.substitute(self.db.split(ty, args.len()), &args);
+        Signature {
+            overloads: signature.overloads.into_iter().map(apply).collect(),
+            implementation: signature.implementation.map(apply),
+            ..signature
         }
     }
 
@@ -198,7 +230,7 @@ impl Flow<'_, '_> {
         }
     }
 
-    /// A call of `Type.(call)`, which instantiates the class object it's passed
+    /// A call of `impl(Type).(call)`, which instantiates the class object it's passed
     /// first, with the rest of its arguments, whatever `(call)` the class has. It
     /// needs the class's own object, since a subclass's `(init)` needn't conform,
     /// and may bypass a class's `(call)` only inside the class.
@@ -236,29 +268,25 @@ impl Flow<'_, '_> {
                 }
                 let generic = matches!(self.db.ty(object), Type::Quantified { .. });
                 match self.solver(&Gas::default()).default_construction(class) {
-                    Some(signature) => self.init_target(class, signature, generic, first.span),
+                    Some(signature) => {
+                        let signature =
+                            signature.map(|signature| self.construction_at(object, signature));
+                        self.init_target(class, signature, generic, first.span)
+                    }
                     None => CallTarget::new(None),
                 }
             }
-            Some((_, false)) => {
-                if self.observing() {
-                    let found = self.subject(object);
-                    self.problem(Problem::InexactConstruction {
-                        span: first.span,
-                        found,
-                    });
-                }
-                CallTarget::new(None)
-            }
-            None => {
-                if self.observing() {
-                    let found = self.subject(object);
-                    self.problem(Problem::Misfit {
-                        span: first.span,
-                        found,
-                        misfit: Misfit::Class,
-                    });
-                }
+            // Only a class's own object constructs: a `Type[C]` may hold a
+            // subclass's, whose `(init)` needn't conform
+            _ => {
+                let meta = self.db.intrinsic(Intrinsic::Meta).map(|base| {
+                    self.db.intern(Type::Apply {
+                        base,
+                        args: vec![Argument::Positional(unknown)].into(),
+                        kind: Kind::Type,
+                    })
+                });
+                self.fits(at, &[(object, first.span)], meta, Misfit::Class, unknown);
                 CallTarget::new(None)
             }
         };
@@ -299,21 +327,14 @@ impl Flow<'_, '_> {
     /// Look up a receiver's member. What the lookup can't decide is recorded at
     /// `span` as an unresolved check. A use written in source `logs` the
     /// member it reaches.
-    fn resolve(
-        &mut self,
-        receiver: TypeId,
-        member: Member,
-        access: Access,
-        span: Span,
-        logs: bool,
-    ) -> Resolved {
+    fn resolve(&mut self, receiver: TypeId, member: Member, span: Span, logs: bool) -> Resolved {
         if matches!(self.db.ty(receiver), Type::Unknown(_)) {
             return Resolved::Dynamic;
         }
         let gas = Gas::default();
         let solver = self.solver(&gas);
         let term = solver.closed(receiver);
-        let lookup = solver.reach_member(term, member.class, member.key, access);
+        let lookup = solver.reach_member(term, member.class, member.key);
         let lookup = match lookup {
             Ok(lookup) => lookup,
             Err(issue) => {
@@ -354,12 +375,11 @@ impl Flow<'_, '_> {
                     Resolved::Field,
                 ),
                 ref kind @ FoundKind::Method(_) => {
-                    // A class object reaches an instance method unbound, but
-                    // dispatches a special method to its metatype's, bound
-                    let object = access != Access::Dispatch && self.class_of(receiver).is_some();
+                    // `impl` reaches an instance method unbound
+                    let implementation = self.implementation_of(receiver).is_some();
                     let bound = !found.bound
                         && match found.scope {
-                            Scope::Instance => !object,
+                            Scope::Instance => !implementation,
                             Scope::Class => true,
                             Scope::Static => false,
                         };
@@ -497,7 +517,7 @@ impl Flow<'_, '_> {
     pub(super) fn lacks_special(&mut self, receiver: TypeId, name: &str, span: Span) -> bool {
         let member = self.special(name);
         matches!(
-            self.resolve(receiver, member, Access::Any, span, false),
+            self.resolve(receiver, member, span, false),
             Resolved::Missing | Resolved::Fallback { get: None, .. }
         )
     }
@@ -767,7 +787,7 @@ impl Flow<'_, '_> {
         let span = call.span;
         let leading = [receiver];
         let receiver = receiver.0;
-        match self.resolve(receiver, member, Access::Any, span, true) {
+        match self.resolve(receiver, member, span, true) {
             Resolved::Dynamic => unknown,
             Resolved::Missing | Resolved::Fallback { get: None, .. } => {
                 self.missing(receiver, within, member, span, Vec::new());
@@ -849,8 +869,18 @@ impl Flow<'_, '_> {
             logs: true,
             isolated: false,
         };
+        // `C.(call) ...` calls the class object, as `C ...` does, so it's typed
+        // by the class's `(call)` or `(init)`, not `Type`'s placeholder
         if member.key == self.special("call").key
-            && let Some((class, true)) = self.class_of(receiver)
+            && member.class.is_none()
+            && self.class_of(receiver).is_some()
+        {
+            return self.call_value(at, state, operands, (receiver, object.span), &[], call);
+        }
+        // `impl(Type).(call) cls ...` constructs through `cls` as its default does
+        if member.key == self.special("call").key
+            && let Some(instance) = self.implementation_of(receiver)
+            && let Some(class) = self.class_of_instance(instance)
             && self.db.intrinsic(Intrinsic::Type) == Some(self.db.intern(Type::Decl(class)))
             && let [Item::Pos(first), ..] = &args[..]
         {
@@ -872,14 +902,13 @@ impl Flow<'_, '_> {
             *member,
             &[],
             call,
-            Access::Any,
         )
     }
 
     /// A call of `(get)` or `(set)`, which the runtime makes as field access by
     /// name: `x.(get) name` reads `x.name`, and `x.(set) name value` writes it,
     /// so a class's own `(get)` and `(set)` are reached only as the fallback for a
-    /// name without a member. Through a class object, `C.(get) x name` takes the
+    /// name without a member. Through `impl`, `impl(C).(get) x name` takes the
     /// instance first, which must be one of `C`'s. A name that's a symbol literal,
     /// or a union of them, is the member or members it names; any other symbol is
     /// dynamic. A call of another shape is a gap.
@@ -964,7 +993,7 @@ impl Flow<'_, '_> {
             for member in members {
                 let alternatives = alternatives.iter().flatten().copied();
                 self.each_alternative(alternatives, |flow, ty| {
-                    let resolved = flow.resolve(ty, member, Access::Class, span, true);
+                    let resolved = flow.resolve(ty, member, span, true);
                     let alternative = (ty, receiver.1);
                     flow.written(
                         at,
@@ -986,7 +1015,7 @@ impl Flow<'_, '_> {
     /// `x.(get)` or `x.(set)` read without a call: a function of the name it's
     /// called with that reads or writes the member it names, as a call of them
     /// does (see [`Self::computed_access`]), never the class's own `(get)` or
-    /// `(set)`. Through a class object, it takes the instance first.
+    /// `(set)`. Through `impl`, it takes the instance first.
     fn accessor(&mut self, receiver: TypeId, set: bool, span: Span) -> TypeId {
         if receiver == self.db.bottom() || matches!(self.db.ty(receiver), Type::Unknown(_)) {
             return receiver;
@@ -1052,23 +1081,18 @@ impl Flow<'_, '_> {
         })
     }
 
-    /// The instance a class object takes first when calling `(get)` or `(set)`,
-    /// if `receiver` is one: `Some(None)` for a generic class's object, whose
-    /// instances aren't a single type
+    /// The instance `impl` takes first when calling `(get)` or `(set)`, if
+    /// `receiver` is one: `Some(None)` for `impl` of a generic class's object,
+    /// whose instances aren't a single type
     fn unbound_instance(&self, receiver: TypeId) -> Option<Option<TypeId>> {
-        let (ty, generic) = match self.db.ty(receiver) {
-            Type::Quantified { body, .. } => (*body, true),
-            _ => (receiver, false),
+        let instance = self.implementation_of(receiver)?;
+        let erased = match self.db.ty(instance) {
+            Type::Apply { args, .. } => args
+                .iter()
+                .any(|arg| matches!(arg, Argument::Positional(ty) if self.db.is_star(*ty))),
+            _ => false,
         };
-        let ty = self.db.widen_meta(ty).unwrap_or(ty);
-        let class_type = self.db.intrinsic(Intrinsic::Type)?;
-        match self.db.ty(ty) {
-            Type::Apply { base, args, .. } if *base == class_type => match &args[..] {
-                [Argument::Positional(instance)] if !generic => Some(Some(*instance)),
-                _ => Some(None),
-            },
-            _ => None,
-        }
+        Some((!erased).then_some(instance))
     }
 
     /// The members a name of type `named` names: one for a symbol literal, and
@@ -1153,7 +1177,6 @@ impl Flow<'_, '_> {
             member,
             &[],
             call,
-            Access::Dispatch,
         )
     }
 
@@ -1198,7 +1221,6 @@ impl Flow<'_, '_> {
                     &[],
                     span,
                     false,
-                    Access::Dispatch,
                 );
                 let given = flow.call_targets(at, state, &mut operands, targets, call);
                 (alternative, given)
@@ -1218,14 +1240,13 @@ impl Flow<'_, '_> {
         member: Member,
         leading: &[(TypeId, Span)],
         call: Call<'_>,
-        access: Access,
     ) -> TypeId {
         let bottom = self.db.bottom();
         if receiver.0 == bottom {
             return self.call_with(at, state, operands, bottom, leading, call);
         }
         let targets = self.member_targets(
-            at, state, operands, receiver, member, leading, call.span, call.logs, access,
+            at, state, operands, receiver, member, leading, call.span, call.logs,
         );
         self.call_targets(at, state, operands, targets, call)
     }
@@ -1246,11 +1267,10 @@ impl Flow<'_, '_> {
         leading: &[(TypeId, Span)],
         span: Span,
         logs: bool,
-        access: Access,
     ) -> Vec<CallTarget> {
         let Some(alternatives) = self.alternatives(receiver.0, span) else {
             return self.reached(
-                at, state, operands, receiver, None, member, leading, span, logs, access,
+                at, state, operands, receiver, None, member, leading, span, logs,
             );
         };
         let targets = self.each_alternative(alternatives, |flow, alternative| match alternative {
@@ -1264,7 +1284,6 @@ impl Flow<'_, '_> {
                 leading,
                 span,
                 logs,
-                access,
             ),
             None => vec![CallTarget::dynamic(leading)],
         });
@@ -1285,7 +1304,6 @@ impl Flow<'_, '_> {
         leading: &[(TypeId, Span)],
         span: Span,
         logs: bool,
-        access: Access,
     ) -> Vec<CallTarget> {
         // A getter's result, or `(get)`'s, called with the arguments
         let got = Call {
@@ -1296,7 +1314,7 @@ impl Flow<'_, '_> {
             logs: false,
             isolated: false,
         };
-        match self.resolve(receiver.0, member, access, span, logs) {
+        match self.resolve(receiver.0, member, span, logs) {
             Resolved::Dynamic => vec![CallTarget::dynamic(leading)],
             Resolved::Missing | Resolved::Fallback { get: None, .. } => {
                 self.missing(receiver.0, within, member, span, Vec::new());
@@ -1398,7 +1416,7 @@ impl Flow<'_, '_> {
         let resolved: Vec<_> = alternatives
             .into_iter()
             .flatten()
-            .map(|ty| (ty, self.resolve(ty, member, Access::Class, span, true)))
+            .map(|ty| (ty, self.resolve(ty, member, span, true)))
             .collect();
         let field = |resolved: &Resolved| matches!(resolved, Resolved::Field(_));
         let accessor = |resolved: &Resolved| {
@@ -1566,16 +1584,7 @@ impl Flow<'_, '_> {
         };
         let member = self.special("index");
         let receiver = (receiver, object.span);
-        self.send(
-            at,
-            state,
-            operands,
-            receiver,
-            member,
-            &[],
-            call,
-            Access::Dispatch,
-        )
+        self.send(at, state, operands, receiver, member, &[], call)
     }
 
     /// Assigning at an index: `(assign)` called with `args`, the index and the
@@ -1600,16 +1609,7 @@ impl Flow<'_, '_> {
         };
         let member = self.special("assign");
         let receiver = (receiver, object.span);
-        self.send(
-            at,
-            state,
-            operands,
-            receiver,
-            member,
-            &[],
-            call,
-            Access::Dispatch,
-        );
+        self.send(at, state, operands, receiver, member, &[], call);
     }
 
     /// A unary operator: `!` is a `Bool`, and the others call the operand's
@@ -1653,7 +1653,6 @@ impl Flow<'_, '_> {
             &[],
             call.span,
             call.logs,
-            Access::Dispatch,
         );
         self.call_targets(at, state, operands, targets, call)
     }
@@ -1741,7 +1740,6 @@ impl Flow<'_, '_> {
                     &[alternative],
                     span,
                     false,
-                    Access::Dispatch,
                 ),
                 false => flow.reached(
                     at,
@@ -1753,7 +1751,6 @@ impl Flow<'_, '_> {
                     &[rhs],
                     span,
                     false,
-                    Access::Dispatch,
                 ),
             }
         });
@@ -1770,16 +1767,10 @@ impl Flow<'_, '_> {
         match self.alternatives(ty, span) {
             Some(alternatives) => alternatives.into_iter().all(|alternative| {
                 alternative.is_some_and(|ty| {
-                    matches!(
-                        self.resolve(ty, member, Access::Dispatch, span, false),
-                        Resolved::Missing
-                    )
+                    matches!(self.resolve(ty, member, span, false), Resolved::Missing)
                 })
             }),
-            None => matches!(
-                self.resolve(ty, member, Access::Dispatch, span, false),
-                Resolved::Missing
-            ),
+            None => matches!(self.resolve(ty, member, span, false), Resolved::Missing),
         }
     }
 

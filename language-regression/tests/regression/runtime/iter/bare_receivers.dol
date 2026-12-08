@@ -18,13 +18,13 @@ class Source
   def (iter) _self
     Counter()
 
-assert_eq [...Iter.map (Counter()) (do |x| x * 10)] [10, 20, 30]
-assert_eq (Iter.fold (Counter()) 0 (do |acc x| acc + x)) 6
-assert_eq [...Iter.windows (Counter()) 2] [(1, 2), (2, 3)]
+assert_eq [...impl(Iter).map (Counter()) (do |x| x * 10)] [10, 20, 30]
+assert_eq (impl(Iter).fold (Counter()) 0 (do |acc x| acc + x)) 6
+assert_eq [...impl(Iter).windows (Counter()) 2] [(1, 2), (2, 3)]
 
-assert_eq [...Iterable.map (Source()) (do |x| x + 1)] [2, 3, 4]
-assert_eq [...Iterable.take (Source()) 2] [1, 2]
-assert_eq (Iterable.find (Source()) (do |x| x > 1)) 2
+assert_eq [...impl(Iterable).map (Source()) (do |x| x + 1)] [2, 3, 4]
+assert_eq [...impl(Iterable).take (Source()) 2] [1, 2]
+assert_eq (impl(Iterable).find (Source()) (do |x| x > 1)) 2
 
 # The same holds for a `(sink)` that gives only `(put)`
 class Collector
@@ -46,7 +46,7 @@ class Target
     self.collector
 
 let target = Target()
-let doubled = Sinkable.premap $target (do |x| x * 2)
+let doubled = impl(Sinkable).premap $target (do |x| x * 2)
 doubled.put 1
 doubled.put 2
 assert_eq $target.collector.items [2, 4]

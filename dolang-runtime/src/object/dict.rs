@@ -30,8 +30,8 @@ use crate::{
 use super::{
     BoundMethod, index, iter,
     protocol::{
-        GcObj, Inspect, Protocol, Recv, Spread, SpreadContext, instance_get_fallback,
-        type_mcall_fallback,
+        GcObj, Inspect, Protocol, Recv, Spread, SpreadContext, concrete_tcall,
+        instance_get_fallback,
     },
     tuple,
 };
@@ -2528,39 +2528,10 @@ impl<'v> Protocol<'v> for Type {
         field: Sym<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        match field.tag() {
-            sym::INIT_METHOD
-            | sym::STR_METHOD
-            | sym::DBG_METHOD
-            | sym::FMT_METHOD
-            | sym::EQ_METHOD
-            | sym::LT_METHOD
-            | sym::HASH_METHOD
-            | sym::LEN
-            | sym::CLEAR
-            | sym::COUNT
-            | sym::INSERT
-            | sym::GET
-            | sym::POP
-            | sym::DELETE
-            | sym::PAIRS
-            | sym::KEYS
-            | sym::VALUES
-            | sym::COPY
-            | sym::CONTAINS
-            | sym::INDEX_METHOD
-            | sym::ASSIGN_METHOD
-            | sym::ITER_METHOD
-            | sym::UNPACK_METHOD
-            | sym::SPREAD_METHOD => {
-                BoundMethod::create(strand, &this, field, out);
-                Ok(())
-            }
-            _ => instance_get_fallback(strand, &this, field, out),
-        }
+        instance_get_fallback(strand, &this, field, out)
     }
 
-    async fn op_mcall<'a, 's>(
+    async fn op_tcall<'a, 's>(
         _this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
@@ -2580,7 +2551,7 @@ impl<'v> Protocol<'v> for Type {
                     Ok(())
                 })
             }
-            _ => type_mcall_fallback(strand, &strand.singletons().dict, method, args, out).await,
+            _ => concrete_tcall(strand, &strand.singletons().dict, method, args, out).await,
         }
     }
 }

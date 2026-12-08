@@ -1,0 +1,116 @@
+# `impl(C)` gives `C`'s instance methods, unbound, for `C`'s own object. The
+# class object has only its class members.
+
+pub class Base
+  def (init) _self
+    nil
+
+  pub def describe _self -> Str
+    "base"
+
+  #[class]
+  pub def describe _cls -> Int
+    1
+
+pub class Derived: Base
+  def (init) self
+    impl(Base).(init) $self
+
+  pub def describe self -> Str
+    impl(Base).describe $self
+
+pub class Box[T]
+  pub field v @ T
+
+  def (init) self v @ T
+    self.v = v
+
+  pub def get self -> T
+    self.v
+
+pub def members d @ Derived b @ Box[Int]
+  let i = impl(Base)
+  let _ = i
+  #       ^: flow std.Impl[m.Base]
+  let m = impl(Base).describe
+  let _ = m
+  #       ^: flow (m.Base) -> std.Str
+  let c = Base.describe()
+  let _ = c
+  #       ^: flow std.Int
+  let s = impl(Base).describe $d
+  let _ = s
+  #       ^: flow std.Str
+  let g = impl(Box).get $b
+  let _ = g
+  #       ^: flow std.Int
+  let h = impl(Box).get
+  let _ = h
+  #       ^: flow @[T1] (m.Box[T1]) -> T1
+  impl(Base).describe 1
+# error: expected `m.Base`, found `1`
+#   --> m.dol:LL:LL
+#    |
+# LL |   impl(Base).describe 1
+#    |                       ^
+
+# A `Type[Base]` may hold `Derived`'s object, whose methods needn't take every
+# `Base`
+pub def inexact cls @ Type[Base]
+  let _ = impl(cls)
+# error: expected `std.Meta[Unknown]`, found `std.Type[m.Base]`
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _ = impl(cls)
+#    |                ^^^
+
+# A class's own object is a `Meta`, and what `impl` gives for it an `Impl`
+pub def written cls @ Meta[Box[Int]] i @ Impl[Base]
+  let g = impl(cls).get
+  let _ = g
+  #       ^: flow (m.Box[std.Int]) -> std.Int
+  let b = cls 1
+  let _ = b
+  #       ^: flow m.Box[std.Int]
+  let d = i.describe
+  let _ = d
+  #       ^: flow (m.Base) -> std.Str
+  let _ = written $Box $impl(Base)
+
+# Of a binder, `Meta[T]` is a `Type[T]`, and `impl` gives `Impl[T]`
+pub def generic[T] cls @ Meta[T]
+  let i = impl(cls)
+  let _ = i
+  #       ^: flow std.Impl[m.generic.#0]
+  let _ty @ Type[T] = cls
+
+# `impl` as a value
+pub def first_class()
+  let f = impl
+  let _ = f
+  #       ^: flow @[T1] (std.Meta[T1]) -> std.Impl[T1]
+  let d = f(Base).describe
+  let _ = d
+  #       ^: flow (m.Base) -> std.Str
+
+# `Meta` and `Impl` need a class
+pub def unclassy m @ Meta[(Int | Str)]
+  # error: `Meta` needs a class
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub def unclassy m @ Meta[(Int | Str)]
+  #    |                           ^^^^^^^^^^^
+  m
+
+# `C.(call)` calls the class object as `C` does, so its `(init)` types the
+# arguments, not `Type`'s `(call)`
+pub def called()
+  let b = Box.(call) 1
+  let _ = b
+  #       ^: flow m.Box[std.Int]
+  Base.(call) 1
+# error: the callee takes no such argument
+#   --> m.dol:LL:LL
+#    |
+# LL |   Base.(call) 1
+#    |               ^

@@ -119,8 +119,9 @@ assert_eq $t.fahrenheit 212
 ## Inheritance
 
 A class may specify parent classes. It inherits their fields and methods and may
-overrride them. Methods on a parent class may be invoked directly as
-`Parent.method`, passing `self` as the first argument.
+overrride them. A parent's method may be invoked directly as
+`impl(Parent).method`, passing `self` as the first argument (see
+[Instance Methods Through `impl`](#instance-methods-through-impl)).
 
 ```playground
 #> import test:
@@ -139,11 +140,11 @@ class Dog: Animal
   pub field breed
 
   def (init) self name breed
-    Animal.(init) $self $name dog
+    impl(Animal).(init) $self $name dog
     self.breed = breed
 
   pub def describe self
-    "$(Animal.describe self) ($(self.breed))"
+    "$(impl(Animal).describe self) ($(self.breed))"
 
 let rex = Dog Rex "German Shepherd"
 assert_eq $rex.name Rex
@@ -175,7 +176,7 @@ class Pet
 
 class LoudDog: Animal Pet
   pub def describe self
-    "$(Animal.describe self)! pet=$(Pet.category self)"
+    "$(impl(Animal).describe self)! pet=$(impl(Pet).category self)"
 
 let rex = LoudDog Rex dog
 assert_eq $rex.describe() "Rex is a dog! pet=companion"
@@ -285,9 +286,9 @@ assert_eq $Counter.count 2
 ### `(call)` as a Class or Static Member
 
 A class or static `(call)` overrides what happens when the class itself is
-called. `Type.(call)` may be invoked with a class as its first argument to
-obtain the default behavior (creating a new instance and running `(init)`) in
-the override. If declared `#[static]`, the override isn't inherited by
+called. `impl(Type).(call)` may be invoked with a class as its first argument
+to obtain the default behavior (creating a new instance and running `(init)`)
+in the override. If declared `#[static]`, the override isn't inherited by
 subclasses:
 
 ```playground
@@ -300,7 +301,7 @@ class Shape
   #[static]
   pub def (call) kind
     echo "building $kind"
-    Type.(call) $Shape $kind
+    impl(Type).(call) $Shape $kind
 
 class Circle: Shape
 
@@ -311,11 +312,35 @@ Circle "arc"      # no factory: Circle did not inherit it
 See [Class Objects](../types/classes.md#class-objects) for how the type checker
 treats constructing through a class.
 
-### Namespace Priority
+## Instance Methods Through `impl`
 
-When `C` also has both an instance method and a class method named `name`, the
-instance method takes priority, so `C.name` refers to the unbound instance
-method. The class method must instead be invoked as `type(C).name(C)`.
+A class reaches only its class and static members, and then those every type
+has. [`impl`](std.impl) gives a class's instance methods instead: each is
+unbound, taking the instance as its first argument. It calls a particular
+class's implementation, whatever the instance's own class overrides:
+
+```playground
+#> import test:
+#>   - assert_eq
+class Greeter
+  pub def greet _self
+    "hello"
+
+  #[class]
+  pub def greet _cls
+    "class hello"
+
+class Loud: Greeter
+  pub def greet _self
+    "HELLO"
+
+let loud = Loud()
+assert_eq $loud.greet() "HELLO"
+assert_eq $Greeter.greet() "class hello"
+assert_eq (impl(Greeter).greet loud) "hello"
+let greet = impl(Greeter).greet
+assert_eq (greet loud) "hello"
+```
 
 ## Operator Overloading
 
@@ -379,16 +404,16 @@ right operand's forward method instead. Without `(ne)`, `!=` negates `(eq)`,
 and without `(eq)`, `==` tests strict equality: whether both operands are the
 same object, or immediate values of the same type and value.
 
-`Value.(eq)` called directly tests strict equality, ignoring any `(eq)` the
-operands define:
+`impl(Value).(eq)` tests strict equality, ignoring any `(eq)` the operands
+define:
 
 ```playground
 #> import test:
 #>   - assert
 let a = [1]
 assert (a == [1])
-assert (Value.(eq) a a)
-assert (!Value.(eq)(a, [1]))
+assert (impl(Value).(eq) a a)
+assert (!impl(Value).(eq)(a, [1]))
 ```
 
 Defining `(lt)` and `(eq)` is enough for all four comparison operators:

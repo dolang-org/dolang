@@ -160,15 +160,10 @@ pub(crate) enum Problem {
         name: String,
         misuse: MemberUse,
     },
-    /// `Type.(call)` passed a class with its own `(call)`, outside the class
+    /// `impl(Type).(call)` passed a class with its own `(call)`, outside the class
     BypassedFactory {
         span: Span,
         class: String,
-    },
-    /// `Type.(call)` passed a `Type[C]`, which may hold a subclass's object
-    InexactConstruction {
-        span: Span,
-        found: Shown,
     },
     /// An item a checked module doesn't export
     MissingExport {
@@ -257,7 +252,7 @@ pub(crate) enum Misfit {
     Int,
     Spreadable,
     Unpackable,
-    /// The class object `Type.(call)` constructs
+    /// The class object `impl(Type).(call)` constructs
     Class,
 }
 
@@ -290,7 +285,6 @@ impl Report for Problem {
             | Problem::MissingMember { span, .. }
             | Problem::MemberUse { span, .. }
             | Problem::BypassedFactory { span, .. }
-            | Problem::InexactConstruction { span, .. }
             | Problem::MissingExport { span, .. }
             | Problem::Unassigned { span, .. }
             | Problem::Uninitialized { span, .. }
@@ -488,7 +482,7 @@ impl Report for Problem {
                     Misfit::Int => "an `Int`",
                     Misfit::Spreadable => "spreadable",
                     Misfit::Unpackable => "unpackable",
-                    Misfit::Class => "a class object",
+                    Misfit::Class => "a class's own object",
                 };
                 write!(w, "{found} is not {required}")
             }
@@ -568,11 +562,7 @@ impl Report for Problem {
             },
             Problem::BypassedFactory { class, .. } => write!(
                 w,
-                "`Type.(call)` bypasses `{class}`'s `(call)`, which only `{class}` itself may do"
-            ),
-            Problem::InexactConstruction { found, .. } => write!(
-                w,
-                "`Type.(call)` needs a class's own object, but {found} may hold a subclass's"
+                "`impl(Type).(call)` bypasses `{class}`'s `(call)`, which only `{class}` itself may do"
             ),
             Problem::MissingExport { module, item, .. } => {
                 write!(w, "module `{module}` has no export `{item}`")

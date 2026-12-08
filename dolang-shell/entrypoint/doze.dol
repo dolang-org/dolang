@@ -17,7 +17,7 @@ let CONFIG_FILE = "doze.toml"
 #[final]
 class ProjectError: std.RuntimeError
   def (init) self message @ Str
-    std.RuntimeError.(init) $self $message
+    impl(std.RuntimeError).(init) $self $message
 
 # What compiling, and possibly checking, a project's sources found.
 #[final]

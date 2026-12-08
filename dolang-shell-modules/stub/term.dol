@@ -89,7 +89,7 @@ pub @let StyleOptions = $
 #   pub field lines
 #
 #   def (init) self
-#     term.Console.(init) $self
+#     impl(term.Console).(init) $self
 #     self.lines = []
 #
 #   pub def write self *data

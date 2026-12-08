@@ -83,7 +83,7 @@ pub class Inherits: One
 
   def (init) self
     self.#c = 3
-    One.(init) $self
+    impl(One).(init) $self
     self.a = 2
 
 pub class Inherited: One

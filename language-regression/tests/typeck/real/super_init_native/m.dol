@@ -6,7 +6,7 @@ import http:
 
 pub class Perms: Mode
   def (init) self
-    Mode.(init) $self :OWNER_READ:
+    impl(Mode).(init) $self :OWNER_READ:
 
 pub class PermsMissing: Mode
   def (init) _self
@@ -19,7 +19,7 @@ pub class PermsMissing: Mode
 
 pub class Session: Client
   def (init) self
-    Client.(init) $self cookies: true
+    impl(Client).(init) $self cookies: true
 
 pub class SessionMissing: Client
   def (init) _self

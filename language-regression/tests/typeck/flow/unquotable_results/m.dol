@@ -1,7 +1,7 @@
 # What a public declaration's decorators give is written into its module's
 # typelib, so it must be something a typelib can write: a function, generic or
 # overloaded, or a class object, and otherwise a type naming only what's
-# exported. Anything else is diagnosed, in any unit, and reads as unknown, as an
+# exported, such as a pair of class objects. Anything else is diagnosed, in any unit, and reads as unknown, as an
 # importer through a typelib would read it. A private declaration's decorators
 # may give anything.
 
@@ -34,13 +34,6 @@ pub def hidden x @ Int -> Int
 
 #[pair]
 pub class Paired
-  # warning: a class's decorators give a type no typelib can write: a class object inside another type
-  #   --> m.dol:LL:LL
-  #    |
-  # LL | #[pair]
-  #    | ^^
-  #    |
-  #    = note: an importer sees it as `Unknown`
   pub field n @ Int = 1
 
 #[pair]
@@ -96,7 +89,7 @@ pub def use b @ Box
   let hidden1 = hidden
   #   ^~~~~~~: flow Unknown
   let paired1 = Paired
-  #   ^~~~~~~: flow Unknown
+  #   ^~~~~~~: flow (std.Meta[m.Paired], std.Meta[m.Paired])
   let doubled1 = doubled
   #   ^~~~~~~~: flow Unknown
   let leaked1 = b.leaked

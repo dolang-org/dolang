@@ -44,7 +44,7 @@ pub def subclass x @ Sized
 
 pub class Sized: Struct[...Later]
   pub def (init) self
-    Struct.(init) $self (size: 1)
+    impl(Struct).(init) $self (size: 1)
 
 pub @let Later = $
   size: Int

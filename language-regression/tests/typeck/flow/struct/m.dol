@@ -129,7 +129,7 @@ pub def construct()
 # through a Do class in between
 pub class Partial: Struct[payload: Str, total: (Int | nil)]
   def (init) self source @ Spread[{payload: Str, total: (Int | nil)}]
-    Struct.(init) $self $source
+    impl(Struct).(init) $self $source
 
 pub class Tracked: Partial
   pub def done self -> Bool

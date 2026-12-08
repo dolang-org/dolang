@@ -872,6 +872,25 @@ impl<'v> Vm<'v> {
                         strand.store(frame.push(), res);
                         frame.items().clear();
                     }
+                    TypeCall => {
+                        frame.pc.set(reader.offset());
+                        let sym = reader.usize();
+                        let index = reader.usize();
+                        let method = *symtab.get_unchecked(sym);
+                        let sig = program.packtab().get_unchecked(index);
+                        let count = sig.len() + 1;
+                        let depth = frame.sp.get();
+                        let mut ty = Slot::reborrow(&mut scratch1);
+                        let mut res = Slot::reborrow(&mut scratch2);
+                        strand.store(&mut ty, frame.local(depth - count));
+                        let args = Self::marshal_args(strand, frame, sig, 1).await?;
+                        self.check_trap_gc(strand)?;
+                        ty.op_tcall(strand, method, args, Slot::reborrow(&mut res))
+                            .await?;
+                        frame.discard(strand, count);
+                        strand.store(frame.push(), res);
+                        frame.items().clear();
+                    }
                     Builtin => {
                         frame.pc.set(reader.offset());
                         let index = reader.usize();

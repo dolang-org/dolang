@@ -5,54 +5,54 @@ import io
 
 class MyError: std.Error
   def (init) self
-    std.Error.(init) $self
+    impl(std.Error).(init) $self
 
   pub def (str) _self
     "mine"
 
 class MyValue: Value
   def (init) self
-    Value.(init) $self
+    impl(Value).(init) $self
 
 class MyFunc: Func
   def (init) self
-    Func.(init) $self
+    impl(Func).(init) $self
 
   pub def (call) _self
     1
 
 class MyIterable: Iterable
   def (init) self
-    Iterable.(init) $self
+    impl(Iterable).(init) $self
 
   pub def (iter) _self
     [1, 2].iter()
 
 class MySinkable: Sinkable
   def (init) self
-    Sinkable.(init) $self
+    impl(Sinkable).(init) $self
 
 class MyIter: Iter
   def (init) self
-    Iter.(init) $self
+    impl(Iter).(init) $self
 
   pub def (next) _self
     nil
 
 class MySink: Sink
   def (init) self
-    Sink.(init) $self
+    impl(Sink).(init) $self
 
   pub def (put) _self _value
     nil
 
 class MyIo: io.Io
   def (init) self
-    io.Io.(init) $self
+    impl(io.Io).(init) $self
 
 class MyType: Type
   def (init) self
-    Type.(init) $self
+    impl(Type).(init) $self
 
 let my_error = MyError()
 assert_eq (str my_error) "mine"
@@ -87,11 +87,11 @@ assert_throws $std.TypeError str: "type error: Type is abstract" do Type()
 # Chaining from a class that doesn't inherit the type is an error
 class NotError
   def (init) self
-    std.Error.(init) $self
+    impl(std.Error).(init) $self
 
 class NotIter
   def (init) self
-    Iter.(init) $self
+    impl(Iter).(init) $self
 
 assert_throws $std.TypeError str: "type error: invalid type for unbound method" do NotError()
 assert_throws $std.TypeError str: "type error: invalid type for unbound method" do NotIter()

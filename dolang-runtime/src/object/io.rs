@@ -63,8 +63,8 @@ use crate::{
         interface::Request,
         iter::{Surface, classify, iter_get, iter_mcall, sink_get, sink_mcall, spread_iter},
         protocol::{
-            Inspect, Protocol, Recv, Spread, SpreadContext, abstract_call, abstract_init,
-            is_special_mcall, members, recv_special_mcall,
+            Inspect, Protocol, Recv, Spread, SpreadContext, abstract_call, abstract_tcall,
+            instance_get_fallback, is_special_mcall, members,
         },
     },
     strand::{InterruptMask, Strand},
@@ -171,48 +171,33 @@ impl<'v> Protocol<'v> for Io {
         field: Sym<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
+        let Some(stream) = this.delegator() else {
+            return instance_get_fallback(strand, &this, field, out);
+        };
         match field.tag() {
-            sym::INIT_METHOD => {
-                BoundMethod::create(strand, &this, field, out);
-                Ok(())
-            }
             // A capability the subclass does not declare is absent.
-            sym::READABLE | sym::WRITABLE | sym::SEEKABLE | sym::FORKABLE
-                if this.delegator().is_some() =>
-            {
+            sym::READABLE | sym::WRITABLE | sym::SEEKABLE | sym::FORKABLE => {
                 strand.store(out, false);
                 Ok(())
             }
-            _ => match this.delegator() {
-                Some(stream) => sink_get(strand, stream, field, out),
-                None => sink_get(strand, &this, field, out),
-            },
+            _ => sink_get(strand, stream, field, out),
         }
     }
 
-    async fn op_mcall<'a, 's>(
+    async fn op_tcall<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
-        mut args: Args<'v, 'a>,
+        args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        if method.tag() == sym::INIT_METHOD && this.delegator().is_none() {
-            return abstract_init(strand, &this, args);
-        }
-        if is_special_mcall(method.tag()) {
-            return recv_special_mcall(strand, this, method, args, out).await;
+        if method.tag() == sym::INIT_METHOD || is_special_mcall(method.tag()) {
+            return abstract_tcall(strand, this, method, args, out).await;
         }
         // `Sink` methods, as `Sink` answers them.
         if classify(method.tag()) == Some(Surface::Sinkable) {
-            return match this.delegator() {
-                Some(stream) => sink_mcall(strand, stream, method, args, out).await,
-                None => sink_mcall(strand, &this, method, args, out).await,
-            };
-        }
-
-        if let Some(delegator) = this.delegator() {
-            args.prepend_self(strand, delegator);
+            unpack!(strand, args => stream, ...trailing);
+            return sink_mcall(strand, &stream, method, trailing, out).await;
         }
         helper_mcall(strand, method, args, out).await
     }

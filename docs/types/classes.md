@@ -238,7 +238,7 @@ overridden, so they're accessed as private fields are.
 
 `(init)` must call each direct superclass's `(init)`, where the superclass has
 or inherits one, before `self` otherwise escapes or `(init)` returns. The call
-must name the superclass directly, as in `Animal.(init) $self`. This is
+must name the superclass directly, as in `impl(Animal).(init) $self`. This is
 considered a `self` escape for the purpose of field initialization, so fields
 directly declared by the class must be initialized first:
 
@@ -254,7 +254,7 @@ class Dog: Animal
 
   def (init) self name@Str breed@Str
     self.#breed = breed
-    Animal.(init) $self $name
+    impl(Animal).(init) $self $name
     echo "$(self.name) the $(self.#breed)"
 ```
 
@@ -263,8 +263,9 @@ first superclass's `(init)`.
 
 ## Class Objects
 
-A class's name is exactly its class object. It is a subtype of `Type[Name]`,
-the type of the class object of `Name` or of any subclass:
+A class's name is exactly its class object, of type `Meta[Name]`. That is a
+subtype of `Type[Name]`, the type of the class object of `Name` or of any
+subclass:
 
 ```
 class Shape
@@ -282,7 +283,50 @@ measure $Circle
 ```
 
 A `Type[Shape]` may hold a subclass's object, so it neither constructs through
-`(init)` nor reaches static members, which subclasses don't inherit. Only the
-name `Shape` does both, including when it's passed where a function is
-expected. A `Type[Shape]` can be called only through a `#[class]` `(call)`
-method. A class method's unannotated first parameter is `Type` of its class.
+`(init)` nor reaches static members, which subclasses don't inherit. Only a
+`Meta[Shape]`, such as the name `Shape`, does both, including when it's passed
+where a function is expected. A `Type[Shape]` can be called only through a
+`#[class]` `(call)` method. A class method's unannotated first parameter is
+`Type` of its class. The argument of `Meta` must be a class. A generic class's
+object fits each of its applications, so `Array` is a `Meta[Array[Int]]`, which
+constructs an `Array[Int]`.
+
+A class object conforms to a protocol by the members it's accessed with: its
+class's class-level members, its static members if it's a `Meta`, and then
+`Type`'s. Each is compared as it's called, without a receiver:
+
+```
+@class Sized
+  pub def size self -> Int
+
+class Fixed
+  #[static]
+  pub def size() -> Int
+    1
+
+class Owned
+  pub def size _self -> Int
+    1
+
+def measure s @ Sized -> Int
+  s.size()
+
+measure $Fixed
+measure $Owned   # error: expected `Sized`, found `std.Meta[Owned]`
+```
+
+[`impl`](std.impl) takes a class's own object, a `Meta[C]`, and gives an
+`Impl[C]`, which reaches `C`'s instance methods, each taking a `C` first. A
+`Type[Square]` may hold a subclass's object, whose methods needn't take every
+`Square`, so `impl` rejects it:
+
+```
+class Square
+  pub def area _self -> Int
+    4
+
+let area @ ((Square) -> Int) = impl(Square).area
+
+def areas cls @ Type[Square]
+  impl(cls)   # error: expected `std.Meta[Unknown]`, found `std.Type[Square]`
+```

@@ -3,7 +3,7 @@ import std:
 # Basic subclassing of tuple
 class MyTuple: Tuple
   def (init) self source
-    Tuple.(init) $self $source
+    impl(Tuple).(init) $self $source
 
 let t = MyTuple (Tuple [])
 

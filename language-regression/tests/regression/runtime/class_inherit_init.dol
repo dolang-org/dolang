@@ -12,7 +12,7 @@ for ty = [P, Q]
 
 class Forward: Q
   def (init) self source
-    Q.(init) $self $source
+    impl(Q).(init) $self $source
 assert_eq (Forward({x: 3})[:x:]) 3
 
 # Other built-in native representations advertise their constructors too.

@@ -14,8 +14,8 @@ use crate::typeck::{
     elab::{Designated, Referent, Tables, Target},
     solver::{NarrowTarget, Status},
     r#type::{
-        Argument, Binding, Database, DeclId, DeclKind, Intrinsic, SymbolId, Type, TypeId, UnitId,
-        UnitSpan,
+        Argument, Binding, Database, DeclId, DeclKind, Intrinsic, Kind, SymbolId, Type, TypeId,
+        UnitId, UnitSpan,
     },
 };
 
@@ -310,6 +310,21 @@ impl Flow<'_, '_> {
             },
             _ => None,
         }
+    }
+
+    /// The instance type `C[A]` whose methods `impl` gives, if `ty` is
+    /// `<impl C[A]>`
+    pub(super) fn implementation_of(&self, ty: TypeId) -> Option<TypeId> {
+        let (class, args) = self.db.implemented_of(ty)?;
+        let base = self.db.intern(Type::Decl(class));
+        Some(match args.is_empty() {
+            true => base,
+            false => self.db.intern(Type::Apply {
+                base,
+                args: args.to_vec().into(),
+                kind: Kind::Type,
+            }),
+        })
     }
 
     /// What a class object of type `ty` narrows a tested value against, and

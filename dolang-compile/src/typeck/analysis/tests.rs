@@ -395,8 +395,9 @@ fn written_types_parse_as_annotations() {
         ("poly", "first", Some("(@[T1] (std.Array[T1]) -> T1)")),
         ("own", "A()", Some("A")),
         ("imported", "a.B()", Some("a.B")),
-        // A class object is exact, which no annotation writes
-        ("object", "A", None),
+        // A class object is exactly its class's, written `Meta`, but a generic
+        // class's is erased, which no annotation writes
+        ("object", "A", Some("std.Meta[A]")),
         ("generic_class", "std.Array", None),
         ("overloaded", "over", None),
     ];

@@ -498,7 +498,7 @@ pub class NoDomainError: std.RuntimeError
 
   def (init) self name @ Str
     self.name = name
-    std.RuntimeError.(init) $self "libvirt domain does not exist: $name"
+    impl(std.RuntimeError).(init) $self "libvirt domain does not exist: $name"
 
 def virsh connect_uri@Str *args@Value -> Str
   cli virsh --quiet --connect $connect_uri ...args
@@ -608,7 +608,7 @@ class WindowsProfile: Profile
     :firmware @ (Firmware | nil) = nil
     :tpm @ (TpmModel | nil) = nil
   do
-    Profile.(init) $self
+    impl(Profile).(init) $self
       machine: (machine || "q35")
       firmware: (firmware || :EFI_SECURE:)
       tpm: (tpm || :CRB_2_0:)
@@ -2414,7 +2414,7 @@ class Installer: Artifact
     :edition @ (Str | nil) = nil
     :index @ (Int | nil) = nil
   do
-    Artifact.(init) $self :source :digest
+    impl(Artifact).(init) $self :source :digest
     self.edition = edition
     self.index = index
 
@@ -3309,7 +3309,7 @@ class ImageSource: Source
         $packages $boot $write_files
       cloud_init.build_seed $root $user_data
     self.#payload = payload
-    Source.(init) $self
+    impl(Source).(init) $self
       :os :arch :user
       command: "$(payload_directory user)/dolang-vfs"
       probe: :SSH:
@@ -3399,7 +3399,7 @@ class InstallerSource: Source
           "payload/$(file.name)": (payload / file)
     media.push (path: provision, boot: nil)
 
-    Source.(init) $self
+    impl(Source).(init) $self
       :os :arch :user :media
       command: $WINDOWS_VFS_COMMAND
       probe: :VFS:
@@ -3493,7 +3493,7 @@ class BundleSource: Source
         transfer.unpack $archive (workdir / "tpm")
     else if (profile.tpm != nil)
       throw std.ValueError "bundle has no vTPM state, which os: $(manifest.os) requires"
-    Source.(init) $self
+    impl(Source).(init) $self
       :image :profile :nvram_format
       os: $manifest.os
       arch: $(require_arch manifest.arch)
