@@ -95,21 +95,38 @@ pub def calls p @ Array[Int]
 # Nothing decides an empty literal alone
 pub def alone()
   let a = []
-  # error: the checker can't verify this
+  # error: nothing determines the type of this empty collection
   #   --> m.dol:LL:LL
   #    |
   # LL |   let a = []
   #    |           ^^
   #    |
-  #    = note: it doesn't handle an empty collection nothing determines
+  #    = help: annotate what it's bound to, or cast it with `@`
   let b = {}
-  # error: the checker can't verify this
+  # error: nothing determines the type of this empty collection
   #   --> m.dol:LL:LL
   #    |
   # LL |   let b = {}
   #    |           ^^
   #    |
-  #    = note: it doesn't handle an empty collection nothing determines
+  #    = help: annotate what it's bound to, or cast it with `@`
   let _ = a
   let _ = b
   nil
+
+# An unannotated field is reported, rather than the empty collection it holds
+pub class Fields
+  pub field items = [[]]
+  # error: a strict unit must annotate this field
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   pub field items = [[]]
+  #    |             ^^^^^
+
+  #[class]
+  pub field cache = []
+# error: a strict unit must annotate this field
+#   --> m.dol:LL:LL
+#    |
+# LL |   pub field cache = []
+#    |             ^^^^^

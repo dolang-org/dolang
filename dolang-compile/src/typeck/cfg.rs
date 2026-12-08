@@ -129,6 +129,8 @@ pub(crate) enum FuncKind {
     /// The `(init)` a class without one of its own runs: it gives the instance
     /// fields their defaults and passes the instance on
     DefaultInit(DeclId),
+    /// What a class runs as it's created: its class-level fields' defaults
+    ClassDefaults(DeclId),
 }
 
 impl FuncKind {
@@ -136,7 +138,7 @@ impl FuncKind {
     pub(crate) fn scope(self) -> Option<DeclId> {
         match self {
             Self::Module(_) => None,
-            Self::Decl(decl) | Self::DefaultInit(decl) => Some(decl),
+            Self::Decl(decl) | Self::DefaultInit(decl) | Self::ClassDefaults(decl) => Some(decl),
         }
     }
 }
@@ -508,6 +510,8 @@ pub(crate) struct Graph {
     blocks: MonoVec<RefCell<Block>>,
     vars: MonoVec<RefCell<Var>>,
     regions: RefCell<Vec<Region>>,
+    /// The expressions of the defaults of fields written without an annotation
+    unannotated: RefCell<Vec<Span>>,
 }
 
 impl Graph {
@@ -625,6 +629,11 @@ impl Graph {
         self.regions.borrow_mut().push(region);
     }
 
+    /// Record an expression of a default of a field written without an annotation
+    pub(crate) fn add_unannotated(&self, span: Span) {
+        self.unannotated.borrow_mut().push(span);
+    }
+
     /// Finish the graph
     pub(crate) fn freeze(mut self) -> Ir {
         Ir {
@@ -632,6 +641,7 @@ impl Graph {
             blocks: self.blocks.drain().map(RefCell::into_inner).collect(),
             vars: self.vars.drain().map(RefCell::into_inner).collect(),
             regions: self.regions.into_inner(),
+            unannotated: self.unannotated.into_inner(),
         }
     }
 }
@@ -643,6 +653,7 @@ pub(crate) struct Ir {
     vars: Vec<Var>,
     /// The decorator regions of its methods, settled or not
     regions: Vec<Region>,
+    unannotated: Vec<Span>,
 }
 
 impl Ir {
@@ -667,6 +678,12 @@ impl Ir {
 
     pub(crate) fn regions(&self) -> &[Region] {
         &self.regions
+    }
+
+    /// Whether `span` is an expression of a default of a field written without an
+    /// annotation, which a strict unit reports already
+    pub(crate) fn is_unannotated(&self, span: Span) -> bool {
+        self.unannotated.contains(&span)
     }
 
     /// The exported declaration whose region binds a variable, if any

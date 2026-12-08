@@ -1440,15 +1440,14 @@ impl<'a> Flow<'a, '_> {
                         }
                     }
                 }
-                if !others {
-                    let what = match (empty, open.next().is_some()) {
-                        (true, _) => Some("an empty collection nothing determines"),
-                        (false, true) => Some("a type nothing determines"),
-                        (false, false) => None,
-                    };
-                    if let Some(what) = what {
-                        self.gap(span, what);
+                // An empty collection wants an annotation, which an unannotated
+                // field's default is reported as missing already
+                if !others && empty {
+                    if !self.ir.is_unannotated(span) {
+                        self.problem(Problem::Undetermined(span));
                     }
+                } else if !others && open.next().is_some() {
+                    self.gap(span, "a type nothing determines");
                 }
                 let values = reified
                     .into_iter()

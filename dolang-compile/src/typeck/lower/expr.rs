@@ -34,6 +34,9 @@ struct Narrowing {
 impl<'u> Scope<'_, '_, 'u> {
     pub(super) fn expr(&mut self, node: &'u ast::Expr) -> Expr {
         let span = node.span();
+        if self.ctx.unannotated {
+            self.graph().add_unannotated(self.locate(span));
+        }
         let kind = match node {
             ast::Expr::Literal(span) => str_literal(self.text(*span)),
             ast::Expr::Escape(char, _) | ast::Expr::Fold(char, _) => str_literal(&char.to_string()),

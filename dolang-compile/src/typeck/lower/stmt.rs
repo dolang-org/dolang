@@ -15,9 +15,9 @@ use super::{
 };
 use crate::{
     ast::{
-        self, Arm, Assign, Block, Class, ClassMember, CondPattern, Decorator, Def, FieldInit, For,
-        Function, Guard, Ident, If, IfBranch, LValue, Match, MemberScope, Method, PatBind,
-        PatIdent, PatItem, PrimStmt, Return, SpecialMethod, Stmt, Try, TypeExpr, While,
+        self, Arm, Assign, Block, Class, ClassMember, CondPattern, Decorator, Def, FieldDecl,
+        FieldInit, For, Function, Guard, Ident, If, IfBranch, LValue, Match, MemberScope, Method,
+        PatBind, PatIdent, PatItem, PrimStmt, Return, SpecialMethod, Stmt, Try, TypeExpr, While,
         visit::Node,
     },
     diag,
@@ -136,6 +136,27 @@ impl<'u> Scope<'_, '_, 'u> {
         });
     }
 
+    /// A class's class-level field defaults, each checked against its field's
+    /// annotation
+    pub(super) fn class_defaults(&mut self, class: &'u Class) {
+        for member in &class.body.members {
+            if let ClassMember::Field(field) = member
+                && field.scope == MemberScope::Class
+            {
+                self.field_default(field);
+            }
+        }
+        let (result, exit) = {
+            let func = self.graph().func(self.ctx.func);
+            (func.result, func.exit)
+        };
+        self.value_nil(Some(result), self.locate(class.ident.span));
+        self.end(Terminal::Branch {
+            target: exit,
+            span: diag::INVALID_SPAN,
+        });
+    }
+
     /// The defaults an `(init)`'s receiver's instance fields start with, each joined
     /// into a variable standing for its field. An initializer is lowered in place,
     /// in a frame of its own for its comprehensions' variables: it resolves in the
@@ -166,20 +187,7 @@ impl<'u> Scope<'_, '_, 'u> {
                 self.graph().var_mut(var).flags.insert(VarFlags::BOTTOM);
                 let value = match &field.init {
                     FieldInit::None => nil(self.locate(span)),
-                    FieldInit::Const(value, _) | FieldInit::Expr(value) => self.expr(value),
-                    FieldInit::Thunk(thunk) => {
-                        let [Stmt::Prim(PrimStmt::Expr(value))] = &thunk.body.stmts[..] else {
-                            unreachable!("an initializer is one expression")
-                        };
-                        let frame = self.lower.frame(
-                            self.ctx.func,
-                            Some(init.outer.clone()),
-                            &thunk.body.vars,
-                            &[],
-                            None,
-                        );
-                        self.in_frame(&frame, |scope| scope.expr(value))
-                    }
+                    _ => self.field_value(field, &init.outer),
                 };
                 self.emit(Step::Default { var, value });
                 fields.insert(key, var);
@@ -1714,6 +1722,23 @@ impl<'u> Scope<'_, '_, 'u> {
         self.queue(entry, ctx, Job::DefaultInit);
     }
 
+    /// The function evaluating a class's class-level field defaults, which the
+    /// runtime runs as it creates the class, created with the class. Nested in the
+    /// class, it sees the class's binders and private members.
+    fn class_defaults_value(&self, class: &'u Class, decl: DeclId) {
+        let id = self.created(FuncKind::ClassDefaults(decl));
+        let frame = self.lower.frame(
+            id,
+            Some(self.ctx.frame.clone()),
+            &[],
+            &[],
+            Some(self.ctx.clone()),
+        );
+        let ctx = Ctx::function(id, false, frame, Some(decl));
+        let entry = self.graph().func(id).entry;
+        self.queue(entry, ctx, Job::ClassDefaults(class));
+    }
+
     /// Apply decorators to a value, the last one written first. The decorators are
     /// evaluated first, in order, as the tree has it.
     fn decorate(
@@ -1827,31 +1852,32 @@ impl<'u> Scope<'_, '_, 'u> {
                 }
                 ClassMember::Field(field) => {
                     self.decorator_evals(&field.decorators);
-                    match &field.init {
-                        // An `(init)` lowers its instance fields' initializers
-                        FieldInit::Thunk(_) if field.scope == MemberScope::Instance => {}
-                        FieldInit::Thunk(func) => {
-                            let id = self.lower.decl(DeclKey::closure(func));
-                            let span = field.fields[0].ident.span;
-                            self.function_value(id, func, false, Some(decl), None, span);
+                    // An `(init)` lowers its instance fields' defaults, and the
+                    // class's defaults function its class-level fields'
+                    if field.scope != MemberScope::Static {
+                        continue;
+                    }
+                    let Some(var) = self.field_default(field) else {
+                        continue;
+                    };
+                    // An annotated field's default is checked against it already
+                    if field.ty.is_none() {
+                        let private = field.pub_span.is_none();
+                        for name in &field.fields {
+                            let mut member = self.member_key(name.ident.span, false, private);
+                            member.class = private.then_some(decl);
+                            statics.push((member, var));
                         }
-                        FieldInit::Expr(value) | FieldInit::Const(value, _)
-                            if field.scope == MemberScope::Static =>
-                        {
-                            let value = self.expr(value);
-                            let var = self.temporary(value);
-                            let private = field.pub_span.is_none();
-                            for name in &field.fields {
-                                let mut member = self.member_key(name.ident.span, false, private);
-                                member.class = private.then_some(decl);
-                                statics.push((member, var));
-                            }
-                        }
-                        // Instance and class field defaults are checked with `(init)`
-                        FieldInit::Expr(_) | FieldInit::Const(..) | FieldInit::None => {}
                     }
                 }
             }
+        }
+        let has_class_defaults = class.body.members.iter().any(|member| {
+            matches!(member, ClassMember::Field(field)
+                if field.scope == MemberScope::Class && !matches!(field.init, FieldInit::None))
+        });
+        if has_class_defaults {
+            self.class_defaults_value(class, decl);
         }
         let value = expr(ExprKind::Class(decl), self.locate(span));
         // `final` and `mixable` return the class they are given, so the binding
@@ -1895,6 +1921,58 @@ impl<'u> Scope<'_, '_, 'u> {
         if let Some(dest) = dest {
             self.assign(dest, expr(ExprKind::Copy(var), self.locate(span)));
         }
+    }
+
+    /// A field's default value. A thunk is lowered in place, in a frame of its own
+    /// for its comprehensions' variables, which resolves in `outer`. An unannotated
+    /// field's default and its parts are recorded, as a strict unit reports the
+    /// field instead of an empty collection they leave undetermined.
+    fn field_value(&mut self, field: &'u FieldDecl, outer: &Rc<Frame<'u>>) -> Expr {
+        let (value, frame) = match &field.init {
+            FieldInit::None => unreachable!("a field without a default has no value"),
+            FieldInit::Const(value, _) | FieldInit::Expr(value) => (value, None),
+            FieldInit::Thunk(thunk) => {
+                let [Stmt::Prim(PrimStmt::Expr(value))] = &thunk.body.stmts[..] else {
+                    unreachable!("an initializer is one expression")
+                };
+                let frame = self.lower.frame(
+                    self.ctx.func,
+                    Some(outer.clone()),
+                    &thunk.body.vars,
+                    &[],
+                    None,
+                );
+                (value, Some(frame))
+            }
+        };
+        let unannotated = mem::replace(&mut self.ctx.unannotated, field.ty.is_none());
+        let value = match frame {
+            Some(frame) => self.in_frame(&frame, |scope| scope.expr(value)),
+            None => self.expr(value),
+        };
+        self.ctx.unannotated = unannotated;
+        value
+    }
+
+    /// A class-level or static field's default, bound to a variable annotated as the
+    /// field is
+    fn field_default(&mut self, field: &'u FieldDecl) -> Option<VarId> {
+        if matches!(field.init, FieldInit::None) {
+            return None;
+        }
+        let outer = self.ctx.frame.clone();
+        let value = self.field_value(field, &outer);
+        let annotation = match field.ty.as_deref() {
+            Some(annot) if !self.phantom_field(Some(annot)) => self.annotation(annot),
+            _ => None,
+        };
+        let var = self.synthetic();
+        self.graph().var_mut(var).annotation = annotation;
+        self.emit(Step::Let {
+            pattern: Pattern::Bind(var),
+            value,
+        });
+        Some(var)
     }
 
     /// Assign a class's static fields once its variable holds it

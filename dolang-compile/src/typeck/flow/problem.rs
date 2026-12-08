@@ -138,6 +138,8 @@ pub(crate) enum Problem {
         span: Span,
         ty: Shown,
     },
+    /// An empty collection whose type nothing determines
+    Undetermined(Span),
     /// A default that neither fits its variable's annotation nor is a sentinel
     Default {
         span: Span,
@@ -268,6 +270,7 @@ impl Report for Problem {
             | Problem::AmbiguousCall { span, .. }
             | Problem::AmbiguousValue { span, .. }
             | Problem::Conflict(span)
+            | Problem::Undetermined(span)
             | Problem::Unadmitted { span, .. }
             | Problem::Required { span, .. }
             | Problem::Unrepeatable { span, .. }
@@ -365,6 +368,10 @@ impl Report for Problem {
                 NoteKind::Help,
                 "test the type first, as in `Array(...)`, or match it in an earlier arm".to_owned(),
             )],
+            Problem::Undetermined(_) => vec![(
+                NoteKind::Help,
+                "annotate what it's bound to, or cast it with `@`".to_owned(),
+            )],
             Problem::KeyedSpread { .. } => vec![(
                 NoteKind::Help,
                 "spread its `.iter()` for `(key, value)` pairs".to_owned(),
@@ -445,6 +452,9 @@ impl Report for Problem {
                 expected,
                 ..
             } => write!(w, "several overloads take the parameters of {expected}"),
+            Problem::Undetermined(_) => {
+                write!(w, "nothing determines the type of this empty collection")
+            }
             Problem::Conflict(_) => write!(
                 w,
                 "this call indexes a schema with a key that may be one of its positions' indexes"

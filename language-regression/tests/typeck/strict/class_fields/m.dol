@@ -5,7 +5,7 @@
 
 pub class Foo[T]
   #[class]
-  pub field cache @ (Array[T] | nil) = nil
+  pub field cache @ Array[T] = []
 
   #[class]
   pub field count @ Int = 0
