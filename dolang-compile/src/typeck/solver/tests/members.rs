@@ -430,6 +430,12 @@ fn class_objects_have_class_and_static_members_and_impl_unbound_methods() {
     assert!(missing(s.member(implemented(sub_id), key(&db, "count"))));
     // Instances don't see the type object's members
     assert!(missing(s.member(s.closed(sub), key(&db, "count"))));
+    // What a class object provides a protocol is what it's accessed with
+    let provided = |object, name| s.inherited_member(object, key(&db, name), Scope::Instance, true);
+    assert_eq!(found(provided(meta(base_id), "made")).scope, Scope::Static);
+    assert_eq!(found(provided(object(sub), "count")).scope, Scope::Class);
+    assert!(missing(provided(object(base), "made")));
+    assert!(missing(provided(meta(sub_id), "run")));
 }
 
 #[test]
@@ -836,6 +842,12 @@ fn only_runtime_supertypes_provide_implementations() {
     // class Real: Base @Proto
     let real =
         Class::new(&mut db, "Real", vec![]).finish_with(&mut db, vec![inherit(base), claim(proto)]);
+    let ty = nominal(&mut db, "Type", vec![binder(Variance::Covariant)], vec![]);
+    db.set_intrinsic(Intrinsic::Type, ty);
+    let real_id = match db.ty(real) {
+        &Type::Decl(decl) => decl,
+        _ => unreachable!("a nongeneric class"),
+    };
     db.seal();
 
     let gas = Gas::default();
@@ -867,6 +879,22 @@ fn only_runtime_supertypes_provide_implementations() {
     assert!(missing(lookup(real, "only", Scope::Static, true)));
     assert_eq!(
         found(lookup(base, "only", Scope::Static, true)).class,
+        base_id
+    );
+    // A class object's members are inherited the same way
+    let object = |class| db.meta(class, vec![]);
+    assert_eq!(
+        found(lookup(object(claims_id), "made", Scope::Instance, false)).class,
+        base_id
+    );
+    assert!(missing(lookup(
+        object(claims_id),
+        "made",
+        Scope::Instance,
+        true
+    )));
+    assert_eq!(
+        found(lookup(object(real_id), "made", Scope::Instance, true)).class,
         base_id
     );
 

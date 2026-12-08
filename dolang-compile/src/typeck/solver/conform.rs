@@ -31,13 +31,18 @@
 //!
 //! A class that doesn't name a protocol is judged below it by the same
 //! requirements, with its own type as each required signature's receiver.
+//! A class object, which can't name one, is judged below a protocol that
+//! `Type` doesn't reach by the members it's accessed with: its class's
+//! class-level members, its static ones if it's the class's own object, and
+//! `Type`'s. Each is compared as the object is called with it, so the required
+//! signature's receiver is dropped, as is a provided class-level member's.
 //!
 //! Every requirement is a set of ordinary subtype judgments for the caller to
 //! constrain, so no verdict is cached here.
 
 use std::ops::ControlFlow;
 
-use super::member::{Found, FoundKind};
+use super::member::{Found, FoundKind, Receiver, unbind};
 use super::*;
 use crate::typeck::r#type::{MemberKey, Scope};
 
@@ -74,13 +79,16 @@ pub(crate) enum RequirementKind {
 /// How to narrow a required signature's receiver: to instances of the class of
 /// the closed `instance`, which found the member through its supertype `through`,
 /// inside `Type` for a class method's (`object`). A `structural` receiver is
-/// `instance` itself, which doesn't reach the supertype.
+/// `instance` itself, which doesn't reach the supertype. A `dropped` receiver
+/// is removed, as `instance` is a class object, whose members are compared as
+/// it's called with them.
 #[derive(Clone, Copy)]
 struct Narrowing {
     instance: TypeId,
     through: Term,
     object: bool,
     structural: bool,
+    dropped: bool,
 }
 
 /// How a class inherits a class that a supertype names
@@ -138,6 +146,11 @@ impl Solver<'_> {
                 keys.push((*key, scope));
             }
         }
+        // A class object's members are called without a receiver
+        let dropped = matches!(
+            self.receiver(self.closed(instance)),
+            Ok(Receiver::Object { .. } | Receiver::Generic(_))
+        );
         let mut requirements = Vec::new();
         for (key, scope) in keys {
             let required = match self.inherited_member(supertype, key, scope, false)? {
@@ -145,6 +158,19 @@ impl Solver<'_> {
                 _ => continue,
             };
             let provided = match self.inherited_member(self.closed(instance), key, scope, runtime) {
+                Ok(Lookup::Found(found)) if dropped => match self.as_called(found) {
+                    Ok(found) => Some(found),
+                    Err(issue) => {
+                        requirements.push(Requirement {
+                            key,
+                            scope,
+                            provider: None,
+                            required: required.class,
+                            kind: RequirementKind::Undecided(issue),
+                        });
+                        continue;
+                    }
+                },
                 Ok(Lookup::Found(found)) => Some(found),
                 Ok(Lookup::Missing | Lookup::Fallback { .. }) => None,
                 Ok(Lookup::Dynamic) => continue,
@@ -165,6 +191,7 @@ impl Solver<'_> {
                 through: supertype,
                 object: scope == Scope::Class,
                 structural,
+                dropped,
             });
             let kind = match &provided {
                 // A class's member is upheld by being below the class, which a
@@ -298,11 +325,12 @@ impl Solver<'_> {
                 return Ok::<_, Issue>(());
             };
             for signature in required.interface() {
-                let expected = self.rewrite(signature, receiver, None, None)?;
+                let expected = self.rewrite(signature, receiver, false, None, None)?;
                 pairs.push((actual, expected, false));
             }
             Ok(())
         };
+        let bound = provided.bound;
         match (&provided.kind, &required.kind) {
             (FoundKind::Unknown(_), _) | (_, FoundKind::Unknown(_)) => {}
             (&FoundKind::Field(actual), &FoundKind::Field(expected)) => {
@@ -348,21 +376,21 @@ impl Solver<'_> {
                     Ok(field) => field,
                     Err(Residual::Inference) => {
                         if let Some(getter) = getter {
-                            pairs.push((self.accessor_part(getter, false)?, field, false));
+                            pairs.push((self.accessor_part(getter, bound, false)?, field, false));
                         }
                         if let Some(setter) = setter {
-                            pairs.push((field, self.accessor_part(setter, true)?, true));
+                            pairs.push((field, self.accessor_part(setter, bound, true)?, true));
                         }
                         return Ok(RequirementKind::Relate(pairs));
                     }
                     Err(residual) => return Err(residual.into()),
                 };
                 if let Some(getter) = getter {
-                    let expected = self.rewrite(getter, None, None, Some(field))?;
+                    let expected = self.rewrite(getter, None, bound, None, Some(field))?;
                     pairs.push((getter, expected, false));
                 }
                 if let Some(setter) = setter {
-                    let expected = self.rewrite(setter, None, Some(field), None)?;
+                    let expected = self.rewrite(setter, None, bound, Some(field), None)?;
                     pairs.push((setter, expected, false));
                 }
             }
@@ -388,8 +416,8 @@ impl Solver<'_> {
                         true => (Some(field), None),
                         false => (None, Some(field)),
                     };
-                    let actual = self.rewrite(signature, receiver, value, result)?;
-                    let expected = self.rewrite(signature, receiver, None, None)?;
+                    let actual = self.rewrite(signature, receiver, false, value, result)?;
+                    let expected = self.rewrite(signature, receiver, false, None, None)?;
                     pairs.push((actual, expected, false));
                 }
             }
@@ -481,10 +509,54 @@ impl Solver<'_> {
         }))
     }
 
+    /// A class object's provided member as the object is called with it: a
+    /// method or accessor that takes the object as its receiver is bound to it,
+    /// dropping the receiver. A static one takes none, and a generic class
+    /// object's class-level one is already bound.
+    fn as_called(&self, found: Found) -> Result<Found, Issue> {
+        if found.bound || found.scope == Scope::Static {
+            return Ok(Found {
+                bound: true,
+                ..found
+            });
+        }
+        let unbound = |signature: Term| -> Result<Term, Issue> {
+            let ty = self.reify(signature)?;
+            let ty = unbind(self.db, ty).ok_or(Residual::Unsupported(
+                "a class-level method without a receiver",
+            ))?;
+            Ok(self.closed(ty))
+        };
+        let signatures = |signatures: Signatures| -> Result<Signatures, Issue> {
+            Ok(Signatures {
+                overloads: signatures
+                    .overloads
+                    .into_iter()
+                    .map(unbound)
+                    .collect::<Result<_, _>>()?,
+                implementation: signatures.implementation.map(unbound).transpose()?,
+                function: signatures.function,
+            })
+        };
+        let kind = match found.kind {
+            FoundKind::Method(method) => FoundKind::Method(signatures(method)?),
+            FoundKind::Property { getter, setter } => FoundKind::Property {
+                getter: getter.map(signatures).transpose()?,
+                setter: setter.map(signatures).transpose()?,
+            },
+            kind @ (FoundKind::Field(_) | FoundKind::Unknown(_)) => kind,
+        };
+        Ok(Found {
+            bound: true,
+            kind,
+            ..found
+        })
+    }
+
     /// A provided accessor's result, or with `value` a setter's value
-    /// parameter. An accessor may be generic, as in its ambient channels, in
-    /// what it neither reads nor sets.
-    fn accessor_part(&self, signature: Term, value: bool) -> Result<Term, Issue> {
+    /// parameter, after its receiver unless it's `bound`. An accessor may be
+    /// generic, as in its ambient channels, in what it neither reads nor sets.
+    fn accessor_part(&self, signature: Term, bound: bool, value: bool) -> Result<Term, Issue> {
         let signature = self.reify(signature)?;
         let (binders, body) = match self.db.ty(signature) {
             Type::Quantified { binders, body } => (Some(binders), *body),
@@ -503,9 +575,11 @@ impl Solver<'_> {
                     Element::Positional(ty) => Some(ty),
                     _ => None,
                 });
-                positions.nth(1).ok_or(Residual::Unsupported(
-                    "an accessor without a value parameter",
-                ))?
+                positions
+                    .nth(usize::from(!bound))
+                    .ok_or(Residual::Unsupported(
+                        "an accessor without a value parameter",
+                    ))?
             }
         };
         let Some(binders) = binders else {
@@ -530,12 +604,13 @@ impl Solver<'_> {
 
     /// A method signature with its receiver narrowed as [`Self::narrowed`] does,
     /// or through its bound if it's one of the signature's own binders (see
-    /// [`Self::narrowed_binder`]), or its first parameter after the receiver or
-    /// its result replaced by closed types
+    /// [`Self::narrowed_binder`]), or dropped, or its first parameter after the
+    /// receiver, if it isn't `bound`, or its result replaced by closed types
     fn rewrite(
         &self,
         signature: Term,
         receiver: Option<Narrowing>,
+        bound: bool,
         value: Option<TypeId>,
         result: Option<TypeId>,
     ) -> Result<Term, Issue> {
@@ -562,6 +637,7 @@ impl Solver<'_> {
         let outer = usize::from(binders.is_some());
         let mut function = function.clone();
         if let (Some(narrowing), Some(group)) = (receiver, &mut binders)
+            && !narrowing.dropped
             && let Some((slot, bound)) = self.narrowed_binder(group, &function, narrowing, outer)?
         {
             let mut narrowed = group.to_vec();
@@ -573,19 +649,33 @@ impl Solver<'_> {
                 return Err(Residual::Unsupported("a method without a parameter list").into());
             };
             let mut items = items.to_vec();
+            if receiver.is_some_and(|narrowing| narrowing.dropped) {
+                let Some(index) = items
+                    .iter()
+                    .position(|item| matches!(item.element, Element::Positional(_)))
+                else {
+                    return Err(Residual::Unsupported("a method without a receiver").into());
+                };
+                items.remove(index);
+            }
             let mut positions = items.iter_mut().filter_map(|item| match &mut item.element {
                 Element::Positional(ty) => Some(ty),
                 _ => None,
             });
-            if let Some(receiver) = receiver {
-                let Some(ty) = positions.next() else {
-                    return Err(Residual::Unsupported("a method without a receiver").into());
-                };
-                if let Some(narrowed) = self.narrowed_receiver(*ty, receiver, outer)? {
-                    *ty = narrowed;
+            match receiver {
+                Some(Narrowing { dropped: true, .. }) => {}
+                Some(receiver) => {
+                    let Some(ty) = positions.next() else {
+                        return Err(Residual::Unsupported("a method without a receiver").into());
+                    };
+                    if let Some(narrowed) = self.narrowed_receiver(*ty, receiver, outer)? {
+                        *ty = narrowed;
+                    }
                 }
-            } else if value.is_some() {
-                positions.next();
+                None if value.is_some() && !bound => {
+                    positions.next();
+                }
+                None => {}
             }
             if let Some(value) = value {
                 let Some(ty) = positions.next() else {
@@ -627,6 +717,7 @@ impl Solver<'_> {
             through,
             object,
             structural,
+            dropped: _,
         } = narrowing;
         let class_type = self.db.intrinsic(Intrinsic::Type);
         if structural {

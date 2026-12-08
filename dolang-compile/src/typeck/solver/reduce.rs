@@ -874,6 +874,13 @@ impl Solver<'_> {
                 }
                 self.callable(Head::Meta(a), actual, view, expected, obligation)
             }
+            // A class object conforms to a protocol `Type` doesn't reach by the
+            // members it's accessed with, which `Type[C]` would lose its static
+            // ones from
+            (Head::Meta(a), Head::Nominal(b)) if self.object_protocol(&a, &b)? => {
+                let closed = self.reify(actual)?;
+                self.structural_conformance(obligation, closed, expected, true)
+            }
             (Head::Meta(a), _) => {
                 let widened = self.metatype_reach(&a)?;
                 self.derive(obligation, widened, expected, Step::Metatype);
@@ -1511,6 +1518,20 @@ impl Solver<'_> {
         };
         let closed = self.reify(term)?;
         self.structural_conformance(obligation, closed, protocol, runtime)
+    }
+
+    /// Whether the metatype of `class` is judged below `protocol` by the members
+    /// it has itself: `protocol` isn't trivial, and `Type` doesn't reach it
+    fn object_protocol(&self, class: &Nominal, protocol: &Nominal) -> Result<bool, Issue> {
+        let declaration = protocol.declaration;
+        if !self.is_protocol(declaration) || self.db.trivial_protocol(declaration) {
+            return Ok(false);
+        }
+        let Head::Nominal(class_type) = self.head(self.metatype_reach(class)?)? else {
+            return Ok(false);
+        };
+        let reached = self.ancestor(class_type, declaration, &mut FxHashSet::default(), 0)?;
+        Ok(reached.is_none())
     }
 
     /// Relate two metatypes, given their classes applied to their arguments: only

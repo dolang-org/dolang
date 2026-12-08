@@ -45,11 +45,18 @@ use super::r#type::{
     Restriction, SchemaItem, SymbolId, Type, TypeId, UnionMember, Variance,
 };
 
-/// A member of a generic class's object: its class, the class a private one is
-/// looked up through, and its key
-/// A generic class's object's member: its class, the class whose private member
-/// it is, if any, its key, and whether it's reached through `impl`
-type GenericMember = (DeclId, Option<DeclId>, MemberKey, bool);
+/// A member of a generic class's object, as it's looked up
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct GenericMember {
+    class: DeclId,
+    /// The class whose private member it is, if any
+    private: Option<DeclId>,
+    key: MemberKey,
+    /// Whether it's reached through `impl`
+    implementation: bool,
+    /// Whether only what the runtime inherits is searched
+    runtime: bool,
+}
 
 macro_rules! id {
     ($name:ident) => {

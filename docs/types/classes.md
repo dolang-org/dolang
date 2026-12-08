@@ -291,6 +291,30 @@ where a function is expected. A `Type[Shape]` can be called only through a
 object fits each of its applications, so `Array` is a `Meta[Array[Int]]`, which
 constructs an `Array[Int]`.
 
+A class object conforms to a protocol by the members it's accessed with: its
+class's class-level members, its static members if it's a `Meta`, and then
+`Type`'s. Each is compared as it's called, without a receiver:
+
+```
+@class Sized
+  pub def size self -> Int
+
+class Fixed
+  #[static]
+  pub def size() -> Int
+    1
+
+class Owned
+  pub def size _self -> Int
+    1
+
+def measure s @ Sized -> Int
+  s.size()
+
+measure $Fixed
+measure $Owned   # error: expected `Sized`, found `std.Meta[Owned]`
+```
+
 [`impl`](std.impl) takes a class's own object, a `Meta[C]`, and gives an
 `Impl[C]`, which reaches `C`'s instance methods, each taking a `C` first. A
 `Type[Square]` may hold a subclass's object, whose methods needn't take every
