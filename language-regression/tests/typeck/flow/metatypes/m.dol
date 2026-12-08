@@ -153,8 +153,9 @@ pub def unstored cls @ Type[Shape]
   let _ = maker
   nil
 
-# A `Type[Shape]` may be either subclass's metatype, so a dict keyed by them
-# doesn't refute a key it gives, whether the key is held back in the call or not
+# A `Type[Shape]` may be `Shape`'s own object, which neither subclass's
+# metatype is, so a dict keyed by them refutes a key it gives, whether the key is
+# held back in the call or not
 pub class Square: Shape
   def (init) self
     impl(Shape).(init) $self square
@@ -165,22 +166,22 @@ let SHAPES = $
 
 pub def keyed shape @ Shape
   let held @ (Str | nil) = SHAPES.get (type shape)
-  # error: the checker can't verify this
+  # error: expected `std.Meta[m.Circle] | std.Meta[m.Square]`, found `std.Type[m.Shape]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let held @ (Str | nil) = SHAPES.get (type shape)
-  #    |                            ^^^^^^^^^^^^^^^^^^^^^^^
+  #    |                                        ^^^^^^^^^^
   #    |
-  #    = note: nothing determines a type here; annotate it
+  #    = note: `std.Type[m.Shape]` does not fit `std.Meta[m.Circle] | std.Meta[m.Square]`
   let key = type $shape
   let passed @ (Str | nil) = SHAPES.get $key
-  # error: the checker can't verify this
+  # error: expected `std.Meta[m.Circle] | std.Meta[m.Square]`, found `std.Type[m.Shape]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let passed @ (Str | nil) = SHAPES.get $key
-  #    |                              ^^^^^^^^^^^^^^^
+  #    |                                          ^^^
   #    |
-  #    = note: nothing determines a type here; annotate it
+  #    = note: `std.Type[m.Shape]` does not fit `std.Meta[m.Circle] | std.Meta[m.Square]`
   let _ = held
   let _ = passed
   nil

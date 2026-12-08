@@ -6,76 +6,26 @@ import re:
   - count
   - renamed
 
-let a = lib.count
+let _ = lib.count
 #   ^: flow std.Int
-# warning: unused variable
-#   --> main.dol:LL:LL
-#    |
-# LL | let a = lib.count
-#    |     ^
-let b = lib.name
+let _ = lib.name
 #   ^: flow nil | std.Str
-# warning: unused variable
-#   --> main.dol:LL:LL
-#    |
-# LL | let b = lib.name
-#    |     ^
-let c = lib.box.n
+let _ = lib.box.n
 #   ^: flow std.Int
-# warning: unused variable
-#   --> main.dol:LL:LL
-#    |
-# LL | let c = lib.box.n
-#    |     ^
-let d = lib.loose
+let _ = lib.loose
 #   ^: flow Unknown
-# warning: unused variable
-#   --> main.dol:LL:LL
-#    |
-# LL | let d = lib.loose
-#    |     ^
-let e = lib.first
+let _ = lib.first
 #   ^: flow Unknown
-# warning: unused variable
-#   --> main.dol:LL:LL
-#    |
-# LL | let e = lib.first
-#    |     ^
-let f = lib.second
+let _ = lib.second
 #   ^: flow std.Str
-# warning: unused variable
-#   --> main.dol:LL:LL
-#    |
-# LL | let f = lib.second
-#    |     ^
-let g = lib.key
+let _ = lib.key
 #   ^: flow std.Int
-# warning: unused variable
-#   --> main.dol:LL:LL
-#    |
-# LL | let g = lib.key
-#    |     ^
-let h = lib.rest
+let _ = lib.rest
 #   ^: flow Unknown
-# warning: unused variable
-#   --> main.dol:LL:LL
-#    |
-# LL | let h = lib.rest
-#    |     ^
-let i = count
-#   ^: flow std.Int
-# warning: unused variable
-#   --> main.dol:LL:LL
-#    |
-# LL | let i = count
-#    |     ^
-let j = renamed
-#   ^: flow lib.Box
-# warning: unused variable
-#   --> main.dol:LL:LL
-#    |
-# LL | let j = renamed
-#    |     ^
+let _ = count
+#       ^~~~~: flow std.Int
+let _ = renamed
+#       ^~~~~~~: flow lib.Box
 
 let _wrong @ Str = lib.count
 # error: `std.Int` does not fit the annotation `std.Str`
@@ -94,17 +44,12 @@ import lib:
   #    |
   # LL |   - absent
   #    |     ^^^^^^
-  - unread
-# warning: unused variable
-#   --> main.dol:LL:LL
-#    |
-# LL |   - unread
-#    |     ^^^^^^
+  unread: _unread
 # error: module `lib` has no export `unread`
 #   --> main.dol:LL:LL
 #    |
-# LL |   - unread
-#    |     ^^^^^^
+# LL |   unread: _unread
+#    |   ^^^^^^
 let _k = lib.nope
 # error: module `lib` has no export `nope`
 #   --> main.dol:LL:LL

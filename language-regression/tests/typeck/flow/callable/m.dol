@@ -1,5 +1,6 @@
-# Calls through `(call)` use the method's arguments and result. Each possible
-# callee in a union must take the call.
+# Calls through `(call)` use the method's arguments and result. In a strict
+# unit, each possible callee in a union must take the call; gradually, one
+# that does suffices.
 
 pub class Callable: Func
   pub def (call) _self n @ Int :label @ Str = "" -> Str

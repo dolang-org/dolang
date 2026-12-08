@@ -260,13 +260,6 @@ pub def classes()
   #    = note: `{v: std.Float}` fits no case of `m.Told`
   #    = note: case 1: `std.Float` does not fit `std.Int`
   #    = note: case 2: `std.Float` does not fit `std.Str`
-  # error: the checker can't verify this
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |   let _ = told {v: 3.5}
-  #    |           ^^^^^^^^^^^^^
-  #    |
-  #    = note: nothing determines a type here; annotate it
   nil
 
 # A type argument tells no cases apart, so one that doesn't fit is an error in

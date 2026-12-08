@@ -92,34 +92,30 @@ pub def principals v @ (Str | Int | Sid | Uuid)
 
 # A class can't be two builtins at once, but may refine one
 pub class Both: Int Str
-# error: `self` escapes from the default `(init)` before superclass `std.Str` is initialized
-#   --> m.dol:LL:LL
-#    |
-# LL | pub class Both: Int Str
-#    |           ^^^^
-# error: `Both` inherits from unrelated disjoint classes `Int` and `Str`
-#   --> m.dol:LL:LL
-#    |
-# LL | pub class Both: Int Str
-#    |           ^^^^
+  # error: `Both` inherits from unrelated disjoint classes `Int` and `Str`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub class Both: Int Str
+  #    |           ^^^^
+  def (init) self
+    impl(Int).(init) $self 1
+    impl(Str).(init) $self "a"
+
 pub class Quantity: Float
 
 # A module's error may also be one of the error kinds, but not a stop signal
 pub class Error: RuntimeError
 pub class Invalid: Error ValueError
-# error: `self` escapes from the default `(init)` before superclass `std.ValueError` is initialized
-#   --> m.dol:LL:LL
-#    |
-# LL | pub class Invalid: Error ValueError
-#    |           ^^^^^^^
+  def (init) self msg @ Str
+    impl(Error).(init) $self $msg
+    impl(ValueError).(init) $self $msg
+
 pub class Stopped: IterStop ValueError
-# error: `self` escapes from the default `(init)` before superclass `std.ValueError` is initialized
-#   --> m.dol:LL:LL
-#    |
-# LL | pub class Stopped: IterStop ValueError
-#    |           ^^^^^^^
-# error: `Stopped` inherits from unrelated disjoint classes `IterStop` and `RuntimeError`
-#   --> m.dol:LL:LL
-#    |
-# LL | pub class Stopped: IterStop ValueError
-#    |           ^^^^^^^
+  # error: `Stopped` inherits from unrelated disjoint classes `IterStop` and `RuntimeError`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub class Stopped: IterStop ValueError
+  #    |           ^^^^^^^
+  def (init) self msg @ Str
+    impl(IterStop).(init) $self
+    impl(ValueError).(init) $self $msg

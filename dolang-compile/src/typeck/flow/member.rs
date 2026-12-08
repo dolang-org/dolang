@@ -911,7 +911,7 @@ impl Flow<'_, '_> {
     /// name without a member. Through `impl`, `impl(C).(get) x name` takes the
     /// instance first, which must be one of `C`'s. A name that's a symbol literal,
     /// or a union of them, is the member or members it names; any other symbol is
-    /// dynamic. A call of another shape is a gap.
+    /// dynamic. A call of another shape is checked as a call of [`Self::accessor`].
     fn computed_access(
         &mut self,
         at: At,
@@ -927,12 +927,11 @@ impl Flow<'_, '_> {
         }
         let unbound = self.unbound_instance(receiver.0);
         let arity = usize::from(unbound.is_some()) + 1 + usize::from(set);
+        // A call of another shape is checked against the accessor read without
+        // a call, which reports what it doesn't take or lacks
         if call.args.len() != arity || !call.args.iter().all(|item| matches!(item, Item::Pos(_))) {
-            self.gap(
-                call.span,
-                "a `(get)` or `(set)` call the checker can't type",
-            );
-            return self.call_with(at, state, operands, unknown, &[], call);
+            let accessor = self.accessor(receiver.0, set, call.span);
+            return self.call_with(at, state, operands, accessor, &[], call);
         }
         let (receiver, rest) = match unbound {
             Some(instance) => {

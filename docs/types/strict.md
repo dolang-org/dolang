@@ -50,6 +50,10 @@ the decoded `name` above, and `let s @ Str = name` gives `s` the type `Str`.
 Code the checker can't verify, such as a form it doesn't handle, is an error in
 a strict file, with a note giving the reason.
 
+An empty collection whose type nothing determines, such as `[]` bound to an
+unannotated variable, is an error in a strict file. Annotate what it's bound to,
+or cast it: `([] @ Array[Str])`.
+
 To leave a type unchecked in a strict file, annotate it with
 [`std.Unknown`](std.Unknown), the unknown type, rather than omitting the
 annotation:

@@ -49,6 +49,20 @@ pub class Child: Base
   field c @ Int = 0
   field d @ Int = nil
 
+# It passes the instance on to only the next `(init)`, so another superclass is
+# left uninitialized
+#[mixable]
+pub class Other
+  def (init) _self
+    nil
+
+pub class Two: Base Other
+# error: `self` escapes from the default `(init)` before superclass `m.Other` is initialized
+#   --> m.dol:LL:LL
+#    |
+# LL | pub class Two: Base Other
+#    |           ^^^
+
 pub class Generic[T]
   field value @ (T | nil) = nil
   field items @ Array[T] = []

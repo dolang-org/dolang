@@ -129,7 +129,7 @@ let QUANTS = $
 
 # How a parameter or binder is declared, as the documentation projection names
 # it.
-let DECL_KINDS = $
+let DECL_KINDS @ Dict[Type[compile.Param | compile.Binder], Str] = $
   $compile.PositionalParam: pos
   $compile.KeyParam: key
   $compile.MixedRestParam: mixed_rest

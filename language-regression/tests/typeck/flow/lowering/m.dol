@@ -1,11 +1,5 @@
 # Flow types that each way the checker lowers a construct produces.
 
-import error
-# error: module `error` not found
-#   --> m.dol:LL:LL
-#    |
-# LL | import error
-#    |        ^^^^^
 import std
 
 pub def g()
@@ -18,10 +12,10 @@ pub def catches()
     y = "a"
     g()
     y = :k:
-  catch error.Type: _
+  catch std.TypeError: _
     let _ = y
     #       ^: flow "a"
-  catch error.Value: _
+  catch std.ValueError: _
     let _ = y
     #       ^: flow "a"
   catch _
@@ -37,9 +31,9 @@ pub def dynamic_class()
   try
     g()
     y = "a"
-  catch error.Type: _
+  catch std.TypeError: _
     y = :k:
-  catch (a || error.Type): _
+  catch (a || std.TypeError): _
     let _ = y
     #       ^: flow 1
   catch _
@@ -71,7 +65,7 @@ pub def finally_from_clause()
   try
     y = "a"
     g()
-  catch error.Type: _
+  catch std.TypeError: _
     y = :k:
   finally
     let _ = y

@@ -163,6 +163,7 @@ impl<'t, 'u> Lower<'t, 'u> {
         match work.job {
             Job::Function(func) => scope.function(func),
             Job::DefaultInit => scope.default_init(),
+            Job::ClassDefaults(class) => scope.class_defaults(class),
             Job::Block { stmts, dest, end } => {
                 if !scope.stmts(stmts, dest) {
                     scope.finish(end);
@@ -289,6 +290,8 @@ struct Ctx<'u> {
     /// Where the receiver is passed to a superclass's `(init)`, which expects it
     /// partly initialized
     partial: Option<Span>,
+    /// Lowering the default of a field written without an annotation
+    unannotated: bool,
 }
 
 impl<'u> Ctx<'u> {
@@ -306,6 +309,7 @@ impl<'u> Ctx<'u> {
             hoist: false,
             init: None,
             partial: None,
+            unannotated: false,
         }
     }
 }
@@ -340,6 +344,8 @@ enum Job<'u> {
     Function(&'u Function),
     /// A default `(init)`, for the class its context's [`Init`] holds
     DefaultInit,
+    /// A class's class-level field defaults
+    ClassDefaults(&'u Class),
     /// A block's statements, with where its value goes and how it ends
     Block {
         stmts: &'u [Stmt],

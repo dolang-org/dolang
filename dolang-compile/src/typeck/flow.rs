@@ -308,7 +308,7 @@ impl Layout {
             .funcs()
             .find_map(|(_, func)| match func.kind {
                 FuncKind::Module(unit) => Some(unit),
-                FuncKind::Decl(_) | FuncKind::DefaultInit(_) => None,
+                FuncKind::Decl(_) | FuncKind::DefaultInit(_) | FuncKind::ClassDefaults(_) => None,
             })
             .expect("a unit's graph has its module function");
         let live = live::live(ir, &vars, &slots, &blocks.rank);

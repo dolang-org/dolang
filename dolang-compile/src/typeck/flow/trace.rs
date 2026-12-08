@@ -29,6 +29,9 @@ impl Flow<'_, '_> {
             FuncKind::DefaultInit(class) => {
                 format!("default (init) of {}", self.tables.qualified(class))
             }
+            FuncKind::ClassDefaults(class) => {
+                format!("class defaults of {}", self.tables.qualified(class))
+            }
         };
         let mut out = format!("b{} of f{} {name}", block.index(), func.index());
         let tags = self.contexts.tags(ctx);

@@ -11,8 +11,8 @@ pub def broken xs
   let _ = y
   #       ^: flow "s" | 1 | :k:
 
-pub def listed xs
+pub def listed xs @ Array[Int]
   $
     for x = xs
       - $x
-#        ^: flow Unknown
+#        ^: flow std.Int

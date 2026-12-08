@@ -1,0 +1,61 @@
+# A class-level or static field's default is checked against the field's
+# annotation where the class is created, and an empty collection takes its type
+# from it. A class-level default sees the class's binders and private members.
+
+pub class Foo[T]
+  #[class]
+  pub field cache @ Array[T] = []
+
+  #[class]
+  pub field items @ Array[T] = [1]
+  # error: `std.Array[1]` does not fit the annotation `std.Array[T]`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   pub field items @ Array[T] = [1]
+  #    |                                ^^^
+
+  #[class]
+  pub field count @ Int = "none"
+  # error: `"none"` does not fit the annotation `std.Int`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   pub field count @ Int = "none"
+  #    |                           ^^^^^^
+
+  #[class]
+  pub field label @ Str = (1 + 1)
+  # error: `std.Int` does not fit the annotation `std.Str`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   pub field label @ Str = (1 + 1)
+  #    |                            ^^^^^
+
+  #[class]
+  pub field limit @ Int = nil
+  # error: `nil` does not fit the annotation `std.Int`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   pub field limit @ Int = nil
+  #    |                           ^^^
+
+  # Defaults that call something, one through a private member
+  #[class]
+  field base = 1
+
+  #[class]
+  pub field sum = (Foo.#base + 1)
+
+  #[class]
+  pub field doubled = [for x = [1, 2] => x * 2]
+
+  #[static]
+  pub field names @ Array[Str] = []
+
+  #[static]
+  pub field total @ Int = "none"
+# error: `"none"` does not fit the annotation `std.Int`
+#   --> m.dol:LL:LL
+#    |
+# LL |   pub field total @ Int = "none"
+#    |                           ^^^^^^
+

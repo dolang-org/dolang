@@ -405,6 +405,23 @@ impl Check<'_, '_> {
         }
     }
 
+    /// Whether `ty` is a keyed `...` pattern that [`Self::mappings`] rejects: one
+    /// that maps over a pack that may have keyed items. It's reported there, so
+    /// nothing else is checked of it.
+    fn rejected_mapping(&self, scope: Option<DeclId>, ty: TypeId) -> bool {
+        let Some(mapping) = self.db.mapping(ty) else {
+            return false;
+        };
+        if mapping.key.is_none() {
+            return false;
+        }
+        let shape = self.db.rest_shape(Rest::Positional);
+        mapping
+            .packs
+            .iter()
+            .any(|&pack| matches!(self.relate(scope, pack, shape), Verdict::Fails))
+    }
+
     /// Diagnose a quantified function type written as a type argument, directly or
     /// as a union member
     fn argument(&mut self, unit: UnitId, ty: &TypeExpr) {
@@ -626,6 +643,9 @@ impl Check<'_, '_> {
             let Some(bound) = self.db.binder_bound(binder, &args) else {
                 continue;
             };
+            if self.rejected_mapping(scope, args[slot]) {
+                continue;
+            }
             let verdict = self.relate(scope, args[slot], bound);
             let at = spans[slot];
             let binder = self.binder(unit, decl, slot, binder);
@@ -791,6 +811,9 @@ impl Check<'_, '_> {
             let Some(ty) = site.interned.get() else {
                 continue;
             };
+            if self.rejected_mapping(Some(decl), ty) {
+                continue;
+            }
             let schemas = match (*pattern, self.db.mapping(ty)) {
                 (true, Some(mapping)) => mapping.packs.to_vec(),
                 (true, None) => continue,

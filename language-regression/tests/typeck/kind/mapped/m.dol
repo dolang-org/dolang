@@ -4,11 +4,7 @@
 pub class Box[T]
   pub field item @ T = ...
 pub class Table[S @ {*, **}]
-# warning: unused binder
-#   --> m.dol:LL:LL
-#    |
-# LL | pub class Table[S @ {*, **}]
-#    |                 ^
+  pub field rows @ std.Phantom[...S] = ...
 
 pub def mapped[*Us] x @ Tuple[...Box[Us]]
   x
