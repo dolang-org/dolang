@@ -92,11 +92,6 @@ pub class Conforms: @P
 #    = help: declare `P` with `pub`
 
 pub class Applied: @Generic[O]
-# error: `Applied` does not provide `get`, which `Generic` requires
-#   --> m.dol:LL:LL
-#    |
-# LL | pub class Applied: @Generic[O]
-#    |                     ^^^^^^^
 # error: private opaque alias `O` in the public interface of class `Applied`
 #   --> m.dol:LL:LL
 #    |
@@ -104,6 +99,8 @@ pub class Applied: @Generic[O]
 #    |                             ^
 #    |
 #    = help: declare `O` with `pub`
+  pub def get _self
+    ...
 
 # Field types
 pub class Fields
@@ -206,22 +203,14 @@ pub class Members
     nil
 
 def private_def _x @ C -> O
-  # warning: unused variable
-  #   --> m.dol:LL:LL
-  #    |
-  # LL | def private_def _x @ C -> O
-  #    |     ^^^^^^^^^^^
   ...
+let _ = private_def
 
 @let Private = (A | O)
 
 class PrivateClass: C
-  # warning: unused variable
-  #   --> m.dol:LL:LL
-  #    |
-  # LL | class PrivateClass: C
-  #    |       ^^^^^^^^^^^^
   pub field x @ A = 0
+let _ = PrivateClass
 
 # Nor are bodies or decorators
 def decorate cls

@@ -19,12 +19,7 @@ do -> (@[R @ {*(Sym): Value}] TestFn[{...Out, ...R}] -> TestFn[{...In, ...R}])
     do |...args @ {...In, ...R} <Iter[Never] >Sink[Value]| wrap $func ...args
   wrapped
 
-pub def run_test func @ TestFn[{}]
-  # warning: unused variable
-  #   --> m.dol:LL:LL
-  #    |
-  # LL | pub def run_test func @ TestFn[{}]
-  #    |                  ^^^^
+pub def run_test _func @ TestFn[{}]
   nil
 
 #[fixture2]

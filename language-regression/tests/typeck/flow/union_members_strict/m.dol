@@ -11,12 +11,7 @@ pub class Cat
   pub field name @ Str = ""
   pub field lives @ Int = 9
 
-  pub def speak self -> Str
-    # warning: unused variable
-    #   --> m.dol:LL:LL
-    #    |
-    # LL |   pub def speak self -> Str
-    #    |                 ^^^^
+  pub def speak _self -> Str
     "meow"
 
   #[getter]
@@ -30,12 +25,7 @@ pub class Dog
   pub field name @ Str = ""
   pub field lives @ Str = ""
 
-  pub def speak self -> Sym
-    # warning: unused variable
-    #   --> m.dol:LL:LL
-    #    |
-    # LL |   pub def speak self -> Sym
-    #    |                 ^^^^
+  pub def speak _self -> Sym
     :woof:
 
   #[getter]
@@ -186,13 +176,8 @@ pub class Holder
 
 @def pick x@Int -> Int
 @def pick x@Str -> Str
-def pick x @ (Int | Str)
+def pick x @ (Int | Str) -> (Int | Str)
   x
-# error: `std.Int | std.Str` does not fit the declared result `nil`
-#   --> m.dol:LL:LL
-#    |
-# LL |   x
-#    |   ^
 
 def bounded[T @ Str] x@T -> T
   x

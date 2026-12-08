@@ -75,13 +75,8 @@ pub def partly[*Us] *values @ ...Pair[Us, Nope]
 # names, wherever a schema is written
 pub class Rec[...Ts]
   pub field items @ Phantom[...Ts] = ...
-pub class Table[S @ {*, **}]
+pub class Table[S @ {*, *(Sym): Value}]
   pub field rows @ Phantom[...S] = ...
-# error: this does not satisfy `...Ts @ {*, *(Sym): Value}`
-#   --> m.dol:LL:LL
-#    |
-# LL |   pub field rows @ Phantom[...S] = ...
-#    |                               ^
 
 pub def record[...Us] x @ Rec[...Box[Us]]
   #     ^~~~~~: decl [Us, in -, out -] (m.Rec[...m.Box[Us]], <in, >out) -> Unknown
@@ -100,13 +95,8 @@ pub def result[*Rs] *values @ ...Rs -> Tuple[...Box[Rs]]
   ...
 
 # Once its packs are known, a mapping is their items' patterns
-let boxed = (result 1 "a")
-#   ^~~~~: flow m.Tuple[m.Box[std.Int], m.Box[std.Str]]
-# warning: unused variable
-#   --> m.dol:LL:LL
-#    |
-# LL | let boxed = (result 1 "a")
-#    |     ^^^^^
+let _boxed = (result 1 "a")
+#   ^~~~~~: flow m.Tuple[m.Box[std.Int], m.Box[std.Str]]
 
 pub def keyed -> Rec[...Box[Known]]
   #     ^~~~~: decl [in -, out -] (<in, >out) -> m.Rec[...m.Box[m.Known]]
@@ -125,10 +115,5 @@ pub def unbox[*K @ Sym, *V] ...boxes @ {...(K): Box[V]} -> Rec[...(K): V]
   #     ^~~~~: decl [K @ {*std.Sym}, V, in -, out -] (...(K): m.Box[V], <in, >out) -> m.Rec[...(K): V]
   ...
 
-let unboxed = (unbox a: (box 1) b: (box "x"))
-#   ^~~~~~~: flow m.Rec[a: std.Int, b: std.Str]
-# warning: unused variable
-#   --> m.dol:LL:LL
-#    |
-# LL | let unboxed = (unbox a: (box 1) b: (box "x"))
-#    |     ^^^^^^^
+let _unboxed = (unbox a: (box 1) b: (box "x"))
+#   ^~~~~~~~: flow m.Rec[a: std.Int, b: std.Str]

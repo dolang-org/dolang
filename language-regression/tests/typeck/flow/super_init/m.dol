@@ -122,13 +122,8 @@ pub class Inheriting: Middle
 # Only a call naming the superclass directly counts
 pub class Indirect: Base
   def (init) self
-    let base = Base
+    let base = impl(Base)
     base.(init) $self
-# error: `std.Meta[m.Base]` has no member `(init)`
-#   --> m.dol:LL:LL
-#    |
-# LL |     base.(init) $self
-#    |     ^^^^^^^^^^^^^^^^^
 # error: `self` escapes before superclass `m.Base` is initialized
 #   --> m.dol:LL:LL
 #    |

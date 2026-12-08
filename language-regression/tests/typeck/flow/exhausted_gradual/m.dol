@@ -1,4 +1,4 @@
-# A check that runs out of budget is reported in a gradual file too, as a
+# A check that runs out of budget is reported in a gradual file too, as a warning
 
 pub @class Stream[T]
   pub def get self -> T

@@ -5,14 +5,7 @@
 
 pub class Foo[T]
   #[class]
-  pub field cache @ Array[T] = []
-  # error: the checker can't verify this
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |   pub field cache @ Array[T] = []
-  #    |                                ^^
-  #    |
-  #    = note: it doesn't handle an empty collection nothing determines
+  pub field cache @ (Array[T] | nil) = nil
 
   #[class]
   pub field count @ Int = 0

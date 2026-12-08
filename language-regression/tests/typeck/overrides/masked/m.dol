@@ -16,13 +16,8 @@ pub class Drain[T]
 pub class Cell[T]
   pub field value @ T = ...
 
-# No member mentions `T`, so it's invariant
-pub class Tag[T]
-# warning: unused binder
-#   --> m.dol:LL:LL
-#    |
-# LL | pub class Tag[T]
-#    |               ^
+# No member mentions `_T`, so it's invariant
+pub class Tag[_T]
 
 pub class Ints: Source[Int]
 pub class Nums: Source[Num]

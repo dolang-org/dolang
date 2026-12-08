@@ -32,11 +32,9 @@ pub class Wordy
     "big"
 
 pub class Box[T]
-  # warning: unused binder
-  #   --> m.dol:LL:LL
-  #    |
-  # LL | pub class Box[T]
-  #    |               ^
+  pub def get _self -> T
+    ...
+
   #[class]
   pub def size _cls -> Int
     1

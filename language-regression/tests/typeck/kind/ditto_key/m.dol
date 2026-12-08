@@ -24,12 +24,8 @@ pub def bounded[:K, J @ Keyed[Int, :K] = Keyed[Int, :K]] x @ J -> K
   x.key
 
 pub let symbol @ Keyed[:k:] = ...
+pub class Other
 pub let unknown @ Keyed[Int, :Other] = ...
-# warning: unbound type name
-#   --> m.dol:LL:LL
-#    |
-# LL | pub let unknown @ Keyed[Int, :Other] = ...
-#    |                               ^^^^^
 # error: no binder takes the keyword type argument `Other`
 #   --> m.dol:LL:LL
 #    |
