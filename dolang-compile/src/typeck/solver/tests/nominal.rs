@@ -405,6 +405,47 @@ fn metatypes_reach_class_objects_and_relate_only_to_their_own() {
 
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn class_objects_are_outside_unions_their_own_object_is_outside() {
+    let mut db = Database::new();
+    let ty = nominal(&mut db, "Type", vec![binder(Variance::Covariant)], vec![]);
+    db.set_intrinsic(Intrinsic::Type, ty);
+    let base = nominal(&mut db, "Base", vec![], vec![]);
+    let left = nominal(&mut db, "Left", vec![], vec![base]);
+    let right = nominal(&mut db, "Right", vec![], vec![base]);
+    let meta = |class| {
+        let &Type::Decl(decl) = db.ty(class) else {
+            unreachable!("a class")
+        };
+        db.meta(decl, vec![])
+    };
+    let union = |members: &[TypeId]| {
+        let members = members.iter().copied().map(UnionMember::Type).collect();
+        db.intern(Type::Union(members))
+    };
+    let base_meta = meta(base);
+    let subclasses = union(&[meta(left), meta(right)]);
+    let with_own = union(&[base_meta, meta(left), meta(right)]);
+    let base_object = apply(&db, ty, &[base]);
+    let left_object = apply(&db, ty, &[left]);
+    db.seal();
+    // `Type[Base]` holds `Base`'s own object, which neither subclass's is, and
+    // a class object is one value, so either member's rejection is final
+    assert_eq!(
+        check(&db, base_object, subclasses).status,
+        Status::Contradicted
+    );
+    assert_eq!(
+        check(&db, base_meta, subclasses).status,
+        Status::Contradicted
+    );
+    // Where its own object fits, a subclass's object may still not
+    for (actual, expected) in [(base_object, with_own), (left_object, subclasses)] {
+        assert_eq!(check(&db, actual, expected).status, Status::Unresolved);
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn erased_metatypes_reach_what_needs_no_arguments() {
     let mut db = Database::new();
     let ty = nominal(&mut db, "Type", vec![binder(Variance::Covariant)], vec![]);

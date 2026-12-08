@@ -670,7 +670,8 @@ impl Solver<'_> {
     /// For a class with infinitely many literals, a finite set of literals
     /// cannot cover it either, nor a protocol, which any class may implement.
     /// A class reaching several generic members may be
-    /// covered by them together. A protocol a class doesn't conform to excludes
+    /// covered by them together, though not a class object, which is one value,
+    /// and not `Type[C]` where its value `Meta[C]` is outside. A protocol a class doesn't conform to excludes
     /// it as a class it doesn't reach does: the class's own instances lack one
     /// of its members or classes. Protocols may be covered by several
     /// implementations, so unrelated alternatives are not enough to refute
@@ -699,8 +700,12 @@ impl Solver<'_> {
             || (self.rigid(actual)?.is_some()
                 && self.abstract_bounds(Abstract::Rigid(actual)).is_empty());
         let mut outside = function || top || protocol || self.class_like(actual)?;
-        // A literal's, function's or top's rejections are final
-        let fixed = function || top || self.db.literal(actual).is_some();
+        // A literal's, function's, top's or class object's rejections are final:
+        // a class object is one value
+        let fixed = function
+            || top
+            || self.db.literal(actual).is_some()
+            || self.db.meta_of(actual).is_some();
         let class = match fixed {
             true => None,
             false => self.start(actual).ok().flatten(),
@@ -764,6 +769,16 @@ impl Solver<'_> {
                 Status::Unresolved => outside = false,
             }
         }
+        if !(outside && reached < 2) && !cycle {
+            // `Type[C]` holds `C`'s own object, `Meta[C]`, so it's outside where
+            // that is
+            if let Some(witness) = self.own_object(actual)
+                && let Err(Issue::Contradiction(_)) =
+                    self.closed_member(obligation, witness, view, members)
+            {
+                return Err(Issue::Contradiction(Contradiction::Outside));
+            }
+        }
         Err(match (outside && reached < 2, cycle) {
             (true, _) => Issue::Contradiction(Contradiction::Outside),
             (false, true) => Residual::Cycle.into(),
@@ -771,6 +786,30 @@ impl Solver<'_> {
                 Residual::Unsupported("a type that may be inside a union member").into()
             }
         })
+    }
+
+    /// The object of the class a closed `Type[C[A]]` is of, `Meta[C[A]]`, one of
+    /// its values: every class has its own object. `None` for anything else.
+    fn own_object(&self, ty: TypeId) -> Option<TypeId> {
+        let Type::Apply { base, args, .. } = self.db.ty(ty) else {
+            return None;
+        };
+        if Some(*base) != self.db.intrinsic(Intrinsic::Type) {
+            return None;
+        }
+        let [Argument::Positional(instance)] = **args else {
+            return None;
+        };
+        let (class, args) = match self.db.ty(instance) {
+            &Type::Decl(class) => (class, Vec::new()),
+            Type::Apply { base, args, .. } => match *self.db.ty(*base) {
+                Type::Decl(class) => (class, args.to_vec()),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        (self.db.declaration(class).source.kind == DeclKind::Class)
+            .then(|| self.db.meta(class, args))
     }
 
     /// Whether a type is a literal or a union of them, through aliases and
