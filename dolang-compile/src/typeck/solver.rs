@@ -3187,18 +3187,26 @@ impl<'db> Solver<'db> {
         false
     }
 
-    /// Whether nothing gives a variable a lower bound: it has none but unsolved
-    /// variables without any of their own, which only its own default could
-    /// bound in turn
+    /// Whether nothing gives a variable a lower bound: below it are only
+    /// unsolved variables, through any number of them, as each pipe of a
+    /// pipeline's optional stages is below the next. Only its own default
+    /// could bound those in turn. A variable below itself isn't one.
     pub(crate) fn ungrounded(&self, id: InferVarId) -> bool {
-        self.bounds(id)
-            .lower()
-            .all(|term| match self.resolve(term) {
-                Ok(Term::Infer(other)) => {
-                    other != id && self.bounds(other).lower().next().is_none()
+        let mut seen = FxHashSet::default();
+        let mut pending = vec![id];
+        while let Some(variable) = pending.pop() {
+            for term in self.bounds(variable).lower() {
+                match self.resolve(term) {
+                    Ok(Term::Infer(other)) if other != id => {
+                        if seen.insert(other) {
+                            pending.push(other);
+                        }
+                    }
+                    _ => return false,
                 }
-                _ => false,
-            })
+            }
+        }
+        true
     }
 
     /// Whether a variable is inside a structure that was related to the dynamic

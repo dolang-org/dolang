@@ -4126,6 +4126,13 @@ impl<'a> Flow<'a, '_> {
         if let Some(candidates) = self.candidates.borrow().get(&key) {
             return candidates.clone();
         }
+        let apply = |argument: TypeId| {
+            self.db.intern(Type::Apply {
+                base: self.db.intern(Type::Decl(class)),
+                args: vec![Argument::Positional(argument)].into(),
+                kind: Kind::Type,
+            })
+        };
         let argument = |expected: TypeId| {
             if let Type::Unknown(_) = self.db.ty(expected) {
                 return None;
@@ -4134,16 +4141,37 @@ impl<'a> Flow<'a, '_> {
             let mut solver = self.solver(&gas);
             let (argument, term) = applied_term(&mut solver, self.db, class, kind);
             solver.constrain(term, solver.closed(expected), Provenance::default());
-            if solver
-                .solve()
+            let outcomes = solver.solve();
+            if outcomes
                 .iter()
                 .any(|outcome| outcome.status == Status::Contradicted)
             {
                 return None;
             }
-            expectation(&solver, argument, |a, b| self.below(a, b), false)
+            let decided = outcomes
+                .iter()
+                .all(|outcome| outcome.status == Status::Proven);
+            let argument = expectation(&solver, argument, |a, b| self.below(a, b), false)
                 .and_then(|argument| solver.reify(argument).ok())
-                .filter(|&ty| !matches!(self.db.ty(ty), Type::Unknown(_)))
+                .filter(|&ty| !matches!(self.db.ty(ty), Type::Unknown(_)))?;
+            // An alternative that waits for the argument, as a protocol judged
+            // by its members does, may bound it and still not take the class,
+            // so it gives a candidate only if it takes the class with that
+            // argument
+            if !decided {
+                let gas = Gas::default();
+                let mut solver = self.solver(&gas);
+                let applied = solver.closed(apply(argument));
+                solver.constrain(applied, solver.closed(expected), Provenance::default());
+                if solver
+                    .solve()
+                    .iter()
+                    .any(|outcome| outcome.status != Status::Proven)
+                {
+                    return None;
+                }
+            }
+            Some(argument)
         };
         let mut alternatives = Vec::new();
         if !self.expand(expected, &mut alternatives) {
@@ -4157,14 +4185,7 @@ impl<'a> Flow<'a, '_> {
         }
         let candidates: Vec<_> = arguments
             .into_iter()
-            .map(|argument| {
-                let applied = self.db.intern(Type::Apply {
-                    base: self.db.intern(Type::Decl(class)),
-                    args: vec![Argument::Positional(argument)].into(),
-                    kind: Kind::Type,
-                });
-                (applied, argument)
-            })
+            .map(|argument| (apply(argument), argument))
             .collect();
         self.candidates.borrow_mut().insert(key, candidates.clone());
         candidates
@@ -5078,8 +5099,8 @@ fn outputs(results: &[Term], parameters: &[Term]) -> Vec<(Term, Variance)> {
 }
 
 /// Solve, defaulting every unsolved variable whose lower bounds are solved, and,
-/// if `bare`, then any variable with no lower bounds but unsolved variables
-/// that have none (see [`Solver::ungrounded`]) to its binder's default, or
+/// if `bare`, then any variable with nothing below it but unsolved variables
+/// (see [`Solver::ungrounded`]) to its binder's default, or
 /// without one that its upper bounds admit (see [`Solver::fall_back`]), to
 /// the meet of its upper bounds (see [`Solver::default_upper`]),
 /// until nothing more can be defaulted. A round that can default no bare

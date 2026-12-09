@@ -266,6 +266,28 @@ impl Solver<'_> {
         if let Some(issue) = undecided {
             return Err(issue);
         }
+        let claimed = self.claimed(protocol)?;
+        for requirement in requirements {
+            let RequirementKind::Relate(pairs) = requirement.kind else {
+                continue;
+            };
+            for (provided, required, reversed) in pairs {
+                let step = Step::Member {
+                    key: requirement.key,
+                    reversed,
+                };
+                self.derive(obligation, provided, required, step);
+            }
+        }
+        for class in claimed {
+            self.derive(obligation, self.closed(actual), class, Step::Claimed);
+        }
+        Ok(())
+    }
+
+    /// Each class the ancestry of `protocol` names, as the protocol names it:
+    /// what conforms to the protocol is below each, whatever its members are
+    pub(super) fn claimed(&self, protocol: Term) -> Result<Vec<Term>, Issue> {
         let mut claimed = Vec::new();
         let value = self.db.intrinsic_decl(Intrinsic::Value);
         for decl in self.lineage(protocol)? {
@@ -284,22 +306,7 @@ impl Solver<'_> {
             };
             claimed.push(class);
         }
-        for requirement in requirements {
-            let RequirementKind::Relate(pairs) = requirement.kind else {
-                continue;
-            };
-            for (provided, required, reversed) in pairs {
-                let step = Step::Member {
-                    key: requirement.key,
-                    reversed,
-                };
-                self.derive(obligation, provided, required, step);
-            }
-        }
-        for class in claimed {
-            self.derive(obligation, self.closed(actual), class, Step::Claimed);
-        }
-        Ok(())
+        Ok(claimed)
     }
 
     /// Compare a provided member with a required one of the same name. With

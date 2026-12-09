@@ -37,8 +37,8 @@ pub @let ScriptOutput = ...
 
 # The stages of a [`pipeline`](strand.pipeline) giving `R`. No other type fits
 # it: the checker types a call's stages by a rule of its own. Each stage reads
-# what the one before it writes, every stage but the last returns `nil`, and
-# the last gives the result. A stage that may be first, because the stages
+# what the one before it writes, and the last gives the result. A stage that
+# can't be last returns `nil`. A stage that may be first, because the stages
 # before it are passed by an `if`, `match` or `for`, reads an
 # [`Iter`](std.Iter), and one that may be last writes a [`Sink`](std.Sink).
 pub @let PipeStages[R] = ...
