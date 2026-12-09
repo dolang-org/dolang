@@ -871,7 +871,11 @@ inference residual. Solver IDs never enter the canonical database.
 
 Work and structural limits produce distinct residuals. The work budget applies
 to the solver's lifetime; exhausting it (`Residual::Exhausted`) stops solving
-and leaves every pending obligation undecided. A structural limit
+and leaves every pending obligation undecided. A budget that covers work
+growing with its input grows with it: a fold over a schema family adds a
+budget for each item of the longest schema folded (`Gas::grant_items`), once,
+however often trials and the fold's own steps fold those items again, so a
+fold that repeats without converging runs out. A structural limit
 (`Residual::Limit`), of traversal or nesting depth or of the ways to align
 positional items, leaves only the judgment that reached it undecided, and a
 variable whose candidate reaches one is left unassigned. Invalid IDs,

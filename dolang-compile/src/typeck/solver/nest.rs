@@ -29,6 +29,9 @@ pub(crate) struct Gas {
     limit: Cell<usize>,
     used: Cell<usize>,
     exhausted: Cell<bool>,
+    /// The items of the longest schema folded so far (see
+    /// [`Self::grant_items`])
+    folded: Cell<usize>,
     /// What the work charged to it did, for the trace
     counts: Cell<Counts>,
 }
@@ -63,6 +66,7 @@ impl Gas {
             limit: Cell::new(limit),
             used: Cell::new(0),
             exhausted: Cell::new(false),
+            folded: Cell::new(0),
             counts: Cell::default(),
         }
     }
@@ -92,6 +96,18 @@ impl Gas {
     pub(crate) fn grant(&self) {
         self.limit.set(self.limit.get() + Self::WORK);
         self.count(|counts| counts.parts += 1);
+    }
+
+    /// Add a part's budget for each item of a schema of `items` being folded
+    /// that no schema folded so far had. A fold's trials fold the same items
+    /// again, and its steps fold what is left of them, so a step's schema is
+    /// granted for only where it's the longest yet: the budget grows with the
+    /// items, and a fold that repeats them without converging runs out.
+    pub(crate) fn grant_items(&self, items: usize) {
+        for _ in self.folded.get()..items {
+            self.grant();
+        }
+        self.folded.set(self.folded.get().max(items));
     }
 
     /// Add the budget `part` had for a part of the work, with what was added to
@@ -134,7 +150,7 @@ impl Gas {
         self.used.get()
     }
 
-    #[cfg(feature = "debug")]
+    #[cfg(any(test, feature = "debug"))]
     pub(crate) fn limit(&self) -> usize {
         self.limit.get()
     }

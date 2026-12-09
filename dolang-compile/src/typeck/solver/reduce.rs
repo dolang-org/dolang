@@ -1882,10 +1882,9 @@ impl Solver<'_> {
             return Ok(Continue(()));
         };
         // Each step is the work of an item of the schema, so a fold's budget
-        // grows with what it folds over
-        if self.dependencies(obligation).is_empty() {
-            self.gas.grant();
-        }
+        // grows with what it folds over, and not with how often a trial or a
+        // shorter schema derived from this one folds the same items again
+        self.gas.grant_items(count);
         self.derive_case(obligation, actual, expected, index);
         Ok(Break(()))
     }
@@ -1950,9 +1949,7 @@ impl Solver<'_> {
                 .iter()
                 .try_fold(0, |total, atom| Some(total + range(atom.multiplicity).1?));
             if let Some(index) = self.counted_case(family.declaration, low, high, false) {
-                if self.dependencies(obligation).is_empty() {
-                    self.gas.grant();
-                }
+                self.gas.grant_items(atoms.len());
                 self.derive_case(obligation, actual, expected, index);
                 return Ok(Break(()));
             }
@@ -1996,11 +1993,7 @@ impl Solver<'_> {
             debug_assert!(false, "a fold's items changed in count");
             return Err(Residual::Inference.into());
         }
-        if self.dependencies(obligation).is_empty() {
-            for _ in atoms {
-                self.gas.grant();
-            }
-        }
+        self.gas.grant_items(atoms.len());
         let base = self.db.intern(Type::Decl(family.declaration));
         let state = |number: usize| -> Term {
             let own = &variables[number * indices.len()..][..indices.len()];
