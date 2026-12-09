@@ -2232,7 +2232,8 @@ impl<'a> Flow<'a, '_> {
     /// innermost first. Each step that reverses a relation, as into a
     /// contravariant position, swaps which of its sides is the found one. A
     /// literal's class only restates the literal, and a contradiction of the
-    /// shown relation itself needs a note only to name an item.
+    /// shown relation itself needs a note only to name an item, or to say that
+    /// an item may repeat.
     fn cause(
         &self,
         solver: &Solver<'_>,
@@ -2271,6 +2272,11 @@ impl<'a> Flow<'a, '_> {
             _ => leaf_expected,
         };
         let (actual, expected) = self.pair(leaf_actual?, leaf_expected?);
+        // An item that may repeat is related once, after itself as well as
+        // after what precedes it. That is said of the shown relation too: what
+        // the item doesn't fit there may be what it gives itself.
+        const REPEATS: &str = "it may repeat, so it must also fit after itself";
+        let repeats = (0..end).any(|index| matches!(step(index), Some(Derivation::Repeat(_))));
         let note = match (contradiction, reversed(end - 1)) {
             (Contradiction::Missing(item), flipped) => {
                 match (
@@ -2322,7 +2328,7 @@ impl<'a> Flow<'a, '_> {
                 )
             }
             (Contradiction::NoCase(_), _) => format!("{actual} fits no case of {expected}"),
-            _ if end == start + 1 => return None,
+            _ if end == start + 1 => return repeats.then(|| vec![REPEATS.to_owned()]),
             (_, false) => format!("{actual} does not fit {expected}"),
             (_, true) => format!("{expected} doesn't accept {actual}"),
         };
@@ -2375,10 +2381,8 @@ impl<'a> Flow<'a, '_> {
             notes.push(format!("in `{around}`"));
             last = Some(around);
         }
-        // An item that may repeat is related once, after itself as well as
-        // after what precedes it
-        if (0..end).any(|index| matches!(step(index), Some(Derivation::Repeat(_)))) {
-            notes.push("it may repeat, so it must also fit after itself".to_owned());
+        if repeats {
+            notes.push(REPEATS.to_owned());
         }
         Some(notes)
     }

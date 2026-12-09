@@ -1974,14 +1974,21 @@ impl Solver<'_> {
             }
             false => 1,
         };
-        let indices: Vec<usize> = (0..binders.len()).filter(|&slot| threaded(slot)).collect();
+        // Each state's arguments are recorded whole, the family's own with the
+        // fresh variables, so a later reduction builds the same terms: an
+        // obligation is interned by its terms, and `family`'s arguments are
+        // resolved, so a state built from them once one is assigned would
+        // be folded against as another one
         let environment = match self.instantiation_of(obligation) {
             Some(environment) => environment,
             None => {
                 let scope = self.scope(&[actual, expected])?;
                 let group = (0..states)
-                    .flat_map(|_| &indices)
-                    .map(|&slot| self.fresh(binders[slot].kind, Rest::All, scope))
+                    .flat_map(|_| 0..binders.len())
+                    .map(|slot| match threaded(slot) {
+                        true => self.fresh(binders[slot].kind, Rest::All, scope),
+                        false => family.arguments[slot],
+                    })
                     .collect();
                 let environment = self.intern_environment(self.empty_environment(), group);
                 self.record_instantiation(obligation, environment);
@@ -1989,21 +1996,14 @@ impl Solver<'_> {
             }
         };
         let variables = self.frame(environment).group.clone();
-        if variables.len() != states * indices.len() {
+        if variables.len() != states * binders.len() {
             debug_assert!(false, "a fold's items changed in count");
             return Err(Residual::Inference.into());
         }
         self.gas.grant_items(atoms.len());
         let base = self.db.intern(Type::Decl(family.declaration));
         let state = |number: usize| -> Term {
-            let own = &variables[number * indices.len()..][..indices.len()];
-            let mut own = own.iter();
-            let group: Vec<Term> = (0..binders.len())
-                .map(|slot| match threaded(slot) {
-                    true => *own.next().expect("a variable for each binder threaded"),
-                    false => family.arguments[slot],
-                })
-                .collect();
+            let group = variables[number * binders.len()..][..binders.len()].to_vec();
             let args = binders
                 .iter()
                 .enumerate()
