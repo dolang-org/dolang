@@ -90,7 +90,6 @@ mod eval;
 mod live;
 mod member;
 mod overload;
-mod pipeline;
 mod problem;
 mod rule;
 mod settle;
@@ -560,10 +559,11 @@ struct Accumulator {
 /// What a `do` block's output is when the call it's passed to leaves the item
 /// types of the sink it gives open, for the block's writes to infer them: the
 /// sink, with a reference at depth 0 to slot `i` for the `i`th open item, and
-/// each slot's kind. A call may expect other outputs of the block as well, each
-/// closed, as a pipeline's stage that may be last is given both a pipe and the
-/// pipeline's own output. Its body is then the union of those and the sink, so
-/// a write has to fit each, and `sink` is the sink alone.
+/// each slot's kind. A call may expect other outputs of the block as well, as a
+/// pipeline's stage that may be last is given both a pipe and the pipeline's
+/// own output. Its body is then the union of them all, so a write has to fit
+/// each, and `sink` is the union of those that are sinks with items left
+/// unsolved, which share the slots: what's written goes to each.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Template {
     pub(super) body: TypeId,
@@ -3024,30 +3024,6 @@ impl<'a, 'u> Flow<'a, 'u> {
     /// The declaration a designated role of `std` or `strand` is, if it's checked
     fn designated(&self, role: Designated) -> Option<DeclId> {
         self.tables.designated_decl(role)
-    }
-
-    /// The declarations a call of `callee` builds its signature from, if it's
-    /// `strand.pipeline` and they're all checked (see [`pipeline`])
-    fn pipe_roles(&self, callee: TypeId) -> Option<pipeline::PipeRoles> {
-        let decl = match *self.db.ty(callee) {
-            Type::Decl(decl) => decl,
-            Type::Overloaded {
-                function: Some(decl),
-                ..
-            } => decl,
-            _ => return None,
-        };
-        if self.designated(Designated::Pipeline)? != decl {
-            return None;
-        }
-        Some(pipeline::PipeRoles {
-            sender: self.designated(Designated::PipeSender)?,
-            receiver: self.designated(Designated::PipeReceiver)?,
-            iter: self.designated(Designated::Iter)?,
-            iterable: self.designated(Designated::Iterable)?,
-            sink: self.designated(Designated::Sink)?,
-            sinkable: self.designated(Designated::Sinkable)?,
-        })
     }
 
     /// A designated class's instance type, or `Unknown` if it isn't checked

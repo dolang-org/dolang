@@ -1934,11 +1934,16 @@ impl<'db> Solver<'db> {
 
     /// What a term is with its unsolved variables left open, when it's an
     /// application whose arguments are closed or unsolved variables, each of
-    /// those in a contravariant parameter, as a sink's item is, and bounded
-    /// above by nothing but its binder's bound: the application with a
-    /// reference at depth 0 to slot `i` for the `i`th distinct variable, and
-    /// each slot's kind. `None` if it isn't, or no variable is open.
-    pub(crate) fn sink_template(&self, term: Term) -> Option<(TypeId, Vec<Kind>)> {
+    /// those in a contravariant parameter, as a sink's item is, and, unless
+    /// `bounded`, bounded above by nothing but its binder's bound: the
+    /// application with a reference at depth 0 to slot `i` for the `i`th
+    /// distinct variable, each slot's kind, and the variables. `None` if it
+    /// isn't, or no variable is open.
+    pub(crate) fn sink_template(
+        &self,
+        term: Term,
+        bounded: bool,
+    ) -> Option<(TypeId, Vec<Kind>, Vec<InferVarId>)> {
         let Ok(Term::View(view)) = self.resolve(term) else {
             return None;
         };
@@ -1973,10 +1978,9 @@ impl<'db> Solver<'db> {
                             }
                             // What's expected of it says what it is, so
                             // nothing is left for writes to infer
-                            if self
-                                .bounds(id)
-                                .upper()
-                                .any(|upper| !self.bound_only(id, upper))
+                            if !bounded
+                                && (self.bounds(id).upper())
+                                    .any(|upper| !self.bound_only(id, upper))
                             {
                                 return None;
                             }
@@ -2014,7 +2018,14 @@ impl<'db> Solver<'db> {
             args: templated.into(),
             kind,
         });
-        Some((body, kinds))
+        Some((body, kinds, open))
+    }
+
+    /// Whether a variable's binder default is bottom, as a family's case gives
+    /// a binder nothing constrains
+    pub(crate) fn least_fallback(&self, id: InferVarId) -> bool {
+        self.fallback(id)
+            .is_some_and(|default| self.reify(default) == Ok(self.db.bottom()))
     }
 
     /// Rebuild a closed canonical type, retaining references owned by local binders.
@@ -3196,8 +3207,7 @@ impl<'db> Solver<'db> {
     }
 
     /// Whether nothing gives a variable a lower bound: below it are only
-    /// unsolved variables, through any number of them, as each pipe of a
-    /// pipeline's optional stages is below the next. Only its own default
+    /// unsolved variables, through any number of them. Only its own default
     /// could bound those in turn. A variable below itself isn't one.
     pub(crate) fn ungrounded(&self, id: InferVarId) -> bool {
         let mut seen = FxHashSet::default();

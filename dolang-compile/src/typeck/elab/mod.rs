@@ -853,18 +853,6 @@ pub(crate) enum Designated {
     ScriptInput,
     /// `strand.ScriptOutput`, which stands for the embedding's script output
     ScriptOutput,
-    /// `strand.PipeStages`, which a pipeline's stages are declared as
-    PipeStages,
-    /// `strand.pipeline`, whose calls the checker types by a rule of its own
-    Pipeline,
-    /// `std.Iter`, which a pipeline's first stage may read
-    Iter,
-    /// `std.Iterable`, which a pipeline's `:input` is
-    Iterable,
-    /// `std.Sink`, which a pipeline's last stage may write
-    Sink,
-    /// `std.Sinkable`, which a pipeline's `:output` is
-    Sinkable,
     Intrinsic(Intrinsic),
 }
 
