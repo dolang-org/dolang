@@ -85,6 +85,17 @@ pub def longer()
   #       ^: flow std.Int
   nil
 
+# Generic stages leave a variable for each, bounded by the one before, and
+# defaulting them fits what the fold may spend
+pub def generic()
+  let a = chain 1
+    $same $same $same $same $same $same $same $same $same $same
+    $same $same $same $same $same $same $same $same $same $same
+    $same $same $same $same $same $same
+  let _ = a
+  #       ^: flow 1
+  nil
+
 # The family is a class's schema argument
 pub def link[I, R] _fs@Tuple[...Chain[I, R]] -> ((I) -> R)
   (nil !@ ((I) -> R))
