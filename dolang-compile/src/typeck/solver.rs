@@ -21,6 +21,7 @@ use std::{
     cell::{Cell, OnceCell, RefCell},
     hash::Hash,
     ops::ControlFlow::{self, Break, Continue},
+    rc::Rc,
 };
 
 use dolang_util::{
@@ -920,6 +921,9 @@ struct VariableLayer {
     watchers: Members<InferVarId>,
 }
 
+/// What reifying a bound gave, and how many unsolved variables it then held
+type Reification = (usize, Result<TypeId, Residual>);
+
 /// A rigid or skolem, known only by its bounds
 #[derive(Clone, Copy)]
 enum Abstract {
@@ -1045,9 +1049,16 @@ pub(crate) struct Solver<'db> {
     overlays: MonoHashMap<usize, VariableLayer, FxBuildHasher>,
     /// The first variable it sees: a closed solver sees only its own
     first_variable: usize,
-    /// The variables whose bounds may have changed since solving last tried
-    /// to assign them, by ID from the first it sees
-    dirty: RefCell<Vec<bool>>,
+    /// For each variable, by ID from the first it sees, whether its bounds may
+    /// have changed since solving last tried to assign it, and since a default
+    /// for it last failed (see [`Self::settle`])
+    dirty: RefCell<Vec<u8>>,
+    /// The variables and skolems of each term it has walked (see
+    /// [`Self::own_leaves`])
+    leaves: RefCell<FxHashMap<Term, Rc<[Term]>>>,
+    /// What each bound the assignment pass has reified gave, with how many
+    /// unsolved variables it held (see [`Self::reify_bound`])
+    reified: RefCell<FxHashMap<Term, Reification>>,
     /// The environment each quantifier instantiation created, by the obligation
     /// that instantiated it, so reprocessing reuses its variables
     instantiations: RefCell<FxHashMap<ObligationId, EnvironmentId>>,
@@ -1211,6 +1222,8 @@ impl<'db> Solver<'db> {
             overlays: MonoHashMap::default(),
             first_variable: 0,
             dirty: RefCell::new(Vec::new()),
+            leaves: RefCell::default(),
+            reified: RefCell::default(),
             instantiations: RefCell::new(FxHashMap::default()),
             skolemizations: RefCell::new(FxHashMap::default()),
             inversions: RefCell::new(FxHashMap::default()),
@@ -1341,6 +1354,8 @@ impl<'db> Solver<'db> {
     /// declaration have escaped their own check.
     pub(crate) fn assume(&mut self, decl: DeclId) {
         self.scope.insert(decl);
+        // A rigid of `decl` no longer escapes
+        self.reified.get_mut().clear();
         self.inherits = false;
         self.verdicts = None;
         self.constructors.get_mut().clear();
@@ -2728,8 +2743,8 @@ impl<'db> Solver<'db> {
         // many others are below has many bounds, most of them the same once
         // those are solved
         let resolved = |terms: &[Term]| -> Result<Vec<Term>, Residual> {
-            let mut seen = FxHashSet::default();
-            let mut distinct = Vec::new();
+            let mut seen = FxHashSet::with_capacity_and_hasher(terms.len(), FxBuildHasher);
+            let mut distinct = Vec::with_capacity(terms.len());
             for &term in terms {
                 let term = self.resolve(term)?;
                 if seen.insert(term) {
@@ -2804,7 +2819,7 @@ impl<'db> Solver<'db> {
         let mut upper = Vec::new();
         for (set, values) in [(&bounds.lower, &mut lower), (&bounds.upper, &mut upper)] {
             for &term in set {
-                match self.reify(term) {
+                match self.reify_bound(term) {
                     Ok(ty) => values.push(ty),
                     Err(Residual::Inference) => {}
                     Err(issue) => return Err(issue),
@@ -2839,6 +2854,31 @@ impl<'db> Solver<'db> {
         Ok(true)
     }
 
+    /// [`Self::reify`], for a bound in the assignment pass, which reifies each
+    /// bound of a variable every time it tries the variable. What a bound gives
+    /// follows from the assignments of the variables it holds, so it's the
+    /// same until one more of them is solved: an assignment holds no unsolved
+    /// variable, so their number then drops. Reifying also follows the
+    /// declarations assumed, so [`Self::assume`] forgets what's remembered, and
+    /// the projection being evaluated, so only that pass uses it, outside any.
+    fn reify_bound(&self, term: Term) -> Result<TypeId, Residual> {
+        let mut unsolved = 0;
+        let _ = self.solved_leaves(term, &mut |leaf| {
+            unsolved += usize::from(matches!(leaf, Term::Infer(_)));
+            Continue(())
+        })?;
+        if let Some(&(held, result)) = self.reified.borrow().get(&term)
+            && held == unsolved
+        {
+            return result;
+        }
+        let result = self.reify(term);
+        if result != Err(Residual::Exhausted) {
+            self.reified.borrow_mut().insert(term, (unsolved, result));
+        }
+        result
+    }
+
     /// The candidate of a variable with a lower bound holding a skolem: the one
     /// term every lower bound is, if it holds no unsolved variable. Skolems
     /// aren't joined, since a join would need their canonical forms.
@@ -2853,9 +2893,11 @@ impl<'db> Solver<'db> {
                 return Ok(None);
             }
         }
-        let mut leaves = FxHashSet::default();
-        self.solved_leaves(candidate, &mut leaves)?;
-        Ok((!leaves.iter().any(|leaf| matches!(leaf, Term::Infer(_)))).then_some(candidate))
+        let open = self.solved_leaves(candidate, &mut |leaf| match leaf {
+            Term::Infer(_) => Break(()),
+            _ => Continue(()),
+        })?;
+        Ok(open.is_continue().then_some(candidate))
     }
 
     /// A variable's lower bounds, apart from those holding a skolem it can't
@@ -2875,50 +2917,83 @@ impl<'db> Solver<'db> {
     /// scope can't see
     fn escapes(&self, id: InferVarId, term: Term) -> Result<bool, Residual> {
         let scope = self.variable(id).scope;
-        let mut leaves = FxHashSet::default();
-        self.solved_leaves(term, &mut leaves)?;
-        Ok(leaves.iter().any(|leaf| {
-            matches!(*leaf, Term::Skolem(skolem)
-                if !self.visible(scope, self.skolem(skolem).scope))
-        }))
+        let escapes = self.solved_leaves(term, &mut |leaf| match leaf {
+            Term::Skolem(skolem) if !self.visible(scope, self.skolem(skolem).scope) => Break(()),
+            _ => Continue(()),
+        })?;
+        Ok(escapes.is_break())
     }
 
     /// Whether a term holds a skolem, through assignments
     fn skolemic(&self, term: Term) -> Result<bool, Residual> {
-        let mut leaves = FxHashSet::default();
-        self.solved_leaves(term, &mut leaves)?;
-        Ok(leaves.iter().any(|leaf| matches!(leaf, Term::Skolem(_))))
+        let skolemic = self.solved_leaves(term, &mut |leaf| match leaf {
+            Term::Skolem(_) => Break(()),
+            _ => Continue(()),
+        })?;
+        Ok(skolemic.is_break())
     }
 
-    /// The skolems and unsolved variables a term holds, through assignments
-    fn solved_leaves(&self, term: Term, found: &mut FxHashSet<Term>) -> Result<(), Residual> {
-        let mut leaves = FxHashSet::default();
-        self.leaves(term, 0, 0, &mut leaves)?;
-        for leaf in leaves {
-            match leaf {
-                Term::Infer(id) if let Some(assigned) = self.assignment(id) => {
-                    self.solved_leaves(assigned, found)?;
-                }
-                _ => {
-                    found.insert(leaf);
-                }
+    /// Visit the skolems and unsolved variables a term holds, through
+    /// assignments, until `visit` breaks. One that's reached more than one way
+    /// is visited each time.
+    fn solved_leaves(
+        &self,
+        term: Term,
+        visit: &mut dyn FnMut(Term) -> ControlFlow<()>,
+    ) -> Result<ControlFlow<()>, Residual> {
+        self.spend()?;
+        let leaves = match term {
+            Term::Infer(id) => {
+                return match self.assignment(id) {
+                    Some(assigned) => self.solved_leaves(assigned, visit),
+                    None => Ok(visit(term)),
+                };
+            }
+            Term::Skolem(_) => return Ok(visit(term)),
+            Term::View(view) => self.own_leaves(view)?,
+        };
+        for &leaf in leaves.iter() {
+            if self.solved_leaves(leaf, visit)?.is_break() {
+                return Ok(Break(()));
             }
         }
-        Ok(())
+        Ok(Continue(()))
+    }
+
+    /// The variables and skolems a view contains (see [`Self::leaves`]),
+    /// walked once: they follow from the view and its environments, which
+    /// never change, so no assignment makes what's remembered stale. A view in
+    /// the empty environment reaches none. A solver remembers what it walks
+    /// itself, and reads what the solvers it's nested in remember of a view in
+    /// one of their environments.
+    fn own_leaves(&self, view: TypeView) -> Result<Rc<[Term]>, Residual> {
+        thread_local! {
+            static NONE: Rc<[Term]> = Rc::from([]);
+        }
+        if view.environment == self.empty_environment() {
+            return Ok(NONE.with(Rc::clone));
+        }
+        let term = Term::View(view);
+        let mut solver = Some(self);
+        while let Some(known) = solver {
+            if let Some(leaves) = known.leaves.borrow().get(&term) {
+                return Ok(leaves.clone());
+            }
+            solver = known
+                .parent()
+                .filter(|_| view.environment.index() < known.bases.environments);
+        }
+        let mut found = FxHashSet::default();
+        self.leaves(term, 0, 0, &mut found)?;
+        let leaves: Rc<[Term]> = found.into_iter().collect();
+        self.leaves.borrow_mut().insert(term, leaves.clone());
+        Ok(leaves)
     }
 
     /// Assign a candidate and wake what depends on it. A candidate holds no
     /// unsolved variable, so substitution cycles cannot be introduced.
     fn assign(&self, id: InferVarId, candidate: Term) {
-        debug_assert!({
-            let mut leaves = FxHashSet::default();
-            let scope = self.variable(id).scope;
-            self.solved_leaves(candidate, &mut leaves).is_err()
-                || leaves.iter().all(|leaf| match *leaf {
-                    Term::Skolem(skolem) => self.visible(scope, self.skolem(skolem).scope),
-                    _ => true,
-                })
-        });
+        debug_assert!(!self.escapes(id, candidate).unwrap_or(false));
         for (_, sources) in self
             .bound_sources(id, true)
             .into_iter()
@@ -3148,7 +3223,12 @@ impl<'db> Solver<'db> {
         let mut pending = open.clone();
         while let Some(term) = pending.pop() {
             let mut leaves = FxHashSet::default();
-            self.solved_leaves(term, &mut leaves).ok()?;
+            let _ = self
+                .solved_leaves(term, &mut |leaf| {
+                    leaves.insert(leaf);
+                    Continue(())
+                })
+                .ok()?;
             for leaf in leaves {
                 let Term::Infer(leaf) = leaf else {
                     return None;
@@ -4822,8 +4902,15 @@ impl<'db> Solver<'db> {
             std::cmp::Reverse(self.extent(self.variable(id).scope).depth)
         });
         for &id in &pending {
-            if self.default_term(id, false, false).is_ok() {
-                return true;
+            // A default follows the variable's bounds and what they hold, so
+            // one that failed fails again until those change
+            if !self.unsettled(id) {
+                continue;
+            }
+            match self.default_term(id, false, false) {
+                Ok(_) => return true,
+                Err(Residual::Exhausted) => break,
+                Err(_) => self.settled(id),
             }
         }
         for &id in &pending {

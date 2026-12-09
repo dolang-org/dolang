@@ -1249,13 +1249,12 @@ impl Solver<'_> {
             return Ok(());
         }
         let sources = self.term_sources(id, lower, term);
-        let mut leaves = FxHashSet::default();
-        self.solved_leaves(term, &mut leaves)?;
-        for leaf in leaves {
+        let _ = self.solved_leaves(term, &mut |leaf| {
             if let Term::Infer(leaf) = leaf {
                 self.add_watcher(leaf, id);
             }
-        }
+            Continue(())
+        })?;
         self.dirty(id);
         self.generation.set(self.generation.get() + 1);
         for (other, other_sources) in self.bound_sources(id, !lower) {

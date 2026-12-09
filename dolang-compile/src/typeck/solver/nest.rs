@@ -251,6 +251,8 @@ impl<'db> Solver<'db> {
                 true => self.dirty.borrow().clone(),
                 false => Vec::new(),
             }),
+            leaves: RefCell::default(),
+            reified: RefCell::default(),
             instantiations: RefCell::default(),
             skolemizations: RefCell::default(),
             inversions: RefCell::default(),
@@ -375,6 +377,11 @@ impl<'db> Solver<'db> {
     }
 }
 
+/// A variable's mark for the assignment pass (see [`Solver::clean`])
+const ASSIGN: u8 = 1;
+/// A variable's mark for settling (see [`Solver::unsettled`])
+const SETTLE: u8 = 2;
+
 /// The tables, as the solver sees them through the layers of the solvers it's
 /// nested in. Each layer records what its solver adds: entries it creates,
 /// changes to the state of others, and additions to the sets that only grow.
@@ -412,7 +419,7 @@ impl<'db> Solver<'db> {
         let id = InferVarId::new(self.variable_count());
         self.variables.push(variable);
         self.layers.push(VariableLayer::default());
-        self.dirty.borrow_mut().push(false);
+        self.dirty.borrow_mut().push(SETTLE);
         id
     }
 
@@ -463,12 +470,26 @@ impl<'db> Solver<'db> {
 
     /// Mark a variable's bounds as possibly changed
     pub(super) fn dirty(&self, id: InferVarId) {
-        self.dirty.borrow_mut()[id.index() - self.first_variable] = true;
+        self.dirty.borrow_mut()[id.index() - self.first_variable] = ASSIGN | SETTLE;
     }
 
-    /// Clear a variable's mark, returning whether it was marked
+    /// Clear a variable's mark for assignment, returning whether it was marked
     pub(super) fn clean(&self, id: InferVarId) -> bool {
-        std::mem::take(&mut self.dirty.borrow_mut()[id.index() - self.first_variable])
+        let mark = &mut self.dirty.borrow_mut()[id.index() - self.first_variable];
+        let marked = *mark & ASSIGN != 0;
+        *mark &= !ASSIGN;
+        marked
+    }
+
+    /// Whether a variable's bounds may have changed since a default for it
+    /// last failed (see [`Self::settled`])
+    pub(super) fn unsettled(&self, id: InferVarId) -> bool {
+        self.dirty.borrow()[id.index() - self.first_variable] & SETTLE != 0
+    }
+
+    /// Record that no default was found for a variable as its bounds are
+    pub(super) fn settled(&self, id: InferVarId) {
+        self.dirty.borrow_mut()[id.index() - self.first_variable] &= !SETTLE;
     }
 
     pub(crate) fn bounds(&self, id: InferVarId) -> Bounds {
@@ -1031,7 +1052,7 @@ pub(crate) struct Delta {
     variables: MonoVec<Variable>,
     layers: MonoVec<VariableLayer>,
     overlays: MonoHashMap<usize, VariableLayer, FxBuildHasher>,
-    dirty: Vec<bool>,
+    dirty: Vec<u8>,
     instantiations: FxHashMap<ObligationId, EnvironmentId>,
     skolemizations: FxHashMap<ObligationId, EnvironmentId>,
     inversions: FxHashMap<(ObligationId, Rest), Inversion>,

@@ -1145,3 +1145,94 @@ fn an_empty_dicts_schema_is_checked_once_solved() {
     s.solve();
     assert_eq!(s.default(variable_id(fresh)), Err(Residual::Inference));
 }
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_terms_leaves_are_walked_once_and_followed_through_assignments() {
+    let mut db = Database::new();
+    let r = reference(&db, 0, 0);
+    let one = literal(&db, 1);
+    let class = nominal(&mut db, "Box", vec![binder(Variance::Covariant)], vec![]);
+    let open = apply(&db, class, &[r]);
+    let closed = apply(&db, class, &[one]);
+    db.seal();
+    let gas = Gas::default();
+    let mut s = Solver::new(&db, &gas);
+    let v = s.infer();
+    let e = s.intern_environment(s.empty_environment(), vec![v]);
+    let Term::View(term) = s.view(open, e) else {
+        unreachable!()
+    };
+    let Term::View(none) = s.closed(closed) else {
+        unreachable!()
+    };
+    // A closed view is answered without a walk
+    assert!(s.own_leaves(none).unwrap().is_empty());
+    assert!(s.leaves.borrow().is_empty());
+    let start = gas.used();
+    let walked = s.own_leaves(term).unwrap();
+    let first = gas.used() - start;
+    assert_eq!(&*walked, &[v]);
+    assert!(first > 0);
+    assert!(Rc::ptr_eq(&walked, &s.own_leaves(term).unwrap()));
+    assert_eq!(gas.used() - start, first);
+    let unsolved = |s: &Solver<'_>| {
+        let mut found = Vec::new();
+        let _ = s
+            .solved_leaves(Term::View(term), &mut |leaf| {
+                found.push(leaf);
+                Continue(())
+            })
+            .unwrap();
+        found
+    };
+    assert_eq!(unsolved(&s), vec![v]);
+    // A solver nested in it reads what it walked, and keeps its own
+    {
+        let child = s.fork(&gas);
+        assert!(Rc::ptr_eq(&walked, &child.own_leaves(term).unwrap()));
+        let inner = child.intern_environment(e, vec![v]);
+        let Term::View(own) = child.view(open, inner) else {
+            unreachable!()
+        };
+        assert_eq!(&*child.own_leaves(own).unwrap(), &[v]);
+        assert_eq!(child.leaves.borrow().len(), 1);
+    }
+    assert_eq!(s.leaves.borrow().len(), 1);
+    // What's remembered holds once the variable is solved
+    s.constrain(s.closed(one), v, Provenance::default());
+    s.constrain(v, s.closed(one), Provenance::default());
+    assert!(s.solve().iter().all(|o| o.status == Status::Proven));
+    assert!(unsolved(&s).is_empty());
+    assert_eq!(s.leaves.borrow().len(), 1);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn settling_retries_a_failed_default_only_once_its_bounds_change() {
+    let mut db = Database::new();
+    let one = literal(&db, 1);
+    db.seal();
+    // Each of `pairs` variables waits on one nothing is below, which takes
+    // bottom only when no default is left, and as many more each have a
+    // default. The first two kinds are tried first, and fail until then.
+    let work = |pairs: usize| {
+        let gas = Gas::new(10_000_000);
+        let mut s = Solver::new(&db, &gas);
+        s.owned = Some(0);
+        for _ in 0..pairs {
+            let (below, above) = (s.infer(), s.infer());
+            s.constrain(below, above, Provenance::default());
+        }
+        for _ in 0..pairs {
+            let v = s.infer();
+            s.constrain(s.closed(one), v, Provenance::default());
+        }
+        assert!(s.solve().iter().all(|o| o.status == Status::Proven));
+        // A variable that failed is tried again once the one below it is solved
+        assert_eq!(s.unresolved().count(), 0);
+        gas.used()
+    };
+    let (small, large) = (work(32), work(64));
+    assert!(large < small * 3, "{small} units, then {large}");
+}
