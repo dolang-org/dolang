@@ -2,7 +2,7 @@
 
 use std::ops::ControlFlow::{self, Break, Continue};
 
-use super::schema::{Opacity, Shape, Slot};
+use super::schema::{Atom, Collected, Opacity, Shape, Slot, range};
 use super::*;
 use crate::typeck::r#type::{Case, Projected};
 
@@ -1789,13 +1789,18 @@ impl Solver<'_> {
     }
 
     /// A step of folding a schema over the inductive family `expected`
-    /// applies: where each of the schema's items is required and positional,
+    /// applies. Where each of the schema's items is required and positional,
     /// and their count leaves one case, the schema is related to that case
     /// without a trial. The case's own items take the leading ones, and what
     /// is left is related to the family as the case applies it, so each step
     /// solves the case's binders from the items before the rest. Any other
     /// count is left to trials. A schema that may be anything fits a case
     /// that isn't known.
+    ///
+    /// An application of the same family may end the schema: alone it is
+    /// related to `expected` as it is, and after items its count is at least
+    /// that of the family's shortest case. A schema with optional or repeated
+    /// items is folded by [`Self::fold_quantified`].
     fn fold(
         &self,
         obligation: ObligationId,
@@ -1810,34 +1815,58 @@ impl Solver<'_> {
         if !shape.keyed.is_empty() {
             return Ok(Continue(()));
         }
-        let mut count = 0;
-        for slot in &shape.positional {
-            match *slot {
-                Slot::Atom(atom) if atom.multiplicity == Multiplicity::Required => count += 1,
-                Slot::Atom(_) => {
+        let mut atoms = Vec::new();
+        let mut more = None;
+        for (position, slot) in shape.positional.iter().enumerate() {
+            let index = match *slot {
+                Slot::Atom(atom) => {
+                    atoms.push(atom);
+                    continue;
+                }
+                Slot::Opaque(index) => index,
+            };
+            let included = shape.opaque[index];
+            match included.opacity {
+                Opacity::Unknown => {
+                    self.dynamic_case(obligation, family.declaration, expected);
+                    return Ok(Break(()));
+                }
+                Opacity::Infer(_) | Opacity::Mapped(_) => {
+                    return Err(Residual::Inference.into());
+                }
+                Opacity::Rest(term)
+                    if position + 1 == shape.positional.len()
+                        && matches!(self.head(term)?, Head::Nominal(ended)
+                            if ended.declaration == family.declaration) =>
+                {
+                    more = Some((term, included.item));
+                }
+                Opacity::Rigid(_) | Opacity::Rest(_) => {
                     return Err(Residual::Unsupported(
-                        "optional or repeated items below a schema family that includes itself",
+                        "an included schema below a schema family that includes itself",
                     )
                     .into());
                 }
-                Slot::Opaque(index) => match shape.opaque[index].opacity {
-                    Opacity::Unknown => {
-                        self.dynamic_case(obligation, family.declaration, expected);
-                        return Ok(Break(()));
-                    }
-                    Opacity::Infer(_) | Opacity::Mapped(_) => {
-                        return Err(Residual::Inference.into());
-                    }
-                    Opacity::Rigid(_) | Opacity::Rest(_) => {
-                        return Err(Residual::Unsupported(
-                            "an included schema below a schema family that includes itself",
-                        )
-                        .into());
-                    }
-                },
             }
         }
-        let Some(index) = self.counted_case(family.declaration, count) else {
+        let required = |atom: &Atom| atom.multiplicity == Multiplicity::Required;
+        if let (Some((term, item)), []) = (more, &atoms[..]) {
+            self.derive(obligation, term, expected, Step::Item(item));
+            return Ok(Break(()));
+        }
+        if !atoms.iter().all(required) {
+            if more.is_some() {
+                return Err(Residual::Unsupported(
+                    "optional or repeated items before a schema family included in the schema \
+                     being checked",
+                )
+                .into());
+            }
+            return self.fold_quantified(obligation, actual, expected, &atoms, family);
+        }
+        let count = atoms.len();
+        let chosen = self.counted_case(family.declaration, count, Some(count), more.is_some());
+        let Some(index) = chosen else {
             return Ok(Continue(()));
         };
         // Each step is the work of an item of the schema, so a fold's budget
@@ -1846,6 +1875,219 @@ impl Solver<'_> {
             self.gas.grant();
         }
         self.derive_case(obligation, actual, expected, index);
+        Ok(Break(()))
+    }
+
+    /// A step of folding a schema with optional or repeated items over the
+    /// inductive family `expected` applies, where the family has the form
+    /// [`Self::threaded`] reads. Every schema the items may make has to
+    /// fit, so an item that may be absent or repeat is summarized by a state:
+    /// an application `F[u]` of the family to a fresh variable for each
+    /// binder the fold threads. Items that fit `F[u]` after it fit what
+    /// precedes them whether the item is there or not:
+    ///
+    /// - the state fits the family as it stood before the item, which is the
+    ///   item absent;
+    /// - the item followed by the state fits the family as it stood before
+    ///   an optional item, and the state itself for a repeated one, which then
+    ///   takes what it gives.
+    ///
+    /// The family's variance turns these into the variable's bounds. An item
+    /// that may be the last, since each after it may be absent, also fits the
+    /// family alone, which its count sends to the case that ends the schema.
+    ///
+    /// A required first item takes the case its count leaves, as in a schema
+    /// without such items. Where each item after it may be absent, those are
+    /// all summarized here: what is left of them when one is present isn't a
+    /// schema to relate.
+    fn fold_quantified(
+        &self,
+        obligation: ObligationId,
+        actual: Term,
+        expected: Term,
+        atoms: &[Atom],
+        family: &Nominal,
+    ) -> Result<ControlFlow<()>, Issue> {
+        let required = |atom: &Atom| atom.multiplicity == Multiplicity::Required;
+        let Some(passes) = self.threaded(family.declaration) else {
+            return Err(Residual::Unsupported(
+                "optional or repeated items below this schema family",
+            )
+            .into());
+        };
+        let declaration = self.db.declaration(family.declaration);
+        let binders: &[Binder] = match self.db.ty(declaration.ty) {
+            Type::Quantified { binders, .. } => binders,
+            _ => &[],
+        };
+        let threaded = |slot: usize| passes[slot];
+        if (0..binders.len())
+            .any(|slot| threaded(slot) && binders[slot].variance != Variance::Contravariant)
+        {
+            return Err(Residual::Unsupported(
+                "optional or repeated items below a schema family that passes on a binder \
+                 that isn't contravariant",
+            )
+            .into());
+        }
+        let (head, rest) = atoms.split_first().expect("an optional or repeated item");
+        let absent = !rest.iter().any(required);
+        if required(head) {
+            let low = atoms.iter().filter(|atom| required(atom)).count();
+            let high = atoms
+                .iter()
+                .try_fold(0, |total, atom| Some(total + range(atom.multiplicity).1?));
+            if let Some(index) = self.counted_case(family.declaration, low, high, false) {
+                if self.dependencies(obligation).is_empty() {
+                    self.gas.grant();
+                }
+                self.derive_case(obligation, actual, expected, index);
+                return Ok(Break(()));
+            }
+            if !absent {
+                return Ok(Continue(()));
+            }
+        } else if absent {
+            // It may be empty, which fits no case
+            return Ok(Continue(()));
+        }
+        // The states, one for the first item and one for each after it that
+        // has a next state
+        let states = match required(head) {
+            true => {
+                1 + rest
+                    .iter()
+                    .enumerate()
+                    .filter(|&(at, atom)| {
+                        atom.multiplicity == Multiplicity::Repeated || at + 1 < rest.len()
+                    })
+                    .count()
+            }
+            false => 1,
+        };
+        let indices: Vec<usize> = (0..binders.len()).filter(|&slot| threaded(slot)).collect();
+        let environment = match self.instantiation_of(obligation) {
+            Some(environment) => environment,
+            None => {
+                let scope = self.scope(&[actual, expected])?;
+                let group = (0..states)
+                    .flat_map(|_| &indices)
+                    .map(|&slot| self.fresh(binders[slot].kind, Rest::All, scope))
+                    .collect();
+                let environment = self.intern_environment(self.empty_environment(), group);
+                self.record_instantiation(obligation, environment);
+                environment
+            }
+        };
+        let variables = self.frame(environment).group.clone();
+        if variables.len() != states * indices.len() {
+            debug_assert!(false, "a fold's items changed in count");
+            return Err(Residual::Inference.into());
+        }
+        if self.dependencies(obligation).is_empty() {
+            for _ in atoms {
+                self.gas.grant();
+            }
+        }
+        let base = self.db.intern(Type::Decl(family.declaration));
+        let state = |number: usize| -> Term {
+            let own = &variables[number * indices.len()..][..indices.len()];
+            let mut own = own.iter();
+            let group: Vec<Term> = (0..binders.len())
+                .map(|slot| match threaded(slot) {
+                    true => *own.next().expect("a variable for each binder threaded"),
+                    false => family.arguments[slot],
+                })
+                .collect();
+            let args = binders
+                .iter()
+                .enumerate()
+                .map(|(slot, binder)| {
+                    let ty = self.db.intern(Type::Bound {
+                        reference: BoundRef::new(0, slot),
+                        kind: binder.kind,
+                    });
+                    match binder.binding {
+                        Binding::Keyword(name) => Argument::Keyword(name, ty),
+                        Binding::Rest(_) => Argument::Expand(ty),
+                        Binding::Positional | Binding::Implicit => Argument::Positional(ty),
+                    }
+                })
+                .collect();
+            let applied = self.db.intern(Type::Apply {
+                base,
+                args,
+                kind: Kind::Schema,
+            });
+            self.view(
+                applied,
+                self.intern_environment(self.empty_environment(), group),
+            )
+        };
+        let alone = |atom: &Atom| {
+            Collected::Atom(Atom {
+                multiplicity: Multiplicity::Required,
+                ..*atom
+            })
+        };
+        // The item alone, where it may be the last
+        let last = |atom: &Atom, before: Term| {
+            let schema = self.synthetic(&[alone(atom)]);
+            self.derive(
+                obligation,
+                schema,
+                before,
+                Step::Rest(vec![atom.item].into()),
+            );
+        };
+        // The item followed by a state
+        let prefix = |atom: &Atom, after: Term, before: Term| {
+            let schema = self.synthetic(&[alone(atom), Collected::Include(after, atom.item)]);
+            let items = vec![atom.item, atom.item].into();
+            let step = match after == before {
+                true => Step::Repeat(items),
+                false => Step::Rest(items),
+            };
+            self.derive(obligation, schema, before, step);
+        };
+        let skip = |atom: &Atom, after: Term, before: Term| {
+            self.derive(obligation, after, before, Step::Item(atom.item));
+        };
+        if !required(head) {
+            let next = state(0);
+            skip(head, next, expected);
+            match head.multiplicity {
+                Multiplicity::Repeated => prefix(head, next, next),
+                _ => prefix(head, next, expected),
+            }
+            let left: Vec<Collected> = rest.iter().map(|&atom| Collected::Atom(atom)).collect();
+            let items = rest.iter().map(|atom| atom.item).collect();
+            self.derive(obligation, self.synthetic(&left), next, Step::Rest(items));
+            return Ok(Break(()));
+        }
+        last(head, expected);
+        let mut before = state(0);
+        prefix(head, before, expected);
+        let mut number = 1;
+        for (at, atom) in rest.iter().enumerate() {
+            if atom.multiplicity == Multiplicity::Repeated {
+                let next = state(number);
+                number += 1;
+                skip(atom, next, before);
+                last(atom, next);
+                prefix(atom, next, next);
+                before = next;
+                continue;
+            }
+            last(atom, before);
+            if at + 1 < rest.len() {
+                let next = state(number);
+                number += 1;
+                skip(atom, next, before);
+                prefix(atom, next, before);
+                before = next;
+            }
+        }
         Ok(Break(()))
     }
 

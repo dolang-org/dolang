@@ -154,8 +154,25 @@ let n = chain 1 (do |x| x + 1) (do |x| "$x") (do |s| s.len)
 Here `n` is `Int`. Each block's parameter gets its type from the function
 before it, so the second `x` is `Int` and `s` is `Str`.
 
-Every item of the list must be present. One with an optional or repeated item,
-as a spread array gives, can't be checked against such a family.
+An item of the list may be optional or repeated, as an `if` or `for` among
+vertical arguments gives. The list must then fit with the item absent as well
+as present, so the function after it takes what either gives:
+
+```
+let m = chain 1
+  - do |x| (x + 1)
+  if verbose
+    - do |x| "$x"
+  - do |v| [v]
+```
+
+Here `v` is `Int | Str`. A repeated function also follows itself, so it must
+take what it returns. A list that may have no items fits no case of `Chain`.
+
+Optional and repeated items are checked only against a family of `Chain`'s
+form: one case of a single item, and one of a single item followed by the
+inclusion. A binder that case replaces, as it does `I` with `M`, must be
+contravariant, as a parameter's type is.
 
 The cases of such a family have only positional items, and the inclusion is
 written in the case itself, after its other items. Two cases must still

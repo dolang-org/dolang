@@ -209,15 +209,16 @@ pub def mismatched()
   #    = note: in `{std.Int}`
   nil
 
-# Items that may be absent or repeat aren't folded
+# A spread that may hold nothing may leave no stage
 pub def spread fs@Array[(Int) -> Int]
   let _ = chain 1 ...fs
-  # error: the checker can't verify this
+  # error: this call does not fit `@[T1, T2] (T1, ...m.Chain[T1, T2]) -> T2`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = chain 1 ...fs
   #    |           ^^^^^^^^^^^^^
   #    |
-  #    = note: nothing determines a type here; annotate it
-  #    = note: it doesn't handle optional or repeated items below a schema family that includes itself
+  #    = note: `{*(std.Int) -> std.Int}` fits no case of `m.Chain`
+  #    = note: case 1: `{*(std.Int) -> std.Int}` may be missing positional `(#0.0) -> #0.1`
+  #    = note: case 2: `{*(std.Int) -> std.Int}` may be missing positional `(#0.0) -> #0.2`
   nil

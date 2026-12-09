@@ -62,7 +62,7 @@ pub(super) struct Atom {
     pub(super) multiplicity: Multiplicity,
     pub(super) ty: Term,
     /// The top-level item it came from, for diagnostics
-    item: usize,
+    pub(super) item: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -96,7 +96,7 @@ pub(super) struct Opaque {
     pub(super) opacity: Opacity,
     /// Whether it admits positional items, keyed items, or both
     lanes: Rest,
-    item: usize,
+    pub(super) item: usize,
 }
 
 impl Opaque {
@@ -111,14 +111,15 @@ impl Opaque {
 
 /// What an expected schema variable takes from the actual side
 #[derive(Clone, Copy, Debug)]
-enum Collected {
+pub(super) enum Collected {
     Atom(Atom),
     Keyed(KeyedAtom),
     /// The dynamic schema, with the top-level item it came from
     Unknown(usize),
-    /// A schema term included whole, with the top-level item it came from. Only
-    /// a split rebuilds a side with these ([`Solver::split`]); nothing collects
-    /// them.
+    /// A schema term included whole, with the top-level item it came from. A
+    /// split rebuilds a side with these ([`Solver::split`]), and a schema
+    /// family's application that ends the actual side is left over whole
+    /// ([`Solver::tail`]); nothing else collects them.
     Include(Term, usize),
 }
 
@@ -246,11 +247,28 @@ impl Solver<'_> {
         let mut a = Shape::default();
         self.flatten(av, xs, None, None, &mut a, 0)?;
         // Nothing is known of what a family's application holds but that it
-        // fits a case
+        // fits a case, so it only goes whole to a rest that ends the expected
+        // side, after required items that take as many
         if a.opaque
             .iter()
             .any(|opaque| matches!(opaque.opacity, Opacity::Rest(_)))
         {
+            let ends = |shape: &Shape| match (&shape.opaque[..], shape.positional.last()) {
+                ([only], Some(Slot::Opaque(_))) if shape.keyed.is_empty() => {
+                    matches!(only.opacity, Opacity::Rest(_))
+                }
+                _ => false,
+            };
+            let required = |slot: &Slot| matches!(slot, Slot::Atom(atom) if atom.multiplicity == Multiplicity::Required);
+            let fixed = b.positional.len().saturating_sub(1);
+            if ends(&a)
+                && ends(&b)
+                && a.positional.len() > fixed
+                && a.positional[..fixed].iter().all(required)
+                && b.positional[..fixed].iter().all(required)
+            {
+                return self.collect(&a, &b, &[0], obligation);
+            }
             return Err(Residual::Unsupported(
                 "a schema family included in the schema being checked",
             )
@@ -499,6 +517,12 @@ impl Solver<'_> {
                 Ok(())
             }
             Opacity::Rest(rest) => {
+                // A family's application left over alone is what the rest
+                // takes, as `{...X}` is `X`
+                if let [Collected::Include(term, _)] = collected[..] {
+                    self.derive(obligation, term, rest, Step::Follows);
+                    return Ok(());
+                }
                 let taken = self.synthetic(&collected);
                 self.derive(obligation, taken, rest, step());
                 Ok(())
@@ -611,7 +635,12 @@ impl Solver<'_> {
                     atoms.push(Collected::Unknown(a.opaque[index].item));
                 }
                 Slot::Opaque(index) if !a.opaque[index].positional() => {}
-                Slot::Opaque(_) => return Err(Residual::Inference.into()),
+                Slot::Opaque(index) => match a.opaque[index].opacity {
+                    Opacity::Rest(term) => {
+                        atoms.push(Collected::Include(term, a.opaque[index].item));
+                    }
+                    _ => return Err(Residual::Inference.into()),
+                },
             }
         }
         let required = |x: &Collected| matches!(x, Collected::Atom(x) if x.multiplicity == Multiplicity::Required);
@@ -633,6 +662,12 @@ impl Solver<'_> {
                 let missing = fixed[atoms.len()].item;
                 return Err(Issue::Contradiction(Contradiction::Missing(missing)));
             }
+        }
+        if atoms.iter().any(|x| matches!(x, Collected::Include(..))) {
+            return Err(Residual::Unsupported(
+                "a schema family included in the schema being checked",
+            )
+            .into());
         }
         // Otherwise how many the fixed items take varies. The left over items
         // are those after the first `fixed.len()`, with `lo..=hi` still to
@@ -1019,7 +1054,7 @@ impl Solver<'_> {
 
     /// A schema term of collected items, built around their solver terms since
     /// canonical schemas can't hold them
-    fn synthetic(&self, collected: &[Collected]) -> Term {
+    pub(super) fn synthetic(&self, collected: &[Collected]) -> Term {
         let mut group = Vec::new();
         let mut slot = |mut term: Term, kind| {
             // An item that only refers to an environment is what it refers

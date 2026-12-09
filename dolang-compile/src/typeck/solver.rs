@@ -455,6 +455,13 @@ pub(crate) enum Step {
     /// The items a rest takes at a call, as the values it holds, with the index
     /// of each one's argument
     Rest(alias::Box<[usize]>),
+    /// An item that may repeat and what follows it, below a schema family as
+    /// it stands before the item, with the index of each one's argument as
+    /// for [`Step::Rest`]
+    Repeat(alias::Box<[usize]>),
+    /// A schema family's application that ends a schema, below the application
+    /// a case of the family goes on as after its items
+    Follows,
     /// An item an `AssignItem`'s key selects, by its index among them
     Selected(usize),
     /// A quantified type's body under fresh variables for its binders
@@ -521,6 +528,7 @@ impl Step {
                 | Step::Arguments
                 | Step::Item(_)
                 | Step::Rest(_)
+                | Step::Repeat(_)
                 | Step::Selected(_)
                 | Step::BoundPropagation
                 | Step::Assignment
@@ -3742,7 +3750,7 @@ impl<'db> Solver<'db> {
         // relate parameter lists. Bounds settle with the actual side filling
         // freely, the stricter reading.
         let fill = match (&step, self.relation(parent)) {
-            (Step::Argument { .. } | Step::Rest(_), _) => Fill::Contents,
+            (Step::Argument { .. } | Step::Rest(_) | Step::Repeat(_), _) => Fill::Contents,
             (Step::Parameters, _) => Fill::Parameters,
             (Step::Arguments | Step::BoundPropagation | Step::Assignment, _) => Fill::Arguments,
             (_, Relation::Subtype { fill, .. } | Relation::Case { fill, .. }) => fill,
@@ -5208,7 +5216,7 @@ impl Solver<'_> {
                 // A rest's items are the arguments it takes
                 (
                     Some(Dependency {
-                        step: Step::Rest(items),
+                        step: Step::Rest(items) | Step::Repeat(items),
                         ..
                     }),
                     Some(Origin {

@@ -2244,6 +2244,11 @@ impl<'a> Flow<'a, '_> {
             notes.push(format!("in `{around}`"));
             last = Some(around);
         }
+        // An item that may repeat is related once, after itself as well as
+        // after what precedes it
+        if (0..end).any(|index| matches!(step(index), Some(Derivation::Repeat(_)))) {
+            notes.push("it may repeat, so it must also fit after itself".to_owned());
+        }
         Some(notes)
     }
 

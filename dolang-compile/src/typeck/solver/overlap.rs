@@ -20,7 +20,7 @@
 //! A case that goes on needs a case that doesn't for a schema to fit it.
 
 use super::{
-    schema::{KeyedAtom, Shape, Slot, range},
+    schema::{self, KeyedAtom, Shape, Slot, range},
     *,
 };
 use crate::typeck::r#type::Case;
@@ -222,11 +222,18 @@ impl Solver<'_> {
         })
     }
 
-    /// The case of the inductive family `family` that `count` required
-    /// positional items can fit, if their count leaves only one. A case that
-    /// includes the family after its items takes those and at least as many
-    /// more as the family's shortest case.
-    pub(super) fn counted_case(&self, family: DeclId, count: usize) -> Option<usize> {
+    /// The case of the inductive family `family` that positional items
+    /// numbering from `low` to `high` can fit, if their counts leave only one.
+    /// A case that includes the family after its items takes those and at
+    /// least as many more as the family's shortest case. With `more`, an
+    /// application of the family follows the items and adds what it holds.
+    pub(super) fn counted_case(
+        &self,
+        family: DeclId,
+        low: usize,
+        high: Option<usize>,
+        more: bool,
+    ) -> Option<usize> {
         let cases = &self.db.declaration(family).cases;
         let mut ranges = Vec::new();
         for case in cases.iter() {
@@ -241,15 +248,97 @@ impl Solver<'_> {
             .filter(|&&(_, tail)| !tail)
             .map(|&((low, _), _)| low)
             .min()?;
+        let (low, high) = match more {
+            true => (low + shortest, None),
+            false => (low, high),
+        };
         let mut admitting = (0..ranges.len()).filter(|&index| {
-            let ((low, high), tail) = ranges[index];
-            match tail {
-                true => count >= low + shortest,
-                false => count >= low && high.is_none_or(|high| count <= high),
-            }
+            let ((least, most), tail) = ranges[index];
+            let least = match tail {
+                true => least + shortest,
+                false => least,
+            };
+            let most = most.filter(|_| !tail);
+            high.is_none_or(|high| high >= least) && most.is_none_or(|most| low <= most)
         });
         let only = admitting.next()?;
         admitting.next().is_none().then_some(only)
+    }
+
+    /// Which binders of `family` a fold threads, if the family has the one
+    /// form a schema with optional or repeated items is folded over: a case
+    /// of one required item, and a case of one required item that includes
+    /// the family after it. A binder is threaded if the case that includes
+    /// the family gives another argument for it.
+    pub(super) fn threaded(&self, family: DeclId) -> Option<Vec<bool>> {
+        let declaration = self.db.declaration(family);
+        let [first, second] = &declaration.cases[..] else {
+            return None;
+        };
+        let mut lanes = Vec::new();
+        for case in [first, second] {
+            let found = self.case_lanes(family, case).ok()?;
+            let required = |atom: &schema::Atom| atom.multiplicity == Multiplicity::Required;
+            if !found.closed
+                || found.misplaced
+                || !found.shape.keyed.is_empty()
+                || !found.positional.iter().all(required)
+            {
+                return None;
+            }
+            lanes.push(found);
+        }
+        let (base, cons) = match (lanes[0].tail, lanes[1].tail) {
+            (false, true) => (0, 1),
+            (true, false) => (1, 0),
+            _ => return None,
+        };
+        if lanes[base].positional.len() != 1 || lanes[cons].positional.len() != 1 {
+            return None;
+        }
+        // A binder the case passes on as it is, to what it includes and to
+        // what it builds, is the same for the whole schema
+        let case = &declaration.cases[cons];
+        let count = match self.db.ty(declaration.ty) {
+            Type::Quantified { binders, .. } => binders.len(),
+            _ => 0,
+        };
+        let passed = |ty: TypeId| -> Vec<bool> {
+            let args: &[Argument] = match self.db.ty(ty) {
+                Type::Apply { args, .. } => args,
+                _ => &[],
+            };
+            (0..count)
+                .map(|slot| {
+                    args.get(slot).is_some_and(|argument| {
+                        let (Argument::Positional(ty)
+                        | Argument::Keyword(_, ty)
+                        | Argument::Expand(ty)) = *argument;
+                        matches!(*self.db.ty(ty), Type::Bound { reference, .. }
+                            if reference.depth == 0 && usize::from(reference.slot) == slot)
+                    })
+                })
+                .collect()
+        };
+        Some(match (self.db.ty(case.body), self.db.ty(case.result)) {
+            (Type::Quantified { body, .. }, &Type::Quantified { body: result, .. }) => {
+                let Type::Schema(items) = self.db.ty(*body) else {
+                    return None;
+                };
+                let Some(SchemaItem {
+                    element: Element::Include(included),
+                    ..
+                }) = items.last()
+                else {
+                    return None;
+                };
+                let (included, built) = (passed(*included), passed(result));
+                (0..count)
+                    .map(|slot| !(included[slot] && built[slot]))
+                    .collect()
+            }
+            _ => vec![false; count],
+        })
     }
 
     /// A case's body flattened, each of the case's binders dynamic. An
