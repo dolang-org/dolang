@@ -2719,25 +2719,59 @@ impl<'db> Solver<'db> {
 
     fn try_assign(&self, id: InferVarId) -> Result<bool, Residual> {
         let bounds = self.bounds(id);
-        for lower in bounds.lower() {
-            for upper in bounds.upper() {
-                if self.same(lower, upper)?
-                    && self.occurs(id, lower, 0, false, &mut FxHashSet::default(), 0)?
-                {
-                    for (_, sources) in self
-                        .bound_sources(id, true)
-                        .into_iter()
-                        .chain(self.bound_sources(id, false))
-                    {
-                        for source in sources {
-                            let state = &self.progress_mut(source).state;
-                            if matches!(
-                                state.get(),
-                                State::Issue(Issue::Residual(Residual::Inference))
-                            ) {
-                                state.set(State::Issue(Residual::Cycle.into()));
-                            }
-                        }
+        // Each distinct bound once, as what it resolves to: a variable that
+        // many others are below has many bounds, most of them the same once
+        // those are solved
+        let resolved = |terms: &[Term]| -> Result<Vec<Term>, Residual> {
+            let mut seen = FxHashSet::default();
+            let mut distinct = Vec::new();
+            for &term in terms {
+                let term = self.resolve(term)?;
+                if seen.insert(term) {
+                    distinct.push(term);
+                }
+            }
+            Ok(distinct)
+        };
+        let (lower, upper) = (resolved(&bounds.lower)?, resolved(&bounds.upper)?);
+        // An unsolved variable or a skolem is the same only as itself, so
+        // only the other bounds are compared pair by pair
+        let leaves: FxHashSet<Term> = upper
+            .iter()
+            .copied()
+            .filter(|term| !matches!(term, Term::View(_)))
+            .collect();
+        let mut both = Vec::new();
+        for &lower in &lower {
+            if !matches!(lower, Term::View(_)) {
+                if leaves.contains(&lower) {
+                    both.push(lower);
+                }
+                continue;
+            }
+            for &upper in &upper {
+                if matches!(upper, Term::View(_)) && self.same(lower, upper)? {
+                    both.push(lower);
+                    break;
+                }
+            }
+        }
+        for lower in both {
+            if !self.occurs(id, lower, 0, false, &mut FxHashSet::default(), 0)? {
+                continue;
+            }
+            for (_, sources) in self
+                .bound_sources(id, true)
+                .into_iter()
+                .chain(self.bound_sources(id, false))
+            {
+                for source in sources {
+                    let state = &self.progress_mut(source).state;
+                    if matches!(
+                        state.get(),
+                        State::Issue(Issue::Residual(Residual::Inference))
+                    ) {
+                        state.set(State::Issue(Residual::Cycle.into()));
                     }
                 }
             }
