@@ -396,7 +396,7 @@ do -> Tuple[Sender[T], Receiver[T]]
 @def collect[I] < BaseIter[I] -> Array[I]
 
 # Collects the strand-local input into a sink, returning the sink.
-@def collect[I, S @ Sinkable[I]] target@S <BaseIter[I] -> S
+@def collect[I, S @ BaseSinkable[I]] target@S <BaseIter[I] -> S
 
 pub def collect ...args @ Value -> Value
   ...
@@ -465,7 +465,7 @@ do -> nil
   # Function applied to each input value.
   func @ ((I, <Value) -> O)
   # Sink to write results to.
-  :output @ Sinkable[O]
+  :output @ BaseSinkable[O]
   < BaseIter[I]
 do -> nil
 
@@ -479,7 +479,7 @@ do -> nil
   # Values to process.
   :input @ BaseIterable[I]
   # Sink to write results to.
-  :output @ Sinkable[O]
+  :output @ BaseSinkable[O]
 do -> nil
 
 pub def map count@Int func@Value ...options@Value -> nil
@@ -531,7 +531,7 @@ do -> R
 # stage's result. The last stage writes a sink.
 @def pipeline[In, U, R]
   # Output for the last stage.
-  :output @ Sinkable[U]
+  :output @ BaseSinkable[U]
   # Pipeline stages, each reading the previous stage's output.
   *stages @ PipeStages[In, Sink[U], R]
   < In
@@ -543,7 +543,7 @@ do -> R
   # Input for the first stage.
   :input @ BaseIterable[T]
   # Output for the last stage.
-  :output @ Sinkable[U]
+  :output @ BaseSinkable[U]
   # Pipeline stages, each reading the previous stage's output.
   *stages @ PipeStages[Iter[T], Sink[U], R]
 do -> R
@@ -604,7 +604,7 @@ pub def put[T] value@T >BaseSink[T]
   # Replacement for the strand-local input.
   :input @ BaseIterable[I]
   # Replacement for the strand-local output.
-  :output @ Sinkable[O]
+  :output @ BaseSinkable[O]
   # Function to call.
   block @ ((<Iter[I], >Sink[O]) -> R)
 do -> R
@@ -620,7 +620,7 @@ do -> R
 # Calls a function with the strand-local output replaced, returning its result.
 @def redirect[R, O]
   # Replacement for the strand-local output.
-  :output @ Sinkable[O]
+  :output @ BaseSinkable[O]
   # Function to call.
   block @ ((>Sink[O]) -> R)
 do -> R

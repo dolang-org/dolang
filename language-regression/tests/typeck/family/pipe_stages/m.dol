@@ -79,7 +79,7 @@ pub def optional_misfit flag@Bool
   #    |            ^^^^^^^^^
   #    |
   #    = note: `@[I] (<std.BaseIter[I]) -> std.Array[I]`: this call does not fit `@[I] (<std.BaseIter[I]) -> std.Array[I]`
-  #    = note: `@[I, S @ std.Sinkable[I]] (S, <std.BaseIter[I]) -> S`: this call does not fit `@[I, S @ std.Sinkable[I]] (S, <std.BaseIter[I]) -> S`; this call is missing an argument
+  #    = note: `@[I, S @ std.BaseSinkable[I]] (S, <std.BaseIter[I]) -> S`: this call does not fit `@[I, S @ std.BaseSinkable[I]] (S, <std.BaseIter[I]) -> S`; this call is missing an argument
   nil
 
 # The last stage writes the output of the block the call is in, which that

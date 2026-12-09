@@ -974,25 +974,25 @@ pub class Runtime
   # without it.
   @def cli
     self
-    :stdin @ (Path | Str | Iterable[Value]) = nil
-    :stdout @ (Path | Str | Sinkable[Str])
-    :stderr @ (Path | Str | Sinkable[Str] | :STDOUT:) = nil
+    :stdin @ (Path | Str | BaseIterable[Value]) = nil
+    :stdout @ (Path | Str | BaseSinkable[Str])
+    :stderr @ (Path | Str | BaseSinkable[Str] | :STDOUT:) = nil
     *args @ Value
   do
 
   @def cli
     self
-    :stdin @ (Path | Str | Iterable[Value]) = nil
-    :stderr @ (Path | Str | Sinkable[Str] | :STDOUT:) = nil
+    :stdin @ (Path | Str | BaseIterable[Value]) = nil
+    :stderr @ (Path | Str | BaseSinkable[Str] | :STDOUT:) = nil
     *args @ Value
     >Sink[Str]
   do
 
   pub def cli
     self
-    :stdin @ (Path | Str | Iterable[Value]) = nil
-    :stdout @ (Path | Str | Sinkable[Str]) = nil
-    :stderr @ (Path | Str | Sinkable[Str] | :STDOUT:) = nil
+    :stdin @ (Path | Str | BaseIterable[Value]) = nil
+    :stdout @ (Path | Str | BaseSinkable[Str]) = nil
+    :stderr @ (Path | Str | BaseSinkable[Str] | :STDOUT:) = nil
     *args @ Value
     >Sink[Str]
   do

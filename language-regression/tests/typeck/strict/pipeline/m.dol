@@ -182,8 +182,8 @@ pub def conditional_input flag@Bool
   #    |
   #    = note: `@[In, Out, R] (...strand.PipeStages[In, Out, R], <In, >Out) -> R`: the callee takes no such argument
   #    = note: `@[T, Out, R] (input: std.BaseIterable[T], ...strand.PipeStages[std.Iter[T], Out, R], >Out) -> R`: this call is missing an argument
-  #    = note: `@[In, U, R] (output: std.Sinkable[U], ...strand.PipeStages[In, std.Sink[U], R], <In) -> R`: this call is missing an argument
-  #    = note: `@[T, U, R] (input: std.BaseIterable[T], output: std.Sinkable[U], ...strand.PipeStages[std.Iter[T], std.Sink[U], R]) -> R`: this call is missing an argument
+  #    = note: `@[In, U, R] (output: std.BaseSinkable[U], ...strand.PipeStages[In, std.Sink[U], R], <In) -> R`: this call is missing an argument
+  #    = note: `@[T, U, R] (input: std.BaseIterable[T], output: std.BaseSinkable[U], ...strand.PipeStages[std.Iter[T], std.Sink[U], R]) -> R`: this call is missing an argument
   nil
 
 pub def streamed()
