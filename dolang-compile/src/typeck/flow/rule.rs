@@ -3051,6 +3051,24 @@ impl<'a> Flow<'a, '_> {
                 _ => (held.term, None),
             })
             .collect();
+        let terms: Vec<Term> = held.iter().map(|&(term, _)| term).collect();
+        // In a run that defaults, a variable that the arguments held back reach
+        // but can't raise, and that nothing bounds below, takes its binder's
+        // default, as an absent optional item leaves it: nothing they make can
+        // give it more. It's the rule's, so they're checked against it.
+        if rule.defaulting
+            && let (Ok(raised), Ok(reached)) =
+                (rule.solver.raised(&terms), rule.solver.reached(&terms))
+        {
+            let settled = |id: &InferVarId| reached.contains(id) && !raised.contains(id);
+            let bare: Vec<_> = rule.solver.unresolved().filter(settled).collect();
+            let fell_back = bare
+                .into_iter()
+                .fold(false, |any, id| rule.solver.fall_back(id) | any);
+            if fell_back {
+                default_where(rule.solver, |id| settled(&id), None);
+            }
+        }
         let below = |actual, expected| self.below(actual, expected);
         let solver = &*rule.solver;
         let wanted: Vec<bool> = held
@@ -3070,7 +3088,6 @@ impl<'a> Flow<'a, '_> {
         );
         let gas = Gas::default();
         let mut fork = rule.solver.fork(&gas);
-        let terms: Vec<Term> = held.iter().map(|&(term, _)| term).collect();
         let raised = fork
             .raised(&terms)
             .unwrap_or_else(|_| fork.unresolved().collect());

@@ -306,6 +306,22 @@ def dodo_types_task_handlers_from_their_specs()
     assert_eq (check dir "main.dol") ""
 
 #[test]
+def dodo_types_subcommands_without_common_parameters()
+  with_temp_dir do |dir|
+    (dir / "main.dol").write r|
+      @check strict
+      import dodo
+      dodo.rules $
+        cloud:
+          - cmd: deploy
+            service:
+              kind: :ARG:
+            do |p|
+              let service @ Str = p.service
+              echo $service
+    assert_eq (check dir "main.dol") ""
+
+#[test]
 def dodo_rejects_what_a_tasks_spec_doesnt_give()
   with_temp_dir do |dir|
     (dir / "main.dol").write r|

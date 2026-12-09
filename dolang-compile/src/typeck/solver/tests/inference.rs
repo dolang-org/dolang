@@ -763,9 +763,16 @@ fn raised_variables_are_those_at_outputs() {
         vec![binder(Variance::Contravariant)],
         vec![],
     );
+    // An alias is seen through by its binders' variances
+    let callback = function(&db, &[reference(&db, 0, 0)], one);
+    let callback = quantified(&db, vec![binder(Variance::Contravariant)], callback);
+    let callback = alias(&mut db, "Callback", callback);
     let cases = [
         // An invariant argument
         (apply(&db, boxed, &[r]), true),
+        // An alias's argument it only takes as an input
+        (apply(&db, callback, &[r]), false),
+        (apply(&db, sink, &[apply(&db, callback, &[r])]), true),
         // A callback's parameter, whatever the variance around it
         (apply(&db, boxed, &[function(&db, &[r], one)]), false),
         // A callback's result

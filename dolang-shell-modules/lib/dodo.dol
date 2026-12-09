@@ -140,7 +140,7 @@ do -> Value
 #         dodo.show cargo build
 #   "test-all": do |_p| dodo.show cargo test
 # ```
-pub def rules[*CK @ Sym, *CT]
+pub def rules[CK @ {*Sym} = {}, CT @ {*} = {}]
   # Tasks, keyed by name, and the `common` options, flags, and positional
   # arguments every task takes
   tasks @ Tasks[CK, CT]

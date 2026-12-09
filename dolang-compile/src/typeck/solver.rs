@@ -2573,10 +2573,15 @@ impl<'db> Solver<'db> {
             | Type::Impl(_)
             | Type::Star(_)
             | Type::Rigid { .. } => Ok(()),
-            // A metatype's arguments are invariant, as any whose binders aren't known
+            // A metatype's arguments are invariant, as any whose binders aren't
+            // known. What raising a term could raise sees through an alias or
+            // family by its binders' variances.
             Type::Apply { base, ref args, .. } => {
                 let binders = match *self.db.ty(base) {
-                    Type::Decl(id) if self.db.declaration(id).source.kind.nominal() => {
+                    Type::Decl(id)
+                        if purpose == Walk::Raised
+                            || self.db.declaration(id).source.kind.nominal() =>
+                    {
                         match self.db.ty(self.db.declaration(id).ty) {
                             Type::Quantified { binders, .. } if binders.len() == args.len() => {
                                 Some(binders)
@@ -3324,8 +3329,12 @@ impl<'db> Solver<'db> {
     /// (see [`Self::below_upper`]). A default stands in for what nothing else
     /// gives, so it mustn't override a bound, as `Value` would any upper bound. A
     /// default that isn't solved yet is admitted; the obligations pairing it with
-    /// the bounds check it. Returns whether it was taken.
+    /// the bounds check it. Only an [ungrounded](Self::ungrounded) variable
+    /// takes it. Returns whether it was taken.
     pub(crate) fn fall_back(&mut self, id: InferVarId) -> bool {
+        if self.assignment(id).is_some() || !self.ungrounded(id) {
+            return false;
+        }
         let Some(default) = self.fallback(id) else {
             return false;
         };
