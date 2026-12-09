@@ -34,7 +34,7 @@
 //! `for`'s body, which may run no times, never does.
 
 use crate::diag::INVALID_SPAN;
-use std::{collections::VecDeque, ops::ControlFlow};
+use std::{collections::VecDeque, mem, ops::ControlFlow};
 
 use dolang_util::{alias, sort::SortDyn};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -3051,6 +3051,24 @@ impl<'a> Flow<'a, '_> {
                 _ => (held.term, None),
             })
             .collect();
+        let terms: Vec<Term> = held.iter().map(|&(term, _)| term).collect();
+        // In a run that defaults, a variable that the arguments held back reach
+        // but can't raise, and that nothing bounds below, takes its binder's
+        // default, as an absent optional item leaves it: nothing they make can
+        // give it more. It's the rule's, so they're checked against it.
+        if rule.defaulting
+            && let (Ok(raised), Ok(reached)) =
+                (rule.solver.raised(&terms), rule.solver.reached(&terms))
+        {
+            let settled = |id: &InferVarId| reached.contains(id) && !raised.contains(id);
+            let bare: Vec<_> = rule.solver.unresolved().filter(settled).collect();
+            let fell_back = bare
+                .into_iter()
+                .fold(false, |any, id| rule.solver.fall_back(id) | any);
+            if fell_back {
+                default_where(rule.solver, |id| settled(&id), None);
+            }
+        }
         let below = |actual, expected| self.below(actual, expected);
         let solver = &*rule.solver;
         let wanted: Vec<bool> = held
@@ -3070,7 +3088,6 @@ impl<'a> Flow<'a, '_> {
         );
         let gas = Gas::default();
         let mut fork = rule.solver.fork(&gas);
-        let terms: Vec<Term> = held.iter().map(|&(term, _)| term).collect();
         let raised = fork
             .raised(&terms)
             .unwrap_or_else(|_| fork.unresolved().collect());
@@ -3596,14 +3613,10 @@ impl<'a> Flow<'a, '_> {
                     self.gather(at, state, operands, items, gathering, inner, values, out);
                     self.diverged = diverged;
                 }
-                &Item::If {
-                    ref then,
-                    ref else_,
-                    span,
-                } => {
+                Item::If { arms, else_ } => {
                     values.comprehension = true;
                     gathering.exact = false;
-                    // A branch that never returns ends the path only if both do
+                    // A branch that never returns ends the path only if all do
                     let diverged = self.diverged.take();
                     let mut first = None;
                     let mut converges = false;
@@ -3612,12 +3625,13 @@ impl<'a> Flow<'a, '_> {
                         first = first.or(branch);
                         converges |= branch.is_none();
                     };
+                    let branches = arms.iter().map(|(items, _)| items).chain([else_]);
                     if place.group.is_some() {
                         let inner = Place {
                             comprehension: true,
                             ..place
                         };
-                        for items in [then, else_] {
+                        for items in branches {
                             self.gather(at, state, operands, items, gathering, inner, values, out);
                             branch_diverged(self);
                         }
@@ -3629,25 +3643,46 @@ impl<'a> Flow<'a, '_> {
                         group: None,
                         comprehension: true,
                     };
-                    let mut branches = [Vec::new(), Vec::new()];
-                    for (items, branch) in [then, else_].into_iter().zip(&mut branches) {
-                        self.gather(at, state, operands, items, gathering, inner, values, branch);
+                    let mut gathered = Vec::new();
+                    for items in branches {
+                        let mut branch = Vec::new();
+                        self.gather(
+                            at,
+                            state,
+                            operands,
+                            items,
+                            gathering,
+                            inner,
+                            values,
+                            &mut branch,
+                        );
                         branch_diverged(self);
+                        gathered.push(branch);
                     }
                     self.diverged = diverged.or(first.filter(|_| !converges));
-                    let [then, else_] = branches;
-                    let arms = match self.alike(then, else_, span) {
-                        Ok(arms) => arms,
-                        Err((then, else_)) => then
-                            .into_iter()
-                            .chain(else_)
-                            .map(|placed| Placed {
-                                multiplicity: Multiplicity::Optional.compose(placed.multiplicity),
-                                ..placed
-                            })
-                            .collect(),
+                    let joined = match self.alike(gathered, arms[0].1) {
+                        Ok(joined) => joined,
+                        // Join what each arm and the arms after it give
+                        Err(mut gathered) => {
+                            let mut joined = gathered.pop().expect("an `if` has an `else_`");
+                            for (then, &(_, span)) in gathered.into_iter().zip(arms).rev() {
+                                joined = match self.alike(vec![then, joined], span) {
+                                    Ok(joined) => joined,
+                                    Err(branches) => branches
+                                        .into_iter()
+                                        .flatten()
+                                        .map(|placed| Placed {
+                                            multiplicity: Multiplicity::Optional
+                                                .compose(placed.multiplicity),
+                                            ..placed
+                                        })
+                                        .collect(),
+                                };
+                            }
+                            joined
+                        }
                     };
-                    out.extend(arms.into_iter().map(|arm| Placed {
+                    out.extend(joined.into_iter().map(|arm| Placed {
                         multiplicity: place.multiplicity.compose(arm.multiplicity),
                         ..arm
                     }));
@@ -3656,35 +3691,48 @@ impl<'a> Flow<'a, '_> {
         }
     }
 
-    /// An `if`'s branches as one set of required items, if they're alike: each
-    /// branch's items are required, and pairwise of the same kind and key. A joined
-    /// value is diagnosed at the `if`. Positional items join whatever they are, a
-    /// `do` block or an argument held back among them, as one of either.
+    /// The branches of an `if` or `match` as one set of items, if they're alike:
+    /// the items of every branch that has any are required, and pairwise of the
+    /// same kind and key. They're required if every branch has items, and
+    /// otherwise optional. A joined value is diagnosed at the `if` or `match`.
+    /// Positional items join whatever they are, a `do` block or an argument held
+    /// back among them, as one of either.
     fn alike(
         &self,
-        then: Vec<Placed>,
-        else_: Vec<Placed>,
+        branches: Vec<Vec<Placed>>,
         span: Span,
-    ) -> Result<Vec<Placed>, (Vec<Placed>, Vec<Placed>)> {
+    ) -> Result<Vec<Placed>, Vec<Vec<Placed>>> {
         let required = Multiplicity::Required;
-        let alike = then.len() == else_.len()
-            && then.iter().zip(&else_).all(|(a, b)| {
-                a.multiplicity == required
-                    && b.multiplicity == required
-                    && match (&a.value, &b.value) {
-                        (Value::Key(k, ..), Value::Key(l, ..)) => k == l,
-                        (Value::Pair(..), Value::Pair(..)) => true,
-                        (a, b) => a.joins() && b.joins(),
-                    }
+        let mut full = branches.iter().filter(|branch| !branch.is_empty());
+        let Some(model) = full.next() else {
+            return Ok(Vec::new());
+        };
+        let alike = model.iter().all(|placed| placed.multiplicity == required)
+            && full.all(|branch| {
+                branch.len() == model.len()
+                    && branch.iter().zip(model).all(|(a, b)| {
+                        a.multiplicity == required
+                            && match (&a.value, &b.value) {
+                                (Value::Key(k, ..), Value::Key(l, ..)) => k == l,
+                                (Value::Pair(..), Value::Pair(..)) => true,
+                                (a, b) => a.joins() && b.joins(),
+                            }
+                    })
             });
         if !alike {
-            return Err((then, else_));
+            return Err(branches);
         }
-        Ok(then
-            .into_iter()
-            .zip(else_)
-            .map(|(a, b)| {
-                let value = match (a.value, b.value) {
+        let multiplicity = match branches.iter().any(Vec::is_empty) {
+            true => Multiplicity::Optional,
+            false => required,
+        };
+        let mut full = branches.into_iter().filter(|branch| !branch.is_empty());
+        let first = full.next().expect("a branch has items");
+        let mut joined: Vec<Value> = first.into_iter().map(|placed| placed.value).collect();
+        for branch in full {
+            for (value, placed) in joined.iter_mut().zip(branch) {
+                let a = mem::replace(value, Value::Alike(Vec::new(), span));
+                *value = match (a, placed.value) {
                     (Value::Pos(x, _), Value::Pos(y, _)) => Value::Pos(self.lub(x, y), span),
                     (Value::Key(k, x, _), Value::Key(_, y, _)) => {
                         Value::Key(k, self.lub(x, y), span)
@@ -3698,11 +3746,14 @@ impl<'a> Flow<'a, '_> {
                         Value::Alike(alternatives, span)
                     }
                 };
-                Placed {
-                    value,
-                    multiplicity: required,
-                    group: None,
-                }
+            }
+        }
+        Ok(joined
+            .into_iter()
+            .map(|value| Placed {
+                value,
+                multiplicity,
+                group: None,
             })
             .collect())
     }

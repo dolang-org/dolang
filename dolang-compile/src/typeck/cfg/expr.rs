@@ -174,12 +174,13 @@ pub(crate) enum Item {
         items: alias::Box<[Item]>,
         span: Span,
     },
-    /// A comprehension's filter: `then`'s items occur, or `else_`'s. The condition is
-    /// lowered to blocks before the item. `span` is its `if`'s.
+    /// A comprehension's `if`/`else if` chain or `match`: the items of the first
+    /// arm whose test passes occur, or else `else_`'s, which are empty without an
+    /// `else` or catch-all arm. Each arm has its test's span. The tests are
+    /// lowered to blocks before the item.
     If {
-        then: alias::Box<[Item]>,
+        arms: alias::Box<[(alias::Box<[Item]>, Span)]>,
         else_: alias::Box<[Item]>,
-        span: Span,
     },
 }
 
@@ -310,8 +311,10 @@ impl Item {
                     value.walk(visit);
                 }
                 Item::For { items, .. } => Item::walk_all(items, visit),
-                Item::If { then, else_, .. } => {
-                    Item::walk_all(then, visit);
+                Item::If { arms, else_ } => {
+                    for (items, _) in arms {
+                        Item::walk_all(items, visit);
+                    }
                     Item::walk_all(else_, visit);
                 }
             }

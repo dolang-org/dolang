@@ -50,6 +50,12 @@ class Rendered
   def (str) self
     self.value
 
+class Lines
+  pub field items = []
+
+  def (sink) self
+    self.items.sink()
+
 def yield()
   sleep 0.01
 
@@ -280,6 +286,14 @@ def formatted_values_stream_to_capture_and_pipe()
 
 # Framing is chosen per redirect and never changes content, so what a stage
 # writes is what the next stage reads back -- whichever way either one frames.
+#[test]
+#[vfs]
+def stdout_takes_any_sinkable_value()
+  # `stdout:` only needs `(sink)`, not `Sinkable`
+  let lines = Lines()
+  cat stdin: (["foo", "bar"].crimp()) stdout: $lines
+  assert_eq $lines.items ["foo\n", "bar\n"]
+
 #[test]
 #[vfs]
 def redirect_framing_is_lossless_in_both_modes()

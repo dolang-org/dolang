@@ -1,6 +1,7 @@
 # A comprehension's items occur as often as its structure says. A `for`'s items
 # join into one repeated item of each kind. An `if` outside every `for` passes
-# its branches' items once if they're alike, and otherwise makes them optional.
+# its branches' items once if they're alike, optional if a branch has none, and
+# otherwise makes them all optional.
 
 pub def ints *xs @ Int -> nil
   ...
@@ -9,6 +10,9 @@ pub def named **kw @ Str -> nil
   ...
 
 pub def one x @ Int -> nil
+  ...
+
+pub def maybe x @ Int = 0 -> nil
   ...
 
 pub def calls *fs @ ((Int) -> nil) -> nil
@@ -161,6 +165,19 @@ pub def matched v @ (Int | Str)
 # LL | |     match v
 # LL | |       Int(n) => $n
 #    | |__________________^
+
+# An `if` chain without `else`, or a `match` without a catch-all arm, passes at
+# most one of its branches' items
+pub def at_most_one a @ Bool b @ Bool v @ (Int | Str)
+  maybe
+    if a
+      - 1
+    else if b
+      - 2
+  maybe
+    match v
+      Int(n) => $n
+      Str(_s) => 0
 
 pub def wrong c @ Bool xs @ Array[Int]
   one

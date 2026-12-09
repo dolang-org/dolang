@@ -182,8 +182,8 @@ pub def conditional_input flag@Bool
   #    |
   #    = note: `@[In, Out, R] (...strand.PipeStages[In, Out, R], <In, >Out) -> R`: the callee takes no such argument
   #    = note: `@[T, Out, R] (input: std.BaseIterable[T], ...strand.PipeStages[std.Iter[T], Out, R], >Out) -> R`: this call is missing an argument
-  #    = note: `@[In, U, R] (output: std.Sinkable[U], ...strand.PipeStages[In, std.Sink[U], R], <In) -> R`: this call is missing an argument
-  #    = note: `@[T, U, R] (input: std.BaseIterable[T], output: std.Sinkable[U], ...strand.PipeStages[std.Iter[T], std.Sink[U], R]) -> R`: this call is missing an argument
+  #    = note: `@[In, U, R] (output: std.BaseSinkable[U], ...strand.PipeStages[In, std.Sink[U], R], <In) -> R`: this call is missing an argument
+  #    = note: `@[T, U, R] (input: std.BaseIterable[T], output: std.BaseSinkable[U], ...strand.PipeStages[std.Iter[T], std.Sink[U], R]) -> R`: this call is missing an argument
   nil
 
 pub def streamed()
@@ -274,6 +274,29 @@ pub def overloaded_tails a@Bool b@Bool <Iter[Value] >Sink[Str]
       do emit()
     if b
       do emit()
+  nil
+
+# At most one branch of a chain without `else` passes its stage, so a stage that
+# ends the pipeline whenever it runs writes only the pipeline's output, even in a
+# nested block
+def wrap[R] block@(() -> R) -> R
+  block()
+
+pub def chain_without_else a@Bool b@Bool <Iter[Value] >Sink[Str]
+  pipeline
+    do emit()
+    if a
+      do wrap do emit()
+    else if b
+      do emit()
+  nil
+
+pub def match_without_catch_all n@Int <Iter[Value] >Sink[Str]
+  pipeline
+    do emit()
+    match n
+      0 => do wrap do emit()
+      1 => do emit()
   nil
 
 # A stage that isn't the last fits a callee declared to write a protocol the

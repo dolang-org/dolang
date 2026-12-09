@@ -1,0 +1,51 @@
+# A value that only implements `(sink)` is an output for `strand` functions, as
+# one that only implements `(iter)` is an input, and for `proc`'s `stdout:` and
+# `stderr:`
+
+@check strict
+
+import proc
+
+pub class Log
+  pub field items @ Array[Int] = []
+
+  pub def (sink) self -> Sink[Int]
+    self.items.sink()
+
+pub class Lines
+  pub field items @ Array[Str] = []
+
+  pub def (sink) self -> Sink[Str]
+    self.items.sink()
+
+pub def redirects log @ Log
+  strand.redirect output: $log do put 1
+
+pub def pipes log @ Log
+  strand.pipeline output: $log (do put 1)
+
+pub def maps log @ Log
+  strand.map 1 (do |x @ Int| x + 1) input: [1] output: $log
+
+pub def collects log @ Log <Iter[Int]
+  let l = strand.collect $log
+  let _ = l
+  #       ^: flow m.Log
+  nil
+
+pub def runs lines @ Lines
+  proc.run echo x stdin: [] stdout: $lines stderr: $lines
+
+pub def rejects()
+  strand.redirect output: 1 do nil
+  # error: no overload of `strand.redirect` accepts these arguments
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   strand.redirect output: 1 do nil
+  #    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  #    |
+  #    = note: `@[R, I, O] (input: std.BaseIterable[I], output: std.BaseSinkable[O], (<std.Iter[I], >std.Sink[O]) -> R) -> R`: this call is missing an argument; expected `std.BaseSinkable[Never]`, found `1`
+  #    = note: `@[R, I] (input: std.BaseIterable[I], (<std.Iter[I]) -> R) -> R`: this call is missing an argument
+  #    = note: `@[R, O] (output: std.BaseSinkable[O], (>std.Sink[O]) -> R) -> R`: expected `std.BaseSinkable[Never]`, found `1`
+  #    = note: `@[R] (() -> R) -> R`: the callee takes no such argument
+  nil

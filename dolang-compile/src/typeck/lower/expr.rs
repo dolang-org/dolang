@@ -673,8 +673,8 @@ impl<'u> Scope<'_, '_, 'u> {
     }
 
     /// A comprehension's `match`, lowered as [`Self::item_if`] lowers an `if`:
-    /// each arm's items are the `then` of a nested [`Item::If`], except that
-    /// those of a last arm matching anything are the innermost `else_`
+    /// each arm's items are an arm of an [`Item::If`], except that those of a
+    /// last arm matching anything are its `else_`
     fn item_match<T>(
         &mut self,
         node: &'u Match<ExprBody<T>>,
@@ -707,20 +707,22 @@ impl<'u> Scope<'_, '_, 'u> {
         item
     }
 
-    /// Finish a comprehension `if` or `match` after its tests: nest the
-    /// branches' items, each with the span of its test, into one [`Item::If`]
-    /// around the `else_` items
-    fn item_branches(&mut self, arms: Vec<(Vec<Item>, Span)>, mut else_: Vec<Item>) -> Item {
-        for (then, span) in arms.into_iter().rev() {
-            else_ = vec![Item::If {
-                then: then.into(),
-                else_: else_.into(),
-                span: self.locate(span),
-            }];
+    /// Finish a comprehension `if` or `match` after its tests: one
+    /// [`Item::If`] of the arms' items, each with the span of its test, and the
+    /// `else_` items
+    fn item_branches(&mut self, arms: Vec<(Vec<Item>, Span)>, else_: Vec<Item>) -> Item {
+        assert!(
+            !arms.is_empty(),
+            "a comprehension `if` or `match` has a first arm"
+        );
+        let arms = arms
+            .into_iter()
+            .map(|(items, span)| (items.into(), self.locate(span)))
+            .collect();
+        Item::If {
+            arms,
+            else_: else_.into(),
         }
-        else_
-            .pop()
-            .expect("a comprehension `if` or `match` has a first branch")
     }
 
     /// Push a value, unless it's already on top of the stack
