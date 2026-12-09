@@ -35,6 +35,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::report::{Annotation, Report};
 use super::settings::Settings;
+use super::solver::Unadmitted;
 use super::r#type::{
     Database, DeclId, DeclKind, Intrinsic, Kind, Scope, SettledMember, TypeId, UnitId, UnitSpan,
     Variance,
@@ -1127,6 +1128,8 @@ struct OverlappingCases {
     second: usize,
     /// A key that one case requires and the other may lack, with their numbers
     hint: Option<(String, usize, usize)>,
+    /// Whether a case includes the family, whose cases then have no keys
+    inductive: bool,
 }
 
 impl Report for OverlappingCases {
@@ -1166,12 +1169,17 @@ impl Report for OverlappingCases {
                 ),
             ));
         }
-        notes.push((
-            NoteKind::Help,
-            "cases differ by a key one requires and the other can't have, a count of positional \
-             items, or an item whose types share no value"
-                .to_owned(),
-        ));
+        let help = match self.inductive {
+            true => {
+                "cases differ by a count of positional items, or an item whose types share no \
+                 value"
+            }
+            false => {
+                "cases differ by a key one requires and the other can't have, a count of \
+                 positional items, or an item whose types share no value"
+            }
+        };
+        notes.push((NoteKind::Help, help.to_owned()));
         notes
     }
 }
@@ -1184,6 +1192,9 @@ struct EmptyCase {
     case: usize,
     /// The key of a required item of it that has no value
     key: Option<String>,
+    /// Whether it instead includes its family, no case of which a schema fits
+    /// is without it
+    endless: bool,
 }
 
 impl Report for EmptyCase {
@@ -1201,10 +1212,56 @@ impl Report for EmptyCase {
 
     fn notes(&self) -> Vec<(NoteKind, String)> {
         let note = match &self.key {
+            _ if self.endless => format!(
+                "it includes `{0}`, and each case of `{0}` a schema could fit does too",
+                self.family
+            ),
             Some(key) => format!("nothing is a value of its required item `{key}`"),
             None => "nothing is a value of one of its required items".to_owned(),
         };
         vec![(NoteKind::Info, note)]
+    }
+}
+
+/// A case of a family that includes itself, of a form such a family's cases
+/// may not have
+struct UnadmittedCase {
+    span: Span,
+    family: String,
+    /// The case's number, from 1
+    case: usize,
+    restriction: Unadmitted,
+}
+
+impl Report for UnadmittedCase {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        let Self { case, family, .. } = self;
+        match self.restriction {
+            Unadmitted::Keyed => write!(w, "case {case} of `{family}` may have a keyed item"),
+            Unadmitted::NotLast => write!(
+                w,
+                "case {case} of `{family}` includes `{family}` before its last item"
+            ),
+        }
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+
+    fn notes(&self) -> Vec<(NoteKind, String)> {
+        let note = match self.restriction {
+            Unadmitted::Keyed => {
+                "the cases of a family that includes itself have only \
+                                   positional items"
+            }
+            Unadmitted::NotLast => "a case includes its family only as its last item",
+        };
+        vec![(NoteKind::Info, note.to_owned())]
     }
 }
 

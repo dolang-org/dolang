@@ -5311,7 +5311,7 @@ pub(crate) use member::{FoundKind, Lookup, Signatures};
 pub(crate) use narrow::Target as NarrowTarget;
 pub(crate) use nest::{Gas, Verdicts};
 use nest::{Nesting, Parent, Revisit};
-pub(crate) use overlap::Hint;
+pub(crate) use overlap::{Hint, Unadmitted, Vacancy};
 use projection::{Approximation, Evaluation};
 pub(crate) use unpack::{Bound, PatternShape, Presence, Reason, Unpacked};
 

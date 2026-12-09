@@ -1,0 +1,229 @@
+# A family may include itself as the last item of a case. Its cases have only
+# positional items, and each two differ in how many items they take or in an
+# item whose types share no value, whichever case the inclusion stands for
+
+@check strict
+
+# The cases take one item, and two or more
+pub @match Chain[I, R]
+  | - ((I) -> R)
+  | @[M]
+    - ((I) -> M)
+    ...Chain[M, R]
+
+pub @match Stages[I, O, R]
+  | - ((<I, >O) -> R)
+  | @[M]
+    - ((<I, >Sink[M]) -> nil)
+    ...Stages[Iter[M], O, R]
+
+# The first item tells the cases apart
+pub @match Ended[T]
+  | - :END:
+  | - T
+    - Int
+    ...Ended[T]
+
+# The second item of the first case is apart from the first of each case
+pub @match Through[T]
+  | - Str
+    - :A:
+  | - Str
+    ...Through[T]
+
+# A family named as an item's type isn't included
+pub @match Nested[T]
+  | - :LEAF:
+    - T
+  | - :NODE:
+    - Tuple[...Nested[T]]
+
+# One item fits both: the second case's may be lacking
+pub @match Lacking[T]
+  | - T
+  | - ?Int
+    ...Lacking[T]
+# error: cases 1 and 2 of `Lacking` overlap
+#   --> m.dol:LL:LL
+#    |
+# LL |     | - T
+#    |     ----- case 1
+# LL | /   | - ?Int
+# LL | |     ...Lacking[T]
+#    | |_________________^
+#    |
+#    = help: cases differ by a count of positional items, or an item whose types share no value
+
+# Two items fit both
+pub @match Pair[T]
+  | - Int
+    - T
+  | - Int
+  | - Int
+    ...Pair[T]
+# error: cases 1 and 3 of `Pair` overlap
+#   --> m.dol:LL:LL
+#    |
+# LL | /   | - Int
+# LL | |     - T
+#    | |_______- case 1
+# LL |     | - Int
+# LL | /   | - Int
+# LL | |     ...Pair[T]
+#    | |______________^
+#    |
+#    = help: cases differ by a count of positional items, or an item whose types share no value
+
+# Any number of items fits the first case
+pub @match Repeat[T]
+  | *Int
+  | - Int
+    - T
+    ...Repeat[T]
+# error: cases 1 and 2 of `Repeat` overlap
+#   --> m.dol:LL:LL
+#    |
+# LL |     | *Int
+#    |     ------ case 1
+# LL | /   | - Int
+# LL | |     - T
+# LL | |     ...Repeat[T]
+#    | |________________^
+#    |
+#    = help: cases differ by a count of positional items, or an item whose types share no value
+
+# The cases that include the family overlap one another
+pub @match Twice[T]
+  | - :END:
+  | - Int
+    ...Twice[T]
+  | - Int
+    - T
+    ...Twice[T]
+# error: cases 2 and 3 of `Twice` overlap
+#   --> m.dol:LL:LL
+#    |
+# LL | /   | - Int
+# LL | |     ...Twice[T]
+#    | |_______________- case 2
+# LL | /   | - Int
+# LL | |     - T
+# LL | |     ...Twice[T]
+#    | |_______________^
+#    |
+#    = help: cases differ by a count of positional items, or an item whose types share no value
+
+# No case is without the family
+pub @match Endless[T]
+  | - T
+    ...Endless[T]
+  # error: no schema fits case 1 of `Endless`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | /   | - T
+  # LL | |     ...Endless[T]
+  #    | |_________________^
+  #    |
+  #    = note: it includes `Endless`, and each case of `Endless` a schema could fit does too
+  | - Int
+    - Str
+    ...Endless[T]
+# error: no schema fits case 2 of `Endless`
+#   --> m.dol:LL:LL
+#    |
+# LL | /   | - Int
+# LL | |     - Str
+# LL | |     ...Endless[T]
+#    | |_________________^
+#    |
+#    = note: it includes `Endless`, and each case of `Endless` a schema could fit does too
+
+# Nor is one a schema fits
+pub @match Vacant[T]
+  | - Never
+  # error: no schema fits case 1 of `Vacant`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   | - Never
+  #    |   ^^^^^^^^^
+  #    |
+  #    = note: nothing is a value of one of its required items
+  | - T
+    ...Vacant[T]
+# error: no schema fits case 2 of `Vacant`
+#   --> m.dol:LL:LL
+#    |
+# LL | /   | - T
+# LL | |     ...Vacant[T]
+#    | |________________^
+#    |
+#    = note: it includes `Vacant`, and each case of `Vacant` a schema could fit does too
+
+pub @match KeyedBase[T]
+  | end: T
+  # error: case 1 of `KeyedBase` may have a keyed item
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   | end: T
+  #    |   ^^^^^^^^
+  #    |
+  #    = note: the cases of a family that includes itself have only positional items
+  | - Int
+    ...KeyedBase[T]
+
+pub @match KeyedStep[T]
+  | - T
+  | - Int
+    ?name: Str
+    ...KeyedStep[T]
+# error: case 2 of `KeyedStep` may have a keyed item
+#   --> m.dol:LL:LL
+#    |
+# LL | /   | - Int
+# LL | |     ?name: Str
+# LL | |     ...KeyedStep[T]
+#    | |___________________^
+#    |
+#    = note: the cases of a family that includes itself have only positional items
+
+# A schema binder may have keyed items
+pub @match Open[T, S @ {...}]
+  | - T
+  | ...S
+    ...Open[T, S]
+# error: case 2 of `Open` may have a keyed item
+#   --> m.dol:LL:LL
+#    |
+# LL | /   | ...S
+# LL | |     ...Open[T, S]
+#    | |_________________^
+#    |
+#    = note: the cases of a family that includes itself have only positional items
+
+pub @match First[T]
+  | - T
+  | ...First[T]
+    - Int
+# error: case 2 of `First` includes `First` before its last item
+#   --> m.dol:LL:LL
+#    |
+# LL | /   | ...First[T]
+# LL | |     - Int
+#    | |_________^
+#    |
+#    = note: a case includes its family only as its last item
+
+pub @match Both[T]
+  | - T
+  | ...Both[T]
+    - Int
+    ...Both[T]
+# error: case 2 of `Both` includes `Both` before its last item
+#   --> m.dol:LL:LL
+#    |
+# LL | /   | ...Both[T]
+# LL | |     - Int
+# LL | |     ...Both[T]
+#    | |______________^
+#    |
+#    = note: a case includes its family only as its last item

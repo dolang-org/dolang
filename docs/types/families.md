@@ -126,6 +126,32 @@ way, nor do a class's type arguments: an empty array is an `Array[Int]` and an
 A case that no schema fits, such as one requiring an item of type `Never`, is
 also an error.
 
+## Including the Family
+
+A case may include its own family as its last item. A schema fits the case if
+its leading items fit the items before the inclusion and the rest of it fits
+the family again, so the family describes a sequence of any length:
+
+```
+@match Chain[I, R]
+  | - ((I) -> R)
+  | @[M]
+    - ((I) -> M)
+    ...Chain[M, R]
+```
+
+A list of functions fits `Chain[I, R]` if each takes what the one before it
+returns: the first takes `I` and the last returns `R`.
+
+The cases of such a family have only positional items, and the inclusion is
+written in the case itself, after its other items. Two cases must still
+[differ](./families.md#telling-cases-apart) whichever case the inclusion stands
+for, and the arguments it is given don't count. `Chain`'s cases differ in
+length: one item, and two or more.
+
+A family needs a case that doesn't include it. Without one no schema fits, as
+each would go on without end, and every case is an error.
+
 ## Family Applications
 
 Fitting a case is the only way to produce a family application. The checker

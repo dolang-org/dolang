@@ -1331,7 +1331,7 @@ impl Solver<'_> {
     /// Flatten items into `shape`. `item` is the top-level item they belong to,
     /// if they are nested. With `keep`, a rigid or skolem outside it is replaced
     /// by its bound; otherwise every one is opaque.
-    fn flatten(
+    pub(super) fn flatten(
         &self,
         view: TypeView,
         items: &[SchemaItem],

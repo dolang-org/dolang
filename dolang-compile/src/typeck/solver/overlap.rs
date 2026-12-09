@@ -10,6 +10,14 @@
 //!
 //! Each case is flattened into lanes as schema inclusion flattens its sides
 //! (see `schema.rs`). What can't be flattened, or decided, separates nothing.
+//!
+//! A family is inductive if a case includes the family again. Such a family's
+//! cases have only positional items, and a case includes the family as its
+//! last item only, so each case is a sequence of items that may go on as any
+//! case of the family does. The arguments the family is included with tell
+//! nothing apart and aren't read. Two cases overlap if one sequence of items
+//! fits both, which is found by following both at once ([`Solver::followed`]).
+//! A case that goes on needs a case that doesn't for a schema to fit it.
 
 use super::{
     schema::{KeyedAtom, Shape, Slot, range},
@@ -24,9 +32,32 @@ pub(crate) struct Overlaps {
     pub(crate) discriminants: Vec<Vec<TypeId>>,
     /// Each two cases that nothing separates, the earlier first
     pub(crate) overlapping: Vec<(usize, usize, Option<Hint>)>,
-    /// Each case no schema fits, with the literal key of a required item of it
-    /// that has no value, if it is keyed
-    pub(crate) empty: Vec<(usize, Option<TypeId>)>,
+    /// Each case no schema fits, and why
+    pub(crate) empty: Vec<(usize, Vacancy)>,
+    /// Whether a case includes the family
+    pub(crate) inductive: bool,
+    /// Each case of an inductive family that isn't of a form it may have. Its
+    /// other cases are then not looked at.
+    pub(crate) unadmitted: Vec<(usize, Unadmitted)>,
+}
+
+/// Why no schema fits a case
+#[derive(Clone, Copy)]
+pub(crate) enum Vacancy {
+    /// A required item of it has no value, with the item's literal key, if it
+    /// is keyed
+    Item(Option<TypeId>),
+    /// It includes its family, no case of which a schema fits is without it
+    Endless,
+}
+
+/// What a case of an inductive family may not have
+#[derive(Clone, Copy)]
+pub(crate) enum Unadmitted {
+    /// A keyed item, or an inclusion that may have one
+    Keyed,
+    /// An inclusion of the family that isn't its last item
+    NotLast,
 }
 
 /// A literal key the case `requires` requires and the case `allows` may lack,
@@ -47,7 +78,17 @@ struct Lanes {
     closed: bool,
     /// Whether no opaque has keyed items
     keyed: bool,
+    /// Whether it includes its family after its items
+    tail: bool,
+    /// Whether it includes its family elsewhere than after its items, which
+    /// are then not flattened
+    misplaced: bool,
 }
+
+/// Where following two cases at once has got to: on each side a case, the
+/// slot of its positional items that is next, and whether the case is still
+/// the one it began with
+type Place = ((usize, usize, bool), (usize, usize, bool));
 
 impl Solver<'_> {
     /// What separates the cases of `family` from one another
@@ -55,20 +96,53 @@ impl Solver<'_> {
         let cases = &self.db.declaration(family).cases;
         let lanes: Vec<Option<Lanes>> = cases
             .iter()
-            .map(|case| self.case_lanes(case).ok())
+            .map(|case| self.case_lanes(family, case).ok())
             .collect();
+        let inductive = lanes.iter().flatten().any(|lanes| lanes.tail);
         let mut found = Overlaps {
             discriminants: vec![Vec::new(); cases.len()],
             overlapping: Vec::new(),
             empty: Vec::new(),
+            inductive,
+            unadmitted: Vec::new(),
         };
+        if inductive {
+            for (index, lanes) in lanes.iter().enumerate() {
+                let Some(lanes) = lanes else { continue };
+                if lanes.misplaced {
+                    found.unadmitted.push((index, Unadmitted::NotLast));
+                } else if !lanes.keyed || !lanes.shape.keyed.is_empty() {
+                    found.unadmitted.push((index, Unadmitted::Keyed));
+                }
+            }
+            if !found.unadmitted.is_empty() {
+                return found;
+            }
+        }
         for (index, lanes) in lanes.iter().enumerate() {
             if let Some(lanes) = lanes
                 && let Some(key) = self.vacant(lanes)
             {
-                found.empty.push((index, key));
+                found.empty.push((index, Vacancy::Item(key)));
             }
         }
+        // A schema is finite, so one that fits a case that goes on ends with
+        // one that fits a case that doesn't
+        let ends = (lanes.iter().enumerate()).any(|(index, lanes)| {
+            let vacant = found.empty.iter().any(|&(empty, _)| empty == index);
+            !vacant && lanes.as_ref().is_none_or(|lanes| !lanes.tail)
+        });
+        if !ends {
+            for (index, lanes) in lanes.iter().enumerate() {
+                let vacant = found.empty.iter().any(|&(empty, _)| empty == index);
+                if !vacant && lanes.as_ref().is_some_and(|lanes| lanes.tail) {
+                    found.empty.push((index, Vacancy::Endless));
+                }
+            }
+        }
+        let live: Vec<bool> = (0..cases.len())
+            .map(|index| !found.empty.iter().any(|&(empty, _)| empty == index))
+            .collect();
         let empty = |index| found.empty.iter().any(|&(empty, _)| empty == index);
         let mut overlapping = Vec::new();
         for j in 0..cases.len() {
@@ -82,10 +156,14 @@ impl Solver<'_> {
                     continue;
                 };
                 let (mut of_a, mut of_b) = (Vec::new(), Vec::new());
-                let mut separated =
-                    self.counted(a, b) | self.positioned(a, b, &mut of_a, &mut of_b);
-                separated |= self.keyed_apart(a, b, &mut of_a, &mut of_b);
-                separated |= self.keyed_apart(b, a, &mut of_b, &mut of_a);
+                let separated = if inductive {
+                    !self.followed(&lanes, &live, (i, j), &mut of_a, &mut of_b)
+                } else {
+                    let mut separated =
+                        self.counted(a, b) | self.positioned(a, b, &mut of_a, &mut of_b);
+                    separated |= self.keyed_apart(a, b, &mut of_a, &mut of_b);
+                    separated | self.keyed_apart(b, a, &mut of_b, &mut of_a)
+                };
                 if separated {
                     found.discriminants[i].extend(of_a);
                     found.discriminants[j].extend(of_b);
@@ -107,8 +185,9 @@ impl Solver<'_> {
         found
     }
 
-    /// A case's body flattened, each of the case's binders dynamic
-    fn case_lanes(&self, case: &Case) -> Result<Lanes, Issue> {
+    /// A case's body flattened, each of the case's binders dynamic. An
+    /// inclusion of `family` that the body writes isn't flattened.
+    fn case_lanes(&self, family: DeclId, case: &Case) -> Result<Lanes, Issue> {
         let body = match self.db.ty(case.body) {
             Type::Quantified { binders, body } => {
                 let group = binders
@@ -123,7 +202,34 @@ impl Solver<'_> {
             _ => self.closed(case.body),
         };
         let mut shape = Shape::default();
-        self.include(body, Multiplicity::Required, 0, None, &mut shape, 0)?;
+        let own = |item: &SchemaItem| match item.element {
+            Element::Include(included) => match self.db.ty(included) {
+                Type::Decl(decl) => *decl == family,
+                Type::Apply { base, .. } => {
+                    matches!(self.db.ty(*base), Type::Decl(decl) if *decl == family)
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        let written = match self.head(body)? {
+            Head::Structural(view) => match self.db.ty(view.ty) {
+                Type::Schema(items) if items.iter().any(own) => Some((view, items)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let mut misplaced = false;
+        match written {
+            Some((view, items)) => {
+                let (last, rest) = items.split_last().expect("an item includes the family");
+                misplaced = rest.iter().any(own) || last.multiplicity != Multiplicity::Required;
+                if !misplaced {
+                    self.flatten(view, rest, None, None, &mut shape, 0)?;
+                }
+            }
+            None => self.include(body, Multiplicity::Required, 0, None, &mut shape, 0)?,
+        }
         let mut positional = Vec::new();
         let mut closed = true;
         for slot in &shape.positional {
@@ -138,7 +244,91 @@ impl Solver<'_> {
             positional,
             closed,
             keyed,
+            tail: written.is_some(),
+            misplaced,
         })
+    }
+
+    /// Whether some sequence of positional items fits both of two cases of an
+    /// inductive family, each of which may go on as any case in `live` does.
+    /// It follows both at once, from each place to those an item both take
+    /// leads to. A place met again leads nowhere new: a sequence is finite, so
+    /// one that fits both reaches the end of both without it. Where items are
+    /// apart, that of a case still the one it began with is given as telling
+    /// it from the other.
+    fn followed(
+        &self,
+        lanes: &[Option<Lanes>],
+        live: &[bool],
+        (i, j): (usize, usize),
+        of_a: &mut Vec<TypeId>,
+        of_b: &mut Vec<TypeId>,
+    ) -> bool {
+        let mut seen: FxHashSet<Place> = FxHashSet::default();
+        let mut pending: Vec<Place> = vec![((i, 0, true), (j, 0, true))];
+        while let Some(place) = pending.pop() {
+            if !seen.insert(place) {
+                continue;
+            }
+            // What can't be decided separates nothing
+            if self.spend().is_err() {
+                return true;
+            }
+            let (a, b) = place;
+            // A case that can't be flattened fits anything
+            let (Some(of), Some(other)) = (&lanes[a.0], &lanes[b.0]) else {
+                return true;
+            };
+            let slot = |lanes: &Lanes, index: usize| lanes.shape.positional.get(index).copied();
+            let (x, y) = (slot(of, a.1), slot(other, b.1));
+            // Where a side may go without taking an item: past an item it may
+            // lack, or on to a case its family's inclusion stands for
+            let free = |side: &Lanes, (case, index, own): (usize, usize, bool), slot| match slot {
+                Some(Slot::Atom(atom)) if atom.multiplicity == Multiplicity::Required => vec![],
+                Some(Slot::Atom(_) | Slot::Opaque(_)) => vec![(case, index + 1, own)],
+                None if side.tail => (0..lanes.len())
+                    .filter(|&next| live[next])
+                    .map(|next| (next, 0, false))
+                    .collect(),
+                None => vec![],
+            };
+            pending.extend(free(of, a, x).into_iter().map(|a| (a, b)));
+            pending.extend(free(other, b, y).into_iter().map(|b| (a, b)));
+            let (Some(x), Some(y)) = (x, y) else {
+                if x.is_none() && y.is_none() && !of.tail && !other.tail {
+                    return true;
+                }
+                continue;
+            };
+            // An opaque without positional items takes none
+            let takes = |lanes: &Lanes, slot| match slot {
+                Slot::Opaque(index) => lanes.shape.opaque[index].positional(),
+                Slot::Atom(_) => true,
+            };
+            if !takes(of, x) || !takes(other, y) {
+                continue;
+            }
+            if let (Slot::Atom(x), Slot::Atom(y)) = (x, y)
+                && self.apart(x.ty, y.ty)
+            {
+                if a.2 {
+                    of_a.extend(written(x.ty));
+                }
+                if b.2 {
+                    of_b.extend(written(y.ty));
+                }
+                continue;
+            }
+            // A repeated item, or an opaque, may take the next too
+            let after = |(case, index, own): (usize, usize, bool), slot| match slot {
+                Slot::Atom(atom) if atom.multiplicity != Multiplicity::Repeated => {
+                    (case, index + 1, own)
+                }
+                _ => (case, index, own),
+            };
+            pending.push((after(a, x), after(b, y)));
+        }
+        false
     }
 
     /// Whether a case has a required item of the bottom type, which nothing
