@@ -268,6 +268,39 @@ fn a_variable_below_only_bare_ones_is_bare_too() {
 
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_chain_of_bare_variables_defaults_from_its_top() {
+    let mut db = Database::new();
+    let a = nominal(&mut db, "A", vec![], vec![]);
+    let b = nominal(&mut db, "B", vec![], vec![a]);
+    db.seal();
+    let gas = Gas::default();
+    let mut s = Solver::new(&db, &gas);
+    // `low <: middle <: high <: A`: nothing bounds any of them from below
+    let chain = [s.infer(), s.infer(), s.infer()];
+    s.constrain(chain[0], chain[1], Provenance::default());
+    s.constrain(chain[1], chain[2], Provenance::default());
+    s.constrain(chain[2], s.closed(a), Provenance::default());
+    // `B <: bottom <: above <: top <: A`: the lowest has a lower bound
+    let grounded = [s.infer(), s.infer(), s.infer()];
+    s.constrain(s.closed(b), grounded[0], Provenance::default());
+    s.constrain(grounded[0], grounded[1], Provenance::default());
+    s.constrain(grounded[1], grounded[2], Provenance::default());
+    s.constrain(grounded[2], s.closed(a), Provenance::default());
+    s.solve();
+    for term in grounded {
+        assert!(!s.ungrounded(variable_id(term)));
+        assert!(s.default_upper(variable_id(term)).is_err());
+    }
+    // Each waits on the default of the one above it
+    for term in chain.into_iter().rev() {
+        assert!(s.ungrounded(variable_id(term)));
+        assert_eq!(s.default_upper(variable_id(term)), Ok(a));
+        s.solve();
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn bare_schema_variables_default_to_ordered_upper_bounds() {
     let mut db = Database::new();
     let a = nominal(&mut db, "A", vec![], vec![]);

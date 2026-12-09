@@ -5078,8 +5078,8 @@ fn outputs(results: &[Term], parameters: &[Term]) -> Vec<(Term, Variance)> {
 }
 
 /// Solve, defaulting every unsolved variable whose lower bounds are solved, and,
-/// if `bare`, then any variable with no lower bounds but unsolved variables
-/// that have none (see [`Solver::ungrounded`]) to its binder's default, or
+/// if `bare`, then any variable with nothing below it but unsolved variables
+/// (see [`Solver::ungrounded`]) to its binder's default, or
 /// without one that its upper bounds admit (see [`Solver::fall_back`]), to
 /// the meet of its upper bounds (see [`Solver::default_upper`]),
 /// until nothing more can be defaulted. A round that can default no bare

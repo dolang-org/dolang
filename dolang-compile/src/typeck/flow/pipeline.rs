@@ -11,12 +11,16 @@
 //! into the pipe before is still inferred from the writes. A stage that may be
 //! the first reads an `Iter`, the start's and the pipe's common supertype, and
 //! one that may be the last writes a `Sink`.
+//!
+//! Every stage that can't be the last returns `nil`, since its result is
+//! dropped. One that may be the last returns the pipeline's result, which joins
+//! what each of them returns.
 
 use crate::typeck::{
     solver::CallArgument,
     r#type::{
         Argument, Binder, Binding, BoundRef, Database, DeclId, Element, Function, Kind, Literal,
-        Multiplicity, SchemaItem, Type, TypeId, UnionMember, Variance,
+        Multiplicity, SchemaItem, Type, TypeId, Variance,
     },
 };
 
@@ -229,7 +233,8 @@ pub(super) fn pipeline_signature(
                 (pipe, pipe)
             }
         };
-        let returns = match (index == last, result) {
+        // A stage that may be the last gives the pipeline's result when it is
+        let returns = match (to_end, result) {
             (true, Some(result)) => builder.bound(result),
             _ => nil,
         };
@@ -257,17 +262,9 @@ pub(super) fn pipeline_signature(
         },
     });
     let params = db.intern(Type::Schema(keyed.chain(items).collect()));
-    let result = match (stages[last], result) {
-        (Multiplicity::Required, Some(result)) => builder.bound(result),
-        (Multiplicity::Optional, Some(result)) => db.intern(Type::Union(
-            [
-                UnionMember::Type(builder.bound(result)),
-                UnionMember::Type(nil),
-            ]
-            .into_iter()
-            .collect(),
-        )),
-        _ => nil,
+    let result = match result {
+        Some(result) => builder.bound(result),
+        None => nil,
     };
     let function = db.intern(Type::Function(Function {
         params,

@@ -207,3 +207,68 @@ pub def after_defaulting n@Int
   let _ = st
   #       ^~: flow strand.Stream[std.Array[Value], Value, Value]
   nil
+
+# Each of several optional stages at the end may be the last
+pub def two_tails a@Bool b@Bool >Sink[Int]
+  pipeline
+    do put 1
+    if a
+      - do each do |x| (x + 1)
+    if b
+      do for x
+        let _ = x
+        #       ^: flow std.Int
+        put $x
+  nil
+
+# A stage that may be the last gives the pipeline's result, after another that
+# may be
+pub def tail_results a@Bool b@Bool >Sink[Int]
+  let res = pipeline
+    do put 1
+    if a
+      - do each do |x| (x + 1)
+    if b
+      - do collect()
+  let _ = res
+  #       ^~~: flow nil | std.Array[std.Int]
+  nil
+
+pub def chain_last a@Bool n@Int >Sink[Int]
+  pipeline
+    do put 1
+    if a
+      - do each do |x| (x + 1)
+    if (n == 0)
+      - do each do |x| (x + 2)
+    else if (n == 1)
+      - do each do |x| (x + 3)
+  nil
+
+# An optional last stage writes what `:output` takes, as the stage before it
+# does
+pub def optional_output flag@Bool
+  let out = ([] @ Array[Int])
+  pipeline output: $out
+    do put 1
+    if flag
+      do for x
+        let _ = x
+        #       ^: flow std.Int
+        put (x + 1)
+  nil
+
+# Stages whose callee is overloaded by what it writes
+@def emit <Iter[Value] >Sink[Str]
+@def emit chunk@Bool <Iter[Value] >Sink[Bin]
+def emit _chunk@Bool = false
+  nil
+
+pub def overloaded_tails a@Bool b@Bool <Iter[Value] >Sink[Str]
+  pipeline
+    do emit()
+    if a
+      do emit()
+    if b
+      do emit()
+  nil
