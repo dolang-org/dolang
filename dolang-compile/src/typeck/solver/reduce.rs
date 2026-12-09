@@ -1527,8 +1527,10 @@ impl Solver<'_> {
 
     /// Relate a class or protocol to a protocol it doesn't reach by the
     /// protocol's members, unless the protocol is trivial: every value has its
-    /// members, so a class is below it only by naming it. Relating them needs
-    /// the class's closed form.
+    /// members, so a class is below it only by naming it. Relating the members
+    /// needs the class's closed form. Until its arguments are solved, it's
+    /// related only to each class the protocol's ancestry names, which may
+    /// solve them, as a sink's item is by a protocol that names `Sink`.
     fn unreached(
         &self,
         actual: Nominal,
@@ -1555,7 +1557,16 @@ impl Solver<'_> {
         else {
             unreachable!("a nominal judgment is a subtype relation")
         };
-        let closed = self.reify(term)?;
+        let closed = match self.reify(term) {
+            Ok(closed) => closed,
+            Err(Residual::Inference) => {
+                for class in self.claimed(protocol)? {
+                    self.derive(obligation, term, class, Step::Claimed);
+                }
+                return Err(Residual::Inference.into());
+            }
+            Err(residual) => return Err(residual.into()),
+        };
         self.structural_conformance(obligation, closed, protocol, runtime)
     }
 

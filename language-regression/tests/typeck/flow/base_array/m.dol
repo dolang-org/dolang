@@ -195,3 +195,12 @@ pub def literal_call()
 #    |         ^^^
 #    |
 #    = note: `1` does not fit `std.Str | std.Sym`
+
+pub def either _items @ (std.Mixed[{*(Sym): Int}] | BaseArray[(Int) -> Int])
+  ...
+
+# A fresh array's items are expected to be what the one member of a union that
+# takes an array gives, though a protocol among the others reads items too
+pub def fresh_in_union()
+  either [do |x| x + 1]
+  #           ^: flow std.Int

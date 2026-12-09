@@ -272,3 +272,40 @@ pub def overloaded_tails a@Bool b@Bool <Iter[Value] >Sink[Str]
     if b
       do emit()
   nil
+
+# A stage that isn't the last fits a callee declared to write a protocol the
+# pipe's sender conforms to, and the stage after it reads what the protocol
+# takes
+def to_pipe <s.ScriptInput >s.PipeSender[Bin]
+  put b"x"
+def to_output <s.PipeReceiver[Str | Bin] >s.ScriptOutput
+  put b"x"
+def script <s.ScriptInput >s.ScriptOutput
+  put b"x"
+
+pub def protocol_input <s.ScriptInput
+  pipeline
+    do put "x"
+    do to_pipe()
+    do for x
+      let _ = x
+      #       ^: flow std.Bin
+  nil
+
+pub def protocol_output <s.ScriptInput
+  pipeline
+    do put "x"
+    do to_output()
+    do for x
+      let _ = x
+      #       ^: flow Value
+  nil
+
+pub def protocol_both <s.ScriptInput
+  pipeline
+    do put "x"
+    do script()
+    do for x
+      let _ = x
+      #       ^: flow Value
+  nil

@@ -984,3 +984,44 @@ fn recursion_through_a_protocol_field_is_proven() {
         assert_eq!(outcome.status, Status::Proven, "{outcome:?}");
     }
 }
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_class_with_open_arguments_is_below_the_classes_a_protocol_names() {
+    let mut db = Database::new();
+    let r = reference(&db, 0, 0);
+    let a = nominal(&mut db, "A", vec![], vec![]);
+    let contravariant = || vec![binder(Variance::Contravariant)];
+    let sink = nominal(&mut db, "Sink", contravariant(), vec![]);
+    let (written, any) = (apply(&db, sink, &[r]), apply(&db, sink, &[a]));
+    // protocol Out: Sink[A], with pub field label @ A
+    let mut out = Class::new(&mut db, "Out", vec![]).protocol();
+    out.field(key(&db, "label"), a, Scope::Instance);
+    let out = out.finish(&mut db, vec![any]);
+    // class Sender[T]: Sink[T] has the field, and Mute[T]: Sink[T] lacks it
+    let mut sender = Class::new(&mut db, "Sender", contravariant());
+    sender.field(key(&db, "label"), a, Scope::Instance);
+    let sender = sender.finish(&mut db, vec![written]);
+    let mute = nominal(&mut db, "Mute", contravariant(), vec![written]);
+    db.seal();
+    for (class, status) in [(sender, Status::Proven), (mute, Status::Contradicted)] {
+        let gas = Gas::default();
+        let mut s = Solver::new(&db, &gas);
+        let item = s.infer();
+        let environment = s.intern_environment(s.empty_environment(), vec![item]);
+        let open = s.view(apply(&db, class, &[r]), environment);
+        s.constrain(open, s.closed(out), Provenance::default());
+        // The members wait for the item, which the `Sink[A]` the protocol names
+        // bounds meanwhile
+        let outcomes = s.solve();
+        assert_eq!(outcomes[0].status, Status::Unresolved, "{outcomes:?}");
+        let lower: Vec<_> = s
+            .bounds(variable_id(item))
+            .lower()
+            .map(|term| s.reify(term))
+            .collect();
+        assert_eq!(lower, [Ok(a)]);
+        let outcomes = default_all(&mut s);
+        assert_eq!(outcomes[0].status, status, "{outcomes:?}");
+    }
+}
