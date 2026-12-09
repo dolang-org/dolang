@@ -2,8 +2,9 @@
 
 use std::ops::ControlFlow::{self, Break, Continue};
 
+use super::schema::{Opacity, Shape, Slot};
 use super::*;
-use crate::typeck::r#type::Projected;
+use crate::typeck::r#type::{Case, Projected};
 
 /// A judgment being reduced, with the heads of its terms
 struct Judgment {
@@ -932,8 +933,15 @@ impl Solver<'_> {
                 if self.kind(actual) == Kind::Schema
                     && !self.db.declaration(family.declaration).cases.is_empty() =>
             {
-                if !matches!(self.db.ty(view.ty), Type::Schema(_)) {
+                let Type::Schema(items) = self.db.ty(view.ty) else {
                     return Err(Residual::Unsupported("this schema below a schema family").into());
+                };
+                if self.inductive(family.declaration)
+                    && self
+                        .fold(obligation, actual, expected, view, items, &family)?
+                        .is_break()
+                {
+                    return Ok(());
                 }
                 match self.choose_case(obligation, actual, expected, family.declaration) {
                     // A schema with dynamic parts may fit several cases, and which
@@ -956,8 +964,13 @@ impl Solver<'_> {
                     && !self.db.declaration(family.declaration).cases.is_empty() =>
             {
                 let cases = &self.db.declaration(family.declaration).cases;
+                let inductive = self.inductive(family.declaration);
                 for (index, case) in cases.iter().enumerate() {
-                    let body = self.closed(case.body);
+                    let body = match inductive {
+                        true => self.own_items(family.declaration, case, view)?,
+                        false => case.body,
+                    };
+                    let body = self.closed(body);
                     self.derive(obligation, body, expected, Step::CaseBody(index));
                 }
                 Ok(())
@@ -1773,6 +1786,107 @@ impl Solver<'_> {
         self.derive(obligation, actual, body, Step::CaseBody(index));
         self.derive(obligation, result, expected, Step::CaseResult);
         Ok(())
+    }
+
+    /// A step of folding a schema over the inductive family `expected`
+    /// applies: where each of the schema's items is required and positional,
+    /// and their count leaves one case, the schema is related to that case
+    /// without a trial. The case's own items take the leading ones, and what
+    /// is left is related to the family as the case applies it, so each step
+    /// solves the case's binders from the items before the rest. Any other
+    /// count is left to trials. A schema that may be anything fits a case
+    /// that isn't known.
+    fn fold(
+        &self,
+        obligation: ObligationId,
+        actual: Term,
+        expected: Term,
+        view: TypeView,
+        items: &[SchemaItem],
+        family: &Nominal,
+    ) -> Result<ControlFlow<()>, Issue> {
+        let mut shape = Shape::default();
+        self.flatten(view, items, None, None, &mut shape, 0)?;
+        if !shape.keyed.is_empty() {
+            return Ok(Continue(()));
+        }
+        let mut count = 0;
+        for slot in &shape.positional {
+            match *slot {
+                Slot::Atom(atom) if atom.multiplicity == Multiplicity::Required => count += 1,
+                Slot::Atom(_) => {
+                    return Err(Residual::Unsupported(
+                        "optional or repeated items below a schema family that includes itself",
+                    )
+                    .into());
+                }
+                Slot::Opaque(index) => match shape.opaque[index].opacity {
+                    Opacity::Unknown => {
+                        self.dynamic_case(obligation, family.declaration, expected);
+                        return Ok(Break(()));
+                    }
+                    Opacity::Infer(_) | Opacity::Mapped(_) => {
+                        return Err(Residual::Inference.into());
+                    }
+                    Opacity::Rigid(_) | Opacity::Rest(_) => {
+                        return Err(Residual::Unsupported(
+                            "an included schema below a schema family that includes itself",
+                        )
+                        .into());
+                    }
+                },
+            }
+        }
+        let Some(index) = self.counted_case(family.declaration, count) else {
+            return Ok(Continue(()));
+        };
+        // Each step is the work of an item of the schema, so a fold's budget
+        // grows with what it folds over
+        if self.dependencies(obligation).is_empty() {
+            self.gas.grant();
+        }
+        self.derive_case(obligation, actual, expected, index);
+        Ok(Break(()))
+    }
+
+    /// The body of a case of the inductive family `family` without its
+    /// inclusion of the family, to relate to `expected`, a schema that admits
+    /// any number of the items it admits: the family is below such a schema if
+    /// each case's own items are, by induction on how many cases a schema of it
+    /// goes through
+    fn own_items(&self, family: DeclId, case: &Case, expected: TypeView) -> Result<TypeId, Issue> {
+        let unsupported = || -> Issue {
+            Residual::Unsupported("a schema family that includes itself below this schema").into()
+        };
+        let Type::Schema(wanted) = self.db.ty(expected.ty) else {
+            return Err(unsupported());
+        };
+        if !self.rest_shaped_schema(wanted) {
+            return Err(unsupported());
+        }
+        let (binders, body) = match self.db.ty(case.body) {
+            Type::Quantified { binders, body } => (Some(binders), *body),
+            _ => (None, case.body),
+        };
+        let Type::Schema(items) = self.db.ty(body) else {
+            return Err(unsupported());
+        };
+        let own: Vec<SchemaItem> = items
+            .iter()
+            .filter(|item| !self.includes_family(item, family))
+            .cloned()
+            .collect();
+        if own.len() == items.len() {
+            return Ok(case.body);
+        }
+        let body = self.db.intern(Type::Schema(own.into()));
+        Ok(match binders {
+            Some(binders) => self.db.intern(Type::Quantified {
+                binders: binders.clone(),
+                body,
+            }),
+            None => body,
+        })
     }
 
     /// Relate the schema family `family` applied to dynamic arguments to `expected`,

@@ -2000,11 +2000,20 @@ impl<'a> Flow<'a, '_> {
             Contradiction::Unextendable => return Problem::Unextendable(span),
             _ => {}
         }
+        let origins = found_origins(path);
+        // Several arguments, or none, are what a rest takes: where they fit no
+        // case of its schema family, the cases say why
+        let causes = match contradiction {
+            Contradiction::NoCase(_) => self
+                .cause(solver, path, path.len() - 1, contradiction)
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
         let fallback = Problem::Call {
             span,
             callee: callee.clone().unwrap_or_else(|| "?".to_owned()),
+            causes,
         };
-        let origins = found_origins(path);
         let argument = call_argument(&origins);
         let Some((mut root, arg)) = argument else {
             return match (contradiction, origins.last()) {

@@ -39,6 +39,9 @@ pub(crate) enum Problem {
     Call {
         span: Span,
         callee: String,
+        /// Why, where the arguments a rest takes fit no case of its schema
+        /// family
+        causes: Vec<String>,
     },
     /// A call none of its callee's overloads accepts, with a note for each
     /// overload saying why
@@ -355,7 +358,7 @@ impl Report for Problem {
                 .flatten()
                 .map(|note| (NoteKind::Info, note.clone()))
                 .collect(),
-            Problem::NoOverload { notes, .. } => notes
+            Problem::Call { causes: notes, .. } | Problem::NoOverload { notes, .. } => notes
                 .iter()
                 .map(|note| (NoteKind::Info, note.clone()))
                 .collect(),

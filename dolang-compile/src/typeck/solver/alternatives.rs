@@ -201,6 +201,28 @@ impl<'db> Solver<'db> {
         self.choose_judgment(obligation, judgments, None, Step::Case, none)
     }
 
+    /// Relate `actual` to case `index` of the schema family `expected`
+    /// applies, which needs no trial to choose
+    pub(super) fn derive_case(
+        &self,
+        obligation: ObligationId,
+        actual: Term,
+        expected: Term,
+        index: usize,
+    ) {
+        let fill = match self.relation(obligation) {
+            Relation::Subtype { fill, .. } | Relation::Case { fill, .. } => fill,
+            Relation::Call(_) | Relation::Empty(_) | Relation::Assigned(_) => Fill::Arguments,
+        };
+        let judgment = Relation::Case {
+            actual,
+            expected,
+            index,
+            fill,
+        };
+        self.derive_relation(obligation, judgment, Step::Case(index), None);
+    }
+
     /// What trials found of each alternative of a judgment none of whose
     /// alternatives is possible
     pub(crate) fn rejections(&self, obligation: ObligationId) -> alias::Box<[Rejection]> {

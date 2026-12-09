@@ -141,7 +141,21 @@ the family again, so the family describes a sequence of any length:
 ```
 
 A list of functions fits `Chain[I, R]` if each takes what the one before it
-returns: the first takes `I` and the last returns `R`.
+returns: the first takes `I` and the last returns `R`. A function can take such
+a list as its rest:
+
+```
+def chain[I, R] x@I *fs@Chain[I, R] -> R
+  ...
+
+let n = chain 1 (do |x| x + 1) (do |x| "$x") (do |s| s.len)
+```
+
+Here `n` is `Int`. Each block's parameter gets its type from the function
+before it, so the second `x` is `Int` and `s` is `Str`.
+
+Every item of the list must be present. One with an optional or repeated item,
+as a spread array gives, can't be checked against such a family.
 
 The cases of such a family have only positional items, and the inclusion is
 written in the case itself, after its other items. Two cases must still

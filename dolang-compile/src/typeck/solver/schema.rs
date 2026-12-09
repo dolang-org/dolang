@@ -16,7 +16,8 @@
 //! over in its lanes, which its schema holds as values.
 //!
 //! Both sides are flattened into lanes of atoms, splicing inclusions, except
-//! for a call's rest whose items are all known, which stays whole. Schemas
+//! for a call's rest whose items are all known, which stays whole, as does a
+//! schema family's application, which the items left over must fit. Schemas
 //! that can't be exposed stay opaque: the same rigid on both sides pairs up, an
 //! actual rigid otherwise stands for its bound, and the dynamic schema leaves
 //! the lanes it occupies unchecked but for the required items that lead the
@@ -83,8 +84,10 @@ pub(super) enum Opacity {
     /// without such a counterpart chooses its packs from the actual side's
     /// items ([`Solver::invert`]).
     Mapped(Term),
-    /// A parameter list's rest whose items are all known, at a call. It takes
-    /// the items left over in its lanes as the values it holds.
+    /// A schema that stays whole: a parameter list's rest whose items are all
+    /// known, at a call, or a schema family's application. On the expected
+    /// side it takes the items left over in its lanes, as the values a rest
+    /// holds or what must fit a case of the family.
     Rest(Term),
 }
 
@@ -242,6 +245,17 @@ impl Solver<'_> {
         }
         let mut a = Shape::default();
         self.flatten(av, xs, None, None, &mut a, 0)?;
+        // Nothing is known of what a family's application holds but that it
+        // fits a case
+        if a.opaque
+            .iter()
+            .any(|opaque| matches!(opaque.opacity, Opacity::Rest(_)))
+        {
+            return Err(Residual::Unsupported(
+                "a schema family included in the schema being checked",
+            )
+            .into());
+        }
         // A side that is only one variable or rigid is that opaque, as `{...X}`
         // is `X`, so it relates to the whole of the other side, itself reduced
         // the same way. A side that is a bare rigid or skolem already stands
@@ -1007,7 +1021,15 @@ impl Solver<'_> {
     /// canonical schemas can't hold them
     fn synthetic(&self, collected: &[Collected]) -> Term {
         let mut group = Vec::new();
-        let mut slot = |term: Term, kind| {
+        let mut slot = |mut term: Term, kind| {
+            // An item that only refers to an environment is what it refers
+            // to, so that a schema collected from another, as each step of a
+            // fold over a schema family does, isn't a longer way to its items
+            while let Term::View(view) = term
+                && let Type::Bound { reference, kind } = *self.db.ty(view.ty)
+            {
+                term = self.lookup(view.environment, reference.depth, reference.slot, kind);
+            }
             group.push(term);
             self.db.intern(Type::Bound {
                 reference: BoundRef::new(0, group.len() - 1),
@@ -1380,6 +1402,28 @@ impl Solver<'_> {
         Ok(())
     }
 
+    /// The lanes the cases of a schema family have items in, as written. One
+    /// that includes itself has only positional items.
+    fn family_lanes(&self, family: DeclId) -> Rest {
+        if self.inductive(family) {
+            return Rest::Positional;
+        }
+        let cases = self.db.declaration(family).cases.iter();
+        let lanes = cases.fold((false, false), |(positional, keyed), case| {
+            let body = match self.db.ty(case.body) {
+                Type::Quantified { body, .. } => *body,
+                _ => case.body,
+            };
+            let (p, k) = self.db.schema_lanes(body);
+            (positional | p, keyed | k)
+        });
+        match lanes {
+            (true, false) => Rest::Positional,
+            (false, true) => Rest::Keyed,
+            _ => Rest::All,
+        }
+    }
+
     /// Flatten an included schema into `shape`
     pub(super) fn include(
         &self,
@@ -1408,6 +1452,20 @@ impl Solver<'_> {
                     return Err(Residual::Unsupported("an included skolem without a bound").into());
                 };
                 return self.include_rigid(term, bound, multiplicity, item, keep, shape, depth);
+            }
+            // A schema family's application stays whole: on the expected side
+            // it takes the items left over, which must fit one of its cases
+            Head::Nominal(family)
+                if multiplicity == Multiplicity::Required
+                    && !self.db.declaration(family.declaration).cases.is_empty() =>
+            {
+                shape.positional.push(Slot::Opaque(shape.opaque.len()));
+                shape.opaque.push(Opaque {
+                    opacity: Opacity::Rest(term),
+                    lanes: self.family_lanes(family.declaration),
+                    item,
+                });
+                return Ok(());
             }
             Head::Nominal(_) | Head::Meta(_) | Head::Impl(_) => {
                 return Err(Residual::Unsupported("a class included in a schema").into());
@@ -1547,7 +1605,12 @@ impl Solver<'_> {
                             }
                             // Its pack is decided once the inner one is
                             Opacity::Mapped(_) => return Err(Residual::Inference.into()),
-                            Opacity::Rest(_) => unreachable!("only a parameter list has a rest"),
+                            Opacity::Rest(_) => {
+                                return Err(Residual::Unsupported(
+                                    "a mapping over a schema family",
+                                )
+                                .into());
+                            }
                             Opacity::Rigid(rigid) => {
                                 let term = self.mapping(view, mapping, &[rigid]);
                                 if keep.is_some_and(|keep| !keep.contains(&term)) {

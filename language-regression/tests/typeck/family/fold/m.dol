@@ -1,0 +1,223 @@
+# A schema whose items are all required fits a family that includes itself
+# item by item: a case's own items take the leading ones, which solve the
+# case's binders, and what is left fits the family as the case applies it
+
+@check strict
+
+pub @match Chain[I, R]
+  | - ((I) -> R)
+  | @[M]
+    - ((I) -> M)
+    ...Chain[M, R]
+
+pub def chain[I, R] x@I *_fs@Chain[I, R] -> R
+  (x !@ R)
+
+def inc x@Int -> Int
+  (x + 1)
+
+def show x@Int -> Str
+  "$x"
+
+def same[T] x@T -> T
+  x
+
+# Each block's parameter is what the stage before it gives
+pub def blocks()
+  let a = chain 1 (do |x| x + 1)
+  let _ = a
+  #       ^: flow std.Int
+  let b = chain 1
+    - do |x|
+        let _ = x
+        #       ^: flow 1
+        (x + 1)
+    - do |y|
+        let _ = y
+        #       ^: flow std.Int
+        "$y"
+    - do |s|
+        let _ = s
+        #       ^: flow std.Str
+        s.len
+  let _ = b
+  #       ^: flow std.Int
+  nil
+
+pub def functions()
+  let a = chain 1 $inc $show
+  let _ = a
+  #       ^: flow std.Str
+  let b = chain 1 $same $inc $same
+  let _ = b
+  #       ^: flow std.Int
+  nil
+
+# A chain a dozen stages long
+pub def long()
+  let a = chain 1
+    do |x| (x + 1)
+    do |x| (x + 1)
+    do |x| (x + 1)
+    do |x| (x + 1)
+    do |x| "$x"
+    do |x| x.len
+    do |x| (x + 1)
+    do |x| (x + 1)
+    do |x| (x + 1)
+    do |x| (x + 1)
+    do |x| "$x"
+    do |x| x.len
+  let _ = a
+  #       ^: flow std.Int
+  nil
+
+# What a fold may spend grows with the items it folds over
+pub def longer()
+  let a = chain 1
+    $inc $inc $inc $inc $inc $inc $inc $inc $inc $inc
+    $inc $inc $inc $inc $inc $inc $inc $inc $inc $inc
+    $inc $inc $inc $inc $inc $inc $inc $inc $inc $inc
+    $inc $inc $inc $inc $inc $inc $inc $inc $inc $inc
+    $inc $inc $inc $inc $inc $inc $inc $inc $inc $inc
+    $inc $inc $inc $inc $inc $inc $inc $inc $inc $inc
+  let _ = a
+  #       ^: flow std.Int
+  nil
+
+# The family is a class's schema argument
+pub def link[I, R] _fs@Tuple[...Chain[I, R]] -> ((I) -> R)
+  (nil !@ ((I) -> R))
+
+pub def linked()
+  let f = link((inc, show))
+  let a = f 1
+  let _ = a
+  #       ^: flow std.Str
+  nil
+
+# An application fits another as the family's binders vary
+def wide _c@Tuple[...Chain[Int, Value]]
+  nil
+
+pub def narrow c@Tuple[...Chain[Int, Int]]
+  wide $c
+
+# The last item tells the cases apart
+pub @match Ended[T]
+  | - :END:
+  | - T
+    ...Ended[T]
+
+pub def ended[T] *_xs@Ended[T] -> Array[T]
+  ([] @ Array[T])
+
+pub def terminated()
+  let a = ended 1 2 :END:
+  let _ = a
+  #       ^: flow std.Array[std.Int]
+  let _ = ended 1 2
+  # error: expected `:END:`, found `2`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = ended 1 2
+  #    |                   ^
+  nil
+
+# Two items fit a case of each kind, so what tells them apart chooses
+pub @match Through[T]
+  | - Str
+    - :A:
+  => Through[Int]
+  | @[U]
+    - Str
+    ...Through[U]
+  => Through[Array[U]]
+
+pub def through[T] *_xs@Through[T] -> T
+  (nil !@ T)
+
+pub def shared()
+  let a = through "x" :A:
+  let _ = a
+  #       ^: flow std.Int
+  let b = through "x" "y" "z" :A:
+  let _ = b
+  #       ^: flow std.Array[std.Array[std.Int]]
+  let _ = through "x" "y" :B:
+  # error: expected `:A:`, found `:B:`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = through "x" "y" :B:
+  #    |                           ^^^
+  nil
+
+# A family that doesn't include itself takes a rest's items the same way
+pub @match One[T]
+  | - Int
+  => One[Int]
+  | - Str
+    - Str
+  => One[Str]
+
+pub def one[T] *_xs@One[T] -> T
+  (nil !@ T)
+
+pub def rest()
+  let a = one 1
+  let _ = a
+  #       ^: flow std.Int
+  let b = one "a" "b"
+  let _ = b
+  #       ^: flow std.Str
+  let _ = one 1 2 3
+  # error: this call does not fit `@[T1] (...m.One[T1]) -> T1`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = one 1 2 3
+  #    |           ^^^^^^^^^
+  #    |
+  #    = note: `{1, 2, 3}` fits no case of `m.One`
+  #    = note: case 1: `{std.Int}` doesn't admit positional `2`
+  #    = note: case 2: `{std.Str, std.Str}` doesn't admit positional `3`
+  nil
+
+# No stage fits no case
+pub def none()
+  let _ = chain 1
+  # error: this call does not fit `@[T1, T2] (T1, ...m.Chain[T1, T2]) -> T2`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = chain 1
+  #    |           ^^^^^^^
+  #    |
+  #    = note: `{}` fits no case of `m.Chain`
+  #    = note: case 1: `{}` may be missing positional `(#0.0) -> #0.1`
+  #    = note: case 2: `{}` may be missing positional `(#0.0) -> #0.2`
+  nil
+
+# A stage that doesn't take what the one before it gives
+pub def mismatched()
+  let _ = chain 1 $show $inc
+  # error: `(std.Int) -> std.Int` does not fit this parameter
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = chain 1 $show $inc
+  #    |                          ^^^
+  #    |
+  #    = note: `std.Int` doesn't accept `std.Str`
+  #    = note: in `{std.Int}`
+  nil
+
+# Items that may be absent or repeat aren't folded
+pub def spread fs@Array[(Int) -> Int]
+  let _ = chain 1 ...fs
+  # error: the checker can't verify this
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = chain 1 ...fs
+  #    |           ^^^^^^^^^^^^^
+  #    |
+  #    = note: nothing determines a type here; annotate it
+  #    = note: it doesn't handle optional or repeated items below a schema family that includes itself
+  nil

@@ -70,7 +70,7 @@ pub(crate) struct Hint {
 }
 
 /// A case's lanes
-struct Lanes {
+pub(super) struct Lanes {
     shape: Shape,
     /// The positional items, and whether they are all of them: no opaque has
     /// positional items
@@ -83,6 +83,16 @@ struct Lanes {
     /// Whether it includes its family elsewhere than after its items, which
     /// are then not flattened
     misplaced: bool,
+}
+
+impl Lanes {
+    /// The least and most positional items its own items take
+    fn counts(&self) -> (usize, Option<usize>) {
+        let ranges = self.positional.iter().map(|atom| range(atom.multiplicity));
+        ranges.fold((0, Some(0)), |(low, high), (least, most)| {
+            (low + least, high.zip(most).map(|(high, most)| high + most))
+        })
+    }
 }
 
 /// Where following two cases at once has got to: on each side a case, the
@@ -185,9 +195,66 @@ impl Solver<'_> {
         found
     }
 
+    /// Whether a schema item is an inclusion of `family` or of an application
+    /// of it, as written
+    pub(super) fn includes_family(&self, item: &SchemaItem, family: DeclId) -> bool {
+        match item.element {
+            Element::Include(included) => match self.db.ty(included) {
+                Type::Decl(decl) => *decl == family,
+                Type::Apply { base, .. } => {
+                    matches!(self.db.ty(*base), Type::Decl(decl) if *decl == family)
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Whether a case of `family` writes an inclusion of it
+    pub(super) fn inductive(&self, family: DeclId) -> bool {
+        self.db.declaration(family).cases.iter().any(|case| {
+            let body = match self.db.ty(case.body) {
+                Type::Quantified { body, .. } => *body,
+                _ => case.body,
+            };
+            matches!(self.db.ty(body), Type::Schema(items)
+                if items.iter().any(|item| self.includes_family(item, family)))
+        })
+    }
+
+    /// The case of the inductive family `family` that `count` required
+    /// positional items can fit, if their count leaves only one. A case that
+    /// includes the family after its items takes those and at least as many
+    /// more as the family's shortest case.
+    pub(super) fn counted_case(&self, family: DeclId, count: usize) -> Option<usize> {
+        let cases = &self.db.declaration(family).cases;
+        let mut ranges = Vec::new();
+        for case in cases.iter() {
+            let lanes = self.case_lanes(family, case).ok()?;
+            if !lanes.closed || lanes.misplaced || !lanes.shape.keyed.is_empty() {
+                return None;
+            }
+            ranges.push((lanes.counts(), lanes.tail));
+        }
+        let shortest = ranges
+            .iter()
+            .filter(|&&(_, tail)| !tail)
+            .map(|&((low, _), _)| low)
+            .min()?;
+        let mut admitting = (0..ranges.len()).filter(|&index| {
+            let ((low, high), tail) = ranges[index];
+            match tail {
+                true => count >= low + shortest,
+                false => count >= low && high.is_none_or(|high| count <= high),
+            }
+        });
+        let only = admitting.next()?;
+        admitting.next().is_none().then_some(only)
+    }
+
     /// A case's body flattened, each of the case's binders dynamic. An
     /// inclusion of `family` that the body writes isn't flattened.
-    fn case_lanes(&self, family: DeclId, case: &Case) -> Result<Lanes, Issue> {
+    pub(super) fn case_lanes(&self, family: DeclId, case: &Case) -> Result<Lanes, Issue> {
         let body = match self.db.ty(case.body) {
             Type::Quantified { binders, body } => {
                 let group = binders
@@ -202,16 +269,7 @@ impl Solver<'_> {
             _ => self.closed(case.body),
         };
         let mut shape = Shape::default();
-        let own = |item: &SchemaItem| match item.element {
-            Element::Include(included) => match self.db.ty(included) {
-                Type::Decl(decl) => *decl == family,
-                Type::Apply { base, .. } => {
-                    matches!(self.db.ty(*base), Type::Decl(decl) if *decl == family)
-                }
-                _ => false,
-            },
-            _ => false,
-        };
+        let own = |item: &SchemaItem| self.includes_family(item, family);
         let written = match self.head(body)? {
             Head::Structural(view) => match self.db.ty(view.ty) {
                 Type::Schema(items) if items.iter().any(own) => Some((view, items)),
@@ -356,13 +414,7 @@ impl Solver<'_> {
 
     /// Whether no count of positional items fits both cases
     fn counted(&self, a: &Lanes, b: &Lanes) -> bool {
-        let counts = |lanes: &Lanes| {
-            let ranges = lanes.positional.iter().map(|atom| range(atom.multiplicity));
-            ranges.fold((0, Some(0)), |(low, high), (least, most)| {
-                (low + least, high.zip(most).map(|(high, most)| high + most))
-            })
-        };
-        let ((a_low, a_high), (b_low, b_high)) = (counts(a), counts(b));
+        let ((a_low, a_high), (b_low, b_high)) = (a.counts(), b.counts());
         let below = |high: Option<usize>, low| high.is_some_and(|high| high < low);
         a.closed && b.closed && (below(a_high, b_low) || below(b_high, a_low))
     }
