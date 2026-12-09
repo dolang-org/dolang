@@ -1188,8 +1188,16 @@ impl Solver<'_> {
         Ok(())
     }
 
-    /// Every new bound is paired with the opposite bounds. Variable-to-variable
-    /// bounds use this same rule; derived obligations carry propagation onward.
+    /// Every new bound is paired with the opposite bounds, and the derived
+    /// obligations carry propagation onward. Two bounds that are both unsolved
+    /// variables derive nothing: `A <: V <: B` leaves `A` and `B` unrelated
+    /// until one of the three is solved. The judgment that imposed a bound
+    /// waits on its variables, so it's then reduced again and records the
+    /// solution, which pairs as any other bound does. Every other bound still
+    /// reaches each variable a chain of them leads to, one at a time, so the
+    /// bounds between variables stay the ones imposed rather than their
+    /// transitive closure. Around a cycle of variables a bound stops at the
+    /// obligation that already carries it.
     ///
     /// A projection is recorded as far as it evaluates exactly (see
     /// [`Self::evaluate`]), so the bound holds no variable or skolem the
@@ -1257,10 +1265,15 @@ impl Solver<'_> {
         })?;
         self.dirty(id);
         self.generation.set(self.generation.get() + 1);
+        let edge = matches!(self.resolve(term)?, Term::Infer(_));
         for (other, other_sources) in self.bound_sources(id, !lower) {
             self.spend()?;
-            // L <: V <: U requires L <: U. L or U may itself be an inference
-            // variable, so ordinary reduction also propagates variable chains.
+            if edge && matches!(self.resolve(other)?, Term::Infer(_)) {
+                continue;
+            }
+            // L <: V <: U requires L <: U. One of them may be an unsolved
+            // variable, which then takes the other as a bound and pairs it in
+            // turn, so a bound is carried along a chain of variables.
             let (actual, expected) = if lower { (term, other) } else { (other, term) };
             // Each parent is paired with the earliest of the other bound's
             let earliest = |sources: &[ObligationId], upper| {

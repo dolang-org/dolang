@@ -2392,11 +2392,180 @@ impl<'db> Solver<'db> {
         Ok((result.status, cycle))
     }
 
-    /// Follow exact candidate dependencies, without unfolding declaration bodies.
-    /// Variable-only cycles are not recursive type substitutions.
+    /// The obligations that imposed a bound on a variable whose solution would
+    /// refer to itself: a type that's both a lower and an upper bound of it
+    /// holds the variable, or one that its bounds make the same, inside it.
+    /// Solving doesn't need to know, since a candidate holds no unsolved
+    /// variable, so this is found only for a report, once per state.
+    ///
+    /// Bounds between unsolved variables are kept as imposed (see
+    /// [`Self::add_bound`]), so the variables that are the same as one are
+    /// those on a cycle with it: its strongly connected component. Every other
+    /// bound of one reaches the rest of its component.
+    fn cyclic(&self) -> Result<FxHashSet<ObligationId>, Residual> {
+        let mut found = FxHashSet::default();
+        let mut starts = Vec::new();
+        for id in self.variable_ids() {
+            if self.assignment(id).is_some() {
+                continue;
+            }
+            let exact = self.exact_bounds(id)?;
+            if !exact.is_empty() {
+                starts.push((id, exact));
+            }
+        }
+        if starts.is_empty() {
+            return Ok(found);
+        }
+        let components = self.components()?;
+        for (id, exact) in starts {
+            let mut visiting = FxHashSet::default();
+            for term in exact {
+                if !self.occurs(
+                    components[&id],
+                    &components,
+                    term,
+                    0,
+                    false,
+                    &mut visiting,
+                    0,
+                )? {
+                    continue;
+                }
+                let bounds = self.bound_sources(id, true);
+                let bounds = bounds.into_iter().chain(self.bound_sources(id, false));
+                found.extend(bounds.flat_map(|(_, sources)| sources));
+                break;
+            }
+        }
+        Ok(found)
+    }
+
+    /// The types that are both a lower and an upper bound of an unsolved
+    /// variable and hold an unsolved variable
+    fn exact_bounds(&self, id: InferVarId) -> Result<Vec<Term>, Residual> {
+        let bounds = self.bounds(id);
+        // Only a view in an environment can hold a variable, and most
+        // variables lack one on a side, which is found without any work
+        let empty = self.empty_environment();
+        let may = |terms: &[Term]| {
+            let mut terms = terms.iter();
+            terms.any(|term| matches!(term, Term::View(view) if view.environment != empty))
+        };
+        if !may(&bounds.lower) || !may(&bounds.upper) {
+            return Ok(Vec::new());
+        }
+        let open = |terms: &[Term]| -> Result<Vec<Term>, Residual> {
+            let mut open = Vec::new();
+            for &term in terms {
+                let term = self.resolve(term)?;
+                let holds = |leaf| match leaf {
+                    Term::Infer(_) => Break(()),
+                    _ => Continue(()),
+                };
+                if matches!(term, Term::View(_))
+                    && !open.contains(&term)
+                    && self.solved_leaves(term, &mut { holds })?.is_break()
+                {
+                    open.push(term);
+                }
+            }
+            Ok(open)
+        };
+        let lower = open(&bounds.lower)?;
+        if lower.is_empty() {
+            return Ok(lower);
+        }
+        let upper = open(&bounds.upper)?;
+        let mut exact = Vec::new();
+        for lower in lower {
+            for &upper in &upper {
+                if self.same(lower, upper)? {
+                    exact.push(lower);
+                    break;
+                }
+            }
+        }
+        Ok(exact)
+    }
+
+    /// The strongly connected component of each unsolved variable among the
+    /// bounds between them, by Tarjan's algorithm: a number that the variables
+    /// on a cycle with it share
+    fn components(&self) -> Result<FxHashMap<InferVarId, usize>, Residual> {
+        let above = |id: InferVarId| -> Result<std::vec::IntoIter<InferVarId>, Residual> {
+            let mut above = Vec::new();
+            for upper in self.bounds(id).upper() {
+                if let Term::Infer(other) = self.resolve(upper)? {
+                    above.push(other);
+                }
+            }
+            Ok(above.into_iter())
+        };
+        // When each variable was first reached, and the earliest reached of
+        // those still open that it leads to
+        let mut order: FxHashMap<InferVarId, usize> = FxHashMap::default();
+        let mut least: FxHashMap<InferVarId, usize> = FxHashMap::default();
+        let mut components = FxHashMap::default();
+        let mut open = Vec::new();
+        let mut walk = Vec::new();
+        for root in self.variable_ids() {
+            if self.assignment(root).is_some() || order.contains_key(&root) {
+                continue;
+            }
+            let at = order.len();
+            order.insert(root, at);
+            least.insert(root, at);
+            open.push(root);
+            walk.push((root, above(root)?));
+            while let Some((id, rest)) = walk.last_mut() {
+                let id = *id;
+                let Some(next) = rest.next() else {
+                    walk.pop();
+                    let reached = least[&id];
+                    if let Some(&(parent, _)) = walk.last() {
+                        let least = least.get_mut(&parent).expect("it was reached");
+                        *least = reached.min(*least);
+                    }
+                    if reached == order[&id] {
+                        while let Some(member) = open.pop() {
+                            components.insert(member, reached);
+                            if member == id {
+                                break;
+                            }
+                        }
+                    }
+                    continue;
+                };
+                match order.get(&next) {
+                    // One whose component is found leads back to nothing open
+                    Some(_) if components.contains_key(&next) => {}
+                    Some(&seen) => {
+                        let least = least.get_mut(&id).expect("it was reached");
+                        *least = seen.min(*least);
+                    }
+                    None => {
+                        let at = order.len();
+                        order.insert(next, at);
+                        least.insert(next, at);
+                        open.push(next);
+                        walk.push((next, above(next)?));
+                    }
+                }
+            }
+        }
+        Ok(components)
+    }
+
+    /// Whether a term holds, inside a type, a variable of the component
+    /// `target` (see [`Self::components`]), following each other unsolved
+    /// variable to the types that are both bounds of it, without unfolding
+    /// declaration bodies. A cycle of variables alone is not a recursive type.
+    #[allow(clippy::too_many_arguments)]
     fn occurs(
         &self,
-        target: InferVarId,
+        target: usize,
+        components: &FxHashMap<InferVarId, usize>,
         term: Term,
         local: u32,
         nested: bool,
@@ -2407,21 +2576,19 @@ impl<'db> Solver<'db> {
         self.spend()?;
         match term {
             Term::Infer(id) => {
-                if id == target {
-                    return Ok(nested);
-                }
-                if self.assignment(id).is_some() || !visiting.insert(id) {
+                if self.assignment(id).is_some() {
                     return Ok(false);
                 }
-                let bounds = self.bounds(id);
-                for lower in bounds.lower() {
-                    for upper in bounds.upper() {
-                        if self.same(lower, upper)?
-                            && self.occurs(target, lower, 0, nested, visiting, depth + 1)?
-                        {
-                            visiting.remove(&id);
-                            return Ok(true);
-                        }
+                if components.get(&id) == Some(&target) {
+                    return Ok(nested);
+                }
+                if !visiting.insert(id) {
+                    return Ok(false);
+                }
+                for exact in self.exact_bounds(id)? {
+                    if self.occurs(target, components, exact, 0, nested, visiting, depth + 1)? {
+                        visiting.remove(&id);
+                        return Ok(true);
                     }
                 }
                 visiting.remove(&id);
@@ -2440,19 +2607,14 @@ impl<'db> Solver<'db> {
                         reference.slot,
                         kind,
                     );
-                    return self.occurs(target, value, 0, nested, visiting, depth + 1);
+                    return self.occurs(target, components, value, 0, nested, visiting, depth + 1);
                 }
                 let mut children = Vec::new();
                 ty.visit_children(|ty, groups| children.push((ty, groups)));
                 for (ty, groups) in children {
-                    if self.occurs(
-                        target,
-                        view.child(ty),
-                        local + groups,
-                        true,
-                        visiting,
-                        depth + 1,
-                    )? {
+                    let child = view.child(ty);
+                    let local = local + groups;
+                    if self.occurs(target, components, child, local, true, visiting, depth + 1)? {
                         return Ok(true);
                     }
                 }
@@ -2739,63 +2901,6 @@ impl<'db> Solver<'db> {
 
     fn try_assign(&self, id: InferVarId) -> Result<bool, Residual> {
         let bounds = self.bounds(id);
-        // Each distinct bound once, as what it resolves to: a variable that
-        // many others are below has many bounds, most of them the same once
-        // those are solved
-        let resolved = |terms: &[Term]| -> Result<Vec<Term>, Residual> {
-            let mut seen = FxHashSet::with_capacity_and_hasher(terms.len(), FxBuildHasher);
-            let mut distinct = Vec::with_capacity(terms.len());
-            for &term in terms {
-                let term = self.resolve(term)?;
-                if seen.insert(term) {
-                    distinct.push(term);
-                }
-            }
-            Ok(distinct)
-        };
-        let (lower, upper) = (resolved(&bounds.lower)?, resolved(&bounds.upper)?);
-        // An unsolved variable or a skolem is the same only as itself, so
-        // only the other bounds are compared pair by pair
-        let leaves: FxHashSet<Term> = upper
-            .iter()
-            .copied()
-            .filter(|term| !matches!(term, Term::View(_)))
-            .collect();
-        let mut both = Vec::new();
-        for &lower in &lower {
-            if !matches!(lower, Term::View(_)) {
-                if leaves.contains(&lower) {
-                    both.push(lower);
-                }
-                continue;
-            }
-            for &upper in &upper {
-                if matches!(upper, Term::View(_)) && self.same(lower, upper)? {
-                    both.push(lower);
-                    break;
-                }
-            }
-        }
-        for lower in both {
-            if !self.occurs(id, lower, 0, false, &mut FxHashSet::default(), 0)? {
-                continue;
-            }
-            for (_, sources) in self
-                .bound_sources(id, true)
-                .into_iter()
-                .chain(self.bound_sources(id, false))
-            {
-                for source in sources {
-                    let state = &self.progress_mut(source).state;
-                    if matches!(
-                        state.get(),
-                        State::Issue(Issue::Residual(Residual::Inference))
-                    ) {
-                        state.set(State::Issue(Residual::Cycle.into()));
-                    }
-                }
-            }
-        }
         // A bound holding a skolem has no closed form. Only identity forces one.
         if bounds
             .lower()
@@ -3025,14 +3130,12 @@ impl<'db> Solver<'db> {
         for obligation in self.subscribers(id) {
             self.schedule(obligation);
         }
-        // Whether a variable can be assigned follows the unsolved variables its
-        // bounds hold, and their bounds in turn (see [`Self::occurs`])
-        let mut reached = FxHashSet::default();
-        let mut found = self.watchers(id);
-        while let Some(other) = found.pop() {
-            if reached.insert(other) && self.assignment(other).is_none() {
+        // Whether a variable can be assigned follows what its bounds reify to,
+        // and so the variables they hold. Not those variables' bounds in turn:
+        // a bound holding one that's still unsolved doesn't reify.
+        for other in self.watchers(id) {
+            if self.assignment(other).is_none() {
                 self.dirty(other);
-                found.extend(self.watchers(other));
             }
         }
     }
@@ -3932,8 +4035,8 @@ impl<'db> Solver<'db> {
         step: Step,
         partner: Option<Partner>,
     ) {
-        // Recursion through variables is the occurs check's, so a step through
-        // one starts unguarded
+        // Recursion through variables is the occurs check's (see
+        // [`Self::cyclic`]), so a step through one starts unguarded
         let guarded = self.tracks
             && !matches!(step, Step::BoundPropagation | Step::Assignment)
             && (self.guarded(parent) || self.guards(&step, self.relation(parent), relation));
@@ -4931,7 +5034,7 @@ impl<'db> Solver<'db> {
     /// by its terms, so the one revisited constrains the same variables and
     /// rigids, as a protocol's quantified method does between unfoldings.
     /// Recursion through variables runs along bound propagation, which is no
-    /// premise, and is the occurs check's.
+    /// premise, and is the occurs check's (see [`Self::cyclic`]).
     fn coinductive(
         &self,
         cycle: &[ObligationId],
@@ -5044,6 +5147,21 @@ impl<'db> Solver<'db> {
                 stack.push((dependency.obligation, false, Some(dependency.step)));
             }
         }
+        // A judgment that waits on a variable whose solution would refer to
+        // itself says so
+        let inference = Issue::Residual(Residual::Inference);
+        if diagnostics.iter().any(|d| d.issue == inference) {
+            let cyclic = culprits
+                .cyclic
+                .get_or_init(|| self.cyclic().unwrap_or_default());
+            for diagnostic in &mut diagnostics {
+                if diagnostic.issue == inference
+                    && diagnostic.path.last().is_some_and(|id| cyclic.contains(id))
+                {
+                    diagnostic.issue = Residual::Cycle.into();
+                }
+            }
+        }
         // Historical edges explain contradictions, but are not current proof
         // premises. A path through an assignment explains a contradiction only by
         // what the assignment was drawn from, so one is taken only where no other
@@ -5075,7 +5193,6 @@ impl<'db> Solver<'db> {
         // inference, though what keeps it unsettled may be a trial its bounds
         // reached, left ambiguous. Propagated bounds aren't premises, so that
         // reason is found the way contradictions are, and replaces the wait.
-        let inference = Issue::Residual(Residual::Inference);
         if !diagnostics.is_empty() && diagnostics.iter().all(|d| d.issue == inference) {
             let ambiguous = Issue::Residual(Residual::Ambiguous);
             let mut found = Vec::new();
@@ -5123,13 +5240,16 @@ impl<'db> Solver<'db> {
     }
 }
 
-/// The obligations that reach a contradiction, with and without assignments,
-/// and those that reach an ambiguous trial, found once for the roots judged in
-/// one state (see [`Solver::reaching`])
+/// What's found once for the roots judged in one state: the obligations that
+/// reach a contradiction, with and without assignments, and those that reach
+/// an ambiguous trial (see [`Solver::reaching`])
 #[derive(Default)]
 struct Culprits {
     contradicted: [OnceCell<FxHashSet<ObligationId>>; 2],
     ambiguous: OnceCell<FxHashSet<ObligationId>>,
+    /// Those that bound a variable whose solution would refer to itself (see
+    /// [`Solver::cyclic`])
+    cyclic: OnceCell<FxHashSet<ObligationId>>,
 }
 
 /// The path [`Solver::history`] reached an obligation by

@@ -628,6 +628,126 @@ fn direct_and_indirect_recursive_candidates_are_explicit_residuals() {
 
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_recursive_candidate_is_found_through_a_longer_cycle_of_variables() {
+    // `Array[c]` is both bounds of `a`. With `around`, `c` is the same as `a`
+    // through `b`; without, `a` is only below `c`, which `Value` could be.
+    for around in [false, true] {
+        let mut db = Database::new();
+        let r = reference(&db, 0, 0);
+        let array = nominal(&mut db, "Array", vec![binder(Variance::Invariant)], vec![]);
+        let open = apply(&db, array, &[r]);
+        db.seal();
+        let gas = Gas::default();
+        let mut s = Solver::new(&db, &gas);
+        let (a, b, c) = (s.infer(), s.infer(), s.infer());
+        let env = s.environment(s.empty_environment(), vec![c]);
+        let recursive = s.view(open, env);
+        let mut related = vec![(a, recursive), (recursive, a)];
+        match around {
+            true => related.extend([(a, b), (b, c), (c, a)]),
+            false => related.push((a, c)),
+        }
+        for (left, right) in related {
+            s.constrain(left, right, Provenance::default());
+        }
+        let outcomes = s.solve();
+        assert!(outcomes.iter().all(|o| o.status == Status::Unresolved));
+        let labeled = outcomes.iter().any(|o| has(o, Residual::Cycle.into()));
+        assert_eq!(labeled, around);
+        assert_eq!(s.unresolved().count(), 3);
+        assert!(!s.gas.is_exhausted());
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_chain_of_variables_keeps_its_bounds_between_neighbours() {
+    let mut db = Database::new();
+    let one = literal(&db, 1);
+    db.seal();
+    let work = |length: usize| {
+        let gas = Gas::default();
+        let mut s = Solver::new(&db, &gas);
+        let (one, top) = (s.closed(one), s.closed(db.top()));
+        let chain: Vec<Term> = (0..length).map(|_| s.infer()).collect();
+        for pair in chain.windows(2) {
+            s.constrain(pair[0], pair[1], Provenance::default());
+        }
+        s.constrain(one, chain[0], Provenance::default());
+        s.constrain(chain[length - 1], top, Provenance::default());
+        s.solve();
+        assert!(!s.gas.is_exhausted());
+        // Each has what's below and above the chain, and of the variables
+        // only its neighbours
+        for (index, &variable) in chain.iter().enumerate() {
+            let bounds = s.bounds(variable_id(variable));
+            let below = index.checked_sub(1).map(|index| chain[index]);
+            let above = chain.get(index + 1).copied();
+            assert_eq!(
+                bounds.lower().collect::<FxHashSet<_>>(),
+                FxHashSet::from_iter(below.into_iter().chain([one]))
+            );
+            assert_eq!(
+                bounds.upper().collect::<FxHashSet<_>>(),
+                FxHashSet::from_iter(above.into_iter().chain([top]))
+            );
+        }
+        s.gas.used()
+    };
+    assert!(work(64) < 3 * work(32));
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn bounds_meet_across_a_chain_of_variables_however_it_was_built() {
+    let mut db = Database::new();
+    let one = literal(&db, 1);
+    let two = literal(&db, 2);
+    db.seal();
+    let contradicted = |outcomes: Vec<Outcome>| {
+        let mut outcomes = outcomes.iter();
+        outcomes.any(|outcome| outcome.status == Status::Contradicted)
+    };
+    for reversed in [false, true] {
+        let gas = Gas::default();
+        let mut s = Solver::new(&db, &gas);
+        let (one, two) = (s.closed(one), s.closed(two));
+        let (a, b, c) = (s.infer(), s.infer(), s.infer());
+        let mut related = vec![(one, a), (a, b), (b, c), (c, two)];
+        if reversed {
+            related.reverse();
+        }
+        for (left, right) in related {
+            s.constrain(left, right, Provenance::default());
+        }
+        assert!(contradicted(s.solve()));
+    }
+    // The one between is solved before anything is below or above the others
+    for lower in [false, true] {
+        let gas = Gas::default();
+        let mut s = Solver::new(&db, &gas);
+        let (one, two) = (s.closed(one), s.closed(two));
+        let (a, b, c) = (s.infer(), s.infer(), s.infer());
+        for (left, right) in [(a, b), (b, c)] {
+            s.constrain(left, right, Provenance::default());
+        }
+        assert!(!contradicted(s.solve()));
+        for (left, right) in [(one, b), (b, one)] {
+            s.constrain(left, right, Provenance::default());
+        }
+        assert!(!contradicted(s.solve()));
+        let solution = s.solution(variable_id(b));
+        assert_eq!(solution.map(|ty| s.closed(ty)), Some(one));
+        match lower {
+            true => s.constrain(two, a, Provenance::default()),
+            false => s.constrain(c, two, Provenance::default()),
+        };
+        assert!(contradicted(s.solve()));
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn unsupported_upper_bounds_block_commitment_without_becoming_proofs() {
     let mut db = Database::new();
     let one = literal(&db, 1);
