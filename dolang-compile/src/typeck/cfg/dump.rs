@@ -434,10 +434,14 @@ impl Dump<'_> {
                     self.items(out, items)?;
                     write!(out, "}}")?;
                 }
-                Item::If { then, else_, .. } => {
-                    write!(out, "if {{")?;
-                    self.items(out, then)?;
-                    write!(out, "}} else {{")?;
+                Item::If { arms, else_ } => {
+                    for (index, (items, _)) in arms.iter().enumerate() {
+                        let keyword = if index == 0 { "if" } else { " else if" };
+                        write!(out, "{keyword} {{")?;
+                        self.items(out, items)?;
+                        write!(out, "}}")?;
+                    }
+                    write!(out, " else {{")?;
                     self.items(out, else_)?;
                     write!(out, "}}")?;
                 }

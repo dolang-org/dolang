@@ -276,6 +276,29 @@ pub def overloaded_tails a@Bool b@Bool <Iter[Value] >Sink[Str]
       do emit()
   nil
 
+# At most one branch of a chain without `else` passes its stage, so a stage that
+# ends the pipeline whenever it runs writes only the pipeline's output, even in a
+# nested block
+def wrap[R] block@(() -> R) -> R
+  block()
+
+pub def chain_without_else a@Bool b@Bool <Iter[Value] >Sink[Str]
+  pipeline
+    do emit()
+    if a
+      do wrap do emit()
+    else if b
+      do emit()
+  nil
+
+pub def match_without_catch_all n@Int <Iter[Value] >Sink[Str]
+  pipeline
+    do emit()
+    match n
+      0 => do wrap do emit()
+      1 => do emit()
+  nil
+
 # A stage that isn't the last fits a callee declared to write a protocol the
 # pipe's sender conforms to, and the stage after it reads what the protocol
 # takes. The script's output is dynamic here, so what's written to it is.
