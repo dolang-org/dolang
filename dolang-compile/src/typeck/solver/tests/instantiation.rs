@@ -481,6 +481,44 @@ fn closed_solvers_settle_their_own_variables() {
 
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn settling_waits_on_unsolved_lower_bounds() {
+    let mut db = Database::new();
+    db.seal();
+    // `free` variables nothing bounds, and as many above each other in a
+    // chain, each also above a function returning each free one
+    let settle = |count: usize| {
+        let gas = Gas::default();
+        let mut s = Solver::new(&db, &gas);
+        s.close();
+        let free: Vec<Term> = (0..count).map(|_| s.infer()).collect();
+        let mut below = None;
+        for _ in 0..count {
+            let state = s.infer();
+            for &variable in &free {
+                let lower = function_term(&s, &[], variable);
+                s.constrain(lower, state, Provenance::default());
+            }
+            if let Some(below) = below {
+                s.constrain(below, state, Provenance::default());
+            }
+            below = Some(state);
+        }
+        let proven = s
+            .solve()
+            .iter()
+            .all(|outcome| outcome.status == Status::Proven);
+        assert!(proven && s.unresolved().count() == 0);
+        let counts = gas.counts();
+        (counts.settles, counts.tried)
+    };
+    // The free variables have no default, and take bottom in one pass. Each
+    // of the others is tried before that, and once what it waits on is solved.
+    assert_eq!(settle(4), (5, 12));
+    assert_eq!(settle(8), (9, 24));
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn instantiation_establishes_implied_bounds() {
     let mut db = Database::new();
     let int = nominal(&mut db, "Int", vec![], vec![]);

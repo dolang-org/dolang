@@ -1050,9 +1050,9 @@ pub(crate) struct Solver<'db> {
     /// The first variable it sees: a closed solver sees only its own
     first_variable: usize,
     /// For each variable, by ID from the first it sees, whether its bounds may
-    /// have changed since solving last tried to assign it, and since a default
-    /// for it last failed (see [`Self::settle`])
-    dirty: RefCell<Vec<u8>>,
+    /// have changed since solving last tried to assign it, and whether
+    /// settling tries a default for it (see [`Self::settle`])
+    dirty: RefCell<Vec<nest::Mark>>,
     /// The variables and skolems of each term it has walked (see
     /// [`Self::own_leaves`])
     leaves: RefCell<FxHashMap<Term, Rc<[Term]>>>,
@@ -3132,10 +3132,15 @@ impl<'db> Solver<'db> {
         }
         // Whether a variable can be assigned follows what its bounds reify to,
         // and so the variables they hold. Not those variables' bounds in turn:
-        // a bound holding one that's still unsolved doesn't reify.
+        // a bound holding one that's still unsolved doesn't reify. A skolem
+        // may hide a bound from a watcher (see [`Self::seen_lower`]), and with
+        // it the variable its default waits on.
+        let mut released = None;
         for other in self.watchers(id) {
             if self.assignment(other).is_none() {
-                self.dirty(other);
+                self.dirty(other, Some(id), || {
+                    *released.get_or_insert_with(|| self.skolemic(candidate).unwrap_or(true))
+                });
             }
         }
     }
@@ -4986,11 +4991,14 @@ impl<'db> Solver<'db> {
         assigned
     }
 
-    /// Commit a choice for one variable of a skolem scope, which nothing outside
-    /// its judgment sees, or of the root scope in a closed solver: a default,
-    /// innermost scope first and in creation order, so each follows what an
-    /// earlier one forces. Without one, a variable nothing is below takes bottom,
-    /// the least choice. Whether one was committed.
+    /// Commit a choice for a variable of a skolem scope, which nothing outside
+    /// its judgment sees, or of the root scope in a closed solver: a default
+    /// for one, innermost scope first and in creation order, so each follows
+    /// what an earlier one forces. A default that fails for an unsolved
+    /// variable in the lower bounds isn't tried again until that one is solved
+    /// (see [`Self::blocker`]). Without a default, every variable of the
+    /// innermost scope that nothing is below takes bottom, the least choice:
+    /// each would whichever went first. Whether any was committed.
     fn settle(&self) -> bool {
         let mut pending: Vec<InferVarId> = self
             .variable_ids()
@@ -5010,20 +5018,62 @@ impl<'db> Solver<'db> {
             if !self.unsettled(id) {
                 continue;
             }
+            self.gas.count(|counts| counts.tried += 1);
             match self.default_term(id, false, false) {
-                Ok(_) => return true,
+                Ok(_) => {
+                    self.gas.count(|counts| counts.settles += 1);
+                    return true;
+                }
                 Err(Residual::Exhausted) => break,
-                Err(_) => self.settled(id),
+                Err(Residual::Inference) => match self.blocker(id) {
+                    Ok(blocker) => self.settled(id, blocker),
+                    Err(_) => break,
+                },
+                Err(_) => self.settled(id, None),
             }
         }
+        // Assigning one only schedules what waits on it, so none gains a bound
+        // from another before all of them are committed
+        let mut depth = None;
         for &id in &pending {
-            if self.variable(id).kind == Kind::Type && self.bounds(id).lower().next().is_none() {
-                self.state_mut(id).mark(VariableFlags::DEFAULTED);
-                self.assign(id, self.closed(self.db.bottom()));
-                return true;
+            if self.variable(id).kind != Kind::Type || self.bounds(id).lower().next().is_some() {
+                continue;
+            }
+            let own = self.extent(self.variable(id).scope).depth;
+            if *depth.get_or_insert(own) != own {
+                break;
+            }
+            self.state_mut(id).mark(VariableFlags::DEFAULTED);
+            self.assign(id, self.closed(self.db.bottom()));
+        }
+        if depth.is_some() {
+            self.gas.count(|counts| counts.settles += 1);
+        }
+        depth.is_some()
+    }
+
+    /// The first unsolved variable in the lower bounds a variable's default
+    /// reads (see [`Self::default_term`]), which fails until that one is solved
+    fn blocker(&self, id: InferVarId) -> Result<Option<InferVarId>, Residual> {
+        let remainder = self.variable(id).remainder;
+        for term in self.seen_lower(id)? {
+            // A remainder's default leaves these out
+            if remainder && matches!(self.resolve(term)?, Term::Infer(_)) {
+                continue;
+            }
+            let mut blocker = None;
+            let _ = self.solved_leaves(term, &mut |leaf| match leaf {
+                Term::Infer(leaf) => {
+                    blocker = Some(leaf);
+                    Break(())
+                }
+                _ => Continue(()),
+            })?;
+            if blocker.is_some() {
+                return Ok(blocker);
             }
         }
-        false
+        Ok(None)
     }
 
     /// Whether a cycle of premises proves its judgments coinductively: the

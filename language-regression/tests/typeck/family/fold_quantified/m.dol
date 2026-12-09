@@ -116,8 +116,6 @@ pub def unsettled xs@Array[Int]
       # LL |     for _ = xs
       #    |     ^^^
       #    |
-      #    = note: `std.Int` doesn't accept `std.Str`
-      #    = note: in `{std.Int}`
       #    = note: it may repeat, so it must also fit after itself
       - $show
     - $size

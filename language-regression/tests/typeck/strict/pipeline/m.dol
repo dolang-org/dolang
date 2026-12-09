@@ -335,3 +335,47 @@ pub def protocol_both <s.ScriptInput
       let _ = x
       #       ^: flow Unknown
   nil
+
+# Many stages that may each be absent: a stage after them reads what the first
+# writes, and the work of checking them grows with their number
+pub def optional_stages flags@Array[Bool]
+  let res = pipeline
+    do put 1
+    if flags[0]
+      - do each do |x| x
+    if flags[1]
+      - do each do |x| x
+    if flags[2]
+      - do each do |x| x
+    if flags[3]
+      - do each do |x| x
+    if flags[4]
+      - do each do |x| x
+    if flags[5]
+      - do each do |x| x
+    if flags[6]
+      - do each do |x| x
+    if flags[7]
+      - do each do |x| x
+    if flags[8]
+      - do each do |x| x
+    if flags[9]
+      - do each do |x| x
+    if flags[10]
+      - do each do |x| x
+    if flags[11]
+      - do each do |x| x
+    if flags[12]
+      - do each do |x| x
+    if flags[13]
+      - do each do |x| x
+    if flags[14]
+      - do each do |x| x
+    if flags[15]
+      - do each do |x| x
+    if flags[16]
+      - do each do |x| x
+    do collect()
+  let _ = res
+  #       ^~~: flow std.Array[std.Int]
+  nil
