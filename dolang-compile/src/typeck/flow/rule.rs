@@ -63,7 +63,8 @@ use crate::{
         },
         r#type::{
             Argument, BoundRef, Database, DeclId, Element, Function, Intrinsic, Kind, Literal,
-            Multiplicity, Rest, SchemaItem, Shown, Style, SymbolId, Type, TypeId, Variance,
+            Multiplicity, Rest, SchemaItem, Shown, Style, SymbolId, Type, TypeId, UnionMember,
+            Variance,
         },
     },
 };
@@ -168,6 +169,10 @@ struct Rule<'s, 'a, 'p> {
     blind: bool,
     /// The running `do` block's output, when its writes infer its items
     output: Option<Shared>,
+    /// Each variable standing for the output of a `do` block it's given whose
+    /// template joins other expectations, with the template's sink applied to
+    /// the block's items (see [`Rule::relate_written`])
+    opened: Vec<(Term, Term)>,
 }
 
 /// The output of a `do` block whose writes infer its items (see [`Template`]),
@@ -242,6 +247,7 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
             isolated: FxHashMap::default(),
             blind: false,
             output: None,
+            opened: Vec::new(),
         }
     }
 
@@ -332,7 +338,48 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
             .collect();
         let environment = self.solver.empty_environment();
         let environment = self.solver.environment(environment, items);
-        self.solver.view(template.body, environment)
+        if template.sink == template.body {
+            return self.solver.view(template.body, environment);
+        }
+        // Its body is a union, and what's expected of the block would have to
+        // choose a member of it. The expectations are related to the sink
+        // once they're known instead.
+        let sink = self.solver.view(template.sink, environment);
+        let output = self.solver.infer();
+        self.opened.push((output, sink));
+        output
+    }
+
+    /// Relate what's expected of each `do` block's output whose template joins
+    /// other expectations to its sink, so that what the block wrote reaches
+    /// the sink's open items. Only an expectation of the sink's class is
+    /// related: the others are closed, and the block's writes were checked
+    /// against them.
+    fn relate_written(&mut self) {
+        if self.opened.is_empty() {
+            return;
+        }
+        self.solver.quiesce();
+        for (output, sink) in std::mem::take(&mut self.opened) {
+            let Term::Infer(id) = output else {
+                unreachable!("an output is a variable")
+            };
+            let base = |term| match self.solver.resolve(term) {
+                Ok(Term::View(view)) => match *self.db.ty(view.ty) {
+                    Type::Apply { base, .. } => Some(base),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let class = base(sink);
+            let expected: Vec<Term> = (self.solver.bounds(id).lower())
+                .filter(|&expected| base(expected) == class)
+                .collect();
+            for expected in expected {
+                self.constrain(expected, sink, Provenance::default());
+            }
+        }
+        self.solver.quiesce();
     }
 
     /// A fresh variable standing for an argument held back, above what it's
@@ -1250,6 +1297,7 @@ impl<'a> Flow<'a, '_> {
                 rule.solver.quiesce();
                 self.release(&mut rule);
             }
+            rule.relate_written();
             let Rule {
                 passed,
                 mut pending,
@@ -3063,6 +3111,7 @@ impl<'a> Flow<'a, '_> {
                 self.release(&mut sub);
                 sub.solver.quiesce();
             }
+            sub.relate_written();
             // In a run that defaults, it's what its own defaults make it, as a
             // rule of its own would be. A `do` block's result that isn't known
             // yet is bottom, as a defaulting run takes it.
@@ -5063,12 +5112,24 @@ fn passed(
         let Term::Infer(id) = term else {
             continue;
         };
-        let bounds = solver.bounds(id);
-        let mut lower = bounds.lower();
-        if let (Some(sink), None) = (lower.next(), lower.next())
-            && let Some((body, kinds)) = solver.sink_template(sink)
-        {
-            concluded.open.push((var, Template { body, kinds }));
+        // Sinks with open items that share a template, and otherwise closed
+        // expectations
+        let (mut sinks, mut closed) = (Vec::new(), Vec::new());
+        let mut open = true;
+        for lower in solver.bounds(id).lower() {
+            match (solver.sink_template(lower), solver.reify(lower)) {
+                (Some(sink), _) => sinks.push(sink),
+                (None, Ok(ty)) => closed.push(ty),
+                (None, Err(_)) => open = false,
+            }
+        }
+        sinks.dedup();
+        if let (true, Some((sink, kinds)), None) = (open, sinks.pop(), sinks.pop()) {
+            closed.sort_unstable();
+            closed.dedup();
+            let members = closed.into_iter().chain([sink]).map(UnionMember::Type);
+            let body = db.intern(Type::Union(members.collect()));
+            concluded.open.push((var, Template { body, sink, kinds }));
         }
     }
     let Some(output) = output else {

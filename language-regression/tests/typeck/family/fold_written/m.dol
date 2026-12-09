@@ -1,0 +1,107 @@
+# A `do` block folded over a family that includes itself may be expected to
+# write to several outputs, as a stage that may be the last writes to both the
+# pipe after it and the end. Its writes still infer the pipe's items, and each
+# has to fit the end as well.
+
+@check strict
+
+import strand:
+  - collect
+  - each
+
+pub @match Stages[I, O, R]
+  | - ((<I, >O) -> R)
+  | @[M]
+    - ((<I, >strand.PipeSender[M]) -> nil)
+    ...Stages[strand.PipeReceiver[M], O, R]
+
+pub def pipe[I, O, R] *_stages@Stages[I, O, R] <I >O -> R
+  (nil !@ R)
+
+def gen >Sink[Str]
+  put "x"
+
+def ws <Iter[Str] >Sink[Str]
+  put "x"
+
+# The stage after one that may be the last reads what it wrote
+pub def written e@Bool <Iter[Value] >Sink[Value]
+  pipe
+    do put 1
+    if e
+      do for x
+        let _ = x
+        #       ^: flow std.Int
+  nil
+
+# What a callee writes is what the pipe holds
+pub def called e@Bool <Iter[Value] >Sink[Value]
+  pipe
+    do gen()
+    if e
+      do ws()
+  nil
+
+# A write has to fit the end as well as the pipe
+pub def misfit e@Bool >Sink[Str]
+  pipe
+    do put 1
+    # error: expected `std.Str`, found `1`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |     do put 1
+    #    |            ^
+    if e
+      do nil
+  nil
+
+# Each of several optional stages at the end may be the last
+pub def two_tails a@Bool b@Bool >Sink[Int]
+  pipe
+    do put 1
+    if a
+      - do each do |x| (x + 1)
+    if b
+      do for x
+        let _ = x
+        #       ^: flow std.Int
+        put $x
+  nil
+
+# A stage that may be the last gives the result, after another that may be
+pub def tail_results a@Bool b@Bool >Sink[Int]
+  let res = pipe
+    do put 1
+    if a
+      - do each do |x| (x + 1)
+    if b
+      - do collect()
+  let _ = res
+  #       ^~~: flow nil | std.Array[std.Int]
+  nil
+
+# A repeated stage reads what it writes as well as what's written before it
+pub def repeated n@Int >Sink[Int | Str]
+  pipe
+    do put 1
+    for _ = 0..n
+      do for x
+        let _ = x
+        #       ^: flow std.Int | std.Str
+        put "$x"
+  nil
+
+# Stages whose callee is overloaded by what it writes
+@def emit <Iter[Value] >Sink[Str]
+@def emit chunk@Bool <Iter[Value] >Sink[Bin]
+def emit _chunk@Bool = false
+  nil
+
+pub def overloaded_tails a@Bool b@Bool <Iter[Value] >Sink[Str]
+  pipe
+    do emit()
+    if a
+      do emit()
+    if b
+      do emit()
+  nil

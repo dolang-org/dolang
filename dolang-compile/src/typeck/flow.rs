@@ -560,10 +560,14 @@ struct Accumulator {
 /// What a `do` block's output is when the call it's passed to leaves the item
 /// types of the sink it gives open, for the block's writes to infer them: the
 /// sink, with a reference at depth 0 to slot `i` for the `i`th open item, and
-/// each slot's kind
+/// each slot's kind. A call may expect other outputs of the block as well, each
+/// closed, as a pipeline's stage that may be last is given both a pipe and the
+/// pipeline's own output. Its body is then the union of those and the sink, so
+/// a write has to fit each, and `sink` is the sink alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Template {
     pub(super) body: TypeId,
+    pub(super) sink: TypeId,
     pub(super) kinds: Vec<Kind>,
 }
 
