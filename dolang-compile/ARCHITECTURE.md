@@ -517,10 +517,13 @@ by identity: every lower bound must be the same term, holding no unsolved
 variable. A bound the same as it forces it; otherwise it is a default. Skolems
 are never joined or probed. A scope's variables are invisible outside its
 judgment, so the solver settles them itself: at quiescence, it defaults one at a
-time, innermost scope first and in creation order, and solves again. A variable
-nothing is below takes bottom. Variables of the root scope are left to the
-caller, unless the solver is closed: a judgment between declarations' types,
-whose variables no caller sees, settles them last in the same way.
+time, innermost scope first and in creation order, and solves again. A default
+that fails for an unsolved variable in the lower bounds isn't tried again until
+that variable is solved. Without a default, the variables nothing is below take
+bottom, all those of the innermost scope at once. Variables of the root scope
+are left to the caller, unless the solver is closed: a judgment between
+declarations' types, whose variables no caller sees, settles them last in the
+same way.
 
 The supported higher-rank fragment is a prenex quantifier on either side of any
 obligation, including quantifiers reached through function parameters and

@@ -37,22 +37,25 @@ pub(crate) struct Gas {
 }
 
 /// What the work charged to a budget did: the budgets of parts taken over (see
-/// [`Gas::extend`]), the trials made and the variables assigned, with how many
-/// of those by a default
+/// [`Gas::extend`]), the trials made, the variables assigned, with how many
+/// of those by a default, and what settling took (see [`Solver::settle`]): the
+/// passes that committed a choice and the defaults tried
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Counts {
     pub(crate) parts: usize,
     pub(crate) trials: usize,
     pub(crate) assigned: usize,
     pub(crate) defaulted: usize,
+    pub(crate) settles: usize,
+    pub(crate) tried: usize,
 }
 
 impl fmt::Display for Counts {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} taken over, {} trials, {} assigned ({} by default)",
-            self.parts, self.trials, self.assigned, self.defaulted
+            "{} taken over, {} trials, {} assigned ({} by default), {} settles ({} tried)",
+            self.parts, self.trials, self.assigned, self.defaulted, self.settles, self.tried
         )
     }
 }
@@ -120,6 +123,8 @@ impl Gas {
             counts.trials += theirs.trials;
             counts.assigned += theirs.assigned;
             counts.defaulted += theirs.defaulted;
+            counts.settles += theirs.settles;
+            counts.tried += theirs.tried;
         });
     }
 
@@ -130,7 +135,7 @@ impl Gas {
         self.counts.set(counts);
     }
 
-    #[cfg(feature = "debug")]
+    #[cfg(any(test, feature = "debug"))]
     pub(crate) fn counts(&self) -> Counts {
         self.counts.get()
     }
@@ -393,10 +398,33 @@ impl<'db> Solver<'db> {
     }
 }
 
-/// A variable's mark for the assignment pass (see [`Solver::clean`])
-const ASSIGN: u8 = 1;
-/// A variable's mark for settling (see [`Solver::unsettled`])
-const SETTLE: u8 = 2;
+/// What a variable's bounds have done since solving last looked at them
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Mark {
+    /// Whether they may have changed since the assignment pass last tried the
+    /// variable (see [`Solver::clean`])
+    assign: bool,
+    settle: Settle,
+}
+
+impl Mark {
+    const NEW: Self = Self {
+        assign: false,
+        settle: Settle::Due,
+    };
+}
+
+/// Whether settling tries a default for a variable (see [`Solver::settle`])
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Settle {
+    /// It hasn't been tried as its bounds are
+    Due,
+    /// None was found as its bounds are
+    Failed,
+    /// None is found until this variable, which its lower bounds hold, is
+    /// solved
+    Waiting(InferVarId),
+}
 
 /// The tables, as the solver sees them through the layers of the solvers it's
 /// nested in. Each layer records what its solver adds: entries it creates,
@@ -435,7 +463,7 @@ impl<'db> Solver<'db> {
         let id = InferVarId::new(self.variable_count());
         self.variables.push(variable);
         self.layers.push(VariableLayer::default());
-        self.dirty.borrow_mut().push(SETTLE);
+        self.dirty.borrow_mut().push(Mark::NEW);
         id
     }
 
@@ -484,28 +512,50 @@ impl<'db> Solver<'db> {
         &self.layer_mut(id).state
     }
 
-    /// Mark a variable's bounds as possibly changed
-    pub(super) fn dirty(&self, id: InferVarId) {
-        self.dirty.borrow_mut()[id.index() - self.first_variable] = ASSIGN | SETTLE;
+    /// Mark a variable's bounds as changed: by a new bound, or with `solved`,
+    /// by the assignment of that variable, which they hold. A default that
+    /// waits on a variable (see [`Self::settled`]) keeps waiting unless that
+    /// one was solved, or `released` says otherwise.
+    pub(super) fn dirty(
+        &self,
+        id: InferVarId,
+        solved: Option<InferVarId>,
+        released: impl FnOnce() -> bool,
+    ) {
+        let index = id.index() - self.first_variable;
+        let waiting = matches!(
+            self.dirty.borrow()[index].settle,
+            Settle::Waiting(blocker) if solved != Some(blocker)
+        );
+        let due = !waiting || released();
+        let mark = &mut self.dirty.borrow_mut()[index];
+        mark.assign = true;
+        if due {
+            mark.settle = Settle::Due;
+        }
     }
 
     /// Clear a variable's mark for assignment, returning whether it was marked
     pub(super) fn clean(&self, id: InferVarId) -> bool {
         let mark = &mut self.dirty.borrow_mut()[id.index() - self.first_variable];
-        let marked = *mark & ASSIGN != 0;
-        *mark &= !ASSIGN;
-        marked
+        std::mem::take(&mut mark.assign)
     }
 
-    /// Whether a variable's bounds may have changed since a default for it
-    /// last failed (see [`Self::settled`])
+    /// Whether a default for a variable may now be found: its bounds may have
+    /// changed since one last failed, and it doesn't wait on a variable that's
+    /// still unsolved (see [`Self::settled`])
     pub(super) fn unsettled(&self, id: InferVarId) -> bool {
-        self.dirty.borrow()[id.index() - self.first_variable] & SETTLE != 0
+        self.dirty.borrow()[id.index() - self.first_variable].settle == Settle::Due
     }
 
-    /// Record that no default was found for a variable as its bounds are
-    pub(super) fn settled(&self, id: InferVarId) {
-        self.dirty.borrow_mut()[id.index() - self.first_variable] &= !SETTLE;
+    /// Record that no default was found for a variable as its bounds are. With
+    /// a `blocker`, an unsolved variable its lower bounds hold, none is found
+    /// until that one is solved, whatever else its bounds gain.
+    pub(super) fn settled(&self, id: InferVarId, blocker: Option<InferVarId>) {
+        self.dirty.borrow_mut()[id.index() - self.first_variable].settle = match blocker {
+            Some(blocker) => Settle::Waiting(blocker),
+            None => Settle::Failed,
+        };
     }
 
     pub(crate) fn bounds(&self, id: InferVarId) -> Bounds {
@@ -1068,7 +1118,7 @@ pub(crate) struct Delta {
     variables: MonoVec<Variable>,
     layers: MonoVec<VariableLayer>,
     overlays: MonoHashMap<usize, VariableLayer, FxBuildHasher>,
-    dirty: Vec<u8>,
+    dirty: Vec<Mark>,
     instantiations: FxHashMap<ObligationId, EnvironmentId>,
     skolemizations: FxHashMap<ObligationId, EnvironmentId>,
     inversions: FxHashMap<(ObligationId, Rest), Inversion>,

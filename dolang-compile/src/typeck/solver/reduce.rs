@@ -1263,7 +1263,7 @@ impl Solver<'_> {
             }
             Continue(())
         })?;
-        self.dirty(id);
+        self.dirty(id, None, || false);
         self.generation.set(self.generation.get() + 1);
         let edge = matches!(self.resolve(term)?, Term::Infer(_));
         for (other, other_sources) in self.bound_sources(id, !lower) {
