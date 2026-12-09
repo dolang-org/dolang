@@ -596,6 +596,32 @@ case of a schema family that requires a key the schema lacks, or whose item
 telling it from the family's other cases is literals and the schema's is
 another (`Solver::admits_case`).
 
+A schema family's application included in an expected schema stays whole
+(`Opacity::Rest`), as a parameter list's rest does: it takes the items left
+over in its lanes, which are related to it as a schema of their own. A family
+that includes itself is matched this way item by item. Each case's own items
+take the leading ones, which solve its binders, and what is left is related to
+the family as the case applies it. Where each of the schema's items is required
+and positional, their count chooses the case without a trial if it leaves only
+one (`Solver::counted_case`): a trial of a case that includes the family would
+match everything after its items on its fork. Such a family is below a schema
+of repeated items if each case's own items are (`Solver::own_items`).
+
+A schema with optional or repeated items has to fit however they turn out, so
+such an item is summarized rather than expanded (`Solver::fold_quantified`).
+The fold's state is the family applied to a fresh variable for each binder the
+recursive case replaces (`Solver::threaded`); the others stay as given. The
+state after an item is below the family as it stood before it, which is the
+item absent, and the item followed by the state fits what stood before an
+optional item, or the state itself for a repeated one. A schema that ends in an
+application of the family takes the recursive case, whose own inclusion the
+application is then related to (`Step::Follows`), so the family's variance
+turns these into bounds on the variables and the solver finds the join. An item
+that may be last, since each after it may be absent, is also related alone,
+which its count sends to the case that ends the schema. Only a family of one
+single-item case and one single-item recursive case is folded this way, and
+only with contravariant state.
+
 An alternative whose judgment has closed since the judgment got its alternatives
 is probed instead of tried, where trials are strict, nothing is expected of the
 rule's result, and it isn't an overload's. It has nothing to infer, so a probe

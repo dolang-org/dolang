@@ -1,0 +1,130 @@
+# A pipeline's stages as a family written in a module: each stage reads what
+# the one before it writes, and an overload for each way of giving the ends
+# takes the first stage's input and the last stage's output from them.
+
+@check strict
+
+import strand:
+  - collect
+  - each
+  - stream
+
+pub @match Stages[I, O, R]
+  | ((<I, >O) -> R)
+  | @[M]
+    ((<I, >strand.PipeSender[M]) -> nil)
+    ...Stages[strand.PipeReceiver[M], O, R]
+
+@def pipe[In, Out, R] *stages@Stages[In, Out, R] <In >Out -> R
+@def pipe[T, Out, R]
+  :input @ BaseIterable[T]
+  *stages @ Stages[BaseIter[T], Out, R]
+  > Out
+do -> R
+@def pipe[In, U, R]
+  :output @ Sinkable[U]
+  *stages @ Stages[In, BaseSink[U], R]
+  < In
+do -> R
+@def pipe[T, U, R]
+  :input @ BaseIterable[T]
+  :output @ Sinkable[U]
+  *stages @ Stages[BaseIter[T], BaseSink[U], R]
+do -> R
+pub def pipe ...args @ Value -> Value
+  (args !@ std.Unknown)
+
+def strs <Iter[Str] -> Int
+  0
+
+pub def ends buf@StrBuf
+  let res = pipe input: [1, 2] output: $buf
+    do for x => put "$x"
+    do for x
+      let _ = x
+      #       ^: flow std.Str
+      put $x
+  let _ = res
+  #       ^~~: flow nil
+  nil
+
+# A stage that may be the last writes both the pipe and what `:output` takes
+pub def optional_output flag@Bool
+  let out = ([] @ Array[Int])
+  pipe output: $out
+    do put 1
+    if flag
+      do for x
+        let _ = x
+        #       ^: flow std.Int
+        put (x + 1)
+  nil
+
+pub def optional_misfit flag@Bool
+  let out = ([] @ Array[Int])
+  pipe output: $out (do put "a")
+    # error: `std.Array[std.Int]` does not fit this parameter
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   pipe output: $out (do put "a")
+    #    |                 ^^^     ------- written here
+    #    |
+    #    = note: `std.Int` doesn't accept `std.Str`
+    if flag
+      - do collect()
+  # error: no overload of `strand.collect` accepts these arguments
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |       - do collect()
+  #    |            ^^^^^^^^^
+  #    |
+  #    = note: `@[I] (<std.BaseIter[I]) -> std.Array[I]`: this call does not fit `@[I] (<std.BaseIter[I]) -> std.Array[I]`
+  #    = note: `@[I, S @ std.Sinkable[I]] (S, <std.BaseIter[I]) -> S`: this call does not fit `@[I, S @ std.Sinkable[I]] (S, <std.BaseIter[I]) -> S`; this call is missing an argument
+  nil
+
+# The last stage writes the output of the block the call is in, which that
+# block's writes infer
+pub def streamed()
+  let st = stream do pipe (do put 1) (do each do |x @ Int| (x + 1))
+  let _ = st
+  #       ^~: flow strand.Stream[nil, std.Int, Value]
+  nil
+
+# A named stage says what the pipe before it holds, and the writes to it are
+# checked
+pub def named_reader()
+  let res = pipe (do put "a") $strs
+  let _ = res
+  #       ^~~: flow std.Int
+  nil
+
+pub def named_misfit()
+  pipe (do put 1) $strs
+  # error: expected `std.Str`, found `1`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   pipe (do put 1) $strs
+  #    |                ^
+  nil
+
+# A call that a defaulting round is the first to solve still takes what its
+# stages write
+pub def defaulted[R] block @ (() -> R) -> R
+  let input = strand.input()
+  let output = strand.output()
+  pipe
+    do put 1
+    do
+      let x = strand.next()
+      let _ = x
+      #       ^: flow Value
+      strand.with_io :input :output do block()
+
+pub def empty()
+  pipe()
+  # error: this call is missing an argument
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   pipe()
+  #    |   ^^^^^^
+  nil

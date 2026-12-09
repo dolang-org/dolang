@@ -3590,9 +3590,13 @@ let failures = pipeline input: [\"disk full\"]
         harness.open(uri.clone(), text, 1).await;
         harness.next_publish().await;
 
-        // The space of the call: the stub's only overload
+        // The space of the call: the overload that takes `:input`
         let hover = hover_text(&mut harness, uri, 2, 23).await.unwrap();
-        assert!(hover.contains("# overload 1"), "{hover}");
+        assert!(
+            hover.contains("input: std.BaseIterable[std.Str]"),
+            "{hover}"
+        );
+        assert!(hover.contains("# overload 2"), "{hover}");
     }
 
     #[tokio::test(flavor = "current_thread")]

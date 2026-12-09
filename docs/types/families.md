@@ -126,6 +126,63 @@ way, nor do a class's type arguments: an empty array is an `Array[Int]` and an
 A case that no schema fits, such as one requiring an item of type `Never`, is
 also an error.
 
+## Including the Family
+
+A case may include its own family as its last item. A schema fits the case if
+its leading items fit the items before the inclusion and the rest of it fits
+the family again, so the family describes a sequence of any length:
+
+```
+@match Chain[I, R]
+  | - ((I) -> R)
+  | @[M]
+    - ((I) -> M)
+    ...Chain[M, R]
+```
+
+A list of functions fits `Chain[I, R]` if each takes what the one before it
+returns: the first takes `I` and the last returns `R`. A function can take such
+a list as its rest:
+
+```
+def chain[I, R] x@I *fs@Chain[I, R] -> R
+  ...
+
+let n = chain 1 (do |x| x + 1) (do |x| "$x") (do |s| s.len)
+```
+
+Here `n` is `Int`. Each block's parameter gets its type from the function
+before it, so the second `x` is `Int` and `s` is `Str`.
+
+An item of the list may be optional or repeated, as an `if` or `for` among
+vertical arguments gives. The list must then fit with the item absent as well
+as present, so the function after it takes what either gives:
+
+```
+let m = chain 1
+  - do |x| (x + 1)
+  if verbose
+    - do |x| "$x"
+  - do |v| [v]
+```
+
+Here `v` is `Int | Str`. A repeated function also follows itself, so it must
+take what it returns. A list that may have no items fits no case of `Chain`.
+
+Optional and repeated items are checked only against a family of `Chain`'s
+form: one case of a single item, and one of a single item followed by the
+inclusion. A binder that case replaces, as it does `I` with `M`, must be
+contravariant, as a parameter's type is.
+
+The cases of such a family have only positional items, and the inclusion is
+written in the case itself, after its other items. Two cases must still
+[differ](./families.md#telling-cases-apart) whichever case the inclusion stands
+for, and the arguments it is given don't count. `Chain`'s cases differ in
+length: one item, and two or more.
+
+A family needs a case that doesn't include it. Without one no schema fits, as
+each would go on without end, and every case is an error.
+
 ## Family Applications
 
 Fitting a case is the only way to produce a family application. The checker

@@ -455,6 +455,13 @@ pub(crate) enum Step {
     /// The items a rest takes at a call, as the values it holds, with the index
     /// of each one's argument
     Rest(alias::Box<[usize]>),
+    /// An item that may repeat and what follows it, below a schema family as
+    /// it stands before the item, with the index of each one's argument as
+    /// for [`Step::Rest`]
+    Repeat(alias::Box<[usize]>),
+    /// A schema family's application that ends a schema, below the application
+    /// a case of the family goes on as after its items
+    Follows,
     /// An item an `AssignItem`'s key selects, by its index among them
     Selected(usize),
     /// A quantified type's body under fresh variables for its binders
@@ -521,6 +528,7 @@ impl Step {
                 | Step::Arguments
                 | Step::Item(_)
                 | Step::Rest(_)
+                | Step::Repeat(_)
                 | Step::Selected(_)
                 | Step::BoundPropagation
                 | Step::Assignment
@@ -1926,11 +1934,16 @@ impl<'db> Solver<'db> {
 
     /// What a term is with its unsolved variables left open, when it's an
     /// application whose arguments are closed or unsolved variables, each of
-    /// those in a contravariant parameter, as a sink's item is, and bounded
-    /// above by nothing but its binder's bound: the application with a
-    /// reference at depth 0 to slot `i` for the `i`th distinct variable, and
-    /// each slot's kind. `None` if it isn't, or no variable is open.
-    pub(crate) fn sink_template(&self, term: Term) -> Option<(TypeId, Vec<Kind>)> {
+    /// those in a contravariant parameter, as a sink's item is, and, unless
+    /// `bounded`, bounded above by nothing but its binder's bound: the
+    /// application with a reference at depth 0 to slot `i` for the `i`th
+    /// distinct variable, each slot's kind, and the variables. `None` if it
+    /// isn't, or no variable is open.
+    pub(crate) fn sink_template(
+        &self,
+        term: Term,
+        bounded: bool,
+    ) -> Option<(TypeId, Vec<Kind>, Vec<InferVarId>)> {
         let Ok(Term::View(view)) = self.resolve(term) else {
             return None;
         };
@@ -1965,10 +1978,9 @@ impl<'db> Solver<'db> {
                             }
                             // What's expected of it says what it is, so
                             // nothing is left for writes to infer
-                            if self
-                                .bounds(id)
-                                .upper()
-                                .any(|upper| !self.bound_only(id, upper))
+                            if !bounded
+                                && (self.bounds(id).upper())
+                                    .any(|upper| !self.bound_only(id, upper))
                             {
                                 return None;
                             }
@@ -2006,7 +2018,14 @@ impl<'db> Solver<'db> {
             args: templated.into(),
             kind,
         });
-        Some((body, kinds))
+        Some((body, kinds, open))
+    }
+
+    /// Whether a variable's binder default is bottom, as a family's case gives
+    /// a binder nothing constrains
+    pub(crate) fn least_fallback(&self, id: InferVarId) -> bool {
+        self.fallback(id)
+            .is_some_and(|default| self.reify(default) == Ok(self.db.bottom()))
     }
 
     /// Rebuild a closed canonical type, retaining references owned by local binders.
@@ -3188,8 +3207,7 @@ impl<'db> Solver<'db> {
     }
 
     /// Whether nothing gives a variable a lower bound: below it are only
-    /// unsolved variables, through any number of them, as each pipe of a
-    /// pipeline's optional stages is below the next. Only its own default
+    /// unsolved variables, through any number of them. Only its own default
     /// could bound those in turn. A variable below itself isn't one.
     pub(crate) fn ungrounded(&self, id: InferVarId) -> bool {
         let mut seen = FxHashSet::default();
@@ -3742,7 +3760,7 @@ impl<'db> Solver<'db> {
         // relate parameter lists. Bounds settle with the actual side filling
         // freely, the stricter reading.
         let fill = match (&step, self.relation(parent)) {
-            (Step::Argument { .. } | Step::Rest(_), _) => Fill::Contents,
+            (Step::Argument { .. } | Step::Rest(_) | Step::Repeat(_), _) => Fill::Contents,
             (Step::Parameters, _) => Fill::Parameters,
             (Step::Arguments | Step::BoundPropagation | Step::Assignment, _) => Fill::Arguments,
             (_, Relation::Subtype { fill, .. } | Relation::Case { fill, .. }) => fill,
@@ -5208,7 +5226,7 @@ impl Solver<'_> {
                 // A rest's items are the arguments it takes
                 (
                     Some(Dependency {
-                        step: Step::Rest(items),
+                        step: Step::Rest(items) | Step::Repeat(items),
                         ..
                     }),
                     Some(Origin {
@@ -5311,7 +5329,7 @@ pub(crate) use member::{FoundKind, Lookup, Signatures};
 pub(crate) use narrow::Target as NarrowTarget;
 pub(crate) use nest::{Gas, Verdicts};
 use nest::{Nesting, Parent, Revisit};
-pub(crate) use overlap::Hint;
+pub(crate) use overlap::{Hint, Unadmitted, Vacancy};
 use projection::{Approximation, Evaluation};
 pub(crate) use unpack::{Bound, PatternShape, Presence, Reason, Unpacked};
 

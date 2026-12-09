@@ -42,7 +42,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::{
     Ambient, At, Detail, Flow, Role, Seen, State, Template,
     member::CallTarget,
-    pipeline::{PipeRoles, pipeline_signature},
     problem::{Misfit, Problem},
     state::Group,
 };
@@ -63,7 +62,8 @@ use crate::{
         },
         r#type::{
             Argument, BoundRef, Database, DeclId, Element, Function, Intrinsic, Kind, Literal,
-            Multiplicity, Rest, SchemaItem, Shown, Style, SymbolId, Type, TypeId, Variance,
+            Multiplicity, Rest, SchemaItem, Shown, Style, SymbolId, Type, TypeId, UnionMember,
+            Variance,
         },
     },
 };
@@ -168,6 +168,10 @@ struct Rule<'s, 'a, 'p> {
     blind: bool,
     /// The running `do` block's output, when its writes infer its items
     output: Option<Shared>,
+    /// Each variable standing for the output of a `do` block it's given whose
+    /// template joins several expectations, with each of the template's sinks
+    /// applied to the block's items (see [`Rule::relate_written`])
+    opened: Vec<(Term, Vec<Term>)>,
 }
 
 /// The output of a `do` block whose writes infer its items (see [`Template`]),
@@ -189,7 +193,7 @@ enum Pending {
     Value(Term, Span),
     /// A call's callee, by its constraint's obligation, with the overload a
     /// callee standing for one is of
-    Callee(ObligationId, Span, Option<usize>),
+    Callee(ObligationId, Span),
 }
 
 impl Pending {
@@ -202,9 +206,8 @@ impl Pending {
     ) -> Option<(Span, Role, Seen)> {
         match self {
             Pending::Value(term, span) => Some((span, Role::Value, Seen::ty(reify(term)?))),
-            Pending::Callee(obligation, span, stands_for) => {
+            Pending::Callee(obligation, span) => {
                 let (callee, overload) = solver.called(obligation)?;
-                let overload = overload.or(stands_for);
                 let mut seen = Seen::ty(reify(callee)?);
                 if let Some(index) = overload {
                     let index = u32::try_from(index).expect("an overload's index fits");
@@ -242,6 +245,7 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
             isolated: FxHashMap::default(),
             blind: false,
             output: None,
+            opened: Vec::new(),
         }
     }
 
@@ -332,7 +336,65 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
             .collect();
         let environment = self.solver.empty_environment();
         let environment = self.solver.environment(environment, items);
-        self.solver.view(template.body, environment)
+        let sinks: Vec<TypeId> = match self.db.ty(template.sink) {
+            Type::Union(members) => members
+                .iter()
+                .map(|member| match *member {
+                    UnionMember::Type(ty) => ty,
+                    _ => unreachable!("a template's sinks are types"),
+                })
+                .collect(),
+            _ if template.sink == template.body => {
+                return self.solver.view(template.body, environment);
+            }
+            _ => vec![template.sink],
+        };
+        // Its body is a union, and what's expected of the block would have to
+        // choose a member of it. The expectations are related to its sinks
+        // once they're known instead.
+        let sinks = sinks
+            .into_iter()
+            .map(|sink| self.solver.view(sink, environment))
+            .collect();
+        let output = self.solver.infer();
+        self.opened.push((output, sinks));
+        output
+    }
+
+    /// Relate what's expected of each `do` block's output whose template joins
+    /// several expectations to its sinks, so that what the block wrote
+    /// reaches each sink's items. Only an expectation of a sink's class is
+    /// related to it: the others are closed, and the block's writes were
+    /// checked against them.
+    fn relate_written(&mut self) {
+        if self.opened.is_empty() {
+            return;
+        }
+        self.solver.quiesce();
+        for (output, sinks) in std::mem::take(&mut self.opened) {
+            let Term::Infer(id) = output else {
+                unreachable!("an output is a variable")
+            };
+            let base = |term| match self.solver.resolve(term) {
+                Ok(Term::View(view)) => match *self.db.ty(view.ty) {
+                    Type::Apply { base, .. } => Some(base),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let lower: Vec<Term> = self.solver.bounds(id).lower().collect();
+            let related: Vec<(Term, Term)> = sinks
+                .iter()
+                .flat_map(|&sink| {
+                    let expected = lower.iter().filter(move |&&term| base(term) == base(sink));
+                    expected.map(move |&expected| (expected, sink))
+                })
+                .collect();
+            for (expected, sink) in related {
+                self.constrain(expected, sink, Provenance::default());
+            }
+        }
+        self.solver.quiesce();
     }
 
     /// A fresh variable standing for an argument held back, above what it's
@@ -1250,6 +1312,7 @@ impl<'a> Flow<'a, '_> {
                 rule.solver.quiesce();
                 self.release(&mut rule);
             }
+            rule.relate_written();
             let Rule {
                 passed,
                 mut pending,
@@ -1304,6 +1367,41 @@ impl<'a> Flow<'a, '_> {
                 for &(_, term) in &pending {
                     let bottom = solver.closed(self.db.bottom());
                     solver.constrain(bottom, term, Provenance::default());
+                }
+                // A sink a block is passed whose items nothing is below
+                // wasn't inferred from the block's writes, which are checked
+                // against it. Its items are the most that's expected of them,
+                // so that the writes fit: their upper bounds, or without any
+                // what an unconstrained binder is. Only an item whose binder
+                // defaults to bottom needs it, as a family's case's does:
+                // that default would otherwise be taken, and fit no write.
+                solver.quiesce();
+                let sinks: Vec<InferVarId> = passed
+                    .iter()
+                    .filter_map(|&(_, term)| match term {
+                        Term::Infer(id) => Some(id),
+                        _ => None,
+                    })
+                    .flat_map(|id| solver.bounds(id).lower().collect::<Vec<_>>())
+                    .filter_map(|lower| solver.sink_template(lower, true))
+                    .flat_map(|(_, _, items)| items)
+                    .collect();
+                for id in sinks {
+                    if !solver.ungrounded(id)
+                        || !solver.least_fallback(id)
+                        || solver.default_upper(id).is_ok()
+                        || solver.bounds(id).upper().next().is_some()
+                    {
+                        continue;
+                    }
+                    let kind = solver.variable_kind(id);
+                    let most = match solver.settings().sound_bodies() {
+                        true if kind == Kind::Type => self.db.top(),
+                        true => continue,
+                        false => self.db.unknown_of(kind),
+                    };
+                    let most = solver.closed(most);
+                    solver.constrain(most, Term::Infer(id), Provenance::default());
                 }
                 // An item nothing writes is bottom. Until then, one that's
                 // left open may be what a block passed on writes, as the
@@ -1647,15 +1745,15 @@ impl<'a> Flow<'a, '_> {
                                     (cause.contradiction, &cause.path[..])
                                 {
                                     let overloaded = root(outcome);
-                                    let notes = self.rejections(solver, span, overloaded);
-                                    merge(
-                                        &mut problems,
-                                        Problem::NoOverload {
+                                    let problem = match self.unstaffed(solver, span, overloaded) {
+                                        true => Problem::MissingArgument(span),
+                                        false => Problem::NoOverload {
                                             span,
                                             callee: callee.clone(),
-                                            notes,
+                                            notes: self.rejections(solver, span, overloaded),
                                         },
-                                    );
+                                    };
+                                    merge(&mut problems, problem);
                                     continue;
                                 }
                                 let problem = self.call_problem(
@@ -1749,6 +1847,26 @@ impl<'a> Flow<'a, '_> {
     /// Why each overload of an overloaded callee was rejected by a call: the
     /// overload, and what its trial's contradictions say, as they would of a
     /// call of it alone
+    /// Whether each overload of a call none accepts is rejected only for an
+    /// argument that isn't passed, which is then all there is to say
+    fn unstaffed(&self, solver: &Solver<'_>, span: Span, overloaded: ObligationId) -> bool {
+        let rejections = solver.rejections(overloaded);
+        !rejections.is_empty()
+            && rejections.iter().all(|rejection| {
+                !rejection.contradictions.is_empty()
+                    && rejection.contradictions.iter().all(|cause| {
+                        let problem = self.call_problem(
+                            solver,
+                            span,
+                            &cause.path,
+                            cause.contradiction,
+                            &None,
+                        );
+                        matches!(problem, Problem::MissingArgument(_))
+                    })
+            })
+    }
+
     fn rejections(&self, solver: &Solver<'_>, span: Span, overloaded: ObligationId) -> Vec<String> {
         let mut notes = Vec::new();
         for rejection in solver.rejections(overloaded).iter() {
@@ -2000,11 +2118,20 @@ impl<'a> Flow<'a, '_> {
             Contradiction::Unextendable => return Problem::Unextendable(span),
             _ => {}
         }
+        let origins = found_origins(path);
+        // Several arguments, or none, are what a rest takes: where they fit no
+        // case of its schema family, the cases say why
+        let causes = match contradiction {
+            Contradiction::NoCase(_) => self
+                .cause(solver, path, path.len() - 1, contradiction)
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
         let fallback = Problem::Call {
             span,
             callee: callee.clone().unwrap_or_else(|| "?".to_owned()),
+            causes,
         };
-        let origins = found_origins(path);
         let argument = call_argument(&origins);
         let Some((mut root, arg)) = argument else {
             return match (contradiction, origins.last()) {
@@ -2015,6 +2142,19 @@ impl<'a> Flow<'a, '_> {
                 }
                 (Contradiction::Missing(_), Some(Some(origin)))
                     if matches!(origin.kind, OriginKind::Arguments(_)) =>
+                {
+                    Problem::MissingArgument(span)
+                }
+                // Arguments that may all be absent fit no case of a family,
+                // and no case is rejected for what's passed: each takes an
+                // argument that's always passed
+                (Contradiction::NoCase(family), _)
+                    if let Some(node) = path.last()
+                        && solver.case_rejections(node.obligation, family).is_empty()
+                        && let Some((Some(found), _)) = node.sides
+                        && let Type::Schema(items) = self.db.ty(found)
+                        && (items.iter())
+                            .all(|item| item.multiplicity != Multiplicity::Required) =>
                 {
                     Problem::MissingArgument(span)
                 }
@@ -2235,6 +2375,11 @@ impl<'a> Flow<'a, '_> {
             notes.push(format!("in `{around}`"));
             last = Some(around);
         }
+        // An item that may repeat is related once, after itself as well as
+        // after what precedes it
+        if (0..end).any(|index| matches!(step(index), Some(Derivation::Repeat(_)))) {
+            notes.push("it may repeat, so it must also fit after itself".to_owned());
+        }
         Some(notes)
     }
 
@@ -2451,38 +2596,13 @@ impl<'a> Flow<'a, '_> {
         receivers: &[(TypeId, Span)],
         call: Call<'_>,
     ) -> PreparedCall {
-        // A pipeline's signature is built for its arguments, which are held to
-        // take what it expects of them
-        let pipeline = self.pipe_roles(callee).is_some();
-        let mut params = match pipeline {
-            true => Params::default(),
-            false => self.params(callee).unwrap_or_default(),
-        };
-        let callee = match pipeline && conditional_ends(self.db, call.args) {
-            true => {
-                self.gap(call.span, "a pipeline whose input or output is conditional");
-                self.db.unknown()
-            }
-            false => callee,
-        };
+        let mut params = self.params(callee).unwrap_or_default();
         let skipped = receivers.len().min(params.positional.len());
         params.positional.drain(..skipped);
         let generic =
             matches!(self.db.ty(callee), Type::Quantified { .. }) || self.overloaded(callee);
         let mut values = self.values(at, state, operands, call.args, Some(&params), true, generic);
         received(&mut values, receivers, self.db.bottom());
-        // A pipeline needs a stage that always runs
-        let staged = values
-            .values
-            .iter()
-            .any(|placed| placed.multiplicity == Multiplicity::Required && placed.value.joins());
-        let callee = match pipeline && !staged && callee != self.db.unknown() && !values.never {
-            true => {
-                self.problem(Problem::MissingArgument(call.span));
-                self.db.unknown()
-            }
-            false => callee,
-        };
         PreparedCall {
             callee,
             values,
@@ -2581,14 +2701,13 @@ impl<'a> Flow<'a, '_> {
             return self.db.unknown();
         }
         let spread = self.designated(Designated::Spread);
-        let pipeline = self.pipe_roles(callee_type);
         let decision = self.decide(at, span, expected, &|_, rule| {
             vec![call_constraint(
                 rule,
                 values,
                 spread,
                 (span, name.clone(), call.logs),
-                (callee_type, pipeline),
+                callee_type,
                 input,
                 output.clone(),
             )]
@@ -3049,6 +3168,7 @@ impl<'a> Flow<'a, '_> {
                 self.release(&mut sub);
                 sub.solver.quiesce();
             }
+            sub.relate_written();
             // In a run that defaults, it's what its own defaults make it, as a
             // rule of its own would be. A `do` block's result that isn't known
             // yet is bottom, as a defaulting run takes it.
@@ -3146,7 +3266,7 @@ impl<'a> Flow<'a, '_> {
                     &call.values,
                     spread,
                     (call.span, name, call.logs),
-                    (call.callee, self.pipe_roles(call.callee)),
+                    call.callee,
                     input,
                     output,
                 );
@@ -5004,10 +5124,10 @@ struct Concluded {
 /// so its defaults decide nothing. A block's result that isn't known yet is taken
 /// to be bottom here, as a defaulting run takes it, so that a callee's binder it
 /// also bounds, as `T` in `fold[T] init@T f@((T, T) -> T)`, is solved from the
-/// other bounds. A variable it can't solve whose one lower bound is a sink with
-/// open items is concluded as that sink's template. It also concludes what the
-/// calls of the block it runs in wrote to its `output`, by the least solution
-/// of each item.
+/// other bounds. A variable it can't solve with a sink with open items below it
+/// is concluded as a template of what's below it (see [`Template`]). It also
+/// concludes what the calls of the block it runs in wrote to its `output`, by
+/// the least solution of each item.
 fn passed(
     solver: &mut Solver<'_>,
     db: &Database,
@@ -5049,26 +5169,68 @@ fn passed(
         let Term::Infer(id) = term else {
             continue;
         };
-        let bounds = solver.bounds(id);
-        let mut lower = bounds.lower();
-        if let (Some(sink), None) = (lower.next(), lower.next())
-            && let Some((body, kinds)) = solver.sink_template(sink)
-        {
-            concluded.open.push((var, Template { body, kinds }));
+        // Sinks with items left unsolved, of which one at least has an item
+        // nothing bounds above, and otherwise closed expectations
+        let (mut sinks, mut closed) = (Vec::new(), Vec::new());
+        let (mut open, mut inferred) = (true, false);
+        for lower in solver.bounds(id).lower() {
+            // A variable below it gives it what's below that one in turn
+            if let Ok(Term::Infer(_)) = solver.resolve(lower) {
+                continue;
+            }
+            if let Some((sink, kinds, _)) = solver.sink_template(lower, false) {
+                inferred = true;
+                sinks.push((sink, kinds));
+            } else if let Ok(ty) = solver.reify(lower) {
+                closed.push(ty);
+            } else if let Some((sink, kinds, _)) = solver.sink_template(lower, true) {
+                // What's expected of its items isn't solved until something
+                // is written to them
+                sinks.push((sink, kinds));
+            } else {
+                open = false;
+            }
         }
+        sinks.sort_unstable_by_key(|&(sink, _)| sink);
+        sinks.dedup();
+        // Sinks of several classes share their items: what the block writes
+        // goes to each
+        let Some((_, kinds)) = sinks.first().cloned() else {
+            continue;
+        };
+        if !open || !inferred || sinks.iter().any(|(_, other)| *other != kinds) {
+            continue;
+        }
+        let union = |members: Vec<TypeId>| match members[..] {
+            [member] => member,
+            _ => db.intern(Type::Union(
+                members.into_iter().map(UnionMember::Type).collect(),
+            )),
+        };
+        let sinks: Vec<TypeId> = sinks.into_iter().map(|(sink, _)| sink).collect();
+        let sink = union(sinks.clone());
+        closed.sort_unstable();
+        closed.dedup();
+        let body = union(closed.into_iter().chain(sinks).collect());
+        concluded.open.push((var, Template { body, sink, kinds }));
     }
     let Some(output) = output else {
         return concluded;
     };
     for &item in &output.items {
-        let Ok(ty) = solver.reify(item) else {
-            concluded.written.push((db.bottom(), Vec::new()));
-            continue;
-        };
-        // The calls whose checks bound it from below wrote it
         let Term::Infer(id) = item else {
             unreachable!("an item is a variable")
         };
+        let Ok(ty) = solver.reify(item) else {
+            // What's written to a dynamic sink could be anything
+            let written = match solver.dynamic(id) {
+                true => db.unknown_of(solver.variable_kind(id)),
+                false => db.bottom(),
+            };
+            concluded.written.push((written, Vec::new()));
+            continue;
+        };
+        // The calls whose checks bound it from below wrote it
         let sources: FxHashSet<ObligationId> = solver
             .bound_sources(id, true)
             .into_iter()
@@ -5249,25 +5411,17 @@ fn received(values: &mut Values, receivers: &[(TypeId, Span)], bottom: TypeId) {
 /// [`Solver::constrain_call`]). Returns the variable standing for its result. An overloaded
 /// callee's overloads are tried against what the arguments alone say, with each
 /// `do` block's result hidden as it is from other alternatives (see
-/// [`Solver::blind`]), and the result `Value`. A call of `strand.pipeline` is
-/// checked against the signature [`pipeline_signature`] builds for its
-/// arguments, which stands for the stub's only overload.
+/// [`Solver::blind`]), and the result `Value`.
 fn call_constraint<'p>(
     rule: &mut Rule<'_, '_, 'p>,
     values: &'p Values,
     spread: Option<DeclId>,
     (span, name, logs): (Span, Option<String>, bool),
-    (callee, pipeline): (TypeId, Option<PipeRoles>),
+    callee: TypeId,
     input: Option<TypeId>,
     output: Ambient,
 ) -> Term {
     let (arguments, spans) = rule.arguments(values, spread, span);
-    // A pipeline's signature mirrors what it's passed
-    let stands_for = pipeline.is_some().then_some(0);
-    let callee = match pipeline {
-        Some(roles) => pipeline_signature(rule.db, roles, &arguments),
-        None => callee,
-    };
     let result = rule.solver.infer_result();
     let input = input.map(|ty| rule.closed(ty));
     let (output, open) = match (output, &rule.output) {
@@ -5320,29 +5474,9 @@ fn call_constraint<'p>(
     }
     if rule.logging && logs {
         let obligation = rule.solver.obligation(constraint);
-        rule.logged
-            .push(Pending::Callee(obligation, span, stands_for));
+        rule.logged.push(Pending::Callee(obligation, span));
     }
     result
-}
-
-/// Whether a pipeline's `:input` or `:output` is passed in a comprehension, so
-/// that which end its stages have isn't known
-fn conditional_ends(db: &Database, items: &[Item]) -> bool {
-    let ends = [db.intern_symbol("input"), db.intern_symbol("output")];
-    fn within(items: &[Item], ends: &[SymbolId; 2]) -> bool {
-        items.iter().any(|item| match item {
-            Item::Key(key, _) => ends.contains(key),
-            Item::For { items, .. } => within(items, ends),
-            Item::If { then, else_, .. } => within(then, ends) || within(else_, ends),
-            _ => false,
-        })
-    }
-    items.iter().any(|item| match item {
-        Item::For { items, .. } => within(items, &ends),
-        Item::If { then, else_, .. } => within(then, &ends) || within(else_, &ends),
-        _ => false,
-    })
 }
 
 /// The designated class a collection literal is

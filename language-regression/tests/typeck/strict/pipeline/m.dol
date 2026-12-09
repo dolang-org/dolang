@@ -158,20 +158,20 @@ pub def matched n@Int
   #       ^~~: flow std.Array[std.Int | std.Str]
   nil
 
-# The rule applies to the declaration, whatever it's named
+# The declaration is the same, whatever it's named
 pub def qualified()
   let res = s.pipeline (do put 1) (do collect())
   let _ = res
   #       ^~~: flow std.Array[std.Int]
   nil
 
-# Which input a stage reads isn't known when `:input` is conditional
+# No overload takes an `:input` that may be absent
 pub def conditional_input flag@Bool
   pipeline
     if flag
       input: [1]
     do nil
-  # error: the checker can't verify this
+  # error: no overload of `strand.pipeline` accepts these arguments
   #   --> m.dol:LL:LL
   #    |
   # LL | /   pipeline
@@ -180,7 +180,10 @@ pub def conditional_input flag@Bool
   # LL | |     do nil
   #    | |__________^
   #    |
-  #    = note: it doesn't handle a pipeline whose input or output is conditional
+  #    = note: `@[In, Out, R] (...strand.PipeStages[In, Out, R], <In, >Out) -> R`: the callee takes no such argument
+  #    = note: `@[T, Out, R] (input: std.BaseIterable[T], ...strand.PipeStages[std.Iter[T], Out, R], >Out) -> R`: this call is missing an argument
+  #    = note: `@[In, U, R] (output: std.Sinkable[U], ...strand.PipeStages[In, std.Sink[U], R], <In) -> R`: this call is missing an argument
+  #    = note: `@[T, U, R] (input: std.BaseIterable[T], output: std.Sinkable[U], ...strand.PipeStages[std.Iter[T], std.Sink[U], R]) -> R`: this call is missing an argument
   nil
 
 pub def streamed()
@@ -275,7 +278,7 @@ pub def overloaded_tails a@Bool b@Bool <Iter[Value] >Sink[Str]
 
 # A stage that isn't the last fits a callee declared to write a protocol the
 # pipe's sender conforms to, and the stage after it reads what the protocol
-# takes
+# takes. The script's output is dynamic here, so what's written to it is.
 def to_pipe <s.ScriptInput >s.PipeSender[Bin]
   put b"x"
 def to_output <s.PipeReceiver[Str | Bin] >s.ScriptOutput
@@ -298,7 +301,7 @@ pub def protocol_output <s.ScriptInput
     do to_output()
     do for x
       let _ = x
-      #       ^: flow Value
+      #       ^: flow Unknown
   nil
 
 pub def protocol_both <s.ScriptInput
@@ -307,5 +310,5 @@ pub def protocol_both <s.ScriptInput
     do script()
     do for x
       let _ = x
-      #       ^: flow Value
+      #       ^: flow Unknown
   nil

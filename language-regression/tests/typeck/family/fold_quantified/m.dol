@@ -1,0 +1,238 @@
+# A schema with optional or repeated items fits a family that includes itself
+# if every schema its items may make does. What a later item is given is then
+# whatever any item that may come before it gives.
+
+@check strict
+
+pub @match Chain[I, R]
+  | - ((I) -> R)
+  | @[M]
+    - ((I) -> M)
+    ...Chain[M, R]
+
+pub def chain[I, R] x@I *_fs@Chain[I, R] -> R
+  (x !@ R)
+
+def inc x@Int -> Int
+  (x + 1)
+
+def show x@Int -> Str
+  "$x"
+
+def size x@(Int | Str) -> Int
+  match x
+    Int(n) => n
+    Str(s) => s.len
+
+# The stage after one that may be absent takes what either before it gives
+pub def optional c@Bool
+  let a = chain 1
+    - $inc
+    if c
+      - $show
+    - do |x|
+        let _ = x
+        #       ^: flow std.Int | std.Str
+        size $x
+  let _ = a
+  #       ^: flow std.Int
+  nil
+
+# A stage that may be the last gives the result when it is
+pub def trailing c@Bool
+  let a = chain 1
+    - $inc
+    if c
+      - $show
+  let _ = a
+  #       ^: flow std.Int | std.Str
+  nil
+
+pub def leading c@Bool
+  let a = chain 1
+    if c
+      - $inc
+    - $show
+  let _ = a
+  #       ^: flow std.Str
+  nil
+
+# A repeated stage takes what it gives as well as what comes before it
+pub def repeated xs@Array[Int]
+  let a = chain 1
+    - $inc
+    for _ = xs
+      - $inc
+    - $show
+  let _ = a
+  #       ^: flow std.Str
+  let b = chain 1
+    - $show
+    for _ = xs
+      - do |x|
+          let _ = x
+          #       ^: flow std.Int | std.Str
+          size $x
+    - $size
+  let _ = b
+  #       ^: flow std.Int
+  nil
+
+pub def repeated_last xs@Array[Int]
+  let a = chain 1
+    - $show
+    for _ = xs
+      - do |s|
+          let _ = s
+          #       ^: flow std.Str
+          "$s!"
+  let _ = a
+  #       ^: flow std.Str
+  nil
+
+pub def several a@Bool b@Bool xs@Array[Int]
+  let r = chain 1
+    - $inc
+    if a
+      - $show
+    for _ = xs
+      - $size
+    if b
+      - do |x|
+          let _ = x
+          #       ^: flow std.Int | std.Str
+          [x]
+  let _ = r
+  #       ^: flow std.Array[std.Int | std.Str] | std.Int | std.Str
+  nil
+
+# A repeated stage that can't take what it gives
+pub def unsettled xs@Array[Int]
+  let _ = chain 1
+    for _ = xs
+      # error: expected `std.Int`, found `std.Str`
+      #   --> m.dol:LL:LL
+      #    |
+      # LL |     for _ = xs
+      #    |     ^^^
+      #    |
+      #    = note: `std.Int` doesn't accept `std.Str`
+      #    = note: in `{std.Int}`
+      #    = note: it may repeat, so it must also fit after itself
+      - $show
+    - $size
+  nil
+
+# Only stages that may be absent may leave none
+pub def empty xs@Array[Int]
+  let _ = chain 1
+    for _ = xs
+      - $inc
+  # error: this call does not fit `@[T1, T2] (T1, ...m.Chain[T1, T2]) -> T2`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |     let _ = chain 1
+  #    |  ___________^
+  # LL | |     for _ = xs
+  # LL | |       - $inc
+  #    | |____________^
+  #    |
+  #    = note: `{*(std.Int) -> std.Int}` fits no case of `m.Chain`
+  #    = note: case 1: `{*(std.Int) -> std.Int}` may be missing positional `(#0.0) -> #0.1`
+  #    = note: case 2: `{*(std.Int) -> std.Int}` may be missing positional `(#0.0) -> #0.2`
+  nil
+
+# A family whose binders are all passed on has no state to join
+pub @match Ended[T]
+  | - :END:
+  | - T
+    ...Ended[T]
+
+pub def ended[T] *_xs@Ended[T] -> Array[T]
+  ([] @ Array[T])
+
+pub def terminated xs@Array[Int] c@Bool
+  let a = ended
+    for x = xs
+      - $x
+    if c
+      - "s"
+    - :END:
+  let _ = a
+  #       ^: flow std.Array[std.Int | std.Str]
+  let _ = ended
+    - 1
+    # error: expected `:END:`, found `1`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |     - 1
+    #    |       ^
+    if c
+      - :END:
+  nil
+
+# A family whose cases a count doesn't tell apart isn't folded this way
+pub @match Through[T]
+  | - Str
+    - :A:
+  => Through[Int]
+  | @[U]
+    - Str
+    ...Through[U]
+  => Through[Array[U]]
+
+pub def through[T] *_xs@Through[T] -> T
+  (nil !@ T)
+
+pub def shared c@Bool
+  let _ = through
+    if c
+      - "x"
+    - "y"
+    - :A:
+  # error: the checker can't verify this
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |     let _ = through
+  #    |  ___________^
+  # LL | |     if c
+  # LL | |       - "x"
+  # LL | |     - "y"
+  # LL | |     - :A:
+  #    | |_________^
+  #    |
+  #    = note: nothing determines a type here; annotate it
+  #    = note: it doesn't handle optional or repeated items below this schema family
+  nil
+
+# Nor is one that passes on a binder it gives rather than takes
+pub @match Grow[T]
+  | - T
+  | - T
+    ...Grow[Array[T]]
+
+pub def grow[T] *_xs@Grow[T] -> T
+  (nil !@ T)
+
+pub def covariant c@Bool
+  let _ = grow
+    if c
+      - 1
+    - [2]
+  # error: the checker can't verify this
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |     let _ = grow
+  #    |  ___________^
+  # LL | |     if c
+  # LL | |       - 1
+  # LL | |     - [2]
+  #    | |_________^
+  #    |
+  #    = note: nothing determines a type here; annotate it
+  #    = note: it doesn't handle optional or repeated items below a schema family that passes on a binder that isn't contravariant
+  nil
+
+# An application of the family may end the schema
+pub def forward[R] fs@Tuple[...Chain[Str, R]] -> R
+  chain 1 $show ...fs

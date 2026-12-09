@@ -427,7 +427,6 @@ impl<'t> Collect<'t, '_> {
         // several.
         if let Some(
             designated @ (Designated::Phantom
-            | Designated::PipeStages
             | Designated::Intrinsic(
                 Intrinsic::Union
                 | Intrinsic::Keys

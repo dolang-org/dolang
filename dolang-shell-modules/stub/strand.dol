@@ -35,13 +35,15 @@ pub @let ScriptInput = ...
 # is [`shell.Output`](shell.Output). A module's top level has no output.
 pub @let ScriptOutput = ...
 
-# The stages of a [`pipeline`](strand.pipeline) giving `R`. No other type fits
-# it: the checker types a call's stages by a rule of its own. Each stage reads
-# what the one before it writes, and the last gives the result. A stage that
-# can't be last returns `nil`. A stage that may be first, because the stages
-# before it are passed by an `if`, `match` or `for`, reads an
-# [`Iter`](std.Iter), and one that may be last writes a [`Sink`](std.Sink).
-pub @let PipeStages[R] = ...
+# The stages of a [`pipeline`](strand.pipeline) that reads `I`, writes `O` and
+# gives `R`. The first stage reads `I`, each later stage reads what the one
+# before it writes, and the last writes `O` and gives the result. A stage that
+# isn't last returns `nil`.
+pub @match PipeStages[I, O, R]
+  | ((<I, >O) -> R)
+  | @[M]
+    ((<I, >PipeSender[M]) -> nil)
+    ...PipeStages[PipeReceiver[M], O, R]
 
 # Stores a strand-local value.
 pub class Key[T]
@@ -506,14 +508,44 @@ pub def output[O] >O -> O
   ...
 
 # Connects pipeline stages and runs them concurrently, returning the last
-# stage's result.
-@def pipeline[R]
-  # Input for the first stage, in place of the strand-local input.
-  :input @ BaseIterable[Value] = ...
-  # Output for the last stage, in place of the strand-local output.
-  :output @ Sinkable[Value] = ...
+# stage's result. The first stage reads the strand-local input and the last
+# writes the strand-local output.
+@def pipeline[In, Out, R]
   # Pipeline stages, each reading the previous stage's output.
-  *stages @ PipeStages[R]
+  *stages @ PipeStages[In, Out, R]
+  < In
+  > Out
+do -> R
+
+# Connects pipeline stages and runs them concurrently, returning the last
+# stage's result. The first stage reads an iterable.
+@def pipeline[T, Out, R]
+  # Input for the first stage.
+  :input @ BaseIterable[T]
+  # Pipeline stages, each reading the previous stage's output.
+  *stages @ PipeStages[Iter[T], Out, R]
+  > Out
+do -> R
+
+# Connects pipeline stages and runs them concurrently, returning the last
+# stage's result. The last stage writes a sink.
+@def pipeline[In, U, R]
+  # Output for the last stage.
+  :output @ Sinkable[U]
+  # Pipeline stages, each reading the previous stage's output.
+  *stages @ PipeStages[In, Sink[U], R]
+  < In
+do -> R
+
+# Connects pipeline stages and runs them concurrently, returning the last
+# stage's result. The first stage reads an iterable and the last writes a sink.
+@def pipeline[T, U, R]
+  # Input for the first stage.
+  :input @ BaseIterable[T]
+  # Output for the last stage.
+  :output @ Sinkable[U]
+  # Pipeline stages, each reading the previous stage's output.
+  *stages @ PipeStages[Iter[T], Sink[U], R]
 do -> R
 
 pub def pipeline ...args @ Value -> Value

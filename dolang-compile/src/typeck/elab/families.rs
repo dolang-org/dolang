@@ -8,9 +8,9 @@
 //!
 //! A family of a typelib is recorded the same way and never reported.
 
-use super::{DeclNode, Diag, EmptyCase, OverlappingCases, Tables, UnitDiag};
+use super::{DeclNode, Diag, EmptyCase, OverlappingCases, Tables, UnadmittedCase, UnitDiag};
 use crate::typeck::{
-    solver::{Gas, Hint, Solver},
+    solver::{Gas, Hint, Solver, Vacancy},
     r#type::{Database, Literal, TypeId},
 };
 
@@ -26,7 +26,9 @@ pub(crate) fn families(db: &mut Database, tables: &Tables<'_>, diags: &mut Vec<U
         let overlaps = solver.overlaps(id);
         // Cases that aren't disjoint are told apart by their keys alone, which
         // leaves a schema that fits several undecided
-        let sound = overlaps.overlapping.is_empty() && overlaps.empty.is_empty();
+        let sound = overlaps.overlapping.is_empty()
+            && overlaps.empty.is_empty()
+            && overlaps.unadmitted.is_empty();
         if sound {
             found.push((id, overlaps.discriminants));
         }
@@ -43,12 +45,25 @@ pub(crate) fn families(db: &mut Database, tables: &Tables<'_>, diags: &mut Vec<U
             Some(&Literal::Sym(key)) => Some(db.symbol(key).to_owned()),
             _ => None,
         };
-        for &(case, item) in &overlaps.empty {
+        for &(case, restriction) in &overlaps.unadmitted {
+            let diag = UnadmittedCase {
+                span: span(case),
+                family: name.to_string(),
+                case: case + 1,
+                restriction,
+            };
+            diags.push((decl.unit, Diag::new(diag)));
+        }
+        for &(case, vacancy) in &overlaps.empty {
             let diag = EmptyCase {
                 span: span(case),
                 family: name.to_string(),
                 case: case + 1,
-                key: item.and_then(key),
+                key: match vacancy {
+                    Vacancy::Item(item) => item.and_then(key),
+                    Vacancy::Endless => None,
+                },
+                endless: matches!(vacancy, Vacancy::Endless),
             };
             diags.push((decl.unit, Diag::new(diag)));
         }
@@ -61,6 +76,7 @@ pub(crate) fn families(db: &mut Database, tables: &Tables<'_>, diags: &mut Vec<U
                 first: (first + 1, span(first)),
                 second: second + 1,
                 hint,
+                inductive: overlaps.inductive,
             };
             diags.push((decl.unit, Diag::new(diag)));
         }
