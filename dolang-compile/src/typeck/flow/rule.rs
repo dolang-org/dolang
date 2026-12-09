@@ -5336,21 +5336,27 @@ fn default_all(
     if !bare {
         return solver.report();
     }
-    // Each round solves at least one variable; the limit only guards the solver
-    for _ in 0..64 {
+    // The rounds end when one solves or grounds no bare variable, or the budget
+    // runs out. Neither is undone, and a variable is only made by work the
+    // budget pays for, so they do end.
+    let mut last: Vec<InferVarId> = Vec::new();
+    loop {
         let bare: Vec<_> = solver
             .unresolved()
             .filter(|&id| solver.ungrounded(id))
             .collect();
-        if bare.is_empty() {
+        let still: FxHashSet<_> = bare.iter().copied().collect();
+        if bare.is_empty()
+            || solver.exhausted()
+            || !last.is_empty() && last.iter().all(|id| still.contains(id))
+        {
             break;
         }
         // An upper bound may wait on another bare variable's default, so one
         // whose bounds don't give a default yet waits a round for it
-        let count = bare.len();
         let mut deferred = Vec::new();
         let gradual = !solver.settings().sound_bodies();
-        for id in bare {
+        for &id in &bare {
             // What was related to the dynamic type could be anything, so it
             // takes neither its binder's default nor its bound
             if gradual && solver.dynamic(id)
@@ -5359,7 +5365,7 @@ fn default_all(
                 deferred.push(id);
             }
         }
-        if deferred.len() == count {
+        if deferred.len() == bare.len() {
             if solver.settings().sound_bodies() {
                 // What met the dynamic type, which only `!@` or a reported
                 // error brings in here, is dynamic too. An unconstrained binder
@@ -5381,15 +5387,15 @@ fn default_all(
                 if !any {
                     break;
                 }
-                default_where(solver, |_| true, roots);
-                continue;
-            }
-            for id in deferred {
-                let unknown = solver.closed(db.unknown_of(solver.variable_kind(id)));
-                solver.constrain(unknown, Term::Infer(id), Provenance::default());
+            } else {
+                for id in deferred {
+                    let unknown = solver.closed(db.unknown_of(solver.variable_kind(id)));
+                    solver.constrain(unknown, Term::Infer(id), Provenance::default());
+                }
             }
         }
         default_where(solver, |_| true, roots);
+        last = bare;
     }
     solver.report()
 }
@@ -5422,8 +5428,10 @@ fn default_rounds(
     open: bool,
 ) {
     solver.quiesce();
-    // Each round solves at least one variable; the limit only guards the solver
-    for _ in 0..64 {
+    // The rounds end when one defaults nothing, or the budget runs out. A
+    // default is never undone, and a variable is only made by work the budget
+    // pays for, so they do end.
+    while !solver.exhausted() {
         let unsolved: Vec<_> = solver.unresolved().filter(|&id| keep(solver, id)).collect();
         // Defaults add bounds, so what's locked is found again each round
         let locked = roots.map(|roots| solver.locked(roots, open));

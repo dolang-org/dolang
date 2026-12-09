@@ -96,6 +96,20 @@ pub def generic()
   #       ^: flow 1
   nil
 
+# Defaulting takes a round for each stage, as many as the budget allows
+pub def deeper()
+  let a = chain 1
+    $same $same $same $same $same $same $same $same $same $same
+    $same $same $same $same $same $same $same $same $same $same
+    $same $same $same $same $same $same $same $same $same $same
+    $same $same $same $same $same $same $same $same $same $same
+    $same $same $same $same $same $same $same $same $same $same
+    $same $same $same $same $same $same $same $same $same $same
+    $same $same $same $same $same $same $same $same $same $same
+  let _ = a
+  #       ^: flow 1
+  nil
+
 # The family is a class's schema argument
 pub def link[I, R] _fs@Tuple[...Chain[I, R]] -> ((I) -> R)
   (nil !@ ((I) -> R))
