@@ -29,6 +29,9 @@ pub(crate) struct Gas {
     limit: Cell<usize>,
     used: Cell<usize>,
     exhausted: Cell<bool>,
+    /// The items of the longest schema folded so far (see
+    /// [`Self::grant_items`])
+    folded: Cell<usize>,
     /// What the work charged to it did, for the trace
     counts: Cell<Counts>,
 }
@@ -63,6 +66,7 @@ impl Gas {
             limit: Cell::new(limit),
             used: Cell::new(0),
             exhausted: Cell::new(false),
+            folded: Cell::new(0),
             counts: Cell::default(),
         }
     }
@@ -92,6 +96,18 @@ impl Gas {
     pub(crate) fn grant(&self) {
         self.limit.set(self.limit.get() + Self::WORK);
         self.count(|counts| counts.parts += 1);
+    }
+
+    /// Add a part's budget for each item of a schema of `items` being folded
+    /// that no schema folded so far had. A fold's trials fold the same items
+    /// again, and its steps fold what is left of them, so a step's schema is
+    /// granted for only where it's the longest yet: the budget grows with the
+    /// items, and a fold that repeats them without converging runs out.
+    pub(crate) fn grant_items(&self, items: usize) {
+        for _ in self.folded.get()..items {
+            self.grant();
+        }
+        self.folded.set(self.folded.get().max(items));
     }
 
     /// Add the budget `part` had for a part of the work, with what was added to
@@ -134,7 +150,7 @@ impl Gas {
         self.used.get()
     }
 
-    #[cfg(feature = "debug")]
+    #[cfg(any(test, feature = "debug"))]
     pub(crate) fn limit(&self) -> usize {
         self.limit.get()
     }
@@ -251,6 +267,8 @@ impl<'db> Solver<'db> {
                 true => self.dirty.borrow().clone(),
                 false => Vec::new(),
             }),
+            leaves: RefCell::default(),
+            reified: RefCell::default(),
             instantiations: RefCell::default(),
             skolemizations: RefCell::default(),
             inversions: RefCell::default(),
@@ -375,6 +393,11 @@ impl<'db> Solver<'db> {
     }
 }
 
+/// A variable's mark for the assignment pass (see [`Solver::clean`])
+const ASSIGN: u8 = 1;
+/// A variable's mark for settling (see [`Solver::unsettled`])
+const SETTLE: u8 = 2;
+
 /// The tables, as the solver sees them through the layers of the solvers it's
 /// nested in. Each layer records what its solver adds: entries it creates,
 /// changes to the state of others, and additions to the sets that only grow.
@@ -412,7 +435,7 @@ impl<'db> Solver<'db> {
         let id = InferVarId::new(self.variable_count());
         self.variables.push(variable);
         self.layers.push(VariableLayer::default());
-        self.dirty.borrow_mut().push(false);
+        self.dirty.borrow_mut().push(SETTLE);
         id
     }
 
@@ -463,12 +486,26 @@ impl<'db> Solver<'db> {
 
     /// Mark a variable's bounds as possibly changed
     pub(super) fn dirty(&self, id: InferVarId) {
-        self.dirty.borrow_mut()[id.index() - self.first_variable] = true;
+        self.dirty.borrow_mut()[id.index() - self.first_variable] = ASSIGN | SETTLE;
     }
 
-    /// Clear a variable's mark, returning whether it was marked
+    /// Clear a variable's mark for assignment, returning whether it was marked
     pub(super) fn clean(&self, id: InferVarId) -> bool {
-        std::mem::take(&mut self.dirty.borrow_mut()[id.index() - self.first_variable])
+        let mark = &mut self.dirty.borrow_mut()[id.index() - self.first_variable];
+        let marked = *mark & ASSIGN != 0;
+        *mark &= !ASSIGN;
+        marked
+    }
+
+    /// Whether a variable's bounds may have changed since a default for it
+    /// last failed (see [`Self::settled`])
+    pub(super) fn unsettled(&self, id: InferVarId) -> bool {
+        self.dirty.borrow()[id.index() - self.first_variable] & SETTLE != 0
+    }
+
+    /// Record that no default was found for a variable as its bounds are
+    pub(super) fn settled(&self, id: InferVarId) {
+        self.dirty.borrow_mut()[id.index() - self.first_variable] &= !SETTLE;
     }
 
     pub(crate) fn bounds(&self, id: InferVarId) -> Bounds {
@@ -1031,7 +1068,7 @@ pub(crate) struct Delta {
     variables: MonoVec<Variable>,
     layers: MonoVec<VariableLayer>,
     overlays: MonoHashMap<usize, VariableLayer, FxBuildHasher>,
-    dirty: Vec<bool>,
+    dirty: Vec<u8>,
     instantiations: FxHashMap<ObligationId, EnvironmentId>,
     skolemizations: FxHashMap<ObligationId, EnvironmentId>,
     inversions: FxHashMap<(ObligationId, Rest), Inversion>,

@@ -1188,8 +1188,16 @@ impl Solver<'_> {
         Ok(())
     }
 
-    /// Every new bound is paired with the opposite bounds. Variable-to-variable
-    /// bounds use this same rule; derived obligations carry propagation onward.
+    /// Every new bound is paired with the opposite bounds, and the derived
+    /// obligations carry propagation onward. Two bounds that are both unsolved
+    /// variables derive nothing: `A <: V <: B` leaves `A` and `B` unrelated
+    /// until one of the three is solved. The judgment that imposed a bound
+    /// waits on its variables, so it's then reduced again and records the
+    /// solution, which pairs as any other bound does. Every other bound still
+    /// reaches each variable a chain of them leads to, one at a time, so the
+    /// bounds between variables stay the ones imposed rather than their
+    /// transitive closure. Around a cycle of variables a bound stops at the
+    /// obligation that already carries it.
     ///
     /// A projection is recorded as far as it evaluates exactly (see
     /// [`Self::evaluate`]), so the bound holds no variable or skolem the
@@ -1249,19 +1257,23 @@ impl Solver<'_> {
             return Ok(());
         }
         let sources = self.term_sources(id, lower, term);
-        let mut leaves = FxHashSet::default();
-        self.solved_leaves(term, &mut leaves)?;
-        for leaf in leaves {
+        let _ = self.solved_leaves(term, &mut |leaf| {
             if let Term::Infer(leaf) = leaf {
                 self.add_watcher(leaf, id);
             }
-        }
+            Continue(())
+        })?;
         self.dirty(id);
         self.generation.set(self.generation.get() + 1);
+        let edge = matches!(self.resolve(term)?, Term::Infer(_));
         for (other, other_sources) in self.bound_sources(id, !lower) {
             self.spend()?;
-            // L <: V <: U requires L <: U. L or U may itself be an inference
-            // variable, so ordinary reduction also propagates variable chains.
+            if edge && matches!(self.resolve(other)?, Term::Infer(_)) {
+                continue;
+            }
+            // L <: V <: U requires L <: U. One of them may be an unsolved
+            // variable, which then takes the other as a bound and pairs it in
+            // turn, so a bound is carried along a chain of variables.
             let (actual, expected) = if lower { (term, other) } else { (other, term) };
             // Each parent is paired with the earliest of the other bound's
             let earliest = |sources: &[ObligationId], upper| {
@@ -1870,10 +1882,9 @@ impl Solver<'_> {
             return Ok(Continue(()));
         };
         // Each step is the work of an item of the schema, so a fold's budget
-        // grows with what it folds over
-        if self.dependencies(obligation).is_empty() {
-            self.gas.grant();
-        }
+        // grows with what it folds over, and not with how often a trial or a
+        // shorter schema derived from this one folds the same items again
+        self.gas.grant_items(count);
         self.derive_case(obligation, actual, expected, index);
         Ok(Break(()))
     }
@@ -1938,9 +1949,7 @@ impl Solver<'_> {
                 .iter()
                 .try_fold(0, |total, atom| Some(total + range(atom.multiplicity).1?));
             if let Some(index) = self.counted_case(family.declaration, low, high, false) {
-                if self.dependencies(obligation).is_empty() {
-                    self.gas.grant();
-                }
+                self.gas.grant_items(atoms.len());
                 self.derive_case(obligation, actual, expected, index);
                 return Ok(Break(()));
             }
@@ -1984,11 +1993,7 @@ impl Solver<'_> {
             debug_assert!(false, "a fold's items changed in count");
             return Err(Residual::Inference.into());
         }
-        if self.dependencies(obligation).is_empty() {
-            for _ in atoms {
-                self.gas.grant();
-            }
-        }
+        self.gas.grant_items(atoms.len());
         let base = self.db.intern(Type::Decl(family.declaration));
         let state = |number: usize| -> Term {
             let own = &variables[number * indices.len()..][..indices.len()];

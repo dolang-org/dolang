@@ -722,9 +722,16 @@ that isn't a class application, or can't be matched, stays as written.
 
 Each variable retains append-only lower/upper bound terms and all introducing
 obligations. Opposite bounds generate ordinary subtype obligations, propagating
-constraints through variable relationships. Assignments are stored separately
-from these sets; neither bounds nor canonical types are rewritten. A stored
-`Array[?A]` view is interpreted through `?A`'s assignment when used.
+constraints through variable relationships. Two opposite bounds that are both
+unsolved variables generate none: `?A <: ?V <: ?B` records no bound between `?A`
+and `?B`, so a chain of variables keeps the bounds between neighbours rather
+than their transitive closure. Any other bound is still carried to each variable
+of the chain, one obligation a variable, and stops around a cycle where it's
+already recorded. When one of the three is solved, the judgments that imposed
+the bounds are reduced again with the solution, which pairs as any other bound.
+Assignments are stored separately from these sets; neither bounds nor canonical
+types are rewritten. A stored `Array[?A]` view is interpreted through `?A`'s
+assignment when used.
 
 The assignment policy commits only forced, fully resolved solutions. The union
 of the currently reifiable lower bounds is a candidate `C`. Every reifiable
@@ -795,7 +802,10 @@ the edge unreachable.
 Exact candidate dependencies receive a scope-aware occurs check. Recursive
 substitutions remain recursive residuals; variable-only cycles remain unsolved
 unless concrete bounds force them. Assignments hold no unsolved variables, so
-they cannot introduce assignment cycles. Declaration wrappers remain
+they cannot introduce assignment cycles, and the check only labels judgments
+that wait on such a variable. It runs when outcomes are reported, once per
+state: the variables on a cycle of bounds with one, its strongly connected
+component, stand for it. Declaration wrappers remain
 opaque to this check: supported recursion through declarations is distinct from
 substitution recursion.
 
@@ -861,7 +871,11 @@ inference residual. Solver IDs never enter the canonical database.
 
 Work and structural limits produce distinct residuals. The work budget applies
 to the solver's lifetime; exhausting it (`Residual::Exhausted`) stops solving
-and leaves every pending obligation undecided. A structural limit
+and leaves every pending obligation undecided. A budget that covers work
+growing with its input grows with it: a fold over a schema family adds a
+budget for each item of the longest schema folded (`Gas::grant_items`), once,
+however often trials and the fold's own steps fold those items again, so a
+fold that repeats without converging runs out. A structural limit
 (`Residual::Limit`), of traversal or nesting depth or of the ways to align
 positional items, leaves only the judgment that reached it undecided, and a
 variable whose candidate reaches one is left unassigned. Invalid IDs,

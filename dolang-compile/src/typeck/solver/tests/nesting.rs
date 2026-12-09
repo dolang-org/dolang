@@ -461,3 +461,17 @@ fn probes_stop_at_the_first_contradiction() {
     // The first item decides, so the second's parameters aren't related
     assert!(probed * 3 < gas.used());
 }
+
+/// A fold's budget grows with the items of the longest schema folded, and not
+/// with how often its trials and its steps fold them again
+#[test]
+fn a_schema_folded_again_is_granted_for_once() {
+    let gas = Gas::default();
+    gas.grant_items(3);
+    assert_eq!(gas.limit(), 4 * Gas::WORK);
+    gas.grant_items(2);
+    gas.grant_items(3);
+    assert_eq!(gas.limit(), 4 * Gas::WORK);
+    gas.grant_items(5);
+    assert_eq!(gas.limit(), 6 * Gas::WORK);
+}
