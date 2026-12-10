@@ -1849,6 +1849,11 @@ impl<'db> Solver<'db> {
             .filter(|&id| self.assignment(id).is_none())
     }
 
+    /// Whether the work budget has run out
+    pub(crate) fn exhausted(&self) -> bool {
+        self.gas.is_exhausted()
+    }
+
     /// The alternatives of a union term, flattened, with any transparent
     /// declaration exposed, as a union alias is to its union, and any projection
     /// of one evaluated. `None` if it isn't a union. A projection is no
@@ -2638,9 +2643,8 @@ impl<'db> Solver<'db> {
             }
             self.bounds(id).upper().collect()
         };
-        for &term in terms {
-            self.variances(term, Variance::Covariant, Walk::Raised, &mut visit, 0, 0)?;
-        }
+        let roots = terms.iter().map(|&term| (term, Variance::Covariant));
+        self.variances(roots, Walk::Raised, &mut visit)?;
         Ok(raised)
     }
 
@@ -2655,9 +2659,8 @@ impl<'db> Solver<'db> {
             let bounds = self.bounds(id);
             bounds.lower().chain(bounds.upper()).collect()
         };
-        for &term in terms {
-            self.variances(term, Variance::Covariant, Walk::Locked, &mut visit, 0, 0)?;
-        }
+        let roots = terms.iter().map(|&term| (term, Variance::Covariant));
+        self.variances(roots, Walk::Locked, &mut visit)?;
         Ok(reached)
     }
 
@@ -2690,33 +2693,50 @@ impl<'db> Solver<'db> {
             let bounds = self.bounds(id);
             bounds.lower().chain(bounds.upper()).collect()
         };
-        for &(term, variance) in roots {
-            self.variances(term, variance, Walk::Locked, &mut visit, 0, 0)?;
-        }
+        self.variances(roots.iter().copied(), Walk::Locked, &mut visit)?;
         Ok(locked)
     }
 
-    /// Walk a term's unsolved variables with the variance of each position they
-    /// occur at, composed from `variance`. `visit` gives the terms to walk next,
-    /// at the same variance. What `purpose` is decides whether a function's
-    /// parameters and channels, and an item projection's key, are walked.
+    /// Walk the unsolved variables of terms, each given with a variance, with
+    /// the variance of each position they occur at, composed from the term's.
+    /// `visit` gives the terms to walk next, at the same variance. What
+    /// `purpose` is decides whether a function's parameters and channels, and
+    /// an item projection's key, are walked. Only a term's own nesting is
+    /// limited in depth: variables may bound each other in a chain of any
+    /// length.
     fn variances(
+        &self,
+        roots: impl IntoIterator<Item = (Term, Variance)>,
+        purpose: Walk,
+        visit: &mut impl FnMut(InferVarId, Variance) -> Vec<Term>,
+    ) -> Result<(), Residual> {
+        let mut pending: Vec<(Term, Variance)> = roots.into_iter().collect();
+        while let Some((term, variance)) = pending.pop() {
+            let mut next = |id, variance| {
+                let terms = visit(id, variance);
+                pending.extend(terms.into_iter().map(|term| (term, variance)));
+            };
+            self.variances_in(term, variance, purpose, &mut next, 0, 0)?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::variances`] within one term, passing each unsolved variable it
+    /// reaches to `visit`
+    fn variances_in(
         &self,
         term: Term,
         variance: Variance,
         purpose: Walk,
-        visit: &mut impl FnMut(InferVarId, Variance) -> Vec<Term>,
+        visit: &mut impl FnMut(InferVarId, Variance),
         local: u32,
         depth: usize,
     ) -> Result<(), Residual> {
         self.depth(depth)?;
         let view = match term {
             Term::Infer(id) => {
-                if self.assignment(id).is_some() {
-                    return Ok(());
-                }
-                for next in visit(id, variance) {
-                    self.variances(next, variance, purpose, visit, 0, depth + 1)?;
+                if self.assignment(id).is_none() {
+                    visit(id, variance);
                 }
                 return Ok(());
             }
@@ -2725,7 +2745,7 @@ impl<'db> Solver<'db> {
         };
         let mut walk = |ty: TypeId, variance: Variance, groups: u32| {
             let child = view.child(ty);
-            self.variances(child, variance, purpose, visit, local + groups, depth + 1)
+            self.variances_in(child, variance, purpose, visit, local + groups, depth + 1)
         };
         match *self.db.ty(view.ty) {
             Type::Bound { reference, kind } => {
@@ -2738,7 +2758,7 @@ impl<'db> Solver<'db> {
                     reference.slot,
                     kind,
                 );
-                self.variances(value, variance, purpose, visit, 0, depth + 1)
+                self.variances_in(value, variance, purpose, visit, 0, depth + 1)
             }
             Type::Top
             | Type::Unknown(_)
