@@ -31,7 +31,7 @@ use crate::{
     object::{
         interface::{self, InterfaceTag, Request},
         native::{Instance, Object, Type, TypeBuilder},
-        protocol::{Protocol, Recv, Spread, SpreadContext},
+        protocol::{Protocol, Recv, Spread},
     },
     strand::Strand,
     sym::Sym,
@@ -320,7 +320,6 @@ impl<'v> Protocol<'v> for IterObj<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: super::protocol::SpreadContext,
         sink: &'a mut dyn super::protocol::Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, this.clone(), sink).await
@@ -549,7 +548,6 @@ impl<'v, F: FlagLike> Object<'v> for Flags<F> {
     async fn spread<'a, 's>(
         this: Instance<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn super::protocol::Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, this, sink).await

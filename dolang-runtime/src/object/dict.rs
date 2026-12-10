@@ -29,10 +29,7 @@ use crate::{
 
 use super::{
     BoundMethod, index, iter,
-    protocol::{
-        GcObj, Inspect, Protocol, Recv, Spread, SpreadContext, concrete_tcall,
-        instance_get_fallback,
-    },
+    protocol::{GcObj, Inspect, Protocol, Recv, Spread, concrete_tcall, instance_get_fallback},
     tuple,
 };
 
@@ -491,9 +488,7 @@ impl<'v> Dict<'v> {
                 Some(Arg::Pos(key)) => key,
                 Some(Arg::Key(sym, expand)) if sym.tag() == sym::ITER => {
                     let _op = strand.start_op();
-                    expand
-                        .op_spread(strand, SpreadContext::Pairs, &mut sink)
-                        .await?;
+                    expand.op_spread(strand, &mut sink).await?;
                     continue;
                 }
                 Some(Arg::Key(sym, _)) => return Err(Error::unexpected_key(strand, sym)),
@@ -665,7 +660,6 @@ impl<'v> Protocol<'v> for Iter<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, this, sink).await
@@ -954,7 +948,6 @@ impl<'v> Protocol<'v> for Values<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, this, sink).await
@@ -1063,7 +1056,6 @@ impl<'v> Protocol<'v> for KeyValues<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, this, sink).await
@@ -1183,7 +1175,6 @@ impl<'v> Protocol<'v> for Keys<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, this, sink).await
@@ -1383,7 +1374,6 @@ impl<'v> Protocol<'v> for Unpack<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let borrow = this.borrow(strand)?;
@@ -1541,7 +1531,6 @@ impl<'v> Protocol<'v> for UnpackIter<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, this, sink).await
@@ -1960,7 +1949,6 @@ impl<'v> Protocol<'v> for Dict<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let dict = this.borrow(strand)?;
@@ -2461,9 +2449,7 @@ impl<'v> Protocol<'v> for Type {
             .dict
             .create(strand, Dict::new(), Slot::reborrow(&mut out));
         let _op = strand.start_op();
-        items
-            .op_spread(strand, SpreadContext::Pairs, &mut DictPairs { dict: &out })
-            .await
+        items.op_spread(strand, &mut DictPairs { dict: &out }).await
     }
 
     fn op_type<'a, 's>(

@@ -15,7 +15,7 @@ use crate::{
         function::Function,
         module::{Module, Namespace},
         pack,
-        protocol::{Spread, SpreadContext, Unpack as ProtoUnpack},
+        protocol::{Spread, Unpack as ProtoUnpack},
         range,
         record::Record,
         tuple,
@@ -635,7 +635,7 @@ impl<'v> Vm<'v> {
         }
 
         let mut sink = ArgSpread { frame };
-        slot.op_spread(strand, SpreadContext::Args, &mut sink).await
+        slot.op_spread(strand, &mut sink).await
     }
 
     fn throw<'a, 's>(

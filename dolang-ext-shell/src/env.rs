@@ -2,7 +2,7 @@ use std::{collections::HashMap, rc::Rc};
 
 use dolang::runtime::{
     AllocExt, Arg, Args, Error, Instance, Object, Result, Slot, State, Strand, Value, call,
-    object::{DictLike, DictView, DictViewSink, Spread, SpreadContext, TypeBuilder, Unpack},
+    object::{DictLike, DictView, DictViewSink, Spread, TypeBuilder, Unpack},
     unpack,
     value::{TypeObject, View},
     with_slots,
@@ -208,10 +208,9 @@ impl<'v> Object<'v> for Env<'v> {
     async fn spread<'a, 's>(
         this: Instance<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
-        DictView::spread(this, &EnvView, strand, context, sink)
+        DictView::spread(this, &EnvView, strand, sink)
     }
 
     async fn unpack<'a, 's>(

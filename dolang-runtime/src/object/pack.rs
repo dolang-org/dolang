@@ -25,10 +25,7 @@ use super::{
     BoundMethod,
     arg::ArgAcc,
     iter,
-    protocol::{
-        GcObj, Inspect, Protocol, Recv, Spread, SpreadContext, concrete_tcall,
-        instance_get_fallback,
-    },
+    protocol::{GcObj, Inspect, Protocol, Recv, Spread, concrete_tcall, instance_get_fallback},
     sym::SymObj,
     tuple,
 };
@@ -609,7 +606,6 @@ impl<'v> Protocol<'v> for Iter<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, this, sink).await
@@ -769,7 +765,6 @@ impl<'v> Protocol<'v> for Rest<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         // The borrow holds the rest, and so its immutable pack, across the sink
@@ -1050,7 +1045,6 @@ impl<'v> Protocol<'v> for PackObj<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let borrow = this.get();
@@ -1274,9 +1268,7 @@ pub(crate) async fn source_items<'v, 's>(
     );
     let mut sink = PackPairs { pack: &acc };
     let _op = strand.start_op();
-    source
-        .op_spread(strand, SpreadContext::Pairs, &mut sink)
-        .await
+    source.op_spread(strand, &mut sink).await
 }
 
 /// The items [`source_items`] collected into `acc`, taken.

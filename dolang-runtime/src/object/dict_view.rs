@@ -14,7 +14,7 @@ use crate::{
     gc::{self, Collect, arena::Visit, with_pin},
     object::{
         BoundMethod, dict,
-        native::{Instance, Object, Spread, SpreadContext, Type as NativeType, Unpack, UnpackItem},
+        native::{Instance, Object, Spread, Type as NativeType, Unpack, UnpackItem},
         protocol::{GcObj, Inspect, Protocol, Recv, members},
     },
     strand::{Strand, with_slots_dynamic},
@@ -172,7 +172,6 @@ impl<'v, I: DictLike<'v>> DictView<'v, I> {
         owner: Instance<'v, '_, I::Object>,
         view: &I,
         strand: &mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         with_slots!(strand, |mut rest| {
@@ -913,7 +912,6 @@ impl<'v> Protocol<'v> for ViewObj<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         with_slots!(strand, |mut rest| {
@@ -1009,7 +1007,6 @@ impl<'v> Protocol<'v> for Iter<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, this, sink).await
@@ -1079,7 +1076,6 @@ impl<'v> Protocol<'v> for Keys<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, this, sink).await
@@ -1143,7 +1139,6 @@ impl<'v> Protocol<'v> for Values<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, this, sink).await
@@ -1264,7 +1259,6 @@ impl<'v> Protocol<'v> for RestObj<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         spread_pairs(strand, &this.get().pairs, sink)
@@ -1601,8 +1595,7 @@ mod tests {
                     let cast = ty.cast(&owner).unwrap();
                     with_instance!(strand, cast, |native| {
                         let mut sink = CheckFresh(0);
-                        DictView::spread(native, &Fresh, strand, SpreadContext::Pairs, &mut sink)
-                            .unwrap();
+                        DictView::spread(native, &Fresh, strand, &mut sink).unwrap();
                         assert_eq!(sink.0, 3);
                         DictView::iter(native, &Fresh, strand, &mut it).unwrap();
                     });

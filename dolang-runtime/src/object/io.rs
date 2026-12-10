@@ -63,8 +63,8 @@ use crate::{
         interface::Request,
         iter::{Surface, classify, iter_get, iter_mcall, sink_get, sink_mcall, spread_iter},
         protocol::{
-            Inspect, Protocol, Recv, Spread, SpreadContext, abstract_call, abstract_tcall,
-            instance_get_fallback, is_special_mcall, members,
+            Inspect, Protocol, Recv, Spread, abstract_call, abstract_tcall, instance_get_fallback,
+            is_special_mcall, members,
         },
     },
     strand::{InterruptMask, Strand},
@@ -658,7 +658,6 @@ impl<'v> Protocol<'v> for ChunksObj<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         spread_iter(strand, this.clone(), sink).await

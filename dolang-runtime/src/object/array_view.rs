@@ -15,7 +15,7 @@ use crate::{
     object::{
         BoundMethod, index, iter,
         native::{Instance, Object, Type as NativeType, Unpack as NativeUnpack, UnpackItem},
-        protocol::{GcObj, Inspect, Protocol, Recv, Spread, SpreadContext, Unpack, members},
+        protocol::{GcObj, Inspect, Protocol, Recv, Spread, Unpack, members},
         range,
     },
     strand::Strand,
@@ -162,13 +162,12 @@ impl<'v, I: ArrayLike<'v>> ArrayView<'v, I> {
         owner: Instance<'v, '_, I::Object>,
         view: I,
         strand: &mut Strand<'v, 's>,
-        context: SpreadContext,
         sink: &mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let ty = owner.ty(strand.vm());
         with_slots!(strand, |mut owner_slot| {
             strand.store(Slot::reborrow(&mut owner_slot), owner);
-            spread_from(&owner_slot, &Glue { view, ty }, strand, 0, context, sink)
+            spread_from(&owner_slot, &Glue { view, ty }, strand, 0, sink)
         })
     }
 
@@ -750,11 +749,10 @@ impl<'v> Protocol<'v> for ViewObj<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let view = this.get();
-        spread_from(&view.owner, &*view.glue, strand, 0, context, sink)
+        spread_from(&view.owner, &*view.glue, strand, 0, sink)
     }
     async fn op_unpack<'a, 's>(
         this: Recv<'v, 'a, Self>,
@@ -797,7 +795,6 @@ impl<'v> Protocol<'v> for IterObj<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: crate::object::protocol::SpreadContext,
         sink: &'a mut dyn crate::object::protocol::Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, &this, sink).await
@@ -925,12 +922,11 @@ impl<'v> Protocol<'v> for RestObj<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let rest = this.get();
         let view = rest.parent.get();
-        spread_from(&view.owner, &*view.glue, strand, rest.start, context, sink)
+        spread_from(&view.owner, &*view.glue, strand, rest.start, sink)
     }
     async fn op_unpack<'a, 's>(
         this: Recv<'v, 'a, Self>,
@@ -1017,7 +1013,6 @@ fn spread_from<'v, 's>(
     glue: &(dyn ArrayViewGlue<'v> + '_),
     strand: &mut Strand<'v, 's>,
     start: usize,
-    _context: SpreadContext,
     sink: &mut dyn Spread<'v, 's>,
 ) -> Result<'v, 's, ()> {
     let len = glue.len(owner, strand);

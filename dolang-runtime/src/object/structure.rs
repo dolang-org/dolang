@@ -24,8 +24,7 @@ use super::{
     BoundMethod,
     pack::{self, ArgItem},
     protocol::{
-        GcObj, Inspect, Protocol, Recv, Spread, SpreadContext, concrete_tcall,
-        instance_get_fallback, recv_mcall,
+        GcObj, Inspect, Protocol, Recv, Spread, concrete_tcall, instance_get_fallback, recv_mcall,
     },
     sym::SymObj,
 };
@@ -332,7 +331,6 @@ impl<'v> Protocol<'v> for Struct<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let borrow = this.borrow(strand)?;

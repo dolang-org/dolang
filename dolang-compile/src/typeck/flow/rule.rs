@@ -68,13 +68,6 @@ use crate::{
     },
 };
 
-/// Whether a numbered format hole after a missing one is reported.
-///
-/// FIXME(#2135): off until format holes are redesigned. Consumers such as
-/// `regex.Regex.replace` read numbered holes by name, so a template that skips
-/// `#0` is normal for them.
-const FMT_GAP_LINT: bool = false;
-
 /// What a rule is blamed for of `outcome`, a contradiction it diagnoses: its
 /// causes, if any remain. What derives from what's expected of the rule's
 /// result is left to whatever expects it, and what derives from what's
@@ -4659,12 +4652,9 @@ impl<'a> Flow<'a, '_> {
         let mut holes = FxHashMap::default();
         let mut positional = FxHashSet::default();
         for part in parts {
-            if let ExprKind::FmtParam {
-                name, name_span, ..
-            } = &part.kind
-            {
+            if let ExprKind::FmtParam { name, .. } = &part.kind {
                 let key = self.db.intern(Type::Literal(name.clone()));
-                holes.entry(key).or_insert((*name_span, name.clone()));
+                holes.entry(key).or_insert(name.clone());
                 if let Literal::Int(index) = name {
                     positional.insert(*index);
                 }
@@ -4678,10 +4668,10 @@ impl<'a> Flow<'a, '_> {
             true => self.db.top(),
             false => self.db.unknown(),
         };
-        // Keep the schema's keyed items and gap diagnostics in TypeId order.
+        // Keep the schema's keyed items in TypeId order.
         let mut holes: Vec<_> = holes.into_iter().collect();
         holes.sort_unstable_by_key_dyn(&mut |(key, _)| *key);
-        for (key, (span, name)) in holes {
+        for (key, name) in holes {
             let element = match name {
                 Literal::Int(index) if index < prefix as i128 => {
                     items.push((
@@ -4690,16 +4680,7 @@ impl<'a> Flow<'a, '_> {
                     ));
                     continue;
                 }
-                Literal::Int(index) => {
-                    if FMT_GAP_LINT && self.observing() {
-                        self.problem(Problem::FmtGap {
-                            span,
-                            index,
-                            missing: prefix,
-                        });
-                    }
-                    Element::Keyed { key, value }
-                }
+                // A number after a gap is an integer key
                 _ => Element::Keyed { key, value },
             };
             keyed.push(item(Multiplicity::Required, element));

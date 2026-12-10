@@ -39,7 +39,7 @@ use super::{
 use dolang_util::alias;
 use rustc_hash::FxHashSet;
 
-pub use super::protocol::{Spread, SpreadContext, Unpack, UnpackItem, UnpackIter};
+pub use super::protocol::{Spread, Unpack, UnpackItem, UnpackIter};
 pub use dolang_bytecode::Rest;
 
 pub(crate) struct ObjectWrap<'v, T> {
@@ -761,10 +761,9 @@ pub trait Object<'v>: Sized + 'v {
     fn spread<'a, 's>(
         this: Instance<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> impl Future<Output = Result<'v, 's, ()>> {
-        default_object_spread(this, strand, context, sink)
+        default_object_spread(this, strand, sink)
     }
 
     /// Computes a hash for this object.
@@ -1331,7 +1330,6 @@ async fn default_object_put<'v, 'a, 's, T: Object<'v>>(
 async fn default_object_spread<'v, 'a, 's, T: Object<'v>>(
     this: Instance<'v, 'a, T>,
     strand: &'a mut Strand<'v, 's>,
-    context: SpreadContext,
     sink: &'a mut dyn Spread<'v, 's>,
 ) -> Result<'v, 's, ()> {
     let recv = Recv::<ObjectWrap<'v, T>>::new(this.receiver);
@@ -1344,7 +1342,7 @@ async fn default_object_spread<'v, 'a, 's, T: Object<'v>>(
     with_slots!(strand, |mut delegator| {
         strand.store(Slot::reborrow(&mut delegator), this);
         Delegated::new(supertype, &delegator)
-            .op_spread(strand, context, sink)
+            .op_spread(strand, sink)
             .await
     })
 }
@@ -1940,10 +1938,9 @@ impl<'v, T: Object<'v>> Protocol<'v> for ObjectWrap<'v, T> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        context: protocol::SpreadContext,
         sink: &'a mut dyn protocol::Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
-        T::spread(Instance::from_recv(&this), strand, context, sink).await
+        T::spread(Instance::from_recv(&this), strand, sink).await
     }
 }
 
@@ -4256,14 +4253,9 @@ mod tests {
                 }
                 let mut sink = NullSpread;
                 // Spreading does not fall back to iteration.
-                let err = ObjectWrap::<Fixture>::op_spread(
-                    recv,
-                    strand,
-                    protocol::SpreadContext::Sequence,
-                    &mut sink,
-                )
-                .await
-                .unwrap_err();
+                let err = ObjectWrap::<Fixture>::op_spread(recv, strand, &mut sink)
+                    .await
+                    .unwrap_err();
                 assert_eq!(err.kind(), ErrorKind::Unsupported);
             });
             let _ = &mut out;

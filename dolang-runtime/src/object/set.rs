@@ -21,10 +21,7 @@ use crate::{
 
 use super::{
     BoundMethod, iter,
-    protocol::{
-        GcObj, Inspect, Protocol, Recv, Spread, SpreadContext, concrete_tcall,
-        instance_get_fallback,
-    },
+    protocol::{GcObj, Inspect, Protocol, Recv, Spread, concrete_tcall, instance_get_fallback},
 };
 
 use dolang_util::hashbrown::raw::{Bucket, RawTable};
@@ -438,7 +435,6 @@ impl<'v> Protocol<'v> for Iter<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: super::protocol::SpreadContext,
         sink: &'a mut dyn super::protocol::Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, this.clone(), sink).await
@@ -786,7 +782,6 @@ impl<'v> Protocol<'v> for Set<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let borrow = this.borrow(strand)?;

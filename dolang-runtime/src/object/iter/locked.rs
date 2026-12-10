@@ -14,7 +14,7 @@ use crate::{
     method,
     object::{
         interface::Request,
-        protocol::{Dispatch, Protocol, Recv, Spread, SpreadContext},
+        protocol::{Dispatch, Protocol, Recv, Spread},
     },
     strand::Strand,
     sym::{self, Sym},
@@ -138,7 +138,6 @@ impl<'v> Protocol<'v> for LockedIter<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         spread_iter(strand, this.clone(), sink).await

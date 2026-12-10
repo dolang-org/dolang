@@ -97,13 +97,6 @@ macro_rules! members {
 
 pub(crate) use members;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SpreadContext {
-    Args,
-    Sequence,
-    Pairs,
-}
-
 pub trait Spread<'v, 's> {
     fn positional(
         &mut self,
@@ -679,10 +672,9 @@ pub(crate) trait Protocol<'v>: Boxable<Header> + Collect + 'v {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
-        let _ = (this, context, sink);
+        let _ = (this, sink);
         Err(Error::type_error(
             strand,
             "spreading protocol not supported",
@@ -1402,7 +1394,6 @@ pub(crate) struct Vtbl<'v> {
     op_spread: for<'a, 's> fn(
         this: ErasedRecv<'v, 'a>,
         strand: &'a mut Strand<'v, 's>,
-        context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
         _: &'a &'v (),
     ) -> Pinned<'v, 's, 'a, ()>,
@@ -2317,7 +2308,6 @@ fn op_sink_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
 fn op_spread_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     this: ErasedRecv<'v, 'a>,
     strand: &'a mut Strand<'v, 's>,
-    context: SpreadContext,
     sink: &'a mut dyn Spread<'v, 's>,
     _: &'a &'v (),
 ) -> Pinned<'v, 's, 'a, ()> {
@@ -2328,7 +2318,7 @@ fn op_spread_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
                 this,
                 strand,
                 Some(Cow::Borrowed("(spread)")),
-                T::op_spread(Recv::from_erased(this), strand, context, sink).await
+                T::op_spread(Recv::from_erased(this), strand, sink).await
             )
         })
     }
@@ -2847,7 +2837,6 @@ pub(crate) trait Dispatch<'v, 'a> {
     async fn op_spread<'s>(
         &self,
         strand: &'a mut Strand<'v, 's>,
-        context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()>;
 
@@ -3301,10 +3290,9 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
     async fn op_spread<'s>(
         &self,
         strand: &'a mut Strand<'v, 's>,
-        context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_spread, strand, context, sink) }.await
+        unsafe { invoke!(self, op_spread, strand, sink) }.await
     }
 
     async fn op_unpack<'s>(

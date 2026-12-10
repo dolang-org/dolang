@@ -98,8 +98,8 @@ Stale handle detection uses integer epochs counters:
   connection was recycled under them).
 - **Statement epoch** — incremented on each `query`/`execute`. `Rows` objects
   validate against this to detect statement reuse.
-- **Row epoch** — incremented on each `Rows::next()`. `RowIter` (produced by
-  partial unpack) validates against this to detect iterator advancement.
+- **Row epoch** — incremented on each `Rows::next()`. `RowRest` (produced by
+  a rest in an unpack) validates against this to detect iterator advancement.
 
 `Row` data defaults to a zero-copy reference into statement memory. If the row
 will outlive the current `Rows::next()` call (e.g. for a `...rest` unpack that

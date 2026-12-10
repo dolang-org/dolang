@@ -18,8 +18,8 @@ use crate::{
         interface::Request,
         io::{provide_bridge, recv_get, recv_mcall},
         protocol::{
-            Inspect, Member, Protocol, Recv, Spread, SpreadContext, Unpack, abstract_call,
-            abstract_tcall, instance_get_fallback, is_special_mcall, members,
+            Inspect, Member, Protocol, Recv, Spread, Unpack, abstract_call, abstract_tcall,
+            instance_get_fallback, is_special_mcall, members,
         },
         tuple,
     },
@@ -961,7 +961,6 @@ impl<'v> Protocol<'v> for Chain<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         spread_iter(strand, this.clone(), sink).await
@@ -1041,7 +1040,6 @@ impl<'v> Protocol<'v> for Zip<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         spread_iter(strand, this.clone(), sink).await
@@ -1213,7 +1211,6 @@ impl<'v> Protocol<'v> for Take<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         spread_iter(strand, this.clone(), sink).await
@@ -1290,7 +1287,6 @@ impl<'v> Protocol<'v> for Skip<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         spread_iter(strand, this.clone(), sink).await
@@ -1363,7 +1359,6 @@ impl<'v> Protocol<'v> for Enumerate<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         spread_iter(strand, this.clone(), sink).await
@@ -1385,7 +1380,6 @@ impl<'v> Protocol<'v> for Kv<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let unpack = sig::Unpack {
@@ -1441,7 +1435,6 @@ impl<'v> Protocol<'v> for IterSpread<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         with_slots!(strand, |mut source| {
@@ -1476,7 +1469,6 @@ impl<'v> Protocol<'v> for Iter {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let Some(delegator) = this.delegator() else {
@@ -1934,7 +1926,6 @@ impl<'v> Protocol<'v> for Map<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         spread_iter(strand, this.clone(), sink).await
@@ -2132,7 +2123,6 @@ impl<'v> Protocol<'v> for Filter<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         spread_iter(strand, this.clone(), sink).await
@@ -2421,7 +2411,6 @@ impl<'v> Protocol<'v> for Chomp<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         spread_iter(strand, this.clone(), sink).await
@@ -2623,7 +2612,6 @@ impl<'v> Protocol<'v> for Crimp<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         spread_iter(strand, this.clone(), sink).await
@@ -3334,7 +3322,6 @@ impl<'v> Protocol<'v> for Null {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         spread_iter(strand, this.clone(), sink).await

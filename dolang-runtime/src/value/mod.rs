@@ -29,8 +29,7 @@ use crate::{
         class::{self, iter_natives},
         interface::{self, InterfaceTag, Request},
         protocol::{
-            Delegated, Dispatch, GcObj, Header, Inspect, Protocol, Spread, SpreadContext,
-            TypeHandle, Unpack,
+            Delegated, Dispatch, GcObj, Header, Inspect, Protocol, Spread, TypeHandle, Unpack,
         },
         str::StrObj,
     },
@@ -1603,11 +1602,10 @@ impl<'v> Value<'v> {
     pub(crate) async fn op_spread<'a, 's>(
         &self,
         strand: &'a mut Strand<'v, 's>,
-        context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         match self.case() {
-            Case::Object(o) => o.op_spread(strand, context, sink).await,
+            Case::Object(o) => o.op_spread(strand, sink).await,
             Case::Prim(prim) => prim_frame!(
                 strand,
                 prim,
@@ -2939,16 +2937,15 @@ impl<'v, 'a> Dispatch<'v, 'a> for Delegated<'v, 'a, &'a Value<'v>> {
     async fn op_spread<'s>(
         &self,
         strand: &'a mut Strand<'v, 's>,
-        context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         match self.receiver.case() {
             Case::Object(receiver) => {
                 Delegated::new(receiver, self.delegator)
-                    .op_spread(strand, context, sink)
+                    .op_spread(strand, sink)
                     .await
             }
-            Case::Prim(_) => self.receiver.op_spread(strand, context, sink).await,
+            Case::Prim(_) => self.receiver.op_spread(strand, sink).await,
         }
     }
 

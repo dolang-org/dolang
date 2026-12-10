@@ -7,7 +7,7 @@ use crate::{
         array_view::{ArrayLike, ArrayView},
         dict::Dict,
         native::{Instance, Mut, Object, Ref, Type, TypeBuilder, Unpack},
-        protocol::{Spread, SpreadContext},
+        protocol::Spread,
     },
     strand::Strand,
     sym::Sym,
@@ -701,10 +701,9 @@ impl<'v> Object<'v> for Fmt {
     async fn spread<'a, 's>(
         this: Instance<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
-        ArrayView::spread(this, Segments, strand, context, sink)
+        ArrayView::spread(this, Segments, strand, sink)
     }
 
     async fn unpack<'a, 's>(

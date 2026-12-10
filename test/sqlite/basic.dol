@@ -21,6 +21,7 @@ import sqlite
     - TypeError
     - UnexpectedKeyError
     - UnexpectedPosError
+    - UnsupportedError
     - ValueError
 
 #[test]
@@ -169,12 +170,12 @@ def split_rest_unpack()
 
     conn.prepare t"SELECT * FROM test" do |stmt|
       for row = stmt.query()
-        # Leftover columns are positional items
+        # Both rests hold the unmatched columns
         let :a *rest **keys = row
         assert_eq $a 1
         assert_eq ([...rest]) ["two", 3.0]
         assert_eq $rest.iter().count() 2
-        assert_eq ([...(keys !@ std.Unknown)]) []
+        assert_eq ({...keys}) {b: "two", c: 3.0}
 
       for row = stmt.query()
         # `**` alone takes them by name
@@ -205,6 +206,63 @@ def split_rest_unpack()
         assert_eq $b "two"
         assert_eq $none ()
         assert_eq ({...more}) {a: 1, c: 3.0}
+
+#[test]
+def column_unpack()
+  sqlite.open ":memory:" do |conn|
+    conn.execute t"CREATE TABLE users (id INTEGER, name TEXT, email TEXT)"
+    conn.execute t"INSERT INTO users VALUES (7, 'Alice', 'alice@example.com')"
+
+    conn.prepare t"SELECT * FROM users" do |stmt|
+      for row = stmt.query()
+        let id :name *rest = row
+        assert_eq $id 7
+        assert_eq $name "Alice"
+        assert_eq ([...rest]) ["alice@example.com"]
+
+        # A keyed item doesn't shift positions
+        let first second :id ... = row
+        assert_eq $first 7
+        assert_eq $second "Alice"
+        assert_eq $id 7
+
+        # One column matched both ways leaves the rest once
+        let first :id ...rest = row
+        assert_eq $first 7
+        assert_eq $id 7
+        assert_eq ([...(rest !@ std.Unknown)]) ["Alice", "alice@example.com"]
+        assert_eq ((record ...rest) !@ std.Unknown) (record "Alice" "alice@example.com")
+        let pairs = $
+          for k v = rest
+            - (Tuple [k, v])
+        assert_eq $pairs [(Tuple [:name:, "Alice"]), (Tuple [:email:, "alice@example.com"])]
+
+        # A `...` rest unpacks by its own positions and by name
+        let name :email = rest
+        assert_eq $name "Alice"
+        assert_eq $email "alice@example.com"
+
+        # A `*` rest has no names
+        let _ *values = row
+        assert_throws $MissingKeyError do
+          let name: _ ... = (values !@ std.Unknown)
+        let name email = values
+        assert_eq $name "Alice"
+        assert_eq $email "alice@example.com"
+
+        # A row doesn't spread; a `**` rest spreads its columns by name
+        assert_throws $UnsupportedError do [...(row !@ std.Unknown)]
+        let **columns = row
+        assert_eq (pack ...columns) (id: 7, name: "Alice", email: "alice@example.com")
+        let _ **others = row
+        assert_eq (Record others) (record(name: "Alice", email: "alice@example.com"))
+
+        # Surplus counts columns
+        assert_throws $UnexpectedPosError do
+          let _a _b = (row !@ std.Unknown)
+        assert_throws $UnexpectedKeyError do
+          let _a name: _ = (row !@ std.Unknown)
+        let _a _b email: _ = row
 
 #[test]
 def repeat_unpack_readonly()

@@ -20,10 +20,7 @@ use crate::{
 
 use super::{
     BoundMethod, index, iter,
-    protocol::{
-        GcObj, Inspect, Protocol, Recv, Spread, SpreadContext, concrete_tcall,
-        instance_get_fallback,
-    },
+    protocol::{GcObj, Inspect, Protocol, Recv, Spread, concrete_tcall, instance_get_fallback},
     range, tuple,
 };
 
@@ -113,7 +110,6 @@ impl<'v> Protocol<'v> for Iter<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: crate::object::protocol::SpreadContext,
         sink: &'a mut dyn crate::object::protocol::Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, &this, sink).await
@@ -278,7 +274,6 @@ impl<'v> Protocol<'v> for RestObj<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let rest = this.get();
@@ -441,7 +436,6 @@ impl<'v> Protocol<'v> for Pairs<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: crate::object::protocol::SpreadContext,
         sink: &'a mut dyn crate::object::protocol::Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, &this, sink).await
@@ -619,9 +613,7 @@ impl<'v> Array<'v> {
                 Some(Arg::Pos(item)) => sink.push(strand, item)?,
                 Some(Arg::Key(sym, expand)) if sym.tag() == sym::ITER => {
                     let _op = strand.start_op();
-                    expand
-                        .op_spread(strand, SpreadContext::Sequence, &mut sink)
-                        .await?;
+                    expand.op_spread(strand, &mut sink).await?;
                 }
                 Some(Arg::Key(sym, _)) => return Err(Error::unexpected_key(strand, sym)),
                 None => return Ok(()),
@@ -1259,7 +1251,6 @@ impl<'v> Protocol<'v> for Array<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let borrow = this.borrow(strand)?;

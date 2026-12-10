@@ -1,10 +1,10 @@
 use std::{cell::Cell, ffi::CStr};
 
-use bitvec::slice::BitSlice;
+use bitvec::{bitbox, boxed::BitBox, slice::BitSlice};
 use dolang::runtime::AllocExt;
 use dolang::runtime::{
     Error, Instance, Object, Result, Slot, State, Strand, Value,
-    object::{Mut, Ref, Rest, Spread, SpreadContext, TypeBuilder, Unpack, UnpackItem},
+    object::{Mut, Ref, Rest, Spread, TypeBuilder, Unpack, UnpackItem},
     value::Nil,
     value::TypeObject,
     with_instance, with_slots,
@@ -54,7 +54,6 @@ impl<'v> Object<'v> for Rows {
     async fn spread<'a, 's>(
         this: Instance<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let annex = this.annex();
@@ -198,21 +197,27 @@ pub(crate) struct RowAnnex<'v> {
     data: RowData,
 }
 
-/// The columns a rest captured by [`unpack_row`] holds.
-enum RestColumns {
-    /// The leftover columns.
-    Leftover { keyed: bool },
-    /// No columns, keyed.
-    Empty,
+/// How a row or one of its rests presents its columns.
+#[derive(Clone, Copy, PartialEq)]
+enum View {
+    /// A row, or a `...` rest: unpacks by position and by name. The rest
+    /// spreads values and iterates as name/value pairs.
+    Mixed,
+    /// A `*` rest: values by position only.
+    Pos,
+    /// A `**` rest: columns by name only.
+    Key,
 }
 
 /// Helper function to unpack row columns
 ///
-/// Columns are positional items unless `keyed`,
-/// when they are keyed items named by their columns. A `**` rest alone takes
-/// leftover positional columns as keyed ones.
+/// The source's columns are those not in `consumed` (all of them if `None`).
+/// Positional item `i` binds the source's column `i`, and a keyed item the
+/// first of its columns with that name, as far as `view` allows. A column may
+/// be matched both ways.
 ///
-/// Returns the rests to create over the leftover columns.
+/// Returns the source's columns with those matched added, and the rests to
+/// create over what is left.
 ///
 /// # Safety
 ///
@@ -223,126 +228,105 @@ unsafe fn unpack_row<'v, 's, 'a>(
     stmt_annex: &StatementAnnex<'v>,
     raw: *mut sqlite3_stmt,
     unpack: Unpack<'v, 'a>,
-    consumed: &mut [bool],
-    keyed: bool,
-) -> Result<'v, 's, Vec<(Slot<'v, 'a>, RestColumns)>> {
+    consumed: Option<&BitSlice>,
+    view: View,
+) -> Result<'v, 's, (BitBox, Vec<(Slot<'v, 'a>, View)>)> {
     unsafe {
         let count = sqlite3_column_count(raw) as usize;
-        let mut rests = Vec::new();
-        let pos_rest = unpack.pos_rest();
-        let exhaustive = unpack.key_rest() == Rest::None && (keyed || pos_rest == Rest::None);
+        let mut matched = match consumed {
+            Some(consumed) => BitBox::from_bitslice(consumed),
+            None => bitbox![0; count],
+        };
+        // The source's column at a position
+        let nth = |n: usize| match consumed {
+            Some(consumed) => consumed.iter_zeros().nth(n),
+            None => (n < count).then_some(n),
+        };
+        // Stores a column, or failing that a default
+        let mut bind = |strand: &mut Strand<'v, 's>,
+                        index: Option<usize>,
+                        slot: Slot<'v, '_>,
+                        default: Option<&Value<'v>>|
+         -> Result<'v, 's, bool> {
+            match (index, default) {
+                (Some(index), _) => {
+                    matched.set(index, true);
+                    let found = get(strand, annex, stmt_annex, raw, index as i32, slot)?;
+                    debug_assert!(found);
+                }
+                (None, Some(default)) => strand.store(slot, default),
+                (None, None) => return Ok(false),
+            }
+            Ok(true)
+        };
 
-        'top: for item in unpack {
+        let open = match view {
+            View::Mixed => unpack.pos_rest() != Rest::None || unpack.key_rest() != Rest::None,
+            View::Pos => unpack.pos_rest() != Rest::None,
+            View::Key => unpack.key_rest() != Rest::None,
+        };
+        let keys = unpack.required_keys() + unpack.optional_keys();
+        let mut position = 0;
+        let mut rests = Vec::new();
+
+        for item in unpack {
             match item {
-                UnpackItem::Pos { slot, default } if keyed => {
-                    let input = default.ok_or_else(|| Error::missing_positional(strand, 0))?;
-                    strand.store(slot, input);
-                }
-                UnpackItem::Pos { mut slot, default } => {
-                    // Find next unconsumed column
-                    for (i, con) in consumed.iter_mut().enumerate() {
-                        if !*con {
-                            *con = true;
-                            let found = get(
-                                strand,
-                                annex,
-                                stmt_annex,
-                                raw,
-                                i as i32,
-                                Slot::reborrow(&mut slot),
-                            )?;
-                            debug_assert!(found);
-                            continue 'top;
-                        }
+                UnpackItem::Pos { slot, default } => {
+                    let index = (view != View::Key).then(|| nth(position)).flatten();
+                    if !bind(strand, index, slot, default)? {
+                        return Err(Error::missing_positional(strand, position));
                     }
-                    // No more columns available
-                    let input = default.ok_or_else(|| Error::missing_positional(strand, count))?;
-                    strand.store(slot, input);
+                    position += 1;
                 }
-                UnpackItem::SymKey {
-                    key,
-                    mut slot,
-                    default,
-                } => {
-                    let name = key.as_str(strand);
-                    let idx = column_for_name(raw, name);
-                    if idx < 0 || idx as usize >= consumed.len() || consumed[idx as usize] {
-                        // Column not found or already consumed
-                        let input = default.ok_or_else(|| Error::missing_key(strand, key))?;
-                        strand.store(slot, input);
-                    } else {
-                        consumed[idx as usize] = true;
-                        let found = get(
-                            strand,
-                            annex,
-                            stmt_annex,
-                            raw,
-                            idx,
-                            Slot::reborrow(&mut slot),
-                        )?;
-                        debug_assert!(found);
+                UnpackItem::SymKey { key, slot, default } => {
+                    let index = (view != View::Pos)
+                        .then(|| find_column(raw, key.as_str(strand), consumed))
+                        .flatten();
+                    if !bind(strand, index, slot, default)? {
+                        return Err(Error::missing_key(strand, key));
                     }
                 }
-                UnpackItem::ConstKey {
-                    key,
-                    mut slot,
-                    default,
-                } => {
-                    let idx = if let Ok(i) = key.to_i64(strand) {
-                        i.try_into().map_err(|_| Error::overflow(strand))?
+                UnpackItem::ConstKey { key, slot, default } => {
+                    let index = if let Ok(n) = key.to_i64(strand) {
+                        (view != View::Key)
+                            .then(|| usize::try_from(n).ok().and_then(nth))
+                            .flatten()
                     } else if let Some(name) = key.as_str(strand) {
-                        strand.access(|x| column_for_name(raw, name.as_str(x)))
+                        (view != View::Pos)
+                            .then(|| strand.access(|x| find_column(raw, name.as_str(x), consumed)))
+                            .flatten()
                     } else {
                         return Err(Error::type_error(
                             strand,
                             "expected Int or Str for column key",
                         ));
                     };
-
-                    if idx < 0 || idx as usize >= consumed.len() || consumed[idx as usize] {
-                        let input = default.ok_or_else(|| Error::missing_key(strand, key))?;
-                        strand.store(slot, input);
-                    } else {
-                        consumed[idx as usize] = true;
-                        let found = get(
-                            strand,
-                            annex,
-                            stmt_annex,
-                            raw,
-                            idx,
-                            Slot::reborrow(&mut slot),
-                        )?;
-                        debug_assert!(found);
+                    if !bind(strand, index, slot, default)? {
+                        return Err(Error::missing_key(strand, key));
                     }
                 }
-                UnpackItem::Rest { slot } => rests.push((slot, RestColumns::Leftover { keyed })),
-                UnpackItem::PosRest { slot } if keyed => Unpack::empty_pos_rest(strand, slot),
-                UnpackItem::PosRest { slot } => {
-                    rests.push((slot, RestColumns::Leftover { keyed: false }))
+                UnpackItem::Rest { slot } => rests.push((slot, view)),
+                UnpackItem::PosRest { slot } if view == View::Key => {
+                    Unpack::empty_pos_rest(strand, slot)
                 }
-                UnpackItem::KeyRest { slot } if keyed || pos_rest == Rest::None => {
-                    rests.push((slot, RestColumns::Leftover { keyed: true }))
+                UnpackItem::PosRest { slot } => rests.push((slot, View::Pos)),
+                UnpackItem::KeyRest { slot } if view == View::Pos => {
+                    Unpack::empty_key_rest(strand, slot)
                 }
-                UnpackItem::KeyRest { slot } => rests.push((slot, RestColumns::Empty)),
+                UnpackItem::KeyRest { slot } => rests.push((slot, View::Key)),
             }
         }
 
-        // Check for exhaustive unpack
-        if exhaustive {
-            for (i, con) in consumed.iter().enumerate() {
-                if !*con {
-                    // Find column name for error
-                    let col_name_ptr = sqlite3_column_name(raw, i as i32);
-                    if !col_name_ptr.is_null() {
-                        let col_name = CStr::from_ptr(col_name_ptr).to_string_lossy();
-                        return Err(Error::unexpected_key(strand, col_name.as_ref()));
-                    } else {
-                        return Err(Error::unexpected_positional(strand, i));
-                    }
-                }
+        // Without a rest, every column must have been matched
+        if !open && let Some(index) = matched.first_zero() {
+            if view == View::Pos || (view == View::Mixed && keys == 0) {
+                let position = consumed.map_or(index, |consumed| consumed[..index].count_zeros());
+                return Err(Error::unexpected_positional(strand, position));
             }
+            let name = column_name(raw, index);
+            return Err(Error::unexpected_key(strand, name.as_str()));
         }
-        Ok(rests)
+        Ok((matched, rests))
     }
 }
 
@@ -382,37 +366,27 @@ fn with_stmt<'v, 's, R>(
     })
 }
 
-/// Unpacks the columns of `row` not in `consumed` (all of them if `None`),
-/// creating a [`RowRest`] for each rest captured.
+/// Unpacks the columns of `row` not in `consumed` (all of them if `None`) as
+/// `view` presents them, creating a [`RowRest`] for each rest captured.
 fn unpack_columns<'v, 's>(
     strand: &mut Strand<'v, 's>,
     row: Instance<'v, '_, Row>,
-    consumed: Option<&[bool]>,
-    keyed: bool,
+    consumed: Option<&BitSlice>,
+    view: View,
     unpack: Unpack<'v, '_>,
 ) -> Result<'v, 's, ()> {
-    let (consumed, rests) = with_stmt(strand, row, |strand, annex, stmt_annex, raw| {
-        let mut consumed = match consumed {
-            Some(consumed) => consumed.to_vec(),
-            None => vec![false; unsafe { sqlite3_column_count(raw) } as usize],
-        };
-        let rests =
-            unsafe { unpack_row(strand, annex, stmt_annex, raw, unpack, &mut consumed, keyed)? };
-        Ok((consumed, rests))
+    let (consumed, rests) = with_stmt(strand, row, |strand, annex, stmt_annex, raw| unsafe {
+        unpack_row(strand, annex, stmt_annex, raw, unpack, consumed, view)
     })?;
     let global = row.annex().global;
-    for (mut slot, rest) in rests {
-        let (consumed, keyed) = match rest {
-            RestColumns::Leftover { keyed } => (consumed.clone(), keyed),
-            RestColumns::Empty => (vec![true; consumed.len()], true),
-        };
+    for (mut slot, view) in rests {
         global.types.row_rest.create_with_annex(
             strand,
             RowRest,
             RowRestAnnex {
                 global,
-                consumed: consumed.into(),
-                keyed,
+                consumed: consumed.clone(),
+                view,
             },
             Slot::reborrow(&mut slot),
         );
@@ -425,12 +399,12 @@ fn unpack_columns<'v, 's>(
     Ok(())
 }
 
-/// Spreads the columns of `row` not in `consumed` (all of them if `None`):
-/// values positionally, or if `keyed`, keyed by column name.
+/// Spreads the columns of `row` not in `consumed`: values positionally, or if
+/// `keyed`, keyed by column name.
 fn spread_columns<'v, 's>(
     strand: &mut Strand<'v, 's>,
     row: Instance<'v, '_, Row>,
-    consumed: Option<&[bool]>,
+    consumed: &BitSlice,
     keyed: bool,
     sink: &mut dyn Spread<'v, 's>,
 ) -> Result<'v, 's, ()> {
@@ -438,7 +412,7 @@ fn spread_columns<'v, 's>(
         with_slots!(strand, |mut key, mut value| {
             let count = unsafe { sqlite3_column_count(raw) } as usize;
             for index in 0..count {
-                if consumed.is_some_and(|consumed| consumed[index]) {
+                if consumed[index] {
                     continue;
                 }
                 let found = unsafe {
@@ -478,17 +452,7 @@ impl<'v> Object<'v> for Row {
         strand: &'a mut Strand<'v, 's>,
         unpack: Unpack<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        unpack_columns(strand, this, None, false, unpack)
-    }
-
-    async fn spread<'a, 's>(
-        this: Instance<'v, 'a, Self>,
-        strand: &'a mut Strand<'v, 's>,
-        context: SpreadContext,
-        sink: &'a mut dyn Spread<'v, 's>,
-    ) -> Result<'v, 's, ()> {
-        let keyed = context != SpreadContext::Sequence;
-        spread_columns(strand, this, None, keyed, sink)
+        unpack_columns(strand, this, None, View::Mixed, unpack)
     }
 
     fn index<'a, 's>(
@@ -501,7 +465,9 @@ impl<'v> Object<'v> for Row {
             let idx = if let Ok(i) = index.to_i64(strand) {
                 i as i32
             } else if let Some(name) = index.as_str(strand) {
-                strand.access(|x| column_for_name(raw, name.as_str(x)))
+                strand
+                    .access(|x| find_column(raw, name.as_str(x), None))
+                    .map_or(-1, |index| index as i32)
             } else {
                 return Err(Error::type_error(
                     strand,
@@ -537,22 +503,24 @@ unsafe fn column_name(raw: *mut sqlite3_stmt, index: usize) -> String {
     }
 }
 
-unsafe fn column_for_name(raw: *mut sqlite3_stmt, name: &str) -> i32 {
-    unsafe {
-        let count = sqlite3_column_count(raw);
-        let mut found_idx = -1;
-        for i in 0..count {
-            let col_name_ptr = sqlite3_column_name(raw, i);
-            if !col_name_ptr.is_null() {
-                let col_name = CStr::from_ptr(col_name_ptr).to_string_lossy();
-                if col_name == name {
-                    found_idx = i;
-                    break;
-                }
-            }
+/// Returns the first column named `name` that is not in `consumed`.
+///
+/// # Safety
+///
+/// The raw pointer must be a valid sqlite3_stmt pointer.
+unsafe fn find_column(
+    raw: *mut sqlite3_stmt,
+    name: &str,
+    consumed: Option<&BitSlice>,
+) -> Option<usize> {
+    let count = unsafe { sqlite3_column_count(raw) } as usize;
+    (0..count).find(|&index| {
+        if consumed.is_some_and(|consumed| consumed[index]) {
+            return false;
         }
-        found_idx
-    }
+        let ptr = unsafe { sqlite3_column_name(raw, index as i32) };
+        !ptr.is_null() && unsafe { CStr::from_ptr(ptr) }.to_string_lossy() == name
+    })
 }
 
 unsafe fn get<'v, 's>(
@@ -671,8 +639,8 @@ pub(crate) struct RowRest;
 
 pub(crate) struct RowRestAnnex<'v> {
     global: State<'v, Global<'v>>,
-    consumed: Box<[bool]>,
-    keyed: bool,
+    consumed: BitBox,
+    view: View,
 }
 
 impl<'v> Object<'v> for RowRest {
@@ -702,17 +670,17 @@ impl<'v> Object<'v> for RowRest {
             .cast(Ref::slot::<0>(&borrow))
             .unwrap();
         with_instance!(strand, row, |row| {
-            unpack_columns(strand, row, Some(&annex.consumed), annex.keyed, unpack)
+            unpack_columns(strand, row, Some(&annex.consumed), annex.view, unpack)
         })
     }
 
     async fn spread<'a, 's>(
         this: Instance<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let annex = this.annex();
+        let keyed = annex.view == View::Key;
         let borrow = this.borrow(strand)?;
         let row = annex
             .global
@@ -721,7 +689,7 @@ impl<'v> Object<'v> for RowRest {
             .cast(Ref::slot::<0>(&borrow))
             .unwrap();
         with_instance!(strand, row, |row| {
-            spread_columns(strand, row, Some(&annex.consumed), annex.keyed, sink)
+            spread_columns(strand, row, &annex.consumed, keyed, sink)
         })
     }
 
@@ -738,7 +706,7 @@ impl<'v> Object<'v> for RowRest {
             RowRestIterAnnex {
                 global,
                 consumed: annex.consumed.clone(),
-                keyed: annex.keyed,
+                view: annex.view,
                 index: Cell::new(0),
             },
             Slot::reborrow(&mut out),
@@ -753,14 +721,14 @@ impl<'v> Object<'v> for RowRest {
     }
 }
 
-/// Iterator over the leftover columns of a [`RowRest`]: values, or if
-/// `keyed`, name/value pairs.
+/// Iterator over the leftover columns of a [`RowRest`]: name/value pairs, or
+/// for a [`View::Pos`] rest, values.
 pub(crate) struct RowRestIter;
 
 pub(crate) struct RowRestIterAnnex<'v> {
     global: State<'v, Global<'v>>,
-    consumed: Box<[bool]>,
-    keyed: bool,
+    consumed: BitBox,
+    view: View,
     /// The next column to consider
     index: Cell<usize>,
 }
@@ -790,7 +758,6 @@ impl<'v> Object<'v> for RowRestIter {
     async fn spread<'a, 's>(
         this: Instance<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         with_slots!(strand, |mut item| {
@@ -837,7 +804,7 @@ impl<'v> Object<'v> for RowRestIter {
                         )?
                     };
                     debug_assert!(found);
-                    if annex.keyed {
+                    if annex.view != View::Pos {
                         let name = unsafe { column_name(raw, index) };
                         strand.intern_sym(&name, Slot::reborrow(&mut key));
                         strand.tuple([&key, &value], out);

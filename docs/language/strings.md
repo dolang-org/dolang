@@ -380,3 +380,8 @@ assert_eq $stmt[1].name 0
 assert_eq $stmt[3].name :name:
 assert_eq $stmt.format(1, name: "n") "select * from t where a = 1 and c = n"
 ```
+
+Number the holes for `format()` from `#0` without a gap: it rejects an argument
+that no hole uses, so it can't fill a hole after a missing number. Something
+that reads holes by number may skip numbers, as the capture groups of
+[`Regex.replace`](regex.Regex.replace) do in `t"$#2/$#1"`.
