@@ -67,7 +67,7 @@ def takes_both :kind@Str :n@Int
 
 pub def overloaded_axes()
   let bound = axes $takes_both kind: ["a", Marked("b")] n: [1, 2]
-  #   ^~~~~: flow (<m.overloaded_axes.#0, >m.overloaded_axes.#1) -> nil
+  #   ^~~~~: flow (<Value, >Value) -> nil
   bound()
 
 # A key rest's pack is chosen from the key arguments beside a positional rest,

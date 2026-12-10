@@ -13,7 +13,7 @@ pub def same[F] f @ F -> F
 pub def strs _f @ ((Box) -> Int) -> ((Box) -> Str)
   do |_b @ Box| -> Str "s"
 
-pub def label_setter f @ ((Box, Str) -> nil) -> ((Box, Str) -> nil)
+pub def label_setter f @ ((Box, Str, <Value, >Value) -> nil) -> ((Box, Str) -> nil)
   f
 
 pub def noisy _f @ Func -> ((Box, >Str) -> Int)

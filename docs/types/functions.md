@@ -47,7 +47,8 @@ unspecified input or output being anything in particular: in a
 [strict](./strict.md) file it is effectively `Value`; in a gradually-checked
 file its use is unchecked.
 
-A function type in a signature that omits either inherits the `def`'s:
+A function type among a signature's parameters or implicit parameters that
+omits either inherits the `def`'s:
 
 ```
 def with[R] block@(() -> R) -> R
@@ -55,8 +56,8 @@ def with[R] block@(() -> R) -> R
   block()
 ```
 
-A function type in a `do` block's parameters, return type or implicit
-parameters takes the block's channels in the same way. The block isn't generic
+A function type in a `do` block's parameters or implicit parameters takes the
+block's channels in the same way. The block isn't generic
 over a channel it omits. That channel is the one each use gives it: the call
 the block is passed to, or the function type expected of it.
 
@@ -70,9 +71,10 @@ def run <Iter[Int] >Sink[Str]
 ```
 
 Anywhere else, an omitted implicit parameter defaults to `Value`, which
-effectively disallows strand input/output in strict units. For callback
-functions which will be run later in an arbitrary context, explicitly specify
-`<Value, >Value`.
+effectively disallows strand input/output in strict units. This includes a
+return type, since a returned function runs wherever the caller takes it. For
+callback functions which will be run later in an arbitrary context, explicitly
+specify `<Value, >Value`.
 
 ```
 def on_click block @ ((<Value, >Value) -> nil)

@@ -7,7 +7,7 @@ pub class A
 pub class B
 pub class C: A B
 
-def both[T] f @ ((T) -> nil) g @ ((T) -> nil) -> ((T) -> nil)
+def both[T] f @ ((T, <Value, >Value) -> nil) g @ ((T, <Value, >Value) -> nil) -> ((T) -> nil)
   do |x @ T| -> nil
     f $x
     g $x
