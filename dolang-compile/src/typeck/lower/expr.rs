@@ -57,15 +57,12 @@ impl<'u> Scope<'_, '_, 'u> {
                 spec: self.spec(spec),
             },
             ast::Expr::FmtParam { name, spec, .. } => {
-                let (name, name_span) = match name {
-                    ast::FmtParamName::Pos(index, span) => {
-                        (Literal::Int(i128::from(*index)), *span)
-                    }
-                    ast::FmtParamName::Named(span) => (Literal::Sym(self.symbol(*span)), *span),
+                let name = match name {
+                    ast::FmtParamName::Pos(index, _) => Literal::Int(i128::from(*index)),
+                    ast::FmtParamName::Named(span) => Literal::Sym(self.symbol(*span)),
                 };
                 ExprKind::FmtParam {
                     name,
-                    name_span: self.locate(name_span),
                     spec: self.spec(spec),
                 }
             }

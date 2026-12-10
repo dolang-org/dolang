@@ -14,12 +14,6 @@ use crate::{
 /// A diagnosed problem, with the types it names rendered
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Problem {
-    /// A numbered hole after a gap stays an integer key.
-    FmtGap {
-        span: Span,
-        index: i128,
-        missing: usize,
-    },
     /// An argument that doesn't fit its parameter, whose type is shown when it's
     /// known, with notes for each deeper part of it that doesn't fit: what
     /// doesn't fit, then each type found around it
@@ -264,8 +258,7 @@ pub(crate) enum Misfit {
 impl Report for Problem {
     fn span(&self) -> Span {
         match *self {
-            Problem::FmtGap { span, .. }
-            | Problem::Argument { span, .. }
+            Problem::Argument { span, .. }
             | Problem::MissingArgument(span)
             | Problem::ExtraArgument(span)
             | Problem::Call { span, .. }
@@ -306,10 +299,9 @@ impl Report for Problem {
     fn severity(&self) -> Severity {
         match self {
             Self::UnderOverload { problem, .. } => problem.severity(),
-            Self::FmtGap { .. }
-            | Self::Assertion { .. }
-            | Self::Unreachable { .. }
-            | Self::ElseFallthrough { .. } => Severity::Warning,
+            Self::Assertion { .. } | Self::Unreachable { .. } | Self::ElseFallthrough { .. } => {
+                Severity::Warning
+            }
             Self::Unguaranteed { severity, .. } | Self::NeverUnpacks { severity, .. } => *severity,
             _ => Severity::Error,
         }
@@ -412,10 +404,6 @@ impl Report for Problem {
             Problem::OverloadUncovered { missing: false, .. } => write!(
                 w,
                 "this overload admits calls passing an argument the implementation has no parameter for"
-            ),
-            Problem::FmtGap { index, missing, .. } => write!(
-                w,
-                "format hole `#{index}` follows missing `#{missing}`; it is an integer key, not a positional item"
             ),
             // Where the argument's type and the parameter's look alike, only the
             // causes show what doesn't fit
