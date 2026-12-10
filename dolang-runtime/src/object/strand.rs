@@ -436,7 +436,6 @@ impl<'v> Protocol<'v> for StreamIter<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: super::protocol::SpreadContext,
         sink: &'a mut dyn super::protocol::Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, this.clone(), sink).await
@@ -686,7 +685,6 @@ impl<'v> Protocol<'v> for StreamObj<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: super::protocol::SpreadContext,
         sink: &'a mut dyn super::protocol::Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, this.clone(), sink).await

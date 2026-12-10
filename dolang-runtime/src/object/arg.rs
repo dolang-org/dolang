@@ -13,7 +13,7 @@ use crate::{
 
 use super::{
     pack::ArgItem,
-    protocol::{Protocol, Recv, Spread, SpreadContext},
+    protocol::{Protocol, Recv, Spread},
 };
 
 pub(crate) struct ArgAcc<'v> {
@@ -73,7 +73,6 @@ impl<'v> Protocol<'v> for ArgAcc<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let pack = this.borrow(strand)?;

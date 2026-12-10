@@ -4,7 +4,7 @@ use bitvec::{bitbox, boxed::BitBox, slice::BitSlice};
 use dolang::runtime::AllocExt;
 use dolang::runtime::{
     Error, Instance, Object, Result, Slot, State, Strand, Value,
-    object::{Mut, Ref, Rest, Spread, SpreadContext, TypeBuilder, Unpack, UnpackItem},
+    object::{Mut, Ref, Rest, Spread, TypeBuilder, Unpack, UnpackItem},
     value::Nil,
     value::TypeObject,
     with_instance, with_slots,
@@ -54,7 +54,6 @@ impl<'v> Object<'v> for Rows {
     async fn spread<'a, 's>(
         this: Instance<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let annex = this.annex();
@@ -678,7 +677,6 @@ impl<'v> Object<'v> for RowRest {
     async fn spread<'a, 's>(
         this: Instance<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let annex = this.annex();
@@ -760,7 +758,6 @@ impl<'v> Object<'v> for RowRestIter {
     async fn spread<'a, 's>(
         this: Instance<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         with_slots!(strand, |mut item| {

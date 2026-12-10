@@ -12,7 +12,7 @@ use crate::{
     gc::{Collect, arena::Visit, with_pin},
     object::{
         array,
-        protocol::{Protocol, Recv, Spread, SpreadContext},
+        protocol::{Protocol, Recv, Spread},
         tuple,
     },
     strand::{Strand, with_slots_dynamic},
@@ -67,7 +67,6 @@ macro_rules! adapter_ops {
         async fn op_spread<'a, 's>(
             this: Recv<$v, 'a, Self>,
             strand: &'a mut Strand<$v, 's>,
-            _context: SpreadContext,
             sink: &'a mut dyn Spread<$v, 's>,
         ) -> Result<$v, 's, ()> {
             spread_iter(strand, this.clone(), sink).await

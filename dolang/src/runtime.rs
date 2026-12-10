@@ -40,8 +40,8 @@ pub mod object {
             flags::{FlagCoercion, FlagLike, FlagLikeExt, Flags, FlagsInstanceExt, FlagsTypeExt},
             interface::{InterfaceTag, Request},
             native::{
-                Cast, Instance, Mut, Object, Ref, Rest, Spread, SpreadContext, Type, TypeBuilder,
-                TypeMut, TypeRef, Unpack, UnpackItem,
+                Cast, Instance, Mut, Object, Ref, Rest, Spread, Type, TypeBuilder, TypeMut,
+                TypeRef, Unpack, UnpackItem,
             },
         },
         value::fmt::Format,

@@ -17,7 +17,7 @@ use crate::{
     arg::Args,
     error::{Error, Result},
     gc::{Collect, arena::Visit, with_pin},
-    object::protocol::{GcObj, Protocol, Recv, Spread, SpreadContext, Unpack, WeakObj},
+    object::protocol::{GcObj, Protocol, Recv, Spread, Unpack, WeakObj},
     strand::Strand,
     sym::Sym,
     value::{Output, Slot, Value},
@@ -364,7 +364,6 @@ impl<'v> Protocol<'v> for CursorObj<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         spread_iter(strand, this.clone(), sink).await

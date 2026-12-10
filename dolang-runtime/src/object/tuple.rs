@@ -18,7 +18,7 @@ use crate::{
 
 use super::{
     BoundMethod, index, iter,
-    protocol::{GcObj, GcObjPin, Header, Inspect, Spread, SpreadContext, concrete_tcall},
+    protocol::{GcObj, GcObjPin, Header, Inspect, Spread, concrete_tcall},
     range,
 };
 
@@ -189,9 +189,7 @@ pub(crate) async fn from_builtin_args<'v, 's>(
                 Some(Arg::Pos(item)) => strand.store(sink.0.push(), item),
                 Some(Arg::Key(sym, expand)) if sym.tag() == sym::ITER => {
                     let _op = strand.start_op();
-                    expand
-                        .op_spread(strand, SpreadContext::Sequence, sink)
-                        .await?;
+                    expand.op_spread(strand, sink).await?;
                 }
                 Some(Arg::Key(sym, _)) => return Err(Error::unexpected_key(strand, sym)),
                 None => return Ok(()),
@@ -481,7 +479,6 @@ impl<'v> Protocol<'v> for TupleObj<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let borrow = this.items();
@@ -618,7 +615,6 @@ impl<'v> Protocol<'v> for Iter<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: crate::object::protocol::SpreadContext,
         sink: &'a mut dyn crate::object::protocol::Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, &this, sink).await
@@ -737,7 +733,6 @@ impl<'v> Protocol<'v> for Pairs<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: crate::object::protocol::SpreadContext,
         sink: &'a mut dyn crate::object::protocol::Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, &this, sink).await

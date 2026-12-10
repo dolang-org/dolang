@@ -20,9 +20,7 @@ use crate::{
 };
 use dolang_bytecode::Rest;
 
-use super::protocol::{
-    GcObj, MemberKind, Protocol, Recv, Spread, SpreadContext, Unpack, UnpackItem,
-};
+use super::protocol::{GcObj, MemberKind, Protocol, Recv, Spread, Unpack, UnpackItem};
 
 /// A live field proxy, or a read-only rest over its unmatched readable fields.
 pub(crate) struct FieldProxy<'v> {
@@ -382,7 +380,6 @@ impl<'v> Protocol<'v> for FieldProxy<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let iter = this.borrow(strand)?;
@@ -487,7 +484,6 @@ impl<'v> Protocol<'v> for FieldIter<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, &this, sink).await

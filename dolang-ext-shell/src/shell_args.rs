@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use dolang::runtime::{
     AllocExt, Error, Instance, Object, Result, Slot, Strand, Value,
-    object::{ArrayLike, ArrayView, Spread, SpreadContext, TypeBuilder, Unpack},
+    object::{ArrayLike, ArrayView, Spread, TypeBuilder, Unpack},
     value::TypeObject,
 };
 
@@ -85,10 +85,9 @@ impl<'v> Object<'v> for Args {
     async fn spread<'a, 's>(
         this: Instance<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
-        ArrayView::spread(this, ArgsView, strand, context, sink)
+        ArrayView::spread(this, ArgsView, strand, sink)
     }
 
     async fn unpack<'a, 's>(

@@ -32,10 +32,7 @@ use crate::{
 use super::{
     BoundMethod, index, iter,
     pack::{self, ArgItem},
-    protocol::{
-        GcObj, Inspect, Protocol, Recv, Spread, SpreadContext, concrete_tcall,
-        instance_get_fallback,
-    },
+    protocol::{GcObj, Inspect, Protocol, Recv, Spread, concrete_tcall, instance_get_fallback},
     tuple,
 };
 
@@ -769,7 +766,6 @@ impl<'v> Protocol<'v> for Record<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let borrow = this.borrow(strand)?;
@@ -967,7 +963,6 @@ impl<'v> Protocol<'v> for Iter<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         iter::spread_iter(strand, this, sink).await

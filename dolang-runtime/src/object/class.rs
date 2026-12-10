@@ -21,8 +21,8 @@ use crate::{
         interface::Request,
         native,
         protocol::{
-            Delegated, Dispatch, Inspect, Member, MemberKind, Recv, Spread, SpreadContext,
-            instance_get_fallback, instance_mcall_fallback, is_special_mcall, recv_mcall,
+            Delegated, Dispatch, Inspect, Member, MemberKind, Recv, Spread, instance_get_fallback,
+            instance_mcall_fallback, is_special_mcall, recv_mcall,
         },
         sym::SymObj,
     },
@@ -2888,7 +2888,6 @@ impl<'v> Protocol<'v> for ClassInstance<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let annex = this.annex();
@@ -2896,7 +2895,7 @@ impl<'v> Protocol<'v> for ClassInstance<'v> {
             Some(ClassEntry::Method(v)) => {
                 with_slots!(strand, |mut proxy| {
                     call!(strand, v, &this, &mut proxy)?;
-                    proxy.op_spread(strand, context, sink).await
+                    proxy.op_spread(strand, sink).await
                 })
             }
             Some(ClassEntry::Delegate(slot, _)) => {
@@ -2906,7 +2905,7 @@ impl<'v> Protocol<'v> for ClassInstance<'v> {
                 with_slots!(strand, |mut delegator| {
                     strand.store(Slot::reborrow(&mut delegator), &this);
                     Delegated::new(native, &delegator)
-                        .op_spread(strand, context, sink)
+                        .op_spread(strand, sink)
                         .await
                 })
             }
@@ -2914,7 +2913,7 @@ impl<'v> Protocol<'v> for ClassInstance<'v> {
                 with_slots!(strand, |mut delegator| {
                     strand.store(Slot::reborrow(&mut delegator), &this);
                     Delegated::new(type_obj, &delegator)
-                        .op_spread(strand, context, sink)
+                        .op_spread(strand, sink)
                         .await
                 })
             }

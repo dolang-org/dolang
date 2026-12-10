@@ -12,7 +12,7 @@ use crate::{
     with_slots,
 };
 
-use super::protocol::{Inspect, Protocol, Recv, Spread, SpreadContext, Unpack};
+use super::protocol::{Inspect, Protocol, Recv, Spread, Unpack};
 
 /// Creates a backtrace object of the entries `entries` returns.
 ///
@@ -177,7 +177,6 @@ impl<'v> Protocol<'v> for BacktraceObj<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         let len = this.get().entries.len();
@@ -322,7 +321,6 @@ impl<'v> Protocol<'v> for Iter<'v> {
     async fn op_spread<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
-        _context: SpreadContext,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
         super::iter::spread_iter(strand, this.clone(), sink).await
