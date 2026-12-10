@@ -10,10 +10,11 @@ import strand:
   - stream
 
 pub @match Stages[I, O, R]
-  | ((<I, >O) -> R)
+  ((<I, >O) -> R)
   | @[M]
     ((<I, >strand.PipeSender[M]) -> nil)
     ...Stages[strand.PipeReceiver[M], O, R]
+  => Stages[I, O, R]
 
 @def pipe[In, Out, R] *stages@Stages[In, Out, R] <In >Out -> R
 @def pipe[T, Out, R]

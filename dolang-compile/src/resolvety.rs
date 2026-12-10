@@ -7,7 +7,7 @@
 //! the same to both.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     fmt::{self, Write},
     iter,
 };
@@ -18,13 +18,13 @@ use rustc_hash::FxHashSet;
 use crate::{
     ast::{
         AliasBody, Annot, Arg, Arm, ArrayElem, Binders, Block, Class, ClassMember, Decorator, Def,
-        DictElem, Expr, ExprBody, FieldInit, For, Function, Ident, If, ImportElement, LValue,
-        Match, NameMut, Origin, PatBind, PatIdent, PatItem, Pattern, PrimStmt, Res, Root, Stmt,
-        TypeDecl, TypeEntry, TypeExpr, TypeParam, TypeRes, Var, VarFlags, implicit_tys_mut,
-        visit::Node,
+        DictElem, Expr, ExprBody, FamilyCase, FieldInit, For, Function, Ident, If, ImportElement,
+        LValue, Match, NameMut, NameRef, Origin, PatBind, PatIdent, PatItem, Pattern, PrimStmt,
+        Res, Root, Stmt, TypeDecl, TypeEntry, TypeExpr, TypeParam, TypeRes, Var, VarFlags,
+        implicit_tys_mut, visit::Node,
     },
-    diag::Severity,
-    source::{Diagnose, Diags, File, Span},
+    diag::{AnnotationKind, Severity},
+    source::{Annotate, Diagnose, Diags, File, Span},
     sym,
 };
 
@@ -41,6 +41,53 @@ impl Diagnose for UnboundType {
 
     fn span(&self) -> Span {
         self.0
+    }
+}
+
+/// A name in a result that alternatives share, unbound under only some of them
+#[derive(Clone)]
+struct UnboundUnderAlts {
+    span: Span,
+    /// The `|` of each alternative that leaves it unbound
+    bars: Vec<Span>,
+}
+
+impl Diagnose for UnboundUnderAlts {
+    fn severity(&self) -> Severity {
+        Severity::Warning
+    }
+
+    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "unbound type name under some alternatives")
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+
+    fn annotations(&self) -> Box<dyn Iterator<Item = Box<dyn Annotate>>> {
+        Box::new(
+            self.bars
+                .clone()
+                .into_iter()
+                .map(|bar| Box::new(UnboundUnderAlt(bar)) as Box<dyn Annotate>),
+        )
+    }
+}
+
+struct UnboundUnderAlt(Span);
+
+impl Annotate for UnboundUnderAlt {
+    fn kind(&self) -> AnnotationKind {
+        AnnotationKind::Context
+    }
+
+    fn span(&self) -> Span {
+        self.0
+    }
+
+    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "not bound by this alternative")
     }
 }
 
@@ -209,6 +256,7 @@ pub(crate) fn check(
         symtab,
         bintab,
         diags,
+        unbound: RefCell::new(None),
     };
     check.function(None, &mut root.0);
     let used: Vec<_> = check.used.iter().map(Cell::get).collect();
@@ -231,6 +279,9 @@ struct Check<'a> {
     symtab: &'a sym::Table,
     bintab: &'a BinTable,
     diags: &'a Diags,
+    /// While resolving a result that alternatives share, the unbound names, which are
+    /// reported once all of them have been tried
+    unbound: RefCell<Option<Vec<Span>>>,
 }
 
 /// How a block's own statements declare one of its variables
@@ -643,18 +694,67 @@ impl Check<'_> {
         match self.lookup(frame, &path, head.start) {
             // What is unbound is everything the last component is looked up in, which for
             // a dotted name is the module it says holds the type.
-            None => self.diags.push(UnboundType(Span {
-                start: head.start,
-                end: match fields.split_last() {
-                    Some((_, [.., module])) => module.end,
-                    _ => head.end,
-                },
-            })),
+            None => {
+                let span = Span {
+                    start: head.start,
+                    end: match fields.split_last() {
+                        Some((_, [.., module])) => module.end,
+                        _ => head.end,
+                    },
+                };
+                match &mut *self.unbound.borrow_mut() {
+                    Some(unbound) => unbound.push(span),
+                    None => self.diags.push(UnboundType(span)),
+                }
+            }
             Some((found, import)) => {
                 *res = Some(found);
                 if dotted && !import {
                     self.diags.push(DottedNonImport(head));
                 }
+            }
+        }
+    }
+
+    /// Resolve a family case. An alternative's binders scope its items and the result,
+    /// which is resolved under each alternative in turn.
+    fn family_case(&mut self, frame: &Frame<'_>, case: &mut FamilyCase) {
+        let count = case.alts.len();
+        let shared = count > 1;
+        let mut unbound: Vec<(Span, usize)> = Vec::new();
+        // The first alternative goes last, so that the result's names link to it
+        for index in (1..count).chain(0..1) {
+            let alt = &mut case.alts[index];
+            let binders = alt.binders.as_mut().map(|(_, binders)| &mut **binders);
+            let inner = Frame::binders(frame, binders.as_deref());
+            self.binder_types(&inner, binders);
+            self.ty(&inner, &mut alt.body);
+            if let Some((_, result)) = &mut case.result {
+                if shared {
+                    *self.unbound.borrow_mut() = Some(Vec::new());
+                }
+                self.ty(&inner, result);
+                if let Some(spans) = self.unbound.take() {
+                    unbound.extend(spans.into_iter().map(|span| (span, index)));
+                }
+                if index != 0 {
+                    alt.result_res.clear();
+                    result_res(result, &mut alt.result_res);
+                }
+            }
+            self.unused_types(&inner);
+        }
+        unbound.sort_by_key(|&(span, index)| (span.start, index));
+        for group in unbound.chunk_by(|(left, _), (right, _)| left == right) {
+            let span = group[0].0;
+            if group.len() == count {
+                self.diags.push(UnboundType(span));
+            } else {
+                let bars = group
+                    .iter()
+                    .filter_map(|&(_, index)| case.alts[index].bar_span)
+                    .collect();
+                self.diags.push(UnboundUnderAlts { span, bars });
             }
         }
     }
@@ -875,15 +975,7 @@ impl Check<'_> {
                 let inner = Frame::binders(frame, family.binders.as_deref());
                 self.binder_types(&inner, family.binders.as_deref_mut());
                 for case in &mut family.cases {
-                    // A case's binders scope its items and its result
-                    let binders = case.binders.as_mut().map(|(_, binders)| &mut **binders);
-                    let frame = Frame::binders(&inner, binders.as_deref());
-                    self.binder_types(&frame, binders);
-                    self.ty(&frame, &mut case.body);
-                    if let Some((_, result)) = &mut case.result {
-                        self.ty(&frame, result);
-                    }
-                    self.unused_types(&frame);
+                    self.family_case(&inner, case);
                 }
                 // A case with a result of its own needn't name the family's binders
             }
@@ -1340,4 +1432,12 @@ impl Element for DictElem {
             Self::Match(node) => check.match_body(frame, node),
         }
     }
+}
+
+/// Record what each name in `ty` resolves to, by its head.
+fn result_res(ty: &TypeExpr, out: &mut Vec<(Span, Option<TypeRes>)>) {
+    ty.names(&mut |name| match name {
+        NameRef::Name(head, res, _) => out.push((head, res)),
+        NameRef::Quantified(_, func) => result_res(func, out),
+    });
 }

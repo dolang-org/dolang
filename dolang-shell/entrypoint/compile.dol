@@ -66,6 +66,7 @@ let KIND_NAMES = $
   $compile.Alias: "Alias"
   $compile.Family: "Family"
   $compile.Case: "Case"
+  $compile.Alternative: "Alternative"
   $compile.SelfParam: "SelfParam"
   $compile.ImportModule: "ImportModule"
   $compile.ImportItem: "ImportItem"
@@ -709,8 +710,8 @@ class Document
       else
         type: (self.#type_of(id))
 
-  # A schema family. A case gives its schema's items as `params`, as a schema
-  # type does.
+  # A schema family. Each alternative of a case gives its schema's items as
+  # `params`, as a schema type does, and whether it starts with `|`.
   def family_entry self id node
     if (node.parent != self.#root || !self.#included(node.is_pub))
       return
@@ -718,13 +719,19 @@ class Document
     let cases = []
     for child = self.#own(id)
       if type(child, compile.Case)
-        let case_binders = self.#binders(child.id)
+        let alternatives = []
+        for alt = self.#own(child.id)
+          if type(alt, compile.Alternative)
+            let alt_binders = self.#binders(alt.id)
+            alternatives.push $
+              if (alt.doc != nil)
+                doc: (self.#doc_of(alt))
+              if (alt_binders.len > 0)
+                binders: $alt_binders
+              bar: (self.#text(alt.span).starts_with "|")
+              params: (self.#type_items(alt.body.items))
         cases.push $
-          if (child.doc != nil)
-            doc: (self.#doc_of(child))
-          if (case_binders.len > 0)
-            binders: $case_binders
-          params: (self.#type_items(child.body.items))
+          alternatives: $alternatives
           if (child.result != nil)
             result: (self.#type_tree(child.result))
     self.#entities.push $

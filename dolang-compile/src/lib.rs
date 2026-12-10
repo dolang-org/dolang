@@ -470,9 +470,11 @@ impl<'a> Node<'a> {
                 name: span(name),
                 is_pub: *is_pub,
             },
-            doc::Kind::Case { body, result } => Kind::Case {
-                body: public_node_id(*body),
+            doc::Kind::Case { result } => Kind::Case {
                 result: result.map(public_node_id),
+            },
+            doc::Kind::Alternative { body } => Kind::Alternative {
+                body: public_node_id(*body),
             },
             doc::Kind::PositionalParam { name, default } => Kind::PositionalParam {
                 name: span(name),
@@ -703,13 +705,17 @@ pub enum Kind<'a> {
         /// Declared `pub`
         is_pub: bool,
     },
-    /// A case of a schema family, whose parent is the family. Its binders are its
+    /// A case of a schema family, whose parent is the family. Its alternatives are its
     /// children.
     Case {
-        /// The schema the case matches, which is a child of this node
-        body: NodeId,
         /// The application of the family the case gives, if written
         result: Option<NodeId>,
+    },
+    /// An alternative of a case, whose parent is the case: a `|` and its items, or
+    /// the items of a case written on one line. Its binders are its children.
+    Alternative {
+        /// The schema the alternative matches, which is a child of this node
+        body: NodeId,
     },
     /// A positional parameter. Its function is its parent.
     PositionalParam {

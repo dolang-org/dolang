@@ -668,35 +668,49 @@ impl Index<'_> {
             .collect()
     }
 
-    /// Index a case of the family `parent`: its binders, body and result. A case is
-    /// documented above its bar. One that can't be read leaves no nodes.
+    /// Index a case of the family `parent`: its alternatives, each with its binders and
+    /// body, and its result, which links to the binders of the first alternative. An
+    /// alternative is documented above its `|`, or above the line of a case without
+    /// one. A case that can't be read leaves no nodes.
     fn case(&mut self, scope: &Scope<'_>, parent: Id, case: &mut FamilyCase) {
         let len = self.table.len();
-        let span = [
-            Some(case.body.span()),
-            case.result.as_ref().map(|(_, result)| result.span()),
-        ]
-        .into_iter()
-        .flatten()
-        .fold(case.bar_span, |left, right| left | right);
-        let id = self.begin_type(parent, span, Some(case.bar_span.start));
-        let mut binders = case.binders.as_mut().map(|(_, binders)| &mut **binders);
-        let group = self.binders(scope, Some(id), binders.as_deref_mut());
-        self.ty(&group, &mut case.body);
-        if let Some((_, result)) = &mut case.result {
-            self.ty(&group, result);
+        let id = self.begin_type(parent, case.span(), None);
+        let mut read = true;
+        for (index, alt) in case.alts.iter_mut().enumerate() {
+            let span = alt.span();
+            let alt_id = self.begin_type(id, span, Some(span.start));
+            let binders = alt.binders.as_mut().map(|(_, binders)| &mut **binders);
+            let group = self.binders(scope, Some(alt_id), binders);
+            self.ty(&group, &mut alt.body);
+            if index == 0
+                && let Some((_, result)) = &mut case.result
+            {
+                self.ty(&group, result);
+            }
+            read &= self
+                .abandoning(|this| {
+                    let body = this.type_expr(alt_id, &alt.body)?;
+                    Some(this.finish_type(alt_id, Kind::Alternative { body }))
+                })
+                .is_some();
         }
-        let read = self.abandoning(|this| {
-            let body = this.type_expr(id, &case.body)?;
-            let result = match &case.result {
-                Some((_, result)) => Some(this.type_expr(id, result)?),
-                None => None,
-            };
-            Some(this.finish_type(id, Kind::Case { body, result }))
-        });
-        if read.is_none() {
-            for binder in binders.into_iter().flat_map(|binders| &mut binders.binders) {
-                binder.node = None;
+        if read {
+            read = self
+                .abandoning(|this| {
+                    let result = match &case.result {
+                        Some((_, result)) => Some(this.type_expr(id, result)?),
+                        None => None,
+                    };
+                    Some(this.finish_type(id, Kind::Case { result }))
+                })
+                .is_some();
+        }
+        if !read {
+            for alt in &mut case.alts {
+                let binders = alt.binders.as_mut().map(|(_, binders)| &mut **binders);
+                for binder in binders.into_iter().flat_map(|binders| &mut binders.binders) {
+                    binder.node = None;
+                }
             }
             self.table.truncate(len);
         }

@@ -9,7 +9,7 @@
   => Named[M]
 
 @match Bare[N]
-  | cmd: N
+  cmd: N
 
 def built[N] _spec @ BaseDict[Named[N]] -> Tuple[N]
   (nil !@ Tuple[N])

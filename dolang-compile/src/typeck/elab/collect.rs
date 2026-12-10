@@ -106,6 +106,7 @@ pub(crate) fn collect<'u>(unit: &'u Unit<'u>) -> Shard<'u> {
         links: Vec::new(),
         linked: FxHashMap::default(),
         refs: FxHashMap::default(),
+        res_under: &[],
         modules: Vec::new(),
         module_ids: FxHashMap::default(),
         owner: None,
@@ -472,6 +473,9 @@ struct Walk<'c, 'u> {
     linked: FxHashMap<(Target, Option<StrId>), LinkId>,
     /// The link of each name, by its head
     refs: FxHashMap<Span, Written>,
+    /// While a family's result is linked under an alternative other than the first,
+    /// what its names resolve to there, by their heads
+    res_under: &'u [(Span, Option<TypeRes>)],
     /// The module table: each module's name, at the first import statement naming
     /// it, if one does
     modules: Vec<(StrId, Option<Span>)>,
@@ -1028,7 +1032,17 @@ impl<'u> Walk<'_, 'u> {
     /// Link the names in a type, declaring the binders of each quantified type in it.
     fn names(&mut self, frame: &Frame<'_, 'u>, ty: &'u ast::TypeExpr) {
         ty.names(&mut |name| match name {
-            NameRef::Name(head, res, fields) => self.name_ref(frame, head, res, fields),
+            NameRef::Name(head, res, fields) => {
+                let res = match self.res_under.iter().find(|(span, _)| *span == head) {
+                    Some(&(_, res)) => {
+                        // Not the link an earlier alternative gave it
+                        self.refs.remove(&head);
+                        res
+                    }
+                    None => res,
+                };
+                self.name_ref(frame, head, res, fields)
+            }
             NameRef::Quantified(binders, func) => self.quantifier(frame, binders, func),
         });
     }
@@ -1053,6 +1067,7 @@ impl<'u> Walk<'_, 'u> {
                 binders: Vec::new(),
                 written,
                 interned: Interned::default(),
+                shared: None,
             }),
             outer: self.group,
             ast: None,
@@ -1402,45 +1417,62 @@ impl<'u> Walk<'_, 'u> {
                 let (group, binders) = self.binders(frame, id, 0, family.binders.as_deref());
                 let mut cases = Vec::new();
                 for case in &family.cases {
-                    let span = case
-                        .result
-                        .as_ref()
-                        .map_or(case.body.span(), |(_, result)| {
-                            case.body.span() | result.span()
+                    // A run of alternatives is a case per alternative, sharing the result.
+                    // Its names link as under the first alternative, as they resolve.
+                    let mut first = Vec::new();
+                    for (index, alt) in case.alts.iter().enumerate() {
+                        let span = match case.alts.len() {
+                            1 => case.span(),
+                            _ => alt.span(),
+                        };
+                        let span = self.at(span);
+                        let shared = match (alt.bar_span, case.alts.len()) {
+                            (Some(bar), count @ 2..) => Some((self.at(bar), count)),
+                            _ => None,
+                        };
+                        // The case's binders are a group of their own inside the family's
+                        let quantifier = DeclId::from_index(self.decls.len());
+                        self.decls.push(Decl {
+                            unit: self.unit,
+                            kind: DeclKind::Quantifier,
+                            name: None,
+                            // A case has no function of its own to omit a channel
+                            node: DeclNode::Quantifier(Quantifier {
+                                span,
+                                binders: Vec::new(),
+                                written: [true; 2],
+                                interned: Interned::default(),
+                                shared,
+                            }),
+                            outer: Some((id, 0)),
+                            ast: None,
                         });
-                    let span = self.at(case.bar_span | span);
-                    // The case's binders are a group of their own inside the family's
-                    let quantifier = DeclId::from_index(self.decls.len());
-                    self.decls.push(Decl {
-                        unit: self.unit,
-                        kind: DeclKind::Quantifier,
-                        name: None,
-                        // A case has no function of its own to omit a channel
-                        node: DeclNode::Quantifier(Quantifier {
-                            span,
-                            binders: Vec::new(),
-                            written: [true; 2],
-                            interned: Interned::default(),
-                        }),
-                        outer: Some((id, 0)),
-                        ast: None,
-                    });
-                    let written = case.binders.as_ref().map(|(_, binders)| &**binders);
-                    let (inner, surfaces) = self.binders(&group, quantifier, 0, written);
-                    let DeclNode::Quantifier(node) = self.node(quantifier) else {
-                        unreachable!()
-                    };
-                    node.binders = surfaces;
-                    let body = self.ty(&inner, &case.body, Role::CaseBody(quantifier));
-                    let result = case
-                        .result
-                        .as_ref()
-                        .map(|(_, result)| self.ty(&inner, result, Role::CaseResult(quantifier)));
-                    cases.push(surface::Case {
-                        quantifier,
-                        body,
-                        result,
-                    });
+                        let written = alt.binders.as_ref().map(|(_, binders)| &**binders);
+                        let (inner, surfaces) = self.binders(&group, quantifier, 0, written);
+                        let DeclNode::Quantifier(node) = self.node(quantifier) else {
+                            unreachable!()
+                        };
+                        node.binders = surfaces;
+                        let body = self.ty(&inner, &alt.body, Role::CaseBody(quantifier));
+                        self.res_under = &alt.result_res;
+                        let result = case.result.as_ref().map(|(_, result)| {
+                            self.ty(&inner, result, Role::CaseResult(quantifier))
+                        });
+                        self.res_under = &[];
+                        if index == 0
+                            && let Some(other) = case.alts.get(1)
+                        {
+                            first.extend(other.result_res.iter().filter_map(|&(head, _)| {
+                                self.refs.get(&head).map(|&written| (head, written))
+                            }));
+                        }
+                        cases.push(surface::Case {
+                            quantifier,
+                            body,
+                            result,
+                        });
+                    }
+                    self.refs.extend(first);
                 }
                 *self.node(id) = DeclNode::Family(surface::Family { binders, cases });
                 self.sig = outer;

@@ -93,12 +93,15 @@ pub(crate) enum Kind {
         name: Span,
         is_pub: bool,
     },
-    /// A case of a family, whose binders are its children
+    /// A case of a family, whose children are its [`Kind::Alternative`] nodes
     Case {
-        /// The [`Kind::SchemaType`] a schema is matched against
-        body: Id,
         /// The application of the family the case gives, if written
         result: Option<Id>,
+    },
+    /// An alternative of a case, whose binders are its children
+    Alternative {
+        /// The [`Kind::SchemaType`] a schema is matched against
+        body: Id,
     },
     PositionalParam {
         name: Span,
@@ -318,6 +321,7 @@ impl Kind {
             | Kind::ImplicitParam { .. }
             | Kind::Type { .. }
             | Kind::Case { .. }
+            | Kind::Alternative { .. }
             | Kind::NameType { .. }
             | Kind::ConstType(_)
             | Kind::AppType { .. }

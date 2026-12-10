@@ -13,13 +13,15 @@ pub @match Spec[T]
   => Spec[Str | D]
 
 @match Chain[A, B]
-  | ((A) -> B)
+  ((A) -> B)
   | @[M]
     ((A) -> M) ((M) -> B)
+  => Chain[A, B]
 
 @match Wide[T]
   # A comment before a case
   | - (Str | Int)
     key: T
+  => Wide[T]
 
 assert_eq (1 + 1) 2

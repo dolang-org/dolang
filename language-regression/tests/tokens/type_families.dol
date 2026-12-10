@@ -16,3 +16,23 @@ pub @match Spec[T]
     #              ^: type_token, node=binder
   => Spec[P]
   #       ^: type_token, node=binder
+
+# A case on one line, and a run of alternatives sharing a result
+@match Line[T]
+  #: sigil
+  @[P] value: P => Line[P]
+  # ^: binder_token, node=binder
+  #           ^: type_token, node=binder
+  #             ^~: operator
+  #                     ^: type_token, node=binder
+  #: operator
+  | @[P]
+    put: (P -> nil)
+  #: operator
+  | @[P]
+    get: (Str -> P)
+  #~: operator
+  => Line[P]
+  #       ^: type_token, node=binder
+  #: delim
+  {} => Line[nil]

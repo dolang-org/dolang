@@ -3,9 +3,10 @@
 @check strict
 
 pub @match Shape
-  | kind: :A:
+  kind: :A:
   | kind: :B:
     size: Int
+  => Shape
 
 def mixed _x @ Mixed[Shape]
   nil

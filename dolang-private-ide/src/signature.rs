@@ -71,8 +71,9 @@ pub enum Signature {
         )]
         ty: Option<String>,
     },
-    /// A schema family. Each case is as written from its `|`, its later lines
-    /// indented as under the family.
+    /// A schema family. Each case is as written from its first `|`, or its line
+    /// when it has none, through its result, its later lines indented as under
+    /// the family.
     Family {
         #[cfg_attr(feature = "serde", serde(rename = "pub"))]
         is_pub: bool,

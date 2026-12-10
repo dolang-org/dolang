@@ -782,13 +782,15 @@ pub @let Pair[T] = Tuple[T, T]
 Checker-only declarations: `@def name` declares a bodiless overload (never
 `pub`; it is exported with the implementation). `@class Name` declares a
 protocol. `@` before a supertype makes it checker-only. `@let Name = Type` is a
-checker-only alias. `@match Name[T]` declares a schema family: `|` cases of
-vertical schema items, each optionally ending in a `=> Name[...]` result
-([`docs/types/families.md`](./docs/types/families.md)). `@` before an import
-item, or `@import`, makes it checker-only. `@check strict` or `@check gradual`
-at the top of a file (after any `#!` line and module doc comment, before other
-statements) sets how strictly the file is checked; the default is gradual.
-Overrides may follow the preset, as in `@check strict undecided: warning`
+checker-only alias. `@match Name[T]` declares a schema family: cases of schema
+items on one line, each optionally ending in `=> Name[...]`, or runs of `|`
+alternatives in vertical layout sharing a required `=> Name[...]` line; `{}` is
+a case with no items ([`docs/types/families.md`](./docs/types/families.md)). `@`
+before an import item, or `@import`, makes it checker-only. `@check strict` or
+`@check gradual` at the top of a file (after any `#!` line and module doc
+comment, before other statements) sets how strictly the file is checked; the
+default is gradual. Overrides may follow the preset, as in
+`@check strict undecided: warning`
 ([`docs/types/strict.md`](./docs/types/strict.md)).
 
 ```

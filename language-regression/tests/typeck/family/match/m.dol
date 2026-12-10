@@ -291,6 +291,7 @@ pub def argument xs@Array[Str]
 pub @match Single[T]
   | kind: :A:
     v: T
+  => Single[T]
 
 pub def single[T] _d @ Dict[Single[T]] -> T
   (nil !@ T)
@@ -312,6 +313,7 @@ pub @match Lengths[T]
   => Lengths[Int]
   | - Int
     - T
+  => Lengths[T]
 
 pub def lengths[T] _t @ Tuple[...Lengths[T]] -> T
   (nil !@ T)
@@ -340,6 +342,7 @@ pub def counted()
 pub @match Passed[I]
   | cmd: Str
     *((Array[I]) -> nil)
+  => Passed[I]
 
 pub def passes[I = Value] *_items @ Mixed[Passed[I]] -> Array[I]
   ([] @ Array[I])

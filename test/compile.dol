@@ -1289,10 +1289,14 @@ def a_family_exposes_its_cases()
         # Shown in help.
         ?help: Str
       => Spec[Bool]
+      # Parsed.
       | @[P]
         parse: (Str -> P)
+      | @[P]
+        convert: (Str -> P)
       => Spec[P]
-      | name: T
+      # A name.
+      name: T
   let unit = compile.compile "family.dol" $source document: true
   assert_no_errors $unit
   let nodes = [...unit.nodes()]
@@ -1304,26 +1308,44 @@ def a_family_exposes_its_cases()
   assert_type $compile.PosBinder $children[0]
   let cases = [for child = children[1..] => if type(child, compile.Case) => child]
   assert_eq $cases.len 3
+  let alternatives = []
   for case = cases
     assert_eq $case.parent $family[0]
-    assert_eq $case.body.parent $case.id
-  # A case spans its bar through its result, and is documented above the bar
+    assert_eq $case.doc nil
+    let alts = [for child = case.children => if type(child, compile.Alternative) => child]
+    alts.sort key: do |alt| alt.span
+    for alt = alts
+      assert_eq $alt.parent $case.id
+      assert_eq $alt.body.parent $alt.id
+    alternatives.push $alts
+  assert_eq [...alternatives.map(do |alts| alts.len)] [1, 2, 1]
+  # A case spans its first alternative through its result, and each alternative
+  # is documented above it
   let flag = "| kind: :FLAG:\n    # Shown in help.\n    ?help: Str\n  => Spec[Bool]"
   assert_eq (span_text(unit, cases[0].span)) $flag
-  assert_eq (span_text(unit, cases[0].doc)) "# A flag."
-  assert_eq $cases[1].doc nil
-  let help = cases[0].body.items[1]
+  assert_eq (span_text(unit, alternatives[0][0].doc)) "# A flag."
+  let help = alternatives[0][0].body.items[1]
   assert_eq (span_text(unit, help.doc)) "# Shown in help."
   assert_eq (span_text(unit, cases[0].result.span)) "Spec[Bool]"
+  let parsed = "| @[P]\n    parse: (Str -> P)\n  | @[P]\n    convert: (Str -> P)\n  => Spec[P]"
+  assert_eq (span_text(unit, cases[1].span)) $parsed
+  assert_eq (span_text(unit, alternatives[1][0].doc)) "# Parsed."
+  assert_eq $alternatives[1][1].doc nil
+  # A case without a bar is its line
+  assert_eq (span_text(unit, cases[2].span)) "name: T"
+  assert_eq (span_text(unit, alternatives[2][0].doc)) "# A name."
   assert_eq $cases[2].result nil
-  # A case's binder is its child, and what the case's types name
-  let binders = [for child = cases[1].children => if type(child, compile.Binder) => child]
-  assert_eq $binders.len 1
-  assert_eq (span_text(unit, binders[0].name)) "P"
+  # An alternative's binder is its child, and the result names the first's
+  let binders_of = do |alt| [for child = alt.children => if type(child, compile.Binder) => child]
+  let first_binders = binders_of $alternatives[1][0]
+  let second_binders = binders_of $alternatives[1][1]
+  assert_eq $first_binders.len 1
+  assert_eq $second_binders.len 1
+  assert_eq (span_text(unit, first_binders[0].name)) "P"
   let compile.AppType(result) = cases[1].result
   let compile.PosTypeItem(result_item) = result.args[0]
   let compile.NameType(result_arg) = result_item.ty
-  assert_eq $result_arg.target $binders[0].id
+  assert_eq $result_arg.target $first_binders[0].id
 
 #[test]
 def an_unreadable_case_leaves_no_nodes()
@@ -1332,7 +1354,7 @@ def an_unreadable_case_leaves_no_nodes()
       | @[P]
         size: (P | 1.5)
       => Spec[P]
-      | name: T
+      name: T
   let unit = compile.compile "unreadable.dol" $source document: true recover: true
   let nodes = [...unit.nodes()]
   let cases = [...nodes.filter(do |pair| type(pair[1], compile.Case))]

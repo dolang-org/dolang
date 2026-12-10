@@ -3391,7 +3391,10 @@ pub @match Spec[T]
   | @[P]
     # Converts the text.
     parse: (Str -> P)
+  | @[P]
+    convert: (Str -> P)
   => Spec[P]
+  {} => Spec[nil]
 def take[T] spec @ BaseDict[Spec[T]] -> T
   ...
 ";
@@ -3403,11 +3406,14 @@ pub @match Spec[T]
   | @[P]
     # Converts the text.
     parse: (Str -> P)
-  => Spec[P]";
+  | @[P]
+    convert: (Str -> P)
+  => Spec[P]
+  {} => Spec[nil]";
         let family = format!("```dolang\n{lines}\n```\n\nWhat a spec gives.");
         crate::signature::assert_parses(lines);
         // Its declaration, a case's result, and its use in an annotation
-        for (line, character) in [(2, 12), (5, 6), (10, 28)] {
+        for (line, character) in [(2, 12), (5, 6), (13, 28)] {
             let hover = hover_text(&mut harness, uri.clone(), line, character).await;
             assert_eq!(hover.as_deref(), Some(&family[..]), "line {line}");
         }

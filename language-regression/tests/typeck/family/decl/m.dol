@@ -24,9 +24,7 @@ pub @match Taker[T]
 # Without a result, a case builds the family applied to its own binders
 pub @match Both[T, U]
 #          ^~~~: decl [T, U +] nominal
-  | get: (Str -> T)
-    put: (T -> nil)
-    other: U
+  get: (Str -> T) put: (T -> nil) other: U
 
 # A slot no case's schema names
 pub @match Closed[T]

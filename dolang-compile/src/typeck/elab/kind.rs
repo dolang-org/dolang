@@ -128,7 +128,11 @@ pub(crate) fn kinds(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
         diags,
     };
     for (_, site) in check.tables.sites() {
+        let mark = check.diags.len();
         check.site(site);
+        if let Role::CaseResult(quantifier) = site.role {
+            super::under_alternative(check.tables, quantifier, check.diags, mark);
+        }
     }
     for id in check.tables.decl_ids() {
         let decl = check.tables.decl(id);
@@ -141,7 +145,9 @@ pub(crate) fn kinds(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
             }
             DeclNode::Family(family) => {
                 for case in &family.cases {
+                    let mark = check.diags.len();
                     check.case(id, case);
+                    super::under_alternative(check.tables, case.quantifier, check.diags, mark);
                 }
             }
             _ => {}

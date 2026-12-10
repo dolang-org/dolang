@@ -754,24 +754,44 @@ def _schema_item_lines(
 def _family_lines(entity: dict, scope: _TypeScope) -> list[str]:
     """A family's declaration: its head, then each case as it is written.
 
-    A case's first item shares the line of its `|`, unless the case has
-    binders or the item is documented.
+    A case without `|` is one line: its binders, its items and its result. In a
+    run of `|` alternatives, an alternative's first item shares the line of its
+    `|`, unless the alternative has binders or the item is documented, and the
+    result follows the last alternative on a line of its own. `{}` stands for no
+    items.
     """
     lines = ["@match " + html.escape(_declaration_name(entity))]
     for case in entity.get("cases") or []:
-        lines.extend(_doc_lines(case.get("doc"), 2, False))
-        items = _schema_item_lines(case["params"], scope, 2, False)
-        binders = case.get("binders")
-        if binders:
-            text = ", ".join(_binder_text(binder, scope) for binder in binders)
-            lines.append("  | @[" + html.escape(text) + "]")
-        elif items and not case["params"][0].get("doc"):
-            items[0] = "  | " + items[0][4:]
-        else:
-            lines.append("  |")
-        lines.extend(items)
+        result = None
         if case.get("result"):
             result = _render_type(case["result"], scope, _BINDS_COMPACT, code=True)
+        for alt in case["alternatives"]:
+            lines.extend(_doc_lines(alt.get("doc"), 2, False))
+            binders = alt.get("binders")
+            binder_text = None
+            if binders:
+                text = ", ".join(_binder_text(binder, scope) for binder in binders)
+                binder_text = "@[" + html.escape(text) + "]"
+            items = _schema_item_lines(alt["params"], scope, 2, False)
+            if not alt["bar"]:
+                parts = [binder_text] if binder_text else []
+                parts.extend(line.strip() for line in items)
+                if not items:
+                    parts.append("{}")
+                if result:
+                    parts.append("=&gt; " + result)
+                lines.append("  " + " ".join(parts))
+                continue
+            if binder_text:
+                lines.append("  | " + binder_text + ("" if items else " {}"))
+            elif not items:
+                items = ["  | {}"]
+            elif not alt["params"][0].get("doc"):
+                items[0] = "  | " + items[0][4:]
+            else:
+                lines.append("  |")
+            lines.extend(items)
+        if result and case["alternatives"][-1]["bar"]:
             lines.append("  =&gt; " + result)
     return lines
 

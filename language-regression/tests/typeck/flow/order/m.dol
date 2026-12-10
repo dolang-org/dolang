@@ -67,6 +67,7 @@ pub @match Cmd[R]
     cmd: Str
     *(Mixed[Cmd[R]] | ((Args[{...(K): T}, R]) -> R))
     ...(K): BaseDict[Spec[T]]
+  => Cmd[R]
 
 pub def run[R] *_items @ Mixed[Cmd[R]] -> R
   (nil !@ R)

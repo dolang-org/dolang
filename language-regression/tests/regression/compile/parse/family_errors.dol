@@ -10,7 +10,7 @@ echo after
 
 @match Missing
 echo after
-# error: expected an indented block of `|` cases
+# error: expected an indented block of cases
 #   --> family_errors.dol:LL:LL
 #    |
 # LL |   @match Missing
@@ -18,16 +18,48 @@ echo after
 # LL | | echo after
 #    | |_^
 
-@match NoCases[T]
-  kind: :A:
-# error: expected `|` case
+@match NoEnd[T]
+  | kind: :A:
+echo after
+# error: expected `|` alternative or `=>` ending the alternatives
 #   --> family_errors.dol:LL:LL
 #    |
-# LL |   kind: :A:
-#    |   ^^^^
+# LL |     | kind: :A:
+#    |  ______________^
+# LL | | echo after
+#    | |_^
+
+@match Bare[T]
+  |
+  => Bare[T]
+# error: got <new statement>, expected: <whitespace>
+#   --> family_errors.dol:LL:LL
+#    |
+# LL |     |
+#    |  ____^
+# LL | |   => Bare[T]
+#    | |_^
+
+@match Arrow[T]
+  => Arrow[T]
+# error: expected case
+#   --> family_errors.dol:LL:LL
+#    |
+# LL |   => Arrow[T]
+#    |   ^^
+
+@match Layout[T]
+  kind: $
+    # error: a case without `|` ends at its line; start it with `|` for vertical layout
+    #   --> family_errors.dol:LL:LL
+    #    |
+    # LL |   kind: $
+    #    |         ^
+    a: T
 
 @match Default[T]
   | @[P = Str] value: P
+  => Default[P]
 # error: a case's binder can't have a default
 #   --> family_errors.dol:LL:LL
 #    |
@@ -36,6 +68,7 @@ echo after
 
 @match NoBracket[T]
   | @ value: T
+  => NoBracket[T]
 # error: expected `[` after `@` in a case
 #   --> family_errors.dol:LL:LL
 #    |
@@ -44,6 +77,7 @@ echo after
 
 @match Packed[T]
   | a: T b: T
+  => Packed[T]
 # error: expected end of item
 #   --> family_errors.dol:LL:LL
 #    |
