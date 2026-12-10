@@ -1,0 +1,93 @@
+# title: Schema Families
+@check strict
+
+# A schema family relates a function's result to the form of its arguments.
+# Each case is a schema, and the case an argument fits fills in the family's
+# parameters. A setting read from the environment is a flag, a value parsed
+# by a function, or a string with an optional default.
+@match Setting[T]
+  kind: :FLAG: => Setting[Bool]
+  | @[P]
+    kind: :VAR:
+    parse: (Str -> P)
+  => Setting[P]
+  | @[D]
+    kind: :VAR:
+    ?default: D
+  => Setting[Str | D]
+
+# Each key argument's spec fits a case, which gives the type of the result's
+# item of the same name.
+def settings[*K @ Sym, *T]
+  env @ Dict[Str, Str]
+  **specs @ {...(K): BaseDict[Setting[T]]}
+do -> Struct[...(K): T]
+  # The checker can't tell which case a spec fit, so the implementation
+  # examines each one at runtime and casts what it builds.
+  let values @ Dict[Sym, Value] = {}
+  for name spec = (specs !@ Iterable[(Sym, BaseDict[Sym, Value])])
+    let raw = env.get (str(name).upper())
+    values[name] = if (spec[:kind:] == :FLAG:)
+      (raw != nil && raw != "0")
+    else if (raw == nil)
+      spec.get :default: default: nil
+    else if (spec.contains :parse:)
+      let parse = (spec[:parse:] !@ (Str -> Value))
+      parse $raw
+    else
+      raw
+  (struct ...values !@ Struct[...(K): T])
+
+def report env @ Dict[Str, Str]
+  let config = settings $env
+    verbose:
+      kind: :FLAG:
+    # `text` is a `Str` without an annotation, from the case's `parse:`.
+    workers:
+      kind: :VAR:
+      parse: do |text| int $text
+    region:
+      kind: :VAR:
+    token:
+      kind: :VAR:
+      default: nil
+  # Hover over each: `verbose` is a `Bool`, `workers` an `Int`, `region` a
+  # `Str`, and `token` a `Str | nil`.
+  let :verbose :workers :region :token = config.verbose
+  echo "verbose: $verbose, threads: $(workers * 2), region: $(region.upper())"
+  echo "token: $(token || "unset")"
+
+report {"VERBOSE": "1", "WORKERS": "4", "REGION": "eu-west"}
+
+# A case may end by including its own family, so the family describes a list
+# of any length. A list of functions fits `Chain[I, R]` when each takes what
+# the one before it returns, from `I` at the start to `R` at the end. An
+# empty list passes its input through, so it fits `Chain[I, I]`.
+@match Chain[I, R]
+  {} => Chain[I, I]
+  @[M] (I -> M) ...Chain[M, R] => Chain[I, R]
+
+# Composes functions end to end. With none, it gives the identity.
+def compose[I, R] *stages@Chain[I, R] -> (I -> R)
+  def run value@Value -> Value
+    for stage = (stages !@ Iterable[Value -> Value])
+      value = stage $value
+    value
+  (run !@ (I -> R))
+
+# The first block's annotation gives the input type, and each block after it
+# takes its parameter's type from the one before: hover over `nums`, an
+# `Array[Int]`, and `bump`, a `(Str) -> Str`.
+let bump = compose
+  do |version @ Str| version.split "."
+  do |fields| [for f = fields => int f]
+  do |nums| "$(nums[0]).$(nums[1] + 1).0"
+echo "next: $(bump "1.4.2")"
+
+# Nothing in an empty call says what the identity takes, so an annotation
+# gives its type.
+let same @ (Str -> Str) = compose()
+echo "same: $(same "1.4.2")"
+
+# Uncomment for a type error: `bump` takes a `Str`, not an `Int`.
+# bump 142
