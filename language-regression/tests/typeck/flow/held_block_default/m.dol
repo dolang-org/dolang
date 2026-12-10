@@ -1,0 +1,32 @@
+# A call whose run that defaults is the first to pass a held argument's `do`
+# block its parameters waits for the block's result, though that run takes it
+# as bottom: what reads the call's result after it runs again once the result
+# is known, and a block passed later takes its parameters from its own call
+
+@check strict
+
+@match Setting[T]
+  | @[P]
+    kind: :VAR:
+    parse: (Str -> P)
+  => Setting[P]
+
+def settings[*K @ Sym, *T]
+  _env @ Dict[Str, Str]
+  **_specs @ {...(K): BaseDict[Setting[T]]}
+do -> Struct[...(K): T]
+  (nil !@ Struct[...(K): T])
+
+# Its items are known only once it defaults
+let env = {"WORKERS": "4"}
+let config = settings $env
+  workers:
+    kind: :VAR:
+    parse: do |text| int $text
+let workers = config.workers
+let _ = workers
+#       ^~~~~~~: flow std.Int
+pub let f @ ((Str) -> Int) = do |s|
+  let _ = s
+  #       ^: flow std.Str
+  s.len
