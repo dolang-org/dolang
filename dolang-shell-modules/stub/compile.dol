@@ -402,18 +402,22 @@ pub class Family: Declaration
   pub def is_pub self -> Bool
     ...
 
-# A case of a [`Family`](compile.Family), which is its parent. Its binders are
-# its children. Its doc is the comment block above its `|`.
+# A case of a [`Family`](compile.Family), which is its parent. Its
+# [`Alternative`](compile.Alternative) nodes are its children.
 pub class Case: Node
-  # The schema the case matches, a child of the case.
-  #[getter]
-  pub def body self -> SchemaType
-    ...
-
   # The form of the family application the case gives, a child of the case, or
-  # `nil` when the case has no `=>` line.
+  # `nil` when the case has no `=>`.
   #[getter]
   pub def result self -> (TypeExpr | nil)
+    ...
+
+# An alternative of a [`Case`](compile.Case), which is its parent: a `|` and its
+# items, or the items of a case written on one line. Its binders are its
+# children. Its doc is the comment block above it.
+pub class Alternative: Node
+  # The schema the alternative matches, a child of the alternative.
+  #[getter]
+  pub def body self -> SchemaType
     ...
 
 # The `self` parameter of a method.

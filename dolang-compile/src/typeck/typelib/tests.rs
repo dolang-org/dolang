@@ -1317,7 +1317,7 @@ pub @match Cmd[N]
   | @[M]
     cmd: M
   => Cmd[M]
-  | name: N
+  name: N
 
 pub class Config[T]
   field port @ T = ...

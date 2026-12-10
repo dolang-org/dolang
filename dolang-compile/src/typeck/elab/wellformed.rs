@@ -76,7 +76,11 @@ pub(crate) fn wellformed(
             continue;
         }
         let scope = site.group().map(|key| check.declaration(key));
+        let mark = check.diags.len();
         check.ty(site.unit, scope, &site.ty, false);
+        if let Role::CaseResult(quantifier) = site.role {
+            super::under_alternative(tables, quantifier, check.diags, mark);
+        }
         if site.role == Role::Cast
             && let Some(span) = tables.written_unknown(&site.ty)
         {

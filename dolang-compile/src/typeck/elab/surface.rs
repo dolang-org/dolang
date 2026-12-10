@@ -546,6 +546,9 @@ pub(crate) struct Quantifier {
     pub(crate) written: [bool; 2],
     /// Its type, interned in the group it is written in
     pub(crate) interned: Interned,
+    /// For an alternative of a family case whose result others share, its `|` and how
+    /// many alternatives share the result
+    pub(crate) shared: Option<(Span, usize)>,
 }
 
 /// A lambda or field initializer

@@ -114,6 +114,7 @@ pub(crate) struct ConcreteNodeTypes<'v> {
     alias: Type<'v, NodeObject<AliasTag>>,
     family: Type<'v, NodeObject<FamilyTag>>,
     case: Type<'v, NodeObject<CaseTag>>,
+    alternative: Type<'v, NodeObject<AlternativeTag>>,
     self_param: Type<'v, NodeObject<SelfParamTag>>,
     import_module: Type<'v, NodeObject<ImportModuleTag>>,
     import_item: Type<'v, NodeObject<ImportItemTag>>,
@@ -247,6 +248,7 @@ impl<'v> Global<'v> {
                     alias: subtype!(AliasTag, declaration),
                     family: subtype!(FamilyTag, declaration),
                     case: subtype!(CaseTag, node),
+                    alternative: subtype!(AlternativeTag, node),
                     self_param: subtype!(SelfParamTag, declaration),
                     import_module: subtype!(ImportModuleTag, import),
                     import_item: subtype!(ImportItemTag, import),
@@ -573,7 +575,7 @@ node_tags! {
     NodeTag=>"Node", DeclarationTag=>"Declaration", ImportTag=>"Import", ParamTag=>"Param",
     BlockTag=>"Block", ReferenceTag=>"Reference", RootTag=>"Root", ClassTag=>"Class", FunctionTag=>"Function",
     MethodTag=>"Method", SpecialMethodTag=>"SpecialMethod", FieldTag=>"Field", BindTag=>"Bind",
-    AliasTag=>"Alias", FamilyTag=>"Family", CaseTag=>"Case",
+    AliasTag=>"Alias", FamilyTag=>"Family", CaseTag=>"Case", AlternativeTag=>"Alternative",
     SelfParamTag=>"SelfParam", ImportModuleTag=>"ImportModule", ImportItemTag=>"ImportItem",
     PreludeModuleTag=>"PreludeModule", PreludeItemTag=>"PreludeItem", PositionalParamTag=>"PositionalParam",
     KeyParamTag=>"KeyParam", RestParamTag=>"RestParam", MixedRestParamTag=>"MixedRestParam",
@@ -1982,6 +1984,7 @@ fn create_node<'v, 's>(
         Alias,
         Family,
         Case,
+        Alternative,
         SelfParam,
         ImportModule,
         ImportItem,
@@ -2042,6 +2045,7 @@ fn create_node<'v, 's>(
             compile::Kind::Alias { .. } => Which::Alias,
             compile::Kind::Family { .. } => Which::Family,
             compile::Kind::Case { .. } => Which::Case,
+            compile::Kind::Alternative { .. } => Which::Alternative,
             compile::Kind::SelfParam { .. } => Which::SelfParam,
             compile::Kind::ImportModule { .. } => Which::ImportModule,
             compile::Kind::ImportItem { .. } => Which::ImportItem,
@@ -2142,6 +2146,7 @@ fn create_node<'v, 's>(
         Which::Alias => make!(t.alias, AliasTag),
         Which::Family => make!(t.family, FamilyTag),
         Which::Case => make!(t.case, CaseTag),
+        Which::Alternative => make!(t.alternative, AlternativeTag),
         Which::SelfParam => make!(t.self_param, SelfParamTag),
         Which::ImportModule => make!(t.import_module, ImportModuleTag),
         Which::ImportItem => make!(t.import_item, ImportItemTag),
@@ -2412,15 +2417,16 @@ impl<'v, T: NodeMarker + 'static> Object<'v> for NodeObject<T> {
             );
         }
         if T::NAME == "Case" {
-            builder = builder
-                .get(
-                    "body",
-                    node_field!(compile::Kind::Case { body, .. } => Some(body)),
-                )
-                .get(
-                    "result",
-                    node_field!(compile::Kind::Case { result, .. } => result),
-                );
+            builder = builder.get(
+                "result",
+                node_field!(compile::Kind::Case { result } => result),
+            );
+        }
+        if T::NAME == "Alternative" {
+            builder = builder.get(
+                "body",
+                node_field!(compile::Kind::Alternative { body } => Some(body)),
+            );
         }
         if matches!(
             T::NAME,
@@ -3217,6 +3223,7 @@ pub(crate) fn configure<'v>(builder: &mut Register<'v>, global: State<'v, Global
         .value("Alias", global.types.concrete_nodes.alias)
         .value("Family", global.types.concrete_nodes.family)
         .value("Case", global.types.concrete_nodes.case)
+        .value("Alternative", global.types.concrete_nodes.alternative)
         .value("SelfParam", global.types.concrete_nodes.self_param)
         .value("ImportModule", global.types.concrete_nodes.import_module)
         .value("ImportItem", global.types.concrete_nodes.import_item)

@@ -6,51 +6,60 @@
 
 # The cases take one item, and two or more
 pub @match Chain[I, R]
-  | - ((I) -> R)
+  ((I) -> R)
   | @[M]
     - ((I) -> M)
     ...Chain[M, R]
+  => Chain[I, R]
 
 pub @match Stages[I, O, R]
-  | - ((<I, >O) -> R)
+  ((<I, >O) -> R)
   | @[M]
     - ((<I, >Sink[M]) -> nil)
     ...Stages[Iter[M], O, R]
+  => Stages[I, O, R]
 
 # The first item tells the cases apart
 pub @match Ended[T]
-  | - :END:
+  :END:
   | - T
     - Int
     ...Ended[T]
+  => Ended[T]
 
 # The second item of the first case is apart from the first of each case
 pub @match Through[T]
   | - Str
     - :A:
+  => Through[T]
   | - Str
     ...Through[T]
+  => Through[T]
 
 # A family named as an item's type isn't included
 pub @match Nested[T]
   | - :LEAF:
     - T
+  => Nested[T]
   | - :NODE:
     - Tuple[...Nested[T]]
+  => Nested[T]
 
 # One item fits both: the second case's may be lacking
 pub @match Lacking[T]
-  | - T
+  T
   | - ?Int
     ...Lacking[T]
+  => Lacking[T]
 # error: cases 1 and 2 of `Lacking` overlap
 #   --> m.dol:LL:LL
 #    |
-# LL |     | - T
-#    |     ----- case 1
+# LL |     T
+#    |     - case 1
 # LL | /   | - ?Int
 # LL | |     ...Lacking[T]
-#    | |_________________^
+# LL | |   => Lacking[T]
+#    | |_______________^
 #    |
 #    = help: cases differ by a count of positional items, or an item whose types share no value
 
@@ -58,58 +67,68 @@ pub @match Lacking[T]
 pub @match Pair[T]
   | - Int
     - T
-  | - Int
+  => Pair[T]
+  Int
   | - Int
     ...Pair[T]
+  => Pair[T]
 # error: cases 1 and 3 of `Pair` overlap
 #   --> m.dol:LL:LL
 #    |
 # LL | /   | - Int
 # LL | |     - T
-#    | |_______- case 1
-# LL |     | - Int
+# LL | |   => Pair[T]
+#    | |____________- case 1
+# LL |     Int
 # LL | /   | - Int
 # LL | |     ...Pair[T]
-#    | |______________^
+# LL | |   => Pair[T]
+#    | |____________^
 #    |
 #    = help: cases differ by a count of positional items, or an item whose types share no value
 
 # Any number of items fits the first case
 pub @match Repeat[T]
-  | *Int
+  *Int
   | - Int
     - T
     ...Repeat[T]
+  => Repeat[T]
 # error: cases 1 and 2 of `Repeat` overlap
 #   --> m.dol:LL:LL
 #    |
-# LL |     | *Int
-#    |     ------ case 1
+# LL |     *Int
+#    |     ---- case 1
 # LL | /   | - Int
 # LL | |     - T
 # LL | |     ...Repeat[T]
-#    | |________________^
+# LL | |   => Repeat[T]
+#    | |______________^
 #    |
 #    = help: cases differ by a count of positional items, or an item whose types share no value
 
 # The cases that include the family overlap one another
 pub @match Twice[T]
-  | - :END:
+  :END:
   | - Int
     ...Twice[T]
+  => Twice[T]
   | - Int
     - T
     ...Twice[T]
+  => Twice[T]
 # error: cases 2 and 3 of `Twice` overlap
 #   --> m.dol:LL:LL
 #    |
 # LL | /   | - Int
 # LL | |     ...Twice[T]
-#    | |_______________- case 2
+# LL | |   => Twice[T]
+#    | |_____________- case 2
 # LL | /   | - Int
 # LL | |     - T
 # LL | |     ...Twice[T]
-#    | |_______________^
+# LL | |   => Twice[T]
+#    | |_____________^
 #    |
 #    = help: cases differ by a count of positional items, or an item whose types share no value
 
@@ -117,113 +136,128 @@ pub @match Twice[T]
 pub @match Endless[T]
   | - T
     ...Endless[T]
+  => Endless[T]
   # error: no schema fits case 1 of `Endless`
   #   --> m.dol:LL:LL
   #    |
   # LL | /   | - T
   # LL | |     ...Endless[T]
-  #    | |_________________^
+  # LL | |   => Endless[T]
+  #    | |_______________^
   #    |
   #    = note: it includes `Endless`, and each case of `Endless` a schema could fit does too
   | - Int
     - Str
     ...Endless[T]
+  => Endless[T]
 # error: no schema fits case 2 of `Endless`
 #   --> m.dol:LL:LL
 #    |
 # LL | /   | - Int
 # LL | |     - Str
 # LL | |     ...Endless[T]
-#    | |_________________^
+# LL | |   => Endless[T]
+#    | |_______________^
 #    |
 #    = note: it includes `Endless`, and each case of `Endless` a schema could fit does too
 
 # Nor is one a schema fits
 pub @match Vacant[T]
-  | - Never
+  Never
   # error: no schema fits case 1 of `Vacant`
   #   --> m.dol:LL:LL
   #    |
-  # LL |   | - Never
-  #    |   ^^^^^^^^^
+  # LL |   Never
+  #    |   ^^^^^
   #    |
   #    = note: nothing is a value of one of its required items
   | - T
     ...Vacant[T]
+  => Vacant[T]
 # error: no schema fits case 2 of `Vacant`
 #   --> m.dol:LL:LL
 #    |
 # LL | /   | - T
 # LL | |     ...Vacant[T]
-#    | |________________^
+# LL | |   => Vacant[T]
+#    | |______________^
 #    |
 #    = note: it includes `Vacant`, and each case of `Vacant` a schema could fit does too
 
 pub @match KeyedBase[T]
-  | end: T
+  end: T
   # error: case 1 of `KeyedBase` may have a keyed item
   #   --> m.dol:LL:LL
   #    |
-  # LL |   | end: T
-  #    |   ^^^^^^^^
+  # LL |   end: T
+  #    |   ^^^^^^
   #    |
   #    = note: the cases of a family that includes itself have only positional items
   | - Int
     ...KeyedBase[T]
+  => KeyedBase[T]
 
 pub @match KeyedStep[T]
-  | - T
+  T
   | - Int
     ?name: Str
     ...KeyedStep[T]
+  => KeyedStep[T]
 # error: case 2 of `KeyedStep` may have a keyed item
 #   --> m.dol:LL:LL
 #    |
 # LL | /   | - Int
 # LL | |     ?name: Str
 # LL | |     ...KeyedStep[T]
-#    | |___________________^
+# LL | |   => KeyedStep[T]
+#    | |_________________^
 #    |
 #    = note: the cases of a family that includes itself have only positional items
 
 # A schema binder may have keyed items
 pub @match Open[T, S @ {...}]
-  | - T
+  T
   | ...S
     ...Open[T, S]
+  => Open[T, S]
 # error: case 2 of `Open` may have a keyed item
 #   --> m.dol:LL:LL
 #    |
 # LL | /   | ...S
 # LL | |     ...Open[T, S]
-#    | |_________________^
+# LL | |   => Open[T, S]
+#    | |_______________^
 #    |
 #    = note: the cases of a family that includes itself have only positional items
 
 pub @match First[T]
-  | - T
+  T
   | ...First[T]
     - Int
+  => First[T]
 # error: case 2 of `First` includes `First` before its last item
 #   --> m.dol:LL:LL
 #    |
 # LL | /   | ...First[T]
 # LL | |     - Int
-#    | |_________^
+# LL | |   => First[T]
+#    | |_____________^
 #    |
 #    = note: a case includes its family only as its last item
 
 pub @match Both[T]
-  | - T
+  T
   | ...Both[T]
     - Int
     ...Both[T]
+  => Both[T]
 # error: case 2 of `Both` includes `Both` before its last item
 #   --> m.dol:LL:LL
 #    |
 # LL | /   | ...Both[T]
 # LL | |     - Int
 # LL | |     ...Both[T]
-#    | |______________^
+# LL | |   => Both[T]
+#    | |____________^
 #    |
 #    = note: a case includes its family only as its last item

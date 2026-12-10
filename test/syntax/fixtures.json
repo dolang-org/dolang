@@ -1255,6 +1255,8 @@
       "  | @[P]",
       "    parse: (Str -> P)",
       "  => Spec[P]",
+      "  name: Str => Spec[Str]",
+      "  {} => Spec[nil]",
       "match value",
       "  Int(n) => echo $n"
     ],
@@ -1303,6 +1305,24 @@
       },
       {
         "line": 8,
+        "text": "name",
+        "notScopes": ["storage.type.dol"],
+        "notVim": ["dolTypeName"]
+      },
+      {
+        "line": 8,
+        "text": "Str",
+        "scopes": ["storage.type.dol"],
+        "vim": ["dolTypeName"]
+      },
+      {
+        "line": 9,
+        "text": "Spec",
+        "scopes": ["storage.type.dol"],
+        "vim": ["dolTypeName"]
+      },
+      {
+        "line": 10,
         "text": "value",
         "notScopes": ["storage.type.dol"],
         "notVim": ["dolTypeName"]

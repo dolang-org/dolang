@@ -5,10 +5,11 @@
 @check strict
 
 pub @match Chain[I, R]
-  | - ((I) -> R)
+  ((I) -> R)
   | @[M]
     - ((I) -> M)
     ...Chain[M, R]
+  => Chain[I, R]
 
 pub def chain[I, R] x@I *_fs@Chain[I, R] -> R
   (x !@ R)
@@ -130,9 +131,10 @@ pub def narrow c@Tuple[...Chain[Int, Int]]
 
 # The last item tells the cases apart
 pub @match Ended[T]
-  | - :END:
+  :END:
   | - T
     ...Ended[T]
+  => Ended[T]
 
 pub def ended[T] *_xs@Ended[T] -> Array[T]
   ([] @ Array[T])

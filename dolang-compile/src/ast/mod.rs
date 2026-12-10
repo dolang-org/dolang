@@ -2152,17 +2152,51 @@ impl Node for TypeAlias {
     }
 }
 
-/// A case of a schema family: the binders it introduces, the schema it matches, and the
-/// application of the family it builds.
+/// A case of a schema family: one or more alternatives sharing the application of the
+/// family it builds. A run of `|` alternatives is shorthand for one case per
+/// alternative.
 pub(crate) struct FamilyCase {
-    pub(crate) bar_span: Span,
+    /// One per `|`, or a single one without a bar for a case written on one line
+    pub(crate) alts: Vec<FamilyAlt>,
+    /// `=> F[...]`, with the span of its `=>`. Without one, the case builds the family
+    /// applied to its own binders. A run of `|` alternatives always has one.
+    pub(crate) result: Option<(Span, TypeExpr)>,
+}
+
+impl FamilyCase {
+    pub(crate) fn span(&self) -> Span {
+        let first = self.alts.first().expect("a case has an alternative").span();
+        match &self.result {
+            Some((_, result)) => first | result.span(),
+            None => self.alts.last().map_or(first, |alt| first | alt.span()),
+        }
+    }
+}
+
+/// An alternative of a family case: the binders it introduces and the schema it
+/// matches
+pub(crate) struct FamilyAlt {
+    /// The `|` that starts it, unless the case is written on one line
+    pub(crate) bar_span: Option<Span>,
     /// `@[...]`, with the span of its `@`
     pub(crate) binders: Option<(Span, Box<Binders>)>,
-    /// The case's items, a [`TypeExpr::Schema`] with no delimiters
+    /// The alternative's items, a [`TypeExpr::Schema`]: with no delimiters, or `{}`
+    /// for none
     pub(crate) body: TypeExpr,
-    /// `=> F[...]`, with the span of its `=>`. Without one, the case builds the family
-    /// applied to its own binders.
-    pub(crate) result: Option<(Span, TypeExpr)>,
+    /// What each name in the case's result resolves to under this alternative, by
+    /// its head, when that isn't the first alternative, whose resolutions the
+    /// result's names hold
+    pub(crate) result_res: Vec<(Span, Option<TypeRes>)>,
+}
+
+impl FamilyAlt {
+    /// From its `|`, or its `@` or first item, through its items
+    pub(crate) fn span(&self) -> Span {
+        let start = self
+            .bar_span
+            .or(self.binders.as_ref().map(|(at_span, _)| *at_span));
+        start.map_or(self.body.span(), |start| start | self.body.span())
+    }
 }
 
 /// `@match Name[binders]`: a schema family, which a schema is matched against by its
@@ -2189,12 +2223,16 @@ impl Node for TypeFamily {
             visit.node(&**binders)?;
         }
         for case in &self.cases {
-            visit.token(Token::Operator, case.bar_span, None)?;
-            if let Some((at_span, binders)) = &case.binders {
-                visit.token(Token::Sigil, *at_span, None)?;
-                visit.node(&**binders)?;
+            for alt in &case.alts {
+                if let Some(bar_span) = alt.bar_span {
+                    visit.token(Token::Operator, bar_span, None)?;
+                }
+                if let Some((at_span, binders)) = &alt.binders {
+                    visit.token(Token::Sigil, *at_span, None)?;
+                    visit.node(&**binders)?;
+                }
+                visit.node(&alt.body)?;
             }
-            visit.node(&case.body)?;
             if let Some((arrow_span, result)) = &case.result {
                 visit.token(Token::Operator, *arrow_span, None)?;
                 visit.node(result)?;

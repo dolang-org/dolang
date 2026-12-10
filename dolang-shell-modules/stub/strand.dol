@@ -40,10 +40,10 @@ pub @let ScriptOutput = ...
 # before it writes, and the last writes `O` and gives the result. A stage that
 # isn't last returns `nil`.
 pub @match PipeStages[I, O, R]
-  | ((<I, >O) -> R)
-  | @[M]
-    ((<I, >PipeSender[M]) -> nil)
+  ((<I, >O) -> R)
+  | @[M] ((<I, >PipeSender[M]) -> nil)
     ...PipeStages[PipeReceiver[M], O, R]
+  => PipeStages[I, O, R]
 
 # Stores a strand-local value.
 pub class Key[T]

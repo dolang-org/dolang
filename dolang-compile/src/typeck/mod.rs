@@ -461,6 +461,7 @@ impl<'u> Check<'u> {
             trace::elab(analysis, &tables);
         }
         undecided::report(&tables, &unresolved, &mut diags);
+        report::merge_alternatives(&mut diags);
         let check = Checked {
             cfgs,
             layers,

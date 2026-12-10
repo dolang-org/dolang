@@ -2247,3 +2247,23 @@ impl Report for BadNominee {
         declared_here(self.declared)
     }
 }
+
+/// Mark the reports made since `mark` as made under the alternative whose binders
+/// `quantifier` declares, if other alternatives share its result.
+pub(crate) fn under_alternative(
+    tables: &Tables<'_>,
+    quantifier: DeclId,
+    diags: &mut [UnitDiag],
+    mark: usize,
+) {
+    let DeclNode::Quantifier(Quantifier {
+        shared: Some((bar, count)),
+        ..
+    }) = &tables.decl(quantifier).node
+    else {
+        return;
+    };
+    for (_, diag) in &mut diags[mark..] {
+        diag.under_alternative(*bar, *count);
+    }
+}

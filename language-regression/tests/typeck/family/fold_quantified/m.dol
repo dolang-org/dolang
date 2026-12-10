@@ -5,10 +5,11 @@
 @check strict
 
 pub @match Chain[I, R]
-  | - ((I) -> R)
+  ((I) -> R)
   | @[M]
     - ((I) -> M)
     ...Chain[M, R]
+  => Chain[I, R]
 
 pub def chain[I, R] x@I *_fs@Chain[I, R] -> R
   (x !@ R)
@@ -142,9 +143,10 @@ pub def empty xs@Array[Int]
 
 # A family whose binders are all passed on has no state to join
 pub @match Ended[T]
-  | - :END:
+  :END:
   | - T
     ...Ended[T]
+  => Ended[T]
 
 pub def ended[T] *_xs@Ended[T] -> Array[T]
   ([] @ Array[T])
@@ -205,9 +207,10 @@ pub def shared c@Bool
 
 # Nor is one that passes on a binder it gives rather than takes
 pub @match Grow[T]
-  | - T
+  T
   | - T
     ...Grow[Array[T]]
+  => Grow[T]
 
 pub def grow[T] *_xs@Grow[T] -> T
   (nil !@ T)

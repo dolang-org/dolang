@@ -15,6 +15,7 @@ pub @match Classes[T]
 pub @match Present[T]
   | kind: :OPT:
     parse: (Str -> T)
+  => Present[T]
   | kind: :OPT:
   => Present[Str]
 
@@ -23,11 +24,13 @@ pub @match Lengths[T]
   => Lengths[Int]
   | - Int
     - T
+  => Lengths[T]
 
 # A leading required item takes the first item whatever follows
 pub @match Leading[T]
   | - :A:
     - T
+  => Leading[T]
   | - :B:
     - Int
   => Leading[Int]
@@ -126,6 +129,7 @@ pub @match Optional[T]
 pub @match Allowed[T]
   | kind: :OPT:
     parse: (Str -> T)
+  => Allowed[T]
   | kind: :OPT:
     ?parse: (Str -> Str)
   => Allowed[Str]
@@ -134,7 +138,8 @@ pub @match Allowed[T]
 #    |
 # LL | /   | kind: :OPT:
 # LL | |     parse: (Str -> T)
-#    | |_____________________- case 1
+# LL | |   => Allowed[T]
+#    | |_______________- case 1
 # LL | /   | kind: :OPT:
 # LL | |     ?parse: (Str -> Str)
 # LL | |   => Allowed[Str]

@@ -29,6 +29,7 @@ pub @match TaskSchema[C @ {...}]
     *Item[{...C, ...(K): T}]
     # Options, flags, and positional arguments, keyed by name
     ...(K): args.ParamSpec[T]
+  => TaskSchema[C]
 
 # A task in `dodo.dol`, given the schema `C` of the `common` parameters
 pub @let Rule[C @ {...}] = $

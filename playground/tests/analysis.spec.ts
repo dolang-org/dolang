@@ -126,13 +126,17 @@ test('a prelude item has no name that binds it, and a word naming nothing has no
 
 test('hover on a local family has its cases as written', () => {
   const source = 'let w = 0\npub @match Spec[T]\n  | kind: :FLAG:\n  => Spec[Bool]\n  | @[P]\n'
-    + '    parse: (Str -> P)\n  => Spec[P]\ndef take[T] spec @ BaseDict[Spec[T]] -> T\n  ...\n';
+    + '    parse: (Str -> P)\n  => Spec[P]\n  {} => Spec[nil]\ndef take[T] spec @ BaseDict[Spec[T]] -> T\n  ...\n';
   expect(local(checked(source).hover(source.lastIndexOf('Spec') + 1)).signature).toEqual({
     form: 'family',
     pub: true,
     name: 'Spec',
     binders: ['T'],
-    cases: ['| kind: :FLAG:\n  => Spec[Bool]', '| @[P]\n    parse: (Str -> P)\n  => Spec[P]'],
+    cases: [
+      '| kind: :FLAG:\n  => Spec[Bool]',
+      '| @[P]\n    parse: (Str -> P)\n  => Spec[P]',
+      '{} => Spec[nil]',
+    ],
   });
 });
 

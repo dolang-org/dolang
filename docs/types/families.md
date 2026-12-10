@@ -1,29 +1,28 @@
 # Schema Families
 
-A schema family relates the shape of a schema to types. It lists *cases*, each a
-schema, and a schema that fits one of them gives the family's arguments. A
-function can then derive part of its signature from the keys and constants a
-caller writes, as an option parser derives each option's type from its
-specification.
+A schema family allows a function to relate a type (say, a return type) to the
+form of arguments with which it's called. It is defined with one or more
+*parameters* and a set of *cases*, each a schema form which determines the
+parameters when it matches.
 
 ## Declaring a Family
 
 `@match` declares a family at the top level of a file. Like an
-[alias](./aliases.md), it has no runtime binding, may declare
-[binders](./generics.md), and may be exported. Each case starts with `|` and
-holds schema items in [vertical layout](./schemas.md#vertical-layout). A `=>`
-line at the indentation of the `|` ends the case with its *result*, the family
-applied to what the case gives.
+[alias](./aliases.md), it has no runtime binding and may be exported. A case
+written on one line holds schema items, keyed or positional, and may end with
+`=>` and its *result*: the family with its type parameters filled according to
+that case.
 
 ```
 @match FieldSchema[T]
-  | kind: :FLAG:
-    ?help: Str
-  => FieldSchema[Bool]
+  kind: :FLAG: ?help: Str => FieldSchema[Bool]
   | @[P]
     kind: :OPT:
     parse: (Str -> P)
     ?help: Str
+  | @[P]
+    kind: :ARG:
+    parse: (Str -> P)
   => FieldSchema[P]
   | @[D]
     kind: :OPT:
@@ -32,23 +31,29 @@ applied to what the case gives.
   => FieldSchema[Str | D]
 ```
 
-`@[...]` directly after the `|` declares binders for that case alone. They stand
-for the parts of a matching schema that the result uses. A case's binder can't
-have a default.
+A case too long for one line starts with `|` and holds items in [vertical
+layout](./schemas.md#vertical-layout). Further `|` lines add alternatives to it,
+and a `=>` line at the indentation of the `|` ends them with the result they
+share. Each alternative is a case of its own with that result, so the
+`FieldSchema` declaration above has four cases.
 
-A case without a result gives the family applied to its own binders, which the
-case's items may then use:
+`@[...]` at the start of a case or alternative declares binders for it alone.
+They stand for the parts of a matching schema that the result uses, which must
+be well-formed under the binders of each alternative. A case's binder can't have
+a default.
+
+A case without a result gives the family applied to its own parameters, which
+the case's items may reference. `{}` is a case with no items:
 
 ```
 @match Wrapped[T]
-  | value: T
-  | @[E]
-    items: Array[E]
-  => Wrapped[Array[E]]
+  value: T
+  @[E] items: Array[E] => Wrapped[Array[E]]
+  {} => Wrapped[nil]
 ```
 
-A comment block above a `|` documents the case, and one above an item documents
-the item.
+A comment block above a case or `|` documents it, and one above an item
+documents the item.
 
 ## Matching a Schema
 
@@ -86,22 +91,11 @@ unconstrained is `Never`, so the absent `default:` of `host` adds nothing to its
 type. The chosen case also gives types to the items being matched: `text` is
 `Str` without an annotation.
 
-A case is chosen by its keys and by the items that tell it from another case,
-such as `kind:` here. The schema's other items are then checked against the
-chosen case, as is the application the case gives against the one expected:
-`help: 3` beside `kind: :FLAG:` is an error in `help`, not a schema without a
-case.
-
-The items that choose a case must be known where the schema is matched. Write
-them in the argument itself: a dictionary bound to a variable first has already
-[decayed](./checking.md#literal-decay), so its `kind:` is only a `Sym`. An item
-whose type is unknown may fit any case, and the arguments it would give are
-unknown too.
-
 ## Telling Cases Apart
 
-No schema may fit two cases of a family, so a declaration is an error unless
-each two of its cases differ in at least one of these ways:
+A case is chosen by its shape and item types which distinguish it from other
+cases. No schema may fit two cases of a family, so a declaration is an error
+unless each two of its cases differ in at least one of these ways:
 
 - One requires a key that the other can't have, as the second case of
   `FieldSchema` requires `parse:`.
@@ -111,38 +105,37 @@ each two of its cases differ in at least one of these ways:
   constants, as `kind:` has, or [disjoint](./classes.md#disjoint-classes)
   classes such as `Int` and `Str`.
 
-Only what a value shows at runtime counts. Function types never differ this
-way, nor do a class's type arguments: an empty array is an `Array[Int]` and an
-`Array[Str]`. A binder stands for any type, so it differs from nothing.
+Only types or constants that can be distinguished at runtime by type or
+equality tests count. For example, all function types are `Func` at runtime
+and can't be distinguished even if their parameters or return types differ.
+`Array[Int]` and `Array[Str]` likewise can't distinguish schema family cases.
 
 ```
 @match Parsed[T]
-  | parse: (Str -> Int)
-  => Parsed[Int]
-  | parse: (Str -> Str)   # error: cases 1 and 2 of `Parsed` overlap
-  => Parsed[Str]
+  parse: (Str -> Int) => Parsed[Int]
+  parse: (Str -> Str) => Parsed[Str]   # error: cases 1 and 2 of `Parsed` overlap
 ```
 
-A case that no schema fits, such as one requiring an item of type `Never`, is
-also an error.
+A case that no schema could fit, such as one requiring an item of type `Never`,
+is also an error.
 
-## Including the Family
+## Inductive Families
 
-A case may include its own family as its last item. A schema fits the case if
-its leading items fit the items before the inclusion and the rest of it fits
-the family again, so the family describes a sequence of any length:
+A case consisting of positional items may include its own family as its last
+item, which is presently the only supported form of inductive definition. A
+schema fits the case if its leading items fit the items before the inclusion
+and the rest of it fits the family again, so the family describes a sequence of
+any length:
 
 ```
 @match Chain[I, R]
-  | - ((I) -> R)
-  | @[M]
-    - ((I) -> M)
-    ...Chain[M, R]
+  (I -> R)
+  @[M] (I -> M) ...Chain[M, R]
 ```
 
 A list of functions fits `Chain[I, R]` if each takes what the one before it
 returns: the first takes `I` and the last returns `R`. A function can take such
-a list as its rest:
+a list as a rest parameter:
 
 ```
 def chain[I, R] x@I *fs@Chain[I, R] -> R
@@ -160,13 +153,13 @@ as present, so the function after it takes what either gives:
 
 ```
 let m = chain 1
-  - do |x| (x + 1)
+  do |x| (x + 1)
   if verbose
-    - do |x| "$x"
-  - do |v| [v]
+    do |x| "$x"
+  do |v| [v]
 ```
 
-Here `v` is `Int | Str`. A repeated function also follows itself, so it must
+Here `v` is `Int | Str`. A repeated function may follows itself, so it must
 take what it returns. A list that may have no items fits no case of `Chain`.
 
 Optional and repeated items are checked only against a family of `Chain`'s

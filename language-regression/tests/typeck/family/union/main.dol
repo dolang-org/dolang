@@ -8,6 +8,7 @@
   | @[*K @ Sym, *T]
     *((BaseDict[{...C, ...(K): T}]) -> Value)
     ...(K): BaseDict[{parse: (Str -> T)}]
+  => Task[C]
 
 def f[*CK @ Sym, *CT] _tasks @ BaseDict[{*(Sym): (Mixed[Task[{...(CK): CT}]] | BaseArray[(BaseDict[{...(CK): CT}]) -> Value])}]
   nil

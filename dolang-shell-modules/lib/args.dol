@@ -181,6 +181,7 @@ pub @match CmdSchema[R, I, O, P]
     *Item[R, I, O, Args[{...(K): T}, Parent: P]]
     # Options, flags, and positional arguments, keyed by name
     ...(K): ParamSpec[T]
+  => CmdSchema[R, I, O, P]
 
 # A subcommand of [`with`](args.with), whose handler returns `R` and runs with
 # input `I` and output `O`, and whose parent's arguments are `P`.
