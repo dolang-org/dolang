@@ -23,7 +23,10 @@ use dolang::runtime::{
 
 use crate::{
     error_code,
-    fs::path::{PathAnnex, create_path, path_from_value},
+    fs::{
+        path::{PathAnnex, create_path, path_from_value},
+        resolve::Resolution,
+    },
     global::FsTag,
 };
 
@@ -261,7 +264,7 @@ fn paths_from_value<'v, 's>(
     for index in 0..tuple.len() {
         with_slots!(strand, |mut item| {
             tuple.get(strand, index, &mut item)?;
-            let path = path_from_value(strand, &item)?;
+            let path = path_from_value(strand, &item, Resolution::Lexical)?;
             // A malformed stream suffix raises here rather than in `paths`
             let annex = PathAnnex::try_new(strand, path, fs)?;
             paths.push(annex.path_buf());

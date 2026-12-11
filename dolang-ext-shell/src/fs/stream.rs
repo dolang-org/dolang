@@ -81,7 +81,7 @@ pub(crate) async fn path_list<'v, 's>(
     out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
     let resolve = super::resolve_sym(strand, global, resolve, Resolve::Target)?;
-    let path = super::prepend_cwd(strand, global, path)?;
+    let path = super::absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     let entries = local
         .vfs()

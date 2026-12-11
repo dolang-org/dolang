@@ -898,4 +898,22 @@ mod tests {
         }
         assert!(Path::unix("/tmp").to_verbatim().is_err());
     }
+
+    /// Drive-relative resolution in `dolang-ext-shell` relies on a join
+    /// replacing the base with a drive-relative path, even on the same drive,
+    /// and on other relative forms joining as `std` does.
+    #[test]
+    fn join_replaces_base_with_drive_relative_path() {
+        let base = Path::windows(r"C:\work");
+        for (path, joined) in [
+            ("C:foo", "C:foo"),
+            ("D:foo", "D:foo"),
+            (r"\foo", r"C:\foo"),
+            (r"foo\bar", r"C:\work\foo\bar"),
+        ] {
+            let result = base.join(path);
+            assert_eq!(result.as_str(), joined, "{path}");
+        }
+        assert!(!base.join("C:foo").is_absolute());
+    }
 }

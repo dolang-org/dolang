@@ -131,7 +131,7 @@ pub(crate) async fn path_list<'v, 's>(
             }
         }
     };
-    let path = super::prepend_cwd(strand, global, path)?;
+    let path = super::absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     let entries = local
         .vfs()
@@ -152,7 +152,7 @@ pub(crate) async fn path_get<'v, 's>(
 ) -> Result<'v, 's, ()> {
     let (name, namespace) = parse_name(strand, global, name, namespace)?;
     let resolve = super::resolve_sym(strand, global, resolve, Resolve::Target)?;
-    let path = super::prepend_cwd(strand, global, path)?;
+    let path = super::absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     let value = local
         .vfs()
@@ -175,7 +175,7 @@ pub(crate) async fn path_set<'v, 's>(
     let (name, namespace) = parse_name(strand, global, name, namespace)?;
     let value = util::bytes(strand, value, "value")?;
     let resolve = super::resolve_sym(strand, global, resolve, Resolve::Target)?;
-    let path = super::prepend_cwd(strand, global, path)?;
+    let path = super::absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     local
         .vfs()
@@ -194,7 +194,7 @@ pub(crate) async fn path_remove<'v, 's>(
 ) -> Result<'v, 's, ()> {
     let (name, namespace) = parse_name(strand, global, name, namespace)?;
     let resolve = super::resolve_sym(strand, global, resolve, Resolve::Target)?;
-    let path = super::prepend_cwd(strand, global, path)?;
+    let path = super::absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     local
         .vfs()

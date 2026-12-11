@@ -7,7 +7,11 @@ use dolang::runtime::value::fmt::Format;
 
 use crate::{
     error::ResultExt as _,
-    fs::{open_opts::OPEN_KEYS, path_absolute, path_relative, path_shorten},
+    fs::{
+        open_opts::OPEN_KEYS,
+        path_absolute, path_relative, path_shorten,
+        resolve::{Resolution, resolve_path},
+    },
     global::{FsGlobal, FsTag, Tag, WindowsSecurityTag},
 };
 use dolang::runtime::object::fmt;
@@ -50,21 +54,27 @@ pub(crate) fn cast_path<'v>(
     path_object_from_value(strand, global, value)
 }
 
+/// Reads a `Path` or `Str` argument, resolved as `mode` says.
 pub(crate) fn path_from_value<'v, 's>(
     strand: &mut Strand<'v, 's>,
     value: &Value<'v>,
+    mode: Resolution,
 ) -> Result<'v, 's, vfs_path::PathBuf> {
-    if let Some(path) = cast_path(strand, value) {
-        Ok(path)
+    let local = strand.state::<Tag>().local;
+    let path = if let Some(path) = cast_path(strand, value) {
+        path
     } else if let Some(str) = value.as_str(strand) {
-        let local = strand.state::<Tag>().local;
         let target = local.get(strand).target().os().path_kind();
-        Ok(strand.access(|x| match target {
+        strand.access(|x| match target {
             vfs_path::Kind::Unix => vfs_path::PathBuf::from_unix(str.as_str(x)),
             vfs_path::Kind::Windows => vfs_path::PathBuf::from_windows(str.as_str(x)),
-        }))
+        })
     } else {
-        Err(Error::type_error(strand, "expected Path or Str"))
+        return Err(Error::type_error(strand, "expected Path or Str"));
+    };
+    match mode {
+        Resolution::Lexical => Ok(path),
+        _ => resolve_path(strand, local, path.to_path(), mode),
     }
 }
 
@@ -127,16 +137,6 @@ pub(crate) fn convert_path_kind<'v, 's>(
         Ok(path) => Ok(path),
         Err(error) => Err(Error::type_error(strand, error.to_string())),
     }
-}
-
-pub(crate) fn safe_concat<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    left: vfs_path::Path<'_>,
-    right: vfs_path::Path<'_>,
-) -> Result<'v, 's, vfs_path::PathBuf> {
-    let target = left.kind();
-    let right = convert_path_kind(strand, right.to_path_buf(), target)?;
-    Ok(left.join(right.as_str()))
 }
 
 fn concrete_path_from_value<'v, 's>(
@@ -678,7 +678,7 @@ macro_rules! impl_concrete_path {
                                 .ok_or_else(|| Error::type_error(strand, "expected Bool"))?,
                             None => false,
                         };
-                        let to = path_from_value(strand, &to)?;
+                        let to = path_from_value(strand, &to, Resolution::Lexical)?;
                         let annex = this.annex();
                         let stop = super::stop_or_false(strand, annex.global, stop)?;
                         let follow = super::flag(strand, follow, "follow")?;
@@ -694,7 +694,7 @@ macro_rules! impl_concrete_path {
                     })
                     .method("rename", async move |this, strand, args, _out| {
                         unpack!(strand, args => to, ?:replace);
-                        let to = path_from_value(strand, &to)?;
+                        let to = path_from_value(strand, &to, Resolution::Lexical)?;
                         let replace = replace
                             .map(|value| crate::util::bool(strand, value, "replace"))
                             .transpose()?
@@ -711,7 +711,7 @@ macro_rules! impl_concrete_path {
                                 .ok_or_else(|| Error::type_error(strand, "expected Bool"))?,
                             None => false,
                         };
-                        let to = path_from_value(strand, &to)?;
+                        let to = path_from_value(strand, &to, Resolution::Lexical)?;
                         let annex = this.annex();
                         let stop = super::stop_sym(strand, annex.global, stop)?;
                         let merge = super::flag(strand, merge, "merge")?;
@@ -728,7 +728,7 @@ macro_rules! impl_concrete_path {
                     })
                     .method("hard_link", async move |this, strand, args, _out| {
                         unpack!(strand, args => to);
-                        let to = path_from_value(strand, &to)?;
+                        let to = path_from_value(strand, &to, Resolution::Lexical)?;
                         let annex = this.annex();
                         super::hard_link(strand, annex.global, annex.as_path(), to.to_path()).await
                     })
@@ -747,7 +747,7 @@ macro_rules! impl_concrete_path {
                         unpack!(strand, args =>);
                         let annex = this.annex();
                         let global = annex.global;
-                        let path = super::prepend_cwd(strand, global, annex.as_path())?;
+                        let path = super::absolute_path(strand, global, annex.as_path())?;
                         let local = global.local.get(strand);
                         let vfs = local.vfs();
                         let target = vfs.read_link(path.to_path()).await.into_sys(strand)?;

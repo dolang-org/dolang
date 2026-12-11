@@ -5,6 +5,7 @@ import sys
     - assert_ne
     - assert_throws
     - assert_type
+    - ignore
     - test
   std:
     - verbatim
@@ -13,6 +14,7 @@ import sys
     - TypeError
     - ValueError
   fs:
+    - absolute
     - exists
     - normalize
     - Path
@@ -310,11 +312,30 @@ def windows_path_verbatim()
     cd r"C:\work" do
       assert_eq (verbatim_str r"dir\..\file") r"\\?\C:\work\file"
       assert_eq (verbatim_str r"\file") r"\\?\C:\file"
-      assert_eq (verbatim_str "c:file") r"\\?\c:\work\file"
+      assert_eq (verbatim_str "c:file") r"\\?\C:\work\file"
       assert_eq (verbatim_str "X:file") r"\\?\X:\file"
   else
     let relative = windows_fs.Path "file"
     assert_throws $ValueError do relative.verbatim()
+
+#[test]
+def windows_drive_relative_paths()
+  if (sys.os_info().family != :WINDOWS:)
+    ignore "requires Windows"
+  def absolute_str path => str(absolute(path))
+  def verbatim_str path => str((windows_fs.Path path).verbatim())
+
+  cd r"C:\work" do
+    env {"=D:": nil} do
+      assert_eq (absolute_str "D:foo") r"D:\foo"
+      assert_eq (absolute_str "c:foo") r"C:\work\foo"
+      assert_eq (verbatim_str "D:foo") r"\\?\D:\foo"
+    env {"=D:": r"D:\x"} do
+      assert_eq (absolute_str "D:foo") r"D:\x\foo"
+      assert_eq (absolute_str "D:") r"D:\x"
+      assert_eq (verbatim_str "D:foo") r"\\?\D:\x\foo"
+    env {"=D:": "relative"} do
+      assert_eq (absolute_str "D:foo") r"D:\foo"
 
 #[test]
 def windows_path_stream_fields()

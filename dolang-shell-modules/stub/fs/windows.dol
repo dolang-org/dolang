@@ -371,7 +371,8 @@ pub class Path: fs.Path
   # Win32 doesn't normalize a verbatim path, so this does it first, as Win32
   # would: separators become `\`, `.` and `..` resolve lexically, and trailing
   # dots and spaces are trimmed from names. A relative path resolves against
-  # the current directory first. A path that is already verbatim is returned
+  # the current directory first, as [`fs.absolute`](fs.absolute) resolves it.
+  # A path that is already verbatim is returned
   # unchanged. The filesystem is never consulted.
   #
   # ```

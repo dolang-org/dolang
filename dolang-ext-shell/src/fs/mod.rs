@@ -46,6 +46,7 @@ pub(crate) mod metadata;
 pub(crate) mod open_opts;
 pub(crate) mod path;
 pub(crate) mod readdir;
+pub(crate) mod resolve;
 pub(crate) mod stream;
 pub(crate) mod xattr;
 
@@ -56,11 +57,9 @@ use crate::{
         glob::{GlobIter, GlobIterAnnex},
         metadata::create_metadata,
         open_opts::OPEN_KEYS,
-        path::{
-            PathAnnex, convert_path_kind, create_path, create_path_annex, path_from_value,
-            safe_concat,
-        },
+        path::{PathAnnex, convert_path_kind, create_path, create_path_annex, path_from_value},
         readdir::{DirEntryIter, DirEntryIterAnnex},
+        resolve::{Resolution, resolve_path, resolve_relative},
     },
     global::{FsGlobal, WindowsSecurityTag},
     security, util,
@@ -107,7 +106,7 @@ async fn sec_desc<'v, 's>(
     resolve: Resolve,
     mut out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
-    let path = prepend_cwd(strand, global, path)?;
+    let path = absolute_path(strand, global, path)?;
     let descriptor = global
         .local
         .get(strand)
@@ -158,7 +157,7 @@ async fn acl<'v, 's>(
     mut out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
     check_acl_default(strand, kind, default)?;
-    let path = prepend_cwd(strand, global, path)?;
+    let path = absolute_path(strand, global, path)?;
     let acl = global
         .local
         .get(strand)
@@ -180,7 +179,7 @@ async fn set_acl<'v, 's>(
     resolve: Resolve,
 ) -> Result<'v, 's, ()> {
     check_acl_default(strand, kind, default)?;
-    let path = prepend_cwd(strand, global, path)?;
+    let path = absolute_path(strand, global, path)?;
     global
         .local
         .get(strand)
@@ -197,7 +196,7 @@ async fn update_sec_desc<'v, 's>(
     descriptor: &SecDesc,
     resolve: Resolve,
 ) -> Result<'v, 's, ()> {
-    let path = prepend_cwd(strand, global, path)?;
+    let path = absolute_path(strand, global, path)?;
     global
         .local
         .get(strand)
@@ -294,13 +293,14 @@ pub(crate) async fn read_all<'v, 's>(
     Ok(())
 }
 
-pub(crate) fn prepend_cwd<'v, 's>(
+/// Resolves `path` to an absolute path for the VFS, which knows nothing of the
+/// strand's current directory or its per-drive directories.
+pub(crate) fn absolute_path<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, FsGlobal<'v>>,
     path: vfs_path::Path<'_>,
 ) -> Result<'v, 's, vfs_path::PathBuf> {
-    let cwd = global.local.get(strand).cwd().clone();
-    safe_concat(strand, cwd.to_path(), path)
+    resolve_path(strand, global.local, path, Resolution::Absolute)
 }
 
 /// Converts a junction target, or `nil` for none, to an absolute path. A
@@ -308,14 +308,13 @@ pub(crate) fn prepend_cwd<'v, 's>(
 /// can't know it.
 pub(crate) fn junction_target<'v, 's>(
     strand: &mut Strand<'v, 's>,
-    global: State<'v, FsGlobal<'v>>,
     target: &Value<'v>,
 ) -> Result<'v, 's, Option<vfs_path::PathBuf>> {
     if target.is_nil() {
         return Ok(None);
     }
-    let target = path_from_value(strand, target)?;
-    Ok(Some(prepend_cwd(strand, global, target.to_path())?))
+    let target = path_from_value(strand, target, Resolution::Absolute)?;
+    Ok(Some(target))
 }
 
 pub(crate) async fn read_junction<'v, 's>(
@@ -324,7 +323,7 @@ pub(crate) async fn read_junction<'v, 's>(
     path: vfs_path::Path<'_>,
     out: impl Output<'v>,
 ) -> Result<'v, 's, ()> {
-    let path = prepend_cwd(strand, global, path)?;
+    let path = absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     let target = local
         .vfs()
@@ -340,8 +339,8 @@ pub(crate) async fn set_junction<'v, 's>(
     path: vfs_path::Path<'_>,
     target: &Value<'v>,
 ) -> Result<'v, 's, ()> {
-    let target = junction_target(strand, global, target)?;
-    let path = prepend_cwd(strand, global, path)?;
+    let target = junction_target(strand, target)?;
+    let path = absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     local
         .vfs()
@@ -360,7 +359,7 @@ async fn metadata<'v, 's>(
     resolve: Resolve,
     out: impl Output<'v>,
 ) -> Result<'v, 's, ()> {
-    let path = prepend_cwd(strand, global, path)?;
+    let path = absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
     let metadata = vfs
@@ -378,7 +377,7 @@ async fn fs_metadata<'v, 's>(
     resolve: Resolve,
     out: impl Output<'v>,
 ) -> Result<'v, 's, ()> {
-    let path = prepend_cwd(strand, global, path)?;
+    let path = absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
     let metadata = vfs
@@ -575,7 +574,7 @@ async fn update_metadata<'v, 's>(
 ) -> Result<'v, 's, ()> {
     let paths = paths
         .into_iter()
-        .map(|path| prepend_cwd(strand, global, path.to_path()))
+        .map(|path| absolute_path(strand, global, path.to_path()))
         .collect::<Result<'v, 's, Vec<_>>>()?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
@@ -591,7 +590,7 @@ async fn remove<'v, 's>(
     ignore: bool,
     stop: Stop,
 ) -> Result<'v, 's, ()> {
-    let path = prepend_cwd(strand, global, path)?;
+    let path = absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
     vfs.remove(path.to_path(), all, ignore, stop)
@@ -605,7 +604,7 @@ async fn exists<'v, 's>(
     path: vfs_path::Path<'_>,
     out: impl Output<'v>,
 ) -> Result<'v, 's, ()> {
-    let path = prepend_cwd(strand, global, path)?;
+    let path = absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
     let res = vfs.metadata(path.to_path()).await.map(|_| ());
@@ -639,7 +638,7 @@ async fn entries<'v, 's>(
     block: Option<&Slot<'v, '_>>,
     out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
-    let full = prepend_cwd(strand, global, path.to_path())?;
+    let full = absolute_path(strand, global, path.to_path())?;
     let local = global.local.get(strand);
     let mut read_dir = local
         .vfs()
@@ -760,7 +759,7 @@ async fn set_size<'v, 's>(
     path: vfs_path::Path<'_>,
     size: u64,
 ) -> Result<'v, 's, ()> {
-    let path = prepend_cwd(strand, global, path)?;
+    let path = absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
     let file = vfs
@@ -792,7 +791,7 @@ async fn sync_file<'v, 's>(
     path: vfs_path::Path<'_>,
     data: bool,
 ) -> Result<'v, 's, ()> {
-    let path = prepend_cwd(strand, global, path)?;
+    let path = absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
     let file = vfs
@@ -829,8 +828,8 @@ async fn copy<'v, 's>(
         follow,
         merge,
     } = options;
-    let from_path = prepend_cwd(strand, global, from)?;
-    let to_path = prepend_cwd(strand, global, to)?;
+    let from_path = absolute_path(strand, global, from)?;
+    let to_path = absolute_path(strand, global, to)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
     vfs.copy(
@@ -855,8 +854,8 @@ async fn move_<'v, 's>(
     stop: Stop,
     merge: bool,
 ) -> Result<'v, 's, ()> {
-    let from_path = prepend_cwd(strand, global, from)?;
-    let to_path = prepend_cwd(strand, global, to)?;
+    let from_path = absolute_path(strand, global, from)?;
+    let to_path = absolute_path(strand, global, to)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
     vfs.move_(from_path.to_path(), to_path.to_path(), all, stop, merge)
@@ -872,8 +871,8 @@ async fn rename<'v, 's>(
     to: vfs_path::Path<'_>,
     replace: bool,
 ) -> Result<'v, 's, ()> {
-    let from_path = prepend_cwd(strand, global, from)?;
-    let to_path = prepend_cwd(strand, global, to)?;
+    let from_path = absolute_path(strand, global, from)?;
+    let to_path = absolute_path(strand, global, to)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
     vfs.rename(from_path.to_path(), to_path.to_path(), replace)
@@ -891,7 +890,7 @@ async fn symlink<'v, 's>(
     let cwd = global.local.get(strand).cwd().clone();
     let target = global.local.get(strand).target().os().path_kind();
     let src = convert_path_kind(strand, src.to_path_buf(), target)?;
-    let dst = safe_concat(strand, cwd.to_path(), dst)?;
+    let dst = absolute_path(strand, global, dst)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
     vfs.symlink(cwd.to_path(), src.to_path(), dst.to_path())
@@ -906,8 +905,8 @@ async fn hard_link<'v, 's>(
     src: vfs_path::Path<'_>,
     dst: vfs_path::Path<'_>,
 ) -> Result<'v, 's, ()> {
-    let src_path = prepend_cwd(strand, global, src)?;
-    let dst_path = prepend_cwd(strand, global, dst)?;
+    let src_path = absolute_path(strand, global, src)?;
+    let dst_path = absolute_path(strand, global, dst)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
     vfs.hard_link(src_path.to_path(), dst_path.to_path())
@@ -924,7 +923,7 @@ async fn symlink_dir<'v, 's>(
 ) -> Result<'v, 's, ()> {
     let target = global.local.get(strand).target().os().path_kind();
     let src = convert_path_kind(strand, src.to_path_buf(), target)?;
-    let dst = prepend_cwd(strand, global, dst)?;
+    let dst = absolute_path(strand, global, dst)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
     vfs.symlink_dir(src.to_path(), dst.to_path())
@@ -941,7 +940,7 @@ async fn symlink_file<'v, 's>(
 ) -> Result<'v, 's, ()> {
     let target = global.local.get(strand).target().os().path_kind();
     let src = convert_path_kind(strand, src.to_path_buf(), target)?;
-    let dst = prepend_cwd(strand, global, dst)?;
+    let dst = absolute_path(strand, global, dst)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
     vfs.symlink_file(src.to_path(), dst.to_path())
@@ -956,7 +955,7 @@ async fn create_dir<'v, 's>(
     path: vfs_path::Path<'_>,
     all: bool,
 ) -> Result<'v, 's, ()> {
-    let path = prepend_cwd(strand, global, path)?;
+    let path = absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
     vfs.create_dir(path.to_path(), all).await.into_sys(strand)?;
@@ -970,7 +969,7 @@ async fn remove_dir<'v, 's>(
     all: bool,
     ignore: bool,
 ) -> Result<'v, 's, ()> {
-    let path = prepend_cwd(strand, global, path)?;
+    let path = absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
     let result = vfs.remove_dir(path.to_path(), all, ignore).await;
@@ -1033,53 +1032,31 @@ pub(crate) fn path_absolute<'v, 's>(
     path: vfs_path::Path<'_>,
     out: impl Output<'v>,
 ) -> Result<'v, 's, ()> {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        prepend_cwd(strand, global, path)?
-    };
-    create_path(strand, global, absolute, out)?;
-    Ok(())
+    let absolute = resolve_relative(strand, global.local, path)?;
+    create_path(strand, global, absolute, out)
 }
 
 /// Implementation of `fs.windows.Path.verbatim`.
 ///
-/// A relative path is resolved against the strand's current directory first;
-/// a drive-relative path on another drive (`D:file`) resolves against that
-/// drive's root, as `GetFullPathName` does with no per-drive directory.
+/// A relative path is resolved against the strand's current directory first,
+/// and a drive-relative one (`D:file`) against that drive's directory.
 pub(crate) fn path_verbatim<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, FsGlobal<'v>>,
     path: vfs_path::Path<'_>,
 ) -> Result<'v, 's, vfs_path::PathBuf> {
-    use vfs_path::WindowsPrefix::{Disk, VerbatimDisk};
-
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
-        let cwd = global.local.get(strand).cwd().clone();
-        if cwd.kind() != vfs_path::Kind::Windows {
+        if global.local.get(strand).cwd().kind() != vfs_path::Kind::Windows {
             return Err(Error::value(
                 strand,
                 "a relative path has no verbatim form when the current directory isn't a Windows path",
             ));
         }
-        let joined = match path.windows_prefix() {
-            Some(Disk(disk)) => {
-                let rest = &path.as_str()[disk.len_utf8() + 1..];
-                match cwd.windows_prefix() {
-                    Some(Disk(cwd_disk) | VerbatimDisk(cwd_disk))
-                        if cwd_disk.eq_ignore_ascii_case(&disk) =>
-                    {
-                        cwd.join(rest)
-                    }
-                    _ => vfs_path::PathBuf::from_windows(format!(r"{disk}:\")).join(rest),
-                }
-            }
-            _ => cwd.join(path.as_str()),
-        };
-        // A verbatim current directory passes through `to_verbatim` unchanged,
-        // so resolve the relative part's `.` and `..` here.
+        let joined = absolute_path(strand, global, path)?;
+        // A verbatim directory passes through `to_verbatim` unchanged, so
+        // resolve the relative part's `.` and `..` here.
         if joined
             .windows_prefix()
             .is_some_and(|prefix| prefix.is_verbatim())
@@ -1155,21 +1132,15 @@ fn relative_path<'v, 's>(
     path: vfs_path::Path<'_>,
     base: Option<Slot<'v, '_>>,
 ) -> Result<'v, 's, Option<vfs_path::PathBuf>> {
-    let cwd = global.local.get(strand).cwd().clone();
+    // Absolute paths of either kind are compared as they are.
     let base = match base {
-        Some(base) => path_from_value(strand, &base)?,
-        None => cwd.clone(),
+        Some(base) => {
+            let base = path_from_value(strand, &base, Resolution::Lexical)?;
+            resolve_relative(strand, global.local, base.to_path())?
+        }
+        None => global.local.get(strand).cwd().clone(),
     };
-    let path = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        safe_concat(strand, cwd.to_path(), path)?
-    };
-    let base = if base.is_absolute() {
-        base
-    } else {
-        safe_concat(strand, cwd.to_path(), base.to_path())?
-    };
+    let path = resolve_relative(strand, global.local, path)?;
     let base = convert_path_kind(strand, base, path.kind())?;
     let path = path.normalize();
     let base = base.normalize();
@@ -1216,7 +1187,7 @@ pub(crate) async fn path_canonical<'v, 's>(
     path: vfs_path::Path<'_>,
     out: impl Output<'v>,
 ) -> Result<'v, 's, ()> {
-    let absolute = prepend_cwd(strand, global, path)?;
+    let absolute = absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
     let canonical = vfs
@@ -1316,7 +1287,7 @@ async fn glob<'v, 's>(
             vfs_path::Kind::Windows => vfs_path::Path::windows(""),
         },
     );
-    let abs_root = prepend_cwd(strand, global, root)?;
+    let abs_root = absolute_path(strand, global, root)?;
     let vfs = global.local.get(strand).vfs();
 
     // Results are relative to `root`, which `Path.glob` passes as its receiver
@@ -1375,10 +1346,7 @@ async fn resolve_temp_parent<'v, 's>(
     parent: Option<Slot<'v, '_>>,
 ) -> Result<'v, 's, vfs_path::PathBuf> {
     match parent {
-        Some(p) => {
-            let p = path_from_value(strand, &p)?;
-            prepend_cwd(strand, global, p.to_path())
-        }
+        Some(p) => path_from_value(strand, &p, Resolution::Absolute),
         None => {
             let local = global.local.get(strand);
             let env = local.env().flatten_delta();
@@ -1489,7 +1457,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
                     keys,
                 )?;
             let [opt1, opt2, buffer, keys @ ..] = opts;
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             file::open_file(
                 strand,
                 global,
@@ -1518,26 +1486,26 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
                 None => false,
             };
             for path in paths {
-                let path = path_from_value(strand, &path)?;
+                let path = path_from_value(strand, &path, Resolution::Lexical)?;
                 remove(strand, global, path.to_path(), all, ignore, stop).await?;
             }
             Ok(())
         })
         .function("metadata", async move |strand, args, out| {
             unpack!(strand, args => path, ?:resolve);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             let resolve = resolve_sym(strand, global, resolve, Resolve::Target)?;
             metadata(strand, global, path.to_path(), resolve, out).await
         })
         .function("fs_metadata", async move |strand, args, out| {
             unpack!(strand, args => path, ?:resolve);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             let resolve = resolve_sym(strand, global, resolve, Resolve::Target)?;
             fs_metadata(strand, global, path.to_path(), resolve, out).await
         })
         .function("acl", async move |strand, args, out| {
             unpack!(strand, args => path, ?kind_acl: kind, ?default_acl: default, ?:resolve);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             let kind = security::acl_kind_sym(strand, kind)?;
             let default = acl_default(strand, default.as_deref())?;
             let resolve = resolve_sym(strand, global, resolve, Resolve::Target)?;
@@ -1551,7 +1519,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
                 ?default_acl: default,
                 ?:resolve
             );
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             let (kind, acl) = security::resolve_acl_input(
                 strand,
                 &acl_value,
@@ -1574,17 +1542,17 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
         })
         .function("xattrs", async move |strand, args, out| {
             unpack!(strand, args => path, ?:namespace, ?:resolve);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             xattr::path_list(strand, global, path.to_path(), namespace, resolve, out).await
         })
         .function("streams", async move |strand, args, out| {
             unpack!(strand, args => path, ?:resolve);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             stream::path_list(strand, global, path.to_path(), resolve, out).await
         })
         .function("xattr", async move |strand, args, out| {
             unpack!(strand, args => path, name, ?:namespace, ?:resolve);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             xattr::path_get(
                 strand,
                 global,
@@ -1598,7 +1566,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
         })
         .function("set_xattr", async move |strand, args, _out| {
             unpack!(strand, args => path, name, value, ?:namespace, ?:resolve);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             xattr::path_set(
                 strand,
                 global,
@@ -1612,37 +1580,37 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
         })
         .function("remove_xattr", async move |strand, args, _out| {
             unpack!(strand, args => path, name, ?:namespace, ?:resolve);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             xattr::path_remove(strand, global, path.to_path(), &name, namespace, resolve).await
         })
         .function("exists", async move |strand, args, out| {
             unpack!(strand, args => path);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             exists(strand, global, path.to_path(), out).await
         })
         .function("read", async move |strand, args, out| {
             unpack!(strand, args => path);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             read(strand, global, path.to_path(), false, out).await
         })
         .function("read_str", async move |strand, args, out| {
             unpack!(strand, args => path);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             read(strand, global, path.to_path(), true, out).await
         })
         .function("write", async move |strand, args, out| {
             unpack!(strand, args => path, data);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             write(strand, global, path.to_path(), data, out).await
         })
         .function("append", async move |strand, args, out| {
             unpack!(strand, args => path, data);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             append(strand, global, path.to_path(), data, out).await
         })
         .function("set_size", async move |strand, args, _out| {
             unpack!(strand, args => path, size);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             let size = size
                 .to_i64(strand)
                 .map_err(|_| Error::type_error(strand, "size must be a non-negative integer"))?;
@@ -1652,7 +1620,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
         })
         .function("sync", async move |strand, args, _out| {
             unpack!(strand, args => path, ?data_kw: data);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             let data = data
                 .map(|data| util::bool(strand, data, "data"))
                 .transpose()?
@@ -1739,7 +1707,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
             )?;
             let mut requested_paths = Vec::new();
             for path in paths {
-                requested_paths.push(path_from_value(strand, &path)?);
+                requested_paths.push(path_from_value(strand, &path, Resolution::Lexical)?);
             }
             if requested_paths.is_empty() {
                 return Err(Error::missing_positional(strand, 0));
@@ -1749,7 +1717,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
         })
         .function("is_absolute", async move |strand, args, out| {
             unpack!(strand, args => path);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             strand.store(out, path.is_absolute());
             Ok(())
         })
@@ -1790,8 +1758,8 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
         })
         .function("copy", async move |strand, args, out| {
             unpack!(strand, args => from, to, ?:all, ?:stop, ?:follow, ?:merge);
-            let from = path_from_value(strand, &from)?;
-            let to = path_from_value(strand, &to)?;
+            let from = path_from_value(strand, &from, Resolution::Lexical)?;
+            let to = path_from_value(strand, &to, Resolution::Lexical)?;
             let all = match all {
                 Some(v) => v
                     .as_bool(strand)
@@ -1820,8 +1788,8 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
         })
         .function("rename", async move |strand, args, _out| {
             unpack!(strand, args => from, to, ?:replace);
-            let from = path_from_value(strand, &from)?;
-            let to = path_from_value(strand, &to)?;
+            let from = path_from_value(strand, &from, Resolution::Lexical)?;
+            let to = path_from_value(strand, &to, Resolution::Lexical)?;
             let replace = replace
                 .map(|value| util::bool(strand, value, "replace"))
                 .transpose()?
@@ -1830,8 +1798,8 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
         })
         .function("move", async move |strand, args, _out| {
             unpack!(strand, args => from, to, ?:all, ?:stop, ?:merge);
-            let from = path_from_value(strand, &from)?;
-            let to = path_from_value(strand, &to)?;
+            let from = path_from_value(strand, &from, Resolution::Lexical)?;
+            let to = path_from_value(strand, &to, Resolution::Lexical)?;
             let all = match all {
                 Some(v) => v
                     .as_bool(strand)
@@ -1853,31 +1821,31 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
         })
         .function("symlink", async move |strand, args, _out| {
             unpack!(strand, args => src, dst);
-            let src = path_from_value(strand, &src)?;
-            let dst = path_from_value(strand, &dst)?;
+            let src = path_from_value(strand, &src, Resolution::Lexical)?;
+            let dst = path_from_value(strand, &dst, Resolution::Lexical)?;
             symlink(strand, global, src.to_path(), dst.to_path()).await
         })
         .function("hard_link", async move |strand, args, _out| {
             unpack!(strand, args => src, dst);
-            let src = path_from_value(strand, &src)?;
-            let dst = path_from_value(strand, &dst)?;
+            let src = path_from_value(strand, &src, Resolution::Lexical)?;
+            let dst = path_from_value(strand, &dst, Resolution::Lexical)?;
             hard_link(strand, global, src.to_path(), dst.to_path()).await
         })
         .function("symlink_dir", async move |strand, args, _out| {
             unpack!(strand, args => src, dst);
-            let src = path_from_value(strand, &src)?;
-            let dst = path_from_value(strand, &dst)?;
+            let src = path_from_value(strand, &src, Resolution::Lexical)?;
+            let dst = path_from_value(strand, &dst, Resolution::Lexical)?;
             symlink_dir(strand, global, src.to_path(), dst.to_path()).await
         })
         .function("symlink_file", async move |strand, args, _out| {
             unpack!(strand, args => src, dst);
-            let src = path_from_value(strand, &src)?;
-            let dst = path_from_value(strand, &dst)?;
+            let src = path_from_value(strand, &src, Resolution::Lexical)?;
+            let dst = path_from_value(strand, &dst, Resolution::Lexical)?;
             symlink_file(strand, global, src.to_path(), dst.to_path()).await
         })
         .function("entries", async move |strand, args, out| {
             unpack!(strand, args => path, ?block);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             entries(strand, global, path, block.as_ref(), out).await
         })
         .function("glob", async move |strand, args, out| {
@@ -1900,7 +1868,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
         })
         .function("create_dir", async move |strand, args, _out| {
             unpack!(strand, args => path, ?:all);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             let all = match all {
                 Some(v) => v
                     .as_bool(strand)
@@ -1924,7 +1892,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
                 None => false,
             };
             for path in paths {
-                let path = path_from_value(strand, &path)?;
+                let path = path_from_value(strand, &path, Resolution::Lexical)?;
                 remove_dir(strand, global, path.to_path(), all, ignore).await?;
             }
             Ok(())
@@ -1932,35 +1900,34 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
     module
         .function("normalize", async move |strand, args, out| {
             unpack!(strand, args => path);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             let normalized = path.normalize();
             create_path(strand, global, normalized, out)?;
             Ok(())
         })
         .function("absolute", async move |strand, args, out| {
             unpack!(strand, args => path);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             path_absolute(strand, global, path.to_path(), out)
         })
         .function("relative", async move |strand, args, out| {
             unpack!(strand, args => path, ?base);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             path_relative(strand, global, path.to_path(), base, out)
         })
         .function("shorten", async move |strand, args, out| {
             unpack!(strand, args => path, ?base);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             path_shorten(strand, global, path.to_path(), base, out)
         })
         .function("canonical", async move |strand, args, out| {
             unpack!(strand, args => path);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             path_canonical(strand, global, path.to_path(), out).await
         })
         .function("read_link", async move |strand, args, out| {
             unpack!(strand, args => path);
-            let path = path_from_value(strand, &path)?;
-            let path = prepend_cwd(strand, global, path.to_path())?;
+            let path = path_from_value(strand, &path, Resolution::Absolute)?;
             let local = global.local.get(strand);
             let vfs = local.vfs();
             let target = vfs.read_link(path.to_path()).await.into_sys(strand)?;
@@ -2025,14 +1992,14 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
         .value("AccessMask", global.types.file_access_mask)
         .function("sec_desc", async move |strand, args, out| {
             unpack!(strand, args => path, ?:owner, ?:group, ?:dacl, ?:sacl, ?:resolve);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             let mask = sec_desc_mask(strand, owner, group, dacl, sacl)?;
             let resolve = resolve_sym(strand, global, resolve, Resolve::Target)?;
             sec_desc(strand, global, path.to_path(), mask, resolve, out).await
         })
         .function("update_sec_desc", async move |strand, args, _out| {
             unpack!(strand, args => path, ?:resolve, ...rest);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             let windows = strand.force_state::<WindowsSecurityTag>();
             let descriptor = security::sec_desc_from_args(
                 strand,
@@ -2046,11 +2013,10 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
         })
         .function("create_junction", async move |strand, args, _out| {
             unpack!(strand, args => target, path);
-            let Some(target) = junction_target(strand, global, &target)? else {
+            let Some(target) = junction_target(strand, &target)? else {
                 return Err(Error::type_error(strand, "expected Path or Str"));
             };
-            let path = path_from_value(strand, &path)?;
-            let path = prepend_cwd(strand, global, path.to_path())?;
+            let path = path_from_value(strand, &path, Resolution::Absolute)?;
             let local = global.local.get(strand);
             local
                 .vfs()
@@ -2060,7 +2026,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
         })
         .function("read_junction", async move |strand, args, out| {
             unpack!(strand, args => path);
-            let path = path_from_value(strand, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
             read_junction(strand, global, path.to_path(), out).await
         })
         .commit();
