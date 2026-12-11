@@ -1465,7 +1465,7 @@ class Reads: Base
 
 class Uncovered: Base
   @def pick _self x @ Str -> Str
-  pub def pick _self x @ Num -> Num
+  pub def pick _self x
     ...
 
 class Gets: Base

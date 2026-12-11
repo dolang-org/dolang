@@ -112,10 +112,10 @@ do -> R
 do -> Session
 
 pub def session
-  host @ Str
-  func @ ((Session -> Value) | nil) = nil
-  ...options @ Options
-do -> Value
+  host
+  func = nil
+  ...options
+do
   let s = _ssh.open_program ssh $host ...options
   if (type func std.Nil) => return s
   try func(s)

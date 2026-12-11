@@ -129,7 +129,6 @@ pub(crate) enum Ty {
     },
     Overloaded {
         overloads: Vec<u32>,
-        implementation: Option<u32>,
         function: Option<DeclRef>,
     },
     /// An erased argument, last so earlier nodes keep their tags
@@ -387,16 +386,8 @@ impl Ty {
                 visit(*item);
                 visit(*count);
             }
-            Ty::Overloaded {
-                overloads,
-                implementation,
-                ..
-            } => {
-                overloads
-                    .iter()
-                    .chain(implementation)
-                    .copied()
-                    .for_each(visit);
+            Ty::Overloaded { overloads, .. } => {
+                overloads.iter().copied().for_each(visit);
             }
         }
     }
@@ -659,7 +650,6 @@ impl Table {
             }
             Ty::Overloaded {
                 overloads,
-                implementation,
                 function,
             } => {
                 if overloads.is_empty() {
@@ -670,7 +660,7 @@ impl Table {
                 {
                     return Err("an overload set is of what is not a function");
                 }
-                for &ty in overloads.iter().chain(implementation) {
+                for &ty in overloads {
                     expect(ty, WireKind::Type)?;
                 }
                 ty.children(|child| take(&mut free, child));
@@ -882,11 +872,9 @@ impl Table {
                 },
                 Ty::Overloaded {
                     overloads,
-                    implementation,
                     function,
                 } => Type::Overloaded {
                     overloads: overloads.iter().copied().map(at).collect(),
-                    implementation: implementation.map(at),
                     function: (function.as_ref())
                         .filter(|function| match function {
                             DeclRef::Local(_) => true,
@@ -952,17 +940,17 @@ impl<'a> Encode<'a> {
             Type::Fresh(lit) => Ty::Fresh(self.literal(lit)),
             &Type::Decl(decl) => match self.decl(decl) {
                 Some(decl) => Ty::Decl(decl),
+                // A function that isn't exported is its type: its signature, or
+                // its overloads
                 None if db.declaration(decl).source.kind == DeclKind::Function => {
+                    if db.overloads(decl).is_empty() {
+                        return self.ty(db.declaration(decl).ty);
+                    }
                     let overloads = (db.overloads(decl).iter())
                         .map(|&signature| self.ty(db.declaration(signature).ty))
                         .collect::<Option<_>>()?;
-                    let implementation = match db.implementation(decl) {
-                        Some(signature) => Some(self.ty(db.declaration(signature).ty)?),
-                        None => None,
-                    };
                     Ty::Overloaded {
                         overloads,
-                        implementation,
                         function: None,
                     }
                 }
@@ -1121,16 +1109,11 @@ impl<'a> Encode<'a> {
             },
             Type::Overloaded {
                 overloads,
-                implementation,
                 function,
             } => Ty::Overloaded {
                 overloads: (overloads.iter())
                     .map(|&ty| self.ty(ty))
                     .collect::<Option<_>>()?,
-                implementation: implementation
-                    .map(|ty| self.ty(ty).ok_or(()))
-                    .transpose()
-                    .ok()?,
                 function: function.and_then(|function| self.decl(function)),
             },
         };
@@ -1354,7 +1337,6 @@ mod tests {
     fn shapes_are_checked() {
         let overloaded = Ty::Overloaded {
             overloads: Vec::new(),
-            implementation: None,
             function: None,
         };
         assert_eq!(

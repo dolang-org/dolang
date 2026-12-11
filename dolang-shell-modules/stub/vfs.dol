@@ -262,7 +262,7 @@ do -> R
   :selinux_context @ (Str | nil) = ...
 do -> Listener
 
-pub def listen_unix ...args @ Value -> Value
+pub def listen_unix ...args
   ...
 
 # Launches an elevated copy of the active Windows VFS target's current

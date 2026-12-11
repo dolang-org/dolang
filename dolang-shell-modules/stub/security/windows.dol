@@ -425,7 +425,7 @@ pub class AccessMask: Iterable[AccessRight] @Spread[AccessRight]
   @def (call) cls :int@Int -> AccessMask
 
   #[class]
-  pub def (call) cls :int@Int = ... *flags @ (AccessRight | BaseIterable[AccessRight]) -> AccessMask
+  pub def (call) cls :int = ... *flags
     ...
 
   pub def (init) self :int@Int = ... *flags @ (AccessRight | BaseIterable[AccessRight])
@@ -509,7 +509,7 @@ pub class AceFlags: Iterable[AceFlag] @Spread[AceFlag]
   @def (call) cls :int@Int -> AceFlags
 
   #[class]
-  pub def (call) cls :int@Int = ... *flags @ (AceFlag | BaseIterable[AceFlag]) -> AceFlags
+  pub def (call) cls :int = ... *flags
     ...
 
   pub def (init) self :int@Int = ... *flags @ (AceFlag | BaseIterable[AceFlag])
@@ -580,7 +580,7 @@ pub class SecDescControl: Iterable[SecDescControlFlag] @Spread[SecDescControlFla
   @def (call) cls flags@BaseIterable[SecDescControlFlag] -> SecDescControl
 
   #[class]
-  pub def (call) cls ...flags @ (SecDescControlFlag | BaseIterable[SecDescControlFlag]) -> SecDescControl
+  pub def (call) cls ...flags
     ...
 
   pub def (init) self ...flags @ (SecDescControlFlag | BaseIterable[SecDescControlFlag])
@@ -633,7 +633,7 @@ pub class SecInfo: Iterable[SecInfoComponent] @Spread[SecInfoComponent]
   @def (call) cls flags@BaseIterable[SecInfoComponent] -> SecInfo
 
   #[class]
-  pub def (call) cls ...flags @ (SecInfoComponent | BaseIterable[SecInfoComponent]) -> SecInfo
+  pub def (call) cls ...flags
     ...
 
   pub def (init) self ...flags @ (SecInfoComponent | BaseIterable[SecInfoComponent])
@@ -694,7 +694,7 @@ pub class TokenGroupAttributes: Iterable[TokenGroupAttribute] @Spread[TokenGroup
   @def (call) cls flags@BaseIterable[TokenGroupAttribute] -> TokenGroupAttributes
 
   #[class]
-  pub def (call) cls ...flags @ (TokenGroupAttribute | BaseIterable[TokenGroupAttribute]) -> TokenGroupAttributes
+  pub def (call) cls ...flags
     ...
 
   pub def (init) self ...flags @ (TokenGroupAttribute | BaseIterable[TokenGroupAttribute])
@@ -1128,7 +1128,7 @@ pub class SecDesc
     ...options @ SecDescOptions[Sid, Acl]
   do
 
-  pub def (init) self ...args @ Value
+  pub def (init) self ...args
     ...
 
   # The control flags, excluding the self-relative storage flag.

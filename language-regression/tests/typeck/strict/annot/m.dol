@@ -35,12 +35,8 @@ pub def annotated a @ Int -> Int
 # LL | @def over x -> Int
 #    |           ^
 @def over x @ Str -> Str
+# An implementation with overloads is exempt: they are its type
 pub def over x
-  # error: a strict unit must annotate this parameter
-  #   --> m.dol:LL:LL
-  #    |
-  # LL | pub def over x
-  #    |              ^
   x
 
 pub class Point

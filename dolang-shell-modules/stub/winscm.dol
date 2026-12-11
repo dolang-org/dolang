@@ -140,7 +140,7 @@ pub class ManagerAccessMask: AccessMask
   @def (call) cls :int@Int -> ManagerAccessMask
 
   #[class]
-  pub def (call) cls :int@Int = ... *flags @ (ManagerAccessRight | BaseIterable[ManagerAccessRight] | AccessMask) -> ManagerAccessMask
+  pub def (call) cls :int = ... *flags
     ...
 
   pub def (init) self :int@Int = ... *flags @ (ManagerAccessRight | BaseIterable[ManagerAccessRight] | AccessMask)
@@ -217,7 +217,7 @@ pub class ServiceAccessMask: AccessMask
   @def (call) cls :int@Int -> ServiceAccessMask
 
   #[class]
-  pub def (call) cls :int@Int = ... *flags @ (ServiceAccessRight | BaseIterable[ServiceAccessRight] | AccessMask) -> ServiceAccessMask
+  pub def (call) cls :int = ... *flags
     ...
 
   pub def (init) self :int@Int = ... *flags @ (ServiceAccessRight | BaseIterable[ServiceAccessRight] | AccessMask)
@@ -277,7 +277,7 @@ pub class ServiceType: Iterable[ServiceTypeFlag] @Spread[ServiceTypeFlag]
   @def (call) cls :int@Int -> ServiceType
 
   #[class]
-  pub def (call) cls :int@Int = ... *flags @ (ServiceTypeFlag | BaseIterable[ServiceTypeFlag]) -> ServiceType
+  pub def (call) cls :int = ... *flags
     ...
 
   pub def (init) self :int@Int = ... *flags @ (ServiceTypeFlag | BaseIterable[ServiceTypeFlag])
@@ -364,7 +364,7 @@ pub class NotifyMask: Iterable[NotifyChange] @Spread[NotifyChange]
   @def (call) cls :int@Int -> NotifyMask
 
   #[class]
-  pub def (call) cls :int@Int = ... *flags @ (NotifyChange | BaseIterable[NotifyChange]) -> NotifyMask
+  pub def (call) cls :int = ... *flags
     ...
 
   pub def (init) self :int@Int = ... *flags @ (NotifyChange | BaseIterable[NotifyChange])
@@ -455,7 +455,7 @@ pub class ServiceControlsAccepted: Iterable[AcceptedControl] @Spread[AcceptedCon
   @def (call) cls :int@Int -> ServiceControlsAccepted
 
   #[class]
-  pub def (call) cls :int@Int = ... *flags @ (AcceptedControl | BaseIterable[AcceptedControl]) -> ServiceControlsAccepted
+  pub def (call) cls :int = ... *flags
     ...
 
   pub def (init) self :int@Int = ... *flags @ (AcceptedControl | BaseIterable[AcceptedControl])
@@ -566,7 +566,7 @@ pub class ScManager
     func @ (Service -> R)
   do -> R
 
-  pub def open_service self name@Str ...options@Value -> Value
+  pub def open_service self name ...options
     ...
 
   # Creates a service.
@@ -644,7 +644,7 @@ pub class ScManager
     func @ (Service -> R)
   do -> R
 
-  pub def create_service self name@Str ...options@Value -> Value
+  pub def create_service self name ...options
     ...
 
   # Opens a live forward enumeration of matching services. Entries are fetched
@@ -947,5 +947,5 @@ do -> ScManager
   func @ (ScManager -> R)
 do -> R
 
-pub def open ...options @ Value -> Value
+pub def open ...options
   ...

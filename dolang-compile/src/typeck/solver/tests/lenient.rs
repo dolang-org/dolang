@@ -90,7 +90,6 @@ fn an_overload_a_union_partly_fits_is_chosen_if_none_fits_wholly() {
         overloads: [function(&db, &[a], a), function(&db, &[b], b)]
             .into_iter()
             .collect(),
-        implementation: None,
         function: None,
     });
     let argument = union(&db, &[a, c]);
@@ -129,7 +128,6 @@ fn overloads_a_union_partly_fits_alike_are_rejected() {
         overloads: [function(&db, &[a], a), function(&db, &[b], b)]
             .into_iter()
             .collect(),
-        implementation: None,
         function: None,
     });
     let argument = union(&db, &[a, b]);

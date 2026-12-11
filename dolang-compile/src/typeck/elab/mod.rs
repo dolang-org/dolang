@@ -1030,6 +1030,18 @@ impl DeclNode {
         }
     }
 
+    /// A def's or method's implementation, if it has one and `@def` overloads,
+    /// which are then its type rather than the implementation's signature
+    pub(crate) fn overloaded_impl(&self) -> Option<usize> {
+        let primary = self.primary_sig()?;
+        let overloaded = match self {
+            DeclNode::Defs(defs) => defs.iter().any(|def| def.type_only),
+            DeclNode::Methods(methods) => methods.iter().any(|method| method.overload),
+            _ => false,
+        };
+        overloaded.then_some(primary)
+    }
+
     /// The signature of a def, method or closure
     pub(crate) fn signature(&self, sig: usize) -> &Signature {
         match self {
@@ -1265,6 +1277,38 @@ impl Report for OverlappingOverloads {
                     positional arguments, or a parameter whose types share no value";
         notes.push((NoteKind::Help, help.to_owned()));
         notes
+    }
+}
+
+/// An annotation of an overloaded function's implementation, which its overloads
+/// make inert
+struct InertAnnotation {
+    span: Span,
+}
+
+impl Report for InertAnnotation {
+    fn severity(&self) -> Severity {
+        Severity::Warning
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "an overloaded function's implementation ignores this annotation"
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+
+    fn notes(&self) -> Vec<(NoteKind, String)> {
+        vec![(
+            NoteKind::Help,
+            "its overloads are its type, and its body is checked under each of them; remove the \
+             annotation"
+                .to_owned(),
+        )]
     }
 }
 

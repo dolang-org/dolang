@@ -12,5 +12,5 @@
 #    |      ^^^^^^^
 #    |
 #    = note: it doesn't handle an overload whose arguments the parameters can't be bound from
-pub def unbound _a @ Value *_rest @ Value -> Int
+pub def unbound _a *_rest
   0

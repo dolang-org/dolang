@@ -54,7 +54,7 @@ pub class Backtrace: std.Iterable[Frame] @std.Seq[Frame]
   # ## Errors
   #
   # [`IndexError`](std.IndexError) when the index is out of bounds.
-  pub def (index)[K] self key@K -> std.IndexItem[{*Frame}, K]
+  pub def (index) self key
     ...
 
   # Destructures the frames positionally. A rest iterates, spreads, and

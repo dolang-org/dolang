@@ -145,7 +145,7 @@ pub class AccessMask: WindowsAccessMask
   @def (call) cls :int@Int -> AccessMask
 
   #[class]
-  pub def (call) cls :int@Int = ... *flags @ (AccessRight | BaseIterable[AccessRight] | WindowsAccessMask) -> AccessMask
+  pub def (call) cls :int = ... *flags
     ...
 
   pub def (init) self :int@Int = ... *flags @ (AccessRight | BaseIterable[AccessRight] | WindowsAccessMask)
@@ -330,7 +330,7 @@ pub class Path: fs.Path
     :sorted @ Bool = ...
   do -> R
 
-  pub def glob self ...args@Value -> Value
+  pub def glob self ...args
     ...
 
   # Device namespace name for `\\.\name` paths, or

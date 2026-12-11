@@ -48,7 +48,6 @@ impl Signature {
         }
         Some(db.intern(Type::Overloaded {
             overloads: self.overloads.iter().copied().collect(),
-            implementation: self.implementation,
             function: self.function,
         }))
     }
@@ -57,12 +56,8 @@ impl Signature {
     /// signature's receiver dropped (see [`bound_method`]). `None` if it has no
     /// signature or one is generic in its receiver.
     pub(crate) fn bound_callee(&self, db: &Database) -> Option<TypeId> {
-        let implementation = match self.implementation {
-            Some(ty) => Some(bound_method(db, ty)?),
-            None => None,
-        };
         if self.overloads.is_empty() {
-            return implementation;
+            return bound_method(db, self.implementation?);
         }
         let overloads = self
             .overloads
@@ -72,7 +67,6 @@ impl Signature {
         // The bound signatures aren't the declaration's, so none names them
         Some(db.intern(Type::Overloaded {
             overloads,
-            implementation,
             function: None,
         }))
     }

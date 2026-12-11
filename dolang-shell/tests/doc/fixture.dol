@@ -104,7 +104,7 @@ pub @class Shaped
   @def area self scale @ Int -> Int
 
   # The area, scaled if a scale is given.
-  pub def area self scale @ Int = 1 -> Int
+  pub def area self scale = 1
 
 # A point with an area.
 pub class Plot: Point @Shaped

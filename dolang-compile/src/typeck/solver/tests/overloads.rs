@@ -2,10 +2,9 @@
 
 use super::*;
 
-fn overloaded(db: &Database, overloads: &[TypeId], implementation: Option<TypeId>) -> TypeId {
+fn overloaded(db: &Database, overloads: &[TypeId]) -> TypeId {
     db.intern(Type::Overloaded {
         overloads: overloads.iter().copied().collect(),
-        implementation,
         function: None,
     })
 }
@@ -27,7 +26,7 @@ fn no_overload_fitting_contradicts_and_keeps_each_rejection() {
     let b = nominal(&mut db, "B", vec![], vec![]);
     let c = nominal(&mut db, "C", vec![], vec![]);
     let overloads = [function(&db, &[a], a), function(&db, &[b], b)];
-    let set = overloaded(&db, &overloads, None);
+    let set = overloaded(&db, &overloads);
     let call = function(&db, &[c], reference(&db, 0, 0));
     db.seal();
     let gas = Gas::default();
@@ -66,7 +65,7 @@ fn only_the_arguments_choose_an_overload() {
     let a = nominal(&mut db, "A", vec![], vec![]);
     let b = nominal(&mut db, "B", vec![], vec![]);
     let c = nominal(&mut db, "C", vec![], vec![]);
-    let set = overloaded(&db, &[function(&db, &[a], c), function(&db, &[b], b)], None);
+    let set = overloaded(&db, &[function(&db, &[a], c), function(&db, &[b], b)]);
     let call = function(&db, &[a], b);
     db.seal();
     let gas = Gas::default();
@@ -86,7 +85,7 @@ fn a_rejected_overload_leaves_no_bounds() {
     let mut db = Database::new();
     let a = nominal(&mut db, "A", vec![], vec![]);
     let b = nominal(&mut db, "B", vec![], vec![]);
-    let set = overloaded(&db, &[function(&db, &[b], b), function(&db, &[a], a)], None);
+    let set = overloaded(&db, &[function(&db, &[b], b), function(&db, &[a], a)]);
     let (x, r) = vars(&db);
     let call = function(&db, &[x], r);
     db.seal();
@@ -112,7 +111,7 @@ fn an_ambiguity_waits_for_later_bounds() {
     let mut db = Database::new();
     let a = nominal(&mut db, "A", vec![], vec![]);
     let b = nominal(&mut db, "B", vec![], vec![]);
-    let set = overloaded(&db, &[function(&db, &[a], a), function(&db, &[b], b)], None);
+    let set = overloaded(&db, &[function(&db, &[a], a), function(&db, &[b], b)]);
     let (x, r) = vars(&db);
     let call = function(&db, &[x], r);
     db.seal();
@@ -130,30 +129,33 @@ fn an_ambiguity_waits_for_later_bounds() {
     assert_eq!(default_all(&mut s)[root.index()].status, Status::Proven);
 }
 
-/// Anywhere but on the left of a function type, an overloaded function is its
-/// implementation; what's below it is below each of its signatures
+/// Anywhere but on the left of a function type, an overloaded function is a
+/// `Func`, whatever its implementation's signature; what's below it is below
+/// each of its overloads
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
-fn elsewhere_an_overloaded_function_is_its_implementation() {
+fn elsewhere_an_overloaded_function_is_a_func() {
     let mut db = Database::new();
     let a = nominal(&mut db, "A", vec![], vec![]);
     let b = nominal(&mut db, "B", vec![], vec![]);
+    let base = nominal(&mut db, "Base", vec![], vec![]);
+    let func = nominal(&mut db, "Func", vec![], vec![base]);
+    db.set_intrinsic(Intrinsic::Func, func);
     let (fa, fb) = (function(&db, &[a], a), function(&db, &[b], b));
-    let set = overloaded(&db, &[fa, fb], Some(a));
-    let unimplemented = overloaded(&db, &[fa, fb], None);
+    let set = overloaded(&db, &[fa, fb]);
     db.seal();
     let gas = Gas::default();
     let mut s = Solver::new(&db, &gas);
     let outcomes = [
+        s.constrain(s.closed(set), s.closed(base), Provenance::default()),
         s.constrain(s.closed(set), s.closed(a), Provenance::default()),
-        s.constrain(s.closed(set), s.closed(b), Provenance::default()),
-        s.constrain(s.closed(unimplemented), s.closed(b), Provenance::default()),
-        s.constrain(s.closed(fa), s.closed(unimplemented), Provenance::default()),
+        s.constrain(s.closed(fa), s.closed(set), Provenance::default()),
+        s.constrain(s.closed(set), s.closed(set), Provenance::default()),
     ];
     let solved = s.solve();
     let status = |index: usize| solved[outcomes[index].index()].status;
     assert_eq!(status(0), Status::Proven);
     assert_eq!(status(1), Status::Contradicted);
-    assert_eq!(status(2), Status::Proven);
-    assert_eq!(status(3), Status::Contradicted);
+    assert_eq!(status(2), Status::Contradicted);
+    assert_eq!(status(3), Status::Proven);
 }

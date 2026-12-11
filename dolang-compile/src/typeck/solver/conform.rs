@@ -507,7 +507,6 @@ impl Solver<'_> {
             .collect::<Result<_, _>>()?;
         let ty = self.db.intern(Type::Overloaded {
             overloads: types,
-            implementation: None,
             function: signatures.function,
         });
         Ok(Some(match shared {

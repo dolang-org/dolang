@@ -33,10 +33,10 @@ for name check = checks
 
 # Overloads give one implementation several signatures, so each call gets a
 # precise result type. They don't dispatch: every call runs the one
-# implementation, and the checker trusts that its signatures are accurate.
+# implementation, whose body the checker checks under each overload.
 @def quote value @ Str -> Str
 @def quote value @ Array[Str] -> Array[Str]
-def quote value @ (Str | Array[Str]) -> (Str | Array[Str])
+def quote value
   match value
     Str(s) => "'$(s.replace "'" r"'\''")'"
     Array(items) => [for item = items => quote item]

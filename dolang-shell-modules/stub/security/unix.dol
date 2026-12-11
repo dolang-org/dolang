@@ -63,7 +63,7 @@ pub class Permission: Iterable[PermissionBit] @Spread[PermissionBit]
   @def (call) cls flags@BaseIterable[PermissionBit] -> Permission
 
   #[class]
-  pub def (call) cls ...flags @ (PermissionBit | BaseIterable[PermissionBit]) -> Permission
+  pub def (call) cls ...flags
     ...
 
   pub def (init) self ...flags @ (PermissionBit | BaseIterable[PermissionBit])

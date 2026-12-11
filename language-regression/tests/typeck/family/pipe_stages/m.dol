@@ -32,7 +32,7 @@ do -> R
   :output @ Sinkable[U]
   *stages @ Stages[BaseIter[T], BaseSink[U], R]
 do -> R
-pub def pipe ...args @ Value -> Value
+pub def pipe ...args
   (args !@ std.Unknown)
 
 def strs <Iter[Str] -> Int

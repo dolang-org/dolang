@@ -155,7 +155,7 @@ do -> R
   func @ (Decompressor -> R)
 do -> R
 
-pub def decompress source@(Str | Path | Io) ...options@Value -> Value
+pub def decompress source ...options
   ...
 
 # Opens a compressing stream into `sink`.
@@ -215,8 +215,8 @@ do -> Compressor
 do -> R
 
 pub def compress
-  sink @ (Str | Path | Io)
-  format @ Format
-  ...options @ Value
-do -> Value
+  sink
+  format
+  ...options
+do
   ...

@@ -4,7 +4,7 @@
 
 @def g x@Bool -> Bool
 @def g xs@Iterable[(:A: | :B:)] -> Str
-def g _x @ (Bool | Iterable[(:A: | :B:)]) -> (Bool | Str)
+def g _x
   ...
 
 def h _xs@Iterable[(:A: | :B:)] -> nil
@@ -32,12 +32,12 @@ pub def arrays()
 
 @def k x@Int -> Int
 @def k d@Dict[{respond: Value, **}] -> Str
-def k _x @ (Int | Dict[{respond: Value, **}]) -> (Int | Str)
+def k _x
   ...
 
 @def seven ...items @ Dict[{respond: Value, **}] -> Int
 @def seven ...args @ {*Dict[{respond: Value, **}], Int} -> Str
-def seven ..._args -> (Int | Str)
+def seven ..._args
   ...
 
 pub def dicts()

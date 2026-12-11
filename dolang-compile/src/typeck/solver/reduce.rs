@@ -575,16 +575,12 @@ impl Solver<'_> {
     /// An overloaded function on the left of a function type is one of its
     /// overloads, chosen by trials against what the function type's parameters
     /// alone say (see [`Solver::selection`]); none fitting contradicts it. A
-    /// lone overload is chosen without a trial.
-    /// Anywhere else it's its implementation, and dynamic without one. What's
-    /// below it is below each of its signatures.
+    /// lone overload is chosen without a trial. Anywhere else it's a `Func`, as
+    /// any function is: its implementation's signature isn't its type. What's
+    /// below it is below each of its overloads.
     fn overloaded(&self, j: &Judgment) -> Result<ControlFlow<()>, Issue> {
         if let Head::Structural(view) = &j.b
-            && let Type::Overloaded {
-                overloads,
-                implementation,
-                ..
-            } = self.db.ty(view.ty)
+            && let Type::Overloaded { overloads, .. } = self.db.ty(view.ty)
         {
             for (index, &ty) in overloads.iter().enumerate() {
                 self.derive(
@@ -594,29 +590,23 @@ impl Solver<'_> {
                     Step::Overload(index),
                 );
             }
-            if let Some(ty) = *implementation {
-                self.derive(j.obligation, j.actual, view.child(ty), Step::Implementation);
-            }
             return Ok(Break(()));
         }
         let Head::Structural(view) = &j.a else {
             return Ok(Continue(()));
         };
-        let Type::Overloaded {
-            overloads,
-            implementation,
-            ..
-        } = self.db.ty(view.ty)
-        else {
+        let Type::Overloaded { overloads, .. } = self.db.ty(view.ty) else {
             return Ok(Continue(()));
         };
         let function = match &j.b {
             Head::Structural(function) if self.callee(function.ty) => *function,
             _ => {
-                if let Some(ty) = *implementation {
-                    let step = Step::Implementation;
-                    self.derive(j.obligation, view.child(ty), j.expected, step);
-                }
+                let backing = self
+                    .db
+                    .intrinsic(Intrinsic::Func)
+                    .ok_or(Residual::MissingIntrinsic(Intrinsic::Func))?;
+                let step = Step::IntrinsicBacking(Intrinsic::Func);
+                self.derive(j.obligation, self.closed(backing), j.expected, step);
                 return Ok(Break(()));
             }
         };

@@ -188,7 +188,7 @@ pub class Archive
     func @ (File -> R)
   do -> R
 
-  pub def open self name@Str ...options@Value -> Value
+  pub def open self name ...options
     ...
 
   # Creates a symbolic link entry pointing to `target`. Write mode only.
@@ -309,7 +309,7 @@ pub class Entry
     block @ (File -> R)
   do -> R
 
-  pub def open self ...block @ Value -> Value
+  pub def open self ...block
     ...
 
 # An open file within a ZIP archive.
@@ -508,5 +508,5 @@ do -> R
   func @ (Archive -> R)
 do -> R
 
-pub def open source@(Str | Path | Io) ...options@Value -> Value
+pub def open source ...options
   ...

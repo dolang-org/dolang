@@ -111,7 +111,7 @@ pub class Mode: Iterable[ModeBit] @Spread[ModeBit]
   @def (call) cls :int@Int -> Mode
 
   #[class]
-  pub def (call) cls :int@Int = ... *flags @ (ModeBit | BaseIterable[ModeBit]) -> Mode
+  pub def (call) cls :int = ... *flags
     ...
 
   pub def (init) self :int@Int = ... *flags @ (ModeBit | BaseIterable[ModeBit])
@@ -230,7 +230,7 @@ pub class Path: fs.Path
     :sorted @ Bool = ...
   do -> R
 
-  pub def glob self ...args@Value -> Value
+  pub def glob self ...args
     ...
 
 # Unix directory entries.

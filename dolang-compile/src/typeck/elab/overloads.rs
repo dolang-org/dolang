@@ -9,13 +9,21 @@
 //! The body is checked under each overload, so overlapping ones aren't unsound.
 //! They leave a call both accept without one overload to take its result, its
 //! binders and a `do` argument's parameters from.
+//!
+//! The overloads are the function's type, not its implementation's signature,
+//! so what the implementation annotates has no effect, but for a method's
+//! receiver, which its overloads' receivers are bounded by (see
+//! `specialize.rs`). Such an annotation is warned of.
 
-use super::{DeclNode, Diag, OverlappingOverloads, Tables, UnitDiag};
+use super::{
+    DeclNode, Diag, InertAnnotation, OverlappingOverloads, Tables, UnitDiag, UnitId,
+    sig::method_scope,
+};
 use crate::{
     diag::Span,
     typeck::{
         solver::{Gas, Hint, Solver},
-        r#type::{Database, Kind, Literal, TypeId},
+        r#type::{Database, Kind, Literal, Scope, TypeId},
     },
 };
 
@@ -25,6 +33,7 @@ pub(crate) fn overloads(db: &Database, tables: &Tables<'_>, diags: &mut Vec<Unit
         if tables.info(decl.unit).source.is_none() {
             continue;
         }
+        inert(tables, &decl.node, decl.unit, diags);
         let primary = decl.node.primary_sig();
         let named: Vec<(usize, Span)> = match &decl.node {
             DeclNode::Defs(defs) => (defs.iter().enumerate())
@@ -76,5 +85,27 @@ pub(crate) fn overloads(db: &Database, tables: &Tables<'_>, diags: &mut Vec<Unit
             };
             diags.push((decl.unit, Diag::new(diag)));
         }
+    }
+}
+
+/// Warn of each annotation an overloaded def's or method's implementation
+/// writes but for its receiver's
+fn inert(tables: &Tables<'_>, node: &DeclNode, unit: UnitId, diags: &mut Vec<UnitDiag>) {
+    let Some(sig) = node.overloaded_impl() else {
+        return;
+    };
+    let receiver = match node {
+        DeclNode::Methods(methods) => method_scope(&methods[sig]) != Scope::Static,
+        _ => false,
+    };
+    let func = node.signature(sig);
+    let params = (func.params.iter())
+        .enumerate()
+        .filter(|&(index, _)| !(receiver && index == 0))
+        .filter_map(|(_, param)| param.annot);
+    let ambient = [func.input, func.output, func.ret].into_iter().flatten();
+    for site in params.chain(ambient) {
+        let span = tables.site_ty(site).span();
+        diags.push((unit, Diag::new(InertAnnotation { span })));
     }
 }

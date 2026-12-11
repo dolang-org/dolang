@@ -1,12 +1,13 @@
-//! Checking an overloaded def's body under each of its `@def` overloads, as well
-//! as under its implementation's signature.
+//! Checking an overloaded def's body under each of its `@def` overloads. Its
+//! implementation's signature isn't its type, so the body isn't checked under
+//! it.
 //!
 //! A variant is a run analyzed again with its root's declared type taken from
 //! one overload. Its parameter list is walked against the overload's argument
 //! schema as a pattern ([`Solver::bind_schema`]), so overloads that differ in
 //! arity need nothing special: an absent parameter takes its default's own type,
-//! and a present one skips its default. What a variant reports that the
-//! implementation's run didn't is reported under the overloads that found it.
+//! and a present one skips its default. What the variants report is merged, each
+//! problem once, under the overloads that found it.
 
 use super::{At, Flow, Problem, Results, State};
 use crate::{
@@ -14,7 +15,6 @@ use crate::{
     typeck::{
         cfg::{FuncId, FuncKind, Ir, Pattern, PatternItem, PatternKey, Run, VarId},
         elab::{DeclNode, Tables},
-        report::Report,
         solver::{Bound, Gas, Presence, Reason, Residual},
         r#type::{Database, Element, Multiplicity, SchemaItem, Type, TypeId},
     },
@@ -63,27 +63,15 @@ pub(super) fn overloads(ir: &Ir, tables: &Tables<'_>, run: &Run) -> Vec<(usize, 
     }
 }
 
-/// Fold what each variant reported into the implementation's run's `results`:
-/// a problem at a span where it reported none is reported once, under every
-/// overload that found it, and an undecided check at a span where it has
-/// neither is recorded. An overload's types are usually below the
-/// implementation's, so what the implementation's run reports at a span covers
-/// what a variant finds there, in other words.
+/// Merge what each variant of a run reported into the run's `results`, which
+/// has none of its own: each problem once, under the overloads that found it,
+/// or as it is when every one did, and each undecided check once. An unchecked
+/// cast is needless only if it is under every overload.
 pub(super) fn fold(results: &mut Results, variants: Vec<(Span, Results)>) {
-    // An unchecked cast is needless only if it is under every overload too
-    results.problems.retain(|problem| {
-        !matches!(problem, Problem::Assertion { .. })
-            || variants
-                .iter()
-                .all(|(_, variant)| variant.problems.contains(problem))
-    });
-    let reported: Vec<Span> = results.problems.iter().map(Report::span).collect();
+    let count = variants.len();
     let mut found: Vec<(Problem, Vec<Span>)> = Vec::new();
     for (span, variant) in variants {
         for problem in variant.problems {
-            if reported.contains(&problem.span()) || matches!(problem, Problem::Assertion { .. }) {
-                continue;
-            }
             // Problems that aren't about the body, such as an uncovered overload,
             // are reported as they are
             if matches!(problem, Problem::OverloadUncovered { .. }) {
@@ -96,13 +84,17 @@ pub(super) fn fold(results: &mut Results, variants: Vec<(Span, Results)>) {
             }
         }
         for unresolved in variant.unresolved {
-            if !reported.contains(&unresolved.0) && !results.unresolved.contains(&unresolved) {
+            if !results.unresolved.contains(&unresolved) {
                 results.unresolved.push(unresolved);
             }
         }
     }
     for (problem, overloads) in found {
-        results.problems.push(match overloads.is_empty() {
+        let every = overloads.len() == count;
+        if matches!(problem, Problem::Assertion { .. }) && !every {
+            continue;
+        }
+        results.problems.push(match overloads.is_empty() || every {
             true => problem,
             false => Problem::UnderOverload {
                 problem: Box::new(problem),

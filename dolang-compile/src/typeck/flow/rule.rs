@@ -2813,14 +2813,7 @@ impl<'a> Flow<'a, '_> {
             })
         };
         match self.db.ty(call.callee) {
-            Type::Overloaded {
-                overloads,
-                implementation,
-                ..
-            } => overloads
-                .iter()
-                .chain(implementation.iter())
-                .any(|&ty| signature(ty)),
+            Type::Overloaded { overloads, .. } => overloads.iter().any(|&ty| signature(ty)),
             _ => signature(call.callee),
         }
     }

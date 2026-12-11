@@ -16,18 +16,18 @@ pub class Box[T]
 
   @def int _self @ Box[Int] -> T
   #    ^~~: decl [^T +, in -, out -] (m.Box[m.Int], <in, >out) -> m.Int
-  pub def int _self -> T
+  pub def int _self
     ...
 
   @def nested[U] _self @ Box[Array[U]] -> T
   #    ^~~~~~: decl [^T +, U, in -, out -] (m.Box[m.Array[U]], <in, >out) -> m.Array[U]
-  pub def nested _self -> T
+  pub def nested _self
     ...
 
   # Through the bound of a binder
   @def bounded[N @ Box[Int]] _self @ N -> T
   #    ^~~~~~~: decl [^T +, N @ m.Box[m.Int], in -, out -] (N, <in, >out) -> m.Int
-  pub def bounded _self -> T
+  pub def bounded _self
     ...
 
   # An implementation's receiver may be annotated with the class's own binders.
@@ -69,7 +69,7 @@ pub class Box[T]
   #    |
   # LL |   @def wrong_overload _self @ Int -> T
   #    |                               ^^^
-  pub def wrong_overload _self -> T
+  pub def wrong_overload _self
     ...
 
 # A class without binders has nothing to specialize, so an implementation's
@@ -147,7 +147,7 @@ pub class Stream[T]: @Readable[T]
 
   @def loud _self @ Readable[Real] -> T
   #    ^~~~: decl [^T +, in -, out -] (m.Readable[m.Real], <in, >out) -> m.Real
-  pub def loud _self @ Readable[T] -> T
+  pub def loud _self @ Readable[T]
     ...
 
   @def stray _self @ Real -> T
@@ -156,7 +156,7 @@ pub class Stream[T]: @Readable[T]
   #    |
   # LL |   @def stray _self @ Real -> T
   #    |                      ^^^^
-  pub def stray _self @ Readable[T] -> T
+  pub def stray _self @ Readable[T]
     ...
 
 pub def called s @ Stream[Real]

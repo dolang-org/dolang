@@ -221,8 +221,7 @@ pub(crate) enum Problem {
         example: String,
     },
     /// What checking an overloaded function's body under some of its `@def`
-    /// overloads found, by their names, that checking it under its
-    /// implementation's signature didn't
+    /// overloads found, by their names, but not under all of them
     UnderOverload {
         problem: Box<Problem>,
         overloads: Vec<Span>,

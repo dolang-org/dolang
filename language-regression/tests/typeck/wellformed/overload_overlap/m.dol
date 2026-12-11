@@ -14,7 +14,7 @@ pub class Raw
 # A count of positional arguments
 @def count x@Int -> Int
 @def count x@Int y@Int -> Str
-pub def count x @ Int y @ Int = 0 -> (Int | Str)
+pub def count x y = 0
   ...
 
 # Unrelated classes, and a literal apart from another of its class
@@ -22,14 +22,14 @@ pub def count x @ Int y @ Int = 0 -> (Int | Str)
 @def classes x@Str -> Str
 @def classes x@:A: -> Bool
 @def classes x@:B: -> nil
-pub def classes x @ (Int | Str | :A: | :B:) -> (Int | Str | Bool | nil)
+pub def classes x
   ...
 
 # A literal is one value, so it is apart from a protocol its class doesn't
 # conform to
 @def symbols ...flags@(:A: | :B:) -> Int
 @def symbols flags@Readable -> Str
-pub def symbols ...flags @ (:A: | :B: | Readable) -> (Int | Str)
+pub def symbols ...flags
   ...
 
 # A key one requires and the other doesn't take, or takes with another value
@@ -37,19 +37,19 @@ pub def symbols ...flags @ (:A: | :B: | Readable) -> (Int | Str)
 @def keyed x@Int :deep@Bool -> Str
 @def keyed x@Int :mode@:CHUNK: -> Table
 @def keyed x@Int :mode@:LINE: -> Bool
-pub def keyed x @ Int **_opts @ Value -> (Int | Str | Table | Bool)
+pub def keyed x **_opts
   ...
 
 # A trailing argument after a repeated one
 @def trailing *items@Table -> Int
 @def trailing *items@Table last@Int -> Str
-pub def trailing *items @ (Table | Int) -> (Int | Str)
+pub def trailing *items
   ...
 
 # A binder is apart by its bound
 @def bounded[T @ (Int | Bool)] x@T -> T
 @def bounded x@Str -> Str
-pub def bounded x @ (Int | Bool | Str) -> (Int | Bool | Str)
+pub def bounded x
   ...
 
 # The same parameters
@@ -64,7 +64,7 @@ pub def bounded x @ (Int | Bool | Str) -> (Int | Bool | Str)
 #    |      ^^^^
 #    |
 #    = help: overloads differ by a key one requires and the other can't take, a count of positional arguments, or a parameter whose types share no value
-pub def same x @ Int -> (Int | Str)
+pub def same x
   ...
 
 # A type that holds another's values
@@ -79,7 +79,7 @@ pub def same x @ Int -> (Int | Str)
 #    |      ^^^^
 #    |
 #    = help: overloads differ by a key one requires and the other can't take, a count of positional arguments, or a parameter whose types share no value
-pub def held x @ (Int | Str) -> (Int | Str)
+pub def held x
   ...
 
 @def any x@Int -> Int
@@ -93,7 +93,7 @@ pub def held x @ (Int | Str) -> (Int | Str)
 #    |      ^^^
 #    |
 #    = help: overloads differ by a key one requires and the other can't take, a count of positional arguments, or a parameter whose types share no value
-pub def any x @ Value -> (Int | Bool)
+pub def any x
   ...
 
 # A class may be subclassed to conform to a protocol, and a mixable class to
@@ -109,7 +109,7 @@ pub def any x @ Value -> (Int | Bool)
 #    |      ^^^^^^^^
 #    |
 #    = help: overloads differ by a key one requires and the other can't take, a count of positional arguments, or a parameter whose types share no value
-pub def conforms x @ (Int | Readable) -> (Int | Str)
+pub def conforms x
   ...
 
 # A type argument tells nothing apart: an empty array is both
@@ -124,7 +124,7 @@ pub def conforms x @ (Int | Readable) -> (Int | Str)
 #    |      ^^^^^^^^^
 #    |
 #    = help: overloads differ by a key one requires and the other can't take, a count of positional arguments, or a parameter whose types share no value
-pub def arguments x @ Array[Int | Str] -> (Int | Str)
+pub def arguments x
   ...
 
 # Nor does a function's signature: a function may take either call
@@ -139,7 +139,7 @@ pub def arguments x @ Array[Int | Str] -> (Int | Str)
 #    |      ^^^^^
 #    |
 #    = help: overloads differ by a key one requires and the other can't take, a count of positional arguments, or a parameter whose types share no value
-pub def arity f @ Value -> (Int | Str)
+pub def arity f
   ...
 
 # A key one requires that the other may take
@@ -155,7 +155,7 @@ pub def arity f @ Value -> (Int | Str)
 #    |
 #    = note: the earlier overload requires `deep`, which this one may take, so a call that passes it can fit both
 #    = help: overloads differ by a key one requires and the other can't take, a count of positional arguments, or a parameter whose types share no value
-pub def optional x @ Int :deep @ Bool = false :wide @ Bool = false -> (Int | Str)
+pub def optional x :deep = false :wide = false
   ...
 
 # A channel tells no overloads apart: a call chooses by what it passes, and a
@@ -171,12 +171,12 @@ pub def optional x @ Int :deep @ Bool = false :wide @ Bool = false -> (Int | Str
 #    |      ^^^^
 #    |
 #    = help: overloads differ by a key one requires and the other can't take, a count of positional arguments, or a parameter whose types share no value
-pub def emit x @ Int >(Out | Raw) -> (Int | Str)
+pub def emit x
   ...
 
 @def write x@Int >Out -> Int
 @def write x@Str >Raw -> Str
-pub def write x @ (Int | Str) >(Out | Raw) -> (Int | Str)
+pub def write x
   ...
 
 pub def writes _u@Int >Raw -> nil
@@ -194,7 +194,7 @@ pub def writes _u@Int >Raw -> nil
 pub class Box[T]
   @def put _self x@T -> nil
   @def put _self x@T y@T -> nil
-  pub def put _self _x @ T _y @ (T | nil) = nil -> nil
+  pub def put _self _x _y = nil
     ...
 
   @def take _self x@T -> nil
@@ -208,5 +208,5 @@ pub class Box[T]
   #    |        ^^^^
   #    |
   #    = help: overloads differ by a key one requires and the other can't take, a count of positional arguments, or a parameter whose types share no value
-  pub def take _self _x @ (T | Array[T]) -> nil
+  pub def take _self _x
     ...

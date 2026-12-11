@@ -2601,12 +2601,11 @@ fn copies_remap_symbols_and_declarations() {
     });
     db.set_overloads(f, vec![g, h]);
     let f_ty = intern(&mut db, Type::Decl(f));
-    let [f_sig, g_sig, h_sig] = [f, g, h].map(|id| db.declaration(id).ty);
+    let [g_sig, h_sig] = [g, h].map(|id| db.declaration(id).ty);
     let overloaded = intern(
         &mut db,
         Type::Overloaded {
             overloads: vec![g_sig, h_sig].into(),
-            implementation: Some(f_sig),
             function: Some(f),
         },
     );

@@ -277,7 +277,7 @@ do -> Getter[T, R]
 
 # Makes a field getter from a function, marking it for a class body to store
 # as a computed field.
-pub def getter func @ Func -> (Getter[Value, Value] | StaticGetter[Value])
+pub def getter func
   ...
 
 # Returns a hash code computed over all supplied values in sequence. Passing
@@ -351,11 +351,11 @@ pub def impl[T] cls @ Meta[T] -> Impl[T]
 # assert_eq (int "1_000") 1000
 # ```
 pub def int
-  value @ (Bool | Int | Float | Str)
+  value
   # Base from 2 to 36, using digits `0-9` and letters `a-z` (in either case).
   # When supplied, the string contains raw digits: no prefix is stripped.
-  :base @ Int = ...
-do -> Int
+  :base = ...
+do
   ...
 
 # Creates a [`Pack`](std.Pack) from positional and key arguments.
@@ -420,7 +420,7 @@ do -> Setter[T, V]
 
 # Makes a field setter from a function, marking it for a class body to store
 # as a computed field.
-pub def setter func @ Func -> (Setter[Value, Value] | StaticSetter[Value])
+pub def setter func
   ...
 
 # Returns the general-purpose [`Str`](std.Str) representation of a value.
@@ -479,7 +479,7 @@ pub def tuple[*Ts] *values@Ts -> Tuple[...Ts]
 @def type[T] value@Value type@Type[T] -> Bool
 
 # Returns a value's type, or tests whether it's an instance of a type.
-pub def type value@Value *type@Type[Value] -> (Type[Value] | Bool)
+pub def type value *type
   ...
 
 # Converts a value to its verbatim representation. Preserves the literal textual
@@ -694,7 +694,7 @@ pub @class MutMixed[S @ {...}]: Mixed[S] AssignMixed[S]
   @def delete[K] self@MutMixed[Deletable[S, K]] key@K -> Bool
 
   # Removes every value of a key, reporting whether any were present.
-  pub def delete self key @ Value -> Bool
+  pub def delete self key
 
   @def pop[K, D = Never]
     self @ MutMixed[Deletable[S, K]]
@@ -709,13 +709,13 @@ pub @class MutMixed[S @ {...}]: Mixed[S] AssignMixed[S]
   # ## Errors
   #
   # [`IndexError`](std.IndexError) if the instance is missing and no fallback is supplied.
-  pub def pop[K, D = Never]
+  pub def pop
     self
-    key @ K
-    instance @ Int = ...
-    :default @ D = ...
-    :else @ (() -> D) = ...
-  do -> (IndexItem[S, K] | D)
+    key
+    instance = ...
+    :default = ...
+    :else = ...
+  do
 
   @def clear self @ MutMixed[Clearable[S]]
 
@@ -753,7 +753,7 @@ pub @class Map[S @ {**}]: Mixed[S]
   # Yields all values, or the values of one key.
   @def values self -> Iter[Values[S]]
   @def values[K] self key @ K -> Iter[IndexItem[S, K]]
-  pub def values self key @ Value = ... -> Iter[Values[S]]
+  pub def values self key = ...
 
   # Yields key-value pairs, as ordinary iteration does.
   pub def pairs self -> Iter[Entries[S]]
@@ -919,7 +919,7 @@ pub class Iterable[T]: @BaseIterable[T]
   # for line = shell.stdin.chomp()
   #   echo "got $line"
   # ```
-  pub def chomp self @ BaseIterable[T] -> Iter[Str | Bin]
+  pub def chomp self @ BaseIterable[T]
     ...
 
   @def crimp[U @ (Str | Bin)] self@BaseIterable[U] terminator@(Str | Bin) = ... -> Iter[U]
@@ -944,7 +944,7 @@ pub class Iterable[T]: @BaseIterable[T]
   #
   # run cmd stdin: (["one", "two"].crimp())
   # ```
-  pub def crimp self@BaseIterable[T] terminator@(Str | Bin) = ... -> Iter[Str | Bin]
+  pub def crimp self@BaseIterable[T] terminator = ...
     ...
 
   # Returns an iterator of `(index, value)` tuples, counting from `0`.
@@ -999,7 +999,7 @@ pub class Iterable[T]: @BaseIterable[T]
   # #>   - assert_eq
   # assert_eq [...[[1, 2], [], [3]].flatten()] [1, 2, 3]
   # ```
-  pub def flatten self @ BaseIterable[T] -> Iter[Value]
+  pub def flatten self @ BaseIterable[T]
     ...
 
   # Accumulates a value left to right, calling `func` with the accumulated value
@@ -1033,7 +1033,7 @@ pub class Iterable[T]: @BaseIterable[T]
   # let entries = [("x", 1), ("y", 2)]
   # assert_eq {...entries.kv()} {"x": 1, "y": 2}
   # ```
-  pub def kv self @ BaseIterable[T] -> Spread[{...}]
+  pub def kv self @ BaseIterable[T]
     ...
 
   # Returns an iterator that maps each item through `func`.
@@ -1194,7 +1194,7 @@ pub class Sinkable[T]: @BaseSinkable[T]
   # out.put "line\n"
   # assert_eq $acc ["line"]
   # ```
-  pub def prechomp self -> Sink[T]
+  pub def prechomp self
     ...
 
   @def precrimp[U @ (Str | Bin)] self@Sinkable[U] terminator@(Str | Bin) = ... -> Sink[U]
@@ -1219,7 +1219,7 @@ pub class Sinkable[T]: @BaseSinkable[T]
   # open $path w do |file|
   #   file.precrimp(shell.line_ending()).put "native"
   # ```
-  pub def precrimp self terminator@(Str | Bin) = ... -> Sink[T]
+  pub def precrimp self terminator = ...
     ...
 
   # Returns a sink that writes only the values for which `pred` is truthy.
@@ -1302,14 +1302,14 @@ pub class Sink[T]: Sinkable[T] @BaseSink[T]
 
   # Returns a sink that removes one trailing line terminator from each value
   # before writing it, as [`Sinkable.prechomp`](std.Sinkable.prechomp) does.
-  pub def prechomp self -> Sink[T]
+  pub def prechomp self
     ...
 
   @def precrimp[U @ (Str | Bin)] self@Sink[U] terminator@(Str | Bin) = ... -> Sink[U]
 
   # Returns a sink that appends a line terminator to each value before writing
   # it, as [`Sinkable.precrimp`](std.Sinkable.precrimp) does.
-  pub def precrimp self terminator@(Str | Bin) = ... -> Sink[T]
+  pub def precrimp self terminator = ...
     ...
 
   # Returns a sink that writes only the values for which `pred` is truthy.
@@ -1465,7 +1465,7 @@ pub class BaseArray[T]: Iterable[T] @Seq[T]
   #
   # Omitted `start` means `0`, omitted `end` means the array length, and negative
   # `start` and `end` values count from the end. Negative steps reverse the slice.
-  pub def (index)[K] self key@K -> IndexItem[{*T}, K]
+  pub def (index) self key
     ...
 
   # Returns an iterator over the elements.
@@ -1637,7 +1637,7 @@ pub class Array[T]: BaseArray[T] Sinkable[T] @MutSeq[T]
   @def (index) self range@Range[Int] -> Array[T]
 
   # Returns an element, or a new array for a slice.
-  pub def (index)[K] self key@K -> IndexItem[{*T}, K]
+  pub def (index) self key
     ...
 
   @def (assign)[K] self key@K value@AssignItem[{*T}, K]
@@ -1661,7 +1661,7 @@ pub class Array[T]: BaseArray[T] Sinkable[T] @MutSeq[T]
   # value, including a [`Range`](std.Range) or an iterator, raises
   # [`TypeError`](std.TypeError). A slice with a step other than 1 can't be
   # assigned and raises [`IndexError`](std.IndexError).
-  pub def (assign)[K] self key@K value@AssignItem[{*T}, K]
+  pub def (assign) self key value
     ...
 
 
@@ -2398,7 +2398,7 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
   # ```
   @def (index)[K] self key@K -> IndexItem[{*Int}, K]
   @def (index) self range@Range[Int] -> Bin
-  pub def (index)[K] self key@K -> IndexItem[{*Int}, K]
+  pub def (index) self key
     ...
 
   # Assigns a byte or byte range. Range assignment may grow or shrink the buffer.
@@ -2413,7 +2413,7 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
   # ```
   @def (assign)[K] self key@K value@AssignItem[{*Int}, K]
   @def (assign) self range@Range[Int] value@Bin
-  pub def (assign)[K] self key@K value@AssignItem[{*Int}, K]
+  pub def (assign) self key value
     ...
 
   pub def (put) self value@Value -> nil
@@ -2631,7 +2631,7 @@ do
   # Missing keys return an empty iterator.
   @def values self -> UnpackIter[Values[S]]
   @def values[K] self key@K -> UnpackIter[IndexItem[S, K]]
-  pub def values self key @ Value = ... -> UnpackIter[Values[S]]
+  pub def values self key = ...
     ...
 
   # Returns the value of a key, the last one if it is repeated.
@@ -2749,8 +2749,8 @@ pub class Dict[S @ {**}]: BaseDict[S] @MutMap[S] @Assign[S]
   pub def delete
     self
     # the key to remove
-    key @ Value
-  do -> Bool
+    key
+  do
     ...
 
   # Adds a key-value pair. Does **not** remove existing values for the same key
@@ -2797,15 +2797,15 @@ pub class Dict[S @ {**}]: BaseDict[S] @MutMap[S] @Assign[S]
   # # Pop specific instance
   # assert_eq (d.pop "multi" 0) "second"
   # ```
-  pub def pop[K, D = Never]
+  pub def pop
     self
     # the key to remove
-    key @ K
+    key
     # which value to remove when a key has multiple values (0-indexed; negative counts from end; default: first)
-    instance @ Int = ...
-    :default @ D = ...
-    :else @ (() -> D) = ...
-  do -> (IndexItem[S, K] | D)
+    instance = ...
+    :default = ...
+    :else = ...
+  do
     ...
 
   # Replaces every value of `key`.
@@ -2882,7 +2882,7 @@ do
   # value or that key's values.
   @def values self -> UnpackIter[Values[Ts]]
   @def values[K] self key@K -> UnpackIter[IndexItem[Ts, K]]
-  pub def values self key @ Value = ... -> UnpackIter[Values[Ts]]
+  pub def values self key = ...
     ...
 
   # Returns a positional item, or the last value of a key.
@@ -2967,8 +2967,8 @@ pub class Record[...Ts @ {*Value, *(Sym): Value}]: BaseRecord[...Ts] @MutMixed[T
   pub def delete
     self
     # the position or key
-    key @ Value
-  do -> Bool
+    key
+  do
     ...
 
   # Inserts a positional item before a position, shifting the ones after it,
@@ -3002,15 +3002,15 @@ pub class Record[...Ts @ {*Value, *(Sym): Value}]: BaseRecord[...Ts] @MutMixed[T
   #
   # Raises [`IndexError`](std.IndexError) if the item is missing and there is
   # no `default` or `else`.
-  pub def pop[K, D = Never]
+  pub def pop
     self
     # the position or key
-    key @ K
+    key
     # which value of a repeated key to remove (0-indexed; negative counts from end; default: first)
-    instance @ Int = ...
-    :default @ D = ...
-    :else @ (() -> D) = ...
-  do -> (IndexItem[Ts, K] | D)
+    instance = ...
+    :default = ...
+    :else = ...
+  do
     ...
 
   # Appends positional items.
@@ -3435,7 +3435,7 @@ pub class FmtSpec: Func
     :kind @ (FmtKind | nil) = ...
   do -> FmtValue[T]
 
-  pub def (call) self ...args @ Value -> FmtValue[Value]
+  pub def (call) self ...args
     ...
 
   # Applies fill, alignment, width, and truncation to a string.
@@ -3799,7 +3799,7 @@ pub class Fmt[V, S @ {*, *(Int | Sym): Value}]: @Index[FmtSegment[V]] @Spread[Fm
   # let stmt = t"select * from t where a = ${#0} and c = ${#name}"
   # assert_eq $stmt.format(1, name: "n") "select * from t where a = 1 and c = n"
   # ```
-  pub def format self ...bindings @ Value -> Str
+  pub def format self ...bindings
     ...
 
   # Returns a segment: a [`Str`](std.Str) of literal text, a
@@ -3817,7 +3817,7 @@ pub class Fmt[V, S @ {*, *(Int | Sym): Value}]: @Index[FmtSegment[V]] @Spread[Fm
   # Assigning to a segment raises an [`ImmutableError`](std.ImmutableError).
   @def (index)[K] self key@K -> IndexItem[{*FmtSegment[V]}, K]
   @def (index) self range@Range[Int] -> Seq[FmtSegment[V]]
-  pub def (index)[K] self key@K -> IndexItem[{*FmtSegment[V]}, K]
+  pub def (index) self key
     ...
 
   # Returns an iterator over the segments in order, so a consumer can decide
@@ -4009,7 +4009,7 @@ pub class Int
 
   @def (add) self other@Int -> Int
   @def (add) self other@Float -> Float
-  pub def (add) self other @ (Int | Float) -> (Int | Float)
+  pub def (add) self other
     ...
 
   pub def (radd) self other @ (Int | Float) -> (Int | Float)
@@ -4017,12 +4017,12 @@ pub class Int
 
   @def (sub) self other@Int -> Int
   @def (sub) self other@Float -> Float
-  pub def (sub) self other @ (Int | Float) -> (Int | Float)
+  pub def (sub) self other
     ...
 
   @def (mul) self other@Int -> Int
   @def (mul) self other@Float -> Float
-  pub def (mul) self other @ (Int | Float) -> (Int | Float)
+  pub def (mul) self other
     ...
 
   pub def (rmul) self other @ (Int | Float) -> (Int | Float)
@@ -4030,7 +4030,7 @@ pub class Int
 
   @def (mod) self other@Int -> Int
   @def (mod) self other@Float -> Float
-  pub def (mod) self other @ (Int | Float) -> (Int | Float)
+  pub def (mod) self other
     ...
 
   # Computes bitwise AND.
@@ -4162,7 +4162,7 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
 
   # Returns an iterator with one trailing line terminator removed from each
   # value, as [`Iterable.chomp`](std.Iterable.chomp) does.
-  pub def chomp self @ BaseIter[T] -> Iter[Str | Bin]
+  pub def chomp self @ BaseIter[T]
     ...
 
   # Consumes the iterator and returns the number of values it yielded.
@@ -4173,7 +4173,7 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
 
   # Returns an iterator with a line terminator appended to each value, as
   # [`Iterable.crimp`](std.Iterable.crimp) does.
-  pub def crimp self@BaseIter[T] terminator@(Str | Bin) = ... -> Iter[Str | Bin]
+  pub def crimp self@BaseIter[T] terminator = ...
     ...
 
   # Returns an iterator of `(index, value)` tuples, counting from `0`.
@@ -4206,7 +4206,7 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
 
   # Returns an iterator over the items of each value, as
   # [`Iterable.flatten`](std.Iterable.flatten) does.
-  pub def flatten self @ BaseIter[T] -> Iter[Value]
+  pub def flatten self @ BaseIter[T]
     ...
 
   # Consumes the iterator, accumulating a value as
@@ -4232,7 +4232,7 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   # let entries = [("x", 1), ("y", 2)].iter()
   # assert_eq {...entries.kv()} {"x": 1, "y": 2}
   # ```
-  pub def kv self @ BaseIter[T] -> Spread[{...}]
+  pub def kv self @ BaseIter[T]
     ...
 
   # Returns an iterator whose calls to this iterator's `next` take turns, so
@@ -4558,8 +4558,8 @@ pub class Range[T @ Step[T]]: Iterable[T] @Spread[T]
   pub def contains
     self
     # the value to check
-    value @ T
-  do -> Bool
+    value
+  do
     ...
 
   # Iterates the range's values.
@@ -5970,7 +5970,7 @@ do
     iterable @ BaseIterable[T]
   do
 
-  pub def (init) self iterable @ Value
+  pub def (init) self iterable
     ...
 
   # Returns the number of elements.
@@ -6040,7 +6040,7 @@ do
   #
   # Omitted `start` means `0`, omitted `end` means the tuple length, and negative
   # endpoints count from the end. Negative steps reverse the slice.
-  pub def (index)[K] self key@K -> IndexItem[{*Union[...Ts]}, K]
+  pub def (index) self key
     ...
 
   # Returns an iterator with read-only unpacking.
@@ -6083,7 +6083,7 @@ pub class Type[T]: Func
   # through [`impl`](std.impl), `impl(Type).(call) cls ...args` needs `cls` to be
   # a [`Meta`](std.Meta).
   @def (call) self @ Meta[T] *args @ Value **opts @ Value -> T
-  pub def (call) self *args @ Value **opts @ Value -> T
+  pub def (call) self *args **opts
     ...
 
 # Supertype of errors for an unexpected positional or key item. Abstract, like

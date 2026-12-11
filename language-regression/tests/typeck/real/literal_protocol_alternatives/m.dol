@@ -10,7 +10,7 @@ pub class Mask: Iterable[Right]
   @def (call) cls flags@BaseIterable[Right] -> Mask
   @def (call) cls :int@Int -> Mask
   #[class]
-  pub def (call) cls :int@Int = ... *flags @ (Right | BaseIterable[Right]) -> Mask
+  pub def (call) cls :int = ... *flags
     ...
 
 pub @let WideRight = (:C: | Right)
@@ -20,7 +20,7 @@ pub class WideMask: Mask
   @def (call) cls flags@BaseIterable[WideRight] -> WideMask
   @def (call) cls :int@Int -> WideMask
   #[class]
-  pub def (call) cls :int@Int = ... *flags @ (WideRight | BaseIterable[WideRight] | Mask) -> WideMask
+  pub def (call) cls :int = ... *flags
     ...
 
 # The same refutation rejects a protocol passed for literals, through an alias

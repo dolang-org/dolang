@@ -499,15 +499,14 @@ pub(crate) enum Type {
         count: TypeId,
     },
     /// An overloaded function's value: its `@def` signatures, one of which a call
-    /// or a function type it's passed as chooses, and its implementation's
-    /// signature, which it relates as anywhere else. Never written; a solver
+    /// or a function type it's passed as chooses. Anywhere else it's a `Func`.
+    /// Its implementation's signature isn't its type. Never written; a solver
     /// exposes an overloaded def as it, and flow builds it from a method's
     /// signatures. `function` is the declaration they're the signatures of, if
     /// known: its overloads are these, in order, which diagnostics name binders
     /// by.
     Overloaded {
         overloads: alias::Box<[TypeId]>,
-        implementation: Option<TypeId>,
         function: Option<DeclId>,
     },
 }
@@ -599,12 +598,8 @@ impl Type {
                 visit(*item, 0);
                 visit(*count, 0);
             }
-            Self::Overloaded {
-                overloads,
-                implementation,
-                ..
-            } => {
-                for ty in overloads.iter().chain(implementation.iter()) {
+            Self::Overloaded { overloads, .. } => {
+                for ty in overloads.iter() {
                     visit(*ty, 0);
                 }
             }
@@ -692,15 +687,13 @@ impl Type {
             (
                 Self::Overloaded {
                     overloads: a,
-                    implementation: ai,
                     function: af,
                 },
                 Self::Overloaded {
                     overloads: b,
-                    implementation: bi,
                     function: bf,
                 },
-            ) => a.len() == b.len() && ai.is_some() == bi.is_some() && af == bf,
+            ) => a.len() == b.len() && af == bf,
             _ => self == other,
         }
     }
@@ -807,12 +800,8 @@ impl Type {
                 *item = f(*item, 0)?;
                 *count = f(*count, 0)?;
             }
-            Self::Overloaded {
-                overloads,
-                implementation,
-                ..
-            } => {
-                for ty in overloads.iter_mut().chain(implementation.iter_mut()) {
+            Self::Overloaded { overloads, .. } => {
+                for ty in overloads.iter_mut() {
                     *ty = f(*ty, 0)?;
                 }
             }
@@ -2951,14 +2940,13 @@ impl Database {
             }
             Type::Overloaded {
                 overloads,
-                implementation,
                 function,
             } => {
                 assert!(!overloads.is_empty(), "an overload set without overloads");
                 if let Some(function) = function {
                     self.try_declaration(*function);
                 }
-                for id in overloads.iter().chain(implementation.iter()) {
+                for id in overloads.iter() {
                     self.expect_kind(*id, Kind::Type);
                 }
             }

@@ -17,13 +17,13 @@ pub @class More: Both
 pub class Impl: @Both
   @def get _self key @ Int -> Int
   @def get _self key @ Str -> Other
-  pub def get _self key @ (Int | Str) -> (Int | Other)
+  pub def get _self key
     ...
 
 pub class MoreImpl: @More
   @def get _self key @ Str -> Other
   @def get _self key @ Int -> Int
-  pub def get _self key @ (Int | Str) -> (Int | Other)
+  pub def get _self key
     ...
 
 pub class Partial: @Both
@@ -46,7 +46,7 @@ pub class Partial: @Both
 pub class Twice: @Source[Int, Int] @Source[Str, Other]
   @def get _self key @ Int -> Int
   @def get _self key @ Str -> Other
-  pub def get _self key @ (Int | Str) -> (Int | Other)
+  pub def get _self key
     ...
 
 pub class Short: @Source[Int, Int] @Source[Str, Other]
