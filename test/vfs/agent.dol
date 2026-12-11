@@ -216,7 +216,7 @@ def login_environment_import_and_cleanup()
         time.timeout 10 do vfs.stop()
       let pid = (fs.Path "$script.daemon").read_str().trim()
       time.timeout 10 do
-        while true
+        loop
           try
             run sh -c "kill -0 $pid" stderr: $std.null
           catch proc.Error: _

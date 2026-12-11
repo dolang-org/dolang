@@ -899,7 +899,7 @@ class Guest
   # nothing but those. The last one is kept in `probe_output` instead, where a
   # wait that ran out of time can report it.
   def wait self probe @ (() -> Value)
-    while true
+    loop
       let output = BinBuf()
       # An SSH transport that is not up yet fails as a nonzero `ssh` exit; a
       # VFS that cannot be reached over one fails as a `sys.Error`.
@@ -949,7 +949,7 @@ class Guest
   # reboot, whose far side is `wait_for` again.
   pub def wait_gone self probe @ Probe
     let probe = self.#probe_for $probe
-    while true
+    loop
       let output = BinBuf()
       try
         term.capture $output do
@@ -2701,7 +2701,7 @@ def read_member entry @ zip.Entry -> Bin
   let chunks @ Array[Bin] = []
   let total = 0
   entry.open do |file|
-    while true
+    loop
       let chunk = (file.read BUNDLE_CHUNK)
       if (chunk.len == 0)
         break

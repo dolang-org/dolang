@@ -22,7 +22,7 @@ if options.history
 let editor = _shell.Editor $history_path prelude: $options.prelude
 let bindings @ Dict[Sym, Value] = {}
 try
-  while true
+  loop
     let names = [...bindings.keys()]
     let line = editor.readline "❯ " $names
     if (line == :EOF: || line == :INTERRUPTED:)

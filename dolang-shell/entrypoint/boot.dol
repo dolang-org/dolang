@@ -86,7 +86,7 @@ def level option
     "error" => :ERROR:
     other => argument_error "invalid value '$other' for '$option <LEVEL>': expected lint, warning, or error"
 
-while true
+loop
   let arg = iter.next default: nil
   if (arg == nil)
     break

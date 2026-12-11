@@ -1,0 +1,74 @@
+def tick()
+  nil
+
+# A `while` whose condition is the literal `true` is a `loop`
+pub def plain()
+  while true
+    # lint: `while` with a condition of `true` is a `loop`
+    #   --> while_true.dol:LL:LL
+    #    |
+    # LL |   while true
+    #    |   ^^^^^^^^^^
+    #    |
+    # help: write `loop`
+    #    |
+    # LL -   while true
+    # LL +   loop
+    #    |
+    tick()
+
+pub def with_break()
+  while true
+    # lint: `while` with a condition of `true` is a `loop`
+    #   --> while_true.dol:LL:LL
+    #    |
+    # LL |   while true
+    #    |   ^^^^^^^^^^
+    #    |
+    # help: write `loop`
+    #    |
+    # LL -   while true
+    # LL +   loop
+    #    |
+    break
+
+pub def parenthesized()
+  while (true)
+    # lint: `while` with a condition of `true` is a `loop`
+    #   --> while_true.dol:LL:LL
+    #    |
+    # LL |   while (true)
+    #    |   ^^^^^^^^^^^^
+    #    |
+    # help: write `loop`
+    #    |
+    # LL -   while (true)
+    # LL +   loop
+    #    |
+    break
+
+pub def same_line()
+  while true => break
+  # lint: `while` with a condition of `true` is a `loop`
+  #   --> while_true.dol:LL:LL
+  #    |
+  # LL |   while true => break
+  #    |   ^^^^^^^^^^
+  #    |
+  # help: write `loop`
+  #    |
+  # LL -   while true => break
+  # LL +   loop => break
+  #    |
+  tick()
+
+# Any other condition, and a conditional bind, is a `while`
+pub def other flag
+  while false
+    tick()
+  while flag
+    break
+  while let _x = true
+    break
+  loop
+    break

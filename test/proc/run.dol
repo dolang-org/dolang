@@ -130,7 +130,7 @@ def background_strand_process_groups()
     worker.cancel()
     assert_throws $CanceledError do worker.join()
     # Wait for process group to exit
-    while true
+    loop
       try
         run sh -c "kill -0 $pid" stderr: $null
       catch proc.Error: _

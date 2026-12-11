@@ -135,7 +135,7 @@ pub def narrowed_after v @ (Str | nil)
 
 pub def looped()
   let v = 1
-  while true
+  loop
     let read = do
       let _ = v
       #       ^: flow "a" | 1
