@@ -2129,7 +2129,7 @@ impl<'a> Flow<'a, '_> {
             causes,
         };
         let argument = call_argument(&origins);
-        let Some((mut root, arg)) = argument else {
+        let Some((root, arg)) = argument else {
             return match (contradiction, origins.last()) {
                 (Contradiction::Excess(index), Some(Some(origin)))
                     if let OriginKind::Arguments(arguments) = &origin.kind =>
@@ -2157,34 +2157,11 @@ impl<'a> Flow<'a, '_> {
                 _ => fallback,
             };
         };
-        // The step from a node to the next
-        let onward = |index: usize| path.get(index + 1).and_then(|node| node.step.as_ref());
-        // An argument held back that's left unsolved shows what it's made of,
-        // as does one solved as what it's made of
-        if let Some(Derivation::BoundPropagation | Derivation::Assignment) = onward(root)
-            && let Some((found, _)) = path[root].sides
-            && (found.is_none() || path[root].sides == path[root + 1].sides)
-        {
-            root += 1;
-        }
-        // A write through a key selecting several items shows the item the
-        // argument doesn't fit
-        if let Some(Derivation::Selected(_)) = onward(root) {
-            root += 1;
-        }
-        // What's found of an argument held back that's left unsolved
-        let Some((Some(found), expected)) = path[root]
-            .sides
-            .map(|(found, expected)| (found.or(path[root].found), expected))
-        else {
+        // The node where the argument is reached, each unsolved side shown as
+        // the bound of it that fails, or what's found of it
+        let Some((Some(found), expected)) = shown_sides(&path[root]) else {
             return fallback;
         };
-        // A parameter whose type is left unsolved shows the bound of it that
-        // the argument doesn't fit
-        let expected = expected.or_else(|| match onward(root) {
-            Some(Derivation::BoundPropagation) => path[root + 1].sides?.1,
-            _ => None,
-        });
         let (found, expected) = match expected {
             Some(expected) => {
                 let (found, expected) = self.pair(found, expected);
@@ -2324,7 +2301,15 @@ impl<'a> Flow<'a, '_> {
                 )
             }
             (Contradiction::NoCase(_), _) => format!("{actual} fits no case of {expected}"),
-            _ if end == start + 1 => return repeats.then(|| vec![REPEATS.to_owned()]),
+            // The shown relation needs no note, nor does one shown as the same
+            // types
+            (_, flipped)
+                if end == start + 1
+                    || (!flipped
+                        && shown_sides(&path[start]) == Some((leaf_actual, leaf_expected))) =>
+            {
+                return repeats.then(|| vec![REPEATS.to_owned()]);
+            }
             (_, false) => format!("{actual} does not fit {expected}"),
             (_, true) => format!("{expected} doesn't accept {actual}"),
         };
@@ -5058,6 +5043,15 @@ fn found_origins(path: &[Node]) -> Vec<Option<Origin>> {
             }
         })
         .collect()
+}
+
+/// A node's sides as a diagnostic shows them: each as what's shown in its place
+/// (see [`Node::bounds`]), or else as it reifies, or else, for its actual side,
+/// as what's found of it
+fn shown_sides(node: &Node) -> Option<(Option<TypeId>, Option<TypeId>)> {
+    let (lower, upper) = node.bounds;
+    let (actual, expected) = node.sides?;
+    Some((lower.or(actual).or(node.found), upper.or(expected)))
 }
 
 /// The first node of a path from a call whose found side is one of the call's

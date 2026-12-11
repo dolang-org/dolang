@@ -31,7 +31,6 @@ pub def fields s @ Struct[host: Str, port: Int, cb: ((Int) -> Str), ...{?user: S
   #    |           ^^^^^^^^^
   #    |
   #    = note: `(get)`: expected `:cb: | :host: | :port: | :user:`, found `:missing:`
-  #    = note: `:missing:` does not fit `:cb: | :host: | :port: | :user:`
   s.missing = 1
 # error: `std.Struct[host: std.Str, port: std.Int, cb: (std.Int) -> std.Str, ?user: std.Str]` has no member `missing`
 #   --> m.dol:LL:LL
@@ -40,7 +39,6 @@ pub def fields s @ Struct[host: Str, port: Int, cb: ((Int) -> Str), ...{?user: S
 #    |   ^^^^^^^^^^^^^
 #    |
 #    = note: `(set)`: expected `:cb: | :host: | :port: | :user:`, found `:missing:`
-#    = note: `:missing:` does not fit `:cb: | :host: | :port: | :user:`
 
 pub def positional s @ Struct[Int, name: Str]
   let _ = s[0]
@@ -156,4 +154,3 @@ pub def subclass p @ Partial t @ Tracked
 #    |           ^^^^^^^^^
 #    |
 #    = note: `(get)`: expected `:payload: | :total:`, found `:missing:`
-#    = note: `:missing:` does not fit `:payload: | :total:`

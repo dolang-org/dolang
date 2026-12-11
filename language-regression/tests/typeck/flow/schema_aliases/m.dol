@@ -36,7 +36,6 @@ pub def missing x @ Struct[...Fields]
   #    |           ^^^^^^^^^
   #    |
   #    = note: `(get)`: expected `std.IndexKeys[...m.Fields]`, found `:missing:`
-  #    = note: `:missing:` does not fit `std.IndexKeys[...m.Fields]`
 
 pub def subclass x @ Sized
   let _ = x.size

@@ -479,6 +479,46 @@ fn assignments_wake_nested_applications_functions_and_channels() {
 
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_traced_unsolved_side_shows_the_bound_it_goes_on_through() {
+    let mut db = Database::new();
+    let one = literal(&db, 1);
+    let two = literal(&db, 2);
+    db.seal();
+    let gas = Gas::default();
+    let mut s = Solver::new(&db, &gas);
+    let v = s.infer();
+    s.constrain(v, s.closed(two), Provenance::default());
+    s.constrain(s.closed(one), v, Provenance::default());
+    let outcomes = s.solve();
+    let mut shown = Vec::new();
+    for outcome in outcomes.iter().filter(|o| o.status == Status::Contradicted) {
+        for contradicted in s.explain(outcome).iter() {
+            let [root, propagated, ..] = &contradicted.path[..] else {
+                panic!("a path through the variable: {:?}", contradicted.path);
+            };
+            assert_eq!(propagated.step, Some(Step::BoundPropagation));
+            // The variable's side doesn't reify, and shows the bound its
+            // partner imposed
+            let (actual, expected) = root.sides.expect("a subtype");
+            shown.push(match root.bounds {
+                (Some(lower), None) => (actual.is_none(), lower, expected),
+                (None, Some(upper)) => (expected.is_none(), upper, actual),
+                bounds => panic!("one side's bound: {bounds:?}"),
+            });
+        }
+    }
+    assert!(!shown.is_empty());
+    for (unsolved, bound, other) in shown {
+        assert!(unsolved);
+        assert!(
+            (bound, other) == (one, Some(two)) || (bound, other) == (two, Some(one)),
+            "{bound:?} against {other:?}"
+        );
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn an_assignment_links_its_sources_to_what_it_wakes_through_a_hub() {
     let mut db = Database::new();
     let literals: Vec<TypeId> = (0..16).map(|value| literal(&db, value)).collect();

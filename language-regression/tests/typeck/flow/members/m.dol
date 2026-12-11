@@ -283,16 +283,12 @@ pub def looked d @ Dict[{a: Int, b: Str}] k @ Sym i @ Index[{a: Int}] o @ Dict[V
   #    |
   # LL |   let _ = d[:c:]
   #    |             ^^^
-  #    |
-  #    = note: `:c:` does not fit `:a: | :b:`
   let _ = d[k]
   # error: expected `:a: | :b:`, found `std.Sym`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = d[k]
   #    |             ^
-  #    |
-  #    = note: `std.Sym` does not fit `:a: | :b:`
   let j = i[:a:]
   let _ = j
   #       ^: flow std.Int
@@ -392,8 +388,6 @@ do
   #    |
   # LL |   let _ = r[y]
   #    |             ^
-  #    |
-  #    = note: `std.Sym` does not fit `:a: | std.Int`
   let _ = w[1]
   #   ^: flow std.Str
   let _ = d[k]
@@ -410,8 +404,6 @@ do
   #    |
   # LL |   d[:c:] = 1
   #    |     ^^^
-  #    |
-  #    = note: `:c:` does not fit `:a: | :b:`
   s[:c:] = 1
   p[0] = "x"
   # error: expected `std.Int`, found `"x"`

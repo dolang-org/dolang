@@ -108,8 +108,6 @@ pub def read f @ Final
   #    |
   # LL |   let _ = get :missing:
   #    |               ^^^^^^^^^
-  #    |
-  #    = note: `:missing:` does not fit `:s: | :x:`
   let set = f.(set)
   set :x: 1
   set :x: "s"
