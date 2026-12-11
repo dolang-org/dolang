@@ -103,6 +103,12 @@ def registry_crud_round_trips()
   scratch.set multi_sz_tuple (tuple "c" "d") kind: :MULTI_SZ:
   assert_eq $scratch.get("multi_sz_tuple") $ tuple c d
 
+  # Empty strings inside a MULTI_SZ survive, as Windows stores them.
+  scratch.set multi_sz_empties ["a", "", "b", ""] kind: :MULTI_SZ:
+  assert_eq $scratch.get("multi_sz_empties") ("a", "", "b", "")
+  scratch.set multi_sz_none [] kind: :MULTI_SZ:
+  assert_eq $scratch.get("multi_sz_none") ()
+
   scratch.set dword 42 kind: :DWORD:
   assert_eq $scratch.get("dword") 42
 
@@ -139,10 +145,10 @@ def registry_crud_round_trips()
   assert_eq $entry.value 42
 
   # Snapshot fetch reaches every name we set.
-  assert_eq $scratch.values().len 11
+  assert_eq $scratch.values().len 13
   let all_values = [...scratch.values()]
   let names = [...all_values.map(do |v| v.name)]
-  for expected = ["sz", "expand_sz", "multi_sz", "multi_sz_tuple", "dword", "enabled", "qword", "binary", "big_endian", "none", ""]
+  for expected = ["sz", "expand_sz", "multi_sz", "multi_sz_tuple", "multi_sz_empties", "multi_sz_none", "dword", "enabled", "qword", "binary", "big_endian", "none", ""]
     assert (names.any(do |n| (n == expected))) "missing $expected in values()"
   for entry = all_values
     assert_eq $entry.value $scratch.get(entry.name)
