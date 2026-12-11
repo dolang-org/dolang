@@ -275,12 +275,6 @@ pub def float value @ (Bool | Int | Float | Str) -> Float
   func @ ((T, <Value, >Value) -> R)
 do -> Getter[T, R]
 
-# Makes a static field getter from a function with no parameters.
-@def getter[R]
-  # Function called for field reads.
-  func @ ((<Value, >Value) -> R)
-do -> StaticGetter[R]
-
 # Makes a field getter from a function, marking it for a class body to store
 # as a computed field.
 pub def getter func @ Func -> (Getter[Value, Value] | StaticGetter[Value])
@@ -423,12 +417,6 @@ do -> Record[...Ts]
   # Function called for field writes.
   func @ ((T, V, <Value, >Value) -> nil)
 do -> Setter[T, V]
-
-# Makes a static field setter from a function of only the new value.
-@def setter[V]
-  # Function called for field writes.
-  func @ ((V, <Value, >Value) -> nil)
-do -> StaticSetter[V]
 
 # Makes a field setter from a function, marking it for a class body to store
 # as a computed field.
