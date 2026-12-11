@@ -44,9 +44,30 @@ invalidates files and other handles opened through that session. Prefer
 programs can use captured output, redirection, and pipes, but programs that
 require an interactive TTY are not supported through this helper.
 
+## Reusing a Connection
+
+[`ssh.session`](ssh.session) connects up front and returns a
+[`Session`](ssh.Session), which can be entered any number of times until it is
+stopped. Every entry reuses the one connection, and any password, passphrase,
+or host-key prompt happens before the work starts. Given a block, it stops the
+session when the block exits:
+
+```
+import ssh
+
+ssh.session build.example.com user: builder do |s|
+  s.with do run git -C /srv/build/project pull --ff-only
+  prepare_artifacts()
+  s.with do run make -C /srv/build/project install
+```
+
+`ssh.session` takes the same options as `ssh.with`, which is a session entered
+once.
+
 ## Connection Options
 
-`ssh.with` accepts the common options needed for unattended automation:
+`ssh.with` and `ssh.session` accept the common options needed for unattended
+automation, listed in [`ssh.Options`](ssh.Options):
 
 - `user:` and `port:` select the SSH account and server port.
 - `identity:` may be repeated; `identities_only:` restricts authentication to

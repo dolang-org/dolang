@@ -1,4 +1,4 @@
-import sys strand progress docker podman proc sudo
+import admin sys strand progress docker podman proc sudo
   fs:
     - read_str
     - append
@@ -82,11 +82,14 @@ def euid()
 def uid_of name
   sub do run id -u $name
 
-# Lists running `sudo` processes. Inside `sudo.with` there is always at least
-# the one that started it, so `pgrep` finds a match.
+# Lists running `sudo` processes.
 def sudo_pids() -> Array[Str]
   let pids @ Array[Str] = []
-  run pgrep -x sudo stdout: $pids.prechomp()
+  try
+    run pgrep -x sudo stdout: $pids.prechomp()
+  catch proc.Error: err
+    # No match
+    if (err.rc != 1) => throw err
   pids
 
 #[test]
@@ -193,3 +196,34 @@ def with_unknown_user_fails()
     catch proc.Error: _
       true
     assert $failed
+
+#[test]
+#[backend]
+def admin_session_reuses_sudo()
+  with_sudo_image dolang-test-admin-session-reuses:latest do
+    sudo.with user: tester do
+      let before = sudo_pids()
+      let s = admin.session cd: /tmp
+      let entries @ Array[Str] = []
+      for _ = 0..2
+        s.with do
+          assert_eq $euid() "0"
+          assert_eq $cd() (unix.Path "/tmp")
+        let launched = [for pid = sudo_pids() => if !before.contains(pid) => pid]
+        assert_eq $launched.len 1
+        entries.push $launched[0]
+      assert_eq $entries[0] $entries[1]
+      s.stop()
+      assert_eq $sudo_pids() $before
+      s.stop()
+
+#[test]
+#[backend]
+def admin_session_elevates_from_root()
+  with_sudo_image dolang-test-admin-session-root:latest do
+    let before = sudo_pids()
+    let launched = admin.session do |s|
+      s.with $euid
+      [for pid = sudo_pids() => if !before.contains(pid) => pid]
+    assert_eq $launched.len 1
+    assert_eq $sudo_pids() $before

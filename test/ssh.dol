@@ -1,10 +1,11 @@
-import _ssh base64 proc sys
+import _ssh base64 proc ssh sys
   test:
     - assert_eq
     - assert_throws
     - ignore
     - test
   fs:
+    - read_str
     - with_temp_dir
   std:
     - RuntimeError
@@ -99,43 +100,110 @@ def command_encodes_remote_args()
     -o IdentitiesOnly=no -o BatchMode=no -a
     -- example dolang-vfs --cd /srv/project --stdio
 
+# Writes an `ssh` stand-in to `dir` that drops the options, fails for host
+# `fail`, and otherwise runs the remote command locally. Each launch appends a
+# line to `dir/launches`.
+def write_shim dir
+  let shim = (dir / "ssh")
+  shim.write r|
+    #!/bin/sh
+    set -eu
+
+    echo launch >> "$(dirname "$0")/launches"
+    while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
+        shift
+    done
+    shift
+    host=$1
+    shift
+    if [ "$host" = "fail" ]; then
+        exit 42
+    fi
+    exec "$@"
+  shim.update_metadata mode: 0o755
+  shim
+
+def launches dir
+  let log = (dir / "launches")
+  if !log.exists() => return 0
+  let text = log.read_str()
+  (text.split("\n").count() - 1)
+
 #[test]
-def with_uses_stdio_vfs()
+def open_program_uses_stdio_vfs()
   if (sys.os_info().family == :WINDOWS:)
     ignore "requires the Unix SSH test shim"
 
   with_temp_dir do |dir|
-    let shim = (dir / "ssh")
-    shim.write r|
-      #!/bin/sh
-      set -eu
-
-      while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
-          shift
-      done
-      shift
-      host=$1
-      shift
-      if [ "$host" = "fail" ]; then
-          exit 42
-      fi
-      exec "$@"
-    shim.update_metadata mode: 0o755
-
+    let shim = write_shim $dir
     let marker = (dir / "marker")
-    let block = do marker.write remote
-    _ssh.with_program $shim example $block
-      command: [_vfs.bin()]
+    let s = _ssh.open_program $shim example command: [_vfs.bin()]
+    try
+      s.with do marker.write remote
+      assert_eq $marker.read_str() remote
 
-    assert_eq $marker.read_str() remote
-
-    let err = assert_throws $RuntimeError do
-      _ssh.with_program $shim example
-        command: [_vfs.bin()]
-        do throw RuntimeError "block failed"
-    assert_eq $str(err) "block failed"
+      let err = assert_throws $RuntimeError do
+        s.with do throw RuntimeError "block failed"
+      assert_eq $str(err) "block failed"
+    finally
+      s.stop()
 
     let err = assert_throws $proc.Error do
-      _ssh.with_program $shim fail $block
-        command: [_vfs.bin()]
+      _ssh.open_program $shim fail command: [_vfs.bin()]
     assert_eq $err.rc 42
+
+#[test]
+def session_reuses_connection()
+  if (sys.os_info().family == :WINDOWS:)
+    ignore "requires the Unix SSH test shim"
+
+  with_temp_dir do |dir|
+    write_shim $dir
+    env PATH: "$dir:$(env["PATH"])" do
+      let s = ssh.session example command: [_vfs.bin()]
+      assert_eq $launches(dir) 1
+      for name = ["a", "b"]
+        s.with do (dir / name).write $name
+      assert_eq $launches(dir) 1
+      assert_eq $read_str(dir / "a") a
+      assert_eq $read_str(dir / "b") b
+      s.stop()
+      s.stop()
+
+#[test]
+def session_block_stops()
+  if (sys.os_info().family == :WINDOWS:)
+    ignore "requires the Unix SSH test shim"
+
+  with_temp_dir do |dir|
+    write_shim $dir
+    env PATH: "$dir:$(env["PATH"])" do
+      let result = ssh.session example command: [_vfs.bin()] do |s|
+        s.with do sys.os_info().family
+      assert_eq $result $sys.os_info().family
+
+      let err = assert_throws $RuntimeError do
+        ssh.session example command: [_vfs.bin()] do |_|
+          throw RuntimeError "block failed"
+      assert_eq $str(err) "block failed"
+
+      let err = assert_throws $proc.Error do
+        ssh.session fail command: [_vfs.bin()]
+      assert_eq $err.rc 42
+
+#[test]
+def with_runs_once()
+  if (sys.os_info().family == :WINDOWS:)
+    ignore "requires the Unix SSH test shim"
+
+  with_temp_dir do |dir|
+    write_shim $dir
+    env PATH: "$dir:$(env["PATH"])" do
+      let marker = (dir / "marker")
+      ssh.with example command: [_vfs.bin()] do marker.write remote
+      assert_eq $marker.read_str() remote
+      assert_eq $launches(dir) 1
+
+      let err = assert_throws $proc.Error do
+        ssh.with fail command: [_vfs.bin()] do nil
+      assert_eq $err.rc 42

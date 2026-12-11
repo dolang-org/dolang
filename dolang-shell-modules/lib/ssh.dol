@@ -1,19 +1,13 @@
-# Run block-scoped operations on SSH hosts through a remote VFS.
+# Run operations on SSH hosts through a remote VFS.
 
 @check strict
 
 import _ssh
-  fs:
-    - @Path
 
-# A host-key verification policy.
-pub @let HostKeyPolicy = $
-  # Use SSH's own configured checking policy
-  | :DEFAULT:
-  # Reject any host key not already in the known-hosts file
-  | :STRICT:
-  # Accept and record an unknown host key; reject a changed one
-  | :ACCEPT_NEW:
+pub import _ssh:
+  - Session
+  - @HostKeyPolicy
+  - @Options
 
 # Runs `block` on `host` through SSH and a remote VFS. Filesystem access,
 # spawned programs, environment, working directory, system information, and
@@ -25,7 +19,8 @@ pub @let HostKeyPolicy = $
 #
 # The remote host must provide `dolang-vfs` in its command search path unless
 # `command` supplies another location. The SSH session is terminated when
-# `block` exits, including during unwind.
+# `block` exits, including during unwind. This is a
+# [`session`](ssh.session) entered once.
 #
 # SSH does not give the remote command the environment a logged-in session
 # would have, so the remote VFS reconstructs it before serving requests. On
@@ -64,68 +59,64 @@ pub def with[R]
   host @ Str
   # Block to run under the remote VFS.
   block @ (() -> R)
-  # Remote user.
-  :user @ Str = nil
-  # SSH server port.
-  :port @ Int = nil
-  # Restrict authentication to configured identities.
-  :identities_only @ Bool = false
-  # Forward the authentication agent.
-  :forward_agent @ Bool = false
-  # Connection timeout in seconds.
-  :connect_timeout @ Int = nil
-  # Protocol keepalive interval in seconds.
-  :keepalive_interval @ Int = nil
-  # Unanswered keepalives allowed before disconnecting.
-  :keepalive_count @ Int = nil
-  # Disable interactive prompts.
-  :batch @ Bool = false
-  # Host-key verification policy.
-  :host_key @ HostKeyPolicy = :DEFAULT:
-  # Override the known-hosts file.
-  :known_hosts @ (Str | Path) = nil
-  # Remote VFS launcher command and arguments.
-  :command @ Iterable[Value] = ["dolang-vfs"]
-  # Initial remote working directory.
-  :cd @ (Str | Path) = nil
-  # Initial remote environment overrides.
-  :env @ BaseDict[Str | Sym, Value] = {}
-  # Import the remote login
-  # environment. `false` skips it entirely; a path names the login shell to
-  # use instead of the one in the passwd database, and is ignored on Windows
-  # hosts, which have no login shell. `env` overrides win over imported
-  # values.
-  :login_env @ (Bool | Str) = true
-  # Additional options
-  #
-  # | Name       | Type                                | Description                |
-  # | ---------- | ------------------------------------| -------------------------- |
-  # | `identity` | [`Str`](std.Str)\|[`Path`](fs.Path) | Identity file. Repeatable  |
-  # | `jump`     | [`Str`](std.Str)                    | Jump host. Repeatable      |
-  ...options @ {*identity: (Str | Path), *jump: Str}
+  # Connection options.
+  ...options @ Options
 do -> R
-  _ssh.with_program ssh
-    $host
-    $block
-    :identities_only
-    :forward_agent
-    :batch
-    :host_key
-    :command
-    :env
-    :login_env
-    if (user != nil)
-      :user
-    if (port != nil)
-      :port
-    if (connect_timeout != nil)
-      :connect_timeout
-    if (keepalive_interval != nil)
-      :keepalive_interval
-    if (keepalive_count != nil)
-      :keepalive_count
-    if (known_hosts != nil)
-      :known_hosts
-    if (cd != nil)
-      :cd
-    ...options
+  let s = _ssh.open_program ssh $host ...options
+  try s.with $block
+  finally s.stop()
+
+# Connects to `host` and runs a block with the open session.
+#
+# Any prompt for a password, passphrase or host key happens before the block
+# starts, and every entry reuses the one connection. The session is stopped
+# when the block exits.
+#
+# ## Example
+#
+# ```
+# ssh.session build.example.com user: builder do |s|
+#   s.with do run git -C /srv/build/project pull --ff-only
+#   prepare_artifacts()
+#   s.with do run make -C /srv/build/project install
+# ```
+@def session[R]
+  # SSH destination.
+  host @ Str
+  # Block receiving the [`Session`](ssh.Session).
+  func @ (Session -> R)
+  # Connection options.
+  ...options @ Options
+do -> R
+
+# Connects to `host` and returns the open session.
+#
+# Any prompt for a password, passphrase or host key happens before this
+# returns. Stop the session with [`stop`](ssh.Session.stop), or use the block
+# form, which always does.
+#
+# ## Example
+#
+# ```
+# let s = ssh.session build.example.com batch: true
+# try
+#   s.with do run uname -a
+# finally
+#   s.stop()
+# ```
+@def session
+  # SSH destination.
+  host @ Str
+  # Connection options.
+  ...options @ Options
+do -> Session
+
+pub def session
+  host @ Str
+  func @ ((Session -> Value) | nil) = nil
+  ...options @ Options
+do -> Value
+  let s = _ssh.open_program ssh $host ...options
+  if (type func std.Nil) => return s
+  try func(s)
+  finally s.stop()
