@@ -240,6 +240,10 @@ fn depends_lists_imports_prelude_modules_and_std() {
     assert!(checker.depends(std).is_empty());
     assert_eq!(checker.depends(zeta), ["gamma", "std"]);
     assert_eq!(checker.missing(), ["alpha.beta", "gamma", "strand"]);
+    // A script needs `strand` for its top-level channels, whatever it uses
+    let bare = config(Mode::Script).unit(Path::new("bare.dol"), "let x = 1\n");
+    let bare = checker.unit(&bare).unwrap();
+    assert_eq!(checker.depends(bare), ["std", "strand"]);
 }
 
 #[test]

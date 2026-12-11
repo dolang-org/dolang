@@ -262,9 +262,11 @@ impl<'u> Check<'u> {
 
     /// The modules a unit needs, sorted and listed once each: those it imports,
     /// by statement or through the prelude bindings it uses, and `std`, which
-    /// holds the types the checker designates, such as those of literals. For
-    /// `strand`, they include the modules of the nominated types (see
-    /// [`Check::pipes`] and [`Check::scripts`]). A unit doesn't need its own module.
+    /// holds the types the checker designates, such as those of literals. A
+    /// script or REPL turn needs `strand`, whose placeholders type its top-level
+    /// input and output. For `strand`, they include the modules of the nominated
+    /// types (see [`Check::pipes`] and [`Check::scripts`]). A unit doesn't need
+    /// its own module.
     pub fn depends(&self, unit: UnitId) -> Vec<&str> {
         let (shard, _) = &self.units[unit.index()];
         let own = shard.info.module;
@@ -274,9 +276,11 @@ impl<'u> Check<'u> {
             .flatten()
             .flatten()
             .map(|(module, _)| module);
+        let channels = own.is_none().then_some("strand");
         let mut modules: Vec<&str> = (shard.modules.iter())
             .map(|module| &*shard.strings[module.name.index()])
             .chain(["std"])
+            .chain(channels)
             .chain(nominees)
             .filter(|&module| Some(module) != own)
             .collect();

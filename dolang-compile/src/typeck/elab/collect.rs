@@ -1116,12 +1116,14 @@ impl<'u> Walk<'_, 'u> {
                 .as_ref()
                 .map(|implicit| self.ty(&frame, &implicit.ty, Role::Type))
         });
+        // A function it returns runs after it does, wherever the caller takes it,
+        // so its return type's function types don't share its channels
+        let sig = self.sig.take();
         let ret = func
             .ret
             .as_ref()
             .map(|ret| self.ty(&frame, &ret.ty, Role::Type));
-        // A def's channels are shared only by the types of its signature
-        let sig = self.sig.take();
+        // Nor do the types written in its body
         for stmt in &func.body.stmts {
             self.stmt(&frame, stmt);
         }

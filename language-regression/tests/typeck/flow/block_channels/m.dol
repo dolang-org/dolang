@@ -1,6 +1,7 @@
-# A function type written in a `do` block's signature takes the block's channels
-# when it omits its own, as one in a def's signature takes the def's. The block
-# isn't generic over them: each use gives them types.
+# A function type written in a `do` block's parameters or channels takes the
+# block's channels when it omits its own, as one in a def's takes the def's. The
+# block isn't generic over them: each use gives them types. A function type in a
+# return type takes `Value`, since the function runs wherever the caller takes it.
 
 # The block's channels are the declared result's, so its callback's are too
 pub def plain -> ((Int -> Int) -> Int)
@@ -32,11 +33,21 @@ pub def quantified()
   let _ = do |_f @ (@[T] (T) -> T)| nil
   #                ^~~~~~~~~~~~~~~: type @[T1] (T1) -> T1
 
-# A callback that takes `Value` doesn't share the result's channels
-pub def bad -> (((Int) -> nil, <Iter[Int], >Sink[Str]) -> nil)
-  do |cb @ ((Int, <Value, >Value) -> nil)| cb 1
-  # error: `((std.Int, <Value, >Value) -> nil, <std.Iter[std.Int], >std.Sink[std.Str]) -> nil` does not fit the declared result `((std.Int, <(input of m.bad), >(output of m.bad)) -> nil, <std.Iter[std.Int], >std.Sink[std.Str]) -> nil`
+# A def's return type doesn't take its channels, so a caller's aren't passed
+# to the function it returns
+pub def result_channels <Iter[Int] -> ((Int) -> nil)
+  do |_x| nil
+
+pub def calls_result <Iter[Int]
+  let _g = result_channels()
+  #   ^~: flow (std.Int, <Value, >Value) -> nil
+
+# A callback that shares the def's channels can't be run by the function it
+# returns
+pub def bad f @ ((Int) -> nil) -> ((Int) -> nil)
+  do |x @ Int| -> nil f $x
+  # error: this call does not fit `(std.Int) -> nil`
   #   --> m.dol:LL:LL
   #    |
-  # LL |   do |cb @ ((Int, <Value, >Value) -> nil)| cb 1
-  #    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  # LL |   do |x @ Int| -> nil f $x
+  #    |                       ^^^^

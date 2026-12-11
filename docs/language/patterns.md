@@ -224,7 +224,7 @@ An item in parentheses unpacks its value with a pattern of its own:
 ```playground
 #> import test:
 #>   - assert_eq
-let a (b c) = [1, [2, 3]]
+let a (b c) = (1, (2, 3))
 assert_eq [a, b, c] [1, 2, 3]
 
 let :name address: (:city :zip) = $
@@ -245,7 +245,7 @@ only whitespace:
 let id (
   host
   port = 80
-) = ["web", ["example.com"]]
+) = ("web", ("example.com",))
 assert_eq [id, host, port] ["web", "example.com", 80]
 ```
 
@@ -567,7 +567,7 @@ let ?"settings": ("port": port = 80 "next": next = (port + 1)) ... = {}
 assert_eq $port 80
 assert_eq $next 81
 
-let first ?(second = 2) = [1]
+let first ?(second = 2) = (1,)
 assert_eq $first 1
 assert_eq $second 2
 ```

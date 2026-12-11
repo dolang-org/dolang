@@ -1523,11 +1523,11 @@ def check_names_missing_modules()
   let main = compile.compile "user.dol" "import a\nimport b.c\n" typecheck: true
   let check = compile.Check typelibs: true
   check.add $main
-  assert_eq [...check.missing()] ["a", "b.c", "std"]
+  assert_eq [...check.missing()] ["a", "b.c", "std", "strand"]
   # A module added isn't missing
   let lib = compile.compile "a.dol" "import b.c\n" module: a typecheck: true
   check.add $lib
-  assert_eq [...check.missing()] ["b.c", "std"]
+  assert_eq [...check.missing()] ["b.c", "std", "strand"]
   # `strand`'s pipes are `proc`'s, and its script channels `shell`'s
   let strand = compile.compile "strand.dol" "" module: strand typecheck: true
   check.add $strand

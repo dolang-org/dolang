@@ -1825,7 +1825,6 @@ impl<'db> Solver<'db> {
     }
 
     /// A committed, fully resolved solution. Bounds remain available independently.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by tests"))]
     pub(crate) fn solution(&self, id: InferVarId) -> Option<TypeId> {
         match self.assignment(id)? {
             Term::View(view) if view.environment == self.empty_environment() => Some(view.ty),

@@ -1318,7 +1318,10 @@ impl<'a> Flow<'a, '_> {
             // A `do` block's result that isn't known yet is waited on only where
             // what the rule concludes can mention it: its results, what it passes
             // its blocks, and what its output is written. One that only a check
-            // mentions is bottom at once, and is checked once it's known.
+            // mentions is bottom at once, and is checked once it's known. One
+            // already solved, as a held argument's defaulting run makes it
+            // bottom, may be in what the rule concludes, where reaching it
+            // can't see.
             let mut free = FxHashSet::default();
             if !pending.is_empty() {
                 solver.quiesce();
@@ -1331,7 +1334,7 @@ impl<'a> Flow<'a, '_> {
                     .collect();
                 if let Ok(reached) = solver.reached(&concluded) {
                     let waited = |term| match term {
-                        Term::Infer(id) => reached.contains(&id),
+                        Term::Infer(id) => reached.contains(&id) || solver.solution(id).is_some(),
                         _ => true,
                     };
                     free = pending
