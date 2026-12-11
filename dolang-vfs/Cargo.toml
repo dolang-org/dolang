@@ -209,3 +209,7 @@ harness = false
 [[bench]]
 name = "glob"
 harness = false
+
+[[bench]]
+name = "tree"
+harness = false
