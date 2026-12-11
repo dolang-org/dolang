@@ -1298,6 +1298,10 @@ impl Index<'_> {
                 );
             }
             Stmt::Throw(node) => self.expr(scope, &mut node.expr),
+            Stmt::Loop(node) => {
+                let span = node.span();
+                self.branch(scope, &mut node.body, None, Kind::Loop, span, Self::block);
+            }
             Stmt::While(node) => {
                 let span = node.span();
                 self.expr(scope, &mut node.expr);
@@ -1482,7 +1486,7 @@ impl Index<'_> {
         span: Span,
         visit: fn(&mut Self, &Scope<'_>, &mut [T::Element]),
     ) {
-        let is_loop = matches!(kind, Kind::While | Kind::For);
+        let is_loop = matches!(kind, Kind::While | Kind::Loop | Kind::For);
         // A `for` matches its pattern in its body, as a `let` in it would; a
         // condition is tested before its branch is entered
         let is_for = matches!(kind, Kind::For | Kind::ForElem);

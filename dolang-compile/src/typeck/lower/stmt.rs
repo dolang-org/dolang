@@ -398,6 +398,10 @@ impl<'u> Scope<'_, '_, 'u> {
                 self.while_(node);
                 self.value_nil(dest, self.locate(span));
             }
+            Stmt::Loop(node) => {
+                self.loop_(node);
+                self.value_nil(dest, self.locate(span));
+            }
             Stmt::For(node) => {
                 self.for_(node);
                 self.value_nil(dest, self.locate(span));
@@ -1418,6 +1422,26 @@ impl<'u> Scope<'_, '_, 'u> {
         self.switch(header);
         let frame = self.block_frame(&node.body);
         self.test(&node.expr, node.bind.as_ref(), &frame, body, exit);
+        let ctx = self.loop_ctx(frame, exit, header);
+        self.queue_block(body, ctx, &node.body, None, header);
+        self.switch(exit);
+    }
+
+    /// A `loop`, whose exit only a `break` reaches
+    fn loop_(&mut self, node: &'u ast::Loop) {
+        let header = self.block();
+        let exit = self.block();
+        let body = self.block();
+        self.end(Terminal::Branch {
+            target: header,
+            span: diag::INVALID_SPAN,
+        });
+        self.switch(header);
+        self.end(Terminal::Branch {
+            target: body,
+            span: diag::INVALID_SPAN,
+        });
+        let frame = self.block_frame(&node.body);
         let ctx = self.loop_ctx(frame, exit, header);
         self.queue_block(body, ctx, &node.body, None, header);
         self.switch(exit);

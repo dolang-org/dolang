@@ -132,6 +132,7 @@ pub(crate) struct ConcreteNodeTypes<'v> {
     else_node: Type<'v, NodeObject<ElseTag>>,
     arm: Type<'v, NodeObject<ArmTag>>,
     while_node: Type<'v, NodeObject<WhileTag>>,
+    loop_node: Type<'v, NodeObject<LoopTag>>,
     for_node: Type<'v, NodeObject<ForTag>>,
     try_node: Type<'v, NodeObject<TryTag>>,
     catch: Type<'v, NodeObject<CatchTag>>,
@@ -266,6 +267,7 @@ impl<'v> Global<'v> {
                     else_node: subtype!(ElseTag, block),
                     arm: subtype!(ArmTag, block),
                     while_node: subtype!(WhileTag, block),
+                    loop_node: subtype!(LoopTag, block),
                     for_node: subtype!(ForTag, block),
                     try_node: subtype!(TryTag, block),
                     catch: subtype!(CatchTag, block),
@@ -582,7 +584,7 @@ node_tags! {
     PosRestParamTag=>"PosRestParam", KeyRestParamTag=>"KeyRestParam",
     ImplicitParamTag=>"ImplicitParam", InputParamTag=>"InputParam", OutputParamTag=>"OutputParam",
     LambdaTag=>"Lambda", IfTag=>"If", ElseTag=>"Else", ArmTag=>"Arm",
-    WhileTag=>"While", ForTag=>"For", TryTag=>"Try", CatchTag=>"Catch", FinallyTag=>"Finally",
+    WhileTag=>"While", LoopTag=>"Loop", ForTag=>"For", TryTag=>"Try", CatchTag=>"Catch", FinallyTag=>"Finally",
     ForElemTag=>"ForElem", IfElemTag=>"IfElem", DecoratorTag=>"Decorator", BreakTag=>"Break",
     ContinueTag=>"Continue", ReturnTag=>"Return", TypeTag=>"Type", BinderTag=>"Binder",
     PosBinderTag=>"PosBinder", KeyBinderTag=>"KeyBinder", RestBinderTag=>"RestBinder",
@@ -2002,6 +2004,7 @@ fn create_node<'v, 's>(
         Else,
         Arm,
         While,
+        Loop,
         For,
         Try,
         Catch,
@@ -2079,6 +2082,7 @@ fn create_node<'v, 's>(
             compile::Kind::Else => Which::Else,
             compile::Kind::Arm => Which::Arm,
             compile::Kind::While => Which::While,
+            compile::Kind::Loop => Which::Loop,
             compile::Kind::For => Which::For,
             compile::Kind::Try => Which::Try,
             compile::Kind::Catch => Which::Catch,
@@ -2164,6 +2168,7 @@ fn create_node<'v, 's>(
         Which::Else => make!(t.else_node, ElseTag),
         Which::Arm => make!(t.arm, ArmTag),
         Which::While => make!(t.while_node, WhileTag),
+        Which::Loop => make!(t.loop_node, LoopTag),
         Which::For => make!(t.for_node, ForTag),
         Which::Try => make!(t.try_node, TryTag),
         Which::Catch => make!(t.catch, CatchTag),
@@ -3249,6 +3254,7 @@ pub(crate) fn configure<'v>(builder: &mut Register<'v>, global: State<'v, Global
         .value("Else", global.types.concrete_nodes.else_node)
         .value("Arm", global.types.concrete_nodes.arm)
         .value("While", global.types.concrete_nodes.while_node)
+        .value("Loop", global.types.concrete_nodes.loop_node)
         .value("For", global.types.concrete_nodes.for_node)
         .value("Try", global.types.concrete_nodes.try_node)
         .value("Catch", global.types.concrete_nodes.catch)

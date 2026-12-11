@@ -1,0 +1,50 @@
+# `break` leaves the loop
+let i = 0
+loop
+  i = (i + 1)
+  if (i == 3)
+    break
+assert_eq $i 3
+
+# `continue` skips to the next iteration
+let odd = []
+let n = 0
+loop
+  n = (n + 1)
+  if (n > 6)
+    break
+  if (n % 2 == 0)
+    continue
+  odd.push $n
+assert_eq $odd [1, 3, 5]
+
+# A `do` block in the body breaks out of the loop
+def each xs block
+  for x = xs => block $x
+
+let seen = []
+loop
+  each [1, 2, 3] do |x|
+    if (x == 2)
+      break
+    seen.push $x
+  seen.push :never:
+assert_eq $seen [1]
+
+# `return` leaves the function from inside the loop
+def find_even xs
+  let k = 0
+  loop
+    if (xs[k] % 2 == 0)
+      return xs[k]
+    k = (k + 1)
+assert_eq (find_even [1, 3, 4, 5]) 4
+
+# A same-line body follows `=>`
+def first xs
+  loop => return xs[0]
+assert_eq (first [7, 8]) 7
+
+# `throw` leaves the loop too
+assert_throws $std.ValueError str: "value error: stop" do
+  loop => throw std.ValueError "stop"

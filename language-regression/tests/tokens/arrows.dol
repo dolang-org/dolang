@@ -18,6 +18,11 @@ if bind [1] => b c = 2 => dbg $b $c
 for x = [1] => dbg $x
 #           ^~: operator
 
+def first xs
+  loop => return xs[0]
+# ^~~~: keyword
+#      ^~: operator
+
 def double x => (x * 2)
 #            ^~: operator
 

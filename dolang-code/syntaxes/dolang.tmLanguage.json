@@ -195,7 +195,7 @@
             "name": "keyword.control.conditional.dol"
         },
         "repeat": {
-            "match": "(?<![\\w.#])\\b(for|while)\\b(?!:)",
+            "match": "(?<![\\w.#])\\b(for|while|loop)\\b(?!:)",
             "name": "keyword.control.repeat.dol"
         },
         "include": {

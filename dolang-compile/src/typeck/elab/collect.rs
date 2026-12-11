@@ -1506,6 +1506,7 @@ impl<'u> Walk<'_, 'u> {
                 }
             }
             Stmt::Throw(node) => self.expr(frame, &node.expr),
+            Stmt::Loop(node) => self.branch(frame, &node.body, None),
             Stmt::While(node) => {
                 self.expr(frame, &node.expr);
                 if let Some(bind) = &node.bind {

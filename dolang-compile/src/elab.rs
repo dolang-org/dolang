@@ -12,7 +12,7 @@ use crate::{
     ast::{
         self, Alternation, Arg, ArrayElem, Assign, Bind, Block, Class, CondPattern, Def, DictElem,
         Expand, Expr, ExprBody, For, Function, GetVariant, Ident, If, Import, ImportElement,
-        ImportItem, Key, LValue, Let, Match, Method, NlGuard, NlInfo, Origin, Pair, PatBind,
+        ImportItem, Key, LValue, Let, Loop, Match, Method, NlGuard, NlInfo, Origin, Pair, PatBind,
         PatIdent, PatItem, Pattern, PrimStmt, Res, Return, Root, SideEffect, Single, Stmt, Try,
         TypeAlias, Var, VarFlags, While, visit::Node,
     },
@@ -3010,6 +3010,10 @@ impl<'a> Elaborater<'a> {
         self.visit_branch_body(scope, node.bind.as_mut(), &mut node.body, true)
     }
 
+    fn visit_loop(&mut self, scope: &mut Scope<'_>, node: &mut Loop) -> Result<()> {
+        self.visit_branch_body(scope, None, &mut node.body, true)
+    }
+
     fn visit_if(&mut self, scope: &mut Scope<'_>, node: &mut If<Block>) -> Result<()> {
         self.visit_if_with(scope, node, |this, scope, bind, body| {
             this.visit_branch_body(scope, bind, body, false)
@@ -3283,6 +3287,7 @@ impl<'a> Elaborater<'a> {
             Stmt::Return(ret) => self.visit_return(scope, ret),
             Stmt::Throw(node) => self.visit_expr(scope, &mut node.expr, false),
             Stmt::While(node) => self.visit_while(scope, node),
+            Stmt::Loop(node) => self.visit_loop(scope, node),
             Stmt::TypeAlias(TypeAlias { pub_span, .. }) => {
                 if let Some(span) = *pub_span
                     && !scope.is_top_level()

@@ -84,6 +84,7 @@ let KIND_NAMES = $
   $compile.Else: "Else"
   $compile.Arm: "Arm"
   $compile.While: "While"
+  $compile.Loop: "Loop"
   $compile.For: "For"
   $compile.Try: "Try"
   $compile.Catch: "Catch"

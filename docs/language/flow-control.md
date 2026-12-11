@@ -108,6 +108,28 @@ while (count < 5)
 
 `while let` repeats until its pattern fails to match.
 
+### `loop`
+
+`loop` repeats its body until a `break`, `return` or `throw` leaves it:
+
+```playground
+let count = 0
+loop
+  count = (count + 1)
+  if (count == 3)
+    break
+echo $count  # 3
+```
+
+Only a `break` reaches the code after a `loop`, so a function that ends in a
+`loop` with no `break` can declare a result of [`Never`](std.Never):
+
+```
+def serve listener -> std.Never
+  loop
+    handle (accept listener)
+```
+
 ### `for`
 
 `for` runs its body once for each item of an array, dict, range or other
@@ -128,7 +150,7 @@ for k v = {name: "Alice", age: 30}
   echo "$k: $v"
 ```
 
-`while` and `for` take a same-line body after `=>`, as `if` does:
+`while`, `loop` and `for` take a same-line body after `=>`, as `if` does:
 
 ```
 for item = items => echo $item

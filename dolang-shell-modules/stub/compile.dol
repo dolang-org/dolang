@@ -570,6 +570,9 @@ pub class Arm: Block
 # A `while` body.
 pub class While: Block
 
+# A `loop` body.
+pub class Loop: Block
+
 # A `for` body.
 pub class For: Block
 
