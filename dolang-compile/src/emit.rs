@@ -319,6 +319,9 @@ impl<'a, 'b> FuncEmitter<'a, 'b> {
         if sourcemap.is_empty() {
             sourcemap = file::FuncDebug::encode_sourcemap([(0, definition)]);
         }
+        let sourcemap = postcard::to_stdvec(&sourcemap).expect("source map encodes");
+        // Source maps rarely repeat, so they skip interning
+        let sourcemap = debugbintab.append(&sourcemap);
 
         file::FuncDebug {
             name,
@@ -572,8 +575,10 @@ impl<'a> Emitter<'a> {
             ),
             _ => None,
         };
-        let debug = self.debugbintab.flatten();
         let funcdebugtab = file::FuncDebugTable { content: debugs };
+        let funcdebugtab = postcard::to_stdvec(&funcdebugtab).expect("debug table encodes");
+        let funcdebugtab = self.debugbintab.append(&funcdebugtab);
+        let debug = self.debugbintab.flatten();
         let index = file::Index {
             symtab,
             consttab,
@@ -639,23 +644,31 @@ mod tests {
 
     use crate::{Config, Mode};
 
-    /// Each function's name and debug info, from compiling `source`
-    fn debug_info(source: &str) -> Vec<(String, file::FuncDebug)> {
+    /// Each source map entry's bytecode offset and span
+    type SourceMap = Vec<(usize, Span)>;
+
+    /// Each function's name, debug info and decoded source map, from compiling
+    /// `source`
+    fn debug_info(source: &str) -> Vec<(String, file::FuncDebug, SourceMap)> {
         let mut config = Config::new();
         config.mode(Mode::Script);
         let unit = config.unit(Path::new("t.dol"), source);
         let mut bytes = Vec::new();
         unit.emit(&mut bytes).unwrap();
         let content = file::deserialize(&bytes).unwrap().into_inner();
-        let debug = content.debug(&bytes).to_vec();
-        content
-            .index
-            .funcdebugtab
+        let debug = content.debug(&bytes);
+        let functab = &content.index.functab.content;
+        let table = file::FuncDebugTable::decode(debug, &content.index.funcdebugtab, functab.len())
+            .unwrap();
+        table
             .content
             .into_iter()
-            .map(|entry| {
+            .zip(functab)
+            .map(|(entry, func)| {
                 let name = String::from_utf8(debug[entry.name.clone()].to_vec()).unwrap();
-                (name, entry)
+                let len = func.func.bytecode.len();
+                let sourcemap = entry.decode_sourcemap(debug, len).unwrap();
+                (name, entry, sourcemap)
             })
             .collect()
     }
@@ -724,9 +737,9 @@ let f = do |x| x
 ";
         let funcs = debug_info(source);
         let definition = |name: &str| {
-            let (_, debug) = funcs
+            let (_, debug, _) = funcs
                 .iter()
-                .find(|(n, _)| n == name)
+                .find(|(n, _, _)| n == name)
                 .unwrap_or_else(|| panic!("no function {name}"));
             debug.definition.span().unwrap()
         };
@@ -773,7 +786,7 @@ catch _
 ";
         let names: Vec<_> = debug_info(source)
             .into_iter()
-            .map(|(name, _)| name)
+            .map(|(name, _, _)| name)
             .collect();
         let expected = [
             "<main>",
@@ -811,10 +824,10 @@ def f x
 let a = (f(1) + f(2))
 ";
         let funcs = debug_info(source);
-        let (_, main) = funcs.first().unwrap();
+        let (_, _, main) = funcs.first().unwrap();
         let columns: Vec<_> = main
-            .spans()
-            .map(|entry| entry.unwrap().1)
+            .iter()
+            .map(|&(_, span)| span)
             .filter(|span| span.start().line_offset() == 2)
             .map(|span| span.start().column_offset())
             .collect();

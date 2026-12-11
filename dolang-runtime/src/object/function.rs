@@ -326,10 +326,7 @@ impl<'v> Protocol<'v> for FunctionObj<'v> {
         let borrow = this.get();
         let program = &borrow.module;
         let module = program.module_name();
-        let name = program
-            .funcdebugs()
-            .get(borrow.id)
-            .map(|d| &program.debug_strtab()[d.name.clone()]);
+        let name = program.func_name(borrow.id);
         match (module, name) {
             (None, None) => crate::fmt!(strand, w, "?.?"),
             (None, Some(name)) => crate::fmt!(strand, w, "{name}"),

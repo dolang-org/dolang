@@ -139,9 +139,8 @@ fn definition_within<'v>(vm: &Vm<'v>, value: &Value<'v>, depth: usize) -> Option
         return function.read(|function| {
             let function = function.get();
             let program = &function.module;
-            let debug = program.funcdebugs().get(function.id)?;
-            let source = &program.debug_strtab()[debug.file.clone()];
-            Some((source.into(), debug.definition))
+            let (source, definition) = program.func_definition(function.id)?;
+            Some((source.into(), definition))
         });
     }
     let bound = value.downcast_ref(types.bound_method)?;

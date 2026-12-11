@@ -10,10 +10,12 @@ Files consist of:
 1. a header (`\xffdobytec` + version);
 2. the main region: raw bytes for strings, binary constants and function
    instructions;
-3. the debug region: raw debug strings, valid UTF-8 as a whole;
+3. the debug region: raw debug strings, and the function debug table and
+   each function's source map, encoded with postcard;
 4. the index: serialized tables (symbol table, constant table, pack/unpack
-   tables for call and function signatures and object destructuring, function
-   table with validation certificates, and debug information);
+   tables for call and function signatures and object destructuring, and
+   function table with validation certificates), the module name, and the
+   span of the function debug table;
 5. a fixed-size trailer giving the offset and length of each region and of the
    index.
 
@@ -21,6 +23,12 @@ The index holds no bytes from the regions, only (start, length) spans into
 them, so a decoded index doesn't borrow from the file. The writer emits
 everything in one pass, and the reader finds the trailer at the end of the
 buffer.
+
+Debug information is decoded and checked when first needed, not when a file is
+loaded: the function debug table when a function's name or location is first
+asked for, and a function's source map when a frame in it is first located. A
+fault in either makes that debug information absent rather than failing the
+load.
 
 ## Instruction Set
 
