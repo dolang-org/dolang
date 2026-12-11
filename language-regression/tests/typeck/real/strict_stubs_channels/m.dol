@@ -8,7 +8,7 @@ import time load @sqlite @term
 pub def scoped_silent() -> nil
   time.timeout 1 do
     put "x"
-  # error: this call does not fit `@[T1] (T1, >std.BaseSink[T1]) -> nil`
+  # error: expected output `std.BaseSink["x"]`, found the output of `m.scoped_silent`
   #   --> m.dol:LL:LL
   #    |
   # LL |     put "x"
@@ -19,7 +19,12 @@ pub def scoped_silent() -> nil
 # script's input and output
 pub def loads_silent code @ Bin -> Value
   load.run $code
-# error: this call does not fit `(load.Bytecode | std.Bin, ?importer: (std.Str) -> Value, <strand.ScriptInput, >strand.ScriptOutput) -> Value`
+# error: expected output `strand.ScriptOutput`, found the output of `m.loads_silent`
+#   --> m.dol:LL:LL
+#    |
+# LL |   load.run $code
+#    |   ^^^^^^^^^^^^^^
+# error: expected input `strand.ScriptInput`, found the input of `m.loads_silent`
 #   --> m.dol:LL:LL
 #    |
 # LL |   load.run $code
@@ -29,7 +34,7 @@ pub def loads_silent code @ Bin -> Value
 pub def transaction_silent conn @ sqlite.Connection -> nil
   conn.transaction do |_tx|
     put "x"
-  # error: this call does not fit `@[T1] (T1, >std.BaseSink[T1]) -> nil`
+  # error: expected output `std.BaseSink["x"]`, found the output of `m.transaction_silent`
   #   --> m.dol:LL:LL
   #    |
   # LL |     put "x"
@@ -40,11 +45,8 @@ pub def transaction_silent conn @ sqlite.Connection -> nil
 # lacks
 pub def join_silent sep @ term.Text -> term.Text
   sep.join()
-# error: no overload of `join` accepts these arguments
+# error: expected input `std.Iter[Value]`, found the input of `m.join_silent`
 #   --> m.dol:LL:LL
 #    |
 # LL |   sep.join()
 #    |   ^^^^^^^^^^
-#    |
-#    = note: `(term.Text, std.BaseIterable[Value]) -> term.Text`: this call is missing an argument
-#    = note: `(term.Text, <std.Iter[Value]) -> term.Text`: this call does not fit `(term.Text, <std.Iter[Value]) -> term.Text`

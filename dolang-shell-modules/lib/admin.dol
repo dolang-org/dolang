@@ -101,10 +101,10 @@ do -> R
 do -> Session
 
 pub def session
-  func @ ((Session -> Value) | nil) = nil
-  :cd @ (Str | Path | nil) = nil
-  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
-do -> Value
+  func = nil
+  :cd = nil
+  :env = ({} @ BaseDict[Str | Sym, Str | :INHERIT: | nil])
+do
   let s = open $cd $env
   if (type func std.Nil) => return s
   try func(s)

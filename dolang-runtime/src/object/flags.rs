@@ -10,8 +10,8 @@
 //! output — all implemented once, generically, in [`Flags`].
 //!
 //! A representation can opt into an integer form ([`FlagLike::INT`]), which
-//! adds an `int` getter and construction from an `Int`, and into construction
-//! from related flags types ([`FlagLike::COERCE`]).
+//! adds an `int` getter and construction from an `Int` passed as `int:`, and
+//! into construction from related flags types ([`FlagLike::COERCE`]).
 
 use std::{
     cell::Cell,
@@ -98,7 +98,7 @@ pub trait FlagLike:
     const BITS: &'static [(&'static str, Self)];
 
     /// Whether the type has an integer representation. When set, the type
-    /// gets an `int` getter and its constructor accepts a single `Int`, both
+    /// gets an `int` getter and its constructor accepts an `Int` as `int:`, both
     /// through [`to_i128`](Self::to_i128)/[`from_i128`](Self::from_i128),
     /// which the type must then implement.
     const INT: bool = false;
@@ -430,14 +430,14 @@ fn is_supertype_of<'v, F: FlagLike>(
     })
 }
 
-/// Converts the single-argument form of a [`Flags`] constructor: a value of
-/// the same type, a symbol, an `Int` (when [`FlagLike::INT`]), a value of a
-/// related flags type (as [`FlagLike::COERCE`] allows), or an iterable of
-/// symbols.
+/// Converts a value to a [`Flags`] type's bits: a value of the same type, a
+/// symbol, an `Int` (when [`FlagLike::INT`] and `ints`), a value of a related
+/// flags type (as [`FlagLike::COERCE`] allows), or an iterable of symbols.
 async fn convert<'v, 's, F: FlagLike>(
     ty: Type<'v, Flags<F>>,
     strand: &mut Strand<'v, 's>,
     value: &Value<'v>,
+    ints: bool,
 ) -> Result<'v, 's, F> {
     if let Some(bits) = ty.cast_flags(value) {
         return Ok(bits);
@@ -449,6 +449,10 @@ async fn convert<'v, 's, F: FlagLike>(
     if F::INT
         && let Some(int) = value.as_int(strand)
     {
+        if !ints {
+            let message = "expected symbol; pass an integer form as `int:`";
+            return Err(Error::type_error(strand, message));
+        }
         return from_int(strand, int);
     }
     if let Some(source) =
@@ -514,12 +518,11 @@ impl<'v, F: FlagLike> Object<'v> for Flags<F> {
     type Type = ();
     type TypeAnnex = FlagTable<'v, F>;
 
-    /// Accepts either variadic `Sym` arguments (`MyFlags(:A:, :B:)`) or a
-    /// single argument converted as [`FlagsTypeExt::coerce`] does: a `Sym`,
-    /// an `Int` (when [`FlagLike::INT`]), a flags value of this or a related
-    /// type, or an iterable of symbols (`MyFlags(list)`). These are
-    /// unambiguous: a `Sym` is never a meaningful sequence to spread, and an
-    /// `Int` or flags value is never a symbol.
+    /// Accepts variadic `Sym` arguments (`MyFlags(:A:, :B:)`), a single
+    /// argument that is a `Sym`, a flags value of this or a related type, or
+    /// an iterable of symbols (`MyFlags(list)`), or the integer form as the
+    /// only argument, `int:` (when [`FlagLike::INT`]). A `Sym` is never a
+    /// meaningful sequence to spread, and a flags value is never a symbol.
     async fn new<'a, 's>(
         this: Type<'v, Self>,
         strand: &'a mut Strand<'v, 's>,
@@ -528,8 +531,18 @@ impl<'v, F: FlagLike> Object<'v> for Flags<F> {
     ) -> Result<'v, 's, ()> {
         let table = this.annex(strand.vm());
         let bits = if args.len() == 1 {
-            let slot = positional_arg(strand, args.next().unwrap())?;
-            convert(this, strand, &slot).await?
+            match args.next().unwrap() {
+                Arg::Key(key, slot) if F::INT && key.as_str(strand.vm()) == "int" => {
+                    let int = slot
+                        .as_int(strand)
+                        .ok_or_else(|| Error::type_error(strand, "expected integer"))?;
+                    from_int(strand, int)?
+                }
+                arg => {
+                    let slot = positional_arg(strand, arg)?;
+                    convert(this, strand, &slot, false).await?
+                }
+            }
         } else {
             let mut bits = F::ZERO;
             for arg in args {
@@ -762,9 +775,9 @@ pub trait FlagsTypeExt<'v, F: FlagLike> {
     /// an instance of this type.
     fn cast_flags(&self, value: &Value<'v>) -> Option<F>;
 
-    /// Converts `value` as [`Flags::new`]'s single-argument form does: an
-    /// instance of this type (its bits are copied out), a symbol, an `Int`
-    /// (when [`FlagLike::INT`]), a value of a related flags type (as
+    /// Converts `value` where a flags value is expected: an instance of this
+    /// type (its bits are copied out), a symbol, an `Int` (when
+    /// [`FlagLike::INT`]), a value of a related flags type (as
     /// [`FlagLike::COERCE`] allows), or an iterable of symbols. Returns a
     /// type error if `value` is none of these.
     fn coerce<'a, 's>(
@@ -789,6 +802,6 @@ impl<'v, F: FlagLike> FlagsTypeExt<'v, F> for Type<'v, Flags<F>> {
         strand: &'a mut Strand<'v, 's>,
         value: &Value<'v>,
     ) -> Result<'v, 's, F> {
-        convert(*self, strand, value).await
+        convert(*self, strand, value, true).await
     }
 }

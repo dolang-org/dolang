@@ -133,8 +133,8 @@ use super::{
         Verdicts, Widening,
     },
     r#type::{
-        Argument, BoundRef, Copies, Database, DeclId, DeclKind, Element, Function, Intrinsic, Kind,
-        Literal, MemberKey, Multiplicity, SchemaItem, Shared, SymbolId, Type, TypeId, UnitId,
+        Argument, Copies, Database, DeclId, Element, Function, Intrinsic, Kind, Literal, MemberKey,
+        Multiplicity, SchemaItem, Shared, SymbolId, Type, TypeId, UnitId,
     },
 };
 use crate::{Mode, RestKind, diag::Span, typeck::report::Report};
@@ -382,7 +382,9 @@ impl<'a, 'u> Tree<'a, 'u> {
     /// finished first
     fn finish(self) -> Vec<(Database, Results)> {
         let root = Database::fork(self.layer);
-        rayon::scope(|scope| self.run(scope, RunId::module(), root, FxHashMap::default()));
+        rayon::scope(|scope| {
+            self.run(scope, RunId::module(), root, FxHashMap::default(), false);
+        });
         let mut outputs: Vec<(Database, Results)> = self
             .outputs
             .into_iter()
@@ -408,18 +410,21 @@ impl<'a, 'u> Tree<'a, 'u> {
     }
 
     /// Analyze a run in `db` from what it `inherited`, spawning the runs detached
-    /// from it
+    /// from it. A run that is `varied`, being late below an overloaded def, is
+    /// checked under each overload instead: what it finds here is only its
+    /// facts.
     fn run<'s>(
         &'s self,
         scope: &rayon::Scope<'s>,
         id: RunId,
         db: Database,
         inherited: FxHashMap<VarId, TypeId>,
+        varied: bool,
     ) {
         let run = &self.runs[id.index()];
         for &child in &run.early {
             let (db, inherited) = self.fork(&db, &inherited, child);
-            scope.spawn(move |scope| self.run(scope, child, db, inherited));
+            scope.spawn(move |scope| self.run(scope, child, db, inherited, false));
         }
         // Its solvers share their probes' verdicts, which hold only for its
         // database and assumptions
@@ -436,7 +441,14 @@ impl<'a, 'u> Tree<'a, 'u> {
         flow.logging = self.logging;
         let overloads = overload::overloads(self.ir, self.tables, run);
         let kept = (!overloads.is_empty()).then(|| inherited.clone());
-        let (results, accumulators) = flow.analyze(inherited);
+        let (mut results, accumulators) = flow.analyze(inherited);
+        // An overloaded def's implementation's signature isn't its type, so its
+        // body is checked only under its overloads (see `overload::fold`)
+        let varied = varied || kept.is_some();
+        if varied {
+            results.problems.clear();
+            results.unresolved.clear();
+        }
         // Each overload's variant, and the late runs below it, which inherit
         // what it concluded; early runs depend on nothing it concludes
         if let Some(inherited) = kept {
@@ -449,7 +461,7 @@ impl<'a, 'u> Tree<'a, 'u> {
         }
         for &child in &run.late {
             let (db, inherited) = self.fork(&db, &accumulators, child);
-            scope.spawn(move |scope| self.run(scope, child, db, inherited));
+            scope.spawn(move |scope| self.run(scope, child, db, inherited, varied));
         }
         *self.outputs[id.index()].lock().expect("no run panicked") = Some((db, results));
     }
@@ -3050,41 +3062,7 @@ fn declared_function(db: &Database, tables: &Tables<'_>, decl: DeclId) -> Option
     if tables.sig_count(decl) > 1 && tables.decl(decl).node.primary_sig().is_none() {
         return None;
     }
-    declared_signature(db, tables, decl, tables.primary_sig(decl))
-}
-
-/// A declaration's signature `sig`'s type under its rigids, if it's a function
-/// type.
-///
-/// A `do` block's own binders stand for its omitted channels, which each use
-/// gives types rather than the block being generic over them, so they stay
-/// references to a group of their own: see [`instantiate_block`].
-fn declared_signature(
-    db: &Database,
-    tables: &Tables<'_>,
-    decl: DeclId,
-    sig: usize,
-) -> Option<Function> {
-    let id = tables.sig_decl((decl, sig)).unwrap_or(decl);
-    let mut ty = db.declaration(id).ty;
-    if let Type::Quantified { body, .. } = db.ty(ty) {
-        let mut rigids = tables.group_rigids(db, (decl, sig));
-        if db.declaration(id).source.kind == DeclKind::Closure {
-            let group = tables.group((decl, sig)).into_iter().flatten();
-            let own = group.enumerate().filter(|(_, binder)| binder.decl == decl);
-            for (slot, (index, _)) in own.enumerate() {
-                rigids[index] = db.intern(Type::Bound {
-                    reference: BoundRef::new(0, slot),
-                    kind: Kind::Type,
-                });
-            }
-        }
-        ty = db.substitute(*body, &rigids);
-    }
-    match db.ty(ty) {
-        Type::Function(function) => Some(function.clone()),
-        _ => None,
-    }
+    tables.declared_signature(db, decl, tables.primary_sig(decl))
 }
 
 /// A `do` block's declared type with `own`, a type for each channel it omits,

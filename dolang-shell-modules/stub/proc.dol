@@ -287,8 +287,8 @@ pub class PipeReceiver[T]: std.Iter[T]
     self
     # Block to run with the stream; the stream is closed when the block
     # returns.
-    func @ (Io -> Value) = ...
-  do -> Value
+    func = ...
+  do
     ...
 
   # Closes the receiver and stops its sender.
@@ -323,8 +323,8 @@ pub class PipeSender[T]: std.Sink[T]
     self
     # Block to run with the stream; the stream is closed when the block
     # returns.
-    func @ (Io -> Value) = ...
-  do -> Value
+    func = ...
+  do
     ...
 
   # Closes the sender, signaling end of input to its receiver.
@@ -559,7 +559,7 @@ pub class Program: Func
     *args @ Value
   do -> nil
 
-  pub def (call) self ...args @ Value -> nil
+  pub def (call) self ...args
     ...
 
 # How a process that is not a child of this one exited.
@@ -678,7 +678,7 @@ do -> Proc
   block @ (Proc -> R)
 do -> R
 
-pub def open target@Value ...block@Value -> Value
+pub def open target ...block
   ...
 
 # Runs a block with temporary process termination defaults.
@@ -842,7 +842,7 @@ pub @class Run: Func
     *args @ Value
   do -> nil
 
-  pub def (call) self ...args @ Value -> nil
+  pub def (call) self ...args
 
   # Creates a proxy for a program.
   pub def (index)

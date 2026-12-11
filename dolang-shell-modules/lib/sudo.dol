@@ -162,15 +162,13 @@ do -> nil
 do -> nil
 
 pub def run
-  cmd @ (Str | Path)
-  :user @ Str = nil
-  :cd @ (Str | Path) = nil
-  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
-  *args @ Value
-  **launch @ Value
-  <Iter[Value]
-  >Sink[Str]
-do -> nil
+  cmd
+  :user = nil
+  :cd = nil
+  :env = ({} @ BaseDict[Str | Sym, Str | :INHERIT: | nil])
+  *args
+  **launch
+do
   # Launch keys pass through to whichever `proc.run` overload they select.
   # The body is checked under each overload above, and the strand input and
   # output each go unused under some, so the forwarding call claims neither.
@@ -272,11 +270,11 @@ do -> R
 do -> Session
 
 pub def session
-  func @ ((Session -> Value) | nil) = nil
-  :user @ (Str | nil) = nil
-  :cd @ (Str | Path | nil) = nil
-  :env @ BaseDict[Str | Sym, Value] = {}
-do -> Value
+  func = nil
+  :user = nil
+  :cd = nil
+  :env = ({} @ BaseDict[Str | Sym, Value])
+do
   let s = open $user $cd $env
   if (type func std.Nil) => return s
   try func(s)

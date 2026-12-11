@@ -213,9 +213,12 @@ fn complete(tables: &Tables<'_>, decl: DeclId, sig: usize) -> Sig {
 }
 
 /// Diagnose the parameters a strict unit's def or method signature leaves
-/// unannotated. A method's receiver is typed by its class, and so is exempt.
+/// unannotated. A method's receiver is typed by its class, and so is exempt, and
+/// so is an implementation with overloads, which are its type.
 fn missing_params(tables: &Tables<'_>, decl: DeclId, sig: usize, diags: &mut Vec<UnitDiag>) {
-    if !settings(tables, decl).require_annotations() {
+    if !settings(tables, decl).require_annotations()
+        || tables.decl(decl).node.overloaded_impl() == Some(sig)
+    {
         return;
     }
     let unit = tables.decl(decl).unit;

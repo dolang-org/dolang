@@ -82,6 +82,8 @@ and a field's type, with names linked to their documentation:
 - Name a type from another module with a type-only import item (`- @Iter`) when
   the module is otherwise unused.
 - Leave out an annotation on a parameter that accepts anything.
+- Annotate an overloaded function's `@def` overloads, not its implementation,
+  whose annotations have no effect but for a method's receiver.
 
 ### Declarations in Stubs
 

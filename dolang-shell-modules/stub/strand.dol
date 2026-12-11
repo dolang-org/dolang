@@ -61,7 +61,7 @@ pub class Key[T]
   pub def (init)
     self
     # Value returned until this key is set in the current strand.
-    value @ (T | nil) = ...
+    value = ...
   do
     ...
 
@@ -398,7 +398,7 @@ do -> Tuple[Sender[T], Receiver[T]]
 # Collects the strand-local input into a sink, returning the sink.
 @def collect[I, S @ BaseSinkable[I]] target@S <BaseIter[I] -> S
 
-pub def collect ...args @ Value -> Value
+pub def collect ...args
   ...
 
 # Transforms each value of the strand-local input and writes the result to the
@@ -482,7 +482,7 @@ do -> nil
   :output @ BaseSinkable[O]
 do -> nil
 
-pub def map count@Int func@Value ...options@Value -> nil
+pub def map count func ...options
   ...
 
 # Reads the next value of the strand-local input.
@@ -500,7 +500,7 @@ pub def map count@Int func@Value ...options@Value -> nil
 # calling `else` if the input is exhausted.
 @def next[I, E] :else @ (() -> E) <BaseIter[I] -> (I | E)
 
-pub def next ...args @ Value -> Value
+pub def next ...args
   ...
 
 # Returns the strand-local output.
@@ -548,7 +548,7 @@ do -> R
   *stages @ PipeStages[Iter[T], Sink[U], R]
 do -> R
 
-pub def pipeline ...args @ Value -> Value
+pub def pipeline ...args
   ...
 
 # Runs a function over the items of an iterable with a fixed number of scoped
@@ -574,7 +574,7 @@ do -> nil
   < BaseIter[T]
 do -> nil
 
-pub def pool count@Int ...args@Value -> nil
+pub def pool count ...args
   ...
 
 # Writes a value to the strand-local output.
@@ -631,7 +631,7 @@ do -> R
   block @ (() -> R)
 do -> R
 
-pub def redirect ...args @ Value -> Value
+pub def redirect ...args
   ...
 
 # Calls a function with the strand-local input and output set to the given
@@ -678,7 +678,7 @@ do -> R
 # Calls a function, returning its result.
 @def with_io[R] block @ (() -> R) -> R
 
-pub def with_io ...args @ Value -> Value
+pub def with_io ...args
   ...
 
 # Runs a function in a background strand.

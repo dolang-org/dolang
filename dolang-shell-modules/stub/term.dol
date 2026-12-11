@@ -375,8 +375,8 @@ pub class Style: Func
   pub def (call)
     self
     # Values converted to display strings.
-    ...args @ {*, ...StyleOptions}
-  do -> (Text | Style)
+    ...args
+  do
     ...
 
 # Validated terminal presentation.
@@ -548,7 +548,7 @@ pub class Text
   @def join self <Iter[Value] -> Text
 
   # Concatenates values with this text between them.
-  pub def join self ...args @ Value -> Value
+  pub def join self ...args
     ...
 
   # Returns the visible terminal-cell width of the text.

@@ -147,15 +147,15 @@ pub class AccessMask: WindowsAccessMask
   # does not name.
   #
   # ```
-  # let value = AccessMask 0x20019
+  # let value = AccessMask int: 0x20019
   # ```
-  @def (call) cls value@Int -> AccessMask
+  @def (call) cls :int@Int -> AccessMask
 
   #[class]
-  pub def (call) cls ...flags @ (AccessRight | BaseIterable[AccessRight] | Int | WindowsAccessMask) -> AccessMask
+  pub def (call) cls :int = ... *flags
     ...
 
-  pub def (init) self ...flags @ (AccessRight | BaseIterable[AccessRight] | Int | WindowsAccessMask)
+  pub def (init) self :int@Int = ... *flags @ (AccessRight | BaseIterable[AccessRight] | WindowsAccessMask)
     ...
 
   # Tests whether all flags named by `flag` are set.
@@ -217,7 +217,7 @@ pub class Key
     func @ (Key -> R)
   do -> R
 
-  pub def create self subpath@Str ...options@Value -> Value
+  pub def create self subpath ...options
     ...
 
   # Deletes a subkey.
@@ -394,7 +394,7 @@ pub class Key
     func @ (Key -> R)
   do -> R
 
-  pub def open self subpath@Str ...options@Value -> Value
+  pub def open self subpath ...options
     ...
 
   # Reads a registry link without following it.
@@ -648,5 +648,5 @@ do -> Key
   func @ (Key -> R)
 do -> R
 
-pub def open root@RegistryRoot ...options@Value -> Value
+pub def open root ...options
   ...

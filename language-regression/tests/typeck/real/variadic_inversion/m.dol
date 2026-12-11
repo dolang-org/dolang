@@ -57,9 +57,9 @@ do -> Int
   **axes @ ...Iterable[A | Marked[A]]
 do -> ((...S) -> nil)
 pub def axes
-  _func @ Value = nil
-  **_axes @ Value
-do -> Value
+  _func = nil
+  **_axes
+do
   ...
 
 def takes_both :kind@Str :n@Int

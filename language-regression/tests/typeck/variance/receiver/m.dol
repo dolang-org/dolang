@@ -9,7 +9,7 @@ pub class Box[T]
     self.#item
 
   @def narrow _self @ Box[Int] -> Int
-  pub def narrow _self -> Int
+  pub def narrow _self
     0
 
   #[class]

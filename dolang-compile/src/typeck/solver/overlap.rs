@@ -86,6 +86,28 @@ pub(super) struct Lanes {
 }
 
 impl Lanes {
+    /// A flattened schema's lanes. `tail` and `misplaced` say where a case
+    /// includes its family, if it does.
+    fn new(shape: Shape, tail: bool, misplaced: bool) -> Self {
+        let mut positional = Vec::new();
+        let mut closed = true;
+        for slot in &shape.positional {
+            match *slot {
+                Slot::Atom(atom) => positional.push(atom),
+                Slot::Opaque(index) => closed &= !shape.opaque[index].positional(),
+            }
+        }
+        let keyed = !shape.opaque.iter().any(|opaque| opaque.keyed());
+        Self {
+            shape,
+            positional,
+            closed,
+            keyed,
+            tail,
+            misplaced,
+        }
+    }
+
     /// The least and most positional items its own items take
     fn counts(&self) -> (usize, Option<usize>) {
         let ranges = self.positional.iter().map(|atom| range(atom.multiplicity));
@@ -167,12 +189,12 @@ impl Solver<'_> {
                 };
                 let (mut of_a, mut of_b) = (Vec::new(), Vec::new());
                 let separated = if inductive {
-                    !self.followed(&lanes, &live, (i, j), &mut of_a, &mut of_b)
+                    !self.followed(&lanes, &live, false, (i, j), &mut of_a, &mut of_b)
                 } else {
                     let mut separated =
                         self.counted(a, b) | self.positioned(a, b, &mut of_a, &mut of_b);
-                    separated |= self.keyed_apart(a, b, &mut of_a, &mut of_b);
-                    separated | self.keyed_apart(b, a, &mut of_b, &mut of_a)
+                    separated |= self.keyed_apart(a, b, false, &mut of_a, &mut of_b);
+                    separated | self.keyed_apart(b, a, false, &mut of_b, &mut of_a)
                 };
                 if separated {
                     found.discriminants[i].extend(of_a);
@@ -377,23 +399,55 @@ impl Solver<'_> {
             }
             None => self.include(body, Multiplicity::Required, 0, None, &mut shape, 0)?,
         }
-        let mut positional = Vec::new();
-        let mut closed = true;
-        for slot in &shape.positional {
-            match *slot {
-                Slot::Atom(atom) => positional.push(atom),
-                Slot::Opaque(index) => closed &= !shape.opaque[index].positional(),
+        Ok(Lanes::new(shape, written.is_some(), misplaced))
+    }
+
+    /// Each two of an overloaded function's overloads that nothing separates,
+    /// the earlier first, given each overload's parameters as a closed schema.
+    /// Overloads are apart as a family's cases are, by a key or by their
+    /// positional items, which are followed together as an inductive family's
+    /// are: that tells a trailing item after a repeated one apart too. A binder
+    /// separates by its bounds, as its rigid in `params` has them. A parameter
+    /// of the dynamic type says nothing of what it takes, so it is taken to be
+    /// apart from any other: what left it dynamic is reported where it is.
+    pub(crate) fn overload_overlaps(&self, params: &[TypeId]) -> Vec<(usize, usize, Option<Hint>)> {
+        let lanes: Vec<Option<Lanes>> = params
+            .iter()
+            .map(|&params| {
+                let mut shape = Shape::default();
+                let required = Multiplicity::Required;
+                self.include(self.closed(params), required, 0, None, &mut shape, 0)
+                    .ok()?;
+                Some(Lanes::new(shape, false, false))
+            })
+            .collect();
+        let live = vec![true; lanes.len()];
+        let mut overlapping = Vec::new();
+        for j in 0..lanes.len() {
+            for i in 0..j {
+                let (Some(a), Some(b)) = (&lanes[i], &lanes[j]) else {
+                    overlapping.push((i, j, None));
+                    continue;
+                };
+                let (mut of_a, mut of_b) = (Vec::new(), Vec::new());
+                let separated = !self.followed(&lanes, &live, true, (i, j), &mut of_a, &mut of_b)
+                    || self.keyed_apart(a, b, true, &mut of_a, &mut of_b)
+                    || self.keyed_apart(b, a, true, &mut of_b, &mut of_a);
+                if !separated {
+                    let hint = self
+                        .optional(a, b)
+                        .map(|key| (key, i, j))
+                        .or_else(|| self.optional(b, a).map(|key| (key, j, i)))
+                        .map(|(key, requires, allows)| Hint {
+                            key,
+                            requires,
+                            allows,
+                        });
+                    overlapping.push((i, j, hint));
+                }
             }
         }
-        let keyed = !shape.opaque.iter().any(|opaque| opaque.keyed());
-        Ok(Lanes {
-            shape,
-            positional,
-            closed,
-            keyed,
-            tail: written.is_some(),
-            misplaced,
-        })
+        overlapping
     }
 
     /// Whether some sequence of positional items fits both of two cases of an
@@ -407,6 +461,7 @@ impl Solver<'_> {
         &self,
         lanes: &[Option<Lanes>],
         live: &[bool],
+        dynamic: bool,
         (i, j): (usize, usize),
         of_a: &mut Vec<TypeId>,
         of_b: &mut Vec<TypeId>,
@@ -456,7 +511,7 @@ impl Solver<'_> {
                 continue;
             }
             if let (Slot::Atom(x), Slot::Atom(y)) = (x, y)
-                && self.apart(x.ty, y.ty)
+                && self.apart(x.ty, y.ty, dynamic)
             {
                 if a.2 {
                     of_a.extend(written(x.ty));
@@ -493,12 +548,25 @@ impl Solver<'_> {
             .then_some(None)
     }
 
-    /// Whether two item types share no value
-    fn apart(&self, a: Term, b: Term) -> bool {
-        match (self.reify(a), self.reify(b)) {
-            (Ok(a), Ok(b)) => self.disjoint_types(a, b),
-            _ => false,
+    /// Whether two item types share no value. A rigid's values are its bounds',
+    /// so it shares none with a type that one of its bounds shares none with.
+    /// With `dynamic`, the dynamic type is apart from any type.
+    fn apart(&self, a: Term, b: Term, dynamic: bool) -> bool {
+        let (Ok(a), Ok(b)) = (self.reify(a), self.reify(b)) else {
+            return false;
+        };
+        if dynamic && [a, b].contains(&self.db.unknown()) {
+            return true;
         }
+        let bounds = |ty: TypeId| match self.db.ty(ty) {
+            Type::Rigid { .. } if matches!(self.rigid(ty), Ok(Some(_))) => {
+                let bounds = self.rigid_bounds(ty);
+                bounds.into_iter().map(|(bound, _)| bound).collect()
+            }
+            _ => vec![ty],
+        };
+        let (of_a, of_b) = (bounds(a), bounds(b));
+        (of_a.iter()).any(|&a| of_b.iter().any(|&b| self.disjoint_types(a, b)))
     }
 
     /// Whether no count of positional items fits both cases
@@ -526,7 +594,7 @@ impl Solver<'_> {
         };
         let mut separated = false;
         for (x, y) in leading(a).into_iter().zip(leading(b)) {
-            if self.apart(x.ty, y.ty) {
+            if self.apart(x.ty, y.ty, false) {
                 separated = true;
                 of_a.extend(written(x.ty));
                 of_b.extend(written(y.ty));
@@ -579,6 +647,7 @@ impl Solver<'_> {
         &self,
         a: &Lanes,
         b: &Lanes,
+        dynamic: bool,
         of_a: &mut Vec<TypeId>,
         of_b: &mut Vec<TypeId>,
     ) -> bool {
@@ -590,7 +659,10 @@ impl Solver<'_> {
             let Some(landing) = self.landing(b, x.key) else {
                 continue;
             };
-            if landing.iter().all(|y| self.apart(x.value, y.value)) {
+            if landing
+                .iter()
+                .all(|y| self.apart(x.value, y.value, dynamic))
+            {
                 separated = true;
                 // A key that `b` doesn't take separates by its presence alone
                 if !landing.is_empty() {

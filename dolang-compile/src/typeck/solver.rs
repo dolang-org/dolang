@@ -485,8 +485,6 @@ pub(crate) enum Step {
     /// An overloaded function's signature by its index among its overloads,
     /// chosen by trials
     Overload(usize),
-    /// An overloaded function related as its implementation
-    Implementation,
     /// A metatype related as the `Type[C]` it reaches
     Metatype,
     /// A restriction that can't be evaluated reduced to its schema, which it
@@ -542,7 +540,6 @@ impl Step {
                 | Step::Skolemization
                 | Step::Callable(_)
                 | Step::Overload(_)
-                | Step::Implementation
                 | Step::Restricted
                 | Step::Repeated
                 | Step::Case(_)
@@ -2843,12 +2840,8 @@ impl<'db> Solver<'db> {
                 }
                 Ok(())
             }
-            Type::Overloaded {
-                ref overloads,
-                implementation,
-                ..
-            } => {
-                for &ty in overloads.iter().chain(implementation.iter()) {
+            Type::Overloaded { ref overloads, .. } => {
+                for &ty in overloads.iter() {
                     walk(ty, variance, 0)?;
                 }
                 Ok(())
@@ -4414,7 +4407,6 @@ impl<'db> Solver<'db> {
                                 .iter()
                                 .map(|&id| signature(id))
                                 .collect(),
-                            implementation: self.db.implementation(id).map(signature),
                             function: Some(id),
                         });
                         return Ok(Head::Structural(TypeView {

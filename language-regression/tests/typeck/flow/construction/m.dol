@@ -17,7 +17,7 @@ pub class Box[T]
 
   @def (init)[U] self @ Box[U] items @ Array[U]
 
-  def (init) _self _source @ Value
+  def (init) _self _source
     nil
 
 pub class Many[*Ts]
@@ -25,7 +25,7 @@ pub class Many[*Ts]
 
   @def (init)[U] self @ Many[*U] items @ Array[U]
 
-  def (init) _self _items @ Value
+  def (init) _self _items
     nil
 
 pub class Labeled: Box[Str]

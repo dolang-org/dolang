@@ -264,7 +264,7 @@ pub def optional_output flag@Bool
 # Stages whose callee is overloaded by what it writes
 @def emit <Iter[Value] >Sink[Str]
 @def emit chunk@Bool <Iter[Value] >Sink[Bin]
-def emit _chunk@Bool = false
+def emit _chunk = false
   nil
 
 pub def overloaded_tails a@Bool b@Bool <Iter[Value] >Sink[Str]

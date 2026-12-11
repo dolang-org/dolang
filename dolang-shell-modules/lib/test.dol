@@ -800,10 +800,10 @@ do -> (TestFn[{}] -> TestFn[{}])
 do -> TestFn[{}]
 
 pub def test
-  :name @ Str = nil
-  :tags @ Iterable[Value] = []
-  func @ TestFn[{}] = nil
-do -> Value
+  :name = nil
+  :tags = ([] @ Iterable[Value])
+  func = nil
+do
   let tag_values = check_tags "test tags" $tags
   if type(func, std.Nil)
     return do |func @ TestFn[{}] <Value >Value| register $name $tag_values $func
@@ -859,9 +859,9 @@ do -> (@[S @ {*(Sym): Value}] TestFn[{...A, ...S}] -> TestFn[S])
 do -> TestFn[S]
 
 pub def parametrize
-  func @ TestFn[{*(Sym): Value}] = nil
-  **axes @ Iterable[Value]
-do -> Value
+  func = nil
+  **axes
+do
   let normalized @ Array[(Sym, Array[Tagged[Value]])] = []
   # An overload's axes are a mapped pack, which the checker can't iterate
   for name values = (axes !@ Pack[**Iterable[Value]])

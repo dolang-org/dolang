@@ -32,7 +32,7 @@ do -> R
   :output @ Sinkable[U]
   *stages @ Stages[BaseIter[T], BaseSink[U], R]
 do -> R
-pub def pipe ...args @ Value -> Value
+pub def pipe ...args
   (args !@ std.Unknown)
 
 def strs <Iter[Str] -> Int
@@ -73,14 +73,11 @@ pub def optional_misfit flag@Bool
     #    = note: `std.Int` doesn't accept `std.Str`
     if flag
       - do collect()
-  # error: no overload of `strand.collect` accepts these arguments
+  # error: expected input `std.BaseIter[Value]`, found `Value`
   #   --> m.dol:LL:LL
   #    |
   # LL |       - do collect()
   #    |            ^^^^^^^^^
-  #    |
-  #    = note: `@[I] (<std.BaseIter[I]) -> std.Array[I]`: this call does not fit `@[I] (<std.BaseIter[I]) -> std.Array[I]`
-  #    = note: `@[I, S @ std.BaseSinkable[I]] (S, <std.BaseIter[I]) -> S`: this call does not fit `@[I, S @ std.BaseSinkable[I]] (S, <std.BaseIter[I]) -> S`; this call is missing an argument
   nil
 
 # The last stage writes the output of the block the call is in, which that

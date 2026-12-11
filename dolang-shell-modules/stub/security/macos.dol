@@ -54,7 +54,7 @@ pub class Mask: Iterable[MaskBit] @Spread[MaskBit]
   @def (call) cls flags@BaseIterable[MaskBit] -> Mask
 
   #[class]
-  pub def (call) cls ...flags @ (MaskBit | BaseIterable[MaskBit]) -> Mask
+  pub def (call) cls ...flags
     ...
 
   pub def (init) self ...flags @ (MaskBit | BaseIterable[MaskBit])
@@ -114,7 +114,7 @@ pub class Flags: Iterable[FlagBit] @Spread[FlagBit]
   @def (call) cls flags@BaseIterable[FlagBit] -> Flags
 
   #[class]
-  pub def (call) cls ...flags @ (FlagBit | BaseIterable[FlagBit]) -> Flags
+  pub def (call) cls ...flags
     ...
 
   pub def (init) self ...flags @ (FlagBit | BaseIterable[FlagBit])

@@ -1,30 +1,92 @@
-# An overloaded function's body is checked against its implementation's
-# signature, as one with a single signature is
+# An overloaded function's overloads are its type. Its body is checked under
+# each of them only, and its implementation's annotations have no effect, but
+# for a method's receiver.
 
 @def double x@Int -> Int
 @def double x@Str -> Str
-pub def double x @ (Int | Str) -> (Int | Str)
-  let y = x
-  #   ^: flow std.Int | std.Str
+pub def double x
   let _ @ Bool = x
-  # error: `std.Int | std.Str` does not fit the annotation `std.Bool`
+  # error: `std.Int` does not fit the annotation `std.Bool`
   #   --> m.dol:LL:LL
   #    |
+  # LL | @def double x@Int -> Int
+  #    |      ------ checked under this overload
+  # ...
   # LL |   let _ @ Bool = x
   #    |                  ^
-  y
+  # error: `std.Str` does not fit the annotation `std.Bool`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | @def double x@Str -> Str
+  #    |      ------ checked under this overload
+  # LL | pub def double x
+  # LL |   let _ @ Bool = x
+  #    |                  ^
+  x
 
-@def first[T] xs@Array[T] -> T
-@def first[T] xs@Tuple[T, *T] -> T
-pub def first[T] xs @ (Array[T] | Tuple[T, *T]) -> T
-  let y = xs
-  #   ^: flow (m.first.#0, *m.first.#0) | std.Array[m.first.#0]
-  y[0]
+# Narrower than its overloads, which no call reaches
+@def narrow x@Int -> Int
+@def narrow x@Str -> Str
+pub def narrow x @ Int -> (Int | Str)
+  # warning: an overloaded function's implementation ignores this annotation
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub def narrow x @ Int -> (Int | Str)
+  #    |                    ^^^
+  #    |
+  #    = help: its overloads are its type, and its body is checked under each of them; remove the annotation
+  # warning: an overloaded function's implementation ignores this annotation
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub def narrow x @ Int -> (Int | Str)
+  #    |                           ^^^^^^^^^^^
+  #    |
+  #    = help: its overloads are its type, and its body is checked under each of them; remove the annotation
+  x
+
+# What every overload finds is reported once
+@def once x@Int -> Int
+@def once x@Str -> Str
+pub def once x
+  let _ @ Int = "s"
+  # error: `"s"` does not fit the annotation `std.Int`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ Int = "s"
+  #    |                 ^^^
+  x
 
 pub class Picker
   @def pick self x@Int -> Int
   @def pick self x@Str -> Str
   pub def pick _self x @ (Int | Str) -> (Int | Str)
-    let y = x
-    #   ^: flow std.Int | std.Str
-    y
+    # warning: an overloaded function's implementation ignores this annotation
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   pub def pick _self x @ (Int | Str) -> (Int | Str)
+    #    |                          ^^^^^^^^^^^
+    #    |
+    #    = help: its overloads are its type, and its body is checked under each of them; remove the annotation
+    # warning: an overloaded function's implementation ignores this annotation
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   pub def pick _self x @ (Int | Str) -> (Int | Str)
+    #    |                                         ^^^^^^^^^^^
+    #    |
+    #    = help: its overloads are its type, and its body is checked under each of them; remove the annotation
+    x
+
+  # A receiver's annotation still bounds its overloads' receivers
+  @def same self x@Int -> Int
+  @def same self x@Str -> Str
+  pub def same _self @ Picker x
+    x
+
+# An overloaded value is a `Func` where no function type is expected
+let _ @ Func = double
+let _ @ Int = double
+# error: `m.double` does not fit the annotation `std.Int`
+#   --> m.dol:LL:LL
+#    |
+# LL | let _ @ Int = double
+#    |               ^^^^^^

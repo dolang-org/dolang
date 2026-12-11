@@ -990,11 +990,10 @@ pub class Runtime
 
   pub def cli
     self
-    :stdin @ (Path | Str | BaseIterable[Value]) = nil
-    :stdout @ (Path | Str | BaseSinkable[Str]) = nil
-    :stderr @ (Path | Str | BaseSinkable[Str] | :STDOUT:) = nil
-    *args @ Value
-    >Sink[Str]
+    :stdin = nil
+    :stdout = nil
+    :stderr = nil
+    *args
   do
     let program = self.#program
     let input = if (stdin == nil)

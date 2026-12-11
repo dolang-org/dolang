@@ -268,16 +268,15 @@ impl Flow<'_, '_> {
     }
 
     /// The value of an exported def or class whose decorators settled, if they
-    /// have: what they gave, or for an overloaded def, its overloads with what
-    /// they gave as its implementation, which must be a function
+    /// have: what they gave, or for an overloaded def, its overloads, which
+    /// describe what they gave
     pub(super) fn settled_decl(&self, decl: DeclId) -> Option<TypeId> {
         Some(match self.db.settled(decl)? {
             SettledMember::Declared(ty) => ty,
-            SettledMember::Method(implementation) => self.db.intern(Type::Overloaded {
+            SettledMember::Method(_) => self.db.intern(Type::Overloaded {
                 overloads: (self.db.overloads(decl).iter())
                     .map(|&overload| self.db.declaration(overload).ty)
                     .collect(),
-                implementation: Some(implementation),
                 function: Some(decl),
             }),
             SettledMember::Value(_) => self.db.unknown(),

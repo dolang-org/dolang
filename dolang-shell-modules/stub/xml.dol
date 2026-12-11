@@ -214,7 +214,7 @@ pub class Element: @Index[{*(Str | (Str, Str)): Str, *Node}] @Assign[Str | (Str,
   # Negative integer indexes count from the end.
   @def (index)[K] self key@K -> IndexItem[{*(Str | (Str, Str)): Str, *Node}, K]
   @def (index) self range@Range[Int] -> Array[Node]
-  pub def (index)[K] self key@K -> IndexItem[{*(Str | (Str, Str)): Str, *Node}, K]
+  pub def (index) self key
     ...
 
   # Sets an attribute by string or namespace/name tuple, adding it if missing.

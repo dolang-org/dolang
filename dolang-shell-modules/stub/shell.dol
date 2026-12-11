@@ -289,7 +289,7 @@ do
   func @ (() -> R)
 do -> R
 
-pub def cd ...args @ Value -> Value
+pub def cd ...args
   ...
 
 # Captures the output of a block as a string.
@@ -445,7 +445,7 @@ pub @class Args: Seq[Str]
   @def (index) self range@Range[Int] -> Array[Str]
 
   # Returns the argument at an index, or the arguments in a range.
-  pub def (index)[K] self key@K -> std.IndexItem[{*Str}, K]
+  pub def (index) self key
 
 
 # The command-line arguments of the current invocation.
@@ -502,7 +502,7 @@ pub @class Env: MutMap[Str, Str] Func
 
   # Calls a block with variables overridden in place, restoring them when it
   # returns.
-  pub def (call)[R] self *args@Value ...vars@Value -> R
+  pub def (call) self *args ...vars
 
   # Yields the names of the variables that are set.
   pub def keys self -> Iter[Str]

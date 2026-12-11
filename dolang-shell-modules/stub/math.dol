@@ -61,7 +61,7 @@ pub def log10 x @ (Int | Float) -> Float
 
 @def pow base@Int exponent@Int -> (Int | Float)
 @def pow base@Float exponent@(Int | Float) -> Float
-@def pow base@(Int | Float) exponent@Float -> Float
+@def pow base@Int exponent@Float -> Float
 
 # Raises `base` to `exponent`.
 #
@@ -75,10 +75,10 @@ pub def log10 x @ (Int | Float) -> Float
 # `OverflowError` if an integer result does not fit in `Int`.
 pub def pow
   # Base value.
-  base @ (Int | Float)
+  base
   # Exponent value.
-  exponent @ (Int | Float)
-do -> (Int | Float)
+  exponent
+do
   ...
 
 # Computes the sine of an angle in radians.

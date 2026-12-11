@@ -54,7 +54,7 @@ pub def replaced()
 pub def bound_first()
   let block = do
     put 1
-  # error: this call does not fit `@[T1] (T1, >std.BaseSink[T1]) -> nil`
+  # error: expected output `std.BaseSink[1]`, found `Value`
   #   --> m.dol:LL:LL
   #    |
   # LL |     put 1

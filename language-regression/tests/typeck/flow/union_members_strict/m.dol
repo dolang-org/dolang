@@ -176,7 +176,7 @@ pub class Holder
 
 @def pick x@Int -> Int
 @def pick x@Str -> Str
-def pick x @ (Int | Str) -> (Int | Str)
+def pick x
   x
 
 def bounded[T @ Str] x@T -> T

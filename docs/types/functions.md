@@ -148,9 +148,14 @@ for calls whose arguments match it.
 
 @def double x @ Float -> Float
 
-pub def double x @ (Float | Int) -> (Float | Int)
+pub def double x
   (x + x)
 ```
+
+The overloads are the function's type. Its implementation's signature isn't,
+so annotating its parameters, return type or channels has no effect and is
+warned of. A strict unit doesn't require them. A method's receiver is the
+exception, as described below.
 
 An overload doesn't take `pub`; it's exported if its implementation is. A
 method, including a special method such as `(init)`, takes overloads in its
@@ -223,6 +228,21 @@ At a call, the checker uses an overload if exactly one is compatible with the
 arguments; the implementation is not considered. Failure to select an overload
 is an error.
 
+No call may fit two overloads of one function. Each two must differ in what a
+call passes: a key one requires and the other can't take, the number of
+positional arguments, or a parameter whose types share no value. Overloads that
+don't are an error at the later one.
+
+```
+@def size x @ Int -> Int
+
+@def size x @ (Int | Str) -> Str   # error: an `Int` fits both
+```
+
+A return type or an input or output type tells no overloads apart, and neither
+does a type argument: an empty array is both an `Array[Int]` and an
+`Array[Str]`. A parameter without an annotation is apart from any other.
+
 A method that overrides another or meets a protocol's member is compared by the
 signatures it's called with in the same way: each of the required method's
 overloads, or its signature if it has none, must be met by one of the method's
@@ -232,19 +252,22 @@ several overloads meet together, such as `(Int | Str) -> (Int | Str)` by
 
 Overloads do not dispatch at runtime or have any runtime effect; every call
 runs the same implementation. The checker checks the implementation's body
-under its own signature, then again under each overload, with the parameters
-bound as a call of that overload binds them:
+under each overload, with the parameters bound as a call of that overload binds
+them:
 
 - A parameter that every call of the overload passes has the overload's type,
   and its default isn't used.
 - A parameter that no call of the overload passes has only its default's type.
+  Cast a default whose type nothing else determines, as in
+  `:env = ({} @ Dict[Str, Str])`.
 - The body's result must fit the overload's return type, and its input and
   output are the overload's.
 
-What only an overload's check finds is reported pointing at the overload.
-An overload that admits a call the implementation's parameters can't take, by
-omitting a required parameter or passing one it doesn't have, is an error.
-Functions nested in the body are checked under each overload too.
+A problem every overload's check finds is reported once. One that only some find
+is reported pointing at those overloads. An overload that admits a call the
+implementation's parameters can't take, by omitting a required parameter or
+passing one it doesn't have, is an error. Functions nested in the body are
+checked under each overload too.
 
 Under an overload, a branch that narrowing shows no call of it reaches isn't
 checked. Only a type test narrows away a class (see
@@ -254,7 +277,7 @@ an absent parameter's `nil` default with `type(x, std.Nil)`, not `x == nil`:
 ```
 @def twice -> ((Int) -> Int)
 @def twice x @ Int -> Int
-pub def twice x @ Int = nil -> Value
+pub def twice x = nil
   if type(x, std.Nil)
     return do |y @ Int| -> Int (y * 2)
   (x * 2)

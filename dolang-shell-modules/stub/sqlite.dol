@@ -305,11 +305,11 @@ pub class Connection
     func @ (Statement[S] -> R)
   do -> R
 
-  pub def prepare[S @ {*SqlValue, *(Sym): SqlValue}]
+  pub def prepare
     self
-    sql @ Fmt[SqlValue, S]
-    ...options @ Value
-  do -> Value
+    sql
+    ...options
+  do
     ...
 
   # Runs `func` inside a database transaction.
@@ -684,5 +684,5 @@ do -> Connection
   func @ (Connection -> R)
 do -> R
 
-pub def open path@(Str | Path) ...options@Value -> Value
+pub def open path ...options
   ...

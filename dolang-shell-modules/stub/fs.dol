@@ -386,7 +386,7 @@ pub class BaseFile: Io
     :shared @ Bool = ...
   do -> FileLock
 
-  pub def lock self ...options @ Value -> Value
+  pub def lock self ...options
     ...
 
   # Attempts to acquire a byte-range lock without waiting.
@@ -444,7 +444,7 @@ pub class BaseFile: Io
     :shared @ Bool = ...
   do -> (FileLock | nil)
 
-  pub def try_lock self ...options @ Value -> Value
+  pub def try_lock self ...options
     ...
 
   # Reads bytes from the file.
@@ -1537,7 +1537,7 @@ pub class Path
     **options @ {...OpenMode, ...OpenOptions}
   do -> R
 
-  pub def open self ...options @ Value -> Value
+  pub def open self ...options
     ...
 
   # The method form of [`fs.read`](fs.read).
@@ -1649,7 +1649,7 @@ pub class Path
   do -> R
 
   # The method form of [`fs.entries`](fs.entries).
-  pub def entries self ...options@Value -> Value
+  pub def entries self ...options
     ...
 
   # The method form of [`fs.glob`](fs.glob), searching within this
@@ -1711,7 +1711,7 @@ pub class Path
   #
   # Matches contain this path as a prefix. This path is always followed,
   # even when it is a link.
-  pub def glob self ...args@Value -> Value
+  pub def glob self ...args
     ...
 
   # The method form of [`fs.create_dir`](fs.create_dir).
@@ -2124,7 +2124,7 @@ do -> R
 # [`RawFile`](fs.RawFile) with `buffer: false`. The default mode is `"r"`.
 #
 # With a block, passes it the file and closes the file when the block exits.
-pub def open path@(Str | Path) ...options@Value -> Value
+pub def open path ...options
   ...
 
 # Reads the entire contents of a file in one call.
@@ -2812,7 +2812,7 @@ do -> R
 # let core = entries /var/spool/big do |iter|
 #   iter.find(do |entry| entry.name.starts_with "core.")
 # ```
-pub def entries path@(Str | Path) ...options@Value -> Value
+pub def entries path ...options
   ...
 
 # Returns the paths matching glob patterns.
@@ -2992,7 +2992,7 @@ do -> R
 #   for path = paths
 #     echo "Found: $path"
 # ```
-pub def glob ...args@Value -> Value
+pub def glob ...args
   ...
 
 # Creates a directory.

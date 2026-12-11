@@ -91,10 +91,10 @@ do -> (unittest.TestFn[{}] -> unittest.TestFn[{}])
 do -> unittest.TestFn[{}]
 
 pub def vfs
-  :windows @ Bool = true
-  :remote @ Bool = true
-  func @ unittest.TestFn[{}] = nil
-do -> Value
+  :windows = true
+  :remote = true
+  func = nil
+do
   if type(func, std.Nil)
     return do |func @ unittest.TestFn[{}] <Value >Value| vfs :windows :remote $func
 

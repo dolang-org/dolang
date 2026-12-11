@@ -140,15 +140,15 @@ pub class AccessMask: WindowsAccessMask
   # does not name.
   #
   # ```
-  # let value = AccessMask 0x120089
+  # let value = AccessMask int: 0x120089
   # ```
-  @def (call) cls value@Int -> AccessMask
+  @def (call) cls :int@Int -> AccessMask
 
   #[class]
-  pub def (call) cls ...flags @ (AccessRight | BaseIterable[AccessRight] | Int | WindowsAccessMask) -> AccessMask
+  pub def (call) cls :int = ... *flags
     ...
 
-  pub def (init) self ...flags @ (AccessRight | BaseIterable[AccessRight] | Int | WindowsAccessMask)
+  pub def (init) self :int@Int = ... *flags @ (AccessRight | BaseIterable[AccessRight] | WindowsAccessMask)
     ...
 
   # Tests whether all flags named by `flag` are set.
@@ -330,7 +330,7 @@ pub class Path: fs.Path
     :sorted @ Bool = ...
   do -> R
 
-  pub def glob self ...args@Value -> Value
+  pub def glob self ...args
     ...
 
   # Device namespace name for `\\.\name` paths, or

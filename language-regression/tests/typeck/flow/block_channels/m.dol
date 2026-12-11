@@ -46,7 +46,12 @@ pub def calls_result <Iter[Int]
 # returns
 pub def bad f @ ((Int) -> nil) -> ((Int) -> nil)
   do |x @ Int| -> nil f $x
-  # error: this call does not fit `(std.Int) -> nil`
+  # error: expected the output of `m.bad`, found `Value`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   do |x @ Int| -> nil f $x
+  #    |                       ^^^^
+  # error: expected the input of `m.bad`, found `Value`
   #   --> m.dol:LL:LL
   #    |
   # LL |   do |x @ Int| -> nil f $x

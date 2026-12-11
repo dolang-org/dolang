@@ -46,12 +46,8 @@ impl Quote<'_> {
     /// A whole value, which may be a def's signatures or a class object
     fn top(&self, ty: TypeId) -> Result<(), Unquotable> {
         match self.db.ty(ty) {
-            Type::Overloaded {
-                overloads,
-                implementation,
-                ..
-            } => {
-                for &signature in overloads.iter().chain(implementation) {
+            Type::Overloaded { overloads, .. } => {
+                for &signature in overloads.iter() {
                     self.signature(signature)?;
                 }
                 Ok(())
@@ -68,10 +64,14 @@ impl Quote<'_> {
                     _ => Err(Unquotable::Form("a generic value that isn't a function")),
                 }
             }
-            // An overloaded function, quoted as its signatures
+            // A function, quoted as its overloads, or its signature if it has none
             &Type::Decl(decl) if self.db.declaration(decl).source.kind == DeclKind::Function => {
-                let signatures = self.db.overloads(decl).iter().copied();
-                for signature in signatures.chain(self.db.implementation(decl)) {
+                let overloads = self.db.overloads(decl);
+                let signatures = match overloads.is_empty() {
+                    true => &[decl][..],
+                    false => overloads,
+                };
+                for &signature in signatures {
                     self.signature(self.db.declaration(signature).ty)?;
                 }
                 Ok(())

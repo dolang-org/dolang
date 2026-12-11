@@ -285,9 +285,9 @@ def _assign_anchors(entities: list[dict]) -> None:
 def _fold_overloads(entities: list[dict]) -> None:
     """Document overloaded functions and methods by their overloads alone.
 
-    The implementation behind `@def` overloads only stands in for them where
-    checking a call fails, so it is dropped; its doc comment is kept for any
-    overload that has none of its own. Each overload is labeled with its
+    The overloads are the function's type, not the implementation behind them,
+    so it is dropped; its doc comment is kept for any overload that has none of
+    its own. Each overload is labeled with its
     position among them, in source order.
     """
     groups: dict[tuple, list[dict]] = {}

@@ -21,7 +21,7 @@ pub class Picker: Func
 pub class Strict: Func
   @def (call) self n @ Int -> Int
   @def (call) self s @ Str -> Str
-  pub def (call) _self x @ (Int | Str) -> (Int | Str)
+  pub def (call) _self x
     x
 
 pub class Empty
