@@ -909,8 +909,7 @@ pub class Iterable[T]: @BaseIterable[T]
   pub def chain[*Us] self@BaseIterable[T] *values@...BaseIterable[Us] -> Iter[Union[T, ...Us]]
     ...
 
-  @def chomp self @ BaseIterable[Str] -> Iter[Str]
-  @def chomp self @ BaseIterable[Bin] -> Iter[Bin]
+  @def chomp[U @ (Str | Bin)] self @ BaseIterable[U] -> Iter[U]
 
   # Returns an iterator with one trailing line terminator (`\r\n` or `\n`)
   # removed from each item, if present.
@@ -935,8 +934,7 @@ pub class Iterable[T]: @BaseIterable[T]
   pub def chomp self @ BaseIterable[T] -> Iter[Str | Bin]
     ...
 
-  @def crimp self@BaseIterable[Str] terminator@(Str | Bin) = ... -> Iter[Str]
-  @def crimp self@BaseIterable[Bin] terminator@(Str | Bin) = ... -> Iter[Bin]
+  @def crimp[U @ (Str | Bin)] self@BaseIterable[U] terminator@(Str | Bin) = ... -> Iter[U]
 
   # Returns an iterator with a line terminator appended to each item.
   #
@@ -4172,8 +4170,7 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   pub def chain[*Us] self@BaseIter[T] *values@...BaseIterable[Us] -> Iter[Union[T, ...Us]]
     ...
 
-  @def chomp self @ BaseIter[Str] -> Iter[Str]
-  @def chomp self @ BaseIter[Bin] -> Iter[Bin]
+  @def chomp[U @ (Str | Bin)] self @ BaseIter[U] -> Iter[U]
 
   # Returns an iterator with one trailing line terminator removed from each
   # value, as [`Iterable.chomp`](std.Iterable.chomp) does.
@@ -4184,8 +4181,7 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   pub def count self -> Int
     ...
 
-  @def crimp self@BaseIter[Str] terminator@(Str | Bin) = ... -> Iter[Str]
-  @def crimp self@BaseIter[Bin] terminator@(Str | Bin) = ... -> Iter[Bin]
+  @def crimp[U @ (Str | Bin)] self@BaseIter[U] terminator@(Str | Bin) = ... -> Iter[U]
 
   # Returns an iterator with a line terminator appended to each value, as
   # [`Iterable.crimp`](std.Iterable.crimp) does.
