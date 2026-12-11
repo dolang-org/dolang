@@ -980,6 +980,13 @@ macro_rules! impl_concrete_path {
                             strand.store(out, verbatim);
                             Ok(())
                         })
+                        .method("verbatim", async move |this, strand, args, out| {
+                            unpack!(strand, args =>);
+                            let annex = this.annex();
+                            let verbatim =
+                                super::path_verbatim(strand, annex.global, annex.as_path())?;
+                            create_path(strand, annex.global, verbatim, out)
+                        })
                 } else {
                     builder
                 };

@@ -292,6 +292,31 @@ def windows_path_fields()
   assert_eq $verbatim.is_verbatim true
 
 #[test]
+def windows_path_verbatim()
+  def verbatim_str path => str((windows_fs.Path path).verbatim())
+
+  assert_eq (verbatim_str "C:/work/../file.txt") r"\\?\C:\file.txt"
+  assert_eq (verbatim_str r"\\server\share\dir") r"\\?\UNC\server\share\dir"
+  assert_eq (verbatim_str r"C:/a\b/./c") r"\\?\C:\a\b\c"
+  assert_eq (verbatim_str r"C:\a\..\..\b") r"\\?\C:\b"
+  assert_eq (verbatim_str r"C:\dir\file. ") r"\\?\C:\dir\file"
+  assert_eq (verbatim_str r"\\?\C:\a\..\b") r"\\?\C:\a\..\b"
+  let drive = windows_fs.Path "C:/x"
+  assert_type $windows_fs.Path $drive.verbatim()
+  let device = windows_fs.Path r"\\.\COM1"
+  assert_throws $ValueError do device.verbatim()
+
+  if (sys.os_info().family == :WINDOWS:)
+    cd r"C:\work" do
+      assert_eq (verbatim_str r"dir\..\file") r"\\?\C:\work\file"
+      assert_eq (verbatim_str r"\file") r"\\?\C:\file"
+      assert_eq (verbatim_str "c:file") r"\\?\c:\work\file"
+      assert_eq (verbatim_str "X:file") r"\\?\X:\file"
+  else
+    let relative = windows_fs.Path "file"
+    assert_throws $ValueError do relative.verbatim()
+
+#[test]
 def windows_path_stream_fields()
   let no_stream = windows_fs.Path "file.txt"
   assert_eq $no_stream.stream_name nil

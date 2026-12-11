@@ -1042,6 +1042,58 @@ pub(crate) fn path_absolute<'v, 's>(
     Ok(())
 }
 
+/// Implementation of `fs.windows.Path.verbatim`.
+///
+/// A relative path is resolved against the strand's current directory first;
+/// a drive-relative path on another drive (`D:file`) resolves against that
+/// drive's root, as `GetFullPathName` does with no per-drive directory.
+pub(crate) fn path_verbatim<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    global: State<'v, FsGlobal<'v>>,
+    path: vfs_path::Path<'_>,
+) -> Result<'v, 's, vfs_path::PathBuf> {
+    use vfs_path::WindowsPrefix::{Disk, VerbatimDisk};
+
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        let cwd = global.local.get(strand).cwd().clone();
+        if cwd.kind() != vfs_path::Kind::Windows {
+            return Err(Error::value(
+                strand,
+                "a relative path has no verbatim form when the current directory isn't a Windows path",
+            ));
+        }
+        let joined = match path.windows_prefix() {
+            Some(Disk(disk)) => {
+                let rest = &path.as_str()[disk.len_utf8() + 1..];
+                match cwd.windows_prefix() {
+                    Some(Disk(cwd_disk) | VerbatimDisk(cwd_disk))
+                        if cwd_disk.eq_ignore_ascii_case(&disk) =>
+                    {
+                        cwd.join(rest)
+                    }
+                    _ => vfs_path::PathBuf::from_windows(format!(r"{disk}:\")).join(rest),
+                }
+            }
+            _ => cwd.join(path.as_str()),
+        };
+        // A verbatim current directory passes through `to_verbatim` unchanged,
+        // so resolve the relative part's `.` and `..` here.
+        if joined
+            .windows_prefix()
+            .is_some_and(|prefix| prefix.is_verbatim())
+        {
+            joined.normalize()
+        } else {
+            joined
+        }
+    };
+    absolute
+        .to_verbatim()
+        .map_err(|error| Error::value(strand, error.to_string()))
+}
+
 async fn well_known_path<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, FsGlobal<'v>>,
