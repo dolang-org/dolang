@@ -638,10 +638,10 @@ impl Solver<'_> {
     }
 
     /// A class or static field found through a class object, with its class's
-    /// binders erased. Its one slot serves every instantiation, so a class
-    /// object's arguments, or a subclass's for its superclass, don't witness what
-    /// it holds. A gradual unit reads the binders as `Unknown`, and a strict
-    /// unit's can't read a field whose type needs them.
+    /// binders erased to `*`. Its one slot serves every instantiation, so a
+    /// class object's arguments, or a subclass's for its superclass, don't
+    /// witness what it holds. What `*` stands for isn't known until it's opened
+    /// (#993).
     fn object_field(&self, lookup: Lookup, key: MemberKey) -> Result<Lookup, Issue> {
         let Lookup::Found(found) = lookup else {
             return Ok(lookup);
@@ -660,20 +660,11 @@ impl Solver<'_> {
         else {
             unreachable!("a class-level field its class declares")
         };
-        let unknowns: Vec<_> = binders
+        let erased: Vec<_> = binders
             .iter()
-            .map(|binder| self.db.unknown_of(binder.kind))
+            .map(|binder| self.db.star(binder.kind))
             .collect();
-        let field = self.db.substitute(ty, &unknowns);
-        // Only a gradual unit's solver reads binders it can't name as `Unknown`
-        if self.settings.sound_bodies()
-            && self.db.contains_unknown(field)
-            && !self.db.contains_unknown(ty)
-        {
-            return Err(
-                Residual::Unsupported("a generic class's field through its class object").into(),
-            );
-        }
+        let field = self.db.substitute(ty, &erased);
         Ok(Lookup::Found(Found {
             kind: FoundKind::Field(self.closed(field)),
             ..found

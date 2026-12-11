@@ -445,10 +445,11 @@ pub(crate) enum Type {
     /// unbound. Applied to the class's arguments as the class is, and invariant
     /// in them. It's written `Impl[C]`, and otherwise reaches `Value`.
     Impl(DeclId),
-    /// An erased argument, `*`: an application's whole positional argument the
-    /// type says nothing of, as a generic class's object has for each of its
-    /// class's binders. Never written. Only `*` and the dynamic type are known
-    /// to be below it, and it's below little else yet (#993).
+    /// An erased argument, `*`: a type that says nothing of what it stands for,
+    /// as a generic class's object has for each of its class's binders, and a
+    /// class-level field read through a class object has for each binder its
+    /// type uses. Never written. Only `*` and the dynamic type are known to be
+    /// below it, and it's below little else yet (#993).
     Star(Kind),
     Bound {
         reference: BoundRef,

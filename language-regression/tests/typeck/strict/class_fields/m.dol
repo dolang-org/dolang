@@ -1,25 +1,66 @@
-# A strict unit can't read a class-level field whose type needs its class's
-# binders through a class object, since nothing witnesses them.
+# A class-level field read through a class object takes its class's binders
+# erased, as `*`. A strict unit can't yet verify what needs to know what `*`
+# stands for, such as a member of the value read or a write to the field.
 
 @check strict
 
-pub class Foo[T]
+pub class Foo[T @ Str]
   #[class]
   pub field cache @ Array[T] = []
 
   #[class]
   pub field count @ Int = 0
 
-pub def ints cls @ Type[Foo[Int]]
-  let _ = cls.cache
-  # error: the checker can't verify this
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |   let _ = cls.cache
-  #    |           ^^^^^^^^^
-  #    |
-  #    = note: it doesn't handle a generic class's field through its class object
+  #[static]
+  pub field zero @ T = ...
+
+pub def ints cls @ Type[Foo[Str]]
+  let cache = cls.cache
+  let _ = cache
+  #       ^~~~~: flow std.Array[*]
   let count = cls.count
   let _ = count
   #       ^~~~~: flow std.Int
+  nil
+
+pub def zero()
+  let _ @ Value = Foo.zero
+  let _ @ Str = Foo.zero
+  # error: the checker can't verify this
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ Str = Foo.zero
+  #    |                 ^^^^^^^^
+  #    |
+  #    = note: it doesn't handle an erased argument
+  nil
+
+pub def element()
+  Foo.cache[0]
+  # error: the checker can't verify this
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   Foo.cache[0]
+  #    |   ^^^^^^^^^^^^
+  #    |
+  #    = note: it doesn't handle a member of an erased instance
+
+pub def writes strs @ Array[Str]
+  Foo.cache = []
+  Foo.cache = strs
+  # error: the checker can't verify this
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   Foo.cache = strs
+  #    |               ^^^^
+  #    |
+  #    = note: it doesn't handle an erased argument
+  Foo.zero = "a"
+  # error: the checker can't verify this
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   Foo.zero = "a"
+  #    |              ^^^
+  #    |
+  #    = note: it doesn't handle an erased argument
   nil

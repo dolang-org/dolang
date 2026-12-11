@@ -563,27 +563,25 @@ fn generic_class_objects_have_members_quantified_over_its_binders() {
         s.reify(getter.implementation.expect("a getter")),
         Ok(generic(vec![class.clone()], function(&db, &[], t)))
     );
-    // A class-level field's type takes the class's binders as `Unknown` in a
-    // gradual unit. A strict unit's can't read one that needs them.
+    // A class-level field's type takes the class's binders erased, as `*`, in
+    // any unit
     let field =
-        |s: &Solver<'_>, name| match found(s.member(s.closed(box_object), key(&db, name))).kind {
+        |s: &Solver<'_>, receiver, name| match found(s.member(s.closed(receiver), key(&db, name)))
+            .kind
+        {
             FoundKind::Field(ty) => s.reify(ty).expect("a closed field"),
             _ => panic!("a field"),
         };
-    assert_eq!(field(&s, "count"), int);
+    assert_eq!(field(&s, box_object, "count"), int);
     let gas = Gas::default();
     let mut gradual = Solver::new(&db, &gas);
     gradual.under(&GRADUAL);
-    assert_eq!(field(&gradual, "zero"), db.unknown());
-    let zero = s.member(s.closed(box_object), key(&db, "zero"));
-    assert!(
-        matches!(zero, Err(Issue::Residual(Residual::Unsupported(_)))),
-        "{zero:?}"
-    );
+    assert_eq!(field(&s, box_object, "zero"), star);
+    assert_eq!(field(&gradual, box_object, "zero"), star);
     // Nor do a class object's arguments witness what a class-level field holds,
     // since its one slot serves every instantiation: not a `Type[Box[Int]]`'s,
     // a subclass's for its superclass, or a class method's receiver's
-    let array_unknown = apply(&db, array, &[db.unknown()]);
+    let array_star = apply(&db, array, &[star]);
     let &Type::Decl(box_decl) = db.ty(boxed) else {
         unreachable!("a class")
     };
@@ -594,17 +592,8 @@ fn generic_class_objects_have_members_quantified_over_its_binders() {
         apply(&db, ty, &[sub_str]),
         rigid_object,
     ] {
-        let field =
-            |s: &Solver<'_>| match found(s.member(s.closed(receiver), key(&db, "cache"))).kind {
-                FoundKind::Field(ty) => s.reify(ty).expect("a closed field"),
-                _ => panic!("a field"),
-            };
-        assert_eq!(field(&gradual), array_unknown);
-        let cache = s.member(s.closed(receiver), key(&db, "cache"));
-        assert!(
-            matches!(cache, Err(Issue::Residual(Residual::Unsupported(_)))),
-            "{cache:?}"
-        );
+        assert_eq!(field(&s, receiver, "cache"), array_star);
+        assert_eq!(field(&gradual, receiver, "cache"), array_star);
         // A field that doesn't need the binders is read as it's declared
         let count = found(s.member(s.closed(receiver), key(&db, "count")));
         let FoundKind::Field(count) = count.kind else {

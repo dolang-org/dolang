@@ -41,9 +41,10 @@ impl Solver<'_> {
                 ..
             } => return self.case(obligation, actual, expected, index),
         };
-        // An erased argument says nothing of what it stands for, so whatever's
-        // well-formed is below it
-        if self.is_star(expected)? {
+        // An erased type stands for one it doesn't name, so only an erased type
+        // is known to be below it: the join flow keeps of erased types is
+        // itself one
+        if self.is_star(actual)? && self.is_star(expected)? {
             return Ok(());
         }
         self.record_bounds(obligation, actual, expected)?;
@@ -846,7 +847,10 @@ impl Solver<'_> {
             return Err(Issue::Contradiction(Contradiction::Outside));
         }
         // What an erased argument stands for isn't known (#993)
-        if matches!(&a, Head::Structural(view) if self.db.is_star(view.ty)) {
+        if [&a, &b]
+            .into_iter()
+            .any(|head| matches!(head, Head::Structural(view) if self.db.is_star(view.ty)))
+        {
             return Err(Residual::Unsupported("an erased argument").into());
         }
         match (a, b) {
