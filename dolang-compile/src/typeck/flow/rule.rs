@@ -42,7 +42,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::{
     Ambient, At, Detail, Flow, Role, Seen, State, Template,
     member::CallTarget,
-    problem::{Misfit, Problem},
+    problem::{Io, Misfit, Problem},
     state::Group,
 };
 use crate::typeck::report::Report;
@@ -2138,6 +2138,22 @@ impl<'a> Flow<'a, '_> {
         };
         let argument = call_argument(&origins);
         let Some((root, arg)) = argument else {
+            // The call's own input or output, shown as an argument is
+            if let Some((index, io)) = call_io(path)
+                && let Some((found, expected)) = self.node_shown(&path[index])
+            {
+                let causes = self
+                    .cause(solver, path, index, contradiction)
+                    .into_iter()
+                    .collect();
+                return Problem::Io {
+                    span,
+                    io,
+                    found,
+                    expected,
+                    causes,
+                };
+            }
             return match (contradiction, origins.last()) {
                 (Contradiction::Excess(index), Some(Some(origin)))
                     if let OriginKind::Arguments(arguments) = &origin.kind =>
@@ -2167,15 +2183,8 @@ impl<'a> Flow<'a, '_> {
         };
         // The node where the argument is reached, each unsolved side shown as
         // the bound of it that fails, or what's found of it
-        let Some((Some(found), expected)) = shown_sides(&path[root]) else {
+        let Some((found, expected)) = self.node_shown(&path[root]) else {
             return fallback;
-        };
-        let (found, expected) = match expected {
-            Some(expected) => {
-                let (found, expected) = self.pair(found, expected);
-                (found, Some(expected))
-            }
-            None => (self.subject(found), None),
         };
         // What fails may lie deeper than the argument's own relation, as in a
         // binder's bound its type solves
@@ -2206,6 +2215,21 @@ impl<'a> Flow<'a, '_> {
             causes,
             written,
         }
+    }
+
+    /// A node's sides as a diagnostic shows them (see [`shown_sides`]),
+    /// rendered: its found side, and its expected one where that's shown
+    fn node_shown(&self, node: &Node) -> Option<(Shown, Option<Shown>)> {
+        let (Some(found), expected) = shown_sides(node)? else {
+            return None;
+        };
+        Some(match expected {
+            Some(expected) => {
+                let (found, expected) = self.pair(found, expected);
+                (found, Some(expected))
+            }
+            None => (self.subject(found), None),
+        })
     }
 
     /// Notes on a contradiction below the relation at `path[start]`, which its
@@ -5082,6 +5106,21 @@ fn call_argument(origins: &[Option<Origin>]) -> Option<(usize, Span)> {
         })
 }
 
+/// The node of a path from a call that relates the call's own input or output
+/// to its callee's, and which it is: one reached before the arguments or the
+/// result, whose function types relate their own
+fn call_io(path: &[Node]) -> Option<(usize, Io)> {
+    path.iter()
+        .enumerate()
+        .find_map(|(index, node)| match node.step {
+            Some(Derivation::Input) => Some(Some((index, Io::Input))),
+            Some(Derivation::Output) => Some(Some((index, Io::Output))),
+            Some(Derivation::Arguments | Derivation::Return) => Some(None),
+            _ => None,
+        })
+        .flatten()
+}
+
 /// What an unresolved outcome comes to (see [`Flow::unsettled`])
 pub(super) struct Unsettled {
     span: Span,
@@ -5090,12 +5129,23 @@ pub(super) struct Unsettled {
 }
 
 /// Add a problem to a call's, as a note on the one already reported for its
-/// argument, if any
+/// argument, or its input or output, if any
 fn merge(problems: &mut Vec<Problem>, problem: Problem) {
-    if let Problem::Argument { span, causes, .. } = &problem
-        && let Some(Problem::Argument { causes: notes, .. }) = problems
-            .iter_mut()
-            .find(|other| matches!(other, Problem::Argument { span: at, .. } if at == span))
+    let same = |other: &Problem| match (&problem, other) {
+        (Problem::Argument { span, .. }, Problem::Argument { span: at, .. }) => span == at,
+        (
+            Problem::Io { span, io, .. },
+            Problem::Io {
+                span: at,
+                io: other,
+                ..
+            },
+        ) => span == at && io == other,
+        _ => false,
+    };
+    if let Problem::Argument { causes, .. } | Problem::Io { causes, .. } = &problem
+        && let Some(Problem::Argument { causes: notes, .. } | Problem::Io { causes: notes, .. }) =
+            problems.iter_mut().find(|other| same(other))
     {
         for cause in causes {
             // A cause that says only part of what another does adds nothing, as

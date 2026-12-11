@@ -183,7 +183,7 @@ pub def writes _u@Int >Raw -> nil
   let _ = write "s"
   #   ^: flow std.Str
   let _ = write 1
-  # error: this call does not fit `(std.Int, >m.Out) -> std.Int`
+  # error: expected output `m.Out`, found `m.Raw`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = write 1

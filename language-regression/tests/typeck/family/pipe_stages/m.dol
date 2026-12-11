@@ -73,7 +73,7 @@ pub def optional_misfit flag@Bool
     #    = note: `std.Int` doesn't accept `std.Str`
     if flag
       - do collect()
-  # error: this call does not fit `@[I] (<std.BaseIter[I]) -> std.Array[I]`
+  # error: expected input `std.BaseIter[Value]`, found `Value`
   #   --> m.dol:LL:LL
   #    |
   # LL |       - do collect()

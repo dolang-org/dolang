@@ -7,7 +7,7 @@ import load shell
   - @PipeSender
 
 put 1
-# error: this call does not fit `@[T1] (T1, >std.BaseSink[T1]) -> nil`
+# error: expected output `std.BaseSink[1]`, found `Value`
 #   --> m.dol:LL:LL
 #    |
 # LL | put 1
@@ -27,11 +27,20 @@ pub def null_output() -> shell.Output
 
 pub def narrow code @ Bin <Iter[Int] >Sink[Value] -> Value
   load.run $code
-# error: this call does not fit `(load.Bytecode | std.Bin, ?importer: (std.Str) -> Value, <strand.ScriptInput, >strand.ScriptOutput) -> Value`
+# error: expected output `strand.ScriptOutput`, found `std.Sink[Value]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   load.run $code
 #    |   ^^^^^^^^^^^^^^
+#    |
+#    = note: `std.Sink[Value]` has no `io`, which `strand.ScriptOutput` requires
+# error: expected input `strand.ScriptInput`, found `std.Iter[std.Int]`
+#   --> m.dol:LL:LL
+#    |
+# LL |   load.run $code
+#    |   ^^^^^^^^^^^^^^
+#    |
+#    = note: `std.Iter[std.Int]` has no `io`, which `strand.ScriptInput` requires
 
 pub def scripted code @ Bin <shell.Input >shell.Output -> Value
   load.run $code
@@ -44,11 +53,20 @@ pub def nulled code @ Bin -> Value
 # script's
 pub def redirected code @ Bin -> Value
   strand.redirect input: $std.null output: $std.null do load.run $code
-# error: this call does not fit `(load.Bytecode | std.Bin, ?importer: (std.Str) -> Value, <strand.ScriptInput, >strand.ScriptOutput) -> Value`
+# error: expected output `strand.ScriptOutput`, found `std.Sink[Value]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   strand.redirect input: $std.null output: $std.null do load.run $code
 #    |                                                         ^^^^^^^^^^^^^^
+#    |
+#    = note: `std.Sink[Value]` has no `io`, which `strand.ScriptOutput` requires
+# error: expected input `strand.ScriptInput`, found `std.Iter[Never]`
+#   --> m.dol:LL:LL
+#    |
+# LL |   strand.redirect input: $std.null output: $std.null do load.run $code
+#    |                                                         ^^^^^^^^^^^^^^
+#    |
+#    = note: `std.Iter[Never]` has no `io`, which `strand.ScriptInput` requires
 
 # A `stream` strand piping strings in is a script's input and output
 pub def streamed code @ Bin -> Value
@@ -59,8 +77,10 @@ pub def streamed code @ Bin -> Value
 pub def streamed_ints code @ Bin -> Value
   strand.stream do |<PipeReceiver[Int] >PipeSender[Value]|
     load.run $code
-# error: this call does not fit `(load.Bytecode | std.Bin, ?importer: (std.Str) -> Value, <strand.ScriptInput, >strand.ScriptOutput) -> Value`
+# error: expected input `strand.ScriptInput`, found `proc.PipeReceiver[std.Int]`
 #   --> m.dol:LL:LL
 #    |
 # LL |     load.run $code
 #    |     ^^^^^^^^^^^^^^
+#    |
+#    = note: `std.Int` does not fit `std.Str`

@@ -9,7 +9,7 @@ import std proc shell term fs:
 # Unredirected output is written as lines, which a def without `>` lacks
 pub def writes_silent <Iter[Value] -> nil
   proc.run echo x
-  # error: this call does not fit `(proc.Run, fs.Path | std.Str, ?stderr: :STDOUT: | fs.Path | std.BaseSinkable[std.Str] | std.Str, ?policy: std.BaseDict[{?signal: proc.Signal | std.Int, ?grace: std.Float | std.Int | time.Duration, ?force: std.Bool}], ?mode: :LINE:, *, <std.Iter[Value], >std.Sink[std.Str]) -> nil`
+  # error: expected output `std.Sink[std.Str]`, found the output of `m.writes_silent`
   #   --> m.dol:LL:LL
   #    |
   # LL |   proc.run echo x
@@ -23,11 +23,13 @@ pub def writes_lines <Iter[Value] >Sink[Str] -> nil
 # Chunk mode writes `Bin`
 pub def writes_chunks_as_lines <Iter[Value] >Sink[Str] -> nil
   proc.run cat mode: :CHUNK:
-  # error: this call does not fit `(proc.Run, fs.Path | std.Str, ?stderr: :STDOUT: | fs.Path | std.BaseSinkable[std.Bin] | std.Str, ?policy: std.BaseDict[{?signal: proc.Signal | std.Int, ?grace: std.Float | std.Int | time.Duration, ?force: std.Bool}], mode: :CHUNK:, *, <std.Iter[Value], >std.Sink[std.Bin]) -> nil`
+  # error: expected output `std.Sink[std.Bin]`, found `std.Sink[std.Str]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   proc.run cat mode: :CHUNK:
   #    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  #    |
+  #    = note: `std.Str` doesn't accept `std.Bin`
   nil
 
 pub def writes_chunks <Iter[Value] >Sink[Bin] -> nil
@@ -38,7 +40,7 @@ pub def writes_chunks <Iter[Value] >Sink[Bin] -> nil
 pub def reads_silent() -> nil
   let out = ([] @ Array[Str])
   proc.run cat stdout: $out
-  # error: this call does not fit `(proc.Run, fs.Path | std.Str, stdout: fs.Path | std.BaseSinkable[std.Str] | std.Str, ?stderr: :STDOUT: | fs.Path | std.BaseSinkable[std.Str] | std.Str, ?policy: std.BaseDict[{?signal: proc.Signal | std.Int, ?grace: std.Float | std.Int | time.Duration, ?force: std.Bool}], ?mode: :LINE:, *, <std.Iter[Value]) -> nil`
+  # error: expected input `std.Iter[Value]`, found the input of `m.reads_silent`
   #   --> m.dol:LL:LL
   #    |
   # LL |   proc.run cat stdout: $out

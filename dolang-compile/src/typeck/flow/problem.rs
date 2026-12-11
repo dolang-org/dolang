@@ -25,6 +25,15 @@ pub(crate) enum Problem {
         /// The calls that wrote what a `do` block's output doesn't fit
         written: Vec<Span>,
     },
+    /// A call whose input or output doesn't fit its callee's, shown as an
+    /// argument that doesn't fit its parameter is
+    Io {
+        span: Span,
+        io: Io,
+        found: Shown,
+        expected: Option<Shown>,
+        causes: Vec<Vec<String>>,
+    },
     /// A call that doesn't pass one of its callee's required parameters
     MissingArgument(Span),
     /// An argument the callee has no parameter for
@@ -241,6 +250,22 @@ pub(crate) enum MemberUse {
     Module,
 }
 
+/// A call's input or its output
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Io {
+    Input,
+    Output,
+}
+
+impl fmt::Display for Io {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Io::Input => "input",
+            Io::Output => "output",
+        })
+    }
+}
+
 /// What a value is required to be
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Misfit {
@@ -258,6 +283,7 @@ impl Report for Problem {
     fn span(&self) -> Span {
         match *self {
             Problem::Argument { span, .. }
+            | Problem::Io { span, .. }
             | Problem::MissingArgument(span)
             | Problem::ExtraArgument(span)
             | Problem::Call { span, .. }
@@ -344,7 +370,7 @@ impl Report for Problem {
                 NoteKind::Info,
                 format!("the overload admits a call that {example}"),
             )],
-            Problem::Argument { causes, .. } => causes
+            Problem::Argument { causes, .. } | Problem::Io { causes, .. } => causes
                 .iter()
                 .flatten()
                 .map(|note| (NoteKind::Info, note.clone()))
@@ -412,6 +438,20 @@ impl Report for Problem {
                 ..
             } if found != expected => write!(w, "expected {expected}, found {found}"),
             Problem::Argument { found, .. } => write!(w, "{found} does not fit this parameter"),
+            // What's expected of an input or output may be the callee's own,
+            // which says which it is
+            Problem::Io {
+                found,
+                expected: Some(expected @ Shown::Channel { .. }),
+                ..
+            } if found != expected => write!(w, "expected {expected}, found {found}"),
+            Problem::Io {
+                io,
+                found,
+                expected: Some(expected),
+                ..
+            } if found != expected => write!(w, "expected {io} {expected}, found {found}"),
+            Problem::Io { io, found, .. } => write!(w, "{io} {found} does not fit this call"),
             Problem::MissingArgument(_) => write!(w, "this call is missing an argument"),
             Problem::ExtraArgument(_) => write!(w, "the callee takes no such argument"),
             Problem::Call { callee, .. } => write!(w, "this call does not fit `{callee}`"),
