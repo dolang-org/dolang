@@ -650,15 +650,18 @@ impl Solver<'_> {
     }
 
     /// What an overloaded function's overloads are tried against in place of
-    /// `function`, a function type: it with its result `Value`, since only what's
-    /// passed chooses
+    /// `function`, a function type: it with its result `Value` and with channels
+    /// that fit any, since only what's passed chooses. A channel the chosen
+    /// overload needs is then found of it alone.
     pub(super) fn selection(&self, function: TypeView) -> Result<Term, Issue> {
         let Type::Function(function_type) = self.db.ty(function.ty) else {
             unreachable!("a function type")
         };
         let ty = self.db.intern(Type::Function(Function {
+            params: function_type.params,
             result: self.db.top(),
-            ..function_type.clone()
+            input: Some(self.db.bottom()),
+            output: Some(self.db.bottom()),
         }));
         Ok(self.view(ty, function.environment))
     }

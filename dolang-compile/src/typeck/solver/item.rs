@@ -696,14 +696,15 @@ impl Solver<'_> {
             }
             return Ok(met);
         }
+        // A literal is one value, so one that isn't below a type is outside it,
+        // whatever the type is: a protocol its class doesn't conform to, too
+        let literal = self.db.literal(a).is_some() || self.db.literal(b).is_some();
         let disjoint = below == Status::Contradicted
             && above == Status::Contradicted
-            && (self.class_like(a)?
-                && self.class_like(b)?
-                && (self.db.literal(a).is_some()
-                    || self.db.literal(b).is_some()
-                    || self.final_outside(a, b)
-                    || self.final_outside(b, a))
+            && (literal
+                || self.class_like(a)?
+                    && self.class_like(b)?
+                    && (self.final_outside(a, b) || self.final_outside(b, a))
                 || self.disjoint_apart(a, b));
         match (disjoint, self.settings.sound_bodies()) {
             (true, _) => Ok(self.db.bottom()),

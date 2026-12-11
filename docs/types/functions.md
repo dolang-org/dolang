@@ -223,6 +223,21 @@ At a call, the checker uses an overload if exactly one is compatible with the
 arguments; the implementation is not considered. Failure to select an overload
 is an error.
 
+No call may fit two overloads of one function. Each two must differ in what a
+call passes: a key one requires and the other can't take, the number of
+positional arguments, or a parameter whose types share no value. Overloads that
+don't are an error at the later one.
+
+```
+@def size x @ Int -> Int
+
+@def size x @ (Int | Str) -> Str   # error: an `Int` fits both
+```
+
+A return type or an input or output type tells no overloads apart, and neither
+does a type argument: an empty array is both an `Array[Int]` and an
+`Array[Str]`. A parameter without an annotation is apart from any other.
+
 A method that overrides another or meets a protocol's member is compared by the
 signatures it's called with in the same way: each of the required method's
 overloads, or its signature if it has none, must be met by one of the method's

@@ -40,11 +40,8 @@ pub def transaction_silent conn @ sqlite.Connection -> nil
 # lacks
 pub def join_silent sep @ term.Text -> term.Text
   sep.join()
-# error: no overload of `join` accepts these arguments
+# error: this call does not fit `(term.Text, <std.Iter[Value]) -> term.Text`
 #   --> m.dol:LL:LL
 #    |
 # LL |   sep.join()
 #    |   ^^^^^^^^^^
-#    |
-#    = note: `(term.Text, std.BaseIterable[Value]) -> term.Text`: this call is missing an argument
-#    = note: `(term.Text, <std.Iter[Value]) -> term.Text`: this call does not fit `(term.Text, <std.Iter[Value]) -> term.Text`

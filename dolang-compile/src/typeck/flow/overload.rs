@@ -8,7 +8,7 @@
 //! and a present one skips its default. What a variant reports that the
 //! implementation's run didn't is reported under the overloads that found it.
 
-use super::{At, Flow, Problem, Results, State, declared_signature};
+use super::{At, Flow, Problem, Results, State};
 use crate::{
     diag::{INVALID_SPAN, Span},
     typeck::{
@@ -121,7 +121,7 @@ impl Flow<'_, '_> {
         let FuncKind::Decl(decl) = self.ir.func(func).kind else {
             unreachable!("only a def's run varies")
         };
-        self.declared[func.index()] = declared_signature(db, self.tables, decl, sig);
+        self.declared[func.index()] = self.tables.declared_signature(db, decl, sig);
         let key = (decl, sig);
         for binder in self.tables.group(key).into_iter().flatten() {
             let key = (binder.decl, binder.sig);

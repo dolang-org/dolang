@@ -13,6 +13,7 @@ mod install;
 mod interface;
 mod judge;
 mod kind;
+mod overloads;
 mod overrides;
 mod populate;
 pub(crate) mod quote;
@@ -37,8 +38,8 @@ use super::report::{Annotation, Report};
 use super::settings::Settings;
 use super::solver::Unadmitted;
 use super::r#type::{
-    Database, DeclId, DeclKind, Intrinsic, Kind, Scope, SettledMember, TypeId, UnitId, UnitSpan,
-    Variance,
+    BoundRef, Database, DeclId, DeclKind, Function, Intrinsic, Kind, Scope, SettledMember, Type,
+    TypeId, UnitId, UnitSpan, Variance,
 };
 use super::typelib;
 use crate::{
@@ -59,6 +60,7 @@ pub(crate) use families::families;
 pub(crate) use install::install;
 pub(crate) use judge::Scoped;
 pub(crate) use kind::{Fill, kinds};
+pub(crate) use overloads::overloads;
 pub(crate) use overrides::overrides;
 pub(crate) use populate::populate;
 pub(crate) use sig::signatures;
@@ -596,6 +598,40 @@ impl<'u> Tables<'u> {
                 })
             })
             .collect()
+    }
+
+    /// A declaration's signature `sig`'s type under its rigids, if it's a function
+    /// type.
+    ///
+    /// A `do` block's own binders stand for its omitted channels, which each use
+    /// gives types rather than the block being generic over them, so they stay
+    /// references to a group of their own.
+    pub(crate) fn declared_signature(
+        &self,
+        db: &Database,
+        decl: DeclId,
+        sig: usize,
+    ) -> Option<Function> {
+        let id = self.sig_decl((decl, sig)).unwrap_or(decl);
+        let mut ty = db.declaration(id).ty;
+        if let Type::Quantified { body, .. } = db.ty(ty) {
+            let mut rigids = self.group_rigids(db, (decl, sig));
+            if db.declaration(id).source.kind == DeclKind::Closure {
+                let group = self.group((decl, sig)).into_iter().flatten();
+                let own = group.enumerate().filter(|(_, binder)| binder.decl == decl);
+                for (slot, (index, _)) in own.enumerate() {
+                    rigids[index] = db.intern(Type::Bound {
+                        reference: BoundRef::new(0, slot),
+                        kind: Kind::Type,
+                    });
+                }
+            }
+            ty = db.substitute(*body, &rigids);
+        }
+        match db.ty(ty) {
+            Type::Function(function) => Some(function.clone()),
+            _ => None,
+        }
     }
 
     /// The signature whose database declaration a declaration's own ID holds: its
@@ -1167,6 +1203,66 @@ impl Report for OverlappingCases {
                  positional items, or an item whose types share no value"
             }
         };
+        notes.push((NoteKind::Help, help.to_owned()));
+        notes
+    }
+}
+
+/// Two overloads of a function that a call may both fit
+struct OverlappingOverloads {
+    /// The later overload's name
+    span: Span,
+    name: String,
+    /// The earlier overload's name
+    first: Span,
+    /// A key that one overload requires and the other may lack, and whether the
+    /// earlier is the one that requires it
+    hint: Option<(String, bool)>,
+}
+
+impl Report for OverlappingOverloads {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "this overload of `{}` accepts calls an earlier overload accepts",
+            self.name
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+
+    fn annotations(&self) -> Vec<Annotation> {
+        vec![Annotation {
+            kind: AnnotationKind::Context,
+            unit: None,
+            span: self.first,
+            message: "the earlier overload".to_owned(),
+        }]
+    }
+
+    fn notes(&self) -> Vec<(NoteKind, String)> {
+        let mut notes = Vec::new();
+        if let Some((key, earlier)) = &self.hint {
+            let (requires, allows) = match earlier {
+                true => ("the earlier overload", "this one"),
+                false => ("this overload", "the earlier one"),
+            };
+            notes.push((
+                NoteKind::Info,
+                format!(
+                    "{requires} requires `{key}`, which {allows} may take, so a call that \
+                     passes it can fit both"
+                ),
+            ));
+        }
+        let help = "overloads differ by a key one requires and the other can't take, a count of \
+                    positional arguments, or a parameter whose types share no value";
         notes.push((NoteKind::Help, help.to_owned()));
         notes
     }

@@ -346,6 +346,7 @@ impl<'u> Check<'u> {
         let mut recursion = Vec::new();
         let recursion_unresolved = elab::recursion(&mut db, &tables, &mut recursion);
         elab::families(&mut db, &tables, &mut recursion);
+        elab::overloads(&db, &tables, &mut recursion);
         // Every later pass runs in a fork per unit, so no unit's results depend on
         // what another interned
         let shared = db.share();

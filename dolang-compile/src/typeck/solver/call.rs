@@ -90,12 +90,17 @@ impl Solver<'_> {
                         ..call
                     })
                     .collect();
-                // Only what's passed chooses, as its twin says it
+                // Only what's passed chooses, as its twin says it: a trial's
+                // channels fit any, and the call's are judged of the overload
+                // chosen
+                let any = Some(self.closed(self.db.bottom()));
                 let selections = calls
                     .iter()
                     .map(|&call| Call {
                         arguments: self.twin(call.arguments),
                         result: self.closed(self.db.top()),
+                        input: any,
+                        output: any,
                         ..call
                     })
                     .collect();

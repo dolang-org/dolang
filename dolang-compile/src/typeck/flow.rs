@@ -133,8 +133,8 @@ use super::{
         Verdicts, Widening,
     },
     r#type::{
-        Argument, BoundRef, Copies, Database, DeclId, DeclKind, Element, Function, Intrinsic, Kind,
-        Literal, MemberKey, Multiplicity, SchemaItem, Shared, SymbolId, Type, TypeId, UnitId,
+        Argument, Copies, Database, DeclId, Element, Function, Intrinsic, Kind, Literal, MemberKey,
+        Multiplicity, SchemaItem, Shared, SymbolId, Type, TypeId, UnitId,
     },
 };
 use crate::{Mode, RestKind, diag::Span, typeck::report::Report};
@@ -3050,41 +3050,7 @@ fn declared_function(db: &Database, tables: &Tables<'_>, decl: DeclId) -> Option
     if tables.sig_count(decl) > 1 && tables.decl(decl).node.primary_sig().is_none() {
         return None;
     }
-    declared_signature(db, tables, decl, tables.primary_sig(decl))
-}
-
-/// A declaration's signature `sig`'s type under its rigids, if it's a function
-/// type.
-///
-/// A `do` block's own binders stand for its omitted channels, which each use
-/// gives types rather than the block being generic over them, so they stay
-/// references to a group of their own: see [`instantiate_block`].
-fn declared_signature(
-    db: &Database,
-    tables: &Tables<'_>,
-    decl: DeclId,
-    sig: usize,
-) -> Option<Function> {
-    let id = tables.sig_decl((decl, sig)).unwrap_or(decl);
-    let mut ty = db.declaration(id).ty;
-    if let Type::Quantified { body, .. } = db.ty(ty) {
-        let mut rigids = tables.group_rigids(db, (decl, sig));
-        if db.declaration(id).source.kind == DeclKind::Closure {
-            let group = tables.group((decl, sig)).into_iter().flatten();
-            let own = group.enumerate().filter(|(_, binder)| binder.decl == decl);
-            for (slot, (index, _)) in own.enumerate() {
-                rigids[index] = db.intern(Type::Bound {
-                    reference: BoundRef::new(0, slot),
-                    kind: Kind::Type,
-                });
-            }
-        }
-        ty = db.substitute(*body, &rigids);
-    }
-    match db.ty(ty) {
-        Type::Function(function) => Some(function.clone()),
-        _ => None,
-    }
+    tables.declared_signature(db, decl, tables.primary_sig(decl))
 }
 
 /// A `do` block's declared type with `own`, a type for each channel it omits,

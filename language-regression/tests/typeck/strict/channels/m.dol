@@ -23,14 +23,11 @@ pub def writes_declared >Sink[Int]
 
 pub def reads()
   let _xs = strand.collect()
-  # error: no overload of `strand.collect` accepts these arguments
+  # error: this call does not fit `@[I] (<std.BaseIter[I]) -> std.Array[I]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _xs = strand.collect()
   #    |             ^^^^^^^^^^^^^^^^
-  #    |
-  #    = note: `@[I] (<std.BaseIter[I]) -> std.Array[I]`: this call does not fit `@[I] (<std.BaseIter[I]) -> std.Array[I]`
-  #    = note: `@[I, S @ std.BaseSinkable[I]] (S, <std.BaseIter[I]) -> S`: this call does not fit `@[I, S @ std.BaseSinkable[I]] (S, <std.BaseIter[I]) -> S`; this call is missing an argument
   nil
 
 pub def reads_declared <Iter[Int]
@@ -136,14 +133,11 @@ pub def maps_ambient <Iter[Int] >Sink[Int]
 pub def map_disconnected <Iter[Int] >Sink[Int]
   strand.map 1 do |x|
     let _ = strand.collect()
-    # error: no overload of `strand.collect` accepts these arguments
+    # error: this call does not fit `@[I] (<std.BaseIter[I]) -> std.Array[I]`
     #   --> m.dol:LL:LL
     #    |
     # LL |     let _ = strand.collect()
     #    |             ^^^^^^^^^^^^^^^^
-    #    |
-    #    = note: `@[I] (<std.BaseIter[I]) -> std.Array[I]`: this call does not fit `@[I] (<std.BaseIter[I]) -> std.Array[I]`
-    #    = note: `@[I, S @ std.BaseSinkable[I]] (S, <std.BaseIter[I]) -> S`: this call does not fit `@[I, S @ std.BaseSinkable[I]] (S, <std.BaseIter[I]) -> S`; this call is missing an argument
     strand.put 1
     # error: this call does not fit `@[T1] (T1, >std.BaseSink[T1]) -> nil`
     #   --> m.dol:LL:LL

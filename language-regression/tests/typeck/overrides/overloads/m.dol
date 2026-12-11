@@ -10,6 +10,15 @@ pub class Other
 pub class Base
   @def pick _self x @ Int -> Int
   @def pick _self x @ Num -> Num
+  # error: this overload of `pick` accepts calls an earlier overload accepts
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   @def pick _self x @ Int -> Int
+  #    |        ---- the earlier overload
+  # LL |   @def pick _self x @ Num -> Num
+  #    |        ^^^^
+  #    |
+  #    = help: overloads differ by a key one requires and the other can't take, a count of positional arguments, or a parameter whose types share no value
   pub def pick _self x @ Num -> Num
     ...
 
@@ -17,6 +26,15 @@ pub class Base
 pub class Covered: Base
   @def pick _self x @ Int -> Int
   @def pick _self x @ Num -> Num
+  # error: this overload of `pick` accepts calls an earlier overload accepts
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   @def pick _self x @ Int -> Int
+  #    |        ---- the earlier overload
+  # LL |   @def pick _self x @ Num -> Num
+  #    |        ^^^^
+  #    |
+  #    = help: overloads differ by a key one requires and the other can't take, a count of positional arguments, or a parameter whose types share no value
   @def pick _self x @ Other -> Other
   pub def pick _self x @ (Num | Other) -> (Num | Other)
     ...
@@ -25,6 +43,15 @@ pub class Covered: Base
 pub class Reordered: Base
   @def pick _self x @ Num -> Num
   @def pick _self x @ Int -> Int
+  # error: this overload of `pick` accepts calls an earlier overload accepts
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   @def pick _self x @ Num -> Num
+  #    |        ---- the earlier overload
+  # LL |   @def pick _self x @ Int -> Int
+  #    |        ^^^^
+  #    |
+  #    = help: overloads differ by a key one requires and the other can't take, a count of positional arguments, or a parameter whose types share no value
   pub def pick _self x @ Num -> Num
     ...
 

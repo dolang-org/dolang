@@ -1752,12 +1752,23 @@ impl<'a> Flow<'a, '_> {
                                     merge(&mut problems, problem);
                                     continue;
                                 }
+                                // What doesn't fit the overload chosen is said
+                                // of it, not of them all
+                                let chosen = cause.path.iter().find_map(|node| {
+                                    let Some(Derivation::Overload(index)) = node.step else {
+                                        return None;
+                                    };
+                                    let overload = solver.relation(node.obligation).checked();
+                                    let overload = solver.reify(overload).ok()?;
+                                    Some(self.overload(solver, root(outcome), index, overload))
+                                });
+                                let callee = chosen.or_else(|| actual.map(|ty| self.shown(ty)));
                                 let problem = self.call_problem(
                                     solver,
                                     span,
                                     &cause.path,
                                     cause.contradiction,
-                                    &actual.map(|callee| self.shown(callee)),
+                                    &callee,
                                 );
                                 merge(&mut problems, problem);
                             }
@@ -1979,13 +1990,10 @@ impl<'a> Flow<'a, '_> {
         let Relation::Call(call) = solver.relation(overloaded) else {
             return None;
         };
-        // What chooses: the arguments' twin and the ambient channels
-        let selection = [Some(solver.twin(call.arguments)), call.input, call.output];
-        let gradual = selection.into_iter().flatten().any(|term| {
-            solver
-                .reify(term)
-                .map_or(true, |ty| self.db.contains_unknown(ty))
-        });
+        // What chooses: the arguments' twin
+        let gradual = solver
+            .reify(solver.twin(call.arguments))
+            .map_or(true, |ty| self.db.contains_unknown(ty));
         if gradual {
             return None;
         }

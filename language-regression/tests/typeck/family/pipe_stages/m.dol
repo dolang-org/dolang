@@ -73,14 +73,11 @@ pub def optional_misfit flag@Bool
     #    = note: `std.Int` doesn't accept `std.Str`
     if flag
       - do collect()
-  # error: no overload of `strand.collect` accepts these arguments
+  # error: this call does not fit `@[I] (<std.BaseIter[I]) -> std.Array[I]`
   #   --> m.dol:LL:LL
   #    |
   # LL |       - do collect()
   #    |            ^^^^^^^^^
-  #    |
-  #    = note: `@[I] (<std.BaseIter[I]) -> std.Array[I]`: this call does not fit `@[I] (<std.BaseIter[I]) -> std.Array[I]`
-  #    = note: `@[I, S @ std.BaseSinkable[I]] (S, <std.BaseIter[I]) -> S`: this call does not fit `@[I, S @ std.BaseSinkable[I]] (S, <std.BaseIter[I]) -> S`; this call is missing an argument
   nil
 
 # The last stage writes the output of the block the call is in, which that
