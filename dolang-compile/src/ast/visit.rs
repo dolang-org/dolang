@@ -159,6 +159,7 @@ pub enum NodeKind {
     Match,
     Import,
     Let,
+    Loop,
     Return,
     Throw,
     Try,

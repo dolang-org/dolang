@@ -152,6 +152,7 @@ pub(crate) enum Kind {
     /// A `match` arm
     Arm,
     While,
+    Loop,
     For,
     Try,
     Catch,
@@ -308,6 +309,7 @@ impl Kind {
             | Kind::Else
             | Kind::Arm
             | Kind::While
+            | Kind::Loop
             | Kind::For
             | Kind::Try
             | Kind::Catch

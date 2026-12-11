@@ -535,6 +535,7 @@ impl<'a> Node<'a> {
             doc::Kind::Else => Kind::Else,
             doc::Kind::Arm => Kind::Arm,
             doc::Kind::While => Kind::While,
+            doc::Kind::Loop => Kind::Loop,
             doc::Kind::For => Kind::For,
             doc::Kind::Try => Kind::Try,
             doc::Kind::Catch => Kind::Catch,
@@ -804,6 +805,8 @@ pub enum Kind<'a> {
     Arm,
     /// A `while` body
     While,
+    /// A `loop` body
+    Loop,
     /// A `for` body
     For,
     /// A `try` body

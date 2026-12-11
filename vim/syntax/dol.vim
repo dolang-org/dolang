@@ -6,7 +6,7 @@ endif
 syn match dolConstant "\%([A-Za-z0-9_.#]\)\@<!\<\%(false\|true\|nil\)\>\%(:\)\@!"
 syn match dolKeyword "\%([A-Za-z0-9_.#]\)\@<!\<\%(break\|continue\|return\|do\|let\|def\|pub\|bind\|class\|field\|try\|catch\|finally\|throw\)\>\%(:\)\@!"
 syn match dolConditional "\%([A-Za-z0-9_.#]\)\@<!\<\%(if\|else\|match\)\>\%(:\)\@!"
-syn match dolRepeat "\%([A-Za-z0-9_.#]\)\@<!\<\%(for\|while\)\>\%(:\)\@!"
+syn match dolRepeat "\%([A-Za-z0-9_.#]\)\@<!\<\%(for\|while\|loop\)\>\%(:\)\@!"
 syn match dolInclude "\%([A-Za-z0-9_.#]\)\@<!\<import\>\%(:\)\@!"
 
 syn match dolOperator "[-+/*<>=!%&|^~$]" contained

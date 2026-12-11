@@ -423,6 +423,10 @@ for k v = {name: "Alice", age: 30}   # dicts iterate as (key, value) tuples
 for i = 0..5                        # 0, 1, 2, 3, 4
   echo $i
 
+loop                                # until break, return or throw
+  if done()
+    break
+
 if (n < 0) => return "negative"
 else return "positive"
 

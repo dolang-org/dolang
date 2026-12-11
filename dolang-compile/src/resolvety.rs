@@ -1010,6 +1010,7 @@ impl Check<'_> {
                 }
             }
             Stmt::Throw(node) => self.expr(frame, &mut node.expr),
+            Stmt::Loop(node) => self.branch(frame, &mut node.body, None),
             Stmt::While(node) => {
                 self.expr(frame, &mut node.expr);
                 self.branch(

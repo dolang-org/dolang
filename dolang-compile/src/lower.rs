@@ -9,9 +9,9 @@ use crate::{
         Arg, ArrayElem, Assign, Bind, Block, Body, Class, ClassMember, ClassSuper, CondPattern,
         Const, Decorator, Def, DictElem, Expand, Expr, ExprBody, FieldInit, FmtParamName, For,
         FormatAlign, FormatKind, FormatSign, FormatSpec, Function, GetVariant, Guard, Ident, If,
-        Import, ImportElement, ImportItem, Key, LValue, Let, Match, MemberScope, Method, NlGuard,
-        Origin, Pair, PatBind, PatDefault, PatIdent, PatItem, Pattern, PrimStmt, Res, Return, Root,
-        Single, Stmt, Try, VarFlags, While, visit::Node,
+        Import, ImportElement, ImportItem, Key, LValue, Let, Loop, Match, MemberScope, Method,
+        NlGuard, Origin, Pair, PatBind, PatDefault, PatIdent, PatItem, Pattern, PrimStmt, Res,
+        Return, Root, Single, Stmt, Try, VarFlags, While, visit::Node,
     },
     cfg::{self, BlockRefMut, Inst, InstInfo, Term, TermInfo},
     constant::{self, ConstantExt},
@@ -1856,6 +1856,48 @@ impl<'a, 'c> Scope<'a, 'c> {
         Ok(())
     }
 
+    /// Lower a `loop`, whose exit only a `break` reaches
+    fn lower_loop(&mut self, node: &'a Loop, want_result: bool) -> Result<()> {
+        let head = self.graph.alloc_block(self.block.func, self.block.scope);
+        let next = self.graph.alloc_block(self.block.func, self.block.scope);
+        let bscope = self.graph.alloc_scope(
+            false,
+            false,
+            self.block.func,
+            Some(self.block.scope),
+            &node.body.vars,
+        );
+        let bodyid = self.graph.alloc_block(self.block.func, bscope);
+        let span = node.loop_span;
+        self.block.term = Term(TermInfo::Branch(head), span);
+        self.link(head);
+        self.switch(head);
+        self.block.term = Term(TermInfo::Branch(bodyid), span);
+        self.link(bodyid);
+        let loop_targets = LoopTargets {
+            break_id: next,
+            continue_id: head,
+            break_result: false,
+            operands: self.targets.operands,
+        };
+        self.lower_in(
+            bodyid,
+            self.targets.looping(head, Some(loop_targets)),
+            |this| {
+                this.lower_body(
+                    &node.body,
+                    |_, _| Ok(()),
+                    |this, body| this.lower_stmts(body, false),
+                )
+            },
+        )?;
+        self.switch(next);
+        if want_result {
+            self.lower_load_nil(span)
+        }
+        Ok(())
+    }
+
     fn lower_for(&mut self, node: &'a For<Block>, want_result: bool) -> Result<()> {
         let span = node.span();
         self.lower_for_loop(node, span, true, |this, body| this.lower_stmts(body, false))?;
@@ -3080,6 +3122,10 @@ impl<'a, 'c> Scope<'a, 'c> {
                 ));
                 self.lower_scope_leave(self.targets.exit_id, node.span)?;
                 Ok(true)
+            }
+            Stmt::Loop(node) => {
+                self.lower_loop(node, want_result)?;
+                Ok(false)
             }
             Stmt::While(node) => {
                 self.lower_while(node, want_result)?;

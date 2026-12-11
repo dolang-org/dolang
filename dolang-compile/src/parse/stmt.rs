@@ -7,7 +7,7 @@ use super::{
 use crate::{
     ast::{
         AliasBody, Arm, Assign, Bind, Block, CatchHandler, Check, CheckOverride, CondPattern,
-        CondPatternKind, Expr, For, Function, Guard, Ident, If, IfBranch, ImportElement, Let,
+        CondPatternKind, Expr, For, Function, Guard, Ident, If, IfBranch, ImportElement, Let, Loop,
         Match, PatBind, PatItem, Pattern, Preset, PrimStmt, Return, Stmt, Throw, Try, TypeAlias,
         While, visit::Node,
     },
@@ -952,6 +952,22 @@ impl Parser<'_> {
         }))
     }
 
+    /// Parse a `loop`, whose body follows on the same line after `=>` or in an
+    /// indented block
+    fn parse_loop(&mut self, scope: &mut Scope, ctx: StmtContext) -> Result<Stmt> {
+        let loop_span = self.advance();
+        if let Some(token!(TokenInfo::ArgSep)) = self.peek()? {
+            self.advance();
+        }
+        let arrow_span = self.expect_cond_end(scope)?;
+        let body = self.parse_branch_body(scope, &StmtBody, arrow_span, ctx)?;
+        Ok(Stmt::Loop(Loop {
+            arrow_span,
+            body,
+            loop_span,
+        }))
+    }
+
     fn parse_for(&mut self, scope: &mut Scope, ctx: StmtContext) -> Result<Stmt> {
         Ok(Stmt::For(self.parse_for_with(scope, &StmtBody, ctx)?))
     }
@@ -1252,6 +1268,7 @@ impl Parser<'_> {
                 Ok(Stmt::Prim(PrimStmt::Try(self.parse_try(scope, ctx)?)))
             }
             Some(token!(Keyword(While))) => self.parse_while(scope, ctx),
+            Some(token!(Keyword(Loop))) => self.parse_loop(scope, ctx),
             Some(token!(Keyword(For))) => self.parse_for(scope, ctx),
             Some(token!(Keyword(Bind))) => Ok(Stmt::Bind(self.parse_bind(scope, ctx)?)),
             Some(token!(Keyword(Import))) => {

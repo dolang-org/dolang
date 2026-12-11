@@ -354,6 +354,7 @@ fn returns_cannot_exit_modules_or_repl() {
         "return 42\n",
         "if true\n  return 42\n",
         "while true\n  return\n",
+        "loop\n  return\n",
         "for x = [1]\n  return x\n",
         "try\n  return\ncatch _\n  nil\n",
         "match 1\n  _ => return\n",

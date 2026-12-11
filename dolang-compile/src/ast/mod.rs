@@ -2339,6 +2339,28 @@ impl Node for While {
     }
 }
 
+/// A `loop`, which repeats its body until a `break`, `return` or `throw` leaves it
+pub(crate) struct Loop {
+    /// The `=>` before a same-line body
+    pub(crate) arrow_span: Option<Span>,
+    pub(crate) body: Block,
+    pub(crate) loop_span: Span,
+}
+
+impl Node for Loop {
+    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+        visit.token(Token::Keyword, self.loop_span, None)?;
+        if let Some(arrow_span) = self.arrow_span {
+            visit.token(Token::Operator, arrow_span, None)?;
+        }
+        visit.node(&self.body)
+    }
+
+    fn kind(&self) -> NodeKind {
+        NodeKind::Loop
+    }
+}
+
 pub(crate) enum ImportItem {
     AsIs {
         bind: Ident,
@@ -3176,6 +3198,7 @@ pub(crate) enum Stmt {
     For(For<Block>),
     Import(Import),
     Let(Let),
+    Loop(Loop),
     NlGuard(NlGuard),
     Prim(PrimStmt),
     Return(Return),
@@ -3272,6 +3295,7 @@ impl Node for Stmt {
             Stmt::For(node) => node.accept(visit),
             Stmt::Import(import) => import.accept(visit),
             Stmt::Let(node) => node.accept(visit),
+            Stmt::Loop(node) => node.accept(visit),
             Stmt::NlGuard(guard) => guard.accept(visit),
             Stmt::Prim(prim) => prim.accept(visit),
             Stmt::Return(node) => node.accept(visit),
@@ -3293,6 +3317,7 @@ impl Node for Stmt {
             Stmt::For(_) => NodeKind::For,
             Stmt::Import(_) => NodeKind::Import,
             Stmt::Let(_) => NodeKind::Let,
+            Stmt::Loop(_) => NodeKind::Loop,
             Stmt::NlGuard(guard) => guard.kind(),
             Stmt::Prim(prim) => prim.kind(),
             Stmt::Return(_) => NodeKind::Return,

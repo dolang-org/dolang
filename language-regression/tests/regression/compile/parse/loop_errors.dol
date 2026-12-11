@@ -1,0 +1,7 @@
+loop x
+  # error: got identifier, expected: <indent>, =>
+  #   --> loop_errors.dol:LL:LL
+  #    |
+  # LL | loop x
+  #    |      ^
+  nil

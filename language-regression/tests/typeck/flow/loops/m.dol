@@ -1,0 +1,27 @@
+# Only a `break` leaves a `loop`, so one without a `break` doesn't finish, and
+# a `break` carries its state to the code after the loop. `while true` keeps its
+# exit.
+
+def tick()
+  nil
+
+pub def serve() -> std.Never
+  loop
+    tick()
+
+pub def broken c @ Bool
+  let y = 1
+  loop
+    y = :k:
+    if c
+      break
+    y = "s"
+  let _ = y
+  #       ^: flow :k:
+
+pub def while_true()
+  let y = 1
+  while true
+    tick()
+  let _ = y
+  #       ^: flow 1

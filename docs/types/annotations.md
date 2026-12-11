@@ -90,7 +90,9 @@ A function whose return type is [`Never`](std.Never) doesn't return. The checker
 treats a call to it as it does `throw`: nothing after the call runs, so it ends
 the path for [initialization](./classes.md#object-initialization) and
 narrowing. The checker warns about code after such a call, including a statement
-that would use its result, as in `let x = fail "no"`.
+that would use its result, as in `let x = fail "no"`. A
+[`loop`](../language/flow-control.md#loop) with no `break` doesn't finish
+either.
 
 ## Casts
 

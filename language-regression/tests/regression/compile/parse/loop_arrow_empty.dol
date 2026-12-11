@@ -1,0 +1,6 @@
+loop =>
+# error: `=>` needs a body on the same line
+#   --> loop_arrow_empty.dol:LL:LL
+#    |
+# LL | loop =>
+#    |      ^^
