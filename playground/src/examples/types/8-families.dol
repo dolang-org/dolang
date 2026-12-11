@@ -53,7 +53,7 @@ def report env @ Dict[Str, Str]
       default: nil
   # Hover over each: `verbose` is a `Bool`, `workers` an `Int`, `region` a
   # `Str`, and `token` a `Str | nil`.
-  let :verbose :workers :region :token = config.verbose
+  let :verbose :workers :region :token = config
   echo "verbose: $verbose, threads: $(workers * 2), region: $(region.upper())"
   echo "token: $(token || "unset")"
 
