@@ -19,6 +19,24 @@ On Unix, `admin.with` uses `sudo`. On Windows, it requests elevation through
 UAC. If [`admin.query()`](admin) reports that the current context
 is already elevated, the block runs directly without creating another context.
 
+[`admin.session`](admin.session) elevates up front and returns a
+[`Session`](admin.Session) that can be entered any number of times until it is
+stopped, as [`sudo.session`](#unix-sudo) does. Given a block, it stops the
+session when the block exits:
+
+```
+import admin
+
+admin.session do |s|
+  s.with do run apt-get update
+  build_packages()
+  s.with do run apt-get install -y ./example.deb
+```
+
+A session always elevates, through `sudo` or UAC, even from a context that
+already has administrator privileges, since it may later be entered from
+another context.
+
 ## Unix `sudo`
 
 The `sudo` module provides more granular use of `sudo` on Unix targets.

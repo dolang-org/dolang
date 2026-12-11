@@ -20,23 +20,54 @@ def yes_no value @ Bool -> Str
 let HOST_KEY_VALID = $
   :DEFAULT: :STRICT: :ACCEPT_NEW:
 
-# The options `build_command` takes after the host.
+# A host-key verification policy.
+pub @let HostKeyPolicy = $
+  # Use SSH's own configured checking policy
+  | :DEFAULT:
+  # Reject any host key not already in the known-hosts file
+  | :STRICT:
+  # Accept and record an unknown host key; reject a changed one
+  | :ACCEPT_NEW:
+
+# Connection options of [`with`](ssh.with) and [`session`](ssh.session).
+#
+# Advanced settings not represented here continue to come from SSH
+# configuration.
 pub @let Options = $
+  # Remote user
   ?user: Str
+  # SSH server port
   ?port: Int
+  # Restrict authentication to configured identities; `false` by default
   ?identities_only: Bool
+  # Forward the authentication agent; `false` by default
   ?forward_agent: Bool
+  # Connection timeout in seconds
   ?connect_timeout: Int
+  # Protocol keepalive interval in seconds
   ?keepalive_interval: Int
+  # Unanswered keepalives allowed before disconnecting
   ?keepalive_count: Int
+  # Disable interactive prompts; `false` by default
   ?batch: Bool
-  ?host_key: (:DEFAULT: | :STRICT: | :ACCEPT_NEW:)
+  # Host-key verification policy; `:DEFAULT:` by default
+  ?host_key: HostKeyPolicy
+  # Override the known-hosts file
   ?known_hosts: (Str | Path)
+  # Remote VFS launcher command and arguments; `["dolang-vfs"]` by default
   ?command: Iterable[Value]
+  # Initial remote working directory
   ?cd: (Str | Path)
+  # Initial remote environment overrides
   ?env: BaseDict[Str | Sym, Value]
+  # Import the remote login environment; `true` by default. `false` skips it
+  # entirely; a path names the login shell to use instead of the one in the
+  # passwd database, and is ignored on Windows hosts, which have no login
+  # shell. `env` overrides win over imported values.
   ?login_env: (Bool | Str)
+  # Identity file. Repeatable
   *identity: (Str | Path)
+  # Jump host. Repeatable
   *jump: Str
 
 pub def build_command
@@ -49,7 +80,7 @@ pub def build_command
   :keepalive_interval @ Int = nil
   :keepalive_count @ Int = nil
   :batch @ Bool = false
-  :host_key @ (:DEFAULT: | :STRICT: | :ACCEPT_NEW:) = :DEFAULT:
+  :host_key @ HostKeyPolicy = :DEFAULT:
   :known_hosts @ (Str | Path) = nil
   :command @ Iterable[Value] = ["dolang-vfs"]
   :cd @ (Str | Path) = nil
@@ -103,16 +134,44 @@ do -> Array[Value]
       -o UserKnownHostsFile=$known_hosts
     -- $host ...command.iter() ...vfs_args --stdio
 
-pub def with_program[R]
+# A connection opened by [`session`](ssh.session).
+#
+# The connection stays open until [`stop`](ssh.Session.stop), and
+# [`with`](ssh.Session.with) can enter it any number of times. A session
+# dropped without being stopped ends when its background stream unwinds.
+pub class Session
+  field vfs @ Vfs
+  field stopped @ Bool = false
+
+  def (init) self remote @ Vfs
+    self.#vfs = remote
+
+  # Runs a block on the remote host.
+  #
+  # Each entry starts from the session's initial directory.
+  pub def with[R]
+    self
+    # Block to run.
+    func @ (() -> R)
+  do -> R
+    self.#vfs.with $func
+
+  # Stops the remote VFS and waits for SSH to exit. Stopping again does
+  # nothing.
+  pub def stop self
+    if self.#stopped => return
+    self.#stopped = true
+    time.timeout 30 do self.#vfs.stop()
+    nil
+
+# Connects to `host` by running `executable` with the arguments of
+# `build_command`, and returns the session.
+pub def open_program
   executable @ (Str | Path)
   host @ Str
-  block @ (() -> R)
   ...options @ Options
-do -> R
+do -> Session
   # `build_command` gives `ssh` first, which `executable` replaces
   let args = build_command(host, ...options)[1..]
-  let vfs = Vfs do run $executable ...args
-  try
-    vfs.with $block
-  finally
-    time.timeout 30 do vfs.stop()
+  let remote = Vfs do run $executable ...args
+  Session $remote

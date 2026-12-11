@@ -337,15 +337,31 @@ def _sort_entities(entities: list[dict]) -> None:
 
 
 def _rewrite_doc_refs(entity: dict, aliases: dict[str, str]) -> None:
-    """Retarget source-module links to names re-exported by this module."""
-    doc = entity.get("doc", "") or ""
-    for source, target in aliases.items():
-        doc = doc.replace(f"]({source})", f"]({target})")
-        # A member of a re-exported class moves with it
-        doc = doc.replace(f"]({source}.", f"]({target}.")
-    entity["doc"] = doc
-    for member in entity.get("members", []):
-        _rewrite_doc_refs(member, aliases)
+    """Retarget source-module links to names re-exported by this module.
+
+    This covers the links in doc comments and those in the annotations already
+    rendered in the source module's scope.
+    """
+
+    def rewrite(text: str) -> str:
+        for source, target in aliases.items():
+            for open_, close in (("](", ")"), ('identifier="', '"')):
+                text = text.replace(f"{open_}{source}{close}", f"{open_}{target}{close}")
+                # A member of a re-exported class moves with it
+                text = text.replace(f"{open_}{source}.", f"{open_}{target}.")
+        return text
+
+    def walk(value):
+        if isinstance(value, str):
+            return rewrite(value)
+        if isinstance(value, list):
+            return [walk(item) for item in value]
+        if isinstance(value, dict):
+            return {key: walk(item) for key, item in value.items()}
+        return value
+
+    if aliases:
+        entity.update(walk(entity))
 
 
 def _split_doc(doc: str) -> tuple[str, str]:
@@ -383,8 +399,8 @@ class _TypeScope:
     """What the names in one module's types refer to.
 
     A name in a type gives the index of the raw node it refers to. Only the
-    nodes that decide how a name renders are kept: the prelude bindings, and
-    the classes the module declares at top level.
+    nodes that decide how a name renders are kept: the prelude bindings, the
+    classes the module declares at top level, and the items it re-exports.
     """
 
     def __init__(self, module: str, nodes: list[dict]) -> None:
@@ -401,13 +417,19 @@ class _TypeScope:
                 node.get("kind") in ("Class", "Alias", "Family")
                 and node.get("parent") == root
             )
+            or (
+                node.get("kind") == "ImportItem"
+                and node.get("is_pub")
+                and node.get("parent") == root
+            )
         }
 
     def name(self, ty: dict) -> tuple[str, str | None]:
         """How to show a possibly dotted name, and what to link it to, if anything.
 
         A name the module has in scope without importing it -- a prelude binding
-        or its own class -- is shown as written. An imported name is shown with
+        or its own class -- is shown as written, and so is a name it re-exports,
+        which is documented as its own. Any other imported name is shown with
         its module, since the page it appears on does not show the import.
         """
         name = ty.get("name", "")
@@ -419,7 +441,7 @@ class _TypeScope:
             return name, f"{node['module']}.{node['item']}{rest}"
         if kind == "PreludeModule":
             return name, f"{node['module']}{rest}"
-        if kind in ("Class", "Alias", "Family"):
+        if kind in ("Class", "Alias", "Family", "ImportItem"):
             return name, f"{self.module}.{name}"
         if "item" in ty:
             path = f"{ty['module']}.{ty['item']}{rest}"

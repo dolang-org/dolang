@@ -8,6 +8,7 @@ import sudo sys shell time
   security.unix: security_unix
   security.windows: security_windows
   vfs:
+    - Vfs
     - windows_admin
 
 # Reports whether the active target has effective administrator privileges.
@@ -20,10 +21,113 @@ pub def query() -> Bool
   else
     (security_unix.id().euid == 0)
 
+# An elevated context opened by [`session`](admin.session).
+#
+# The session stays elevated until [`stop`](admin.Session.stop), and
+# [`with`](admin.Session.with) can enter it any number of times, whatever
+# context is active at the time.
+pub class Session
+  field inner @ (sudo.Session | Vfs)
+  field stopped @ Bool = false
+
+  def (init) self inner@(sudo.Session | Vfs)
+    self.#inner = inner
+
+  # Runs a block in the elevated context.
+  #
+  # Each entry starts from the session's initial directory.
+  pub def with[R]
+    self
+    # Block to run.
+    func @ (() -> R)
+  do -> R
+    self.#inner.with $func
+
+  # Ends the session and waits for the elevated process to exit. Stopping
+  # again does nothing.
+  pub def stop self
+    if self.#stopped => return
+    self.#stopped = true
+    let inner = self.#inner
+    if (type inner Vfs)
+      time.timeout 30 do inner.stop()
+    else
+      inner.stop()
+    nil
+
+# Elevates to administrator privileges and runs a block with the session.
+#
+# Windows uses UAC and Unix uses [`sudo.session`](sudo.session). Any prompt
+# happens before the block starts. The session elevates even when the current
+# context already has administrator privileges, since it may be entered from
+# another. It is stopped when the block exits.
+#
+# ## Example
+#
+# ```
+# admin.session do |s|
+#   s.with do run apt-get update
+#   long_unattended_build()
+#   s.with do run apt-get install -y ./example.deb
+# ```
+@def session[R]
+  # Block receiving the [`Session`](admin.Session).
+  func @ (Session -> R)
+  # Initial working directory.
+  :cd @ (Str | Path) = ...
+  # Initial environment overrides.
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
+do -> R
+
+# Elevates to administrator privileges and returns the session.
+#
+# Any prompt happens before this returns. Stop the session with
+# [`stop`](admin.Session.stop), or use the block form, which always does.
+#
+# ## Example
+#
+# ```
+# let s = admin.session()
+# try
+#   s.with do echo "administrator: $(admin.query())"
+# finally
+#   s.stop()
+# ```
+@def session
+  # Initial working directory.
+  :cd @ (Str | Path) = ...
+  # Initial environment overrides.
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
+do -> Session
+
+pub def session
+  func @ ((Session -> Value) | nil) = nil
+  :cd @ (Str | Path | nil) = nil
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
+do -> Value
+  let s = open $cd $env
+  if (type func std.Nil) => return s
+  try func(s)
+  finally s.stop()
+
+def open
+  cd @ (Str | Path | nil)
+  env @ BaseDict[Str | Sym, Str | :INHERIT: | nil]
+do -> Session
+  if (sys.os_info().family == :WINDOWS:)
+    Session $ windows_admin :env
+      if cd
+        :cd
+  else
+    Session $ sudo.session :env
+      if cd
+        :cd
+
 # Runs `block` with administrator privileges.
 #
 # Windows uses UAC and Unix uses `sudo`. If the current context already has
-# administrator privileges, `block` runs directly.
+# administrator privileges, `block` runs directly; otherwise this is a
+# [`session`](admin.session) entered once.
 #
 # Filesystem access and spawned programs use the elevated VFS for the duration
 # of the block.
@@ -43,31 +147,14 @@ pub def with[R]
   :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
   <Iter[Value]
 do -> R
-  if (sys.os_info().family == :WINDOWS:)
-    if security_windows.token_info().is_elevated
-      return shell.env $env do
-        # A local, since a test of what a block captures doesn't narrow it
-        let dir = cd
-        if (dir != nil)
-          shell.cd $dir $block
-        else
-          block()
-    let vfs = windows_admin :env
-      if cd
-        :cd
-    try
-      vfs.with $block
-    finally
-      time.timeout 30 do vfs.stop()
-  else
-    if (security_unix.id().euid == 0)
-      return shell.env $env do
-        # A local, since a test of what a block captures doesn't narrow it
-        let dir = cd
-        if (dir != nil)
-          shell.cd $dir $block
-        else
-          block()
-    sudo.with $block :env
-      if cd
-        :cd
+  if query()
+    return shell.env $env do
+      # A local, since a test of what a block captures doesn't narrow it
+      let dir = cd
+      if (dir != nil)
+        shell.cd $dir $block
+      else
+        block()
+  let s = open $cd $env
+  try s.with $block
+  finally s.stop()
