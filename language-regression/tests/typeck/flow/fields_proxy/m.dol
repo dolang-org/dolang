@@ -33,16 +33,12 @@ pub def reads p @ Point
   #    |
   # LL |   let _ = view[:norm:]
   #    |                ^^^^^^
-  #    |
-  #    = note: `:norm:` does not fit `:label: | :x: | :y:`
   let _ = view[:secret:]
 # error: expected `:label: | :x: | :y:`, found `:secret:`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = view[:secret:]
 #    |                ^^^^^^^^
-#    |
-#    = note: `:secret:` does not fit `:label: | :x: | :y:`
 
 pub def writes p @ Point
   let view = fields(p)
@@ -59,8 +55,6 @@ pub def writes p @ Point
 #    |
 # LL |   view[:label:] = ""
 #    |        ^^^^^^^
-#    |
-#    = note: `:label:` does not fit `:x: | :y:`
 
 # Another key may be a subclass's member, of any type, that can't be set
 pub def open_keys o @ Open

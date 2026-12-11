@@ -3,7 +3,7 @@ use std::{io, ops::Range};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Arg, Certificate, Error, Result, limit,
+    Arg, Certificate, DebugError, Error, Result, limit,
     span::Span,
     verify::{Context, Verifier},
 };
@@ -13,7 +13,7 @@ use dolang_util::verified::Verified;
 pub use super::Func;
 
 const MAGIC: [u8; 8] = *b"\xffdobytec";
-const VERSION: [u8; 3] = [0, 0, 11];
+const VERSION: [u8; 3] = [0, 0, 12];
 
 const HEADER: Header = Header {
     magic: MAGIC,
@@ -109,7 +109,7 @@ impl Content {
         &buffer[self.main.clone()]
     }
 
-    /// The debug region: debug strings, valid UTF-8 as a whole
+    /// The debug region: debug strings and encoded debug tables
     pub fn debug<'b>(&self, buffer: &'b [u8]) -> &'b [u8] {
         &buffer[self.debug.clone()]
     }
@@ -122,7 +122,10 @@ pub struct Index {
     pub packtab: PackTable,
     pub unpacktab: UnpackTable,
     pub functab: FuncTable,
-    pub funcdebugtab: FuncDebugTable,
+    /// The [`FuncDebugTable`], encoded with postcard: a span in the debug region,
+    /// empty if there is no debug information
+    #[serde(with = "span")]
+    pub funcdebugtab: BinId,
     /// Span in the debug region
     #[serde(with = "span::option")]
     pub module_name: Option<StrId>,
@@ -268,7 +271,10 @@ pub struct FuncDebug {
     /// Where the function is defined: the header of a `def`, or what introduces
     /// any other function
     pub definition: SpanFields,
-    pub sourcemap: Vec<SourceSpan>,
+    /// The source map, a `Vec<SourceSpan>` encoded with postcard: a span in the
+    /// debug region
+    #[serde(with = "span")]
+    pub sourcemap: BinId,
 }
 
 /// What is wrong with a source map entry
@@ -317,64 +323,138 @@ impl FuncDebug {
         out
     }
 
-    /// Decode the source map: each entry's bytecode offset and span
-    ///
-    /// Decoding stops at the first entry that is out of range, yielding why. A
-    /// verified file has none.
-    pub fn spans(
+    /// Decode the source map from the debug region and check it against the
+    /// function's bytecode length: each entry's bytecode offset and span, in
+    /// order of offset
+    pub fn decode_sourcemap(
         &self,
-    ) -> impl Iterator<Item = std::result::Result<(usize, Span), SourceMapFault>> + '_ {
-        let mut state: Option<(usize, u32, u32)> = None;
-        let mut failed = false;
-        self.sourcemap.iter().map_while(move |entry| {
-            if failed {
-                return None;
+        debug: &[u8],
+        bytecode_len: usize,
+    ) -> std::result::Result<Vec<(usize, Span)>, DebugError> {
+        let bytes = debug.get(self.sourcemap.clone()).unwrap_or_default();
+        let sourcemap: Vec<SourceSpan> = postcard::from_bytes(bytes)?;
+        if sourcemap.is_empty() {
+            return Err(DebugError::SourceMapEmpty);
+        }
+        if sourcemap.len() > limit::SOURCE_MAP_ENTRIES {
+            return Err(DebugError::SourceMapLimit);
+        }
+        let mut out = Vec::with_capacity(sourcemap.len());
+        let mut last: Option<Span> = None;
+        for (j, entry) in decode_spans(&sourcemap).enumerate() {
+            let (offset, span) = entry.map_err(|fault| match fault {
+                SourceMapFault::Offset => DebugError::SourceMapOffsetBounds(j),
+                SourceMapFault::Line => DebugError::SourceMapLineBounds(j),
+                SourceMapFault::Column => DebugError::SourceMapColumnBounds(j),
+                SourceMapFault::Len => DebugError::SourceMapLenBounds(j),
+            })?;
+            if (j == 0 && offset != 0) || offset >= bytecode_len {
+                return Err(DebugError::SourceMapOffsetBounds(j));
             }
-            let decoded = (|| {
-                let (offset, line, column) = match state {
-                    Some((offset, line, column)) => (
-                        offset
-                            .checked_add(entry.offset_delta)
-                            .and_then(|o| o.checked_add(1))
-                            .ok_or(SourceMapFault::Offset)?,
-                        line,
-                        column,
-                    ),
-                    None => (entry.offset_delta, 0, 0),
-                };
-                let new_line = line
-                    .checked_add_signed(entry.line_delta)
-                    .filter(|&l| l <= Span::MAX_LINE)
-                    .ok_or(SourceMapFault::Line)?;
-                let new_column = if entry.line_delta == 0 {
-                    column.checked_add_signed(entry.column)
-                } else {
-                    u32::try_from(entry.column).ok()
-                }
-                .filter(|&c| c <= Span::MAX_COLUMN)
-                .ok_or(SourceMapFault::Column)?;
-                if entry.len > Span::MAX_LEN {
-                    return Err(SourceMapFault::Len);
-                }
-                Ok((offset, new_line, new_column))
-            })();
-            Some(match decoded {
-                Ok((offset, line, column)) => {
-                    state = Some((offset, line, column));
-                    Ok((offset, Span::new(line, column, entry.len)))
-                }
-                Err(fault) => {
-                    failed = true;
-                    Err(fault)
-                }
-            })
-        })
+            if last == Some(span) {
+                return Err(DebugError::SourceMapUnchanged(j));
+            }
+            last = Some(span);
+            out.push((offset, span));
+        }
+        Ok(out)
     }
 }
 
+/// Decode a source map: each entry's bytecode offset and span
+///
+/// Decoding stops at the first entry that is out of range, yielding why.
+fn decode_spans(
+    sourcemap: &[SourceSpan],
+) -> impl Iterator<Item = std::result::Result<(usize, Span), SourceMapFault>> + '_ {
+    let mut state: Option<(usize, u32, u32)> = None;
+    let mut failed = false;
+    sourcemap.iter().map_while(move |entry| {
+        if failed {
+            return None;
+        }
+        let decoded = (|| {
+            let (offset, line, column) = match state {
+                Some((offset, line, column)) => (
+                    offset
+                        .checked_add(entry.offset_delta)
+                        .and_then(|o| o.checked_add(1))
+                        .ok_or(SourceMapFault::Offset)?,
+                    line,
+                    column,
+                ),
+                None => (entry.offset_delta, 0, 0),
+            };
+            let new_line = line
+                .checked_add_signed(entry.line_delta)
+                .filter(|&l| l <= Span::MAX_LINE)
+                .ok_or(SourceMapFault::Line)?;
+            let new_column = if entry.line_delta == 0 {
+                column.checked_add_signed(entry.column)
+            } else {
+                u32::try_from(entry.column).ok()
+            }
+            .filter(|&c| c <= Span::MAX_COLUMN)
+            .ok_or(SourceMapFault::Column)?;
+            if entry.len > Span::MAX_LEN {
+                return Err(SourceMapFault::Len);
+            }
+            Ok((offset, new_line, new_column))
+        })();
+        Some(match decoded {
+            Ok((offset, line, column)) => {
+                state = Some((offset, line, column));
+                Ok((offset, Span::new(line, column, entry.len)))
+            }
+            Err(fault) => {
+                failed = true;
+                Err(fault)
+            }
+        })
+    })
+}
+
+/// The function debug table, encoded with postcard into the debug region
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 pub struct FuncDebugTable {
     pub content: Vec<FuncDebug>,
+}
+
+impl FuncDebugTable {
+    /// Decode the table at `span` in the debug region and check it against the
+    /// number of functions in the file
+    ///
+    /// An empty span is an empty table: no debug information. Source maps are
+    /// only checked to lie within the debug region; [`FuncDebug::decode_sourcemap`]
+    /// decodes and checks each.
+    pub fn decode(
+        debug: &[u8],
+        span: &BinId,
+        funcs: usize,
+    ) -> std::result::Result<Self, DebugError> {
+        if span.is_empty() {
+            return Ok(Self { content: vec![] });
+        }
+        let table: Self = postcard::from_bytes(debug.get(span.clone()).unwrap_or_default())?;
+        if !table.content.is_empty() && table.content.len() != funcs {
+            return Err(DebugError::FuncDebugTabWrongSize);
+        }
+        for (i, c) in table.content.iter().enumerate() {
+            if invalid_str(&c.name, debug) {
+                return Err(DebugError::InvalidStr(i));
+            }
+            if invalid_str(&c.file, debug) {
+                return Err(DebugError::InvalidFile(i));
+            }
+            if c.definition.span().is_none() {
+                return Err(DebugError::DefinitionBounds(i));
+            }
+            if debug.get(c.sourcemap.clone()).is_none() {
+                return Err(DebugError::InvalidSourceMap(i));
+            }
+        }
+        Ok(table)
+    }
 }
 
 pub fn deserialize(buffer: &[u8]) -> Result<Verified<Content>> {
@@ -514,7 +594,9 @@ fn verify(content: Content, buffer: &[u8]) -> Result<Verified<Content>> {
     verify_consttab(&index.consttab, main, symtab_len)?;
     verify_packtab(&index.packtab, symtab_len)?;
     verify_functab(&index.functab, &index.unpacktab, main)?;
-    verify_funcdebugtab(&index.funcdebugtab, &index.functab, debug)?;
+    if debug.get(index.funcdebugtab.clone()).is_none() {
+        return Err(Error::InvalidFuncDebugTab);
+    }
 
     let context = FileContext { index, code: main };
     let verifier = Verifier::new(&context);
@@ -528,7 +610,6 @@ fn verify_debug(debug: &[u8]) -> Result<()> {
     if debug.len() > limit::DEBUG_BIN_TAB_SIZE {
         return Err(Error::DebugBinTabLimit);
     }
-    std::str::from_utf8(debug).map_err(|_| Error::InvalidUtf8InDebugBinTab)?;
     Ok(())
 }
 
@@ -676,52 +757,6 @@ fn verify_packtab(packtab: &PackTable, symtab_len: usize) -> Result<()> {
     Ok(())
 }
 
-fn verify_funcdebugtab(
-    funcdebugtab: &FuncDebugTable,
-    functab: &FuncTable,
-    debug: &[u8],
-) -> Result<()> {
-    if !funcdebugtab.content.is_empty() && funcdebugtab.content.len() != functab.content.len() {
-        return Err(Error::FuncDebugTabWrongSize);
-    }
-
-    for (i, c) in funcdebugtab.content.iter().enumerate() {
-        if invalid_str(&c.name, debug) {
-            return Err(Error::InvalidStrInFuncDebugTab(i));
-        }
-        if invalid_str(&c.file, debug) {
-            return Err(Error::InvalidFileInFuncDebugTab(i));
-        }
-        if c.sourcemap.is_empty() {
-            return Err(Error::SourceMapEmpty(i));
-        }
-        if c.sourcemap.len() > limit::SOURCE_MAP_ENTRIES {
-            return Err(Error::SourceMapLimit(i));
-        }
-        if c.definition.span().is_none() {
-            return Err(Error::DefinitionBounds(i));
-        }
-        let bytecode_len = functab.content[i].func.bytecode.len();
-        let mut last: Option<Span> = None;
-        for (j, entry) in c.spans().enumerate() {
-            let (offset, span) = entry.map_err(|fault| match fault {
-                SourceMapFault::Offset => Error::SourceMapOffsetBounds(i, j),
-                SourceMapFault::Line => Error::SourceMapLineBounds(i, j),
-                SourceMapFault::Column => Error::SourceMapColumnBounds(i, j),
-                SourceMapFault::Len => Error::SourceMapLenBounds(i, j),
-            })?;
-            if (j == 0 && offset != 0) || offset >= bytecode_len {
-                return Err(Error::SourceMapOffsetBounds(i, j));
-            }
-            if last == Some(span) {
-                return Err(Error::SourceMapUnchanged(i, j));
-            }
-            last = Some(span);
-        }
-    }
-    Ok(())
-}
-
 fn verify_consttab(consttab: &ConstTable, main: &[u8], symtab_len: usize) -> Result<()> {
     if consttab.content.len() > limit::CONST_TAB_ENTRIES {
         return Err(Error::ConstTabLimit);
@@ -811,6 +846,40 @@ mod test {
             out
         }
 
+        /// Encodes `entries` and their source maps into the debug region, as the
+        /// function debug table
+        fn set_funcdebugtab(&mut self, entries: Vec<(FuncDebug, Vec<SourceSpan>)>) {
+            let mut append = |bytes: Vec<u8>| {
+                let start = self.debug.len();
+                self.debug.extend(bytes);
+                start..self.debug.len()
+            };
+            let content = entries
+                .into_iter()
+                .map(|(mut entry, sourcemap)| {
+                    entry.sourcemap = append(postcard::to_stdvec(&sourcemap).unwrap());
+                    entry
+                })
+                .collect();
+            let table = FuncDebugTable { content };
+            self.index.funcdebugtab = append(postcard::to_stdvec(&table).unwrap());
+        }
+
+        fn decode_funcdebugtab(&self) -> std::result::Result<FuncDebugTable, DebugError> {
+            let funcs = self.index.functab.content.len();
+            FuncDebugTable::decode(&self.debug, &self.index.funcdebugtab, funcs)
+        }
+
+        /// Decodes the table, then function `i`'s source map
+        fn decode_sourcemap(
+            &self,
+            i: usize,
+        ) -> std::result::Result<Vec<(usize, Span)>, DebugError> {
+            let table = self.decode_funcdebugtab()?;
+            let len = self.index.functab.content[i].func.bytecode.len();
+            table.content[i].decode_sourcemap(&self.debug, len)
+        }
+
         /// Appends `code` to the main region and returns its span
         fn append_code(&mut self, code: &[u8]) -> BinId {
             let start = self.main.len();
@@ -850,7 +919,7 @@ mod test {
                         cert: Certificate::default(),
                     }],
                 },
-                funcdebugtab: FuncDebugTable { content: vec![] },
+                funcdebugtab: 0..0,
                 module_name: None,
             },
             main,
@@ -882,13 +951,19 @@ mod test {
         f(content)
     }
 
-    fn debug_entry(name: StrId, file: StrId, sourcemap: Vec<SourceSpan>) -> FuncDebug {
-        FuncDebug {
+    /// A debug table entry and its source map, for [`Fixture::set_funcdebugtab`]
+    fn debug_entry(
+        name: StrId,
+        file: StrId,
+        sourcemap: Vec<SourceSpan>,
+    ) -> (FuncDebug, Vec<SourceSpan>) {
+        let entry = FuncDebug {
             name,
             file,
             definition: Span::new(0, 0, 0).into(),
-            sourcemap,
-        }
+            sourcemap: 0..0,
+        };
+        (entry, sourcemap)
     }
 
     fn line(offset_delta: usize, line_delta: i32) -> SourceSpan {
@@ -908,10 +983,21 @@ mod test {
         }
     }
 
+    fn expect_debug_error<T>(
+        res: std::result::Result<T, DebugError>,
+        pred: impl FnOnce(&DebugError) -> bool,
+    ) {
+        match res {
+            Err(err) if pred(&err) => eprintln!("expected error: {err}"),
+            Err(err) => panic!("unexpected error: {err}"),
+            Ok(_) => panic!("unexpected success"),
+        }
+    }
+
     #[test]
     fn serialize_roundtrip_deserialize() {
         with_valid_content(|mut content| {
-            content.funcdebugtab.content = vec![debug_entry(5..9, 0..4, vec![line(0, 1)])];
+            content.set_funcdebugtab(vec![debug_entry(5..9, 0..4, vec![line(0, 1)])]);
             content.module_name = Some(5..9);
             let bytes = content.serialize();
             let verified = deserialize(&bytes).unwrap();
@@ -1024,12 +1110,48 @@ mod test {
     }
 
     #[test]
-    fn verify_rejects_invalid_debugbintab_utf8() {
-        let invalid_debugbintab = [0xff];
+    fn debug_strings_are_checked_individually() {
         let bytecode = encode_raw(&[Inst::LoadConst(0), Inst::Ret]);
-        let content = valid_content_with(b"symnameconst", &bytecode, &invalid_debugbintab);
-        expect_error(content.verify(), |err| {
-            matches!(err, Error::InvalidUtf8InDebugBinTab)
+        let mut content = valid_content_with(b"symnameconst", &bytecode, b"file\0func\xff");
+        content.set_funcdebugtab(vec![debug_entry(9..10, 0..4, vec![line(0, 1)])]);
+        expect_debug_error(content.decode_funcdebugtab(), |err| {
+            matches!(err, DebugError::InvalidStr(0))
+        });
+        content.verify().unwrap();
+    }
+
+    #[test]
+    fn verify_rejects_funcdebugtab_out_of_bounds() {
+        with_valid_content(|mut content| {
+            content.funcdebugtab = 5..99;
+            expect_error(content.verify(), |err| {
+                matches!(err, Error::InvalidFuncDebugTab)
+            });
+        });
+    }
+
+    #[test]
+    fn corrupt_debug_info_still_loads() {
+        // A table that doesn't decode
+        with_valid_content(|mut content| {
+            content.funcdebugtab = 0..4;
+            expect_debug_error(content.decode_funcdebugtab(), |err| {
+                matches!(err, DebugError::Malformed(_))
+            });
+            content.verify().unwrap();
+        });
+
+        // A source map that doesn't decode
+        with_valid_content(|mut content| {
+            content.set_funcdebugtab(vec![debug_entry(5..9, 0..4, vec![line(0, 1)])]);
+            let mut table = content.decode_funcdebugtab().unwrap();
+            table.content[0].sourcemap = 0..4;
+            content.debug.extend(postcard::to_stdvec(&table).unwrap());
+            content.funcdebugtab = content.funcdebugtab.end..content.debug.len();
+            expect_debug_error(content.decode_sourcemap(0), |err| {
+                matches!(err, DebugError::Malformed(_))
+            });
+            content.verify().unwrap();
         });
     }
 
@@ -1131,63 +1253,57 @@ mod test {
     }
 
     #[test]
-    fn verify_rejects_wrong_funcdebugtab_size() {
+    fn decode_rejects_wrong_funcdebugtab_size() {
         with_valid_content(|mut content| {
-            content.funcdebugtab.content = vec![
+            content.set_funcdebugtab(vec![
                 debug_entry(5..9, 0..4, vec![line(0, 1)]),
                 debug_entry(5..9, 0..4, vec![line(0, 1)]),
-            ];
-            expect_error(content.verify(), |err| {
-                matches!(err, Error::FuncDebugTabWrongSize)
+            ]);
+            expect_debug_error(content.decode_funcdebugtab(), |err| {
+                matches!(err, DebugError::FuncDebugTabWrongSize)
             });
         });
     }
 
     #[test]
-    fn verify_rejects_funcdebugtab_and_sourcemap_errors() {
+    fn decode_rejects_funcdebugtab_and_sourcemap_errors() {
         with_valid_content(|mut content| {
-            content.funcdebugtab.content = vec![debug_entry(30..31, 0..4, vec![line(0, 1)])];
-            expect_error(content.verify(), |err| {
-                matches!(err, Error::InvalidStrInFuncDebugTab(0))
+            content.set_funcdebugtab(vec![debug_entry(30..31, 0..4, vec![line(0, 1)])]);
+            expect_debug_error(content.decode_funcdebugtab(), |err| {
+                matches!(err, DebugError::InvalidStr(0))
             });
         });
 
         with_valid_content(|mut content| {
-            content.funcdebugtab.content = vec![debug_entry(5..9, 0..4, vec![])];
-            expect_error(content.verify(), |err| {
-                matches!(err, Error::SourceMapEmpty(0))
+            content.set_funcdebugtab(vec![debug_entry(5..9, 30..31, vec![line(0, 1)])]);
+            expect_debug_error(content.decode_funcdebugtab(), |err| {
+                matches!(err, DebugError::InvalidFile(0))
             });
         });
 
         with_valid_content(|mut content| {
-            content.funcdebugtab.content =
-                vec![debug_entry(5..9, 0..4, vec![line(0, 1), line(10, 1)])];
-            expect_error(content.verify(), |err| {
-                matches!(err, Error::SourceMapOffsetBounds(0, 1))
+            content.set_funcdebugtab(vec![debug_entry(5..9, 0..4, vec![])]);
+            content.decode_funcdebugtab().unwrap();
+            expect_debug_error(content.decode_sourcemap(0), |err| {
+                matches!(err, DebugError::SourceMapEmpty)
             });
         });
 
-        with_valid_content(|mut content| {
-            content.funcdebugtab.content =
-                vec![debug_entry(5..9, 0..4, vec![line(0, 1), line(0, 0)])];
-            expect_error(content.verify(), |err| {
-                matches!(err, Error::SourceMapUnchanged(0, 1))
+        let cases = [
+            (vec![line(0, 1), line(10, 1)], "offset"),
+            (vec![line(0, 1), line(0, 0)], "unchanged"),
+            (vec![line(0, -1)], "line"),
+        ];
+        for (sourcemap, fault) in cases {
+            with_valid_content(|mut content| {
+                content.set_funcdebugtab(vec![debug_entry(5..9, 0..4, sourcemap)]);
+                expect_debug_error(content.decode_sourcemap(0), |err| match fault {
+                    "offset" => matches!(err, DebugError::SourceMapOffsetBounds(1)),
+                    "unchanged" => matches!(err, DebugError::SourceMapUnchanged(1)),
+                    _ => matches!(err, DebugError::SourceMapLineBounds(0)),
+                });
             });
-        });
-
-        with_valid_content(|mut content| {
-            content.funcdebugtab.content = vec![debug_entry(5..9, 0..4, vec![line(0, -1)])];
-            expect_error(content.verify(), |err| {
-                matches!(err, Error::SourceMapLineBounds(0, 0))
-            });
-        });
-
-        with_valid_content(|mut content| {
-            content.funcdebugtab.content = vec![debug_entry(5..9, 30..31, vec![line(0, 1)])];
-            expect_error(content.verify(), |err| {
-                matches!(err, Error::InvalidFileInFuncDebugTab(0))
-            });
-        });
+        }
     }
 
     #[test]
@@ -1341,23 +1457,23 @@ mod test {
 
     #[test]
     #[cfg_attr(miri, ignore = "builds limit-sized tables")]
-    fn verify_rejects_source_map_size_limit() {
+    fn decode_rejects_source_map_size_limit() {
         with_valid_content(|mut content| {
-            content.funcdebugtab.content = vec![debug_entry(
+            content.set_funcdebugtab(vec![debug_entry(
                 5..9,
                 0..4,
                 (0..(limit::SOURCE_MAP_ENTRIES + 1))
                     .map(|i| line(usize::from(i != 0), 1))
                     .collect(),
-            )];
-            expect_error(content.verify(), |err| {
-                matches!(err, Error::SourceMapLimit(0))
+            )]);
+            expect_debug_error(content.decode_sourcemap(0), |err| {
+                matches!(err, DebugError::SourceMapLimit)
             });
         });
     }
 
     #[test]
-    fn verify_rejects_span_field_errors() {
+    fn decode_rejects_span_field_errors() {
         let entry = |line_delta, column, len| SourceSpan {
             offset_delta: 0,
             line_delta,
@@ -1372,28 +1488,28 @@ mod test {
         ];
         for (entry, field) in cases {
             with_valid_content(|mut content| {
-                content.funcdebugtab.content = vec![debug_entry(5..9, 0..4, vec![entry])];
-                expect_error(content.verify(), |err| match field {
-                    "column" => matches!(err, Error::SourceMapColumnBounds(0, 0)),
-                    "len" => matches!(err, Error::SourceMapLenBounds(0, 0)),
-                    _ => matches!(err, Error::SourceMapLineBounds(0, 0)),
+                content.set_funcdebugtab(vec![debug_entry(5..9, 0..4, vec![entry])]);
+                expect_debug_error(content.decode_sourcemap(0), |err| match field {
+                    "column" => matches!(err, DebugError::SourceMapColumnBounds(0)),
+                    "len" => matches!(err, DebugError::SourceMapLenBounds(0)),
+                    _ => matches!(err, DebugError::SourceMapLineBounds(0)),
                 });
             });
         }
 
         with_valid_content(|mut content| {
-            content.funcdebugtab.content = vec![debug_entry(5..9, 0..4, vec![line(1, 1)])];
-            expect_error(content.verify(), |err| {
-                matches!(err, Error::SourceMapOffsetBounds(0, 0))
+            content.set_funcdebugtab(vec![debug_entry(5..9, 0..4, vec![line(1, 1)])]);
+            expect_debug_error(content.decode_sourcemap(0), |err| {
+                matches!(err, DebugError::SourceMapOffsetBounds(0))
             });
         });
 
         with_valid_content(|mut content| {
-            let mut debug = debug_entry(5..9, 0..4, vec![line(0, 1)]);
+            let (mut debug, sourcemap) = debug_entry(5..9, 0..4, vec![line(0, 1)]);
             debug.definition.column = Span::MAX_COLUMN + 1;
-            content.funcdebugtab.content = vec![debug];
-            expect_error(content.verify(), |err| {
-                matches!(err, Error::DefinitionBounds(0))
+            content.set_funcdebugtab(vec![(debug, sourcemap)]);
+            expect_debug_error(content.decode_funcdebugtab(), |err| {
+                matches!(err, DebugError::DefinitionBounds(0))
             });
         });
     }
@@ -1408,22 +1524,24 @@ mod test {
             (6, Span::new(1, 8, 0)),
             (9, Span::new(7, 0, 3)),
         ];
-        let debug = debug_entry(5..9, 0..4, FuncDebug::encode_sourcemap(spans));
-        assert_eq!(debug.sourcemap.len(), spans.len() - 1);
-        let decoded: Vec<_> = debug.spans().map(|entry| entry.unwrap()).collect();
+        let sourcemap = FuncDebug::encode_sourcemap(spans);
+        assert_eq!(sourcemap.len(), spans.len() - 1);
+        let decoded = |sourcemap: Vec<SourceSpan>| {
+            with_valid_content(|mut content| {
+                // Long enough for every offset; only decoded, never verified
+                content.functab.content[0].func.bytecode = 0..10;
+                content.set_funcdebugtab(vec![debug_entry(5..9, 0..4, sourcemap)]);
+                content.decode_sourcemap(0).unwrap()
+            })
+        };
         let expected: Vec<_> = spans
             .iter()
             .copied()
             .filter(|&(offset, _)| offset != 2)
             .collect();
-        assert_eq!(decoded, expected);
+        assert_eq!(decoded(sourcemap), expected);
 
-        let late = debug_entry(
-            5..9,
-            0..4,
-            FuncDebug::encode_sourcemap([(3, Span::new(1, 2, 3))]),
-        );
-        let decoded: Vec<_> = late.spans().map(|entry| entry.unwrap()).collect();
-        assert_eq!(decoded, [(0, Span::new(1, 2, 3))]);
+        let late = FuncDebug::encode_sourcemap([(3, Span::new(1, 2, 3))]);
+        assert_eq!(decoded(late), [(0, Span::new(1, 2, 3))]);
     }
 }

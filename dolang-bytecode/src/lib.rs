@@ -42,7 +42,6 @@ pub enum Error {
     IndexTrailingJunk,
     BinTabLimit,
     DebugBinTabLimit,
-    InvalidUtf8InDebugBinTab,
     SymTabLimit,
     ConstTabLimit,
     PackTabLimit,
@@ -54,15 +53,6 @@ pub enum Error {
     EmptyCode(usize),
     FuncTabLimit,
     FuncTabEmpty,
-    FuncDebugTabWrongSize,
-    SourceMapEmpty(usize),
-    SourceMapLimit(usize),
-    SourceMapOffsetBounds(usize, usize),
-    SourceMapLineBounds(usize, usize),
-    SourceMapColumnBounds(usize, usize),
-    SourceMapLenBounds(usize, usize),
-    SourceMapUnchanged(usize, usize),
-    DefinitionBounds(usize),
     InvalidStrInSymTab(usize),
     InvalidStrInConstTab(usize),
     InvalidBinInConstTab(usize),
@@ -73,10 +63,9 @@ pub enum Error {
     InvalidConstInUnpackTab(usize, usize),
     ConstKeyInFunctionParam(usize, usize),
     InvalidUnpackInFuncTab(usize),
-    InvalidStrInFuncDebugTab(usize),
-    InvalidFileInFuncDebugTab(usize),
     InvalidCodeInFuncTab(usize),
     InvalidModuleName,
+    InvalidFuncDebugTab,
     Verify(verify::Error),
     Malformed(Box<dyn error::Error>),
     Io(io::Error),
@@ -93,7 +82,6 @@ impl Display for Error {
             IndexTrailingJunk => write!(f, "trailing junk in bytecode index"),
             BinTabLimit => write!(f, "binary table exceeds size limit"),
             DebugBinTabLimit => write!(f, "debug binary table exceeds size limit"),
-            InvalidUtf8InDebugBinTab => write!(f, "debug binary table contains invalid UTF-8"),
             SymTabLimit => write!(f, "symbol table exceeds size limit"),
             ConstTabLimit => write!(f, "constant table exceeds size limit"),
             PackTabLimit => write!(f, "pack table exceeds size limit"),
@@ -118,10 +106,6 @@ impl Display for Error {
             EmptyCode(index) => write!(f, "code is empty at function table index {index}"),
             FuncTabLimit => write!(f, "function table exceeds size limit"),
             FuncTabEmpty => write!(f, "function table is empty"),
-            FuncDebugTabWrongSize => write!(
-                f,
-                "function debug table is neither empty nor the size of the function table"
-            ),
             InvalidStrInSymTab(index) => {
                 write!(f, "invalid string in symbol table at index {index}")
             }
@@ -164,53 +148,11 @@ impl Display for Error {
                     "invalid unpack table offset in function table table at index {index}"
                 )
             }
-            InvalidStrInFuncDebugTab(index) => {
-                write!(f, "invalid string in function debug table at index {index}")
-            }
-            InvalidFileInFuncDebugTab(index) => {
-                write!(f, "invalid file in function debug table at index {index}")
-            }
             InvalidCodeInFuncTab(index) => {
                 write!(f, "code out of bounds at function table index {index}")
             }
-            SourceMapEmpty(index) => write!(f, "empty source map for function #{index}"),
-            SourceMapLimit(index) => {
-                write!(f, "source map size limit exceeded for function #{index}")
-            }
-            SourceMapOffsetBounds(func, index) => {
-                write!(
-                    f,
-                    "source map offset out of bounds for function #{func} at index {index}"
-                )
-            }
-            SourceMapLineBounds(func, index) => {
-                write!(
-                    f,
-                    "source map line out of bounds for function #{func} at index {index}"
-                )
-            }
-            SourceMapColumnBounds(func, index) => {
-                write!(
-                    f,
-                    "source map column out of bounds for function #{func} at index {index}"
-                )
-            }
-            SourceMapLenBounds(func, index) => {
-                write!(
-                    f,
-                    "source map length out of bounds for function #{func} at index {index}"
-                )
-            }
-            SourceMapUnchanged(func, index) => {
-                write!(
-                    f,
-                    "redundant source map entry for function #{func} at index {index}"
-                )
-            }
-            DefinitionBounds(index) => {
-                write!(f, "definition span out of bounds for function #{index}")
-            }
             InvalidModuleName => write!(f, "invalid module name in bytecode"),
+            InvalidFuncDebugTab => write!(f, "function debug table out of bounds"),
             Verify(err) => write!(f, "verification failed: {err}"),
             Malformed(error) => error.fmt(f),
             Io(error) => error.fmt(f),
@@ -239,6 +181,76 @@ impl From<postcard::Error> for Error {
 }
 
 pub type Result<T> = result::Result<T, Error>;
+
+/// Why debug information failed to decode
+///
+/// Debug information is decoded when first needed rather than when a file is
+/// loaded, and a fault only makes it absent.
+#[derive(Debug)]
+pub enum DebugError {
+    Malformed(postcard::Error),
+    FuncDebugTabWrongSize,
+    InvalidStr(usize),
+    InvalidFile(usize),
+    InvalidSourceMap(usize),
+    DefinitionBounds(usize),
+    SourceMapEmpty,
+    SourceMapLimit,
+    SourceMapOffsetBounds(usize),
+    SourceMapLineBounds(usize),
+    SourceMapColumnBounds(usize),
+    SourceMapLenBounds(usize),
+    SourceMapUnchanged(usize),
+}
+
+impl Display for DebugError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        use DebugError::*;
+
+        match self {
+            Malformed(error) => error.fmt(f),
+            FuncDebugTabWrongSize => write!(
+                f,
+                "function debug table is neither empty nor the size of the function table"
+            ),
+            InvalidStr(index) => {
+                write!(f, "invalid string in function debug table at index {index}")
+            }
+            InvalidFile(index) => {
+                write!(f, "invalid file in function debug table at index {index}")
+            }
+            InvalidSourceMap(index) => {
+                write!(f, "source map out of bounds for function #{index}")
+            }
+            DefinitionBounds(index) => {
+                write!(f, "definition span out of bounds for function #{index}")
+            }
+            SourceMapEmpty => write!(f, "empty source map"),
+            SourceMapLimit => write!(f, "source map size limit exceeded"),
+            SourceMapOffsetBounds(index) => {
+                write!(f, "source map offset out of bounds at index {index}")
+            }
+            SourceMapLineBounds(index) => {
+                write!(f, "source map line out of bounds at index {index}")
+            }
+            SourceMapColumnBounds(index) => {
+                write!(f, "source map column out of bounds at index {index}")
+            }
+            SourceMapLenBounds(index) => {
+                write!(f, "source map length out of bounds at index {index}")
+            }
+            SourceMapUnchanged(index) => write!(f, "redundant source map entry at index {index}"),
+        }
+    }
+}
+
+impl error::Error for DebugError {}
+
+impl From<postcard::Error> for DebugError {
+    fn from(value: postcard::Error) -> Self {
+        Self::Malformed(value)
+    }
+}
 
 use serde::{Deserialize, Serialize};
 

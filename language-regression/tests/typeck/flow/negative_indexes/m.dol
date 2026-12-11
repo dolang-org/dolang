@@ -62,8 +62,6 @@ pub def dict d @ Dict[{0: Int, 1: Str}]
 #    |
 # LL |   d[-1]
 #    |     ^^
-#    |
-#    = note: `-1` does not fit `0 | 1`
 
 pub def open x @ Indexed[{Int, *(Value): Str}]
   let _ = x[:a:]

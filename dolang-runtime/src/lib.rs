@@ -30,6 +30,7 @@ pub mod vm;
 
 use std::{
     borrow::Cow,
+    cell::OnceCell,
     ops::{ControlFlow, Range},
 };
 
@@ -54,32 +55,25 @@ pub const BYTE_STREAM_CHUNK_SIZE: usize = 512 * 1024;
 /// A loaded function; its bytecode range is absolute within the program's bytecode
 pub(crate) type Func = bytecode::Func;
 
+/// A function's debug information, decoded on first use
 pub(crate) struct FuncDebug {
-    pub(crate) name: Range<usize>,
-    pub(crate) file: Range<usize>,
+    entry: bytecode::file::FuncDebug,
     /// Span of the function's header
-    pub(crate) definition: Span,
-    pub(crate) sourcemap: alias::Box<[(usize, Span)]>,
+    definition: Span,
+    /// The decoded source map, or `None` if it failed to decode
+    sourcemap: OnceCell<Option<SourceMap>>,
 }
 
-impl FuncDebug {
-    /// The span of a frame resuming at `pc`: the instruction before it, or the
-    /// function's header while it is still unpacking its arguments.
-    pub(crate) fn locate_frame(&self, pc: usize) -> Span {
-        match pc.checked_sub(1) {
-            Some(pc) => self.locate(pc),
-            None => self.definition,
-        }
-    }
+/// Each source map entry's bytecode offset and span, in order of offset
+type SourceMap = alias::Box<[(usize, Span)]>;
 
-    /// The span of the instruction at `pc`
-    pub(crate) fn locate(&self, pc: usize) -> Span {
-        let index = match self.sourcemap.binary_search_by_key(&pc, |e| e.0) {
-            Ok(i) => i,
-            Err(i) => i - 1,
-        };
-        self.sourcemap[index].1
-    }
+/// A program's debug information, decoded on first use
+///
+/// A table that fails to decode is empty, so every function lacks debug
+/// information.
+#[derive(Default)]
+pub(crate) struct DebugCache {
+    funcs: OnceCell<alias::Box<[FuncDebug]>>,
 }
 
 // Loaded bytecode program
@@ -95,7 +89,9 @@ pub(crate) struct ProgramAnnex<'v> {
     pub(crate) packtab: alias::Box<[sig::Pack<'v, 'v>]>,
     pub(crate) unpacktab: alias::Box<[sig::Unpack<'v, 'v>]>,
     pub(crate) debugbintab: Range<usize>,
-    pub(crate) funcdebugs: alias::Box<[FuncDebug]>,
+    /// Span of the encoded function debug table in the debug region
+    pub(crate) funcdebugtab: Range<usize>,
+    pub(crate) debug: alias::Box<DebugCache>,
     pub(crate) module_name: Option<Range<usize>>,
     /// Safety: this roots symbols used by above fields, which are thus implicitly self-referential
     pub(crate) symroots: Vec<GcObj<'v, SymObj>>,
@@ -128,22 +124,90 @@ impl<'v> gc::Gc<'v, Program<'v>> {
         self.project(|p| &p.annex().unpacktab)
     }
 
-    pub(crate) fn funcdebugs(&self) -> &[FuncDebug] {
-        self.project(|p| &p.annex().funcdebugs)
+    /// The debug region, read directly from the bytecode
+    fn debug_bin(&self) -> &[u8] {
+        let range = self.read(|p| p.annex().debugbintab.clone());
+        &self.bytecode()[range]
     }
 
-    /// The debug string table, read directly from the bytecode.
-    pub(crate) fn debug_strtab(&self) -> &str {
-        let range = self.read(|p| p.annex().debugbintab.clone());
-        // SAFETY: the bytecode verifier rejects any file whose debug region contains
-        // invalid UTF-8, so this range is valid UTF-8
-        unsafe { std::str::from_utf8_unchecked(&self.bytecode()[range]) }
+    /// A string in the debug region
+    ///
+    /// # Safety
+    ///
+    /// `range` must be a string the bytecode decoder checked: the module name,
+    /// or a name or file from the decoded function debug table.
+    unsafe fn debug_str(&self, range: Range<usize>) -> &str {
+        // SAFETY: the caller's range was checked to be in bounds and valid UTF-8
+        unsafe { std::str::from_utf8_unchecked(self.debug_bin().get_unchecked(range)) }
+    }
+
+    /// Function `func`'s debug information, decoding the table on first use
+    fn funcdebug(&self, func: usize) -> Option<&FuncDebug> {
+        let cache = self.project(|p| &p.annex().debug);
+        let funcs = cache.funcs.get_or_init(|| {
+            let span = self.read(|p| p.annex().funcdebugtab.clone());
+            let table =
+                bytecode::file::FuncDebugTable::decode(self.debug_bin(), &span, self.funcs().len());
+            let Ok(table) = table else {
+                return alias::Box::default();
+            };
+            table
+                .content
+                .into_iter()
+                .map(|entry| FuncDebug {
+                    definition: entry.definition.span().expect("checked definition span"),
+                    entry,
+                    sourcemap: OnceCell::new(),
+                })
+                .collect()
+        });
+        funcs.get(func)
+    }
+
+    /// Function `func`'s name, if it has debug information
+    pub(crate) fn func_name(&self, func: usize) -> Option<&str> {
+        let debug = self.funcdebug(func)?;
+        // SAFETY: the decoded table's names were checked
+        Some(unsafe { self.debug_str(debug.entry.name.clone()) })
+    }
+
+    /// Function `func`'s source file and the span of its header, if it has
+    /// debug information
+    pub(crate) fn func_definition(&self, func: usize) -> Option<(&str, Span)> {
+        let debug = self.funcdebug(func)?;
+        // SAFETY: the decoded table's files were checked
+        let file = unsafe { self.debug_str(debug.entry.file.clone()) };
+        Some((file, debug.definition))
+    }
+
+    /// The source file and span of a frame of function `func` resuming at `pc`:
+    /// the instruction before it, or the function's header while it is still
+    /// unpacking its arguments. `None` if the function lacks debug information
+    /// or its source map fails to decode.
+    pub(crate) fn func_source(&self, func: usize, pc: usize) -> Option<(&str, Span)> {
+        let (file, definition) = self.func_definition(func)?;
+        let Some(pc) = pc.checked_sub(1) else {
+            return Some((file, definition));
+        };
+        let debug = self.funcdebug(func)?;
+        let sourcemap = debug.sourcemap.get_or_init(|| {
+            let len = self.funcs()[func].0.bytecode.len();
+            let sourcemap = debug.entry.decode_sourcemap(self.debug_bin(), len).ok()?;
+            Some(sourcemap.into())
+        });
+        let sourcemap = sourcemap.as_deref()?;
+        let index = match sourcemap.binary_search_by_key(&pc, |e| e.0) {
+            Ok(i) => i,
+            Err(i) => i - 1,
+        };
+        Some((file, sourcemap[index].1))
     }
 
     /// The module name, if any.
     pub(crate) fn module_name(&self) -> Option<&str> {
         let range = self.read(|p| p.annex().module_name.clone())?;
-        Some(&self.debug_strtab()[range])
+        // SAFETY: the bytecode verifier checked the module name
+        Some(unsafe { self.debug_str(range) })
     }
 }
 

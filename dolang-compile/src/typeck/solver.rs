@@ -759,6 +759,11 @@ pub(crate) struct Node {
     /// Its actual side as what's found of it so far, where that doesn't reify
     /// itself: each unsolved variable as the join of its lower bounds
     pub(crate) found: Option<TypeId>,
+    /// What a diagnostic shows of each side in place of what it reifies as,
+    /// lower then upper, from the step to the next node: of a side that doesn't
+    /// reify itself, the bound a bound propagation pairs with it, and of a write
+    /// through a key that selects several items, the item it goes on to
+    pub(crate) bounds: (Option<TypeId>, Option<TypeId>),
     /// Where its sides come from in source, as the path carries its root's
     /// (see [`Solver::carry`])
     pub(crate) origins: Provenance,
@@ -3697,11 +3702,10 @@ impl<'db> Solver<'db> {
         path: &[ObligationId],
         found: &mut FxHashMap<ObligationId, Option<Provenance>>,
     ) -> alias::Box<[Node]> {
-        let step = |parent: ObligationId, child: ObligationId| {
+        let edge = |parent: ObligationId, child: ObligationId| {
             self.dependencies(parent)
                 .into_iter()
                 .find(|dependency| dependency.obligation == child)
-                .map(|dependency| dependency.step)
         };
         // A value is shown apart from the bounds an argument held back takes
         // from what's expected of it
@@ -3709,6 +3713,47 @@ impl<'db> Solver<'db> {
         let actual = |term| {
             let solved = self.reify(term).ok()?;
             Some(self.reify_apart(term, &seeded).unwrap_or(solved))
+        };
+        // What's found of a term that doesn't reify itself
+        let found_of = |term| {
+            self.reify_apart(term, &seeded)
+                .or_else(|_| self.reify_found(term))
+                .ok()
+        };
+        // The bound an unsolved side is paired with on the way to the next
+        // node: an upper bound gives the next node's expected side, and a
+        // lower bound, as what's found of it, its actual side. A write's
+        // expected side is the meet of the items its key selects, and the next
+        // node's is the one it goes on to.
+        let bounds = |index: usize| {
+            let bound = || {
+                let (actual_side, expected_side) = self.relation(path[index]).sides()?;
+                let next = *path.get(index + 1)?;
+                let dependency = edge(path[index], next)?;
+                if let Step::Selected(_) = dependency.step {
+                    let (_, item) = self.relation(next).sides()?;
+                    return Some((self.reify(item).ok()?, true));
+                }
+                if dependency.step != Step::BoundPropagation {
+                    return None;
+                }
+                let partner = dependency.partner?;
+                let (lower, upper) = self.relation(partner.obligation).sides()?;
+                match partner.upper {
+                    false if self.reify(actual_side).is_err() => {
+                        Some((actual(lower).or_else(|| found_of(lower))?, false))
+                    }
+                    true if self.reify(expected_side).is_err() => {
+                        Some((self.reify(upper).ok()?, true))
+                    }
+                    _ => None,
+                }
+            };
+            match bound() {
+                Some((lower, false)) => (Some(lower), None),
+                Some((upper, true)) => (None, Some(upper)),
+                None => (None, None),
+            }
         };
         path.iter()
             .zip(self.carry(outcome.provenance.clone(), path, found))
@@ -3720,7 +3765,8 @@ impl<'db> Solver<'db> {
                 obligation,
                 step: index
                     .checked_sub(1)
-                    .and_then(|parent| step(path[parent], obligation)),
+                    .and_then(|parent| edge(path[parent], obligation))
+                    .map(|dependency| dependency.step),
                 sides: self
                     .relation(obligation)
                     .sides()
@@ -3729,11 +3775,8 @@ impl<'db> Solver<'db> {
                     .relation(obligation)
                     .sides()
                     .filter(|&(actual, _)| self.reify(actual).is_err())
-                    .and_then(|(actual, _)| {
-                        self.reify_apart(actual, &seeded)
-                            .or_else(|_| self.reify_found(actual))
-                            .ok()
-                    }),
+                    .and_then(|(actual, _)| found_of(actual)),
+                bounds: bounds(index),
                 origins,
             })
             .collect()

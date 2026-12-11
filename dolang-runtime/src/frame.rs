@@ -644,12 +644,7 @@ impl<'v, 'a> FrameInfo<'v, 'a> {
             Ptr::Do(head) => {
                 let head = unsafe { head.as_ref() };
                 let loaded = &head.program;
-                if let Some(debug) = loaded.funcdebugs().get(head.func) {
-                    let file = &loaded.debug_strtab()[debug.file.clone()];
-                    Some((file, debug.locate_frame(head.pc.get())))
-                } else {
-                    None
-                }
+                loaded.func_source(head.func, head.pc.get())
             }
             Ptr::Native(_) | Ptr::Boundary(_) => None,
             Ptr::Scan(_) => unreachable!(),
@@ -670,9 +665,7 @@ impl<'v, 'a> FrameInfo<'v, 'a> {
                 let head = unsafe { head.as_ref() };
                 let loaded = &head.program;
                 loaded
-                    .funcdebugs()
-                    .get(head.func)
-                    .map(|debug| &loaded.debug_strtab()[debug.name.clone()])
+                    .func_name(head.func)
                     .unwrap_or(if head.func == 0 { "<main>" } else { "?" })
             }
             Ptr::Native(head) | Ptr::Boundary(head) => {

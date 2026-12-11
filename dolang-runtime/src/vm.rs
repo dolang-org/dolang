@@ -22,7 +22,7 @@ use futures::{
 };
 
 use crate::{
-    Func, FuncDebug, Program, ProgramAnnex,
+    DebugCache, Func, Program, ProgramAnnex,
     arg::Args,
     bytecode::file,
     error::{Error, Result},
@@ -821,23 +821,7 @@ impl<'v> Vm<'v> {
 
             let module_name = verified.module_name.clone().map(|id| id.start..id.end);
 
-            let funcdebugs = verified
-                .funcdebugtab
-                .content
-                .iter()
-                .map(|debug| {
-                    let sourcemap = debug
-                        .spans()
-                        .map(|entry| entry.expect("verified source map"))
-                        .collect::<Vec<_>>();
-                    FuncDebug {
-                        name: debug.name.clone(),
-                        file: debug.file.clone(),
-                        definition: debug.definition.span().expect("verified definition span"),
-                        sourcemap: sourcemap.into(),
-                    }
-                })
-                .collect();
+            let funcdebugtab = verified.funcdebugtab.clone();
 
             // Safety: the header belongs to the embryo's arena and carries `Program`'s
             // vtable.
@@ -857,7 +841,8 @@ impl<'v> Vm<'v> {
                         packtab,
                         unpacktab,
                         debugbintab,
-                        funcdebugs,
+                        funcdebugtab,
+                        debug: alias::Box::new(DebugCache::default()),
                         module_name,
                     },
                 )

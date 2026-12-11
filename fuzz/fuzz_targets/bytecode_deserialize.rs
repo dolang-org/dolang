@@ -1,5 +1,6 @@
 #![no_main]
 
+use dolang_bytecode::file::FuncDebugTable;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -11,10 +12,14 @@ fuzz_target!(|data: &[u8]| {
             main.get(entry.func.bytecode.clone())
                 .is_some_and(|b| !b.is_empty())
         }));
-        assert!(std::str::from_utf8(content.debug(data)).is_ok());
-        assert!(
-            index.funcdebugtab.content.is_empty()
-                || index.funcdebugtab.content.len() == index.functab.content.len()
-        );
+        // Debug information decodes lazily; a fault only makes it absent
+        let debug = content.debug(data);
+        let functab = &index.functab.content;
+        if let Ok(table) = FuncDebugTable::decode(debug, &index.funcdebugtab, functab.len()) {
+            assert!(table.content.is_empty() || table.content.len() == functab.len());
+            for (entry, func) in table.content.iter().zip(functab) {
+                let _ = entry.decode_sourcemap(debug, func.func.bytecode.len());
+            }
+        }
     }
 });

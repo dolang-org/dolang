@@ -171,8 +171,6 @@ pub def keyed shape @ Shape
   #    |
   # LL |   let held @ (Str | nil) = SHAPES.get (type shape)
   #    |                                        ^^^^^^^^^^
-  #    |
-  #    = note: `std.Type[m.Shape]` does not fit `std.Meta[m.Circle] | std.Meta[m.Square]`
   let key = type $shape
   let passed @ (Str | nil) = SHAPES.get $key
   # error: expected `std.Meta[m.Circle] | std.Meta[m.Square]`, found `std.Type[m.Shape]`
@@ -180,8 +178,6 @@ pub def keyed shape @ Shape
   #    |
   # LL |   let passed @ (Str | nil) = SHAPES.get $key
   #    |                                          ^^^
-  #    |
-  #    = note: `std.Type[m.Shape]` does not fit `std.Meta[m.Circle] | std.Meta[m.Square]`
   let _ = held
   let _ = passed
   nil

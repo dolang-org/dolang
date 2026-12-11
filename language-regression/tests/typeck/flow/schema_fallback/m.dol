@@ -46,7 +46,6 @@ do
   #    |           ^^^^^^^^^
   #    |
   #    = note: `(get)`: expected `:cb: | :count: | :format: | :items: | :port:`, found `:missing:`
-  #    = note: `:missing:` does not fit `:cb: | :count: | :format: | :items: | :port:`
   let _ = q.missing
   # error: `lib.Plain[{format: std.Str, count: nil | std.Int}]` has no member `missing`
   #   --> m.dol:LL:LL
@@ -55,7 +54,6 @@ do
   #    |           ^^^^^^^^^
   #    |
   #    = note: `(get)`: expected `:count: | :format:`, found `:missing:`
-  #    = note: `:missing:` does not fit `:count: | :format:`
   let _ = t.missing
   # error: `typed.Typed[{format: std.Str}]` has no member `missing`
   #   --> m.dol:LL:LL
@@ -64,7 +62,6 @@ do
   #    |           ^^^^^^^^^
   #    |
   #    = note: `(get)`: expected `:format:`, found `:missing:`
-  #    = note: `:missing:` does not fit `:format:`
   let _ = p.missing 1
 # error: `lib.Named[{format: std.Str, count: std.Int, ?port: std.Int, cb: (std.Int) -> std.Str, items: std.Array[std.Int]}]` has no member `missing`
 #   --> m.dol:LL:LL
@@ -73,7 +70,6 @@ do
 #    |           ^^^^^^^^^^^
 #    |
 #    = note: `(get)`: expected `:cb: | :count: | :format: | :items: | :port:`, found `:missing:`
-#    = note: `:missing:` does not fit `:cb: | :count: | :format: | :items: | :port:`
 
 pub def writes
   p @ Named[{format: Str, count: Int, cb: ((Int) -> Str), items: Array[(Int | Str)]}]
@@ -121,7 +117,6 @@ do
   #    |   ^^^^^^^^^^^^^
   #    |
   #    = note: `(set)`: expected `:cb: | :count: | :format: | :items:`, found `:missing:`
-  #    = note: `:missing:` does not fit `:cb: | :count: | :format: | :items:`
   q.missing = 1
 # error: `lib.Plain[{count: std.Int, cb: (std.Int) -> std.Str, items: std.Array[std.Int | std.Str]}]` has no member `missing`
 #   --> m.dol:LL:LL
@@ -130,7 +125,6 @@ do
 #    |   ^^^^^^^^^^^^^
 #    |
 #    = note: `(set)`: expected `:cb: | :count: | :items:`, found `:missing:`
-#    = note: `:missing:` does not fit `:cb: | :count: | :items:`
 
 pub def unions
   u @ (Named[{a: Int}] | Named[{a: Str}])

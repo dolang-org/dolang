@@ -183,15 +183,8 @@ impl<'v> UnwindEntry<'v> {
                 function_index,
                 pc,
             } => {
-                if let Some(debug) = program.funcdebugs().get(*function_index as usize) {
-                    let file = &program.debug_strtab()[debug.file.clone()];
-                    Some((
-                        Cow::Owned(file.to_owned()),
-                        debug.locate_frame(*pc as usize),
-                    ))
-                } else {
-                    None
-                }
+                let (file, span) = program.func_source(*function_index as usize, *pc as usize)?;
+                Some((Cow::Owned(file.to_owned()), span))
             }
             UnwindEntry::Native { .. } => None,
         }
@@ -205,9 +198,7 @@ impl<'v> UnwindEntry<'v> {
                 ..
             } => Cow::Owned(
                 program
-                    .funcdebugs()
-                    .get(*function_index as usize)
-                    .map(|debug| &program.debug_strtab()[debug.name.clone()])
+                    .func_name(*function_index as usize)
                     .unwrap_or(if *function_index == 0 { "<main>" } else { "?" })
                     .to_owned(),
             ),
