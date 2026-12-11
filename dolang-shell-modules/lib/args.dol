@@ -621,7 +621,7 @@ class Parser
       false
 
   pub def parse_impl self argi@Iter[Str]
-    while true
+    loop
       let tok = argi.next default: nil
       if (tok == nil)
         break

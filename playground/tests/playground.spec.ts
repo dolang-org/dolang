@@ -138,7 +138,7 @@ test('Unicode highlighting survives incomplete source and rapid edits', async ({
 });
 
 test('echo output streams live before a run finishes', async ({ page }) => {
-  await source(page, 'echo first\nwhile true\n  nil');
+  await source(page, 'echo first\nloop\n  nil');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.locator('#status')).toHaveText('Running…');
   await expect(page.locator('#output')).toHaveText('first\n');
@@ -162,7 +162,7 @@ test('Stop cancels a suspended run and keeps its output', async ({ page }) => {
 });
 
 test('Stop replaces a busy worker and runs the edited source', async ({ page }) => {
-  await source(page, 'while true\n  nil');
+  await source(page, 'loop\n  nil');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.locator('#status')).toHaveText('Running…');
   await source(page, 'echo recovered\necho 42');
@@ -174,7 +174,7 @@ test('Stop replaces a busy worker and runs the edited source', async ({ page }) 
 });
 
 test('editing during a run updates highlighting and diagnostics', async ({ page }) => {
-  await source(page, 'while true\n  nil');
+  await source(page, 'loop\n  nil');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.locator('#status')).toHaveText('Running…');
   await source(page, 'echo 42\nmissing');
@@ -199,7 +199,7 @@ test('replacing a stuck run worker keeps the analysis worker', async ({ page }) 
   });
   await page.reload();
   await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeEnabled();
-  await source(page, 'while true\n  nil');
+  await source(page, 'loop\n  nil');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.locator('#status')).toHaveText('Running…');
   await page.getByRole('button', { name: 'Stop', exact: true }).click();

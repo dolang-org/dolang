@@ -1583,7 +1583,7 @@ pub class Builder
 
   def add_file self path@Path target@Path chmod@(Int | Mode | nil)
     path.open do |src| self.#copy_to_target $target $chmod do |dest|
-      while true
+      loop
         let chunk = src.read $COPY_BLOCK_SIZE
         if (chunk.len == 0)
           break

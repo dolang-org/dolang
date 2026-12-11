@@ -11,10 +11,10 @@ use crate::{
     Mode, PreludeImport,
     ast::{
         self, Alternation, Arg, ArrayElem, Assign, Bind, Block, Class, CondPattern, Def, DictElem,
-        Expand, Expr, ExprBody, For, Function, GetVariant, Ident, If, Import, ImportElement,
-        ImportItem, Key, LValue, Let, Loop, Match, Method, NlGuard, NlInfo, Origin, Pair, PatBind,
-        PatIdent, PatItem, Pattern, PrimStmt, Res, Return, Root, SideEffect, Single, Stmt, Try,
-        TypeAlias, Var, VarFlags, While, visit::Node,
+        Expand, Expr, ExprBody, For, Function, GetVariant, GroupDelim, Ident, If, Import,
+        ImportElement, ImportItem, Key, LValue, Let, Loop, Match, Method, NlGuard, NlInfo, Origin,
+        Pair, PatBind, PatIdent, PatItem, Pattern, PrimStmt, Res, Return, Root, SideEffect, Single,
+        Stmt, Try, TypeAlias, Var, VarFlags, While, visit::Node,
     },
     diag::{AnnotationKind, Severity},
     source::{Annotate, Diagnose, Diags, File, Patch, Span},
@@ -623,6 +623,44 @@ impl Annotate for BinaryOpAnnotation {
 
     fn kind(&self) -> AnnotationKind {
         AnnotationKind::Context
+    }
+}
+
+// Lint: a `while` whose condition is the literal `true`, which `loop` says
+// directly
+struct WhileTrue(Span);
+
+impl Diagnose for WhileTrue {
+    fn severity(&self) -> Severity {
+        Severity::Lint
+    }
+
+    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "`while` with a condition of `true` is a `loop`")
+    }
+
+    fn span(&self) -> Span {
+        self.0
+    }
+
+    fn patches(&self) -> Box<dyn Iterator<Item = Box<dyn Patch>>> {
+        Box::new([Box::new(WhileTruePatch(self.0)) as Box<dyn Patch>].into_iter())
+    }
+}
+
+struct WhileTruePatch(Span);
+
+impl Patch for WhileTruePatch {
+    fn span(&self) -> Span {
+        self.0
+    }
+
+    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "write `loop`")
+    }
+
+    fn sub(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "loop")
     }
 }
 
@@ -3006,6 +3044,22 @@ impl<'a> Elaborater<'a> {
     }
 
     fn visit_while(&mut self, scope: &mut Scope<'_>, node: &mut While) -> Result<()> {
+        if node.bind.is_none() {
+            let mut cond = &node.expr;
+            while let Expr::Group {
+                expr,
+                delim: Some(GroupDelim::Paren(_)),
+            } = cond
+            {
+                cond = expr;
+            }
+            if let Expr::Bool(true, _) = cond {
+                self.diags.push(WhileTrue(Span {
+                    start: node.while_span.start,
+                    end: node.expr.span().end,
+                }));
+            }
+        }
         self.visit_expr(scope, &mut node.expr, false)?;
         self.visit_branch_body(scope, node.bind.as_mut(), &mut node.body, true)
     }

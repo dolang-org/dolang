@@ -22,6 +22,17 @@ pub def broken c @ Bool
 pub def while_true()
   let y = 1
   while true
+    # lint: `while` with a condition of `true` is a `loop`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   while true
+    #    |   ^^^^^^^^^^
+    #    |
+    # help: write `loop`
+    #    |
+    # LL -   while true
+    # LL +   loop
+    #    |
     tick()
   let _ = y
   #       ^: flow 1
