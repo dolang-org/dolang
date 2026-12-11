@@ -59,6 +59,11 @@ impl<T: Send + 'static> Pool<T> {
         self.tasks.len() < self.limit
     }
 
+    /// Whether no work is running.
+    pub(super) fn is_idle(&self) -> bool {
+        self.tasks.is_empty()
+    }
+
     /// Starts `work` on a blocking thread.
     pub(super) fn spawn(&mut self, work: impl FnOnce(&Cancel) -> T + Send + 'static) {
         let cancel = self.cancel.clone();

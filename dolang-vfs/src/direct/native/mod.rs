@@ -1332,27 +1332,14 @@ impl Direct {
         if metadata.is_dir() && !all {
             return Err(Self::directory_requires_all_error());
         }
-        if merge && metadata.is_dir() {
-            let (from, to) = (from.to_path_buf(), to.to_path_buf());
-            let merged = tokio::task::spawn_blocking(move || walk::merge_move(&from, &to, stop))
-                .await
-                .map_err(Error::other)??;
-            if merged {
-                return Ok(());
-            }
+        if merge && metadata.is_dir() && walk::merge_move(from, to, stop).await? {
+            return Ok(());
         }
 
         match fs::rename(from, to).await {
             Ok(()) => Ok(()),
             Err(err) if err.kind() == io::ErrorKind::CrossesDevices => {
-                let (from, to) = (from.to_path_buf(), to.to_path_buf());
-                tokio::task::spawn_blocking(move || {
-                    walk::check_removable(&from, stop)?;
-                    walk::copy(&from, &to, all, walk::Bounds::remove(stop), false)?;
-                    walk::remove(&from, stop)
-                })
-                .await
-                .map_err(Error::other)?
+                walk::move_across(from, to, all, stop, false).await
             }
             Err(err) => Err(err.into()),
         }
@@ -1738,15 +1725,13 @@ impl Direct {
         stop: Stop,
     ) -> Result<()> {
         let path = path.to_native()?;
-        let result = tokio::task::spawn_blocking(move || {
-            if all {
-                walk::remove(&path, stop)
-            } else {
-                walk::remove_entry(&path)
-            }
-        })
-        .await
-        .map_err(Error::other)?;
+        let result = if all {
+            walk::remove(&path, stop).await
+        } else {
+            tokio::task::spawn_blocking(move || walk::remove_entry(&path))
+                .await
+                .map_err(Error::other)?
+        };
         match result {
             Err(e) if ignore && e.kind() == ErrorKind::NotFound => Ok(()),
             result => result,
@@ -1871,9 +1856,7 @@ impl Direct {
     ) -> Result<()> {
         let (from, to) = (from.to_native()?, to.to_native()?);
         let bounds = walk::Bounds { stop, follow };
-        tokio::task::spawn_blocking(move || walk::copy(&from, &to, all, bounds, merge))
-            .await
-            .map_err(Error::other)?
+        walk::copy(&from, &to, all, bounds, merge).await
     }
 
     pub(crate) async fn rename(

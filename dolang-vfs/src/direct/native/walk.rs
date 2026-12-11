@@ -4,15 +4,25 @@
 //! them. A followed link is classified by what it leads to, so a walk that
 //! follows links still stops at a mount point one of them leads to.
 //!
-//! The walks run on the blocking pool, one directory at a time.
+//! A walk's system calls run on the blocking threads. `remove`, `copy` and
+//! the check handle several directories at once: [`walk_spread`] gives them
+//! out and puts together what comes back. A merging move within a filesystem
+//! renames as it goes, one directory at a time, in [`walk`].
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map},
     ffi::OsString,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
-use super::{Direct, at, at2, preserve::Snapshot};
+use tokio::runtime::Handle;
+
+use super::{
+    Direct, at, at2,
+    pool::{self, Cancel, Pool},
+    preserve::Snapshot,
+};
 use crate::{
     error::{Error, ErrorKind, Result},
     file::FileId,
@@ -136,23 +146,32 @@ impl Ancestors {
     }
 }
 
+/// What a walk does with what it finds below its root. A directory the walk
+/// descends into gets data of its own, which the entries in it are given.
+trait Visit: Send + Sync + 'static {
+    type Data: Send + Sync + 'static;
+
+    /// Handles an entry of `dir` the walk doesn't descend into.
+    fn leaf(&self, dir: &WalkDir, entry: &Entry, data: &Self::Data) -> Result<()>;
+
+    /// Called before the walk descends into the directory `entry` of `dir`.
+    /// Returns the directory's data, or `None` to keep out of it.
+    fn enter(&self, dir: &WalkDir, entry: &Entry, data: &Self::Data) -> Result<Option<Self::Data>>;
+
+    /// Called once everything in the directory `entry` of `parent` is
+    /// handled, with the directory's data.
+    fn leave(&self, parent: &WalkDir, entry: &Entry, data: &Self::Data) -> Result<()>;
+}
+
 struct Frame<T> {
     dir: WalkDir,
     entries: std::vec::IntoIter<Entry>,
     data: T,
 }
 
-/// Walks the tree below the directory `root`, calling `leaf` for each entry
-/// it doesn't descend into, `enter` before descending into a directory, and
-/// `leave` after, with the directory's parent.
-fn walk<T>(
-    root: WalkDir,
-    data: T,
-    bounds: Bounds,
-    mut leaf: impl FnMut(&WalkDir, &Entry, &T) -> Result<()>,
-    mut enter: impl FnMut(&WalkDir, &Entry, &T) -> Result<Option<T>>,
-    mut leave: impl FnMut(&WalkDir, Entry, T) -> Result<()>,
-) -> Result<()> {
+/// Walks the tree below the directory `root`, one directory at a time, on
+/// the calling thread. The root is given `data`, and isn't left.
+fn walk<V: Visit>(root: WalkDir, data: V::Data, bounds: Bounds, visit: &V) -> Result<()> {
     let mut ancestors = Ancestors(HashSet::new());
     ancestors.enter(&root)?;
     let mut root = root;
@@ -172,15 +191,15 @@ fn walk<T>(
             let Frame { dir, data, .. } = frame;
             drop(dir);
             if let (Some(entry), Some((parent, _))) = (entry, stack.last()) {
-                leave(&parent.dir, entry, data)?;
+                visit.leave(&parent.dir, &entry, &data)?;
             }
             continue;
         };
         if !entry.descends(bounds) {
-            leaf(&frame.dir, &entry, &frame.data)?;
+            visit.leaf(&frame.dir, &entry, &frame.data)?;
             continue;
         }
-        let Some(data) = enter(&frame.dir, &entry, &frame.data)? else {
+        let Some(data) = visit.enter(&frame.dir, &entry, &frame.data)? else {
             continue;
         };
         let mut dir = match frame.dir.open_child(&entry, bounds) {
@@ -195,6 +214,245 @@ fn walk<T>(
     Ok(())
 }
 
+/// A directory that [`walk_spread`] has listed and not yet left. The
+/// directories in it keep it open: they are opened through it, and left
+/// through it.
+struct Open<V: Visit> {
+    /// Names the directory to the walk's coordinator.
+    id: usize,
+    dir: WalkDir,
+    data: V::Data,
+    /// The directory this one is in and its entry there, or `None` at the
+    /// root of the walk.
+    up: Option<(Arc<Self>, Entry)>,
+}
+
+impl<V: Visit> Open<V> {
+    /// Whether `id` is this directory or one it is inside, as when a
+    /// crossing point leads back to one of them.
+    fn encloses(&self, id: FileId) -> bool {
+        let mut at = Some(self);
+        while let Some(open) = at {
+            if open.dir.id() == id {
+                return true;
+            }
+            at = open.up.as_ref().map(|(parent, _)| &**parent);
+        }
+        false
+    }
+}
+
+/// A piece of a parallel walk, which a worker does.
+enum Work<V: Visit> {
+    /// Lists the root of the walk.
+    Root { dir: WalkDir, data: V::Data },
+    /// Opens the directory `entry` of `parent` and lists it.
+    Expand {
+        id: usize,
+        parent: Arc<Open<V>>,
+        entry: Entry,
+        data: V::Data,
+    },
+    /// Leaves a directory, now that everything in it is handled.
+    Leave(Arc<Open<V>>),
+}
+
+/// What a worker found.
+enum Outcome<V: Visit> {
+    /// A directory is listed, and has directories in it to descend into,
+    /// each with its data.
+    Opened {
+        open: Arc<Open<V>>,
+        children: Vec<(Entry, V::Data)>,
+    },
+    /// A directory is finished: it was left, or was gone before it could be
+    /// opened. `parent` names the directory it is in, and is `None` for the
+    /// root of the walk.
+    Done { parent: Option<usize> },
+}
+
+impl<V: Visit> Work<V> {
+    /// Returns `None` if the walk was cancelled first.
+    fn run(self, visit: &V, bounds: Bounds, cancel: &Cancel) -> Result<Option<Outcome<V>>> {
+        let (id, mut dir, data, up) = match self {
+            Self::Root { dir, data } => (0, dir, data, None),
+            Self::Expand {
+                id,
+                parent,
+                entry,
+                data,
+            } => {
+                let dir = match parent.dir.open_child(&entry, bounds) {
+                    Ok(dir) => dir,
+                    Err(err) if err.kind() == ErrorKind::NotFound => {
+                        let parent = Some(parent.id);
+                        return Ok(Some(Outcome::Done { parent }));
+                    }
+                    Err(err) => return Err(err),
+                };
+                if parent.encloses(dir.id()) {
+                    return Err(cycle_error(dir.path()));
+                }
+                (id, dir, data, Some((parent, entry)))
+            }
+            Self::Leave(open) => {
+                let Open { dir, data, up, .. } =
+                    Arc::into_inner(open).expect("nothing else holds a directory being left");
+                // Closed first: Windows doesn't remove an open directory
+                drop(dir);
+                let Some((parent, entry)) = up else {
+                    return Ok(Some(Outcome::Done { parent: None }));
+                };
+                visit.leave(&parent.dir, &entry, &data)?;
+                let parent = Some(parent.id);
+                return Ok(Some(Outcome::Done { parent }));
+            }
+        };
+        let mut children = Vec::new();
+        for entry in dir.entries(false)? {
+            if cancel.is_set() {
+                return Ok(None);
+            }
+            if !entry.descends(bounds) {
+                visit.leaf(&dir, &entry, &data)?;
+            } else if let Some(child) = visit.enter(&dir, &entry, &data)? {
+                children.push((entry, child));
+            }
+        }
+        let open = Arc::new(Open { id, dir, data, up });
+        if children.is_empty() {
+            // Nothing to wait for
+            return Self::Leave(open).run(visit, bounds, cancel);
+        }
+        Ok(Some(Outcome::Opened { open, children }))
+    }
+}
+
+/// The most directories a parallel walk keeps open, while it has a choice.
+/// A directory stays open until the directories in it are finished, so a
+/// walk that went wide before deep could hold any number of them.
+const OPEN_DIRS: usize = 128;
+
+/// The most pieces of work one worker is given at a time. Handling a small
+/// directory costs about what handing it to another thread does, so they
+/// are handed over several at a time once there are many waiting.
+const WORK_BATCH: usize = 32;
+
+/// Walks the tree below the directory `root`, several directories at a
+/// time, on the blocking threads. The root is given `data`, and isn't left.
+///
+/// `visit` is called from those threads: for the entries of one directory
+/// in turn, but for different directories at once. A directory is still
+/// left only after everything in it is handled. The first error ends the
+/// walk, once the work under way has stopped; which error is first depends
+/// on timing. Dropping the walk stops it too, without waiting.
+async fn walk_spread<V: Visit>(
+    root: WalkDir,
+    data: V::Data,
+    bounds: Bounds,
+    visit: Arc<V>,
+) -> Result<()> {
+    let mut pool: Pool<Result<Vec<Outcome<V>>>> = Pool::new(pool::default_limit());
+    // Both are taken from the end, so the walk goes deep before wide
+    let mut expands = vec![Work::Root { dir: root, data }];
+    let mut leaves = Vec::new();
+    // The directories with directories in them still to finish, and how
+    // many of those each has
+    let mut pending: HashMap<usize, (Arc<Open<V>>, usize)> = HashMap::new();
+    // How many directories are open or about to be
+    let mut open = 0;
+    let mut next_id = 1;
+    loop {
+        while pool.has_room() {
+            let size = ((leaves.len() + expands.len()) / pool.limit()).clamp(1, WORK_BATCH);
+            let mut batch = Vec::with_capacity(size);
+            while batch.len() < size {
+                if let Some(work) = leaves.pop() {
+                    batch.push(work);
+                    continue;
+                }
+                // Past the limit, one at a time: enough to go on, since the
+                // deepest directory waiting is opened next
+                let allowed = open < OPEN_DIRS || (pool.is_idle() && batch.is_empty());
+                let Some(work) = allowed.then(|| expands.pop()).flatten() else {
+                    break;
+                };
+                open += 1;
+                batch.push(work);
+            }
+            if batch.is_empty() {
+                break;
+            }
+            let visit = visit.clone();
+            pool.spawn(move |cancel| {
+                let mut outcomes = Vec::with_capacity(batch.len());
+                for work in batch {
+                    let Some(outcome) = work.run(&*visit, bounds, cancel)? else {
+                        break;
+                    };
+                    outcomes.push(outcome);
+                }
+                Ok(outcomes)
+            });
+        }
+        let outcomes = match pool.recv().await.map(Result::flatten) {
+            Some(Ok(outcomes)) => outcomes,
+            Some(Err(error)) => {
+                // The caller must not see the error while workers still
+                // change the tree
+                pool.cancel();
+                while pool.recv().await.is_some() {}
+                return Err(error);
+            }
+            // Unreachable: a walk that isn't over has work running
+            None => return Err(Error::new(ErrorKind::Other, "tree walk stalled")),
+        };
+        for outcome in outcomes {
+            let parent = match outcome {
+                Outcome::Opened { open, children } => {
+                    pending.insert(open.id, (open.clone(), children.len()));
+                    for (entry, data) in children {
+                        let parent = open.clone();
+                        expands.push(Work::Expand {
+                            id: next_id,
+                            parent,
+                            entry,
+                            data,
+                        });
+                        next_id += 1;
+                    }
+                    continue;
+                }
+                Outcome::Done { parent } => parent,
+            };
+            open -= 1;
+            let Some(parent) = parent else {
+                return Ok(());
+            };
+            let hash_map::Entry::Occupied(mut waiting) = pending.entry(parent) else {
+                unreachable!("a directory with one in it is pending");
+            };
+            waiting.get_mut().1 -= 1;
+            if waiting.get().1 == 0 {
+                let (dir, _) = waiting.remove();
+                if dir.up.is_none() {
+                    return Ok(());
+                }
+                leaves.push(Work::Leave(dir));
+            }
+        }
+    }
+}
+
+/// Runs `work` on a blocking thread.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(Error::other)?
+}
+
 /// Ignores an entry that vanished while a walk was removing it.
 fn ignore_vanished(result: Result<()>) -> Result<()> {
     match result {
@@ -203,24 +461,44 @@ fn ignore_vanished(result: Result<()>) -> Result<()> {
     }
 }
 
+struct RemoveTree;
+
+impl Visit for RemoveTree {
+    type Data = ();
+
+    fn leaf(&self, dir: &WalkDir, entry: &Entry, (): &()) -> Result<()> {
+        ignore_vanished(dir.remove(entry))
+    }
+
+    fn enter(&self, _: &WalkDir, _: &Entry, (): &()) -> Result<Option<()>> {
+        Ok(Some(()))
+    }
+
+    fn leave(&self, parent: &WalkDir, entry: &Entry, (): &()) -> Result<()> {
+        ignore_vanished(parent.remove(entry))
+    }
+}
+
 /// Removes `path` and, if it is a directory `stop` doesn't stop at, everything
 /// below it. A stopping point is removed as itself, which fails for a mount
 /// point or a non-empty directory. The first error ends the walk.
-pub(super) fn remove(path: &Path, stop: Stop) -> Result<()> {
+pub(super) async fn remove(path: &Path, stop: Stop) -> Result<()> {
     let bounds = Bounds::remove(stop);
-    let root = root_entry(path, false)?;
-    if root.descends(bounds) {
-        let dir = WalkDir::open(path, bounds)?;
-        walk(
-            dir,
-            (),
-            bounds,
-            |dir, entry, ()| ignore_vanished(dir.remove(entry)),
-            |_, _, ()| Ok(Some(())),
-            |dir, entry, ()| ignore_vanished(dir.remove(&entry)),
-        )?;
-    }
-    remove_root(path, &root)
+    let owned = path.to_path_buf();
+    let opened = blocking(move || {
+        let root = root_entry(&owned, false)?;
+        if root.descends(bounds) {
+            return Ok(Some((WalkDir::open(&owned, bounds)?, root)));
+        }
+        remove_root(&owned, &root)?;
+        Ok(None)
+    });
+    let Some((dir, root)) = opened.await? else {
+        return Ok(());
+    };
+    walk_spread(dir, (), bounds, Arc::new(RemoveTree)).await?;
+    let owned = path.to_path_buf();
+    blocking(move || remove_root(&owned, &root)).await
 }
 
 /// Classifies the entry at `path` as listing its directory would, following
@@ -247,9 +525,15 @@ pub(super) fn remove_entry(path: &Path) -> Result<()> {
     remove_root(path, &root)
 }
 
+/// Where a file with other links was first copied to, once it has been.
+/// Locked while the file is copied, so that two of its links found at once
+/// don't both copy it.
+type FirstCopy = Arc<Mutex<Option<PathBuf>>>;
+
 /// Where each file with other links was first copied to, so that its other
 /// links in the tree are linked to that copy rather than copied again.
-type Links = HashMap<FileId, PathBuf>;
+#[derive(Default)]
+struct Links(Mutex<HashMap<FileId, FirstCopy>>);
 
 fn unsupported(src: &Path) -> Error {
     at(src)(Error::new(ErrorKind::Unsupported, "unsupported file type"))
@@ -316,13 +600,7 @@ fn stopped_as_dir(entry: &Entry) -> bool {
 /// Copies `entry` as [`copy_leaf`] does, in a merge: an empty directory a
 /// stopping point is copied as merges into a directory at `dst`, and any
 /// other non-directory there is removed first.
-fn merge_leaf(
-    src: &Path,
-    dst: &Path,
-    entry: &Entry,
-    bounds: Bounds,
-    links: &mut Links,
-) -> Result<()> {
+fn merge_leaf(src: &Path, dst: &Path, entry: &Entry, bounds: Bounds, links: &Links) -> Result<()> {
     match existing(dst)? {
         None => {}
         Some(found) if found.kind == Kind::Dir => {
@@ -339,13 +617,7 @@ fn merge_leaf(
 
 /// Copies `entry`, at `src`, to `dst` without descending into it, with its
 /// metadata.
-fn copy_leaf(
-    src: &Path,
-    dst: &Path,
-    entry: &Entry,
-    bounds: Bounds,
-    links: &mut Links,
-) -> Result<()> {
+fn copy_leaf(src: &Path, dst: &Path, entry: &Entry, bounds: Bounds, links: &Links) -> Result<()> {
     if entry.stops(bounds) {
         let snapshot = Snapshot::take(src, entry, bounds)?;
         copy_stopped(src, dst, entry)?;
@@ -380,21 +652,25 @@ fn copy_linkable(
     dst: &Path,
     entry: &Entry,
     bounds: Bounds,
-    links: &mut Links,
+    links: &Links,
     make: impl FnOnce(&Snapshot) -> Result<()>,
 ) -> Result<()> {
+    let copy = || {
+        let snapshot = Snapshot::take(src, entry, bounds)?;
+        make(&snapshot)?;
+        snapshot.apply(dst)
+    };
     let (id, nlink) = file_links(src, entry, bounds)?;
-    if nlink > 1
-        && let Some(first) = links.get(&id)
-    {
+    if nlink <= 1 {
+        return copy();
+    }
+    let first = links.0.lock().unwrap().entry(id).or_default().clone();
+    let mut first = first.lock().unwrap();
+    if let Some(first) = &*first {
         return std::fs::hard_link(first, dst).map_err(at2(first, dst));
     }
-    let snapshot = Snapshot::take(src, entry, bounds)?;
-    make(&snapshot)?;
-    snapshot.apply(dst)?;
-    if nlink > 1 {
-        links.insert(id, dst.to_path_buf());
-    }
+    copy()?;
+    *first = Some(dst.to_path_buf());
     Ok(())
 }
 
@@ -467,6 +743,46 @@ fn copy_data(src: &Path, dst: &Path, _bounds: Bounds) -> Result<()> {
     Ok(())
 }
 
+struct CopyTree {
+    bounds: Bounds,
+    merge: bool,
+    links: Links,
+}
+
+impl Visit for CopyTree {
+    /// Where the directory is copied to, and its metadata, except at the
+    /// root.
+    type Data = (PathBuf, Option<Snapshot>);
+
+    fn leaf(&self, dir: &WalkDir, entry: &Entry, (dst, _): &Self::Data) -> Result<()> {
+        let src = dir.path().join(&entry.name);
+        let dst = dst.join(&entry.name);
+        let copy = if self.merge { merge_leaf } else { copy_leaf };
+        copy(&src, &dst, entry, self.bounds, &self.links).map_err(at2(&src, &dst))
+    }
+
+    fn enter(
+        &self,
+        dir: &WalkDir,
+        entry: &Entry,
+        (dst, _): &Self::Data,
+    ) -> Result<Option<Self::Data>> {
+        let src = dir.path().join(&entry.name);
+        let snapshot = Snapshot::take(&src, entry, self.bounds)?;
+        let dst = dst.join(&entry.name);
+        make_dir(&src, &dst, self.merge).map_err(at2(&src, &dst))?;
+        Ok(Some((dst, Some(snapshot))))
+    }
+
+    // After the contents, so a read-only directory can still be filled and
+    // its times are left as they were
+    fn leave(&self, _: &WalkDir, _: &Entry, (dst, snapshot): &Self::Data) -> Result<()> {
+        snapshot
+            .as_ref()
+            .map_or(Ok(()), |snapshot| snapshot.apply(dst))
+    }
+}
+
 /// Copies `from` to `to`, with metadata. A directory needs `all`, and is
 /// copied with everything below it, copying the points `bounds` stops at as
 /// themselves: a link as a link, and a mount point or other directory as an
@@ -479,42 +795,143 @@ fn copy_data(src: &Path, dst: &Path, _bounds: Bounds) -> Result<()> {
 /// removed first, so the copy doesn't write through its other links. A
 /// directory and a non-directory in the same place raise, and so does a link
 /// where the source has a directory: links there are never followed.
-pub(super) fn copy(from: &Path, to: &Path, all: bool, bounds: Bounds, merge: bool) -> Result<()> {
-    let mut links = Links::new();
-    let root = root_entry(from, bounds.follow)?;
-    if !root.descends(bounds) {
-        return copy_leaf(from, to, &root, bounds, &mut links).map_err(at2(from, to));
-    }
-    if !all {
-        return Err(Direct::directory_requires_all_error());
-    }
-    let snapshot = Snapshot::take(from, &root, bounds)?;
-    make_dir(from, to, merge).map_err(at2(from, to))?;
-    let dir = WalkDir::open(from, bounds)?;
-    walk(
-        dir,
-        // The walk leaves the root without calling `leave`, which applies
-        // the snapshot of every other directory
-        (to.to_path_buf(), None),
+pub(super) async fn copy(
+    from: &Path,
+    to: &Path,
+    all: bool,
+    bounds: Bounds,
+    merge: bool,
+) -> Result<()> {
+    let links = Links::default();
+    let visit = Arc::new(CopyTree {
         bounds,
-        |dir, entry, (dst, _)| {
-            let src = dir.path().join(&entry.name);
-            let dst = dst.join(&entry.name);
-            let copy = if merge { merge_leaf } else { copy_leaf };
-            copy(&src, &dst, entry, bounds, &mut links).map_err(at2(&src, &dst))
-        },
-        |dir, entry, (dst, _)| {
-            let src = dir.path().join(&entry.name);
-            let snapshot = Snapshot::take(&src, entry, bounds)?;
-            let dst = dst.join(&entry.name);
-            make_dir(&src, &dst, merge).map_err(at2(&src, &dst))?;
-            Ok(Some((dst, Some(snapshot))))
-        },
-        // After the contents, so a read-only directory can still be filled
-        // and its times are left as they were
-        |_, _, (dst, snapshot)| snapshot.map_or(Ok(()), |snapshot| snapshot.apply(&dst)),
-    )?;
-    snapshot.apply(to)
+        merge,
+        links,
+    });
+    let opened = blocking({
+        let (from, to, visit) = (from.to_path_buf(), to.to_path_buf(), visit.clone());
+        move || {
+            let root = root_entry(&from, bounds.follow)?;
+            if !root.descends(bounds) {
+                copy_leaf(&from, &to, &root, bounds, &visit.links).map_err(at2(&from, &to))?;
+                return Ok(None);
+            }
+            if !all {
+                return Err(Direct::directory_requires_all_error());
+            }
+            let snapshot = Snapshot::take(&from, &root, bounds)?;
+            make_dir(&from, &to, merge).map_err(at2(&from, &to))?;
+            Ok(Some((WalkDir::open(&from, bounds)?, snapshot)))
+        }
+    });
+    let Some((dir, snapshot)) = opened.await? else {
+        return Ok(());
+    };
+    // The walk doesn't leave the root, which is where the snapshot of every
+    // other directory is applied
+    walk_spread(dir, (to.to_path_buf(), None), bounds, visit).await?;
+    let to = to.to_path_buf();
+    blocking(move || snapshot.apply(&to)).await
+}
+
+/// Moves `from` to `to` by copying it, as [`copy`] does, and then removing
+/// it, stopping at `stop`. It checks first that the removal can finish.
+pub(super) async fn move_across(
+    from: &Path,
+    to: &Path,
+    all: bool,
+    stop: Stop,
+    merge: bool,
+) -> Result<()> {
+    check_removable(from, stop).await?;
+    copy(from, to, all, Bounds::remove(stop), merge).await?;
+    remove(from, stop).await
+}
+
+/// The renaming walk of a merging move within a filesystem.
+struct MergeRename {
+    stop: Stop,
+    bounds: Bounds,
+    /// Runs the move of an entry that turns out to cross filesystems.
+    runtime: Handle,
+}
+
+impl Visit for MergeRename {
+    /// Where the directory is merged into, and its metadata, except at the
+    /// root.
+    type Data = (PathBuf, Option<Snapshot>);
+
+    fn leaf(&self, dir: &WalkDir, entry: &Entry, (dst, _): &Self::Data) -> Result<()> {
+        let src = dir.path().join(&entry.name);
+        let dst = dst.join(&entry.name);
+        move_entry(&src, &dst, entry, self.stop, &self.runtime).map_err(at2(&src, &dst))
+    }
+
+    fn enter(
+        &self,
+        dir: &WalkDir,
+        entry: &Entry,
+        (dst, _): &Self::Data,
+    ) -> Result<Option<Self::Data>> {
+        let src = dir.path().join(&entry.name);
+        let dst = dst.join(&entry.name);
+        match existing(&dst)? {
+            None => {
+                move_entry(&src, &dst, entry, self.stop, &self.runtime).map_err(at2(&src, &dst))?;
+                Ok(None)
+            }
+            // Before renaming entries out changes its times
+            Some(found) if found.kind == Kind::Dir => {
+                let snapshot = Snapshot::take(&src, entry, self.bounds)?;
+                Ok(Some((dst, Some(snapshot))))
+            }
+            Some(_) => Err(mismatch(&src, &dst, true)),
+        }
+    }
+
+    fn leave(&self, parent: &WalkDir, entry: &Entry, (dst, snapshot): &Self::Data) -> Result<()> {
+        if let Some(snapshot) = snapshot {
+            snapshot.apply(dst)?;
+        }
+        parent.remove(entry)
+    }
+}
+
+/// How far [`merge_rename`] got.
+enum Merged {
+    /// There is no directory at the destination to merge into.
+    Absent,
+    /// The destination is on another filesystem, and nothing has moved.
+    Across,
+    Done,
+}
+
+/// Merges the directory `from` into a directory at `to` on the same
+/// filesystem, renaming each entry into place.
+fn merge_rename(from: &Path, to: &Path, stop: Stop, runtime: Handle) -> Result<Merged> {
+    match existing(to)? {
+        None => return Ok(Merged::Absent),
+        Some(found) if found.kind == Kind::Dir => {}
+        Some(_) => return Err(mismatch(from, to, true)),
+    }
+    check_distinct(from, to)?;
+    if dir_id(from)?.volume != dir_id(to)?.volume {
+        return Ok(Merged::Across);
+    }
+    // A rename moves a link or mount point as itself
+    let bounds = Bounds::remove(Stop::Mount);
+    let root = root_entry(from, false)?;
+    let snapshot = Snapshot::take(from, &root, bounds)?;
+    let dir = WalkDir::open(from, bounds)?;
+    let visit = MergeRename {
+        stop,
+        bounds,
+        runtime,
+    };
+    walk(dir, (to.to_path_buf(), None), bounds, &visit)?;
+    snapshot.apply(to)?;
+    remove_root(from, &root)?;
+    Ok(Merged::Done)
 }
 
 /// Moves the directory `from` into the directory at `to`, if there is one,
@@ -523,65 +940,26 @@ pub(super) fn copy(from: &Path, to: &Path, all: bool, bounds: Bounds, merge: boo
 /// descends, and gives the directory the source's metadata once it is
 /// merged. Across devices, the move merges as [`copy`] does instead, then
 /// removes the source, stopping at `stop` and checking first, as `move` does.
-pub(super) fn merge_move(from: &Path, to: &Path, stop: Stop) -> Result<bool> {
-    match existing(to)? {
-        None => return Ok(false),
-        Some(found) if found.kind == Kind::Dir => {}
-        Some(_) => return Err(mismatch(from, to, true)),
+pub(super) async fn merge_move(from: &Path, to: &Path, stop: Stop) -> Result<bool> {
+    let runtime = Handle::current();
+    let merged = blocking({
+        let (from, to) = (from.to_path_buf(), to.to_path_buf());
+        move || merge_rename(&from, &to, stop, runtime)
+    });
+    match merged.await? {
+        Merged::Absent => Ok(false),
+        Merged::Across => {
+            move_across(from, to, true, stop, true).await?;
+            Ok(true)
+        }
+        Merged::Done => Ok(true),
     }
-    check_distinct(from, to)?;
-    if dir_id(from)?.volume != dir_id(to)?.volume {
-        check_removable(from, stop)?;
-        copy(from, to, true, Bounds::remove(stop), true)?;
-        remove(from, stop)?;
-        return Ok(true);
-    }
-    // A rename moves a link or mount point as itself
-    let bounds = Bounds::remove(Stop::Mount);
-    let root = root_entry(from, false)?;
-    let snapshot = Snapshot::take(from, &root, bounds)?;
-    let dir = WalkDir::open(from, bounds)?;
-    walk(
-        dir,
-        (to.to_path_buf(), None),
-        bounds,
-        |dir, entry, (dst, _)| {
-            let src = dir.path().join(&entry.name);
-            let dst = dst.join(&entry.name);
-            move_entry(&src, &dst, entry, stop).map_err(at2(&src, &dst))
-        },
-        |dir, entry, (dst, _)| {
-            let src = dir.path().join(&entry.name);
-            let dst = dst.join(&entry.name);
-            match existing(&dst)? {
-                None => {
-                    move_entry(&src, &dst, entry, stop).map_err(at2(&src, &dst))?;
-                    Ok(None)
-                }
-                // Before renaming entries out changes its times
-                Some(found) if found.kind == Kind::Dir => {
-                    let snapshot = Snapshot::take(&src, entry, bounds)?;
-                    Ok(Some((dst, Some(snapshot))))
-                }
-                Some(_) => Err(mismatch(&src, &dst, true)),
-            }
-        },
-        |parent, entry, (dst, snapshot)| {
-            if let Some(snapshot) = snapshot {
-                snapshot.apply(&dst)?;
-            }
-            parent.remove(&entry)
-        },
-    )?;
-    snapshot.apply(to)?;
-    remove_root(from, &root)?;
-    Ok(true)
 }
 
 /// Renames `entry`, at `src`, to `dst` for a merging move, replacing a
 /// non-directory there. Across devices, as when `dst` is below a mount point,
 /// it copies and then removes instead, as `move` does.
-fn move_entry(src: &Path, dst: &Path, entry: &Entry, stop: Stop) -> Result<()> {
+fn move_entry(src: &Path, dst: &Path, entry: &Entry, stop: Stop, runtime: &Handle) -> Result<()> {
     let found = existing(dst)?;
     if let Some(found) = &found {
         if found.kind == Kind::Dir {
@@ -596,55 +974,81 @@ fn move_entry(src: &Path, dst: &Path, entry: &Entry, stop: Stop) -> Result<()> {
     }
     match std::fs::rename(src, dst) {
         Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => {
-            check_removable(src, stop)?;
+            // This thread is a blocking one, so it can wait for the walks
+            runtime.block_on(check_removable(src, stop))?;
             #[cfg(unix)]
             if let Some(found) = &found {
                 remove_root(dst, found)?;
             }
-            copy(src, dst, true, Bounds::remove(stop), false)?;
-            remove(src, stop)
+            runtime.block_on(async {
+                copy(src, dst, true, Bounds::remove(stop), false).await?;
+                remove(src, stop).await
+            })
         }
         result => result.map_err(at2(src, dst)),
+    }
+}
+
+/// Checks that a removal with `bounds` can remove `entry`, at `path`, if it
+/// stops there.
+fn check_stop(path: &Path, entry: &Entry, bounds: Bounds) -> Result<()> {
+    if entry.kind != Kind::Dir || !entry.stops(bounds) {
+        return Ok(());
+    }
+    // A Windows junction or volume mount point is removed like a link
+    if cfg!(unix) && entry.level == Some(Resolve::Mount) {
+        return Err(at(path)(Error::new(
+            ErrorKind::ResourceBusy,
+            "is a mount point",
+        )));
+    }
+    if std::fs::read_dir(path).map_err(at(path))?.next().is_some() {
+        return Err(at(path)(Error::new(
+            ErrorKind::DirectoryNotEmpty,
+            "can't remove a non-empty directory that `stop` stops at",
+        )));
+    }
+    Ok(())
+}
+
+struct CheckRemovable {
+    bounds: Bounds,
+}
+
+impl Visit for CheckRemovable {
+    type Data = ();
+
+    fn leaf(&self, dir: &WalkDir, entry: &Entry, (): &()) -> Result<()> {
+        check_stop(&dir.path().join(&entry.name), entry, self.bounds)
+    }
+
+    fn enter(&self, _: &WalkDir, _: &Entry, (): &()) -> Result<Option<()>> {
+        Ok(Some(()))
+    }
+
+    fn leave(&self, _: &WalkDir, _: &Entry, (): &()) -> Result<()> {
+        Ok(())
     }
 }
 
 /// Checks that `remove` with `stop` would be able to remove everything below
 /// `path`, as far as can be seen without removing anything: that it holds no
 /// mount point, and no non-empty directory it would stop at.
-pub(super) fn check_removable(path: &Path, stop: Stop) -> Result<()> {
+pub(super) async fn check_removable(path: &Path, stop: Stop) -> Result<()> {
     let bounds = Bounds::remove(stop);
-    let check = |path: &Path, entry: &Entry| -> Result<()> {
-        if entry.kind != Kind::Dir || !entry.stops(bounds) {
-            return Ok(());
+    let owned = path.to_path_buf();
+    let opened = blocking(move || {
+        let root = root_entry(&owned, false)?;
+        if root.descends(bounds) {
+            return Ok(Some(WalkDir::open(&owned, bounds)?));
         }
-        // A Windows junction or volume mount point is removed like a link
-        if cfg!(unix) && entry.level == Some(Resolve::Mount) {
-            return Err(at(path)(Error::new(
-                ErrorKind::ResourceBusy,
-                "is a mount point",
-            )));
-        }
-        if std::fs::read_dir(path).map_err(at(path))?.next().is_some() {
-            return Err(at(path)(Error::new(
-                ErrorKind::DirectoryNotEmpty,
-                "can't remove a non-empty directory that `stop` stops at",
-            )));
-        }
-        Ok(())
+        check_stop(&owned, &root, bounds)?;
+        Ok(None)
+    });
+    let Some(dir) = opened.await? else {
+        return Ok(());
     };
-    let root = root_entry(path, false)?;
-    if !root.descends(bounds) {
-        return check(path, &root);
-    }
-    let dir = WalkDir::open(path, bounds)?;
-    walk(
-        dir,
-        (),
-        bounds,
-        |dir, entry, ()| check(&dir.path().join(&entry.name), entry),
-        |_, _, ()| Ok(Some(())),
-        |_, _, ()| Ok(()),
-    )
+    walk_spread(dir, (), bounds, Arc::new(CheckRemovable { bounds })).await
 }
 
 #[cfg(unix)]
@@ -1391,9 +1795,14 @@ mod windows {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use std::path::Path;
+    use std::{
+        collections::BTreeMap,
+        os::unix::fs::{MetadataExt, PermissionsExt},
+        path::{Path, PathBuf},
+        time::Duration,
+    };
 
-    use super::{Bounds, Kind, WalkDir, check_removable, root_entry};
+    use super::{Bounds, Kind, OPEN_DIRS, WalkDir, check_removable, copy, remove, root_entry};
     use crate::{
         error::ErrorKind,
         metadata::{Resolve, Stop},
@@ -1440,11 +1849,169 @@ mod tests {
         );
     }
 
-    #[test]
-    fn mount_point_is_not_removable() {
-        let err = check_removable(Path::new("/proc"), Stop::Cross).unwrap_err();
+    #[tokio::test]
+    async fn mount_point_is_not_removable() {
+        let err = check_removable(Path::new("/proc"), Stop::Cross)
+            .await
+            .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::ResourceBusy);
         let dir = crate::test_temp::tempdir().unwrap();
-        check_removable(dir.path(), Stop::Cross).unwrap();
+        check_removable(dir.path(), Stop::Cross).await.unwrap();
+    }
+
+    const BOUNDS: Bounds = Bounds {
+        stop: None,
+        follow: false,
+    };
+
+    /// Makes `width` directories in `dir`, each with `files` files, and the
+    /// same in each of them, `depth` levels down.
+    fn make_tree(dir: &Path, width: usize, depth: usize, files: usize) {
+        std::fs::create_dir_all(dir).unwrap();
+        for file in 0..files {
+            let path = dir.join(format!("f{file}"));
+            std::fs::write(&path, path.to_str().unwrap()).unwrap();
+        }
+        if depth > 0 {
+            for sub in 0..width {
+                make_tree(&dir.join(format!("d{sub}")), width, depth - 1, files);
+            }
+        }
+    }
+
+    /// The contents of each file below `root`, and `None` for each
+    /// directory, by path from `root`.
+    fn contents(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+        let mut found = BTreeMap::new();
+        let mut dirs = vec![root.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.strip_prefix(root).unwrap().to_path_buf();
+                if path.is_dir() {
+                    found.insert(name, None);
+                    dirs.push(path);
+                } else {
+                    found.insert(name, Some(std::fs::read(&path).unwrap()));
+                }
+            }
+        }
+        found
+    }
+
+    #[tokio::test]
+    async fn copies_and_removes_a_wide_tree() {
+        let dir = crate::test_temp::tempdir().unwrap();
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        make_tree(&src, 6, 3, 3);
+        copy(&src, &dst, true, BOUNDS, false).await.unwrap();
+        let from = contents(&src);
+        // 259 directories, the root among them, of 3 files each
+        assert_eq!(from.len(), 259 * 4 - 1);
+        assert_eq!(from, contents(&dst));
+        remove(&dst, Stop::Mount).await.unwrap();
+        assert!(!dst.exists());
+        assert_eq!(contents(&src), from);
+    }
+
+    #[tokio::test]
+    async fn copies_a_tree_deeper_than_it_keeps_open() {
+        let dir = crate::test_temp::tempdir().unwrap();
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        let mut at = src.clone();
+        for _ in 0..OPEN_DIRS + 40 {
+            // A directory beside each level, so each has two to descend into
+            std::fs::create_dir_all(at.join("b")).unwrap();
+            std::fs::write(at.join("b/f"), "").unwrap();
+            at.push("a");
+        }
+        std::fs::create_dir(&at).unwrap();
+        copy(&src, &dst, true, BOUNDS, false).await.unwrap();
+        assert_eq!(contents(&src), contents(&dst));
+        remove(&dst, Stop::Mount).await.unwrap();
+        assert!(!dst.exists());
+    }
+
+    #[tokio::test]
+    async fn links_found_at_once_share_one_copy() {
+        let dir = crate::test_temp::tempdir().unwrap();
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        make_tree(&src, 40, 1, 0);
+        std::fs::write(src.join("first"), "linked").unwrap();
+        for sub in 0..40 {
+            std::fs::hard_link(src.join("first"), src.join(format!("d{sub}/link"))).unwrap();
+        }
+        copy(&src, &dst, true, BOUNDS, false).await.unwrap();
+        let first = std::fs::metadata(dst.join("first")).unwrap();
+        assert_eq!(first.nlink(), 41);
+        for sub in 0..40 {
+            let link = std::fs::metadata(dst.join(format!("d{sub}/link"))).unwrap();
+            assert_eq!(link.ino(), first.ino());
+        }
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[tokio::test]
+    async fn read_only_directories_are_filled_before_they_are_closed() {
+        let dir = crate::test_temp::tempdir().unwrap();
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        make_tree(&src, 5, 2, 2);
+        let dirs: Vec<_> = contents(&src)
+            .into_iter()
+            .filter_map(|(name, data)| data.is_none().then_some(name))
+            .collect();
+        for name in &dirs {
+            set_mode(&src.join(name), 0o555);
+        }
+        let copied = copy(&src, &dst, true, BOUNDS, false).await;
+        let modes: Vec<_> = dirs
+            .iter()
+            .map(|name| std::fs::metadata(dst.join(name)).unwrap().mode() & 0o777)
+            .collect();
+        for name in dirs.iter().rev() {
+            set_mode(&src.join(name), 0o755);
+            set_mode(&dst.join(name), 0o755);
+        }
+        copied.unwrap();
+        assert_eq!(contents(&src), contents(&dst));
+        assert!(modes.iter().all(|mode| *mode == 0o555), "{modes:?}");
+    }
+
+    #[tokio::test]
+    async fn an_error_ends_the_walk_before_it_is_raised() {
+        // Root reads a directory whatever its mode
+        if nix::unistd::geteuid().is_root() {
+            return;
+        }
+        let dir = crate::test_temp::tempdir().unwrap();
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        make_tree(&src, 8, 3, 2);
+        set_mode(&src.join("d0/d0"), 0o000);
+        let err = copy(&src, &dst, true, BOUNDS, false).await.unwrap_err();
+        let found = contents(&dst).len();
+        std::thread::sleep(Duration::from_millis(50));
+        let later = contents(&dst).len();
+        set_mode(&src.join("d0/d0"), 0o755);
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+        assert_eq!(found, later);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_walk_stops() {
+        let dir = crate::test_temp::tempdir().unwrap();
+        let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+        make_tree(&src, 8, 3, 4);
+        let total = contents(&src).len();
+        let copying = copy(&src, &dst, true, BOUNDS, false);
+        let timed = tokio::time::timeout(Duration::from_millis(2), copying).await;
+        assert!(timed.is_err());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let found = contents(&dst).len();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(contents(&dst).len(), found);
+        assert!(found < total, "{found} of {total}");
     }
 }
