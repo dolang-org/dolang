@@ -106,15 +106,15 @@ pub class Mode: Iterable[ModeBit] @Spread[ModeBit]
   # does not name.
   #
   # ```
-  # let value = Mode 0o644
+  # let value = Mode int: 0o644
   # ```
-  @def (call) cls value@Int -> Mode
+  @def (call) cls :int@Int -> Mode
 
   #[class]
-  pub def (call) cls ...flags @ (ModeBit | BaseIterable[ModeBit] | Int) -> Mode
+  pub def (call) cls :int@Int = ... *flags @ (ModeBit | BaseIterable[ModeBit]) -> Mode
     ...
 
-  pub def (init) self ...flags @ (ModeBit | BaseIterable[ModeBit] | Int)
+  pub def (init) self :int@Int = ... *flags @ (ModeBit | BaseIterable[ModeBit])
     ...
 
   # Tests whether all flags named by `flag` are set.

@@ -1,25 +1,28 @@
 let exec = TestFlags(:EXEC:)
 
-# An int-capable type converts from and to an `Int`, under its own policy for
-# out-of-range values and unnamed bits.
-assert_eq (TestFlags 4) $exec
+# An int-capable type converts from an `Int` passed as `int:`, and to one, under
+# its own policy for out-of-range values and unnamed bits. A positional `Int`
+# isn't a symbol.
+assert_eq (TestFlags int: 4) $exec
+assert_throws $std.TypeError do TestFlags 4
 assert_eq $exec.int 4
-assert_eq (TestFlags(12).int) 12
-assert_eq [...TestFlags(12)] [:EXEC:]
-assert_throws $std.RuntimeError str: "value error: invalid flags integer: 256" do TestFlags 256
-assert_throws $std.ValueError do TestFlags (-1)
-assert_eq (SubFlags(9).int) 9
-assert_throws $std.ValueError do SubFlags 2
+assert_eq (TestFlags(int: 12).int) 12
+assert_eq [...TestFlags(int: 12)] [:EXEC:]
+assert_throws $std.RuntimeError str: "value error: invalid flags integer: 256" do TestFlags int: 256
+assert_throws $std.ValueError do TestFlags int: -1
+assert_eq (SubFlags(int: 9).int) 9
+assert_throws $std.ValueError do SubFlags int: 2
 
 # A type with no integer form has no `int` and rejects an `Int`.
 assert_throws $std.FieldError do SymFlags(:READ:).int
 assert_throws $std.TypeError do SymFlags 1
+assert_throws $std.RuntimeError str: "unexpected key item: int" do SymFlags int: 1
 
 # Do subclasses construct from an `Int` and pass through as the same type.
 class DerivedFlags: TestFlags
-assert_eq (DerivedFlags(4).int) 4
+assert_eq (DerivedFlags(int: 4).int) 4
 assert_eq (TestFlags exec) $exec
-assert_eq (TestFlags (DerivedFlags 4)) $exec
+assert_eq (TestFlags (DerivedFlags int: 4)) $exec
 
 # Subtype to supertype through the integer form keeps bits the target doesn't
 # name; the reverse direction applies the subtype's policy.

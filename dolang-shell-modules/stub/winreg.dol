@@ -147,15 +147,15 @@ pub class AccessMask: WindowsAccessMask
   # does not name.
   #
   # ```
-  # let value = AccessMask 0x20019
+  # let value = AccessMask int: 0x20019
   # ```
-  @def (call) cls value@Int -> AccessMask
+  @def (call) cls :int@Int -> AccessMask
 
   #[class]
-  pub def (call) cls ...flags @ (AccessRight | BaseIterable[AccessRight] | Int | WindowsAccessMask) -> AccessMask
+  pub def (call) cls :int@Int = ... *flags @ (AccessRight | BaseIterable[AccessRight] | WindowsAccessMask) -> AccessMask
     ...
 
-  pub def (init) self ...flags @ (AccessRight | BaseIterable[AccessRight] | Int | WindowsAccessMask)
+  pub def (init) self :int@Int = ... *flags @ (AccessRight | BaseIterable[AccessRight] | WindowsAccessMask)
     ...
 
   # Tests whether all flags named by `flag` are set.
