@@ -269,10 +269,14 @@ impl Solver<'_> {
             {
                 return self.collect(&a, &b, &[0], obligation);
             }
-            return Err(Residual::Unsupported(
-                "a schema family included in the schema being checked",
-            )
-            .into());
+            // One that includes itself is otherwise read as any number of
+            // its cases' own items
+            if !self.read_families(&mut a)? {
+                return Err(Residual::Unsupported(
+                    "a schema family included in the schema being checked",
+                )
+                .into());
+            }
         }
         // A side that is only one variable or rigid is that opaque, as `{...X}`
         // is `X`, so it relates to the whole of the other side, itself reduced
@@ -1457,6 +1461,58 @@ impl Solver<'_> {
             (false, true) => Rest::Keyed,
             _ => Rest::All,
         }
+    }
+
+    /// Replace each schema family `shape` includes that includes itself by
+    /// what a read of it reads (see [`Self::inductive_read`]): any number of
+    /// its cases' own items, which every schema of it is below. Only an actual
+    /// side may be read so. Whether one was replaced.
+    pub(super) fn read_families(&self, shape: &mut Shape) -> Result<bool, Issue> {
+        let mut read = false;
+        let mut opaque = Vec::with_capacity(shape.opaque.len());
+        for slot in &mut shape.positional {
+            let Slot::Opaque(index) = *slot else {
+                continue;
+            };
+            let included = shape.opaque[index];
+            let item = match included.opacity {
+                Opacity::Rest(term) => match self.head(term)? {
+                    Head::Nominal(family) if self.inductive(family.declaration) => {
+                        self.inductive_read(family.declaration)
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            let item = item.and_then(|schema| match self.db.ty(schema) {
+                Type::Schema(items) => match items[..] {
+                    [
+                        SchemaItem {
+                            multiplicity,
+                            element: Element::Positional(ty),
+                        },
+                    ] => Some((multiplicity, ty)),
+                    _ => None,
+                },
+                _ => None,
+            });
+            *slot = match item {
+                Some((multiplicity, ty)) => {
+                    read = true;
+                    Slot::Atom(Atom {
+                        multiplicity,
+                        ty: self.closed(ty),
+                        item: included.item,
+                    })
+                }
+                None => {
+                    opaque.push(included);
+                    Slot::Opaque(opaque.len() - 1)
+                }
+            };
+        }
+        shape.opaque = opaque;
+        Ok(read)
     }
 
     /// Flatten an included schema into `shape`

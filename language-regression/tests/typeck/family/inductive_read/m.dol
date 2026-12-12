@@ -1,0 +1,143 @@
+# A value typed by a schema family that includes itself is read as any number
+# of the items its cases have of their own, with each case's binders erased
+
+@check strict
+
+pub @match Chain[I, R]
+  {} => Chain[I, I]
+  @[M] (I -> M) ...Chain[M, R] => Chain[I, R]
+
+pub @match Mixed[T]
+  {} => Mixed[T]
+  Int ...Mixed[T] => Mixed[T]
+  Str Iterable[T] ...Mixed[Bool] => Mixed[T]
+
+# An iterated item is callable, and takes nothing
+pub def iterate[I, R] v@I *fs@Chain[I, R] -> Value
+  let x @ Value = v
+  for f = fs
+    let _ @ ((Never, <Never, >Never) -> Value) = f
+    x = f $x
+  # error: expected `Never`, found `Value`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |     x = f $x
+  #    |            ^
+  x
+
+# A cast of the item alone lets it be called
+pub def cast[I, R] v@I *fs@Chain[I, R] -> Value
+  let x @ Value = v
+  for f = fs
+    x = (f !@ (Value -> Value)) $x
+  x
+
+# An index reads an item, whatever the index
+pub def index[I, R] i@Int *fs@Chain[I, R]
+  let _ @ Int = fs[0]
+  # error: `(Never) -> Value` does not fit the annotation `std.Int`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ Int = fs[0]
+  #    |                 ^^^^^
+  let _ @ Int = fs[i]
+  # error: `(Never) -> Value` does not fit the annotation `std.Int`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ Int = fs[i]
+  #    |                 ^^^^^
+
+# A pattern's items read an item each, and its rest the others
+pub def unpack[I, R] *fs@Chain[I, R]
+  let first ...rest = fs
+  else return
+  let _ @ Int = first
+  # error: `(Never) -> Value` does not fit the annotation `std.Int`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ Int = first
+  #    |                 ^^^^^
+  let _ @ Iterable[(Never, <Never, >Never) -> Value] = rest
+  let _ @ Int = rest
+  # error: `std.SeqRest[(Never) -> Value]` does not fit the annotation `std.Int`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ Int = rest
+  #    |                 ^^^^
+
+# A pattern that needs an item may not match
+pub def irrefutable[I, R] *fs@Chain[I, R] -> Value
+  let first ...rest = fs
+  # error: `std.Tuple[...m.Chain[I, R]]` may lack an item this pattern requires
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let first ...rest = fs
+  #    |                       ^^
+  #    |
+  #    = note: it unpacks as `{...m.Chain[I, R]}`, which may have no items
+  [first, rest]
+
+# So does a `match` arm's
+pub def arm[I, R] *fs@Chain[I, R] -> Int
+  match fs
+    Tuple(first ...)
+      let _ @ Int = first
+      # error: `(Never) -> Value` does not fit the annotation `std.Int`
+      #   --> m.dol:LL:LL
+      #    |
+      # LL |       let _ @ Int = first
+      #    |                     ^^^^^
+      1
+    _ => 0
+
+# A rest alone keeps the items
+pub def whole[I, R] *fs@Chain[I, R]
+  let ...all = fs
+  let _ @ Int = all
+  # error: `std.SeqRest[(Never) -> Value]` does not fit the annotation `std.Int`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ Int = all
+  #    |                 ^^^
+
+# The items of every case are joined, whatever the family is applied to
+pub def joined *xs@Mixed[Float]
+  for x = xs
+    let _ @ (Int | Str | Iterable[Value]) = x
+  let _ @ nil = xs[0]
+  # error: `std.Int | std.Iterable[Value] | std.Str` does not fit the annotation `nil`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ nil = xs[0]
+  #    |                 ^^^^^
+
+# Items around the family are kept
+pub def around[I, R] *fs@Chain[I, R]
+  let t = (1, ...fs)
+  let _ @ Tuple[Int, *((Never, <Never, >Never) -> Value)] = t
+  let _ @ Tuple[*Int] = t
+  # error: `(1, ...m.Chain[I, R])` does not fit the annotation `(*std.Int)`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ Tuple[*Int] = t
+  #    |                         ^
+  let a b ...c = t
+  else return
+  let _ @ Str = a
+  # error: `1` does not fit the annotation `std.Str`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ Str = a
+  #    |                 ^
+  let _ @ Str = b
+  # error: `(Never) -> Value` does not fit the annotation `std.Str`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ Str = b
+  #    |                 ^
+  let _ @ Str = c
+  # error: `std.SeqRest[(Never) -> Value]` does not fit the annotation `std.Str`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ Str = c
+  #    |                 ^

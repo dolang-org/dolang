@@ -456,26 +456,66 @@ impl Solver<'_> {
         }
         let family = self.db.schema_family(schema)?;
         if self.inductive(family) {
-            return None;
+            return Some(vec![self.inductive_read(family)?]);
         }
         let cases = &self.db.declaration(family).cases;
-        cases.iter().map(|case| self.erased_case(case)).collect()
+        cases
+            .iter()
+            .map(|case| self.erased_case(case, None))
+            .collect()
+    }
+
+    /// What a read of the schema family `family`, which includes itself,
+    /// reads: any number of the items its cases have of their own, each case
+    /// with its binders erased (see [`Self::erased_case`]). A schema of the
+    /// family is one case's own items followed by another's, so each of its
+    /// items is one of these. `None` if a case can't be erased.
+    pub(super) fn inductive_read(&self, family: DeclId) -> Option<TypeId> {
+        let cases = &self.db.declaration(family).cases;
+        let items = cases
+            .iter()
+            .map(|case| Some(UnionMember::Expand(self.erased_case(case, Some(family))?)))
+            .collect::<Option<Vec<_>>>()?;
+        let item = self.db.intern(Type::Union(items.into()));
+        // An own item that isn't written out leaves its projection unevaluated
+        if let Type::Union(members) = self.db.ty(item)
+            && members
+                .iter()
+                .any(|member| !matches!(member, UnionMember::Type(_)))
+        {
+            return None;
+        }
+        Some(
+            self.db.intern(Type::Schema(
+                vec![SchemaItem {
+                    multiplicity: Multiplicity::Repeated,
+                    element: Element::Positional(item),
+                }]
+                .into(),
+            )),
+        )
     }
 
     /// The schema a case of a schema family matches, with each of its binders
     /// replaced, item by item, by what every type it stands for is below or
     /// above, as the item uses it (see [`Self::sound_item`]): a schema every
     /// instance of the case's is below. `None` if an item uses a binder with
-    /// no such replacement, as one it uses both ways.
-    fn erased_case(&self, case: &Case) -> Option<TypeId> {
-        let Type::Quantified { binders, body } = self.db.ty(case.body) else {
-            return Some(case.body);
+    /// no such replacement, as one it uses both ways. With `own`, the family
+    /// the case belongs to, it's without the case's inclusion of that family.
+    fn erased_case(&self, case: &Case, own: Option<DeclId>) -> Option<TypeId> {
+        let (binders, body) = match self.db.ty(case.body) {
+            Type::Quantified { binders, body } => (&binders[..], *body),
+            _ if own.is_none() => return Some(case.body),
+            _ => (&[][..], case.body),
         };
-        let Type::Schema(items) = self.db.ty(*body) else {
+        let Type::Schema(items) = self.db.ty(body) else {
             return None;
         };
         let mut erased = Vec::with_capacity(items.len());
         for item in items.iter() {
+            if own.is_some_and(|family| self.includes_family(item, family)) {
+                continue;
+            }
             let alone = self.db.intern(Type::Schema(vec![item.clone()].into()));
             let replacements = binders
                 .iter()

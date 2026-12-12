@@ -7,6 +7,11 @@ pub @match Chain[I, R]
   {} => Chain[I, I]
   @[M] (I -> M) ...Chain[M, R] => Chain[I, R]
 
+# A family whose own items both give and take `T`, so nothing reads them
+pub @match Steps[T]
+  {} => Steps[T]
+  (T -> T) ...Steps[T] => Steps[T]
+
 pub @match Setting[T]
   kind: :FLAG: => Setting[Bool]
   | @[P]
@@ -15,7 +20,7 @@ pub @match Setting[T]
   => Setting[P]
 
 # A call of an item, which is marked
-pub def call[I, R] v@I *fs@Chain[I, R] -> Value
+pub def call[T] v@T *fs@Steps[T] -> Value
   let x @ Value = v
   for f = fs
     x = f $x
@@ -25,14 +30,14 @@ pub def call[I, R] v@I *fs@Chain[I, R] -> Value
   # LL |     x = f $x
   #    |         -^^^
   #    |         |
-  #    |         typed by the schema family `m.Chain`
+  #    |         typed by the schema family `m.Steps`
   #    |
   #    = note: it doesn't handle a projection in a union callee
-  #    = help: the checker can't follow a value typed by the schema family `m.Chain` here; cast the value with `!@`
+  #    = help: the checker can't follow a value typed by the schema family `m.Steps` here; cast the value with `!@`
   x
 
 # An unpacking: the value is the whole of what's reported, so it isn't marked
-pub def unpack[I, R] *fs@Chain[I, R] -> Value
+pub def unpack[T] *fs@Steps[T] -> Value
   let first ...rest = fs
   # error: the checker can't verify this
   #   --> m.dol:LL:LL
@@ -42,11 +47,11 @@ pub def unpack[I, R] *fs@Chain[I, R] -> Value
   #    |
   #    = note: it doesn't handle a pattern against a schema that can't be found
   #    = note: it doesn't handle a schema family included in the schema being checked
-  #    = help: the checker can't follow a value typed by the schema family `m.Chain` here; cast the value with `!@`
+  #    = help: the checker can't follow a value typed by the schema family `m.Steps` here; cast the value with `!@`
   [first, rest]
 
 # An index, which an annotation wouldn't help
-pub def index[I, R] *fs@Chain[I, R] -> Value
+pub def index[T] *fs@Steps[T] -> Value
   fs[0]
   # error: the checker can't verify this
   #   --> m.dol:LL:LL
@@ -54,10 +59,10 @@ pub def index[I, R] *fs@Chain[I, R] -> Value
   # LL |   fs[0]
   #    |   --^^^
   #    |   |
-  #    |   typed by the schema family `m.Chain`
+  #    |   typed by the schema family `m.Steps`
   #    |
   #    = note: nothing determines a type here
-  #    = help: the checker can't follow a value typed by the schema family `m.Chain` here; cast the value with `!@`
+  #    = help: the checker can't follow a value typed by the schema family `m.Steps` here; cast the value with `!@`
 
 # A mapped schema whose pattern both gives and takes its pack
 pub def mapped[*K @ Sym, *T] **specs@{...(K): Array[T]}
@@ -73,7 +78,7 @@ pub def mapped[*K @ Sym, *T] **specs@{...(K): Array[T]}
     let _ = [name, spec]
 
 # A value cast first is followed
-pub def cast[I, R] v@I *fs@Chain[I, R] -> Value
+pub def cast[T] v@T *fs@Steps[T] -> Value
   let x @ Value = v
   for f = (fs !@ Iterable[Value -> Value])
     x = f $x

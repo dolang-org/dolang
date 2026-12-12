@@ -147,6 +147,18 @@ let n = chain 1 (do |x| x + 1) (do |x| "$x") (do |s| s.len)
 Here `n` is `Int`. Each block's parameter gets its type from the function
 before it, so the second `x` is `Int` and `s` is `Str`.
 
+In the body, each item of `fs` reads as `(Never) -> Value`, whether it is
+iterated, indexed or unpacked: a function, with nothing known of what it takes
+or returns. Cast an item to call it:
+
+```
+def chain[I, R] x@I *fs@Chain[I, R] -> R
+  let v @ Value = x
+  for f = fs
+    v = (f !@ (Value -> Value)) $v
+  (v !@ R)
+```
+
 An item of the list may be optional or repeated, as an `if` or `for` among
 vertical arguments gives. The list must then fit with the item absent as well
 as present, so the function after it takes what either gives:
