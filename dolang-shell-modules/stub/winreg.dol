@@ -9,6 +9,8 @@
 @check strict
 
 import
+  fs:
+    - @Path
   security.windows:
     @AccessRight: WindowsAccessRight
     - @SecDesc
@@ -649,4 +651,65 @@ do -> Key
 do -> R
 
 pub def open root ...options
+  ...
+
+# Loads a hive file under a registry root for the duration of `func`.
+#
+# Calls `func` with the hive's root [`Key`](winreg.Key), and unloads the hive
+# when `func` returns or throws. While the hive is loaded it is visible
+# machine-wide as `root\name`. Use it for another user's `NTUSER.DAT` or an
+# offline Windows image's `SYSTEM` or `SOFTWARE` hive.
+#
+# Loading requires an elevated token, whose `SeBackupPrivilege` and
+# `SeRestorePrivilege` are enabled for the load and unload. Keys opened in the
+# hive must be closed before `func` returns, as a block given to
+# [`Key.open`](winreg.Key.open) does; an open key makes the unload fail.
+#
+# ## Errors
+#
+# | Exception | Condition |
+# |---|---|
+# | [`sys.PermissionDeniedError`](sys.PermissionDeniedError) | The token isn't elevated. |
+# | [`sys.ResourceBusyError`](sys.ResourceBusyError) | The file is in use, such as the `NTUSER.DAT` of a logged-on user, whose hive is under `:USERS:` by SID. |
+# | [`sys.ResourceBusyError`](sys.ResourceBusyError) | A key in the hive is still open when `func` returns. |
+#
+# ## Example
+#
+# ```
+# let file = r"C:\Users\alice\NTUSER.DAT"
+# load_hive root: :USERS: name: dolang-alice :file do |hive|
+#   hive.open Environment access: :READ_WRITE: do |env|
+#     env.set PATH $path kind: :EXPAND_SZ:
+# ```
+pub def load_hive[R]
+  # Called with the hive's root [`Key`](winreg.Key).
+  func @ (Key -> R)
+  # Root to load the hive under: `:LOCAL_MACHINE:` or `:USERS:`.
+  :root @ (:LOCAL_MACHINE: | :USERS:)
+  # Name of the hive's key under `root`.
+  :name @ Str
+  # Absolute path of the hive file on the target.
+  :file @ (Path | Str)
+  # Registry view. Defaults to `:NATIVE:`.
+  :view @ RegistryView = ...
+  # Access rights to the hive's root key. Defaults to `:READ:`.
+  :access @ AccessMaskSpec = ...
+do -> R
+  ...
+
+# Loads a private application hive for the duration of `func`.
+#
+# Calls `func` with the hive's root [`Key`](winreg.Key). The file is created
+# if it doesn't exist. Unlike [`load_hive`](winreg.load_hive), this needs no
+# privileges, and the hive is visible only through the keys opened in it. It is
+# unloaded once its root key, closed when `func` returns, and every key opened
+# in it are closed.
+pub def load_app_hive[R]
+  # Absolute path of the hive file on the target.
+  file @ (Path | Str)
+  # Called with the hive's root [`Key`](winreg.Key).
+  func @ (Key -> R)
+  # Access rights to the hive's root key. Defaults to `:READ:`.
+  :access @ AccessMaskSpec = ...
+do -> R
   ...

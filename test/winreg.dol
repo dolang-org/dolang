@@ -14,6 +14,11 @@ import winreg rand sys
   security.windows:
     - SecDesc
     - SecInfo
+    - token_info
+  fs:
+    - with_temp_dir
+  std:
+    - ValueError
 
 #[test]
 def access_masks_are_precise_and_lossless()
@@ -225,3 +230,43 @@ def registry_crud_round_trips()
   parent.delete $name
   parent.close()
   root.close()
+
+#[test]
+#[vfs]
+def app_hive_round_trips()
+  if !(sys.os_info().family == :WINDOWS: && !sys.os_info().is_wine)
+    ignore "requires Windows outside Wine"
+
+  with_temp_dir do |dir|
+    let file = (dir / "app.hive")
+    winreg.load_app_hive $file access: :READ_WRITE: do |hive|
+      hive.create settings access: :READ_WRITE: do |key|
+        key.set greeting hello
+    winreg.load_app_hive $file do |hive|
+      hive.open settings do |key|
+        assert_eq $key.get("greeting") hello
+
+#[test]
+def load_hive_rejects_other_roots()
+  assert_throws $ValueError do
+    winreg.load_hive root: (:CURRENT_USER: !@ std.Unknown) name: dolang-test file: C:/nonexistent.hive do |_hive| nil
+
+#[test]
+#[vfs]
+def load_hive_round_trips()
+  if !(sys.os_info().family == :WINDOWS: && !sys.os_info().is_wine)
+    ignore "requires Windows outside Wine"
+  if !token_info().is_elevated
+    ignore "requires elevation"
+
+  with_temp_dir do |dir|
+    let file = (dir / "machine.hive")
+    winreg.load_app_hive $file access: :READ_WRITE: do |hive|
+      hive.set marker 42
+    let name = "dolang-test-$(rand.str 8)"
+    let value = winreg.load_hive root: :USERS: :name :file do |hive|
+      hive.get marker
+    assert_eq $value 42
+    winreg.open :USERS: do |users|
+      assert_throws $NotFoundError do
+        users.open $name

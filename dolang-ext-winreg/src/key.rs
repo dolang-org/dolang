@@ -233,6 +233,96 @@ async fn finish_open<'v, 's>(
     }
 }
 
+/// Converts a hive file argument, a Windows path or a `Str`, to a VFS path.
+fn hive_file<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    slot: Slot<'v, '_>,
+) -> Result<'v, 's, dolang_vfs::path::PathBuf> {
+    if let Some(path) = dolang_ext_shell::as_windows_path(strand, &slot) {
+        return Ok(path);
+    }
+    let file = slot
+        .as_str(strand)
+        .map(|s| dolang_vfs::path::PathBuf::from_windows(s.to_string()))
+        .ok_or_else(|| Error::type_error(strand, "file: expected a Windows path or Str"))?;
+    Ok(file)
+}
+
+/// Calls `func` with a `winreg.Key` wrapping a hive's root key `inner`, then
+/// closes the key.
+async fn with_hive_key<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    global: State<'v, Global<'v>>,
+    inner: dolang_vfs_winreg::Key,
+    func: Slot<'v, '_>,
+    out: Slot<'v, '_>,
+) -> Result<'v, 's, ()> {
+    with_slots!(strand, |mut handle, mut tmp| {
+        global
+            .types
+            .key
+            .create(strand, Key(Some(inner)), &mut handle);
+        let result = call!(strand, func, &handle, out);
+        let closed = method!(strand, &handle, global.syms.close, &mut tmp);
+        result.and(closed)
+    })
+}
+
+/// `winreg.load_hive` — loads a hive file under a predefined root for the
+/// duration of a block.
+async fn load_hive<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    global: State<'v, Global<'v>>,
+    args: Args<'v, '_>,
+    out: Slot<'v, '_>,
+) -> Result<'v, 's, ()> {
+    unpack!(strand, args =>
+        func,
+        (global.syms.root): root,
+        (global.syms.name): name,
+        (global.syms.file): file,
+        ?(global.syms.view): view,
+        ?(global.syms.access): access
+    );
+    let root = root_from_sym(strand, global, root)?;
+    if !matches!(root, PredefinedRoot::LocalMachine | PredefinedRoot::Users) {
+        return Err(Error::value(
+            strand,
+            "root: expected :LOCAL_MACHINE: or :USERS:",
+        ));
+    }
+    let name = expect_str(strand, name, "name")?;
+    let file = hive_file(strand, file)?;
+    let view = view_from_sym(strand, global, view)?;
+    let access = access_from_value(strand, global, access).await?;
+    let vfs = dolang_ext_shell::vfs(strand);
+    let inner = dolang_vfs_winreg::Key::load_hive(&vfs, root, &name, file, view, access.into())
+        .await
+        .into_sys(strand)?;
+    let result = with_hive_key(strand, global, inner, func, out).await;
+    let unloaded = dolang_vfs_winreg::Key::unload_hive(&vfs, root, &name).await;
+    result?;
+    unloaded.into_sys(strand)
+}
+
+/// `winreg.load_app_hive` — loads a private application hive for the
+/// duration of a block.
+async fn load_app_hive<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    global: State<'v, Global<'v>>,
+    args: Args<'v, '_>,
+    out: Slot<'v, '_>,
+) -> Result<'v, 's, ()> {
+    unpack!(strand, args => file, func, ?(global.syms.access): access);
+    let file = hive_file(strand, file)?;
+    let access = access_from_value(strand, global, access).await?;
+    let vfs = dolang_ext_shell::vfs(strand);
+    let inner = dolang_vfs_winreg::Key::load_app_hive(&vfs, file, access.into())
+        .await
+        .into_sys(strand)?;
+    with_hive_key(strand, global, inner, func, out).await
+}
+
 /// `winreg.open` — bootstraps a [`Key`] from a predefined root.
 async fn open<'v, 's>(
     strand: &mut Strand<'v, 's>,
@@ -537,6 +627,12 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
         .value("Value", global.types.value_entry)
         .function("open", async move |strand, args, out| {
             open(strand, global, args, out).await
+        })
+        .function("load_hive", async move |strand, args, out| {
+            load_hive(strand, global, args, out).await
+        })
+        .function("load_app_hive", async move |strand, args, out| {
+            load_app_hive(strand, global, args, out).await
         })
         .commit();
 }
