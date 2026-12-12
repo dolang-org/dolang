@@ -7,6 +7,7 @@
 
 use dolang_vfs::error::Error;
 use dolang_vfs::extension::{ExtCite, ExtContext, ExtGift, ExtOsHandle, VfsExtension};
+use dolang_vfs::path;
 use dolang_winterop::security::{AccessMask, SecDesc, SecInfo};
 use serde::{Deserialize, Serialize};
 
@@ -209,6 +210,24 @@ pub(crate) enum WinRegRequest {
         parent: ExtCite<KeyMarker>,
         subpath: String,
         view: View,
+    },
+    /// Loads `file` as the hive `root\name` and opens its root key.
+    LoadHive {
+        root: PredefinedRoot,
+        name: String,
+        file: path::PathBuf,
+        view: View,
+        access: Access,
+    },
+    /// Unloads the hive `root\name`.
+    UnloadHive {
+        root: PredefinedRoot,
+        name: String,
+    },
+    /// Loads `file` as a private application hive and opens its root key.
+    LoadAppHive {
+        file: path::PathBuf,
+        access: Access,
     },
 }
 

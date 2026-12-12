@@ -1,6 +1,7 @@
 //! Windows security-descriptor primitives shared across VFS extensions.
 //!
-//! Only [`with_security_privilege`] and [`with_restore_privilege`] live here — everything else needed to
+//! Only [`with_security_privilege`], [`with_restore_privilege`] and
+//! [`with_backup_restore_privileges`] live here — everything else needed to
 //! get/set a security descriptor (native self-relative byte-form
 //! conversion via [`super::SecDesc::from_bytes_with_mask`]/
 //! [`super::SecDesc::to_bytes`], and the actual Win32 API call) is either
@@ -20,7 +21,7 @@ use windows_sys::Win32::{
     Foundation::{ERROR_NOT_ALL_ASSIGNED, GetLastError, SetLastError},
     Security::{
         AdjustTokenPrivileges, DuplicateTokenEx, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW,
-        RevertToSelf, SE_PRIVILEGE_ENABLED, SE_RESTORE_NAME, SE_SECURITY_NAME,
+        RevertToSelf, SE_BACKUP_NAME, SE_PRIVILEGE_ENABLED, SE_RESTORE_NAME, SE_SECURITY_NAME,
         SecurityImpersonation, TOKEN_ADJUST_PRIVILEGES, TOKEN_DUPLICATE, TOKEN_IMPERSONATE,
         TOKEN_PRIVILEGES, TOKEN_QUERY, TokenImpersonation,
     },
@@ -40,7 +41,7 @@ pub fn with_security_privilege<T, E: From<io::Error>>(
 ) -> Result<T, E> {
     #[cfg(windows)]
     {
-        with_privilege(SE_SECURITY_NAME, "SeSecurityPrivilege", f)
+        with_privileges(&[(SE_SECURITY_NAME, "SeSecurityPrivilege")], f)
     }
     #[cfg(all(docsrs, not(windows)))]
     {
@@ -60,7 +61,7 @@ pub fn with_restore_privilege<T, E: From<io::Error>>(
 ) -> Result<T, E> {
     #[cfg(windows)]
     {
-        with_privilege(SE_RESTORE_NAME, "SeRestorePrivilege", f)
+        with_privileges(&[(SE_RESTORE_NAME, "SeRestorePrivilege")], f)
     }
     #[cfg(all(docsrs, not(windows)))]
     {
@@ -69,12 +70,37 @@ pub fn with_restore_privilege<T, E: From<io::Error>>(
     }
 }
 
-/// Runs `f` with the privilege `name`, called `label` in errors, enabled on
-/// the current thread, reverting to the process token afterward.
+/// Runs `f` with `SeBackupPrivilege` and `SeRestorePrivilege` enabled on the
+/// current thread, reverting to the process token afterward.
+///
+/// Loading and unloading a registry hive requires both.
+#[cfg_attr(docsrs, doc(cfg(windows)))]
+pub fn with_backup_restore_privileges<T, E: From<io::Error>>(
+    f: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
+    #[cfg(windows)]
+    {
+        with_privileges(
+            &[
+                (SE_BACKUP_NAME, "SeBackupPrivilege"),
+                (SE_RESTORE_NAME, "SeRestorePrivilege"),
+            ],
+            f,
+        )
+    }
+    #[cfg(all(docsrs, not(windows)))]
+    {
+        let _ = f;
+        unreachable!()
+    }
+}
+
+/// Runs `f` with each privilege `(name, label)` enabled on the current thread,
+/// reverting to the process token afterward. `label` names the privilege in
+/// errors.
 #[cfg(windows)]
-fn with_privilege<T, E: From<io::Error>>(
-    name: windows_sys::core::PCWSTR,
-    label: &str,
+fn with_privileges<T, E: From<io::Error>>(
+    privileges: &[(windows_sys::core::PCWSTR, &str)],
     f: impl FnOnce() -> Result<T, E>,
 ) -> Result<T, E> {
     struct RevertGuard;
@@ -115,37 +141,39 @@ fn with_privilege<T, E: From<io::Error>>(
     }
     let token = unsafe { OwnedHandle::from_raw_handle(token) };
 
-    let mut luid = Default::default();
-    if unsafe { LookupPrivilegeValueW(ptr::null(), name, &mut luid) } == 0 {
-        return Err(io::Error::last_os_error().into());
-    }
-    let privileges = TOKEN_PRIVILEGES {
-        PrivilegeCount: 1,
-        Privileges: [LUID_AND_ATTRIBUTES {
-            Luid: luid,
-            Attributes: SE_PRIVILEGE_ENABLED,
-        }],
-    };
-    unsafe { SetLastError(0) };
-    if unsafe {
-        AdjustTokenPrivileges(
-            token.as_raw_handle(),
-            0,
-            &privileges,
-            0,
-            ptr::null_mut(),
-            ptr::null_mut(),
-        )
-    } == 0
-    {
-        return Err(io::Error::last_os_error().into());
-    }
-    if unsafe { GetLastError() } == ERROR_NOT_ALL_ASSIGNED {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("{label} is not available"),
-        )
-        .into());
+    for &(name, label) in privileges {
+        let mut luid = Default::default();
+        if unsafe { LookupPrivilegeValueW(ptr::null(), name, &mut luid) } == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        let privileges = TOKEN_PRIVILEGES {
+            PrivilegeCount: 1,
+            Privileges: [LUID_AND_ATTRIBUTES {
+                Luid: luid,
+                Attributes: SE_PRIVILEGE_ENABLED,
+            }],
+        };
+        unsafe { SetLastError(0) };
+        if unsafe {
+            AdjustTokenPrivileges(
+                token.as_raw_handle(),
+                0,
+                &privileges,
+                0,
+                ptr::null_mut(),
+                ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error().into());
+        }
+        if unsafe { GetLastError() } == ERROR_NOT_ALL_ASSIGNED {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{label} is not available"),
+            )
+            .into());
+        }
     }
     if unsafe { SetThreadToken(ptr::null(), token.as_raw_handle()) } == 0 {
         return Err(io::Error::last_os_error().into());

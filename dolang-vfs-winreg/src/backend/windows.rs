@@ -12,11 +12,12 @@ use std::{
 
 use dolang_vfs::error::{Error, ErrorKind};
 use dolang_vfs::extension::{ExtContext, ExtGuard, ExtOsHandle, InvalidHandle};
+use dolang_vfs::path;
 use dolang_winterop::security::{AccessMask, SecDesc as VfsSecDesc, SecDescControl, SecInfo};
 use windows_sys::Win32::{
     Foundation::{
         ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA,
-        ERROR_NO_MORE_ITEMS, ERROR_SUCCESS,
+        ERROR_NO_MORE_ITEMS, ERROR_SHARING_VIOLATION, ERROR_SUCCESS,
     },
     Security::{
         PROTECTED_DACL_SECURITY_INFORMATION, PROTECTED_SACL_SECURITY_INFORMATION,
@@ -26,8 +27,9 @@ use windows_sys::Win32::{
         HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_CONFIG, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
         HKEY_USERS, KEY_WOW64_32KEY, KEY_WOW64_64KEY, REG_LINK, REG_OPTION_CREATE_LINK,
         REG_OPTION_NON_VOLATILE, REG_OPTION_OPEN_LINK, RegCreateKeyExW, RegDeleteKeyExW,
-        RegDeleteValueW, RegEnumKeyExW, RegEnumValueW, RegGetKeySecurity, RegOpenCurrentUser,
-        RegOpenKeyExW, RegQueryInfoKeyW, RegQueryValueExW, RegSetKeySecurity, RegSetValueExW,
+        RegDeleteValueW, RegEnumKeyExW, RegEnumValueW, RegGetKeySecurity, RegLoadAppKeyW,
+        RegLoadKeyW, RegOpenCurrentUser, RegOpenKeyExW, RegQueryInfoKeyW, RegQueryValueExW,
+        RegSetKeySecurity, RegSetValueExW, RegUnLoadKeyW,
     },
     System::SystemServices::ACCESS_SYSTEM_SECURITY,
 };
@@ -856,6 +858,129 @@ unsafe fn set_value(handle: HKEY, name: Option<&str>, value: &Value) -> Result<(
     Ok(())
 }
 
+/// Returns the predefined root a hive may be loaded under.
+fn hive_root(root: PredefinedRoot) -> Result<PredefinedRoot, Error> {
+    match root {
+        PredefinedRoot::LocalMachine | PredefinedRoot::Users => Ok(root),
+        _ => Err(Error::new(
+            ErrorKind::InvalidInput,
+            "a hive can only be loaded under HKEY_LOCAL_MACHINE or HKEY_USERS",
+        )),
+    }
+}
+
+/// Encodes the name of a hive's key, which must be a single key name.
+fn hive_name(name: &str) -> Result<Vec<u16>, Error> {
+    if name.is_empty() || name.contains('\\') {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "hive name must be a single, nonempty key name",
+        ));
+    }
+    checked_wide(name, "hive name")
+}
+
+/// Encodes an absolute Windows hive file path.
+fn hive_file(file: &path::PathBuf) -> Result<Vec<u16>, Error> {
+    if file.kind() != path::Kind::Windows {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "hive file must use Windows path syntax",
+        ));
+    }
+    if !file.is_absolute() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "hive file must be an absolute path",
+        ));
+    }
+    checked_wide(file.as_str(), "hive file")
+}
+
+/// Reports a failure to load a hive file.
+fn load_error(operation: &str, code: u32) -> Error {
+    if code == ERROR_SHARING_VIOLATION {
+        Error::new(
+            ErrorKind::ResourceBusy,
+            format!(
+                "{operation}: hive file is in use; a logged-on user's hive is already loaded under HKEY_USERS\\<SID>"
+            ),
+        )
+    } else {
+        from_win32(operation, code)
+    }
+}
+
+/// Loads `file` as `root\name` and opens the hive's root key.
+fn load_hive(
+    root: PredefinedRoot,
+    name: &str,
+    file: &path::PathBuf,
+    view: View,
+    access: Access,
+) -> Result<HKEY, Error> {
+    let parent = predefined_hkey(hive_root(root)?);
+    let wide_name = hive_name(name)?;
+    let wide_file = hive_file(file)?;
+    dolang_winterop::security::with_backup_restore_privileges(|| {
+        // SAFETY: `parent` is a predefined handle and both strings are
+        // NUL-terminated.
+        let status = unsafe { RegLoadKeyW(parent, wide_name.as_ptr(), wide_file.as_ptr()) };
+        if status != ERROR_SUCCESS {
+            return Err(load_error("load hive", status));
+        }
+        // SAFETY: `parent` is a predefined handle.
+        let opened = unsafe { open_key(parent, name, view, access) };
+        if opened.is_err() {
+            // SAFETY: as above; the hive was just loaded and nothing in it is
+            // open.
+            unsafe { RegUnLoadKeyW(parent, wide_name.as_ptr()) };
+        }
+        opened
+    })
+}
+
+/// Unloads the hive `root\name`.
+fn unload_hive(root: PredefinedRoot, name: &str) -> Result<(), Error> {
+    let parent = predefined_hkey(hive_root(root)?);
+    let wide_name = hive_name(name)?;
+    dolang_winterop::security::with_backup_restore_privileges(|| {
+        // SAFETY: `parent` is a predefined handle and `wide_name` is
+        // NUL-terminated.
+        let status = unsafe { RegUnLoadKeyW(parent, wide_name.as_ptr()) };
+        if status == ERROR_SUCCESS {
+            Ok(())
+        } else if status == ERROR_ACCESS_DENIED {
+            Err(Error::new(
+                ErrorKind::ResourceBusy,
+                format!("unload hive: keys in hive {name} are still open"),
+            ))
+        } else {
+            Err(from_win32("unload hive", status))
+        }
+    })
+}
+
+/// Loads `file` as a private application hive and opens its root key.
+fn load_app_hive(file: &path::PathBuf, access: Access) -> Result<HKEY, Error> {
+    let wide_file = hive_file(file)?;
+    let mut out: HKEY = ptr::null_mut();
+    // SAFETY: `wide_file` is NUL-terminated and `out` is a valid out pointer.
+    let status = unsafe {
+        RegLoadAppKeyW(
+            wide_file.as_ptr(),
+            &mut out,
+            sam(View::Native, access),
+            0,
+            0,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return Err(load_error("load application hive", status));
+    }
+    Ok(out)
+}
+
 /// Converts an `io::Error` carrying a raw Win32 error code (as produced by
 /// [`sec_desc`]/[`update_sec_desc`] below) back into this crate's [`Error`]
 /// type, using the same code-to-`ErrorKind` mapping as every other
@@ -1152,6 +1277,26 @@ pub(crate) async fn handle(
                 })
                 .await?,
             ))
+        }
+        WinRegRequest::LoadHive {
+            root,
+            name,
+            file,
+            view,
+            access,
+        } => {
+            let handle = blocking(move || load_hive(root, &name, &file, view, access)).await?;
+            // SAFETY: ownership of the freshly-opened handle transfers to the response.
+            Ok(unsafe { key_response(ctx, handle) })
+        }
+        WinRegRequest::UnloadHive { root, name } => {
+            blocking(move || unload_hive(root, &name)).await?;
+            Ok(WinRegResponse::Ack)
+        }
+        WinRegRequest::LoadAppHive { file, access } => {
+            let handle = blocking(move || load_app_hive(&file, access)).await?;
+            // SAFETY: ownership of the freshly-opened handle transfers to the response.
+            Ok(unsafe { key_response(ctx, handle) })
         }
         WinRegRequest::AdoptNative { handle } => {
             let hkey = owned_to_hkey(handle.into_inner());

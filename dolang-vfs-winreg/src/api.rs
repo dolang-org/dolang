@@ -11,6 +11,7 @@ use dolang_vfs::{
     Vfs,
     error::{Error, ErrorKind},
     extension::{ExtCite, ExtGift, VfsExtension},
+    path,
 };
 use dolang_winterop::security::SecDesc;
 use std::sync::{Arc, Weak};
@@ -35,6 +36,21 @@ fn unexpected(request: &str) -> Error {
         ErrorKind::InvalidData,
         format!("unexpected response for {request}"),
     )
+}
+
+/// Fails unless `vfs` serves this extension.
+fn check_supported(vfs: &Vfs) -> Result<(), Error> {
+    if vfs
+        .extensions()
+        .maximum_common_version(WinRegExt::NAME, &[WinRegExt::VERSION])
+        .is_none()
+    {
+        return Err(Error::new(
+            ErrorKind::Unsupported,
+            "Windows registry is not supported by this VFS backend",
+        ));
+    }
+    Ok(())
 }
 
 /// Turns a `WinRegResponse::Key` into a [`Key`], adopting a native handle
@@ -133,20 +149,73 @@ impl Key {
         view: View,
         access: Access,
     ) -> Result<Key, Error> {
-        if vfs
-            .extensions()
-            .maximum_common_version(WinRegExt::NAME, &[WinRegExt::VERSION])
-            .is_none()
-        {
-            return Err(Error::new(
-                ErrorKind::Unsupported,
-                "Windows registry is not supported by this VFS backend",
-            ));
-        }
+        check_supported(vfs)?;
         let response = vfs
             .call_extension::<WinRegExt>(WinRegRequest::OpenRoot { root, view, access })
             .await??;
         from_response(vfs, "OpenRoot", response).await
+    }
+
+    /// Loads the hive file `file` as `root\name` and opens its root key.
+    ///
+    /// `root` must be [`PredefinedRoot::LocalMachine`] or
+    /// [`PredefinedRoot::Users`]. Requires `SeBackupPrivilege` and
+    /// `SeRestorePrivilege`, which are enabled for the call if the token
+    /// holds them. The hive stays loaded machine-wide until
+    /// [`Key::unload_hive`].
+    pub async fn load_hive(
+        vfs: &Vfs,
+        root: PredefinedRoot,
+        name: &str,
+        file: path::PathBuf,
+        view: View,
+        access: Access,
+    ) -> Result<Key, Error> {
+        check_supported(vfs)?;
+        let response = vfs
+            .call_extension::<WinRegExt>(WinRegRequest::LoadHive {
+                root,
+                name: name.to_string(),
+                file,
+                view,
+                access,
+            })
+            .await??;
+        from_response(vfs, "LoadHive", response).await
+    }
+
+    /// Unloads the hive `root\name` loaded by [`Key::load_hive`].
+    ///
+    /// Fails while any key in the hive remains open.
+    pub async fn unload_hive(vfs: &Vfs, root: PredefinedRoot, name: &str) -> Result<(), Error> {
+        check_supported(vfs)?;
+        let response = vfs
+            .call_extension::<WinRegExt>(WinRegRequest::UnloadHive {
+                root,
+                name: name.to_string(),
+            })
+            .await??;
+        match response {
+            WinRegResponse::Ack => Ok(()),
+            _ => Err(unexpected("UnloadHive")),
+        }
+    }
+
+    /// Loads the hive file `file` as a private application hive, creating
+    /// the file if it doesn't exist, and opens its root key.
+    ///
+    /// Needs no privileges. The hive is unloaded once every key opened in it
+    /// is closed.
+    pub async fn load_app_hive(
+        vfs: &Vfs,
+        file: path::PathBuf,
+        access: Access,
+    ) -> Result<Key, Error> {
+        check_supported(vfs)?;
+        let response = vfs
+            .call_extension::<WinRegExt>(WinRegRequest::LoadAppHive { file, access })
+            .await??;
+        from_response(vfs, "LoadAppHive", response).await
     }
 
     /// Opens an existing subkey of this key.

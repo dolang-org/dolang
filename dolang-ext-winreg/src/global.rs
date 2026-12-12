@@ -49,6 +49,9 @@ pub(crate) struct Syms<'v> {
     pub(crate) access: Sym<'v, 'v>,
     pub(crate) kind: Sym<'v, 'v>,
     pub(crate) resolve: Sym<'v, 'v>,
+    pub(crate) root: Sym<'v, 'v>,
+    pub(crate) name: Sym<'v, 'v>,
+    pub(crate) file: Sym<'v, 'v>,
 }
 
 pub(crate) struct Global<'v> {
@@ -104,6 +107,9 @@ impl<'v> Global<'v> {
                 access: builder.sym("access"),
                 kind: builder.sym("kind"),
                 resolve: builder.sym("resolve"),
+                root: builder.sym("root"),
+                name: builder.sym("name"),
+                file: builder.sym("file"),
             },
         }
     }
