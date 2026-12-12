@@ -18,13 +18,14 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
     elab::{Tables, Unresolved},
-    report::{Diag, Report, UnitDiag},
+    flow::Subject,
+    report::{Annotation, Diag, Report, UnitDiag},
     solver::{Residual, ResidualClass},
     r#type::UnitSpan,
 };
 use crate::{
     diag::Span,
-    diag::{NoteKind, Severity},
+    diag::{AnnotationKind, NoteKind, Severity},
 };
 
 /// The checks left undecided at a span, by why, at the severity they're reported
@@ -32,6 +33,8 @@ struct Undecided {
     span: Span,
     residuals: Vec<Residual>,
     severity: Severity,
+    /// A value the checks turn on whose type the checker can't follow
+    subject: Option<Subject>,
 }
 
 impl Undecided {
@@ -61,12 +64,37 @@ impl Report for Undecided {
         }
     }
 
+    fn annotations(&self) -> Vec<Annotation> {
+        match &self.subject {
+            Some(subject) if !self.internal() && subject.value != self.span => vec![Annotation {
+                kind: AnnotationKind::Context,
+                unit: None,
+                span: subject.value,
+                message: format!("typed by {}", subject.what),
+            }],
+            _ => Vec::new(),
+        }
+    }
+
     fn notes(&self) -> Vec<(NoteKind, String)> {
         if self.internal() {
             let note = "this may come from an inconsistent or stale typelib (rebuild, or \
                         clear the build directory); otherwise it is a checker bug";
             return vec![(NoteKind::Info, note.to_owned())];
         }
+        // An annotation doesn't help where a value's own type is what the
+        // checker can't follow
+        let inference = match self.subject {
+            Some(_) => "nothing determines a type here",
+            None => "nothing determines a type here; annotate it",
+        };
+        let help = self.subject.iter().map(|subject| {
+            let note = format!(
+                "the checker can't follow a value typed by {} here; cast the value with `!@`",
+                subject.what
+            );
+            (NoteKind::Help, note)
+        });
         self.residuals
             .iter()
             .map(|residual| {
@@ -78,7 +106,7 @@ impl Report for Undecided {
                     Residual::Exhausted => "checking it takes more work than the checker \
                                             allows; an annotation may help"
                         .to_owned(),
-                    Residual::Inference => "nothing determines a type here; annotate it".to_owned(),
+                    Residual::Inference => inference.to_owned(),
                     Residual::GenericArguments => "it can't match type arguments past an \
                                                    expansion; put positional arguments first"
                         .to_owned(),
@@ -100,13 +128,19 @@ impl Report for Undecided {
                 };
                 (NoteKind::Info, note)
             })
+            .chain(help)
             .collect()
     }
 }
 
 /// Diagnose the checks in `unresolved` that a reader should see, one per span,
 /// skipping a span that `diags` already reports something at.
-pub(crate) fn report(tables: &Tables<'_>, unresolved: &[Unresolved], diags: &mut Vec<UnitDiag>) {
+pub(crate) fn report(
+    tables: &Tables<'_>,
+    unresolved: &[Unresolved],
+    subjects: &[(UnitSpan, Subject)],
+    diags: &mut Vec<UnitDiag>,
+) {
     let reported: FxHashSet<UnitSpan> = diags
         .iter()
         .map(|(unit, diag)| UnitSpan {
@@ -149,10 +183,15 @@ pub(crate) fn report(tables: &Tables<'_>, unresolved: &[Unresolved], diags: &mut
             }
         };
         if let Some(severity) = severity {
+            let subject = subjects
+                .iter()
+                .find(|(at, _)| *at == span)
+                .map(|(_, subject)| subject.clone());
             let undecided = Undecided {
                 span: span.span,
                 residuals,
                 severity,
+                subject,
             };
             diags.push((span.unit, Diag::new(undecided)));
         }

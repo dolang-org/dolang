@@ -3,7 +3,7 @@
 use super::Flow;
 use crate::typeck::{
     elab::Scoped,
-    r#type::{Shown, Style, TypeId},
+    r#type::{Element, Names, Shown, Style, Type, TypeId},
 };
 
 impl<'u> Flow<'_, 'u> {
@@ -28,6 +28,38 @@ impl<'u> Flow<'_, 'u> {
             func = data.parent;
         }
         Scoped { tables, scope }
+    }
+
+    /// The schema family or mapped schema that types a value of type `ty`, as a
+    /// diagnostic says it, looking `depth` levels into the type: a collection of
+    /// such a schema, or a projection of one, is typed by it too. A function
+    /// that takes one isn't.
+    pub(super) fn opaque(&self, ty: TypeId, depth: u32) -> Option<String> {
+        if let Some(family) = self.db.schema_family(ty) {
+            let name = self.names().declaration(family).into_owned();
+            return Some(format!("the schema family `{name}`"));
+        }
+        let node = self.db.ty(ty);
+        match node {
+            Type::Function(_) | Type::Overloaded { .. } | Type::Quantified { .. } => return None,
+            Type::Schema(items)
+                if items
+                    .iter()
+                    .any(|item| matches!(item.element, Element::Map(_))) =>
+            {
+                return Some("a mapped schema".to_owned());
+            }
+            _ => {}
+        }
+        let mut found = None;
+        if depth > 0 {
+            node.visit_children(|child, _| {
+                if found.is_none() {
+                    found = self.opaque(child, depth - 1);
+                }
+            });
+        }
+        found
     }
 
     /// A type as a diagnostic shows it
