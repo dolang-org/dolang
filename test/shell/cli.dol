@@ -175,3 +175,69 @@ def fs_metadata_entrypoint()
       assert (err.contains "type:")
       assert (err.contains "▸ filesystem")
       assert (err.contains "capacity:")
+
+# Runs `dolang -m fs` and checks its exit status and stdout.
+def fs_entrypoint :code = 0 :out = "" *arguments
+  let actual_code actual_out _err = invoke ["-m", "fs", ...arguments]
+  assert_eq (actual_code, actual_out) (code, out)
+
+# Each subcommand that changes the filesystem runs once, to catch broken
+# argument wiring; what the functions do is tested in `test/fs`.
+#[test]
+def fs_change_entrypoint()
+  import fs sys
+  import test:
+    - assert
+  with_temp_dir do |dir|
+    let at = do |name| str(dir / name)
+    let file_type = do |name| fs.metadata(at(name), resolve: :MOUNT:).type
+
+    fs_entrypoint create-dir -a $at("src/sub")
+    fs.write $at("src/file") data
+    fs_entrypoint copy -a $at("src") $at("copy")
+    assert_eq $fs.read_str(at("copy/file")) data
+    # A directory isn't copied without `-a`
+    fs_entrypoint copy $at("src") $at("copy2") code: 1
+    fs_entrypoint move -a $at("copy") $at("moved")
+    assert $!fs.exists(at("copy"))
+    assert_eq $fs.read_str(at("moved/file")) data
+    fs_entrypoint hard-link $at("src/file") $at("hard")
+    assert_eq $fs.read_str(at("hard")) data
+    fs_entrypoint symlink $at("src/file") $at("link")
+    assert_eq $file_type("link") :SYMLINK:
+    fs_entrypoint symlink --kind dir $at("src") $at("dir_link")
+    assert_eq $file_type("dir_link") :SYMLINK:
+    fs_entrypoint remove-dir $at("src/sub")
+    assert $!fs.exists(at("src/sub"))
+    # A failing path is reported, and the rest are still removed
+    fs_entrypoint remove -a $at("moved") $at("missing") $at("hard") code: 1
+    assert $!fs.exists(at("moved"))
+    assert $!fs.exists(at("hard"))
+    fs_entrypoint remove --ignore $at("missing")
+
+    let file = at "src/file"
+    let has_xattrs = try
+      fs.set_xattr $file probe x namespace: :USER:
+      true
+    catch std.RuntimeError: _
+      false
+    if has_xattrs
+      fs_entrypoint xattr set -n user $file k hello
+      fs_entrypoint xattr get -n user $file k out: hello
+      let value = at "value"
+      fs.write $value bytes
+      fs_entrypoint xattr set -n user --input $value $file k
+      let output = at "output"
+      fs_entrypoint xattr get -n user --output $output $file k
+      assert_eq $fs.read_str(output) bytes
+      fs_entrypoint xattr remove -n user $file k probe
+      fs_entrypoint xattr get -n user $file k code: 1
+
+    if (sys.os_info().family == :WINDOWS:)
+      let junction = at "junction"
+      fs_entrypoint junction create $at("src") $junction
+      assert_eq $file_type("junction") :JUNCTION:
+      fs_entrypoint junction remove $junction
+      assert_eq $file_type("junction") :DIR:
+      fs_entrypoint junction set $junction $at("src")
+      assert_eq $file_type("junction") :JUNCTION:
