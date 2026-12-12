@@ -3,6 +3,8 @@ import sys sqlite systemd strand progress docker podman
     - with_temp_dir
     - Path
   fs.unix: unix
+  shell:
+    - exe
   test:
     - ignore
     - skip
@@ -88,6 +90,45 @@ def read_ubuntu_release()
     ...
   assert_eq $name Ubuntu
   assert_eq $ver "24.04"
+
+# The entrypoint reads the script on the host and runs it against the
+# container, so the stock image needs no dolang.
+#[test]
+#[backend]
+def entrypoint_runs_local_script()
+  let entrypoint = (runtime() == docker && "docker" || "podman")
+  with_temp_dir do |dir|
+    let script = (dir / "script.dol")
+    script.write r|
+      import shell systemd
+      let release = systemd.os_release()
+      put "$(release["NAME"]) $(shell.env["TEST_DOLANG_CONTAINER_SET"]) $(cd()) $(shell.args[0])\n"
+    let output = sub do
+      run $exe -m $entrypoint --cd /tmp --env TEST_DOLANG_CONTAINER_SET=value
+        ubuntu:24.04 $script arg
+    assert_eq $output "Ubuntu value /tmp arg"
+
+#[test]
+#[backend]
+def entrypoint_execs_in_running_container()
+  let runtime = runtime()
+  let entrypoint = (runtime == docker && "docker" || "podman")
+  let name = "dolang-test-entrypoint-exec"
+  remove_container $name
+
+  clean_container $name do
+    let ctr = runtime.create ubuntu:24.04 sleep infinity init: true :name
+    ctr.start()
+    with_temp_dir do |dir|
+      let script = (dir / "script.dol")
+      script.write r|
+        import shell
+        let uid = sub do run id -u
+        put "$uid $(shell.env["TEST_DOLANG_CONTAINER_SET"]) $(cd()) $(shell.args[0])\n"
+      let output = sub do
+        run $exe -m $entrypoint --exec --user 65534 --cd /tmp
+          --env TEST_DOLANG_CONTAINER_SET=value $name $script arg
+      assert_eq $output "65534 value /tmp arg"
 
 #[test]
 #[backend]
@@ -469,3 +510,16 @@ def container_with_non_root_user()
     let uid = ctr.with do sub do run id -u
     assert_eq $uid "65534"
     assert_eq $ctr.state().state :RUNNING:
+
+#[test]
+#[backend]
+def container_with_user_override()
+  let runtime = runtime()
+  let name = "dolang-test-container-with-user"
+  remove_container $name
+
+  clean_container $name do
+    let ctr = runtime.create ubuntu:24.04 sleep infinity init: true :name
+    ctr.start()
+    let uid = ctr.with user: "65534:65534" do sub do run id -u
+    assert_eq $uid "65534"

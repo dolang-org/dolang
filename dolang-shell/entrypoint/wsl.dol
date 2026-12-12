@@ -1,0 +1,119 @@
+import _script _boot_options args shell shlex sys wsl
+  fs:
+    - Path
+
+# Resolves the target, a local script or bundled entrypoint, before crossing.
+def load_target main target
+  let name = if (target == nil || main)
+    target
+  else
+    Path $target
+  _script.target $name
+    prelude: $_boot_options.prelude
+    diagnose: $_boot_options.diagnose
+    fail: $_boot_options.fail
+    cache: $_boot_options.cache
+
+def parse_command value
+  let command = try
+    [...(shlex.split value)]
+  catch std.RuntimeError: _
+    throw args.Error "--command contains invalid shell quoting"
+  if (command.len == 0)
+    throw args.Error "--command must not be empty"
+  command
+
+def parse_env sets unsets
+  let overrides = {}
+  for spec = sets
+    let name value = if spec.contains "="
+      spec.split "=" limit: 1
+    else
+      [spec, :INHERIT:]
+    if (name.len == 0)
+      throw args.Error "--env expects a non-empty name"
+    overrides[name] = value
+
+  for name = unsets
+    if (name.len == 0 || name.contains "=")
+      throw args.Error "--unset-env expects a non-empty name without '='"
+    overrides[name] = nil
+  overrides
+
+args.with
+  help: Run a local Do script or bundled entrypoint across the WSL boundary.
+  main:
+    kind: :FLAG:
+    short: m
+    help: Run a bundled main entrypoint instead of a local script
+  distro:
+    kind: :OPT:
+    short: d
+    default: nil
+    meta: NAME
+    help: WSL distribution, when entering Linux
+  user:
+    kind: :OPT:
+    short: u
+    default: nil
+    meta: USER
+    help: Linux user, when entering Linux
+  command:
+    kind: :OPT:
+    parse: $parse_command
+    default: nil
+    meta: COMMAND
+    help: Destination VFS launcher command
+  cd:
+    kind: :OPT:
+    default: nil
+    meta: PATH
+    help: Initial destination working directory
+  env:
+    kind: :OPT:
+    collect: true
+    meta: NAME[=VALUE]
+    help: Set or inherit a destination environment variable; may be repeated
+  unset_env:
+    kind: :OPT:
+    collect: true
+    meta: NAME
+    help: Unset a destination environment variable; may be repeated
+  script:
+    kind: :ARG:
+    default: nil
+    divider: true
+    help: Local Do script, or bundled entrypoint name with --main; defaults to the REPL
+  script_args:
+    kind: :ARG:
+    collect: true
+    help: Arguments passed to the target script
+  do |p|
+    let to_linux = (sys.os_info().family == :WINDOWS:)
+    if !to_linux
+      if (p.distro != nil)
+        throw args.Error "--distro applies only when entering Linux from Windows"
+      if (p.user != nil)
+        throw args.Error "--user applies only when entering Linux from Windows"
+    let destination_env = parse_env $p.env $p.unset_env
+    let target program = load_target $p.main $p.script
+    let block = do
+      shell.with_override
+        program: $program
+        args: $p.script_args
+        do target.run()
+
+    if to_linux
+      wsl.with_linux $block
+        distro: $p.distro
+        user: $p.user
+        cd: $p.cd
+        env: $destination_env
+        if p.command
+          command: $p.command
+    else
+      wsl.with_windows $block
+        cd: $p.cd
+        env: $destination_env
+        if p.command
+          command: $p.command

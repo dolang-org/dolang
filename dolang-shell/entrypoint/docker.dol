@@ -1,0 +1,106 @@
+import _script _boot_options args docker shell
+  fs:
+    - Path
+
+# Resolves the target, a local script or bundled entrypoint, before starting
+# the container.
+def load_target main target
+  let name = if (target == nil || main)
+    target
+  else
+    Path $target
+  _script.target $name
+    prelude: $_boot_options.prelude
+    diagnose: $_boot_options.diagnose
+    fail: $_boot_options.fail
+    cache: $_boot_options.cache
+
+def parse_pull value
+  match value
+    "missing" => :MISSING:
+    "always" => :ALWAYS:
+    "never" => :NEVER:
+    _ => throw args.Error "--pull expects missing, always, or never"
+
+def parse_env sets unsets
+  let overrides = {}
+  for spec = sets
+    let name value = if spec.contains "="
+      spec.split "=" limit: 1
+    else
+      [spec, :INHERIT:]
+    if (name.len == 0)
+      throw args.Error "--env expects a non-empty name"
+    overrides[name] = value
+
+  for name = unsets
+    if (name.len == 0 || name.contains "=")
+      throw args.Error "--unset-env expects a non-empty name without '='"
+    overrides[name] = nil
+  overrides
+
+args.with
+  help: Run a local Do script or bundled entrypoint in a temporary or running Docker container.
+  main:
+    kind: :FLAG:
+    short: m
+    help: Run a bundled main entrypoint instead of a local script
+  exec:
+    kind: :FLAG:
+    help: Run in the running container named by IMAGE instead of a new one
+  pull:
+    kind: :OPT:
+    parse: $parse_pull
+    default: nil
+    meta: POLICY
+    help: "Image pull policy: missing (default), always, or never"
+  user:
+    kind: :OPT:
+    default: nil
+    meta: USER[:GROUP]
+    help: Container user to run as; only with --exec
+  cd:
+    kind: :OPT:
+    default: nil
+    meta: PATH
+    help: Initial container working directory
+  env:
+    kind: :OPT:
+    collect: true
+    meta: NAME[=VALUE]
+    help: Set or inherit a container environment variable; may be repeated
+  unset_env:
+    kind: :OPT:
+    collect: true
+    meta: NAME
+    help: Unset a container environment variable; may be repeated
+  image:
+    kind: :ARG:
+    help: Image name or ID, or container name or ID with --exec
+  script:
+    kind: :ARG:
+    default: nil
+    divider: true
+    help: Local Do script, or bundled entrypoint name with --main; defaults to the REPL
+  script_args:
+    kind: :ARG:
+    collect: true
+    help: Arguments passed to the target script
+  do |p|
+    if (p.exec && p.pull != nil)
+      throw args.Error "--pull applies only to new containers"
+    if (!p.exec && p.user != nil)
+      throw args.Error "--user applies only with --exec"
+    let container_env = parse_env $p.env $p.unset_env
+    let target program = load_target $p.main $p.script
+    let block = do
+      shell.with_override
+        program: $program
+        args: $p.script_args
+        do target.run()
+
+    if p.exec
+      let ctr = docker.container $p.image
+      ctr.with $block cd: $p.cd env: $container_env user: $p.user
+    else
+      docker.with $p.image $block cd: $p.cd env: $container_env pull: (p.pull || :MISSING:)

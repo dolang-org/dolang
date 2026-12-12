@@ -1,23 +1,18 @@
-import _shell _script _boot_options args libvirt load shell
+import _script _boot_options args libvirt shell
   fs:
     - Path
 
-# Resolves the target to run remotely, returning a function that runs it and
-# the program the target should see as its own invocation. A script is read
-# and compiled now, before connecting.
+# Resolves the target, a local script or bundled entrypoint, before connecting.
 def load_target main target
-  if main
-    let Bin(bytecode) = _shell.resource "dolang.entrypoint" $target
-    else throw args.Error "unknown entrypoint: $target"
-    [(do load.run(bytecode)), target]
+  let name = if (target == nil || main)
+    target
   else
-    let script = Path $target
-    let program = _script.load $script
-      prelude: $_boot_options.prelude
-      diagnose: $_boot_options.diagnose
-      fail: $_boot_options.fail
-      cache: $_boot_options.cache
-    [program, script]
+    Path $target
+  _script.target $name
+    prelude: $_boot_options.prelude
+    diagnose: $_boot_options.diagnose
+    fail: $_boot_options.fail
+    cache: $_boot_options.cache
 
 def parse_env sets unsets
   let overrides = {}
@@ -68,15 +63,16 @@ args.with
     help: Libvirt domain name
   script:
     kind: :ARG:
+    default: nil
     divider: true
-    help: Local Do script, or bundled entrypoint name with --main
+    help: Local Do script, or bundled entrypoint name with --main; defaults to the REPL
   script_args:
     kind: :ARG:
     collect: true
     help: Arguments passed to the target script
   do |p|
     let remote_env = parse_env $p.env $p.unset_env
-    let run_target program = load_target $p.main $p.script
+    let target program = load_target $p.main $p.script
     let domain = libvirt.attach $p.domain connect_uri: $p.connect_uri
 
     domain.with
@@ -86,4 +82,4 @@ args.with
         shell.with_override
           program: $program
           args: $p.script_args
-          do run_target()
+          do target.run()

@@ -41,6 +41,35 @@ podman.with ubuntu:24.04 do
   vfs.with_host do Path("release.txt").write $release
 ```
 
+## Running a Script in a Container
+
+The bundled `docker` and `podman` entrypoints start a temporary container from
+an image and run a local script, bytecode, or
+[bundle](./index.md#script-bundles) with it as the VFS target, as `with` does:
+
+```
+dolang -m podman ubuntu:24.04 build.dol release
+```
+
+The script is read on the host and the VFS agent is mounted into the container,
+so the image doesn't need Do installed. Every argument after the script path is
+passed through unchanged. Inside the target script, `shell.program` is the
+script path and `shell.args` contains only those trailing arguments. `-m` runs a
+bundled entrypoint instead, using the same `-m NAME` spelling as the top-level
+command line; with no target, it starts the REPL.
+
+`--cd` sets the initial container directory and `--pull` takes `missing`,
+`always`, or `never`. Repeat `--env` to set (`NAME=VALUE`) or inherit (`NAME`)
+an environment variable, and `--unset-env` to unset one.
+
+`--exec` runs the script in a running container, named by ID or name in place of
+the image, through [`Container.with`](./containers.md#management). `--user` runs
+it as another container user, and `--pull` doesn't apply:
+
+```
+dolang -m docker --exec --user app web migrate.dol
+```
+
 ## Building Images
 
 Container builds use the VFS to keep build steps as executable Do blocks. A
@@ -137,9 +166,23 @@ See the [`docker`](docker) and
 [`podman`](podman) references for the complete interfaces.
 
 `Container` objects inspect and change the lifecycle of existing containers.
-`Container.with` runs a block with a running container as its VFS target. It
-copies a `dolang-vfs` helper into the container's `/tmp` and removes it once
-connected, if the container user is allowed to.
+`Container.with` runs a block with a running container as its VFS target, such
+as a service or dev container that no `with` call started. It takes `cd:`,
+`env:` and `user:`:
+
+```
+import docker
+
+let ctr = docker.container web
+ctr.with user: app do run ./manage.py migrate
+```
+
+It copies the host's `dolang-vfs` into the container's `/tmp` and talks to it
+over the `exec` session's standard input and output. The container needs a
+writable `/tmp`, and the helper must run on the container's architecture and C
+library. A statically linked `dolang-vfs` runs with any C library. Once
+connected, the helper removes its copy, which stays behind when the user it runs
+as may not delete it from `/tmp`.
 
 ## Manual Container VFS
 
