@@ -1908,7 +1908,7 @@ pub class Container
   # Filesystem access, spawned programs, environment, and working directory use
   # the container for the duration of `func`. A `dolang-vfs` helper is copied
   # into the container's `/tmp` and removed once the connection starts, if the
-  # container user may remove it.
+  # user the agent runs as may remove it.
   pub def with[R]
     self
     # Block to run.
@@ -1917,6 +1917,8 @@ pub class Container
     :cd @ (Str | Path) = nil
     # Environment overrides. `nil` unsets a variable.
     :env @ Env = {}
+    # User, or `user:group`, to run as instead of the container's.
+    :user @ Str = nil
   do -> R
     let runtime = self.#runtime
     let id = self.id
@@ -1924,7 +1926,9 @@ pub class Container
       let ctr_agent = Path "/tmp/dolang-vfs-$(subdir.name)"
       runtime.quiet_cli cp $(_vfs.bin()) "$id:$ctr_agent"
 
-      let vfs = Vfs do runtime.cli exec -i $id $ctr_agent
+      let vfs = Vfs do runtime.cli exec -i
+        if (user != nil) => --user $user
+        $id $ctr_agent
         ...(_vfs.vfs_args cd env) --stdio
         stdin: $strand.input()
       try

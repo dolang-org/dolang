@@ -1,0 +1,25 @@
+import proc
+  fs:
+    - with_temp_dir
+  shell:
+    - exe
+  test:
+    - assert
+    - assert_throws
+    - parametrize
+    - test
+
+# Option conflicts are refused before any container runtime is contacted, so
+# these run without Docker or Podman.
+#[test]
+#[parametrize entrypoint: ["docker", "podman"]]
+def rejects_options_for_the_other_mode :entrypoint
+  with_temp_dir do |dir|
+    let err = (dir / "err.txt")
+    let cases = $
+      - (["--exec", "--pull", "always"], "--pull applies only to new containers")
+      - (["--user", "nobody"], "--user applies only with --exec")
+    for options message = cases
+      assert_throws $proc.Error do
+        run $exe -m $entrypoint ...options name -m repl stderr: $err
+      assert (err.read_str().contains message)

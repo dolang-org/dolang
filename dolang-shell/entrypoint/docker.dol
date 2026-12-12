@@ -40,17 +40,25 @@ def parse_env sets unsets
   overrides
 
 args.with
-  help: Run a local Do script or bundled entrypoint in a temporary Docker container.
+  help: Run a local Do script or bundled entrypoint in a temporary or running Docker container.
   main:
     kind: :FLAG:
     short: m
     help: Run a bundled main entrypoint instead of a local script
+  exec:
+    kind: :FLAG:
+    help: Run in the running container named by IMAGE instead of a new one
   pull:
     kind: :OPT:
     parse: $parse_pull
-    default: :MISSING:
+    default: nil
     meta: POLICY
-    help: "Image pull policy: missing, always, or never"
+    help: "Image pull policy: missing (default), always, or never"
+  user:
+    kind: :OPT:
+    default: nil
+    meta: USER[:GROUP]
+    help: Container user to run as; only with --exec
   cd:
     kind: :OPT:
     default: nil
@@ -68,7 +76,7 @@ args.with
     help: Unset a container environment variable; may be repeated
   image:
     kind: :ARG:
-    help: Image name or ID
+    help: Image name or ID, or container name or ID with --exec
   script:
     kind: :ARG:
     default: nil
@@ -79,11 +87,20 @@ args.with
     collect: true
     help: Arguments passed to the target script
   do |p|
+    if (p.exec && p.pull != nil)
+      throw args.Error "--pull applies only to new containers"
+    if (!p.exec && p.user != nil)
+      throw args.Error "--user applies only with --exec"
     let container_env = parse_env $p.env $p.unset_env
     let target program = load_target $p.main $p.script
-
-    docker.with $p.image cd: $p.cd env: $container_env pull: $p.pull do
+    let block = do
       shell.with_override
         program: $program
         args: $p.script_args
         do target.run()
+
+    if p.exec
+      let ctr = docker.container $p.image
+      ctr.with $block cd: $p.cd env: $container_env user: $p.user
+    else
+      docker.with $p.image $block cd: $p.cd env: $container_env pull: (p.pull || :MISSING:)

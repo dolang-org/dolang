@@ -110,6 +110,28 @@ def entrypoint_runs_local_script()
 
 #[test]
 #[backend]
+def entrypoint_execs_in_running_container()
+  let runtime = runtime()
+  let entrypoint = (runtime == docker && "docker" || "podman")
+  let name = "dolang-test-entrypoint-exec"
+  remove_container $name
+
+  clean_container $name do
+    let ctr = runtime.create ubuntu:24.04 sleep infinity init: true :name
+    ctr.start()
+    with_temp_dir do |dir|
+      let script = (dir / "script.dol")
+      script.write r|
+        import shell
+        let uid = sub do run id -u
+        put "$uid $(shell.env["TEST_DOLANG_CONTAINER_SET"]) $(cd()) $(shell.args[0])\n"
+      let output = sub do
+        run $exe -m $entrypoint --exec --user 65534 --cd /tmp
+          --env TEST_DOLANG_CONTAINER_SET=value $name $script arg
+      assert_eq $output "65534 value /tmp arg"
+
+#[test]
+#[backend]
 def read_fedora_packages()
   let runtime = runtime()
   let pkgs = runtime.with fedora:43 do
@@ -488,3 +510,16 @@ def container_with_non_root_user()
     let uid = ctr.with do sub do run id -u
     assert_eq $uid "65534"
     assert_eq $ctr.state().state :RUNNING:
+
+#[test]
+#[backend]
+def container_with_user_override()
+  let runtime = runtime()
+  let name = "dolang-test-container-with-user"
+  remove_container $name
+
+  clean_container $name do
+    let ctr = runtime.create ubuntu:24.04 sleep infinity init: true :name
+    ctr.start()
+    let uid = ctr.with user: "65534:65534" do sub do run id -u
+    assert_eq $uid "65534"
