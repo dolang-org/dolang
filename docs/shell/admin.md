@@ -37,6 +37,29 @@ A session always elevates, through `sudo` or UAC, even from a context that
 already has administrator privileges, since it may later be entered from
 another context.
 
+## Running a Script Elevated
+
+The bundled `admin` entrypoint loads a local script, bytecode, or
+[bundle](./index.md#script-bundles) and runs it in an elevated context, as
+`admin.with` would:
+
+```
+dolang -m admin install.dol --prefix /usr/local
+```
+
+Only the VFS context is elevated. The interpreter keeps running as the invoking
+user, so its bytecode cache and REPL history stay under that user's
+directories, whereas `sudo dolang install.dol` would create them as root. On
+Windows, it elevates a single run from an ordinary console.
+
+Every argument after the script path is passed through unchanged. Inside the
+target script, `shell.program` is the script path and `shell.args` contains only
+those trailing arguments. `-m` runs a bundled entrypoint instead, using the same
+`-m NAME` spelling as the top-level command line; with no target, it starts the
+REPL. `--cd` sets the initial elevated directory; repeat `--env` to set
+(`NAME=VALUE`) or inherit (`NAME`) an environment variable, and `--unset-env`
+to unset one.
+
 ## Unix `sudo`
 
 The `sudo` module provides more granular use of `sudo` on Unix targets.

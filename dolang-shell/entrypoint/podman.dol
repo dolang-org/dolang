@@ -1,0 +1,89 @@
+import _script _boot_options args podman shell
+  fs:
+    - Path
+
+# Resolves the target, a local script or bundled entrypoint, before starting
+# the container.
+def load_target main target
+  let name = if (target == nil || main)
+    target
+  else
+    Path $target
+  _script.target $name
+    prelude: $_boot_options.prelude
+    diagnose: $_boot_options.diagnose
+    fail: $_boot_options.fail
+    cache: $_boot_options.cache
+
+def parse_pull value
+  match value
+    "missing" => :MISSING:
+    "always" => :ALWAYS:
+    "never" => :NEVER:
+    _ => throw args.Error "--pull expects missing, always, or never"
+
+def parse_env sets unsets
+  let overrides = {}
+  for spec = sets
+    let name value = if spec.contains "="
+      spec.split "=" limit: 1
+    else
+      [spec, :INHERIT:]
+    if (name.len == 0)
+      throw args.Error "--env expects a non-empty name"
+    overrides[name] = value
+
+  for name = unsets
+    if (name.len == 0 || name.contains "=")
+      throw args.Error "--unset-env expects a non-empty name without '='"
+    overrides[name] = nil
+  overrides
+
+args.with
+  help: Run a local Do script or bundled entrypoint in a temporary Podman container.
+  main:
+    kind: :FLAG:
+    short: m
+    help: Run a bundled main entrypoint instead of a local script
+  pull:
+    kind: :OPT:
+    parse: $parse_pull
+    default: :MISSING:
+    meta: POLICY
+    help: "Image pull policy: missing, always, or never"
+  cd:
+    kind: :OPT:
+    default: nil
+    meta: PATH
+    help: Initial container working directory
+  env:
+    kind: :OPT:
+    collect: true
+    meta: NAME[=VALUE]
+    help: Set or inherit a container environment variable; may be repeated
+  unset_env:
+    kind: :OPT:
+    collect: true
+    meta: NAME
+    help: Unset a container environment variable; may be repeated
+  image:
+    kind: :ARG:
+    help: Image name or ID
+  script:
+    kind: :ARG:
+    default: nil
+    divider: true
+    help: Local Do script, or bundled entrypoint name with --main; defaults to the REPL
+  script_args:
+    kind: :ARG:
+    collect: true
+    help: Arguments passed to the target script
+  do |p|
+    let container_env = parse_env $p.env $p.unset_env
+    let target program = load_target $p.main $p.script
+
+    podman.with $p.image cd: $p.cd env: $container_env pull: $p.pull do
+      shell.with_override
+        program: $program
+        args: $p.script_args
+        do target.run()

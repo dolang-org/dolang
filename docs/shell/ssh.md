@@ -185,7 +185,18 @@ dolang -m ssh --batch build.example.com -m test tests/
 ```
 
 The entrypoint sees its own name as `shell.program`, so it behaves as it would
-when run directly.
+when run directly. With no target, the REPL starts on the remote host.
+
+Entrypoints that run a target in another context chain, and the script is still
+read locally. This runs `build.dol` with administrator privileges on the remote
+host:
+
+```
+dolang -m ssh build.example.com -m admin build.dol
+```
+
+The `admin`, [`wsl`](./wsl.md#running-a-script-across-wsl), `docker` and
+`podman` entrypoints work the same way.
 
 The entrypoint accepts the [connection options](#connection-options) using
 hyphenated command-line names, such as `--identity`, `--jump`,

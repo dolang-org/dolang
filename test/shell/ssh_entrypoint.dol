@@ -134,11 +134,12 @@ def rejects_unknown_bundled_entrypoint()
     write_ssh_shim $dir
 
     let path = "$dir:$(shell.env["PATH"])"
-    assert_throws $proc.Error do
-      env PATH: $path do
-        run $exe -m ssh --command $(_vfs.bin()) example -m no_such_entrypoint
-          stderr: $err
-    assert (err.read_str().contains "unknown entrypoint: no_such_entrypoint")
+    for name = ["no_such_entrypoint", "boot"]
+      assert_throws $proc.Error do
+        env PATH: $path do
+          run $exe -m ssh --command $(_vfs.bin()) example -m $name
+            stderr: $err
+      assert (err.read_str().contains "unknown bundled entrypoint: $name")
 
 #[test]
 def remote_scripts_keep_cli_prelude_and_precompiled_support()

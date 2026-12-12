@@ -201,7 +201,7 @@ dolang -m libvirt freebsd-build -m test tests/
 ```
 
 The entrypoint sees its own name as `shell.program`, so it behaves as it would
-when run directly.
+when run directly. With no target, the REPL starts in the guest.
 
 ## Troubleshooting
 

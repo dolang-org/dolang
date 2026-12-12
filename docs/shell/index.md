@@ -110,6 +110,14 @@ Symlink aliases such as `dodo` and `dolang-test` select the corresponding
 entrypoint implicitly when available.
 [Testing](testing.md#running-tests) describes the `test` entrypoint.
 
+Several entrypoints run a local script, or another entrypoint, in a different
+[VFS context](vfs.md): [`ssh`](ssh.md#running-a-script-over-ssh),
+[`admin`](admin.md#running-a-script-elevated),
+[`wsl`](wsl.md#running-a-script-across-wsl),
+[`docker` and `podman`](containers.md#running-a-script-in-a-container), and
+[`libvirt`](../vm/provisioning.md#running-a-script-in-a-guest). They chain, as
+in `dolang -m ssh host -m admin build.dol`.
+
 ## REPL
 
 Launch an interactive REPL with no arguments:

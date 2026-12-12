@@ -41,6 +41,27 @@ podman.with ubuntu:24.04 do
   vfs.with_host do Path("release.txt").write $release
 ```
 
+## Running a Script in a Container
+
+The bundled `docker` and `podman` entrypoints start a temporary container from
+an image and run a local script, bytecode, or
+[bundle](./index.md#script-bundles) with it as the VFS target, as `with` does:
+
+```
+dolang -m podman ubuntu:24.04 build.dol release
+```
+
+The script is read on the host and the VFS agent is mounted into the container,
+so the image doesn't need Do installed. Every argument after the script path is
+passed through unchanged. Inside the target script, `shell.program` is the
+script path and `shell.args` contains only those trailing arguments. `-m` runs a
+bundled entrypoint instead, using the same `-m NAME` spelling as the top-level
+command line; with no target, it starts the REPL.
+
+`--cd` sets the initial container directory and `--pull` takes `missing`,
+`always`, or `never`. Repeat `--env` to set (`NAME=VALUE`) or inherit (`NAME`)
+an environment variable, and `--unset-env` to unset one.
+
 ## Building Images
 
 Container builds use the VFS to keep build steps as executable Do blocks. A

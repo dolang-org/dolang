@@ -1,0 +1,53 @@
+import _vfs proc sys
+  fs:
+    - with_temp_dir
+  shell:
+    - exe
+  test:
+    - assert
+    - assert_eq
+    - assert_throws
+    - ignore
+    - test
+
+# Off Windows the entrypoint enters Windows, which `wsl.with_windows` checks only
+# by the Linux target; `--command` naming the local agent stands in for the
+# Windows one.
+if (sys.os_info().os != :LINUX:)
+  ignore "requires a Linux target"
+
+#[test]
+def runs_script_through_windows_direction()
+  with_temp_dir do |dir|
+    let script = (dir / "script.dol")
+    let marker = (dir / "marker")
+    let destination = (dir / "destination")
+    destination.create_dir()
+    script.write r|
+      import shell
+        fs:
+          - Path
+
+      (Path shell.args[0]).write |
+        program=$(shell.program)
+        args=$(shell.args.len)
+        set=$(shell.env.get "TEST_DOLANG_WSL_SET")
+      (Path "cwd-marker").write crossed
+
+    run $exe -m wsl --command $(_vfs.bin()) --cd $destination
+      --env TEST_DOLANG_WSL_SET=value $script $marker
+
+    assert_eq $marker.read_str() |
+      program=$script
+      args=1
+      set=value
+    assert_eq $(destination / "cwd-marker").read_str() crossed
+
+#[test]
+def rejects_linux_options_off_windows()
+  with_temp_dir do |dir|
+    let err = (dir / "err.txt")
+    for option = ["--distro", "--user"]
+      assert_throws $proc.Error do
+        run $exe -m wsl --command $(_vfs.bin()) $option x -m repl stderr: $err
+      assert (err.read_str().contains "$option applies only when entering Linux")

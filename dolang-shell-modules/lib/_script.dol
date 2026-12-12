@@ -1,4 +1,5 @@
-# Host program loading for boot and remote entrypoints: a path holds source,
+# Host program loading for boot and the entrypoints that run a target in another
+# VFS context: a path holds source,
 # bytecode, or a bundle (an optional `#!` line followed by a zip archive, with
 # `main.dol` as the entry and modules under `lib/`). Loading reads everything
 # from the host up front; the program then runs in the caller's VFS.
@@ -15,6 +16,13 @@ let PREFIX_LEN = 4096
 
 # The prelude as boot builds it: module names to their bindings.
 pub @let Prelude = BaseDict[Str | Sym, compile.PreludeBinding]
+
+# A loaded program, ready to run in the caller's context: decoded bytecode or a
+# bundle.
+pub @class Program
+  pub def run self <strand.ScriptInput >strand.ScriptOutput -> Value
+
+let ENTRYPOINT = "dolang.entrypoint"
 
 # Bytecode, the offset of a bundle's archive after an optional `#!` line, or
 # `nil` for source. Only a bounded prefix is read.
@@ -182,10 +190,10 @@ def read_bundle path@fs.Path offset@Int -> Bundle
           members[name] = entry.open do |member| member.read_all()
   Bundle $path $members
 
-# Load the program at `path`, returning a function that runs it in the caller's
-# context. Everything is read from the host now, so a missing file or compile
-# error surfaces before the caller runs it. Prelude, diagnostic levels, and the
-# cache apply only to a source file; a bundle runs as built.
+# Load the program at `path`, ready to run in the caller's context. Everything
+# is read from the host and decoded now, so a missing file, compile error, or
+# stale cache entry surfaces before the caller runs it. Prelude, diagnostic
+# levels, and the cache apply only to a source file; a bundle runs as built.
 pub def load
   path @ fs.Path
   :mode @ (:SCRIPT: | Str) = :SCRIPT:
@@ -193,25 +201,41 @@ pub def load
   :diagnose @ compile.Severity = :WARNING:
   :fail @ compile.Severity = :ERROR:
   :cache @ Bool = true
-do -> ((<strand.ScriptInput, >strand.ScriptOutput) -> Value)
+do -> Program
   let kind = vfs.with_host do classify $path script: (mode == :SCRIPT:)
   if let Int(offset) = kind
     let bundle = vfs.with_host do read_bundle $path $offset
-    return (do bundle.run())
+    return bundle
   if (kind == :BYTECODE:)
     let bytecode = vfs.with_host do path.read()
-    return (do loader.run(bytecode))
+    return (loader.load bytecode)
   let bytecode cached = compile_source $path $mode $prelude $diagnose $fail $cache false
-  do
-    # Retry only cache verification failures, with a fresh compile.
-    def retry() -> (Bin | nil)
-      if cached
-        let fresh _cached = compile_source $path $mode $prelude $diagnose $fail $cache true
-        fresh
-      else
-        nil
-    let program = load_with_fallback $bytecode $retry
-    program.run()
+  # Retry only cache verification failures, with a fresh compile.
+  def retry() -> (Bin | nil)
+    if cached
+      let fresh _cached = compile_source $path $mode $prelude $diagnose $fail $cache true
+      fresh
+    else
+      nil
+  load_with_fallback $bytecode $retry
+
+# Resolve a command-line target: a script path, a bundled entrypoint name, or
+# `nil` for the implicit REPL. Return the loaded program and the identity it
+# should see as `shell.program`: the path, the name, or `nil` for the implicit
+# REPL. The `boot` entrypoint is reserved for startup.
+pub def target
+  name @ (Str | fs.Path | nil)
+  :prelude @ Prelude = {}
+  :diagnose @ compile.Severity = :WARNING:
+  :fail @ compile.Severity = :ERROR:
+  :cache @ Bool = true
+do -> (Program, Str | fs.Path | nil)
+  if let fs.Path(path) = name
+    return (load(path, prelude: prelude, diagnose: diagnose, fail: fail, cache: cache), path)
+  let entry = (name || "repl")
+  let Bin(bytecode) = (entry != "boot" && _shell.resource(ENTRYPOINT, entry))
+  else throw std.RuntimeError "unknown bundled entrypoint: $entry"
+  (loader.load(bytecode), name)
 
 # Load and run the script at `path` in the caller's context.
 pub def run
@@ -224,7 +248,7 @@ pub def run
   >strand.ScriptOutput
 do -> Value
   let program = load $path :prelude :diagnose :fail :cache
-  program()
+  program.run()
 
 # Load and run the module `name` from its source or bytecode at `path`, for an
 # import handler. Like any import, it runs without strand I/O.
@@ -236,4 +260,4 @@ pub def run_module
   :cache @ Bool = true
 do -> Value
   let program = load $path mode: $name :diagnose :fail :cache
-  strand.with_io input: $std.null output: $std.null do program()
+  strand.with_io input: $std.null output: $std.null do program.run()

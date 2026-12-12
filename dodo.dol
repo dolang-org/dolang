@@ -393,7 +393,7 @@ def typecheck spec rest :all = false
   let sources = $
     if all
       - dolang-shell-modules/resource/provision.dol
-      for name = ["boot", "compile", "dodo", "doze", "fs", "libvirt", "proc", "repl", "ssh", "test"]
+      for name = ["admin", "boot", "compile", "docker", "dodo", "doze", "fs", "libvirt", "podman", "proc", "repl", "ssh", "test", "wsl"]
         - "dolang-shell/entrypoint/$name.dol"
       ...glob("testlib/testlib/*.dol")
       ...glob("test/**/*.dol")

@@ -183,28 +183,16 @@ let _files = load.import_handler do |name|
   _script.run_module (find_module name) $name :diagnose :fail :cache
 let _bundled = load.import_handler $bundled_import
 
-let implicit_repl = (target == nil)
-let selected = if let Str(name) = target
-  name
+# `--check` checks a script and its imports without loading it.
+if (check && target != nil)
+  let path = fs.Path $target
+  shell.with_override args: $trailing program: $path do
+    import _compile
+    _compile.check_script $path prelude: $prelude :diagnose :fail paths: (search_paths())
 else
-  main = true
-  "repl"
-let identity = if implicit_repl
-  nil
-else if main
-  selected
-else
-  fs.Path $selected
-
-shell.with_override args: $trailing program: $identity do
-  if main
-    let Bin(bytecode) = (selected != "boot" && _shell.resource(ENTRYPOINT, selected))
-    else throw std.RuntimeError "unknown bundled entrypoint: $selected"
-    load.run $bytecode
+  let selected = if (target == nil || main)
+    target
   else
-    let path = fs.Path $selected
-    if check
-      import _compile
-      _compile.check_script $path prelude: $prelude :diagnose :fail paths: (search_paths())
-    else
-      _script.run $path prelude: $prelude :diagnose :fail cache: $cache
+    fs.Path $target
+  let program identity = _script.target $selected prelude: $prelude :diagnose :fail :cache
+  shell.with_override args: $trailing program: $identity do program.run()

@@ -1,0 +1,108 @@
+import _vfs sys
+  fs:
+    - with_temp_dir
+  security.unix: unix
+  shell:
+    - exe
+  test:
+    - assert_eq
+    - ignore
+    - test
+
+if (sys.os_info().family == :WINDOWS:)
+  ignore "requires a Unix sudo shim"
+
+# Writes `sudo` and `ssh` stand-ins into `dir`. `sudo` drops its options, notes
+# that it ran, and runs the rest unprivileged; `ssh` drops the SSH options and
+# runs the remote command locally.
+def write_shims dir
+  let sudo = (dir / "sudo")
+  sudo.write |
+    #!/bin/sh
+    set -eu
+
+    : > "$(dir / "sudo-ran")"
+    while [ "\$#" -gt 0 ] && [ "\${1#-}" != "\$1" ]; do
+        shift
+    done
+    exec "\$@"
+  sudo.update_metadata mode: 0o755
+  let ssh = (dir / "ssh")
+  ssh.write r|
+    #!/bin/sh
+    set -eu
+
+    while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do
+        shift
+    done
+    shift
+    shift
+    exec "$@"
+  ssh.update_metadata mode: 0o755
+
+# Writes a script recording its invocation into the marker file named by its
+# first argument.
+def write_script script
+  script.write r|
+    import shell
+      fs:
+        - Path
+
+    let marker = Path $shell.args[0]
+    marker.write |
+      program=$(shell.program)
+      args=$(shell.args.len)
+      option=$(shell.args[1])
+      set=$(shell.env.get "TEST_DOLANG_ADMIN_SET")
+      unset=$(shell.env.get "TEST_DOLANG_ADMIN_UNSET")
+    (Path "cwd-marker").write elevated
+
+#[test]
+def runs_script_elevated()
+  with_temp_dir do |dir|
+    let script = (dir / "script.dol")
+    let marker = (dir / "marker")
+    let elevated_dir = (dir / "elevated")
+    elevated_dir.create_dir()
+    write_shims $dir
+    write_script $script
+
+    env
+      PATH: "$dir:$(shell.env["PATH"])"
+      TEST_DOLANG_ADMIN_UNSET: present
+      do
+        run $exe -m admin
+          --cd $elevated_dir
+          --env TEST_DOLANG_ADMIN_SET=value
+          --unset-env TEST_DOLANG_ADMIN_UNSET
+          $script $marker --target-option
+
+    assert_eq $marker.read_str() |
+      program=$script
+      args=2
+      option=--target-option
+      set=value
+      unset=nil
+    assert_eq $(elevated_dir / "cwd-marker").read_str() elevated
+    # Already privileged runs directly, without sudo.
+    let sudo_ran = (dir / "sudo-ran")
+    assert_eq $sudo_ran.exists() (unix.id().euid != 0)
+
+#[test]
+def chains_after_ssh()
+  with_temp_dir do |dir|
+    let script = (dir / "script.dol")
+    let marker = (dir / "marker")
+    write_shims $dir
+    write_script $script
+
+    env PATH: "$dir:$(shell.env["PATH"])" do
+      run $exe -m ssh --command $(_vfs.bin()) --no-login-env example
+        -m admin --cd $dir --env TEST_DOLANG_ADMIN_SET=chained $script $marker last
+
+    assert_eq $marker.read_str() |
+      program=$script
+      args=2
+      option=last
+      set=chained
+      unset=nil

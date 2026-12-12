@@ -3,6 +3,8 @@ import sys sqlite systemd strand progress docker podman
     - with_temp_dir
     - Path
   fs.unix: unix
+  shell:
+    - exe
   test:
     - ignore
     - skip
@@ -88,6 +90,23 @@ def read_ubuntu_release()
     ...
   assert_eq $name Ubuntu
   assert_eq $ver "24.04"
+
+# The entrypoint reads the script on the host and runs it against the
+# container, so the stock image needs no dolang.
+#[test]
+#[backend]
+def entrypoint_runs_local_script()
+  let entrypoint = (runtime() == docker && "docker" || "podman")
+  with_temp_dir do |dir|
+    let script = (dir / "script.dol")
+    script.write r|
+      import shell systemd
+      let release = systemd.os_release()
+      put "$(release["NAME"]) $(shell.env["TEST_DOLANG_CONTAINER_SET"]) $(cd()) $(shell.args[0])\n"
+    let output = sub do
+      run $exe -m $entrypoint --cd /tmp --env TEST_DOLANG_CONTAINER_SET=value
+        ubuntu:24.04 $script arg
+    assert_eq $output "Ubuntu value /tmp arg"
 
 #[test]
 #[backend]
