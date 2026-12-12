@@ -421,8 +421,32 @@ def install_bin spec bin_dir name
   let dst = (bin_dir / bin.name).absolute()
   let tmp = dst.add_ext tmp
   bin.copy $tmp
-  tmp.rename $dst
+  if (sys.os_info().family == :WINDOWS:)
+    replace_windows_bin $tmp $dst
+  else
+    tmp.rename $dst
   echo "installed: $dst"
+
+# Windows refuses to replace or delete a running executable, but it lets one
+# be renamed: move `dst` aside to `<dst>.old` and rename `tmp` into its place.
+# The `.old` copy stays until a later install finds it no longer running.
+def replace_windows_bin tmp dst
+  try
+    tmp.rename $dst
+    return
+  catch sys.PermissionDeniedError: _
+    nil
+  let old = dst.add_ext old
+  remove_stale_bin $old
+  dst.rename $old
+  tmp.rename $dst
+  remove_stale_bin $old
+
+def remove_stale_bin path
+  try
+    remove $path ignore: true
+  catch sys.PermissionDeniedError: _
+    echo "still in use: $path"
 
 # Checks that `install`'s `+crt-static` took effect: a statically linked binary
 # imports neither the VC++ runtime nor the UCRT forwarders that reach it.
