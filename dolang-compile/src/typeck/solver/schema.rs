@@ -269,10 +269,14 @@ impl Solver<'_> {
             {
                 return self.collect(&a, &b, &[0], obligation);
             }
-            return Err(Residual::Unsupported(
-                "a schema family included in the schema being checked",
-            )
-            .into());
+            // One that includes itself is otherwise read as any number of
+            // its cases' own items
+            if !self.read_families(&mut a)? {
+                return Err(Residual::Unsupported(
+                    "a schema family included in the schema being checked",
+                )
+                .into());
+            }
         }
         // A side that is only one variable or rigid is that opaque, as `{...X}`
         // is `X`, so it relates to the whole of the other side, itself reduced
@@ -1459,6 +1463,58 @@ impl Solver<'_> {
         }
     }
 
+    /// Replace each schema family `shape` includes that includes itself by
+    /// what a read of it reads (see [`Self::inductive_read`]): any number of
+    /// its cases' own items, which every schema of it is below. Only an actual
+    /// side may be read so. Whether one was replaced.
+    pub(super) fn read_families(&self, shape: &mut Shape) -> Result<bool, Issue> {
+        let mut read = false;
+        let mut opaque = Vec::with_capacity(shape.opaque.len());
+        for slot in &mut shape.positional {
+            let Slot::Opaque(index) = *slot else {
+                continue;
+            };
+            let included = shape.opaque[index];
+            let item = match included.opacity {
+                Opacity::Rest(term) => match self.head(term)? {
+                    Head::Nominal(family) if self.inductive(family.declaration) => {
+                        self.inductive_read(family.declaration)
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            let item = item.and_then(|schema| match self.db.ty(schema) {
+                Type::Schema(items) => match items[..] {
+                    [
+                        SchemaItem {
+                            multiplicity,
+                            element: Element::Positional(ty),
+                        },
+                    ] => Some((multiplicity, ty)),
+                    _ => None,
+                },
+                _ => None,
+            });
+            *slot = match item {
+                Some((multiplicity, ty)) => {
+                    read = true;
+                    Slot::Atom(Atom {
+                        multiplicity,
+                        ty: self.closed(ty),
+                        item: included.item,
+                    })
+                }
+                None => {
+                    opaque.push(included);
+                    Slot::Opaque(opaque.len() - 1)
+                }
+            };
+        }
+        shape.opaque = opaque;
+        Ok(read)
+    }
+
     /// Flatten an included schema into `shape`
     pub(super) fn include(
         &self,
@@ -1649,18 +1705,7 @@ impl Solver<'_> {
                             Opacity::Rigid(rigid) => {
                                 let term = self.mapping(view, mapping, &[rigid]);
                                 if keep.is_some_and(|keep| !keep.contains(&term)) {
-                                    // Standing for the mapping over its bound
-                                    // keeps order only if the pattern does
-                                    if matches!(
-                                        self.db.pattern_variance(mapping, 0),
-                                        Some(Variance::Invariant | Variance::Contravariant)
-                                    ) {
-                                        return Err(Residual::Unsupported(
-                                            "a mapping over a rigid that its pattern doesn't preserve the order of",
-                                        )
-                                        .into());
-                                    }
-                                    let bound = self.opaque_bound(rigid)?;
+                                    let bound = self.erased_pack(view, mapping, 0, rigid)?;
                                     let term = self.mapping(view, mapping, &[bound]);
                                     self.include(
                                         term,
@@ -1736,16 +1781,7 @@ impl Solver<'_> {
                         return Err(Residual::Inference.into());
                     }
                     let index = u16::try_from(index).expect("a mapping's packs fit a group");
-                    if matches!(
-                        self.db.pattern_variance(mapping, index),
-                        Some(Variance::Invariant | Variance::Contravariant)
-                    ) {
-                        return Err(Residual::Unsupported(
-                            "a mapping over a rigid that its pattern doesn't preserve the order of",
-                        )
-                        .into());
-                    }
-                    bounds.push(self.opaque_bound(rigid)?);
+                    bounds.push(self.erased_pack(view, mapping, index, rigid)?);
                 }
                 let term = self.mapping(view, mapping, &bounds);
                 return self.include(
@@ -1837,7 +1873,7 @@ impl Solver<'_> {
     /// A mapping's pattern, viewed in `view`'s environment, over `packs` alone,
     /// closed where it can be so the same mapping on both sides of a judgment is
     /// the same term
-    fn mapping(&self, view: TypeView, mapping: &Mapping, packs: &[Term]) -> Term {
+    pub(super) fn mapping(&self, view: TypeView, mapping: &Mapping, packs: &[Term]) -> Term {
         let references: Vec<TypeId> = (0..packs.len())
             .map(|slot| {
                 self.db.intern(Type::Bound {
@@ -1863,6 +1899,37 @@ impl Solver<'_> {
             .collect();
         let term = self.view(map, self.intern_environment(view.environment, packs));
         self.reify(term).map_or(term, |ty| self.closed(ty))
+    }
+
+    /// What a rigid or skolem pack of a mapping in `view` stands for, where the
+    /// mapping is read: a pack the mapping over which every instance's is
+    /// below. That's its bound where the pattern uses the pack's item
+    /// covariantly, or not at all, and its bound with each item the bottom
+    /// type where it uses it contravariantly. A pattern using it both ways has
+    /// none.
+    pub(super) fn erased_pack(
+        &self,
+        view: TypeView,
+        mapping: &Mapping,
+        slot: u16,
+        rigid: Term,
+    ) -> Result<Term, Issue> {
+        let bound = self.opaque_bound(rigid)?;
+        match self.db.pattern_variance(mapping, slot) {
+            None | Some(Variance::Covariant) => Ok(bound),
+            Some(Variance::Contravariant) => {
+                let bottom = Mapping {
+                    packs: vec![mapping.packs[0]].into(),
+                    key: None,
+                    value: self.db.bottom(),
+                };
+                Ok(self.mapping(view, &bottom, &[bound]))
+            }
+            Some(Variance::Invariant) => Err(Residual::Unsupported(
+                "a mapping over a rigid that its pattern doesn't preserve the order of",
+            )
+            .into()),
+        }
     }
 
     /// The bound of a rigid or skolem an opaque stands for

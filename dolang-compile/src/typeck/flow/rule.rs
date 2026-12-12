@@ -2548,6 +2548,7 @@ impl<'a> Flow<'a, '_> {
             self.each_alternative(alternatives, |flow, alternative| match alternative {
                 Some(ty) => flow.call_target((ty, callee.1), span),
                 None => {
+                    flow.turns_on(span, callee);
                     flow.gap(span, "a projection in a union callee");
                     flow.call_target((flow.db.unknown(), callee.1), span)
                 }
@@ -2613,6 +2614,9 @@ impl<'a> Flow<'a, '_> {
         receivers: &[(TypeId, Span)],
         call: Call<'_>,
     ) -> PreparedCall {
+        for &receiver in receivers {
+            self.turns_on(call.span, receiver);
+        }
         let mut params = self.params(callee).unwrap_or_default();
         let skipped = receivers.len().min(params.positional.len());
         params.positional.drain(..skipped);
@@ -4885,6 +4889,7 @@ impl<'a> Flow<'a, '_> {
             };
             return Some((types, group));
         }
+        self.turns_on(span, (original, span));
         self.gap(span, "a pattern against a schema that can't be found");
         let types = self.conclude(at, span, None, |_, rule| {
             let vars: Vec<Option<Term>> = items

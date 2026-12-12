@@ -25,15 +25,14 @@ do -> Struct[...(K): T]
   # The checker can't tell which case a spec fit, so the implementation
   # examines each one at runtime and casts what it builds.
   let values @ Dict[Sym, Value] = {}
-  for name spec = (specs !@ Iterable[(Sym, BaseDict[Sym, Value])])
+  for name spec = specs
     let raw = env.get (str(name).upper())
     values[name] = if (spec[:kind:] == :FLAG:)
       (raw != nil && raw != "0")
     else if (raw == nil)
       spec.get :default: default: nil
     else if (spec.contains :parse:)
-      let parse = (spec[:parse:] !@ (Str -> Value))
-      parse $raw
+      spec[:parse:] $raw
     else
       raw
   (struct ...values !@ Struct[...(K): T])
@@ -70,8 +69,8 @@ report {"VERBOSE": "1", "WORKERS": "4", "REGION": "eu-west"}
 # Composes functions end to end. With none, it gives the identity.
 def compose[I, R] *stages@Chain[I, R] -> (I -> R)
   def run value@Value -> Value
-    for stage = (stages !@ Iterable[Value -> Value])
-      value = stage $value
+    for stage = stages
+      value = (stage !@ (Value -> Value)) $value
     value
   (run !@ (I -> R))
 

@@ -374,10 +374,17 @@ impl<'u> Check<'u> {
         let mut cfgs = Vec::with_capacity(outputs.len());
         let mut layers = Vec::with_capacity(outputs.len());
         let mut gathered = Vec::with_capacity(outputs.len());
+        let mut subjects = Vec::new();
         for (index, output) in outputs.into_iter().enumerate() {
             let unit = UnitId::from_index(index);
             let flow = output.cfg.is_some().then(|| {
-                let (facts, problems, undecided) = gather(output.runs, &mut results, &mut copies);
+                let (facts, problems, undecided, turned) =
+                    gather(output.runs, &mut results, &mut copies);
+                subjects.extend(
+                    turned
+                        .into_iter()
+                        .map(|(span, subject)| (r#type::UnitSpan { unit, span }, subject)),
+                );
                 for problem in &problems {
                     diags.push((unit, report::Diag::new(problem.clone())));
                 }
@@ -427,6 +434,7 @@ impl<'u> Check<'u> {
                     facts: merge(&results, facts),
                     problems,
                     unresolved,
+                    subjects: Vec::new(),
                 })
             })
             .collect();
@@ -465,7 +473,7 @@ impl<'u> Check<'u> {
         if let Some(analysis) = &analysis {
             trace::elab(analysis, &tables);
         }
-        undecided::report(&tables, &unresolved, &mut diags);
+        undecided::report(&tables, &unresolved, &subjects, &mut diags);
         report::merge_alternatives(&mut diags);
         let check = Checked {
             cfgs,
@@ -671,10 +679,12 @@ fn gather(
     Vec<((diag::Span, flow::Role), flow::Seen)>,
     Vec<flow::Problem>,
     Vec<(diag::Span, solver::Residual)>,
+    Vec<(diag::Span, flow::Subject)>,
 ) {
     let mut facts = Vec::new();
     let mut problems = Vec::new();
     let mut unresolved = Vec::new();
+    let mut subjects = Vec::new();
     for (db, mut run) in runs {
         let mut copier = results.copier(&db, copies);
         facts.extend(run.facts.into_iter().map(|(key, mut seen)| {
@@ -688,9 +698,10 @@ fn gather(
         }));
         problems.append(&mut run.problems);
         unresolved.append(&mut run.unresolved);
+        subjects.append(&mut run.subjects);
     }
     flow::sort(&mut problems, &mut unresolved);
-    (facts, problems, unresolved)
+    (facts, problems, unresolved, subjects)
 }
 
 /// Facts by span and role, joined where runs logged facts at one

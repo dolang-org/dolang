@@ -1,0 +1,106 @@
+# Where a value typed by a schema family or a mapped schema leaves a check
+# undecided, the report names what types the value and says to cast it
+
+@check strict
+
+pub @match Chain[I, R]
+  {} => Chain[I, I]
+  @[M] (I -> M) ...Chain[M, R] => Chain[I, R]
+
+# A family whose own items both give and take `T`, so nothing reads them
+pub @match Steps[T]
+  {} => Steps[T]
+  (T -> T) ...Steps[T] => Steps[T]
+
+pub @match Setting[T]
+  kind: :FLAG: => Setting[Bool]
+  | @[P]
+    kind: :VAR:
+    parse: (Str -> P)
+  => Setting[P]
+
+# A call of an item, which is marked
+pub def call[T] v@T *fs@Steps[T] -> Value
+  let x @ Value = v
+  for f = fs
+    x = f $x
+  # error: the checker can't verify this
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |     x = f $x
+  #    |         -^^^
+  #    |         |
+  #    |         typed by the schema family `m.Steps`
+  #    |
+  #    = note: it doesn't handle a projection in a union callee
+  #    = help: the checker can't follow a value typed by the schema family `m.Steps` here; cast the value with `!@`
+  x
+
+# An unpacking: the value is the whole of what's reported, so it isn't marked
+pub def unpack[T] *fs@Steps[T] -> Value
+  let first ...rest = fs
+  # error: the checker can't verify this
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let first ...rest = fs
+  #    |                       ^^
+  #    |
+  #    = note: it doesn't handle a pattern against a schema that can't be found
+  #    = note: it doesn't handle a schema family included in the schema being checked
+  #    = help: the checker can't follow a value typed by the schema family `m.Steps` here; cast the value with `!@`
+  [first, rest]
+
+# An index, which an annotation wouldn't help
+pub def index[T] *fs@Steps[T] -> Value
+  fs[0]
+  # error: the checker can't verify this
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   fs[0]
+  #    |   --^^^
+  #    |   |
+  #    |   typed by the schema family `m.Steps`
+  #    |
+  #    = note: nothing determines a type here
+  #    = help: the checker can't follow a value typed by the schema family `m.Steps` here; cast the value with `!@`
+
+# A mapped schema whose pattern both gives and takes its pack
+pub def mapped[*K @ Sym, *T] **specs@{...(K): Array[T]}
+  for name spec = specs
+    # error: the checker can't verify this
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   for name spec = specs
+    #    |                   ^^^^^
+    #    |
+    #    = note: it doesn't handle a projection in a union receiver
+    #    = help: the checker can't follow a value typed by a mapped schema here; cast the value with `!@`
+    let _ = [name, spec]
+
+# A value cast first is followed
+pub def cast[T] v@T *fs@Steps[T] -> Value
+  let x @ Value = v
+  for f = (fs !@ Iterable[Value -> Value])
+    x = f $x
+  x
+
+# A schema that doesn't fit a family is no value typed by one
+pub def build() -> (Str -> Int)
+  let through = chain
+  through
+    if true
+      - do |s @ Str| s
+    - do |s @ Str| s.len
+  # error: the checker can't verify this
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | /   through
+  # LL | |     if true
+  # LL | |       - do |s @ Str| s
+  # LL | |     - do |s @ Str| s.len
+  #    | |________________________^
+  #    |
+  #    = note: it doesn't handle optional or repeated items below this schema family
+
+def chain[I, R] *fs@Chain[I, R] -> (I -> R)
+  (fs !@ (I -> R))

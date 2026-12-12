@@ -83,6 +83,7 @@ pub(super) fn fold(results: &mut Results, variants: Vec<(Span, Results)>) {
                 None => found.push((problem, vec![span])),
             }
         }
+        results.subjects.extend(variant.subjects);
         for unresolved in variant.unresolved {
             if !results.unresolved.contains(&unresolved) {
                 results.unresolved.push(unresolved);

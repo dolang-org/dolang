@@ -39,6 +39,7 @@
 
 use super::item::Change;
 use super::*;
+use crate::typeck::r#type::Case;
 
 /// Whether a caller of [`Solver::evaluate`] takes a term above the projection,
 /// as only the actual side of a judgment may, or below it, as only the
@@ -185,6 +186,10 @@ impl Solver<'_> {
                 if let Some(exposed) = self.exposed_projections(members)? {
                     return exact(exposed);
                 }
+                // A read of a schema family is a read of whichever case it is
+                if let Some(read) = self.family_projections(members)? {
+                    return exact(read);
+                }
                 // A rigid schema's keys are known by its bound's shape
                 if let Some(keys) = self.keys_by_shape(view)? {
                     return exact(keys);
@@ -284,6 +289,11 @@ impl Solver<'_> {
                         Err(_) => return Ok(None),
                     },
                     Element::Include(inner) => pending.push(schema.child(inner)),
+                    // A mapping's items are keyed as its packs' are, unless
+                    // its pattern keys them
+                    Element::Map(ref mapping) if mapping.key.is_none() => {
+                        pending.extend(mapping.packs.iter().map(|&pack| schema.child(pack)));
+                    }
                     Element::Map(_) => return Ok(None),
                 }
             }
@@ -400,6 +410,134 @@ impl Solver<'_> {
         Ok(changed.then(|| self.db.intern(Type::Union(exposed.into()))))
     }
 
+    /// A closed union with each read projection of a schema family but
+    /// `IndexItem` replaced by the projection of each of the family's cases
+    /// (see [`Self::family_cases`]), the join of which it is. `None` if it has
+    /// none to replace. An `IndexItem` is evaluated as any is (see
+    /// [`Self::selected`]).
+    fn family_projections(&self, members: &[UnionMember]) -> Result<Option<TypeId>, Issue> {
+        let mut changed = false;
+        let mut read = Vec::with_capacity(members.len());
+        for &member in members {
+            let variance = member.intrinsic().map_or(Variance::Invariant, |intrinsic| {
+                self.schema_variance(intrinsic)
+            });
+            let cases = match member {
+                UnionMember::Type(_) | UnionMember::IndexItem(..) => None,
+                _ => match member.projected() {
+                    Some(schema) => self.family_cases(schema, variance),
+                    None => None,
+                },
+            };
+            match cases {
+                Some(cases) => {
+                    changed = true;
+                    read.extend(cases.into_iter().map(|case| member.with(case)));
+                }
+                None => read.push(member),
+            }
+        }
+        Ok(changed.then(|| self.db.intern(Type::Union(read.into()))))
+    }
+
+    /// The schemas a read of a closed `schema` reads one of, if it's a schema
+    /// family that doesn't include itself: each of its cases', with the case's
+    /// binders erased (see [`Self::erased_case`]). `variance` is how the
+    /// projection takes the schema, as in [`Self::keyed_view`]; only a
+    /// covariant one is a read. `None` if `schema` isn't such a family, or a
+    /// case can't be erased.
+    ///
+    /// A projection of the family is the join of its projections of these,
+    /// whatever the family is applied to: nothing tells which cases an
+    /// application's arguments leave, so nothing reads it more precisely.
+    pub(super) fn family_cases(&self, schema: TypeId, variance: Variance) -> Option<Vec<TypeId>> {
+        if variance != Variance::Covariant {
+            return None;
+        }
+        let family = self.db.schema_family(schema)?;
+        if self.inductive(family) {
+            return Some(vec![self.inductive_read(family)?]);
+        }
+        let cases = &self.db.declaration(family).cases;
+        cases
+            .iter()
+            .map(|case| self.erased_case(case, None))
+            .collect()
+    }
+
+    /// What a read of the schema family `family`, which includes itself,
+    /// reads: any number of the items its cases have of their own, each case
+    /// with its binders erased (see [`Self::erased_case`]). A schema of the
+    /// family is one case's own items followed by another's, so each of its
+    /// items is one of these. `None` if a case can't be erased.
+    pub(super) fn inductive_read(&self, family: DeclId) -> Option<TypeId> {
+        let cases = &self.db.declaration(family).cases;
+        let items = cases
+            .iter()
+            .map(|case| Some(UnionMember::Expand(self.erased_case(case, Some(family))?)))
+            .collect::<Option<Vec<_>>>()?;
+        let item = self.db.intern(Type::Union(items.into()));
+        // An own item that isn't written out leaves its projection unevaluated
+        if let Type::Union(members) = self.db.ty(item)
+            && members
+                .iter()
+                .any(|member| !matches!(member, UnionMember::Type(_)))
+        {
+            return None;
+        }
+        Some(
+            self.db.intern(Type::Schema(
+                vec![SchemaItem {
+                    multiplicity: Multiplicity::Repeated,
+                    element: Element::Positional(item),
+                }]
+                .into(),
+            )),
+        )
+    }
+
+    /// The schema a case of a schema family matches, with each of its binders
+    /// replaced, item by item, by what every type it stands for is below or
+    /// above, as the item uses it (see [`Self::sound_item`]): a schema every
+    /// instance of the case's is below. `None` if an item uses a binder with
+    /// no such replacement, as one it uses both ways. With `own`, the family
+    /// the case belongs to, it's without the case's inclusion of that family.
+    fn erased_case(&self, case: &Case, own: Option<DeclId>) -> Option<TypeId> {
+        let (binders, body) = match self.db.ty(case.body) {
+            Type::Quantified { binders, body } => (&binders[..], *body),
+            _ if own.is_none() => return Some(case.body),
+            _ => (&[][..], case.body),
+        };
+        let Type::Schema(items) = self.db.ty(body) else {
+            return None;
+        };
+        let mut erased = Vec::with_capacity(items.len());
+        for item in items.iter() {
+            if own.is_some_and(|family| self.includes_family(item, family)) {
+                continue;
+            }
+            let alone = self.db.intern(Type::Schema(vec![item.clone()].into()));
+            let replacements = binders
+                .iter()
+                .enumerate()
+                .map(
+                    |(slot, binder)| match self.db.slot_variance(alone, slot as u16) {
+                        // What the item doesn't use is never read
+                        None => Some(self.db.unknown_of(binder.kind)),
+                        Some(_) if matches!(binder.binding, Binding::Rest(_)) => None,
+                        Some(variance) => self.sound_item(variance, binder, binders),
+                    },
+                )
+                .collect::<Option<Vec<_>>>()?;
+            let Type::Schema(replaced) = self.db.ty(self.db.instantiate(alone, &replacements))
+            else {
+                return None;
+            };
+            erased.extend(replaced.iter().cloned());
+        }
+        Some(self.db.intern(Type::Schema(erased.into())))
+    }
+
     /// A projection member of the union `view` widened by one step, as a union
     /// of it alone, with the step that widens it: a rigid member to its first
     /// bound, a member schema's projection to its target's bound's (see
@@ -423,6 +561,14 @@ impl Solver<'_> {
                 // The key may refer to the view's binders
                 Ok(Some((
                     view.child(union(member.with(bound))),
+                    Step::RigidBound,
+                )))
+            }
+            _ if let Some(schema) = member.projected()
+                && let Some(widened) = self.widened_mappings(view.child(schema), member)? =>
+            {
+                Ok(Some((
+                    view.child(union(member.with(widened))),
                     Step::RigidBound,
                 )))
             }
@@ -467,6 +613,70 @@ impl Solver<'_> {
             }
             _ => Ok(None),
         }
+    }
+
+    /// The schema of a read projection `member`, in a view, with each mapping
+    /// over rigid packs it includes widened to the mapping over what the packs
+    /// stand for (see [`Self::erased_pack`]), as a rigid schema widens to its
+    /// bound. `None` if it isn't closed, includes no such mapping, or one's
+    /// pattern uses a pack both ways.
+    ///
+    /// It's only above the schema: an instance of the packs' declaration
+    /// evaluates the same projection of its own packs, so it's no evaluation.
+    fn widened_mappings(&self, schema: Term, member: UnionMember) -> Result<Option<TypeId>, Issue> {
+        let read = member
+            .intrinsic()
+            .is_some_and(|intrinsic| self.schema_variance(intrinsic) == Variance::Covariant);
+        if !read {
+            return Ok(None);
+        }
+        let Ok(schema) = self.reify(schema) else {
+            return Ok(None);
+        };
+        let Type::Schema(items) = self.db.ty(schema) else {
+            return Ok(None);
+        };
+        let view = TypeView {
+            ty: schema,
+            environment: self.empty_environment(),
+        };
+        let mut changed = false;
+        let mut widened = Vec::with_capacity(items.len());
+        for item in items.iter() {
+            let Element::Map(mapping) = &item.element else {
+                widened.push(item.clone());
+                continue;
+            };
+            let mut packs = Vec::with_capacity(mapping.packs.len());
+            let mut erased = false;
+            for (slot, &pack) in mapping.packs.iter().enumerate() {
+                let rigid = self.closed(pack);
+                if !matches!(self.rigid(pack), Ok(Some(_))) {
+                    packs.push(rigid);
+                    continue;
+                }
+                let slot = u16::try_from(slot).expect("a mapping's packs fit a group");
+                match self.erased_pack(view, mapping, slot, rigid) {
+                    Ok(pack) => packs.push(pack),
+                    Err(Issue::Residual(_)) => return Ok(None),
+                    Err(issue) => return Err(issue),
+                }
+                erased = true;
+            }
+            let Ok(mapped) = self.reify(self.mapping(view, mapping, &packs)) else {
+                return Ok(None);
+            };
+            if !erased || self.db.mapping(mapped).is_some() {
+                widened.push(item.clone());
+                continue;
+            }
+            changed = true;
+            widened.push(SchemaItem {
+                multiplicity: Multiplicity::Required,
+                element: Element::Include(mapped),
+            });
+        }
+        Ok(changed.then(|| self.db.intern(Type::Schema(widened.into()))))
     }
 
     /// An item projection's key widened by one step: a rigid member to its

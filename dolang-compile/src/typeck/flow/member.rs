@@ -339,6 +339,7 @@ impl Flow<'_, '_> {
             Ok(lookup) => lookup,
             Err(issue) => {
                 if let Issue::Residual(residual) = issue {
+                    self.turns_on(span, (receiver, span));
                     self.undecided(span, residual);
                 }
                 return Resolved::Dynamic;
@@ -431,6 +432,7 @@ impl Flow<'_, '_> {
     fn alternatives(&mut self, receiver: TypeId, span: Span) -> Option<Vec<Option<TypeId>>> {
         let alternatives = self.solver(&Gas::default()).member_alternatives(receiver)?;
         if alternatives.contains(&None) {
+            self.turns_on(span, (receiver, span));
             self.undecided(
                 span,
                 Residual::Unsupported("a projection in a union receiver"),
@@ -480,9 +482,11 @@ impl Flow<'_, '_> {
                     facts,
                     problems,
                     unresolved,
+                    subjects,
                 } = own;
                 if let Some(results) = &mut self.results {
                     results.facts.extend(facts);
+                    results.subjects.extend(subjects);
                 }
                 for problem in problems {
                     self.missing_problem(problem);

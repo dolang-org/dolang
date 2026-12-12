@@ -150,6 +150,20 @@ pub(crate) struct Results {
     pub(crate) problems: Vec<Problem>,
     /// The checks it couldn't decide, each once
     pub(crate) unresolved: Vec<(Span, Residual)>,
+    /// A value a check at a span turns on whose type the checker can't follow
+    /// (see [`Subject`]). One at a span with no undecided check says nothing,
+    /// so they aren't rewound.
+    pub(crate) subjects: Vec<(Span, Subject)>,
+}
+
+/// A value typed by a schema family or a mapped schema, which a check that
+/// uses it may be left undecided for
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Subject {
+    /// The value's span
+    pub(crate) value: Span,
+    /// What types it, as a diagnostic says it
+    pub(crate) what: Box<str>,
 }
 
 /// What [`Results::rewind`] restores
@@ -1119,6 +1133,25 @@ impl<'a, 'u> Flow<'a, 'u> {
         };
         if problem.span() != INVALID_SPAN && !results.problems.contains(&problem) {
             results.problems.push(problem);
+        }
+    }
+
+    /// Note that a check at `span` turns on `value`, if a schema family or a
+    /// mapped schema types it: the check may be left undecided for that
+    fn turns_on(&mut self, span: Span, value: (TypeId, Span)) {
+        if self.results.is_none() || span == INVALID_SPAN {
+            return;
+        }
+        let Some(what) = self.opaque(value.0, 3) else {
+            return;
+        };
+        let results = self.results.as_mut().expect("observing");
+        if !results.subjects.iter().any(|&(at, _)| at == span) {
+            let subject = Subject {
+                value: value.1,
+                what: what.into(),
+            };
+            results.subjects.push((span, subject));
         }
     }
 

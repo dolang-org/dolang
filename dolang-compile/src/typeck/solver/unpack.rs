@@ -544,7 +544,9 @@ impl Solver<'_> {
         Ok(Some((schema, source)))
     }
 
-    /// Flatten a known unpack schema into atoms for walking a pattern.
+    /// Flatten a known unpack schema into atoms for walking a pattern. A schema
+    /// family it includes that includes itself is any number of what a read of
+    /// it reads (see [`Self::read_families`]).
     fn schema_atoms(&self, schema: Term) -> Result<Option<Atoms>, Issue> {
         let mut shape = Shape::default();
         let keep = FxHashSet::default();
@@ -556,6 +558,8 @@ impl Solver<'_> {
             &mut shape,
             0,
         )?;
+        // A pattern's items read a schema family that includes itself
+        self.read_families(&mut shape)?;
         self.atoms(&shape)
     }
 

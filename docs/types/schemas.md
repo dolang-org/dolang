@@ -82,6 +82,12 @@ def parse[*K @ Sym, *V] ...specs @ {...(K): Spec[V]} -> Struct[...(K): V]
   ...
 ```
 
+The function's body reads each item at its schema names' bounds: iterating
+`specs` gives each key as a `Sym` and each value as a `Spec[Value]`. A name
+the type only takes, as a function's parameter does, reads as `Never`. An
+item whose type both gives and takes the name, as `Array[V]` does, has no
+type the checker can determine; [cast](./annotations.md#casts) the value there.
+
 ## Quantifiers
 
 A quantifier before an item says how many of the element the schema admits.
