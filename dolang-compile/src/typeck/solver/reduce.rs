@@ -558,7 +558,15 @@ impl Solver<'_> {
         // An overloaded function's members are chosen among, as a call's are
         let overloaded = matches!(&j.a, Head::Structural(view)
             if matches!(self.db.ty(view.ty), Type::Overloaded { .. }));
-        let closed = self.reify(j.actual).ok().filter(|_| {
+        // A projection is probed as what it evaluates to, its head, so that
+        // it's classified as that
+        let probed = match (self.resolve(j.actual)?, &j.a) {
+            (Term::View(actual), Head::Structural(head)) if self.projective(actual.ty) => {
+                Term::View(*head)
+            }
+            _ => j.actual,
+        };
+        let closed = self.reify(probed).ok().filter(|_| {
             !tried && !overloaded && alternatives.iter().all(|&term| self.reify(term).is_ok())
         });
         match closed {
@@ -671,7 +679,8 @@ impl Solver<'_> {
     /// of its members or classes. Protocols may be covered by several
     /// implementations, so unrelated alternatives are not enough to refute
     /// their inclusion. A projection that isn't evaluated may hold anything,
-    /// except a schema's entries, which are tuples.
+    /// except a schema's entries, which are tuples; one that is evaluated
+    /// arrives as what it evaluates to (see [`Self::union_right`]).
     fn closed_member(
         &self,
         obligation: ObligationId,

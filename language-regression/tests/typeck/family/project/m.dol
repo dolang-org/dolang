@@ -76,6 +76,29 @@ pub def position[T] p@Tuple[...Pair[T]] -> Int
 # LL |   p[1]
 #    |   ^^^^
 
+# What's read is outside a union none of whose members admits it
+pub def iterated[T] p@Tuple[...Pair[T]]
+  for x = p
+    let _ @ (Int | Str | Value) = x
+    let _ @ (Int | Str) = x
+    # error: `...m.Pair[T]` does not fit the annotation `std.Int | std.Str`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |     let _ @ (Int | Str) = x
+    #    |                           ^
+
+pub @match Tag[T]
+  :A: => Tag[T]
+
+pub def tag[T] t@Tuple[...Tag[T]]
+  for x = t
+    let _ @ (:B: | :C:) = x
+    # error: `...m.Tag[T]` does not fit the annotation `:B: | :C:`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |     let _ @ (:B: | :C:) = x
+    #    |                           ^
+
 # An item that uses a binder both ways has nothing to stand for it
 pub @match Cell[T]
   @[P] held: Array[P] => Cell[P]

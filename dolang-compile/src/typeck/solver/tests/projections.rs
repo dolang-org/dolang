@@ -190,6 +190,31 @@ fn entries_not_evaluated_exclude_what_is_no_tuple() {
     }
 }
 
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_projection_is_outside_a_union_as_what_it_evaluates_to() {
+    let db = &mut Database::new();
+    let int = int(db);
+    let str_class = nominal(db, "Str", vec![], vec![]);
+    db.set_intrinsic(Intrinsic::Str, str_class);
+    let scalars = union(db, &[int, str_class]);
+    // A rigid schema's values are its bound's: anything
+    let values = projection(db, UnionMember::Values, schema_reference(db, 0));
+    let expanded = projection(db, UnionMember::Expand, schema_reference(db, 0));
+    let body = function(db, &[], db.top());
+    let pack = bounded(Kind::Schema, Binding::Rest(Rest::All), None);
+    let f = generic(db, vec![pack], body);
+    db.seal();
+    for expected in [int, scalars] {
+        assert!(
+            contradiction(&under(db, f, values, expected), Contradiction::Outside),
+            "{expected:?}"
+        );
+        // Its expansion is left residual against either
+        assert_eq!(under(db, f, expanded, expected).status, Status::Unresolved);
+    }
+}
+
 /// What an item projection evaluates to, or the issue evaluating it raises, for
 /// a gradual unit
 fn evaluated(db: &Database, projection: TypeId) -> Result<TypeId, Issue> {
