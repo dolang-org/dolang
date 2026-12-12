@@ -59,8 +59,8 @@ pub def index[I, R] *fs@Chain[I, R] -> Value
   #    = note: nothing determines a type here
   #    = help: the checker can't follow a value typed by the schema family `m.Chain` here; cast the value with `!@`
 
-# A mapped schema
-pub def mapped[*K @ Sym, *T] **specs@{...(K): BaseDict[Setting[T]]}
+# A mapped schema whose pattern both gives and takes its pack
+pub def mapped[*K @ Sym, *T] **specs@{...(K): Array[T]}
   for name spec = specs
     # error: the checker can't verify this
     #   --> m.dol:LL:LL

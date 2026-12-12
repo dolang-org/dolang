@@ -289,6 +289,11 @@ impl Solver<'_> {
                         Err(_) => return Ok(None),
                     },
                     Element::Include(inner) => pending.push(schema.child(inner)),
+                    // A mapping's items are keyed as its packs' are, unless
+                    // its pattern keys them
+                    Element::Map(ref mapping) if mapping.key.is_none() => {
+                        pending.extend(mapping.packs.iter().map(|&pack| schema.child(pack)));
+                    }
                     Element::Map(_) => return Ok(None),
                 }
             }
@@ -519,6 +524,14 @@ impl Solver<'_> {
                     Step::RigidBound,
                 )))
             }
+            _ if let Some(schema) = member.projected()
+                && let Some(widened) = self.widened_mappings(view.child(schema), member)? =>
+            {
+                Ok(Some((
+                    view.child(union(member.with(widened))),
+                    Step::RigidBound,
+                )))
+            }
             UnionMember::IndexItem(schema, _)
             | UnionMember::Expand(schema)
             | UnionMember::Keys(schema)
@@ -560,6 +573,70 @@ impl Solver<'_> {
             }
             _ => Ok(None),
         }
+    }
+
+    /// The schema of a read projection `member`, in a view, with each mapping
+    /// over rigid packs it includes widened to the mapping over what the packs
+    /// stand for (see [`Self::erased_pack`]), as a rigid schema widens to its
+    /// bound. `None` if it isn't closed, includes no such mapping, or one's
+    /// pattern uses a pack both ways.
+    ///
+    /// It's only above the schema: an instance of the packs' declaration
+    /// evaluates the same projection of its own packs, so it's no evaluation.
+    fn widened_mappings(&self, schema: Term, member: UnionMember) -> Result<Option<TypeId>, Issue> {
+        let read = member
+            .intrinsic()
+            .is_some_and(|intrinsic| self.schema_variance(intrinsic) == Variance::Covariant);
+        if !read {
+            return Ok(None);
+        }
+        let Ok(schema) = self.reify(schema) else {
+            return Ok(None);
+        };
+        let Type::Schema(items) = self.db.ty(schema) else {
+            return Ok(None);
+        };
+        let view = TypeView {
+            ty: schema,
+            environment: self.empty_environment(),
+        };
+        let mut changed = false;
+        let mut widened = Vec::with_capacity(items.len());
+        for item in items.iter() {
+            let Element::Map(mapping) = &item.element else {
+                widened.push(item.clone());
+                continue;
+            };
+            let mut packs = Vec::with_capacity(mapping.packs.len());
+            let mut erased = false;
+            for (slot, &pack) in mapping.packs.iter().enumerate() {
+                let rigid = self.closed(pack);
+                if !matches!(self.rigid(pack), Ok(Some(_))) {
+                    packs.push(rigid);
+                    continue;
+                }
+                let slot = u16::try_from(slot).expect("a mapping's packs fit a group");
+                match self.erased_pack(view, mapping, slot, rigid) {
+                    Ok(pack) => packs.push(pack),
+                    Err(Issue::Residual(_)) => return Ok(None),
+                    Err(issue) => return Err(issue),
+                }
+                erased = true;
+            }
+            let Ok(mapped) = self.reify(self.mapping(view, mapping, &packs)) else {
+                return Ok(None);
+            };
+            if !erased || self.db.mapping(mapped).is_some() {
+                widened.push(item.clone());
+                continue;
+            }
+            changed = true;
+            widened.push(SchemaItem {
+                multiplicity: Multiplicity::Required,
+                element: Element::Include(mapped),
+            });
+        }
+        Ok(changed.then(|| self.db.intern(Type::Schema(widened.into()))))
     }
 
     /// An item projection's key widened by one step: a rigid member to its

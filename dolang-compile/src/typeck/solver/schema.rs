@@ -1649,18 +1649,7 @@ impl Solver<'_> {
                             Opacity::Rigid(rigid) => {
                                 let term = self.mapping(view, mapping, &[rigid]);
                                 if keep.is_some_and(|keep| !keep.contains(&term)) {
-                                    // Standing for the mapping over its bound
-                                    // keeps order only if the pattern does
-                                    if matches!(
-                                        self.db.pattern_variance(mapping, 0),
-                                        Some(Variance::Invariant | Variance::Contravariant)
-                                    ) {
-                                        return Err(Residual::Unsupported(
-                                            "a mapping over a rigid that its pattern doesn't preserve the order of",
-                                        )
-                                        .into());
-                                    }
-                                    let bound = self.opaque_bound(rigid)?;
+                                    let bound = self.erased_pack(view, mapping, 0, rigid)?;
                                     let term = self.mapping(view, mapping, &[bound]);
                                     self.include(
                                         term,
@@ -1736,16 +1725,7 @@ impl Solver<'_> {
                         return Err(Residual::Inference.into());
                     }
                     let index = u16::try_from(index).expect("a mapping's packs fit a group");
-                    if matches!(
-                        self.db.pattern_variance(mapping, index),
-                        Some(Variance::Invariant | Variance::Contravariant)
-                    ) {
-                        return Err(Residual::Unsupported(
-                            "a mapping over a rigid that its pattern doesn't preserve the order of",
-                        )
-                        .into());
-                    }
-                    bounds.push(self.opaque_bound(rigid)?);
+                    bounds.push(self.erased_pack(view, mapping, index, rigid)?);
                 }
                 let term = self.mapping(view, mapping, &bounds);
                 return self.include(
@@ -1837,7 +1817,7 @@ impl Solver<'_> {
     /// A mapping's pattern, viewed in `view`'s environment, over `packs` alone,
     /// closed where it can be so the same mapping on both sides of a judgment is
     /// the same term
-    fn mapping(&self, view: TypeView, mapping: &Mapping, packs: &[Term]) -> Term {
+    pub(super) fn mapping(&self, view: TypeView, mapping: &Mapping, packs: &[Term]) -> Term {
         let references: Vec<TypeId> = (0..packs.len())
             .map(|slot| {
                 self.db.intern(Type::Bound {
@@ -1863,6 +1843,37 @@ impl Solver<'_> {
             .collect();
         let term = self.view(map, self.intern_environment(view.environment, packs));
         self.reify(term).map_or(term, |ty| self.closed(ty))
+    }
+
+    /// What a rigid or skolem pack of a mapping in `view` stands for, where the
+    /// mapping is read: a pack the mapping over which every instance's is
+    /// below. That's its bound where the pattern uses the pack's item
+    /// covariantly, or not at all, and its bound with each item the bottom
+    /// type where it uses it contravariantly. A pattern using it both ways has
+    /// none.
+    pub(super) fn erased_pack(
+        &self,
+        view: TypeView,
+        mapping: &Mapping,
+        slot: u16,
+        rigid: Term,
+    ) -> Result<Term, Issue> {
+        let bound = self.opaque_bound(rigid)?;
+        match self.db.pattern_variance(mapping, slot) {
+            None | Some(Variance::Covariant) => Ok(bound),
+            Some(Variance::Contravariant) => {
+                let bottom = Mapping {
+                    packs: vec![mapping.packs[0]].into(),
+                    key: None,
+                    value: self.db.bottom(),
+                };
+                Ok(self.mapping(view, &bottom, &[bound]))
+            }
+            Some(Variance::Invariant) => Err(Residual::Unsupported(
+                "a mapping over a rigid that its pattern doesn't preserve the order of",
+            )
+            .into()),
+        }
     }
 
     /// The bound of a rigid or skolem an opaque stands for

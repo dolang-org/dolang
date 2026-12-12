@@ -1,0 +1,107 @@
+# A value whose schema maps over rigid packs is read as a rigid schema is,
+# through its bound: each pack's item is its bound's where the pattern only
+# gives it, and `Never` where the pattern only takes it
+
+@check strict
+
+pub @let Box[T] = BaseDict[{value: T}]
+
+pub @match Setting[T]
+  kind: :FLAG: => Setting[Bool]
+  | @[P]
+    kind: :VAR:
+    parse: (Str -> P)
+  => Setting[P]
+
+# A keyed mapping iterates as its keys' bound and its value's
+pub def entries[*K @ Sym, *T] **specs @ {...(K): Box[T]}
+  for name spec = specs
+    let _name @ Sym = name
+    let _spec @ Box[Value] = spec
+    let _wrong @ Int = [name, spec]
+    # error: `std.Array[m.Box[Value] | std.Sym]` does not fit the annotation `std.Int`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |     let _wrong @ Int = [name, spec]
+    #    |                        ^^^^^^^^^^^^
+
+# It fits what its entries do
+pub def cast[*K @ Sym, *T] **specs @ {...(K): Box[T]} -> Iterable[Tuple[Sym, Box[Value]]]
+  (specs @ Iterable[Tuple[Sym, Box[Value]]])
+
+# A family its value applies is read as a family is
+pub def family[*K @ Sym, *T] **specs @ {...(K): BaseDict[Setting[T]]}
+  for _ spec = specs
+    let _kind @ (:FLAG: | :VAR:) = spec[:kind:]
+    let _wrong @ Int = spec[:kind:]
+    # error: `:FLAG: | :VAR:` does not fit the annotation `std.Int`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |     let _wrong @ Int = spec[:kind:]
+    #    |                        ^^^^^^^^^^^^
+
+# A pack the pattern takes is read as `Never`
+pub def taken[*K @ Sym, *T] **specs @ {...(K): (T -> Int)}
+  for _ spec = specs
+    let _wrong @ Int = spec
+    # error: `(Never) -> std.Int` does not fit the annotation `std.Int`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |     let _wrong @ Int = spec
+    #    |                        ^^^^
+
+# So is it where the schema is checked
+pub def taken_fits[*T] *fs @ {...(T -> Int)}
+  let _fits = (fs @ Tuple[*((Never, <Never, >Never) -> Int)])
+  let _unfit = (fs @ Tuple[*((Int, <Never, >Never) -> Int)])
+  # error: `std.Tuple[...(T) -> std.Int]` does not fit the cast's type `(*(std.Int, <Never, >Never) -> std.Int)`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _unfit = (fs @ Tuple[*((Int, <Never, >Never) -> Int)])
+  #    |                 ^^
+
+# A positional mapping iterates and indexes by its positions
+pub def positions[*T] i@Int *xs @ {...Box[T]}
+  for x = xs
+    let _x @ Box[Value] = x
+    let _wrong @ Int = x[:value:]
+  # error: `Value` does not fit the annotation `std.Int`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |     let _wrong @ Int = x[:value:]
+  #    |                        ^^^^^^^^^^
+  let _first @ Box[Value] = xs[0]
+  let _any @ Box[Value] = xs[i]
+  let _wrong @ Int = xs[i][:value:]
+  # error: `Value` does not fit the annotation `std.Int`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _wrong @ Int = xs[i][:value:]
+  #    |                      ^^^^^^^^^^^^^^
+
+# A pack the pattern both gives and takes has no such reading
+pub def both[*K @ Sym, *T] **specs @ {...(K): Array[T]}
+  for name spec = specs
+    # error: the checker can't verify this
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   for name spec = specs
+    #    |                   ^^^^^
+    #    |
+    #    = note: it doesn't handle a projection in a union receiver
+    #    = help: the checker can't follow a value typed by a mapped schema here; cast the value with `!@`
+    let _ = [name, spec]
+
+# Nothing shows a key is one of a keyed mapping's
+pub def keyed[*K @ Sym, *T] k@Sym **specs @ {...(K): Box[T]}
+  specs[k]
+  # error: the checker can't verify this
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   specs[k]
+  #    |   -----^^^
+  #    |   |
+  #    |   typed by a mapped schema
+  #    |
+  #    = note: nothing determines a type here
+  #    = help: the checker can't follow a value typed by a mapped schema here; cast the value with `!@`

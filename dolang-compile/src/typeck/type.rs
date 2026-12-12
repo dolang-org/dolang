@@ -3237,15 +3237,14 @@ impl Database {
                 }
             }
             Type::Apply { base, ref args, .. } => {
+                // A transparent alias's binders vary as its body uses them
                 let binders = match *self.ty(base) {
-                    Type::Decl(decl) if self.declaration(decl).source.kind.nominal() => {
-                        match self.ty(self.declaration(decl).ty) {
-                            Type::Quantified { binders, .. } if binders.len() == args.len() => {
-                                Some(binders)
-                            }
-                            _ => None,
+                    Type::Decl(decl) => match self.ty(self.declaration(decl).ty) {
+                        Type::Quantified { binders, .. } if binders.len() == args.len() => {
+                            Some(binders)
                         }
-                    }
+                        _ => None,
+                    },
                     _ => None,
                 };
                 for (index, arg) in args.iter().enumerate() {
