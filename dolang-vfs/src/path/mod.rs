@@ -404,6 +404,70 @@ impl<'a> Path<'a> {
         }
         normalized
     }
+
+    /// Returns the verbatim (`\\?\`) form of an absolute Windows path.
+    ///
+    /// Win32 doesn't normalize a verbatim path, so this does it lexically
+    /// first, as `GetFullPathName` would: separators become `\`, `.` and `..`
+    /// components are resolved, a single trailing `.` is dropped from each
+    /// segment, and trailing dots and spaces are dropped from the last segment
+    /// unless the path ends in a separator. A path that is already verbatim is
+    /// returned unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Fails for a Unix path, a relative or drive-less rooted Windows path, or
+    /// a device namespace (`\\.\`) path.
+    pub fn to_verbatim(&self) -> Result<PathBuf> {
+        // A drive prefix keeps its root separator, since `\\?\C:` alone isn't
+        // the drive's root; a UNC share is its own root.
+        let mut verbatim = match self.windows_prefix() {
+            Some(prefix) if prefix.is_verbatim() => return Ok(self.to_path_buf()),
+            Some(WindowsPrefix::Disk(disk)) if self.has_root() => format!(r"\\?\{disk}:\"),
+            Some(WindowsPrefix::UNC(server, share)) => format!(r"\\?\UNC\{server}\{share}"),
+            Some(WindowsPrefix::DeviceNS(_)) => {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    "a device path has no verbatim form",
+                ));
+            }
+            _ => {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    "only an absolute Windows path has a verbatim form",
+                ));
+            }
+        };
+
+        let mut names = Vec::new();
+        for component in self.components() {
+            if component.is_normal() {
+                names.push(component.as_str());
+            } else if component.is_parent() {
+                names.pop();
+            }
+        }
+
+        let trailing_separator = self.as_str().ends_with(['\\', '/']);
+        let last = names.len().checked_sub(1);
+        let names = names.into_iter().enumerate().filter_map(|(index, name)| {
+            let name = if Some(index) == last && !trailing_separator {
+                name.trim_end_matches(['.', ' '])
+            } else if name.ends_with('.') && !name.ends_with("..") {
+                &name[..name.len() - 1]
+            } else {
+                name
+            };
+            (!name.is_empty()).then_some(name)
+        });
+        for name in names {
+            if !verbatim.ends_with('\\') {
+                verbatim.push('\\');
+            }
+            verbatim.push_str(name);
+        }
+        Ok(PathBuf::from_windows(verbatim))
+    }
 }
 
 impl PathBuf {
@@ -620,6 +684,17 @@ impl PathBuf {
         self.to_path().normalize()
     }
 
+    /// Returns the verbatim (`\\?\`) form of an absolute Windows path.
+    ///
+    /// See [`Path::to_verbatim`].
+    ///
+    /// # Errors
+    ///
+    /// Fails where [`Path::to_verbatim`] does.
+    pub fn to_verbatim(&self) -> Result<Self> {
+        self.to_path().to_verbatim()
+    }
+
     /// Returns the Windows prefix, if this is a prefixed Windows path.
     pub fn windows_prefix(&self) -> Option<WindowsPrefix<'_>> {
         self.to_path().windows_prefix()
@@ -766,5 +841,79 @@ mod tests {
         assert_eq!(Path::unix("a/./b/../c").normalize().as_str(), "a/c");
         assert_eq!(Path::unix("../a/../b").normalize().as_str(), "../b");
         assert_eq!(Path::unix("/../a").normalize().as_str(), "/a");
+    }
+
+    fn verbatim(path: &str) -> String {
+        Path::windows(path)
+            .to_verbatim()
+            .unwrap()
+            .as_str()
+            .to_owned()
+    }
+
+    #[test]
+    fn to_verbatim_prefixes_drive_and_unc_paths() {
+        assert_eq!(verbatim("C:/work/../file.txt"), r"\\?\C:\file.txt");
+        assert_eq!(verbatim(r"C:\"), r"\\?\C:\");
+        assert_eq!(verbatim(r"\\server\share\dir"), r"\\?\UNC\server\share\dir");
+        assert_eq!(verbatim("//server/share/dir/"), r"\\?\UNC\server\share\dir");
+        assert_eq!(verbatim(r"\\server\share"), r"\\?\UNC\server\share");
+    }
+
+    #[test]
+    fn to_verbatim_normalizes_separators_and_dots() {
+        assert_eq!(verbatim(r"C:/a\b/./c"), r"\\?\C:\a\b\c");
+        assert_eq!(verbatim(r"C:\a\..\..\..\b"), r"\\?\C:\b");
+        assert_eq!(
+            verbatim(r"\\server\share\..\dir"),
+            r"\\?\UNC\server\share\dir"
+        );
+        assert_eq!(verbatim(r"C:\a\.."), r"\\?\C:\");
+    }
+
+    #[test]
+    fn to_verbatim_trims_segments_like_win32() {
+        assert_eq!(verbatim(r"C:\dir.\file. . "), r"\\?\C:\dir\file");
+        assert_eq!(verbatim(r"C:\dir..\file"), r"\\?\C:\dir..\file");
+        assert_eq!(verbatim(r"C:\...\file"), r"\\?\C:\...\file");
+        assert_eq!(verbatim(r"C:\dir\name. \"), r"\\?\C:\dir\name. ");
+        assert_eq!(verbatim(r"C:\dir\name.\"), r"\\?\C:\dir\name");
+    }
+
+    #[test]
+    fn to_verbatim_keeps_verbatim_paths() {
+        for path in [
+            r"\\?\C:\a\..\b.",
+            r"\\?\UNC\server\share\x",
+            r"\\?\cat_pics",
+        ] {
+            assert_eq!(verbatim(path), path);
+        }
+    }
+
+    #[test]
+    fn to_verbatim_rejects_relative_device_and_unix_paths() {
+        for path in [r"dir\file", "C:file", r"\file", r"\\.\COM1"] {
+            assert!(Path::windows(path).to_verbatim().is_err(), "{path}");
+        }
+        assert!(Path::unix("/tmp").to_verbatim().is_err());
+    }
+
+    /// Drive-relative resolution in `dolang-ext-shell` relies on a join
+    /// replacing the base with a drive-relative path, even on the same drive,
+    /// and on other relative forms joining as `std` does.
+    #[test]
+    fn join_replaces_base_with_drive_relative_path() {
+        let base = Path::windows(r"C:\work");
+        for (path, joined) in [
+            ("C:foo", "C:foo"),
+            ("D:foo", "D:foo"),
+            (r"\foo", r"C:\foo"),
+            (r"foo\bar", r"C:\work\foo\bar"),
+        ] {
+            let result = base.join(path);
+            assert_eq!(result.as_str(), joined, "{path}");
+        }
+        assert!(!base.join("C:foo").is_absolute());
     }
 }

@@ -19,7 +19,10 @@ use dolang_vfs::{
 
 use crate::{
     error::{self, ErrorExt, ResultExt as _},
-    fs::path::{create_path, path_from_value},
+    fs::{
+        path::{create_path, path_from_value},
+        resolve::{Resolution, resolve_relative},
+    },
     global::{FsTag, VfsGlobal, VfsTag},
     local::Local,
     pipe_channel, util,
@@ -307,21 +310,6 @@ impl<'v> Object<'v> for Listener {
     }
 }
 
-/// Resolves a socket path argument against the strand's working directory,
-/// which the VFS itself does not know about.
-fn resolve_socket_path<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    global: State<'v, VfsGlobal<'v>>,
-    value: &Value<'v>,
-) -> Result<'v, 's, vfs_path::PathBuf> {
-    let path = path_from_value(strand, value)?;
-    Ok(if path.is_absolute() {
-        path
-    } else {
-        global.local.get(strand).cwd().join(path.as_str())
-    })
-}
-
 /// Extracts raw bytes from a `Str` or `Bin` argument.
 fn bytes_from_value<'v, 's>(
     strand: &mut Strand<'v, 's>,
@@ -351,7 +339,8 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
         .module("vfs")
         .function("connect_unix", async move |strand, args, out| {
             unpack!(strand, args => path, ?key_sym: key);
-            let path = resolve_socket_path(strand, global, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
+            let path = resolve_relative(strand, global.local, path.to_path())?;
             let key = key
                 .map(|key| bytes_from_value(strand, &key, "key"))
                 .transpose()?;
@@ -376,7 +365,8 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
         })
         .function("listen_unix", async move |strand, args, out| {
             unpack!(strand, args => path, ?block, ?key_sym: key, ?:selinux_context);
-            let path = resolve_socket_path(strand, global, &path)?;
+            let path = path_from_value(strand, &path, Resolution::Lexical)?;
+            let path = resolve_relative(strand, global.local, path.to_path())?;
             let key = key
                 .map(|key| bytes_from_value(strand, &key, "key"))
                 .transpose()?;
@@ -431,16 +421,12 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
                 Some(elevate) => util::bool(strand, elevate, "elevate")?,
                 None => true,
             };
-            let current_cwd = global.local.get(strand).cwd().clone();
-            let cwd = if let Some(cd) = cd {
-                let cd = path_from_value(strand, &cd)?;
-                if cd.is_absolute() {
-                    cd
-                } else {
-                    current_cwd.join(cd.as_str())
+            let cwd = match cd {
+                Some(cd) => {
+                    let cd = path_from_value(strand, &cd, Resolution::Lexical)?;
+                    resolve_relative(strand, global.local, cd.to_path())?
                 }
-            } else {
-                current_cwd
+                None => global.local.get(strand).cwd().clone(),
             };
             let mut env_overrides = HashMap::new();
             if let Some(env_value) = env_value {

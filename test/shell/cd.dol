@@ -1,0 +1,52 @@
+import fs
+import sys
+import test:
+  - assert_eq
+  - ignore
+  - test
+
+def require_windows()
+  if (sys.os_info().family != :WINDOWS:)
+    ignore "requires Windows"
+
+#[test]
+def cd_records_the_directory_it_leaves_on_each_drive()
+  require_windows()
+  cd r"C:\work" do
+    env {"=C:": nil, "=D:": nil} do
+      cd r"D:\x"
+      assert_eq $env["=C:"] r"C:\work"
+      cd r"C:\y"
+      assert_eq $env["=D:"] r"D:\x"
+      assert_eq (str(fs.absolute "D:file")) r"D:\x\file"
+      cd "D:"
+      assert_eq (str(cd())) r"D:\x"
+      assert_eq $env["=C:"] r"C:\y"
+
+#[test]
+def scoped_cd_restores_only_its_drive_directory()
+  require_windows()
+  cd r"C:\work" do
+    env {"=C:": r"C:\old", "=D:": nil} do
+      cd r"D:\z" do
+        assert_eq $env["=C:"] r"C:\work"
+        env["DOLANG_TEST_CD_UNRELATED"] = "kept"
+        cd r"E:\q"
+      assert_eq (str(cd())) r"C:\work"
+      assert_eq $env["=C:"] r"C:\old"
+      assert_eq $env["=D:"] r"D:\z"
+      assert_eq $env["DOLANG_TEST_CD_UNRELATED"] kept
+    env {"=C:": nil} do
+      cd r"D:\z" do
+        assert_eq $env["=C:"] r"C:\work"
+      assert_eq $env.get("=C:") nil
+
+#[test]
+def cd_from_a_share_records_nothing()
+  require_windows()
+  cd r"\\server\share\dir" do
+    env {"=D:": nil} do
+      cd r"D:\x" do
+        assert_eq (str(cd())) r"D:\x"
+      cd r"C:\work" do
+        assert_eq $env.get("=D:") nil

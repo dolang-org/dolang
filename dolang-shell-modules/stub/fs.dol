@@ -3408,6 +3408,10 @@ do -> Bool
 
 # Returns the absolute form of a path based on the current working directory.
 #
+# On Windows, a drive-relative path (`D:file`) resolves against the current
+# directory when it is on drive D, and otherwise against the directory
+# recorded for D in the `=D:` environment variable, or the drive's root.
+#
 # ## Example
 #
 # ```playground

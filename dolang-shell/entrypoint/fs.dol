@@ -1,4 +1,10 @@
-# Inspects the filesystem on the current VFS target.
+# Inspects and changes the filesystem on the current VFS target.
+#
+# The other subcommands each wrap one `fs` function that changes the
+# filesystem: copying, moving and removing trees, creating directories and
+# links, setting Windows junctions, and managing extended attributes. Each
+# takes one flag per key of its function, and leaves out a key that isn't
+# given, so the function's own default applies.
 #
 # `metadata` dumps everything Do can report about a path: ordinary metadata,
 # platform attributes, ACLs, extended attributes, Windows security descriptors
@@ -7,7 +13,7 @@
 # The layout is YAML-shaped, so ACL entries and security descriptors read
 # roughly the way the corresponding `security` module spec would be written.
 
-import admin args fs fs.unix fs.windows sys term time uuid
+import admin args fs fs.unix fs.windows shell sys term time uuid
 import security.macos security.unix security.windows
 import _display: display
 
@@ -567,8 +573,125 @@ def dump_metadata opts
       echo $ str $e
   exit $rc
 
+# --- Changes ----------------------------------------------------------------
+
+def parse_namespace value @ Str -> fs.XattrNamespace
+  match value
+    "user" => :USER:
+    "system" => :SYSTEM:
+    _ => value
+
+def need items what
+  if (items.len == 0)
+    throw args.Error "expected at least one $what"
+
+# Runs `body` on each of `items`, reporting an error rather than raising it so
+# that one failure doesn't abandon the rest, and exits nonzero if any failed.
+# A path's error already names the path, so the report doesn't repeat it.
+def each items body
+  let rc = 0
+  for item = items
+    try
+      body $item
+    catch std.RuntimeError: e
+      rc = 1
+      print (error_style "error") ": "
+      echo $ str $e
+  exit $rc
+
+def once body
+  each [nil] do |_| body()
+
+def copy_tree opts
+  once do
+    fs.copy $opts.src $opts.dst
+      all: $opts.all
+      follow: $opts.follow
+      merge: $opts.merge
+      if (opts.stop != nil)
+        stop: $opts.stop
+
+def move_tree opts
+  once do
+    fs.move $opts.src $opts.dst all: $opts.all merge: $opts.merge
+      if (opts.stop != nil)
+        stop: $opts.stop
+
+def remove_paths opts
+  need $opts.paths path
+  each $opts.paths do |path|
+    fs.remove $path all: $opts.all ignore: $opts.ignore
+      if (opts.stop != nil)
+        stop: $opts.stop
+
+def remove_dirs opts
+  need $opts.paths path
+  each $opts.paths do |path|
+    fs.remove_dir $path all: $opts.all ignore: $opts.ignore
+
+def create_dirs opts
+  need $opts.paths path
+  each $opts.paths do |path|
+    fs.create_dir $path all: $opts.all
+
+def hard_link opts
+  once do fs.hard_link $opts.src $opts.dst
+
+def symlink opts
+  let make = match opts.kind
+    "file" => fs.symlink_file
+    "dir" => fs.symlink_dir
+    _ => fs.symlink
+  once do make $opts.src $opts.dst
+
+def create_junction opts
+  once do fs.windows.create_junction $opts.target $opts.path
+
+def set_junction opts
+  once do opts.path.set_junction $opts.target
+
+def remove_junctions opts
+  need $opts.paths path
+  each $opts.paths do |path|
+    path.set_junction nil
+
+# The keys shared by the xattr subcommands that the user gave.
+def xattr_keys opts
+  let resolve = (opts.link && :LINK: || opts.resolve)
+  $
+    if (opts.namespace != nil)
+      namespace: $opts.namespace
+    if (resolve != nil)
+      resolve: $resolve
+
+def get_xattr opts
+  let keys = xattr_keys $opts
+  once do
+    let value = fs.xattr $opts.path $opts.name ...keys
+    if (opts.output == nil)
+      shell.stdout.write $value
+    else
+      fs.Path(opts.output).write $value
+
+def set_xattr opts
+  if ((opts.value == nil) == (opts.input == nil))
+    throw args.Error "expected exactly one of VALUE and --input"
+  let keys = xattr_keys $opts
+  once do
+    let value = if (opts.input == nil)
+      opts.value
+    else
+      fs.Path(opts.input).read()
+    fs.set_xattr $opts.path $opts.name $value ...keys
+
+def remove_xattrs opts
+  need $opts.names name
+  let keys = xattr_keys $opts
+  each $opts.names do |name|
+    fs.remove_xattr $opts.path $name ...keys
+
 args.with
-  help: Inspect the filesystem.
+  help: Inspect and change the filesystem.
   - cmd: metadata
     help: Dump metadata, access control, and extended attributes for a path.
     resolve:
@@ -598,3 +721,281 @@ args.with
       collect: true
       help: Paths to inspect
     $dump_metadata
+  - cmd: copy
+    help: Copy a file, link or directory tree (fs.copy).
+    all:
+      kind: :FLAG:
+      short: a
+      help: Copy directories recursively
+    stop:
+      kind: :OPT:
+      # Only called on one of `values:`
+      parse: do |value| (sym(value.upper()) !@ fs.Stop)
+      default: nil
+      values: ["mount", "cross"]
+      meta: MODE
+      help: Where recursion stops descending, mount (junctions and mounts)
+        or cross (also any reparse point or device change)
+    follow:
+      kind: :FLAG:
+      help: Follow symbolic links, copying what they lead to
+    merge:
+      kind: :FLAG:
+      help: Copy a directory into one that exists
+    src:
+      kind: :ARG:
+      parse: $fs.Path
+      help: Source path
+    dst:
+      kind: :ARG:
+      parse: $fs.Path
+      help: Destination path
+    $copy_tree
+  - cmd: move
+    help: Move a file, link or directory tree (fs.move).
+    all:
+      kind: :FLAG:
+      short: a
+      help: Move directories recursively
+    stop:
+      kind: :OPT:
+      # Only called on one of `values:`
+      parse: do |value| (sym(value.upper()) !@ fs.Stop)
+      default: nil
+      values: ["mount", "cross"]
+      meta: MODE
+      help: Where recursion stops descending, mount (junctions and mounts)
+        or cross (also any reparse point or device change)
+    merge:
+      kind: :FLAG:
+      help: Move a directory into one that exists
+    src:
+      kind: :ARG:
+      parse: $fs.Path
+      help: Source path
+    dst:
+      kind: :ARG:
+      parse: $fs.Path
+      help: Destination path
+    $move_tree
+  - cmd: remove
+    help: Remove files, links or directory trees (fs.remove).
+    all:
+      kind: :FLAG:
+      short: a
+      help: Remove directories recursively
+    ignore:
+      kind: :FLAG:
+      help: Treat a missing path as success
+    stop:
+      kind: :OPT:
+      # Only called on one of `values:`
+      parse: do |value| (sym(value.upper()) !@ fs.Stop)
+      default: nil
+      values: ["mount", "cross"]
+      meta: MODE
+      help: Where recursion stops descending, mount (junctions and mounts)
+        or cross (also any reparse point or device change)
+    paths:
+      kind: :ARG:
+      parse: $fs.Path
+      collect: true
+      help: Paths to remove
+    $remove_paths
+  - cmd: remove-dir
+    help: Remove empty directories (fs.remove_dir).
+    all:
+      kind: :FLAG:
+      short: a
+      help: Prune empty directory subtrees recursively
+    ignore:
+      kind: :FLAG:
+      help: Ignore missing directories and subtrees that hold files
+    paths:
+      kind: :ARG:
+      parse: $fs.Path
+      collect: true
+      help: Directories to remove
+    $remove_dirs
+  - cmd: create-dir
+    help: Create directories (fs.create_dir).
+    all:
+      kind: :FLAG:
+      short: a
+      help: Create parent directories too
+    paths:
+      kind: :ARG:
+      parse: $fs.Path
+      collect: true
+      help: Directories to create
+    $create_dirs
+  - cmd: hard-link
+    help: Create a hard link at DST to the file at SRC (fs.hard_link).
+    src:
+      kind: :ARG:
+      parse: $fs.Path
+      help: Existing file
+    dst:
+      kind: :ARG:
+      parse: $fs.Path
+      help: Path of the new link
+    $hard_link
+  - cmd: symlink
+    help: Create a symbolic link at DST leading to SRC (fs.symlink).
+    kind:
+      kind: :OPT:
+      default: nil
+      values: ["file", "dir"]
+      help: Make a file or directory link (fs.symlink_file, fs.symlink_dir)
+        rather than tell from the target, which on Windows must then exist
+    src:
+      kind: :ARG:
+      parse: $fs.Path
+      help: Target the link leads to
+    dst:
+      kind: :ARG:
+      parse: $fs.Path
+      help: Path of the new link
+    $symlink
+  - cmd: junction
+    help: Create, set and remove Windows junctions.
+    - cmd: create
+      help: Create a junction to TARGET (fs.windows.create_junction).
+      target:
+        kind: :ARG:
+        parse: $fs.Path
+        help: Directory the junction leads to
+      path:
+        kind: :ARG:
+        parse: $fs.Path
+        help: Junction to create
+      $create_junction
+    - cmd: set
+      help: Make an empty directory a junction to TARGET (Path.set_junction).
+      path:
+        kind: :ARG:
+        parse: $fs.windows.Path
+        help: Empty directory
+      target:
+        kind: :ARG:
+        parse: $fs.Path
+        help: Directory the junction leads to
+      $set_junction
+    - cmd: remove
+      help: Remove junctions, leaving their empty directories.
+      paths:
+        kind: :ARG:
+        parse: $fs.windows.Path
+        collect: true
+        help: Junctions to remove
+      $remove_junctions
+  - cmd: xattr
+    help: Get, set and remove extended attributes.
+    - cmd: get
+      help: Write an attribute's value to stdout (fs.xattr).
+      namespace:
+        kind: :OPT:
+        short: n
+        parse: $parse_namespace
+        default: nil
+        meta: NS
+        help: Attribute namespace, user, system or another name
+      resolve:
+        kind: :OPT:
+        short: r
+        parse: $parse_resolve
+        default: nil
+        values: ["target", "link", "mount", "cross"]
+        meta: MODE
+        help: Where the path is opened as itself, link (symlinks), mount
+          (also junctions and mounts) or cross (also any reparse point or
+          device change)
+      link:
+        kind: :FLAG:
+        short: L
+        help: Act on a symlink itself rather than its target (--resolve link)
+      output:
+        kind: :OPT:
+        default: nil
+        meta: FILE
+        help: Write the value to FILE instead
+      path:
+        kind: :ARG:
+        parse: $fs.Path
+        help: Path to query
+      name:
+        kind: :ARG:
+        help: Attribute name
+      $get_xattr
+    - cmd: set
+      help: Set an attribute's value (fs.set_xattr).
+      namespace:
+        kind: :OPT:
+        short: n
+        parse: $parse_namespace
+        default: nil
+        meta: NS
+        help: Attribute namespace, user, system or another name
+      resolve:
+        kind: :OPT:
+        short: r
+        parse: $parse_resolve
+        default: nil
+        values: ["target", "link", "mount", "cross"]
+        meta: MODE
+        help: Where the path is opened as itself, link (symlinks), mount
+          (also junctions and mounts) or cross (also any reparse point or
+          device change)
+      link:
+        kind: :FLAG:
+        short: L
+        help: Act on a symlink itself rather than its target (--resolve link)
+      input:
+        kind: :OPT:
+        default: nil
+        meta: FILE
+        help: Read the value's bytes from FILE instead of VALUE
+      path:
+        kind: :ARG:
+        parse: $fs.Path
+        help: Path to update
+      name:
+        kind: :ARG:
+        help: Attribute name
+      value:
+        kind: :ARG:
+        default: nil
+        help: Value, stored as UTF-8
+      $set_xattr
+    - cmd: remove
+      help: Remove attributes (fs.remove_xattr).
+      namespace:
+        kind: :OPT:
+        short: n
+        parse: $parse_namespace
+        default: nil
+        meta: NS
+        help: Attribute namespace, user, system or another name
+      resolve:
+        kind: :OPT:
+        short: r
+        parse: $parse_resolve
+        default: nil
+        values: ["target", "link", "mount", "cross"]
+        meta: MODE
+        help: Where the path is opened as itself, link (symlinks), mount
+          (also junctions and mounts) or cross (also any reparse point or
+          device change)
+      link:
+        kind: :FLAG:
+        short: L
+        help: Act on a symlink itself rather than its target (--resolve link)
+      path:
+        kind: :ARG:
+        parse: $fs.Path
+        help: Path to update
+      names:
+        kind: :ARG:
+        collect: true
+        help: Attribute names
+      $remove_xattrs

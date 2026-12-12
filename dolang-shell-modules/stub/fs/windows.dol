@@ -366,6 +366,30 @@ pub class Path: fs.Path
   pub def is_verbatim self -> Bool
     ...
 
+  # Returns the path's verbatim `\\?\` form.
+  #
+  # Win32 doesn't normalize a verbatim path, so this does it first, as Win32
+  # would: separators become `\`, `.` and `..` resolve lexically, and trailing
+  # dots and spaces are trimmed from names. A relative path resolves against
+  # the current directory first, as [`fs.absolute`](fs.absolute) resolves it.
+  # A path that is already verbatim is returned
+  # unchanged. The filesystem is never consulted.
+  #
+  # ```
+  # let path = Path "C:/work/../file.txt"
+  # echo $path.verbatim()   # \\?\C:\file.txt
+  #
+  # let share = Path r"\\server\share\dir"
+  # echo $share.verbatim()  # \\?\UNC\server\share\dir
+  # ```
+  #
+  # ## Errors
+  #
+  # Throws [`ValueError`](std.ValueError) for a device path (`\\.\COM1`), or
+  # for a relative path when the current directory isn't a Windows path.
+  pub def verbatim self -> Path
+    ...
+
   # UNC server name, or `nil` if the path does not
   # use a UNC prefix.
   #

@@ -265,6 +265,11 @@ pub class Stderr: Io
 
 # Changes the current strand's working directory.
 #
+# On Windows, changing to another drive records the directory being left in
+# that drive's environment variable (`=C:` when leaving `C:\work`), as `cmd`
+# does. A drive-relative path resolves against it, so `cd D:` returns to the
+# directory last used on drive D.
+#
 # ```
 # cd /tmp
 # ```
@@ -275,7 +280,8 @@ pub class Stderr: Io
 do
 
 # Runs a function with the working directory changed for the duration of the
-# call. The change is undone however the call exits.
+# call. The change is undone however the call exits, along with any drive
+# variable the change recorded on Windows.
 #
 # ```
 # cd /var/log do

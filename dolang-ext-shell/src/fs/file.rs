@@ -32,7 +32,9 @@ use crate::{
         fs_metadata::create_fs_metadata,
         metadata::create_metadata,
         open_opts::{OPEN_KEYS, OpenSpec, io_caps},
-        read_into_spare, stream, xattr,
+        read_into_spare,
+        resolve::{Resolution, resolve_local},
+        stream, xattr,
     },
     global::{FsGlobal, WindowsSecurityTag},
     io_mode::{Pinned, encode_value},
@@ -932,7 +934,7 @@ pub(crate) async fn open_spec<'v, 's>(
     path: vfs_path::Path<'_>,
     spec: &OpenSpec,
 ) -> Result<'v, 's, VfsFile> {
-    let path = super::prepend_cwd(strand, global, path)?;
+    let path = super::absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
     let mut opts = vfs.open_options();
@@ -947,7 +949,8 @@ pub(crate) async fn open_native<'v>(
     spec: &OpenSpec,
 ) -> io::Result<VfsFile> {
     let local = global.local.get(strand);
-    let path = local.cwd().join(path.as_str());
+    let path = resolve_local(local, path, Resolution::Absolute)
+        .map_err(dolang_vfs::error::Error::into_io_error)?;
     let vfs = local.vfs();
     let mut opts = vfs.open_options();
     spec.apply(&mut opts);
@@ -1770,8 +1773,7 @@ impl<'v, T: FileKind<'v>> Object<'v> for FileObject<T> {
             })
             .method("set_junction", async move |this, strand, args, _out| {
                 unpack!(strand, args => target);
-                let global = this.annex().global;
-                let target = super::junction_target(strand, global, &target)?;
+                let target = super::junction_target(strand, &target)?;
                 let borrow = this.borrow(strand)?;
                 let file = borrow.open_ref(strand)?;
                 file.set_junction(target.as_ref().map(|target| target.to_path()))

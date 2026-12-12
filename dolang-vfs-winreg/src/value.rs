@@ -36,10 +36,19 @@ mod raw {
 
     /// Splits a `REG_MULTI_SZ` byte buffer (a run of NUL-terminated UTF-16
     /// strings, itself terminated by an empty string) into its parts.
+    ///
+    /// Only the trailing terminators are dropped, and either may be missing.
+    /// Empty strings elsewhere are kept: Windows stores them, e.g. in
+    /// `PendingFileRenameOperations`. A list of one empty string can't be
+    /// told apart from an empty list.
     fn split_multi_sz(units: &[u16]) -> Vec<String> {
+        let units = units.strip_suffix(&[0]).unwrap_or(units);
+        let units = units.strip_suffix(&[0]).unwrap_or(units);
+        if units.is_empty() {
+            return Vec::new();
+        }
         units
             .split(|unit| *unit == 0)
-            .filter(|part| !part.is_empty())
             .map(|part| OsString::from_wide(part).to_string_lossy().into_owned())
             .collect()
     }

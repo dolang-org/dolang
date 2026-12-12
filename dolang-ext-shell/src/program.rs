@@ -34,6 +34,7 @@ use crate::{
         file,
         open_opts::OpenSpec,
         path::{cast_path, create_path, path_from_value},
+        resolve::{Resolution, resolve_relative},
     },
     global::{FsTag, ProcGlobal, ProcTag, ShellTag, Tag},
     io_mode::{IoMode, encode_value, read_value},
@@ -54,14 +55,12 @@ fn program_name_from_value<'v, 's>(
     value: &Value<'v>,
 ) -> Result<'v, 's, String> {
     if let Some(path) = cast_path(strand, value) {
-        let path = if path.is_absolute() {
-            path
-        } else {
-            global.local.get(strand).cwd().join(path)
-        };
+        let path = resolve_relative(strand, global.local, path.to_path())?;
         Ok(path.as_str().to_owned())
-    } else if let Some(name) = value.as_str(strand) {
-        Ok(name.to_string())
+    } else if value.as_str(strand).is_some() {
+        // A name is looked up on `PATH`, so only a drive-relative one resolves.
+        let path = path_from_value(strand, value, Resolution::Drive)?;
+        Ok(path.as_str().to_owned())
     } else {
         Err(Error::type_error(
             strand,
@@ -195,7 +194,7 @@ async fn resolve_io_file<'v, 's>(
     mode: &str,
     out: &mut Slot<'v, '_>,
 ) -> Result<'v, 's, bool> {
-    let Ok(path) = path_from_value(strand, arg) else {
+    let Ok(path) = path_from_value(strand, arg, Resolution::Lexical) else {
         return Ok(false);
     };
 

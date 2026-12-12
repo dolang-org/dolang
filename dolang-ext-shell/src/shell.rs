@@ -1,8 +1,10 @@
 use dolang::runtime::with_instance;
 use std::{
+    borrow::Cow,
     fmt::{self, Debug, Display},
     path::PathBuf,
     process::Command,
+    rc::Rc,
 };
 
 use dolang::runtime::redirect;
@@ -28,13 +30,16 @@ use crate::{
     diagnostic,
     env::Env as EnvObject,
     error::{ErrorExt, ResultExt as _},
-    fs::path::{cast_path, create_path, path_from_value},
+    fs::{
+        path::{cast_path, create_path, path_from_value},
+        resolve::{Resolution, drive_letter, drive_variable},
+    },
     global::{FsTag, Global, ProgramSource, ShellGlobal, ShellTag, Tag},
     io_mode::{
         IoMode, encode_value, line_ending, read_chunk_value, read_raw, read_value,
         strip_line_ending, write_pieces,
     },
-    local::ProgramOverride,
+    local::{Local, ProgramOverride},
     shell_args::Args as ShellArgs,
 };
 
@@ -589,6 +594,35 @@ impl<'v> Object<'v> for Capture {
 }
 
 // `dolang_private_bundle::shell_prelude` repeats this for the build scripts.
+/// Records the current directory in its drive's `=X:` variable when `cd` to
+/// `new` leaves that drive, as `cmd` does, and returns the variable with its
+/// previous value for a scoped `cd` to put back.
+fn record_drive_cwd(local: &Local, new: vfs_path::Path<'_>) -> Option<(String, Option<String>)> {
+    if local.target().os().path_kind() != vfs_path::Kind::Windows {
+        return None;
+    }
+    let old = local.cwd().clone();
+    let disk = drive_letter(old.to_path())?;
+    if drive_letter(new).is_some_and(|new| new.eq_ignore_ascii_case(&disk)) {
+        return None;
+    }
+    let key = drive_variable(disk);
+    let current = local.env();
+    let previous = current.get(&key).map(Cow::into_owned);
+    let mut env = (*current).clone();
+    env.insert(key.clone(), Some(old.as_str().to_owned()));
+    local.replace_env(Rc::new(env));
+    Some((key, previous))
+}
+
+/// Puts back a drive variable [`record_drive_cwd`] set, leaving every other
+/// change to the environment in place.
+fn restore_drive_cwd(local: &Local, (key, previous): (String, Option<String>)) {
+    let mut env = (*local.env()).clone();
+    env.insert(key, previous);
+    local.replace_env(Rc::new(env));
+}
+
 pub(crate) fn configure_compiler<'a>(config: &mut Config<'a>) {
     config
         .prelude()
@@ -656,7 +690,7 @@ pub(crate) fn configure_vm<'v>(
         )
         .function("exec", async move |strand, args, _| {
             unpack!(strand, args => program, *args);
-            let program = path_from_value(strand, &program)?;
+            let program = path_from_value(strand, &program, Resolution::Drive)?;
 
             let (vfs, path, cwd, env) = {
                 let local = global.local.get(strand);
@@ -843,14 +877,18 @@ pub(crate) fn configure_vm<'v>(
                 Some(Arg::Key(key, _)) => return Err(Error::unexpected_key(strand, key)),
             };
             unpack!(strand, args =>);
-            let dir = path_from_value(strand, &dir)?;
+            let dir = path_from_value(strand, &dir, Resolution::Drive)?;
             let local = global.local.get(strand);
             let path = local.cwd().join(dir.as_str());
+            let recorded = record_drive_cwd(local, path.to_path());
             if let Some(func) = func {
                 let old = local.replace_cwd(path);
                 let res = call!(strand, func, out);
                 let local = global.local.get(strand);
                 let _ = local.replace_cwd(old);
+                if let Some(recorded) = recorded {
+                    restore_drive_cwd(local, recorded);
+                }
                 res
             } else {
                 let _ = local.replace_cwd(path);
