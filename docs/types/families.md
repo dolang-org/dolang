@@ -179,13 +179,18 @@ each would go on without end, and every case is an error.
 ## Family Applications
 
 Fitting a case is the only way to produce a family application. The checker
-never replaces an application with its cases, so a value typed with one can be
-passed on but not taken apart:
+never chooses a case for a value typed with one, whatever the family is applied
+to:
 
 - `FieldSchema[A]` fits `FieldSchema[B]` according to the family's
   [variance](./checking.md#generic-variance), which the checker infers from how
   each case's result uses its binders.
-- An item read from a `Field[T]` has no type the checker can determine, since
-  that depends on the case. The implementation of a function such as `read`
-  examines its arguments dynamically and [casts](./annotations.md#casts) what
-  it finds.
+- An item read from a `Field[T]`, by index or by iteration, may be any case's:
+  `field[:kind:]` is `:FLAG: | :OPT: | :ARG:`. A case without the item adds
+  nothing. A case's binder reads as `Value` in a result and `Never` in a
+  parameter, so `field[:parse:]` is `(Str) -> Value`. The implementation of a
+  function such as `read` tests what it reads and
+  [casts](./annotations.md#casts) where the type depends on the case.
+- An item has no type the checker can determine if the family
+  [includes itself](./families.md#inductive-families), or if a
+  case's item is invariant in one of its binders, as `Array[P]` is.

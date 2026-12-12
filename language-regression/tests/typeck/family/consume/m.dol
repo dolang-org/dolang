@@ -59,31 +59,6 @@ pub def index[I, R] *fs@Chain[I, R] -> Value
   #    = note: nothing determines a type here
   #    = help: the checker can't follow a value typed by the schema family `m.Chain` here; cast the value with `!@`
 
-pub def key[T] s@BaseDict[Setting[T]] -> Value
-  s[:kind:]
-  # error: the checker can't verify this
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |   s[:kind:]
-  #    |   -^^^^^^^^
-  #    |   |
-  #    |   typed by the schema family `m.Setting`
-  #    |
-  #    = note: nothing determines a type here
-  #    = help: the checker can't follow a value typed by the schema family `m.Setting` here; cast the value with `!@`
-
-pub def entries[T] s@BaseDict[Setting[T]]
-  for k v = s
-    # error: the checker can't verify this
-    #   --> m.dol:LL:LL
-    #    |
-    # LL |   for k v = s
-    #    |             ^
-    #    |
-    #    = note: it doesn't handle a projection in a union receiver
-    #    = help: the checker can't follow a value typed by the schema family `m.Setting` here; cast the value with `!@`
-    let _ = [k, v]
-
 # A mapped schema
 pub def mapped[*K @ Sym, *T] **specs@{...(K): BaseDict[Setting[T]]}
   for name spec = specs

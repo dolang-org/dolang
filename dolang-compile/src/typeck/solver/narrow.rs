@@ -459,12 +459,24 @@ impl Solver<'_> {
         }))
     }
 
-    /// An argument every instance's own is below or above, as the binder varies,
-    /// written without `Unknown`: a covariant binder's bound, or without one `Value`
-    /// or the open schema, and a contravariant type binder's bottom. A bound that
-    /// needs the other arguments isn't one, and there's no bottom schema.
+    /// An argument every instance's own is below or above, as the binder varies
+    /// (see [`Self::sound_item`])
     fn sound_argument(&self, binder: &Binder, binders: &[Binder]) -> Option<TypeId> {
-        match (binder.variance, binder.kind) {
+        self.sound_item(binder.variance, binder, binders)
+    }
+
+    /// What every type or schema standing for `binder` is below or above, where
+    /// it's used with `variance`, written without `Unknown`: a covariant use's
+    /// is the binder's bound, or without one `Value` or the open schema, and a
+    /// contravariant type's is the bottom. A bound that needs the other binders
+    /// of its group isn't one, and there's no bottom schema.
+    pub(super) fn sound_item(
+        &self,
+        variance: Variance,
+        binder: &Binder,
+        binders: &[Binder],
+    ) -> Option<TypeId> {
+        match (variance, binder.kind) {
             (Variance::Covariant, _) => {
                 let unknowns: Vec<_> = binders
                     .iter()

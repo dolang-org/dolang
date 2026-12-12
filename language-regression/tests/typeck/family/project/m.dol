@@ -1,0 +1,94 @@
+# Indexing or iterating a value typed by a schema family reads whichever case
+# it is: the join of what each case's schema gives, with the case's binders
+# erased
+
+@check strict
+
+pub @match Setting[T]
+  kind: :FLAG: => Setting[Bool]
+  | @[P]
+    kind: :VAR:
+    parse: (Str -> P)
+    show: (P -> Str)
+  => Setting[P]
+
+# Every case has the item
+pub def kind[T] s@BaseDict[Setting[T]] -> (:FLAG: | :VAR:)
+  s[:kind:]
+
+# A case without the item is left out, and a binder a result uses is `Value`
+pub def parse[T] s@BaseDict[Setting[T]] -> (Str -> Value)
+  s[:parse:]
+
+# A binder a parameter uses is `Never`
+pub def show[T] s@BaseDict[Setting[T]] -> (Never -> Str)
+  s[:show:]
+
+# What the family is applied to doesn't choose a case
+pub def applied s@BaseDict[Setting[Bool]] -> Int
+  s[:kind:]
+# error: `:FLAG: | :VAR:` does not fit the declared result `std.Int`
+#   --> m.dol:LL:LL
+#    |
+# LL |   s[:kind:]
+#    |   ^^^^^^^^^
+
+# A key no case has
+pub def absent[T] s@BaseDict[Setting[T]] -> Value
+  s[:nope:]
+# error: expected `std.IndexKeys[...m.Setting[T]]`, found `:nope:`
+#   --> m.dol:LL:LL
+#    |
+# LL |   s[:nope:]
+#    |     ^^^^^^
+
+pub def entries[T] s@BaseDict[Setting[T]] -> Int
+  for k v = s
+    let _ @ Int = k
+    # error: `:kind: | :parse: | :show:` does not fit the annotation `std.Int`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |     let _ @ Int = k
+    #    |                   ^
+    let _ @ Int = v
+    # error: `((Never) -> std.Str) | ((std.Str) -> Value) | :FLAG: | :VAR:` does not fit the annotation `std.Int`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |     let _ @ Int = v
+    #    |                   ^
+  0
+
+pub @match Pair[T]
+  Int Str => Pair[Int]
+  @[P] P Bool => Pair[P]
+
+pub def position[T] p@Tuple[...Pair[T]] -> Int
+  let _ @ Int = p[0]
+  # error: `Value` does not fit the annotation `std.Int`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ Int = p[0]
+  #    |                 ^^^^
+  p[1]
+# error: `std.Bool | std.Str` does not fit the declared result `std.Int`
+#   --> m.dol:LL:LL
+#    |
+# LL |   p[1]
+#    |   ^^^^
+
+# An item that uses a binder both ways has nothing to stand for it
+pub @match Cell[T]
+  @[P] held: Array[P] => Cell[P]
+
+pub def invariant[T] c@BaseDict[Cell[T]] -> Value
+  c[:held:]
+# error: the checker can't verify this
+#   --> m.dol:LL:LL
+#    |
+# LL |   c[:held:]
+#    |   -^^^^^^^^
+#    |   |
+#    |   typed by the schema family `m.Cell`
+#    |
+#    = note: nothing determines a type here
+#    = help: the checker can't follow a value typed by the schema family `m.Cell` here; cast the value with `!@`

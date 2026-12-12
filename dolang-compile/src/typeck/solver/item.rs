@@ -438,6 +438,26 @@ impl Solver<'_> {
         key: TypeId,
         variance: Variance,
     ) -> Result<Vec<TypeId>, Issue> {
+        // A read of a schema family reads whichever case it is. A case the key
+        // selects nothing of is left out, as an optional item that's absent
+        // is, unless every case is.
+        if let Some(cases) = self.family_cases(schema, variance) {
+            let mut values = Vec::new();
+            let mut refused = None;
+            for case in cases {
+                match self.selected(case, key, variance) {
+                    Ok(selected) => values.extend(selected),
+                    Err(issue @ Issue::Contradiction(_)) => {
+                        refused.get_or_insert(issue);
+                    }
+                    Err(issue) => return Err(issue),
+                }
+            }
+            return match refused {
+                Some(issue) if values.is_empty() => Err(issue),
+                _ => Ok(values),
+            };
+        }
         self.selected_items(schema, key, variance)?
             .into_iter()
             .map(|selected| match selected {
