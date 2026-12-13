@@ -660,9 +660,28 @@ impl Printer<'_, '_> {
                 ret,
                 ..
             } => {
-                out.write_char('(')?;
-                self.params(params, input.as_deref(), output.as_deref(), out)?;
-                out.write_str(") -> ")?;
+                // A lone parameter needs no list, unless the type would need
+                // parentheses that read just as the list's do
+                match (&params[..], input, output) {
+                    ([TypeParam::Pos { quant: None, ty }], None, None)
+                        if !matches!(
+                            ty,
+                            TypeExpr::Tuple { .. }
+                                | TypeExpr::Pack { .. }
+                                | TypeExpr::Union { .. }
+                                | TypeExpr::Func { .. }
+                                | TypeExpr::Quantified { .. }
+                        ) =>
+                    {
+                        self.ty(ty, out)?;
+                    }
+                    _ => {
+                        out.write_char('(')?;
+                        self.params(params, input.as_deref(), output.as_deref(), out)?;
+                        out.write_char(')')?;
+                    }
+                }
+                out.write_str(" -> ")?;
                 self.ty(ret, out)
             }
             TypeExpr::Quantified { decl, func, .. } => {

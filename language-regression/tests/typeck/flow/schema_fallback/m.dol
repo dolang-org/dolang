@@ -39,7 +39,7 @@ do
   let _l = p.items.len
   #   ^~: flow std.Int
   let _ = p.missing
-  # error: `lib.Named[{format: std.Str, count: std.Int, ?port: std.Int, cb: (std.Int) -> std.Str, items: std.Array[std.Int]}]` has no member `missing`
+  # error: `lib.Named[{format: std.Str, count: std.Int, ?port: std.Int, cb: std.Int -> std.Str, items: std.Array[std.Int]}]` has no member `missing`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = p.missing
@@ -63,7 +63,7 @@ do
   #    |
   #    = note: `(get)`: expected `:format:`, found `:missing:`
   let _ = p.missing 1
-# error: `lib.Named[{format: std.Str, count: std.Int, ?port: std.Int, cb: (std.Int) -> std.Str, items: std.Array[std.Int]}]` has no member `missing`
+# error: `lib.Named[{format: std.Str, count: std.Int, ?port: std.Int, cb: std.Int -> std.Str, items: std.Array[std.Int]}]` has no member `missing`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = p.missing 1
@@ -93,7 +93,7 @@ do
   q.items = [1]
   p.cb = do |z| "$z"
   p.cb = do |z| z
-  # error: expected `(std.Int) -> std.Str`, found `(std.Int) -> std.Int`
+  # error: expected `std.Int -> std.Str`, found `std.Int -> std.Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   p.cb = do |z| z
@@ -102,7 +102,7 @@ do
   #    = note: `std.Int` does not fit `std.Str`
   q.cb = do |z| "$z"
   q.cb = do |z| z
-  # error: expected `(std.Int) -> std.Str`, found `(std.Int) -> std.Int`
+  # error: expected `std.Int -> std.Str`, found `std.Int -> std.Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   q.cb = do |z| z
@@ -110,7 +110,7 @@ do
   #    |
   #    = note: `std.Int` does not fit `std.Str`
   p.missing = 1
-  # error: `lib.Named[{format: std.Str, count: std.Int, cb: (std.Int) -> std.Str, items: std.Array[std.Int | std.Str]}]` has no member `missing`
+  # error: `lib.Named[{format: std.Str, count: std.Int, cb: std.Int -> std.Str, items: std.Array[std.Int | std.Str]}]` has no member `missing`
   #   --> m.dol:LL:LL
   #    |
   # LL |   p.missing = 1
@@ -118,7 +118,7 @@ do
   #    |
   #    = note: `(set)`: expected `:cb: | :count: | :format: | :items:`, found `:missing:`
   q.missing = 1
-# error: `lib.Plain[{count: std.Int, cb: (std.Int) -> std.Str, items: std.Array[std.Int | std.Str]}]` has no member `missing`
+# error: `lib.Plain[{count: std.Int, cb: std.Int -> std.Str, items: std.Array[std.Int | std.Str]}]` has no member `missing`
 #   --> m.dol:LL:LL
 #    |
 # LL |   q.missing = 1

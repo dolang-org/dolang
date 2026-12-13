@@ -67,7 +67,7 @@ pub def field_writer h @ Holder
 
 pub def field_result h @ Holder
   h.cb = do |z| z
-# error: expected `(std.Int) -> nil`, found `(std.Int) -> std.Int`
+# error: expected `std.Int -> nil`, found `std.Int -> std.Int`
 #   --> m.dol:LL:LL
 #    |
 # LL |   h.cb = do |z| z

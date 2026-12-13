@@ -51,7 +51,7 @@ pub def entries[T] s@BaseDict[Setting[T]] -> Int
     # LL |     let _ @ Int = k
     #    |                   ^
     let _ @ Int = v
-    # error: `((Never) -> std.Str) | ((std.Str) -> Value) | :FLAG: | :VAR:` does not fit the annotation `std.Int`
+    # error: `(Never -> std.Str) | (std.Str -> Value) | :FLAG: | :VAR:` does not fit the annotation `std.Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |     let _ @ Int = v

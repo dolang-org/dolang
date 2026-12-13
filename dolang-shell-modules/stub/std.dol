@@ -867,12 +867,12 @@ pub class Iterable[T]: @BaseIterable[T]
 
   # Tests whether every item is truthy, or satisfies `pred`. An empty iterable
   # passes.
-  pub def all self@BaseIterable[T] pred@((T) -> Value) = ... -> Bool
+  pub def all self@BaseIterable[T] pred@(T -> Value) = ... -> Bool
     ...
 
   # Tests whether any item is truthy, or satisfies `pred`. An empty iterable
   # fails.
-  pub def any self@BaseIterable[T] pred@((T) -> Value) = ... -> Bool
+  pub def any self@BaseIterable[T] pred@(T -> Value) = ... -> Bool
     ...
 
   # Returns an iterator of arrays of `n` items each, in order. The last array is
@@ -963,7 +963,7 @@ pub class Iterable[T]: @BaseIterable[T]
   # no `default` or `else`.
   pub def find[D = T]
     self @ BaseIterable[T]
-    pred @ ((T) -> Value)
+    pred @ (T -> Value)
     :default @ D = ...
     :else @ (() -> D) = ...
   do -> (T | D)
@@ -1017,7 +1017,7 @@ pub class Iterable[T]: @BaseIterable[T]
   # let groups = ["a", "bb", "c"].group_by(do |s| s.len)
   # assert_eq $groups {1: ["a", "c"], 2: ["bb"]}
   # ```
-  pub def group_by[U, K] self@BaseIterable[U] key@((U) -> K) -> Dict[K, Array[U]]
+  pub def group_by[U, K] self@BaseIterable[U] key@(U -> K) -> Dict[K, Array[U]]
     ...
 
   @def kv[K, V] self @ BaseIterable[Unpack[{K, V}]] -> Spread[K, V]
@@ -1057,7 +1057,7 @@ pub class Iterable[T]: @BaseIterable[T]
   pub def max[D = T]
     self @ BaseIterable[T]
     :default @ D = ...
-    :key @ ((T) -> Value) = ...
+    :key @ (T -> Value) = ...
   do -> (T | D)
     ...
 
@@ -1070,7 +1070,7 @@ pub class Iterable[T]: @BaseIterable[T]
   pub def min[D = T]
     self @ BaseIterable[T]
     :default @ D = ...
-    :key @ ((T) -> Value) = ...
+    :key @ (T -> Value) = ...
   do -> (T | D)
     ...
 
@@ -1624,7 +1624,7 @@ pub class Array[T]: BaseArray[T] Sinkable[T] @MutSeq[T]
   # ```
   pub def sort
     self
-    :key @ ((T) -> Value) = ...
+    :key @ (T -> Value) = ...
     :reverse @ Bool = ...
   do
     ...
@@ -4108,12 +4108,12 @@ pub class IterStop: Error
 pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   # Consumes the iterator and tests whether every value is truthy, or satisfies
   # `pred`, as [`Iterable.all`](std.Iterable.all) does.
-  pub def all self@BaseIter[T] pred@((T) -> Value) = ... -> Bool
+  pub def all self@BaseIter[T] pred@(T -> Value) = ... -> Bool
     ...
 
   # Consumes the iterator and tests whether any value is truthy, or satisfies
   # `pred`, as [`Iterable.any`](std.Iterable.any) does.
-  pub def any self@BaseIter[T] pred@((T) -> Value) = ... -> Bool
+  pub def any self@BaseIter[T] pred@(T -> Value) = ... -> Bool
     ...
 
   # Returns an iterator of arrays of `n` values each, as
@@ -4188,7 +4188,7 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   # and returns it, as [`Iterable.find`](std.Iterable.find) does.
   pub def find[D = T]
     self @ BaseIter[T]
-    pred @ ((T) -> Value)
+    pred @ (T -> Value)
     :default @ D = ...
     :else @ (() -> D) = ...
   do -> (T | D)
@@ -4216,7 +4216,7 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
 
   # Consumes the iterator and collects its values into a dict of arrays, as
   # [`Iterable.group_by`](std.Iterable.group_by) does.
-  pub def group_by[U, K] self@BaseIter[U] key@((U) -> K) -> Dict[K, Array[U]]
+  pub def group_by[U, K] self@BaseIter[U] key@(U -> K) -> Dict[K, Array[U]]
     ...
 
   @def kv[K, V] self @ BaseIter[Unpack[{K, V}]] -> Spread[K, V]
@@ -4265,7 +4265,7 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   pub def max[D = T]
     self @ BaseIter[T]
     :default @ D = ...
-    :key @ ((T) -> Value) = ...
+    :key @ (T -> Value) = ...
   do -> (T | D)
     ...
 
@@ -4274,7 +4274,7 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   pub def min[D = T]
     self @ BaseIter[T]
     :default @ D = ...
-    :key @ ((T) -> Value) = ...
+    :key @ (T -> Value) = ...
   do -> (T | D)
     ...
 

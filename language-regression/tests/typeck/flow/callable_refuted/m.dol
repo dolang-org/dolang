@@ -22,7 +22,7 @@ def map_each[T, U] xs @ Array[T] f @ (T -> U) -> Array[U]
 
 pub def refuted plain @ Plain a @ Adder
   apply $plain
-  # error: expected `(std.Int) -> std.Str`, found `m.Plain`
+  # error: expected `std.Int -> std.Str`, found `m.Plain`
   #   --> m.dol:LL:LL
   #    |
   # LL |   apply $plain
@@ -37,13 +37,13 @@ pub def refuted plain @ Plain a @ Adder
   #    = note: `std.Int` doesn't accept `"s"`
   #    = note: in `{std.Int}`
   apply "s"
-  # error: expected `(std.Int) -> std.Str`, found `"s"`
+  # error: expected `std.Int -> std.Str`, found `"s"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   apply "s"
   #    |         ^^^
   apply nil
-# error: expected `(std.Int) -> std.Str`, found `nil`
+# error: expected `std.Int -> std.Str`, found `nil`
 #   --> m.dol:LL:LL
 #    |
 # LL |   apply nil

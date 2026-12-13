@@ -136,9 +136,9 @@ pub def empty xs@Array[Int]
   # LL | |       - $inc
   #    | |____________^
   #    |
-  #    = note: `{*(std.Int) -> std.Int}` fits no case of `m.Chain`
-  #    = note: case 1: `{*(std.Int) -> std.Int}` may be missing positional `(#0.0) -> #0.1`
-  #    = note: case 2: `{*(std.Int) -> std.Int}` may be missing positional `(#0.0) -> #0.2`
+  #    = note: `{*std.Int -> std.Int}` fits no case of `m.Chain`
+  #    = note: case 1: `{*std.Int -> std.Int}` may be missing positional `#0.0 -> #0.1`
+  #    = note: case 2: `{*std.Int -> std.Int}` may be missing positional `#0.0 -> #0.2`
   nil
 
 # A family whose binders are all passed on has no state to join

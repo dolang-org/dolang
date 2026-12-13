@@ -35,13 +35,13 @@ pub def cast[I, R] v@I *fs@Chain[I, R] -> Value
 # An index reads an item, whatever the index
 pub def index[I, R] i@Int *fs@Chain[I, R]
   let _ @ Int = fs[0]
-  # error: `(Never) -> Value` does not fit the annotation `std.Int`
+  # error: `Never -> Value` does not fit the annotation `std.Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ @ Int = fs[0]
   #    |                 ^^^^^
   let _ @ Int = fs[i]
-  # error: `(Never) -> Value` does not fit the annotation `std.Int`
+  # error: `Never -> Value` does not fit the annotation `std.Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ @ Int = fs[i]
@@ -52,14 +52,14 @@ pub def unpack[I, R] *fs@Chain[I, R]
   let first ...rest = fs
   else return
   let _ @ Int = first
-  # error: `(Never) -> Value` does not fit the annotation `std.Int`
+  # error: `Never -> Value` does not fit the annotation `std.Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ @ Int = first
   #    |                 ^^^^^
   let _ @ Iterable[(Never, <Never, >Never) -> Value] = rest
   let _ @ Int = rest
-  # error: `std.SeqRest[(Never) -> Value]` does not fit the annotation `std.Int`
+  # error: `std.SeqRest[Never -> Value]` does not fit the annotation `std.Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ @ Int = rest
@@ -82,7 +82,7 @@ pub def arm[I, R] *fs@Chain[I, R] -> Int
   match fs
     Tuple(first ...)
       let _ @ Int = first
-      # error: `(Never) -> Value` does not fit the annotation `std.Int`
+      # error: `Never -> Value` does not fit the annotation `std.Int`
       #   --> m.dol:LL:LL
       #    |
       # LL |       let _ @ Int = first
@@ -94,7 +94,7 @@ pub def arm[I, R] *fs@Chain[I, R] -> Int
 pub def whole[I, R] *fs@Chain[I, R]
   let ...all = fs
   let _ @ Int = all
-  # error: `std.SeqRest[(Never) -> Value]` does not fit the annotation `std.Int`
+  # error: `std.SeqRest[Never -> Value]` does not fit the annotation `std.Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ @ Int = all
@@ -144,13 +144,13 @@ pub def around[I, R] *fs@Chain[I, R]
   # LL |   let _ @ Str = a
   #    |                 ^
   let _ @ Str = b
-  # error: `(Never) -> Value` does not fit the annotation `std.Str`
+  # error: `Never -> Value` does not fit the annotation `std.Str`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ @ Str = b
   #    |                 ^
   let _ @ Str = c
-  # error: `std.SeqRest[(Never) -> Value]` does not fit the annotation `std.Str`
+  # error: `std.SeqRest[Never -> Value]` does not fit the annotation `std.Str`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ @ Str = c

@@ -108,7 +108,7 @@ pub def chosen p @ Picker x u @ (Int | Str)
   # A block's result doesn't choose, but is checked against what's chosen
   let _ = p.each 1 do |v| v
   #   ^: flow std.Str
-# error: expected `(std.Int) -> std.Str`, found `(std.Int) -> std.Int`
+# error: expected `std.Int -> std.Str`, found `std.Int -> std.Int`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = p.each 1 do |v| v
@@ -170,7 +170,7 @@ pub def functions()
   let _ = apply $twice
   #   ^: flow std.Int
   negate $twice
-  # error: expected `(std.Bool) -> std.Bool`, found `m.twice`
+  # error: expected `std.Bool -> std.Bool`, found `m.twice`
   #   --> m.dol:LL:LL
   #    |
   # LL |   negate $twice
@@ -182,8 +182,8 @@ pub def functions()
   # LL |   twice 1.5
   #    |   ^^^^^^^^^
   #    |
-  #    = note: `(std.Int) -> std.Int`: expected `std.Int`, found `std.Float`
-  #    = note: `(std.Str) -> std.Str`: expected `std.Str`, found `std.Float`
+  #    = note: `std.Int -> std.Int`: expected `std.Int`, found `std.Float`
+  #    = note: `std.Str -> std.Str`: expected `std.Str`, found `std.Float`
 
   # Overloads that both take a call make it ambiguous
   let _ = vague 1
@@ -194,7 +194,7 @@ pub def functions()
 # LL |   let _ = vague 1
 #    |           ^^^^^^^
 #    |
-#    = note: `(std.Int) -> std.Int` accepts them
+#    = note: `std.Int -> std.Int` accepts them
 #    = note: `(std.Int | std.Str) -> std.Str` accepts them
 
 # A call of a union of overloaded functions is a call of each
@@ -230,8 +230,8 @@ pub def constructed()
   # LL |   Shape true
   #    |   ^^^^^^^^^^
   #    |
-  #    = note: `(std.Int) -> m.Shape`: expected `std.Int`, found `true`
-  #    = note: `(std.Str) -> m.Shape`: expected `std.Str`, found `true`
+  #    = note: `std.Int -> m.Shape`: expected `std.Int`, found `true`
+  #    = note: `std.Str -> m.Shape`: expected `std.Str`, found `true`
   let _ = Maker "s"
   #   ^: flow std.Str
   Maker true
@@ -280,14 +280,14 @@ pub def same x
 
 pub def same_value()
   let _f @ ((Int) -> Int) = same
-  # error: several overloads of `m.same` take the parameters of `(std.Int) -> std.Int`
+  # error: several overloads of `m.same` take the parameters of `std.Int -> std.Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _f @ ((Int) -> Int) = same
   #    |                             ^^^^
   #    |
-  #    = note: `(std.Int) -> std.Int` takes them
-  #    = note: `(std.Int) -> std.Str` takes them
+  #    = note: `std.Int -> std.Int` takes them
+  #    = note: `std.Int -> std.Str` takes them
   #    = help: only its parameters choose an overload, never the result expected of it
 
 pub class Same: Func
@@ -307,22 +307,22 @@ pub class Same: Func
 
 pub def same_callable s @ Same
   let _int @ ((Int) -> Int) = s
-  # error: several overloads take the parameters of `(std.Int) -> std.Int`
+  # error: several overloads take the parameters of `std.Int -> std.Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _int @ ((Int) -> Int) = s
   #    |                               ^
   #    |
-  #    = note: `(std.Int) -> std.Int` takes them
-  #    = note: `(std.Int) -> std.Str` takes them
+  #    = note: `std.Int -> std.Int` takes them
+  #    = note: `std.Int -> std.Str` takes them
   #    = help: only its parameters choose an overload, never the result expected of it
   let _str @ ((Int) -> Str) = s
-  # error: several overloads take the parameters of `(std.Int) -> std.Str`
+  # error: several overloads take the parameters of `std.Int -> std.Str`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _str @ ((Int) -> Str) = s
   #    |                               ^
   #    |
-  #    = note: `(std.Int) -> std.Int` takes them
-  #    = note: `(std.Int) -> std.Str` takes them
+  #    = note: `std.Int -> std.Int` takes them
+  #    = note: `std.Int -> std.Str` takes them
   #    = help: only its parameters choose an overload, never the result expected of it

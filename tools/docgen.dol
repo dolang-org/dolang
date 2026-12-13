@@ -101,6 +101,10 @@ def type_text ty context
   else if (kind == "union")
     text = " | ".join([...ty["members"].map(do |member| type_text(member, BINDS_COMPACT))])
     binding = BINDS_UNION
+  else if let param = lone_param(ty)
+    # A lone parameter needs no list, but a union must still be grouped
+    text = "$(type_text(param, BINDS_COMPACT)) -> $(type_text(ty["ret"], BINDS_FUNC))"
+    binding = BINDS_FUNC
   else
     # The implicits are written among the items, but a list holds at most one
     # of each, so they are rendered after them
@@ -118,6 +122,22 @@ def type_text ty context
     "($text)"
   else
     text
+
+# The type of a function type tree's only parameter, if it can go without `()`:
+# one positional item and no input or output. A tuple's own parentheses would
+# read as the parameter list, so it keeps the list's.
+def lone_param ty
+  if (ty.get("input", default: nil) != nil || ty.get("output", default: nil) != nil)
+    return nil
+  let params = ty["params"]
+  if (params.len != 1)
+    return nil
+  let param = params[0]
+  if (param["kind"] != "pos" || param.get("quant", default: nil) != nil)
+    return nil
+  if (param["type"]["kind"] == "parens")
+    return nil
+  param["type"]
 
 # The parameters in the `()`, `{}` or `[]` of a function, schema or application
 # type tree.

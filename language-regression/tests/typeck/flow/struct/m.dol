@@ -24,7 +24,7 @@ pub def fields s @ Struct[host: Str, port: Int, cb: ((Int) -> Str), ...{?user: S
   # LL |   s.port = "x"
   #    |            ^^^
   let _ = s.missing
-  # error: `std.Struct[host: std.Str, port: std.Int, cb: (std.Int) -> std.Str, ?user: std.Str]` has no member `missing`
+  # error: `std.Struct[host: std.Str, port: std.Int, cb: std.Int -> std.Str, ?user: std.Str]` has no member `missing`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = s.missing
@@ -32,7 +32,7 @@ pub def fields s @ Struct[host: Str, port: Int, cb: ((Int) -> Str), ...{?user: S
   #    |
   #    = note: `(get)`: expected `:cb: | :host: | :port: | :user:`, found `:missing:`
   s.missing = 1
-# error: `std.Struct[host: std.Str, port: std.Int, cb: (std.Int) -> std.Str, ?user: std.Str]` has no member `missing`
+# error: `std.Struct[host: std.Str, port: std.Int, cb: std.Int -> std.Str, ?user: std.Str]` has no member `missing`
 #   --> m.dol:LL:LL
 #    |
 # LL |   s.missing = 1

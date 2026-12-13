@@ -219,14 +219,14 @@ pub def none()
   #    |           ^^^^^^^
   #    |
   #    = note: `{}` fits no case of `m.Chain`
-  #    = note: case 1: `{}` may be missing positional `(#0.0) -> #0.1`
-  #    = note: case 2: `{}` may be missing positional `(#0.0) -> #0.2`
+  #    = note: case 1: `{}` may be missing positional `#0.0 -> #0.1`
+  #    = note: case 2: `{}` may be missing positional `#0.0 -> #0.2`
   nil
 
 # A stage that doesn't take what the one before it gives
 pub def mismatched()
   let _ = chain 1 $show $inc
-  # error: `(std.Int) -> std.Int` does not fit this parameter
+  # error: `std.Int -> std.Int` does not fit this parameter
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = chain 1 $show $inc
@@ -245,7 +245,7 @@ pub def spread fs@Array[(Int) -> Int]
   # LL |   let _ = chain 1 ...fs
   #    |           ^^^^^^^^^^^^^
   #    |
-  #    = note: `{*(std.Int) -> std.Int}` fits no case of `m.Chain`
-  #    = note: case 1: `{*(std.Int) -> std.Int}` may be missing positional `(#0.0) -> #0.1`
-  #    = note: case 2: `{*(std.Int) -> std.Int}` may be missing positional `(#0.0) -> #0.2`
+  #    = note: `{*std.Int -> std.Int}` fits no case of `m.Chain`
+  #    = note: case 1: `{*std.Int -> std.Int}` may be missing positional `#0.0 -> #0.1`
+  #    = note: case 2: `{*std.Int -> std.Int}` may be missing positional `#0.0 -> #0.2`
   nil

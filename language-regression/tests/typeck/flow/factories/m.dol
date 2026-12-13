@@ -135,7 +135,7 @@ pub def relations()
   # Relations see the static `(call)` too
   let _f @ (Str -> Shape) = Shape
   let _g @ (Int -> Shape) = Shape
-# error: `std.Meta[m.Shape]` does not fit the annotation `(std.Int) -> m.Shape`
+# error: `std.Meta[m.Shape]` does not fit the annotation `std.Int -> m.Shape`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _g @ (Int -> Shape) = Shape

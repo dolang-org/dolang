@@ -657,7 +657,7 @@ are separate namespaces. An instance with no member of an ordinary name falls
 back to its class's `(get)` and `(set)` methods. A class object has type
 `Meta[C]`, `C`'s metatype, which reaches `Type[C]`: its members are `C`'s class
 members, its static members only on `C` itself, and then `Type[C]`'s instance
-members. `impl` is an ordinary function, `[T] (Meta[T]) -> Impl[T]`. `Meta` and
+members. `impl` is an ordinary function, `[T] Meta[T] -> Impl[T]`. `Meta` and
 `Impl` are intrinsics, and an application of either to a class interns as the
 internal `Type::Meta` or `Type::Impl` applied to the class's arguments,
 invariant in them; the solver's `head` does the same for an argument known only
@@ -1648,7 +1648,7 @@ specialized. A solver assuming the method runs `reach` from `U` to the method's
 class, walking a rigid through its bound. The class arguments it reaches with,
 reified over the method's rigids, replace the class's binders throughout the
 method's type, which is abstracted back to its group:
-`def int self @ Box[Int] -> T` in `class Box[T]` becomes `(Box[Int]) -> Int`.
+`def int self @ Box[Int] -> T` in `class Box[T]` becomes `Box[Int] -> Int`.
 `self` keeps `U` verbatim. The method stays lifted over every class binder; a
 replaced one is unused, which affects neither variance, computed long before,
 nor member lookup, which stays positional. Walks read only class supertypes and

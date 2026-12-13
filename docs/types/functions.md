@@ -62,12 +62,12 @@ over a channel it omits. That channel is the one each use gives it: the call
 the block is passed to, or the function type expected of it.
 
 ```
-def apply f @ (((Int) -> nil) -> nil) <Iter[Int] >Sink[Str]
+def apply f @ ((Int -> nil) -> nil) <Iter[Int] >Sink[Str]
   f (do |n| put $ str(n))
 
 def run <Iter[Int] >Sink[Str]
   # cb has the block's channels, which apply gives as its own
-  apply do |cb @ ((Int) -> nil)| cb 1
+  apply do |cb @ (Int -> nil)| cb 1
 ```
 
 Anywhere else, an omitted implicit parameter defaults to `Value`, which
@@ -119,7 +119,7 @@ call chooses its binders, as a call of a generic `def` does.
 ```
 def id[T] x @ T -> T
   x
-def both f @ (@[T] (T) -> T) -> (Int, Str)
+def both f @ (@[T] T -> T) -> (Int, Str)
   (f(1), f("a"))
 both $id
 ```
@@ -132,7 +132,7 @@ type argument, which includes the element of an array or the item of a tuple,
 `Pack` or dictionary, whether written there or through an alias:
 
 ```
-@let Id = (@[T] (T) -> T)
+@let Id = (@[T] T -> T)
 def apply f@Id x@Int -> Int
   f $x
 let fs @ Array[Id] = []    # error
@@ -248,7 +248,7 @@ signatures it's called with in the same way: each of the required method's
 overloads, or its signature if it has none, must be met by one of the method's
 own overloads, or its signature if it has none. A required signature that only
 several overloads meet together, such as `(Int | Str) -> (Int | Str)` by
-`(Int) -> Int` and `(Str) -> Str`, isn't met.
+`Int -> Int` and `Str -> Str`, isn't met.
 
 Overloads do not dispatch at runtime or have any runtime effect; every call
 runs the same implementation. The checker checks the implementation's body
@@ -275,7 +275,7 @@ checked. Only a type test narrows away a class (see
 an absent parameter's `nil` default with `type(x, std.Nil)`, not `x == nil`:
 
 ```
-@def twice -> ((Int) -> Int)
+@def twice -> (Int -> Int)
 @def twice x @ Int -> Int
 pub def twice x = nil
   if type(x, std.Nil)

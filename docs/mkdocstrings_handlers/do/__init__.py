@@ -534,6 +534,13 @@ def _render_type(
             _render_type(member, scope, _BINDS_COMPACT, plain, code=code) for member in ty["members"]
         )
         binding = _BINDS_UNION
+    elif kind == "func" and (lone := _lone_param(ty)):
+        # A lone parameter needs no list, but a union must still be grouped
+        param = _render_type(lone, scope, _BINDS_COMPACT, plain, code=code)
+        ret = _render_type(ty["ret"], scope, _BINDS_FUNC, plain, code=code)
+        arrow = "->" if plain else "-&gt;"
+        rendered = f"{param} {arrow} {ret}"
+        binding = _BINDS_FUNC
     elif kind == "func":
         params = _render_type_params(ty["params"], scope, plain, code=code)
         # The implicits are written among the items, but a list holds at most
@@ -557,6 +564,20 @@ def _render_type(
     else:
         return ""
     return f"({rendered})" if binding < context else rendered
+
+
+def _lone_param(ty: dict) -> dict | None:
+    """The type of a function type's only parameter, if it can go without `()`.
+
+    That takes one positional item and no input or output. A tuple's own
+    parentheses would read as the parameter list, so it keeps the list's.
+    """
+    if ty.get("input") or ty.get("output") or len(ty["params"]) != 1:
+        return None
+    param = ty["params"][0]
+    if param.get("kind") != "pos" or param.get("quant") or param["type"].get("kind") == "parens":
+        return None
+    return param["type"]
 
 
 def _render_type_params(

@@ -141,7 +141,7 @@ pub def methods p @ Point
   #    |           ^^^
   let m = p.moved
   let _ = m
-  #       ^: flow (std.Int) -> m.Point
+  #       ^: flow std.Int -> m.Point
   let o = Point.origin()
   let _ = o
   #       ^: flow m.Point
@@ -191,7 +191,7 @@ pub def generic_objects b @ Box[Int] items @ Array[Str] cls @ Type[Box[Int]]
   #       ^: flow m.Box[std.Str]
   let m = impl(Box).map
   let _ = m
-  #       ^: flow @[T1, T2] (m.Box[T1], (T1) -> T2) -> m.Box[T2]
+  #       ^: flow @[T1, T2] (m.Box[T1], T1 -> T2) -> m.Box[T2]
   let n = Box.make 1
   let _ = n
   #       ^: flow m.Box[std.Int]
@@ -506,7 +506,7 @@ pub def assigned
 do
   h.cb = do |z| "$z"
   h.cb = do |z| z
-  # error: expected `(std.Int) -> std.Str`, found `(std.Int) -> std.Int`
+  # error: expected `std.Int -> std.Str`, found `std.Int -> std.Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   h.cb = do |z| z
@@ -515,7 +515,7 @@ do
   #    = note: `std.Int` does not fit `std.Str`
   h.cb2 = do |z| "$z"
   h.cb2 = do |z| z
-  # error: expected `(std.Int) -> std.Str`, found `(std.Int) -> std.Int`
+  # error: expected `std.Int -> std.Str`, found `std.Int -> std.Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   h.cb2 = do |z| z
@@ -524,7 +524,7 @@ do
   #    = note: `std.Int` does not fit `std.Str`
   u.cb2 = do |z| "$z"
   u.cb2 = do |z| z
-  # error: expected `(std.Int) -> std.Str`, found `(std.Int) -> std.Int`
+  # error: expected `std.Int -> std.Str`, found `std.Int -> std.Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   u.cb2 = do |z| z
@@ -533,7 +533,7 @@ do
   #    = note: `std.Int` does not fit `std.Str`
   k.anything = do |z| "$z"
   k.anything = do |z| z
-  # error: expected `(std.Int) -> std.Str`, found `(std.Int) -> std.Int`
+  # error: expected `std.Int -> std.Str`, found `std.Int -> std.Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   k.anything = do |z| z
@@ -542,7 +542,7 @@ do
   #    = note: `std.Int` does not fit `std.Str`
   d["k"] = do |z| "$z"
   d["k"] = do |z| z
-  # error: expected `(std.Int) -> std.Str`, found `(std.Int) -> std.Int`
+  # error: expected `std.Int -> std.Str`, found `std.Int -> std.Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   d["k"] = do |z| z
@@ -551,7 +551,7 @@ do
   #    = note: `std.Int` does not fit `std.Str`
   a[0] = do |z| "$z"
   a[0] = do |z| z
-  # error: expected `(std.Int) -> std.Str`, found `(std.Int) -> std.Int`
+  # error: expected `std.Int -> std.Str`, found `std.Int -> std.Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   a[0] = do |z| z
@@ -642,19 +642,19 @@ pub def shadowed()
   #       ^: flow () -> std.Str
   let t = impl(Shadow).tag
   let _ = t
-  #       ^: flow (m.Shadow) -> std.Int
+  #       ^: flow m.Shadow -> std.Int
   let i = Inherits.tag
   let _ = i
   #       ^: flow () -> std.Str
   let i = impl(Inherits).tag
   let _ = i
-  #       ^: flow (m.Shadow) -> std.Int
+  #       ^: flow m.Shadow -> std.Int
   let r = Relabelled.label
   let _ = r
   #       ^: flow () -> std.Str
   let r = impl(Relabelled).label
   let _ = r
-  #       ^: flow (m.Labelled) -> std.Int
+  #       ^: flow m.Labelled -> std.Int
   let l = Shadow.level
   let _ = l
   #       ^: flow std.Str

@@ -54,7 +54,7 @@ pub def needs_b _d @ Dict[{a: Int, b: Int}] -> nil
 
 pub def reversed()
   takes $needs_b
-# error: expected `(std.Dict[{a: std.Int}]) -> nil`, found `(std.Dict[{a: std.Int, b: std.Int}]) -> nil`
+# error: expected `std.Dict[{a: std.Int}] -> nil`, found `std.Dict[{a: std.Int, b: std.Int}] -> nil`
 #   --> m.dol:LL:LL
 #    |
 # LL |   takes $needs_b

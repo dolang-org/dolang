@@ -118,7 +118,7 @@ pub def none()
   #    = note: `{kind: :BOGUS:}` fits no case of `m.SpecSchema`
   #    = note: case 1: `:BOGUS:` does not fit `:FLAG:`
   #    = note: cases 2, 3: `{kind: :BOGUS:}` may be missing `collect: true`; `:BOGUS:` does not fit `:OPT:`
-  #    = note: case 4: `{kind: :BOGUS:}` may be missing `parse: (std.Str) -> #0.1`; `:BOGUS:` does not fit `:OPT:`
+  #    = note: case 4: `{kind: :BOGUS:}` may be missing `parse: std.Str -> #0.1`; `:BOGUS:` does not fit `:OPT:`
   #    = note: case 5: `:BOGUS:` does not fit `:OPT:`
   let _ = r
   nil
@@ -180,7 +180,7 @@ pub def wrong_parse()
   # LL |   let r = inner {kind: :OPT:, parse: 3}
   #    |                 ^^^^^^^^^^^^^^^^^^^^^^^
   #    |
-  #    = note: `3` does not fit `(std.Str) -> Never`
+  #    = note: `3` does not fit `std.Str -> Never`
   let _ = r
   nil
 
@@ -196,7 +196,7 @@ pub def extra_key()
   #    = note: `{kind: :FLAG:, extra: 3}` fits no case of `m.SpecSchema`
   #    = note: case 1: `{kind: :FLAG:, ?default: std.Bool}` doesn't admit `extra: 3`
   #    = note: cases 2, 3: `{kind: :FLAG:, extra: 3}` may be missing `collect: true`; `:FLAG:` does not fit `:OPT:`
-  #    = note: case 4: `{kind: :FLAG:, extra: 3}` may be missing `parse: (std.Str) -> #0.1`; `:FLAG:` does not fit `:OPT:`
+  #    = note: case 4: `{kind: :FLAG:, extra: 3}` may be missing `parse: std.Str -> #0.1`; `:FLAG:` does not fit `:OPT:`
   #    = note: case 5: `{kind: :OPT:, ?collect: false, ?default: #0.1}` doesn't admit `extra: 3`; `:FLAG:` does not fit `:OPT:`
   let _ = x
   nil
@@ -227,7 +227,7 @@ pub def direct()
   #    = note: `{kind: :BOGUS:}` fits no case of `m.SpecSchema`
   #    = note: case 1: `:BOGUS:` does not fit `:FLAG:`
   #    = note: cases 2, 3: `{kind: :BOGUS:}` may be missing `collect: true`; `:BOGUS:` does not fit `:OPT:`
-  #    = note: case 4: `{kind: :BOGUS:}` may be missing `parse: (std.Str) -> #0.1`; `:BOGUS:` does not fit `:OPT:`
+  #    = note: case 4: `{kind: :BOGUS:}` may be missing `parse: std.Str -> #0.1`; `:BOGUS:` does not fit `:OPT:`
   #    = note: case 5: `:BOGUS:` does not fit `:OPT:`
   let _ = x
   nil

@@ -31,7 +31,7 @@ pub def body()
 # A quantified type keeps its own channels
 pub def quantified()
   let _ = do |_f @ (@[T] (T) -> T)| nil
-  #                ^~~~~~~~~~~~~~~: type @[T1] (T1) -> T1
+  #                ^~~~~~~~~~~~~~~: type @[T1] T1 -> T1
 
 # A def's return type doesn't take its channels, so a caller's aren't passed
 # to the function it returns

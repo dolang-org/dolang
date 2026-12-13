@@ -131,10 +131,14 @@ export function typeText(type: TypeJson, context: Binding = Binding.Compact): st
       text = type.members.map(member => typeText(member)).join(' | ');
       binding = Binding.Union;
       break;
-    case 'func':
-      text = `(${listText(type.params, type.input, type.output)}) -> ${typeText(type.ret, Binding.Func)}`;
+    case 'func': {
+      // A lone parameter needs no list, but a union must still be grouped
+      const lone = loneParam(type);
+      const params = lone ? typeText(lone) : `(${listText(type.params, type.input, type.output)})`;
+      text = `${params} -> ${typeText(type.ret, Binding.Func)}`;
       binding = Binding.Func;
       break;
+    }
     case 'quant':
       // The binders juxtapose with the signature, which binds as a function does
       text = `@[${type.binders.map(binderText).join(', ')}] ${typeText(type.func, Binding.Func)}`;
@@ -142,6 +146,16 @@ export function typeText(type: TypeJson, context: Binding = Binding.Compact): st
       break;
   }
   return binding < context ? `(${text})` : text;
+}
+
+// The type of a function type's only parameter, if it can go without `()`: one
+// positional item and no input or output. A tuple's own parentheses would read
+// as the parameter list, so it keeps the list's.
+function loneParam(type: { params: TypeParamJson[]; input?: TypeJson | null; output?: TypeJson | null }): TypeJson | undefined {
+  const [first, ...rest] = type.params;
+  if (type.input || type.output || first === undefined || rest.length !== 0) return undefined;
+  if (first.kind !== 'pos' || first.quant || !first.type || first.type.kind === 'parens') return undefined;
+  return first.type;
 }
 
 // A function type's parameters, with its implicits after them

@@ -76,7 +76,7 @@ def compose[I, R] *stages@Chain[I, R] -> (I -> R)
 
 # The first block's annotation gives the input type, and each block after it
 # takes its parameter's type from the one before: hover over `nums`, an
-# `Array[Int]`, and `bump`, a `(Str) -> Str`.
+# `Array[Int]`, and `bump`, a `Str -> Str`.
 let bump = compose
   do |version @ Str| version.split "."
   do |fields| [for f = fields => int f]

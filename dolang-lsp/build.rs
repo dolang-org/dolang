@@ -143,10 +143,6 @@ enum TypeJson {
     Parens {
         params: Vec<TypeParamJson>,
     },
-    /// The `[T]` form
-    Array {
-        elem: Box<TypeJson>,
-    },
     Union {
         members: Vec<TypeJson>,
     },
@@ -238,10 +234,6 @@ impl TypeJson {
                     Binding::Compact,
                 )
             }
-            TypeJson::Array { elem } => (
-                format!("[{}]", elem.render(Binding::Func)),
-                Binding::Compact,
-            ),
             TypeJson::Union { members } => (
                 members
                     .iter()
@@ -255,14 +247,20 @@ impl TypeJson {
                 input,
                 output,
                 ret,
-            } => (
-                format!(
-                    "({}) -> {}",
-                    render_list(params, input.as_deref(), output.as_deref()),
-                    ret.render(Binding::Func)
-                ),
-                Binding::Func,
-            ),
+            } => {
+                // A lone parameter needs no list, but a union must still be grouped
+                let params = match lone_param(params, input.as_deref(), output.as_deref()) {
+                    Some(param) => param.render(Binding::Compact),
+                    None => format!(
+                        "({})",
+                        render_list(params, input.as_deref(), output.as_deref())
+                    ),
+                };
+                (
+                    format!("{params} -> {}", ret.render(Binding::Func)),
+                    Binding::Func,
+                )
+            }
             // The binders juxtapose with the signature, which binds as a function does
             TypeJson::Quant { binders, func } => (
                 format!(
@@ -282,6 +280,26 @@ impl TypeJson {
         } else {
             text
         }
+    }
+}
+
+/// The type of a function type's only parameter, if it can go without `()`: one
+/// positional item and no input or output. A tuple's own parentheses would read
+/// as the parameter list, so it keeps the list's.
+fn lone_param<'a>(
+    params: &'a [TypeParamJson],
+    input: Option<&TypeJson>,
+    output: Option<&TypeJson>,
+) -> Option<&'a TypeJson> {
+    if input.is_some() || output.is_some() {
+        return None;
+    }
+    match params {
+        [param] if param.kind == "pos" && param.quant.is_none() => match &param.ty {
+            Some(TypeJson::Parens { .. }) => None,
+            ty => ty.as_ref(),
+        },
+        _ => None,
     }
 }
 

@@ -44,7 +44,7 @@ pub def family[*K @ Sym, *T] **specs @ {...(K): BaseDict[Setting[T]]}
 pub def taken[*K @ Sym, *T] **specs @ {...(K): (T -> Int)}
   for _ spec = specs
     let _wrong @ Int = spec
-    # error: `(Never) -> std.Int` does not fit the annotation `std.Int`
+    # error: `Never -> std.Int` does not fit the annotation `std.Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |     let _wrong @ Int = spec
@@ -54,7 +54,7 @@ pub def taken[*K @ Sym, *T] **specs @ {...(K): (T -> Int)}
 pub def taken_fits[*T] *fs @ {...(T -> Int)}
   let _fits = (fs @ Tuple[*((Never, <Never, >Never) -> Int)])
   let _unfit = (fs @ Tuple[*((Int, <Never, >Never) -> Int)])
-  # error: `std.Tuple[...(T) -> std.Int]` does not fit the cast's type `(*(std.Int, <Never, >Never) -> std.Int)`
+  # error: `std.Tuple[...T -> std.Int]` does not fit the cast's type `(*(std.Int, <Never, >Never) -> std.Int)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _unfit = (fs @ Tuple[*((Int, <Never, >Never) -> Int)])
