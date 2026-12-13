@@ -1127,6 +1127,74 @@ pub(crate) enum PreludeImport {
     },
 }
 
+impl PreludeImport {
+    /// The module it imports from
+    pub(crate) fn module(&self) -> &str {
+        match self {
+            PreludeImport::Items { module, .. }
+            | PreludeImport::ModuleAsIs { module, .. }
+            | PreludeImport::ModuleRenamed { module, .. } => module,
+        }
+    }
+
+    /// Whether the unit uses what it binds, in code or, once resolved, in a type.
+    /// `vars` are the root scope's, whose flags record the types naming a binding
+    /// that isn't type-only.
+    pub(crate) fn used(&self, vars: &[ast::Var]) -> bool {
+        let typed = |res: &Option<Res>| {
+            res.is_some_and(|res| {
+                res.depth == 0
+                    && vars
+                        .get(res.index)
+                        .is_some_and(|var| var.flags.contains(ast::VarFlags::TYPE_USED))
+            })
+        };
+        match self {
+            PreludeImport::Items { items, .. } => items.iter().any(|item| {
+                (!item.type_only && !item.unused) || item.type_used || typed(&item.res)
+            }),
+            PreludeImport::ModuleAsIs { unused, res, .. }
+            | PreludeImport::ModuleRenamed { unused, res, .. } => !unused || typed(res),
+        }
+    }
+}
+
+/// Collects the modules import statements name
+struct ImportsVisit<'a, 'f> {
+    file: &'a File<'f>,
+    /// Whether the walk is in an import statement
+    import: bool,
+    modules: Vec<&'a str>,
+}
+
+impl visit::Visit for ImportsVisit<'_, '_> {
+    type Break = Infallible;
+
+    fn node<T: AstNode + ?Sized>(&mut self, node: &T) -> ControlFlow<Self::Break> {
+        if matches!(node.kind(), NodeKind::Import) {
+            self.import = true;
+            let flow = node.accept(self);
+            self.import = false;
+            flow
+        } else {
+            node.accept(self)
+        }
+    }
+
+    fn token(
+        &mut self,
+        token: Token,
+        span: source::Span,
+        _node: Option<doc::Id>,
+    ) -> ControlFlow<Self::Break> {
+        // A type's path names modules too, but imports none
+        if self.import && matches!(token, Token::ModuleName) {
+            self.modules.push(self.file.str(span));
+        }
+        ControlFlow::Continue(())
+    }
+}
+
 /// Configured items in their shared resolution order.
 pub(crate) fn prelude_items(
     prelude: &[PreludeImport],
@@ -1663,6 +1731,34 @@ impl Unit<'_> {
         })
     }
 
+    /// The modules the unit imports, sorted and listed once each: those its import
+    /// statements name, wherever they are, and those of the prelude bindings it
+    /// uses, in code or in types.
+    ///
+    /// Requires [`Config::typecheck`] or [`Config::document`], whose type
+    /// resolution finds the prelude bindings types use; without them, or for a
+    /// unit that failed, there are none.
+    pub fn imports(&self) -> Option<Vec<&str>> {
+        if !self.resolved {
+            return None;
+        }
+        let mut visit = ImportsVisit {
+            file: &self.file,
+            import: false,
+            modules: Vec::new(),
+        };
+        let ControlFlow::Continue(()) = self.ast.accept(&mut visit);
+        let mut modules = visit.modules;
+        modules.extend(
+            (self.prelude.iter())
+                .filter(|import| import.used(&self.ast.0.body.vars))
+                .map(PreludeImport::module),
+        );
+        modules.sort_unstable();
+        modules.dedup();
+        Some(modules)
+    }
+
     /// Emit semantic tokens for the unit.
     ///
     /// The precise order of emitted tokens is not specified, but will be approximately in
@@ -1855,6 +1951,49 @@ mod tests {
 
     fn strict(source: &str) -> bool {
         Config::new().unit(Path::new("test.dol"), source).strict()
+    }
+
+    #[test]
+    fn imports() {
+        let source = "\
+import a.b c: d
+import e:
+  - f
+@import g
+def h()
+  import i
+  i.j
+let k @ L = M
+let n @ (N | o.P) = nil
+echo hi
+";
+        let mut config = Config::new();
+        config
+            .prelude()
+            .import_module("unused")
+            .import_items("used")
+            .item("echo")
+            .commit()
+            .import_items("typed")
+            .type_item("L")
+            .commit()
+            .import_items("valued")
+            .item("M")
+            .commit()
+            .import_items("named")
+            .item("N")
+            .commit()
+            .import_module("o");
+        config.typecheck(true);
+        let unit = config.unit(Path::new("test.dol"), source);
+        assert_eq!(
+            unit.imports(),
+            Some(vec![
+                "a.b", "c", "e", "g", "i", "named", "o", "typed", "used", "valued"
+            ])
+        );
+        config.typecheck(false);
+        assert_eq!(config.unit(Path::new("test.dol"), source).imports(), None);
     }
 
     #[test]

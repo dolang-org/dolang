@@ -167,6 +167,9 @@ def replaceable path @ Path -> Bool
 class Compiler
   field check @ Bool = false
   field fail @ compile.Severity = :ERROR:
+  field typelibs @ Bool = false
+  # The check's result, once the sources are checked.
+  field checked @ (compile.Checked | nil) = nil
   # Each source's unit, by path.
   field units @ Dict[Path, compile.Unit] = {}
   # Each source's text, by path.
@@ -178,9 +181,12 @@ class Compiler
     :check @ Bool = false
     # The least severe diagnostic that fails.
     :fail @ compile.Severity = :ERROR:
+    # Whether the check keeps what modules' typelibs are written from.
+    :typelibs @ Bool = false
   do
     self.#check = check
     self.#fail = fail
+    self.#typelibs = typelibs
 
   # Adds the module `name`, whose source is at `path`.
   pub def add_module self name@Str path@Path
@@ -197,6 +203,17 @@ class Compiler
   # The text of the source at `path`.
   pub def source self path @ Path -> Str
     self.#sources[path]
+
+  # The modules the source at `path` imports. Its types must be checked.
+  pub def imports self path @ Path -> Seq[Str]
+    self.#units[path].imports
+
+  # The typelib of the module whose source is at `path`, once a check that keeps
+  # typelibs has passed, and before the module is emitted.
+  pub def typelib self path @ Path -> Bin
+    let compile.Checked(checked) = self.#checked
+    else throw std.RuntimeError "the sources weren't checked"
+    checked.typelib $self.#units[path]
 
   # Checks for diagnostics on added sources, including type checking if requested
   pub def check self -> Report
@@ -215,11 +232,13 @@ class Compiler
       return Report $diagnostics $reporters $units $count $self.#check :fail
     # With no errors, the check accepts every unit, so unit indices follow the
     # order they are added in
-    let checker = compile.Check()
+    let checker = compile.Check typelibs: $self.#typelibs
     for unit = self.#units.values()
       checker.add $unit
     add_bundled $checker $units
-    for diag = checker.run().diagnostics
+    let checked = checker.run()
+    self.#checked = checked
+    for diag = checked.diagnostics
       let Int(unit) = diag.span.unit
       else throw std.RuntimeError "checker diagnostic without a unit: $(diag.message)"
       diagnostics.push $diag
@@ -287,13 +306,19 @@ class Project
     self.#discover()
     self.#check_exports()
 
-  # Checks the types of the project's sources, its tests included.
+  # Checks the types of the project's sources, its tests included. Once they
+  # pass, rejects an export that imports a module the project doesn't export.
   pub def check self :fail @ compile.Severity = :ERROR: -> Report
-    let compiler = self.#compile check: true :fail tests: true
-    compiler.check()
+    let compiler = self.#compile check: true :fail tests: true typelibs: false
+    let report = compiler.check()
+    if report.passed
+      self.#check_export_imports $compiler
+    report
 
   # Packs the program and every module into a bundle, after checking them
-  # unless `check` is false. Nothing is written unless the report passes.
+  # unless `check` is false. A checked bundle holds each export's typelib, and
+  # an export can't import a module the project doesn't export. Nothing is
+  # written unless the report passes.
   pub def bundle
     self
     # File to write; by default, `build/<name>.dolz` in the project, named after
@@ -404,10 +429,19 @@ class Project
   do -> Report
     let Path(main) = self.#main
     else throw ProjectError "no main.dol in $(self.#root)"
-    let compiler = self.#compile :check :fail tests: false
+    let compiler = self.#compile :check :fail tests: false typelibs: $check
     let report = compiler.check()
     if !report.passed
       return report
+    # Unchecked sources have no typelibs, which are a cache
+    let typelibs @ Dict[Str, Bin] = {}
+    if check
+      self.#check_export_imports $compiler
+      for export = self.#exports
+        typelibs[export] = try
+          compiler.typelib $self.#source(export)
+        catch std.CompileError: e
+          throw ProjectError "can't write the typelib of $export: $e"
     let program = (source: compiler.source(main), bytecode: compiler.unit(main).emit())
     let modules @ Dict[Str, _bundle.Program] = $
       for name path = self.#modules
@@ -422,7 +456,7 @@ class Project
       authors: $self.#authors
       license: $self.#license
       exports: $self.#exports
-    _bundle.write $dest() $program $modules :shebang :resolve :manifest :stubs
+    _bundle.write $dest() $program $modules :shebang :resolve :manifest :stubs :typelibs
     report
 
   # Runs `main.dol` with `lib/` on the module path, passing `program` to it.
@@ -504,6 +538,22 @@ class Project
         throw ProjectError "$file: `project.exports` names $export twice"
       seen.add $export
 
+  # Rejects an export that imports a module of the project that isn't
+  # exported. The sources' types must be checked.
+  def check_export_imports self compiler @ Compiler
+    let exports = self.#exports
+    for export = exports
+      for module = compiler.imports(self.#source(export))
+        if ((self.#modules.contains(module) || self.#stubs.contains(module)) && !exports.contains(module))
+          throw ProjectError "export $export imports $module, which the project doesn't export"
+
+  # The source of the module or stub module `name`.
+  def source self name @ Str -> Path
+    if let Path(path) = self.#modules.get(name)
+      path
+    else
+      self.#stubs[name]
+
   # Finds the program, the modules and the stub modules.
   def discover self
     let main = (self.#root / "main.dol")
@@ -533,8 +583,8 @@ class Project
 
 
   # The project's sources, compiled together, with its tests if `tests` is true.
-  def compile self :check@Bool :fail@compile.Severity :tests@Bool -> Compiler
-    let compiler = Compiler :check :fail
+  def compile self :check@Bool :fail@compile.Severity :tests@Bool :typelibs@Bool -> Compiler
+    let compiler = Compiler :check :fail :typelibs
     let main = self.#main
     if let Path(main) = main
       compiler.add_script $main
@@ -621,7 +671,8 @@ args.with
     help: The project directory; by default, the current directory
   - cmd: check
     help: Check the types of the project's modules under `lib/` and `stub/`, its
-      `main.dol`, and its tests under `test/`.
+      `main.dol`, and its tests under `test/`, and that its exports import only
+      each other and bundled modules.
     diagnose:
       kind: :OPT:
       parse: $parse_level
@@ -664,7 +715,7 @@ args.with
       with_project $p.parent.project nil :WARNING: :ERROR: do |it| it.test $harness
   - cmd: bundle
     help: Check the project, then pack `main.dol` and every module under `lib/`
-      and `stub/` into a bundle.
+      and `stub/` into a bundle, with its exports' typelibs.
     diagnose:
       kind: :OPT:
       parse: $parse_level
@@ -679,7 +730,8 @@ args.with
       help: Fail on a diagnostic at or above LEVEL
     no_check:
       kind: :FLAG:
-      help: Only compile the sources, without checking their types
+      help: Only compile the sources, without checking their types or writing
+        typelibs
     json:
       kind: :OPT:
       default: nil
@@ -723,7 +775,8 @@ args.with
       help: Fail on a diagnostic at or above LEVEL
     no_check:
       kind: :FLAG:
-      help: Only compile the sources, without checking their types
+      help: Only compile the sources, without checking their types or writing
+        typelibs
     json:
       kind: :OPT:
       default: nil

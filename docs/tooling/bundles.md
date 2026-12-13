@@ -15,6 +15,9 @@ The archive holds:
   manifest names other directories; they are for checking and are never loaded
 - `.dolc` files -- precompiled bytecode, used in place of a `.dol` source of
   the same name
+- `.dolt` files -- typelibs of exported modules, beside their sources; they are
+  a cache for checking against the exports, which the sources can always
+  replace
 
 Other members are ignored. Imports resolve inside the bundle first, then through
 the [module search paths](../shell/modules.md#module-search-paths). Each module

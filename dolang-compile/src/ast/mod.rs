@@ -54,8 +54,8 @@ bitflags::bitflags! {
         const INITIALIZED = 1 << 3;
         /// Still being bound by a pattern; unavailable as a runtime class test
         const PATTERN_PENDING = 1 << 4;
-        /// Named by a type. Set only when documenting, and never read by
-        /// lowering.
+        /// Named by a type. Set by type resolution, when documenting or
+        /// checking, and never read by lowering.
         const TYPE_USED = 1 << 5;
         /// Bound by a `class` statement, so it cannot be reassigned
         const CLASS = 1 << 6;

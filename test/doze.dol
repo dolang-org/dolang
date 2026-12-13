@@ -1,4 +1,4 @@
-import fs json proc sys zip
+import compile fs json proc sys zip
   fs.unix: unix_fs
   shell:
     - cd
@@ -377,7 +377,43 @@ def bundles_record_exports()
     (dir / "doze.toml").write "[project]\nexports = [\"a.b\", \"host\"]\n"
     let output rc = doze --project $dir bundle
     assert_eq $rc 0 $output
-    assert_eq $manifest(dir / "build/app.dolz")["exports"] ["a.b", "host"]
+    let app = (dir / "build/app.dolz")
+    assert_eq $manifest(app)["exports"] ["a.b", "host"]
+    # Each export's typelib is beside its source, and only an export's
+    zip.open $app do |archive|
+      let names = Set $ archive.entries.map do |entry| str $entry.name
+      assert (!names.contains("lib/c.dolt") && !names.contains("main.dolt"))
+      for member module = [("lib/a/b.dolt", "a.b"), ("stub/host.dolt", "host")]
+        let bytes = archive.open $member do |file| file.read()
+        assert_eq $compile.Typelib(bytes).module $module
+    # Unchecked sources get no typelibs
+    let output rc = doze --project $dir bundle --no-check
+    assert_eq $rc 0 $output
+    let names = zip.open $app do |archive|
+      Set $ archive.entries.map do |entry| str $entry.name
+    assert (!names.contains("lib/a/b.dolt") && !names.contains("stub/host.dolt"))
+
+#[test]
+def exports_import_only_exports()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    # `c` imports `a.b`, which isn't exported
+    (dir / "doze.toml").write "[project]\nexports = [\"c\"]\n"
+    for command = ["check", "bundle"]
+      let output rc = doze --project $dir $command
+      assert_eq $rc 1 $output
+    assert (!(dir / "build").exists())
+    (dir / "doze.toml").write "[project]\nexports = [\"c\", \"a.b\"]\n"
+    let output rc = doze --project $dir check
+    assert_eq $rc 0 $output
+    # An exported stub may stand for what it imports
+    (dir / "stub").create_dir()
+    (dir / "stub/host.dol").write $HOST_STUB
+    (dir / "lib/d.dol").write "import host\npub def greet() -> Str\n  host.greet \"d\"\n"
+    (dir / "doze.toml").write "[project]\nexports = [\"d\", \"host\"]\n"
+    let output rc = doze --project $dir bundle
+    assert_eq $rc 0 $output
 
 #[test]
 def bundles_stub_sources()
@@ -649,7 +685,7 @@ def installing_refuses_clashing_exports()
     let prefix = (parent / "prefix")
     let app = (parent / "app")
     write_project $app
-    (app / "doze.toml").write "[project]\nexports = [\"c\"]\n"
+    (app / "doze.toml").write "[project]\nexports = [\"a.b\"]\n"
     let output rc = install $app $prefix --force
     assert_eq $rc 0 $output
     # A bundle without a manifest exports nothing
@@ -660,7 +696,7 @@ def installing_refuses_clashing_exports()
     (other / "doze.toml").write "[project]\nexports = [\"a.b\", \"c\"]\n"
     let output rc = install $other $prefix --force
     assert_eq $rc 1 $output
-    assert $output.contains("other exports c, which app already exports") $output
+    assert $output.contains("other exports a.b, which app already exports") $output
     assert (!installed_bundle(prefix, "other").exists())
     # Replacing the program that exports them is allowed
     let output rc = install $app $prefix --force

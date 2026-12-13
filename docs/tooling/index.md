@@ -94,3 +94,8 @@ exported module keeps its name. A project exports nothing unless it lists
 modules, and an export that names no module of the project is an error.
 [`doze bundle`](./doze.md#bundling) records the exports in the bundle's
 [manifest](./bundles.md#manifest).
+
+An export can import bundled modules and the project's other exports, but no
+other module of the project, which a plugin couldn't be checked against. To
+keep a module's internals out of the exports, export a stub module that
+declares the interface instead.

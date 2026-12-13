@@ -89,6 +89,20 @@ pub class Unit
   pub def diagnostics self -> Seq[Diagnostic]
     ...
 
+  # The modules the unit imports, sorted: those its import statements name,
+  # wherever they are, and those of the prelude bindings it uses, in code or in
+  # types.
+  #
+  # ## Errors
+  #
+  # | Exception        | Condition                                          |
+  # | ---------------- | -------------------------------------------------- |
+  # | `std.ValueError` | The unit was compiled without `typecheck: true` or `document: true`, or failed to compile |
+  # | `std.StateError` | The unit was emitted                               |
+  #[getter]
+  pub def imports self -> Seq[Str]
+    ...
+
   # Returns a fresh iterator of node IDs paired with their nodes.
   #
   # Empty unless the unit was compiled with `document: true`. An enabled unit

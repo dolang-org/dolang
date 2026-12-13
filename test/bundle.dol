@@ -1,4 +1,4 @@
-import fs io proc sys zip
+import _bundle fs io proc sys zip
   _shell:
     - compile
   shell:
@@ -212,6 +212,21 @@ def manifests_place_the_entry_and_modules()
       let output _rc = fail_bundle $app
       assert $output.contains("bundle manifest") $output
       assert (!output.contains("ran")) $output
+
+#[test]
+def typelibs_are_beside_their_sources()
+  fs.with_temp_dir do |dir|
+    let app = (dir / "app")
+    let main = (source: "put \"ran\\n\"\n", bytecode: compile("main.dol", "put \"ran\\n\"\n"))
+    let modules = {"a.b": (source: "", bytecode: compile("b.dol", "", mode: "a.b"))}
+    let stubs = {"host": ""}
+    _bundle.write $app $main $modules :stubs typelibs: {"a.b": b"A", "host": b"H"}
+    zip.open $app do |archive|
+      assert_eq (archive.open("lib/a/b.dolt", do |member| member.read())) b"A"
+      assert_eq (archive.open("stub/host.dolt", do |member| member.read())) b"H"
+    assert_eq (run_bundle app) "ran\n"
+    assert_throws $std.ValueError do
+      _bundle.write $app $main $modules :stubs typelibs: {"c": b""}
 
 #[test]
 def unimported_members_are_never_read()
