@@ -1,0 +1,135 @@
+import
+  fs.unix: unix_fs
+  testlib.vfs:
+    - vfs
+  test:
+    - assert
+    - assert_eq
+    - assert_throws
+    - test
+  fs:
+    - create_dir
+    - entries
+    - metadata
+    - open
+    - read_link
+    - read_str
+    - replace
+    - symlink_file
+    - update_metadata
+    - with_temp_dir
+    - write
+    - Path
+    - RawFile
+  std:
+    - RuntimeError
+  sys:
+    - os_info
+    - UnsupportedError
+
+def mode path
+  let unix_fs.Metadata(meta) = metadata $path
+  (meta.mode.int & 0o7777)
+
+def unix()
+  (os_info().family == :UNIX:)
+
+#[test]
+#[vfs]
+def replace_creates_a_file()
+  create_dir dir
+  let result = replace dir/new.txt do |file|
+    file.write "created"
+    42
+  assert_eq $result 42
+  assert_eq (read_str "dir/new.txt") "created"
+  # Nothing is left beside it
+  assert_eq $entries("dir").len 1
+  if unix()
+    open dir/plain.txt w do |_| nil
+    assert_eq (mode "dir/new.txt") (mode "dir/plain.txt")
+
+#[test]
+def replace_uses_the_umask_directly()
+  if !unix() => return nil
+  with_temp_dir do |dir|
+    replace (dir / "new.txt") do |file| file.write "x"
+    open (dir / "plain.txt") w do |_| nil
+    assert_eq (mode (dir / "new.txt")) (mode (dir / "plain.txt"))
+
+#[test]
+#[vfs]
+def replace_replaces_a_file()
+  write target.txt old
+  let old = open target.txt
+  try
+    replace target.txt do |file| file.write "new"
+    assert_eq (read_str "target.txt") "new"
+    # A reader of the old file still sees it
+    if unix() => assert_eq (old.read_str()) "old"
+  finally
+    old.close()
+
+#[test]
+#[vfs]
+def replace_keeps_the_mode()
+  if !unix()
+    write target.txt old
+    assert_throws $UnsupportedError do
+      replace target.txt mode: 0o600 do |file| file.write "x"
+    assert_eq (read_str "target.txt") "old"
+    return nil
+  write target.txt old
+  update_metadata target.txt mode: 0o640
+  replace target.txt do |file|
+    # Private while written
+    file.write "new"
+  assert_eq (mode "target.txt") 0o640
+  replace target.txt mode: 0o604 do |file| file.write "newer"
+  assert_eq (mode "target.txt") 0o604
+
+#[test]
+#[vfs]
+def replace_discards_on_error()
+  create_dir dir
+  write dir/target.txt old
+  let err = assert_throws $RuntimeError do
+    replace dir/target.txt do |file|
+      file.write "new"
+      throw RuntimeError "intentional error"
+  assert_eq (str err) "intentional error"
+  assert_eq (read_str "dir/target.txt") "old"
+  assert_eq $entries("dir").len 1
+
+#[test]
+#[vfs]
+def replace_unbuffered_and_closed()
+  replace raw.bin buffer: false do |file|
+    assert (type file RawFile)
+    file.write b"\x01"
+  assert_eq $Path("raw.bin").read() b"\x01"
+  for sync = [false, true]
+    replace closed.txt :sync do |file|
+      file.write "closed"
+      file.close()
+    assert_eq (read_str "closed.txt") "closed"
+
+#[test]
+#[vfs]
+def replace_follows_links()
+  create_dir dir
+  write dir/real.txt old
+  symlink_file real.txt dir/link.txt
+  replace dir/link.txt do |file| file.write "new"
+  assert_eq (read_str "dir/real.txt") "new"
+  assert_eq (read_link "dir/link.txt") (Path "real.txt")
+  # A dangling link creates its destination
+  symlink_file missing.txt dir/dangling.txt
+  replace dir/dangling.txt do |file| file.write "created"
+  assert_eq (read_str "dir/missing.txt") "created"
+  # `:LINK:` replaces the link itself
+  replace dir/link.txt resolve: :LINK: do |file| file.write "replaced"
+  assert_eq (read_str "dir/link.txt") "replaced"
+  assert_eq (read_str "dir/real.txt") "new"
+  let link = metadata dir/link.txt resolve: :LINK:
+  assert_eq $link.type :FILE:

@@ -188,8 +188,8 @@ pub @let ShareRight = $
 
 # Further [`open`](fs.open) settings, as key arguments.
 #
-# The creation settings apply only when the open creates the file. A setting
-# the target platform lacks throws
+# The [`CreateOptions`](fs.CreateOptions) apply only when the open creates the
+# file. A setting the target platform lacks throws
 # [`UnsupportedError`](sys.UnsupportedError).
 pub @let OpenOptions = $
   # What other opens may do while the file is open. Defaults to all of them.
@@ -202,6 +202,14 @@ pub @let OpenOptions = $
   # opened itself rather than its target: on Linux only with no access, and
   # elsewhere only on Windows. Opening a link with access fails on Unix.
   ?resolve: Resolve
+  ...CreateOptions
+
+# Settings for a file that [`open`](fs.open) or
+# [`with_temp_file`](fs.with_temp_file) creates, as key arguments.
+#
+# A setting the target platform lacks throws
+# [`UnsupportedError`](sys.UnsupportedError).
+pub @let CreateOptions = $
   # Permission bits for a created file, subject to the umask. Unix only.
   ?mode: (Int | Mode)
   # Security descriptor for a created file. Windows only.
@@ -1085,6 +1093,63 @@ pub class FileLock
   #
   # Calling it again, or after the file is closed, has no effect.
   pub def release self
+    ...
+
+# A temporary file from [`with_temp_file`](fs.with_temp_file), open for reading
+# and writing.
+#
+# The file is removed when the block exits unless [`persist`](fs.Temp.persist)
+# or [`keep`](fs.Temp.keep) is called. Either way, the file is closed then.
+pub class Temp[F @ BaseFile]
+  # The path of the temporary file.
+  #
+  # It stays the same after [`persist`](fs.Temp.persist) renames the file.
+  #[getter]
+  pub def path self -> Path
+    ...
+
+  # The open file. Closing it early lets another program open
+  # [`path`](fs.Temp.path) on Windows.
+  #[getter]
+  pub def file self -> F
+    ...
+
+  # Renames the file to `dst`, so that it is no longer removed.
+  #
+  # The file is first closed, writing out pending writes, if the block hasn't
+  # closed it already. The rename never copies: a destination on another
+  # filesystem fails.
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the file was already persisted.
+  #
+  # ## Example
+  #
+  # ```playground
+  # #> import fs:
+  # #>   - create_temp_dir
+  # #>   - with_temp_file
+  # #> cd (create_temp_dir())
+  # with_temp_file parent: . do |tmp|
+  #   tmp.file.write "{}"
+  #   tmp.persist state.json
+  # ```
+  pub def persist
+    self
+    # Path to move the file to.
+    dst @ (Str | Path)
+    # Whether to replace an existing file at `dst`. True by default.
+    :replace @ Bool = ...
+    # Flushes the file to storage before the rename, and the directory
+    # holding `dst` after it, so that the result survives a crash. Windows
+    # has no directory flush. False by default.
+    :sync @ Bool = ...
+  do
+    ...
+
+  # Keeps the file where it is when the block exits, and returns its path.
+  pub def keep self -> Path
     ...
 
 # Metadata about a filesystem as a whole.
@@ -3624,8 +3689,9 @@ do -> (Path | nil)
 
 # Creates a temporary directory and returns its path.
 #
-# Unlike [`with_temp_dir`](fs.with_temp_dir), this does not remove the directory
-# — the caller owns its lifetime.
+# Its name is `prefix`, then random characters, then `suffix`. Unlike
+# [`with_temp_dir`](fs.with_temp_dir), this does not remove the directory —
+# the caller owns its lifetime.
 #
 # ## Example
 #
@@ -3645,6 +3711,10 @@ pub def create_temp_dir
   # Parent directory. Defaults
   # to [`temp_dir()`](fs.temp_dir).
   :parent @ (Str | Path) = ...
+  # Start of the name. Defaults to `tmp_`.
+  :prefix @ Str = ...
+  # End of the name. Empty by default.
+  :suffix @ Str = ...
 do -> Path
   ...
 
@@ -3678,5 +3748,166 @@ pub def with_temp_dir[R]
   # Parent directory. Defaults
   # to [`temp_dir()`](fs.temp_dir).
   :parent @ (Str | Path) = ...
+  # Start of the name. Defaults to `tmp_`.
+  :prefix @ Str = ...
+  # End of the name. Empty by default.
+  :suffix @ Str = ...
 do -> R
+  ...
+
+# Creates a temporary file, closes it, and returns its path.
+#
+# The file is created new, with owner-only permissions on Unix, so no other
+# program can have it open. Its name is `prefix`, then random characters, then
+# `suffix`. Unlike [`with_temp_file`](fs.with_temp_file), this does not remove
+# the file — the caller owns its lifetime.
+#
+# ```playground
+# #> import fs:
+# #>   - create_temp_file
+# #>   - remove
+# let path = create_temp_file suffix: .json
+# try
+#   path.write "{}"
+# finally
+#   remove $path
+# ```
+pub def create_temp_file
+  # Parent directory. Defaults
+  # to [`temp_dir()`](fs.temp_dir).
+  :parent @ (Str | Path) = ...
+  # Start of the name. Defaults to `tmp_`.
+  :prefix @ Str = ...
+  # End of the name. Empty by default.
+  :suffix @ Str = ...
+  # Settings for the new file. `mode` defaults to `0o600`.
+  **options @ CreateOptions
+do -> Path
+  ...
+
+# Creates a temporary file and runs a block with it.
+#
+# The block gets a [`Temp`](fs.Temp) holding the open file. When the block
+# exits, the file is closed and removed, unless
+# [`Temp.persist`](fs.Temp.persist) or [`Temp.keep`](fs.Temp.keep) was called.
+# A missing file is not an error, so the block may move the file itself.
+#
+# ```playground
+# #> import fs:
+# #>   - create_temp_dir
+# #>   - with_temp_file
+# #> cd (create_temp_dir())
+# with_temp_file suffix: .json do |tmp|
+#   tmp.file.write "{}"
+#   tmp.persist config.json
+# ```
+@def with_temp_file[R]
+  # Called with the temporary file.
+  func @ (Temp[File] -> R)
+  # Whether to buffer the file.
+  :buffer @ true = ...
+  # Parent directory. Defaults
+  # to [`temp_dir()`](fs.temp_dir).
+  :parent @ (Str | Path) = ...
+  # Start of the name. Defaults to `tmp_`.
+  :prefix @ Str = ...
+  # End of the name. Empty by default.
+  :suffix @ Str = ...
+  # Settings for the new file. `mode` defaults to `0o600`.
+  **options @ CreateOptions
+do -> R
+
+# Creates an unbuffered temporary file and runs a block with it.
+@def with_temp_file[R]
+  # Called with the temporary file.
+  func @ (Temp[RawFile] -> R)
+  # Opens an unbuffered [`RawFile`](fs.RawFile).
+  :buffer @ false
+  # Parent directory. Defaults
+  # to [`temp_dir()`](fs.temp_dir).
+  :parent @ (Str | Path) = ...
+  # Start of the name. Defaults to `tmp_`.
+  :prefix @ Str = ...
+  # End of the name. Empty by default.
+  :suffix @ Str = ...
+  # Settings for the new file. `mode` defaults to `0o600`.
+  **options @ CreateOptions
+do -> R
+
+# Creates a temporary file, opened for reading and writing, and runs a block
+# with a [`Temp`](fs.Temp) holding it. The file is created new, with
+# owner-only permissions on Unix.
+#
+# The file is buffered unless `buffer: false` is given. The `temporary`
+# attribute is not set unless asked for, since it would survive a rename into
+# place.
+pub def with_temp_file func ...options
+  ...
+
+# Replaces a file atomically with what a block writes.
+#
+# The block writes a new file beside `path`, named `.`, the name, `.` and
+# random characters. When the block returns, the new file is renamed over
+# `path`, so a program reading the old file keeps reading it, and a program
+# opening `path` sees either file whole. When the block throws, the new file is
+# removed and `path` is left alone.
+#
+# On Unix the new file is owner-only while it is written. Before the rename, it
+# gets the mode of the file it replaces, or for a new file, `0o666` under the
+# umask. The owner, ACLs and extended attributes of the old file are not
+# carried over.
+#
+# A symbolic link at `path` is followed by default, so the link survives and
+# the file it leads to is replaced, or created when it is missing. The link is
+# followed before the block runs, so a link changed meanwhile leaves the new
+# file at its old destination.
+#
+# ```playground
+# #> import fs:
+# #>   - create_temp_dir
+# #>   - replace
+# #> cd (create_temp_dir())
+# replace config.json do |file|
+#   file.write "{}"
+# ```
+@def replace[R]
+  # Path to the file to replace.
+  path @ (Str | Path)
+  # Block that writes the new file.
+  func @ (File -> R)
+  # Whether to buffer the file.
+  :buffer @ true = ...
+  # Link resolution. Defaults to `:TARGET:`. With `:LINK:` or beyond, a link
+  # at `path` is replaced itself.
+  :resolve @ Resolve = ...
+  # Permission bits for the new file, instead of the old file's. Unix only.
+  :mode @ (Int | Mode) = ...
+  # Flushes the new file to storage before the rename, and its directory
+  # after it, so that the result survives a crash. Windows has no directory
+  # flush. False by default.
+  :sync @ Bool = ...
+do -> R
+
+# Replaces a file atomically with what a block writes to an unbuffered file.
+@def replace[R]
+  # Path to the file to replace.
+  path @ (Str | Path)
+  # Block that writes the new file.
+  func @ (RawFile -> R)
+  # Opens an unbuffered [`RawFile`](fs.RawFile).
+  :buffer @ false
+  # Link resolution. Defaults to `:TARGET:`. With `:LINK:` or beyond, a link
+  # at `path` is replaced itself.
+  :resolve @ Resolve = ...
+  # Permission bits for the new file, instead of the old file's. Unix only.
+  :mode @ (Int | Mode) = ...
+  # Flushes the new file to storage before the rename, and its directory
+  # after it, so that the result survives a crash. Windows has no directory
+  # flush. False by default.
+  :sync @ Bool = ...
+do -> R
+
+# Replaces a file atomically with what a block writes, passing it a buffered
+# [`File`](fs.File), or a [`RawFile`](fs.RawFile) with `buffer: false`.
+pub def replace path func ...options
   ...

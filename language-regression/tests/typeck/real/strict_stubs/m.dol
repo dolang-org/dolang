@@ -123,6 +123,29 @@ pub def file_scopes >Sink[Str] -> Int
   let bin = fs.Path("a.bin").open buffer: false do |file| file.read()
   let _bin = bin
   #   ^~~~: flow std.Bin
+  let temp = fs.with_temp_file suffix: ".json" do |tmp|
+    put "temp file"
+    let _file = tmp.file
+    #   ^~~~~: flow fs.File
+    tmp.persist "a.json" sync: true
+    tmp.path
+  let _temp = temp
+  #   ^~~~~: flow fs.Path
+  fs.with_temp_file buffer: false do |tmp|
+    let _raw = tmp.file
+    #   ^~~~: flow fs.RawFile
+    tmp.keep()
+  let _created = fs.create_temp_file prefix: "x" mode: 0o600
+  #   ^~~~~~~~: flow fs.Path
+  let replaced = fs.replace "a.txt" do |file|
+    put "replace"
+    file.write "x"
+  let _replaced = replaced
+  #   ^~~~~~~~~: flow std.Int
+  fs.replace "a.bin" buffer: false resolve: :LINK: do |file|
+    let _raw = file
+    #   ^~~~: flow fs.RawFile
+    nil
   n
 
 # Ownership is a uid/gid or a SID, depending on the platform

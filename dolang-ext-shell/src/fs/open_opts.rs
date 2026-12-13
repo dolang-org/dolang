@@ -38,6 +38,13 @@ const KEY_NAMES: [&str; OPEN_KEYS] = [
 /// How many granular keywords `fs.open` takes.
 pub(crate) const OPEN_KEYS: usize = 17;
 
+/// Where the creation settings start in [`KEY_NAMES`]: `mode`, `sec_desc` and
+/// the attributes, which are all that a temporary file takes.
+const CREATE_START: usize = 8;
+
+/// How many creation settings there are.
+pub(crate) const CREATE_KEYS: usize = OPEN_KEYS - CREATE_START;
+
 /// The attributes the attribute keywords set, in [`KEY_NAMES`] order from
 /// `readonly` on.
 const ATTRS: [AttrFlags; 7] = [
@@ -65,6 +72,11 @@ pub(crate) struct OpenSyms<'v> {
 }
 
 impl<'v> OpenSyms<'v> {
+    /// The creation settings, in [`KEY_NAMES`] order.
+    pub(crate) fn create_keys(&self) -> [Sym<'v, 'v>; CREATE_KEYS] {
+        self.keys[CREATE_START..].try_into().unwrap()
+    }
+
     pub(crate) fn new(builder: &mut Register<'v>) -> Self {
         Self {
             keys: KEY_NAMES.map(|name| builder.sym(name)),
@@ -307,20 +319,55 @@ impl OpenSpec {
             spec.backup = util::bool(strand, backup, "backup")?;
         }
         spec.resolve = super::resolve_sym(strand, global, resolve, Resolve::Target)?;
+        let [a, b, c, d, e, f, g] = attrs;
+        spec.apply_create(strand, global, [mode, sec_desc, a, b, c, d, e, f, g])
+            .await?;
+        Ok(Some(spec))
+    }
+
+    /// Opens a new temporary file for reading and writing, with the creation
+    /// settings `keys`, given in [`KEY_NAMES`] order from `mode` on, and
+    /// `default_mode` unless they set one.
+    pub(crate) async fn temp<'v, 's>(
+        strand: &mut Strand<'v, 's>,
+        global: State<'v, FsGlobal<'v>>,
+        keys: [Option<Slot<'v, '_>>; CREATE_KEYS],
+        default_mode: Option<VfsMode>,
+    ) -> Result<'v, 's, Self> {
+        let mut spec = Self {
+            read: true,
+            write: true,
+            create_new: true,
+            ..Self::default()
+        };
+        spec.apply_create(strand, global, keys).await?;
+        spec.mode = spec.mode.or(default_mode);
+        Ok(spec)
+    }
+
+    /// Parses the creation settings, given in [`KEY_NAMES`] order from `mode`
+    /// on.
+    async fn apply_create<'v, 's>(
+        &mut self,
+        strand: &mut Strand<'v, 's>,
+        global: State<'v, FsGlobal<'v>>,
+        keys: [Option<Slot<'v, '_>>; CREATE_KEYS],
+    ) -> Result<'v, 's, ()> {
+        let [mode, sec_desc, attrs @ ..] = keys;
         if let Some(mode) = mode {
-            spec.mode = Some(super::parse_mode(strand, global, mode)?);
+            self.mode = Some(super::parse_mode(strand, global, mode)?);
         }
         if let Some(sec_desc) = sec_desc {
-            spec.sec_desc = Some(crate::sec_desc_from_value(strand, &sec_desc, "sec_desc").await?);
+            self.sec_desc = Some(crate::sec_desc_from_value(strand, &sec_desc, "sec_desc").await?);
         }
         for (attr, value) in ATTRS.into_iter().zip(attrs) {
             if let Some(value) = value
                 && util::bool(strand, value, "attribute")?
             {
-                spec.attrs = spec.attrs.union(attr);
+                self.attrs = self.attrs.union(attr);
             }
         }
-        Ok(Some(spec))
+        Ok(())
     }
 
     /// Configures `opts` to open as asked.

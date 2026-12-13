@@ -56,6 +56,9 @@ extern crate dolang_ext_yaml;
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
+    // SAFETY: nothing has started another thread yet.
+    unsafe { dolang_vfs::init_umask() };
+
     #[cfg(windows)]
     if let Some(code) = run_vfs_mode(std::env::args_os().skip(1)) {
         process::exit(code);

@@ -79,6 +79,7 @@ pub(crate) struct QueryResponse {
     pub(crate) target: TargetInfo,
     pub(crate) security: SecurityInfo,
     pub(crate) extensions: ExtensionSet,
+    pub(crate) umask: Option<u32>,
 }
 
 #[cfg(test)]

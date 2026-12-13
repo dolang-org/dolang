@@ -1181,6 +1181,25 @@ impl<'v, T: FileKind<'v>> FileObject<T> {
         Ok(borrow.vfs().clone())
     }
 
+    /// See [`FileCast::finish`].
+    async fn finish<'s>(
+        this: Instance<'v, '_, Self>,
+        strand: &mut Strand<'v, 's>,
+        sync: bool,
+    ) -> Result<'v, 's, bool> {
+        if this.borrow(strand)?.file().is_none() {
+            return Ok(false);
+        }
+        if sync {
+            T::flush_pending(this, strand).await?;
+            let borrow = this.borrow(strand)?;
+            let file = borrow.open_ref(strand)?;
+            file.sync(false).await.into_sys(strand)?;
+        }
+        this.borrow_mut(strand)?.close(strand).await?;
+        Ok(true)
+    }
+
     /// Implements `lock` and `try_lock`.
     ///
     /// With a block, the lock is held while it runs and released afterward.
@@ -1939,6 +1958,27 @@ macro_rules! enter_file {
 }
 
 impl<'v> FileCast<'v, '_> {
+    /// Closes the file, first writing out pending writes, and with `sync`
+    /// flushing it to storage. Returns whether it was open: a file that is
+    /// already closed is left alone.
+    pub(crate) async fn finish<'s>(
+        self,
+        strand: &mut Strand<'v, 's>,
+        sync: bool,
+    ) -> Result<'v, 's, bool> {
+        enter_file!(strand, self, |file| FileObject::finish(file, strand, sync)
+            .await)
+    }
+
+    /// Closes the file, first writing out pending writes. Closing a closed
+    /// file does nothing.
+    pub(crate) async fn close<'s>(self, strand: &mut Strand<'v, 's>) -> Result<'v, 's, ()> {
+        enter_file!(strand, self, |file| file
+            .borrow_mut(strand)?
+            .close(strand)
+            .await)
+    }
+
     /// See [`FileObject::command_file`].
     pub(crate) async fn command_file<'s>(
         self,

@@ -8,6 +8,7 @@ import
     - test
   std:
     - RuntimeError
+    - ValueError
   fs:
     - with_temp_dir
     - create_temp_dir
@@ -220,3 +221,16 @@ def each_create_temp_dir_gets_unique_directory()
   finally
     for p = paths
       remove_dir $p
+
+#[test]
+#[vfs]
+def temp_dir_prefix_and_suffix()
+  with_temp_dir parent: . prefix: build- suffix: .d do |dir|
+    assert $dir.name.starts_with("build-")
+    assert $dir.name.ends_with(".d")
+  with_temp_dir parent: . do |dir| assert $dir.name.starts_with("tmp_")
+  let dir = create_temp_dir parent: . prefix: cache- suffix: .d
+  assert $dir.name.starts_with("cache-")
+  assert $dir.name.ends_with(".d")
+  remove_dir $dir
+  assert_throws $ValueError do create_temp_dir prefix: a/b

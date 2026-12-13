@@ -162,6 +162,10 @@ impl Direct {
         self.initial.pid
     }
 
+    pub(crate) fn umask(&self) -> Option<crate::metadata::Mode> {
+        self.initial.umask
+    }
+
     pub(crate) fn security(&self) -> &SecurityInfo {
         &self.initial.security
     }
