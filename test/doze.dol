@@ -31,16 +31,22 @@ def install_needs_unix()
   if (sys.os_info().family != :UNIX:)
     ignore "installing needs Unix"
 
-# Installs the project in `dir` under `prefix`, with a shebang that runs the
-# `dolang` under test, returning the output and exit code.
+# Installs the project in `dir` into the install root `prefix`, returning the
+# output and exit code.
 def install dir prefix *args
-  doze --project $dir install --prefix $prefix --shebang $exe ...args
+  doze --project $dir install --prefix $prefix ...args
 
-# The standard output of running an installed program directly.
+# The standard output of running an installed program's shim, which finds the
+# `dolang` under test on `PATH`.
 def run_program program *args
   let out = BinBuf()
-  run $program ...args stdout: $out mode: :CHUNK:
+  env PATH: "$(exe.parent):$(env["PATH"])" do
+    run $program ...args stdout: $out mode: :CHUNK:
   Str $out.freeze()
+
+# The bundle of the package `name` installed into the root `prefix`.
+def installed_bundle prefix name
+  (prefix / "share/dolang/site/pkg/$name.dolz")
 
 # Writes a project into `dir`: a program whose main module imports `c`, which
 # imports `a.b`.
@@ -487,6 +493,9 @@ def installs_a_project()
     let program = (prefix / "bin/app")
     let unix_fs.Metadata(meta) = program.metadata()
     assert_eq (meta.mode.int & 0o111) 0o111
+    assert $program.read().starts_with(b"#!/bin/sh\n")
+    let bundle = installed_bundle $prefix app
+    assert $bundle.read().starts_with(b"PK")
     assert_eq (run_program(program, "world")) "42 world\n"
     assert (!(dir / "build").exists())
 
@@ -496,9 +505,11 @@ def installs_under_the_configured_name()
   fs.with_temp_dir do |dir|
     write_project $dir
     (dir / "doze.toml").write "[project]\nname = \"tool\"\n"
-    let output rc = install $dir (dir / "prefix")
+    let prefix = (dir / "prefix")
+    let output rc = install $dir $prefix
     assert_eq $rc 0 $output
-    assert_eq (run_program(dir / "prefix/bin/tool", "x")) "42 x\n"
+    assert $installed_bundle(prefix, "tool").exists()
+    assert_eq (run_program(prefix / "bin/tool", "x")) "42 x\n"
 
 #[test]
 def failed_checks_install_nothing()
@@ -519,18 +530,18 @@ def reinstalling_replaces_the_program()
     let prefix = (parent / "prefix")
     let output rc = install $dir $prefix
     assert_eq $rc 0 $output
-    let program = (prefix / "bin/app")
-    let old = program.read()
-    program.open r do |file|
+    let bundle = installed_bundle $prefix app
+    let old = bundle.read()
+    bundle.open r do |file|
       (dir / "lib/a/b.dol").write "pub let value = 50\n"
       let output rc = install $dir $prefix
       assert_eq $rc 0 $output
-      # The new program is a new file, so the old one is intact
+      # The new bundle is a new file, so the old one is intact
       assert_eq $file.read() $old
-    assert_eq (run_program(program, "x")) "52 x\n"
+    assert_eq (run_program(prefix / "bin/app", "x")) "52 x\n"
 
 #[test]
-def installing_replaces_a_link_itself()
+def installing_refuses_a_link_without_force()
   install_needs_unix()
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
@@ -541,20 +552,55 @@ def installing_replaces_a_link_itself()
     other.write "kept"
     fs.symlink $other (prefix / "bin/app")
     let output rc = install $dir $prefix
+    assert_eq $rc 1 $output
+    assert (!(prefix / "share").exists())
+    let output rc = install $dir $prefix --force
     assert_eq $rc 0 $output
     assert_eq $other.read_str() "kept"
     assert_eq ((prefix / "bin/app").metadata(resolve: :LINK:).type) :FILE:
 
 #[test]
-def installs_with_the_default_shebang_in_the_users_bin()
+def installing_refuses_another_program_without_force()
+  install_needs_unix()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    let prefix = (parent / "prefix")
+    let program = (prefix / "bin/app")
+    (prefix / "bin").create_dir all: true
+    program.write "#!/bin/sh\necho other\n"
+    let output rc = install $dir $prefix
+    assert_eq $rc 1 $output
+    assert_eq $program.read_str() "#!/bin/sh\necho other\n"
+    let output rc = install $dir $prefix --force
+    assert_eq $rc 0 $output
+    assert_eq (run_program(program, "x")) "42 x\n"
+
+#[test]
+def shims_quote_the_bundle_path()
+  install_needs_unix()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    let prefix = (parent / "it's \$here")
+    let output rc = install $dir $prefix
+    assert_eq $rc 0 $output
+    assert_eq (run_program(prefix / "bin/app", "x")) "42 x\n"
+
+#[test]
+def installs_into_the_default_root()
   install_needs_unix()
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
     write_project $dir
     let home = (parent / "home")
     home.create_dir()
-    let output rc = env HOME: "$home" do
+    let data = (parent / "data")
+    let output rc = env HOME: "$home" XDG_DATA_HOME: "$data" do
       doze --project $dir install
     assert_eq $rc 0 $output
-    let program = (home / ".local/bin/app")
-    assert $program.read().starts_with(b"#!/usr/bin/env dolang\n")
+    # The platform's data directory, which on macOS ignores `XDG_DATA_HOME`.
+    let site = env HOME: "$home" XDG_DATA_HOME: "$data" do (fs.data_dir(app: "dolang") / "site")
+    let bundle = (site / "pkg/app.dolz")
+    assert $bundle.exists()
+    assert_eq (run_program(home / ".local/bin/app", "x")) "42 x\n"

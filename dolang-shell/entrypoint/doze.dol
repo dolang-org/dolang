@@ -5,7 +5,7 @@
 # tests, `dolang -m doze bundle` packs its program into a bundle, and
 # `dolang -m doze install` installs that bundle as a program.
 
-import _bundle _shell args compile io json regex shell sys toml xdg
+import _bundle _shell args compile fs io json regex shell shlex sys toml xdg
   fs:
     - Path
     - @Resolve
@@ -14,6 +14,12 @@ let IDENTIFIER = regex.Regex r"^[A-Za-z_][A-Za-z0-9_]*$"
 
 # The project's configuration file, at its root.
 let CONFIG_FILE = "doze.toml"
+
+# The line that marks a shim written by `doze install`, after its `#!` line.
+let SHIM_MARKER = "# Installed by doze"
+
+# The most a shim's file can hold.
+let SHIM_SIZE = 4096
 
 # Raised for a project that isn't laid out as `doze` expects.
 #[final]
@@ -142,6 +148,18 @@ def span_json span @ compile.Span -> Dict[Sym, json.EncodeValue]
       line: $span.start.line
       column: $span.start.column
     len: $span.len
+
+# Whether `install` may replace whatever is at the shim path `path`: nothing,
+# or a shim it wrote.
+def replaceable path @ Path -> Bool
+  let meta = try
+    path.metadata(resolve: :LINK:)
+  catch sys.NotFoundError: _
+    return true
+  if (meta.type != :FILE: || meta.size > SHIM_SIZE)
+    return false
+  let lines = [...path.read().split(b"\n", limit: 3)]
+  (lines.len >= 2 && lines[1] == Bin(SHIM_MARKER))
 
 # Sources compiled together: modules by name, and scripts. Units are compiled
 # as they are added; checking their types, when asked for, waits for the
@@ -292,36 +310,51 @@ class Project
         build.create_dir all: true
         (build / "$name.dolz")
 
-  # Bundles the program as `bundle` does, and installs it as `bin/<name>`, an
-  # executable named after the project. A link at that path is replaced itself.
-  # Nothing is written unless the report passes.
+  # Bundles the program as `bundle` does, and installs it into an install root:
+  # the bundle as `pkg/<name>.dolz` in its site directory, and on Unix a shim
+  # `bin/<name>` that runs the bundle with `dolang` from `PATH`. Links at either
+  # path are replaced themselves. Nothing is written unless the report passes.
   pub def install
     self
-    # Directory to install under, as `<prefix>/bin`; by default, the user's
-    # directory for executables, `~/.local/bin`.
+    # The install root's prefix: shims in `<prefix>/bin`, packages in
+    # `<prefix>/share/dolang/site`. By default, the user's `~/.local/bin` and
+    # data directory.
     :prefix @ (Path | nil) = nil
     # Whether to check the sources' types first. True by default.
     :check @ Bool = true
     # The least severe diagnostic that fails the check.
     :fail @ compile.Severity = :ERROR:
-    # Interpreter command for the `#!` line.
-    :shebang @ Str = "/usr/bin/env dolang"
+    # Whether to replace a file at the shim's path that isn't a shim.
+    :force @ Bool = false
   do -> Report
-    if (sys.os_info().family == :WINDOWS:)
-      throw ProjectError "installing isn't supported on Windows"
     let name = self.#name
-    let target @ (Path | nil) = nil
-    let report = self.#pack :check :fail :shebang resolve: :LINK: do
-      let bin = if let Path(prefix) = prefix
-        (prefix / "bin")
-      else
-        xdg.bin_home()
+    let bin site = if let Path(prefix) = prefix
+      ((prefix / "bin"), (prefix / "share/dolang/site"))
+    else
+      (xdg.bin_home(), (fs.data_dir(app: "dolang") / "site"))
+    let shim = if (sys.os_info().family == :UNIX:)
+      (bin / name)
+    else
+      nil
+    if let Path(shim) = shim
+      if (!force && !replaceable(shim))
+        throw ProjectError "$shim exists and wasn't installed by doze; pass --force to replace it"
+    let bundle = (site / "pkg/$name.dolz")
+    let report = self.#pack :check :fail shebang: nil resolve: :LINK: do
+      let Path(dir) = bundle.parent
+      else throw std.RuntimeError "no parent: $bundle"
+      dir.create_dir all: true
+      bundle
+    if !report.passed
+      return report
+    if let Path(shim) = shim
       bin.create_dir all: true
-      let program = (bin / name)
-      target = program
-      program
-    if let Path(installed) = target
-      echo "installed $installed"
+      let command = shlex.join ["exec", "dolang", bundle.absolute()]
+      fs.replace $shim resolve: :LINK: mode: 0o755 do |file|
+        file.write "#!/bin/sh\n$SHIM_MARKER\n$command \"\$@\"\n"
+      echo "installed $shim"
+    else
+      echo "installed $bundle; run it with `dolang $bundle`"
     report
 
   # Checks the program and every module unless `check` is false, then packs
@@ -606,7 +639,7 @@ args.with
         it.bundle(output: out, check: !no_check, :fail, :shebang)
   - cmd: install
     help: Check and bundle the project as `bundle` does, then install the bundle
-      as the program `bin/<name>`.
+      in an install root, with a shim `bin/<name>` on Unix that runs it.
     diagnose:
       kind: :OPT:
       parse: $parse_level
@@ -630,18 +663,17 @@ args.with
       kind: :OPT:
       default: nil
       meta: DIR
-      help: Install under `DIR/bin`; by default, in `~/.local/bin`
-    shebang:
-      kind: :OPT:
-      default: /usr/bin/env dolang
-      help: Interpreter command for the program's `#!` line
+      help: Install root, with shims in `DIR/bin` and packages in
+        `DIR/share/dolang/site`; by default, `~/.local/bin` and the user data
+        directory
+    force:
+      kind: :FLAG:
+      help: Replace a file at the shim's path that isn't a shim
     do |p|
-      let :diagnose :fail :no_check :prefix :shebang :json ... = p
-      if shebang.contains("\n")
-        throw args.Error "--shebang must be a single line"
+      let :diagnose :fail :no_check :prefix :force :json ... = p
       let dir = if (prefix != nil)
         Path $prefix
       else
         nil
       with_project $p.parent.project $json $diagnose $fail do |it|
-        it.install(prefix: dir, check: !no_check, :fail, :shebang)
+        it.install(prefix: dir, check: !no_check, :fail, :force)

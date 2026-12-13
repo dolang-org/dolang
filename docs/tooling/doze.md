@@ -82,27 +82,39 @@ contents.
 ## Installing
 
 `doze install` checks and bundles the project as `doze bundle` does, then
-installs the bundle as an executable program named after the project, with no
-extension. It goes in `~/.local/bin`, or with `--prefix DIR`, in `DIR/bin`; the
-directory is created if it is missing. It takes `bundle`'s `--diagnose`,
-`--fail`, `--no-check` and `--json`, and installs nothing unless the check
-passes.
+installs the bundle into an install root, named after the project. It takes
+`bundle`'s `--diagnose`, `--fail`, `--no-check` and `--json`, and installs
+nothing unless the check passes.
 
 ```bash
 doze install
 doze install --prefix /opt/app
 ```
 
-The program's `#!` line is `/usr/bin/env dolang` unless `--shebang` gives
-another. A bundle carries its sources, and bytecode that a newer `dolang`
-rejects is compiled again from them, so an installed program keeps working
-after `dolang` is upgraded.
+An install root is a site directory, which holds the installed bundles as
+`pkg/<name>.dolz`, and a `bin` directory, which holds a shim for each program.
+On Unix, the shim is a shell script that runs the bundle with the `dolang` found
+on `PATH`; put the root's `bin` on `PATH` to run the program by name. The
+default root is `~/.local/bin` with the site directory in the user data
+directory, `~/.local/share/dolang/site` on Linux. `--prefix DIR` selects the
+root with shims in `DIR/bin` and bundles in `DIR/share/dolang/site`. A site
+directory is never searched for modules.
 
-The new program is written beside the old one and renamed over it, so a copy
-that is running keeps reading the old file. A symbolic link at the program's
-path is replaced itself, not the file it points to.
+A bundle carries its sources, and bytecode that a newer `dolang` rejects is
+compiled again from them, so an installed program keeps working after `dolang`
+is upgraded.
 
-`doze install` is not supported on Windows.
+Installing again replaces the bundle and the shim. Each new file is written
+beside the old one and renamed over it, so a copy that is running keeps reading
+the old file. A symbolic link at either path is replaced itself, not the file it
+points to. `doze install` refuses to replace a file at the shim's path that it
+didn't write, such as another tool's program, unless given `--force`.
+
+On Windows, `doze install` installs the bundle but writes no shim; run it with
+`dolang` and the bundle's path.
+
+A bundle made with `doze bundle --shebang` still runs as a program on its own,
+wherever it is copied.
 
 ## Reports
 
