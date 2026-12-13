@@ -1009,15 +1009,14 @@ def _slug(name: str) -> str:
     return re.sub(r"[^0-9A-Za-z_]+", "-", name).strip("-")
 
 
-def _signature(entity: dict) -> str:
-    """The form of a declaration used as its heading.
+def _signature(entity: dict, name: str) -> str:
+    """The form of a declaration used as its heading, after `name`.
 
     A parameter table repeats the whole list, so a declaration that renders one
     keeps only its first few required parameters in the heading; spelling out
     a keyword-heavy declaration produces a heading too long to scan or to use
     as a table-of-contents entry.
     """
-    name = _declaration_name(entity)
     # An implicit is not passed, so it has no place in a call-shaped heading
     params = [
         p for p in (entity.get("params") or []) if p.get("kind") not in _IMPLICITS
@@ -1047,6 +1046,19 @@ def _declaration_name(entity: dict) -> str:
     if entity.get("protocol"):
         name = f"@{name}"
     binders = entity.get("binder_text") or []
+    return f"{name}[{', '.join(binders)}]" if binders else name
+
+
+def _toc_name(entity: dict) -> str:
+    """A declaration's name followed by only its binders' names, as plain text.
+
+    The table of contents has little room, so it leaves the bounds and defaults
+    to the heading.
+    """
+    name = entity.get("name", "")
+    if entity.get("protocol"):
+        name = f"@{name}"
+    binders = [_written(binder) for binder in entity.get("binders") or []]
     return f"{name}[{', '.join(binders)}]" if binders else name
 
 
@@ -1080,8 +1092,10 @@ def _annotate_params(entities: list[dict]) -> None:
         # rather than rendered: the same first paragraph a parameter table takes.
         entity["doc_summary"], _ = _split_doc(entity.get("doc", ""))
         entity["declaration_name"] = _declaration_name(entity)
+        entity["toc_name"] = _toc_name(entity)
         if entity.get("kind") in ("function", "method"):
-            entity["signature"] = _signature(entity)
+            entity["signature"] = _signature(entity, entity["declaration_name"])
+            entity["toc_signature"] = _signature(entity, entity["toc_name"])
             entity["return_type"] = entity.get("return_annotation", "")
             entity["doc_intro"], entity["doc_sections"] = _split_intro(entity["doc"])
         elif entity.get("kind") == "field":

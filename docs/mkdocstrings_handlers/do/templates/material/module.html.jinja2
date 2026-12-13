@@ -64,7 +64,7 @@
 {# Captured for the same reason as `signature_heading` in `_params.html.jinja2` #}
 {# An opaque alias (`= ...`) has no type to show. #}
 {% set content %}<code>{{ alias.declaration_name }}{% if alias.annotation and not alias.alias_vertical %} = {{ alias.annotation | convert_markdown(heading_level + 1, base_id ~ "--type", strip_paragraph=true) }}{% elif alias.alias_head %} = {{ alias.alias_head | convert_markdown(heading_level + 1, base_id ~ "--type", strip_paragraph=true) }}{% endif %}</code>{% endset %}
-{{ content | trim | heading(heading_level + 1, role="class", id=base_id, toc_label=alias.declaration_name) }}
+{{ content | trim | heading(heading_level + 1, role="class", id=base_id, toc_label=alias.toc_name) }}
 {% if alias.alias_vertical and not alias.alias_rows %}
 <div class="highlight"><pre class="do-alias"><code>{{ alias.alias_declaration | safe }}</code></pre></div>
 {% endif %}
@@ -96,7 +96,7 @@
 {% for family in families %}
 {% set base_id = family._identifier %}
 {% set content %}<code>{{ family.declaration_name }}</code>{% endset %}
-{{ content | trim | heading(heading_level + 1, role="class", id=base_id, toc_label=family.declaration_name) }}
+{{ content | trim | heading(heading_level + 1, role="class", id=base_id, toc_label=family.toc_name) }}
 {# A case has a result as well as items, so the cases are shown as declared
    rather than in a table. #}
 <div class="highlight"><pre class="do-alias"><code>{{ family.family_declaration | safe }}</code></pre></div>
@@ -110,7 +110,7 @@
 {% for entity in functions %}
 {% set base_id = entity._anchor %}
 {% set sig = entity.signature %}
-{{ params.signature_heading(sig, entity.return_type, heading_level + 1, base_id, "function", sig, entity.overload) }}
+{{ params.signature_heading(sig, entity.return_type, heading_level + 1, base_id, "function", entity.toc_signature, entity.overload) }}
 {% if entity.doc_intro %}
 {{ entity.doc_intro | convert_markdown(heading_level, base_id) }}
 {% endif %}
