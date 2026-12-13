@@ -1,8 +1,8 @@
 # doze
 
-`doze` runs, checks, tests and bundles a [project](./index.md). Run it as
-`dolang -m doze`, or through a `doze` symlink to `dolang`, which an installation
-provides on Unix.
+`doze` runs, checks, tests, bundles and installs a [project](./index.md). Run it
+as `dolang -m doze`, or through a `doze` symlink to `dolang`, which an
+installation provides on Unix.
 
 Each command works on the project given with `--project`, before the command,
 or else on the current directory.
@@ -79,13 +79,38 @@ doze bundle -o app --shebang '/usr/bin/env dolang'
 The `.dolz` extension is only a convention; `dolang` recognizes a bundle by its
 contents.
 
+## Installing
+
+`doze install` checks and bundles the project as `doze bundle` does, then
+installs the bundle as an executable program named after the project, with no
+extension. It goes in `~/.local/bin`, or with `--prefix DIR`, in `DIR/bin`; the
+directory is created if it is missing. It takes `bundle`'s `--diagnose`,
+`--fail`, `--no-check` and `--json`, and installs nothing unless the check
+passes.
+
+```bash
+doze install
+doze install --prefix /opt/app
+```
+
+The program's `#!` line is `/usr/bin/env dolang` unless `--shebang` gives
+another. A bundle carries its sources, and bytecode that a newer `dolang`
+rejects is compiled again from them, so an installed program keeps working
+after `dolang` is upgraded.
+
+The new program is written beside the old one and renamed over it, so a copy
+that is running keeps reading the old file. A symbolic link at the program's
+path is replaced itself, not the file it points to.
+
+`doze install` is not supported on Windows.
+
 ## Reports
 
 `--json FILE` writes the check's report to `FILE` as JSON, besides rendering it
-on stderr. `doze check` and `doze bundle` both take it. The report is written
-whenever the sources were compiled, whether or not they passed. Nothing is
-written if the project can't be read, such as for an invalid module path or,
-when bundling, a missing `main.dol`.
+on stderr. `doze check`, `doze bundle` and `doze install` take it. The report is
+written whenever the sources were compiled, whether or not they passed. Nothing
+is written if the project can't be read, such as for an invalid module path or,
+when bundling or installing, a missing `main.dol`.
 
 ```bash
 doze check --json build/report.json

@@ -35,6 +35,8 @@ dolang -m compile bundle src/main.dol \
 ```
 
 With `--shebang`, the bundle starts with that `#!` line and is made executable
-where the platform allows. The builder only compiles; run
-`dolang -m compile check` first to check types. [`doze`](./doze.md#bundling)
-checks and bundles a project laid out by convention instead.
+where the platform allows. An existing file at the output is replaced
+atomically, so a program running from it keeps reading the old bundle. The
+builder only compiles; run `dolang -m compile check` first to check types.
+[`doze`](./doze.md#bundling) checks and bundles a project laid out by convention
+instead.
