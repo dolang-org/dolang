@@ -13,21 +13,15 @@ Modules are resolved in this order:
 1. Paths supplied with repeatable **`--module-path <path>`** options, in the
    order specified
 
-2. **Site directory**:
-
-    | Platform | Location                                            |
-    | -------- | --------------------------------------------------- |
-    | Linux    | `${XDG_DATA_HOME:-$HOME/.local/share}/dolang/site/` |
-    | macOS    | `~/Library/Application Support/dolang/site/`        |
-    | Windows  | `%APPDATA%\dolang\site\`                            |
-
-3. Modules bundled with `dolang`
+2. Modules bundled with `dolang`
 
 For example, `dolang --module-path ./lib --module-path ../shared script.dol`
-searches `./lib`, then `../shared`, then the site directory.
+searches `./lib`, then `../shared`, then the bundled modules.
 
 A [script bundle](../tooling/bundles.md) searches its own `lib/` before
-these.
+these. A script that imports third-party modules should be a
+[project](../tooling/index.md), which `doze run` runs with its `lib/` on the
+module path.
 
 ### File Resolution
 

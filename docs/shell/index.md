@@ -39,8 +39,8 @@ Other options:
     `warning`, or `error` (default)
 - `-h`, `--help` -- show command-line help
 
-Explicit module paths are searched in command-line order before the `site/`
-directory and bundled modules. See [Modules and Caching](./modules.md).
+Explicit module paths are searched in command-line order before bundled
+modules. See [Modules and Caching](./modules.md).
 
 Prelude options supplement [the default](#shell-prelude). An alias after `=`
 changes the name bound in the script:
