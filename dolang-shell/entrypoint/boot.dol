@@ -36,11 +36,11 @@ def help()
     $usage
 
     Arguments:
-      [PATH]     Script or bundle path (or bundled entrypoint name if -m is used)
+      [PATH]     Script or bundle path (or entrypoint or installed program name with -m)
       [ARGS]...  Script arguments (appear in `shell.args`)
 
     Options:
-      -m, --main                              Run a bundled main entrypoint
+      -m, --main                              Run a bundled entrypoint or installed program
           --check                             Check a script and its imports without executing
           --module-path <PATH>                Add a module search path
           --import <MODULE[=NAME]>            Add a module to the prelude

@@ -139,7 +139,7 @@ def rejects_unknown_bundled_entrypoint()
         env PATH: $path do
           run $exe -m ssh --command $(_vfs.bin()) example -m $name
             stderr: $err
-      assert (err.read_str().contains "unknown bundled entrypoint: $name")
+      assert (err.read_str().contains "unknown program: $name")
 
 #[test]
 def remote_scripts_keep_cli_prelude_and_precompiled_support()

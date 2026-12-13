@@ -5,7 +5,7 @@
 # tests, `dolang -m doze bundle` packs its program into a bundle, and
 # `dolang -m doze install` installs that bundle as a program.
 
-import _bundle _shell args compile fs io json regex shell shlex sys toml xdg
+import _bundle _script _shell args compile fs io json regex shell shlex sys toml xdg
   fs:
     - Path
     - @Resolve
@@ -314,6 +314,8 @@ class Project
   # the bundle as `pkg/<name>.dolz` in its site directory, and on Unix a shim
   # `bin/<name>` that runs the bundle with `dolang` from `PATH`. Links at either
   # path are replaced themselves. Nothing is written unless the report passes.
+  # A program can't take the name of an entrypoint bundled with `dolang`, which
+  # `dolang -m` would run instead.
   pub def install
     self
     # The install root's prefix: shims in `<prefix>/bin`, packages in
@@ -328,10 +330,12 @@ class Project
     :force @ Bool = false
   do -> Report
     let name = self.#name
+    if (name == "boot" || _shell.resource("dolang.entrypoint", name) != nil)
+      throw ProjectError "$name is a built-in dolang entrypoint; rename the program in doze.toml"
     let bin site = if let Path(prefix) = prefix
       ((prefix / "bin"), (prefix / "share/dolang/site"))
     else
-      (xdg.bin_home(), (fs.data_dir(app: "dolang") / "site"))
+      (xdg.bin_home(), _script.site_dir())
     let shim = if (sys.os_info().family == :UNIX:)
       (bin / name)
     else
@@ -353,6 +357,8 @@ class Project
       fs.replace $shim resolve: :LINK: mode: 0o755 do |file|
         file.write "#!/bin/sh\n$SHIM_MARKER\n$command \"\$@\"\n"
       echo "installed $shim"
+    else if (prefix == nil)
+      echo "installed $bundle; run it with `dolang -m $name`"
     else
       echo "installed $bundle; run it with `dolang $bundle`"
     report

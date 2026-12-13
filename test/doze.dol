@@ -593,14 +593,70 @@ def installs_into_the_default_root()
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
     write_project $dir
-    let home = (parent / "home")
-    home.create_dir()
-    let data = (parent / "data")
-    let output rc = env HOME: "$home" XDG_DATA_HOME: "$data" do
-      doze --project $dir install
+    with_default_root $dir $parent do |site|
+      let bundle = (site / "pkg/app.dolz")
+      assert $bundle.exists()
+      assert_eq (run_program(parent / "home/.local/bin/app", "x")) "42 x\n"
+
+# Installs the project in `dir` into the default root, with `HOME` and
+# `XDG_DATA_HOME` in `parent`, then calls `func` with the site directory in
+# that environment. The site directory is the platform's data directory, which
+# on macOS ignores `XDG_DATA_HOME`.
+def with_default_root dir parent func
+  let home = (parent / "home")
+  home.create_dir()
+  let data = (parent / "data")
+  env HOME: "$home" XDG_DATA_HOME: "$data" do
+    let output rc = doze --project $dir install
     assert_eq $rc 0 $output
-    # The platform's data directory, which on macOS ignores `XDG_DATA_HOME`.
-    let site = env HOME: "$home" XDG_DATA_HOME: "$data" do (fs.data_dir(app: "dolang") / "site")
-    let bundle = (site / "pkg/app.dolz")
-    assert $bundle.exists()
-    assert_eq (run_program(home / ".local/bin/app", "x")) "42 x\n"
+    func (fs.data_dir(app: "dolang") / "site")
+
+# Runs `dolang -m` with `args`, returning its standard output and exit code.
+def run_main *args
+  let out = BinBuf()
+  let rc = try
+    run $exe -m ...args stdout: $out stderr: $std.null mode: :CHUNK:
+    0
+  catch proc.Error: error
+    error.rc
+  (Str(out.freeze()), rc)
+
+#[test]
+def main_runs_installed_programs()
+  install_needs_unix()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    with_default_root $dir $parent do |_site|
+      assert_eq (run_main("app", "x")) ("42 x\n", 0)
+
+#[test]
+def main_prefers_built_ins()
+  install_needs_unix()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    with_default_root $dir $parent do |site|
+      (site / "pkg/app.dolz").rename (site / "pkg/fs.dolz")
+      assert_eq (run_main("fs", "metadata", str(dir / "main.dol"))) ("", 0)
+
+#[test]
+def main_names_stay_in_the_site_directory()
+  install_needs_unix()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    with_default_root $dir $parent do |site|
+      (site / "pkg/app.dolz").rename (site / "x.dolz")
+      let _out rc = run_main "../x" x
+      assert_eq $rc 1
+
+#[test]
+def installing_refuses_built_in_names()
+  fs.with_temp_dir do |dir|
+    write_project $dir
+    for name = ["test", "boot"]
+      (dir / "doze.toml").write "[project]\nname = \"$name\"\n"
+      let output rc = install $dir (dir / "prefix")
+      assert_eq $rc 1 $output
+      assert (!(dir / "prefix").exists())

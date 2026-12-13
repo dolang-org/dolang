@@ -44,7 +44,7 @@ args.with
   main:
     kind: :FLAG:
     short: m
-    help: Run a bundled main entrypoint instead of a local script
+    help: Run a bundled entrypoint or installed program instead of a local script
   exec:
     kind: :FLAG:
     help: Run in the running container named by IMAGE instead of a new one
@@ -81,7 +81,7 @@ args.with
     kind: :ARG:
     default: nil
     divider: true
-    help: Local Do script, or bundled entrypoint name with --main; defaults to the REPL
+    help: Local Do script, or entrypoint or installed program name with --main; defaults to the REPL
   script_args:
     kind: :ARG:
     collect: true

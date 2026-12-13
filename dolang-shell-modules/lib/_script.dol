@@ -270,10 +270,29 @@ do -> Program
     return program
   compile_source $path $mode $prelude $diagnose $fail $cache
 
-# Resolve a command-line target: a script path, a bundled entrypoint name, or
-# `nil` for the implicit REPL. Return the loaded program and the identity it
-# should see as `shell.program`: the path, the name, or `nil` for the implicit
-# REPL. The `boot` entrypoint is reserved for startup.
+# The site directory of the default install root, which holds installed
+# programs' bundles under `pkg/`.
+pub def site_dir() -> fs.Path
+  (fs.data_dir(app: "dolang") / "site")
+
+# The bundle of the program `name` installed into the default root, or `nil`
+# when there is none. A name that couldn't be installed, such as one holding a
+# path separator, is never looked up.
+def installed name @ Str -> (fs.Path | nil)
+  let bad = ["", ".", ".."].contains(name)
+  if (bad || name.contains("/") || name.contains("\\") || name.contains("\0"))
+    return nil
+  vfs.with_host do
+    let bundle = (site_dir() / "pkg/$name.dolz")
+    (bundle.exists() && bundle || nil)
+
+# Resolve a command-line target: a script path, the name of a bundled
+# entrypoint or of a program installed into the default root, or `nil` for the
+# implicit REPL. A bundled entrypoint shadows an installed program of the same
+# name. Return the loaded program and the identity it should see as
+# `shell.program`: the path, the entrypoint's name, an installed program's
+# bundle, or `nil` for the implicit REPL. The `boot` entrypoint is reserved for
+# startup.
 pub def target
   name @ (Str | fs.Path | nil)
   :prelude @ Prelude = {}
@@ -284,9 +303,16 @@ do -> (Program, Str | fs.Path | nil)
   if let fs.Path(path) = name
     return (load(path, prelude: prelude, diagnose: diagnose, fail: fail, cache: cache), path)
   let entry = (name || "repl")
-  let io.Io(bytecode) = (entry != "boot" && _shell.resource(ENTRYPOINT, entry))
-  else throw std.RuntimeError "unknown bundled entrypoint: $entry"
-  (loader.load(bytecode), name)
+  if (entry == "boot")
+    throw std.RuntimeError "unknown program: boot is reserved for startup"
+  let bundle = (name != nil && installed(entry) || nil)
+  if let io.Io(bytecode) = _shell.resource(ENTRYPOINT, entry)
+    if let fs.Path(bundle) = bundle
+      echo "note: running dolang's built-in $entry; the installed program at $bundle is shadowed"
+    return (loader.load(bytecode), name)
+  let fs.Path(bundle) = bundle
+  else throw std.RuntimeError "unknown program: $entry is neither a bundled entrypoint nor an installed program"
+  (load(bundle), bundle)
 
 # Load and run the script at `path` in the caller's context.
 pub def run

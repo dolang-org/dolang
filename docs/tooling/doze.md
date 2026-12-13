@@ -110,8 +110,13 @@ the old file. A symbolic link at either path is replaced itself, not the file it
 points to. `doze install` refuses to replace a file at the shim's path that it
 didn't write, such as another tool's program, unless given `--force`.
 
+`dolang -m NAME` runs the program `NAME` installed into the default root,
+whether or not its `bin` is on `PATH`. A program can't be named like an
+entrypoint bundled with `dolang`, such as `test`, which `-m` would run instead.
+
 On Windows, `doze install` installs the bundle but writes no shim; run it with
-`dolang` and the bundle's path.
+`dolang -m NAME`, or with `dolang` and the bundle's path when it was installed
+with `--prefix`.
 
 A bundle made with `doze bundle --shebang` still runs as a program on its own,
 wherever it is copied.
