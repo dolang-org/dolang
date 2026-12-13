@@ -25,7 +25,8 @@ dolang --fail warning script.dol
 
 Other options:
 
-- `-m`, `--main` -- run a bundled entrypoint instead of a script
+- `-m`, `--main` -- run a bundled entrypoint or installed program instead of a
+  script
 - `--check` -- check a script and the modules it imports without executing
 - `--module-path PATH` -- add a module search path (repeatable)
 - `--import MODULE[=NAME]` -- add a module to the prelude (repeatable)
@@ -39,8 +40,8 @@ Other options:
     `warning`, or `error` (default)
 - `-h`, `--help` -- show command-line help
 
-Explicit module paths are searched in command-line order before the `site/`
-directory and bundled modules. See [Modules and Caching](./modules.md).
+Explicit module paths are searched in command-line order before bundled
+modules. See [Modules and Caching](./modules.md).
 
 Prelude options supplement [the default](#shell-prelude). An alias after `=`
 changes the name bound in the script:
@@ -105,6 +106,11 @@ dolang app world
 dolang -m dodo --list
 dolang -m test -- test
 ```
+
+When no entrypoint has the name, `-m` runs the program of that name installed
+by [`doze install`](../tooling/doze.md#installing) into the default install
+root. An entrypoint shadows an installed program of the same name, with a note
+on stderr.
 
 Symlink aliases such as `dodo` and `dolang-test` select the corresponding
 entrypoint implicitly when available.

@@ -36,11 +36,11 @@ def help()
     $usage
 
     Arguments:
-      [PATH]     Script or bundle path (or bundled entrypoint name if -m is used)
+      [PATH]     Script or bundle path (or entrypoint or installed program name with -m)
       [ARGS]...  Script arguments (appear in `shell.args`)
 
     Options:
-      -m, --main                              Run a bundled main entrypoint
+      -m, --main                              Run a bundled entrypoint or installed program
           --check                             Check a script and its imports without executing
           --module-path <PATH>                Add a module search path
           --import <MODULE[=NAME]>            Add a module to the prelude
@@ -167,13 +167,10 @@ import _script
 
 # Filesystem modules precede bundled modules once CLI paths are known.
 resources.unregister()
-def search_paths()
-  [...module_paths, fs.data_dir(app: "dolang") / "site"]
-
 def find_module name
   vfs.with_host do
     let relative = name.replace "." "/"
-    for dir = search_paths()
+    for dir = module_paths
       for path = [dir / "$relative.dol", dir / "$relative/mod.dol"]
         if path.exists()
           return path
@@ -188,7 +185,7 @@ if (check && target != nil)
   let path = fs.Path $target
   shell.with_override args: $trailing program: $path do
     import _compile
-    _compile.check_script $path prelude: $prelude :diagnose :fail paths: (search_paths())
+    _compile.check_script $path prelude: $prelude :diagnose :fail paths: $module_paths
 else
   let selected = if (target == nil || main)
     target

@@ -9,10 +9,10 @@ modules in `dolang-shell-modules`, and stock entrypoints here.
   to stderr. Non-UTF-8 argv is rejected by the Rust launcher with status 2.
 - **Importers**: boot first registers a bundled-resource loader using native
   modules alone. After parsing it installs filesystem search before bundled
-  fallback: ordered `--module-path` roots, then the application data directory's
-  `site/`, with `foo.dol` before `foo/mod.dol`. Module resolution, source
-  compilation, and cache IO run under `vfs.with_host`; imported bytecode
-  executes in the caller's VFS. Modules receive no CLI prelude.
+  fallback: ordered `--module-path` roots, with `foo.dol` before `foo/mod.dol`.
+  Module resolution, source compilation, and cache IO run under
+  `vfs.with_host`; imported bytecode executes in the caller's VFS. Modules
+  receive no CLI prelude.
 - **Invocation identity**: boot scopes script arguments and identity through
   `shell.with_override`. Script identities are paths, entrypoint identities
   are strings, and the implicit REPL's identity is nil.

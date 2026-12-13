@@ -7,23 +7,22 @@ import sys shell
     - test
 
 #[test]
-def startup_uses_process_directories()
+def startup_uses_cache_directory()
   if !(sys.os_info().family == :UNIX: && sys.os_info().os != :MACOS:)
     ignore "requires XDG directories"
   with_temp_dir do |dir|
-    let data = (dir / "data")
     let cache = (dir / "cache")
-    let site = (data / "dolang/site")
-    site.create_dir all: true
-    (site / "directory_probe.dol").write "pub let value = 42\n"
+    let lib = (dir / "lib")
+    lib.create_dir()
+    (lib / "directory_probe.dol").write "pub let value = 42\n"
     let script = (dir / "probe.dol")
     script.write r|
       import directory_probe
         test:
           - assert_eq
       assert_eq $directory_probe.value 42
-    env XDG_DATA_HOME: $data XDG_CACHE_HOME: $cache do
-      run $shell.exe $script
+    env XDG_CACHE_HOME: $cache do
+      run $shell.exe --module-path $lib $script
     assert_eq_count $cache 2
 
 def assert_eq_count cache count

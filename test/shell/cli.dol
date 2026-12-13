@@ -158,7 +158,7 @@ def boot_is_reserved_for_startup()
   let code out err = invoke ["-m", "boot"]
   assert_eq $code 1
   assert_eq $out ""
-  assert (err.contains "unknown bundled entrypoint: boot")
+  assert (err.contains "unknown program: boot")
 
 #[test]
 def fs_metadata_entrypoint()
