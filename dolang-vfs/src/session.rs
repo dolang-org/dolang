@@ -6,7 +6,9 @@ use uuid::Uuid;
 
 #[cfg(not(web))]
 use crate::error::Result;
-use crate::{extension::ExtensionSet, path, security::SecurityInfo, target::TargetInfo};
+use crate::{
+    extension::ExtensionSet, metadata::Mode, path, security::SecurityInfo, target::TargetInfo,
+};
 
 /// Snapshot of a VFS target's initial process context.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +44,10 @@ pub(crate) struct Query {
     pub security: SecurityInfo,
     /// Registered extension protocol versions.
     pub extensions: ExtensionSet,
+    /// The target process's file mode creation mask, as
+    /// [`init_umask`](crate::init_umask) recorded it, or `None` where there is
+    /// none or it was never recorded.
+    pub umask: Option<Mode>,
 }
 
 #[cfg(not(web))]
@@ -57,6 +63,7 @@ impl Query {
             target: TargetInfo::current(),
             security: SecurityInfo::current()?,
             extensions: crate::extension::registered()?.clone(),
+            umask: crate::local_umask(),
         })
     }
 }

@@ -54,7 +54,7 @@ use crate::{
         OpenCaps, OpenExtra, StreamEntry,
     },
     file::{XattrEntry, XattrNamespace},
-    metadata::{FsMetadata, Metadata, MetadataPatch, Resolve, Stop},
+    metadata::{FsMetadata, Metadata, MetadataPatch, Mode, Resolve, Stop},
     path::{self, WellKnownPath},
     process::{
         self, PipeRecv, PipeRecvInner, PipeSend, PipeSendInner, ProcessControl, ProcessExit,
@@ -1332,6 +1332,7 @@ fn query_from_wire(response: QueryResponse) -> Query {
         target,
         security,
         extensions,
+        umask,
     } = response;
     Query {
         session,
@@ -1342,6 +1343,7 @@ fn query_from_wire(response: QueryResponse) -> Query {
         target,
         security,
         extensions,
+        umask: umask.map(Mode::from_bits_retain),
     }
 }
 
@@ -2877,6 +2879,10 @@ impl Client {
 
     pub fn pid(&self) -> u32 {
         self.shared.query.pid
+    }
+
+    pub fn umask(&self) -> Option<Mode> {
+        self.shared.query.umask
     }
 
     pub fn current_exe(&self) -> path::Path<'_> {

@@ -1,0 +1,155 @@
+import
+  fs.unix: unix_fs
+  testlib.vfs:
+    - vfs
+  test:
+    - assert
+    - assert_eq
+    - assert_throws
+    - test
+  fs:
+    - create_dir
+    - create_temp_file
+    - entries
+    - metadata
+    - read_str
+    - rename
+    - with_temp_file
+    - write
+    - File
+    - Path
+    - RawFile
+  std:
+    - RuntimeError
+    - StateError
+    - TypeError
+    - ValueError
+  sys:
+    - AlreadyExistsError
+    - os_info
+    - UnsupportedError
+
+#[test]
+#[vfs]
+def with_temp_file_removes_the_file()
+  create_dir scratch
+  let path = with_temp_file parent: scratch do |tmp|
+    assert (type tmp.file File)
+    assert $tmp.path.exists()
+    assert_eq $tmp.path.parent.canonical() $Path("scratch").canonical()
+    tmp.file.write "data"
+    tmp.file.seek start: 0
+    assert_eq (tmp.file.read_str()) "data"
+    tmp.path
+  assert $!path.exists()
+  assert_eq $entries("scratch").len 0
+
+#[test]
+#[vfs]
+def with_temp_file_removes_the_file_on_error()
+  create_dir scratch
+  let err = assert_throws $RuntimeError do
+    with_temp_file parent: scratch do |tmp|
+      tmp.file.write "data"
+      throw RuntimeError "intentional error"
+  assert_eq (str err) "intentional error"
+  assert_eq $entries("scratch").len 0
+
+#[test]
+#[vfs]
+def with_temp_file_names()
+  create_dir scratch
+  let names = {}
+  for _ = Range 5
+    with_temp_file parent: scratch prefix: pre- suffix: .json do |tmp|
+      let name = tmp.path.name
+      assert $name.starts_with("pre-")
+      assert $name.ends_with(".json")
+      names[name] = nil
+  assert_eq $names.len 5
+  # The default prefix
+  with_temp_file parent: scratch do |tmp| assert $tmp.path.name.starts_with("tmp_")
+  assert_throws $ValueError do with_temp_file prefix: a/b do |_| nil
+  assert_throws $ValueError do create_temp_file suffix: "a\\b"
+  assert_throws $TypeError do create_temp_file prefix: (1 !@ Str)
+
+#[test]
+#[vfs]
+def with_temp_file_unbuffered()
+  with_temp_file parent: . buffer: false do |tmp|
+    assert (type tmp.file RawFile)
+    tmp.file.write b"\x00\x01"
+
+#[test]
+#[vfs]
+def persist_moves_the_file()
+  with_temp_file parent: . do |tmp|
+    tmp.file.write "persisted"
+    tmp.persist dest.txt
+    assert $!tmp.path.exists()
+    assert_throws $StateError do tmp.persist other.txt
+  assert_eq (read_str "dest.txt") "persisted"
+
+#[test]
+#[vfs]
+def persist_replaces_by_default()
+  write dest.txt old
+  with_temp_file parent: . do |tmp|
+    tmp.file.write "new"
+    tmp.persist dest.txt sync: true
+  assert_eq (read_str "dest.txt") "new"
+  with_temp_file parent: . do |tmp|
+    assert_throws $AlreadyExistsError do tmp.persist dest.txt replace: false
+  assert_eq (read_str "dest.txt") "new"
+
+#[test]
+#[vfs]
+def persist_after_close()
+  for sync = [false, true]
+    with_temp_file parent: . do |tmp|
+      tmp.file.write "closed"
+      tmp.file.close()
+      tmp.persist closed.txt :sync
+    assert_eq (read_str "closed.txt") "closed"
+
+#[test]
+#[vfs]
+def keep_leaves_the_file()
+  let kept = with_temp_file parent: . do |tmp|
+    tmp.file.write "kept"
+    let kept = tmp.keep()
+    assert_eq $kept $tmp.path
+    kept
+  assert_eq (read_str kept) "kept"
+
+#[test]
+#[vfs]
+def block_may_move_the_file()
+  with_temp_file parent: . do |tmp|
+    tmp.file.close()
+    rename $tmp.path moved.txt
+  assert $(Path "moved.txt").exists()
+
+#[test]
+#[vfs]
+def temp_file_mode()
+  if (os_info().family != :UNIX:)
+    assert_throws $UnsupportedError do with_temp_file mode: 0o644 do |_| nil
+    return nil
+  with_temp_file parent: . do |tmp|
+    let unix_fs.Metadata(meta) = metadata $tmp.path
+    assert_eq (meta.mode.int & 0o777) 0o600
+  with_temp_file parent: . mode: 0o640 do |tmp|
+    let unix_fs.Metadata(meta) = metadata $tmp.path
+    assert_eq (meta.mode.int & 0o777) 0o640
+
+#[test]
+#[vfs]
+def create_temp_file_leaves_a_closed_file()
+  create_dir scratch
+  let path = create_temp_file parent: scratch suffix: .txt
+  assert $path.exists()
+  assert $path.name.ends_with(".txt")
+  assert_eq (read_str path) ""
+  # Closed, so it can be removed even on Windows
+  path.remove()

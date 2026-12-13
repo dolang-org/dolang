@@ -3,14 +3,15 @@
 
 @check strict
 
-import io sys zip
+import fs io sys zip
   fs:
     - @Path
 
 # A program or module as a bundle holds it.
 pub @let Program = (source: Str, bytecode: Bin)
 
-# Writes a bundle to `path`, replacing any file there.
+# Writes a bundle to `path`, replacing any file there atomically, so that a
+# program running from the old file keeps reading it.
 #
 # The archive holds `main` as `main.dol`, and each module as `lib/a/b.dol` for
 # module `a.b`, each source beside its bytecode in a `.dolc` member.
@@ -29,6 +30,8 @@ pub def write
   # Interpreter command for a `#!` line, such as `/usr/bin/env dolang`. The
   # bundle is then made executable where the platform allows.
   :shebang @ (Str | nil) = nil
+  # Link resolution for `path`, as [`fs.replace`](fs.replace) takes it.
+  :resolve @ fs.Resolve = :TARGET:
 do
   let prefix = if (shebang == nil)
     b""
@@ -41,12 +44,14 @@ do
     - ("main", main)
     for name program = modules
       - ("lib/$(name.replace(".", "/"))", program)
-  path.open w+ do |file|
-    file.write $prefix
-    zip.open (io.Window(file, (prefix.len..))) w do |archive|
-      for stem program = programs
-        let :source :bytecode = program
-        archive.open "$stem.dol" do |member| member.write $source
-        archive.open "$stem.dolc" do |member| member.write $bytecode
-  if (shebang != nil && sys.os_info().family == :UNIX:)
-    path.update_metadata mode: 0o755
+  let executable = (shebang != nil && sys.os_info().family == :UNIX:)
+  fs.replace $path :resolve
+    if executable
+      mode: 0o755
+    do |file|
+      file.write $prefix
+      zip.open (io.Window(file, (prefix.len..))) w do |archive|
+        for stem program = programs
+          let :source :bytecode = program
+          archive.open "$stem.dol" do |member| member.write $source
+          archive.open "$stem.dolc" do |member| member.write $bytecode

@@ -388,6 +388,7 @@ impl Direct {
                 target: TargetInfo::current(),
                 security: SecurityInfo::current()?,
                 extensions: ExtensionSet::default(),
+                umask: None,
             }),
         })
     }

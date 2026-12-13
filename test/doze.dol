@@ -1,10 +1,13 @@
-import fs json proc zip
+import fs json proc sys zip
+  fs.unix: unix_fs
   shell:
     - cd
+    - env
     - exe
   test:
     - assert
     - assert_eq
+    - ignore
     - test
 
 # Runs the `doze` entrypoint, returning its combined output and exit code.
@@ -21,6 +24,22 @@ def doze *args
 def run_bundle *args
   let out = BinBuf()
   run $exe ...args stdout: $out mode: :CHUNK:
+  Str $out.freeze()
+
+# Skips a test of `doze install`, which needs Unix.
+def install_needs_unix()
+  if (sys.os_info().family != :UNIX:)
+    ignore "installing needs Unix"
+
+# Installs the project in `dir` under `prefix`, with a shebang that runs the
+# `dolang` under test, returning the output and exit code.
+def install dir prefix *args
+  doze --project $dir install --prefix $prefix --shebang $exe ...args
+
+# The standard output of running an installed program directly.
+def run_program program *args
+  let out = BinBuf()
+  run $program ...args stdout: $out mode: :CHUNK:
   Str $out.freeze()
 
 # Writes a project into `dir`: a program whose main module imports `c`, which
@@ -455,3 +474,87 @@ def example_project_passes()
     let output rc = doze --project $project "bundle" -o $bundle
     assert_eq $rc 0 $output
     let _ = run_bundle $bundle --help
+
+#[test]
+def installs_a_project()
+  install_needs_unix()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    let prefix = (parent / "prefix")
+    let output rc = install $dir $prefix
+    assert_eq $rc 0 $output
+    let program = (prefix / "bin/app")
+    let unix_fs.Metadata(meta) = program.metadata()
+    assert_eq (meta.mode.int & 0o111) 0o111
+    assert_eq (run_program(program, "world")) "42 world\n"
+    assert (!(dir / "build").exists())
+
+#[test]
+def installs_under_the_configured_name()
+  install_needs_unix()
+  fs.with_temp_dir do |dir|
+    write_project $dir
+    (dir / "doze.toml").write "[project]\nname = \"tool\"\n"
+    let output rc = install $dir (dir / "prefix")
+    assert_eq $rc 0 $output
+    assert_eq (run_program(dir / "prefix/bin/tool", "x")) "42 x\n"
+
+#[test]
+def failed_checks_install_nothing()
+  install_needs_unix()
+  fs.with_temp_dir do |dir|
+    write_project $dir
+    (dir / "lib/e.dol").write $TYPE_ERROR
+    let output rc = install $dir (dir / "prefix")
+    assert_eq $rc 1 $output
+    assert (!(dir / "prefix").exists())
+
+#[test]
+def reinstalling_replaces_the_program()
+  install_needs_unix()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    let prefix = (parent / "prefix")
+    let output rc = install $dir $prefix
+    assert_eq $rc 0 $output
+    let program = (prefix / "bin/app")
+    let old = program.read()
+    program.open r do |file|
+      (dir / "lib/a/b.dol").write "pub let value = 50\n"
+      let output rc = install $dir $prefix
+      assert_eq $rc 0 $output
+      # The new program is a new file, so the old one is intact
+      assert_eq $file.read() $old
+    assert_eq (run_program(program, "x")) "52 x\n"
+
+#[test]
+def installing_replaces_a_link_itself()
+  install_needs_unix()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    let prefix = (parent / "prefix")
+    (prefix / "bin").create_dir all: true
+    let other = (parent / "other")
+    other.write "kept"
+    fs.symlink $other (prefix / "bin/app")
+    let output rc = install $dir $prefix
+    assert_eq $rc 0 $output
+    assert_eq $other.read_str() "kept"
+    assert_eq ((prefix / "bin/app").metadata(resolve: :LINK:).type) :FILE:
+
+#[test]
+def installs_with_the_default_shebang_in_the_users_bin()
+  install_needs_unix()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    let home = (parent / "home")
+    home.create_dir()
+    let output rc = env HOME: "$home" do
+      doze --project $dir install
+    assert_eq $rc 0 $output
+    let program = (home / ".local/bin/app")
+    assert $program.read().starts_with(b"#!/usr/bin/env dolang\n")

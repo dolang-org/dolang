@@ -2,11 +2,13 @@
 
 # Project tooling: `dolang -m doze run` runs a project's program,
 # `dolang -m doze check` checks its sources, `dolang -m doze test` runs its
-# tests, and `dolang -m doze bundle` packs its program into a bundle.
+# tests, `dolang -m doze bundle` packs its program into a bundle, and
+# `dolang -m doze install` installs that bundle as a program.
 
-import _bundle _shell args compile io json regex shell toml
+import _bundle _shell args compile io json regex shell sys toml xdg
   fs:
     - Path
+    - @Resolve
 
 let IDENTIFIER = regex.Regex r"^[A-Za-z_][A-Za-z0-9_]*$"
 
@@ -280,6 +282,59 @@ class Project
     # Interpreter command for a `#!` line.
     :shebang @ (Str | nil) = nil
   do -> Report
+    let root = self.#root
+    let name = self.#name
+    self.#pack :check :fail :shebang resolve: :TARGET: do
+      if let Path(output) = output
+        output
+      else
+        let build = (root / "build")
+        build.create_dir all: true
+        (build / "$name.dolz")
+
+  # Bundles the program as `bundle` does, and installs it as `bin/<name>`, an
+  # executable named after the project. A link at that path is replaced itself.
+  # Nothing is written unless the report passes.
+  pub def install
+    self
+    # Directory to install under, as `<prefix>/bin`; by default, the user's
+    # directory for executables, `~/.local/bin`.
+    :prefix @ (Path | nil) = nil
+    # Whether to check the sources' types first. True by default.
+    :check @ Bool = true
+    # The least severe diagnostic that fails the check.
+    :fail @ compile.Severity = :ERROR:
+    # Interpreter command for the `#!` line.
+    :shebang @ Str = "/usr/bin/env dolang"
+  do -> Report
+    if (sys.os_info().family == :WINDOWS:)
+      throw ProjectError "installing isn't supported on Windows"
+    let name = self.#name
+    let target @ (Path | nil) = nil
+    let report = self.#pack :check :fail :shebang resolve: :LINK: do
+      let bin = if let Path(prefix) = prefix
+        (prefix / "bin")
+      else
+        xdg.bin_home()
+      bin.create_dir all: true
+      let program = (bin / name)
+      target = program
+      program
+    if let Path(installed) = target
+      echo "installed $installed"
+    report
+
+  # Checks the program and every module unless `check` is false, then packs
+  # them into a bundle at the path `dest` gives. `dest` is called only once the
+  # report passes.
+  def pack
+    self
+    :check @ Bool
+    :fail @ compile.Severity
+    :shebang @ (Str | nil)
+    :resolve @ Resolve
+    dest @ (() -> Path)
+  do -> Report
     let Path(main) = self.#main
     else throw ProjectError "no main.dol in $(self.#root)"
     let compiler = self.#compile :check :fail tests: false
@@ -290,13 +345,7 @@ class Project
     let modules @ Dict[Str, _bundle.Program] = $
       for name path = self.#modules
         $name: (source: compiler.source(path), bytecode: compiler.unit(path).emit())
-    let out = if let Path(output) = output
-      output
-    else
-      let build = (self.#root / "build")
-      build.create_dir all: true
-      (build / "$(self.#name).dolz")
-    _bundle.write $out $program $modules :shebang
+    _bundle.write $dest() $program $modules :shebang :resolve
     report
 
   # Runs `main.dol` with `lib/` on the module path, passing `program` to it.
@@ -464,7 +513,7 @@ def parse_level value @ Str -> compile.Severity
     _ => throw args.Error "expected lint, warning, or error"
 
 args.with
-  help: Run, check, test and bundle a Do project.
+  help: Run, check, test, bundle and install a Do project.
   project:
     kind: :OPT:
     default: nil
@@ -555,3 +604,44 @@ args.with
         nil
       with_project $p.parent.project $json $diagnose $fail do |it|
         it.bundle(output: out, check: !no_check, :fail, :shebang)
+  - cmd: install
+    help: Check and bundle the project as `bundle` does, then install the bundle
+      as the program `bin/<name>`.
+    diagnose:
+      kind: :OPT:
+      parse: $parse_level
+      default: :WARNING:
+      meta: LEVEL
+      help: Show diagnostics at or above LEVEL (lint, warning, or error)
+    fail:
+      kind: :OPT:
+      parse: $parse_level
+      default: :ERROR:
+      meta: LEVEL
+      help: Fail on a diagnostic at or above LEVEL
+    no_check:
+      kind: :FLAG:
+      help: Only compile the sources, without checking their types
+    json:
+      kind: :OPT:
+      default: nil
+      help: File to also write the check's report to, as JSON
+    prefix:
+      kind: :OPT:
+      default: nil
+      meta: DIR
+      help: Install under `DIR/bin`; by default, in `~/.local/bin`
+    shebang:
+      kind: :OPT:
+      default: /usr/bin/env dolang
+      help: Interpreter command for the program's `#!` line
+    do |p|
+      let :diagnose :fail :no_check :prefix :shebang :json ... = p
+      if shebang.contains("\n")
+        throw args.Error "--shebang must be a single line"
+      let dir = if (prefix != nil)
+        Path $prefix
+      else
+        nil
+      with_project $p.parent.project $json $diagnose $fail do |it|
+        it.install(prefix: dir, check: !no_check, :fail, :shebang)
