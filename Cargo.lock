@@ -790,6 +790,7 @@ dependencies = [
  "annotate-snippets",
  "console",
  "dolang",
+ "dolang-private-util",
  "futures",
  "tokio",
 ]
@@ -1269,6 +1270,8 @@ dependencies = [
  "dolang-ext-compile",
  "dolang-ext-load",
  "dolang-ext-shell",
+ "dolang-private-util",
+ "futures",
  "libc",
  "rustyline",
  "tokio",

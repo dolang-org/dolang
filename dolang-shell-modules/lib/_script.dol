@@ -6,7 +6,7 @@
 
 @check strict
 
-import _shell fs io shell strand vfs zip
+import _shell fs io shell strand sys vfs zip
 # `load` is this module's own entry, so the module goes by another name.
 import load: loader
 @import compile
@@ -80,13 +80,43 @@ do -> loader.Bytecode
           nil
         if let loader.Bytecode(program) = program
           return program
-    let bytecode = _shell.compile $path $path.read_str() :mode :prelude :diagnose :fail
     if let fs.Path(cached) = cached
-      # A cache entry always has a parent directory.
-      let dir = (cached.parent !@ fs.Path)
-      dir.create_dir all: true
-      cached.write $bytecode
-    loader.load $bytecode
+      return compile_cached $path $cached $mode $prelude $diagnose $fail
+    loader.load $ _shell.compile $path $path.read_str() :mode :prelude :diagnose :fail
+
+# Compile a source file into a new file beside its cache entry, load it, and
+# rename it over the entry, so a concurrent run never loads a partial entry.
+def compile_cached
+  path @ fs.Path
+  cached @ fs.Path
+  mode @ (:SCRIPT: | Str)
+  prelude @ Prelude
+  diagnose @ compile.Severity
+  fail @ compile.Severity
+do -> loader.Bytecode
+  # A cache entry always has a parent directory.
+  let dir = (cached.parent !@ fs.Path)
+  dir.create_dir all: true
+  let n = 0
+  loop
+    let temp = fs.Path "$cached.$n.tmp"
+    let file = try
+      fs.open $temp "x+" buffer: false
+    catch sys.AlreadyExistsError: _
+      n = (n + 1)
+      continue
+    try
+      let program = try
+        _shell.compile $path $path.read_str() :mode :prelude :diagnose :fail output: $file
+        file.seek start: 0
+        loader.load $file
+      finally
+        file.close()
+      temp.rename $cached
+      return program
+    finally
+      if temp.exists()
+        temp.remove()
 
 # Load bytecode, and if it fails verification, the bytecode `retry` returns
 # instead. A `nil` from `retry` rethrows the failure.

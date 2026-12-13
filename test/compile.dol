@@ -1,4 +1,6 @@
-import compile std strand time
+import compile fs io load std strand time
+  testlib.vfs:
+    - vfs
   test:
     - assert
     - assert_eq
@@ -1614,3 +1616,102 @@ def type_only_prelude_configuration()
     catch e
       e
     assert_type $std.ValueError $err
+
+def sum_unit() -> compile.Unit
+  compile.compile "test.dol" "(1 + 1)"
+
+# A unit whose bytecode is well over the 8 KiB a Do stream buffers per write.
+def big_unit() -> compile.Unit
+  let defs = [for i = 0..400 => "pub def f$i x => (x + $i)\n"]
+  compile.compile "big.dol" "$("".join(defs))(1 + 1)\n"
+
+# A stream that collects what is written to it.
+class Collect: io.Io
+  field chunks @ Array[Bin] = []
+
+  #[getter]
+  pub def writable _self
+    true
+
+  pub def write_some self data
+    self.#chunks.push $data
+    data.len
+
+  #[getter]
+  pub def data self -> Bin
+    b"".join $self.#chunks
+
+# A stream whose writes fail.
+class BrokenSink: io.Io
+  #[getter]
+  pub def writable _self
+    true
+
+  pub def write_some _self _data
+    throw std.ValueError "broken stream"
+
+# A stream that only reads.
+class Source: io.Io
+  #[getter]
+  pub def readable _self
+    true
+
+  pub def read_some _self _size
+    b""
+
+#[test]
+#[vfs]
+def emit_to_file()
+  let expected = sum_unit().emit()
+  let unit = sum_unit()
+  fs.open sum.dolc w do |file|
+    assert_eq (unit.emit(file)) nil
+  assert_eq $fs.Path("sum.dolc").read() $expected
+  let raw = sum_unit()
+  fs.open raw.dolc w buffer: false do |file| raw.emit $file
+  assert_eq $fs.Path("raw.dolc").read() $expected
+  assert_eq 2 $ load.run $expected
+
+def emit_to_output unit@compile.Unit
+  strand.output().io do |sink| unit.emit $sink
+
+#[test]
+def emit_to_pipe()
+  let unit = big_unit()
+  let program = strand.pipeline
+    do emit_to_output $unit
+    do strand.input().io do |stream| load.load $stream
+  assert_eq $program.run() 2
+
+#[test]
+def emit_to_io_subclass()
+  let expected = big_unit().emit()
+  assert (expected.len > 16384)
+  let sink = Collect()
+  let unit = big_unit()
+  unit.emit $sink
+  assert_eq $sink.data $expected
+  let small = Collect()
+  let unit = sum_unit()
+  unit.emit $small
+  assert_eq 2 $ load.run $small.data
+
+#[test]
+def emit_raises_write_errors()
+  for unit = [sum_unit(), big_unit()]
+    let err = assert_throws $std.ValueError do unit.emit $BrokenSink()
+    assert_eq $str(err) "value error: broken stream"
+
+#[test]
+def emit_rejects_bad_output()
+  let unit = sum_unit()
+  assert_throws $std.ValueError do unit.emit $Source()
+  assert_throws $std.TypeError do unit.emit (42 !@ std.Unknown)
+  assert_eq 2 $ load.run $unit.emit()
+
+#[test]
+def emit_failure_writes_nothing()
+  let unit = compile.compile "bad.dol" "let =\n"
+  let sink = Collect()
+  assert_throws $std.CompileError do unit.emit $sink
+  assert_eq $sink.data b""

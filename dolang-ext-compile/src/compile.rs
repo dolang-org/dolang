@@ -10,6 +10,7 @@ use std::{
     sync::Arc,
 };
 
+use dolang_util::spill::SpillWriter;
 use futures::future;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use futures::future::Either;
@@ -20,6 +21,8 @@ use dolang::{
     extension::CompilerExt,
     runtime::{
         Args, Error, Instance, Object, Result, Slot, State, Strand, Sym, Type, Value,
+        error::ErrorKind,
+        io::{self, IoCaps, IoErrorExt as _, IoResultExt as _},
         object::{ArrayLike, Mut, Ref, TypeBuilder},
         strand::InterruptMask,
         unpack,
@@ -29,7 +32,7 @@ use dolang::{
 };
 
 #[cfg(feature = "diagnostic-rendering")]
-use dolang::runtime::{error::ErrorKind as RuntimeErrorKind, method};
+use dolang::runtime::method;
 
 pub(crate) struct Types<'v> {
     unit: Type<'v, UnitObject>,
@@ -420,6 +423,30 @@ fn offload<T: Send + 'static>(
     future::ready(work())
 }
 
+/// Gets `value`'s byte handle to write bytecode to.
+fn writer<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: &Value<'v>,
+) -> Result<'v, 's, Box<dyn io::Write>> {
+    let handle = io::get(strand, value, |strand, caps| {
+        if caps.contains(IoCaps::WRITE) {
+            Ok(())
+        } else {
+            Err(Error::value(strand, "output must be writable"))
+        }
+    })
+    .map_err(|err| {
+        if err.kind() == ErrorKind::Unsupported {
+            Error::type_error(strand, "emit: expected a writable Io")
+        } else {
+            err
+        }
+    })?;
+    handle
+        .into_write()
+        .map_err(|_| Error::value(strand, "output must be writable"))
+}
+
 // What crosses to and from the blocking pool
 const _: () = {
     const fn send<T: Send + 'static>() {}
@@ -427,6 +454,7 @@ const _: () = {
     send::<compile::Unit<'static>>();
     send::<compile::typeck::Checked>();
     send::<Diag>();
+    send::<SpillWriter<Box<dyn io::Write>>>();
     send::<Ranges>();
     send::<compile::Error>();
 };
@@ -1393,15 +1421,28 @@ impl<'v> Object<'v> for UnitObject {
                 Ok(())
             })
             .method("emit", async move |this, strand, args, out| {
-                unpack!(strand, args =>);
+                unpack!(strand, args => ?output);
+                // Get the handle first, so a bad output leaves the unit usable.
+                let output = output.map(|output| writer(strand, &output)).transpose()?;
                 let unit = this.borrow_mut(strand)?.take(strand, UnitState::Emitted)?;
-                let bytecode = offload(move || {
-                    let mut bytecode = Vec::new();
-                    unit.emit(&mut bytecode).map(|()| bytecode)
-                })
-                .await
-                .map_err(|err| Error::compile(strand, err))?;
-                strand.store(out, bytecode.as_slice());
+                let Some(output) = output else {
+                    let bytecode = offload(move || {
+                        let mut bytecode = Vec::new();
+                        unit.emit(&mut bytecode).map(|()| bytecode)
+                    })
+                    .await
+                    .map_err(|err| Error::compile(strand, err))?;
+                    strand.store(out, bytecode.as_slice());
+                    return Ok(());
+                };
+                let mut output = SpillWriter::new(output);
+                let (result, mut output) = offload(move || (unit.emit(&mut output), output)).await;
+                if let Some(error) = output.take_error() {
+                    return Err(error.into_do_io(strand));
+                }
+                result.map_err(|err| Error::compile(strand, err))?;
+                output.finish().await.into_do_io(strand)?;
+                strand.store(out, Nil);
                 Ok(())
             })
             .method("text", async move |this, strand, args, out| {
@@ -2888,7 +2929,7 @@ impl<'v> Object<'v> for Diagnostic {
 
                     match strand.import("term", &mut term).await {
                         Ok(()) => method!(strand, &term, preformat, rendered.as_str(), out),
-                        Err(error) if error.kind() == RuntimeErrorKind::Import => {
+                        Err(error) if error.kind() == ErrorKind::Import => {
                             strand.store(out, rendered.as_str());
                             Ok(())
                         }

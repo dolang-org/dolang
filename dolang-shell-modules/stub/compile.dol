@@ -30,6 +30,8 @@
 
 @check strict
 
+import io:
+  - @Io
 import term:
   - @Text
 
@@ -193,7 +195,25 @@ pub class Unit
   # | ------------------ | -------------------------------------------------- |
   # | `std.CompileError` | Compilation failed                                 |
   # | `std.StateError`   | The unit, its node iterators, or its nodes are used after emission |
-  pub def emit self -> Bin
+  @def emit self -> Bin
+
+  # Consumes the unit and writes its bytecode to `output`, which stays open.
+  # Nothing is written if compilation fails.
+  #
+  # ## Errors
+  #
+  # | Exception          | Condition                                          |
+  # | ------------------ | -------------------------------------------------- |
+  # | `std.CompileError` | Compilation failed                                 |
+  # | `std.StateError`   | The unit, its node iterators, or its nodes are used after emission |
+  # | `std.ValueError`   | `output` is not writable                           |
+  @def emit
+    self
+    # Where to write the bytecode.
+    output @ Io
+  do -> nil
+
+  pub def emit self ...output
     ...
 
 # A module's typelib: its declarations as [`check`](compile.check) reads them,

@@ -33,6 +33,14 @@ version = "0.29.0"
 [dependencies.rustyline]
 version = "18.0.0"
 
+[dependencies.dolang-util]
+workspace = true
+
+
+[dependencies.futures]
+workspace = true
+
+
 [dependencies.tokio]
 workspace = true
 features = [
