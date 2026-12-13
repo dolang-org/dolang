@@ -74,7 +74,7 @@
 {% for method in items %}
 {% set method_id = method._anchor %}
 {% set sig = method.signature %}
-{{ params.signature_heading(sig, method.return_type, heading_level + 2, method_id, "method", sig, method.overload) }}
+{{ params.signature_heading(sig, method.return_type, heading_level + 2, method_id, "method", method.toc_signature, method.overload) }}
 {% if method.doc_intro %}
 {{ method.doc_intro | convert_markdown(heading_level + 1, method_id) }}
 {% endif %}
@@ -94,10 +94,12 @@
    class-scope `(call)` are its own, and the parameter table shows them. #}
 {% if method.name == "(call)" %}
 {% set sig = entity.name ~ method.signature[method.declaration_name | length:] %}
+{% set toc = entity.name ~ method.toc_signature[method.toc_name | length:] %}
 {% else %}
 {% set sig = method.signature | replace("(init)", entity.name, 1) %}
+{% set toc = method.toc_signature | replace("(init)", entity.name, 1) %}
 {% endif %}
-{{ params.signature_heading(sig, method.return_type, heading_level + 2, method_id, "method", sig, method.overload) }}
+{{ params.signature_heading(sig, method.return_type, heading_level + 2, method_id, "method", toc, method.overload) }}
 {% if method.doc_intro %}
 {{ method.doc_intro | convert_markdown(heading_level + 1, method_id) }}
 {% endif %}

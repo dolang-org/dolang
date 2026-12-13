@@ -3662,12 +3662,12 @@ def uses b @ Box n @ Int
         // The paren of a call to an overloaded function
         assert_eq!(
             typed(&mut harness, 13, 24).await,
-            "let _ @ ((std.Str) -> std.Str) = ...  # overload 2"
+            "let _ @ (std.Str -> std.Str) = ...  # overload 2"
         );
         // The space of a juxtaposed call
         assert_eq!(
             typed(&mut harness, 14, 20).await,
-            "let _ @ ((std.Int) -> std.Int) = ..."
+            "let _ @ (std.Int -> std.Int) = ..."
         );
         // An operator's value
         assert_eq!(typed(&mut harness, 15, 15).await, "let _ @ std.Int = ...");

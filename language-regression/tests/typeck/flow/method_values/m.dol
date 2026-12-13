@@ -19,9 +19,9 @@ def zip_each[T, U] c @ Conv xs @ Array[T] f @ ((Conv, T) -> U) -> Array[U]
 
 pub def bound c @ Conv
   let _ = c.one
-  #   ^: flow (std.Int) -> std.Str
+  #   ^: flow std.Int -> std.Str
   let _ = c.conv
-  #   ^: flow ((std.Int) -> std.Int) & ((std.Str) -> std.Str)
+  #   ^: flow (std.Int -> std.Int) & (std.Str -> std.Str)
   let _ = map_each [1] $c.conv
   #   ^: flow std.Array[std.Int]
   let _ = map_each ["s"] $c.conv

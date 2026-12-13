@@ -346,8 +346,7 @@ pub @let SecDescOptions[S = SidSpec, A = AclSpec] = $
 pub @let SecDescSpec = $
   | SecDesc
   | Bin
-  | BaseDict $
-      ...SecDescOptions
+  | BaseDict[SecDescOptions]
 
 # A symbol naming rights of an [`AccessMask`](security.windows.AccessMask).
 pub @let AccessRight = $

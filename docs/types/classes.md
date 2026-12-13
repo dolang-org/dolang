@@ -325,7 +325,7 @@ class Square
   pub def area _self -> Int
     4
 
-let area @ ((Square) -> Int) = impl(Square).area
+let area @ (Square -> Int) = impl(Square).area
 
 def areas cls @ Type[Square]
   impl(cls)   # error: expected `std.Meta[Unknown]`, found `std.Type[Square]`

@@ -101,7 +101,7 @@ and has the type `Type`.
 
 ```
 let names = ([] @ Array[Str])
-let label = (do |item| item.name @ ((Item) -> Str))
+let label = (do |item| item.name @ (Item -> Str))
 let release = (pick current (:STABLE: @ Release))
 ```
 

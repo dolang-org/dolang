@@ -23,8 +23,8 @@ pub def rejected input @ proc.PipeReceiver[Int] output @ proc.PipeSender[Str] ->
   # LL |   input.io()
   #    |   ^^^^^^^^^^
   #    |
-  #    = note: `(proc.PipeReceiver[std.Bin | std.Str]) -> io.Io`: expected `proc.PipeReceiver[std.Bin | std.Str]`, found `proc.PipeReceiver[std.Int]`
-  #    = note: `@[R] (proc.PipeReceiver[std.Bin | std.Str], (io.Io) -> R) -> R`: this call is missing an argument; expected `proc.PipeReceiver[std.Bin | std.Str]`, found `proc.PipeReceiver[std.Int]`
+  #    = note: `proc.PipeReceiver[std.Bin | std.Str] -> io.Io`: expected `proc.PipeReceiver[std.Bin | std.Str]`, found `proc.PipeReceiver[std.Int]`
+  #    = note: `@[R] (proc.PipeReceiver[std.Bin | std.Str], io.Io -> R) -> R`: this call is missing an argument; expected `proc.PipeReceiver[std.Bin | std.Str]`, found `proc.PipeReceiver[std.Int]`
   output.io()
   # error: no overload of `io` accepts these arguments
   #   --> m.dol:LL:LL
@@ -32,6 +32,6 @@ pub def rejected input @ proc.PipeReceiver[Int] output @ proc.PipeSender[Str] ->
   # LL |   output.io()
   #    |   ^^^^^^^^^^^
   #    |
-  #    = note: `(proc.PipeSender[std.Bin | std.Str]) -> io.Io`: expected `proc.PipeSender[std.Bin | std.Str]`, found `proc.PipeSender[std.Str]`
-  #    = note: `@[R] (proc.PipeSender[std.Bin | std.Str], (io.Io) -> R) -> R`: this call is missing an argument; expected `proc.PipeSender[std.Bin | std.Str]`, found `proc.PipeSender[std.Str]`
+  #    = note: `proc.PipeSender[std.Bin | std.Str] -> io.Io`: expected `proc.PipeSender[std.Bin | std.Str]`, found `proc.PipeSender[std.Str]`
+  #    = note: `@[R] (proc.PipeSender[std.Bin | std.Str], io.Io -> R) -> R`: this call is missing an argument; expected `proc.PipeSender[std.Bin | std.Str]`, found `proc.PipeSender[std.Str]`
   nil

@@ -14,8 +14,8 @@ use dolang_util::sort::SortDyn;
 
 use super::{
     Argument, Binder, BinderOrigin, Binding, BoundRef, Database, DeclId, DeclKind, Element,
-    FieldAccess, Intrinsic, Kind, Literal, Mapping, MemberKey, Multiplicity, Rest, Restriction,
-    SchemaItem, Type, TypeId, UnionMember, Variance,
+    FieldAccess, Function, Intrinsic, Kind, Literal, Mapping, MemberKey, Multiplicity, Rest,
+    Restriction, SchemaItem, Type, TypeId, UnionMember, Variance,
 };
 
 /// What the environment a type is rendered in knows about it
@@ -725,8 +725,14 @@ impl<'a> Renderer<'a> {
             // A function reads its parameters and input, and gives its result
             // and output
             Type::Function(func) => {
-                out.push('(');
                 let params = here.compose(Variance::Contravariant);
+                if let Some(param) = self.lone_param(func, params, naming) {
+                    out.push_str(&param);
+                    out.push_str(" -> ");
+                    self.at(here, Variance::Covariant, func.result, naming, out);
+                    return;
+                }
+                out.push('(');
                 self.items(func.params, Keys::Sym, params, naming, out);
                 for (sigil, channel, variance) in [
                     ('<', func.input, Variance::Contravariant),
@@ -899,6 +905,43 @@ impl<'a> Renderer<'a> {
             self.unwritable();
             let _ = write!(out, "{owner}.#{slot}");
         }
+    }
+
+    /// A function's only parameter, rendered at `position`, if it can go
+    /// without `()`: it takes one positional item and shows no channel, and the
+    /// item's type is written compactly. Anything else, such as a union or a
+    /// tuple, would need parentheses that read just as the list's do.
+    fn lone_param(
+        &self,
+        func: &Function,
+        position: Variance,
+        naming: Naming<'_>,
+    ) -> Option<String> {
+        if [func.input, func.output]
+            .into_iter()
+            .flatten()
+            .any(|channel| !self.omits(channel))
+        {
+            return None;
+        }
+        let items = self.flat(func.params)?;
+        let [item] = items.as_slice() else {
+            return None;
+        };
+        let (Multiplicity::Required, &Element::Positional(ty)) = (item.multiplicity, &item.element)
+        else {
+            return None;
+        };
+        match self.db.ty(ty) {
+            Type::Function(_) | Type::Quantified { .. } => return None,
+            Type::Union(members) if !members.is_empty() => return None,
+            _ => {}
+        }
+        let mut out = String::new();
+        self.at(position, Variance::Covariant, ty, naming, &mut out);
+        // A collection's literal would read as the list, and signatures and a
+        // metatype with no class to spell it are written with spaces
+        (!out.starts_with(['(', '<'])).then_some(out)
     }
 
     /// Whether a function's channel is left out (see [`Style::Reader`])

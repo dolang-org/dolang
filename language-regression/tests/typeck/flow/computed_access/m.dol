@@ -97,7 +97,7 @@ pub def unbound p @ Plain
 pub def read f @ Final
   let get = f.(get)
   let _ = get
-  #       ^~~: flow @[T1 @ std.Sym] (T1) -> std.IndexItem[std.Fields[m.Final], T1]
+  #       ^~~: flow @[T1 @ std.Sym] T1 -> std.IndexItem[std.Fields[m.Final], T1]
   let _ = get :x:
   #   ^: flow std.Int
   let _ = get :s:

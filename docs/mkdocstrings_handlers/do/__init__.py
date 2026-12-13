@@ -534,6 +534,13 @@ def _render_type(
             _render_type(member, scope, _BINDS_COMPACT, plain, code=code) for member in ty["members"]
         )
         binding = _BINDS_UNION
+    elif kind == "func" and (lone := _lone_param(ty)):
+        # A lone parameter needs no list, but a union must still be grouped
+        param = _render_type(lone, scope, _BINDS_COMPACT, plain, code=code)
+        ret = _render_type(ty["ret"], scope, _BINDS_FUNC, plain, code=code)
+        arrow = "->" if plain else "-&gt;"
+        rendered = f"{param} {arrow} {ret}"
+        binding = _BINDS_FUNC
     elif kind == "func":
         params = _render_type_params(ty["params"], scope, plain, code=code)
         # The implicits are written among the items, but a list holds at most
@@ -557,6 +564,20 @@ def _render_type(
     else:
         return ""
     return f"({rendered})" if binding < context else rendered
+
+
+def _lone_param(ty: dict) -> dict | None:
+    """The type of a function type's only parameter, if it can go without `()`.
+
+    That takes one positional item and no input or output. A tuple's own
+    parentheses would read as the parameter list, so it keeps the list's.
+    """
+    if ty.get("input") or ty.get("output") or len(ty["params"]) != 1:
+        return None
+    param = ty["params"][0]
+    if param.get("kind") != "pos" or param.get("quant") or param["type"].get("kind") == "parens":
+        return None
+    return param["type"]
 
 
 def _render_type_params(
@@ -1009,15 +1030,14 @@ def _slug(name: str) -> str:
     return re.sub(r"[^0-9A-Za-z_]+", "-", name).strip("-")
 
 
-def _signature(entity: dict) -> str:
-    """The form of a declaration used as its heading.
+def _signature(entity: dict, name: str) -> str:
+    """The form of a declaration used as its heading, after `name`.
 
     A parameter table repeats the whole list, so a declaration that renders one
     keeps only its first few required parameters in the heading; spelling out
     a keyword-heavy declaration produces a heading too long to scan or to use
     as a table-of-contents entry.
     """
-    name = _declaration_name(entity)
     # An implicit is not passed, so it has no place in a call-shaped heading
     params = [
         p for p in (entity.get("params") or []) if p.get("kind") not in _IMPLICITS
@@ -1047,6 +1067,19 @@ def _declaration_name(entity: dict) -> str:
     if entity.get("protocol"):
         name = f"@{name}"
     binders = entity.get("binder_text") or []
+    return f"{name}[{', '.join(binders)}]" if binders else name
+
+
+def _toc_name(entity: dict) -> str:
+    """A declaration's name followed by only its binders' names, as plain text.
+
+    The table of contents has little room, so it leaves the bounds and defaults
+    to the heading.
+    """
+    name = entity.get("name", "")
+    if entity.get("protocol"):
+        name = f"@{name}"
+    binders = [_written(binder) for binder in entity.get("binders") or []]
     return f"{name}[{', '.join(binders)}]" if binders else name
 
 
@@ -1080,8 +1113,10 @@ def _annotate_params(entities: list[dict]) -> None:
         # rather than rendered: the same first paragraph a parameter table takes.
         entity["doc_summary"], _ = _split_doc(entity.get("doc", ""))
         entity["declaration_name"] = _declaration_name(entity)
+        entity["toc_name"] = _toc_name(entity)
         if entity.get("kind") in ("function", "method"):
-            entity["signature"] = _signature(entity)
+            entity["signature"] = _signature(entity, entity["declaration_name"])
+            entity["toc_signature"] = _signature(entity, entity["toc_name"])
             entity["return_type"] = entity.get("return_annotation", "")
             entity["doc_intro"], entity["doc_sections"] = _split_intro(entity["doc"])
         elif entity.get("kind") == "field":

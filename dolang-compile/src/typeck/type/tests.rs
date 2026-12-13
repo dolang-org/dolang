@@ -3090,7 +3090,7 @@ fn erased_arguments_are_written_as_their_bounds_where_they_vary() {
     assert_eq!(written(read).as_deref(), Some("Reader[Value]"));
     assert_eq!(written(write).as_deref(), Some("Writer[Never]"));
     // A parameter's position is the reverse of the function's
-    assert_eq!(written(taken).as_deref(), Some("(Reader[Never]) -> nil"));
+    assert_eq!(written(taken).as_deref(), Some("Reader[Never] -> nil"));
     assert_eq!(written(both).as_deref(), Some("Writer[Writer[Value]]"));
     // An invariant position has no bound to write
     assert_eq!(written(held), None);

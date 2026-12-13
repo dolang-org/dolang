@@ -30,7 +30,7 @@ pub def known() -> nil
   # LL |   let _ = vague 1
   #    |           ^^^^^^^
   #    |
-  #    = note: `(std.Int) -> std.Int` accepts them
+  #    = note: `std.Int -> std.Int` accepts them
   #    = note: `(std.Int | std.Str) -> std.Str` accepts them
   nil
 
@@ -68,73 +68,73 @@ def apply f @ ((Int) -> Int) -> Int
 
 pub def annotated() -> nil
   let _int @ ((Int) -> Int) = same
-  # error: several overloads of `m.same` take the parameters of `(std.Int) -> std.Int`
+  # error: several overloads of `m.same` take the parameters of `std.Int -> std.Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _int @ ((Int) -> Int) = same
   #    |                               ^^^^
   #    |
-  #    = note: `(std.Int) -> std.Int` takes them
-  #    = note: `(std.Int) -> std.Str` takes them
+  #    = note: `std.Int -> std.Int` takes them
+  #    = note: `std.Int -> std.Str` takes them
   #    = help: only its parameters choose an overload, never the result expected of it
   let _sym @ ((Int) -> Sym) = same
-  # error: several overloads of `m.same` take the parameters of `(std.Int) -> std.Sym`
+  # error: several overloads of `m.same` take the parameters of `std.Int -> std.Sym`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _sym @ ((Int) -> Sym) = same
   #    |                               ^^^^
   #    |
-  #    = note: `(std.Int) -> std.Int` takes them
-  #    = note: `(std.Int) -> std.Str` takes them
+  #    = note: `std.Int -> std.Int` takes them
+  #    = note: `std.Int -> std.Str` takes them
   #    = help: only its parameters choose an overload, never the result expected of it
   let _value @ ((Int) -> Value) = same
-  # error: several overloads of `m.same` take the parameters of `(std.Int) -> Value`
+  # error: several overloads of `m.same` take the parameters of `std.Int -> Value`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _value @ ((Int) -> Value) = same
   #    |                                   ^^^^
   #    |
-  #    = note: `(std.Int) -> std.Int` takes them
-  #    = note: `(std.Int) -> std.Str` takes them
+  #    = note: `std.Int -> std.Int` takes them
+  #    = note: `std.Int -> std.Str` takes them
   #    = help: only its parameters choose an overload, never the result expected of it
   nil
 
 pub def declared -> ((Int) -> Int)
   same
-  # error: several overloads of `m.same` take the parameters of `(std.Int) -> std.Int`
+  # error: several overloads of `m.same` take the parameters of `std.Int -> std.Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   same
   #    |   ^^^^
   #    |
-  #    = note: `(std.Int) -> std.Int` takes them
-  #    = note: `(std.Int) -> std.Str` takes them
+  #    = note: `std.Int -> std.Int` takes them
+  #    = note: `std.Int -> std.Str` takes them
   #    = help: only its parameters choose an overload, never the result expected of it
 
 pub def passed -> Int
   apply $same
-  # error: several overloads of `m.same` take the parameters of `(std.Int) -> std.Int`
+  # error: several overloads of `m.same` take the parameters of `std.Int -> std.Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   apply $same
   #    |          ^^^^
   #    |
-  #    = note: `(std.Int) -> std.Int` takes them
-  #    = note: `(std.Int) -> std.Str` takes them
+  #    = note: `std.Int -> std.Int` takes them
+  #    = note: `std.Int -> std.Str` takes them
   #    = help: only its parameters choose an overload, never the result expected of it
 
 # So is one that a literal's item holds, though it's chosen only once the
 # literal's type settles
 pub def held -> Tuple[(Int) -> Int]
   (same,)
-  # error: several overloads of `m.same` take the parameters of `(std.Int) -> std.Int`
+  # error: several overloads of `m.same` take the parameters of `std.Int -> std.Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   (same,)
   #    |   ^^^^^^^
   #    |
-  #    = note: `(std.Int) -> std.Int` takes them
-  #    = note: `(std.Int) -> std.Str` takes them
+  #    = note: `std.Int -> std.Int` takes them
+  #    = note: `std.Int -> std.Str` takes them
   #    = help: only its parameters choose an overload, never the result expected of it
 
 # Dynamic parameters are only undecided

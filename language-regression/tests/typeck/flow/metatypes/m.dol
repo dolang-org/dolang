@@ -145,7 +145,7 @@ pub def stored()
 
 pub def unstored cls @ Type[Shape]
   let maker @ ((Str) -> Shape) = cls
-  # error: `std.Type[m.Shape]` does not fit the annotation `(std.Str) -> m.Shape`
+  # error: `std.Type[m.Shape]` does not fit the annotation `std.Str -> m.Shape`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let maker @ ((Str) -> Shape) = cls

@@ -147,7 +147,7 @@ let n = chain 1 (do |x| x + 1) (do |x| "$x") (do |s| s.len)
 Here `n` is `Int`. Each block's parameter gets its type from the function
 before it, so the second `x` is `Int` and `s` is `Str`.
 
-In the body, each item of `fs` reads as `(Never) -> Value`, whether it is
+In the body, each item of `fs` reads as `Never -> Value`, whether it is
 iterated, indexed or unpacked: a function, with nothing known of what it takes
 or returns. Cast an item to call it:
 
@@ -200,7 +200,7 @@ to:
 - An item read from a `Field[T]`, by index or by iteration, may be any case's:
   `field[:kind:]` is `:FLAG: | :OPT: | :ARG:`. A case without the item adds
   nothing. A case's binder reads as `Value` in a result and `Never` in a
-  parameter, so `field[:parse:]` is `(Str) -> Value`. The implementation of a
+  parameter, so `field[:parse:]` is `Str -> Value`. The implementation of a
   function such as `read` tests what it reads and
   [casts](./annotations.md#casts) where the type depends on the case.
 - An item has no type the checker can determine if the family

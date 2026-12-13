@@ -1967,7 +1967,7 @@ do -> DomainImpl
   # names the artifacts it will consume, and is built from them in `prepare`
   # once they are fetched.
   let artifacts @ Array[Artifact | Add] = []
-  let prepare @ ((KeyPair) -> Source) = if (bundle != nil)
+  let prepare @ (KeyPair -> Source) = if (bundle != nil)
     for k v = {:os, :arch, :user, :dolang, :init}
       if (v != nil)
         throw std.ValueError "$k is not valid together with bundle"

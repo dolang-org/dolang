@@ -13,7 +13,7 @@ pub @let Id = (@[T] (T) -> T)
 
 pub def narrow()
   let _ @ Int = (apply(inc, 1))
-# error: expected `@[T1] (T1) -> T1`, found `(std.Int) -> std.Int`
+# error: expected `@[T1] T1 -> T1`, found `std.Int -> std.Int`
 #   --> bad.dol:LL:LL
 #    |
 # LL |   let _ @ Int = (apply(inc, 1))

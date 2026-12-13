@@ -773,7 +773,7 @@ pub class FuncType: TypeExpr
   pub def output self -> (TypeExpr | nil)
     ...
 
-# A function type quantified over binders, such as `(@[T] (T) -> T)`.
+# A function type quantified over binders, such as `(@[T] T -> T)`.
 pub class QuantType: TypeExpr
   # The binders, children of the quantified type, in the order written.
   #[getter]

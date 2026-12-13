@@ -5,7 +5,7 @@
 # `retry` returns whatever its action does.
 def retry[T]
   attempts @ Int
-  action @ ((Int) -> T)
+  action @ (Int -> T)
 do -> T
   for attempt = 1..attempts
     try
@@ -24,7 +24,7 @@ echo "connected on port $port"
 
 # Functions are values, and collections of them are typed like any other.
 # Each block's `s` is a `Str`, from the annotation.
-let checks @ Dict[Sym, ((Str) -> Bool)] = $
+let checks @ Dict[Sym, (Str -> Bool)] = $
   not_empty: (do |s| s != "")
   no_spaces: (do |s| !s.contains(" "))
   lowercase: (do |s| s == s.lower())

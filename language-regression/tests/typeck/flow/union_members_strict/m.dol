@@ -234,8 +234,8 @@ pub def overloaded u @ (Int | Bool)
 # LL |   let _ = pick $u
 #    |           ^^^^^^^
 #    |
-#    = note: `(std.Int) -> std.Int`: expected `std.Int`, found `std.Bool | std.Int`
-#    = note: `(std.Str) -> std.Str`: expected `std.Str`, found `std.Bool | std.Int`
+#    = note: `std.Int -> std.Int`: expected `std.Int`, found `std.Bool | std.Int`
+#    = note: `std.Str -> std.Str`: expected `std.Str`, found `std.Bool | std.Int`
 
 # A union a variable's bound must take is judged against it wholly
 pub def inferred u @ (Int | Str)

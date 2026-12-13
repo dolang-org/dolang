@@ -374,12 +374,28 @@ fn written_types_parse_as_annotations() {
         (
             "callbacks",
             "(nil @ (((std.Int) -> std.Int) | nil))",
-            Some("(((std.Int) -> std.Int) | nil)"),
+            Some("((std.Int -> std.Int) | nil)"),
         ),
         (
             "function",
             "(nil !@ ((std.Int, ?std.Str, *std.Int, k: std.Int) -> std.Int))",
             Some("((std.Int, ?std.Str, *std.Int, k: std.Int) -> std.Int)"),
+        ),
+        // A lone parameter that would be parenthesized keeps the list
+        (
+            "tuple_param",
+            "(nil !@ (((std.Int, std.Str)) -> nil))",
+            Some("(((std.Int, std.Str)) -> nil)"),
+        ),
+        (
+            "union_param",
+            "(nil !@ ((std.Int | std.Str) -> nil))",
+            Some("((std.Int | std.Str) -> nil)"),
+        ),
+        (
+            "callback_param",
+            "(nil !@ ((std.Int -> nil) -> nil))",
+            Some("((std.Int -> nil) -> nil)"),
         ),
         (
             "channels",
@@ -392,7 +408,7 @@ fn written_types_parse_as_annotations() {
             "(nil !@ std.Dict[std.Value, std.Unknown])",
             Some("std.Dict[std.Value, std.Unknown]"),
         ),
-        ("poly", "first", Some("(@[T1] (std.Array[T1]) -> T1)")),
+        ("poly", "first", Some("(@[T1] std.Array[T1] -> T1)")),
         ("own", "A()", Some("A")),
         ("imported", "a.B()", Some("a.B")),
         // A class object is exactly its class's, written `Meta`, but a generic
