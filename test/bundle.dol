@@ -151,6 +151,60 @@ def missing_main_is_an_error()
     assert $output.contains("main.dol")
 
 #[test]
+def manifests_are_checked()
+  fs.with_temp_dir do |dir|
+    let app = (dir / "app")
+    let main = "put \"ran\\n\"\n"
+    # Keys this version doesn't know are ignored
+    make_bundle $app {"main.dol": main, "manifest.json": "{\"format\": 1, \"future\": true}"}
+    assert_eq (run_bundle app) "ran\n"
+    make_bundle $app {"main.dol": main, "manifest.json": "{\"format\": 2}"}
+    let output _rc = fail_bundle $app
+    assert $output.contains("bundle format 2 needs a newer dolang") $output
+    assert (!output.contains("ran")) $output
+    for bad = ["[1]", "{}", "{\"format\": \"1\"}", "{"]
+      make_bundle $app {"main.dol": main, "manifest.json": bad}
+      let output _rc = fail_bundle $app
+      assert $output.contains("manifest") $output
+      assert (!output.contains("ran")) $output
+
+#[test]
+def manifests_place_the_entry_and_modules()
+  fs.with_temp_dir do |dir|
+    let app = (dir / "app")
+    let manifest = r#"{"format": 1, "main": "bin/start.dol", "module_path": ["mods", "more/lib"]}"#
+    make_bundle $app $
+      "manifest.json": $manifest
+      "bin/start.dol": "import a\nimport b\nput \"\$(a.value) \$(b.value)\\n\"\n"
+      "mods/a.dol": "pub let value = \"a\"\n"
+      "more/lib/b/mod.dol": "pub let value = \"b\"\n"
+      # Neither the default entry nor the default module directory is used
+      "main.dol": "put \"wrong main\\n\"\n"
+      "lib/a.dol": "pub let value = \"wrong a\"\n"
+    assert_eq (run_bundle app) "a b\n"
+    make_bundle $app {"manifest.json": r#"{"format": 1, "main": "start.dol"}"#, "main.dol": ""}
+    let output _rc = fail_bundle $app
+    assert $output.contains("bundle has no start.dol") $output
+    let bad = $
+      - r#"{"format": 1, "main": 1}"#
+      - r#"{"format": 1, "main": "main.txt"}"#
+      - r#"{"format": 1, "main": "../main.dol"}"#
+      - r#"{"format": 1, "main": "/main.dol"}"#
+      - r#"{"format": 1, "module_path": "lib"}"#
+      - r#"{"format": 1, "module_path": [1]}"#
+      - r#"{"format": 1, "module_path": ["a/../lib"]}"#
+      - r#"{"format": 1, "module_path": ["lib/"]}"#
+      - r#"{"format": 1, "module_path": []}"#
+      - r#"{"format": 1, "main": ""}"#
+      - r#"{"format": 1, "name": 1}"#
+      - r#"{"format": 1, "authors": "A"}"#
+    for manifest = bad
+      make_bundle $app {"manifest.json": manifest, "main.dol": "put \"ran\\n\"\n"}
+      let output _rc = fail_bundle $app
+      assert $output.contains("bundle manifest") $output
+      assert (!output.contains("ran")) $output
+
+#[test]
 def unimported_members_are_never_read()
   fs.with_temp_dir do |dir|
     let app = (dir / "app")
@@ -226,7 +280,7 @@ def builds_a_bundle_that_runs()
     assert_eq (run_bundle(plain, "world")) "42 world\n"
     let names = zip.open $plain do |archive|
       Set $ archive.entries.map do |entry| str $entry.name
-    assert_eq $names (Set ["main.dol", "main.dolc", "lib/a/b.dol", "lib/a/b.dolc", "lib/c.dol", "lib/c.dolc"])
+    assert_eq $names (Set ["manifest.json", "main.dol", "main.dolc", "lib/a/b.dol", "lib/a/b.dolc", "lib/c.dol", "lib/c.dolc"])
 
     let shebang = (dir / "shebang")
     assert_eq (build(main, ...modules, "-o", shebang, "--shebang", exe)) ("", 0)

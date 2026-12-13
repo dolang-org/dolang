@@ -286,7 +286,44 @@ def bundles_a_project()
       for stem = ["main", "lib/a/b", "lib/c", "lib/d"]
         - "$stem.dol"
         - "$stem.dolc"
+      - manifest.json
     assert_eq $names (Set(expected))
+
+# The manifest of the bundle at `path`.
+def manifest path
+  json.decode $ zip.open $path do |archive|
+    archive.open manifest.json do |member| Str $member.read(65536)
+
+#[test]
+def bundles_record_a_manifest()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    let _output rc = doze --project $dir bundle
+    assert_eq $rc 0
+    let expected = {"format": 1, "main": "main.dol", "module_path": ["lib"], "name": "app"}
+    assert_eq $manifest(dir / "build/app.dolz") $expected
+    # Metadata from `doze.toml` is recorded too
+    let config = |
+      [project]
+      name = "tool"
+      version = "1.2.0"
+      description = "A tool"
+      authors = ["A", "B"]
+      license = "MIT"
+    (dir / "doze.toml").write $config
+    let _output rc = doze --project $dir bundle
+    assert_eq $rc 0
+    let expected = $
+      "format": 1
+      "main": main.dol
+      "module_path": ["lib"]
+      "name": tool
+      "version": 1.2.0
+      "description": A tool
+      "authors": ["A", "B"]
+      "license": MIT
+    assert_eq $manifest(dir / "build/tool.dolz") $expected
 
 #[test]
 def bundles_with_output_and_shebang()

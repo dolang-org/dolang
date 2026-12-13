@@ -58,10 +58,11 @@ doze test --list --format json
 ## Bundling
 
 `doze bundle` checks the project, then packs `main.dol` and every module under
-`lib/` into a [script bundle](./bundles.md), each source
-beside its bytecode. It needs `main.dol`, and writes nothing unless the check
-passes and every source compiles. `--no-check` skips the check, so only compile
-errors stop the bundle.
+`lib/` into a [script bundle](./bundles.md), each source beside its bytecode,
+with a [manifest](./bundles.md#manifest) recording the project's name and its
+other `[project]` settings. It needs `main.dol`, and writes nothing unless the
+check passes and every source compiles. `--no-check` skips the check, so only
+compile errors stop the bundle.
 
 The bundle is written to `build/<name>.dolz` in the project, named after the
 project: its configured [`name`](./index.md#configuration), else its directory.

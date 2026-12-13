@@ -384,7 +384,13 @@ class Project
     let modules @ Dict[Str, _bundle.Program] = $
       for name path = self.#modules
         $name: (source: compiler.source(path), bytecode: compiler.unit(path).emit())
-    _bundle.write $dest() $program $modules :shebang :resolve
+    let manifest = _bundle.Manifest
+      name: $self.#name
+      version: $self.#version
+      description: $self.#description
+      authors: $self.#authors
+      license: $self.#license
+    _bundle.write $dest() $program $modules :shebang :resolve :manifest
     report
 
   # Runs `main.dol` with `lib/` on the module path, passing `program` to it.
