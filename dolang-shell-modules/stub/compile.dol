@@ -236,12 +236,16 @@ pub class Typelib
   #
   # ## Errors
   #
-  # [`DataError`](std.DataError) if `bytes` is malformed, or from another
-  # version of Do.
+  # | Exception          | Condition                                            |
+  # | ------------------ | ---------------------------------------------------- |
+  # | `std.DataError`    | `bytes` is malformed, or from another version of Do  |
+  # | `std.TypeError`    | `bytes` is neither a `Bin` nor an `Io`               |
+  # | `std.ValueError`   | `bytes` is not readable                              |
   pub def (init)
     self
-    # Bytes from [`Checked.typelib`](compile.Checked.typelib).
-    bytes @ Bin
+    # Bytes from [`Checked.typelib`](compile.Checked.typelib), or a stream of
+    # them read to its end, which stays open.
+    bytes @ (Bin | Io)
   do
     ...
 
@@ -1121,7 +1125,10 @@ pub class Pos
 #
 # ## Errors
 #
-# [`ValueError`](std.ValueError) if `prelude` is malformed.
+# | Exception          | Condition                                            |
+# | ------------------ | ---------------------------------------------------- |
+# | `std.TypeError`    | `source` is neither a `Str` nor an `Io`              |
+# | `std.ValueError`   | `prelude` is malformed, or `source` is not readable or not UTF-8 |
 #
 # ## Example
 #
@@ -1163,8 +1170,8 @@ pub def compile
   # Source path, used in debug information and
   # diagnostics.
   path @ Str
-  # Source code to compile.
-  source @ Str
+  # Source code to compile, or a stream of it read to its end, which stays open.
+  source @ (Str | Io)
   # Compile in module mode under this name.
   #
   # Without it the source is compiled as a script, and running the bytecode
@@ -1332,9 +1339,28 @@ pub class Checked
   # | ------------------ | ----------------------------------------------------------- |
   # | `std.ValueError`   | The check wasn't given `typelibs: true`, or `unit` wasn't checked |
   # | `std.CompileError` | `unit` is a typelib or not a module, imports a module that wasn't checked with it, or has a private declaration in its public interface; a module that is or imports `strand` also needs `proc` |
-  pub def typelib
+  @def typelib
     self
     # A unit added to the check.
     unit @ (Unit | Typelib)
   do -> Bin
+
+  # Writes a module's typelib to `output`, which stays open. Nothing is written
+  # if it fails.
+  #
+  # ## Errors
+  #
+  # | Exception          | Condition                                                   |
+  # | ------------------ | ----------------------------------------------------------- |
+  # | `std.ValueError`   | The check wasn't given `typelibs: true`, `unit` wasn't checked, or `output` is not writable |
+  # | `std.CompileError` | `unit` is a typelib or not a module, imports a module that wasn't checked with it, or has a private declaration in its public interface; a module that is or imports `strand` also needs `proc` |
+  @def typelib
+    self
+    # A unit added to the check.
+    unit @ (Unit | Typelib)
+    # Where to write the typelib.
+    output @ Io
+  do -> nil
+
+  pub def typelib self unit ...output
     ...

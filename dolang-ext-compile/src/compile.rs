@@ -5,15 +5,15 @@ use std::{
     hash::{Hash, Hasher},
     marker::PhantomData,
     mem,
-    ops::Range,
+    ops::{Deref, Range},
     path::Path,
     sync::Arc,
 };
 
 use dolang_util::spill::SpillWriter;
-use futures::future;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use futures::future::Either;
+use futures::{future, io::AsyncReadExt as _};
 
 use dolang::runtime::AllocExt;
 use dolang::{
@@ -22,7 +22,7 @@ use dolang::{
     runtime::{
         Args, Error, Instance, Object, Result, Slot, State, Strand, Sym, Type, Value,
         error::ErrorKind,
-        io::{self, IoCaps, IoErrorExt as _, IoResultExt as _},
+        io::{self, IoCaps, IoErrorExt as _, IoResultExt as _, StaticBytes},
         object::{ArrayLike, Mut, Ref, TypeBuilder},
         strand::InterruptMask,
         unpack,
@@ -394,9 +394,27 @@ impl UnitObject {
 
 /// A module's typelib, as validated bytes, which each check reads afresh
 pub(crate) struct TypelibObject {
-    bytes: Arc<[u8]>,
+    bytes: TypelibBytes,
     module: Box<str>,
     path: Box<str>,
+}
+
+/// A typelib's bytes: borrowed from a bundled resource, or shared
+#[derive(Clone)]
+enum TypelibBytes {
+    Static(&'static [u8]),
+    Shared(Arc<[u8]>),
+}
+
+impl Deref for TypelibBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            TypelibBytes::Static(bytes) => bytes,
+            TypelibBytes::Shared(bytes) => bytes,
+        }
+    }
 }
 
 /// Run `work` on the blocking pool when there is a tokio runtime, or inline when
@@ -423,10 +441,11 @@ fn offload<T: Send + 'static>(
     future::ready(work())
 }
 
-/// Gets `value`'s byte handle to write bytecode to.
+/// Gets `value`'s byte handle to write to; `what` names the operation in a type error.
 fn writer<'v, 's>(
     strand: &mut Strand<'v, 's>,
     value: &Value<'v>,
+    what: &str,
 ) -> Result<'v, 's, Box<dyn io::Write>> {
     let handle = io::get(strand, value, |strand, caps| {
         if caps.contains(IoCaps::WRITE) {
@@ -437,7 +456,7 @@ fn writer<'v, 's>(
     })
     .map_err(|err| {
         if err.kind() == ErrorKind::Unsupported {
-            Error::type_error(strand, "emit: expected a writable Io")
+            Error::type_error(strand, format!("{what}: expected a writable Io"))
         } else {
             err
         }
@@ -447,10 +466,51 @@ fn writer<'v, 's>(
         .map_err(|_| Error::value(strand, "output must be writable"))
 }
 
+/// Reads `value`, a readable `Io`, to its end; `expected` is the type error's message.
+async fn read_all<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: &Value<'v>,
+    expected: &'static str,
+    unreadable: &'static str,
+) -> Result<'v, 's, Vec<u8>> {
+    let handle = io::get(strand, value, |strand, caps| {
+        if caps.contains(IoCaps::READ) {
+            Ok(())
+        } else {
+            Err(Error::value(strand, unreadable))
+        }
+    })
+    .map_err(|err| {
+        if err.kind() == ErrorKind::Unsupported {
+            Error::type_error(strand, expected)
+        } else {
+            err
+        }
+    })?;
+    let mut reader = handle
+        .into_read()
+        .map_err(|_| Error::value(strand, unreadable))?;
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes).await.into_do_io(strand)?;
+    Ok(bytes)
+}
+
+/// Takes the unread rest of `io` without copying, if it is a stream over static bytes
+fn static_bytes<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    io: &Value<'v>,
+) -> Result<'v, 's, Option<&'static [u8]>> {
+    match io.query::<StaticBytes, _>(strand, |strand, io| io.take(strand)) {
+        Err(err) if err.kind() == ErrorKind::Unsupported => Ok(None),
+        result => result,
+    }
+}
+
 // What crosses to and from the blocking pool
 const _: () = {
     const fn send<T: Send + 'static>() {}
     send::<Config<'static>>();
+    send::<TypelibBytes>();
     send::<compile::Unit<'static>>();
     send::<compile::typeck::Checked>();
     send::<Diag>();
@@ -880,7 +940,7 @@ fn with_unit<'v, 's, R>(
 /// What a check takes from one of its inputs
 enum Taken {
     Unit(Box<compile::Unit<'static>>),
-    Typelib(Arc<[u8]>),
+    Typelib(TypelibBytes),
 }
 
 /// Take the compiler unit out of an input to a check, or share a typelib's
@@ -1423,7 +1483,9 @@ impl<'v> Object<'v> for UnitObject {
             .method("emit", async move |this, strand, args, out| {
                 unpack!(strand, args => ?output);
                 // Get the handle first, so a bad output leaves the unit usable.
-                let output = output.map(|output| writer(strand, &output)).transpose()?;
+                let output = output
+                    .map(|output| writer(strand, &output, "emit"))
+                    .transpose()?;
                 let unit = this.borrow_mut(strand)?.take(strand, UnitState::Emitted)?;
                 let Some(output) = output else {
                     let bytecode = offload(move || {
@@ -1605,7 +1667,11 @@ impl<'v> Object<'v> for CheckedObject {
             .method_with_slots(
                 "typelib",
                 async move |this, strand, args, out, [mut item, mut inputs]| {
-                    unpack!(strand, args => unit);
+                    unpack!(strand, args => unit, ?output);
+                    // Get the handle first, so a bad output fails before the lookup.
+                    let output = output
+                        .map(|output| writer(strand, &output, "typelib"))
+                        .transpose()?;
                     let Some((check, ids)) = &this.annex().check else {
                         return Err(Error::value(strand, "the check was not asked for typelibs"));
                     };
@@ -1632,11 +1698,23 @@ impl<'v> Object<'v> for CheckedObject {
                     let Some(id) = found else {
                         return Err(Error::value(strand, "the unit was not checked"));
                     };
-                    let mut bytes = Vec::new();
-                    check
-                        .typelib(id, &mut bytes)
-                        .map_err(|err| Error::compile(strand, err))?;
-                    strand.store(out, bytes.as_slice());
+                    let Some(output) = output else {
+                        let mut bytes = Vec::new();
+                        check
+                            .typelib(id, &mut bytes)
+                            .map_err(|err| Error::compile(strand, err))?;
+                        strand.store(out, bytes.as_slice());
+                        return Ok(());
+                    };
+                    // The typelib is already in memory, so it is written inline.
+                    let mut output = SpillWriter::new(output);
+                    let result = check.typelib(id, &mut output);
+                    if let Some(error) = output.take_error() {
+                        return Err(error.into_do_io(strand));
+                    }
+                    result.map_err(|err| Error::compile(strand, err))?;
+                    output.finish().await.into_do_io(strand)?;
+                    strand.store(out, Nil);
                     Ok(())
                 },
             )
@@ -1657,10 +1735,16 @@ impl<'v> Object<'v> for TypelibObject {
         mut out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
         unpack!(strand, args => bytes);
-        let View::Bin(bin) = bytes.view(strand) else {
-            return Err(Error::type_error(strand, "bytes: expected `Bin`"));
+        // The rest of an `Io` over static bytes is borrowed rather than read.
+        let bytes = if let View::Bin(bin) = bytes.view(strand) {
+            TypelibBytes::Shared(Arc::from(&*bin.pin()))
+        } else if let Some(bytes) = static_bytes(strand, &bytes)? {
+            TypelibBytes::Static(bytes)
+        } else {
+            let expected = "bytes: expected `Bin` or a readable `Io`";
+            let read = read_all(strand, &bytes, expected, "bytes must be readable").await?;
+            TypelibBytes::Shared(read.into())
         };
-        let bytes: Arc<[u8]> = Arc::from(&*bin.pin());
         let (module, path) = match compile::typeck::Typelib::read(&bytes) {
             Ok(typelib) => (
                 typelib.module().into(),
@@ -3364,7 +3448,7 @@ pub(crate) fn configure<'v>(builder: &mut Register<'v>, global: State<'v, Global
                 check_units(global, strand, &units, typelibs, &mut out).await
             },
         )
-        .function("compile", async move |strand, args, mut out| {
+        .function_with_slots("compile", async move |strand, args, mut out, [mut kept]| {
             unpack!(strand, args =>
                 path,
                 source,
@@ -3387,11 +3471,20 @@ pub(crate) fn configure<'v>(builder: &mut Register<'v>, global: State<'v, Global
                 .transpose()?;
 
             // The unit owns a copy of the source, so it can be built on the
-            // blocking pool.
-            let View::Str(text) = source.view(strand) else {
-                return Err(Error::type_error(strand, "source: expected `Str`"));
+            // blocking pool. The unit object keeps it as a `Str` too, for its
+            // diagnostics.
+            let text = if let View::Str(text) = source.view(strand) {
+                let text = text.to_string();
+                strand.store(&mut kept, &source);
+                text
+            } else {
+                let expected = "source: expected `Str` or a readable `Io`";
+                let bytes = read_all(strand, &source, expected, "source must be readable").await?;
+                let text = String::from_utf8(bytes)
+                    .map_err(|_| Error::value(strand, "source must be UTF-8"))?;
+                strand.store(&mut kept, text.as_str());
+                text
             };
-            let text = text.to_string();
 
             let path: Box<Path> = Path::new(&path.to_string(strand)?).into();
             let module_name: Option<Box<str>> = module.as_deref().map(Into::into);
@@ -3453,7 +3546,7 @@ pub(crate) fn configure<'v>(builder: &mut Register<'v>, global: State<'v, Global
             with_instance!(strand, global.types.unit.cast(&out).unwrap(), |unit| {
                 strand.store(
                     Mut::slot_mut::<UNIT_SOURCE>(&mut unit.borrow_mut_unwrap()),
-                    source,
+                    &*kept,
                 )
             });
             Ok(())

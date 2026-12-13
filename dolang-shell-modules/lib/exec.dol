@@ -159,13 +159,14 @@ class Operation
     self.#synthetic = synthetic_module_name $self.#key
 
   def compile self -> compile.Unit
-    let source = self.#path.read_str()
+    let path = self.#path
     let prelude = {...self.#prelude, $self.#synthetic: inject_keys self.#inject}
     let name = self.#name
-    if (name == nil)
-      compile.compile "$(self.#path)" $source prelude: $prelude
-    else
-      compile.compile "$(self.#path)" $source module: $name prelude: $prelude
+    path.open buffer: false do |source|
+      if (name == nil)
+        compile.compile "$path" $source prelude: $prelude
+      else
+        compile.compile "$path" $source module: $name prelude: $prelude
 
   def run_loaded self program @ load.Bytecode <strand.ScriptInput >strand.ScriptOutput -> Value
     let module = Namespace $self.#inject

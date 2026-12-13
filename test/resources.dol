@@ -92,3 +92,12 @@ def requires_two_positional_arguments()
   assert_throws $std.MissingPosError do (_shell.resource !@ std.Unknown) dolang.module
   assert_throws $std.UnexpectedPosError do (_shell.resource !@ std.Unknown) dolang.module test extra
   assert_throws $std.UnexpectedKeyError do (_shell.resource !@ std.Unknown) dolang.module test unused: true
+
+# A bundled typelib is read from its stream, which it consumes
+#[test]
+def typelibs_read_from_resource_streams()
+  let io.Io(stream) = _shell.resource dolang.typelib test
+  else throw std.RuntimeError "missing resource dolang.typelib/test"
+  let typelib = compile.Typelib $stream
+  assert_eq $typelib.module test
+  assert_throws $std.DataError do compile.Typelib $stream

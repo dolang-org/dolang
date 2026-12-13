@@ -1715,3 +1715,88 @@ def emit_failure_writes_nothing()
   let sink = Collect()
   assert_throws $std.CompileError do unit.emit $sink
   assert_eq $sink.data b""
+
+# A stream that reads `data` a few bytes at a time.
+class Chunks: io.Io
+  field data @ Bin
+  field pos @ Int = 0
+
+  def (init) self data@Bin
+    self.#data = data
+
+  #[getter]
+  pub def readable _self
+    true
+
+  pub def read_some self size
+    let end = (self.#pos + size.min(7)).min(self.#data.len)
+    let chunk = (self.#data[self.#pos..end])
+    self.#pos = end
+    chunk
+
+#[test]
+#[vfs]
+def compile_reads_source_from_io()
+  assert_eq 2 $ load.run $compile.compile("sum.dol", Chunks(b"(1 + 1)")).emit()
+  # A stream is read from where it is
+  fs.write sum.dol b"junk\n(1 + 1)"
+  let unit = fs.open sum.dol buffer: false do |file|
+    assert_eq $file.read(5) b"junk\n"
+    compile.compile sum.dol $file
+  assert_eq 2 $ load.run $unit.emit()
+  # The unit keeps the source it read, for its diagnostics
+  let bad = compile.compile "bad.dol" $Chunks(b"let =\n")
+  let diag = bad.diagnostics[0]
+  assert ("$(diag.render())".contains "let =")
+
+#[test]
+#[vfs]
+def compile_rejects_bad_source_io()
+  assert_throws $std.ValueError do compile.compile "sink.dol" $Collect()
+  assert_throws $std.ValueError do compile.compile "latin.dol" $Chunks(b"\xff\n")
+  assert_throws $std.TypeError do compile.compile "int.dol" (42 !@ std.Unknown)
+  fs.write closed.dol b"(1 + 1)"
+  let file = fs.open closed.dol buffer: false
+  file.close()
+  assert_throws $std.StateError do compile.compile closed.dol $file
+
+#[test]
+#[vfs]
+def typelib_reads_from_io()
+  let source = "import a:\n  - Present\nlet present @ Present = Present()\n"
+  let lib _ = checked_units $source
+  let written = compile.check([lib], typelibs: true).typelib(lib)
+  let typelib = compile.Typelib $Chunks(written)
+  assert_eq $typelib.module a
+  # A stream is read from where it is
+  fs.write a.dolt $ b"".join [b"junk", written]
+  let typelib = fs.open a.dolt buffer: false do |file|
+    assert_eq $file.read(4) b"junk"
+    compile.Typelib $file
+  let main = compile.compile "user.dol" $source typecheck: true
+  assert_eq $compile.check([typelib, main]).diagnostics.len 0
+  let file = fs.open a.dolt buffer: false
+  file.close()
+  assert_throws $std.StateError do compile.Typelib $file
+
+#[test]
+def typelib_rejects_bad_io()
+  assert_throws $std.ValueError do compile.Typelib $Collect()
+  assert_throws $std.TypeError do compile.Typelib (42 !@ std.Unknown)
+  assert_throws $std.DataError do compile.Typelib $Chunks(b"not a typelib")
+
+#[test]
+def checked_typelib_writes_to_output()
+  let lib main = checked_units "import a\n"
+  let result = compile.check [lib, main] typelibs: true
+  let sink = Collect()
+  assert_eq (result.typelib(lib, sink)) nil
+  assert_eq $sink.data $result.typelib(lib)
+  # A failure writes nothing
+  let empty = Collect()
+  assert_throws $std.CompileError do result.typelib $main $empty
+  assert_eq $empty.data b""
+  let err = assert_throws $std.ValueError do result.typelib $lib $BrokenSink()
+  assert_eq $str(err) "value error: broken stream"
+  assert_throws $std.ValueError do result.typelib $lib $Source()
+  assert_throws $std.TypeError do result.typelib $lib (42 !@ std.Unknown)

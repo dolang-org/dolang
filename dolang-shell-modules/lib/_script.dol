@@ -83,7 +83,9 @@ do -> loader.Bytecode
           return program
     if let fs.Path(cached) = cached
       return compile_cached $path $cached $mode $prelude $diagnose $fail
-    loader.load $ _shell.compile $path $path.read_str() :mode :prelude :diagnose :fail
+    let compiled = path.open buffer: false do |source|
+      _shell.compile $path $source :mode :prelude :diagnose :fail
+    loader.load $compiled
 
 # Compile a source file into a new file beside its cache entry, load it, and
 # rename it over the entry, so a concurrent run never loads a partial entry.
@@ -108,7 +110,8 @@ do -> loader.Bytecode
       continue
     try
       let program = try
-        _shell.compile $path $path.read_str() :mode :prelude :diagnose :fail output: $file
+        path.open buffer: false do |source|
+          _shell.compile $path $source :mode :prelude :diagnose :fail output: $file
         file.seek start: 0
         loader.load $file
       finally

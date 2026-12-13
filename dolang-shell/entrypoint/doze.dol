@@ -229,7 +229,7 @@ def add_bundled checker@compile.Check paths@Array[Str]
       # A module that isn't bundled either is left for the check to report
       let io.Io(resource) = _shell.resource "dolang.typelib" $name
       else continue
-      let typelib = compile.Typelib $resource.read_all()
+      let typelib = compile.Typelib $resource
       checker.add $typelib
       paths.push $typelib.path
 
