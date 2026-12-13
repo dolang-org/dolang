@@ -61,6 +61,47 @@ mod windows;
 
 pub use listener::Listener;
 
+/// The process's file mode creation mask, as [`init_umask`] read it.
+#[cfg(unix)]
+static UMASK: std::sync::OnceLock<metadata::Mode> = std::sync::OnceLock::new();
+
+/// Records the process's file mode creation mask, for
+/// [`Vfs::umask`] to report. Later calls do nothing. On targets without a
+/// umask it does nothing.
+///
+/// The umask can only be read by setting it, so this sets it to 0 and back.
+///
+/// # Safety
+///
+/// No other thread may be running while this runs: one that creates a file
+/// meanwhile would get it with the wrong permissions. As with
+/// [`std::env::set_var`], call it at the start of `main`. The program must
+/// also leave the umask alone afterward, or the recorded value goes stale.
+pub unsafe fn init_umask() {
+    #[cfg(unix)]
+    UMASK.get_or_init(|| {
+        // SAFETY: `umask` can't fail, and the caller guarantees that no other
+        // thread observes the temporary value.
+        let mask = unsafe {
+            let mask = libc::umask(0);
+            libc::umask(mask);
+            mask
+        };
+        #[allow(clippy::useless_conversion, reason = "`mode_t` is `u16` on macOS")]
+        let mask = u32::from(mask);
+        metadata::Mode::from_bits_retain(mask)
+    });
+}
+
+/// The umask [`init_umask`] recorded in this process.
+#[cfg_attr(web, expect(dead_code))]
+fn local_umask() -> Option<metadata::Mode> {
+    #[cfg(unix)]
+    return UMASK.get().copied();
+    #[cfg(not(unix))]
+    None
+}
+
 /// How [`Vfs::glob`] walks the tree.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct GlobOptions {
@@ -377,6 +418,19 @@ impl Vfs {
         match &self.inner {
             VfsInner::Client(vfs) => vfs.pid(),
             VfsInner::Direct(vfs) => vfs.pid(),
+        }
+    }
+
+    /// Returns the target's file mode creation mask, or `None` where there is
+    /// none or it is unknown.
+    ///
+    /// The mask is the one [`init_umask`] recorded in the process that serves
+    /// the target, when the VFS was set up: this one for a direct VFS, or the
+    /// agent's for a client. A process that never called it reports `None`.
+    pub fn umask(&self) -> Option<metadata::Mode> {
+        match &self.inner {
+            VfsInner::Client(vfs) => vfs.umask(),
+            VfsInner::Direct(vfs) => vfs.umask(),
         }
     }
 

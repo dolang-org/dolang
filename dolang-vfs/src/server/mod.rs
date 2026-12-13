@@ -1299,6 +1299,7 @@ impl Connection {
             target: vfs.target().clone(),
             security: vfs.security().clone(),
             extensions: vfs.extensions().clone(),
+            umask: vfs.umask().map(|mask| mask.bits()),
         }))
     }
 

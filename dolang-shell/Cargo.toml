@@ -79,6 +79,10 @@ workspace = true
 workspace = true
 
 
+[dependencies.dolang-vfs]
+workspace = true
+
+
 # Optional extensions forward their features.
 [dependencies.dolang-shell-modules]
 workspace = true

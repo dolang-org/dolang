@@ -320,6 +320,10 @@ impl Client {
         match *self {}
     }
 
+    pub fn umask(&self) -> Option<crate::metadata::Mode> {
+        match *self {}
+    }
+
     pub async fn remove(
         &self,
         _path: path::Path<'_>,

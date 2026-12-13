@@ -1256,6 +1256,7 @@ dependencies = [
  "dolang-shell-main",
  "dolang-shell-modules",
  "dolang-shell-vfs",
+ "dolang-vfs",
  "mimalloc",
 ]
 

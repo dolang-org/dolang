@@ -29,8 +29,6 @@ use std::{
 };
 use tokio_util::compat::Compat;
 
-use rand::{RngExt, distr::Alphanumeric};
-
 pub(crate) const FS_BASE: u8 = 0;
 pub(crate) const FS_UNIX: u8 = 1;
 pub(crate) const FS_WINDOWS: u8 = 2;
@@ -48,6 +46,7 @@ pub(crate) mod path;
 pub(crate) mod readdir;
 pub(crate) mod resolve;
 pub(crate) mod stream;
+pub(crate) mod temp;
 pub(crate) mod xattr;
 
 use crate::{
@@ -56,7 +55,7 @@ use crate::{
         fs_metadata::create_fs_metadata,
         glob::{GlobIter, GlobIterAnnex},
         metadata::create_metadata,
-        open_opts::OPEN_KEYS,
+        open_opts::{CREATE_KEYS, OPEN_KEYS},
         path::{PathAnnex, convert_path_kind, create_path, create_path_annex, path_from_value},
         readdir::{DirEntryIter, DirEntryIterAnnex},
         resolve::{Resolution, resolve_path, resolve_relative},
@@ -1337,58 +1336,10 @@ async fn glob<'v, 's>(
     })
 }
 
-/// Resolves the `parent:` argument shared by `with_temp_dir` and
-/// `create_temp_dir`: the given path if present, otherwise the target's
-/// well-known temp directory (the same one `fs.temp_dir()` returns).
-async fn resolve_temp_parent<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    global: State<'v, FsGlobal<'v>>,
-    parent: Option<Slot<'v, '_>>,
-) -> Result<'v, 's, vfs_path::PathBuf> {
-    match parent {
-        Some(p) => path_from_value(strand, &p, Resolution::Absolute),
-        None => {
-            let local = global.local.get(strand);
-            let env = local.env().flatten_delta();
-            local
-                .vfs()
-                .well_known_path(WellKnownPath::TempDir, None, &env)
-                .await
-                .into_sys(strand)?
-                .ok_or_else(|| Error::runtime(strand, "temporary directory unavailable"))
-        }
-    }
-}
-
-async fn create_temp_dir<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    global: State<'v, FsGlobal<'v>>,
-    parent: vfs_path::Path<'_>,
-) -> dolang_vfs::error::Result<vfs_path::PathBuf> {
-    let mut rng = rand::rng();
-    let vfs = global.local.get(strand).vfs();
-    for attempt in 0..1000 {
-        let random_suffix: String = (0..16)
-            .map(|_| rng.sample(Alphanumeric))
-            .map(char::from)
-            .collect();
-        let temp_path = parent.join(format!("tmp_{}", random_suffix));
-        let result = vfs.create_dir(temp_path.to_path(), false).await;
-        match result {
-            Ok(()) => return Ok(temp_path),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && attempt < 999 => continue,
-            Err(e) => return Err(e),
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        "failed to create temporary directory after many attempts",
-    )
-    .into())
-}
-
 pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsGlobal<'v>>) {
     let parent = builder.sym("parent");
+    let prefix = builder.sym("prefix");
+    let suffix = builder.sym("suffix");
     let all = builder.sym("all");
     let ignore = builder.sym("ignore");
     let stop = builder.sym("stop");
@@ -1937,11 +1888,13 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
         .function_with_slots(
             "with_temp_dir",
             async move |strand, args, out, [mut path]| {
-                unpack!(strand, args => callable, ?:parent);
-                let parent = resolve_temp_parent(strand, global, parent).await?;
-                let temp_path = create_temp_dir(strand, global, parent.to_path())
-                    .await
-                    .into_sys(strand)?;
+                unpack!(strand, args => callable, ?:parent, ?:prefix, ?:suffix);
+                let prefix = temp::name_part(strand, prefix, "prefix", "tmp_")?;
+                let suffix = temp::name_part(strand, suffix, "suffix", "")?;
+                let parent = temp::resolve_temp_parent(strand, global, parent).await?;
+                let temp_path =
+                    temp::create_temp_dir(strand, global, parent.to_path(), &prefix, &suffix)
+                        .await?;
                 create_path(strand, global, temp_path.clone(), &mut path)?;
                 let result = call!(strand, callable, &path, out);
                 let _ = with_interrupt_mask!(strand, InterruptMask::all(), {
@@ -1954,18 +1907,93 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
             },
         )
         .function("create_temp_dir", async move |strand, args, out| {
-            unpack!(strand, args => ?:parent);
-            let parent = resolve_temp_parent(strand, global, parent).await?;
-            let temp_path = create_temp_dir(strand, global, parent.to_path())
-                .await
-                .into_sys(strand)?;
+            unpack!(strand, args => ?:parent, ?:prefix, ?:suffix);
+            let prefix = temp::name_part(strand, prefix, "prefix", "tmp_")?;
+            let suffix = temp::name_part(strand, suffix, "suffix", "")?;
+            let parent = temp::resolve_temp_parent(strand, global, parent).await?;
+            let temp_path =
+                temp::create_temp_dir(strand, global, parent.to_path(), &prefix, &suffix).await?;
             create_path(strand, global, temp_path, out)?;
             Ok(())
+        })
+        .function("with_temp_file", async move |strand, args, out| {
+            let mut keys = [prefix; temp::WITH_TEMP_FILE_KEYS + CREATE_KEYS];
+            keys[..temp::WITH_TEMP_FILE_KEYS].copy_from_slice(&[
+                prefix,
+                suffix,
+                parent,
+                global.syms.open.buffer,
+            ]);
+            keys[temp::WITH_TEMP_FILE_KEYS..].copy_from_slice(&global.syms.open.create_keys());
+            let ([func], opts, _) = args
+                .unpack::<
+                    1,
+                    0,
+                    0,
+                    { temp::WITH_TEMP_FILE_KEYS + CREATE_KEYS },
+                    1,
+                    { temp::WITH_TEMP_FILE_KEYS + CREATE_KEYS },
+                    false,
+                    false,
+                >(strand, [], keys)?;
+            let [prefix, suffix, parent, buffer, create @ ..] = opts;
+            temp::with_temp_file(
+                strand,
+                global,
+                func,
+                [prefix, suffix, parent, buffer],
+                create,
+                out,
+            )
+            .await
+        })
+        .function("create_temp_file", async move |strand, args, out| {
+            let mut keys = [prefix; temp::CREATE_TEMP_FILE_KEYS + CREATE_KEYS];
+            keys[..temp::CREATE_TEMP_FILE_KEYS].copy_from_slice(&[prefix, suffix, parent]);
+            keys[temp::CREATE_TEMP_FILE_KEYS..].copy_from_slice(&global.syms.open.create_keys());
+            let ([], opts, _) = args
+                .unpack::<
+                    0,
+                    0,
+                    0,
+                    { temp::CREATE_TEMP_FILE_KEYS + CREATE_KEYS },
+                    0,
+                    { temp::CREATE_TEMP_FILE_KEYS + CREATE_KEYS },
+                    false,
+                    false,
+                >(strand, [], keys)?;
+            let [prefix, suffix, parent, create @ ..] = opts;
+            temp::create_temp_file_path(strand, global, [prefix, suffix, parent], create, out).await
+        })
+        .function("replace", async move |strand, args, out| {
+            let buffer = global.syms.open.buffer;
+            unpack!(strand, args => path, func, ?:buffer, ?:resolve, ?:mode, ?:sync);
+            let buffered = buffer
+                .map(|buffer| crate::util::bool(strand, buffer, "buffer"))
+                .transpose()?
+                .unwrap_or(true);
+            let resolve = resolve_sym(strand, global, resolve, Resolve::Target)?;
+            let mode = mode
+                .map(|mode| parse_mode(strand, global, mode))
+                .transpose()?;
+            let sync = sync
+                .map(|sync| crate::util::bool(strand, sync, "sync"))
+                .transpose()?
+                .unwrap_or(false);
+            let path = path_from_value(strand, &path, Resolution::Absolute)?;
+            let options = temp::ReplaceOptions {
+                buffered,
+                resolve,
+                mode,
+                sync,
+            };
+            temp::replace(strand, global, path, func, options, out).await
         })
         .value("BaseFile", global.types.base_file)
         .value("File", global.types.file)
         .value("RawFile", global.types.raw_file)
         .value("FileLock", global.types.file_lock)
+        .value("Temp", global.types.temp)
         .value("Metadata", global.types.metadata)
         .value("FsMetadata", global.types.fs_metadata)
         .value("XattrEntry", global.types.xattr_entry)
