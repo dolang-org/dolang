@@ -49,7 +49,8 @@ pub class Editor
   pub def save_history self -> nil
     ...
 
-# Looks up a linked resource, returning nil when absent.
-# Text resources retain their Str representation; byte resources return Bin.
-pub def resource namespace@Str name@Str -> (Str | Bin | nil)
+# Looks up a linked resource, returning a readable, seekable stream over its
+# contents, or `nil` when it is absent. [`load`](load.load) takes bytecode from
+# the stream without copying it.
+pub def resource namespace@Str name@Str -> (io.Io | nil)
   ...

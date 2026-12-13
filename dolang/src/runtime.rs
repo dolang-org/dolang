@@ -54,8 +54,8 @@ pub use object::{Instance, Object, Type};
 pub mod io {
     pub use dolang_runtime::io::{
         AsyncFork, ByteHandle, ByteIo, IntoByteIo, IntoIoError, IoCaps, IoError, IoErrorExt,
-        IoResultExt, Read, ReadSeek, ReadWrite, ReadWriteSeek, Shared, Write, WriteSeek, concat,
-        error, get,
+        IoResultExt, Read, ReadSeek, ReadWrite, ReadWriteSeek, Shared, StaticBytes,
+        TakeStaticBytes, Write, WriteSeek, concat, error, get,
     };
 }
 

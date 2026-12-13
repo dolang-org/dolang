@@ -260,7 +260,7 @@ do -> (Program, Str | fs.Path | nil)
   if let fs.Path(path) = name
     return (load(path, prelude: prelude, diagnose: diagnose, fail: fail, cache: cache), path)
   let entry = (name || "repl")
-  let Bin(bytecode) = (entry != "boot" && _shell.resource(ENTRYPOINT, entry))
+  let io.Io(bytecode) = (entry != "boot" && _shell.resource(ENTRYPOINT, entry))
   else throw std.RuntimeError "unknown bundled entrypoint: $entry"
   (loader.load(bytecode), name)
 

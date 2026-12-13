@@ -14,7 +14,9 @@ Reusable process lifecycle for `dolang`-style binaries.
   search paths, bundled-module importer, CLI parser, or bytecode cache.
   Embedders link exactly one boot entrypoint; linked resource table order does
   not define portable duplicate precedence.
-- **Resources**: `_shell.resource` exposes linked text or byte resources to Do.
+- **Resources**: `_shell.resource` exposes a linked resource to Do as a
+  seekable `io.Stream` over its static bytes, which `load` borrows without
+  copying.
 - **Compiler service**: `_shell.compile` compiles supplied source or reads a
   source file, applies explicit prelude and strictness settings, prints
   diagnostics, and returns bytecode. It does no bytecode detection or caching.

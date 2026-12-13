@@ -2,7 +2,7 @@
 use dolang::runtime::AllocExt;
 use dolang::{
     compile::{Mode, Severity, Thresholds},
-    resource::{self, Payload},
+    resource,
     runtime::{
         Error, Result, Strand, Value,
         error::ErrorKind,
@@ -143,8 +143,7 @@ pub(crate) fn register<'v>(builder: &mut Register<'v>) {
             let payload = strand
                 .access(|access| resource::get(namespace.as_str(access), name.as_str(access)));
             match payload {
-                Some(Payload::Text(text)) => strand.store(out, text),
-                Some(Payload::Bytes(bytes)) => strand.store(out, bytes),
+                Some(payload) => strand.store(out, io::ByteHandle::from_static(payload.as_bytes())),
                 None => strand.store(out, Nil),
             }
             Ok(())

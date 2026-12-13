@@ -4,7 +4,7 @@
 # `dolang -m doze check` checks its sources, `dolang -m doze test` runs its
 # tests, and `dolang -m doze bundle` packs its program into a bundle.
 
-import _bundle _shell args compile json regex shell toml
+import _bundle _shell args compile io json regex shell toml
   fs:
     - Path
 
@@ -226,13 +226,10 @@ def add_bundled checker@compile.Check paths@Array[Str]
         continue
       tried.add $name
       more = true
-      let resource = _shell.resource "dolang.typelib" $name
       # A module that isn't bundled either is left for the check to report
-      if (resource == nil)
-        continue
-      let Bin(bytes) = resource
-      else throw std.RuntimeError "broken dolang build: bundled typelib of $name isn't binary"
-      let typelib = compile.Typelib $bytes
+      let io.Io(resource) = _shell.resource "dolang.typelib" $name
+      else continue
+      let typelib = compile.Typelib $resource.read_all()
       checker.add $typelib
       paths.push $typelib.path
 

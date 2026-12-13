@@ -1,11 +1,11 @@
 use crate::global::Tag;
 
-use std::{cell::Cell, collections::HashSet, mem};
+use std::{borrow::Cow, cell::Cell, collections::HashSet, mem};
 
 use dolang::runtime::{
     AllocExt, Error, Input, Instance, Object, Output, Result, State, Strand, Value, call,
     error::ErrorKind,
-    io::{IoCaps, IoResultExt as _},
+    io::{IoCaps, IoResultExt as _, StaticBytes},
     object::{Mut, Ref, TypeBuilder, fmt},
     unpack,
     value::{Nil, TypeObject, fmt::Format},
@@ -140,14 +140,18 @@ pub(crate) fn configure<'v>(builder: &mut Register<'v>, global: State<'v, Global
 }
 
 /// Decodes and verifies `bytes`, a `Bin` or a readable `Io` read to its end, raising
-/// `load.BytecodeError` if they are invalid
+/// `load.BytecodeError` if they are invalid. The rest of an `Io` over static bytes is
+/// borrowed rather than read.
 async fn decode<'v, 's>(
     strand: &mut Strand<'v, 's>,
     bytes: &Value<'v>,
 ) -> Result<'v, 's, vm::Bytecode> {
-    let bytes = match bytes.as_bin(strand) {
-        Some(bin) => bin.to_vec(),
-        None => read(strand, bytes).await?,
+    let bytes: Cow<'static, [u8]> = if let Some(bin) = bytes.as_bin(strand) {
+        bin.to_vec().into()
+    } else if let Some(bytes) = static_bytes(strand, bytes)? {
+        bytes.into()
+    } else {
+        read(strand, bytes).await?.into()
     };
     vm::Bytecode::new(bytes).map_err(|e| {
         let global = strand.state::<Tag>();
@@ -160,6 +164,17 @@ async fn decode<'v, 's>(
             },
         )
     })
+}
+
+/// Takes the unread rest of `io` without copying, if it is a stream over static bytes
+fn static_bytes<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    io: &Value<'v>,
+) -> Result<'v, 's, Option<&'static [u8]>> {
+    match io.query::<StaticBytes, _>(strand, |strand, io| io.take(strand)) {
+        Err(err) if err.kind() == ErrorKind::Unsupported => Ok(None),
+        result => result,
+    }
 }
 
 /// Reads `io` to its end
