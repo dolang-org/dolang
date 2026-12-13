@@ -196,7 +196,7 @@ class Operation
   pub def run self <strand.ScriptInput >strand.ScriptOutput -> Value
     if cache_usable $self.#cache $self.#path
       let program = try
-        load.load $ self.#cache.read()
+        fs.open $self.#cache buffer: false do |file| load.load $file
       catch load.BytecodeError: _
         nil
       if (program != nil)

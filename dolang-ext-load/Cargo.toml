@@ -15,3 +15,7 @@ doctest = false
 
 [dependencies.dolang]
 workspace = true
+
+
+[dependencies.futures]
+workspace = true

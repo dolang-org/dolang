@@ -2,6 +2,8 @@
 
 @check strict
 
+import io:
+  - @Io
 @import strand:
   - @ScriptInput
   - @ScriptOutput
@@ -167,8 +169,8 @@ do -> ImportHandler
 # assert_eq $program.run() 2
 # ```
 pub def load
-  # Compiled Do bytecode.
-  bytecode @ Bin
+  # Compiled Do bytecode. An [`Io`](io.Io) is read to its end and stays open.
+  bytecode @ (Bin | Io)
 do -> Bytecode
   ...
 
@@ -190,7 +192,7 @@ do -> Bytecode
 #
 # | Exception | Condition |
 # | --- | --- |
-# | [`BytecodeError`](load.BytecodeError) | `bytecode` is a [`Bin`](std.Bin) that is not valid Do bytecode |
+# | [`BytecodeError`](load.BytecodeError) | `bytecode` is a [`Bin`](std.Bin) or [`Io`](io.Io) whose bytes are not valid Do bytecode |
 # | [`StateError`](std.StateError) | `bytecode` is a [`Bytecode`](load.Bytecode) that has already run |
 #
 # ## Example
@@ -206,7 +208,8 @@ do -> Bytecode
 # ```
 pub def run
   # Compiled Do bytecode, or bytecode already decoded by [`load`](load.load).
-  bytecode @ (Bin | Bytecode)
+  # An [`Io`](io.Io) is read to its end and stays open.
+  bytecode @ (Bin | Io | Bytecode)
   # Program-specific module importer, called with the requested module name.
   # Input ends immediately and output is discarded while the importer runs.
   :importer @ ((Str, <Value, >Value) -> Value) = ...

@@ -59,9 +59,9 @@ do -> fs.Path
   let hash = digest.blake3 $key
   (fs.cache_dir(app: "dolang") / "bytecode" / "${hash:x}.dolc")
 
-# Compile a source file through the cache. Return whether the bytecode came
-# from the cache, so only cache verification failures trigger a retry. All IO,
-# including directory lookup, is host-local.
+# Compile a source file through the cache and load it. A cache entry that fails
+# verification is replaced by a fresh compile. All IO, including directory
+# lookup, is host-local.
 def compile_source
   path @ fs.Path
   mode @ (:SCRIPT: | Str)
@@ -69,20 +69,24 @@ def compile_source
   diagnose @ compile.Severity
   fail @ compile.Severity
   cache @ Bool
-  refresh @ Bool
-do -> (Bin, Bool)
+do -> loader.Bytecode
   vfs.with_host do
     let cached = (cache && cache_path(path, mode, prelude, diagnose, fail) || nil)
     if let fs.Path(cached) = cached
-      if (!refresh && cached.exists() && path.metadata().modified <= cached.metadata().modified)
-        return (cached.read(), true)
+      if (cached.exists() && path.metadata().modified <= cached.metadata().modified)
+        let program = try
+          fs.open $cached buffer: false do |file| loader.load $file
+        catch loader.BytecodeError: _
+          nil
+        if let loader.Bytecode(program) = program
+          return program
     let bytecode = _shell.compile $path $path.read_str() :mode :prelude :diagnose :fail
     if let fs.Path(cached) = cached
       # A cache entry always has a parent directory.
       let dir = (cached.parent !@ fs.Path)
       dir.create_dir all: true
       cached.write $bytecode
-    (bytecode, false)
+    loader.load $bytecode
 
 # Load bytecode, and if it fails verification, the bytecode `retry` returns
 # instead. A `nil` from `retry` rethrows the failure.
@@ -207,17 +211,10 @@ do -> Program
     let bundle = vfs.with_host do read_bundle $path $offset
     return bundle
   if (kind == :BYTECODE:)
-    let bytecode = vfs.with_host do path.read()
-    return (loader.load bytecode)
-  let bytecode cached = compile_source $path $mode $prelude $diagnose $fail $cache false
-  # Retry only cache verification failures, with a fresh compile.
-  def retry() -> (Bin | nil)
-    if cached
-      let fresh _cached = compile_source $path $mode $prelude $diagnose $fail $cache true
-      fresh
-    else
-      nil
-  load_with_fallback $bytecode $retry
+    let program = vfs.with_host do
+      fs.open $path buffer: false do |file| loader.load $file
+    return program
+  compile_source $path $mode $prelude $diagnose $fail $cache
 
 # Resolve a command-line target: a script path, a bundled entrypoint name, or
 # `nil` for the implicit REPL. Return the loaded program and the identity it
