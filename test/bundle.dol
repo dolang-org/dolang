@@ -11,13 +11,14 @@ import fs io proc sys zip
     - test
 
 # Writes a bundle of `members`, a dict of member names to contents, after
-# `prefix`.
-def make_bundle path members :prefix = b""
+# `prefix`. Members named in `stored` are not compressed.
+def make_bundle path members :prefix = b"" :stored = []
   fs.open $path w+ do |file|
     file.write $prefix
     zip.open (io.Window(file, (prefix.len..))) w do |archive|
       for name data = members
-        archive.open $name do |member| member.write $data
+        let compression = (stored.contains(name) && :STORED: || :DEFLATE:)
+        archive.open $name :compression do |member| member.write $data
 
 # The standard output and standard error of a run.
 def capture program *args
@@ -148,6 +149,52 @@ def missing_main_is_an_error()
     make_bundle $app {"lib/a.dol": "pub let value = 1\n"}
     let output _rc = fail_bundle $app
     assert $output.contains("main.dol")
+
+#[test]
+def unimported_members_are_never_read()
+  fs.with_temp_dir do |dir|
+    let app = (dir / "app")
+    let main = "if (shell.args.len > 0)\n  import unused\n  put \$unused.value\nput \"ran\\n\"\n"
+    make_bundle $app stored: ["lib/unused.dol"] $
+      "main.dol": $main
+      "lib/unused.dol": "pub let value = \"intact member\"\n"
+    # Reading the stored member now fails its checksum.
+    let data = fs.read $app
+    fs.write $app $data.replace(b"intact member", b"broken member")
+    assert_eq (run_bundle app) "ran\n"
+    let output _rc = fail_bundle $app import
+    assert $output.contains("CRC32 checksum mismatch")
+
+#[test]
+def concurrent_imports_share_the_archive()
+  fs.with_temp_dir do |dir|
+    let app = (dir / "app")
+    let padding = "# $("x".repeat(100))\n".repeat 2000
+    let names = ["a", "b", "c", "d"]
+    let members = {}
+    let main = BinBuf()
+    for name = names
+      members["lib/$name.dol"] = "$(padding)pub let value = \"$name\"\n"
+      main.write "def $name()\n  import $name\n  $name.value\n"
+    main.write "let values = fork\n"
+    for name = names => main.write "  do $name()\n"
+    main.write "put \"\$(\" \".join(values))\\n\"\n"
+    members["main.dol"] = main.freeze()
+    make_bundle $app $members
+    assert_eq (run_bundle app) "a b c d\n"
+
+#[test]
+def late_imports_fail_after_main_returns()
+  import _script
+  fs.with_temp_dir do |dir|
+    let app = (dir / "app")
+    make_bundle $app $
+      "main.dol": "def late()\n  import a\n  a.value\nlate\n"
+      "lib/a.dol": "pub let value = 1\n"
+    let program = _script.load $app
+    let late = (program.run() !@ (() -> Value))
+    let error = assert_throws $std.RuntimeError do late()
+    assert $str(error).contains("is closed")
 
 # Builds a bundle with the `compile bundle` entrypoint, returning its output
 # and exit code.

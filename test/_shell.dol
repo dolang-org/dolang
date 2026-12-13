@@ -1,0 +1,91 @@
+import _shell fs io load
+  testlib.vfs:
+    - vfs
+  test:
+    - assert_eq
+    - assert_throws
+    - assert_type
+    - test
+  std:
+    - CompileError
+    - TypeError
+    - ValueError
+
+# A readable stream over `data` that returns at most 7 bytes per read.
+class Chunks: io.Io
+  field data @ Bin
+  field pos @ Int = 0
+
+  def (init) self data@Bin
+    self.#data = data
+
+  #[getter]
+  pub def readable _self
+    true
+
+  pub def read_some self size@Int
+    let end = (self.#pos + size.min(7)).min(self.#data.len)
+    let chunk = (self.#data[self.#pos..end])
+    self.#pos = end
+    chunk
+
+# A stream that collects what is written to it.
+class Collect: io.Io
+  field chunks @ Array[Bin] = []
+
+  #[getter]
+  pub def writable _self
+    true
+
+  pub def write_some self data
+    self.#chunks.push $data
+    data.len
+
+  #[getter]
+  pub def data self -> Bin
+    b"".join $self.#chunks
+
+#[test]
+def compile_returns_bin()
+  let bytecode = _shell.compile "sum.dol" "(1 + 1)"
+  assert_type $Bin $bytecode
+  assert_eq 2 $ load.run $bytecode
+
+#[test]
+#[vfs]
+def compile_from_file_source()
+  fs.Path("sum.dol").write "(1 + 1)"
+  let bytecode = fs.open sum.dol do |file| _shell.compile sum.dol $file
+  assert_eq 2 $ load.run $bytecode
+
+#[test]
+def compile_from_io_subclass_source()
+  let bytecode = _shell.compile "sum.dol" $ Chunks(b"(1 + 1)")
+  assert_eq 2 $ load.run $bytecode
+
+#[test]
+def compile_to_output()
+  let sink = Collect()
+  assert_eq (_shell.compile("sum.dol", "(1 + 1)", output: sink)) nil
+  assert_eq $sink.data $ _shell.compile("sum.dol", "(1 + 1)")
+  assert_eq 2 $ load.run $sink.data
+
+#[test]
+def compile_rejects_invalid_utf8_source()
+  assert_throws $ValueError do _shell.compile "bad.dol" $ Chunks(b"\xff\xfe")
+  assert_throws $TypeError do _shell.compile "bad.dol" (42 !@ std.Unknown)
+
+#[test]
+def failed_compile_writes_nothing()
+  let sink = Collect()
+  assert_throws $CompileError do _shell.compile "bad.dol" "let =\n" output: $sink
+  assert_eq $sink.data b""
+
+#[test]
+def failed_threshold_writes_nothing()
+  let source = "def foo unused\n  nil\nfoo 1\n"
+  let sink = Collect()
+  assert_throws $CompileError do
+    _shell.compile "warn.dol" $source diagnose: :ERROR: fail: :WARNING: output: $sink
+  assert_eq $sink.data b""
+  assert_type $Bin $ _shell.compile("warn.dol", source, diagnose: :ERROR:)

@@ -1,4 +1,6 @@
-import compile load strand
+import compile fs io load strand
+  testlib.vfs:
+    - vfs
   test:
     - assert_eq
     - assert_type
@@ -10,6 +12,7 @@ import compile load strand
     - ImportError
     - StateError
     - TypeError
+    - ValueError
 import load:
   import: global_import
 
@@ -106,6 +109,87 @@ def load_rejects_invalid_bytecode()
   let err = assert_throws $load.BytecodeError do load.load b"not bytecode"
   assert_type $DataError $err
   assert_throws $load.BytecodeError do load.run b"not bytecode"
+
+def emit_sum() -> Bin
+  (compile.compile "test.dol" "(1 + 1)").emit()
+
+# A readable stream over `data` that returns at most 7 bytes per read.
+class Chunks: io.Io
+  pub field data pos
+
+  def (init) self data
+    self.data = data
+    self.pos = 0
+
+  #[getter]
+  pub def readable _self
+    true
+
+  pub def read_some self size
+    let end = (self.pos + size.min(7)).min(self.data.len)
+    let chunk = (self.data[self.pos..end])
+    self.pos = end
+    chunk
+
+# A readable stream whose reads fail.
+class Broken: io.Io
+  #[getter]
+  pub def readable _self
+    true
+
+  pub def read_some _self _size
+    throw ValueError "broken stream"
+
+# A stream that only writes.
+class Drain: io.Io
+  #[getter]
+  pub def writable _self
+    true
+
+  pub def write_some _self _data
+    0
+
+#[test]
+#[vfs]
+def load_from_file()
+  fs.Path("sum.dolc").write $ emit_sum()
+  fs.open sum.dolc buffer: false do |file|
+    let program = load.load $file
+    assert_eq $program.run() 2
+  fs.open sum.dolc do |file|
+    assert_eq 2 $ load.run $file
+
+#[test]
+def load_from_pipe()
+  let bytecode = emit_sum()
+  let program = strand.pipeline
+    do put $bytecode
+    do strand.input().io do |stream| load.load $stream
+  assert_eq $program.run() 2
+
+#[test]
+def load_from_io_subclass()
+  let program = load.load $ Chunks(emit_sum())
+  assert_eq $program.run() 2
+  assert_eq 2 $ load.run $ Chunks(emit_sum())
+
+#[test]
+def load_rejects_truncated_io()
+  let bytecode = emit_sum()
+  let half = (bytecode[..(bytecode.len // 2)])
+  assert_throws $load.BytecodeError do load.load $ Chunks(half)
+  assert_throws $load.BytecodeError do load.run $ Chunks(half)
+
+#[test]
+def load_raises_read_errors()
+  let err = assert_throws $ValueError do load.load $ Broken()
+  assert_eq (str err) "value error: broken stream"
+  assert_throws $ValueError do load.run $ Broken()
+
+#[test]
+def load_rejects_unreadable()
+  assert_throws $ValueError do load.load $ Drain()
+  assert_throws $TypeError do load.load (42 !@ std.Unknown)
 
 #[test]
 def loaded_bytecode_runs_once()

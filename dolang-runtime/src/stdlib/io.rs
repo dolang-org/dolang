@@ -37,7 +37,7 @@ use crate::{
     gc::with_pin,
     io::{
         ByteHandle, ByteIo, ByteStream, IntoByteIo, IoCaps, IoErrorExt as _, IoResultExt as _,
-        Prefixed, Shared, Target,
+        Prefixed, Shared, StaticBytes, TakeStaticBytes, Target,
     },
     object::{
         interface::Request,
@@ -858,6 +858,8 @@ pub(crate) struct Stream {
     /// The handle, until it is closed.
     io: Option<Shared<Prefixed>>,
     caps: IoCaps,
+    /// The static bytes the handle reads, which the stream gives up for [`StaticBytes`].
+    origin: Option<&'static [u8]>,
 }
 
 /// The registered [`Stream`] type, for the [`Input`] impl of [`ByteHandle`].
@@ -869,10 +871,12 @@ impl StateTag for StreamType {
 
 impl Stream {
     fn new(handle: ByteHandle) -> Self {
+        let origin = handle.origin();
         let (io, caps) = handle.into_prefixed();
         Self {
             caps,
             io: Some(Shared::new(io)),
+            origin,
         }
     }
 
@@ -899,6 +903,29 @@ impl<'v> IntoByteIo<'v> for Stream {
     fn get<'s>(&mut self, _strand: &mut Strand<'v, 's>) -> Result<'v, 's, ByteHandle> {
         let io = self.io.as_ref().expect("stream is closed").clone();
         Ok(ByteHandle::with_caps(io, self.caps))
+    }
+}
+
+impl<'v> TakeStaticBytes<'v> for Stream {
+    fn take<'s>(&mut self, strand: &mut Strand<'v, 's>) -> Result<'v, 's, Option<&'static [u8]>> {
+        self.check(strand, IoCaps::empty())?;
+        let origin = self.origin.expect("stream has no static bytes");
+        let Some(mut io) = self.io.as_ref().and_then(Shared::try_lock) else {
+            return Ok(None);
+        };
+        // The stream is a cursor over `origin`, which seeks without waiting.
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        let mut io = Pin::new(&mut *io);
+        let Poll::Ready(pos) = io.as_mut().poll_seek(&mut cx, SeekFrom::Current(0)) else {
+            return Ok(None);
+        };
+        let Poll::Ready(end) = io.poll_seek(&mut cx, SeekFrom::End(0)) else {
+            return Ok(None);
+        };
+        let pos = pos.into_do_io(strand)?;
+        end.into_do_io(strand)?;
+        let pos = usize::try_from(pos).unwrap_or(usize::MAX);
+        Ok(Some(origin.get(pos..).unwrap_or_default()))
     }
 }
 
@@ -933,6 +960,11 @@ impl<'v> Object<'v> for Stream {
             let mut borrow = this.borrow_mut(request)?;
             borrow.check(request, IoCaps::empty())?;
             request.provide::<ByteIo>(&mut *borrow)?;
+        } else if request.wants::<StaticBytes>() {
+            let mut borrow = this.borrow_mut(request)?;
+            if borrow.origin.is_some() {
+                request.provide::<StaticBytes>(&mut *borrow)?;
+            }
         }
         Ok(())
     }
@@ -2165,6 +2197,54 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(out.as_bool(strand), Some(false));
+        });
+    }
+
+    static STATIC: &[u8] = b"static bytes";
+
+    #[test]
+    fn static_stream_gives_up_unread_bytes() {
+        with_vm(async |strand, [mut stream, mut out]| {
+            strand.store(Slot::reborrow(&mut stream), ByteHandle::from_static(STATIC));
+            let read = Sym::well_known(sym::READ);
+            method!(strand, &stream, read, 7_i64, Slot::reborrow(&mut out)).unwrap();
+            assert_eq!(bin(strand, &out), b"static ");
+            let rest = stream
+                .query::<io::StaticBytes, _>(strand, |strand, io| io.take(strand))
+                .unwrap()
+                .expect("static bytes");
+            assert_eq!(rest, b"bytes");
+            assert_eq!(rest.as_ptr(), STATIC[7..].as_ptr());
+            method!(strand, &stream, read, 7_i64, Slot::reborrow(&mut out)).unwrap();
+            assert_eq!(bin(strand, &out), b"");
+
+            method!(
+                strand,
+                &stream,
+                Sym::well_known(sym::CLOSE),
+                Slot::reborrow(&mut out)
+            )
+            .unwrap();
+            assert!(
+                stream
+                    .query::<io::StaticBytes, _>(strand, |strand, io| io.take(strand))
+                    .is_err()
+            );
+        });
+    }
+
+    #[test]
+    fn only_static_streams_give_up_bytes() {
+        with_vm(async |strand, [mut stream]| {
+            let prefixed = ByteHandle::from_static(STATIC).with_prefix(b"x".to_vec());
+            let owned = ByteHandle::read_seek(Cursor::new(STATIC.to_vec()));
+            for handle in [prefixed, owned] {
+                strand.store(Slot::reborrow(&mut stream), handle);
+                let err = stream
+                    .query::<io::StaticBytes, _>(strand, |strand, io| io.take(strand))
+                    .unwrap_err();
+                assert_eq!(err.kind(), crate::error::ErrorKind::Unsupported);
+            }
         });
     }
 

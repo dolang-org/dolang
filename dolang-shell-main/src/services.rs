@@ -2,10 +2,19 @@
 use dolang::runtime::AllocExt;
 use dolang::{
     compile::{Mode, Severity, Thresholds},
-    resource::{self, Payload},
-    runtime::{Error, io::IoResultExt as _, unpack, value::Nil, vm::Register},
+    resource,
+    runtime::{
+        Error, Result, Strand, Value,
+        error::ErrorKind,
+        io::{self, IoCaps, IoErrorExt as _, IoResultExt as _},
+        unpack,
+        value::Nil,
+        vm::Register,
+    },
 };
 use dolang_ext_compile::apply_prelude_value;
+use dolang_util::spill::SpillWriter;
+use futures::io::AsyncReadExt as _;
 
 use crate::{interactive::LineEditor, load};
 
@@ -20,6 +29,7 @@ pub(crate) fn register<'v>(builder: &mut Register<'v>) {
     let error_sym = builder.sym("ERROR");
     let script_sym = builder.sym("SCRIPT");
     let repl_sym = builder.sym("REPL");
+    let output_sym = builder.sym("output");
     builder
         .module("_shell")
         .value("Editor", editor)
@@ -30,7 +40,8 @@ pub(crate) fn register<'v>(builder: &mut Register<'v>) {
                 ?:mode,
                 ?prelude_sym: prelude,
                 ?diagnose_sym: diagnose_arg,
-                ?fail_sym: fail_arg
+                ?fail_sym: fail_arg,
+                ?output_sym: output
             );
             let path = dolang_ext_shell::as_path(strand, &path)
                 .ok_or_else(|| Error::type_error(strand, "path must be Str or fs.Path"))?;
@@ -71,14 +82,26 @@ pub(crate) fn register<'v>(builder: &mut Register<'v>) {
                 ));
             };
             let thresholds = Thresholds::new(diagnose, fail);
-            let source = source
-                .map(|value| {
-                    value
-                        .as_str(strand)
-                        .map(|text| text.to_string())
-                        .ok_or_else(|| Error::type_error(strand, "source must be Str"))
-                })
-                .transpose()?;
+            let source = match source {
+                None => None,
+                Some(value) => Some(match value.as_str(strand) {
+                    Some(text) => text.to_string(),
+                    None => read_source(strand, &value).await?,
+                }),
+            };
+            let output = match output {
+                None => None,
+                Some(value) => Some(
+                    handle(
+                        strand,
+                        &value,
+                        IoCaps::WRITE,
+                        "output must be a writable Io",
+                    )?
+                    .into_write()
+                    .map_err(|_| Error::value(strand, "output must be writable"))?,
+                ),
+            };
             if mode == Mode::Repl && source.is_none() {
                 return Err(Error::value(strand, "REPL mode requires source"));
             }
@@ -90,8 +113,23 @@ pub(crate) fn register<'v>(builder: &mut Register<'v>) {
                 Some(source) => source,
                 None => tokio::fs::read_to_string(&path).await.into_do_io(strand)?,
             };
-            let data = load::compile_config(strand, &path, &source, &config, thresholds).await?;
-            strand.store(out, data.as_slice());
+            let Some(output) = output else {
+                let mut data = Vec::new();
+                load::compile_config(strand, &path, &source, &config, thresholds, &mut data)
+                    .await?;
+                strand.store(out, data.as_slice());
+                return Ok(());
+            };
+            let mut output = SpillWriter::new(output);
+            let result =
+                load::compile_config(strand, &path, &source, &config, thresholds, &mut output)
+                    .await;
+            if let Some(error) = output.take_error() {
+                return Err(error.into_do_io(strand));
+            }
+            result?;
+            output.finish().await.into_do_io(strand)?;
+            strand.store(out, Nil);
             Ok(())
         })
         .function("resource", async move |strand, args, out| {
@@ -105,11 +143,47 @@ pub(crate) fn register<'v>(builder: &mut Register<'v>) {
             let payload = strand
                 .access(|access| resource::get(namespace.as_str(access), name.as_str(access)));
             match payload {
-                Some(Payload::Text(text)) => strand.store(out, text),
-                Some(Payload::Bytes(bytes)) => strand.store(out, bytes),
+                Some(payload) => strand.store(out, io::ByteHandle::from_static(payload.as_bytes())),
                 None => strand.store(out, Nil),
             }
             Ok(())
         })
         .commit();
+}
+
+/// Gets `value`'s byte handle, which must have `caps`.
+fn handle<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: &Value<'v>,
+    caps: IoCaps,
+    expected: &'static str,
+) -> Result<'v, 's, io::ByteHandle> {
+    io::get(strand, value, |strand, have| {
+        if have.contains(caps) {
+            Ok(())
+        } else {
+            Err(Error::value(strand, expected))
+        }
+    })
+    .map_err(|err| {
+        if err.kind() == ErrorKind::Unsupported {
+            Error::type_error(strand, expected)
+        } else {
+            err
+        }
+    })
+}
+
+/// Reads source text from an `Io` to its end.
+async fn read_source<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: &Value<'v>,
+) -> Result<'v, 's, String> {
+    let expected = "source must be Str or a readable Io";
+    let mut reader = handle(strand, value, IoCaps::READ, expected)?
+        .into_read()
+        .map_err(|_| Error::value(strand, expected))?;
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes).await.into_do_io(strand)?;
+    String::from_utf8(bytes).map_err(|_| Error::value(strand, "source must be UTF-8"))
 }

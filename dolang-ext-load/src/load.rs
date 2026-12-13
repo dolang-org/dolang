@@ -1,16 +1,19 @@
 use crate::global::Tag;
 
-use std::{cell::Cell, collections::HashSet, mem};
+use std::{borrow::Cow, cell::Cell, collections::HashSet, mem};
 
 use dolang::runtime::{
     AllocExt, Error, Input, Instance, Object, Output, Result, State, Strand, Value, call,
     error::ErrorKind,
+    io::{IoCaps, IoResultExt as _, StaticBytes},
     object::{Mut, Ref, TypeBuilder, fmt},
     unpack,
     value::{Nil, TypeObject, fmt::Format},
     vm::{self, Builder, Register},
     with_instance, with_slots,
 };
+
+use futures::io::AsyncReadExt as _;
 
 use crate::global::Global;
 
@@ -70,7 +73,7 @@ pub(crate) fn configure<'v>(builder: &mut Register<'v>, global: State<'v, Global
         .value("ImportHandler", global.types.import_handler)
         .function("load", async move |strand, args, mut out| {
             unpack!(strand, args => bytes);
-            let bytecode = decode(strand, &bytes)?;
+            let bytecode = decode(strand, &bytes).await?;
             global.types.bytecode.create_with_annex(
                 strand,
                 Bytecode,
@@ -83,7 +86,7 @@ pub(crate) fn configure<'v>(builder: &mut Register<'v>, global: State<'v, Global
             unpack!(strand, args => bytecode, ?:importer);
             let bytecode = match global.types.bytecode.cast(&bytecode) {
                 Some(cast) => with_instance!(strand, cast, |inst| take(strand, inst))?,
-                None => decode(strand, &bytecode)?,
+                None => decode(strand, &bytecode).await?,
             };
             run(strand, bytecode, importer, out).await
         })
@@ -136,12 +139,20 @@ pub(crate) fn configure<'v>(builder: &mut Register<'v>, global: State<'v, Global
         .commit();
 }
 
-/// Decodes and verifies `bytes`, raising `load.BytecodeError` if they are invalid
-fn decode<'v, 's>(strand: &mut Strand<'v, 's>, bytes: &Value<'v>) -> Result<'v, 's, vm::Bytecode> {
-    let bytes = bytes
-        .as_bin(strand)
-        .ok_or_else(|| Error::type_error(strand, "bytecode: expected Bin or Bytecode"))?
-        .to_vec();
+/// Decodes and verifies `bytes`, a `Bin` or a readable `Io` read to its end, raising
+/// `load.BytecodeError` if they are invalid. The rest of an `Io` over static bytes is
+/// borrowed rather than read.
+async fn decode<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    bytes: &Value<'v>,
+) -> Result<'v, 's, vm::Bytecode> {
+    let bytes: Cow<'static, [u8]> = if let Some(bin) = bytes.as_bin(strand) {
+        bin.to_vec().into()
+    } else if let Some(bytes) = static_bytes(strand, bytes)? {
+        bytes.into()
+    } else {
+        read(strand, bytes).await?.into()
+    };
     vm::Bytecode::new(bytes).map_err(|e| {
         let global = strand.state::<Tag>();
         Error::object_with_annex(
@@ -153,6 +164,41 @@ fn decode<'v, 's>(strand: &mut Strand<'v, 's>, bytes: &Value<'v>) -> Result<'v, 
             },
         )
     })
+}
+
+/// Takes the unread rest of `io` without copying, if it is a stream over static bytes
+fn static_bytes<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    io: &Value<'v>,
+) -> Result<'v, 's, Option<&'static [u8]>> {
+    match io.query::<StaticBytes, _>(strand, |strand, io| io.take(strand)) {
+        Err(err) if err.kind() == ErrorKind::Unsupported => Ok(None),
+        result => result,
+    }
+}
+
+/// Reads `io` to its end
+async fn read<'v, 's>(strand: &mut Strand<'v, 's>, io: &Value<'v>) -> Result<'v, 's, Vec<u8>> {
+    let handle = dolang::runtime::io::get(strand, io, |strand, caps| {
+        if caps.contains(IoCaps::READ) {
+            Ok(())
+        } else {
+            Err(Error::value(strand, "bytecode must be readable"))
+        }
+    })
+    .map_err(|err| {
+        if err.kind() == ErrorKind::Unsupported {
+            Error::type_error(strand, "bytecode: expected Bin, Bytecode, or a readable Io")
+        } else {
+            err
+        }
+    })?;
+    let mut reader = handle
+        .into_read()
+        .map_err(|_| Error::value(strand, "bytecode must be readable"))?;
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes).await.into_do_io(strand)?;
+    Ok(bytes)
 }
 
 fn take<'v, 's>(

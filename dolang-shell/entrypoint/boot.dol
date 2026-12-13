@@ -1,6 +1,6 @@
 # Stock startup policy. Only native modules are available until the resource
 # importer has been registered.
-import _shell load shell fs vfs
+import _shell io load shell fs vfs
 
 let ENTRYPOINT = "dolang.entrypoint"
 let MODULE = "dolang.module"
@@ -12,7 +12,7 @@ let usage = "Usage: $name [OPTIONS] [PATH] [ARGS]..."
 
 # Bootstrap without depending on any bundled Do module.
 def bundled_import name
-  if let Bin(bytecode) = _shell.resource $MODULE $name
+  if let io.Io(bytecode) = _shell.resource $MODULE $name
     load.run $bytecode
   else
     throw std.ImportError $name

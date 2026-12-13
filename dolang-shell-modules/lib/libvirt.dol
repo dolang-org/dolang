@@ -92,7 +92,7 @@
 
 @check strict
 
-import _shell _vfs base64 digest json proc progress rand shell shlex ssh std strand sys tar term time transfer xdg xml @yaml zip
+import _shell _vfs base64 digest io json proc progress rand shell shlex ssh std strand sys tar term time transfer xdg xml @yaml zip
   fs:
     - Path
     - with_temp_dir
@@ -3072,7 +3072,7 @@ def unpack_payload root@Path archive@Path -> Path
 # `files` maps a path on the disc to either a `Path` to copy there or text to
 # write there. The key is taken over each member's digest rather than over the
 # bytes of the disc, so it can be computed without building the disc first.
-def build_provision_iso root@Path files@Dict[Str, (Path | Str)] -> Path
+def build_provision_iso root@Path files@Dict[Str, (Path | Str | Bin)] -> Path
   let names @ Array[Str] = []
   for name _ = files
     names.push $name
@@ -3349,9 +3349,9 @@ class InstallerSource: Source
   do
     # The guest runs a released interpreter, so deliver source rather than
     # host bytecode or a module that would need to exist in that release.
-    let provision_source = _shell.resource dolang-shell-modules provision.dol
-    if !type(provision_source, Str)
-      throw std.RuntimeError "libvirt: missing or non-text resource dolang-shell-modules/provision.dol"
+    let io.Io(provision_stream) = _shell.resource dolang-shell-modules provision.dol
+    else throw std.RuntimeError "libvirt: missing resource dolang-shell-modules/provision.dol"
+    let provision_source = provision_stream.read_all()
     let media @ Array[Medium] = []
     # The installer boots first and the disk it writes boots after it; driver
     # media is read by Setup and never booted, so it takes no order.

@@ -32,6 +32,10 @@ workspace = true
 optional = true
 
 
+[dependencies.dolang-util]
+workspace = true
+
+
 [dependencies.futures]
 workspace = true
 

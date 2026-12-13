@@ -136,6 +136,33 @@ pub fn get<'v, 's>(
     })
 }
 
+/// Tag for the interface that gives up a stream's unread bytes as a static slice.
+///
+/// A stream over bytes that live for the whole program, such as a bundled resource,
+/// provides this beside [`ByteIo`], so a consumer that wants every remaining byte, such as
+/// a bytecode loader, can borrow them instead of reading a copy. Such a consumer queries
+/// this first and falls back to [`ByteIo`].
+pub struct StaticBytes;
+
+impl InterfaceTag for StaticBytes {
+    type Interface<'v, 'a> = dyn TakeStaticBytes<'v> + 'a;
+}
+
+/// Gives up a stream's unread bytes, for the [`StaticBytes`] interface.
+///
+/// The same borrowing rules apply as for [`IntoByteIo`].
+pub trait TakeStaticBytes<'v> {
+    /// Returns the bytes from the stream's position to its end, and moves the position to
+    /// the end, as reading them would.
+    ///
+    /// Returns `None` if the bytes can't be taken now, such as while another operation on
+    /// the stream is in progress; the consumer then reads through [`ByteIo`].
+    fn take<'s>(
+        &mut self,
+        strand: &mut Strand<'v, 's>,
+    ) -> crate::error::Result<'v, 's, Option<&'static [u8]>>;
+}
+
 /// What a consumer called from Do takes from a stream.
 pub(crate) enum Target {
     /// The stream's native handle.
@@ -569,6 +596,8 @@ pub struct ByteHandle {
     io: Box<dyn ByteStream>,
     caps: IoCaps,
     prefix: Vec<u8>,
+    /// The static bytes the handle reads, for [`StaticBytes`].
+    origin: Option<&'static [u8]>,
 }
 
 impl ByteHandle {
@@ -577,7 +606,18 @@ impl ByteHandle {
             io: Box::new(io),
             caps,
             prefix: Vec::new(),
+            origin: None,
         }
+    }
+
+    /// Creates a seekable reading handle over `bytes`.
+    ///
+    /// The `io.Io` it becomes as an [`Input`](crate::value::Input) also provides
+    /// [`StaticBytes`].
+    pub fn from_static(bytes: &'static [u8]) -> Self {
+        let mut handle = Self::read_seek(futures::io::Cursor::new(bytes));
+        handle.origin = Some(bytes);
+        handle
     }
 
     /// Creates a reading handle.
@@ -657,6 +697,7 @@ impl ByteHandle {
             "prefix on a handle that does not read"
         );
         self.prefix = prefix;
+        self.origin = None;
         self
     }
 
@@ -683,6 +724,7 @@ impl ByteHandle {
             io,
             caps: caps & (IoCaps::READ | IoCaps::WRITE) | IoCaps::SEEK | IoCaps::FORK,
             prefix: Vec::new(),
+            origin: None,
         }
     }
 
@@ -695,6 +737,11 @@ impl ByteHandle {
     /// [`IoCaps::FORK`] it fails with [`io::ErrorKind::Unsupported`].
     pub async fn fork(&mut self, offset: u64) -> io::Result<ByteHandle> {
         std::future::poll_fn(|cx| Pin::new(&mut self.io).poll_fork(cx, offset)).await
+    }
+
+    /// The static bytes the handle reads, if it was made [from them](Self::from_static).
+    pub(crate) fn origin(&self) -> Option<&'static [u8]> {
+        self.origin
     }
 
     /// The stream with its prefix, and the capabilities without forking, for a holder that
@@ -769,6 +816,7 @@ impl fmt::Debug for ByteHandle {
         f.debug_struct("ByteHandle")
             .field("caps", &self.caps())
             .field("prefix", &self.prefix.len())
+            .field("origin", &self.origin.map(<[u8]>::len))
             .finish()
     }
 }

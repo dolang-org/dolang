@@ -1,5 +1,5 @@
 //! Compiler setup and diagnostics for native shell services.
-use std::path::Path;
+use std::{io::Write, path::Path};
 
 use dolang::{
     compile::{Config, Mode, Severity, Thresholds},
@@ -15,8 +15,8 @@ pub(crate) async fn compile_config<'v, 's>(
     source: &str,
     config: &Config<'_>,
     thresholds: Thresholds,
-) -> Result<'v, 's, Vec<u8>> {
-    let mut out = Vec::new();
+    out: &mut impl Write,
+) -> Result<'v, 's, ()> {
     let mut errors = 0usize;
     let mut failures = 0usize;
     let mut diagnostics = Vec::new();
@@ -41,19 +41,17 @@ pub(crate) async fn compile_config<'v, 's>(
     for diag in &diagnostics {
         dolang_ext_shell::print_compile_diag_stderr(strand, &disp, &unit, diag).await?;
     }
-    let result = unit.emit(&mut out);
-    if let Err(error) = result {
-        return Err(Error::compile(strand, error));
-    }
-    if failures != 0 {
+    // Every diagnostic is known before emitting. An error fails emission before it
+    // writes anything, so check the threshold first only for lesser diagnostics.
+    if errors == 0 && failures != 0 {
         let message = format!(
             "diagnostics at or above {} treated as errors due to --fail flag",
             thresholds.fail_level()
         );
-        Err(Error::compile(strand, message))
-    } else {
-        Ok(out)
+        return Err(Error::compile(strand, message));
     }
+    unit.emit(out)
+        .map_err(|error| Error::compile(strand, error))
 }
 
 pub(crate) fn compile_setup(mode: Mode<'_>) -> Config<'_> {

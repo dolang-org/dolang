@@ -1,5 +1,5 @@
 # Shared checking policy for boot and the compiler tooling entrypoint.
-import _shell compile shell term
+import _shell compile io shell term
   fs:
     - Path
 
@@ -40,7 +40,8 @@ pub def roots entries dirs :script = false
     let module = if script
       nil
     else if is_typelib(file)
-      compile.Typelib(file.read()).module
+      let typelib = file.open buffer: false do |stream| compile.Typelib $stream
+      typelib.module
     else
       module_among $file $dirs
     if (module != nil)
@@ -68,12 +69,13 @@ do
 
   def add file module
     if (!script && is_typelib(file))
-      let typelib = compile.Typelib $file.read()
+      let typelib = file.open buffer: false do |stream| compile.Typelib $stream
       found.push $typelib
       check.add $typelib
     else
       let imports = (module == nil && prelude || {})
-      let unit = compile.compile "$file" $file.read_str() module: $module prelude: $imports typecheck: true
+      let unit = file.open buffer: false do |source|
+        compile.compile "$file" $source module: $module prelude: $imports typecheck: true
       units.push $unit
       check.add $unit
 
@@ -103,9 +105,9 @@ do
         continue
       if no_bundled
         continue
-      let bytes = _shell.resource "dolang.typelib" $name
-      if (bytes != nil)
-        let typelib = compile.Typelib $Bin(bytes)
+      let stream = _shell.resource "dolang.typelib" $name
+      if let io.Io(stream) = stream
+        let typelib = compile.Typelib $stream
         bundled.push $typelib
         check.add $typelib
   pack :check :units typelibs: $found :bundled

@@ -1001,10 +1001,10 @@ def typelib p
       Path $output
     else
       (Path(output) / "$named.dolt")
-    out.write $check.typelib(units[index])
+    out.open w buffer: false do |file| check.typelib $units[index] $file
     index = (index + 1)
 
-# Compiles `text`, the source at `path`, to bytecode with the compiler's
+# Compiles `text`, the source at `path` as a `Str` or a stream, to bytecode with the compiler's
 # defaults, rendering its diagnostics. Returns `nil` when one is an error.
 def emit_source path text module
   let unit = if (module == nil)
@@ -1025,7 +1025,8 @@ def emit_source path text module
 def emit_bytecode p
   let :source :module :output ... = p
   let file = Path $source
-  let Bin(bytecode) = emit_source $source $file.read_str() $module
+  let compiled = file.open buffer: false do |stream| emit_source $source $stream $module
+  let Bin(bytecode) = compiled
   else shell.exit 1
   let out = if (output == nil)
     file.with_ext dolc
