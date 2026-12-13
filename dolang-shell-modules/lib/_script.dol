@@ -1,8 +1,9 @@
 # Host program loading for boot and the entrypoints that run a target in another
 # VFS context: a path holds source,
 # bytecode, or a bundle (an optional `#!` line followed by a zip archive, with
-# `main.dol` as the entry and modules under `lib/`). Loading reads everything
-# from the host up front; the program then runs in the caller's VFS.
+# `main.dol` as the entry and modules under `lib/`). Everything is read from
+# the host, a bundle's members as they run; the program runs in the caller's
+# VFS.
 
 @check strict
 
@@ -118,41 +119,41 @@ do -> loader.Bytecode
       if temp.exists()
         temp.remove()
 
-# Load bytecode, and if it fails verification, the bytecode `retry` returns
-# instead. A `nil` from `retry` rethrows the failure.
-def load_with_fallback bytecode@Bin retry@(() -> (Bin | nil)) -> loader.Bytecode
-  try
-    loader.load $bytecode
-  catch loader.BytecodeError: error
-    let Bin(retried) = retry()
-    else throw error
-    loader.load $retried
-
 # Program members, by name: sources and bytecode for the entry and modules.
 def is_member name @ Str -> Bool
   let ext = (name.ends_with(".dol") || name.ends_with(".dolc"))
   (ext && (name.starts_with("lib/") || name == "main.dol" || name == "main.dolc"))
 
+# A bundle's archive, open while its program runs, with each member read when
+# it is first loaded.
 class Bundle
   field path @ fs.Path
-  field members @ Dict[Str, Bin]
+  field offset @ Int
+  field members @ Set[Str]
+  # The open archive while the program runs, and the reservation that admits
+  # one member at a time, since an archive opens one entry at a time.
+  field archive @ (zip.Archive | nil)
+  field lock @ strand.Resource
   # Imported modules and the reservation that serializes loading each one.
   field modules @ Dict[Str, Value]
   field guards @ Dict[Str, strand.Resource]
   # Modules this strand is loading, to detect a cycle within the guard.
   field pending @ Dict[Str, Bool]
 
-  def (init) self path@fs.Path members@Dict[Str, Bin]
+  def (init) self path@fs.Path offset@Int members@Set[Str]
     self.#path = path
+    self.#offset = offset
     self.#members = members
+    self.#archive = nil
+    self.#lock = strand.Resource 1
     self.#modules = {}
     self.#guards = {}
     self.#pending = {}
 
-  # Run a member's bytecode, else compile its source. Stale bytecode is
-  # recompiled from its source when there is one. Sources compile with default
-  # options, whatever the CLI's prelude and diagnostic levels, so a bundle means
-  # the same thing however it is invoked.
+  # Run a member's bytecode, else compile its source, streaming either from the
+  # open archive. Stale bytecode is recompiled from its source when there is
+  # one. Sources compile with default options, whatever the CLI's prelude and
+  # diagnostic levels, so a bundle means the same thing however it is invoked.
   def load_member
     self
     stem @ Str
@@ -161,18 +162,25 @@ class Bundle
     >strand.ScriptOutput
   do -> Value
     let label = "$(self.#path)/$stem.dol"
-    let source = self.#members.get "$stem.dol"
-    def recompile() -> (Bin | nil)
-      if let Bin(source) = source
-        _shell.compile $label (Str source) :mode
-      else
-        nil
-    let program = if let Bin(bytecode) = self.#members.get("$stem.dolc")
-      load_with_fallback $bytecode $recompile
-    else
-      let Bin(compiled) = recompile()
-      else throw std.RuntimeError "missing bundle member: $label"
+    let zip.Archive(archive) = self.#archive
+    else throw std.RuntimeError "bundle is closed: cannot load $label after its program returned"
+    let members = self.#members
+    def compile_source() -> loader.Bytecode
+      let compiled = archive.open "$stem.dol" do |source| _shell.compile $label $source :mode
       loader.load $compiled
+    # The entry is closed before the program runs, so its imports can open others.
+    let program = self.#lock.with do
+      if members.contains("$stem.dolc")
+        try
+          archive.open "$stem.dolc" do |file| loader.load $file
+        catch loader.BytecodeError: error
+          if !members.contains("$stem.dol")
+            throw error
+          compile_source()
+      else if members.contains("$stem.dol")
+        compile_source()
+      else
+        throw std.RuntimeError "missing bundle member: $label"
     program.run importer: (do |name| self.#import_module(name))
 
   # The member stem holding a module, or `nil` when the bundle lacks it.
@@ -208,26 +216,39 @@ class Bundle
         finally
           self.#pending.delete $name
 
+  # Run `main` with the archive open, reopening the file from the host, and
+  # close it when `main` returns. A module imported later, as by a strand that
+  # outlives `main`, fails to load.
   pub def run self <strand.ScriptInput >strand.ScriptOutput -> Value
-    if !(self.#members.contains("main.dol") || self.#members.contains("main.dolc"))
-      throw std.RuntimeError "bundle has no main.dol: $(self.#path)"
-    self.#load_member main :SCRIPT:
+    let path = self.#path
+    let file = vfs.with_host do fs.open $path buffer: false
+    try
+      zip.open (io.Window(file, (self.#offset..))) r do |archive|
+        self.#archive = archive
+        self.#load_member main :SCRIPT:
+    finally
+      self.#archive = nil
+      file.close()
 
-# Read a bundle's program members, so the file is closed before it runs.
+# Read the names of a bundle's program members, which run from the archive
+# later.
 def read_bundle path@fs.Path offset@Int -> Bundle
-  let members @ Dict[Str, Bin] = {}
+  let members @ Set[Str] = Set()
   path.open do |file|
     zip.open (io.Window(file, (offset..))) r do |archive|
       for entry = archive.entries
         let name = str $entry.name
         if (entry.type == :FILE: && is_member(name))
-          members[name] = entry.open do |member| member.read_all()
-  Bundle $path $members
+          members.add $name
+  if !(members.contains("main.dol") || members.contains("main.dolc"))
+    throw std.RuntimeError "bundle has no main.dol: $path"
+  Bundle $path $offset $members
 
-# Load the program at `path`, ready to run in the caller's context. Everything
+# Load the program at `path`, ready to run in the caller's context. The program
 # is read from the host and decoded now, so a missing file, compile error, or
-# stale cache entry surfaces before the caller runs it. Prelude, diagnostic
-# levels, and the cache apply only to a source file; a bundle runs as built.
+# stale cache entry surfaces before the caller runs it; a bundle's members are
+# read from the host when they run. Prelude, diagnostic levels, and the cache
+# apply only to a source file; a bundle runs as built.
 pub def load
   path @ fs.Path
   :mode @ (:SCRIPT: | Str) = :SCRIPT:
