@@ -98,8 +98,10 @@ def persist_replaces_by_default()
     tmp.file.write "new"
     tmp.persist dest.txt sync: true
   assert_eq (read_str "dest.txt") "new"
+  # FreeBSD can't rename atomically without replacing
+  let refused = (os_info().os == :FREEBSD: && UnsupportedError || AlreadyExistsError)
   with_temp_file parent: . do |tmp|
-    assert_throws $AlreadyExistsError do tmp.persist dest.txt replace: false
+    assert_throws $refused do tmp.persist dest.txt replace: false
   assert_eq (read_str "dest.txt") "new"
 
 #[test]
