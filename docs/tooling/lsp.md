@@ -57,14 +57,16 @@ The [VS Code extension](./vscode.md) starts `dolang-lsp` automatically.
 The server finds each file's [project](./index.md#finding-the-root) by
 convention. With no [configuration](./lsp-config.md), a project has:
 
-- `lib/` under the root as its module path, followed by the bundled modules;
+- `lib/` and then `stub/` under the root as its module path, followed by the
+  bundled modules;
 - the default prelude.
 
-A file under `lib/` is checked as its [module](./index.md#layout); other files
-are scripts.
+A file under `lib/` or `stub/` is checked as its [module](./index.md#layout);
+other files are scripts.
 
 The VS Code extension runs scripts and starts the interactive shell with the
-same module path, passing each directory to `dolang` as `--module-path`. Other
+same module path, less `stub/`, whose [stub modules](./index.md#layout) are
+never loaded, passing each directory to `dolang` as `--module-path`. Other
 editors can ask for it with the `dolang/modulePath` request. Its parameter is
 `{uri}`, a file or a directory. Its result has the project's `root` and its
 `modulePath`, the module path's directories that exist, in search order.

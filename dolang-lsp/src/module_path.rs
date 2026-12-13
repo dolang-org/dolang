@@ -45,6 +45,9 @@ pub(crate) struct ModulePath {
     base: PathBuf,
     /// Canonical, each once
     roots: Vec<PathBuf>,
+    /// How many of `roots`, from the first, a program also searches when it
+    /// runs; the rest hold checker-only stub modules
+    run_roots: usize,
     /// Whether a module no root has is found among the bundled typelibs
     pub(crate) bundled: bool,
 }
@@ -66,27 +69,31 @@ impl ModulePath {
         }
         Ok(Self {
             base,
+            run_roots: roots.len(),
             roots,
             bundled,
         })
     }
 
     /// The module path of a workspace at `root` that configures none: its
-    /// `lib/`, then the bundled modules.  `lib/` need not exist yet, since a
-    /// root is resolved again whenever a module is looked for under it.
+    /// `lib/`, its checker-only `stub/`, then the bundled modules.  Neither
+    /// need exist yet, since a root is resolved again whenever a module is
+    /// looked for under it.
     pub(crate) fn convention(root: &Path) -> Result<Self, String> {
         let base = dunce::canonicalize(root)
             .map_err(|err| format!("cannot resolve {}: {err}", root.display()))?;
         Ok(Self {
-            roots: vec![base.join("lib")],
+            roots: vec![base.join("lib"), base.join("stub")],
+            run_roots: 1,
             base,
             bundled: true,
         })
     }
 
-    /// The roots, in search order.
-    pub(crate) fn roots(&self) -> &[PathBuf] {
-        &self.roots
+    /// The roots a program searches when it runs, in search order: those
+    /// before any checker-only stub roots.
+    pub(crate) fn run_roots(&self) -> &[PathBuf] {
+        &self.roots[..self.run_roots]
     }
 
     /// The module a document at `path` is, if it is a source under a root.
@@ -525,6 +532,22 @@ pub(crate) mod tests {
         assert_eq!(path.module_of(&a).as_deref(), Some("a"));
         assert_eq!(opened(&path, "a"), Some((a, String::new())));
         assert_eq!(path.module_of(&tree.write("a.dol", "")), None);
+    }
+
+    #[test]
+    fn the_convention_checks_stubs_after_lib_but_never_runs_them() {
+        let tree = Directory::new();
+        let path = ModulePath::convention(&tree.0).unwrap();
+        let stub = tree.write("stub/s/mod.dol", "");
+        let shadowed = tree.write("stub/a.dol", "stub");
+        let a = tree.write("lib/a.dol", "lib");
+        assert_eq!(path.module_of(&stub).as_deref(), Some("s"));
+        assert_eq!(path.module_of(&shadowed).as_deref(), Some("a"));
+        assert_eq!(opened(&path, "s"), Some((stub, String::new())));
+        assert_eq!(opened(&path, "a"), Some((a, "lib".into())));
+        assert_eq!(path.list(100), ["a", "s"]);
+        let base = dunce::canonicalize(&tree.0).unwrap();
+        assert_eq!(path.run_roots(), [base.join("lib")]);
     }
 
     #[test]

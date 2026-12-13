@@ -4597,15 +4597,17 @@ def uses b @ Box n @ Int
         if typelib_index::lookup("std").is_none() {
             return;
         }
-        // By convention, `lib/` is the module path
+        // By convention, `lib/` is the module path, followed by the
+        // checker-only `stub/`
         let tree = Directory::repo();
         tree.write("lib/a.dol", "pub def f x@Int\n  x\n");
+        tree.write("stub/s.dol", "pub def g x@Int -> Int\n  ...\n");
         let mut harness = Harness::checking(Duration::from_millis(10));
         harness.initialize(vec![PositionEncodingKind::UTF16]).await;
         let reported = checked(
             &mut harness,
             &tree.0.join("main.dol"),
-            "import a\na.f \"s\"\n",
+            "import a s\na.f \"s\"\ns.g 1\n",
         )
         .await;
         let [(range, _)] = &reported[..] else {
@@ -5362,6 +5364,8 @@ pub def area d @ a.D
         let script = tree.write("sub/main.dol", "echo hi\n");
         assert_eq!(harness.module_path(&script).await, (root.clone(), vec![]));
 
+        // Checker-only stubs are left off: the client runs scripts with it
+        tree.dir("stub");
         let lib = tree.dir("lib");
         assert_eq!(
             harness.module_path(&script).await,

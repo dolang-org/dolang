@@ -21,14 +21,17 @@ pub let FORMAT @ Int = 1
 # The most a manifest can hold.
 let MANIFEST_LIMIT = (64 * 1024)
 
-# What a bundle's manifest records: where its program and modules are, and
-# what the program is.
+# What a bundle's manifest records: where its program, modules and stub modules
+# are, and what the program is.
 #[final]
 pub class Manifest
   # The program's source, relative to the archive root.
   pub field main @ Str = "main.dol"
   # The directories modules are found in, relative to the archive root.
   pub field module_path @ Array[Str] = []
+  # The directories of checker-only stub modules, relative to the archive root.
+  # They are never loaded.
+  pub field stub_path @ Array[Str] = []
   pub field name @ (Str | nil) = nil
   pub field version @ (Str | nil) = nil
   pub field description @ (Str | nil) = nil
@@ -38,11 +41,13 @@ pub class Manifest
   # ## Errors
   #
   # `std.ValueError` if `main` isn't a path to a `.dol` file inside the
-  # archive, or `module_path` is empty or holds a path outside it.
+  # archive, or `module_path` or `stub_path` is empty or holds a path outside
+  # it.
   def (init)
     self
     :main @ Str = "main.dol"
     :module_path @ Array[Str] = ["lib"]
+    :stub_path @ Array[Str] = ["stub"]
     :name @ (Str | nil) = nil
     :version @ (Str | nil) = nil
     :description @ (Str | nil) = nil
@@ -51,13 +56,15 @@ pub class Manifest
   do
     if !(main.ends_with(".dol") && member_path(main))
       throw std.ValueError "main isn't a .dol file in the bundle: $main"
-    if (module_path.len == 0)
-      throw std.ValueError "module_path is empty"
-    for dir = module_path
-      if !member_path(dir)
-        throw std.ValueError "module_path holds a path outside the bundle: $dir"
+    for key dirs = [("module_path", module_path), ("stub_path", stub_path)]
+      if (dirs.len == 0)
+        throw std.ValueError "$key is empty"
+      for dir = dirs
+        if !member_path(dir)
+          throw std.ValueError "$key holds a path outside the bundle: $dir"
     self.main = main
     self.module_path = module_path
+    self.stub_path = stub_path
     self.name = name
     self.version = version
     self.description = description
@@ -74,6 +81,7 @@ pub class Manifest
   pub def encode self -> Str
     let main = self.main
     let module_path = self.module_path
+    let stub_path = self.stub_path
     let name = self.name
     let version = self.version
     let description = self.description
@@ -81,7 +89,7 @@ pub class Manifest
     let license = self.license
     let data @ Dict[Sym, json.EncodeValue] = $
       format: $FORMAT
-      :main :module_path
+      :main :module_path :stub_path
       if (name != nil)
         :name
       if (version != nil)
@@ -100,7 +108,8 @@ pub class Manifest
 # The archive holds `manifest` as [`MANIFEST`](_bundle.MANIFEST), `main` at
 # `manifest.main`, and each module under the first of `manifest.module_path`,
 # as `lib/a/b.dol` for module `a.b` by default. Each source is beside its
-# bytecode in a `.dolc` member.
+# bytecode in a `.dolc` member. Each stub module's source is under the first of
+# `manifest.stub_path`, as `stub/a/b.dol` by default, with no bytecode.
 #
 # ## Errors
 #
@@ -121,6 +130,8 @@ pub def write
   # The manifest to write; by default, one with the default layout and no
   # program metadata.
   :manifest @ Manifest = Manifest()
+  # The sources of the stub modules, by name.
+  :stubs @ Dict[Str, Str] = {}
 do
   let prefix = if (shebang == nil)
     b""
@@ -129,6 +140,7 @@ do
   else
     Bin "#!$shebang\n"
   let lib = manifest.module_path[0]
+  let stub = manifest.stub_path[0]
   # Each program by the stem of its members
   let programs = $
     - (manifest.main_stem, main)
@@ -147,6 +159,8 @@ do
           let :source :bytecode = program
           archive.open "$stem.dol" do |member| member.write $source
           archive.open "$stem.dolc" do |member| member.write $bytecode
+        for name source = stubs
+          archive.open "$stub/$(name.replace(".", "/")).dol" do |member| member.write $source
 
 # Reads the manifest of a bundle's open archive, which must have one. Keys this
 # version doesn't know are ignored, as are those of a missing or `null` value.
@@ -178,6 +192,7 @@ do -> Manifest
   bind fields
     ?"main": Str(main = "main.dol")
     ?"module_path": Array(module_path = ["lib"])
+    ?"stub_path": Array(stub_path = ["stub"])
     ?"name": Str(name = nil)
     ?"version": Str(version = nil)
     ?"description": Str(description = nil)
@@ -188,6 +203,7 @@ do -> Manifest
   try
     Manifest :main :name :version :description :license
       module_path: $strings(module_path)
+      stub_path: $strings(stub_path)
       authors: $strings(authors)
   catch std.ValueError: e
     throw std.ValueError "invalid bundle manifest in $path: $e"

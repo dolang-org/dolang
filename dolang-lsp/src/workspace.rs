@@ -527,11 +527,13 @@ impl Workspace {
         &self.root
     }
 
-    /// The directories of the module path that exist now, in order.
+    /// The directories of the module path that exist now, in order, leaving
+    /// out checker-only stub directories: those a program searches when it
+    /// runs.
     pub(crate) fn module_dirs(&self) -> Vec<PathBuf> {
         self.modules().map_or_else(Vec::new, |modules| {
             modules
-                .roots()
+                .run_roots()
                 .iter()
                 .filter(|root| root.is_dir())
                 .cloned()

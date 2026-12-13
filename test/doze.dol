@@ -255,6 +255,8 @@ def bad_module_paths_fail()
     - (["lib", "x-y.dol"], "invalid module path")
     - (["lib", "mod.dol"], "invalid module path")
     - (["lib", "c", "mod.dol"], "module c given by both")
+    - (["stub", "x-y.dol"], "invalid module path")
+    - (["stub", "c.dol"], "module c given by both")
   for case = cases
     let file expected = case
     fs.with_temp_dir do |dir|
@@ -301,7 +303,12 @@ def bundles_record_a_manifest()
     write_project $dir
     let _output rc = doze --project $dir bundle
     assert_eq $rc 0
-    let expected = {"format": 1, "main": "main.dol", "module_path": ["lib"], "name": "app"}
+    let expected = $
+      "format": 1
+      "main": main.dol
+      "module_path": ["lib"]
+      "stub_path": ["stub"]
+      "name": app
     assert_eq $manifest(dir / "build/app.dolz") $expected
     # Metadata from `doze.toml` is recorded too
     let config = |
@@ -318,12 +325,73 @@ def bundles_record_a_manifest()
       "format": 1
       "main": main.dol
       "module_path": ["lib"]
+      "stub_path": ["stub"]
       "name": tool
       "version": 1.2.0
       "description": A tool
       "authors": ["A", "B"]
       "license": MIT
     assert_eq $manifest(dir / "build/tool.dolz") $expected
+
+# A stub module `host`, for a module the host provides at run time.
+let HOST_STUB = "pub def greet name @ Str -> Str\n  ...\n"
+
+#[test]
+def checks_stub_modules()
+  fs.with_temp_dir do |dir|
+    write_project $dir
+    (dir / "stub").create_dir()
+    (dir / "stub/host.dol").write $HOST_STUB
+    let h = (dir / "lib/h.dol")
+    h.write r|
+      import host
+      pub def hi() -> Str
+        host.greet "x"
+    let file = (dir / "report.json")
+    let output rc = doze --project $dir check --json $file
+    assert_eq $rc 0 $output
+    let report = read_report $file
+    assert_eq $report["sources"] 5
+    assert_eq $report["diagnostics"] []
+    # The stub's types are used
+    h.write r|
+      import host
+      pub def hi() -> Int
+        host.greet "x"
+    let output rc = doze --project $dir check --json $file
+    assert_eq $rc 1 $output
+    let report = read_report $file
+    let diagnostics = report["diagnostics"]
+    assert_eq $diagnostics.len 1 $report
+    let diag = diagnostics[0]
+    assert_eq $diag["path"] "$h"
+    assert_eq $diag["severity"] "error"
+
+#[test]
+def bundles_stub_sources()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    (dir / "stub/x").create_dir all: true
+    (dir / "stub/x/host.dol").write $HOST_STUB
+    let _output rc = doze --project $dir bundle
+    assert_eq $rc 0
+    let app = (dir / "build/app.dolz")
+    let names = zip.open $app do |archive|
+      Set $ archive.entries.map do |entry| str $entry.name
+    assert $names.contains("stub/x/host.dol")
+    assert !names.contains("stub/x/host.dolc")
+    # A stub module is never loaded
+    (dir / "main.dol").write "import x.host\nput \$(x.host.greet(\"a\"))\n"
+    let _output rc = doze --project $dir bundle
+    assert_eq $rc 0
+    let out = BinBuf()
+    let failed = try
+      run $exe $app stdout: $out stderr: $out mode: :CHUNK:
+      false
+    catch proc.Error: _
+      true
+    assert $failed Str(out.freeze())
 
 #[test]
 def bundles_with_output_and_shebang()

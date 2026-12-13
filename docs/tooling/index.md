@@ -19,6 +19,8 @@ app/
       net.dol    # module util.net
     store/
       mod.dol    # module store
+  stub/
+    host.dol     # stub module host
   test/
     util.dol     # tests
 ```
@@ -26,6 +28,13 @@ app/
 Each `.dol` file under `lib/` is a module, named by its path: `lib/a/b.dol` or
 `lib/a/b/mod.dol` is `a.b`. A path that isn't a module name, such as
 `lib/my-thing.dol`, is an error, and so are two files naming the same module.
+
+Each `.dol` file under `stub/` is a stub module, named the same way. A stub
+module describes a module that a host program provides at run time, with `...`
+for its bodies. Imports of it are checked, but it is never loaded, so running
+code that imports it fails unless the host provides it. A stub module can't
+share a name with a module under `lib/`.
+
 `main.dol` is the program, and is optional for a library. The `.dol` files under
 `test/`, at any depth, are the tests.
 

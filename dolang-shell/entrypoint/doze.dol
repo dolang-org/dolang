@@ -254,7 +254,8 @@ def add_bundled checker@compile.Check paths@Array[Str]
       paths.push $typelib.path
 
 # A project: a directory laid out by convention. Its modules are the `.dol`
-# files under `lib/`, its program is `main.dol`, and its tests are the `.dol`
+# files under `lib/`, its stub modules, which are checked but never loaded, are
+# those under `stub/`, its program is `main.dol`, and its tests are the `.dol`
 # files under `test/`. Its build output goes under `build/`. An optional
 # `doze.toml` gives its metadata.
 class Project
@@ -269,6 +270,8 @@ class Project
   field main @ (Path | nil) = nil
   # Each module's source, by module name.
   field modules @ Dict[Str, Path] = {}
+  # Each stub module's source, by module name.
+  field stubs @ Dict[Str, Path] = {}
   # The tests' sources.
   field tests @ Array[Path] = []
 
@@ -384,13 +387,16 @@ class Project
     let modules @ Dict[Str, _bundle.Program] = $
       for name path = self.#modules
         $name: (source: compiler.source(path), bytecode: compiler.unit(path).emit())
+    let stubs @ Dict[Str, Str] = $
+      for name path = self.#stubs
+        $name: $compiler.source(path)
     let manifest = _bundle.Manifest
       name: $self.#name
       version: $self.#version
       description: $self.#description
       authors: $self.#authors
       license: $self.#license
-    _bundle.write $dest() $program $modules :shebang :resolve :manifest
+    _bundle.write $dest() $program $modules :shebang :resolve :manifest :stubs
     report
 
   # Runs `main.dol` with `lib/` on the module path, passing `program` to it.
@@ -453,18 +459,20 @@ class Project
         else throw ProjectError "$file: `project.authors` must be an array of strings"
         self.#authors.push $author
 
-  # Finds the program and the modules.
+  # Finds the program, the modules and the stub modules.
   def discover self
     let main = (self.#root / "main.dol")
     if main.exists()
       self.#main = main
-    let lib = self.#lib_dir()
-    if lib.exists()
-      for file = lib.glob "**/*.dol"
-        let name = self.#module_name $file
-        if let Path(other) = self.#modules.get(name)
+    for dir sources = [(self.#lib_dir(), self.#modules), ((self.#root / "stub"), self.#stubs)]
+      if !dir.exists()
+        continue
+      for file = dir.glob "**/*.dol"
+        let name = module_name $dir $file
+        let other = (self.#modules.get(name) || self.#stubs.get(name))
+        if let Path(other) = other
           throw ProjectError "module $name given by both $other and $file"
-        self.#modules[name] = file
+        sources[name] = file
     let tests = self.#test_dir()
     if tests.exists()
       for file = tests.glob "**/*.dol"
@@ -478,17 +486,6 @@ class Project
   def test_dir self -> Path
     (self.#root / "test")
 
-  # The name of the module whose source is `file`: `lib/a/b.dol` or
-  # `lib/a/b/mod.dol` is `a.b`.
-  def module_name self file @ Path -> Str
-    let named = if (file.name == "mod.dol")
-      (file.parent !@ Path)
-    else
-      file.without_ext()
-    let parts = [...named.relative(self.#lib_dir()).components]
-    if (parts.len == 0 || parts.any(do |part| IDENTIFIER.match(part) == nil))
-      throw ProjectError "invalid module path: $file"
-    ".".join $parts
 
   # The project's sources, compiled together, with its tests if `tests` is true.
   def compile self :check@Bool :fail@compile.Severity :tests@Bool -> Compiler
@@ -498,10 +495,24 @@ class Project
       compiler.add_script $main
     for name path = self.#modules
       compiler.add_module $name $path
+    for name path = self.#stubs
+      compiler.add_module $name $path
     if tests
       for path = self.#tests
         compiler.add_script $path
     compiler
+
+# The name of the module whose source is `file` under `dir`: `lib/a/b.dol` or
+# `lib/a/b/mod.dol` is `a.b`.
+def module_name dir@Path file@Path -> Str
+  let named = if (file.name == "mod.dol")
+    (file.parent !@ Path)
+  else
+    file.without_ext()
+  let parts = [...named.relative(dir).components]
+  if (parts.len == 0 || parts.any(do |part| IDENTIFIER.match(part) == nil))
+    throw ProjectError "invalid module path: $file"
+  ".".join $parts
 
 # A string read from `key` in the configuration `file`, or nil if absent.
 def config_str file@Path key@Str value@(toml.DecodeValue | nil) -> (Str | nil)
@@ -564,8 +575,8 @@ args.with
     default: nil
     help: The project directory; by default, the current directory
   - cmd: check
-    help: Check the types of the project's modules under `lib/`, its `main.dol`,
-      and its tests under `test/`.
+    help: Check the types of the project's modules under `lib/` and `stub/`, its
+      `main.dol`, and its tests under `test/`.
     diagnose:
       kind: :OPT:
       parse: $parse_level
@@ -608,7 +619,7 @@ args.with
       with_project $p.parent.project nil :WARNING: :ERROR: do |it| it.test $harness
   - cmd: bundle
     help: Check the project, then pack `main.dol` and every module under `lib/`
-      into a bundle.
+      and `stub/` into a bundle.
     diagnose:
       kind: :OPT:
       parse: $parse_level

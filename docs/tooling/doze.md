@@ -22,10 +22,10 @@ dolang --module-path app/lib app/main.dol input.txt --verbose
 
 ## Checking
 
-`doze check` checks the types of every module under `lib/`, of `main.dol`, and
-of the tests, together. Imports resolve to the project's modules, then to the
-bundled modules. `--diagnose LEVEL` and `--fail LEVEL` choose which
-diagnostics are shown and which fail the check, as for
+`doze check` checks the types of every module under `lib/` and `stub/`, of
+`main.dol`, and of the tests, together. Imports resolve to the project's
+modules, then to the bundled modules. `--diagnose LEVEL` and `--fail LEVEL`
+choose which diagnostics are shown and which fail the check, as for
 [`dolang`](../shell/index.md#running-scripts). By default, warnings are shown
 and only errors fail.
 
@@ -59,10 +59,11 @@ doze test --list --format json
 
 `doze bundle` checks the project, then packs `main.dol` and every module under
 `lib/` into a [script bundle](./bundles.md), each source beside its bytecode,
-with a [manifest](./bundles.md#manifest) recording the project's name and its
-other `[project]` settings. It needs `main.dol`, and writes nothing unless the
-check passes and every source compiles. `--no-check` skips the check, so only
-compile errors stop the bundle.
+and the stub modules under `stub/` as sources alone, with a
+[manifest](./bundles.md#manifest) recording the project's name and its other
+`[project]` settings. It needs `main.dol`, and writes nothing unless the check
+passes and every source compiles. `--no-check` skips the check, so only compile
+errors stop the bundle.
 
 The bundle is written to `build/<name>.dolz` in the project, named after the
 project: its configured [`name`](./index.md#configuration), else its directory.

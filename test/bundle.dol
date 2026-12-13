@@ -195,6 +195,9 @@ def manifests_place_the_entry_and_modules()
       - r#"{"format": 1, "module_path": ["a/../lib"]}"#
       - r#"{"format": 1, "module_path": ["lib/"]}"#
       - r#"{"format": 1, "module_path": []}"#
+      - r#"{"format": 1, "stub_path": "stub"}"#
+      - r#"{"format": 1, "stub_path": []}"#
+      - r#"{"format": 1, "stub_path": ["../x"]}"#
       - r#"{"format": 1, "main": ""}"#
       - r#"{"format": 1, "name": 1}"#
       - r#"{"format": 1, "authors": "A"}"#

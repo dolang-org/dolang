@@ -2,9 +2,9 @@
 # VFS context: a path holds source,
 # bytecode, or a bundle (an optional `#!` line followed by a zip archive, with
 # an optional manifest naming the entry and module directories, by default
-# `main.dol` and `lib/`). Everything is read from
-# the host, a bundle's members as they run; the program runs in the caller's
-# VFS.
+# `main.dol` and `lib/`; its checker-only `stub/` modules are never loaded).
+# Everything is read from the host, a bundle's members as they run; the program
+# runs in the caller's VFS.
 
 @check strict
 
