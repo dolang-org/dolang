@@ -40,6 +40,7 @@ so a bundle runs the same however it is invoked.
 | `description` | A description of the program                                         |
 | `authors`     | An array of the program's authors                                    |
 | `license`     | The program's license                                                |
+| `exports`     | An array of the names of the modules the program exports             |
 
 Bundles built with `dolang` record `format`, `main`, `module_path` and
 `stub_path`; [`doze`](./doze.md#bundling) fills in the rest from the project's

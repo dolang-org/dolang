@@ -158,6 +158,8 @@ def manifests_are_checked()
     # Keys this version doesn't know are ignored
     make_bundle $app {"main.dol": main, "manifest.json": "{\"format\": 1, \"future\": true}"}
     assert_eq (run_bundle app) "ran\n"
+    make_bundle $app {"main.dol": main, "manifest.json": r#"{"format": 1, "exports": ["a.b", "c"]}"#}
+    assert_eq (run_bundle app) "ran\n"
     make_bundle $app {"main.dol": main, "manifest.json": "{\"format\": 2}"}
     let output _rc = fail_bundle $app
     assert $output.contains("bundle format 2 needs a newer dolang") $output
@@ -198,6 +200,10 @@ def manifests_place_the_entry_and_modules()
       - r#"{"format": 1, "stub_path": "stub"}"#
       - r#"{"format": 1, "stub_path": []}"#
       - r#"{"format": 1, "stub_path": ["../x"]}"#
+      - r#"{"format": 1, "exports": "x"}"#
+      - r#"{"format": 1, "exports": ["a-b"]}"#
+      - r#"{"format": 1, "exports": ["a..b"]}"#
+      - r#"{"format": 1, "exports": ["a", "a"]}"#
       - r#"{"format": 1, "main": ""}"#
       - r#"{"format": 1, "name": 1}"#
       - r#"{"format": 1, "authors": "A"}"#

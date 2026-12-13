@@ -67,6 +67,7 @@ version = "0.1.0"
 authors = ["A. Developer <dev@example.com>"]
 license = "MIT"
 description = "Deploys the app."
+exports = ["store"]
 ```
 
 Every key in the `project` table is optional, as is the table itself:
@@ -78,7 +79,18 @@ Every key in the `project` table is optional, as is the table itself:
 | `authors`     | An array of strings                                                     |
 | `license`     | A string                                                                |
 | `description` | A string                                                                |
+| `exports`     | An array of the modules the program [exports](#exports)                 |
 
-Only `name` is used so far. A key or table `doze` doesn't know, a value of the
-wrong type, and a `name` that can't name a file, such as one with a `/`, are
-errors, so a misspelled key doesn't go unnoticed.
+Only `name` and `exports` are used so far. A key or table `doze` doesn't know, a
+value of the wrong type, and a `name` that can't name a file, such as one with a
+`/`, are errors, so a misspelled key doesn't go unnoticed.
+
+### Exports
+
+`exports` names the modules that the program provides to the plugins it loads,
+so that plugins can be checked against them. Each is a module under `lib/` or
+`stub/`, named in full; exporting a module doesn't export its submodules. An
+exported module keeps its name. A project exports nothing unless it lists
+modules, and an export that names no module of the project is an error.
+[`doze bundle`](./doze.md#bundling) records the exports in the bundle's
+[manifest](./bundles.md#manifest).

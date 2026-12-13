@@ -257,7 +257,7 @@ def add_bundled checker@compile.Check paths@Array[Str]
 # files under `lib/`, its stub modules, which are checked but never loaded, are
 # those under `stub/`, its program is `main.dol`, and its tests are the `.dol`
 # files under `test/`. Its build output goes under `build/`. An optional
-# `doze.toml` gives its metadata.
+# `doze.toml` gives its metadata and the modules it exports.
 class Project
   field root @ Path
   # The project's name: `doze.toml`'s, else its directory's.
@@ -266,6 +266,8 @@ class Project
   field authors @ Array[Str] = []
   field license @ (Str | nil) = nil
   field description @ (Str | nil) = nil
+  # The names of the modules the program exports to the plugins it loads.
+  field exports @ Array[Str] = []
   # The program's source, if the project has one.
   field main @ (Path | nil) = nil
   # Each module's source, by module name.
@@ -283,6 +285,7 @@ class Project
     self.#name = (root.canonical().name || "project")
     self.#configure()
     self.#discover()
+    self.#check_exports()
 
   # Checks the types of the project's sources, its tests included.
   pub def check self :fail @ compile.Severity = :ERROR: -> Report
@@ -317,6 +320,7 @@ class Project
   # the bundle as `pkg/<name>.dolz` in its site directory, and on Unix a shim
   # `bin/<name>` that runs the bundle with `dolang` from `PATH`. Links at either
   # path are replaced themselves. Nothing is written unless the report passes.
+  # A program can't export a module that another installed program exports.
   # A program can't take the name of an entrypoint bundled with `dolang`, which
   # `dolang -m` would run instead.
   pub def install
@@ -347,6 +351,7 @@ class Project
       if (!force && !replaceable(shim))
         throw ProjectError "$shim exists and wasn't installed by doze; pass --force to replace it"
     let bundle = (site / "pkg/$name.dolz")
+    self.#check_clashes $bundle
     let report = self.#pack :check :fail shebang: nil resolve: :LINK: do
       let Path(dir) = bundle.parent
       else throw std.RuntimeError "no parent: $bundle"
@@ -365,6 +370,26 @@ class Project
     else
       echo "installed $bundle; run it with `dolang $bundle`"
     report
+
+  # Rejects an export that a program installed beside `bundle` exports too,
+  # unless that program is the one `bundle` replaces.
+  def check_clashes self bundle @ Path
+    let Path(dir) = bundle.parent
+    else throw std.RuntimeError "no parent: $bundle"
+    if (self.#exports.len == 0 || !dir.exists())
+      return
+    for other = dir.glob "*.dolz"
+      if (other.name == bundle.name)
+        continue
+      let manifest = try
+        _bundle.read_file $other
+      catch std.ValueError: e
+        throw ProjectError "can't read installed bundle $other: $e"
+      let _bundle.Manifest(manifest) = manifest
+      else continue
+      for export = self.#exports
+        if manifest.exports.contains(export)
+          throw ProjectError "$(self.#name) exports $export, which $(other.stem) already exports"
 
   # Checks the program and every module unless `check` is false, then packs
   # them into a bundle at the path `dest` gives. `dest` is called only once the
@@ -396,6 +421,7 @@ class Project
       description: $self.#description
       authors: $self.#authors
       license: $self.#license
+      exports: $self.#exports
     _bundle.write $dest() $program $modules :shebang :resolve :manifest :stubs
     report
 
@@ -442,6 +468,7 @@ class Project
       "authors": authors = nil
       "license": license = nil
       "description": description = nil
+      "exports": exports = nil
       **rest
     unknown $file "project." $rest
     if let Str(name) = config_str(file, "project.name", name)
@@ -458,6 +485,24 @@ class Project
         let Str(author) = item
         else throw ProjectError "$file: `project.authors` must be an array of strings"
         self.#authors.push $author
+    if (exports != nil)
+      let Array(items) = exports
+      else throw ProjectError "$file: `project.exports` must be an array of strings"
+      for item = items
+        let Str(export) = item
+        else throw ProjectError "$file: `project.exports` must be an array of strings"
+        self.#exports.push $export
+
+  # Rejects an export that names no module of the project, or names one twice.
+  def check_exports self
+    let file = (self.#root / CONFIG_FILE)
+    let seen @ Set[Str] = Set()
+    for export = self.#exports
+      if !(self.#modules.contains(export) || self.#stubs.contains(export))
+        throw ProjectError "$file: `project.exports` names no module: $export"
+      if seen.contains(export)
+        throw ProjectError "$file: `project.exports` names $export twice"
+      seen.add $export
 
   # Finds the program, the modules and the stub modules.
   def discover self
@@ -662,7 +707,8 @@ args.with
         it.bundle(output: out, check: !no_check, :fail, :shebang)
   - cmd: install
     help: Check and bundle the project as `bundle` does, then install the bundle
-      in an install root, with a shim `bin/<name>` on Unix that runs it.
+      in an install root, with a shim `bin/<name>` on Unix that runs it. Refuses
+      a module that another installed program exports already.
     diagnose:
       kind: :OPT:
       parse: $parse_level

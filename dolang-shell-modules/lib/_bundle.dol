@@ -3,7 +3,7 @@
 
 @check strict
 
-import fs io json sys zip
+import fs io json regex sys zip
   fs:
     - @Path
 
@@ -21,8 +21,11 @@ pub let FORMAT @ Int = 1
 # The most a manifest can hold.
 let MANIFEST_LIMIT = (64 * 1024)
 
+# One part of a module name.
+let IDENTIFIER = regex.Regex r"^[A-Za-z_][A-Za-z0-9_]*$"
+
 # What a bundle's manifest records: where its program, modules and stub modules
-# are, and what the program is.
+# are, what the program is, and which modules it exports.
 #[final]
 pub class Manifest
   # The program's source, relative to the archive root.
@@ -37,12 +40,14 @@ pub class Manifest
   pub field description @ (Str | nil) = nil
   pub field authors @ Array[Str] = []
   pub field license @ (Str | nil) = nil
+  # The names of the modules the program exports to the plugins it loads.
+  pub field exports @ Array[Str] = []
 
   # ## Errors
   #
   # `std.ValueError` if `main` isn't a path to a `.dol` file inside the
-  # archive, or `module_path` or `stub_path` is empty or holds a path outside
-  # it.
+  # archive, `module_path` or `stub_path` is empty or holds a path outside it,
+  # or `exports` holds a name twice or one that isn't a module name.
   def (init)
     self
     :main @ Str = "main.dol"
@@ -53,6 +58,7 @@ pub class Manifest
     :description @ (Str | nil) = nil
     :authors @ Array[Str] = []
     :license @ (Str | nil) = nil
+    :exports @ Array[Str] = []
   do
     if !(main.ends_with(".dol") && member_path(main))
       throw std.ValueError "main isn't a .dol file in the bundle: $main"
@@ -62,6 +68,13 @@ pub class Manifest
       for dir = dirs
         if !member_path(dir)
           throw std.ValueError "$key holds a path outside the bundle: $dir"
+    let seen @ Set[Str] = Set()
+    for export = exports
+      if export.split(".").any(do |part| IDENTIFIER.match(part) == nil)
+        throw std.ValueError "exports holds an invalid module name: $export"
+      if seen.contains(export)
+        throw std.ValueError "exports names $export twice"
+      seen.add $export
     self.main = main
     self.module_path = module_path
     self.stub_path = stub_path
@@ -70,6 +83,7 @@ pub class Manifest
     self.description = description
     self.authors = authors
     self.license = license
+    self.exports = exports
 
   # The member name of the program's source, without `.dol`.
   #[getter]
@@ -87,6 +101,7 @@ pub class Manifest
     let description = self.description
     let authors = self.authors
     let license = self.license
+    let exports = self.exports
     let data @ Dict[Sym, json.EncodeValue] = $
       format: $FORMAT
       :main :module_path :stub_path
@@ -100,6 +115,8 @@ pub class Manifest
         :authors
       if (license != nil)
         :license
+      if (exports.len > 0)
+        :exports
     json.encode $data indent: 2
 
 # Writes a bundle to `path`, replacing any file there atomically, so that a
@@ -198,6 +215,7 @@ do -> Manifest
     ?"description": Str(description = nil)
     ?"authors": Array(authors = [])
     ?"license": Str(license = nil)
+    ?"exports": Array(exports = [])
     ...
   else throw std.ValueError "bundle manifest has a key of the wrong type: $path"
   try
@@ -205,8 +223,32 @@ do -> Manifest
       module_path: $strings(module_path)
       stub_path: $strings(stub_path)
       authors: $strings(authors)
+      exports: $strings(exports)
   catch std.ValueError: e
     throw std.ValueError "invalid bundle manifest in $path: $e"
+
+# Reads the manifest of the bundle at `path`, after any `#!` line, or returns
+# `nil` if it has none.
+#
+# ## Errors
+#
+# `std.ValueError` if the file isn't a bundle, or as
+# [`read_manifest`](_bundle.read_manifest) throws.
+pub def read_file path @ Path -> (Manifest | nil)
+  path.open do |file|
+    let prefix = file.read 4096
+    let start = if prefix.starts_with(b"#!")
+      let lines = [...prefix.split(b"\n", limit: 1)]
+      (lines.len < 2 && prefix.len || lines[0].len + 1)
+    else
+      0
+    if !prefix[start..].starts_with(b"PK\x03\x04")
+      throw std.ValueError "not a bundle: $path"
+    zip.open (io.Window(file, (start..))) r do |archive|
+      if archive.entries.any(do |entry| str(entry.name) == MANIFEST)
+        read_manifest $archive $path
+      else
+        nil
 
 # The strings `items` holds.
 #

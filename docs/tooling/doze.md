@@ -110,7 +110,9 @@ Installing again replaces the bundle and the shim. Each new file is written
 beside the old one and renamed over it, so a copy that is running keeps reading
 the old file. A symbolic link at either path is replaced itself, not the file it
 points to. `doze install` refuses to replace a file at the shim's path that it
-didn't write, such as another tool's program, unless given `--force`.
+didn't write, such as another tool's program, unless given `--force`. It also
+refuses a program that [exports](./index.md#exports) a module that another
+installed program exports, unless it replaces that program.
 
 `dolang -m NAME` runs the program `NAME` installed into the default root,
 whether or not its `bin` is on `PATH`. A program can't be named like an
