@@ -1,18 +1,18 @@
-import _script _boot_options args shell shlex ssh
+import _boot_options exec args shlex ssh
   fs:
     - Path
 
 # Resolves the target, a local script or bundled entrypoint, before connecting.
 def load_target main target
-  let name = if (target == nil || main)
-    target
+  if (target == nil)
+    exec.find repl
+  else if main
+    exec.find $target
   else
-    Path $target
-  _script.target $name
-    prelude: $_boot_options.prelude
-    diagnose: $_boot_options.diagnose
-    fail: $_boot_options.fail
-    cache: $_boot_options.cache
+    exec.load $target
+      prelude: $_boot_options.prelude
+      diagnose: $_boot_options.diagnose
+      fail: $_boot_options.fail
 
 def parse_port value
   let port = try
@@ -197,7 +197,7 @@ args.with
   do |p|
     let remote_env = parse_env $p.env $p.unset_env
     let login_env = parse_login_env $p.no_login_env $p.login_shell
-    let target program = load_target $p.main $p.script
+    let target = load_target $p.main $p.script
 
     ssh.with $p.host
       user: $p.user
@@ -218,7 +218,4 @@ args.with
       for jump = p.jump
         jump: $jump
       do
-        shell.with_override
-          program: $program
-          args: $p.script_args
-          do target.run()
+        target.run args: $p.script_args

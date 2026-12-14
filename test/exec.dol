@@ -1,4 +1,4 @@
-import compile exec fs load shell strand std
+import _vfs compile exec fs load shell strand std time vfs zip
   std:
     - TypeError
     - CompileError
@@ -8,15 +8,13 @@ import compile exec fs load shell strand std
     - assert_throws
     - assert_type
     - test
-  time:
-    - DateTime
 
 #[test]
-def module_defaults_app_from_program_module_name()
+def module_takes_its_name_from_the_file_stem()
   fs.with_temp_dir do |dir|
     let mod_path = (dir / "demo_mod.dol")
     mod_path.write "pub let answer = 42\npub def get()\n  return answer\n"
-    let m = exec.module $mod_path
+    let m = exec.run $mod_path module: true
     assert_type $std.Module $m
     assert_eq $m.answer 42
     let get = (m.get !@ (() -> std.Int))
@@ -34,7 +32,7 @@ def module_injects_globals_during_init()
   fs.with_temp_dir do |dir|
     let mod_path = (dir / "demo_mod.dol")
     mod_path.write "pub let answer = answer\n"
-    let m = exec.module $mod_path inject: {answer: 42}
+    let m = exec.run $mod_path module: true inject: {answer: 42}
     assert_eq $m.answer 42
 
 #[test]
@@ -79,44 +77,35 @@ def run_fails_at_its_fail_level()
     assert_throws $CompileError do exec.run $script fail: :WARNING:
     assert_eq (exec.run script) 2
 
+# The message of the error that `block` raises.
+def type_error block
+  let err = assert_throws $TypeError $block
+  str $err
+
 #[test]
 def run_rejects_non_dict_inject()
   fs.with_temp_dir do |dir|
     let script = (dir / "script.dol")
     script.write "0\n"
-    let ok = try
-      exec.run $script inject: (1 !@ std.Unknown)
-      false
-    catch TypeError: err
-      assert_eq (str err) "type error: inject: expected `Dict`"
-      true
-    assert $ok
+    let message = type_error do exec.run $script inject: (1 !@ std.Unknown)
+    assert_eq $message "type error: inject: expected `Dict`"
 
 #[test]
 def run_rejects_non_dict_import()
   fs.with_temp_dir do |dir|
     let script = (dir / "script.dol")
     script.write "0\n"
-    let ok = try
-      exec.run $script import: (1 !@ std.Unknown)
-      false
-    catch TypeError: err
-      assert_eq (str err) "type error: import: expected `Dict`"
-      true
-    assert $ok
+    let message = type_error do exec.run $script import: (1 !@ std.Unknown)
+    assert_eq $message "type error: import: expected `Dict`"
 
 #[test]
 def run_rejects_non_symbol_inject_key()
   fs.with_temp_dir do |dir|
     let script = (dir / "script.dol")
     script.write "0\n"
-    let ok = try
+    let message = type_error do
       exec.run $script inject: ({"answer": 1} !@ std.Unknown)
-      false
-    catch TypeError: err
-      assert_eq (str err) "type error: inject key: expected `Sym`"
-      true
-    assert $ok
+    assert_eq $message "type error: inject key: expected `Sym`"
 
 #[test]
 def run_overrides_invocation()
@@ -127,8 +116,8 @@ def run_overrides_invocation()
       [[...shell.args], shell.program]
     let caller_args = [...shell.args]
     assert_eq (exec.run script args: ["-v", "x"] program: "tool") [["-v", "x"], "tool"]
-    assert_eq (exec.run script args: []) [[], shell.program]
-    assert_eq (exec.run script program: script) [caller_args, script]
+    assert_eq (exec.run script args: []) [[], script]
+    assert_eq (exec.run script) [caller_args, script]
     assert_eq [...shell.args] $caller_args
 
 #[test]
@@ -139,48 +128,134 @@ def module_overrides_invocation_during_init()
       import shell
       pub let args = [...shell.args]
       pub let program = shell.program
-    let m = exec.module $mod_path args: ["a"] program: demo
+    let m = exec.run $mod_path module: true args: ["a"] program: demo
     assert_eq $m.args ["a"]
     assert_eq $m.program demo
+    let caller = exec.run $mod_path module: "other"
+    assert_eq $caller.program $shell.program
 
 #[test]
-def run_keeps_caller_cache_scope()
+def loaded_programs_run_later()
   fs.with_temp_dir do |dir|
     let script = (dir / "script.dol")
-    script.write "0\n"
-    let probe = "exec-program-override-probe"
-    exec.run $script program: $probe
-    assert (!(fs.cache_dir() / probe).exists())
+    script.write |
+      import shell
+      [[...shell.args], shell.program]
+    let program = exec.load $script
+    assert_eq $program.identity $script
+    # The source is compiled when loaded, not when run.
+    script.write "let =\n"
+    assert_eq (program.run args: ["a"] program: "other") [["a"], "other"]
+    assert_throws $std.Error do program.run()
+    assert_throws $CompileError do exec.load $script
 
-# A private cache scope, removed along with the temporary source files.
-def with_channel_source block
+#[test]
+def bytecode_runs_with_supplied_imports()
   fs.with_temp_dir do |dir|
-    let app = "exec-channels-$(dir.name)"
-    let cache = (fs.cache_dir() / app)
-    try
-      block $dir $app (cache / "bytecode")
-    finally
-      if cache.exists()
-        cache.remove all: true
+    let path = (dir / "tool.dolc")
+    let unit = compile.compile tool.dol "import config\nconfig.answer\n"
+    path.write $unit.emit()
+    assert_eq (exec.run path import: {config: {answer: 7}}) 7
+    let err = assert_throws $std.ValueError do
+      exec.run $path inject: {answer: 1}
+    assert $str(err).contains("inject")
 
-# Invalid source with an old timestamp proves that the second run uses bytecode.
-# Restoring the source and corrupting that bytecode exercises recompilation.
-def channel_cache_phases path cache source run
-  path.write $source
-  path.update_metadata modified: $DateTime.from_unix(1)
-  run()
-  let files = [...cache.glob("*.dolc")]
-  assert_eq $files.len 1
-  path.write "let =\n"
-  path.update_metadata modified: $DateTime.from_unix(1)
-  run()
-  path.write $source
-  path.update_metadata modified: $DateTime.from_unix(1)
-  files[0].write b"invalid bytecode"
-  run()
+#[test]
+def bytecode_loads_as_a_module()
+  fs.with_temp_dir do |dir|
+    let path = (dir / "mod.dolc")
+    let unit = compile.compile mod.dol "pub let answer = 3\n" module: mod
+    path.write $unit.emit()
+    let module = exec.run $path module: true
+    assert_eq $module.answer 3
+
+# Writes a bundle of `members`, a dict of member names to contents.
+def make_bundle path members
+  fs.open $path w+ do |file|
+    zip.open $file w do |archive|
+      for name data = members
+        archive.open $name do |member| member.write $data
+
+#[test]
+def bundles_find_their_own_modules_first()
+  fs.with_temp_dir do |dir|
+    let app = (dir / "app")
+    make_bundle $app $
+      "main.dol": "import a b\n[a.value, b.value]\n"
+      "lib/a.dol": "pub let value = 1\n"
+    let supplied = {a: {value: 10}, b: {value: 20}}
+    assert_eq (exec.run(app, import: supplied)) [1, 20]
+    let program = exec.load $app
+    assert_eq $program.identity $app
+
+#[test]
+def bundles_reject_injected_globals()
+  fs.with_temp_dir do |dir|
+    let app = (dir / "app")
+    make_bundle $app {"main.dol": "1\n"}
+    assert_throws $std.ValueError do exec.load $app inject: {answer: 1}
+
+#[test]
+def bundles_elsewhere_are_copied_to_the_host()
+  fs.with_temp_dir do |dir|
+    let app = (dir / "app")
+    make_bundle $app $
+      "main.dol": "import a\na.value\n"
+      "lib/a.dol": "pub let value = 5\n"
+    let agent = _vfs.bin()
+    let remote = vfs.Vfs do run $agent --stdio
+    let program = try
+      remote.with do exec.load $app
+    finally
+      time.timeout 10 do remote.stop()
+    assert_eq (program.run()) 5
+    assert_throws $std.RuntimeError do program.run()
+
+#[test]
+def find_resolves_bundled_entrypoints()
+  let program = exec.find repl
+  assert_eq $program.identity repl
+  assert_throws $std.RuntimeError do exec.find boot
+  assert_throws $std.RuntimeError do exec.find no-such-program-anywhere
+
+#[test]
+def find_resolves_modules_under_paths()
+  fs.with_temp_dir do |dir|
+    let first = (dir / "first")
+    let second = (dir / "second")
+    (first / "pkg").create_dir all: true
+    (second / "pkg/sub").create_dir all: true
+    (first / "pkg/a.dol").write "pub let value = 1\n"
+    (second / "pkg/a.dol").write "pub let value = 2\n"
+    (second / "pkg/sub/mod.dol").write "pub let value = 3\n"
+    let unit = compile.compile b.dol "pub let value = 4\n" module: pkg.b
+    (second / "pkg/b.dolc").write $unit.emit()
+    let paths = [first, second]
+    let value = do |name|
+      let program = exec.find $name module: true :paths
+      program.run().value
+    assert_eq (value "pkg.a") 1
+    assert_eq (value "pkg.sub") 3
+    assert_eq (value "pkg.b") 4
+    assert_throws $std.ImportError do value pkg.missing
+
+#[test]
+def find_chains_import_handlers()
+  fs.with_temp_dir do |dir|
+    (dir / "plugin_mod.dol").write "pub let value = 9\n"
+    let handler = load.import_handler do |name|
+      let program = exec.find $name module: true paths: [dir]
+      program.run()
+    try
+      let module = (load.import("plugin_mod") !@ std.Unknown)
+      assert_eq $module.value 9
+      # A missing module moves on to the other handlers.
+      assert_type $std.Module $load.import("json")
+    finally
+      handler.unregister()
 
 def check_module_channels fail
-  with_channel_source do |dir app cache|
+  fs.with_temp_dir do |dir|
     let path = (dir / "module.dol")
     let source = r|
       import strand std
@@ -190,16 +265,18 @@ def check_module_channels fail
         strand.put $strand.input().next()
     if fail
       source = "$(source)throw std.TypeError(\"module failed\")\n"
-    channel_cache_phases $path $cache $source do
+    path.write $source
+    # The first run compiles, the second loads the cache entry.
+    for _ = 0..2
       let output = []
       strand.pipeline input: [11, 12] output: $output
         do
           let input = strand.input()
           let sink = strand.output()
           if fail
-            assert_throws $TypeError do exec.module $path :app
+            assert_throws $TypeError do exec.run $path module: true
           else
-            let module = exec.module $path :app
+            let module = exec.run $path module: true
             assert_eq $module.seen []
             let forward = (module.forward !@ (() -> nil))
             forward()
@@ -220,58 +297,52 @@ def module_error_restores_channels()
 
 #[test]
 def run_passes_channels_through()
-  with_channel_source do |dir app cache|
+  fs.with_temp_dir do |dir|
     let path = (dir / "script.dol")
-    let source = r|
+    path.write r|
       import strand
       strand.put $strand.input().next()
       import std
       strand.put $strand.input().next()
-    channel_cache_phases $path $cache $source do
+    for _ = 0..2
       let output = []
       # A script reads and writes the script channels; feeding it plain values
       # shows that the run passes the caller's channels through unchanged.
       let run = (exec.run !@ std.Unknown)
       strand.pipeline input: [1, 2] output: $output
-        do run $path :app
+        do run $path
       assert_eq $output [1, 2]
 
 # A bytecode error raised while cached bytecode runs is the script's own, so it
 # must not recompile and rerun the script.
 #[test]
 def run_does_not_retry_runtime_bytecode_errors()
-  with_channel_source do |dir app cache|
+  fs.with_temp_dir do |dir|
     let path = (dir / "script.dol")
     path.write r|
       import load strand
       strand.put ran
       load.run b"invalid bytecode"
-    path.update_metadata modified: $DateTime.from_unix(1)
+    # Redirected to a plain sink, which a script's channels don't fit.
+    let run = (exec.run !@ std.Unknown)
     for _ = 0..2
       let output = []
       strand.redirect output: $output do
-        assert_throws $load.BytecodeError do exec.run $path :app
+        assert_throws $load.BytecodeError do run $path
       assert_eq $output ["ran"]
-    let files = [...cache.glob("*.dolc")]
-    assert_eq $files.len 1
 
 #[test]
 def module_rejects_top_level_return()
-  with_channel_source do |dir app _cache|
+  fs.with_temp_dir do |dir|
     let path = (dir / "module.dol")
     path.write "return 42\n"
-    assert_throws $CompileError do exec.module $path :app
-    assert_eq (exec.run path :app) 42
+    assert_throws $CompileError do exec.run $path module: true
+    assert_eq (exec.run path) 42
 
 #[test]
-def module_checks_cached_result()
-  with_channel_source do |dir app cache|
-    let path = (dir / "module.dol")
-    path.write "pub let answer = 42\n"
-    path.update_metadata modified: $DateTime.from_unix(1)
-    assert_type $std.Module (exec.module path :app)
-    let files = [...cache.glob("*.dolc")]
-    assert_eq $files.len 1
+def module_checks_its_result()
+  fs.with_temp_dir do |dir|
+    let path = (dir / "module.dolc")
     let source = r|
       import shell strand
       if ([...shell.args] != ["guard"] || shell.program != "guard-program")
@@ -280,10 +351,7 @@ def module_checks_cached_result()
         throw "module input not isolated"
       strand.put discarded
       return 42
-    files[0].write $compile.compile("cached-script.dol", source).emit()
-    # Force the cache path: recompiling this source would raise CompileError.
-    path.write "let =\n"
-    path.update_metadata modified: $DateTime.from_unix(1)
+    path.write $compile.compile("script.dol", source).emit()
     let caller_args = [...shell.args]
     let caller_program = shell.program
     let output = []
@@ -292,7 +360,7 @@ def module_checks_cached_result()
         let input = strand.input()
         let sink = strand.output()
         let err = assert_throws $TypeError do
-          exec.module $path :app args: ["guard"] program: guard-program
+          exec.run $path module: true args: ["guard"] program: guard-program
         assert_eq (str err) "type error: module result: expected `Module`"
         assert_eq (strand.input()) $input
         assert_eq (strand.output()) $sink

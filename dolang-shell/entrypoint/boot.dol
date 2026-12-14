@@ -1,5 +1,5 @@
-# Stock startup policy. Only native modules are available until the resource
-# importer has been registered.
+# Stock startup policy. Only native modules are available until the import
+# handler has been registered.
 import _shell io load shell fs vfs
 
 let ENTRYPOINT = "dolang.entrypoint"
@@ -9,15 +9,6 @@ else throw std.RuntimeError "can't determine program"
 program = fs.Path $program
 let name = (program.name || "dolang")
 let usage = "Usage: $name [OPTIONS] [PATH] [ARGS]..."
-
-# Bootstrap without depending on any bundled Do module.
-def bundled_import name
-  if let io.Io(bytecode) = _shell.resource $MODULE $name
-    load.run $bytecode
-  else
-    throw std.ImportError $name
-
-let resources = load.import_handler $bundled_import
 
 def argument_error message
   print |
@@ -64,6 +55,36 @@ let cache = true
 let history = true
 let trailing = []
 let stop_options = false
+# The snapshot of the options entrypoints import as `_boot_options`, once the
+# arguments are parsed, and the program loader that searches `module_paths`,
+# once it is loaded.
+let options = nil
+let finder = nil
+
+# The only import handler: the options, then modules under the module paths,
+# then bundled modules. Until the loader is loaded, modules are only bundled,
+# so loading it can't recurse through the filesystem. Modules under the module
+# paths are found on the host, whatever VFS context imports them, and run in
+# that context.
+def import_module name
+  if (name == "_boot_options")
+    if (options == nil)
+      throw std.ImportError $name
+    return options
+  if (finder != nil)
+    let program = try
+      vfs.with_host do
+        finder.find $name module: true paths: $module_paths :diagnose :fail
+    catch std.ImportError: _
+      nil
+    if (program != nil)
+      return program.run()
+  if let io.Io(bytecode) = _shell.resource $MODULE $name
+    load.run $bytecode
+  else
+    throw std.ImportError $name
+
+let _importer = load.import_handler $import_module
 
 # A matching executable stem runs its entrypoint with every argument untouched.
 let stem = (program.stem || "").without_prefix dolang-
@@ -152,33 +173,14 @@ loop
 if (main && target == nil)
   argument_error "expected a target after '--main'"
 
-# The snapshot is supplied through an ordinary import handler, without native
-# CLI state or a special REPL invocation protocol.
-let options = Struct {:prelude, :diagnose, :fail, :history, :cache}
-let _options_handler = load.import_handler do |name|
-  if (name == "_boot_options")
-    options
-  else
-    throw std.ImportError $name
+# The snapshot is supplied through the import handler, without native CLI
+# state or a special REPL invocation protocol.
+options = Struct {:prelude, :diagnose, :fail, :history}
 
-# Load the native-only source helper through the bootstrap importer before a
-# filesystem importer could depend on it recursively.
-import _script
-
-# Filesystem modules precede bundled modules once CLI paths are known.
-resources.unregister()
-def find_module name
-  vfs.with_host do
-    let relative = name.replace "." "/"
-    for dir = module_paths
-      for path = [dir / "$relative.dol", dir / "$relative/mod.dol"]
-        if path.exists()
-          return path
-    throw std.ImportError $name
-
-let _files = load.import_handler do |name|
-  _script.run_module (find_module name) $name :diagnose :fail :cache
-let _bundled = load.import_handler $bundled_import
+import _script exec
+if !cache
+  _script.disable_cache()
+finder = exec
 
 # `--check` checks a script and its imports without loading it.
 if (check && target != nil)
@@ -187,9 +189,10 @@ if (check && target != nil)
     import _compile
     _compile.check_script $path prelude: $prelude :diagnose :fail paths: $module_paths
 else
-  let selected = if (target == nil || main)
-    target
+  let program = if (target == nil)
+    exec.find repl
+  else if main
+    exec.find $target
   else
-    fs.Path $target
-  let program identity = _script.target $selected prelude: $prelude :diagnose :fail :cache
-  shell.with_override args: $trailing program: $identity do program.run()
+    exec.load $target prelude: $prelude :diagnose :fail
+  program.run args: $trailing

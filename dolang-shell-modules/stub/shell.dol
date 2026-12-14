@@ -537,8 +537,10 @@ pub let exe @ Path = ...
 # What `dolang` is executing.
 #
 # - For `dolang script.dol`, the path of `script.dol`
-# - For `dolang -m foo.bar`, the string `"foo.bar"`
-# - In the REPL, `nil`
+# - For `dolang -m foo.bar`, the string `"foo.bar"`, or for an installed
+#   program the path of its bundle
+# - In the REPL, the string `"repl"`
+# - `nil` where nothing set it, as in an embedding that runs no program
 pub let program @ (Path | Str | nil) = ...
 
 # A handle for the process's standard input, and the initial input of the main

@@ -100,3 +100,58 @@ def diagnostic_levels_and_compilation_mode_have_separate_cache_entries()
       run_script $warnings --fail warning
     assert_eq $error.rc 1
     assert_eq $(entries dir).len 5
+
+# An entry is keyed on the source's size and modification time, so a change
+# that keeps either, or leaves the source older than the entry, still
+# recompiles.
+#[test]
+def changes_recompile_whatever_the_timestamp()
+  isolated do |dir|
+    import time
+    let old = time.DateTime.from_unix(1)
+    let script = (dir / "main.dol")
+    script.write "echo first\n"
+    script.update_metadata modified: $old
+    assert_eq (run_script script) "first\n"
+    script.write "echo second\n"
+    script.update_metadata modified: $old
+    assert_eq (run_script script) "second\n"
+    script.write "echo thirds\n"
+    script.update_metadata modified: (time.DateTime.from_unix(2))
+    assert_eq (run_script script) "thirds\n"
+
+#[test]
+def exec_shares_the_cache()
+  isolated do |dir|
+    let script = (dir / "main.dol")
+    script.write "echo \$answer\n"
+    let driver = (dir / "driver.dol")
+    driver.write |
+      import exec
+      exec.run $(dbg(str(script))) inject: {answer: 1}
+      exec.run $(dbg(str(script))) inject: {answer: 2}
+      exec.run $(dbg(str(script))) inject: {other: 3, answer: 4}
+    assert_eq (run_script driver) "1\n2\n4\n"
+    # The driver, and the script once per set of injected names
+    assert_eq $(entries dir).len 3
+    let plain = (dir / "plain.dol")
+    plain.write "echo plain\n"
+    driver.write |
+      import exec
+      exec.run $(dbg(str(plain)))
+    assert_eq (run_script driver) "plain\n"
+    assert_eq $(entries dir).len 5
+    assert_eq (run_script plain) "plain\n"
+    assert_eq $(entries dir).len 5
+
+#[test]
+def no_cache_applies_to_exec()
+  isolated do |dir|
+    let script = (dir / "main.dol")
+    script.write "echo inner\n"
+    let driver = (dir / "driver.dol")
+    driver.write |
+      import exec
+      exec.run $(dbg(str(script)))
+    assert_eq (run_script(driver, "--no-cache")) "inner\n"
+    assert_eq $(entries dir).len 0

@@ -250,6 +250,10 @@ impl Local {
         self.vfs.borrow().clone()
     }
 
+    pub(crate) fn is_host(&self) -> bool {
+        self.vfs.borrow().is_direct()
+    }
+
     pub(crate) fn vfs_exe(&self) -> Option<vfs_path::PathBuf> {
         let vfs = self.vfs.borrow();
         (!vfs.is_direct()).then(|| vfs.current_exe().to_path_buf())
