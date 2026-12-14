@@ -1,0 +1,262 @@
+import
+  strand:
+    - Lock
+    - Mutex
+    - RwLock
+    - channel
+    - fork
+    - next
+    - redirect
+    - spawn
+  std:
+    - CanceledError
+    - StateError
+    - TypeError
+
+# A block gets a guard on the value and returns its own result.
+let m = Mutex 0
+let doubled = m.with do |g|
+  g.value = (g.value + 21)
+  (g.value * 2)
+assert_eq $doubled 42
+
+# The lock is held across suspension points, so updates don't interleave.
+let gate_send gate_recv = channel 8
+let active = 0
+let overlapped = false
+def bump()
+  spawn do
+    m.with do |g|
+      active = (active + 1)
+      if (active > 1)
+        overlapped = true
+      let seen = g.value
+      gate_recv.next()
+      g.value = (seen + 1)
+      active = (active - 1)
+let bumps = [bump(), bump(), bump()]
+for _ = 0..3
+  gate_send.put ok
+for task = bumps
+  task.join()
+assert $!overlapped
+assert_eq (m.with do |g| g.value) 24
+
+# `try_with` gets a guard when the lock is free, and `nil` when it is held.
+assert (m.try_with do |g| (g != nil))
+m.with do |_g|
+  assert_eq (m.try_with do |g| g) nil
+  let other = spawn do m.try_with do |g| g
+  assert_eq $other.join() nil
+
+# A guard can be released early, and is dead from then on.
+let released = m.with do |g|
+  g.release()
+  g.release()
+  assert_throws $StateError do g.value
+  assert_throws $StateError do
+    g.value = 1
+  assert (m.try_with do |inner| (inner != nil))
+  g
+assert_throws $StateError do released.value
+
+# A guard is dead once its block exits.
+let kept = m.with do |g| g
+assert_throws $StateError do kept.value
+assert_throws $StateError do kept.wait_until do |_v| true
+
+# The guard grants access, not the strand that took it.
+m.with do |g|
+  fork
+    do
+      g.value = 100
+  assert_eq $g.value 100
+
+# Taking a lock the strand already holds raises.
+m.with do |_g|
+  assert_throws $StateError do m.with do |g| g
+
+# So does taking a lock held by a scoped parent.
+m.with do |_g|
+  fork
+    do assert_throws $StateError do m.with do |g| g
+
+# A background strand waits instead.
+let log = []
+let started_send started_recv = channel 8
+let blocked = nil
+m.with do |_g|
+  blocked = spawn do
+    started_send.put ok
+    m.with do |g|
+      log.push "entered"
+      g.value
+  started_recv.next()
+  log.push "releasing"
+assert_eq $blocked.join() 100
+assert_eq $log ["releasing", "entered"]
+
+# A block that raises releases the lock.
+try
+  m.with do |_g| throw "boom"
+catch _
+  nil
+assert (m.try_with do |g| (g != nil))
+
+# A canceled waiter leaves the queue.
+let _never_send never_recv = channel()
+let queued = nil
+m.with do |_g|
+  queued = spawn do
+    started_send.put ok
+    m.with do |g| g.value
+  started_recv.next()
+  queued.cancel()
+  assert_throws $CanceledError do queued.join()
+assert (m.try_with do |g| (g != nil))
+
+# A canceled holder releases the lock.
+let holder = spawn do
+  m.with do |_g|
+    started_send.put ok
+    never_recv.next()
+started_recv.next()
+assert_eq (m.try_with do |g| g) nil
+holder.cancel()
+assert_throws $CanceledError do holder.join()
+assert (m.try_with do |g| (g != nil))
+
+# `wait_until` releases the lock until the predicate holds.
+let queue = Mutex []
+let consumer = spawn do
+  queue.with do |g|
+    started_send.put ok
+    g.wait_until do |items| (items.len > 0)
+    g.value[0]
+started_recv.next()
+queue.with do |g|
+  assert_eq $g.value.len 0
+queue.with do |g|
+  g.value = [7]
+assert_eq $consumer.join() 7
+
+# A predicate can't suspend, and runs apart from the strand's input and output.
+let pure = Mutex 1
+pure.with do |g|
+  assert_throws $std.RuntimeError do
+    g.wait_until do |_v|
+      never_recv.next()
+      true
+  redirect input: [1, 2] do
+    g.wait_until do |_v| ((next default: :NONE:) == :NONE:)
+    assert_eq (next()) 1
+
+# A canceled `wait_until` retakes the lock before unwinding.
+let cell = Mutex 0
+let observed = nil
+let sleeper = spawn do
+  cell.with do |g|
+    try
+      started_send.put ok
+      g.wait_until do |v| (v > 100)
+    finally
+      observed = g.value
+      g.value = 9
+started_recv.next()
+cell.with do |g|
+  sleeper.cancel()
+  g.value = 5
+assert_throws $CanceledError do sleeper.join()
+assert_eq $observed 5
+assert_eq (cell.with do |g| g.value) 9
+
+# Guards are made only by their lock.
+assert_throws $TypeError do Lock()
+
+# Readers share an `RwLock`; a writer excludes them.
+let rw = RwLock 1
+rw.read do |a|
+  let other = spawn do rw.read do |b| b.value
+  assert_eq $other.join() 1
+  assert_eq $a.value 1
+  let writer = spawn do rw.try_write do |w| w
+  assert_eq $writer.join() nil
+rw.write do |w|
+  w.value = 2
+  let reader = spawn do rw.try_read do |r| r
+  assert_eq $reader.join() nil
+assert_eq (rw.read do |r| r.value) 2
+
+# A read guard can't set the value.
+rw.read do |r|
+  assert_throws $std.ImmutableError do
+    r.value = 3
+
+# Neither kind of lock is re-entrant.
+rw.read do |_r|
+  assert_throws $StateError do rw.read do |r| r
+  assert_throws $StateError do rw.write do |w| w
+rw.write do |_w|
+  assert_throws $StateError do rw.read do |r| r
+  fork
+    do assert_throws $StateError do rw.write do |w| w
+
+# New readers queue behind a waiting writer.
+let order = []
+let tasks = []
+rw.read do |_r|
+  tasks.push $ spawn do
+    started_send.put ok
+    rw.write do |w|
+      order.push "writer"
+      w.value = 3
+  started_recv.next()
+  tasks.push $ spawn do
+    started_send.put ok
+    rw.read do |r|
+      order.push "reader"
+      r.value
+  started_recv.next()
+tasks[0].join()
+assert_eq $tasks[1].join() 3
+assert_eq $order ["writer", "reader"]
+
+# `downgrade` lets readers in, keeps writers out, and ends with the block.
+let downgraded = rw.write do |w|
+  w.value = 4
+  let r = w.downgrade()
+  assert_throws $StateError do w.value
+  assert_throws $StateError do w.downgrade()
+  assert_eq $r.value 4
+  let reader = spawn do rw.try_read do |other| (other != nil)
+  assert $reader.join()
+  let writer = spawn do rw.try_write do |other| other
+  assert_eq $writer.join() nil
+  r
+assert_throws $StateError do downgraded.value
+assert (rw.try_write do |w| (w != nil))
+
+# `wait_until` on a read guard wakes when a writer releases.
+let watcher = spawn do
+  rw.read do |r|
+    started_send.put ok
+    r.wait_until do |v| (v > 4)
+    r.value
+started_recv.next()
+rw.read do |r|
+  assert_eq $r.value 4
+rw.write do |w|
+  w.value = 5
+assert_eq $watcher.join() 5
+
+# `wait_until` on a write guard returns with write access.
+let taker = spawn do
+  rw.write do |w|
+    started_send.put ok
+    w.wait_until do |v| (v > 5)
+    w.value = (w.value * 2)
+    w.value
+started_recv.next()
+rw.write do |w|
+  w.value = 6
+assert_eq $taker.join() 12

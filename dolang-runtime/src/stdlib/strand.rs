@@ -33,6 +33,8 @@ use crate::{
     with_instance, with_interrupt_mask, with_slots,
 };
 
+mod lock;
+
 /// Creates a channel pair using the VM's registered factory if set,
 /// otherwise falls back to the default internal channel implementation.
 fn pipe_pair<'v>(
@@ -227,6 +229,11 @@ impl<'v> Local<'v> for StrandLocalData {
 struct StrandTypes<'v> {
     key: Type<'v, Key>,
     resource: Type<'v, Resource>,
+    mutex: Type<'v, lock::Mutex>,
+    rwlock: Type<'v, lock::RwLock>,
+    lock: Type<'v, lock::Guard<lock::LockGrant>>,
+    read_lock: Type<'v, lock::Guard<lock::ReadGrant>>,
+    write_lock: Type<'v, lock::Guard<lock::WriteGrant>>,
 }
 
 struct StrandState<'v> {
@@ -556,6 +563,11 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
     builder.lazy::<StrandStateTag>(&["strand"], move |reg| {
         let key = reg.register_type();
         let resource_type = reg.register_type();
+        let mutex = reg.register_type();
+        let rwlock = reg.register_type();
+        let lock = reg.register_type();
+        let read_lock = reg.register_type();
+        let write_lock = reg.register_type();
         let state = reg.register_state::<StrandStateTag>(StrandState {
             resource,
             next_resource_id: Cell::new(0),
@@ -564,6 +576,11 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
             types: StrandTypes {
                 key,
                 resource: resource_type,
+                mutex,
+                rwlock,
+                lock,
+                read_lock,
+                write_lock,
             },
         });
         let input_key = reg.sym("input");
@@ -584,6 +601,11 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
             .value("StrandInfo", strand_info_class)
             .value("Key", state.types.key)
             .value("Resource", state.types.resource)
+            .value("Mutex", state.types.mutex)
+            .value("RwLock", state.types.rwlock)
+            .value("Lock", state.types.lock)
+            .value("ReadLock", state.types.read_lock)
+            .value("WriteLock", state.types.write_lock)
             // Implicit I/O functions (moved from former std.iter)
             .function_with_slots("put", async move |strand, args, _, [mut tmp]| {
                 unpack!(strand, args => value);
