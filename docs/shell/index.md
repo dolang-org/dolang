@@ -84,6 +84,14 @@ The checker follows imports using the ordinary module search paths, including
 any `--module-path` directories, and uses bundled type libraries when no source
 module is found. `--diagnose` and `--fail` apply to the check's diagnostics too.
 
+An import found in neither place is looked for among the
+[exports](../tooling/index.md#exports) of the programs installed into the
+default install root, as the
+[language server](../tooling/lsp.md#installed-programs) does, so a plugin can
+be checked against its host program. Programs installed with
+`doze install --prefix` aren't seen. Running a script never finds these
+modules: the host program supplies them to the plugins it loads.
+
 ### Script Bundles
 
 A script bundle packages a program and its modules as one file. `dolang` runs a

@@ -83,5 +83,6 @@ An import looks on the module path first, then among the bundled modules, then
 among the installed exports. The server reads each export's typelib from the
 installed bundle, or checks its source when the bundle has no typelib that
 this version reads. A reinstall takes effect at the next check. Programs
-installed with `doze install --prefix` aren't seen. An installed export has no
-source to go to, as with the bundled modules.
+installed with `doze install --prefix` aren't seen.
+[`dolang --check`](../shell/index.md#checking-scripts) resolves the same
+exports.

@@ -66,6 +66,7 @@ const TABLE: &[Row] = &[
             "lib/_compile",
             "lib/_display",
             "lib/_script",
+            "lib/_site",
             "lib/dodo",
             "lib/exec",
             "lib/xdg",
