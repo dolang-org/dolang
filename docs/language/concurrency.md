@@ -150,7 +150,66 @@ Resource scopes are reentrant and scoped child strands inherit their parent's
 reservations. Background strands created with `spawn` or `stream` do not
 inherit them.
 When acquiring multiple resources, use a consistent order to avoid deadlock.
-Resources do not guard program state and must not be used as mutexes.
+Resources do not guard program state; use a lock for that.
+
+### Locks
+
+Strands switch only where one suspends, so a single read or write needs no
+lock. A [`strand.Mutex`](strand.Mutex) keeps a sequence of steps on a value
+whole across suspension points, such as I/O or channel operations:
+
+```playground
+#> import test:
+#>   - assert_eq
+let balance = strand.Mutex 100
+
+def withdraw amount
+  balance.with do |g|
+    let current = g.value
+    strand.fork (do nil)    # a suspension point
+    g.value = (current - amount)
+
+fork
+  do withdraw 30
+  do withdraw 50
+
+assert_eq (balance.with do |g| g.value) 20
+```
+
+The block receives a guard whose `value` reads and writes the protected value.
+The guard stops working when the block exits. It guards the value it holds, not
+what that value refers to: an array read through a guard can still be changed
+afterward.
+
+A [`strand.RwLock`](strand.RwLock) lets any number of strands
+[`read`](strand.RwLock.read) at once, or one
+[`write`](strand.RwLock.write).
+
+Taking a lock that the current strand already holds raises
+[`StateError`](std.StateError), as does taking one held by a scoped parent,
+which can't release it until its child finishes. Pass the guard to the child
+instead. Background strands created with `spawn` or `stream` wait for the lock.
+
+To wait for a condition on the value, call
+[`wait_until`](strand.Lock.wait_until) on the guard. It releases the lock while
+it waits and returns with the lock held:
+
+```playground
+let queue = strand.Mutex []
+
+let consumer = spawn do
+  queue.with do |g|
+    g.wait_until do |items| (items.len > 0)
+    g.value[0]
+
+queue.with do |g|
+  g.value = ["job"]
+
+echo $consumer.join()
+```
+
+A block that raises or is canceled releases its lock and leaves the value as it
+was at that point. Use `try`/`finally` inside the block to restore an invariant.
 
 ## Pipelines
 

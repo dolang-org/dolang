@@ -116,6 +116,158 @@ pub class Key[T]
   do -> R
     ...
 
+# Grants access to the value of a [`Mutex`](strand.Mutex).
+#
+# [`Mutex.with`](strand.Mutex.with) passes one to its block. The guard is live
+# until the block exits or [`release`](strand.Lock.release) is called; using a
+# dead guard raises [`StateError`](std.StateError). A live guard works from any
+# strand, so a block can hand it to the strands of a
+# [`fork`](strand.fork).
+pub class Lock[T]
+  # Gets or sets the protected value.
+  #
+  # The lock guards the value held here, not what that value refers to. An
+  # array read through a guard can still be changed once the guard is dead.
+  #[getter]
+  pub def value self -> T
+    ...
+
+  #[setter]
+  pub def value self value @ T
+    ...
+
+  # Releases the lock before the block exits. Does nothing if the guard is
+  # dead.
+  pub def release self
+    ...
+
+  # Waits until `predicate` returns true for the protected value.
+  #
+  # Calls `predicate` with the lock held. While it returns false, releases the
+  # lock, waits for another strand to release it, takes it again in turn, and
+  # calls `predicate` again. Returns with the lock held. A value read from the
+  # guard before the call may be stale afterward.
+  #
+  # `predicate` must depend only on the value: it can't suspend, and it runs
+  # with no input and its output discarded.
+  #
+  # A strand canceled while waiting takes the lock again before it raises, so
+  # cleanup around the call runs with the lock held.
+  #
+  # ## Example
+  #
+  # ```playground
+  # let queue = strand.Mutex []
+  # let consumer = spawn do
+  #   queue.with do |g|
+  #     g.wait_until do |items| (items.len > 0)
+  #     g.value[0]
+  #
+  # queue.with do |g|
+  #   g.value = ["job"]
+  # echo $consumer.join()
+  # ```
+  pub def wait_until
+    self
+    # Called with the protected value.
+    predicate @ ((T, <Value, >Value) -> Bool)
+  do
+    ...
+
+# Guards a value so that one strand at a time uses it.
+#
+# Strands switch only where one suspends, so a single read or write needs no
+# lock. A mutex keeps a sequence of steps whole across suspension points such
+# as I/O, channel operations and [`join`](strand.Task.join).
+#
+# ```playground
+# let total = strand.Mutex 0
+# fork
+#   for _ = 0..3
+#     do
+#       total.with do |g|
+#         g.value = (g.value + 1)
+# echo (total.with do |g| g.value)
+# ```
+#
+# Strands take the lock in the order they asked for it. A block that raises or
+# is canceled releases the lock and leaves the value as it was at that point;
+# restore invariants with `try`/`finally`. Bound a wait with
+# [`time.timeout`](time.timeout).
+pub class Mutex[T]
+  # Creates a mutex guarding `value`.
+  pub def (init)
+    self
+    # Initial value.
+    value @ T
+  do
+    ...
+
+  # Calls `block` with a [`Lock`](strand.Lock) once the lock is free, and
+  # returns its result.
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the calling strand already holds the
+  # lock, or a scoped parent does, as in a [`fork`](strand.fork) inside the
+  # holder's block: the wait could never end. Pass the parent's guard to such a
+  # strand instead. A background strand created with `spawn` or `stream` waits.
+  pub def with[R]
+    self
+    # Work to run while holding the lock.
+    block @ ((Lock[T]) -> R)
+  do -> R
+    ...
+
+  # Calls `block` without waiting, and returns its result. `block` gets a
+  # [`Lock`](strand.Lock) if the lock is free, and `nil` otherwise.
+  #
+  # ## Example
+  #
+  # ```playground
+  # let cache = strand.Mutex {}
+  # cache.try_with do |g|
+  #   if g
+  #     echo $g.value.len
+  #   else
+  #     echo busy
+  # ```
+  pub def try_with[R]
+    self
+    # Work to run, with the lock held if it was free.
+    block @ ((Lock[T] | nil) -> R)
+  do -> R
+    ...
+
+# Grants read access to the value of an [`RwLock`](strand.RwLock).
+#
+# [`RwLock.read`](strand.RwLock.read) passes one to its block, and
+# [`WriteLock.downgrade`](strand.WriteLock.downgrade) returns one. It is live
+# and dead as a [`Lock`](strand.Lock) is.
+pub class ReadLock[T]
+  # Gets the protected value.
+  #
+  # A read lock doesn't freeze the value: a mutable value read here can still
+  # be changed, which other readers don't expect.
+  #[getter]
+  pub def value self -> T
+    ...
+
+  # Releases the lock before the block exits. Does nothing if the guard is
+  # dead.
+  pub def release self
+    ...
+
+  # Waits until `predicate` returns true for the protected value, as
+  # [`Lock.wait_until`](strand.Lock.wait_until) does. The wait ends only when a
+  # writer releases the lock.
+  pub def wait_until
+    self
+    # Called with the protected value.
+    predicate @ ((T, <Value, >Value) -> Bool)
+  do
+    ...
+
 # Receives values from a channel. As an [`Iter`](std.Iter), it can be used
 # with `for` or `next()`.
 #
@@ -149,8 +301,8 @@ pub class Resource
   # Acquiring multiple resources in inconsistent orders can deadlock. Programs
   # must use a consistent acquisition order.
   #
-  # Resources limit admission only and must not be used to protect critical-section
-  # invariants.
+  # Resources limit admission only. To protect an invariant across suspension
+  # points, use a [`Mutex`](strand.Mutex).
   #
   # ## Example
   #
@@ -162,6 +314,70 @@ pub class Resource
     self
     # Work to run while holding the reservation.
     block @ (() -> R)
+  do -> R
+    ...
+
+# Guards a value so that either any number of strands read it or one strand
+# writes it.
+#
+# ```playground
+# let limit = strand.RwLock 3
+# limit.write do |w|
+#   w.value = 5
+# echo (limit.read do |r| r.value)
+# ```
+#
+# Strands take the lock in the order they asked for it, so a reader that
+# arrives while a writer is waiting queues behind the writer. A read lock can't
+# become a write lock: release it, take the write lock, and check the value
+# again.
+#
+# Taking the lock raises [`StateError`](std.StateError) where
+# [`Mutex.with`](strand.Mutex.with) does, including a second read by a strand
+# that already holds a read lock. A block that raises or is canceled releases
+# the lock, as for a [`Mutex`](strand.Mutex).
+pub class RwLock[T]
+  # Creates a lock guarding `value`.
+  pub def (init)
+    self
+    # Initial value.
+    value @ T
+  do
+    ...
+
+  # Calls `block` with a [`ReadLock`](strand.ReadLock) once no strand is
+  # writing or waiting to write, and returns its result.
+  pub def read[R]
+    self
+    # Work to run while holding the read lock.
+    block @ ((ReadLock[T]) -> R)
+  do -> R
+    ...
+
+  # Calls `block` with a [`WriteLock`](strand.WriteLock) once no other strand
+  # holds the lock, and returns its result.
+  pub def write[R]
+    self
+    # Work to run while holding the write lock.
+    block @ ((WriteLock[T]) -> R)
+  do -> R
+    ...
+
+  # Calls `block` without waiting, and returns its result. `block` gets a
+  # [`ReadLock`](strand.ReadLock) if one is available, and `nil` otherwise.
+  pub def try_read[R]
+    self
+    # Work to run, with the read lock held if it was available.
+    block @ ((ReadLock[T] | nil) -> R)
+  do -> R
+    ...
+
+  # Calls `block` without waiting, and returns its result. `block` gets a
+  # [`WriteLock`](strand.WriteLock) if the lock is free, and `nil` otherwise.
+  pub def try_write[R]
+    self
+    # Work to run, with the write lock held if it was free.
+    block @ ((WriteLock[T] | nil) -> R)
   do -> R
     ...
 
@@ -352,6 +568,53 @@ pub class StrandInfo
   # [`Strand.backtrace`](strand.Strand.backtrace) returns them by default.
   #[getter]
   pub def backtrace self -> Backtrace
+    ...
+
+# Grants write access to the value of an [`RwLock`](strand.RwLock).
+#
+# [`RwLock.write`](strand.RwLock.write) passes one to its block. It is live and
+# dead as a [`Lock`](strand.Lock) is.
+pub class WriteLock[T]
+  # Gets or sets the protected value, as [`Lock.value`](strand.Lock.value)
+  # does.
+  #[getter]
+  pub def value self -> T
+    ...
+
+  #[setter]
+  pub def value self value @ T
+    ...
+
+  # Releases the lock before the block exits. Does nothing if the guard is
+  # dead.
+  pub def release self
+    ...
+
+  # Gives up write access without letting another writer in.
+  #
+  # The guard is dead afterward. The returned read lock ends when the block
+  # that received this guard exits.
+  #
+  # ## Example
+  #
+  # ```playground
+  # let state = strand.RwLock 0
+  # state.write do |w|
+  #   w.value = 1
+  #   let r = w.downgrade()
+  #   echo $r.value
+  # ```
+  pub def downgrade self -> ReadLock[T]
+    ...
+
+  # Waits until `predicate` returns true for the protected value, as
+  # [`Lock.wait_until`](strand.Lock.wait_until) does. The wait ends only when
+  # another writer releases the lock.
+  pub def wait_until
+    self
+    # Called with the protected value.
+    predicate @ ((T, <Value, >Value) -> Bool)
+  do
     ...
 
 # Returns a handle to the current strand.

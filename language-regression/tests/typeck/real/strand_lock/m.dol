@@ -1,0 +1,46 @@
+@check strict
+
+import strand
+
+pub def counted() -> Int
+  let m = strand.Mutex 0
+  m.with do |g|
+    let value = g.value
+    #   ^~~~~: flow std.Int
+    g.value = (value + 1)
+    g.wait_until do |v| (v > 0)
+    g.release()
+  m.with do |g| g.value
+
+pub def attempted() -> Int
+  let m = strand.Mutex 0
+  m.try_with do |g|
+    if g
+      let held = g
+      #   ^~~~: flow strand.Lock[std.Int]
+      held.value
+    else
+      0
+
+pub def shared() -> Str
+  let rw = strand.RwLock "a"
+  rw.write do |w|
+    w.value = "b"
+    let r = w.downgrade()
+    #   ^: flow strand.ReadLock[std.Str]
+    r.wait_until do |v| (v == "b")
+  let seen = rw.try_read do |r|
+    if r
+      r.value
+    else
+      ""
+  let wrote = rw.try_write do |w|
+    if w
+      w.value = seen
+      true
+    else
+      false
+  rw.read do |r|
+    let value = r.value
+    #   ^~~~~: flow std.Str
+    (wrote && value || "")
