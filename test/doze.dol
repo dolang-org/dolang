@@ -796,7 +796,7 @@ def with_default_root dir parent func
 def run_main *args
   let out = BinBuf()
   let rc = try
-    run $exe -m ...args stdout: $out stderr: $std.null mode: :CHUNK:
+    run $exe -m ...args stdout: $out mode: :CHUNK:
     0
   catch proc.Error: error
     error.rc
