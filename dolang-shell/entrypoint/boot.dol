@@ -194,4 +194,4 @@ else
     program
   else
     exec.load $target prelude: $prelude :diagnose :fail
-  program.run args: $trailing
+  program.run ...trailing

@@ -81,4 +81,4 @@ args.with
       cd: $p.cd
       env: $remote_env
       do
-        target.run args: $p.script_args
+        target.run ...p.script_args

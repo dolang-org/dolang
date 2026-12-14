@@ -115,24 +115,26 @@ def run_overrides_invocation()
       import shell
       [[...shell.args], shell.program]
     let caller_args = [...shell.args]
-    assert_eq (exec.run script args: ["-v", "x"] program: "tool") [["-v", "x"], "tool"]
-    assert_eq (exec.run script args: []) [[], script]
-    assert_eq (exec.run script) [caller_args, script]
+    assert_eq (exec.run script "-v" "x" program: "tool") [["-v", "x"], "tool"]
+    assert_eq (exec.run script) [[], script]
     assert_eq [...shell.args] $caller_args
 
 #[test]
-def module_overrides_invocation_during_init()
+def module_sees_caller_invocation()
   fs.with_temp_dir do |dir|
     let mod_path = (dir / "demo_mod.dol")
     mod_path.write |
       import shell
       pub let args = [...shell.args]
       pub let program = shell.program
-    let m = exec.run $mod_path module: true args: ["a"] program: demo
+    let m = shell.with_override args: ["a"] program: demo do
+      exec.run $mod_path module: true
     assert_eq $m.args ["a"]
     assert_eq $m.program demo
-    let caller = exec.run $mod_path module: "other"
-    assert_eq $caller.program $shell.program
+    let run = (exec.run !@ std.Unknown)
+    let err = assert_throws $TypeError do run $mod_path module: true a
+    assert_eq (str err) "type error: run: a module takes no arguments or `program:`"
+    assert_throws $TypeError do run $mod_path module: true program: demo
 
 #[test]
 def loaded_programs_run_later()
@@ -145,7 +147,7 @@ def loaded_programs_run_later()
     assert_eq $program.identity $script
     # The source is compiled when loaded, not when run.
     script.write "let =\n"
-    assert_eq (program.run args: ["a"] program: "other") [["a"], "other"]
+    assert_eq (program.run "a" program: "other") [["a"], "other"]
     assert_throws $std.Error do program.run()
     assert_throws $CompileError do exec.load $script
 
@@ -348,28 +350,22 @@ def module_checks_its_result()
   fs.with_temp_dir do |dir|
     let path = (dir / "module.dolc")
     let source = r|
-      import shell strand
-      if ([...shell.args] != ["guard"] || shell.program != "guard-program")
-        throw "invocation overrides missing"
+      import strand
       if ([...strand.input()] != [])
         throw "module input not isolated"
       strand.put discarded
       return 42
     path.write $compile.compile("script.dol", source).emit()
-    let caller_args = [...shell.args]
-    let caller_program = shell.program
     let output = []
     strand.pipeline input: [11, 12] output: $output
       do
         let input = strand.input()
         let sink = strand.output()
         let err = assert_throws $TypeError do
-          exec.run $path module: true args: ["guard"] program: guard-program
+          exec.run $path module: true
         assert_eq (str err) "type error: module result: expected `Module`"
         assert_eq (strand.input()) $input
         assert_eq (strand.output()) $sink
-        assert_eq [...shell.args] $caller_args
-        assert_eq $shell.program $caller_program
         strand.put $input.next()
         strand.put $input.next()
     assert_eq $output [11, 12]

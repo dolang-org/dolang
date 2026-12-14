@@ -41,30 +41,6 @@ pub @let Compile = $
   # shown. Errors always fail. Defaults to `:ERROR:`.
   ?fail: compile.Severity
 
-# How a program is invoked, as key arguments.
-pub @let Invocation = $
-  # Arguments the program sees as [`shell.args`](shell.args). Defaults to the
-  # caller's.
-  ?args: Iterable[Value]
-  # Identity the program sees as [`shell.program`](shell.program). Defaults to
-  # the program's [`identity`](exec.Program.identity), or for a module to the
-  # caller's.
-  ?program: (Str | fs.Path)
-
-# Calls `func` with `shell.args` and `shell.program` overridden by whichever of
-# `args` and `program` is given
-def with_invocation[R]
-  args @ (Iterable[Value] | nil)
-  program @ (Str | fs.Path | nil)
-  func @ (() -> R)
-do -> R
-  shell.with_override
-    if (args != nil)
-      args: $args
-    if (program != nil)
-      program: $program
-    - $func
-
 # Load a program from its path, as a script or the module `mode` names.
 def load_source
   path @ Source
@@ -87,13 +63,9 @@ def module_name path@Source module@(Str | true) -> Str
   stem
 
 # Initialize a module without strand I/O.
-def initialize
-  program @ _script.Program
-  args @ (Iterable[Value] | nil)
-  identity @ (Str | fs.Path | nil)
-do -> std.Module
+def initialize program@_script.Program -> std.Module
   let module = strand.with_io input: $std.null output: $std.null do
-    with_invocation $args $identity do program.run()
+    program.run()
   if type(module, std.Module)
     module
   else
@@ -119,19 +91,23 @@ pub class Program
   # The value of the program's final expression or early return.
   @def run
     self
-    # How the program is invoked.
-    **options @ {...Invocation}
+    # Identity the program sees as [`shell.program`](shell.program). Defaults
+    # to its [`identity`](exec.Program.identity).
+    :program @ (Str | fs.Path) = ...
+    # Arguments the program sees as [`shell.args`](shell.args).
+    *args @ Value
     <strand.ScriptInput
     >strand.ScriptOutput
   do -> Value
 
-  pub def run self :args = nil :program = nil
+  pub def run self :program = nil *args
     let loaded = self.#program
-    with_invocation $args (program || self.identity) do loaded.run()
+    shell.with_override :args program: (program || self.identity) do
+      loaded.run()
 
 # A module that [`load`](exec.load) or [`find`](exec.find) returned, ready to
 # initialize once.
-pub class ModuleProgram
+pub class Module
   field program @ _script.Program
 
   def (init) self program@_script.Program
@@ -147,14 +123,8 @@ pub class ModuleProgram
   #
   # Raises [`std.TypeError`](std.TypeError) if the program returns a value other
   # than a module, as a script does.
-  @def run
-    self
-    # How the module is invoked while it initializes.
-    **options @ {...Invocation}
-  do -> std.Module
-
-  pub def run self :args = nil :program = nil
-    initialize $self.#program $args $program
+  pub def run self -> std.Module
+    initialize $self.#program
 
 # Loads a program to run later: source, bytecode, or a script bundle.
 #
@@ -166,7 +136,7 @@ pub class ModuleProgram
 #
 # ```
 # let program = load ./tool.dol
-# program.run args: ["--verbose"]
+# program.run --verbose
 # ```
 @def load
   # Path of the program.
@@ -190,13 +160,13 @@ do -> Program
   :module @ (Str | true)
   # Compile options.
   **options @ {...Compile}
-do -> ModuleProgram
+do -> Module
 
 pub def load path :module = nil **options
   if type(module, std.Nil)
     Program (load_source(path, :SCRIPT:, ...options)) (fs.Path path)
   else
-    ModuleProgram $ load_source $path (module_name path module) ...options
+    Module $ load_source $path (module_name path module) ...options
 
 # Loads and runs a program: source, bytecode, or a script bundle.
 #
@@ -213,20 +183,25 @@ pub def load path :module = nil **options
 # run ./tool.dol
 # run ./tool.dol inject: {answer: 42}
 # run ./tool.dol import: {config: {answer: 42}}
-# run ./tool.dol args: ["--verbose"] program: tool
+# run ./tool.dol --verbose program: tool
 # ```
 @def run
   # Path of the program.
   path @ Source
-  # Compile options and how the program is invoked.
-  **options @ {...Compile, ...Invocation}
+  # Identity the program sees as [`shell.program`](shell.program). Defaults to
+  # `path`.
+  :program @ (Str | fs.Path) = ...
+  # Arguments the program sees as [`shell.args`](shell.args).
+  *args @ Value
+  # Compile options.
+  **options @ {...Compile}
   <strand.ScriptInput
   >strand.ScriptOutput
 do -> Value
 
 # Loads and initializes a module, from source or bytecode.
 #
-# See [`ModuleProgram.run`](exec.ModuleProgram.run).
+# See [`Module.run`](exec.Module.run).
 #
 # ## Example
 #
@@ -239,16 +214,19 @@ do -> Value
   path @ Source
   # Module name. `true` takes it from the file stem.
   :module @ (Str | true)
-  # Compile options and how the module is invoked while it initializes.
-  **options @ {...Compile, ...Invocation}
+  # Compile options.
+  **options @ {...Compile}
 do -> std.Module
 
-pub def run path :module = nil :args = nil :program = nil **options
+pub def run path :module = nil :program = nil *args **options
   if type(module, std.Nil)
     let loaded = load_source $path :SCRIPT: ...options
-    with_invocation $args (program || fs.Path(path)) do loaded.run()
+    shell.with_override :args program: (program || fs.Path(path)) do
+      loaded.run()
   else
-    initialize (load_source(path, module_name(path, module), ...options)) $args $program
+    if (args.len > 0 || program != nil)
+      throw std.TypeError "run: a module takes no arguments or `program:`"
+    initialize $ load_source $path (module_name path module) ...options
 
 # Finds a bundled entrypoint or an installed program by name, as `dolang -m`
 # does.
@@ -300,7 +278,7 @@ do -> (Program | nil)
   :paths @ Iterable[Source]
   # Compile options.
   **options @ {...Compile}
-do -> (ModuleProgram | nil)
+do -> (Module | nil)
 
 pub def find name :module = nil :paths = nil **options
   if type(module, std.Nil)
@@ -312,4 +290,4 @@ pub def find name :module = nil :paths = nil **options
   else
     let path = _script.find_module $name (paths !@ Iterable[Source])
     else return nil
-    ModuleProgram $ load_source $path $name ...options
+    Module $ load_source $path $name ...options

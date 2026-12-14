@@ -94,7 +94,7 @@ args.with
     let container_env = parse_env $p.env $p.unset_env
     let target = load_target $p.main $p.script
     let block = do
-      target.run args: $p.script_args
+      target.run ...p.script_args
 
     if p.exec
       let ctr = podman.container $p.image
