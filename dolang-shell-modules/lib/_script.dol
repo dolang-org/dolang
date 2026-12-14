@@ -1,9 +1,10 @@
 # Host program loading for boot and the entrypoints that run a target in another
 # VFS context: a path holds source,
 # bytecode, or a bundle (an optional `#!` line followed by a zip archive, with
-# `main.dol` as the entry and modules under `lib/`). Everything is read from
-# the host, a bundle's members as they run; the program runs in the caller's
-# VFS.
+# an optional manifest naming the entry and module directories, by default
+# `main.dol` and `lib/`; its checker-only `stub/` modules are never loaded).
+# Everything is read from the host, a bundle's members as they run; the program
+# runs in the caller's VFS.
 
 @check strict
 
@@ -122,10 +123,9 @@ do -> loader.Bytecode
       if temp.exists()
         temp.remove()
 
-# Program members, by name: sources and bytecode for the entry and modules.
-def is_member name @ Str -> Bool
-  let ext = (name.ends_with(".dol") || name.ends_with(".dolc"))
-  (ext && (name.starts_with("lib/") || name == "main.dol" || name == "main.dolc"))
+# Whether a member, by name, holds source or bytecode.
+def is_program name @ Str -> Bool
+  (name.ends_with(".dol") || name.ends_with(".dolc"))
 
 # A bundle's archive, open while its program runs, with each member read when
 # it is first loaded.
@@ -133,6 +133,9 @@ class Bundle
   field path @ fs.Path
   field offset @ Int
   field members @ Set[Str]
+  # The member stem of the entry, and the directories modules are found in.
+  field main @ Str
+  field module_path @ Array[Str]
   # The open archive while the program runs, and the reservation that admits
   # one member at a time, since an archive opens one entry at a time.
   field archive @ (zip.Archive | nil)
@@ -143,10 +146,12 @@ class Bundle
   # Modules this strand is loading, to detect a cycle within the guard.
   field pending @ Dict[Str, Bool]
 
-  def (init) self path@fs.Path offset@Int members@Set[Str]
+  def (init) self path@fs.Path offset@Int members@Set[Str] main@Str module_path@Array[Str]
     self.#path = path
     self.#offset = offset
     self.#members = members
+    self.#main = main
+    self.#module_path = module_path
     self.#archive = nil
     self.#lock = strand.Resource 1
     self.#modules = {}
@@ -189,9 +194,10 @@ class Bundle
   # The member stem holding a module, or `nil` when the bundle lacks it.
   def find_module self name @ Str -> (Str | nil)
     let relative = name.replace "." "/"
-    for stem = ["lib/$relative", "lib/$relative/mod"]
-      if (self.#members.contains("$stem.dol") || self.#members.contains("$stem.dolc"))
-        return stem
+    for dir = self.#module_path
+      for stem = ["$dir/$relative", "$dir/$relative/mod"]
+        if (self.#members.contains("$stem.dol") || self.#members.contains("$stem.dolc"))
+          return stem
     nil
 
   # Resolve an import inside the bundle first, then globally. Each module runs
@@ -228,24 +234,35 @@ class Bundle
     try
       zip.open (io.Window(file, (self.#offset..))) r do |archive|
         self.#archive = archive
-        self.#load_member main :SCRIPT:
+        self.#load_member $self.#main :SCRIPT:
     finally
       self.#archive = nil
       file.close()
 
 # Read the names of a bundle's program members, which run from the archive
-# later.
+# later, and where its manifest, if it has one, puts the entry and modules.
 def read_bundle path@fs.Path offset@Int -> Bundle
   let members @ Set[Str] = Set()
+  let main = "main"
+  let module_path = ["lib"]
   path.open do |file|
     zip.open (io.Window(file, (offset..))) r do |archive|
+      let manifest = false
       for entry = archive.entries
         let name = str $entry.name
-        if (entry.type == :FILE: && is_member(name))
+        if (entry.type == :FILE: && is_program(name))
           members.add $name
-  if !(members.contains("main.dol") || members.contains("main.dolc"))
-    throw std.RuntimeError "bundle has no main.dol: $path"
-  Bundle $path $offset $members
+        else if (entry.type == :FILE: && name == "manifest.json")
+          manifest = true
+      # Only a bundle with a manifest loads the module that reads it
+      if manifest
+        import _bundle
+        let manifest = _bundle.read_manifest $archive $path
+        main = manifest.main_stem
+        module_path = manifest.module_path
+  if !(members.contains("$main.dol") || members.contains("$main.dolc"))
+    throw std.RuntimeError "bundle has no $main.dol: $path"
+  Bundle $path $offset $members $main $module_path
 
 # Load the program at `path`, ready to run in the caller's context. The program
 # is read from the host and decoded now, so a missing file, compile error, or

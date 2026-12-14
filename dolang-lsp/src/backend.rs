@@ -36,7 +36,7 @@ use crate::{
     doc_index::{self, doc_markdown},
     lookup::{self, Module, Modules, Name, Target},
     settings::{CONFIG_FILE_NAME, Import, PROJECT_FILE_NAME},
-    signature,
+    signature, site,
     workspace::{Check, Key, Member, PIPES, Round, SCRIPTS, Typelibs, Workspace, Workspaces},
 };
 
@@ -549,10 +549,12 @@ struct Config {
     workspaces: Vec<PathBuf>,
     /// Whether the client lets the server register file watchers
     watch: bool,
+    /// Whether those watchers may be relative to a directory outside the
+    /// client's folders
+    watch_relative: bool,
 }
 
 /// The documents the client has open, and the workspaces they keep alive.
-#[derive(Default)]
 struct Documents {
     handles: HashMap<Uri, Handle>,
     workspaces: Workspaces,
@@ -607,6 +609,9 @@ pub(crate) struct Backend {
     /// Whether the client asks for inlay hints again when the server says
     /// they've changed, which a finished check does
     refresh_hints: Arc<AtomicBool>,
+    /// The site directory whose installed programs' exports files outside a
+    /// project see
+    site: Option<PathBuf>,
 }
 
 /// A revision of an open document to compile and project.
@@ -1358,6 +1363,11 @@ pub(crate) fn check_units(
             }
         }
     }
+    // The site checked each installed export's typelib when it read it
+    let installed: Vec<_> = check
+        .installed()
+        .filter_map(|bytes| typeck::Typelib::read(bytes).ok())
+        .collect();
     let mut builder = typeck::Check::new();
     builder.analysis(true).typelibs(true);
     builder
@@ -1384,6 +1394,11 @@ pub(crate) fn check_units(
         }
     }
     for typelib in check.typelibs() {
+        if let Err(err) = builder.typelib(typelib) {
+            log::error!("cannot check against {}: {err}", typelib.module());
+        }
+    }
+    for typelib in &installed {
         if let Err(err) = builder.typelib(typelib) {
             log::error!("cannot check against {}: {err}", typelib.module());
         }
@@ -1733,13 +1748,21 @@ impl<'a> DocumentIndex<'a> {
 
 impl Backend {
     pub(crate) fn new(client: Client) -> Self {
-        Self::with_check_delay(client, Some(CHECK_DELAY))
+        Self::with_check_delay(client, Some(CHECK_DELAY), site::default_dir())
     }
 
     /// A backend that type checks documents once their edits have settled for
-    /// `check_delay`, or never.
-    fn with_check_delay(client: Client, check_delay: Option<Duration>) -> Self {
-        let documents = Arc::<Mutex<Documents>>::default();
+    /// `check_delay`, or never, and resolves the exports of the programs
+    /// installed in the site directory `site`, if given.
+    fn with_check_delay(
+        client: Client,
+        check_delay: Option<Duration>,
+        site: Option<PathBuf>,
+    ) -> Self {
+        let documents = Arc::new(Mutex::new(Documents {
+            handles: HashMap::new(),
+            workspaces: Workspaces::new(site.clone()),
+        }));
         let (worker, requests) = mpsc::channel();
         let (events, applied) = unbounded_channel();
         let worker_state = Worker {
@@ -1770,6 +1793,7 @@ impl Backend {
             config: Default::default(),
             position_encoding: RwLock::new(PositionEncodingKind::UTF16),
             refresh_hints,
+            site,
         }
     }
 
@@ -2021,12 +2045,13 @@ impl LanguageServer for Backend {
             self.documents()
                 .workspaces
                 .set_folder(guard.workspaces.first().cloned());
-            guard.watch = params
-                .capabilities
-                .workspace
-                .as_ref()
-                .and_then(|workspace| workspace.did_change_watched_files.as_ref())
+            let watched = (params.capabilities.workspace.as_ref())
+                .and_then(|workspace| workspace.did_change_watched_files.as_ref());
+            guard.watch = watched
                 .and_then(|watched| watched.dynamic_registration)
+                .unwrap_or(false);
+            guard.watch_relative = watched
+                .and_then(|watched| watched.relative_pattern_support)
                 .unwrap_or(false);
             let refresh = (params.capabilities.workspace.as_ref())
                 .and_then(|workspace| workspace.inlay_hint.as_ref())
@@ -2106,17 +2131,32 @@ impl LanguageServer for Backend {
     }
 
     async fn initialized(&self, _: InitializedParams) {
-        if !self.config.lock().await.watch {
+        let config = self.config.lock().await;
+        if !config.watch {
             return;
         }
-        let watchers =
-            ["**/*.dol", "**/.dolang-lsp.toml", "**/doze.toml"].map(|pattern| FileSystemWatcher {
-                glob_pattern: GlobPattern::String(pattern.to_owned()),
+        let mut watchers: Vec<_> = ["**/*.dol", "**/.dolang-lsp.toml", "**/doze.toml"]
+            .map(|pattern| GlobPattern::String(pattern.to_owned()))
+            .into();
+        // A reinstall replaces a bundle in the site directory, whose exports
+        // a check reads again; without a watcher, the next check does
+        let site = (self.site.as_ref())
+            .filter(|_| config.watch_relative)
+            .and_then(|site| Uri::from_file_path(site.join("pkg")));
+        if let Some(base_uri) = site {
+            watchers.push(GlobPattern::Relative(RelativePattern {
+                base_uri: OneOf::Right(base_uri),
+                pattern: "*.dolz".to_owned(),
+            }));
+        }
+        drop(config);
+        let watchers = (watchers.into_iter())
+            .map(|glob_pattern| FileSystemWatcher {
+                glob_pattern,
                 kind: None,
-            });
-        let options = DidChangeWatchedFilesRegistrationOptions {
-            watchers: watchers.into(),
-        };
+            })
+            .collect();
+        let options = DidChangeWatchedFilesRegistrationOptions { watchers };
         let registration = Registration {
             id: "watched-files".to_owned(),
             method: "workspace/didChangeWatchedFiles".to_owned(),
@@ -2613,7 +2653,7 @@ mod tests {
     use tower_lsp_server::ls_types::{notification::Notification as _, request::Request as _};
 
     use super::*;
-    use crate::{module_path::tests::Directory, typelib_index};
+    use crate::{module_path::tests::Directory, site::tests::write_bundle, typelib_index};
 
     struct Harness {
         service: LspService<Backend>,
@@ -2635,7 +2675,14 @@ mod tests {
         }
 
         fn with_check_delay(delay: Option<Duration>) -> Self {
-            let (service, socket) = service(move |client| Backend::with_check_delay(client, delay));
+            Self::with_site(delay, None)
+        }
+
+        /// A server that resolves the exports of the programs installed in
+        /// the site directory `site`, if given.
+        fn with_site(delay: Option<Duration>, site: Option<PathBuf>) -> Self {
+            let (service, socket) =
+                service(move |client| Backend::with_check_delay(client, delay, site));
             Self {
                 service,
                 socket,
@@ -4597,15 +4644,17 @@ def uses b @ Box n @ Int
         if typelib_index::lookup("std").is_none() {
             return;
         }
-        // By convention, `lib/` is the module path
+        // By convention, `lib/` is the module path, followed by the
+        // checker-only `stub/`
         let tree = Directory::repo();
         tree.write("lib/a.dol", "pub def f x@Int\n  x\n");
+        tree.write("stub/s.dol", "pub def g x@Int -> Int\n  ...\n");
         let mut harness = Harness::checking(Duration::from_millis(10));
         harness.initialize(vec![PositionEncodingKind::UTF16]).await;
         let reported = checked(
             &mut harness,
             &tree.0.join("main.dol"),
-            "import a\na.f \"s\"\n",
+            "import a s\na.f \"s\"\ns.g 1\n",
         )
         .await;
         let [(range, _)] = &reported[..] else {
@@ -5362,6 +5411,8 @@ pub def area d @ a.D
         let script = tree.write("sub/main.dol", "echo hi\n");
         assert_eq!(harness.module_path(&script).await, (root.clone(), vec![]));
 
+        // Checker-only stubs are left off: the client runs scripts with it
+        tree.dir("stub");
         let lib = tree.dir("lib");
         assert_eq!(
             harness.module_path(&script).await,
@@ -5399,17 +5450,17 @@ pub def area d @ a.D
         );
     }
 
-    #[tokio::test(flavor = "current_thread")]
-    async fn file_watchers_register_when_the_client_allows() {
-        let mut harness = Harness::new();
+    /// The patterns of the file watchers a server registers when the client
+    /// watches files as `watched` allows.
+    async fn registered(
+        mut harness: Harness,
+        watched: DidChangeWatchedFilesClientCapabilities,
+    ) -> Vec<GlobPattern> {
         harness
             .send_request::<request::Initialize>(InitializeParams {
                 capabilities: ClientCapabilities {
                     workspace: Some(WorkspaceClientCapabilities {
-                        did_change_watched_files: Some(DidChangeWatchedFilesClientCapabilities {
-                            dynamic_registration: Some(true),
-                            ..Default::default()
-                        }),
+                        did_change_watched_files: Some(watched),
                         ..Default::default()
                     }),
                     ..Default::default()
@@ -5439,25 +5490,103 @@ pub def area d @ a.D
             );
             let options: DidChangeWatchedFilesRegistrationOptions =
                 serde_json::from_value(registration.register_options.clone().unwrap()).unwrap();
-            let patterns: Vec<_> = options
-                .watchers
-                .iter()
-                .map(|watcher| watcher.glob_pattern.clone())
-                .collect();
-            assert_eq!(
-                patterns,
-                ["**/*.dol", "**/.dolang-lsp.toml", "**/doze.toml"]
-                    .map(|pattern| GlobPattern::String(pattern.into()))
-            );
             let id = request.id().cloned().unwrap();
             harness
                 .socket
                 .send(Response::from_ok(id, Value::Null))
                 .await
                 .unwrap();
+            options
+                .watchers
+                .into_iter()
+                .map(|watcher| watcher.glob_pattern)
+                .collect()
         };
-        let (response, ()) = tokio::join!(initialized, client);
+        let (response, patterns) = tokio::join!(initialized, client);
         assert!(response.unwrap().is_none());
+        patterns
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn file_watchers_register_when_the_client_allows() {
+        let watched = DidChangeWatchedFilesClientCapabilities {
+            dynamic_registration: Some(true),
+            ..Default::default()
+        };
+        let sources = ["**/*.dol", "**/.dolang-lsp.toml", "**/doze.toml"]
+            .map(|pattern| GlobPattern::String(pattern.into()));
+        assert_eq!(registered(Harness::new(), watched).await, sources);
+
+        // With relative patterns, the site directory's bundles too
+        let site = Directory::new();
+        let relative = DidChangeWatchedFilesClientCapabilities {
+            relative_pattern_support: Some(true),
+            ..watched
+        };
+        let harness = Harness::with_site(None, Some(site.0.clone()));
+        let patterns = registered(harness, relative).await;
+        let base_uri = Uri::from_file_path(site.0.join("pkg")).unwrap();
+        let bundles = GlobPattern::Relative(RelativePattern {
+            base_uri: OneOf::Right(base_uri),
+            pattern: "*.dolz".to_owned(),
+        });
+        assert_eq!(patterns, [&sources[..], &[bundles]].concat());
+        // Not without them
+        let harness = Harness::with_site(None, Some(site.0.clone()));
+        assert_eq!(registered(harness, watched).await, sources);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn files_outside_projects_see_installed_exports() {
+        // The exports import `std`, which only `dodo lsp-test` bundles
+        if typelib_index::lookup("std").is_none() {
+            return;
+        }
+        let site = Directory::new();
+        let bundle = site.0.join("pkg/host.dolz");
+        let install = |source: &[u8]| {
+            write_bundle(
+                &bundle,
+                r#"{"format": 1, "exports": ["host"]}"#,
+                &[("main.dol", b""), ("lib/host.dol", source)],
+            )
+        };
+        install(b"pub def f x@Int\n  x\n");
+        let tree = Directory::repo();
+        let project = Directory::new();
+        project.write(PROJECT_FILE_NAME, "");
+        let mut harness = Harness::with_site(Some(Duration::from_millis(10)), Some(site.0.clone()));
+        harness.initialize(vec![PositionEncodingKind::UTF16]).await;
+        let text = "import host\nhost.f \"s\"\n";
+        let main = Uri::from_file_path(tree.0.join("main.dol")).unwrap();
+        harness.open(main.clone(), text, 1).await;
+        let checked = harness.next_publish_for(&main).await;
+        let [diagnostic] = &checked.diagnostics[..] else {
+            panic!("expected one diagnostic: {:#?}", checked.diagnostics);
+        };
+        assert!(!diagnostic.message.contains("not found"), "{diagnostic:#?}");
+
+        // A reinstall changes what files are checked against
+        install(b"pub def f x@Str\n  x # changed\n");
+        harness.watched(&[(&bundle, FileChangeType::CHANGED)]).await;
+        let checked = harness.next_publish_for(&main).await;
+        assert_eq!(checked.diagnostics, []);
+
+        // A module on the module path comes first
+        let lib = tree.write("lib/host.dol", "pub def f x@Int\n  x\n");
+        harness.watched(&[(&lib, FileChangeType::CREATED)]).await;
+        let checked = harness.next_publish_for(&main).await;
+        assert_eq!(checked.diagnostics.len(), 1, "{:#?}", checked.diagnostics);
+
+        // Inside a project, installed exports aren't in scope
+        let app = Uri::from_file_path(project.0.join("main.dol")).unwrap();
+        harness.open(app.clone(), text, 1).await;
+        let checked = harness.next_publish_for(&app).await;
+        let messages: Vec<_> = (checked.diagnostics.iter())
+            .map(|diagnostic| &diagnostic.message[..])
+            .collect();
+        assert_eq!(messages, ["module `host` not found"]);
+        harness.quiet().await;
     }
 
     #[tokio::test(flavor = "current_thread")]

@@ -167,6 +167,9 @@ def replaceable path @ Path -> Bool
 class Compiler
   field check @ Bool = false
   field fail @ compile.Severity = :ERROR:
+  field typelibs @ Bool = false
+  # The check's result, once the sources are checked.
+  field checked @ (compile.Checked | nil) = nil
   # Each source's unit, by path.
   field units @ Dict[Path, compile.Unit] = {}
   # Each source's text, by path.
@@ -178,9 +181,12 @@ class Compiler
     :check @ Bool = false
     # The least severe diagnostic that fails.
     :fail @ compile.Severity = :ERROR:
+    # Whether the check keeps what modules' typelibs are written from.
+    :typelibs @ Bool = false
   do
     self.#check = check
     self.#fail = fail
+    self.#typelibs = typelibs
 
   # Adds the module `name`, whose source is at `path`.
   pub def add_module self name@Str path@Path
@@ -197,6 +203,17 @@ class Compiler
   # The text of the source at `path`.
   pub def source self path @ Path -> Str
     self.#sources[path]
+
+  # The modules the source at `path` imports. Its types must be checked.
+  pub def imports self path @ Path -> Seq[Str]
+    self.#units[path].imports
+
+  # The typelib of the module whose source is at `path`, once a check that keeps
+  # typelibs has passed, and before the module is emitted.
+  pub def typelib self path @ Path -> Bin
+    let compile.Checked(checked) = self.#checked
+    else throw std.RuntimeError "the sources weren't checked"
+    checked.typelib $self.#units[path]
 
   # Checks for diagnostics on added sources, including type checking if requested
   pub def check self -> Report
@@ -215,11 +232,13 @@ class Compiler
       return Report $diagnostics $reporters $units $count $self.#check :fail
     # With no errors, the check accepts every unit, so unit indices follow the
     # order they are added in
-    let checker = compile.Check()
+    let checker = compile.Check typelibs: $self.#typelibs
     for unit = self.#units.values()
       checker.add $unit
     add_bundled $checker $units
-    for diag = checker.run().diagnostics
+    let checked = checker.run()
+    self.#checked = checked
+    for diag = checked.diagnostics
       let Int(unit) = diag.span.unit
       else throw std.RuntimeError "checker diagnostic without a unit: $(diag.message)"
       diagnostics.push $diag
@@ -254,9 +273,10 @@ def add_bundled checker@compile.Check paths@Array[Str]
       paths.push $typelib.path
 
 # A project: a directory laid out by convention. Its modules are the `.dol`
-# files under `lib/`, its program is `main.dol`, and its tests are the `.dol`
+# files under `lib/`, its stub modules, which are checked but never loaded, are
+# those under `stub/`, its program is `main.dol`, and its tests are the `.dol`
 # files under `test/`. Its build output goes under `build/`. An optional
-# `doze.toml` gives its metadata.
+# `doze.toml` gives its metadata and the modules it exports.
 class Project
   field root @ Path
   # The project's name: `doze.toml`'s, else its directory's.
@@ -265,10 +285,14 @@ class Project
   field authors @ Array[Str] = []
   field license @ (Str | nil) = nil
   field description @ (Str | nil) = nil
+  # The names of the modules the program exports to the plugins it loads.
+  field exports @ Array[Str] = []
   # The program's source, if the project has one.
   field main @ (Path | nil) = nil
   # Each module's source, by module name.
   field modules @ Dict[Str, Path] = {}
+  # Each stub module's source, by module name.
+  field stubs @ Dict[Str, Path] = {}
   # The tests' sources.
   field tests @ Array[Path] = []
 
@@ -280,14 +304,21 @@ class Project
     self.#name = (root.canonical().name || "project")
     self.#configure()
     self.#discover()
+    self.#check_exports()
 
-  # Checks the types of the project's sources, its tests included.
+  # Checks the types of the project's sources, its tests included. Once they
+  # pass, rejects an export that imports a module the project doesn't export.
   pub def check self :fail @ compile.Severity = :ERROR: -> Report
-    let compiler = self.#compile check: true :fail tests: true
-    compiler.check()
+    let compiler = self.#compile check: true :fail tests: true typelibs: false
+    let report = compiler.check()
+    if report.passed
+      self.#check_export_imports $compiler
+    report
 
   # Packs the program and every module into a bundle, after checking them
-  # unless `check` is false. Nothing is written unless the report passes.
+  # unless `check` is false. A checked bundle holds each export's typelib, and
+  # an export can't import a module the project doesn't export. Nothing is
+  # written unless the report passes.
   pub def bundle
     self
     # File to write; by default, `build/<name>.dolz` in the project, named after
@@ -314,6 +345,7 @@ class Project
   # the bundle as `pkg/<name>.dolz` in its site directory, and on Unix a shim
   # `bin/<name>` that runs the bundle with `dolang` from `PATH`. Links at either
   # path are replaced themselves. Nothing is written unless the report passes.
+  # A program can't export a module that another installed program exports.
   # A program can't take the name of an entrypoint bundled with `dolang`, which
   # `dolang -m` would run instead.
   pub def install
@@ -344,6 +376,7 @@ class Project
       if (!force && !replaceable(shim))
         throw ProjectError "$shim exists and wasn't installed by doze; pass --force to replace it"
     let bundle = (site / "pkg/$name.dolz")
+    self.#check_clashes $bundle
     let report = self.#pack :check :fail shebang: nil resolve: :LINK: do
       let Path(dir) = bundle.parent
       else throw std.RuntimeError "no parent: $bundle"
@@ -363,6 +396,26 @@ class Project
       echo "installed $bundle; run it with `dolang $bundle`"
     report
 
+  # Rejects an export that a program installed beside `bundle` exports too,
+  # unless that program is the one `bundle` replaces.
+  def check_clashes self bundle @ Path
+    let Path(dir) = bundle.parent
+    else throw std.RuntimeError "no parent: $bundle"
+    if (self.#exports.len == 0 || !dir.exists())
+      return
+    for other = dir.glob "*.dolz"
+      if (other.name == bundle.name)
+        continue
+      let manifest = try
+        _bundle.read_file $other
+      catch std.ValueError: e
+        throw ProjectError "can't read installed bundle $other: $e"
+      let _bundle.Manifest(manifest) = manifest
+      else continue
+      for export = self.#exports
+        if manifest.exports.contains(export)
+          throw ProjectError "$(self.#name) exports $export, which $(other.stem) already exports"
+
   # Checks the program and every module unless `check` is false, then packs
   # them into a bundle at the path `dest` gives. `dest` is called only once the
   # report passes.
@@ -376,15 +429,34 @@ class Project
   do -> Report
     let Path(main) = self.#main
     else throw ProjectError "no main.dol in $(self.#root)"
-    let compiler = self.#compile :check :fail tests: false
+    let compiler = self.#compile :check :fail tests: false typelibs: $check
     let report = compiler.check()
     if !report.passed
       return report
+    # Unchecked sources have no typelibs, which are a cache
+    let typelibs @ Dict[Str, Bin] = {}
+    if check
+      self.#check_export_imports $compiler
+      for export = self.#exports
+        typelibs[export] = try
+          compiler.typelib $self.#source(export)
+        catch std.CompileError: e
+          throw ProjectError "can't write the typelib of $export: $e"
     let program = (source: compiler.source(main), bytecode: compiler.unit(main).emit())
     let modules @ Dict[Str, _bundle.Program] = $
       for name path = self.#modules
         $name: (source: compiler.source(path), bytecode: compiler.unit(path).emit())
-    _bundle.write $dest() $program $modules :shebang :resolve
+    let stubs @ Dict[Str, Str] = $
+      for name path = self.#stubs
+        $name: $compiler.source(path)
+    let manifest = _bundle.Manifest
+      name: $self.#name
+      version: $self.#version
+      description: $self.#description
+      authors: $self.#authors
+      license: $self.#license
+      exports: $self.#exports
+    _bundle.write $dest() $program $modules :shebang :resolve :manifest :stubs :typelibs
     report
 
   # Runs `main.dol` with `lib/` on the module path, passing `program` to it.
@@ -430,6 +502,7 @@ class Project
       "authors": authors = nil
       "license": license = nil
       "description": description = nil
+      "exports": exports = nil
       **rest
     unknown $file "project." $rest
     if let Str(name) = config_str(file, "project.name", name)
@@ -446,19 +519,55 @@ class Project
         let Str(author) = item
         else throw ProjectError "$file: `project.authors` must be an array of strings"
         self.#authors.push $author
+    if (exports != nil)
+      let Array(items) = exports
+      else throw ProjectError "$file: `project.exports` must be an array of strings"
+      for item = items
+        let Str(export) = item
+        else throw ProjectError "$file: `project.exports` must be an array of strings"
+        self.#exports.push $export
 
-  # Finds the program and the modules.
+  # Rejects an export that names no module of the project, or names one twice.
+  def check_exports self
+    let file = (self.#root / CONFIG_FILE)
+    let seen @ Set[Str] = Set()
+    for export = self.#exports
+      if !(self.#modules.contains(export) || self.#stubs.contains(export))
+        throw ProjectError "$file: `project.exports` names no module: $export"
+      if seen.contains(export)
+        throw ProjectError "$file: `project.exports` names $export twice"
+      seen.add $export
+
+  # Rejects an export that imports a module of the project that isn't
+  # exported. The sources' types must be checked.
+  def check_export_imports self compiler @ Compiler
+    let exports = self.#exports
+    for export = exports
+      for module = compiler.imports(self.#source(export))
+        if ((self.#modules.contains(module) || self.#stubs.contains(module)) && !exports.contains(module))
+          throw ProjectError "export $export imports $module, which the project doesn't export"
+
+  # The source of the module or stub module `name`.
+  def source self name @ Str -> Path
+    if let Path(path) = self.#modules.get(name)
+      path
+    else
+      self.#stubs[name]
+
+  # Finds the program, the modules and the stub modules.
   def discover self
     let main = (self.#root / "main.dol")
     if main.exists()
       self.#main = main
-    let lib = self.#lib_dir()
-    if lib.exists()
-      for file = lib.glob "**/*.dol"
-        let name = self.#module_name $file
-        if let Path(other) = self.#modules.get(name)
+    for dir sources = [(self.#lib_dir(), self.#modules), ((self.#root / "stub"), self.#stubs)]
+      if !dir.exists()
+        continue
+      for file = dir.glob "**/*.dol"
+        let name = module_name $dir $file
+        let other = (self.#modules.get(name) || self.#stubs.get(name))
+        if let Path(other) = other
           throw ProjectError "module $name given by both $other and $file"
-        self.#modules[name] = file
+        sources[name] = file
     let tests = self.#test_dir()
     if tests.exists()
       for file = tests.glob "**/*.dol"
@@ -472,30 +581,33 @@ class Project
   def test_dir self -> Path
     (self.#root / "test")
 
-  # The name of the module whose source is `file`: `lib/a/b.dol` or
-  # `lib/a/b/mod.dol` is `a.b`.
-  def module_name self file @ Path -> Str
-    let named = if (file.name == "mod.dol")
-      (file.parent !@ Path)
-    else
-      file.without_ext()
-    let parts = [...named.relative(self.#lib_dir()).components]
-    if (parts.len == 0 || parts.any(do |part| IDENTIFIER.match(part) == nil))
-      throw ProjectError "invalid module path: $file"
-    ".".join $parts
 
   # The project's sources, compiled together, with its tests if `tests` is true.
-  def compile self :check@Bool :fail@compile.Severity :tests@Bool -> Compiler
-    let compiler = Compiler :check :fail
+  def compile self :check@Bool :fail@compile.Severity :tests@Bool :typelibs@Bool -> Compiler
+    let compiler = Compiler :check :fail :typelibs
     let main = self.#main
     if let Path(main) = main
       compiler.add_script $main
     for name path = self.#modules
       compiler.add_module $name $path
+    for name path = self.#stubs
+      compiler.add_module $name $path
     if tests
       for path = self.#tests
         compiler.add_script $path
     compiler
+
+# The name of the module whose source is `file` under `dir`: `lib/a/b.dol` or
+# `lib/a/b/mod.dol` is `a.b`.
+def module_name dir@Path file@Path -> Str
+  let named = if (file.name == "mod.dol")
+    (file.parent !@ Path)
+  else
+    file.without_ext()
+  let parts = [...named.relative(dir).components]
+  if (parts.len == 0 || parts.any(do |part| IDENTIFIER.match(part) == nil))
+    throw ProjectError "invalid module path: $file"
+  ".".join $parts
 
 # A string read from `key` in the configuration `file`, or nil if absent.
 def config_str file@Path key@Str value@(toml.DecodeValue | nil) -> (Str | nil)
@@ -558,8 +670,9 @@ args.with
     default: nil
     help: The project directory; by default, the current directory
   - cmd: check
-    help: Check the types of the project's modules under `lib/`, its `main.dol`,
-      and its tests under `test/`.
+    help: Check the types of the project's modules under `lib/` and `stub/`, its
+      `main.dol`, and its tests under `test/`, and that its exports import only
+      each other and bundled modules.
     diagnose:
       kind: :OPT:
       parse: $parse_level
@@ -602,7 +715,7 @@ args.with
       with_project $p.parent.project nil :WARNING: :ERROR: do |it| it.test $harness
   - cmd: bundle
     help: Check the project, then pack `main.dol` and every module under `lib/`
-      into a bundle.
+      and `stub/` into a bundle, with its exports' typelibs.
     diagnose:
       kind: :OPT:
       parse: $parse_level
@@ -617,7 +730,8 @@ args.with
       help: Fail on a diagnostic at or above LEVEL
     no_check:
       kind: :FLAG:
-      help: Only compile the sources, without checking their types
+      help: Only compile the sources, without checking their types or writing
+        typelibs
     json:
       kind: :OPT:
       default: nil
@@ -645,7 +759,8 @@ args.with
         it.bundle(output: out, check: !no_check, :fail, :shebang)
   - cmd: install
     help: Check and bundle the project as `bundle` does, then install the bundle
-      in an install root, with a shim `bin/<name>` on Unix that runs it.
+      in an install root, with a shim `bin/<name>` on Unix that runs it. Refuses
+      a module that another installed program exports already.
     diagnose:
       kind: :OPT:
       parse: $parse_level
@@ -660,7 +775,8 @@ args.with
       help: Fail on a diagnostic at or above LEVEL
     no_check:
       kind: :FLAG:
-      help: Only compile the sources, without checking their types
+      help: Only compile the sources, without checking their types or writing
+        typelibs
     json:
       kind: :OPT:
       default: nil

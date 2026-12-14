@@ -28,6 +28,9 @@
 //! in the detached workspace, whose module path is the bundled modules alone.
 //! It is no module, so nothing else imports it.
 //!
+//! A workspace whose root has no `doze.toml` sees the exports of installed
+//! programs, after its module path and the bundled typelibs.
+//!
 //! The workspace's lock guards only reading and changing its table: files are
 //! read, and members compiled and checked, outside it.
 
@@ -45,6 +48,7 @@ use crate::{
     backend::{Checked, compile_document},
     module_path::{ModulePath, Stamp},
     settings::{self, CONFIG_FILE_NAME, Import, PROJECT_FILE_NAME},
+    site::Site,
     typelib_index,
 };
 
@@ -62,13 +66,20 @@ pub(crate) const PIPES: [(&str, &str); 2] = [("proc", "PipeSender"), ("proc", "P
 pub(crate) const SCRIPTS: [(&str, &str); 2] = [("shell", "Input"), ("shell", "Output")];
 
 /// The live workspaces, by root, and the detached workspace.
-#[derive(Default)]
 pub(crate) struct Workspaces {
     table: HashMap<PathBuf, Weak<Workspace>>,
     detached: Weak<Workspace>,
     /// The client's first folder, where buffers with no file resolve imports
     folder: Option<PathBuf>,
     bundled: Arc<Bundled>,
+    site: Arc<Site>,
+}
+
+impl Default for Workspaces {
+    /// Workspaces that see no installed programs.
+    fn default() -> Self {
+        Self::new(None)
+    }
 }
 
 /// What a workspace's table knows a document by.
@@ -100,6 +111,19 @@ impl Key {
 }
 
 impl Workspaces {
+    /// Workspaces that see the exports of the programs installed in the site
+    /// directory `site`, if given, from files outside a project.
+    pub(crate) fn new(site: Option<PathBuf>) -> Self {
+        let bundled = Arc::<Bundled>::default();
+        Self {
+            table: HashMap::new(),
+            detached: Weak::new(),
+            folder: None,
+            site: Arc::new(Site::new(site, bundled.clone())),
+            bundled,
+        }
+    }
+
     /// Sets the client's first folder, for buffers opened from now on.
     pub(crate) fn set_folder(&mut self, folder: Option<PathBuf>) {
         self.folder = folder;
@@ -151,12 +175,15 @@ impl Workspaces {
             }
             None => (Arc::default(), None),
         };
+        // Inside a project, only what `doze.toml` lists is in scope
+        let site = (!root.join(PROJECT_FILE_NAME).is_file()).then(|| self.site.clone());
         let workspace = Arc::new(Workspace {
             root: root.clone(),
             prelude,
             modules,
             preludes: Mutex::default(),
             bundled: self.bundled.clone(),
+            site,
             members: Mutex::default(),
             index: Mutex::default(),
         });
@@ -178,6 +205,7 @@ impl Workspaces {
             modules: None,
             preludes: Mutex::default(),
             bundled: self.bundled.clone(),
+            site: Some(self.site.clone()),
             members: Mutex::default(),
             index: Mutex::default(),
         });
@@ -239,6 +267,9 @@ pub(crate) struct Workspace {
     /// The prelude of each directory below the root looked at so far
     preludes: Mutex<HashMap<PathBuf, Arc<[Import]>>>,
     bundled: Arc<Bundled>,
+    /// The installed programs, whose exports it sees unless it is a
+    /// project's
+    site: Option<Arc<Site>>,
     /// The current revision of each member
     members: Mutex<HashMap<Key, Arc<Member>>>,
     index: Mutex<Index>,
@@ -311,8 +342,8 @@ pub(crate) type Typelibs = Vec<Option<Box<[u8]>>>;
 /// A workspace module's typelib, as a check of it wrote it, and the modules a
 /// check of it needs.
 pub(crate) struct Written {
-    bytes: Box<[u8]>,
-    depends: Vec<String>,
+    pub(crate) bytes: Box<[u8]>,
+    pub(crate) depends: Vec<String>,
 }
 
 /// What a module name looks up to in a workspace.
@@ -320,6 +351,8 @@ pub(crate) struct Written {
 enum Resolution {
     Member(Weak<Member>),
     Bundled,
+    /// An installed program's export, which a reinstall replaces
+    Installed(Weak<Written>),
     Missing,
 }
 
@@ -327,6 +360,7 @@ impl Resolution {
     fn same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Member(a), Self::Member(b)) => Weak::ptr_eq(a, b),
+            (Self::Installed(a), Self::Installed(b)) => Weak::ptr_eq(a, b),
             (Self::Bundled, Self::Bundled) | (Self::Missing, Self::Missing) => true,
             _ => false,
         }
@@ -340,13 +374,14 @@ enum Found {
     /// A member, checked against a typelib of it
     Typelib(Arc<Member>, Arc<Written>),
     Bundled(Arc<Library>),
+    Installed(Arc<Written>),
     Missing,
 }
 
 /// A bundled module's typelib, and the modules a check of it needs.
 pub(crate) struct Library {
-    typelib: typeck::Typelib<'static>,
-    depends: Vec<String>,
+    pub(crate) typelib: typeck::Typelib<'static>,
+    pub(crate) depends: Vec<String>,
 }
 
 /// What a check of a workspace is to do.
@@ -364,6 +399,8 @@ pub(crate) struct Check {
     /// The members checked against their typelibs
     written: Vec<Interface>,
     typelibs: Vec<Arc<Library>>,
+    /// The installed exports checked against
+    installed: Vec<Arc<Written>>,
     /// The members the check is of, as indexes into `members`, and the
     /// closures it is checked against
     targets: Vec<(usize, Deps)>,
@@ -385,6 +422,11 @@ impl Check {
     /// The bundled typelibs checked against, sorted by module.
     pub(crate) fn typelibs(&self) -> impl Iterator<Item = &typeck::Typelib<'static>> {
         self.typelibs.iter().map(|library| &library.typelib)
+    }
+
+    /// The typelibs of the installed exports checked against.
+    pub(crate) fn installed(&self) -> impl Iterator<Item = &[u8]> {
+        self.installed.iter().map(|written| &*written.bytes)
     }
 }
 
@@ -527,11 +569,13 @@ impl Workspace {
         &self.root
     }
 
-    /// The directories of the module path that exist now, in order.
+    /// The directories of the module path that exist now, in order, leaving
+    /// out checker-only stub directories: those a program searches when it
+    /// runs.
     pub(crate) fn module_dirs(&self) -> Vec<PathBuf> {
         self.modules().map_or_else(Vec::new, |modules| {
             modules
-                .roots()
+                .run_roots()
                 .iter()
                 .filter(|root| root.is_dir())
                 .cloned()
@@ -795,6 +839,11 @@ impl Workspace {
     /// A module the client has open is its buffer, not its file, so a change
     /// to its file changes nothing.
     fn disk(&self, snapshot: &[Arc<Member>]) -> bool {
+        // A changed export invalidates the checks against it, with nothing
+        // in the table to change
+        if let Some(site) = &self.site {
+            site.refresh();
+        }
         let Some(modules) = self.modules() else {
             return false;
         };
@@ -860,13 +909,21 @@ impl Workspace {
     }
 
     /// What a module name looks up to in `index`: a member, else its bundled
-    /// typelib if the module path allows.
+    /// typelib if the module path allows, else an installed export.
     fn resolve(&self, index: &HashMap<&str, &Arc<Member>>, name: &str) -> Resolution {
         match index.get(name) {
             Some(member) => Resolution::Member(Arc::downgrade(member)),
             None if self.typelib(name).is_some() => Resolution::Bundled,
-            None => Resolution::Missing,
+            None => match self.installed(name) {
+                Some(written) => Resolution::Installed(Arc::downgrade(&written)),
+                None => Resolution::Missing,
+            },
         }
+    }
+
+    /// An installed program's export, if the workspace sees them.
+    fn installed(&self, name: &str) -> Option<Arc<Written>> {
+        self.site.as_ref()?.get(name)
     }
 
     /// A module's bundled typelib, if the module path allows.
@@ -925,6 +982,7 @@ impl Workspace {
         let count = roots.len();
         let mut members = roots;
         let mut typelibs = Vec::new();
+        let mut installed = Vec::new();
         while let Some(name) = queue.pop() {
             if found.contains_key(&name) {
                 continue;
@@ -954,6 +1012,10 @@ impl Workspace {
                     queue.extend(library.depends.iter().cloned());
                     typelibs.push(library.clone());
                 }
+                Found::Installed(written) => {
+                    queue.extend(written.depends.iter().cloned());
+                    installed.push(written.clone());
+                }
                 Found::Missing => {}
             }
             found.insert(name, next);
@@ -970,6 +1032,7 @@ impl Workspace {
             members,
             written,
             typelibs,
+            installed,
             targets,
         }
     }
@@ -1010,9 +1073,10 @@ impl Workspace {
                 Found::Missing
             }
             Some(member) => Found::Member(member),
-            None => match self.typelib(name) {
-                Some(typelib) => Found::Bundled(typelib),
-                None => Found::Missing,
+            None => match (self.typelib(name), self.installed(name)) {
+                (Some(typelib), _) => Found::Bundled(typelib),
+                (None, Some(written)) => Found::Installed(written),
+                (None, None) => Found::Missing,
             },
         }
     }
@@ -1222,6 +1286,10 @@ fn closure(found: &HashMap<String, Found>, member: &Member) -> Deps {
                 queue.extend(library.depends.iter().map(String::as_str));
                 Resolution::Bundled
             }
+            Found::Installed(written) => {
+                queue.extend(written.depends.iter().map(String::as_str));
+                Resolution::Installed(Arc::downgrade(written))
+            }
             Found::Missing => Resolution::Missing,
         };
         deps.push((name.to_owned(), resolution));
@@ -1236,11 +1304,11 @@ fn owned(names: Vec<&str>) -> Vec<String> {
 /// The bundled typelibs, decoded as checks first need them, for every
 /// workspace.
 #[derive(Default)]
-struct Bundled(Mutex<HashMap<String, Option<Arc<Library>>>>);
+pub(crate) struct Bundled(Mutex<HashMap<String, Option<Arc<Library>>>>);
 
 impl Bundled {
     /// A bundled module's typelib, decoded the first time a check needs it.
-    fn get(&self, name: &str) -> Option<Arc<Library>> {
+    pub(crate) fn get(&self, name: &str) -> Option<Arc<Library>> {
         let mut typelibs = self.0.lock().expect("bundled lock poisoned");
         typelibs
             .entry(name.to_owned())

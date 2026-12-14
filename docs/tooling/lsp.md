@@ -57,14 +57,31 @@ The [VS Code extension](./vscode.md) starts `dolang-lsp` automatically.
 The server finds each file's [project](./index.md#finding-the-root) by
 convention. With no [configuration](./lsp-config.md), a project has:
 
-- `lib/` under the root as its module path, followed by the bundled modules;
+- `lib/` and then `stub/` under the root as its module path, followed by the
+  bundled modules;
 - the default prelude.
 
-A file under `lib/` is checked as its [module](./index.md#layout); other files
-are scripts.
+A file under `lib/` or `stub/` is checked as its [module](./index.md#layout);
+other files are scripts.
 
 The VS Code extension runs scripts and starts the interactive shell with the
-same module path, passing each directory to `dolang` as `--module-path`. Other
+same module path, less `stub/`, whose [stub modules](./index.md#layout) are
+never loaded, passing each directory to `dolang` as `--module-path`. Other
 editors can ask for it with the `dolang/modulePath` request. Its parameter is
 `{uri}`, a file or a directory. Its result has the project's `root` and its
 `modulePath`, the module path's directories that exist, in search order.
+
+## Installed Programs
+
+A file outside a project with a `doze.toml` can import the
+[exports](./index.md#exports) of the programs installed into the default
+install root, such as a plugin under `~/.config` that its host program loads.
+A file whose root has only a `.git`, or none, sees them. Inside a project with
+a `doze.toml`, they aren't in scope.
+
+An import looks on the module path first, then among the bundled modules, then
+among the installed exports. The server reads each export's typelib from the
+installed bundle, or checks its source when the bundle has no typelib that
+this version reads. A reinstall takes effect at the next check. Programs
+installed with `doze install --prefix` aren't seen. An installed export has no
+source to go to, as with the bundled modules.

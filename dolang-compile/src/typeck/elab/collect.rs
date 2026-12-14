@@ -125,18 +125,8 @@ pub(crate) fn collect<'u>(unit: &'u Unit<'u>) -> Shard<'u> {
     // only when the unit uses it, and is reported at the start of the unit. A type
     // name using it already put it there.
     for import in unit.prelude.iter() {
-        let (module, used) = match import {
-            PreludeImport::Items { module, items } => (
-                module,
-                items
-                    .iter()
-                    .any(|item| (!item.type_only && !item.unused) || item.type_used),
-            ),
-            PreludeImport::ModuleAsIs { module, unused, .. }
-            | PreludeImport::ModuleRenamed { module, unused, .. } => (module, !unused),
-        };
-        if used {
-            walk.module(module, None);
+        if import.used(&root.body.vars) {
+            walk.module(import.module(), None);
         }
     }
     let Walk {

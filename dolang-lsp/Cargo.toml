@@ -16,6 +16,13 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(asan)"] }
 debug = ["dolang-compile/debug"]
 
 
+[dependencies.async_zip]
+package = "astral_async_zip"
+version = "0.0.21"
+default-features = false
+features = ["deflate", "zstd"]
+
+
 [dependencies.backtrace]
 version = "0.3"
 

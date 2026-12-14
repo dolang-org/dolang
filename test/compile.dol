@@ -1543,6 +1543,27 @@ def check_names_missing_modules()
   assert_eq [...check.missing()] ["a", "std"]
 
 #[test]
+def units_list_their_imports()
+  let source = |
+    import a.b c: d
+    @import g
+    def h()
+      import i
+      i.j
+    let k @ T = (v + 1)
+  let prelude = {"unused": true, typed: {T: "T"}, valued: {v: "v"}}
+  let unit = compile.compile "user.dol" $source :prelude typecheck: true
+  assert_eq [...unit.imports] ["a.b", "c", "g", "i", "typed", "valued"]
+  let documented = compile.compile "user.dol" $source :prelude document: true
+  assert_eq [...documented.imports] [...unit.imports]
+  let plain = compile.compile "plain.dol" $source :prelude
+  assert_throws $std.ValueError do plain.imports
+  let broken = compile.compile "broken.dol" "import a\nlet = \n" typecheck: true
+  assert_throws $std.ValueError do broken.imports
+  unit.emit()
+  assert_throws $std.StateError do unit.imports
+
+#[test]
 def check_add_refuses_units_it_cannot_check()
   let check = compile.Check()
   let a = compile.compile "a.dol" "" module: a typecheck: true

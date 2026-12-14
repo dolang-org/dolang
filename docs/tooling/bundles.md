@@ -7,10 +7,17 @@ optionally preceded by a `#!` line, which `dolang` runs as it runs a script.
 
 The archive holds:
 
-- `main.dol` -- the program
-- `lib/` -- modules; `foo.bar` is `lib/foo/bar.dol` or `lib/foo/bar/mod.dol`
+- `manifest.json` -- the [manifest](#manifest), which a bundle may lack
+- `main.dol` -- the program, unless the manifest names another
+- `lib/` -- modules, unless the manifest names other directories; `foo.bar` is
+  `lib/foo/bar.dol` or `lib/foo/bar/mod.dol`
+- `stub/` -- [stub modules](./index.md#layout), named the same way, unless the
+  manifest names other directories; they are for checking and are never loaded
 - `.dolc` files -- precompiled bytecode, used in place of a `.dol` source of
   the same name
+- `.dolt` files -- typelibs of exported modules, beside their sources; they are
+  a cache for checking against the exports, which the sources can always
+  replace
 
 Other members are ignored. Imports resolve inside the bundle first, then through
 the [module search paths](../shell/modules.md#module-search-paths). Each module
@@ -20,6 +27,31 @@ bytecode for a module in module mode under the module's name, as
 recompiled from its source when the bundle has one. Sources in a bundle compile
 with no prelude, whatever the prelude options, `--diagnose`, and `--fail` say,
 so a bundle runs the same however it is invoked.
+
+### Manifest
+
+`manifest.json` describes the bundle as a JSON object:
+
+| Key           | Value                                                                |
+| ------------- | -------------------------------------------------------------------- |
+| `format`      | The manifest's format version, an integer; currently `1`             |
+| `main`        | The program's source, relative to the archive; by default `main.dol` |
+| `module_path` | Directories modules are found in, in order; by default `["lib"]`     |
+| `stub_path`   | Directories stub modules are found in; by default `["stub"]`         |
+| `name`        | The program's name                                                   |
+| `version`     | The program's version                                                |
+| `description` | A description of the program                                         |
+| `authors`     | An array of the program's authors                                    |
+| `license`     | The program's license                                                |
+| `exports`     | An array of the names of the modules the program exports             |
+
+Bundles built with `dolang` record `format`, `main`, `module_path` and
+`stub_path`; [`doze`](./doze.md#bundling) fills in the rest from the project's
+configuration. Paths use `/` and can't leave the archive. `dolang` refuses to
+run a bundle whose `format` is newer than it reads, or whose manifest isn't an
+object with an integer `format` and values of these types. Keys it doesn't
+know are ignored, so `format` changes only when an older reader would misread a
+bundle.
 
 ## Building
 

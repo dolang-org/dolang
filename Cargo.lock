@@ -1111,6 +1111,7 @@ dependencies = [
 name = "dolang-lsp"
 version = "0.1.1"
 dependencies = [
+ "astral_async_zip",
  "backtrace",
  "dirs",
  "dolang-compile",

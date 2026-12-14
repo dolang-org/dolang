@@ -152,6 +152,25 @@ matches rank first, then prefixes, then shorter names, and the reply keeps the
 best `MAX_SYMBOLS`. A bundled module has no source to locate a symbol in, so
 none of its symbols are listed.
 
+A workspace whose root has no `doze.toml` also sees the exports of the
+programs installed into the default install root (`site.rs`), after the
+module path and the bundled typelibs. The site directory is the one place read
+outside a root: the containment rule exists because configuration comes from
+whatever tree the editor opens, while the site directory belongs to the user,
+and reading a bundle runs nothing in it. The site reads each
+`pkg/<name>.dolz`'s manifest and the exports it names, each as its `.dolt`
+beside its source if the checker reads it as that module's typelib, else as the
+typelib a check of the package's remaining exports from source writes, against
+its typelib exports and the bundled typelibs. All workspaces share one site.
+Before each check, the site compares each bundle's modification time and size
+with those it was read at, reading again those that changed. An export
+replaced by a reinstall is a new `Arc`, and a check records an installed
+export by pointer, so checks against the old one are invalid with no other
+bookkeeping. A check reads an installed export's bytes as it reads a member's
+written typelib. When the client supports relative patterns, the server
+watches the site's bundles too; otherwise a reinstall is seen at the next
+check.
+
 When the client allows it, the server registers watchers for `.dol` sources
 and configuration files. A source event puts every live workspace's check off,
 and the check's look at the disk finds what changed. A module held by an open

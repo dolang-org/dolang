@@ -1,26 +1,140 @@
-# Writing script bundles: an optional `#!` line followed by a zip archive whose
-# offsets count from the start of the archive.
+# Writing and reading script bundles: an optional `#!` line followed by a zip
+# archive whose offsets count from the start of the archive.
 
 @check strict
 
-import fs io sys zip
+import fs io json regex sys zip
   fs:
     - @Path
 
 # A program or module as a bundle holds it.
 pub @let Program = (source: Str, bytecode: Bin)
 
+# The member describing a bundle, at the archive root.
+pub let MANIFEST @ Str = "manifest.json"
+
+# The manifest format this version writes and the newest it reads. It changes
+# only when a reader of an older format would misread a bundle; new keys don't
+# change it.
+pub let FORMAT @ Int = 1
+
+# The most a manifest can hold.
+let MANIFEST_LIMIT = (64 * 1024)
+
+# One part of a module name.
+let IDENTIFIER = regex.Regex r"^[A-Za-z_][A-Za-z0-9_]*$"
+
+# What a bundle's manifest records: where its program, modules and stub modules
+# are, what the program is, and which modules it exports.
+#[final]
+pub class Manifest
+  # The program's source, relative to the archive root.
+  pub field main @ Str = "main.dol"
+  # The directories modules are found in, relative to the archive root.
+  pub field module_path @ Array[Str] = []
+  # The directories of checker-only stub modules, relative to the archive root.
+  # They are never loaded.
+  pub field stub_path @ Array[Str] = []
+  pub field name @ (Str | nil) = nil
+  pub field version @ (Str | nil) = nil
+  pub field description @ (Str | nil) = nil
+  pub field authors @ Array[Str] = []
+  pub field license @ (Str | nil) = nil
+  # The names of the modules the program exports to the plugins it loads.
+  pub field exports @ Array[Str] = []
+
+  # ## Errors
+  #
+  # `std.ValueError` if `main` isn't a path to a `.dol` file inside the
+  # archive, `module_path` or `stub_path` is empty or holds a path outside it,
+  # or `exports` holds a name twice or one that isn't a module name.
+  def (init)
+    self
+    :main @ Str = "main.dol"
+    :module_path @ Array[Str] = ["lib"]
+    :stub_path @ Array[Str] = ["stub"]
+    :name @ (Str | nil) = nil
+    :version @ (Str | nil) = nil
+    :description @ (Str | nil) = nil
+    :authors @ Array[Str] = []
+    :license @ (Str | nil) = nil
+    :exports @ Array[Str] = []
+  do
+    if !(main.ends_with(".dol") && member_path(main))
+      throw std.ValueError "main isn't a .dol file in the bundle: $main"
+    for key dirs = [("module_path", module_path), ("stub_path", stub_path)]
+      if (dirs.len == 0)
+        throw std.ValueError "$key is empty"
+      for dir = dirs
+        if !member_path(dir)
+          throw std.ValueError "$key holds a path outside the bundle: $dir"
+    let seen @ Set[Str] = Set()
+    for export = exports
+      if export.split(".").any(do |part| IDENTIFIER.match(part) == nil)
+        throw std.ValueError "exports holds an invalid module name: $export"
+      if seen.contains(export)
+        throw std.ValueError "exports names $export twice"
+      seen.add $export
+    self.main = main
+    self.module_path = module_path
+    self.stub_path = stub_path
+    self.name = name
+    self.version = version
+    self.description = description
+    self.authors = authors
+    self.license = license
+    self.exports = exports
+
+  # The member name of the program's source, without `.dol`.
+  #[getter]
+  pub def main_stem self -> Str
+    let main = self.main
+    main[..(main.len - 4)]
+
+  # The manifest as JSON text, with `format` first and unset keys left out.
+  pub def encode self -> Str
+    let main = self.main
+    let module_path = self.module_path
+    let stub_path = self.stub_path
+    let name = self.name
+    let version = self.version
+    let description = self.description
+    let authors = self.authors
+    let license = self.license
+    let exports = self.exports
+    let data @ Dict[Sym, json.EncodeValue] = $
+      format: $FORMAT
+      :main :module_path :stub_path
+      if (name != nil)
+        :name
+      if (version != nil)
+        :version
+      if (description != nil)
+        :description
+      if (authors.len > 0)
+        :authors
+      if (license != nil)
+        :license
+      if (exports.len > 0)
+        :exports
+    json.encode $data indent: 2
+
 # Writes a bundle to `path`, replacing any file there atomically, so that a
 # program running from the old file keeps reading it.
 #
-# The archive holds `main` as `main.dol`, and each module as `lib/a/b.dol` for
-# module `a.b`, each source beside its bytecode in a `.dolc` member.
+# The archive holds `manifest` as [`MANIFEST`](_bundle.MANIFEST), `main` at
+# `manifest.main`, and each module under the first of `manifest.module_path`,
+# as `lib/a/b.dol` for module `a.b` by default. Each source is beside its
+# bytecode in a `.dolc` member. Each stub module's source is under the first of
+# `manifest.stub_path`, as `stub/a/b.dol` by default, with no bytecode. A
+# module's or stub module's typelib, if given, is beside its source in a `.dolt`
+# member.
 #
 # ## Errors
 #
 # | Exception        | Condition                         |
 # | ---------------- | --------------------------------- |
-# | `std.ValueError` | `shebang` is more than one line   |
+# | `std.ValueError` | `shebang` is more than one line, or `typelibs` names a module that is neither in `modules` nor in `stubs` |
 pub def write
   path @ Path
   # The main program.
@@ -32,18 +146,31 @@ pub def write
   :shebang @ (Str | nil) = nil
   # Link resolution for `path`, as [`fs.replace`](fs.replace) takes it.
   :resolve @ fs.Resolve = :TARGET:
+  # The manifest to write; by default, one with the default layout and no
+  # program metadata.
+  :manifest @ Manifest = Manifest()
+  # The sources of the stub modules, by name.
+  :stubs @ Dict[Str, Str] = {}
+  # The typelibs of modules and stub modules, by name.
+  :typelibs @ Dict[Str, Bin] = {}
 do
+  for name _ = typelibs
+    if !(modules.contains(name) || stubs.contains(name))
+      throw std.ValueError "typelib of a module not in the bundle: $name"
   let prefix = if (shebang == nil)
     b""
   else if shebang.contains("\n")
     throw std.ValueError "shebang must be a single line"
   else
     Bin "#!$shebang\n"
+  let lib = manifest.module_path[0]
+  let stub = manifest.stub_path[0]
   # Each program by the stem of its members
   let programs = $
-    - ("main", main)
+    - (manifest.main_stem, main)
     for name program = modules
-      - ("lib/$(name.replace(".", "/"))", program)
+      - ("$lib/$(name.replace(".", "/"))", program)
+  let text = manifest.encode()
   let executable = (shebang != nil && sys.os_info().family == :UNIX:)
   fs.replace $path :resolve
     if executable
@@ -51,7 +178,104 @@ do
     do |file|
       file.write $prefix
       zip.open (io.Window(file, (prefix.len..))) w do |archive|
+        archive.open $MANIFEST do |member| member.write "$text\n"
         for stem program = programs
           let :source :bytecode = program
           archive.open "$stem.dol" do |member| member.write $source
           archive.open "$stem.dolc" do |member| member.write $bytecode
+        for name source = stubs
+          archive.open "$stub/$(name.replace(".", "/")).dol" do |member| member.write $source
+        for name typelib = typelibs
+          let dir = (modules.contains(name) && lib || stub)
+          archive.open "$dir/$(name.replace(".", "/")).dolt" do |member| member.write $typelib
+
+# Reads the manifest of a bundle's open archive, which must have one. Keys this
+# version doesn't know are ignored, as are those of a missing or `null` value.
+#
+# ## Errors
+#
+# `std.ValueError` if the manifest is too large, isn't a JSON object with an
+# integer `format`, has a format newer than [`FORMAT`](_bundle.FORMAT), or has
+# a key of the wrong type or an invalid layout, as [`Manifest`](_bundle.Manifest)
+# requires.
+pub def read_manifest
+  archive @ zip.Archive
+  # The bundle's path, for errors.
+  path @ Path
+do -> Manifest
+  let data = archive.open $MANIFEST do |member| member.read (MANIFEST_LIMIT + 1)
+  if (data.len > MANIFEST_LIMIT)
+    throw std.ValueError "bundle manifest is too large: $path"
+  let decoded = try
+    json.decode $Str(data)
+  catch std.DataError: e
+    throw std.ValueError "invalid bundle manifest in $path: $e"
+  let Dict(fields) = decoded
+  else throw std.ValueError "bundle manifest isn't an object: $path"
+  let Int(format) = fields.get("format")
+  else throw std.ValueError "bundle manifest has no integer format: $path"
+  if (format > FORMAT)
+    throw std.ValueError "bundle format $format needs a newer dolang (this one reads up to $FORMAT): $path"
+  bind fields
+    ?"main": Str(main = "main.dol")
+    ?"module_path": Array(module_path = ["lib"])
+    ?"stub_path": Array(stub_path = ["stub"])
+    ?"name": Str(name = nil)
+    ?"version": Str(version = nil)
+    ?"description": Str(description = nil)
+    ?"authors": Array(authors = [])
+    ?"license": Str(license = nil)
+    ?"exports": Array(exports = [])
+    ...
+  else throw std.ValueError "bundle manifest has a key of the wrong type: $path"
+  try
+    Manifest :main :name :version :description :license
+      module_path: $strings(module_path)
+      stub_path: $strings(stub_path)
+      authors: $strings(authors)
+      exports: $strings(exports)
+  catch std.ValueError: e
+    throw std.ValueError "invalid bundle manifest in $path: $e"
+
+# Reads the manifest of the bundle at `path`, after any `#!` line, or returns
+# `nil` if it has none.
+#
+# ## Errors
+#
+# `std.ValueError` if the file isn't a bundle, or as
+# [`read_manifest`](_bundle.read_manifest) throws.
+pub def read_file path @ Path -> (Manifest | nil)
+  path.open do |file|
+    let prefix = file.read 4096
+    let start = if prefix.starts_with(b"#!")
+      let lines = [...prefix.split(b"\n", limit: 1)]
+      (lines.len < 2 && prefix.len || lines[0].len + 1)
+    else
+      0
+    if !prefix[start..].starts_with(b"PK\x03\x04")
+      throw std.ValueError "not a bundle: $path"
+    zip.open (io.Window(file, (start..))) r do |archive|
+      if archive.entries.any(do |entry| str(entry.name) == MANIFEST)
+        read_manifest $archive $path
+      else
+        nil
+
+# The strings `items` holds.
+#
+# ## Errors
+#
+# `std.ValueError` if `items` holds anything else.
+def strings items @ Iterable[json.DecodeValue] -> Array[Str]
+  let result @ Array[Str] = []
+  for item = items
+    let Str(text) = item
+    else throw std.ValueError "expected an array of strings"
+    result.push $text
+  result
+
+# Whether `value` is a relative path to a member, with `/` separators and no
+# `.` or `..` components.
+def member_path value @ Str -> Bool
+  if (value.contains("\\") || value.contains("\0"))
+    return false
+  !value.split("/").any(do |part| part == "" || part == "." || part == "..")

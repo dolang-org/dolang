@@ -19,6 +19,8 @@ app/
       net.dol    # module util.net
     store/
       mod.dol    # module store
+  stub/
+    host.dol     # stub module host
   test/
     util.dol     # tests
 ```
@@ -26,6 +28,13 @@ app/
 Each `.dol` file under `lib/` is a module, named by its path: `lib/a/b.dol` or
 `lib/a/b/mod.dol` is `a.b`. A path that isn't a module name, such as
 `lib/my-thing.dol`, is an error, and so are two files naming the same module.
+
+Each `.dol` file under `stub/` is a stub module, named the same way. A stub
+module describes a module that a host program provides at run time, with `...`
+for its bodies. Imports of it are checked, but it is never loaded, so running
+code that imports it fails unless the host provides it. A stub module can't
+share a name with a module under `lib/`.
+
 `main.dol` is the program, and is optional for a library. The `.dol` files under
 `test/`, at any depth, are the tests.
 
@@ -58,6 +67,7 @@ version = "0.1.0"
 authors = ["A. Developer <dev@example.com>"]
 license = "MIT"
 description = "Deploys the app."
+exports = ["store"]
 ```
 
 Every key in the `project` table is optional, as is the table itself:
@@ -69,7 +79,27 @@ Every key in the `project` table is optional, as is the table itself:
 | `authors`     | An array of strings                                                     |
 | `license`     | A string                                                                |
 | `description` | A string                                                                |
+| `exports`     | An array of the modules the program [exports](#exports)                 |
 
-Only `name` is used so far. A key or table `doze` doesn't know, a value of the
-wrong type, and a `name` that can't name a file, such as one with a `/`, are
-errors, so a misspelled key doesn't go unnoticed.
+Only `name` and `exports` are used so far. A key or table `doze` doesn't know, a
+value of the wrong type, and a `name` that can't name a file, such as one with a
+`/`, are errors, so a misspelled key doesn't go unnoticed.
+
+### Exports
+
+`exports` names the modules that the program provides to the plugins it loads,
+so that plugins can be checked against them. Each is a module under `lib/` or
+`stub/`, named in full; exporting a module doesn't export its submodules. An
+exported module keeps its name. A project exports nothing unless it lists
+modules, and an export that names no module of the project is an error.
+[`doze bundle`](./doze.md#bundling) records the exports in the bundle's
+[manifest](./bundles.md#manifest).
+
+An export can import bundled modules and the project's other exports, but no
+other module of the project, which a plugin couldn't be checked against. To
+keep a module's internals out of the exports, export a stub module that
+declares the interface instead.
+
+Once the program is [installed](./doze.md#installing), the
+[language server](./lsp.md#installed-programs) checks plugin files outside a
+project against its exports.

@@ -1,4 +1,4 @@
-import fs json proc sys zip
+import compile fs json proc sys zip
   fs.unix: unix_fs
   shell:
     - cd
@@ -255,6 +255,8 @@ def bad_module_paths_fail()
     - (["lib", "x-y.dol"], "invalid module path")
     - (["lib", "mod.dol"], "invalid module path")
     - (["lib", "c", "mod.dol"], "module c given by both")
+    - (["stub", "x-y.dol"], "invalid module path")
+    - (["stub", "c.dol"], "module c given by both")
   for case = cases
     let file expected = case
     fs.with_temp_dir do |dir|
@@ -286,7 +288,158 @@ def bundles_a_project()
       for stem = ["main", "lib/a/b", "lib/c", "lib/d"]
         - "$stem.dol"
         - "$stem.dolc"
+      - manifest.json
     assert_eq $names (Set(expected))
+
+# The manifest of the bundle at `path`.
+def manifest path
+  json.decode $ zip.open $path do |archive|
+    archive.open manifest.json do |member| Str $member.read(65536)
+
+#[test]
+def bundles_record_a_manifest()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    let _output rc = doze --project $dir bundle
+    assert_eq $rc 0
+    let expected = $
+      "format": 1
+      "main": main.dol
+      "module_path": ["lib"]
+      "stub_path": ["stub"]
+      "name": app
+    assert_eq $manifest(dir / "build/app.dolz") $expected
+    # Metadata from `doze.toml` is recorded too
+    let config = |
+      [project]
+      name = "tool"
+      version = "1.2.0"
+      description = "A tool"
+      authors = ["A", "B"]
+      license = "MIT"
+    (dir / "doze.toml").write $config
+    let _output rc = doze --project $dir bundle
+    assert_eq $rc 0
+    let expected = $
+      "format": 1
+      "main": main.dol
+      "module_path": ["lib"]
+      "stub_path": ["stub"]
+      "name": tool
+      "version": 1.2.0
+      "description": A tool
+      "authors": ["A", "B"]
+      "license": MIT
+    assert_eq $manifest(dir / "build/tool.dolz") $expected
+
+# A stub module `host`, for a module the host provides at run time.
+let HOST_STUB = "pub def greet name @ Str -> Str\n  ...\n"
+
+#[test]
+def checks_stub_modules()
+  fs.with_temp_dir do |dir|
+    write_project $dir
+    (dir / "stub").create_dir()
+    (dir / "stub/host.dol").write $HOST_STUB
+    let h = (dir / "lib/h.dol")
+    h.write r|
+      import host
+      pub def hi() -> Str
+        host.greet "x"
+    let file = (dir / "report.json")
+    let output rc = doze --project $dir check --json $file
+    assert_eq $rc 0 $output
+    let report = read_report $file
+    assert_eq $report["sources"] 5
+    assert_eq $report["diagnostics"] []
+    # The stub's types are used
+    h.write r|
+      import host
+      pub def hi() -> Int
+        host.greet "x"
+    let output rc = doze --project $dir check --json $file
+    assert_eq $rc 1 $output
+    let report = read_report $file
+    let diagnostics = report["diagnostics"]
+    assert_eq $diagnostics.len 1 $report
+    let diag = diagnostics[0]
+    assert_eq $diag["path"] "$h"
+    assert_eq $diag["severity"] "error"
+
+#[test]
+def bundles_record_exports()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    (dir / "stub").create_dir()
+    (dir / "stub/host.dol").write $HOST_STUB
+    (dir / "doze.toml").write "[project]\nexports = [\"a.b\", \"host\"]\n"
+    let output rc = doze --project $dir bundle
+    assert_eq $rc 0 $output
+    let app = (dir / "build/app.dolz")
+    assert_eq $manifest(app)["exports"] ["a.b", "host"]
+    # Each export's typelib is beside its source, and only an export's
+    zip.open $app do |archive|
+      let names = Set $ archive.entries.map do |entry| str $entry.name
+      assert (!names.contains("lib/c.dolt") && !names.contains("main.dolt"))
+      for member module = [("lib/a/b.dolt", "a.b"), ("stub/host.dolt", "host")]
+        let bytes = archive.open $member do |file| file.read()
+        assert_eq $compile.Typelib(bytes).module $module
+    # Unchecked sources get no typelibs
+    let output rc = doze --project $dir bundle --no-check
+    assert_eq $rc 0 $output
+    let names = zip.open $app do |archive|
+      Set $ archive.entries.map do |entry| str $entry.name
+    assert (!names.contains("lib/a/b.dolt") && !names.contains("stub/host.dolt"))
+
+#[test]
+def exports_import_only_exports()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    # `c` imports `a.b`, which isn't exported
+    (dir / "doze.toml").write "[project]\nexports = [\"c\"]\n"
+    for command = ["check", "bundle"]
+      let output rc = doze --project $dir $command
+      assert_eq $rc 1 $output
+    assert (!(dir / "build").exists())
+    (dir / "doze.toml").write "[project]\nexports = [\"c\", \"a.b\"]\n"
+    let output rc = doze --project $dir check
+    assert_eq $rc 0 $output
+    # An exported stub may stand for what it imports
+    (dir / "stub").create_dir()
+    (dir / "stub/host.dol").write $HOST_STUB
+    (dir / "lib/d.dol").write "import host\npub def greet() -> Str\n  host.greet \"d\"\n"
+    (dir / "doze.toml").write "[project]\nexports = [\"d\", \"host\"]\n"
+    let output rc = doze --project $dir bundle
+    assert_eq $rc 0 $output
+
+#[test]
+def bundles_stub_sources()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    (dir / "stub/x").create_dir all: true
+    (dir / "stub/x/host.dol").write $HOST_STUB
+    let _output rc = doze --project $dir bundle
+    assert_eq $rc 0
+    let app = (dir / "build/app.dolz")
+    let names = zip.open $app do |archive|
+      Set $ archive.entries.map do |entry| str $entry.name
+    assert $names.contains("stub/x/host.dol")
+    assert !names.contains("stub/x/host.dolc")
+    # A stub module is never loaded
+    (dir / "main.dol").write "import x.host\nput \$(x.host.greet(\"a\"))\n"
+    let _output rc = doze --project $dir bundle
+    assert_eq $rc 0
+    let out = BinBuf()
+    let failed = try
+      run $exe $app stdout: $out stderr: $out mode: :CHUNK:
+      false
+    catch proc.Error: _
+      true
+    assert $failed Str(out.freeze())
 
 #[test]
 def bundles_with_output_and_shebang()
@@ -459,6 +612,11 @@ def bad_configurations_fail()
     - ("[project]\nauthors = [1]\n", "`project.authors` must be an array of strings")
     - ("[project]\nname = \"a/b\"\n", "`project.name` can't name a file")
     - ("[project]\nname = \"..\"\n", "`project.name` can't name a file")
+    - ("[project]\nexports = \"c\"\n", "`project.exports` must be an array of strings")
+    - ("[project]\nexports = [1]\n", "`project.exports` must be an array of strings")
+    - ("[project]\nexports = [\"x\"]\n", "`project.exports` names no module: x")
+    - ("[project]\nexports = [\"a\"]\n", "`project.exports` names no module: a")
+    - ("[project]\nexports = [\"c\", \"c\"]\n", "`project.exports` names c twice")
   for case = cases
     let text expected = case
     fs.with_temp_dir do |dir|
@@ -520,6 +678,29 @@ def failed_checks_install_nothing()
     let output rc = install $dir (dir / "prefix")
     assert_eq $rc 1 $output
     assert (!(dir / "prefix").exists())
+
+#[test]
+def installing_refuses_clashing_exports()
+  fs.with_temp_dir do |parent|
+    let prefix = (parent / "prefix")
+    let app = (parent / "app")
+    write_project $app
+    (app / "doze.toml").write "[project]\nexports = [\"a.b\"]\n"
+    let output rc = install $app $prefix --force
+    assert_eq $rc 0 $output
+    # A bundle without a manifest exports nothing
+    zip.open (installed_bundle(prefix, "old")) w do |archive|
+      archive.open main.dol do |member| member.write "put x\n"
+    let other = (parent / "other")
+    write_project $other
+    (other / "doze.toml").write "[project]\nexports = [\"a.b\", \"c\"]\n"
+    let output rc = install $other $prefix --force
+    assert_eq $rc 1 $output
+    assert $output.contains("other exports a.b, which app already exports") $output
+    assert (!installed_bundle(prefix, "other").exists())
+    # Replacing the program that exports them is allowed
+    let output rc = install $app $prefix --force
+    assert_eq $rc 0 $output
 
 #[test]
 def reinstalling_replaces_the_program()

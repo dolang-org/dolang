@@ -72,8 +72,8 @@ my_module = true
 
 ## Module Path
 
-A `modules` table at the root replaces `lib/` with the directories it lists,
-as `dolang -m compile check --path` does:
+A `modules` table at the root replaces `lib/` and `stub/` with the directories
+it lists, as `dolang -m compile check --path` does:
 
 ```toml
 [modules]

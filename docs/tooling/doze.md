@@ -22,10 +22,12 @@ dolang --module-path app/lib app/main.dol input.txt --verbose
 
 ## Checking
 
-`doze check` checks the types of every module under `lib/`, of `main.dol`, and
-of the tests, together. Imports resolve to the project's modules, then to the
-bundled modules. `--diagnose LEVEL` and `--fail LEVEL` choose which
-diagnostics are shown and which fail the check, as for
+`doze check` checks the types of every module under `lib/` and `stub/`, of
+`main.dol`, and of the tests, together. Imports resolve to the project's
+modules, then to the bundled modules. Once the types check, an
+[export](./index.md#exports) that imports a module the project doesn't export
+is an error. `--diagnose LEVEL` and `--fail LEVEL`
+choose which diagnostics are shown and which fail the check, as for
 [`dolang`](../shell/index.md#running-scripts). By default, warnings are shown
 and only errors fail.
 
@@ -58,10 +60,13 @@ doze test --list --format json
 ## Bundling
 
 `doze bundle` checks the project, then packs `main.dol` and every module under
-`lib/` into a [script bundle](./bundles.md), each source
-beside its bytecode. It needs `main.dol`, and writes nothing unless the check
-passes and every source compiles. `--no-check` skips the check, so only compile
-errors stop the bundle.
+`lib/` into a [script bundle](./bundles.md), each source beside its bytecode,
+and the stub modules under `stub/` as sources alone, with a
+[manifest](./bundles.md#manifest) recording the project's name and its other
+`[project]` settings. Each [export](./index.md#exports) has its typelib beside
+its source. It needs `main.dol`, and writes nothing unless the check passes and
+every source compiles. `--no-check` skips the check, so only compile errors stop
+the bundle, and it writes no typelibs.
 
 The bundle is written to `build/<name>.dolz` in the project, named after the
 project: its configured [`name`](./index.md#configuration), else its directory.
@@ -108,7 +113,9 @@ Installing again replaces the bundle and the shim. Each new file is written
 beside the old one and renamed over it, so a copy that is running keeps reading
 the old file. A symbolic link at either path is replaced itself, not the file it
 points to. `doze install` refuses to replace a file at the shim's path that it
-didn't write, such as another tool's program, unless given `--force`.
+didn't write, such as another tool's program, unless given `--force`. It also
+refuses a program that [exports](./index.md#exports) a module that another
+installed program exports, unless it replaces that program.
 
 `dolang -m NAME` runs the program `NAME` installed into the default root,
 whether or not its `bin` is on `PATH`. A program can't be named like an

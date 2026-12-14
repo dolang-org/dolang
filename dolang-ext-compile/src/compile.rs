@@ -1421,6 +1421,22 @@ impl<'v> Object<'v> for UnitObject {
                 strand.array_view(this, UnitDiagnostics, out);
                 Ok(())
             })
+            .get("imports", |this, strand, out| {
+                let imports: Option<Vec<String>> = {
+                    let borrow = this.borrow(strand)?;
+                    let unit = borrow.unit(strand)?;
+                    (unit.imports()).map(|modules| modules.into_iter().map(str::to_owned).collect())
+                };
+                let Some(imports) = imports else {
+                    return Err(Error::value(
+                        strand,
+                        "unit was compiled without `typecheck: true` or `document: true`, or failed",
+                    ));
+                };
+                let imports: Vec<&str> = imports.iter().map(String::as_str).collect();
+                strand.tuple(imports, out);
+                Ok(())
+            })
             .method("nodes", async move |this, strand, args, mut out| {
                 unpack!(strand, args =>);
                 this.borrow(strand)?.unit(strand)?;
