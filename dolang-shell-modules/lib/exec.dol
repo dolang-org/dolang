@@ -254,22 +254,23 @@ pub def run path :module = nil :args = nil :program = nil **options
 # does.
 #
 # A bundled entrypoint shadows an installed program of the same name, and
-# `boot` is reserved for startup.
+# `boot` is reserved for startup, so it is never found.
 #
-# ## Errors
+# ## Returns
 #
-# Raises [`std.RuntimeError`](std.RuntimeError) if there is no such program.
+# The program, or `nil` if there is no such program.
 #
 # ## Example
 #
 # ```
-# let repl = find repl
-# repl.run()
+# let tool = find tool
+# else throw std.RuntimeError "tool is not installed"
+# tool.run()
 # ```
 @def find
   # Name of the program.
   name @ Str
-do -> Program
+do -> (Program | nil)
 
 # Finds a module by name under the given directories and loads it, for an
 # import handler or a plugin loader.
@@ -277,16 +278,18 @@ do -> Program
 # Module `a.b` is `a/b.dol` or `a/b/mod.dol` under a directory, or the same with
 # `.dolc`, and the first directory holding one wins.
 #
-# ## Errors
+# ## Returns
 #
-# Raises [`std.ImportError`](std.ImportError) if no directory holds the module,
-# so a chain of import handlers moves on to the next.
+# The module, or `nil` if no directory holds it.
 #
 # ## Example
+#
+# An import handler declines a missing module, so the next handler gets it:
 #
 # ```
 # load.import_handler do |name|
 #   let program = find $name module: true paths: $plugin_dirs
+#   else throw std.ImportError $name
 #   program.run()
 # ```
 @def find
@@ -297,14 +300,16 @@ do -> Program
   :paths @ Iterable[Source]
   # Compile options.
   **options @ {...Compile}
-do -> ModuleProgram
+do -> (ModuleProgram | nil)
 
 pub def find name :module = nil :paths = nil **options
   if type(module, std.Nil)
     if (paths != nil || options.len > 0)
       throw std.TypeError "find: only a module takes `paths:` and compile options"
-    let program identity = _script.find_program $name
+    let Tuple(program identity) = _script.find_program $name
+    else return nil
     Program $program $identity
   else
     let path = _script.find_module $name (paths !@ Iterable[Source])
+    else return nil
     ModuleProgram $ load_source $path $name ...options

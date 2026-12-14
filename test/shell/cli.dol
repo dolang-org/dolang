@@ -152,13 +152,15 @@ def checking_is_loaded_only_when_requested()
     assert_eq $code 1
 
 #[test]
-def boot_is_reserved_for_startup()
+def rejects_unknown_programs()
   import test:
     - assert
-  let code out err = invoke ["-m", "boot"]
-  assert_eq $code 1
-  assert_eq $out ""
-  assert (err.contains "unknown program: boot")
+  # `boot` is reserved for startup, so `-m` never finds it.
+  for name = ["no-such-program-anywhere", "boot"]
+    let code out err = invoke ["-m", name]
+    assert_eq $code 1
+    assert_eq $out ""
+    assert (err.contains "unknown program: $name")
 
 #[test]
 def fs_metadata_entrypoint()

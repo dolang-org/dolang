@@ -215,8 +215,8 @@ def bundles_elsewhere_are_copied_to_the_host()
 def find_resolves_bundled_entrypoints()
   let program = exec.find repl
   assert_eq $program.identity repl
-  assert_throws $std.RuntimeError do exec.find boot
-  assert_throws $std.RuntimeError do exec.find no-such-program-anywhere
+  assert_eq (exec.find "boot") nil
+  assert_eq (exec.find "no-such-program-anywhere") nil
 
 #[test]
 def find_resolves_modules_under_paths()
@@ -228,6 +228,7 @@ def find_resolves_modules_under_paths()
     (first / "pkg/a.dol").write "pub let value = 1\n"
     (second / "pkg/a.dol").write "pub let value = 2\n"
     (second / "pkg/sub/mod.dol").write "pub let value = 3\n"
+    (second / "pkg/broken.dol").write "pub let value = (\n"
     let unit = compile.compile b.dol "pub let value = 4\n" module: pkg.b
     (second / "pkg/b.dolc").write $unit.emit()
     let paths = [first, second]
@@ -237,7 +238,9 @@ def find_resolves_modules_under_paths()
     assert_eq (value "pkg.a") 1
     assert_eq (value "pkg.sub") 3
     assert_eq (value "pkg.b") 4
-    assert_throws $std.ImportError do value pkg.missing
+    assert_eq (exec.find "pkg.missing" module: true :paths) nil
+    # A module that exists but fails to compile still raises.
+    assert_throws $CompileError do exec.find pkg.broken module: true :paths
 
 #[test]
 def find_chains_import_handlers()
@@ -245,6 +248,7 @@ def find_chains_import_handlers()
     (dir / "plugin_mod.dol").write "pub let value = 9\n"
     let handler = load.import_handler do |name|
       let program = exec.find $name module: true paths: [dir]
+      else throw std.ImportError $name
       program.run()
     try
       let module = (load.import("plugin_mod") !@ std.Unknown)
