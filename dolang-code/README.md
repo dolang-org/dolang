@@ -9,7 +9,8 @@ VS Code extension providing language support for the Do programming language.
 - Language server integration for:
     - Diagnostics, with quick fixes
     - Hover documentation
-    - Go to definition and document highlights
+    - Go to definition, including into bundled modules and installed programs'
+      exports, and document highlights
     - Document outline
     - Semantic highlighting
     - Inlay hints with checked binding types, which `editor.inlayHints.enabled`

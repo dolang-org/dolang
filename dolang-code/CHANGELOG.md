@@ -34,3 +34,5 @@
   `if`, through format on type, which the extension turns on for Do
 - Inlay hints show the checked types of unannotated bindings, and insert as
   annotations
+- Go to definition on an item of a bundled module, or of an installed
+  program's export, opens its source as a read-only document

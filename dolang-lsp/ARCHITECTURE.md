@@ -74,11 +74,9 @@ the item. A member use's `Member` judgments name the class declaring each member
 it reached, one per class of a union receiver. A call's `Callee` judgment, on
 the member for a method call and on the whole call for a function call, gives
 the `@def` it chose, which the lookup finds among the implementation's siblings
-in source order. A bundled module's source is embedded in the server, and an
-installed export's is in its bundle; neither is a document a client can open, so
-hover reads its declarations there and go to definition falls back to the
-import. Before a document has a check, hover finds what an import or the prelude
-names in the bundled sources alone. Hover on a module shows the comment opening
+in source order. Before a document has a check, hover and go to definition find
+what an import or the prelude names in the bundled sources alone. Hover on a
+module shows the comment opening
 its source. When every declaration found is a function, method or class, here or
 in another module, hover shows only their docs, whose signatures stand in for
 the checked type. A declaration's docs note where it is declared: its class,
@@ -141,6 +139,20 @@ resolve to the declaration, and for imports of it by name with the uses of the
 names they bind. The declaring module adds the syntactic uses of the
 declaration. A member use or a path is judged as a whole, so each is narrowed
 to the name it uses.
+
+A bundled module's source is embedded in the server, and an installed export's
+is in its bundle, so neither is a file a client can open. Each has a URI of the
+server's own scheme: `dolang-source:/std/<module path>.dol` for a bundled
+module, and `dolang-source:/pkg/<bundle file name>/<member path>` for an
+export. The custom request `dolang/source` answers such a URI with the source's
+text, which the VS Code extension shows as a read-only document. Go to
+definition locates a declaration there only for a client that sets
+`sourceDocuments` in its initialization options; for any other it falls back to
+the import. A client that opens such a document gets it projected from the
+source's unit alone: it is in no workspace, so it has no check and no
+diagnostics, and lookups in it find what it declares and what an import or the
+prelude names in the bundled sources. An open source document keeps its text
+when its bundle is reinstalled, until it is opened again.
 
 Workspace symbols go to the worker too, which finishes indexing every live
 workspace, then searches their members, a file that two workspaces hold once.

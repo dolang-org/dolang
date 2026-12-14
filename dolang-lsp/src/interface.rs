@@ -120,7 +120,8 @@ pub(crate) struct Interface {
     depends: Arc<[String]>,
     /// A source the typelib was written of, which locates its declarations
     source: Option<Arc<Parsed>>,
-    /// The document the source is, if it is one a client can open
+    /// The document the source is: a file, or for a bundled module or an
+    /// installed export, one the server gives the text of
     uri: Option<Uri>,
 }
 

@@ -152,6 +152,28 @@ suite("Integration", () => {
         await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
     });
 
+    test("go to definition opens a bundled module's source", async () => {
+        const document = await vscode.workspace.openTextDocument({
+            language: "dolang",
+            content: "echo hello\n"
+        });
+        await vscode.window.showTextDocument(document);
+        const found = await waitFor("the definition", async () => {
+            const locations = await vscode.commands.executeCommand<vscode.Location[]>(
+                "vscode.executeDefinitionProvider",
+                document.uri,
+                new vscode.Position(0, 1)
+            );
+            return locations.find(location => location.uri.scheme === "dolang-source");
+        });
+        assert.strictEqual(found.uri.path, "/std/term.dol");
+        const source = await vscode.workspace.openTextDocument(found.uri);
+        assert.strictEqual(source.languageId, "dolang");
+        const line = source.lineAt(found.range.start.line).text;
+        assert.ok(line.startsWith("pub def echo"), line);
+        await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+    });
+
     test("a typed catch moves out to its try", async () => {
         const formatOnType = vscode.workspace
             .getConfiguration("editor", { languageId: "dolang" })

@@ -23,8 +23,8 @@ use crate::{interface::Parsed, settings, typelib_index};
 /// script it read from source
 #[derive(Clone)]
 pub(crate) struct Module {
-    /// `None` for a bundled module, whose source is the server's own, and for
-    /// an installed export, whose source is in its bundle
+    /// The document its source is.  A bundled module's and an installed
+    /// export's are of the server's own scheme, [`SOURCE_SCHEME`].
     pub(crate) uri: Option<Uri>,
     /// Its source, parsed when a lookup first reaches it
     pub(crate) source: Arc<Parsed>,
@@ -38,6 +38,16 @@ impl Module {
     }
 }
 
+/// The scheme of the URI of a source that is no file: `/std/<module>.dol` is a
+/// bundled module's, and `/pkg/<bundle>/<member>` an installed export's.  The
+/// server gives a client that shows such documents their text.
+pub(crate) const SOURCE_SCHEME: &str = "dolang-source";
+
+/// Whether `uri` is of a source that is no file
+pub(crate) fn is_source(uri: &Uri) -> bool {
+    uri.scheme().as_str() == SOURCE_SCHEME
+}
+
 /// The modules a check has the units of, by name
 pub(crate) type Modules = HashMap<String, Module>;
 
@@ -48,9 +58,11 @@ pub(crate) fn bundled() -> &'static Modules {
     BUNDLED.get_or_init(|| {
         typelib_index::sources()
             .map(|(name, text)| {
-                let path = PathBuf::from(format!("<bundled>/{}.dol", name.replace('.', "/")));
+                let relative = format!("{}.dol", name.replace('.', "/"));
+                let uri = format!("{SOURCE_SCHEME}:/std/{relative}").parse().ok();
+                let path = PathBuf::from(format!("<bundled>/{relative}"));
                 let source = Arc::new(Parsed::new(path, Some(name.to_owned()), text));
-                (name.to_owned(), Module { uri: None, source })
+                (name.to_owned(), Module { uri, source })
             })
             .collect()
     })
