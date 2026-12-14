@@ -6,7 +6,9 @@ def load_target main target
   if (target == nil)
     exec.find repl
   else if main
-    exec.find $target
+    let program = exec.find $target
+    else throw std.RuntimeError "unknown program: $target is neither a bundled entrypoint nor an installed program"
+    program
   else
     exec.load $target
       prelude: $_boot_options.prelude

@@ -426,23 +426,24 @@ def installed name @ Str -> (fs.Path | nil)
 # Resolve the name of a bundled entrypoint or of a program installed into the
 # default root, which a bundled entrypoint shadows. Return the loaded program
 # and the identity it should see as `shell.program`: the entrypoint's name or
-# the installed program's bundle. The `boot` entrypoint is reserved for
-# startup.
-pub def find_program name @ Str -> (Program, Str | fs.Path)
+# the installed program's bundle, or `nil` when there is no such program. The
+# `boot` entrypoint is reserved for startup and never found.
+pub def find_program name @ Str -> ((Program, Str | fs.Path) | nil)
   if (name == "boot")
-    throw std.RuntimeError "unknown program: boot is reserved for startup"
+    return nil
   let bundle = installed $name
   if let io.Io(bytecode) = _shell.resource(ENTRYPOINT, name)
     if let fs.Path(bundle) = bundle
       echo "note: running dolang's built-in $name; the installed program at $bundle is shadowed"
     return (loader.load(bytecode), name)
   let fs.Path(bundle) = bundle
-  else throw std.RuntimeError "unknown program: $name is neither a bundled entrypoint nor an installed program"
+  else return nil
   (vfs.with_host(do load(bundle)), bundle)
 
 # The source or bytecode of the module `name` under the first of `paths` that
 # holds it: `a.b` is `a/b.dol` or `a/b/mod.dol`, or the same with `.dolc`.
-pub def find_module name@Str paths@Iterable[Str | fs.Path] -> fs.Path
+# Return `nil` when none does.
+pub def find_module name@Str paths@Iterable[Str | fs.Path] -> (fs.Path | nil)
   let relative = name.replace "." "/"
   for dir = paths
     let dir = fs.Path $dir
@@ -451,4 +452,4 @@ pub def find_module name@Str paths@Iterable[Str | fs.Path] -> fs.Path
         let path = (dir / "$stem$ext")
         if path.exists()
           return path
-  throw std.ImportError $name
+  nil

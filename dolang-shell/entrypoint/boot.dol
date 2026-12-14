@@ -72,11 +72,8 @@ def import_module name
       throw std.ImportError $name
     return options
   if (finder != nil)
-    let program = try
-      vfs.with_host do
-        finder.find $name module: true paths: $module_paths :diagnose :fail
-    catch std.ImportError: _
-      nil
+    let program = vfs.with_host do
+      finder.find $name module: true paths: $module_paths :diagnose :fail
     if (program != nil)
       return program.run()
   if let io.Io(bytecode) = _shell.resource $MODULE $name
@@ -192,7 +189,9 @@ else
   let program = if (target == nil)
     exec.find repl
   else if main
-    exec.find $target
+    let program = exec.find $target
+    else throw std.RuntimeError "unknown program: $target is neither a bundled entrypoint nor an installed program"
+    program
   else
     exec.load $target prelude: $prelude :diagnose :fail
   program.run args: $trailing
