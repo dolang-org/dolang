@@ -1,14 +1,14 @@
-# Host program loading for boot and the entrypoints that run a target in another
-# VFS context: a path holds source,
-# bytecode, or a bundle (an optional `#!` line followed by a zip archive, with
-# an optional manifest naming the entry and module directories, by default
-# `main.dol` and `lib/`; its checker-only `stub/` modules are never loaded).
-# Everything is read from the host, a bundle's members as they run; the program
-# runs in the caller's VFS.
+# Program loading for `exec`, boot and the entrypoints that run a target in
+# another VFS context: a path holds source, bytecode, or a bundle (an optional
+# `#!` line followed by a zip archive, with an optional manifest naming the
+# entry and module directories, by default `main.dol` and `lib/`; its
+# checker-only `stub/` modules are never loaded). A path is read in the caller's
+# VFS, a bundle's members from the host as they run, and compiled source is
+# cached on the host. The program runs in the context of whoever runs it.
 
 @check strict
 
-import _shell fs io shell strand vfs zip
+import _shell digest fs io shell strand vfs zip
 # `load` is this module's own entry, so the module goes by another name.
 import load: loader
 @import compile
@@ -25,6 +25,80 @@ pub @class Program
   pub def run self <strand.ScriptInput >strand.ScriptOutput -> Value
 
 let ENTRYPOINT = "dolang.entrypoint"
+
+# The module that supplies injected globals. No module name holds `$`.
+let INJECT = r"$inject$"
+
+# Whether compiled source goes through the bytecode cache.
+let caching = true
+
+# Compile source without the bytecode cache from now on, for `--no-cache`.
+pub def disable_cache()
+  caching = false
+
+# Values a program reads as the fields of an imported module.
+class Namespace
+  field values @ Pack[**]
+
+  def (init) self values @ BaseDict[Value, Value]
+    let fields @ Dict[Sym, Value] = {}
+    for name value = values
+      if !(type name Sym)
+        throw std.TypeError "module field: expected `Sym`"
+      fields[name] = value
+    self.#values = Pack $fields
+
+  def (get) self name @ Sym -> Value
+    self.#values.get $name else: do throw std.FieldError $name
+
+  def (set) _self _name@Sym _value@Value
+    throw std.ImmutableError()
+
+# What a caller supplies to a program it runs: injected globals, and modules by
+# name that an import finds before the global handlers.
+class Supplied
+  field inject @ (Namespace | nil)
+  field imports @ Dict[Str, Value]
+
+  def (init) self inject@BaseDict[Sym, Value] imports@BaseDict[Str | Sym, Value]
+    if !(type inject Dict)
+      throw std.TypeError "inject: expected `Dict`"
+    if !(type imports Dict)
+      throw std.TypeError "import: expected `Dict`"
+    if !(inject.keys().all do |k| type k Sym)
+      throw std.TypeError "inject key: expected `Sym`"
+    self.#inject = (inject.len > 0 && Namespace(inject) || nil)
+    let normalized @ Dict[Str, Value] = {}
+    for name value = imports
+      normalized[str name] = if (type value std.BaseDict)
+        Namespace $value
+      else
+        value
+    self.#imports = normalized
+
+  # Whether there are globals to inject.
+  pub def injects self -> Bool
+    (self.#inject != nil)
+
+  # Resolve an import the bundle or bytecode doesn't hold itself.
+  pub def import self name @ Str -> Value
+    if let Namespace(inject) = self.#inject
+      if (name == INJECT)
+        return inject
+    self.#imports.get $name else: do loader.import $name
+
+# Decoded bytecode that resolves its imports through what its caller supplies.
+class Loaded
+  field bytecode @ loader.Bytecode
+  field supplied @ Supplied
+
+  def (init) self bytecode@loader.Bytecode supplied@Supplied
+    self.#bytecode = bytecode
+    self.#supplied = supplied
+
+  pub def run self <strand.ScriptInput >strand.ScriptOutput -> Value
+    let supplied = self.#supplied
+    self.#bytecode.run importer: (do |name| supplied.import(name))
 
 # Bytecode, the offset of a bundle's archive after an optional `#!` line, or
 # `nil` for source. Only a bounded prefix is read.
@@ -48,7 +122,19 @@ def classify path@fs.Path :script@Bool -> (:BYTECODE: | Int | nil)
   else
     nil
 
-# Include duplicate prelude keys and their order in the compilation identity.
+# What identifies a source file's content. On the host, its absolute path, size
+# and modification time; elsewhere a path doesn't identify a file, so a hash of
+# the content, with the path only as the label the bytecode carries.
+def source_identity path @ fs.Path -> Array[Value]
+  if vfs.is_host()
+    let metadata = path.metadata()
+    [str(path.absolute()), metadata.size, str(metadata.modified)]
+  else
+    let hash = path.open buffer: false do |file| digest.blake3 $file
+    [str(path), "${hash:x}"]
+
+# The host cache entry for a source compiled with these settings. Duplicate
+# prelude keys and their order are part of the key.
 def cache_path
   path @ fs.Path
   mode @ (:SCRIPT: | Str)
@@ -56,37 +142,35 @@ def cache_path
   diagnose @ compile.Severity
   fail @ compile.Severity
 do -> fs.Path
-  import digest
-  let key = dbg ["dolang-shell-cache-v4", str(path.absolute()), mode, diagnose, fail, [...prelude.pairs()]]
+  let source = source_identity $path
+  let key = dbg ["dolang-shell-cache-v5", source, mode, diagnose, fail, [...prelude.pairs()]]
   let hash = digest.blake3 $key
-  (fs.cache_dir(app: "dolang") / "bytecode" / "${hash:x}.dolc")
+  vfs.with_host do (fs.cache_dir(app: "dolang") / "bytecode" / "${hash:x}.dolc")
 
 # Compile a source file through the cache and load it. A cache entry that fails
-# verification is replaced by a fresh compile. All IO, including directory
-# lookup, is host-local.
+# verification is replaced by a fresh compile. The source is read in the
+# caller's VFS and the cache on the host.
 def compile_source
   path @ fs.Path
   mode @ (:SCRIPT: | Str)
   prelude @ Prelude
   diagnose @ compile.Severity
   fail @ compile.Severity
-  cache @ Bool
 do -> loader.Bytecode
-  vfs.with_host do
-    let cached = (cache && cache_path(path, mode, prelude, diagnose, fail) || nil)
-    if let fs.Path(cached) = cached
-      if (cached.exists() && path.metadata().modified <= cached.metadata().modified)
-        let program = try
-          fs.open $cached buffer: false do |file| loader.load $file
-        catch loader.BytecodeError: _
-          nil
-        if let loader.Bytecode(program) = program
-          return program
-    if let fs.Path(cached) = cached
-      return compile_cached $path $cached $mode $prelude $diagnose $fail
+  if !caching
     let compiled = path.open buffer: false do |source|
       _shell.compile $path $source :mode :prelude :diagnose :fail
-    loader.load $compiled
+    return loader.load $compiled
+  let cached = cache_path $path $mode $prelude $diagnose $fail
+  let program = vfs.with_host do
+    if cached.exists()
+      try
+        fs.open $cached buffer: false do |file| loader.load $file
+      catch loader.BytecodeError: _
+        nil
+  if let loader.Bytecode(program) = program
+    return program
+  compile_cached $path $cached $mode $prelude $diagnose $fail
 
 # Compile a source file into a new file beside its cache entry, load it, and
 # rename it over the entry, so a concurrent run never loads a partial entry.
@@ -98,14 +182,15 @@ def compile_cached
   diagnose @ compile.Severity
   fail @ compile.Severity
 do -> loader.Bytecode
-  # A cache entry always has a parent directory.
-  let dir = (cached.parent !@ fs.Path)
-  dir.create_dir all: true
-  fs.replace $cached buffer: false do |file|
-    path.open buffer: false do |source|
-      _shell.compile $path $source :mode :prelude :diagnose :fail output: $file
-    file.seek start: 0
-    loader.load $file
+  path.open buffer: false do |source|
+    vfs.with_host do
+      # A cache entry always has a parent directory.
+      let dir = (cached.parent !@ fs.Path)
+      dir.create_dir all: true
+      fs.replace $cached buffer: false do |file|
+        _shell.compile $path $source :mode :prelude :diagnose :fail output: $file
+        file.seek start: 0
+        loader.load $file
 
 # Whether a member, by name, holds source or bytecode.
 def is_program name @ Str -> Bool
@@ -129,8 +214,23 @@ class Bundle
   field guards @ Dict[Str, strand.Resource]
   # Modules this strand is loading, to detect a cycle within the guard.
   field pending @ Dict[Str, Bool]
+  # The modules the caller supplies, found after the bundle's own.
+  field supplied @ Supplied
+  # Whether `path` is a host copy of a bundle read elsewhere, removed after the
+  # run, and whether the bundle has run, which it does once, as bytecode does.
+  field copy @ Bool
+  field spent @ Bool
 
-  def (init) self path@fs.Path offset@Int members@Set[Str] main@Str module_path@Array[Str]
+  def (init)
+    self
+    path @ fs.Path
+    offset @ Int
+    members @ Set[Str]
+    main @ Str
+    module_path @ Array[Str]
+    supplied @ Supplied
+    copy @ Bool
+  do
     self.#path = path
     self.#offset = offset
     self.#members = members
@@ -141,6 +241,9 @@ class Bundle
     self.#modules = {}
     self.#guards = {}
     self.#pending = {}
+    self.#supplied = supplied
+    self.#copy = copy
+    self.#spent = false
 
   # Run a member's bytecode, else compile its source, streaming either from the
   # open archive. Stale bytecode is recompiled from its source when there is
@@ -188,7 +291,7 @@ class Bundle
   # once, without strand I/O; other strands wait while one loads it.
   def import_module self name @ Str -> Value
     let Str(stem) = self.#find_module(name)
-    else return loader.import $name
+    else return self.#supplied.import(name)
     let guard = self.#guards.get $name else: do
       let guard = strand.Resource 1
       self.#guards[name] = guard
@@ -211,9 +314,12 @@ class Bundle
 
   # Run `main` with the archive open, reopening the file from the host, and
   # close it when `main` returns. A module imported later, as by a strand that
-  # outlives `main`, fails to load.
+  # outlives `main`, fails to load. A host copy is removed afterward.
   pub def run self <strand.ScriptInput >strand.ScriptOutput -> Value
     let path = self.#path
+    if self.#spent
+      throw std.RuntimeError "bundle already run: $path"
+    self.#spent = true
     let file = vfs.with_host do fs.open $path buffer: false
     try
       zip.open (io.Window(file, (self.#offset..))) r do |archive|
@@ -222,14 +328,18 @@ class Bundle
     finally
       self.#archive = nil
       file.close()
+      if self.#copy
+        vfs.with_host do path.remove()
 
 # Read the names of a bundle's program members, which run from the archive
-# later, and where its manifest, if it has one, puts the entry and modules.
-def read_bundle path@fs.Path offset@Int -> Bundle
+# later, and where its manifest, if it has one, puts the entry and modules. The
+# bundle is on the host.
+def read_bundle path@fs.Path offset@Int supplied@Supplied copy@Bool -> Bundle
   let members @ Set[Str] = Set()
   let main = "main"
   let module_path = ["lib"]
-  path.open do |file|
+  let file = vfs.with_host do fs.open $path
+  try
     zip.open (io.Window(file, (offset..))) r do |archive|
       let manifest = false
       for entry = archive.entries
@@ -244,32 +354,58 @@ def read_bundle path@fs.Path offset@Int -> Bundle
         let manifest = _bundle.read_manifest $archive $path
         main = manifest.main_stem
         module_path = manifest.module_path
+  finally
+    file.close()
   if !(members.contains("$main.dol") || members.contains("$main.dolc"))
     throw std.RuntimeError "bundle has no $main.dol: $path"
-  Bundle $path $offset $members $main $module_path
+  Bundle $path $offset $members $main $module_path $supplied $copy
+
+# Copy a file the caller's VFS reads to a new host temporary file, which the
+# caller removes.
+def copy_to_host path @ fs.Path -> fs.Path
+  let copy = vfs.with_host do fs.create_temp_file prefix: dolang-bundle- suffix: .dolz
+  try
+    path.open buffer: false do |source|
+      vfs.with_host do copy.open w buffer: false do |target| fs.copy_data $source $target
+  catch error
+    vfs.with_host do copy.remove()
+    throw error
+  copy
 
 # Load the program at `path`, ready to run in the caller's context. The program
-# is read from the host and decoded now, so a missing file, compile error, or
-# stale cache entry surfaces before the caller runs it; a bundle's members are
-# read from the host when they run. Prelude, diagnostic levels, and the cache
-# apply only to a source file; a bundle runs as built.
+# is read and decoded now, so a missing file, compile error, or stale cache
+# entry surfaces before the caller runs it; a bundle's members are read from the
+# host when they run, and a bundle elsewhere is copied to the host first.
+# Prelude, diagnostic levels, injected globals and the cache apply only to a
+# source file; a bundle runs as built.
 pub def load
   path @ fs.Path
   :mode @ (:SCRIPT: | Str) = :SCRIPT:
   :prelude @ Prelude = {}
+  :inject @ BaseDict[Sym, Value] = {}
+  :import @ BaseDict[Str | Sym, Value] = {}
   :diagnose @ compile.Severity = :WARNING:
   :fail @ compile.Severity = :ERROR:
-  :cache @ Bool = true
 do -> Program
-  let kind = vfs.with_host do classify $path script: (mode == :SCRIPT:)
+  let supplied = Supplied $inject $import
+  let kind = classify $path script: (mode == :SCRIPT:)
+  if (kind != nil && supplied.injects())
+    throw std.ValueError "inject: only source can bind globals, not the bytecode or bundle at $path"
   if let Int(offset) = kind
-    let bundle = vfs.with_host do read_bundle $path $offset
-    return bundle
+    if vfs.is_host()
+      return read_bundle $path $offset $supplied false
+    let copy = copy_to_host $path
+    try
+      return read_bundle $copy $offset $supplied true
+    catch error
+      vfs.with_host do copy.remove()
+      throw error
   if (kind == :BYTECODE:)
-    let program = vfs.with_host do
-      fs.open $path buffer: false do |file| loader.load $file
-    return program
-  compile_source $path $mode $prelude $diagnose $fail $cache
+    let program = fs.open $path buffer: false do |file| loader.load $file
+    return Loaded $program $supplied
+  if supplied.injects()
+    prelude = {...prelude, $INJECT: [...inject.keys()]}
+  Loaded $compile_source(path, mode, prelude, diagnose, fail) $supplied
 
 # The site directory of the default install root, which holds installed
 # programs' bundles under `pkg/`.
@@ -287,55 +423,32 @@ def installed name @ Str -> (fs.Path | nil)
     let bundle = (site_dir() / "pkg/$name.dolz")
     (bundle.exists() && bundle || nil)
 
-# Resolve a command-line target: a script path, the name of a bundled
-# entrypoint or of a program installed into the default root, or `nil` for the
-# implicit REPL. A bundled entrypoint shadows an installed program of the same
-# name. Return the loaded program and the identity it should see as
-# `shell.program`: the path, the entrypoint's name, an installed program's
-# bundle, or `nil` for the implicit REPL. The `boot` entrypoint is reserved for
+# Resolve the name of a bundled entrypoint or of a program installed into the
+# default root, which a bundled entrypoint shadows. Return the loaded program
+# and the identity it should see as `shell.program`: the entrypoint's name or
+# the installed program's bundle. The `boot` entrypoint is reserved for
 # startup.
-pub def target
-  name @ (Str | fs.Path | nil)
-  :prelude @ Prelude = {}
-  :diagnose @ compile.Severity = :WARNING:
-  :fail @ compile.Severity = :ERROR:
-  :cache @ Bool = true
-do -> (Program, Str | fs.Path | nil)
-  if let fs.Path(path) = name
-    return (load(path, prelude: prelude, diagnose: diagnose, fail: fail, cache: cache), path)
-  let entry = (name || "repl")
-  if (entry == "boot")
+pub def find_program name @ Str -> (Program, Str | fs.Path)
+  if (name == "boot")
     throw std.RuntimeError "unknown program: boot is reserved for startup"
-  let bundle = (name != nil && installed(entry) || nil)
-  if let io.Io(bytecode) = _shell.resource(ENTRYPOINT, entry)
+  let bundle = installed $name
+  if let io.Io(bytecode) = _shell.resource(ENTRYPOINT, name)
     if let fs.Path(bundle) = bundle
-      echo "note: running dolang's built-in $entry; the installed program at $bundle is shadowed"
+      echo "note: running dolang's built-in $name; the installed program at $bundle is shadowed"
     return (loader.load(bytecode), name)
   let fs.Path(bundle) = bundle
-  else throw std.RuntimeError "unknown program: $entry is neither a bundled entrypoint nor an installed program"
-  (load(bundle), bundle)
+  else throw std.RuntimeError "unknown program: $name is neither a bundled entrypoint nor an installed program"
+  (vfs.with_host(do load(bundle)), bundle)
 
-# Load and run the script at `path` in the caller's context.
-pub def run
-  path @ fs.Path
-  :prelude @ Prelude = {}
-  :diagnose @ compile.Severity = :WARNING:
-  :fail @ compile.Severity = :ERROR:
-  :cache @ Bool = true
-  <strand.ScriptInput
-  >strand.ScriptOutput
-do -> Value
-  let program = load $path :prelude :diagnose :fail :cache
-  program.run()
-
-# Load and run the module `name` from its source or bytecode at `path`, for an
-# import handler. Like any import, it runs without strand I/O.
-pub def run_module
-  path @ fs.Path
-  name @ Str
-  :diagnose @ compile.Severity = :WARNING:
-  :fail @ compile.Severity = :ERROR:
-  :cache @ Bool = true
-do -> Value
-  let program = load $path mode: $name :diagnose :fail :cache
-  strand.with_io input: $std.null output: $std.null do program.run()
+# The source or bytecode of the module `name` under the first of `paths` that
+# holds it: `a.b` is `a/b.dol` or `a/b/mod.dol`, or the same with `.dolc`.
+pub def find_module name@Str paths@Iterable[Str | fs.Path] -> fs.Path
+  let relative = name.replace "." "/"
+  for dir = paths
+    let dir = fs.Path $dir
+    for stem = [relative, "$relative/mod"]
+      for ext = [".dol", ".dolc"]
+        let path = (dir / "$stem$ext")
+        if path.exists()
+          return path
+  throw std.ImportError $name

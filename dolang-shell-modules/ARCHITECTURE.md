@@ -29,8 +29,12 @@ every bundled module, native or not.
   between boot's `--check` and the `compile` entrypoint, whose `typelib`
   command checks its sources with the modules they import. It is imported only
   when checking or writing typelibs.
-- **Host program loading**: `_script` owns turning a path into a running
-  program, for boot and remote entrypoints: source through the bytecode cache,
-  bytecode, or a bundle. `load` does all file IO up front under
-  `vfs.with_host` and returns a function that runs the program in the
-  caller's VFS context. It is bootstrap code and isn't shared with tooling.
+- **Program loading**: `_script` is the engine behind the public `exec`
+  module, which boot and the remote entrypoints use: it turns a path into a
+  program (source through the bytecode cache, bytecode, or a bundle) and
+  resolves entrypoints, installed programs and modules by name. `load` reads
+  the path in the caller's VFS up front and returns a program that runs once,
+  in whatever context runs it. The cache is on the host, keyed on the compile
+  options and the source's identity: path, size and mtime on the host,
+  content hash elsewhere. `--no-cache` disables it process-wide. It isn't
+  shared with tooling.

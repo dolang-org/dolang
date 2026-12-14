@@ -28,8 +28,11 @@ module path.
 Dotted module names map to file paths. For a module name like `foo.bar.baz`,
 the shell tries:
 
-1. `<search_path>/foo/bar/baz.dol`
-2. `<search_path>/foo/bar/baz/mod.dol`
+1. `<search_path>/foo/bar/baz.dol`, then `<search_path>/foo/bar/baz.dolc`
+2. `<search_path>/foo/bar/baz/mod.dol`, then
+   `<search_path>/foo/bar/baz/mod.dolc`
+
+A `.dolc` file holds precompiled bytecode.
 
 ```
 import mylib
@@ -47,15 +50,15 @@ stored in a central location:
 | macOS    | `~/Library/Caches/dolang/bytecode/`                |
 | Windows  | `%LOCALAPPDATA%\dolang\cache\bytecode\`            |
 
-Cache files are named by a Blake3 hash of the absolute source path, compilation
-mode, `--diagnose` and `--fail` levels, and prelude bindings, with a `.dolc`
-extension. The cache is invalidated when the source file is newer than the
-cached bytecode. A cached file that fails bytecode verification is recompiled.
+Cache files are named by a Blake3 hash of the compilation mode, `--diagnose`
+and `--fail` levels, prelude bindings, and the source file's absolute path, size
+and modification time, with a `.dolc` extension. Changing the source changes
+the name, so the old entry is no longer used. A cached file that fails bytecode
+verification is recompiled.
 
-This happens automatically and requires no configuration.
+This happens automatically and requires no configuration. `--no-cache`
+disables the cache.
 
-For programmatic loading from Do code, use the [`exec`](exec)
-module. It wraps [`compile`](compile) and
-[`load`](load) and stores cached bytecode under an
-application-scoped subdirectory of
-[`fs.cache_dir()`](fs.cache_dir).
+For programmatic loading from Do code, use the [`exec`](exec) module. It
+shares this cache. A source read through another VFS context, such as a remote
+or container one, is identified by a hash of its content instead.

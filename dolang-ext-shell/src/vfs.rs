@@ -492,6 +492,12 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
             }
             Ok(())
         })
+        .function("is_host", async move |strand, args, out| {
+            unpack!(strand, args =>);
+            let is_host = global.local.get(strand).is_host();
+            strand.store(out, is_host);
+            Ok(())
+        })
         .function("with_host", async move |strand, mut args, out| {
             let func = match args.next() {
                 None => return Err(Error::missing_positional(strand, 0)),

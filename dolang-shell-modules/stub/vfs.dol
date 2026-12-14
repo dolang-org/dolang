@@ -304,6 +304,14 @@ do -> Vfs
 pub def exe() -> (Path | nil)
   ...
 
+# Returns whether the calling strand runs in the interpreter's host context,
+# where paths name files on the local filesystem.
+#
+# Any other VFS context reports `false`, even one that reaches the same
+# filesystem, such as an elevated or container context.
+pub def is_host() -> Bool
+  ...
+
 # Runs a function in the interpreter's original host context, whatever VFS
 # contexts are currently entered.
 pub def with_host[R]

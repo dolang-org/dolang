@@ -296,6 +296,8 @@ let docgen_module = nil
 
 def docgen()
   if (docgen_module == nil)
+    # FIXME: `exec.module` is gone (#2262); switch to
+    # `exec.run "tools/docgen.dol" module: true` once the bootstrap dolang has it.
     docgen_module = exec.module "tools/docgen.dol"
   docgen_module
 

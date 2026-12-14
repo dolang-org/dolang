@@ -1,19 +1,17 @@
-import _script _boot_options args docker shell
-  fs:
-    - Path
+import _boot_options exec args docker
 
 # Resolves the target, a local script or bundled entrypoint, before starting
 # the container.
 def load_target main target
-  let name = if (target == nil || main)
-    target
+  if (target == nil)
+    exec.find repl
+  else if main
+    exec.find $target
   else
-    Path $target
-  _script.target $name
-    prelude: $_boot_options.prelude
-    diagnose: $_boot_options.diagnose
-    fail: $_boot_options.fail
-    cache: $_boot_options.cache
+    exec.load $target
+      prelude: $_boot_options.prelude
+      diagnose: $_boot_options.diagnose
+      fail: $_boot_options.fail
 
 def parse_pull value
   match value
@@ -92,12 +90,9 @@ args.with
     if (!p.exec && p.user != nil)
       throw args.Error "--user applies only with --exec"
     let container_env = parse_env $p.env $p.unset_env
-    let target program = load_target $p.main $p.script
+    let target = load_target $p.main $p.script
     let block = do
-      shell.with_override
-        program: $program
-        args: $p.script_args
-        do target.run()
+      target.run args: $p.script_args
 
     if p.exec
       let ctr = docker.container $p.image

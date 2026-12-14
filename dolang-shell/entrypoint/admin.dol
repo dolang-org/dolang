@@ -1,18 +1,18 @@
-import _script _boot_options admin args shell
+import _boot_options exec admin args
   fs:
     - Path
 
 # Resolves the target, a local script or bundled entrypoint, before elevating.
 def load_target main target
-  let name = if (target == nil || main)
-    target
+  if (target == nil)
+    exec.find repl
+  else if main
+    exec.find $target
   else
-    Path $target
-  _script.target $name
-    prelude: $_boot_options.prelude
-    diagnose: $_boot_options.diagnose
-    fail: $_boot_options.fail
-    cache: $_boot_options.cache
+    exec.load $target
+      prelude: $_boot_options.prelude
+      diagnose: $_boot_options.diagnose
+      fail: $_boot_options.fail
 
 def parse_env sets unsets
   let overrides = {}
@@ -64,10 +64,7 @@ args.with
     help: Arguments passed to the target script
   do |p|
     let elevated_env = parse_env $p.env $p.unset_env
-    let target program = load_target $p.main $p.script
+    let target = load_target $p.main $p.script
 
     admin.with cd: $p.cd env: $elevated_env do
-      shell.with_override
-        program: $program
-        args: $p.script_args
-        do target.run()
+      target.run args: $p.script_args

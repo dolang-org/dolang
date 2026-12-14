@@ -263,13 +263,13 @@ def concurrent_imports_share_the_archive()
 
 #[test]
 def late_imports_fail_after_main_returns()
-  import _script
+  import exec
   fs.with_temp_dir do |dir|
     let app = (dir / "app")
     make_bundle $app $
       "main.dol": "def late()\n  import a\n  a.value\nlate\n"
       "lib/a.dol": "pub let value = 1\n"
-    let program = _script.load $app
+    let program = exec.load $app
     let late = (program.run() !@ (() -> Value))
     let error = assert_throws $std.RuntimeError do late()
     assert $str(error).contains("is closed")

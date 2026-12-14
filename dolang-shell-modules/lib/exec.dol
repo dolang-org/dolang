@@ -1,85 +1,55 @@
-# Convenience helpers for the common “compile if needed, cache, then execute”
-# workflow.
+# Loads and runs Do programs: source, bytecode, script bundles, bundled
+# entrypoints and installed programs.
 #
-# Cached bytecode is stored under `fs.cache_dir()`, scoped by application name.
-# If `app:` is omitted, the scope is derived from `shell.program`.
+# [`load`](exec.load) and [`find`](exec.find) return a program to run later,
+# perhaps in another context, and [`run`](exec.run) loads and runs at once.
+# Loading reads and decodes the program, so a missing file or compile error
+# surfaces before the program runs.
+#
+# Source is compiled through a bytecode cache on the host, shared with the
+# `dolang` command. An entry is keyed on the compile options and the source's
+# identity: on the host its path, size and modification time, and in any other
+# VFS a hash of its content.
 
 @check strict
 
-import compile digest fs load std shell strand
+import _script fs shell std strand
+@import compile
 
-# Derive a default cache application name from `shell.program`.
+# A program's path.
+pub @let Source = (Str | fs.Path)
+
+# Options for compiling a source file, as key arguments.
 #
-# - script path: basename without the last extension
-# - `-m` module: module name string
-# - unset / REPL: `dolang`
-def default_app() -> Str
-  let p = shell.program
-  if (p == nil)
-    "dolang"
-  else if (type p fs.Path)
-    (p.stem || p.name || "dolang")
-  else
-    p
+# Bytecode and bundles run as built, so they ignore `prelude:`, `diagnose:` and
+# `fail:`.
+pub @let Compile = $
+  # Imports to bind before the source, as [`compile.compile`](compile.compile)
+  # takes them.
+  ?prelude: BaseDict[Str | Sym, compile.PreludeBinding]
+  # Global bindings visible to the source when compiled and run. Bytecode and
+  # bundles reject them.
+  ?inject: BaseDict[Sym, Value]
+  # Modules supplied by name while running. A dictionary with symbol keys is
+  # exposed as a module whose fields are its entries. A bundle finds its own
+  # modules first.
+  ?import: BaseDict[Str | Sym, Value]
+  # Show compiler diagnostics at or above this severity. Defaults to
+  # `:WARNING:`.
+  ?diagnose: compile.Severity
+  # Fail on a compiler diagnostic at or above this severity, which is also
+  # shown. Errors always fail. Defaults to `:ERROR:`.
+  ?fail: compile.Severity
 
-def normalize_app app @ (Str | nil) -> Str
-  app = (app || default_app()).replace("/", "_").replace("\\", "_")
-  if (app == "")
-    throw std.RuntimeError "cache app name must not be empty"
-  app
-
-def module_name path@fs.Path name@(Str | nil) -> Str
-  if (name != nil)
-    name
-  else
-    let stem = path.stem
-    if (stem == nil)
-      throw std.RuntimeError "can't derive module name from path: $path"
-    stem
-
-def inject_keys inject @ BaseDict[Sym, Value] -> Array[Sym]
-  let keys = [...inject.keys()]
-  if !(keys.all do |k| type k Sym)
-    throw std.TypeError "inject key: expected `Sym`"
-  keys
-
-def cache_root app @ (Str | nil) -> fs.Path
-  let path = (fs.cache_dir() / normalize_app app  / "bytecode")
-  path.create_dir all: true
-  path
-
-def synthetic_module_name key @ Str -> Str
-  "\$$key\$"
-
-def cache_usable cache@fs.Path path@fs.Path -> Bool
-  (cache.exists() && path.metadata().modified < cache.metadata().modified)
-
-# Values a script reads as the fields of an imported module.
-class Namespace
-  field values @ Pack[**]
-
-  def (init) self values @ BaseDict[Value, Value]
-    let fields @ Dict[Sym, Value] = {}
-    for name value = values
-      if !(type name Sym)
-        throw std.TypeError "module field: expected `Sym`"
-      fields[name] = value
-    self.#values = Pack $fields
-
-  def (get) self name @ Sym -> Value
-    self.#values.get $name else: do throw std.FieldError $name
-
-  def (set) _self _name@Sym _value@Value
-    throw std.ImmutableError()
-
-def normalize_imports imports @ BaseDict[Str | Sym, Value] -> Dict[Str, Value]
-  let normalized @ Dict[Str, Value] = {}
-  for name value = imports
-    normalized[str name] = if (type value std.BaseDict)
-      Namespace $value
-    else
-      value
-  normalized
+# How a program is invoked, as key arguments.
+pub @let Invocation = $
+  # Arguments the program sees as [`shell.args`](shell.args). Defaults to the
+  # caller's.
+  ?args: Iterable[Value]
+  # Identity the program sees as [`shell.program`](shell.program). Defaults to
+  # the program's [`identity`](exec.Program.identity), or for a module to the
+  # caller's.
+  ?program: (Str | fs.Path)
 
 # Calls `func` with `shell.args` and `shell.program` overridden by whichever of
 # `args` and `program` is given
@@ -95,215 +65,246 @@ do -> R
       program: $program
     - $func
 
-# The key a source's compiled bytecode is cached under
-def cache_key
-  path @ fs.Path
-  name @ (Str | nil)
-  prelude @ BaseDict[Str | Sym, compile.PreludeBinding]
-  inject @ BaseDict[Sym, Value]
-  diagnose @ compile.Severity
-  fail @ compile.Severity
-do -> Str
-  let state = digest.Blake3()
-  state.update $ str $ path.absolute().normalize()
-  state.update "\0"
-  state.update (name == nil && "script" || "module")
-  state.update "\0"
-  state.update (name || "")
-  state.update "\0"
-  state.update (str prelude)
-  state.update "\0"
-  state.update (str $ inject_keys inject)
-  state.update "\0"
-  state.update "$diagnose $fail"
-  "${state.digest():x}"
-
-# A source to compile, cache and run: a module when it has a `name`, otherwise a
-# script
-class Operation
-  field path @ fs.Path
-  field name @ (Str | nil)
-  field prelude @ BaseDict[Str | Sym, compile.PreludeBinding]
-  field inject @ BaseDict[Sym, Value]
-  field diagnose @ compile.Severity
-  field fail @ compile.Severity
-  field import @ Dict[Str, Value]
-  field key @ Str
-  field cache @ fs.Path
-  field synthetic @ Str
-
-  def (init)
-    self
-    path @ (Str | fs.Path)
-    :name @ (Str | nil)
-    :app @ (Str | nil)
-    :prelude @ BaseDict[Str | Sym, compile.PreludeBinding]
-    :inject @ BaseDict[Sym, Value]
-    :import @ BaseDict[Str | Sym, Value]
-    :diagnose @ compile.Severity
-    :fail @ compile.Severity
-  do
-    if !(type inject Dict)
-      throw std.TypeError "inject: expected `Dict`"
-    if !(type import Dict)
-      throw std.TypeError "import: expected `Dict`"
-    self.#path = fs.Path $path
-    self.#name = name
-    self.#prelude = prelude
-    self.#inject = inject
-    self.#diagnose = diagnose
-    self.#fail = fail
-    self.#import = normalize_imports $import
-    self.#key = cache_key $self.#path $name $prelude $inject $diagnose $fail
-    self.#cache = (cache_root app / "$(self.#key).dolc")
-    self.#synthetic = synthetic_module_name $self.#key
-
-  def compile self -> compile.Unit
-    let path = self.#path
-    let prelude = {...self.#prelude, $self.#synthetic: inject_keys self.#inject}
-    let name = self.#name
-    path.open buffer: false do |source|
-      if (name == nil)
-        compile.compile "$path" $source prelude: $prelude
-      else
-        compile.compile "$path" $source module: $name prelude: $prelude
-
-  def run_loaded self program @ load.Bytecode <strand.ScriptInput >strand.ScriptOutput -> Value
-    let module = Namespace $self.#inject
-    let synthetic = self.#synthetic
-    let imports = self.#import
-    program.run importer: do |name|
-      if (name == synthetic)
-        module
-      else
-        imports.get $name else: do load.import $name
-
-  def compile_cached self <strand.ScriptInput >strand.ScriptOutput -> Value
-    let compiled = self.#compile()
-    let failed = false
-    for diag = compiled.diagnostics
-      let fails = diag.at_least $self.#fail
-      if fails
-        failed = true
-      if (fails || diag.at_least(self.#diagnose))
-        echo $diag.render()
-    if failed
-      let path = self.#path.shorten()
-      throw std.CompileError "failed to compile $path"
-    let bytecode = compiled.emit()
-    self.#cache.write $bytecode
-    self.#run_loaded $ load.load $bytecode
-
-  pub def run self <strand.ScriptInput >strand.ScriptOutput -> Value
-    if cache_usable $self.#cache $self.#path
-      let program = try
-        fs.open $self.#cache buffer: false do |file| load.load $file
-      catch load.BytecodeError: _
-        nil
-      if (program != nil)
-        return self.#run_loaded $program
-    self.#compile_cached()
-
-# Compiles a script if needed, caches the bytecode, and runs it.
-#
-# The script uses the caller's input and output. Its import handlers run with
-# input ended and output discarded.
-#
-# ## Returns
-#
-# The value of the script's final expression or early return.
-#
-# ## Example
-#
-# ```
-# exec.run "./tool.dol"
-# exec.run "./tool.dol" app: "my-tool"
-# exec.run "./tool.dol" inject: {answer: 42}
-# exec.run "./tool.dol" import: {config: {answer: 42}}
-# exec.run "./tool.dol" args: ["--verbose"] program: "./tool.dol"
-# ```
-pub def run
-  # Script path.
-  path @ (Str | fs.Path)
-  # Cache scope. Defaults to a name derived from the caller's `shell.program`.
-  :app @ Str = nil
-  # Imports to bind before the source, as
-  # [`compile.compile`](compile.compile) takes them.
+# Load a program from its path, as a script or the module `mode` names.
+def load_source
+  path @ Source
+  mode @ (:SCRIPT: | Str)
   :prelude @ BaseDict[Str | Sym, compile.PreludeBinding] = {}
-  # Global bindings visible to the source when compiled and run.
   :inject @ BaseDict[Sym, Value] = {}
-  # Modules supplied by name while running. A dictionary with symbol keys is
-  # exposed as a module whose fields are its entries.
   :import @ BaseDict[Str | Sym, Value] = {}
-  # Show compiler diagnostics at or above this severity.
   :diagnose @ compile.Severity = :WARNING:
-  # Fail on a compiler diagnostic at or above this severity, which is also
-  # shown. Errors always fail.
   :fail @ compile.Severity = :ERROR:
-  # Arguments the script sees as [`shell.args`](shell.args). Defaults to the
-  # caller's.
-  :args @ Iterable[Value] = nil
-  # Identity the script sees as [`shell.program`](shell.program). Defaults to
-  # the caller's.
-  :program @ (Str | fs.Path) = nil
-  <strand.ScriptInput
-  >strand.ScriptOutput
-do -> Value
-  let op = Operation $path name: nil :app :prelude :inject :import :diagnose :fail
-  with_invocation $args $program do op.run()
+do -> _script.Program
+  _script.load (fs.Path path) :mode :prelude :inject :import :diagnose :fail
 
-# Compiles a module if needed, caches the bytecode, and loads it.
-#
-# While the module initializes, input ends immediately and output is discarded.
-# The caller's input and output are restored when initialization returns or
-# raises. Exported functions use the channels of their caller when invoked.
-#
-# ## Errors
-#
-# Raises [`std.TypeError`](std.TypeError) if the loaded bytecode returns a value
-# other than a module.
-#
-# ## Example
-#
-# ```
-# let mod = exec.module "./lib/build.dol"
-# mod.main()
-#
-# let plugin = exec.module "./plugin.dol" name: "plugins.build"
-# let injected = exec.module "./plugin.dol" inject: {answer: 42}
-# ```
-pub def module
-  # Module source path.
-  path @ (Str | fs.Path)
-  # Module name. Defaults to the source file stem.
-  :name @ Str = nil
-  # Cache scope. Defaults to a name derived from the caller's `shell.program`.
-  :app @ Str = nil
-  # Imports to bind before the source, as
-  # [`compile.compile`](compile.compile) takes them.
-  :prelude @ BaseDict[Str | Sym, compile.PreludeBinding] = {}
-  # Global bindings visible to the source when compiled and run.
-  :inject @ BaseDict[Sym, Value] = {}
-  # Modules supplied by name while running. A dictionary with symbol keys is
-  # exposed as a module whose fields are its entries.
-  :import @ BaseDict[Str | Sym, Value] = {}
-  # Show compiler diagnostics at or above this severity.
-  :diagnose @ compile.Severity = :WARNING:
-  # Fail on a compiler diagnostic at or above this severity, which is also
-  # shown. Errors always fail.
-  :fail @ compile.Severity = :ERROR:
-  # Arguments the module sees as [`shell.args`](shell.args) while it loads.
-  # Defaults to the caller's.
-  :args @ Iterable[Value] = nil
-  # Identity the module sees as [`shell.program`](shell.program) while it
-  # loads. Defaults to the caller's.
-  :program @ (Str | fs.Path) = nil
+# The name of a module loaded from `path`, which `true` takes from the file
+# stem.
+def module_name path@Source module@(Str | true) -> Str
+  if let Str(name) = module
+    return name
+  let Str(stem) = fs.Path(path).stem
+  else throw std.RuntimeError "can't derive module name from path: $path"
+  stem
+
+# Initialize a module without strand I/O.
+def initialize
+  program @ _script.Program
+  args @ (Iterable[Value] | nil)
+  identity @ (Str | fs.Path | nil)
 do -> std.Module
-  let name = module_name (fs.Path path) $name
-  let op = Operation $path :name :app :prelude :inject :import :diagnose :fail
   let module = strand.with_io input: $std.null output: $std.null do
-    with_invocation $args $program do op.run()
+    with_invocation $args $identity do program.run()
   if type(module, std.Module)
     module
   else
     throw std.TypeError "module result: expected `Module`"
+
+# A program that [`load`](exec.load) or [`find`](exec.find) returned, ready to
+# run once.
+pub class Program
+  # What the program sees as [`shell.program`](shell.program) by default: its
+  # path, the name of a bundled entrypoint, or the bundle of an installed
+  # program.
+  pub field identity @ (Str | fs.Path)
+  field program @ _script.Program
+
+  def (init) self program@_script.Program identity@(Str | fs.Path)
+    self.#program = program
+    self.identity = identity
+
+  # Runs the program with the caller's input and output.
+  #
+  # ## Returns
+  #
+  # The value of the program's final expression or early return.
+  @def run
+    self
+    # How the program is invoked.
+    **options @ {...Invocation}
+    <strand.ScriptInput
+    >strand.ScriptOutput
+  do -> Value
+
+  pub def run self :args = nil :program = nil
+    let loaded = self.#program
+    with_invocation $args (program || self.identity) do loaded.run()
+
+# A module that [`load`](exec.load) or [`find`](exec.find) returned, ready to
+# initialize once.
+pub class ModuleProgram
+  field program @ _script.Program
+
+  def (init) self program@_script.Program
+    self.#program = program
+
+  # Initializes the module.
+  #
+  # While the module initializes, input ends immediately and output is
+  # discarded. Exported functions use the channels of their caller when
+  # invoked.
+  #
+  # ## Errors
+  #
+  # Raises [`std.TypeError`](std.TypeError) if the program returns a value other
+  # than a module, as a script does.
+  @def run
+    self
+    # How the module is invoked while it initializes.
+    **options @ {...Invocation}
+  do -> std.Module
+
+  pub def run self :args = nil :program = nil
+    initialize $self.#program $args $program
+
+# Loads a program to run later: source, bytecode, or a script bundle.
+#
+# Source is compiled now, through the cache. A bundle's members are read from
+# the host when it runs; a bundle in another VFS is first copied to a host
+# temporary file, which its run removes.
+#
+# ## Example
+#
+# ```
+# let program = load ./tool.dol
+# program.run args: ["--verbose"]
+# ```
+@def load
+  # Path of the program.
+  path @ Source
+  # Compile options.
+  **options @ {...Compile}
+do -> Program
+
+# Loads a module to initialize later, from source or bytecode.
+#
+# ## Example
+#
+# ```
+# let plugin = load ./plugin.dol module: plugins.build
+# let module = plugin.run()
+# ```
+@def load
+  # Path of the module.
+  path @ Source
+  # Module name. `true` takes it from the file stem.
+  :module @ (Str | true)
+  # Compile options.
+  **options @ {...Compile}
+do -> ModuleProgram
+
+pub def load path :module = nil **options
+  if type(module, std.Nil)
+    Program (load_source(path, :SCRIPT:, ...options)) (fs.Path path)
+  else
+    ModuleProgram $ load_source $path (module_name path module) ...options
+
+# Loads and runs a program: source, bytecode, or a script bundle.
+#
+# The program uses the caller's input and output. Its import handlers run with
+# input ended and output discarded.
+#
+# ## Returns
+#
+# The value of the program's final expression or early return.
+#
+# ## Example
+#
+# ```
+# run ./tool.dol
+# run ./tool.dol inject: {answer: 42}
+# run ./tool.dol import: {config: {answer: 42}}
+# run ./tool.dol args: ["--verbose"] program: tool
+# ```
+@def run
+  # Path of the program.
+  path @ Source
+  # Compile options and how the program is invoked.
+  **options @ {...Compile, ...Invocation}
+  <strand.ScriptInput
+  >strand.ScriptOutput
+do -> Value
+
+# Loads and initializes a module, from source or bytecode.
+#
+# See [`ModuleProgram.run`](exec.ModuleProgram.run).
+#
+# ## Example
+#
+# ```
+# let build = run ./lib/build.dol module: true
+# build.main()
+# ```
+@def run
+  # Path of the module.
+  path @ Source
+  # Module name. `true` takes it from the file stem.
+  :module @ (Str | true)
+  # Compile options and how the module is invoked while it initializes.
+  **options @ {...Compile, ...Invocation}
+do -> std.Module
+
+pub def run path :module = nil :args = nil :program = nil **options
+  if type(module, std.Nil)
+    let loaded = load_source $path :SCRIPT: ...options
+    with_invocation $args (program || fs.Path(path)) do loaded.run()
+  else
+    initialize (load_source(path, module_name(path, module), ...options)) $args $program
+
+# Finds a bundled entrypoint or an installed program by name, as `dolang -m`
+# does.
+#
+# A bundled entrypoint shadows an installed program of the same name, and
+# `boot` is reserved for startup.
+#
+# ## Errors
+#
+# Raises [`std.RuntimeError`](std.RuntimeError) if there is no such program.
+#
+# ## Example
+#
+# ```
+# let repl = find repl
+# repl.run()
+# ```
+@def find
+  # Name of the program.
+  name @ Str
+do -> Program
+
+# Finds a module by name under the given directories and loads it, for an
+# import handler or a plugin loader.
+#
+# Module `a.b` is `a/b.dol` or `a/b/mod.dol` under a directory, or the same with
+# `.dolc`, and the first directory holding one wins.
+#
+# ## Errors
+#
+# Raises [`std.ImportError`](std.ImportError) if no directory holds the module,
+# so a chain of import handlers moves on to the next.
+#
+# ## Example
+#
+# ```
+# load.import_handler do |name|
+#   let program = find $name module: true paths: $plugin_dirs
+#   program.run()
+# ```
+@def find
+  # Dotted module name.
+  name @ Str
+  :module @ true
+  # Directories to search, in order.
+  :paths @ Iterable[Source]
+  # Compile options.
+  **options @ {...Compile}
+do -> ModuleProgram
+
+pub def find name :module = nil :paths = nil **options
+  if type(module, std.Nil)
+    if (paths != nil || options.len > 0)
+      throw std.TypeError "find: only a module takes `paths:` and compile options"
+    let program identity = _script.find_program $name
+    Program $program $identity
+  else
+    let path = _script.find_module $name (paths !@ Iterable[Source])
+    ModuleProgram $ load_source $path $name ...options

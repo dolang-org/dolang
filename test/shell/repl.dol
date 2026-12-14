@@ -54,7 +54,7 @@ def cli_prelude_applies_to_each_turn()
     echo $stringify(42)
     echo $types.str(7)
   let text = repl $source --import shell=s --import std=types --import-item std.str=stringify
-  assert_eq $text "nil\n42\n7\n"
+  assert_eq $text "repl\n42\n7\n"
 
 #[test]
 def unaliased_dotted_cli_imports_share_their_namespace()
