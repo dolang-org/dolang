@@ -746,7 +746,7 @@ def require_disk_mode value@(Sym | Str | nil) allowed@Set[Str] name@Str -> (Str 
   text
 
 def normalized_app app @ (Str | nil) -> Str
-  let candidate = (app || shell.program || "dolang-libvirt")
+  let candidate = (app || shell.program)
   let value = if (type candidate Path)
     (candidate.stem || candidate.name || "")
   else

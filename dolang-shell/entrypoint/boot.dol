@@ -4,9 +4,7 @@ import _shell io load shell fs vfs
 
 let ENTRYPOINT = "dolang.entrypoint"
 let MODULE = "dolang.module"
-let Str(program) = shell.program
-else throw std.RuntimeError "can't determine program"
-program = fs.Path $program
+let program = fs.Path $shell.program
 let name = (program.name || "dolang")
 let usage = "Usage: $name [OPTIONS] [PATH] [ARGS]..."
 

@@ -142,7 +142,9 @@ fn run() -> Outcome {
                             {
                                 dolang_ext_shell::set_args(strand, argv.into_iter().skip(1))
                                     .await?;
-                                dolang_ext_shell::set_program(strand, program).await?;
+                                if let Some(program) = program {
+                                    dolang_ext_shell::set_program(strand, program).await?;
+                                }
                                 let boot = resource::get(resource::ENTRYPOINT, "boot").ok_or_else(
                                     || {
                                         runtime::Error::runtime(

@@ -104,10 +104,8 @@ def default_app() -> Str
   let program = shell.program
   let app = if (type program Path)
     (program.stem || program.name)
-  else if (type program Str)
-    program
   else
-    throw std.ValueError "app: required when shell.program is unavailable"
+    program
   if (app == nil || app == "")
     throw std.ValueError "can't infer cache app from shell.program"
   app

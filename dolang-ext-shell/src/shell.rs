@@ -21,7 +21,7 @@ use dolang::{
         io::{ByteHandle, ByteIo, IntoByteIo, IoCaps, Shared},
         object::{Request, TypeBuilder},
         unpack,
-        value::{Nil, TypeObject},
+        value::TypeObject,
         vm::Register,
     },
 };
@@ -768,7 +768,6 @@ pub(crate) fn configure_vm<'v>(
                     let fs = strand.force_state::<FsTag>();
                     create_path(strand, fs, path, out)?;
                 }
-                Some(ProgramOverride::Nil) => strand.store(out, Nil),
                 Some(ProgramOverride::Module(name)) => strand.store(out, name.as_ref()),
                 None => match core.program.borrow().as_ref() {
                     Some(ProgramSource::Path(path)) => {
@@ -777,7 +776,12 @@ pub(crate) fn configure_vm<'v>(
                         create_path(strand, fs, path, out)?;
                     }
                     Some(ProgramSource::Module(name)) => strand.store(out, name.as_str()),
-                    None => strand.store(out, Nil),
+                    None => {
+                        let exe = std::env::current_exe().into_sys(strand)?;
+                        let exe = vfs_path::PathBuf::from_native(exe).into_sys(strand)?;
+                        let fs = strand.force_state::<FsTag>();
+                        create_path(strand, fs, exe, out)?;
+                    }
                 },
             }
             Ok(())
@@ -799,16 +803,14 @@ pub(crate) fn configure_vm<'v>(
                 };
 
                 let program = if let Some(program) = program {
-                    if program.is_nil() {
-                        Some(ProgramOverride::Nil)
-                    } else if let Some(name) = program.as_str(strand) {
+                    if let Some(name) = program.as_str(strand) {
                         Some(ProgramOverride::Module(name.to_string().into_boxed_str()))
                     } else if let Some(path) = cast_path(strand, &program) {
                         Some(ProgramOverride::Path(path))
                     } else {
                         return Err(Error::type_error(
                             strand,
-                            "program: expected fs.Path, Str, or nil",
+                            "program: expected fs.Path or Str",
                         ));
                     }
                 } else {

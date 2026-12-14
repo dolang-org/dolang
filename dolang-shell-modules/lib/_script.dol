@@ -8,10 +8,10 @@
 
 @check strict
 
-import _shell digest fs io shell strand vfs zip
+import _shell fs io strand vfs
 # `load` is this module's own entry, so the module goes by another name.
 import load: loader
-@import compile
+@import compile zip
 
 # How much of a file is read to tell its kind.
 let PREFIX_LEN = 4096
@@ -130,6 +130,7 @@ def source_identity path @ fs.Path -> Array[Value]
     let metadata = path.metadata()
     [str(path.absolute()), metadata.size, str(metadata.modified)]
   else
+    import digest
     let hash = path.open buffer: false do |file| digest.blake3 $file
     [str(path), "${hash:x}"]
 
@@ -142,6 +143,7 @@ def cache_path
   diagnose @ compile.Severity
   fail @ compile.Severity
 do -> fs.Path
+  import digest
   let source = source_identity $path
   let key = dbg ["dolang-shell-cache-v5", source, mode, diagnose, fail, [...prelude.pairs()]]
   let hash = digest.blake3 $key
@@ -257,6 +259,7 @@ class Bundle
     >strand.ScriptOutput
   do -> Value
     let label = "$(self.#path)/$stem.dol"
+    import zip
     let zip.Archive(archive) = self.#archive
     else throw std.RuntimeError "bundle is closed: cannot load $label after its program returned"
     let members = self.#members
@@ -321,6 +324,7 @@ class Bundle
       throw std.RuntimeError "bundle already run: $path"
     self.#spent = true
     let file = vfs.with_host do fs.open $path buffer: false
+    import zip
     try
       zip.open (io.Window(file, (self.#offset..))) r do |archive|
         self.#archive = archive
@@ -335,6 +339,8 @@ class Bundle
 # later, and where its manifest, if it has one, puts the entry and modules. The
 # bundle is on the host.
 def read_bundle path@fs.Path offset@Int supplied@Supplied copy@Bool -> Bundle
+  # Only bundles load `zip`, so a script run doesn't pay for it.
+  import zip
   let members @ Set[Str] = Set()
   let main = "main"
   let module_path = ["lib"]
