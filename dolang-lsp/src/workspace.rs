@@ -48,7 +48,7 @@ use crate::{
     backend::{Checked, compile_document},
     module_path::{ModulePath, Stamp},
     settings::{self, CONFIG_FILE_NAME, Import, PROJECT_FILE_NAME},
-    site::Site,
+    site::{Export, Site},
     typelib_index,
 };
 
@@ -352,7 +352,7 @@ enum Resolution {
     Member(Weak<Member>),
     Bundled,
     /// An installed program's export, which a reinstall replaces
-    Installed(Weak<Written>),
+    Installed(Weak<Export>),
     Missing,
 }
 
@@ -374,7 +374,7 @@ enum Found {
     /// A member, checked against a typelib of it
     Typelib(Arc<Member>, Arc<Written>),
     Bundled(Arc<Library>),
-    Installed(Arc<Written>),
+    Installed(Arc<Export>),
     Missing,
 }
 
@@ -399,8 +399,8 @@ pub(crate) struct Check {
     /// The members checked against their typelibs
     written: Vec<Interface>,
     typelibs: Vec<Arc<Library>>,
-    /// The installed exports checked against
-    installed: Vec<Arc<Written>>,
+    /// The installed exports checked against, by module
+    installed: Vec<(String, Arc<Export>)>,
     /// The members the check is of, as indexes into `members`, and the
     /// closures it is checked against
     targets: Vec<(usize, Deps)>,
@@ -426,7 +426,13 @@ impl Check {
 
     /// The typelibs of the installed exports checked against.
     pub(crate) fn installed(&self) -> impl Iterator<Item = &[u8]> {
-        self.installed.iter().map(|written| &*written.bytes)
+        (self.installed.iter()).map(|(_, export)| &*export.written.bytes)
+    }
+
+    /// The units of the installed exports checked against, by module, parsed
+    /// from their sources for lookups.  The check reads their typelibs.
+    pub(crate) fn installed_units(&self) -> impl Iterator<Item = (&str, Arc<Unit<'static>>)> {
+        (self.installed.iter()).filter_map(|(name, export)| Some((&name[..], export.unit()?)))
     }
 }
 
@@ -915,14 +921,14 @@ impl Workspace {
             Some(member) => Resolution::Member(Arc::downgrade(member)),
             None if self.typelib(name).is_some() => Resolution::Bundled,
             None => match self.installed(name) {
-                Some(written) => Resolution::Installed(Arc::downgrade(&written)),
+                Some(export) => Resolution::Installed(Arc::downgrade(&export)),
                 None => Resolution::Missing,
             },
         }
     }
 
     /// An installed program's export, if the workspace sees them.
-    fn installed(&self, name: &str) -> Option<Arc<Written>> {
+    fn installed(&self, name: &str) -> Option<Arc<Export>> {
         self.site.as_ref()?.get(name)
     }
 
@@ -1012,9 +1018,9 @@ impl Workspace {
                     queue.extend(library.depends.iter().cloned());
                     typelibs.push(library.clone());
                 }
-                Found::Installed(written) => {
-                    queue.extend(written.depends.iter().cloned());
-                    installed.push(written.clone());
+                Found::Installed(export) => {
+                    queue.extend(export.written.depends.iter().cloned());
+                    installed.push((name.clone(), export.clone()));
                 }
                 Found::Missing => {}
             }
@@ -1075,7 +1081,7 @@ impl Workspace {
             Some(member) => Found::Member(member),
             None => match (self.typelib(name), self.installed(name)) {
                 (Some(typelib), _) => Found::Bundled(typelib),
-                (None, Some(written)) => Found::Installed(written),
+                (None, Some(export)) => Found::Installed(export),
                 (None, None) => Found::Missing,
             },
         }
@@ -1286,9 +1292,9 @@ fn closure(found: &HashMap<String, Found>, member: &Member) -> Deps {
                 queue.extend(library.depends.iter().map(String::as_str));
                 Resolution::Bundled
             }
-            Found::Installed(written) => {
-                queue.extend(written.depends.iter().map(String::as_str));
-                Resolution::Installed(Arc::downgrade(written))
+            Found::Installed(export) => {
+                queue.extend(export.written.depends.iter().map(String::as_str));
+                Resolution::Installed(Arc::downgrade(export))
             }
             Found::Missing => Resolution::Missing,
         };

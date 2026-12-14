@@ -8,6 +8,10 @@
 //! check of the package's exports from source, against the bundled typelibs
 //! and the package's other exports.
 //!
+//! Each export's source is kept too, and parsed when first asked for, so that
+//! hover can find its declarations and their docs.  The unit serves lookups
+//! alone: checks read the export's typelib.
+//!
 //! The site directory belongs to the user, unlike configuration, which comes
 //! from whatever tree the editor opens, so the server reads it although it
 //! lies outside every root.  Reading a bundle runs nothing in it.
@@ -18,11 +22,11 @@ use std::{
     fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
 };
 
 use async_zip::base::read::mem::ZipFileReader;
-use dolang_compile::typeck;
+use dolang_compile::{Unit, typeck};
 use futures::executor::block_on;
 use serde_json::Value;
 
@@ -69,12 +73,48 @@ struct State {
     /// Each bundle read, by its file name
     packages: BTreeMap<OsString, Package>,
     /// Each export, from the first package by file name that exports it
-    exports: HashMap<String, Arc<Written>>,
+    exports: HashMap<String, Arc<Export>>,
 }
 
 struct Package {
     stamp: Stamp,
-    exports: Vec<(String, Arc<Written>)>,
+    exports: Vec<(String, Arc<Export>)>,
+}
+
+/// An installed export: its typelib, which checks read, and its source, which
+/// lookups read.
+pub(crate) struct Export {
+    pub(crate) written: Arc<Written>,
+    /// `None` when the bundle holds no source the server can read
+    source: Option<Source>,
+}
+
+/// An export's source, and its unit once parsed
+struct Source {
+    name: String,
+    /// The source's path in the bundle, under the bundle's own path
+    path: PathBuf,
+    text: String,
+    unit: OnceLock<Arc<Unit<'static>>>,
+}
+
+impl Export {
+    /// The export's unit, parsed from its source, for finding its
+    /// declarations.  A check never reads it.
+    pub(crate) fn unit(&self) -> Option<Arc<Unit<'static>>> {
+        let source = self.source.as_ref()?;
+        let unit = source.unit.get_or_init(|| {
+            let prelude = settings::default_prelude();
+            let text = source.text.clone();
+            Arc::new(compile_document(
+                &source.path,
+                text,
+                &prelude,
+                Some(&source.name),
+            ))
+        });
+        Some(unit.clone())
+    }
 }
 
 impl Site {
@@ -86,8 +126,8 @@ impl Site {
         }
     }
 
-    /// An installed export's typelib, and the modules a check of it needs.
-    pub(crate) fn get(&self, name: &str) -> Option<Arc<Written>> {
+    /// An installed export.
+    pub(crate) fn get(&self, name: &str) -> Option<Arc<Export>> {
         self.state().exports.get(name).cloned()
     }
 
@@ -134,14 +174,14 @@ impl Site {
         state.packages.extend(read);
         let mut exports = HashMap::new();
         for (file, package) in &state.packages {
-            for (name, written) in &package.exports {
+            for (name, export) in &package.exports {
                 match exports.contains_key(name) {
                     true => log::error!(
                         "installed bundle {} exports {name}, which another exports",
                         file.display()
                     ),
                     false => {
-                        exports.insert(name.clone(), written.clone());
+                        exports.insert(name.clone(), export.clone());
                     }
                 }
             }
@@ -156,7 +196,7 @@ impl Site {
 
     /// The exports of the bundle at `path`, each from its typelib, else
     /// checked from source.  An export neither yields is logged and left out.
-    fn load(&self, path: &Path) -> Result<Vec<(String, Arc<Written>)>, String> {
+    fn load(&self, path: &Path) -> Result<Vec<(String, Arc<Export>)>, String> {
         let data = read_capped(path, MAX_BUNDLE_BYTES)?;
         let archive = block_on(ZipFileReader::new(data)).map_err(|err| err.to_string())?;
         let manifest = read(&archive, MANIFEST, MAX_MANIFEST_BYTES)?
@@ -173,16 +213,29 @@ impl Site {
                 None => &manifest.stub,
             };
             let stem = format!("{dir}/{relative}");
+            let source = |text| Source {
+                name: name.clone(),
+                path: path.join(format!("{stem}.dol")),
+                text,
+                unit: OnceLock::new(),
+            };
             let typelib = read(&archive, &format!("{stem}.dolt"), MAX_MEMBER_BYTES)?;
             if let Some(written) = typelib.and_then(|bytes| from_typelib(bytes, name)) {
-                typed.push((name.clone(), Arc::new(written)));
+                // The source only serves lookups, so the export stands without it
+                let text = read(&archive, &format!("{stem}.dol"), MAX_MEMBER_BYTES)
+                    .ok()
+                    .flatten()
+                    .and_then(|bytes| String::from_utf8(bytes).ok());
+                let export = Export {
+                    written: Arc::new(written),
+                    source: text.map(source),
+                };
+                typed.push((name.clone(), Arc::new(export)));
                 continue;
             }
             match read(&archive, &format!("{stem}.dol"), MAX_MEMBER_BYTES)? {
-                Some(source) => match String::from_utf8(source) {
-                    Ok(text) => {
-                        sources.push((name.clone(), path.join(format!("{stem}.dol")), text))
-                    }
+                Some(bytes) => match String::from_utf8(bytes) {
+                    Ok(text) => sources.push(source(text)),
                     Err(_) => log::error!("{}: export {name} isn't UTF-8", path.display()),
                 },
                 None => log::error!("{}: export {name} has no source", path.display()),
@@ -196,32 +249,35 @@ impl Site {
         Ok(typed)
     }
 
-    /// The typelibs of exports `sources`, by name, path and text, checked
-    /// together against the package's exports `typed` and the bundled
-    /// modules.  An export whose typelib can't be written is logged and left
-    /// out.
+    /// The exports `sources`, with the typelibs of a check of them together
+    /// against the package's exports `typed` and the bundled modules.  Each
+    /// keeps the unit checked as its own.  An export whose typelib can't be
+    /// written is logged and left out.
     fn check_sources(
         &self,
         bundle: &Path,
-        sources: Vec<(String, PathBuf, String)>,
-        typed: &[(String, Arc<Written>)],
-    ) -> Vec<(String, Arc<Written>)> {
+        sources: Vec<Source>,
+        typed: &[(String, Arc<Export>)],
+    ) -> Vec<(String, Arc<Export>)> {
         let prelude = settings::default_prelude();
-        let units: Vec<_> = (sources.into_iter())
-            .map(|(name, path, text)| {
-                let unit = compile_document(&path, text, &prelude, Some(&name));
-                (name, unit)
+        let units: Vec<_> = (sources.iter())
+            .map(|source| {
+                let text = source.text.clone();
+                let unit = compile_document(&source.path, text, &prelude, Some(&source.name));
+                let unit = Arc::new(unit);
+                let _ = source.unit.set(unit.clone());
+                unit
             })
             .collect();
         let own: Vec<_> = (typed.iter())
-            .filter_map(|(_, written)| typeck::Typelib::read(&written.bytes).ok())
+            .filter_map(|(_, export)| typeck::Typelib::read(&export.written.bytes).ok())
             .collect();
         // What the sources need, and the bundled modules that provides
         let mut depends = Vec::new();
         let mut libraries: Vec<Arc<Library>> = Vec::new();
         {
             let mut probe = new_check();
-            for (_, unit) in &units {
+            for unit in &units {
                 depends.push(probe.unit(unit).ok().map(|id| owned(probe.depends(id))));
             }
             for typelib in &own {
@@ -243,11 +299,13 @@ impl Site {
         }
         let mut check = new_check();
         check.typelibs(true);
-        let ids: Vec<_> = (units.iter())
-            .map(|(name, unit)| {
+        let ids: Vec<_> = (sources.iter().zip(&units))
+            .map(|(source, unit)| {
                 check
                     .unit(unit)
-                    .inspect_err(|err| log::error!("{}: export {name}: {err}", bundle.display()))
+                    .inspect_err(|err| {
+                        log::error!("{}: export {}: {err}", bundle.display(), source.name)
+                    })
                     .ok()
             })
             .collect();
@@ -264,19 +322,30 @@ impl Site {
             }
         }
         let checked = check.run();
-        (units.iter().zip(ids).zip(depends))
-            .filter_map(|(((name, _), id), depends)| {
+        let written: Vec<_> = (sources.iter().zip(ids).zip(depends))
+            .map(|((source, id), depends)| {
                 let mut bytes = Vec::new();
                 checked
                     .typelib(id?, &mut bytes)
-                    .inspect_err(|err| log::error!("{}: export {name}: {err}", bundle.display()))
+                    .inspect_err(|err| {
+                        log::error!("{}: export {}: {err}", bundle.display(), source.name)
+                    })
                     .ok()?;
                 let bytes = bytes.into_boxed_slice();
-                let written = Written {
+                Some(Written {
                     bytes,
                     depends: depends?,
+                })
+            })
+            .collect();
+        (sources.into_iter().zip(written))
+            .filter_map(|(source, written)| {
+                let name = source.name.clone();
+                let export = Export {
+                    written: Arc::new(written?),
+                    source: Some(source),
                 };
-                Some((name.clone(), Arc::new(written)))
+                Some((name, Arc::new(export)))
             })
             .collect()
     }
@@ -495,12 +564,16 @@ pub(crate) mod tests {
         let site = site(&dir);
         assert!(site.refresh());
         let b = site.get("a.b").unwrap();
-        assert!(b.depends.contains(&"c".to_owned()), "{:?}", b.depends);
+        let depends = &b.written.depends;
+        assert!(depends.contains(&"c".to_owned()), "{depends:?}");
         for name in ["a.b", "c", "s"] {
-            let written = site.get(name).unwrap();
-            let typelib = typeck::Typelib::read(&written.bytes).unwrap();
+            let export = site.get(name).unwrap();
+            let typelib = typeck::Typelib::read(&export.written.bytes).unwrap();
             assert_eq!(typelib.module(), name);
         }
+        // Each keeps the unit checked of its source
+        let unit = site.get("c").unwrap().unit().unwrap();
+        assert_eq!(unit.source(), "pub def g x@Int\n  x\n");
         // A module the bundle holds but doesn't export isn't seen
         assert!(site.get("main").is_none());
     }
@@ -521,7 +594,7 @@ pub(crate) mod tests {
         );
         let site = site(&dir);
         site.refresh();
-        let typelib = site.get("host").unwrap().bytes.clone();
+        let typelib = site.get("host").unwrap().written.bytes.clone();
         // The typelib stands for the export, whatever its source says
         fs::remove_dir_all(dir.0.join("pkg")).unwrap();
         write_bundle(
@@ -534,9 +607,11 @@ pub(crate) mod tests {
             ],
         );
         assert!(site.refresh());
-        let written = site.get("host").unwrap();
-        assert_eq!(written.bytes, typelib);
-        assert!(written.depends.contains(&"std".to_owned()));
+        let export = site.get("host").unwrap();
+        assert_eq!(export.written.bytes, typelib);
+        assert!(export.written.depends.contains(&"std".to_owned()));
+        // Lookups read the source beside it
+        assert_eq!(export.unit().unwrap().source(), "pub def\n");
     }
 
     #[test]

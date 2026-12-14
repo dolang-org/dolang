@@ -2,20 +2,23 @@
 //!
 //! A check keeps the units of the modules it read from source, and of those it
 //! took as typelibs written of their units, so what's found is what the
-//! check's analysis was computed against.  A module it read from a bundled
-//! typelib, or from a module's last good typelib, has no source here, and is
-//! left to the static doc index.
+//! check's analysis was computed against.  An installed export, which the
+//! check read as its typelib, has its unit parsed from the source in its
+//! bundle, for lookups alone.  A module it read from a bundled typelib, or
+//! from a module's last good typelib, has no source here, and is left to the
+//! static doc index.
 
 use std::{collections::HashMap, sync::Arc};
 
 use dolang_compile::{Kind, NodeId, Unit};
 use tower_lsp_server::ls_types::Uri;
 
-/// A module a check read from source, or took as a typelib written of `unit`,
-/// or a script it read from source
+/// A module a check read from source, or took as a typelib written of `unit`
+/// or as an installed export's typelib, or a script it read from source
 #[derive(Clone)]
 pub(crate) struct Module {
-    pub(crate) uri: Uri,
+    /// `None` for an installed export, whose source is in its bundle
+    pub(crate) uri: Option<Uri>,
     pub(crate) unit: Arc<Unit<'static>>,
 }
 

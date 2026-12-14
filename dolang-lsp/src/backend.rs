@@ -534,13 +534,11 @@ fn location(
     encoding: PositionEncodingKind,
 ) -> Option<Location> {
     let (module, id) = chosen_node(target, chosen)?;
+    let uri = module.uri.clone()?;
     let unit = &module.unit;
     let span = unit.node(id)?.definition()?;
     let index = DocumentIndex::new(unit.source(), encoding);
-    Some(Location::new(
-        module.uri.clone(),
-        index.range_from_span(&span),
-    ))
+    Some(Location::new(uri, index.range_from_span(&span)))
 }
 
 #[derive(Debug, Default)]
@@ -951,7 +949,7 @@ impl Worker {
                 let own = Modules::from([(
                     name.module.clone(),
                     Module {
-                        uri: uri.clone(),
+                        uri: Some(uri.clone()),
                         unit: unit.clone(),
                     },
                 )]);
@@ -1460,7 +1458,7 @@ pub(crate) fn check_units(
                 None => Uri::from_file_path(checked.path(id))?,
             };
             Some(Module {
-                uri,
+                uri: Some(uri),
                 unit: unit.clone(),
             })
         })
@@ -1481,8 +1479,15 @@ pub(crate) fn check_units(
                         None => Uri::from_file_path(member.path())?,
                     };
                     let unit = workspace.unit(member);
+                    let uri = Some(uri);
                     Some((name, Module { uri, unit }))
                 }),
+        )
+        .chain(
+            // An installed export locates its declarations in a unit of its
+            // source, which only lookups read
+            (check.installed_units())
+                .map(|(name, unit)| (name.to_owned(), Module { uri: None, unit })),
         )
         .collect();
     let modules = Arc::new(modules);
@@ -5586,6 +5591,72 @@ pub def area d @ a.D
             .map(|diagnostic| &diagnostic.message[..])
             .collect();
         assert_eq!(messages, ["module `host` not found"]);
+        harness.quiet().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn hover_shows_docs_of_installed_exports() {
+        // The export imports `std`, which only `dodo lsp-test` bundles
+        if typelib_index::lookup("std").is_none() {
+            return;
+        }
+        let site = Directory::new();
+        let source = b"\
+# A host
+
+# Doubles a number
+@def g x @ Int -> Int
+# Doubles a string
+@def g x @ Str -> Str
+pub def g x
+  ...
+# Triples a number
+pub def f x @ Int -> Int
+  (x * 3)
+";
+        write_bundle(
+            &site.0.join("pkg/host.dolz"),
+            r#"{"format": 1, "exports": ["host"]}"#,
+            &[("main.dol", b""), ("lib/host.dol", source)],
+        );
+        let tree = Directory::repo();
+        let mut harness = Harness::with_site(Some(Duration::from_millis(10)), Some(site.0.clone()));
+        harness.initialize(vec![PositionEncodingKind::UTF16]).await;
+        let main = Uri::from_file_path(tree.0.join("main.dol")).unwrap();
+        harness
+            .open(main.clone(), "import host\nhost.f 1\nhost.g \"s\"\n", 1)
+            .await;
+        let checked = harness.next_publish_for(&main).await;
+        assert_eq!(checked.diagnostics, []);
+
+        // Its items, the overload a call chose, and the module, as for a
+        // module on the module path
+        for (line, character, opening, doc) in [
+            (
+                1,
+                5,
+                "# module host\npub def f x @ Int -> Int\n  ...\n",
+                "Triples a number",
+            ),
+            (
+                2,
+                5,
+                "# module host\n@def g x @ Str -> Str\n",
+                "Doubles a string",
+            ),
+            (1, 0, "import host\n", "A host"),
+        ] {
+            let hover = hover_text(&mut harness, main.clone(), line, character).await;
+            let hover = hover.unwrap();
+            let opening = format!("```dolang\n{opening}```");
+            assert!(
+                hover.starts_with(&opening),
+                "at {line}:{character}: {hover}"
+            );
+            assert!(hover.ends_with(doc), "at {line}:{character}: {hover}");
+        }
+        // Its source is in its bundle, which no editor opens
+        assert_eq!(definition(&mut harness, &main, 1, 5).await, None);
         harness.quiet().await;
     }
 
