@@ -1,0 +1,130 @@
+import fs proc sys zip
+  fs:
+    - Path
+  shell:
+    - env
+    - exe
+  test:
+    - assert
+    - assert_eq
+    - ignore
+    - test
+
+# Runs `dolang` with `args`, returning its combined output and exit code.
+def dolang *args
+  let out = BinBuf()
+  let rc = try
+    run $exe ...args stdout: $out stderr: :STDOUT: mode: :CHUNK:
+    0
+  catch proc.Error: error
+    error.rc
+  (Str(out.freeze()), rc)
+
+# A plugin that uses the host's export as it is declared, and one that doesn't.
+let PLUGIN = "import hostapi\nlet _greeting @ Str = hostapi.greet \"x\"\n"
+let BAD_PLUGIN = "import hostapi\nlet _greeting @ Str = hostapi.greet 1\n"
+
+# Writes a host program into `dir`. It exports `hostapi`, which imports its
+# other export `hostutil`.
+def write_host dir
+  (dir / "lib").create_dir all: true
+  (dir / "main.dol").write "import hostapi\nput \"\$(hostapi.greet(\"x\"))\\n\"\n"
+  (dir / "lib/hostutil.dol").write "pub let SUFFIX @ Str = \"!\"\n"
+  (dir / "lib/hostapi.dol").write r|
+    import hostutil
+
+    pub def greet name@Str -> Str
+      "hello $name$(hostutil.SUFFIX)"
+  (dir / "doze.toml").write "[project]\nname = \"host\"\nexports = [\"hostapi\", \"hostutil\"]\n"
+
+# Calls `func` with a directory holding the plugins and with the bundle of the
+# host, installed into a default install root of its own, unchecked if `check`
+# is false. The root is the default while `func` runs.
+def with_host func :check = true
+  if (sys.os_info().family != :UNIX:)
+    ignore "installing needs Unix"
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "host")
+    write_host $dir
+    let home = (parent / "home")
+    home.create_dir()
+    (parent / "plugin.dol").write $PLUGIN
+    (parent / "bad.dol").write $BAD_PLUGIN
+    env HOME: "$home" XDG_DATA_HOME: "$(parent / "data")" do
+      let output rc = dolang -m doze --project $dir install
+        if !check
+          - --no-check
+      assert_eq $rc 0 $output
+      func $parent (fs.data_dir(app: "dolang") / "site/pkg/host.dolz")
+
+# The names of the members of the bundle at `path`.
+def members path
+  zip.open $path do |archive|
+    [...archive.entries.map(do |entry| str(entry.name))]
+
+#[test]
+def checks_resolve_installed_exports()
+  with_host do |dir bundle|
+    assert $members(bundle).contains("lib/hostapi.dolt")
+    let output rc = dolang --check (dir / "plugin.dol")
+    assert_eq $rc 0 $output
+    # The export's declarations are the check's
+    let output rc = dolang --check (dir / "bad.dol")
+    assert_eq $rc 1 $output
+    # Without the program, nothing exports the module
+    bundle.remove()
+    let output rc = dolang --check (dir / "plugin.dol")
+    assert_eq $rc 1 $output
+
+#[test]
+def exports_without_typelibs_are_checked_from_source()
+  with_host check: false do |dir bundle|
+    assert (!members(bundle).contains("lib/hostapi.dolt"))
+    let output rc = dolang --check (dir / "plugin.dol")
+    assert_eq $rc 0 $output
+    let output rc = dolang --check (dir / "bad.dol")
+    assert_eq $rc 1 $output
+
+#[test]
+def unreadable_typelibs_are_replaced_by_a_check_of_the_source()
+  with_host do |dir bundle|
+    # `hostutil` keeps its typelib, which the check of `hostapi` reads
+    let contents = zip.open $bundle do |archive|
+      let names = [...archive.entries.map(do |entry| str(entry.name))]
+      [...names.map(do |name| (name, archive.open(name, do |file| file.read())))]
+    zip.open $bundle w do |archive|
+      for name data = contents
+        archive.open $name do |file|
+          file.write (name == "lib/hostapi.dolt" && b"not a typelib" || data)
+    let output rc = dolang --check (dir / "plugin.dol")
+    assert_eq $rc 0 $output
+    let output rc = dolang --check (dir / "bad.dol")
+    assert_eq $rc 1 $output
+
+#[test]
+def unreadable_bundles_are_passed_over()
+  with_host do |dir bundle|
+    let Path(pkg) = bundle.parent
+    else throw std.RuntimeError "no parent: $bundle"
+    (pkg / "broken.dolz").write "not a bundle"
+    # A later bundle exporting the same modules doesn't take them over
+    (pkg / "other.dolz").write $bundle.read()
+    let output rc = dolang --check (dir / "plugin.dol")
+    assert_eq $rc 0 $output
+
+#[test]
+def the_module_path_shadows_installed_exports()
+  with_host do |dir _bundle|
+    let mods = (dir / "mods")
+    mods.create_dir()
+    (mods / "hostapi.dol").write "pub def greet count@Int -> Str\n  \"\$count\"\n"
+    let output rc = dolang --check --module-path $mods (dir / "bad.dol")
+    assert_eq $rc 0 $output
+    let output rc = dolang --check --module-path $mods (dir / "plugin.dol")
+    assert_eq $rc 1 $output
+
+#[test]
+def only_script_checks_read_installed_exports()
+  with_host do |dir _bundle|
+    let output rc = dolang -m compile check (dir / "plugin.dol")
+    assert_eq $rc 1 $output

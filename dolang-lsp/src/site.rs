@@ -12,6 +12,9 @@
 //! hover can find its declarations and their docs.  The unit serves lookups
 //! alone: checks read the export's typelib.
 //!
+//! `dolang --check` reads the same exports in `_site.dol`.  Keep the two in
+//! step.
+//!
 //! The site directory belongs to the user, unlike configuration, which comes
 //! from whatever tree the editor opens, so the server reads it although it
 //! lies outside every root.  Reading a bundle runs nothing in it.

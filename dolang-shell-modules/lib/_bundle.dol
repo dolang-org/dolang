@@ -237,14 +237,14 @@ do -> Manifest
   catch std.ValueError: e
     throw std.ValueError "invalid bundle manifest in $path: $e"
 
-# Reads the manifest of the bundle at `path`, after any `#!` line, or returns
-# `nil` if it has none.
+# Opens the archive of the bundle at `path`, after any `#!` line, for reading,
+# and returns what `func` returns for it. The archive closes when `func`
+# returns.
 #
 # ## Errors
 #
-# `std.ValueError` if the file isn't a bundle, or as
-# [`read_manifest`](_bundle.read_manifest) throws.
-pub def read_file path @ Path -> (Manifest | nil)
+# `std.ValueError` if the file isn't a bundle.
+pub def open[T] path@Path func@(zip.Archive -> T) -> T
   path.open do |file|
     let prefix = file.read 4096
     let start = if prefix.starts_with(b"#!")
@@ -254,11 +254,21 @@ pub def read_file path @ Path -> (Manifest | nil)
       0
     if !prefix[start..].starts_with(b"PK\x03\x04")
       throw std.ValueError "not a bundle: $path"
-    zip.open (io.Window(file, (start..))) r do |archive|
-      if archive.entries.any(do |entry| str(entry.name) == MANIFEST)
-        read_manifest $archive $path
-      else
-        nil
+    zip.open (io.Window(file, (start..))) r do |archive| func $archive
+
+# Reads the manifest of the bundle at `path`, after any `#!` line, or returns
+# `nil` if it has none.
+#
+# ## Errors
+#
+# `std.ValueError` if the file isn't a bundle, or as
+# [`read_manifest`](_bundle.read_manifest) throws.
+pub def read_file path @ Path -> (Manifest | nil)
+  open $path do |archive|
+    if archive.entries.any(do |entry| str(entry.name) == MANIFEST)
+      read_manifest $archive $path
+    else
+      nil
 
 # The strings `items` holds.
 #

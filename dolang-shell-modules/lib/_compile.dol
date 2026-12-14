@@ -51,9 +51,10 @@ pub def roots entries dirs :script = false
     roots.push [file, module]
   roots
 
-# A check of `roots`, and of the modules they need, found under `dirs` or
-# bundled, with the units and typelibs it was given. A root's unit comes before
-# any found.
+# A check of `roots`, and of the modules they need, found under `dirs`, bundled,
+# or among the installed exports of `site`, a `_site.Site`, if one is given,
+# with the units and typelibs it was given. A root's unit comes before any
+# found.
 pub def gather
   roots
   dirs
@@ -61,6 +62,7 @@ pub def gather
   :script = false
   :prelude = {}
   :typelibs = false
+  :site = nil
 do
   let check = compile.Check :typelibs
   let units = []
@@ -103,13 +105,17 @@ do
       if (file != nil)
         add $file $name
         continue
-      if no_bundled
-        continue
-      let stream = _shell.resource "dolang.typelib" $name
+      let stream = (!no_bundled && _shell.resource("dolang.typelib", name))
       if let io.Io(stream) = stream
         let typelib = compile.Typelib $stream
         bundled.push $typelib
         check.add $typelib
+        continue
+      if (site != nil)
+        let typelib = site.find $name
+        if (typelib != nil)
+          found.push $typelib
+          check.add $typelib
   pack :check :units typelibs: $found :bundled
 
 pub def check
@@ -120,10 +126,19 @@ pub def check
   :no_bundled = false
   :script = false
   :prelude = {}
+  # Whether imports found nowhere else are looked for among the exports of the
+  # programs installed into the default install root.
+  :site = false
 do
   let dirs = [...paths.map do |dir| (Path dir)]
   let found = roots $entries $dirs :script
-  let :check :units :typelibs :bundled = gather $found $dirs :no_bundled :script :prelude
+  let site = if site
+    # Only such a check loads the module that reads the site directory
+    import _site
+    _site.Site()
+  else
+    nil
+  let :check :units :typelibs :bundled = gather $found $dirs :no_bundled :script :prelude :site
 
   let counts = {diagnostics: 0, errors: 0}
   let failed = false
@@ -149,6 +164,9 @@ do
   let result = check.run()
   for diag = result.diagnostics
     report $diag
+  if (site != nil)
+    for problem = site.problems
+      echo "note: $problem"
   if script
     if (counts[:errors:] > 0)
       throw std.CompileError "check failed"
@@ -162,4 +180,4 @@ do
     shell.exit 1
 
 pub def check_script path :paths = [] :prelude = {} :diagnose = :WARNING: :fail = :ERROR:
-  check [path] :paths :prelude :diagnose :fail script: true
+  check [path] :paths :prelude :diagnose :fail script: true site: true
