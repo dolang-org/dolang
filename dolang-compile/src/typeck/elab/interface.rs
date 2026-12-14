@@ -66,11 +66,14 @@ impl Shard<'_> {
                     None => exported.contains(&index),
                     Some((outer, _)) => {
                         kept[outer.index()]
-                            && matches!(self.decls[outer.index()].node, DeclNode::Class(_))
-                            && match &decl.node {
+                            && matches!(
+                                self.decls[outer.index()].surface(),
+                                Some(DeclNode::Class(_))
+                            )
+                            && match decl.surface() {
                                 // Overload signatures share their implementation's
                                 // visibility
-                                DeclNode::Methods(methods) => {
+                                Some(DeclNode::Methods(methods)) => {
                                     let primary = methods
                                         .iter()
                                         .find(|method| !method.overload)
@@ -96,7 +99,7 @@ impl Shard<'_> {
             }
             let id = DeclId::from_index(index);
             let user = User::Decl(id);
-            match &decl.node {
+            match decl.surface().expect("only a unit with source is kept") {
                 DeclNode::Class(class) => {
                     walk.binders(&class.binders, &user);
                     for supertype in &class.supers {
@@ -147,7 +150,6 @@ impl Shard<'_> {
                 DeclNode::Closure(_) | DeclNode::Quantifier(_) => {
                     unreachable!("a closure or quantified type is left out")
                 }
-                DeclNode::Foreign(_) => unreachable!("only a unit with source is kept"),
             }
         }
         for value in &self.values {
@@ -165,7 +167,7 @@ impl Shard<'_> {
                 continue;
             }
             kept.set(quantifier.index(), true);
-            let DeclNode::Quantifier(node) = &self.decls[quantifier.index()].node else {
+            let Some(DeclNode::Quantifier(node)) = self.decls[quantifier.index()].surface() else {
                 unreachable!("only a quantified type is found in one")
             };
             let mut walk = Walk {
@@ -280,7 +282,7 @@ impl PrivateInInterface {
             User::Decl(id) => match decl(id) {
                 Decl {
                     outer: Some((class, _)),
-                    node: DeclNode::Methods(methods),
+                    surface: Some(DeclNode::Methods(methods)),
                     ..
                 } => {
                     let method = match methods[0].special {

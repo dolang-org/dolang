@@ -31,8 +31,8 @@ use crate::typeck::r#type::{DeclId, DeclKind, Intrinsic, Kind, Scope, UnitId, Un
 pub(crate) fn signatures(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
     let decls: Vec<_> = tables.decl_ids().collect();
     for decl in decls {
-        match &tables.decl(decl).node {
-            DeclNode::Defs(_) | DeclNode::Methods(_) => {
+        match tables.decl(decl).surface() {
+            Some(DeclNode::Defs(_) | DeclNode::Methods(_)) => {
                 for sig in 0..tables.sig_count(decl) {
                     let completed = complete(tables, decl, sig);
                     for ambient in [completed.input, completed.output] {
@@ -50,7 +50,7 @@ pub(crate) fn signatures(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
                     missing_params(tables, decl, sig, diags);
                 }
             }
-            DeclNode::Class(class) => {
+            Some(DeclNode::Class(class)) => {
                 let unit = tables.decl(decl).unit;
                 let require = tables.info(unit).settings.require_annotations();
                 let mut fields = Vec::new();
@@ -75,7 +75,7 @@ pub(crate) fn signatures(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
                 tables.facts_mut(decl).fields.extend(fields);
             }
             // Its omitted channels are implicit binders, as a def's are
-            DeclNode::Quantifier(_) | DeclNode::Closure(_) => {
+            Some(DeclNode::Quantifier(_) | DeclNode::Closure(_)) => {
                 for ambient in channels(tables, decl, 0) {
                     if let Ambient::Implicit(binder) = ambient {
                         tables.facts_mut(binder.decl).binder_kinds.insert(
@@ -88,7 +88,8 @@ pub(crate) fn signatures(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
                     }
                 }
             }
-            DeclNode::Alias(_) | DeclNode::Family(_) | DeclNode::Foreign(_) => {}
+            // A typelib's signatures are its database declarations
+            Some(DeclNode::Alias(_) | DeclNode::Family(_)) | None => {}
         }
         designate(tables, decl, diags);
     }
@@ -114,7 +115,7 @@ pub(crate) fn signatures(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
 
 /// The signature of a def, method or `do` block
 pub(crate) fn function<'t>(tables: &'t Tables<'_>, decl: DeclId, sig: usize) -> &'t Signature {
-    match &tables.decl(decl).node {
+    match tables.surface(decl) {
         DeclNode::Defs(defs) => &defs[sig].sig,
         DeclNode::Methods(methods) => &methods[sig].sig,
         DeclNode::Closure(closure) => &closure.sig,
@@ -132,14 +133,14 @@ pub(crate) fn function<'t>(tables: &'t Tables<'_>, decl: DeclId, sig: usize) -> 
 /// A block's implicit binders only stand for its channels, which are whatever
 /// each use of it gives them: it isn't generic over them.
 pub(crate) fn channels(tables: &Tables<'_>, decl: DeclId, sig: usize) -> [Ambient; 2] {
-    let written = match &tables.decl(decl).node {
+    let written = match tables.surface(decl) {
         DeclNode::Quantifier(quantifier) => quantifier.written,
         _ => {
             let func = function(tables, decl, sig);
             [func.input.is_some(), func.output.is_some()]
         }
     };
-    let mut slot = tables.binders(decl, sig).len();
+    let mut slot = tables.binder_count(decl, sig);
     written.map(|written| {
         if written {
             Ambient::Of(decl, sig)
@@ -154,7 +155,7 @@ pub(crate) fn channels(tables: &Tables<'_>, decl: DeclId, sig: usize) -> [Ambien
 /// The implicit and written ambient channels of a declaration signature that has
 /// them: a def's, method's, block's or quantified type's
 pub(crate) fn own_channels(tables: &Tables<'_>, decl: DeclId, sig: usize) -> Option<[Ambient; 2]> {
-    match tables.decl(decl).node {
+    match tables.surface(decl) {
         DeclNode::Quantifier(_) | DeclNode::Closure(_) => Some(channels(tables, decl, sig)),
         _ => tables
             .sig(decl, sig)
@@ -187,7 +188,7 @@ fn settings<'t>(tables: &'t Tables<'_>, decl: DeclId) -> &'t Settings {
 
 fn complete(tables: &Tables<'_>, decl: DeclId, sig: usize) -> Sig {
     let func = function(tables, decl, sig);
-    let receiver = match &tables.decl(decl).node {
+    let receiver = match tables.surface(decl) {
         DeclNode::Methods(methods) => match method_scope(&methods[sig]) {
             Scope::Static => None,
             scope => Some(scope),
@@ -217,12 +218,12 @@ fn complete(tables: &Tables<'_>, decl: DeclId, sig: usize) -> Sig {
 /// so is an implementation with overloads, which are its type.
 fn missing_params(tables: &Tables<'_>, decl: DeclId, sig: usize, diags: &mut Vec<UnitDiag>) {
     if !settings(tables, decl).require_annotations()
-        || tables.decl(decl).node.overloaded_impl() == Some(sig)
+        || tables.surface(decl).overloaded_impl() == Some(sig)
     {
         return;
     }
     let unit = tables.decl(decl).unit;
-    let (name, receiver) = match &tables.decl(decl).node {
+    let (name, receiver) = match tables.surface(decl) {
         DeclNode::Defs(defs) => (defs[sig].name, false),
         DeclNode::Methods(methods) => (
             methods[sig].name,
@@ -409,11 +410,9 @@ fn marked_only(tables: &Tables<'_>, class: &Class) -> bool {
 /// protocol has no value.
 pub(crate) fn replaced(tables: &Tables<'_>, decl: DeclId) -> bool {
     let owner = tables.decl(decl);
-    match &owner.node {
+    match tables.surface(decl) {
         DeclNode::Defs(defs) => defs.iter().any(|def| !def.type_only && def.decorated),
         DeclNode::Class(class) => owner.kind == DeclKind::Class && !marked_only(tables, class),
-        // A typelib's declaration is replaced as its record says
-        DeclNode::Foreign(_) => unreachable!("a typelib's declaration is installed"),
         DeclNode::Alias(_)
         | DeclNode::Family(_)
         | DeclNode::Methods(_)

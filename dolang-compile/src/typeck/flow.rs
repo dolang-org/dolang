@@ -3092,7 +3092,7 @@ impl<'a, 'u> Flow<'a, 'u> {
 fn declared_function(db: &Database, tables: &Tables<'_>, decl: DeclId) -> Option<Function> {
     // An overloaded function's body is checked against its implementation's
     // signature, which its own ID holds; without one, it has no body
-    if tables.sig_count(decl) > 1 && tables.decl(decl).node.primary_sig().is_none() {
+    if tables.sig_count(decl) > 1 && tables.decl(decl).primary_sig().is_none() {
         return None;
     }
     tables.declared_signature(db, decl, tables.primary_sig(decl))

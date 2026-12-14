@@ -337,12 +337,12 @@ struct Results {
 }
 
 /// The typelib a check wrote of each of its members it could write one for.
-pub(crate) type Typelibs = Vec<Option<Box<[u8]>>>;
+pub(crate) type Typelibs = Vec<Option<typeck::Typelib<'static>>>;
 
-/// A workspace module's typelib, as a check of it wrote it, and the modules a
-/// check of it needs.
+/// A module's typelib, as a check of it wrote it, and the modules a check of it
+/// needs.  It is read once, and every check against it borrows it.
 pub(crate) struct Written {
-    pub(crate) bytes: Box<[u8]>,
+    pub(crate) typelib: typeck::Typelib<'static>,
     pub(crate) depends: Vec<String>,
 }
 
@@ -425,8 +425,8 @@ impl Check {
     }
 
     /// The typelibs of the installed exports checked against.
-    pub(crate) fn installed(&self) -> impl Iterator<Item = &[u8]> {
-        (self.installed.iter()).map(|(_, export)| &*export.written.bytes)
+    pub(crate) fn installed(&self) -> impl Iterator<Item = &typeck::Typelib<'static>> {
+        (self.installed.iter()).map(|(_, export)| &export.written.typelib)
     }
 
     /// The units of the installed exports checked against, by module, parsed
@@ -450,8 +450,8 @@ impl Interface {
         &self.member
     }
 
-    pub(crate) fn bytes(&self) -> &[u8] {
-        &self.written.bytes
+    pub(crate) fn typelib(&self) -> &typeck::Typelib<'static> {
+        &self.written.typelib
     }
 
     /// Whether the typelib was written of the member's own unit, which then
@@ -1132,9 +1132,9 @@ impl Workspace {
             .map(|(target, deps)| {
                 let member = &check.members[target];
                 let checked = std::mem::take(&mut checked[target]);
-                let typelib = typelibs[target].take().map(|bytes| {
+                let typelib = typelibs[target].take().map(|typelib| {
                     let depends = member.depends().to_vec();
-                    Arc::new(Written { bytes, depends })
+                    Arc::new(Written { typelib, depends })
                 });
                 *member.results() = Some(Results {
                     checked,
@@ -1383,10 +1383,20 @@ mod tests {
             .into_iter()
             .flat_map(|check| {
                 let checked = vec![Checked::default(); check.members.len()];
-                let typelibs = vec![None; check.members.len()];
+                let typelibs = (check.members.iter()).map(|_| None).collect();
                 workspace.settle(check, checked, typelibs)
             })
             .collect()
+    }
+
+    /// A typelib to stand for one a check wrote of a member, which nothing
+    /// reads.
+    fn stand_in() -> typeck::Typelib<'static> {
+        let unit = compile_document(Path::new("m.dol"), String::new(), &[], Some("m"));
+        let mut check = typeck::Check::new();
+        check.typelibs(true);
+        let id = check.unit(&unit).unwrap();
+        check.run().typelib_owned(id).unwrap()
     }
 
     /// Settles what checking the workspace now makes of it, as if each check
@@ -1400,7 +1410,7 @@ mod tests {
                 let typelibs = (check.members.iter())
                     .map(|member| {
                         let writes = member.module.is_some() && !member.fails();
-                        writes.then(|| Box::from(&b""[..]))
+                        writes.then(stand_in)
                     })
                     .collect();
                 workspace.settle(check, checked, typelibs)

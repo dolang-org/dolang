@@ -51,9 +51,9 @@ pub(crate) fn captures(tables: &mut Tables<'_>) {
         if let Some((outer, _)) = decl.outer {
             needs.deps[outer.index()].push(id);
             // A method is lifted over its class's whole group
-            if let DeclNode::Methods(_) = decl.node {
+            if let Some(DeclNode::Methods(_)) = decl.surface() {
                 needs.deps[index].push(outer);
-                for slot in 0..tables.binders(outer, 0).len() {
+                for slot in 0..tables.binder_count(outer, 0) {
                     needs.binders[index].insert(BinderRef {
                         decl: outer,
                         sig: 0,
@@ -106,7 +106,7 @@ pub(crate) fn captures(tables: &mut Tables<'_>) {
             continue;
         };
         // A typelib's declaration is lifted as it records
-        if let DeclNode::Foreign(_) = decl.node {
+        if !decl.is_sourced() {
             continue;
         }
         // A quantified type is interpreted inside the group it is written in, not
@@ -118,7 +118,7 @@ pub(crate) fn captures(tables: &mut Tables<'_>) {
         // BinderRef orders enclosing declarations first, then signature and slot;
         // these positions become the leading arguments of lifted declarations.
         lifted.sort_unstable_dyn();
-        if matches!(decl.node, DeclNode::Class(_)) {
+        if matches!(decl.surface(), Some(DeclNode::Class(_))) {
             debug_assert!(decl.outer.is_none());
             debug_assert!(
                 lifted.is_empty(),

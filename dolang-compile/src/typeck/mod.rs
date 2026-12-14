@@ -37,20 +37,19 @@ pub use flow::Role;
 pub use r#type::Style;
 
 /// A module's typelib, as [`Checked::typelib`] wrote it, decoded and found to be one this
-/// checker reads. It borrows from the bytes it was read from.
+/// checker reads. It borrows its text from the bytes it was read from, or owns it
+/// (see [`Typelib::read_owned`]).
 ///
 /// A unit checked against a typelib (see [`Check::typelib`]) sees the same
 /// declarations as if the module were checked from source, but the module's bodies
 /// are not checked. A typelib is read only by the version of the checker that wrote
 /// it.
 pub struct Typelib<'a> {
-    shard: elab::Shard<'a>,
-    /// What the typelib records of elaboration's conclusions
-    facts: elab::Facts,
+    library: typelib::Library<'a>,
 }
 
 impl<'a> Typelib<'a> {
-    /// Read a typelib.
+    /// Read a typelib, which borrows its text from `bytes`.
     ///
     /// # Errors
     ///
@@ -59,19 +58,34 @@ impl<'a> Typelib<'a> {
     /// | [`ErrorKind::Typelib`](crate::ErrorKind::Typelib) | The bytes are not a typelib this version of the checker reads |
     pub fn read(bytes: &'a [u8]) -> Result<Self, Error> {
         typelib::read(bytes)
-            .map(|(shard, facts)| Self { shard, facts })
+            .map(|library| Self { library })
             .map_err(|invalid| Error(ErrorInfo::Typelib(invalid)))
     }
 
     /// The module's name.
-    pub fn module(&self) -> &'a str {
-        self.shard.info.module.expect("a typelib is a module's")
+    pub fn module(&self) -> &str {
+        self.library.module()
     }
 
     /// The path of the module's source when the typelib was written, which locates
     /// its diagnostics.
-    pub fn path(&self) -> &'a Path {
-        self.shard.info.path
+    pub fn path(&self) -> &Path {
+        self.library.path()
+    }
+}
+
+impl Typelib<'static> {
+    /// Read a typelib that owns what it holds, to keep without its bytes.
+    ///
+    /// # Errors
+    ///
+    /// | Kind | Condition |
+    /// | ---- | --------- |
+    /// | [`ErrorKind::Typelib`](crate::ErrorKind::Typelib) | The bytes are not a typelib this version of the checker reads |
+    pub fn read_owned(bytes: &[u8]) -> Result<Self, Error> {
+        typelib::read_owned(bytes)
+            .map(|library| Self { library })
+            .map_err(|invalid| Error(ErrorInfo::Typelib(invalid)))
     }
 }
 
@@ -88,7 +102,7 @@ impl<'a> Typelib<'a> {
 pub struct Check<'u> {
     /// Each unit's shard, collected when it was added, and what elaboration
     /// concluded of it already, by [`UnitId`]
-    units: Vec<(elab::Shard<'u>, elab::Facts)>,
+    units: Vec<(elab::Shard<'u>, elab::UnitFacts<'u>)>,
     modules: FxHashSet<&'u str>,
     /// The types `strand`'s nominated placeholders stand for (see [`Check::pipes`]
     /// and [`Check::scripts`])
@@ -216,13 +230,13 @@ impl<'u> Check<'u> {
         if let Mode::Module { name } = &unit.mode {
             self.module(name)?;
         }
-        self.units
-            .push((elab::collect(unit), elab::Facts::default()));
+        let facts = elab::UnitFacts::Own(Box::default());
+        self.units.push((elab::collect(unit), facts));
         Ok(UnitId::from_index(self.units.len() - 1))
     }
 
-    /// Add a module to check by its typelib. The same typelib may be added to any
-    /// number of checks.
+    /// Add a module to check by its typelib, which the check borrows and doesn't
+    /// copy. The same typelib may be added to any number of checks.
     ///
     /// Its declarations are taken as the typelib records them, as elaborated with
     /// its source: their types' well-formedness and its classes' conformance to
@@ -239,17 +253,17 @@ impl<'u> Check<'u> {
     /// | ---- | --------- |
     /// | [`ErrorKind::DuplicateModule`](crate::ErrorKind::DuplicateModule) | A module of the same name was already added |
     /// | [`ErrorKind::Pipes`](crate::ErrorKind::Pipes) | The typelib was written by a check that nominated other types (see [`Check::pipes`] and [`Check::scripts`]) |
-    pub fn typelib(&mut self, typelib: &Typelib<'u>) -> Result<UnitId, Error> {
-        let shard = &typelib.shard;
-        if let Some(nominations) = shard.nominations {
-            let text = |id: elab::surface::StrId| &*shard.strings[id.index()];
+    pub fn typelib(&mut self, typelib: &'u Typelib<'_>) -> Result<UnitId, Error> {
+        let library = &typelib.library;
+        if let Some(nominations) = library.nominations {
+            let text = |id: elab::surface::StrId| &*library.strings[id.index()];
             let nominations = nominations.map(|nominee| nominee.map(|(m, i)| (text(m), text(i))));
             if nominations != self.nominations {
                 return Err(Error(ErrorInfo::Pipes(typelib.module().to_owned())));
             }
         }
         self.module(typelib.module())?;
-        (self.units).push((typelib.shard.clone(), typelib.facts.clone()));
+        (self.units).push((library.shard(), elab::UnitFacts::Lent(library)));
         Ok(UnitId::from_index(self.units.len() - 1))
     }
 
@@ -521,7 +535,7 @@ fn typelibs(
     tables: &elab::Tables<'_>,
     settled: &Settled,
     nominations: elab::Nominations<&str>,
-) -> Vec<Result<Vec<u8>, Unwritten>> {
+) -> Vec<Result<typelib::Written, Unwritten>> {
     let db = r#type::Database::fork(&settled.layer);
     let names = typelib::exported(tables);
     // The units whose facts can depend on the nominations: the one declaring the
@@ -532,12 +546,9 @@ fn typelibs(
         let mut changed = true;
         while changed {
             changed = false;
-            for (index, shard) in tables.shards.iter().enumerate() {
-                if !depends[index]
-                    && (shard.providers.iter())
-                        .flatten()
-                        .any(|p| depends[p.index()])
-                {
+            for index in 0..tables.shards.len() {
+                let providers = &tables.linked[index].providers;
+                if !depends[index] && providers.iter().flatten().any(|p| depends[p.index()]) {
                     depends[index] = true;
                     changed = true;
                 }
@@ -558,7 +569,7 @@ fn typelibs(
                 return Err(Unwritten::NotModule);
             }
             let missing = (shard.modules.iter())
-                .zip(&shard.providers)
+                .zip(&tables.linked[index].providers)
                 .find(|(_, provider)| provider.is_none());
             if let Some((module, _)) = missing {
                 return Err(Unwritten::MissingImport(
@@ -568,7 +579,7 @@ fn typelibs(
             if let (true, Some((module, _))) = (depends[index], unchecked) {
                 return Err(Unwritten::MissingNominee(module.to_owned()));
             }
-            let Some(kept) = &shard.kept else {
+            let Some(kept) = &tables.linked[index].kept else {
                 return Err(Unwritten::NotExportable);
             };
             let source = typelib::Source {
@@ -1019,7 +1030,7 @@ fn public(tables: &elab::Tables<'_>, region: &cfg::Region) -> bool {
     match region.owner {
         cfg::Owner::Export { .. } => true,
         cfg::Owner::Method { class, .. } => {
-            let elab::DeclNode::Methods(methods) = &tables.decl(region.decl).node else {
+            let Some(elab::DeclNode::Methods(methods)) = tables.decl(region.decl).surface() else {
                 unreachable!("a method is declared as one")
             };
             let primary = (methods.iter())
@@ -1039,7 +1050,7 @@ fn given(tables: &elab::Tables<'_>, db: &r#type::Database) -> r#type::Settled {
         if shard.info.source.is_some() {
             continue;
         }
-        members.extend(tables.facts[index].given.iter().copied());
+        members.extend(tables.given[index].iter().copied());
         // What a typelib couldn't write is unknown
         let base = tables.base(UnitId::from_index(index)).decls;
         for decl in (base..base + shard.decls.len()).map(r#type::DeclId::from_index) {
@@ -1201,7 +1212,7 @@ pub struct Checked {
     analysis: Option<Analysis>,
     /// Each unit's typelib, or why it has none, by [`UnitId`],
     /// if the check asked
-    typelibs: Option<Vec<Result<Vec<u8>, Unwritten>>>,
+    typelibs: Option<Vec<Result<typelib::Written, Unwritten>>>,
     /// Each unit's typing CFG, by [`UnitId`], for a unit checked from source
     #[cfg_attr(not(test), expect(dead_code, reason = "read by tests"))]
     cfgs: Vec<Option<cfg::Ir>>,
@@ -1260,12 +1271,29 @@ impl Checked {
     /// | [`ErrorKind::NotExportable`](crate::ErrorKind::NotExportable) | The module's public interface names a private declaration, which the check's diagnostics report |
     /// | [`ErrorKind::Io`](crate::ErrorKind::Io) | Writing failed |
     pub fn typelib(&self, unit: UnitId, write: &mut dyn Write) -> Result<(), Error> {
+        Ok(write.write_all(&self.written(unit)?.bytes())?)
+    }
+
+    /// A module's typelib as [`Checked::typelib`] writes it, read back without
+    /// making its bytes, for an embedder that only checks against it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Checked::typelib`], but for [`ErrorKind::Io`](crate::ErrorKind::Io).
+    pub fn typelib_owned(&self, unit: UnitId) -> Result<Typelib<'static>, Error> {
+        (self.written(unit)?.library())
+            .map(|library| Typelib { library })
+            .map_err(|invalid| Error(ErrorInfo::Typelib(invalid)))
+    }
+
+    /// What the check wrote a unit's typelib from, or why it has none
+    fn written(&self, unit: UnitId) -> Result<&typelib::Written, Error> {
         let typelibs = self
             .typelibs
             .as_ref()
             .ok_or(Error(ErrorInfo::NotRequested))?;
         match &typelibs[unit.index()] {
-            Ok(bytes) => Ok(write.write_all(bytes)?),
+            Ok(written) => Ok(written),
             Err(Unwritten::NoSource) => Err(Error(ErrorInfo::NoSource)),
             Err(Unwritten::NotModule) => Err(Error(ErrorInfo::NotModule)),
             Err(Unwritten::MissingImport(name)) => {

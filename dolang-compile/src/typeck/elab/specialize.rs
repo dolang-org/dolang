@@ -41,7 +41,7 @@ pub(crate) fn specialize(db: &mut Database, tables: &Tables<'_>, diags: &mut Vec
     let mut rewrites = Vec::new();
     for id in tables.decl_ids() {
         let decl = tables.decl(id);
-        let DeclNode::Methods(methods) = &decl.node else {
+        let Some(DeclNode::Methods(methods)) = decl.surface() else {
             continue;
         };
         let (class_id, _) = decl.outer.expect("a method is declared in a class");

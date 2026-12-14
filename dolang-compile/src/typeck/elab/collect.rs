@@ -11,9 +11,9 @@ use dolang_util::sort::SortDyn;
 use rustc_hash::FxHashMap;
 
 use super::{
-    Bases, BinderRef, Decl, DeclAst, DeclNode, Diag, Facts, ImportCycle, MissingExport,
+    Bases, BinderRef, Decl, DeclAst, DeclNode, Diag, Header, ImportCycle, Linked, MissingExport,
     MissingModule, Nominations, PLACEHOLDERS, Referent, Role, Shard, Site, Tables, Target,
-    UnitDiag, UnitInfo, Written,
+    UnitDiag, UnitFacts, UnitInfo, Written,
     ids::Rebase,
     interface::PrivateInInterface,
     local,
@@ -136,6 +136,13 @@ pub(crate) fn collect<'u>(unit: &'u Unit<'u>) -> Shard<'u> {
         modules,
         ..
     } = walk;
+    // Each declaration's surface is whole now
+    for decl in &mut decls {
+        let node = decl
+            .surface()
+            .expect("collection gives each declaration a surface");
+        decl.header = Cow::Owned(Header::of(node, &sites));
+    }
     let modules = modules
         .into_iter()
         .map(|(name, span)| Module {
@@ -155,19 +162,14 @@ pub(crate) fn collect<'u>(unit: &'u Unit<'u>) -> Shard<'u> {
             source: Some(unit),
             settings: unit.settings.clone(),
         },
-        strings,
+        strings: Cow::Owned(strings),
         decls,
         sites,
         links,
-        referents: Vec::new(),
         refs,
-        modules,
-        providers: Vec::new(),
+        modules: Cow::Owned(modules),
         exports,
         values,
-        sig_decls: FxHashMap::default(),
-        sig_owners: Vec::new(),
-        kept: None,
         nominations: None,
     }
 }
@@ -179,14 +181,16 @@ pub(crate) fn collect<'u>(unit: &'u Unit<'u>) -> Shard<'u> {
 /// stand for.
 pub(crate) fn link<'u>(
     db: &mut Database,
-    units: Vec<(Shard<'u>, Facts)>,
+    units: Vec<(Shard<'u>, UnitFacts<'u>)>,
     order: &[UnitId],
     nominations: Nominations<&'u str>,
 ) -> (Tables<'u>, Vec<UnitDiag>) {
     let count = units.len();
     let mut units: Vec<_> = units.into_iter().map(Some).collect();
     let mut shards: Vec<Option<Shard<'u>>> = (0..count).map(|_| None).collect();
-    let mut facts: Vec<Facts> = (0..count).map(|_| Facts::default()).collect();
+    let mut facts: Vec<UnitFacts<'u>> =
+        (0..count).map(|_| UnitFacts::Own(Box::default())).collect();
+    let mut linked: Vec<Linked> = (0..count).map(|_| Linked::default()).collect();
     let mut bases = Vec::with_capacity(count);
     let mut next = Bases::local();
     let mut leaks = Vec::new();
@@ -201,7 +205,7 @@ pub(crate) fn link<'u>(
                 let report = PrivateInInterface::new(&shard, leak);
                 (id, Diag::new(report))
             }));
-            shard.kept = found.is_empty().then_some(kept);
+            linked[id.index()].kept = found.is_empty().then_some(kept);
         }
         let mut rebase = Rebase {
             unit: id,
@@ -210,33 +214,41 @@ pub(crate) fn link<'u>(
             links: next.links,
         };
         shard.visit_ids(&mut rebase);
-        unit_facts.visit_ids(&mut rebase);
+        // A typelib's facts stay local to it, and are moved as they are read
+        if let UnitFacts::Own(facts) = &mut unit_facts {
+            facts.visit_ids(&mut rebase);
+        }
         bases.push(Bases { unit: id, ..next });
         for _ in 0..shard.decls.len() {
             db.allocate();
         }
         // The database declarations of a function's signatures other than the one
         // its own ID holds follow the unit's declarations
+        let Linked {
+            sig_decls,
+            sig_owners,
+            ..
+        } = &mut linked[id.index()];
         for (index, decl) in shard.decls.iter().enumerate() {
             let decl_id = DeclId::from_index(next.decls + index);
-            let primary = decl.node.primary_sig().unwrap_or(0);
-            for sig in 0..decl.node.sig_count() {
+            let primary = decl.primary_sig().unwrap_or(0);
+            for sig in 0..decl.sig_count() {
                 let declaration = if sig == primary {
                     decl_id
                 } else {
-                    shard.sig_owners.push((decl_id, sig));
+                    sig_owners.push((decl_id, sig));
                     db.allocate()
                 };
-                shard.sig_decls.insert((decl_id, sig), declaration);
+                sig_decls.insert((decl_id, sig), declaration);
             }
         }
-        next.decls += shard.decls.len() + shard.sig_owners.len();
+        next.decls += shard.decls.len() + sig_owners.len();
         next.sites += shard.sites.len();
         next.links += shard.links.len();
         shards[id.index()] = Some(shard);
         facts[id.index()] = unit_facts;
     }
-    let mut shards: Vec<Shard<'u>> = shards
+    let shards: Vec<Shard<'u>> = shards
         .into_iter()
         .map(|shard| shard.expect("every unit is linked"))
         .collect();
@@ -249,7 +261,7 @@ pub(crate) fn link<'u>(
     let mut diags = Vec::new();
     // A module a unit imports is reported at its import, whether or not anything
     // names it
-    for (index, shard) in shards.iter_mut().enumerate() {
+    for (index, shard) in shards.iter().enumerate() {
         let unit = UnitId::from_index(index);
         let modules = &shard.modules;
         let mut order: Vec<_> = (0..modules.len()).collect();
@@ -266,9 +278,9 @@ pub(crate) fn link<'u>(
                 diags.push((unit, Diag::new(MissingModule { span, module })));
             }
         }
-        shard.providers = providers;
+        linked[index].providers = providers;
     }
-    let mut tables = Tables::new(shards, facts, bases);
+    let mut tables = Tables::new(shards, facts, linked, bases);
     let mut fixup = Fixup {
         tables: &tables,
         memo: FxHashMap::default(),
@@ -289,8 +301,8 @@ pub(crate) fn link<'u>(
     let mut diags = fixup.diags;
     diags.extend(leaks);
     tables.nominees = nominees;
-    for (shard, referents) in tables.shards.iter_mut().zip(referents) {
-        shard.referents = referents;
+    for (linked, referents) in tables.linked.iter_mut().zip(referents) {
+        linked.referents = referents;
     }
 
     (tables, diags)
@@ -498,19 +510,12 @@ impl<'u> Walk<'_, 'u> {
     ) -> DeclId {
         let id = DeclId::from_index(self.decls.len());
         let name = name.map(|span| self.name(span));
-        self.decls.push(Decl {
-            unit: self.unit,
-            kind,
-            name,
-            node,
-            outer: self.owner,
-            ast: Some(ast),
-        });
+        (self.decls).push(Decl::sourced(kind, name, node, self.owner, Some(ast)));
         id
     }
 
     fn node(&mut self, id: DeclId) -> &mut DeclNode {
-        &mut self.decls[id.index()].node
+        self.decls[id.index()].surface_mut()
     }
 
     /// Intern a string in the unit's string table.
@@ -1048,20 +1053,15 @@ impl<'u> Walk<'_, 'u> {
             _ => [false; 2],
         };
         let id = DeclId::from_index(self.decls.len());
-        self.decls.push(Decl {
-            unit: self.unit,
-            kind: DeclKind::Quantifier,
-            name: None,
-            node: DeclNode::Quantifier(Quantifier {
-                span: self.at(binders.bracket_span | func.span()),
-                binders: Vec::new(),
-                written,
-                interned: Interned::default(),
-                shared: None,
-            }),
-            outer: self.group,
-            ast: None,
+        let surface = DeclNode::Quantifier(Quantifier {
+            span: self.at(binders.bracket_span | func.span()),
+            binders: Vec::new(),
+            written,
+            interned: Interned::default(),
+            shared: None,
         });
+        let kind = DeclKind::Quantifier;
+        (self.decls).push(Decl::sourced(kind, None, surface, self.group, None));
         self.quantifiers.insert(binders.bracket_span, id);
         // Function types written within it take its channels, as a def's do
         let sig = self.sig.replace((id, 0));
@@ -1424,21 +1424,16 @@ impl<'u> Walk<'_, 'u> {
                         };
                         // The case's binders are a group of their own inside the family's
                         let quantifier = DeclId::from_index(self.decls.len());
-                        self.decls.push(Decl {
-                            unit: self.unit,
-                            kind: DeclKind::Quantifier,
-                            name: None,
-                            // A case has no function of its own to omit a channel
-                            node: DeclNode::Quantifier(Quantifier {
-                                span,
-                                binders: Vec::new(),
-                                written: [true; 2],
-                                interned: Interned::default(),
-                                shared,
-                            }),
-                            outer: Some((id, 0)),
-                            ast: None,
+                        // A case has no function of its own to omit a channel
+                        let surface = DeclNode::Quantifier(Quantifier {
+                            span,
+                            binders: Vec::new(),
+                            written: [true; 2],
+                            interned: Interned::default(),
+                            shared,
                         });
+                        let (kind, outer) = (DeclKind::Quantifier, Some((id, 0)));
+                        (self.decls).push(Decl::sourced(kind, None, surface, outer, None));
                         let written = alt.binders.as_ref().map(|(_, binders)| &**binders);
                         let (inner, surfaces) = self.binders(&group, quantifier, 0, written);
                         let DeclNode::Quantifier(node) = self.node(quantifier) else {
@@ -2174,19 +2169,17 @@ impl<'a, 'u> Fixup<'a, 'u> {
     fn target(&mut self, unit: UnitId, target: Target, span: diag::Span) -> Referent {
         match target {
             Target::Local(referent) => referent,
-            Target::Module(module) => match self.tables.shard(unit).providers[module.index()] {
+            Target::Module(module) => match self.tables.provider(unit, module) {
                 Some(found) => Referent::Module(found),
                 None => Referent::Error,
             },
-            Target::Import { module, item } => {
-                match self.tables.shard(unit).providers[module.index()] {
-                    Some(found) => {
-                        let site = self.site(unit, target, span);
-                        self.export(found, self.str(unit, item), site)
-                    }
-                    None => Referent::Error,
+            Target::Import { module, item } => match self.tables.provider(unit, module) {
+                Some(found) => {
+                    let site = self.site(unit, target, span);
+                    self.export(found, self.str(unit, item), site)
                 }
-            }
+                None => Referent::Error,
+            },
         }
     }
 

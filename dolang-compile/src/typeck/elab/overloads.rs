@@ -30,12 +30,13 @@ use crate::{
 pub(crate) fn overloads(db: &Database, tables: &Tables<'_>, diags: &mut Vec<UnitDiag>) {
     for id in tables.decl_ids() {
         let decl = tables.decl(id);
-        if tables.info(decl.unit).source.is_none() {
+        // A typelib's overloads were checked when it was written
+        let Some(node) = decl.surface() else {
             continue;
-        }
-        inert(tables, &decl.node, decl.unit, diags);
-        let primary = decl.node.primary_sig();
-        let named: Vec<(usize, Span)> = match &decl.node {
+        };
+        inert(tables, node, decl.unit, diags);
+        let primary = decl.primary_sig();
+        let named: Vec<(usize, Span)> = match node {
             DeclNode::Defs(defs) => (defs.iter().enumerate())
                 .filter(|&(sig, def)| Some(sig) != primary && def.type_only)
                 .map(|(sig, def)| (sig, def.name.span))

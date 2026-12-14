@@ -17,8 +17,9 @@ use std::{
 };
 
 thread_local! {
-    /// The bundled typelibs, decoded as checks first need them.
-    static TYPELIBS: RefCell<HashMap<&'static str, typeck::Typelib<'static>>> =
+    /// The bundled typelibs, decoded as checks first need them and kept for the
+    /// life of the page, so that every check borrows them.
+    static TYPELIBS: RefCell<HashMap<&'static str, &'static typeck::Typelib<'static>>> =
         RefCell::new(HashMap::new());
 }
 
@@ -176,7 +177,7 @@ fn diagnostics(unit: &Unit<'_>, offsets: &Offsets) -> Vec<Diagnostic> {
 /// need in turn, each once. A module that isn't bundled is left for the check to
 /// report.
 fn add_bundled(
-    cache: &mut HashMap<&'static str, typeck::Typelib<'static>>,
+    cache: &mut HashMap<&'static str, &'static typeck::Typelib<'static>>,
     check: &mut typeck::Check<'_>,
 ) {
     let mut tried = HashSet::new();
@@ -190,8 +191,10 @@ fn add_bundled(
         }
         for name in names {
             if let Some((name, bytes)) = typelibs().find(|(module, _)| *module == name) {
-                let typelib = cache.entry(name).or_insert_with(|| {
-                    typeck::Typelib::read(bytes).expect("bundled typelibs are readable")
+                let typelib = *cache.entry(name).or_insert_with(|| {
+                    let typelib =
+                        typeck::Typelib::read(bytes).expect("bundled typelibs are readable");
+                    Box::leak(Box::new(typelib))
                 });
                 check
                     .typelib(typelib)

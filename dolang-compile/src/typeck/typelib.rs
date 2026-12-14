@@ -26,14 +26,18 @@
 //! can install, so that a malformed typelib is reported, never a panic. Every ID is
 //! local to the typelib, and all text is in its string table, each string once.
 
-use std::fmt;
+use std::{borrow::Cow, fmt, path::Path};
 
 use bitvec::slice::BitSlice;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    elab::{Facts, Nominations, Shard, Tables, surface::StrId},
+    elab::{
+        Decl, Export, Facts, Header, Module, Nominations, Shard, Tables, UnitInfo, Value,
+        surface::{Name, StrId},
+    },
+    settings::Settings,
     r#type::{BinderOrigin, Database, DeclId, DeclKind, Kind, Scope, Settled as Members, UnitId},
 };
 use crate::diag::Span;
@@ -52,12 +56,12 @@ const MAGIC: [u8; 8] = *b"\xffdotypel";
 const VERSION: u16 = 26;
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
-struct Header {
+struct FileHeader {
     magic: [u8; 8],
     version: u16,
 }
 
-const HEADER: Header = Header {
+const HEADER: FileHeader = FileHeader {
     magic: MAGIC,
     version: VERSION,
 };
@@ -85,6 +89,90 @@ impl fmt::Display for Invalid {
             ),
             Invalid::Decode(error) => write!(f, "malformed typelib: {error}"),
             Invalid::Malformed(why) => write!(f, "malformed typelib: {why}"),
+        }
+    }
+}
+
+/// What a typelib holds once read: a module's declarations and names, as a check
+/// borrows them. Every ID is local to the typelib, numbered from 0, and nothing of
+/// it changes once it is read, so any number of checks may borrow it. A check
+/// numbers a typelib's declarations from a base of its own, and adds that base to
+/// each ID as it reads one.
+pub(crate) struct Library<'a> {
+    module: StrId,
+    path: StrId,
+    /// The typelib's text, by [`StrId`]: each string once
+    pub(crate) strings: Vec<Cow<'a, str>>,
+    /// Its declarations, by local [`DeclId`]
+    pub(crate) decls: Vec<LibraryDecl>,
+    /// The modules its declarations name: those it imports, then those only its
+    /// types name
+    pub(crate) modules: Vec<Module>,
+    /// Its exports, sorted by name
+    pub(crate) exports: Vec<Export>,
+    /// Where each exported variable is named, in order
+    pub(crate) values: Vec<Span>,
+    /// The types `strand`'s nominated placeholders stood for when the facts were
+    /// concluded, if they depend on them
+    pub(crate) nominations: Option<Nominations<StrId>>,
+    /// What it records of elaboration's conclusions: its binders' kinds and
+    /// variances, what its methods capture, its aliases' kinds, and how its
+    /// declarations are lifted and grouped
+    pub(crate) facts: Facts,
+    /// What it declares, in the database's form
+    pub(crate) declared: Declared,
+}
+
+/// A declaration of a [`Library`]
+pub(crate) struct LibraryDecl {
+    pub(crate) kind: DeclKind,
+    pub(crate) name: Name,
+    /// The class a method is declared in
+    pub(crate) class: Option<DeclId>,
+    pub(crate) header: Header,
+}
+
+impl Library<'_> {
+    /// The module's name
+    pub(crate) fn module(&self) -> &str {
+        &self.strings[self.module.index()]
+    }
+
+    /// The path of the module's source when the typelib was written
+    pub(crate) fn path(&self) -> &Path {
+        Path::new(&*self.strings[self.path.index()])
+    }
+
+    /// A shard for a check to link, which borrows what the typelib holds that
+    /// linking doesn't move
+    pub(crate) fn shard(&self) -> Shard<'_> {
+        let decls = (self.decls.iter())
+            .map(|decl| Decl::lent(decl.kind, decl.name, &decl.header, decl.class))
+            .collect();
+        let values = (self.values.iter())
+            .map(|&span| Value {
+                span,
+                annot: None,
+                ty: Default::default(),
+            })
+            .collect();
+        Shard {
+            info: UnitInfo {
+                module: Some(self.module()),
+                path: self.path(),
+                source: None,
+                // Nothing of a typelib is elaborated or checked
+                settings: Settings::gradual(),
+            },
+            strings: Cow::Borrowed(&self.strings),
+            decls,
+            sites: Vec::new(),
+            links: Vec::new(),
+            refs: FxHashMap::default(),
+            modules: Cow::Borrowed(&self.modules),
+            exports: self.exports.clone(),
+            values,
+            nominations: self.nominations,
         }
     }
 }
@@ -182,18 +270,43 @@ pub(crate) struct Source<'a, 'u> {
     pub(crate) nominations: Option<Nominations<&'a str>>,
 }
 
-/// Write a module's typelib, or `None` if its declarations name what a typelib
-/// can't
-pub(crate) fn write(source: &Source<'_, '_>) -> Option<Vec<u8>> {
-    let content = wire::encode(source)?;
-    let out = postcard::to_stdvec(&HEADER).expect("a header serializes");
-    Some(postcard::to_extend(&content, out).expect("a typelib serializes"))
+/// A module's typelib as a check wrote it, which is bytes or read back only when
+/// asked for
+pub(crate) struct Written(wire::Content<String>);
+
+impl Written {
+    /// The typelib's bytes
+    pub(crate) fn bytes(&self) -> Vec<u8> {
+        let out = postcard::to_stdvec(&HEADER).expect("a header serializes");
+        postcard::to_extend(&self.0, out).expect("a typelib serializes")
+    }
+
+    /// What the typelib holds, as reading its bytes gives it, owning its strings
+    pub(crate) fn library(&self) -> Result<Library<'static>, Invalid> {
+        wire::decode(self.0.clone()).map_err(Invalid::Malformed)
+    }
 }
 
-/// Read a typelib, checking that it holds what the database can: its shard, not
-/// yet linked, and its facts, which hold what it declares.
-pub(crate) fn read(bytes: &[u8]) -> Result<(Shard<'_>, Facts), Invalid> {
-    let (header, rest): (Header, _) =
+/// Write a module's typelib, or `None` if its declarations name what a typelib
+/// can't
+pub(crate) fn write(source: &Source<'_, '_>) -> Option<Written> {
+    wire::encode(source).map(Written)
+}
+
+/// Read a typelib, checking that it holds what the database can. Its strings
+/// borrow `bytes`.
+pub(crate) fn read(bytes: &[u8]) -> Result<Library<'_>, Invalid> {
+    wire::decode(content::<&str>(bytes)?).map_err(Invalid::Malformed)
+}
+
+/// Read a typelib as [`read`] does, into one that owns its strings.
+pub(crate) fn read_owned(bytes: &[u8]) -> Result<Library<'static>, Invalid> {
+    wire::decode(content::<String>(bytes)?).map_err(Invalid::Malformed)
+}
+
+/// The content of a typelib's bytes, after its header
+fn content<'de, S: Deserialize<'de>>(bytes: &'de [u8]) -> Result<wire::Content<S>, Invalid> {
+    let (header, rest): (FileHeader, _) =
         postcard::take_from_bytes(bytes).map_err(|_| Invalid::Header)?;
     if header.magic != MAGIC {
         return Err(Invalid::Header);
@@ -201,10 +314,10 @@ pub(crate) fn read(bytes: &[u8]) -> Result<(Shard<'_>, Facts), Invalid> {
     if header.version != VERSION {
         return Err(Invalid::Version(header.version));
     }
-    let (content, rest): (wire::Content<&str>, _) =
+    let (content, rest): (wire::Content<S>, _) =
         postcard::take_from_bytes(rest).map_err(Invalid::Decode)?;
     if !rest.is_empty() {
         return Err(Invalid::Malformed("trailing bytes"));
     }
-    wire::decode(content).map_err(Invalid::Malformed)
+    Ok(content)
 }

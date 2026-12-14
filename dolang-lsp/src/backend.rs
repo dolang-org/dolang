@@ -1351,21 +1351,6 @@ pub(crate) fn check_units(
         .iter()
         .map(|member| workspace.unit(member))
         .collect();
-    let mut written = Vec::new();
-    for interface in check.written() {
-        match typeck::Typelib::read(interface.bytes()) {
-            Ok(typelib) => written.push(typelib),
-            Err(err) => {
-                let path = interface.member().path().display();
-                log::error!("typelib of {path} is unreadable: {err}");
-            }
-        }
-    }
-    // The site checked each installed export's typelib when it read it
-    let installed: Vec<_> = check
-        .installed()
-        .filter_map(|bytes| typeck::Typelib::read(bytes).ok())
-        .collect();
     let mut builder = typeck::Check::new();
     builder.analysis(true).typelibs(true);
     builder
@@ -1386,17 +1371,9 @@ pub(crate) fn check_units(
             }
         })
         .collect();
-    for typelib in &written {
-        if let Err(err) = builder.typelib(typelib) {
-            log::error!("cannot check against {}: {err}", typelib.module());
-        }
-    }
-    for typelib in check.typelibs() {
-        if let Err(err) = builder.typelib(typelib) {
-            log::error!("cannot check against {}: {err}", typelib.module());
-        }
-    }
-    for typelib in &installed {
+    // Each was read once, when a check wrote it or the site found it
+    let written = check.written().iter().map(|interface| interface.typelib());
+    for typelib in written.chain(check.typelibs()).chain(check.installed()) {
         if let Err(err) = builder.typelib(typelib) {
             log::error!("cannot check against {}: {err}", typelib.module());
         }
@@ -1405,11 +1382,7 @@ pub(crate) fn check_units(
     // A module the check can't write a typelib of has none
     let typelibs = ids
         .iter()
-        .map(|id| {
-            let mut bytes = Vec::new();
-            checked.typelib((*id)?, &mut bytes).ok()?;
-            Some(bytes.into_boxed_slice())
-        })
+        .map(|id| checked.typelib_owned((*id)?).ok())
         .collect();
     let at: HashMap<UnitId, usize> = ids
         .iter()

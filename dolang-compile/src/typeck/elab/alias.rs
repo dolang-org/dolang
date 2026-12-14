@@ -51,11 +51,11 @@ impl Aliases<'_, '_> {
             None => {}
         }
         // A typelib's alias stands for its type as installed
-        if let DeclNode::Foreign(_) = decl.node {
+        if !decl.is_sourced() {
             return Head::Decl(id);
         }
         self.heads.insert(id, None);
-        let DeclNode::Alias(alias) = &decl.node else {
+        let Some(DeclNode::Alias(alias)) = decl.surface() else {
             unreachable!("only an alias has a head")
         };
         let body = alias.body.expect("an opaque alias is not transparent");

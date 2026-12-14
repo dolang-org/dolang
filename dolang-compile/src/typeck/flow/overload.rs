@@ -43,17 +43,17 @@ pub(super) fn overloads(ir: &Ir, tables: &Tables<'_>, run: &Run) -> Vec<(usize, 
     let Some(decl) = tables.try_decl(decl) else {
         return Vec::new();
     };
-    let Some(primary) = decl.node.primary_sig() else {
+    let Some(primary) = decl.primary_sig() else {
         return Vec::new();
     };
-    match &decl.node {
-        DeclNode::Defs(defs) => defs
+    match decl.surface() {
+        Some(DeclNode::Defs(defs)) => defs
             .iter()
             .enumerate()
             .filter(|&(sig, def)| sig != primary && def.type_only)
             .map(|(sig, def)| (sig, def.name.span))
             .collect(),
-        DeclNode::Methods(methods) => methods
+        Some(DeclNode::Methods(methods)) => methods
             .iter()
             .enumerate()
             .filter(|&(sig, method)| sig != primary && method.overload)

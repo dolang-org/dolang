@@ -1,17 +1,18 @@
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     panic::{self, AssertUnwindSafe},
     path::Path,
 };
 
-use super::{HEADER, Header, Invalid, types, wire};
+use super::{FileHeader, HEADER, Invalid, Library, types, wire};
 use crate::{
     Config, ErrorKind, Mode, Unit,
     typeck::{
         Check, Typelib, UnitId,
         elab::{
-            BinderRef, DeclNode, Facts, Referent, Shard, Tables, Target,
-            surface::{Name, StrId},
+            BinderRef, Header, Referent, Shard, Tables, Target, UnitFacts,
+            surface::{Name, ParamKind, StrId},
         },
         report::resolve_span,
         r#type::{DeclKind, Variance},
@@ -39,7 +40,7 @@ fn write(unit: &Unit<'_>, imports: &[&str]) -> Result<Vec<u8>, crate::Error> {
 
 /// A typelib's content as written
 fn content(bytes: &[u8]) -> wire::Content<&str> {
-    let (_, rest): (Header, _) = postcard::take_from_bytes(bytes).unwrap();
+    let (_, rest): (FileHeader, _) = postcard::take_from_bytes(bytes).unwrap();
     postcard::from_bytes(rest).unwrap()
 }
 
@@ -49,8 +50,8 @@ fn serialize(content: &wire::Content<&str>) -> Vec<u8> {
     postcard::to_extend(content, out).unwrap()
 }
 
-/// Read a typelib's shard and the facts it records.
-fn read(bytes: &[u8]) -> Result<(Shard<'_>, Facts), Invalid> {
+/// Read what a typelib holds.
+fn read(bytes: &[u8]) -> Result<Library<'_>, Invalid> {
     super::read(bytes)
 }
 
@@ -132,10 +133,18 @@ fn typelib() -> Vec<u8> {
 
 /// Check the script against a typelib, returning the script's diagnostics.
 fn check(typelib: &[u8]) -> Result<Vec<String>, crate::Error> {
+    check_with(&Typelib::read(typelib)?, &[])
+}
+
+/// Check the script against a typelib that is read, with `others`, returning the
+/// script's diagnostics.
+fn check_with(typelib: &Typelib<'_>, others: &[&Unit<'_>]) -> Result<Vec<String>, crate::Error> {
     let script = compile(SCRIPT, Mode::Script);
-    let typelib = Typelib::read(typelib)?;
     let mut builder = Check::new();
-    builder.typelib(&typelib)?;
+    builder.typelib(typelib)?;
+    for other in others {
+        builder.unit(other)?;
+    }
     let script = builder.unit(&script).unwrap();
     let check = builder.run();
     check.smoke();
@@ -146,18 +155,187 @@ fn check(typelib: &[u8]) -> Result<Vec<String>, crate::Error> {
         .collect())
 }
 
+/// A typelib read to own what it holds checks as one borrowing its bytes does,
+/// without them
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn owned_outlives_bytes() {
+    let bytes = typelib();
+    let expected = check(&bytes).unwrap();
+    assert!(!expected.is_empty());
+    let owned = Typelib::read_owned(&bytes).unwrap();
+    drop(bytes);
+    assert_eq!(owned.module(), "lib");
+    assert_eq!(check_with(&owned, &[]).unwrap(), expected);
+}
+
+/// A typelib lent to checks that number its declarations from different bases
+/// checks the same in each, and is lent to both at once
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn lent_at_any_base() {
+    let bytes = typelib();
+    let typelib = Typelib::read_owned(&bytes).unwrap();
+    let expected = check(&bytes).unwrap();
+    // Modules are linked by name, so these come before `lib`
+    let before = "pub class A[T]\n  pub def get self -> T\n    nil\npub @let B[U] = A[U]\n";
+    let a = compile(before, Mode::Module { name: "a".into() });
+    let b = compile(before, Mode::Module { name: "b".into() });
+    let script = compile(SCRIPT, Mode::Script);
+    let mut first = Check::new();
+    let lib = first.typelib(&typelib).unwrap();
+    first.unit(&script).unwrap();
+    let mut second = Check::new();
+    second.unit(&a).unwrap();
+    second.unit(&b).unwrap();
+    let moved = second.typelib(&typelib).unwrap();
+    second.unit(&script).unwrap();
+    let (_, first) = first.run_tables();
+    let (_, second) = second.run_tables();
+    assert_eq!(first.base(lib).decls, 0);
+    assert!(second.base(moved).decls > 0);
+    // What the typelib records reads the same wherever its declarations are
+    assert_eq!(variances(&first, lib), variances(&second, moved));
+    assert_eq!(lifts(&first, lib), lifts(&second, moved));
+    assert!(!variances(&first, lib).is_empty());
+    assert_eq!(check_with(&typelib, &[&a, &b]).unwrap(), expected);
+    assert_eq!(check_with(&typelib, &[]).unwrap(), expected);
+}
+
+/// The binder group of each of a unit's named declarations: each binder's
+/// declaration's name, signature and slot
+fn lifts(tables: &Tables<'_>, unit: UnitId) -> BTreeMap<String, Vec<(String, usize, usize)>> {
+    let name = |decl| {
+        let text = tables.decl(decl).name.map(|name| name.text);
+        text.map_or("", |text| &*tables.shard(unit).strings[text.index()])
+    };
+    (tables.unit_decl_ids(unit))
+        .filter_map(|decl| {
+            let group = (tables.group((decl, 0))?.iter())
+                .map(|binder| (name(binder.decl).to_owned(), binder.sig, binder.slot))
+                .collect();
+            Some((name(decl).to_owned(), group))
+        })
+        .collect()
+}
+
+/// The typelib a check gives back without its bytes checks as its bytes do
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn owned_from_check() {
+    let module = compile(MODULE, Mode::Module { name: "lib".into() });
+    let std = compile("", Mode::Module { name: "std".into() });
+    let mut builder = Check::new();
+    builder.typelibs(true);
+    let id = builder.unit(&module).unwrap();
+    builder.unit(&std).unwrap();
+    let checked = builder.run();
+    let owned = checked.typelib_owned(id).unwrap();
+    let mut bytes = Vec::new();
+    checked.typelib(id, &mut bytes).unwrap();
+    assert_eq!(bytes, typelib());
+    drop(checked);
+    assert_eq!(check_with(&owned, &[]).unwrap(), check(&bytes).unwrap());
+}
+
+/// A header as text, its names read from its unit's strings
+fn header_text(header: &Header, strings: &[Cow<'_, str>]) -> String {
+    let text = |id: StrId| &*strings[id.index()];
+    let mut out = format!("primary {:?}\n", header.primary);
+    for sig in &header.sigs {
+        for (slot, binder) in sig.binders.iter().enumerate() {
+            let located = sig.located.binders.get(slot);
+            out += &format!(
+                "  binder {:?} {} bound {} default {} at {located:?}\n",
+                binder.kind,
+                text(binder.name),
+                binder.bound,
+                binder.default
+            );
+        }
+        for param in &sig.located.params {
+            let kind = match param.kind {
+                ParamKind::Key { key } => format!("key {} {:?}", text(key.text), key.span),
+                ref kind => format!("{kind:?}"),
+            };
+            let name = param.name.map(|name| (text(name.text), name.span));
+            out += &format!("  param {kind} {name:?} annot {:?}\n", param.annot);
+        }
+        let located = &sig.located;
+        out += &format!(
+            "  channels {:?} {:?} ret {:?}\n",
+            located.input, located.output, located.ret
+        );
+    }
+    out
+}
+
+/// A declaration with source has the header its typelib records
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn header_is_the_typelibs() {
+    let source = "
+pub class Box[T @ Value = Int, *Rest]
+  pub def get[U @ T] self x@U :key@Str = \"a\" *rest@Int -> T
+    nil
+  @def pick self x@Int -> Int
+  @def pick self x@Str -> Str
+  pub def pick self x
+    x
+
+@def double x@Int -> Int
+@def double x@Str -> Str
+pub def double x
+  x
+
+pub def channels[T] first@T ...all <Iter[Int] >Sink[Str] -> T
+  first
+
+pub @let Pair[T] = Tuple[T, T]
+";
+    let unit = compile(source, Mode::Module { name: "lib".into() });
+    let std = compile(
+        "pub @class Int\npub @class Str\npub @class Value\npub @class Tuple[*T]\n\
+         pub @class Iter[T]\npub @class Sink[T]\n",
+        Mode::Module { name: "std".into() },
+    );
+    let mut builder = Check::new();
+    builder.typelibs(true);
+    let id = builder.unit(&unit).unwrap();
+    builder.unit(&std).unwrap();
+    let (check, tables) = builder.run_tables();
+    let mut bytes = Vec::new();
+    check.typelib(id, &mut bytes).unwrap();
+    let shard = &tables.shards[id.index()];
+    let kept = tables.linked[id.index()].kept.as_ref().unwrap();
+    let from_source: Vec<_> = (shard.decls.iter().enumerate())
+        .filter(|&(index, decl)| {
+            kept[index] && !matches!(decl.kind, DeclKind::Quantifier | DeclKind::Closure)
+        })
+        .map(|(_, decl)| header_text(&decl.header, &shard.strings))
+        .collect();
+    let library = read(&bytes).unwrap();
+    let from_typelib: Vec<_> = (library.decls.iter())
+        .map(|decl| header_text(&decl.header, &library.strings))
+        .collect();
+    assert!(from_source.len() >= 6, "{from_source:?}");
+    assert!(from_source.iter().any(|header| header.contains("key key")));
+    assert_eq!(from_typelib, from_source);
+}
+
 /// What a typelib is read as is a foreign declaration of each it writes, and
 /// writing the same unit again gives the same bytes
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn round_trip() {
     let bytes = typelib();
-    let (shard, facts) = read(&bytes).unwrap();
+    let library = read(&bytes).unwrap();
+    let shard = library.shard();
     assert!(
-        (shard.decls.iter()).all(|decl| matches!(decl.node, DeclNode::Foreign(_))),
+        (shard.decls.iter()).all(|decl| !decl.is_sourced()),
         "a typelib's declarations are installed as written"
     );
-    let declared = facts.declared.as_ref().unwrap();
+    let declared = &library.declared;
     assert_eq!(declared.decls.len(), shard.decls.len());
     assert_eq!(typelib(), bytes);
 }
@@ -337,8 +515,9 @@ fn trailing() {
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn exported_variables() {
     let bytes = typelib();
-    let (shard, facts) = read(&bytes).unwrap();
-    let declared = facts.declared.as_ref().unwrap();
+    let library = read(&bytes).unwrap();
+    let shard = library.shard();
+    let declared = &library.declared;
     let annotated = |name: &str| {
         let export = shard
             .exports
@@ -400,12 +579,13 @@ def private_def()
         &["std"],
     )
     .unwrap();
-    let (shard, facts) = read(&bytes).unwrap();
+    let library = read(&bytes).unwrap();
+    let shard = library.shard();
     let text = |name: Option<Name>| &*shard.strings[name.unwrap().text.index()];
     let decls: Vec<_> = shard.decls.iter().map(|decl| text(decl.name)).collect();
     // The special `(init)` stays whatever its visibility
     assert_eq!(decls, ["Open", "init", "get"]);
-    let declared = facts.declared.as_ref().unwrap();
+    let declared = &library.declared;
     let members: Vec<_> = (declared.decls[0][0].members.iter())
         .map(|&(name, ..)| &*shard.strings[name.index()])
         .collect();
@@ -568,7 +748,7 @@ fn locates_kept_spans() {
     let mut bytes = Vec::new();
     check.typelib(id, &mut bytes).unwrap();
     let shard = &tables.shards[id.index()];
-    let kept = shard.kept.as_ref().unwrap();
+    let kept = tables.linked[id.index()].kept.as_ref().unwrap();
     let names = |decls: &mut dyn Iterator<Item = &crate::typeck::elab::Decl>| {
         decls
             .map(|decl| resolve_span(id, decl.name.unwrap().span).span())
@@ -579,7 +759,8 @@ fn locates_kept_spans() {
             .filter(|&(index, decl)| kept[index] && decl.name.is_some())
             .map(|(_, decl)| decl),
     );
-    let (read_shard, _) = read(&bytes).unwrap();
+    let read_library = read(&bytes).unwrap();
+    let read_shard = read_library.shard();
     let from_typelib = names(&mut read_shard.decls.iter());
     assert_eq!(from_source.len(), 3);
     assert_eq!(from_typelib, from_source);
@@ -687,7 +868,17 @@ fn variances(
             }
         }
     }
-    for (&(decl, binder), &variance) in &tables.facts[unit.index()].captured {
+    let (facts, shift) = match &tables.facts[unit.index()] {
+        UnitFacts::Own(facts) => (&**facts, 0),
+        UnitFacts::Lent(library) => (&library.facts, tables.base(unit).decls),
+    };
+    for (&(decl, binder), &variance) in &facts.captured {
+        let by = BinderRef {
+            decl,
+            sig: 0,
+            slot: 0,
+        };
+        let (decl, binder) = (by.raised(shift).decl, binder.raised(shift));
         let key = (
             format!("{}.{}", name(binder.decl), name(decl)),
             binder.sig,
@@ -844,7 +1035,8 @@ fn piped() -> [Vec<u8>; 4] {
 fn records_pipes() {
     let [strand, proc, dep, other] = piped();
     let nominations = |bytes: &[u8]| {
-        let (shard, _) = read(bytes).unwrap();
+        let library = read(bytes).unwrap();
+        let shard = library.shard();
         let text = |id: StrId| shard.strings[id.index()].to_string();
         (shard.nominations).map(|nominations| {
             nominations.map(|nominee| nominee.map(|(module, item)| (text(module), text(item))))
@@ -893,7 +1085,8 @@ fn missing_follows_strand_to_its_nominees() {
     )
     .unwrap();
     let mut check = Check::new();
-    let id = check.typelib(&Typelib::read(&unpiped).unwrap()).unwrap();
+    let unpiped = Typelib::read(&unpiped).unwrap();
+    let id = check.typelib(&unpiped).unwrap();
     assert_eq!(check.depends(id), ["std"]);
 }
 
@@ -1187,12 +1380,13 @@ pub def h x @ dep.Box[Int] -> dep.Box[Int]
 fn settled_round_trip() {
     let unit = compile(DECORATED, Mode::Module { name: "lib".into() });
     let bytes = write(&unit, &[]).unwrap();
-    let (shard, facts) = read(&bytes).unwrap();
+    let library = read(&bytes).unwrap();
+    let shard = library.shard();
     let named = |decl: u32| {
         let name = shard.decls[decl as usize].name.unwrap();
         &*shard.strings[name.text.index()]
     };
-    let declared = facts.declared.as_ref().unwrap();
+    let declared = &library.declared;
     let settled: Vec<_> = (declared.settled.iter())
         .map(|&(decl, form, _)| (named(decl), form))
         .collect();

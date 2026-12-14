@@ -220,7 +220,7 @@ impl Site {
                 unit: OnceLock::new(),
             };
             let typelib = read(&archive, &format!("{stem}.dolt"), MAX_MEMBER_BYTES)?;
-            if let Some(written) = typelib.and_then(|bytes| from_typelib(bytes, name)) {
+            if let Some(written) = typelib.and_then(|bytes| from_typelib(&bytes, name)) {
                 // The source only serves lookups, so the export stands without it
                 let text = read(&archive, &format!("{stem}.dol"), MAX_MEMBER_BYTES)
                     .ok()
@@ -270,7 +270,7 @@ impl Site {
             })
             .collect();
         let own: Vec<_> = (typed.iter())
-            .filter_map(|(_, export)| typeck::Typelib::read(&export.written.bytes).ok())
+            .map(|(_, export)| &export.written.typelib)
             .collect();
         // What the sources need, and the bundled modules that provides
         let mut depends = Vec::new();
@@ -280,7 +280,7 @@ impl Site {
             for unit in &units {
                 depends.push(probe.unit(unit).ok().map(|id| owned(probe.depends(id))));
             }
-            for typelib in &own {
+            for &typelib in &own {
                 let _ = probe.typelib(typelib);
             }
             let mut queue = owned(probe.missing());
@@ -309,9 +309,7 @@ impl Site {
                     .ok()
             })
             .collect();
-        for typelib in own
-            .iter()
-            .chain(libraries.iter().map(|library| &library.typelib))
+        for typelib in (own.iter().copied()).chain(libraries.iter().map(|library| &library.typelib))
         {
             if let Err(err) = check.typelib(typelib) {
                 log::error!(
@@ -324,16 +322,14 @@ impl Site {
         let checked = check.run();
         let written: Vec<_> = (sources.iter().zip(ids).zip(depends))
             .map(|((source, id), depends)| {
-                let mut bytes = Vec::new();
-                checked
-                    .typelib(id?, &mut bytes)
+                let typelib = checked
+                    .typelib_owned(id?)
                     .inspect_err(|err| {
                         log::error!("{}: export {}: {err}", bundle.display(), source.name)
                     })
                     .ok()?;
-                let bytes = bytes.into_boxed_slice();
                 Some(Written {
-                    bytes,
+                    typelib,
                     depends: depends?,
                 })
             })
@@ -365,20 +361,17 @@ fn owned(names: Vec<&str>) -> Vec<String> {
 }
 
 /// A typelib of the export `name`, if this checker reads `bytes` as one.
-fn from_typelib(bytes: Vec<u8>, name: &str) -> Option<Written> {
+fn from_typelib(bytes: &[u8], name: &str) -> Option<Written> {
+    let typelib = typeck::Typelib::read_owned(bytes).ok()?;
+    if typelib.module() != name {
+        return None;
+    }
     let depends = {
-        let typelib = typeck::Typelib::read(&bytes).ok()?;
-        if typelib.module() != name {
-            return None;
-        }
         let mut check = new_check();
         let id = check.typelib(&typelib).ok()?;
         owned(check.depends(id))
     };
-    Some(Written {
-        bytes: bytes.into_boxed_slice(),
-        depends,
-    })
+    Some(Written { typelib, depends })
 }
 
 /// The bundles in `dir`, by file name, with their paths and stamps.
@@ -536,6 +529,41 @@ pub(crate) mod tests {
         Site::new(Some(dir.0.clone()), Arc::default())
     }
 
+    /// The bytes of the typelib a check of `source` as the module `name` writes,
+    /// against the bundled modules it needs.
+    fn typelib_bytes(site: &Site, name: &str, source: &str) -> Vec<u8> {
+        let prelude = settings::default_prelude();
+        let path = Path::new("host.dol");
+        let unit = compile_document(path, source.to_owned(), &prelude, Some(name));
+        let mut libraries: Vec<Arc<Library>> = Vec::new();
+        let mut queue = {
+            let mut probe = new_check();
+            probe.unit(&unit).unwrap();
+            owned(probe.missing())
+        };
+        let mut seen: HashSet<String> = queue.iter().cloned().collect();
+        while let Some(module) = queue.pop() {
+            let Some(library) = site.bundled.get(&module) else {
+                continue;
+            };
+            for next in &library.depends {
+                if seen.insert(next.clone()) {
+                    queue.push(next.clone());
+                }
+            }
+            libraries.push(library);
+        }
+        let mut check = new_check();
+        check.typelibs(true);
+        let id = check.unit(&unit).unwrap();
+        for library in &libraries {
+            check.typelib(&library.typelib).unwrap();
+        }
+        let mut bytes = Vec::new();
+        check.run().typelib(id, &mut bytes).unwrap();
+        bytes
+    }
+
     /// Whether the bundled typelibs the exports' sources need are here,
     /// which only `dodo lsp-test` bundles.
     fn bundled() -> bool {
@@ -568,8 +596,7 @@ pub(crate) mod tests {
         assert!(depends.contains(&"c".to_owned()), "{depends:?}");
         for name in ["a.b", "c", "s"] {
             let export = site.get(name).unwrap();
-            let typelib = typeck::Typelib::read(&export.written.bytes).unwrap();
-            assert_eq!(typelib.module(), name);
+            assert_eq!(export.written.typelib.module(), name);
         }
         // Each keeps the unit checked of its source
         let unit = site.get("c").unwrap().unit().unwrap();
@@ -594,7 +621,7 @@ pub(crate) mod tests {
         );
         let site = site(&dir);
         site.refresh();
-        let typelib = site.get("host").unwrap().written.bytes.clone();
+        let typelib = typelib_bytes(&site, "host", "pub def f x@Int\n  x\n");
         // The typelib stands for the export, whatever its source says
         fs::remove_dir_all(dir.0.join("pkg")).unwrap();
         write_bundle(
@@ -608,7 +635,7 @@ pub(crate) mod tests {
         );
         assert!(site.refresh());
         let export = site.get("host").unwrap();
-        assert_eq!(export.written.bytes, typelib);
+        assert_eq!(export.written.typelib.module(), "host");
         assert!(export.written.depends.contains(&"std".to_owned()));
         // Lookups read the source beside it
         assert_eq!(export.unit().unwrap().source(), "pub def\n");
