@@ -419,9 +419,8 @@ pub def line_ending() -> Str
 # Runs a function with a scoped command-line arguments or program identity.
 #
 # The two are independent, and an omitted one keeps its current value, so
-# nested calls can override just one part of the invocation identity. Passing
-# `program: nil` clears the program identity. Strands created within the call
-# inherit the overrides. Previous values are restored when `func` returns,
+# nested calls can override just one part of the invocation identity. Strands
+# created within the call inherit the overrides. Previous values are restored when `func` returns,
 # however it exits.
 #
 # ## Errors
@@ -429,7 +428,7 @@ pub def line_ending() -> Str
 # | Exception                           | Condition                         |
 # | ----------------------------------- | --------------------------------- |
 # | [`TypeError`](std.TypeError) | `args` is not iterable            |
-# | [`TypeError`](std.TypeError) | `program` is not a string, path, or nil |
+# | [`TypeError`](std.TypeError) | `program` is not a string or path |
 pub def with_override[R]
   # Function to run.
   func @ (() -> R)
@@ -439,7 +438,7 @@ pub def with_override[R]
   :args @ BaseIterable[Value] = ...
   # Identity seen as
   # [`shell.program`](shell.program).
-  :program @ (Str | Path | nil) = ...
+  :program @ (Str | Path) = ...
 do -> R
   ...
 
@@ -540,8 +539,9 @@ pub let exe @ Path = ...
 # - For `dolang -m foo.bar`, the string `"foo.bar"`, or for an installed
 #   program the path of its bundle
 # - In the REPL, the string `"repl"`
-# - `nil` where nothing set it, as in an embedding that runs no program
-pub let program @ (Path | Str | nil) = ...
+# - In an embedding that sets none, the path of the running executable, as
+#   [`exe`](shell.exe)
+pub let program @ (Path | Str) = ...
 
 # A handle for the process's standard input, and the initial input of the main
 # strand.

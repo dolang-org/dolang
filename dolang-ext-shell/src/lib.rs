@@ -172,12 +172,14 @@ pub async fn set_args<'v, 's>(
 }
 
 /// Set source program for `shell.program`.
+///
+/// Until it is set, `shell.program` is the path of the running executable.
 pub async fn set_program<'v, 's>(
     strand: &mut Strand<'v, 's>,
-    program: Option<impl Into<ProgramSource>>,
+    program: impl Into<ProgramSource>,
 ) -> Result<'v, 's, ()> {
     let global = strand.state::<Tag>();
-    *global.program.borrow_mut() = program.map(Into::into);
+    *global.program.borrow_mut() = Some(program.into());
     Ok(())
 }
 

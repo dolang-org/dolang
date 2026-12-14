@@ -18,7 +18,11 @@ use dolang_util::utf16::Offsets;
 use futures::future::{self, Either};
 use host::Stream;
 use serde::Serialize;
-use std::{error::Error as StdError, path::Path, pin::pin};
+use std::{
+    error::Error as StdError,
+    path::{Path, PathBuf},
+    pin::pin,
+};
 use wasm_bindgen::prelude::*;
 
 pub use host::{AbortSignal, Host};
@@ -236,6 +240,8 @@ async fn execute(source: String, host: Host, signal: AbortSignal) -> RunResult {
                 let interrupt = strand.interrupt_token();
                 let result = {
                     let run = pin!(async {
+                        // The program sees the script's path, as `dolang` gives it.
+                        dolang_ext_shell::set_program(strand, PathBuf::from(SOURCE_PATH)).await?;
                         let bytecode =
                             Bytecode::new(bytes).map_err(|e| Error::runtime(strand, e))?;
                         bytecode

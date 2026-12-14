@@ -830,9 +830,7 @@ class Parser
 
 def prog_default() -> Str
   let p = shell.program
-  if (p == nil)
-    "prog"
-  else if (type p Path)
+  if (type p Path)
     (p.name || "prog").split(".").next()
   else
     p
