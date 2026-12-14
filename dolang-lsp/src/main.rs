@@ -11,6 +11,7 @@ mod lookup;
 mod module_path;
 mod settings;
 mod signature;
+mod site;
 mod typelib_index;
 mod workspace;
 

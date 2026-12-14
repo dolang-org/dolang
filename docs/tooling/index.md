@@ -99,3 +99,7 @@ An export can import bundled modules and the project's other exports, but no
 other module of the project, which a plugin couldn't be checked against. To
 keep a module's internals out of the exports, export a stub module that
 declares the interface instead.
+
+Once the program is [installed](./doze.md#installing), the
+[language server](./lsp.md#installed-programs) checks plugin files outside a
+project against its exports.

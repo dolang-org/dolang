@@ -70,3 +70,18 @@ never loaded, passing each directory to `dolang` as `--module-path`. Other
 editors can ask for it with the `dolang/modulePath` request. Its parameter is
 `{uri}`, a file or a directory. Its result has the project's `root` and its
 `modulePath`, the module path's directories that exist, in search order.
+
+## Installed Programs
+
+A file outside a project with a `doze.toml` can import the
+[exports](./index.md#exports) of the programs installed into the default
+install root, such as a plugin under `~/.config` that its host program loads.
+A file whose root has only a `.git`, or none, sees them. Inside a project with
+a `doze.toml`, they aren't in scope.
+
+An import looks on the module path first, then among the bundled modules, then
+among the installed exports. The server reads each export's typelib from the
+installed bundle, or checks its source when the bundle has no typelib that
+this version reads. A reinstall takes effect at the next check. Programs
+installed with `doze install --prefix` aren't seen. An installed export has no
+source to go to, as with the bundled modules.
