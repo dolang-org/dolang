@@ -314,17 +314,15 @@ def with_mkdocs func
 def cargo_test spec rest
   spec.cargo test ...rest
 
-# dolang-lsp's build.rs bakes a static hover doc index out of the same
-# per-module JSON dump `dodo mkdocs` uses (see tools/docgen.dol's
-# extract_doc_json), and embeds the bundled modules' typelibs. Generates both
-# with the dolang binary built here, then runs `block` with the build pointed
-# at them via env vars. dolang-lsp isn't a default workspace member, so plain
-# builds and tests don't build it a second time without them.
+# dolang-lsp's build.rs embeds the bundled modules' typelibs, with each
+# module's source for hover docs. Generates them with the dolang binary built
+# here, then runs `block` with the build pointed at them via an env var.
+# dolang-lsp isn't a default workspace member, so plain builds and tests don't
+# build it a second time without them.
 def with_lsp_bundle spec block
   spec.cargo build --bin dolang
-  let doc_json = docgen().extract_doc_json $spec
   let typelibs = docgen().extract_typelibs $spec
-  env DOLANG_LSP_DOC_JSON_DIR: $doc_json DOLANG_LSP_TYPELIB_DIR: $typelibs do block()
+  env DOLANG_LSP_TYPELIB_DIR: $typelibs do block()
 
 def lsp_test spec rest
   with_lsp_bundle $spec do spec.cargo test -p dolang-lsp ...rest
@@ -608,7 +606,7 @@ dodo.rules $
       cargo_test (Spec args) $args.rest
 
   "lsp-test":
-    help: run dolang-lsp tests against the bundled typelibs and doc index
+    help: run dolang-lsp tests against the bundled typelibs and sources
     rest:
       kind: :ARG:
       meta: ARGS

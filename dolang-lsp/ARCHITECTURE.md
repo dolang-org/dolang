@@ -70,21 +70,22 @@ checker's name for each, with the document's own. Go to definition and hover on
 an item of another module look it up there (`lookup.rs`): an item imported by
 name, from its import's node, or a path such as `a.f`, from the analysis's
 `Item` judgment. A `pub import` re-export is followed to the module declaring
-the item. A member use's `Member` judgments name the class declaring each
-member it reached, one per class of a union receiver. A call's `Callee`
-judgment, on the member for a method call and on the whole call for a function
-call, gives the `@def` it chose, which the lookup finds among the
-implementation's siblings in source order. A module the check read from a
-bundled typelib has no source, so hover falls back to the static doc index and
-go to definition to the import. Hover on a module read from source shows the
-comment opening it. When every declaration found is a function,
-method or class, here or in another module, hover shows only their docs, whose
-signatures stand in for the checked type. A declaration's docs note where it is
-declared: its class, qualified by its module outside the document's own, or the
-other module whose top level declares it. One signature form serves source and
-the doc index (`signature.rs`).
-Being the check's own units, they agree with its analysis, and an edit to a
-module reaches its importers with their next check.
+the item. A member use's `Member` judgments name the class declaring each member
+it reached, one per class of a union receiver. A call's `Callee` judgment, on
+the member for a method call and on the whole call for a function call, gives
+the `@def` it chose, which the lookup finds among the implementation's siblings
+in source order. A bundled module's source is embedded in the server, and an
+installed export's is in its bundle; neither is a document a client can open, so
+hover reads its declarations there and go to definition falls back to the
+import. Before a document has a check, hover finds what an import or the prelude
+names in the bundled sources alone. Hover on a module shows the comment opening
+its source. When every declaration found is a function, method or class, here or
+in another module, hover shows only their docs, whose signatures stand in for
+the checked type. A declaration's docs note where it is declared: its class,
+qualified by its module outside the document's own, or the other module whose
+top level declares it (`signature.rs`). Being the check's own units, they agree
+with its analysis, and an edit to a module reaches its importers with their next
+check.
 
 A check looks modules up in its workspace's table. A member the client has open
 as the module comes first, so importers see the client's buffer, then one loaded
@@ -102,7 +103,8 @@ own module, so it replaces its bundled copy. A buffer of a module that another
 buffer of the same module stands in for is checked on its own.
 
 A member's check records, for each module in its closure, what it looked up to:
-a member, held weakly, a bundled typelib, or nothing. The check is valid while
+a member, or the interface of a bundled module or installed export, each held
+weakly, or nothing. The check is valid while
 each of them still looks up the same. Validity is derived, so a change to the
 table needs no bookkeeping beyond the change: replacing a member invalidates
 whatever was checked against it, and nothing else. A check is stored only on
@@ -149,8 +151,19 @@ its class, qualified by its module, or its module as its container. Of one
 name in one place, an overload's implementation stands for its signatures.
 A name matches a query that is a subsequence of it, ignoring case; exact
 matches rank first, then prefixes, then shorter names, and the reply keeps the
-best `MAX_SYMBOLS`. A bundled module has no source to locate a symbol in, so
-none of its symbols are listed.
+best `MAX_SYMBOLS`. A bundled module's source is no document to locate a
+symbol in, so none of its symbols are listed.
+
+Whatever a check reads of a module without checking its source is one
+`Interface` (`interface.rs`): a member's typelib as its valid check wrote it, a
+bundled module, or an installed export. It holds the typelib decoded, which
+every check against it borrows, and the modules a check of it needs, found once
+by a trial check. It may carry the source its typelib was written of, parsed
+when a lookup first asks for one of its declarations: a member's typelib
+carries the member's unit, and an installed export the source in its bundle. A
+member's last good typelib carries none, since the member's source no longer
+matches it. The bundled modules' interfaces are decoded once for all
+workspaces, and each carries the module's embedded source.
 
 A workspace whose root has no `doze.toml` also sees the exports of the
 programs installed into the default install root (`site.rs`), after the
@@ -166,8 +179,7 @@ Before each check, the site compares each bundle's modification time and size
 with those it was read at, reading again those that changed. An export
 replaced by a reinstall is a new `Arc`, and a check records an installed
 export by pointer, so checks against the old one are invalid with no other
-bookkeeping. A check reads an installed export's bytes as it reads a member's
-written typelib. When the client supports relative patterns, the server
+bookkeeping. When the client supports relative patterns, the server
 watches the site's bundles too; otherwise a reinstall is seen at the next
 check.
 
@@ -196,13 +208,14 @@ scripts with the module path the server checks them with.
 
 `dodo install` uses the newly built `dolang` binary to regenerate typelibs
 from bundled-library sources, checking them all together in one
-`compile typelib` run, then sets `DOLANG_LSP_TYPELIB_DIR` for the LSP
-build. The build script validates and embeds the directory's `.dolt` files.
+`compile typelib` run, copies each module's source beside its typelib, then
+sets `DOLANG_LSP_TYPELIB_DIR` for the LSP build. The build script validates
+and embeds the directory's `.dolt` files and their sources.
 `typelib_index::lookup` returns a module's bytes for decoding with
 `dolang_compile::typeck::Typelib::read` and adding to the check builder.
-Ordinary builds leave the variable unset and embed an empty index, as with
-`DOLANG_LSP_DOC_JSON_DIR` for documentation, so checks know no bundled module.
-`dodo lsp-test` generates both directories as `install` does and runs the
+Ordinary builds leave the variable unset and embed an empty index, so checks
+know no bundled module and hover has no bundled docs.
+`dodo lsp-test` generates the directory as `install` does and runs the
 crate's tests against them; tests that need the bundle return early without
 it. dolang-lsp is not a default workspace member, so `dodo cargo-test` doesn't
 build it a second time without the bundle.

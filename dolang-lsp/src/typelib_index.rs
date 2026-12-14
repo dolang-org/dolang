@@ -1,20 +1,30 @@
-//! Bundled typelibs, looked up by module name without loading source or extensions.
+//! Bundled modules, looked up by name: each one's typelib, which checks read
+//! without loading source or extensions, and its source, which lookups read.
 
+/// A bundled module's typelib.
 pub(crate) fn lookup(name: &str) -> Option<&'static [u8]> {
-    lookup_in(ENTRIES, name)
+    lookup_in(ENTRIES, name).map(|(typelib, _)| typelib)
 }
 
-fn lookup_in<'a>(entries: &[(&str, &'a [u8])], name: &str) -> Option<&'a [u8]> {
+/// Each bundled module's name and source.
+pub(crate) fn sources() -> impl Iterator<Item = (&'static str, &'static str)> {
+    ENTRIES.iter().map(|&(name, _, source)| (name, source))
+}
+
+fn lookup_in<'a>(entries: &[(&str, &'a [u8], &'a str)], name: &str) -> Option<(&'a [u8], &'a str)> {
     entries
-        .binary_search_by_key(&name, |(module, _)| *module)
+        .binary_search_by_key(&name, |(module, ..)| *module)
         .ok()
-        .map(|index| entries[index].1)
+        .map(|index| (entries[index].1, entries[index].2))
 }
 
 include!(concat!(env!("OUT_DIR"), "/typelib_index_data.rs"));
 
+// The build script's module, for testing what it generates
 #[cfg(test)]
-use crate::doc_index::typelib_build;
+#[allow(dead_code)]
+#[path = "../typelib_build.rs"]
+mod typelib_build;
 
 #[cfg(test)]
 mod tests {
@@ -52,6 +62,7 @@ mod tests {
             let mut typelib = Vec::new();
             builder.run().typelib(id, &mut typelib).unwrap();
             fs::write(self.0.join(format!("{name}.dolt")), typelib).unwrap();
+            fs::write(self.0.join(format!("{name}.dol")), unit.source()).unwrap();
         }
     }
 
@@ -63,8 +74,8 @@ mod tests {
 
     #[test]
     fn lookup_handles_dotted_and_unknown_modules() {
-        let entries = [("a", &b"first"[..]), ("a.b", &b"nested"[..])];
-        assert_eq!(lookup_in(&entries, "a.b"), Some(&b"nested"[..]));
+        let entries = [("a", &b"first"[..], "one"), ("a.b", &b"nested"[..], "two")];
+        assert_eq!(lookup_in(&entries, "a.b"), Some((&b"nested"[..], "two")));
         assert_eq!(lookup_in(&entries, "missing"), None);
         assert_eq!(lookup_in(&[], "a"), None);
     }
@@ -81,6 +92,10 @@ mod tests {
             "{:?}",
             dir.0.canonicalize().unwrap().join("a.b.dolt")
         )));
+        assert!(table.contains(&format!(
+            "{:?}",
+            dir.0.canonicalize().unwrap().join("a.b.dol")
+        )));
         assert!(!table.contains("ignored"));
         fs::remove_file(dir.0.join("z.dolt")).unwrap();
         dir.write("new", "new");
@@ -89,7 +104,7 @@ mod tests {
         assert!(table.contains("\"new\""));
         assert_eq!(
             typelib_build::render(None),
-            "pub(crate) static ENTRIES: &[(&str, &[u8])] = &[\n];\n"
+            "pub(crate) static ENTRIES: &[(&str, &[u8], &str)] = &[\n];\n"
         );
     }
 
@@ -127,7 +142,7 @@ mod tests {
         }
         let typelibs: Vec<_> = ENTRIES
             .iter()
-            .map(|(name, bytes)| {
+            .map(|(name, bytes, _)| {
                 let typelib = typeck::Typelib::read(bytes).unwrap();
                 assert_eq!(*name, typelib.module());
                 typelib

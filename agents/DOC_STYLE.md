@@ -11,7 +11,8 @@ sources. Never write or edit pages there; the directory is not checked in.
 `dodo mkdocs` extracts each module with `dolang -m compile extract --doc`,
 writes a page for the module and one for each documented public class, and
 renders them with the mkdocstrings handler in `docs/mkdocstrings_handlers/do/`.
-LSP hover text for imported and prelude names comes from the same extraction.
+LSP hover text for imported and prelude names comes from the same doc
+comments, which the server reads in the modules' sources.
 
 Documented modules live in:
 
