@@ -32,7 +32,7 @@ use crate::{
 pub(crate) fn kinds(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
     let mut infer = Infer::default();
     // A typelib's binders have their kinds recorded
-    let sourced = |decl| !matches!(tables.decl(decl).node, DeclNode::Foreign(_));
+    let sourced = |decl| tables.decl(decl).is_sourced();
     for decl in tables.decl_ids() {
         for sig in (0..tables.sig_count(decl)).filter(|_| sourced(decl)) {
             for (slot, binder) in tables.binders(decl, sig).iter().enumerate() {
@@ -45,9 +45,7 @@ pub(crate) fn kinds(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
         }
         match tables.decl(decl).kind {
             // A typelib's alias is of the kind it was written with
-            DeclKind::Alias | DeclKind::OpaqueAlias
-                if matches!(tables.decl(decl).node, DeclNode::Foreign(_)) =>
-            {
+            DeclKind::Alias | DeclKind::OpaqueAlias if !tables.decl(decl).is_sourced() => {
                 let kind = tables.alias_kind(decl).map(|of| of.kind);
                 infer.var(Var::Alias(decl), kind)
             }
@@ -65,7 +63,9 @@ pub(crate) fn kinds(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
                         _,
                     )) => Kind::Schema,
                     // A schema family is the schemas of its cases
-                    _ if matches!(tables.decl(decl).node, DeclNode::Family(_)) => Kind::Schema,
+                    _ if matches!(tables.decl(decl).surface(), Some(DeclNode::Family(_))) => {
+                        Kind::Schema
+                    }
                     _ => Kind::Type,
                 };
                 infer.var(Var::Alias(decl), Some(kind))
@@ -87,7 +87,7 @@ pub(crate) fn kinds(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
                 }
             }
         }
-        if let DeclNode::Alias(alias) = &tables.decl(decl).node
+        if let Some(DeclNode::Alias(alias)) = tables.decl(decl).surface()
             && let Some(body) = alias.body
         {
             // An alias on a cycle has an erroneous head, already diagnosed
@@ -115,6 +115,8 @@ pub(crate) fn kinds(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
                 .facts_mut(binder.decl)
                 .binder_kinds
                 .insert(binder, kind),
+            // A typelib's alias keeps the kind it records
+            Var::Alias(decl) if !tables.decl(decl).is_sourced() => None,
             Var::Alias(decl) => tables.facts_mut(decl).alias_kinds.insert(decl, kind),
         };
     }
@@ -137,7 +139,10 @@ pub(crate) fn kinds(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
     for id in check.tables.decl_ids() {
         let decl = check.tables.decl(id);
         check.unit = decl.unit;
-        match &decl.node {
+        let Some(node) = decl.surface() else {
+            continue;
+        };
+        match node {
             DeclNode::Class(class) => {
                 for super_ref in &class.supers {
                     check.supertype(super_ref);
@@ -319,8 +324,7 @@ impl<'t> Check<'_, 't, '_> {
                 }
             }
             Role::Bound(binder) | Role::Default(binder) => {
-                let expected = match self.tables.binders(binder.decl, binder.sig)[binder.slot].kind
-                {
+                let expected = match self.tables.written_binder(binder).kind {
                     // A variadic binder's bound may bound each item or the whole pack
                     BinderKind::Rest(_) if matches!(site.role, Role::Bound(_)) => None,
                     _ => Some(

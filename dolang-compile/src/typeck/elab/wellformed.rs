@@ -126,7 +126,7 @@ pub(crate) fn settled_members(
         unresolved: Vec::new(),
     };
     for id in tables.unit_decl_ids(unit) {
-        let (what, accessor) = match &tables.decl(id).node {
+        let (what, accessor) = match tables.surface(id) {
             DeclNode::Methods(methods) => {
                 let primary = methods
                     .iter()
@@ -313,7 +313,7 @@ impl Check<'_, '_> {
             return solver.empty_environment();
         };
         if let Some(quantifier) = self.tables.try_decl(decl)
-            && let DeclNode::Quantifier(node) = &quantifier.node
+            && let Some(DeclNode::Quantifier(node)) = quantifier.surface()
         {
             let outer = quantifier.outer.map(|key| self.declaration(key));
             let parent = self.environment(solver, outer);
@@ -621,7 +621,7 @@ impl Check<'_, '_> {
         let Type::Quantified { binders, .. } = self.db.ty(declaration.ty) else {
             return false;
         };
-        let lifted = self.tables.lifted(decl).map_or(0, <[_]>::len);
+        let lifted = self.tables.lifted(decl).map_or(0, |lifted| lifted.len());
         let fills = self.tables.fill(unit, decl, written);
         // The written arguments filling a slot, or else the whole application
         let at = |slot: usize| {
@@ -731,7 +731,7 @@ impl Check<'_, '_> {
     /// or method's rests and written channels
     fn signature(&mut self, id: DeclId, sig: usize) {
         let decl = self.declaration((id, sig));
-        if let DeclNode::Class(class) = &self.tables.decl(id).node {
+        if let Some(DeclNode::Class(class)) = self.tables.decl(id).surface() {
             self.supertypes(id, decl, class);
         }
         let declaration = self.db.declaration(decl);
@@ -783,7 +783,7 @@ impl Check<'_, '_> {
     }
 
     fn function_signature(&mut self, id: DeclId, sig: usize, decl: DeclId, body: TypeId) {
-        if let DeclNode::Class(_) | DeclNode::Alias(_) = self.tables.decl(id).node {
+        if let Some(DeclNode::Class(_) | DeclNode::Alias(_)) = self.tables.decl(id).surface() {
             return;
         }
         let Type::Function(function) = self.db.ty(body) else {
@@ -801,7 +801,7 @@ impl Check<'_, '_> {
     fn rest_lanes(&mut self, id: DeclId, sig: usize, decl: DeclId) {
         let tables = self.tables;
         let unit = tables.decl(id).unit;
-        for param in &tables.decl(id).node.signature(sig).params {
+        for param in &tables.surface(id).signature(sig).params {
             let (ParamKind::Rest { kind, pattern }, Some(annot)) = (&param.kind, param.annot)
             else {
                 continue;
@@ -845,7 +845,7 @@ impl Check<'_, '_> {
     /// its output discarded, so each channel it writes must admit `Value`. One it
     /// omits is its caller's, whatever that is.
     fn accessor_channels(&mut self, id: DeclId, sig: usize, decl: DeclId, function: &Function) {
-        let DeclNode::Methods(methods) = &self.tables.decl(id).node else {
+        let Some(DeclNode::Methods(methods)) = self.tables.decl(id).surface() else {
             return;
         };
         let method = &methods[sig];
@@ -892,8 +892,7 @@ impl Check<'_, '_> {
         let mut rejected = Vec::new();
         let mut aliases: Vec<DeclId> = self
             .tables
-            .facts
-            .iter()
+            .own_facts()
             .flat_map(|facts| &facts.aliases)
             .filter(|(_, head)| !matches!(head, Head::Error))
             .map(|(&id, _)| id)
@@ -906,7 +905,7 @@ impl Check<'_, '_> {
         for &id in &aliases {
             let decl = self.tables.decl(id);
             let targets = edges.entry(id).or_default();
-            if let Some(body) = alias_body(self.tables, &decl.node) {
+            if let Some(body) = alias_body(self.tables, decl.surface()) {
                 body.names(&mut |head| {
                     if let Some(Referent::Decl(target)) = self.tables.linked(head.link)
                         && checked.contains(target)
@@ -930,7 +929,7 @@ impl Check<'_, '_> {
             let mut found = Vec::new();
             for &id in &component {
                 let decl = self.tables.decl(id);
-                if let Some(body) = alias_body(self.tables, &decl.node) {
+                if let Some(body) = alias_body(self.tables, decl.surface()) {
                     self.walk(body, false, &unguarded, &mut |head, span, app, guarded| {
                         self.reference(
                             decl.unit, id, &members, head, span, app, guarded, &mut found,
@@ -998,7 +997,7 @@ impl Check<'_, '_> {
                 let mut changed = false;
                 for &id in component {
                     let decl = self.tables.decl(id);
-                    let Some(body) = alias_body(self.tables, &decl.node) else {
+                    let Some(body) = alias_body(self.tables, decl.surface()) else {
                         continue;
                     };
                     let mut named = FxHashSet::default();
@@ -1031,7 +1030,6 @@ impl Check<'_, '_> {
             .into_iter()
             .flatten()
             .filter(move |binder| binder.decl == decl)
-            .copied()
     }
 
     /// Walk an alias's body, calling `visit` with each name heading a type,
@@ -1234,9 +1232,9 @@ struct Recursive {
 }
 
 /// The written body of a transparent alias
-fn alias_body<'t>(tables: &'t Tables<'_>, node: &DeclNode) -> Option<&'t TypeExpr> {
+fn alias_body<'t>(tables: &'t Tables<'_>, node: Option<&DeclNode>) -> Option<&'t TypeExpr> {
     match node {
-        DeclNode::Alias(alias) => alias.body.map(|body| tables.site_ty(body)),
+        Some(DeclNode::Alias(alias)) => alias.body.map(|body| tables.site_ty(body)),
         _ => None,
     }
 }

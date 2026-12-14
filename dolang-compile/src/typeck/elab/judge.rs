@@ -51,12 +51,12 @@ impl Tables<'_> {
             ));
         };
         let shard = self.shard(unit);
-        let mut sigs: Vec<_> = shard.sig_decls.iter().collect();
+        let mut sigs: Vec<_> = self.linked[unit.index()].sig_decls.iter().collect();
         sigs.sort_unstable_dyn();
         for (&(id, sig), &db_id) in sigs {
-            let span = match &self.decl(id).node {
-                DeclNode::Defs(defs) => defs[sig].name.span,
-                DeclNode::Methods(methods) => methods[sig].name.span,
+            let span = match self.decl(id).surface() {
+                Some(DeclNode::Defs(defs)) => defs[sig].name.span,
+                Some(DeclNode::Methods(methods)) => methods[sig].name.span,
                 _ => continue,
             };
             declare(&mut entries, copier, span, db_id);
@@ -64,8 +64,8 @@ impl Tables<'_> {
         for id in self.unit_decl_ids(unit) {
             let decl = self.decl(id);
             if !matches!(
-                decl.node,
-                DeclNode::Class(_) | DeclNode::Alias(_) | DeclNode::Family(_)
+                decl.surface(),
+                Some(DeclNode::Class(_) | DeclNode::Alias(_) | DeclNode::Family(_))
             ) {
                 continue;
             }
@@ -80,7 +80,7 @@ impl Tables<'_> {
                     self.group(key)
                         .expect("population groups each signature")
                         .iter()
-                        .map(|binder| self.binder_name(*binder))
+                        .map(|binder| self.binder_name(binder))
                         .collect()
                 });
                 Arc::clone(names)

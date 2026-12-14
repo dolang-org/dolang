@@ -434,6 +434,7 @@ def outer[T, U @ Array[T]] _u @ U
                 lifted.iter().map(|binder| binder.slot).collect::<Vec<_>>(),
                 [0, 1, 0]
             );
+            let lifted = lifted.to_vec();
             assert_eq!(lifted[0].decl, lifted[1].decl);
             assert!(lifted[1].decl < lifted[2].decl);
         },

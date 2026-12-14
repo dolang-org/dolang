@@ -1,6 +1,5 @@
-//! The one form hover writes a signature in, whether it comes from source or
-//! from the doc index. What it writes parses as Do, so it can be highlighted
-//! as Do.
+//! The one form hover writes a signature in. What it writes parses as Do, so
+//! it can be highlighted as Do.
 //!
 //! An annotation follows the style convention: `x @ Int` where a binding
 //! stands alone, `x@Int` where several share a line. A default is shown only

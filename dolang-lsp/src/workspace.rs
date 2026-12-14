@@ -46,9 +46,11 @@ use tower_lsp_server::ls_types::Uri;
 
 use crate::{
     backend::{Checked, compile_document},
+    interface::{self, Interface, Parsed},
+    lookup,
     module_path::{ModulePath, Stamp},
     settings::{self, CONFIG_FILE_NAME, Import, PROJECT_FILE_NAME},
-    site::{Export, Site},
+    site::Site,
     typelib_index,
 };
 
@@ -56,14 +58,6 @@ use crate::{
 const MAX_MODULES: usize = 512;
 /// The most modules a workspace's index lists
 const MAX_INDEXED: usize = 4096;
-
-/// The types `strand`'s pipe placeholders stand for: the shell's pipelines
-/// connect stages with `proc`'s pipes
-pub(crate) const PIPES: [(&str, &str); 2] = [("proc", "PipeSender"), ("proc", "PipeReceiver")];
-
-/// The types `strand`'s script channel placeholders stand for: the shell runs
-/// scripts with any input and output its protocols describe
-pub(crate) const SCRIPTS: [(&str, &str); 2] = [("shell", "Input"), ("shell", "Output")];
 
 /// The live workspaces, by root, and the detached workspace.
 pub(crate) struct Workspaces {
@@ -290,14 +284,11 @@ struct Index {
 /// One revision of a document in a workspace.
 pub(crate) struct Member {
     key: Key,
-    /// The path it is compiled as
-    path: PathBuf,
-    /// The module it is on the module path, or `None` for a script
-    module: Option<String>,
     source: Source,
-    /// Compiled when first needed, which for an open document is on the
-    /// worker rather than in the handler that made it
-    unit: OnceLock<Arc<Unit<'static>>>,
+    /// Its text, the path it is compiled as, and the module it is on the
+    /// module path.  It is compiled when first needed, which for an open
+    /// document is on the worker rather than in the handler that made it.
+    parsed: Arc<Parsed>,
     /// The modules a check of its unit needs, once a check has gathered it,
     /// or `None` if the checker can't take its unit
     depends: OnceLock<Option<Vec<String>>>,
@@ -306,18 +297,15 @@ pub(crate) struct Member {
     /// its modules loaded until this one is checked
     earlier: Option<Deps>,
     /// The typelib of the latest earlier revision that had one, which stands
-    /// in for its module while its unit fails to compile
-    last_good: Option<Arc<Written>>,
+    /// in for its module while its unit fails to compile.  It has no source,
+    /// since this revision's doesn't match it.
+    last_good: Option<Arc<Interface>>,
 }
 
 /// Where a member's text comes from, and which of its texts it is.
 enum Source {
     /// Open in the client, as its `version`
-    Open {
-        uri: Uri,
-        version: i32,
-        text: String,
-    },
+    Open { uri: Uri, version: i32 },
     /// Read from disk, when its file was as `stamp`
     Loaded { stamp: Stamp },
 }
@@ -331,28 +319,21 @@ type Deps = Arc<[(String, Resolution)]>;
 struct Results {
     checked: Checked,
     deps: Deps,
-    /// The typelib the check wrote of it, if it is a module the check could
-    /// write one for
-    typelib: Option<Arc<Written>>,
+    /// The typelib the check wrote of it, with its source, if it is a module
+    /// the check could write one for
+    typelib: Option<Arc<Interface>>,
 }
 
 /// The typelib a check wrote of each of its members it could write one for.
-pub(crate) type Typelibs = Vec<Option<Box<[u8]>>>;
-
-/// A workspace module's typelib, as a check of it wrote it, and the modules a
-/// check of it needs.
-pub(crate) struct Written {
-    pub(crate) bytes: Box<[u8]>,
-    pub(crate) depends: Vec<String>,
-}
+pub(crate) type Typelibs = Vec<Option<typeck::Typelib<'static>>>;
 
 /// What a module name looks up to in a workspace.
 #[derive(Clone)]
 enum Resolution {
     Member(Weak<Member>),
-    Bundled,
-    /// An installed program's export, which a reinstall replaces
-    Installed(Weak<Export>),
+    /// A bundled module, or an installed program's export, which a reinstall
+    /// replaces
+    Interface(Weak<Interface>),
     Missing,
 }
 
@@ -360,8 +341,8 @@ impl Resolution {
     fn same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Member(a), Self::Member(b)) => Weak::ptr_eq(a, b),
-            (Self::Installed(a), Self::Installed(b)) => Weak::ptr_eq(a, b),
-            (Self::Bundled, Self::Bundled) | (Self::Missing, Self::Missing) => true,
+            (Self::Interface(a), Self::Interface(b)) => Weak::ptr_eq(a, b),
+            (Self::Missing, Self::Missing) => true,
             _ => false,
         }
     }
@@ -371,17 +352,10 @@ impl Resolution {
 enum Found {
     /// A member, checked from source
     Member(Arc<Member>),
-    /// A member, checked against a typelib of it
-    Typelib(Arc<Member>, Arc<Written>),
-    Bundled(Arc<Library>),
-    Installed(Arc<Export>),
+    /// A module checked against its interface: that of the member it stands
+    /// for, else a bundled module's or an installed export's
+    Interface(Arc<Interface>, Option<Arc<Member>>),
     Missing,
-}
-
-/// A bundled module's typelib, and the modules a check of it needs.
-pub(crate) struct Library {
-    pub(crate) typelib: typeck::Typelib<'static>,
-    pub(crate) depends: Vec<String>,
 }
 
 /// What a check of a workspace is to do.
@@ -392,15 +366,15 @@ pub(crate) enum Round {
     Checks(Vec<Check>),
 }
 
-/// Members to check together, and the typelibs of the rest of what they
+/// Members to check together, and the interfaces of the rest of what they
 /// import.
 pub(crate) struct Check {
     members: Vec<Arc<Member>>,
+    /// What the members are checked against: the typelibs of other members,
+    /// then the bundled modules and installed exports, sorted by module
+    interfaces: Vec<Arc<Interface>>,
     /// The members checked against their typelibs
-    written: Vec<Interface>,
-    typelibs: Vec<Arc<Library>>,
-    /// The installed exports checked against, by module
-    installed: Vec<(String, Arc<Export>)>,
+    standing: Vec<Arc<Member>>,
     /// The members the check is of, as indexes into `members`, and the
     /// closures it is checked against
     targets: Vec<(usize, Deps)>,
@@ -412,52 +386,11 @@ impl Check {
         &self.members
     }
 
-    /// The members checked against their typelibs.  A member whose unit
-    /// fails to compile may be both: checked from source, and its last good
-    /// typelib checked against.
-    pub(crate) fn written(&self) -> &[Interface] {
-        &self.written
-    }
-
-    /// The bundled typelibs checked against, sorted by module.
-    pub(crate) fn typelibs(&self) -> impl Iterator<Item = &typeck::Typelib<'static>> {
-        self.typelibs.iter().map(|library| &library.typelib)
-    }
-
-    /// The typelibs of the installed exports checked against.
-    pub(crate) fn installed(&self) -> impl Iterator<Item = &[u8]> {
-        (self.installed.iter()).map(|(_, export)| &*export.written.bytes)
-    }
-
-    /// The units of the installed exports checked against, by module, parsed
-    /// from their sources for lookups.  The check reads their typelibs.
-    pub(crate) fn installed_units(&self) -> impl Iterator<Item = (&str, Arc<Unit<'static>>)> {
-        (self.installed.iter()).filter_map(|(name, export)| Some((&name[..], export.unit()?)))
-    }
-}
-
-/// A member a check takes as a typelib.
-pub(crate) struct Interface {
-    member: Arc<Member>,
-    written: Arc<Written>,
-    /// Whether the typelib was written of the member's own unit, rather than
-    /// being its last good
-    own: bool,
-}
-
-impl Interface {
-    pub(crate) fn member(&self) -> &Arc<Member> {
-        &self.member
-    }
-
-    pub(crate) fn bytes(&self) -> &[u8] {
-        &self.written.bytes
-    }
-
-    /// Whether the typelib was written of the member's own unit, which then
-    /// locates its declarations, rather than being its last good.
-    pub(crate) fn own(&self) -> bool {
-        self.own
+    /// The interfaces checked against.  A member whose unit fails to compile
+    /// may be both checked from source and stood for by its last good
+    /// typelib here.
+    pub(crate) fn interfaces(&self) -> &[Arc<Interface>] {
+        &self.interfaces
     }
 }
 
@@ -473,18 +406,24 @@ impl Member {
     /// The client's text of the document, if the client has it open.
     pub(crate) fn text(&self) -> Option<&str> {
         match &self.source {
-            Source::Open { text, .. } => Some(text),
+            Source::Open { .. } => self.parsed.text(),
             Source::Loaded { .. } => None,
         }
     }
 
+    /// Its source, which a check that gathered it has parsed.
+    pub(crate) fn source(&self) -> &Arc<Parsed> {
+        &self.parsed
+    }
+
+    /// The path it is compiled as.
     pub(crate) fn path(&self) -> &Path {
-        &self.path
+        self.parsed.path()
     }
 
     /// The module it is on the module path, or `None` for a script.
     pub(crate) fn module(&self) -> Option<&str> {
-        self.module.as_deref()
+        self.parsed.module()
     }
 
     pub(crate) fn uri(&self) -> Option<&Uri> {
@@ -507,11 +446,17 @@ impl Member {
             .map_or(self.earlier.clone(), |results| Some(results.deps.clone()))
     }
 
-    /// The typelib its latest check wrote, if it has one, else its last good.
-    fn last_good(&self) -> Option<Arc<Written>> {
+    /// The typelib its latest check wrote, if it has one, else its last good,
+    /// as a later revision's last good: without this one's source.
+    fn last_good(&self) -> Option<Arc<Interface>> {
         let results = self.results();
-        let typelib = results.as_ref().and_then(|results| results.typelib.clone());
-        typelib.or_else(|| self.last_good.clone())
+        let typelib = results
+            .as_ref()
+            .and_then(|results| results.typelib.as_ref());
+        match typelib {
+            Some(typelib) => Some(Arc::new(typelib.without_source())),
+            None => self.last_good.clone(),
+        }
     }
 
     fn results(&self) -> MutexGuard<'_, Option<Results>> {
@@ -520,7 +465,7 @@ impl Member {
 
     /// Its unit, which a member is once a check has gathered it.
     fn compiled(&self) -> &Unit<'static> {
-        self.unit.get().expect("a gathered member is compiled")
+        self.parsed.get().expect("a gathered member is compiled")
     }
 
     /// The modules a check of its unit needs, which a member has once a check
@@ -537,12 +482,9 @@ impl Member {
     fn checkable(&self) -> Option<&Vec<String>> {
         self.depends
             .get_or_init(|| {
-                let mut check = typeck::Check::new();
-                check
-                    .pipes(PIPES[0], PIPES[1])
-                    .scripts(SCRIPTS[0], SCRIPTS[1]);
+                let mut check = interface::check();
                 let id = check.unit(self.compiled()).ok()?;
-                Some(owned(check.depends(id)))
+                Some(interface::depends(&check, id))
             })
             .as_ref()
     }
@@ -550,7 +492,7 @@ impl Member {
     /// Of the members of a module, the one it looks up to: the client's
     /// buffer before a file, and of each the least path.
     fn rank(&self) -> (bool, &Path) {
-        (self.uri().is_none(), &self.path)
+        (self.uri().is_none(), self.path())
     }
 }
 
@@ -560,7 +502,7 @@ fn index<'a>(
 ) -> HashMap<&'a str, &'a Arc<Member>> {
     let mut index = HashMap::<&str, &Arc<Member>>::new();
     for member in members {
-        if let Some(name) = &member.module {
+        if let Some(name) = member.module() {
             let entry = index.entry(name).or_insert(member);
             if member.rank() < entry.rank() {
                 *entry = member;
@@ -671,7 +613,7 @@ impl Workspace {
             return None;
         }
         let unit = old
-            .and_then(|old| old.unit.get())
+            .and_then(|old| old.parsed.get())
             .filter(|unit| unit.source() == text)
             .cloned();
         // A unit doesn't depend on its version, but a loaded member's check
@@ -679,16 +621,20 @@ impl Workspace {
         let results = old
             .filter(|old| unit.is_some() && old.uri().is_some())
             .and_then(|old| old.results().clone());
+        let earlier = old.and_then(|old| old.deps());
+        let last_good = old.and_then(|old| old.last_good());
+        let parsed = Parsed::new(path, module, text);
+        if let Some(unit) = unit {
+            parsed.seed(unit);
+        }
         let member = Arc::new(Member {
             key,
-            module,
-            path,
-            source: Source::Open { uri, version, text },
-            unit: unit.map(OnceLock::from).unwrap_or_default(),
+            source: Source::Open { uri, version },
+            parsed: Arc::new(parsed),
             depends: OnceLock::new(),
             results: Mutex::new(results),
-            earlier: old.and_then(|old| old.deps()),
-            last_good: old.and_then(|old| old.last_good()),
+            earlier,
+            last_good,
         });
         members.insert(member.key.clone(), member.clone());
         Some(member)
@@ -696,21 +642,8 @@ impl Workspace {
 
     /// A member's unit, compiled the first time it is needed.
     pub(crate) fn unit(&self, member: &Member) -> Arc<Unit<'static>> {
-        member
-            .unit
-            .get_or_init(|| {
-                let Source::Open { text, .. } = &member.source else {
-                    unreachable!("a loaded member is compiled when loaded");
-                };
-                let module = member.module.as_deref();
-                Arc::new(compile_document(
-                    &member.path,
-                    text.clone(),
-                    &self.prelude(&member.path),
-                    module,
-                ))
-            })
-            .clone()
+        let parsed = &member.parsed;
+        parsed.unit(|| self.prelude(parsed.path())).clone()
     }
 
     /// Forgets the document `key` the client closed.
@@ -769,7 +702,7 @@ impl Workspace {
         let mut shadowed = Vec::new();
         let unchecked = wanted.iter().filter(|member| !self.valid(member, &index));
         for member in unchecked.take(limit) {
-            match member.module.as_deref() {
+            match member.module() {
                 Some(name)
                     if index
                         .get(name)
@@ -790,10 +723,7 @@ impl Workspace {
         let members = self.members();
         let replaced = checks
             .iter()
-            .flat_map(|check| {
-                let written = check.written.iter().map(|interface| &interface.member);
-                check.members.iter().chain(written)
-            })
+            .flat_map(|check| check.members.iter().chain(&check.standing))
             .any(|member| !current(&members, member));
         match replaced {
             true => Round::Changed,
@@ -822,10 +752,7 @@ impl Workspace {
         let listed = self.index().listed.clone().unwrap_or_default();
         let (kept, dropped): (Vec<_>, Vec<_>) = snapshot.iter().partition(|member| {
             reached.contains(&Arc::as_ptr(member))
-                || member
-                    .module
-                    .as_ref()
-                    .is_some_and(|name| listed.contains(name))
+                || member.module().is_some_and(|name| listed.contains(name))
         });
         if !dropped.is_empty() {
             let mut members = self.members();
@@ -857,7 +784,7 @@ impl Workspace {
         let mut names = BTreeSet::new();
         for member in snapshot {
             match &member.source {
-                Source::Loaded { .. } => names.extend(member.module.clone()),
+                Source::Loaded { .. } => names.extend(member.module().map(str::to_owned)),
                 Source::Open { .. } => {}
             }
             let results = member.results();
@@ -879,7 +806,7 @@ impl Workspace {
             match (modules.locate(&name), old) {
                 (None, None) => continue,
                 (Some((path, stamp)), Some((old, old_stamp)))
-                    if path == old.path && stamp == *old_stamp =>
+                    if path == old.path() && stamp == *old_stamp =>
                 {
                     continue;
                 }
@@ -914,30 +841,28 @@ impl Workspace {
             .all(|(name, resolution)| self.resolve(index, name).same(resolution))
     }
 
-    /// What a module name looks up to in `index`: a member, else its bundled
-    /// typelib if the module path allows, else an installed export.
+    /// What a module name looks up to in `index`: a member, else an interface
+    /// from outside the workspace.
     fn resolve(&self, index: &HashMap<&str, &Arc<Member>>, name: &str) -> Resolution {
-        match index.get(name) {
-            Some(member) => Resolution::Member(Arc::downgrade(member)),
-            None if self.typelib(name).is_some() => Resolution::Bundled,
-            None => match self.installed(name) {
-                Some(export) => Resolution::Installed(Arc::downgrade(&export)),
-                None => Resolution::Missing,
-            },
+        if let Some(member) = index.get(name) {
+            return Resolution::Member(Arc::downgrade(member));
+        }
+        match self.outside(name) {
+            Some(interface) => Resolution::Interface(Arc::downgrade(&interface)),
+            None => Resolution::Missing,
         }
     }
 
-    /// An installed program's export, if the workspace sees them.
-    fn installed(&self, name: &str) -> Option<Arc<Export>> {
-        self.site.as_ref()?.get(name)
-    }
-
-    /// A module's bundled typelib, if the module path allows.
-    fn typelib(&self, name: &str) -> Option<Arc<Library>> {
-        self.modules()
+    /// The interface of a module no member is: the bundled module's, if the
+    /// module path allows, else that of an installed program's export, if the
+    /// workspace sees them.
+    fn outside(&self, name: &str) -> Option<Arc<Interface>> {
+        let bundled = self
+            .modules()
             .is_none_or(|modules| modules.bundled)
             .then(|| self.bundled.get(name))
-            .flatten()
+            .flatten();
+        bundled.or_else(|| self.site.as_ref()?.get(name))
     }
 
     /// `roots`, compiled, and the closure of their imports: the members they
@@ -961,22 +886,20 @@ impl Workspace {
         let mut found = HashMap::new();
         let mut queue: Vec<String> = Vec::new();
         let mut written = Vec::new();
+        let mut standing = Vec::new();
         for root in &roots {
             self.unit(root);
             let last_good = root.last_good.clone().filter(|_| root.fails());
-            let Some(name) = root.module.clone() else {
+            let Some(name) = root.module().map(str::to_owned) else {
                 queue.extend(root.depends().iter().cloned());
                 continue;
             };
             let next = match last_good {
                 Some(last_good) => {
-                    queue.extend(last_good.depends.iter().cloned());
-                    written.push(Interface {
-                        member: root.clone(),
-                        written: last_good.clone(),
-                        own: false,
-                    });
-                    Found::Typelib(root.clone(), last_good)
+                    queue.extend(last_good.depends().iter().cloned());
+                    written.push(last_good.clone());
+                    standing.push(root.clone());
+                    Found::Interface(last_good, Some(root.clone()))
                 }
                 None => {
                     queue.extend(root.depends().iter().cloned());
@@ -987,8 +910,7 @@ impl Workspace {
         }
         let count = roots.len();
         let mut members = roots;
-        let mut typelibs = Vec::new();
-        let mut installed = Vec::new();
+        let mut outside = Vec::new();
         while let Some(name) = queue.pop() {
             if found.contains_key(&name) {
                 continue;
@@ -996,14 +918,7 @@ impl Workspace {
             let full = members.len() >= MAX_MODULES;
             let next = match self.find(&name, full) {
                 Found::Member(member) => match self.interface(&member, index) {
-                    Some((typelib, own)) => {
-                        written.push(Interface {
-                            member: member.clone(),
-                            written: typelib.clone(),
-                            own,
-                        });
-                        Found::Typelib(member, typelib)
-                    }
+                    Some(interface) => Found::Interface(interface, Some(member)),
                     None => Found::Member(member),
                 },
                 next => next,
@@ -1013,20 +928,23 @@ impl Workspace {
                     queue.extend(member.depends().iter().cloned());
                     members.push(member.clone());
                 }
-                Found::Typelib(_, typelib) => queue.extend(typelib.depends.iter().cloned()),
-                Found::Bundled(library) => {
-                    queue.extend(library.depends.iter().cloned());
-                    typelibs.push(library.clone());
-                }
-                Found::Installed(export) => {
-                    queue.extend(export.written.depends.iter().cloned());
-                    installed.push((name.clone(), export.clone()));
+                Found::Interface(interface, member) => {
+                    queue.extend(interface.depends().iter().cloned());
+                    match member {
+                        Some(member) => {
+                            written.push(interface.clone());
+                            standing.push(member.clone());
+                        }
+                        None => outside.push(interface.clone()),
+                    }
                 }
                 Found::Missing => {}
             }
             found.insert(name, next);
         }
-        typelibs.sort_by(|a, b| a.typelib.module().cmp(b.typelib.module()));
+        outside.sort_by(|a, b| a.module().cmp(b.module()));
+        let mut interfaces = written;
+        interfaces.extend(outside);
         let targets = (0..members.len())
             .filter(|&target| match whole {
                 true => target < count || members[target].results().is_none(),
@@ -1036,37 +954,35 @@ impl Workspace {
             .collect();
         Check {
             members,
-            written,
-            typelibs,
-            installed,
+            interfaces,
+            standing,
             targets,
         }
     }
 
-    /// The typelib a check takes `member` as, and whether it was written of
-    /// the member's own unit: the one its valid check wrote, else its last
-    /// good if its unit fails to compile.
+    /// The typelib a check takes `member` as: the one its valid check wrote,
+    /// else its last good if its unit fails to compile.
     fn interface(
         &self,
         member: &Member,
         index: &HashMap<&str, &Arc<Member>>,
-    ) -> Option<(Arc<Written>, bool)> {
+    ) -> Option<Arc<Interface>> {
         self.unit(member);
         if member.fails() {
-            return Some((member.last_good.clone()?, false));
+            return member.last_good.clone();
         }
         let typelib = member.results().as_ref()?.typelib.clone()?;
-        self.valid(member, index).then_some((typelib, true))
+        self.valid(member, index).then_some(typelib)
     }
 
     /// What a module is now: the member it looks up to, else its source on
-    /// the module path, loaded, else its bundled typelib.  A check `full`
-    /// of sources reads no more.
+    /// the module path, loaded, else its interface from outside the
+    /// workspace.  A check `full` of sources reads no more.
     fn find(&self, name: &str, full: bool) -> Found {
         let member = self
             .members()
             .values()
-            .filter(|member| member.module.as_deref() == Some(name))
+            .filter(|member| member.module() == Some(name))
             .min_by(|a, b| a.rank().cmp(&b.rank()))
             .cloned();
         let member = member.or_else(|| {
@@ -1079,10 +995,9 @@ impl Workspace {
                 Found::Missing
             }
             Some(member) => Found::Member(member),
-            None => match (self.typelib(name), self.installed(name)) {
-                (Some(typelib), _) => Found::Bundled(typelib),
-                (None, Some(export)) => Found::Installed(export),
-                (None, None) => Found::Missing,
+            None => match self.outside(name) {
+                Some(interface) => Found::Interface(interface, None),
+                None => Found::Missing,
             },
         }
     }
@@ -1093,16 +1008,15 @@ impl Workspace {
         &self,
         modules: &ModulePath,
         name: &str,
-        last_good: Option<Arc<Written>>,
+        last_good: Option<Arc<Interface>>,
     ) -> Option<Arc<Member>> {
         let (path, stamp, text) = modules.open(name)?;
         let unit = compile_document(&path, text, &self.prelude(&path), Some(name));
+        let parsed = Parsed::compiled(path.clone(), Some(name.to_owned()), unit);
         Some(Arc::new(Member {
-            key: Key::File(path.clone()),
-            path,
-            module: Some(name.to_owned()),
+            key: Key::File(path),
             source: Source::Loaded { stamp },
-            unit: OnceLock::from(Arc::new(unit)),
+            parsed: Arc::new(parsed),
             depends: OnceLock::new(),
             results: Mutex::default(),
             earlier: None,
@@ -1132,9 +1046,12 @@ impl Workspace {
             .map(|(target, deps)| {
                 let member = &check.members[target];
                 let checked = std::mem::take(&mut checked[target]);
-                let typelib = typelibs[target].take().map(|bytes| {
-                    let depends = member.depends().to_vec();
-                    Arc::new(Written { bytes, depends })
+                let typelib = typelibs[target].take().map(|typelib| {
+                    // Its declarations are located in the unit it was written of
+                    let uri =
+                        (member.uri().cloned()).or_else(|| Uri::from_file_path(member.path()));
+                    let written = Interface::written(typelib, member.depends().to_vec());
+                    Arc::new(written.with_source(member.parsed.clone(), uri))
                 });
                 *member.results() = Some(Results {
                     checked,
@@ -1184,8 +1101,7 @@ impl Workspace {
             index.pending.split_off(at)
         };
         for name in names.into_iter().rev() {
-            let known =
-                (self.members().values()).any(|member| member.module.as_deref() == Some(&name));
+            let known = (self.members().values()).any(|member| member.module() == Some(&name));
             if known {
                 continue;
             }
@@ -1217,7 +1133,7 @@ impl Workspace {
             }
         }
         let mut found: Vec<&Arc<Member>> = (snapshot.iter())
-            .filter(|member| member.module.as_deref() == Some(module))
+            .filter(|member| member.module() == Some(module))
             .collect();
         let mut seen: HashSet<&str> = HashSet::from([module]);
         let mut queue = vec![module];
@@ -1227,7 +1143,7 @@ impl Workspace {
                     continue;
                 }
                 found.push(member);
-                if let Some(name) = member.module.as_deref()
+                if let Some(name) = member.module()
                     && seen.insert(name)
                 {
                     queue.push(name);
@@ -1255,7 +1171,7 @@ fn admit(
 ) -> Arc<Member> {
     let open = members
         .values()
-        .filter(|member| member.uri().is_some() && member.module == loaded.module)
+        .filter(|member| member.uri().is_some() && member.module() == loaded.module())
         .min_by(|a, b| a.rank().cmp(&b.rank()));
     if let Some(open) = open {
         return open.clone();
@@ -1272,7 +1188,7 @@ fn admit(
 /// What each module `member` imports, directly or transitively, was `found`
 /// to be.  Its own module is itself.
 fn closure(found: &HashMap<String, Found>, member: &Member) -> Deps {
-    let mut seen: HashSet<&str> = member.module.as_deref().into_iter().collect();
+    let mut seen: HashSet<&str> = member.module().into_iter().collect();
     let mut queue: Vec<&str> = member.depends().iter().map(String::as_str).collect();
     let mut deps = Vec::new();
     while let Some(name) = queue.pop() {
@@ -1284,17 +1200,12 @@ fn closure(found: &HashMap<String, Found>, member: &Member) -> Deps {
                 queue.extend(member.depends().iter().map(String::as_str));
                 Resolution::Member(Arc::downgrade(member))
             }
-            Found::Typelib(member, typelib) => {
-                queue.extend(typelib.depends.iter().map(String::as_str));
-                Resolution::Member(Arc::downgrade(member))
-            }
-            Found::Bundled(library) => {
-                queue.extend(library.depends.iter().map(String::as_str));
-                Resolution::Bundled
-            }
-            Found::Installed(export) => {
-                queue.extend(export.written.depends.iter().map(String::as_str));
-                Resolution::Installed(Arc::downgrade(export))
+            Found::Interface(interface, member) => {
+                queue.extend(interface.depends().iter().map(String::as_str));
+                match member {
+                    Some(member) => Resolution::Member(Arc::downgrade(member)),
+                    None => Resolution::Interface(Arc::downgrade(interface)),
+                }
             }
             Found::Missing => Resolution::Missing,
         };
@@ -1303,35 +1214,30 @@ fn closure(found: &HashMap<String, Found>, member: &Member) -> Deps {
     deps.into()
 }
 
-fn owned(names: Vec<&str>) -> Vec<String> {
-    names.into_iter().map(str::to_owned).collect()
-}
-
-/// The bundled typelibs, decoded as checks first need them, for every
-/// workspace.
+/// The bundled modules' interfaces, decoded as checks first need them, for
+/// every workspace.
 #[derive(Default)]
-pub(crate) struct Bundled(Mutex<HashMap<String, Option<Arc<Library>>>>);
+pub(crate) struct Bundled(Mutex<HashMap<String, Option<Arc<Interface>>>>);
 
 impl Bundled {
-    /// A bundled module's typelib, decoded the first time a check needs it.
-    pub(crate) fn get(&self, name: &str) -> Option<Arc<Library>> {
-        let mut typelibs = self.0.lock().expect("bundled lock poisoned");
-        typelibs
+    /// A bundled module's interface, decoded the first time a check needs
+    /// it, and the same one from then on.
+    pub(crate) fn get(&self, name: &str) -> Option<Arc<Interface>> {
+        let mut interfaces = self.0.lock().expect("bundled lock poisoned");
+        interfaces
             .entry(name.to_owned())
             .or_insert_with(|| {
                 let bytes = typelib_index::lookup(name)?;
-                let typelib = typeck::Typelib::read(bytes)
+                let interface = typeck::Typelib::read(bytes)
+                    .map_err(|err| err.to_string())
+                    .and_then(|typelib| Interface::probe(typelib, name))
                     .inspect_err(|err| log::error!("bundled typelib {name} is unreadable: {err}"))
                     .ok()?;
-                let mut check = typeck::Check::new();
-                check
-                    .pipes(PIPES[0], PIPES[1])
-                    .scripts(SCRIPTS[0], SCRIPTS[1]);
-                let depends = match check.typelib(&typelib) {
-                    Ok(id) => owned(check.depends(id)),
-                    Err(_) => Vec::new(),
-                };
-                Some(Arc::new(Library { typelib, depends }))
+                // Its source locates its declarations, for lookups alone
+                let source = lookup::bundled()
+                    .get(name)
+                    .expect("its source is bundled too");
+                Some(Arc::new(interface.with_source(source.source.clone(), None)))
             })
             .clone()
     }
@@ -1361,16 +1267,12 @@ mod tests {
 
     /// The paths of a check's members, sorted, and of the members it is of.
     fn paths(check: &Check) -> (Vec<&Path>, Vec<&Path>) {
-        let mut members: Vec<_> = check
-            .members
-            .iter()
-            .map(|member| member.path.as_path())
-            .collect();
+        let mut members: Vec<_> = check.members.iter().map(|member| member.path()).collect();
         members.sort();
         let mut targets: Vec<_> = check
             .targets
             .iter()
-            .map(|(target, _)| check.members[*target].path.as_path())
+            .map(|(target, _)| check.members[*target].path())
             .collect();
         targets.sort();
         (members, targets)
@@ -1383,10 +1285,20 @@ mod tests {
             .into_iter()
             .flat_map(|check| {
                 let checked = vec![Checked::default(); check.members.len()];
-                let typelibs = vec![None; check.members.len()];
+                let typelibs = (check.members.iter()).map(|_| None).collect();
                 workspace.settle(check, checked, typelibs)
             })
             .collect()
+    }
+
+    /// A typelib to stand for one a check wrote of a member, which nothing
+    /// reads.
+    fn stand_in() -> typeck::Typelib<'static> {
+        let unit = compile_document(Path::new("m.dol"), String::new(), &[], Some("m"));
+        let mut check = typeck::Check::new();
+        check.typelibs(true);
+        let id = check.unit(&unit).unwrap();
+        check.run().typelib_owned(id).unwrap()
     }
 
     /// Settles what checking the workspace now makes of it, as if each check
@@ -1399,8 +1311,8 @@ mod tests {
                 let checked = vec![Checked::default(); check.members.len()];
                 let typelibs = (check.members.iter())
                     .map(|member| {
-                        let writes = member.module.is_some() && !member.fails();
-                        writes.then(|| Box::from(&b""[..]))
+                        let writes = member.module().is_some() && !member.fails();
+                        writes.then(stand_in)
                     })
                     .collect();
                 workspace.settle(check, checked, typelibs)
@@ -1411,8 +1323,9 @@ mod tests {
     /// The sorted paths of the members a check takes as typelibs, and whether
     /// each is its own.
     fn written(check: &Check) -> Vec<(&Path, bool)> {
-        let mut written: Vec<_> = (check.written.iter())
-            .map(|interface| (interface.member.path.as_path(), interface.own))
+        let mut written: Vec<_> = (check.standing.iter())
+            .zip(&check.interfaces)
+            .map(|(member, interface)| (member.path(), interface.source().is_some()))
             .collect();
         written.sort();
         written
@@ -1529,6 +1442,41 @@ mod tests {
         }
         assert!(broken.checked().is_some());
         assert!(!typelib(&broken));
+    }
+
+    #[test]
+    fn checks_stay_valid_against_bundled_modules() {
+        if typelib_index::lookup("json").is_none() {
+            return;
+        }
+        let tree = Directory::repo();
+        let main = tree.0.join("main.dol");
+        let workspace = Workspaces::default().open(&main);
+        let member = open(&workspace, &main, 1, "import json\n").unwrap();
+        let checks = prepare(&workspace).unwrap();
+        let [first] = &checks[..] else {
+            panic!("expected one check");
+        };
+        let json = |check: &Check| {
+            let found = (check.interfaces.iter()).find(|interface| interface.module() == "json");
+            found.cloned().expect("json is bundled")
+        };
+        let bundled = json(first);
+        // Its source locates its declarations
+        assert!(bundled.source().is_some());
+        for check in checks {
+            let checked = vec![Checked::default(); check.members.len()];
+            let typelibs = (check.members.iter()).map(|_| None).collect();
+            workspace.settle(check, checked, typelibs);
+        }
+        // The module looks up to the same interface, so the check stands
+        assert!(prepare(&workspace).unwrap().is_empty());
+
+        // And a later check reads the same one
+        open(&workspace, &main, 2, "import json\nlet x = 1\n").unwrap();
+        let checks = prepare(&workspace).unwrap();
+        assert!(Arc::ptr_eq(&json(&checks[0]), &bundled));
+        assert!(member.checked().is_some());
     }
 
     fn library(tree: &Directory) {
@@ -1695,7 +1643,7 @@ mod tests {
     fn check_paths(workspace: &Workspace) -> Vec<PathBuf> {
         let mut paths: Vec<_> = check(workspace)
             .into_iter()
-            .map(|member| member.path.clone())
+            .map(|member| member.path().to_owned())
             .collect();
         paths.sort();
         paths
@@ -1780,7 +1728,7 @@ mod tests {
     fn paths_of(members: Vec<Arc<Member>>) -> Vec<PathBuf> {
         let mut paths: Vec<_> = members
             .into_iter()
-            .map(|member| member.path.clone())
+            .map(|member| member.path().to_owned())
             .collect();
         paths.sort();
         paths
@@ -1913,8 +1861,8 @@ mod tests {
 
         // Named like a module, it is still a script, importing the module
         let buffer = untitled(&workspace, "a.dol", "import a\n");
-        assert_eq!(buffer.module, None);
-        assert_eq!(buffer.path, Path::new("a.dol"));
+        assert_eq!(buffer.module(), None);
+        assert_eq!(buffer.path(), Path::new("a.dol"));
         assert_eq!(check_paths(&workspace), [a.as_path(), Path::new("a.dol")]);
 
         // Nothing else imports it
@@ -1949,7 +1897,9 @@ mod tests {
             panic!("expected one check");
         };
         assert_eq!(check.members.len(), 1);
-        let modules: Vec<_> = check.typelibs().map(|typelib| typelib.module()).collect();
+        let modules: Vec<_> = (check.interfaces.iter())
+            .map(|interface| interface.module())
+            .collect();
         // Ordinary builds bundle none
         let bundled = typelib_index::lookup("json").is_some();
         assert_eq!(modules.contains(&"json"), bundled);

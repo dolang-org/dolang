@@ -13,14 +13,14 @@
 //! Decoding checks everything the database asserts of what is installed in it, so
 //! that a typelib it can't hold is malformed.
 
-use std::{borrow::Cow, convert::Infallible, mem, path::Path, sync::Arc};
+use std::{borrow::Cow, convert::Infallible, mem};
 
 use dolang_util::sort::SortDyn;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CaseRecord, Declared, MemberRecord, Record, Source, spans,
+    CaseRecord, Declared, Library, LibraryDecl, MemberRecord, Record, Source, spans,
     types::{
         self, DeclRef, Form, Ty, WireBinding, WireDeclKind, WireKind, WireRest, WireVariance,
         decl_kind, kind, undecl_kind, unkind,
@@ -31,18 +31,17 @@ use crate::{
     diag::{INVALID_SPAN, Span},
     typeck::{
         elab::{
-            self, BinderRef, DeclNode, Facts, Foreign, ForeignSig, KindOf, Located, LocatedBinder,
-            LocatedParam, Nominations, Referent, Shard, Target, UnitInfo, WrittenBinder, local,
-            surface::{BinderKind, ModuleId, Name, ParamKind, SiteId, StrId},
+            self, BinderRef, DeclNode, Facts, Header, KindOf, Located, LocatedBinder, LocatedParam,
+            Nominations, Referent, SigHeader, Target, WrittenBinder, local,
+            surface::{BinderKind, ModuleId, Name, ParamKind, StrId},
         },
-        settings::Settings,
         r#type::{BinderOrigin, DeclId, DeclKind, Kind, Member, Scope, Variance},
     },
 };
 
 /// A typelib's content, its strings either borrowed from the bytes it was read
 /// from or owned by the encoder
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Content<S> {
     pub(super) module: u32,
     /// The module's path, which only locates its diagnostics
@@ -70,7 +69,7 @@ pub(super) struct Content<S> {
 
 /// A declaration, by what elaboration keeps of it and the database's record of
 /// each of its signatures
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Decl {
     pub(super) name: u32,
     #[serde(skip, default = "invalid")]
@@ -89,7 +88,7 @@ pub(super) struct Decl {
 }
 
 /// The database's record of a declaration signature
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct WireRecord {
     /// Where the signature is named
     #[serde(skip, default = "invalid")]
@@ -106,7 +105,7 @@ pub(super) struct WireRecord {
 
 /// Where a function signature writes what diagnostics point at, and how its
 /// parameters are named: what a typelib keeps of its surface, beside its record
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct WireLocated {
     /// Each of its written binders', in order
     pub(super) binders: Vec<WireLocatedBinder>,
@@ -121,7 +120,7 @@ pub(super) struct WireLocated {
     ret: Span,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct WireLocatedBinder {
     #[serde(skip, default = "invalid")]
     name: Span,
@@ -130,7 +129,7 @@ pub(super) struct WireLocatedBinder {
     bound: Span,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct WireParam {
     pub(super) kind: WireParamKind,
     pub(super) name: Option<u32>,
@@ -142,7 +141,7 @@ pub(super) struct WireParam {
     annot: Span,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) enum WireParamKind {
     Pos,
     Key {
@@ -166,7 +165,7 @@ pub(super) enum WireOrigin {
     Implicit,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct WireMember {
     pub(super) name: u32,
     /// Whether it is special, private and public, and its scope
@@ -180,7 +179,7 @@ const PUBLIC: u8 = 4;
 const CLASS: u8 = 8;
 const STATIC: u8 = 16;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) enum WireMemberBody {
     Field(u32),
     Method(u32),
@@ -191,7 +190,7 @@ pub(super) enum WireMemberBody {
     Decorated(u32),
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct WireCase {
     pub(super) body: u32,
     pub(super) result: u32,
@@ -199,14 +198,14 @@ pub(super) struct WireCase {
 }
 
 /// What a public decorated declaration settled to
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct WireSettled {
     pub(super) decl: u32,
     pub(super) form: Form,
     pub(super) ty: u32,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) enum WireTarget {
     Decl(u32),
     Value {
@@ -221,7 +220,7 @@ pub(super) enum WireTarget {
     Module(u32),
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Export {
     pub(super) name: u32,
     #[serde(skip, default = "invalid")]
@@ -229,14 +228,14 @@ pub(super) struct Export {
     pub(super) target: WireTarget,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Value {
     #[serde(skip, default = "invalid")]
     span: Span,
     pub(super) ty: Option<u32>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Module {
     pub(super) name: u32,
     #[serde(skip, default = "invalid")]
@@ -312,23 +311,22 @@ pub(super) fn encode(source: &Source<'_, '_>) -> Option<Content<String>> {
     let mut encode = types::Encode::new(db, names, &locals);
     let symbol = |strings: &mut Strings, symbol| strings.text(db.symbol(symbol));
 
-    let site = |site: SiteId| tables.site(site).ty.span();
     let mut decls = Vec::with_capacity(written.len());
     for &id in &written {
         let decl = tables.decl(id);
         let name = decl.name.expect("a written declaration is named");
         let mut sigs = Vec::new();
         let mut located = Vec::new();
-        if let DeclNode::Defs(_) | DeclNode::Methods(_) = decl.node {
-            for sig in 0..decl.node.sig_count() {
-                let binders = (tables.binders(id, sig).iter())
+        if let Some(DeclNode::Defs(_) | DeclNode::Methods(_)) = decl.surface() {
+            let span = |span: Option<Span>| span.unwrap_or(INVALID_SPAN);
+            for sig in &decl.header.sigs {
+                let binders = (sig.located.binders.iter())
                     .map(|binder| WireLocatedBinder {
-                        name: binder.name.span,
-                        bound: binder.bound.map_or(INVALID_SPAN, site),
+                        name: binder.name,
+                        bound: span(binder.bound),
                     })
                     .collect();
-                let signature = decl.node.signature(sig);
-                let params = (signature.params.iter())
+                let params = (sig.located.params.iter())
                     .map(|param| WireParam {
                         kind: match &param.kind {
                             ParamKind::Pos => WireParamKind::Pos,
@@ -345,19 +343,19 @@ pub(super) fn encode(source: &Source<'_, '_>) -> Option<Content<String>> {
                         },
                         name: (param.name).map(|name| strings.text(tables.name(unit, name))),
                         name_span: param.name.map_or(INVALID_SPAN, |name| name.span),
-                        annot: param.annot.map_or(INVALID_SPAN, site),
+                        annot: span(param.annot),
                     })
                     .collect();
                 located.push(WireLocated {
                     binders,
                     params,
-                    input: signature.input.map_or(INVALID_SPAN, site),
-                    output: signature.output.map_or(INVALID_SPAN, site),
-                    ret: signature.ret.map_or(INVALID_SPAN, site),
+                    input: span(sig.located.input),
+                    output: span(sig.located.output),
+                    ret: span(sig.located.ret),
                 });
             }
         }
-        for sig in 0..decl.node.sig_count() {
+        for sig in 0..decl.sig_count() {
             let declaration = db.declaration(tables.sig_decl((id, sig)).unwrap_or(id));
             let source = &declaration.source;
             let flags = flag(source.is_final, FINAL)
@@ -444,7 +442,7 @@ pub(super) fn encode(source: &Source<'_, '_>) -> Option<Content<String>> {
                 Some((outer, _)) => Some(*locals.get(&outer)?),
                 None => None,
             },
-            primary: decl.node.primary_sig().map(index),
+            primary: decl.primary_sig().map(index),
             sigs,
             located,
         });
@@ -642,9 +640,12 @@ fn visit_spans<S: AsRef<str>, E>(
     Ok(())
 }
 
-/// Decode content into a shard that is not yet linked, and the facts that hold what
-/// it declares, checking that the database can hold it
-pub(super) fn decode(mut content: Content<&str>) -> Result<(Shard<'_>, Facts), &'static str> {
+/// Decode content into what a typelib holds, checking that the database can hold
+/// what it declares
+pub(super) fn decode<'a, S>(mut content: Content<S>) -> Result<Library<'a>, &'static str>
+where
+    S: AsRef<str> + Into<Cow<'a, str>>,
+{
     read_spans(&mut content)?;
     let Content {
         module,
@@ -659,14 +660,11 @@ pub(super) fn decode(mut content: Content<&str>) -> Result<(Shard<'_>, Facts), &
         modules,
         nominations,
     } = content;
-    let text = |id: u32| {
-        strings
-            .get(id as usize)
-            .copied()
-            .ok_or("a string is out of range")
+    let str_id = |id: u32| match (id as usize) < strings.len() {
+        true => Ok(StrId::from_index(id as usize)),
+        false => Err("a string is out of range"),
     };
-    let str_id = |id: u32| text(id).map(|_| StrId::from_index(id as usize));
-    let (module, path) = (text(module)?, text(path)?);
+    let (module, path) = (str_id(module)?, str_id(path)?);
 
     // What a type naming one of the typelib's own declarations names: its own ID's
     // record
@@ -1033,7 +1031,7 @@ pub(super) fn decode(mut content: Content<&str>) -> Result<(Shard<'_>, Facts), &
                     }
                 }
             };
-            foreign.push(ForeignSig {
+            foreign.push(SigHeader {
                 binders: written.into_boxed_slice(),
                 located,
             });
@@ -1063,19 +1061,17 @@ pub(super) fn decode(mut content: Content<&str>) -> Result<(Shard<'_>, Facts), &
             true => Vec::new(),
             false => group(own.ty),
         });
-        shard_decls.push(elab::Decl {
-            unit: local(),
+        shard_decls.push(LibraryDecl {
             kind,
-            name: Some(Name {
+            name: Name {
                 span: decl.span,
                 text: str_id(decl.name)?,
-            }),
-            node: DeclNode::Foreign(Foreign {
+            },
+            class: class.map(|class| DeclId::from_index(class as usize)),
+            header: Header {
                 sigs: foreign,
                 primary: decl.primary.map(|primary| primary as usize),
-            }),
-            outer: class.map(|class| (DeclId::from_index(class as usize), 0)),
-            ast: None,
+            },
         });
         records.push(decl_records.into_boxed_slice());
     }
@@ -1113,13 +1109,10 @@ pub(super) fn decode(mut content: Content<&str>) -> Result<(Shard<'_>, Facts), &
         })
         .collect::<Result<_, &'static str>>()?;
 
-    let mut shard_values: Vec<elab::Value> = Vec::with_capacity(values.len());
+    let mut shard_values: Vec<Span> = Vec::with_capacity(values.len());
     let mut value_types = Vec::with_capacity(values.len());
     for value in values {
-        if shard_values
-            .last()
-            .is_some_and(|last| last.span >= value.span)
-        {
+        if shard_values.last().is_some_and(|&last| last >= value.span) {
             return Err("the exported variables are out of order");
         }
         if let Some(ty) = value.ty {
@@ -1129,11 +1122,7 @@ pub(super) fn decode(mut content: Content<&str>) -> Result<(Shard<'_>, Facts), &
             }
             closed(ty, &[])?;
         }
-        shard_values.push(elab::Value {
-            span: value.span,
-            annot: None,
-            ty: Default::default(),
-        });
+        shard_values.push(value.span);
         value_types.push(value.ty);
     }
     let shard_modules = (modules.iter())
@@ -1179,9 +1168,9 @@ pub(super) fn decode(mut content: Content<&str>) -> Result<(Shard<'_>, Facts), &
         })
         .collect::<Result<Vec<_>, &'static str>>()?;
     // By name, to be found by name
-    shard_exports.sort_by_dyn(&mut |a, b| strings[a.name.index()].cmp(strings[b.name.index()]));
-    let repeated = (shard_exports.windows(2))
-        .any(|pair| strings[pair[0].name.index()] == strings[pair[1].name.index()]);
+    let name = |export: &elab::Export| strings[export.name.index()].as_ref();
+    shard_exports.sort_by_dyn(&mut |a, b| name(a).cmp(name(b)));
+    let repeated = (shard_exports.windows(2)).any(|pair| name(&pair[0]) == name(&pair[1]));
     if repeated {
         return Err("an export is repeated");
     }
@@ -1199,34 +1188,22 @@ pub(super) fn decode(mut content: Content<&str>) -> Result<(Shard<'_>, Facts), &
         None => None,
     };
 
-    facts.declared = Some(Arc::new(Declared {
+    let declared = Declared {
         table,
         decls: records,
         values: value_types,
         settled,
-    }));
-    let shard = Shard {
-        info: UnitInfo {
-            module: Some(module),
-            path: Path::new(path),
-            source: None,
-            // Nothing of a typelib is elaborated or checked
-            settings: Settings::gradual(),
-        },
-        strings: strings.into_iter().map(Cow::Borrowed).collect(),
+    };
+    Ok(Library {
+        module,
+        path,
+        strings: strings.into_iter().map(Into::into).collect(),
         decls: shard_decls,
-        sites: Vec::new(),
-        links: Vec::new(),
-        referents: Vec::new(),
-        refs: FxHashMap::default(),
         modules: shard_modules,
-        providers: Vec::new(),
         exports: shard_exports,
         values: shard_values,
-        sig_decls: FxHashMap::default(),
-        sig_owners: Vec::new(),
-        kept: None,
         nominations,
-    };
-    Ok((shard, facts))
+        facts,
+        declared,
+    })
 }

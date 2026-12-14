@@ -2080,7 +2080,7 @@ impl<'u> Scope<'_, '_, 'u> {
     /// to its function value, in a region of blocks of their own that settling
     /// may splice out. The function is created before, so its capture stays.
     fn method_region(&mut self, method: &'u Method, decl: DeclId, class: DeclId, func: FuncId) {
-        let DeclNode::Methods(methods) = &self.lower.tables.decl(decl).node else {
+        let Some(DeclNode::Methods(methods)) = self.lower.tables.decl(decl).surface() else {
             unreachable!("a method is declared as one")
         };
         let surface = methods

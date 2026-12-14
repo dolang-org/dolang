@@ -18,7 +18,7 @@ pub(crate) fn families(db: &mut Database, tables: &Tables<'_>, diags: &mut Vec<U
     let mut found = Vec::new();
     for id in tables.decl_ids() {
         let decl = tables.decl(id);
-        let DeclNode::Family(family) = &decl.node else {
+        let Some(DeclNode::Family(family)) = decl.surface() else {
             continue;
         };
         let gas = Gas::default();
@@ -37,7 +37,7 @@ pub(crate) fn families(db: &mut Database, tables: &Tables<'_>, diags: &mut Vec<U
         }
         let name = decl.name.expect("a family is named");
         let name = tables.name(decl.unit, name);
-        let span = |case: usize| match &tables.decl(family.cases[case].quantifier).node {
+        let span = |case: usize| match tables.surface(family.cases[case].quantifier) {
             DeclNode::Quantifier(quantifier) => quantifier.span,
             _ => unreachable!("a case's binders are a quantifier's"),
         };
@@ -82,7 +82,7 @@ pub(crate) fn families(db: &mut Database, tables: &Tables<'_>, diags: &mut Vec<U
         }
     }
     // A typelib's families are told apart as it was written
-    let written = (tables.facts.iter()).flat_map(|facts| facts.discriminants.iter().cloned());
+    let written = tables.discriminants.iter().flatten().cloned();
     for (id, discriminants) in found.into_iter().chain(written) {
         db.discriminate(id, discriminants);
     }

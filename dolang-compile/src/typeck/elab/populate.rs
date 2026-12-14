@@ -55,7 +55,7 @@ pub(crate) fn populate(db: &mut Database, tables: &mut Tables<'_>, diags: &mut V
     for id in tables.decl_ids() {
         let count = tables.sig_count(id);
         if count > 1 {
-            let primary = tables.decl(id).node.primary_sig();
+            let primary = tables.decl(id).primary_sig();
             let signatures = (0..count)
                 .filter(|&sig| Some(sig) != primary)
                 .map(|sig| {
@@ -71,14 +71,14 @@ pub(crate) fn populate(db: &mut Database, tables: &mut Tables<'_>, diags: &mut V
     let mut groups = FxHashMap::default();
     let mut broken = FxHashSet::default();
     // A typelib's declarations are installed, their groups recorded as read
-    let sourced = |id: DeclId| !matches!(tables.decl(id).node, DeclNode::Foreign(_));
+    let sourced = |id: DeclId| tables.decl(id).is_sourced();
     for id in tables.decl_ids().filter(|&id| sourced(id)) {
         for sig in 0..tables.sig_count(id) {
             let mut group = tables
                 .lifted(id)
                 .expect("every declaration is lifted")
                 .to_vec();
-            let written = tables.binders(id, sig).len();
+            let written = tables.binder_count(id, sig);
             group.extend((0..written).map(|slot| BinderRef {
                 decl: id,
                 sig,
@@ -181,13 +181,14 @@ pub(crate) fn populate(db: &mut Database, tables: &mut Tables<'_>, diags: &mut V
 
 /// The name of signature `sig` of a named declaration
 fn sig_name(tables: &Tables<'_>, decl: DeclId, sig: usize) -> Name {
-    match &tables.decl(decl).node {
-        DeclNode::Defs(defs) => defs[sig].name,
-        DeclNode::Methods(methods) => methods[sig].name,
-        DeclNode::Closure(_) | DeclNode::Quantifier(_) => {
+    match tables.decl(decl).surface() {
+        Some(DeclNode::Defs(defs)) => defs[sig].name,
+        Some(DeclNode::Methods(methods)) => methods[sig].name,
+        Some(DeclNode::Closure(_) | DeclNode::Quantifier(_)) => {
             unreachable!("a closure or quantified type is not named")
         }
-        DeclNode::Class(_) | DeclNode::Alias(_) | DeclNode::Family(_) | DeclNode::Foreign(_) => {
+        // A typelib's declaration is named once, whatever its signatures
+        Some(DeclNode::Class(_) | DeclNode::Alias(_) | DeclNode::Family(_)) | None => {
             tables.decl(decl).name.expect("a type declaration is named")
         }
     }
@@ -196,9 +197,9 @@ fn sig_name(tables: &Tables<'_>, decl: DeclId, sig: usize) -> Name {
 /// The span of the name of signature `sig` of a declaration, or where a closure
 /// begins
 fn sig_span(tables: &Tables<'_>, decl: DeclId, sig: usize) -> Span {
-    match &tables.decl(decl).node {
-        DeclNode::Closure(closure) => closure.span,
-        DeclNode::Quantifier(quantifier) => quantifier.span,
+    match tables.decl(decl).surface() {
+        Some(DeclNode::Closure(closure)) => closure.span,
+        Some(DeclNode::Quantifier(quantifier)) => quantifier.span,
         _ => sig_name(tables, decl, sig).span,
     }
 }
@@ -559,7 +560,7 @@ impl<'t, 'u> Populate<'t, 'u> {
         });
         if self.expanding.is_empty()
             && self.pattern.is_none()
-            && let DeclNode::Quantifier(quantifier) = &self.tables.decl(decl).node
+            && let Some(DeclNode::Quantifier(quantifier)) = self.tables.decl(decl).surface()
         {
             quantifier.interned.set(ty);
         }
@@ -629,7 +630,7 @@ impl<'t, 'u> Populate<'t, 'u> {
             }),
             TypeExpr::Name(head) => match tables.linked(head.link) {
                 Some(&Referent::Decl(decl)) => {
-                    let DeclNode::Alias(alias) = &tables.decl(decl).node else {
+                    let Some(DeclNode::Alias(alias)) = tables.decl(decl).surface() else {
                         return false;
                     };
                     let Some(body) = alias.body.filter(|_| !aliases.contains(&decl)) else {
@@ -889,7 +890,7 @@ impl<'t, 'u> Populate<'t, 'u> {
             .lifted(decl)
             .expect("every declaration is lifted")
             .iter()
-            .map(|&binder| self.binder(group, binder))
+            .map(|binder| self.binder(group, binder))
             .collect();
         let written = tables.written_binders(decl, 0);
         let binder = |slot| BinderRef { decl, sig: 0, slot };
@@ -1134,12 +1135,12 @@ impl<'t, 'u> Populate<'t, 'u> {
         let tables = self.tables;
         // A typelib's binder's default is installed with its declaration, after
         // the binders it is lifted over
-        if let DeclNode::Foreign(_) = tables.decl(binder.decl).node {
+        if !tables.decl(binder.decl).is_sourced() {
             let decl = (tables.sig_decl((binder.decl, binder.sig))).unwrap_or(binder.decl);
             let Type::Quantified { binders, .. } = self.db.ty(self.db.declaration(decl).ty) else {
                 return None;
             };
-            let lifted = tables.lifted(binder.decl).map_or(0, <[_]>::len);
+            let lifted = tables.lifted(binder.decl).map_or(0, |lifted| lifted.len());
             return binders.get(lifted + binder.slot)?.default;
         }
         let written = &tables.binders(binder.decl, binder.sig)[binder.slot];
@@ -1247,10 +1248,7 @@ impl<'t, 'u> Populate<'t, 'u> {
             };
             let variance = match origin {
                 BinderOrigin::Lifted => tables
-                    .facts_of(key.0)
-                    .captured
-                    .get(&(key.0, binder))
-                    .copied()
+                    .captured(key.0, binder)
                     .unwrap_or(Variance::Invariant),
                 _ => tables
                     .variance(binder)
@@ -1378,7 +1376,7 @@ impl<'t, 'u> Populate<'t, 'u> {
             }),
         };
         // Its sites are checked under its binders, as a quantified type's are
-        if let DeclNode::Quantifier(quantifier) = &tables.decl(case.quantifier).node
+        if let Some(DeclNode::Quantifier(quantifier)) = tables.decl(case.quantifier).surface()
             && !inner.is_empty()
         {
             quantifier.interned.set(own(body));
@@ -1394,7 +1392,7 @@ impl<'t, 'u> Populate<'t, 'u> {
         let tables = self.tables;
         let decl = tables.decl(id);
         let group = self.scope(Some((id, 0)), decl.unit);
-        match &decl.node {
+        match tables.surface(id) {
             DeclNode::Class(class) => {
                 let body = self.db.intern(Type::Decl(id));
                 let mut declaration = self.declaration((id, 0), decl.kind, Kind::Type, body);
@@ -1490,7 +1488,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                         self.declaration((id, sig), DeclKind::Function, Kind::Type, body);
                     // Member lookup reads the declaration of a method's first
                     // signature, which shares its implementation's form
-                    declaration.source.decorated = match &decl.node {
+                    declaration.source.decorated = match tables.surface(id) {
                         DeclNode::Methods(methods) => {
                             let primary = methods
                                 .iter()
@@ -1508,7 +1506,6 @@ impl<'t, 'u> Populate<'t, 'u> {
             }
             // A quantified type is interpreted where it is written, so its own
             // declaration only stands for it
-            DeclNode::Foreign(_) => unreachable!("a typelib's declaration is installed"),
             DeclNode::Quantifier(quantifier) => out.push((
                 id,
                 Declaration {
@@ -1654,7 +1651,10 @@ impl<'t, 'u> Populate<'t, 'u> {
                     // omissions it admits any
                     RestSlot::Items(kind, Slot::Unknown)
                         if self.tables.info(group.unit).settings.sound_omissions()
-                            && matches!(self.tables.decl(id).node, DeclNode::Closure(_)) =>
+                            && matches!(
+                                self.tables.decl(id).surface(),
+                                Some(DeclNode::Closure(_))
+                            ) =>
                     {
                         items.extend(rest_items(*kind, self.db.top(), sym));
                     }
@@ -1694,7 +1694,7 @@ impl<'t, 'u> Populate<'t, 'u> {
         for method in tables.unit_decl_ids(tables.unit_of(id)) {
             let decl = tables.decl(method);
             if decl.outer == Some((id, 0))
-                && let DeclNode::Methods(ref found) = decl.node
+                && let Some(DeclNode::Methods(found)) = decl.surface()
             {
                 let primary = found
                     .iter()
@@ -1814,7 +1814,7 @@ impl<'t, 'u> Populate<'t, 'u> {
         let count = tables.decl_id_count();
         let mut edges: Vec<Vec<(DeclId, &Super)>> = vec![Vec::new(); count];
         for id in tables.decl_ids() {
-            let DeclNode::Class(class) = &tables.decl(id).node else {
+            let Some(DeclNode::Class(class)) = tables.decl(id).surface() else {
                 continue;
             };
             for super_ref in &class.supers {

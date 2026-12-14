@@ -2,7 +2,7 @@
 //! links and modules. They are visited in place: to move a shard to where it is
 //! linked, and to check one read from a typelib.
 
-use std::{hash::Hash, mem};
+use std::{borrow::Cow, hash::Hash, mem};
 
 use rustc_hash::FxHashMap;
 
@@ -41,7 +41,10 @@ impl Shard<'_> {
         }
         self.exports.visit(ids);
         self.values.visit(ids);
-        self.modules.visit(ids);
+        // A typelib's modules are lent, and hold only its strings' IDs, which stay
+        if let Cow::Owned(modules) = &mut self.modules {
+            modules.visit(ids);
+        }
         for (module, item) in self.nominations.iter_mut().flatten().flatten() {
             ids.str(module);
             ids.str(item);
@@ -62,11 +65,6 @@ impl Facts {
             captured,
             lifted,
             groups,
-            // What a typelib declares is numbered by index among its declarations
-            declared: _,
-            // Filled once linked
-            given: _,
-            discriminants: _,
         } = self;
         aliases.visit(ids);
         binder_kinds.visit(ids);
@@ -280,7 +278,23 @@ impl Visit for Decl<'_> {
     fn visit(&mut self, ids: &mut impl Ids) {
         ids.unit(&mut self.unit);
         self.name.visit(ids);
-        self.node.visit(ids);
+        // A header lent by a typelib holds only its strings' IDs, which stay
+        if let Cow::Owned(header) = &mut self.header {
+            for sig in &mut header.sigs {
+                for binder in &mut sig.binders {
+                    ids.str(&mut binder.name);
+                }
+                for param in &mut sig.located.params {
+                    match &mut param.kind {
+                        ParamKind::Key { key } => key.visit(ids),
+                        ParamKind::ConstKey { key } => key.visit(ids),
+                        ParamKind::Pos | ParamKind::Rest { .. } => {}
+                    }
+                    param.name.visit(ids);
+                }
+            }
+        }
+        self.surface.visit(ids);
         self.outer.visit(ids);
     }
 }
@@ -336,21 +350,6 @@ impl Visit for DeclNode {
             }
             DeclNode::Closure(closure) => closure.sig.visit(ids),
             DeclNode::Quantifier(quantifier) => quantifier.binders.visit(ids),
-            DeclNode::Foreign(foreign) => {
-                for sig in &mut foreign.sigs {
-                    for binder in &mut sig.binders {
-                        ids.str(&mut binder.name);
-                    }
-                    for param in &mut sig.located.params {
-                        match &mut param.kind {
-                            ParamKind::Key { key } => key.visit(ids),
-                            ParamKind::ConstKey { key } => key.visit(ids),
-                            ParamKind::Pos | ParamKind::Rest { .. } => {}
-                        }
-                        param.name.visit(ids);
-                    }
-                }
-            }
         }
     }
 }

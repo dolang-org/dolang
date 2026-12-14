@@ -33,11 +33,11 @@ use dolang_compile::{
 use dolang_ide::{Declaration, Highlight, Reference, Shape};
 
 use crate::{
-    doc_index::{self, doc_markdown},
+    doc_markdown, interface,
     lookup::{self, Module, Modules, Name, Target},
     settings::{CONFIG_FILE_NAME, Import, PROJECT_FILE_NAME},
     signature, site,
-    workspace::{Check, Key, Member, PIPES, Round, SCRIPTS, Typelibs, Workspace, Workspaces},
+    workspace::{Check, Key, Member, Round, Typelibs, Workspace, Workspaces},
 };
 
 const TOKEN_MODIFIERS: &[SemanticTokenModifier] = &[
@@ -185,36 +185,34 @@ fn symbol_kind(kind: &Kind<'_>, unit: &Unit<'_>) -> Option<SymbolKind> {
     })
 }
 
-/// Hover text for an item of a bundled module, from the static doc index: the
-/// overload `chosen` of an overloaded one, or else each overload in turn. The
-/// overloads say all the checker does of its interface, so the implementation
-/// is left out, but an overload with no doc comment of its own has the
-/// implementation's.
+/// Hover text for an item no check has located, which an import or the
+/// prelude names by module: the item in the bundled module's source, or its
+/// overload `chosen`.  A module that isn't bundled has none.
 fn bundled_hover(module: &str, item: &str, chosen: Option<u32>) -> Vec<Described> {
-    let entries = doc_index::lookup(module, item);
-    let overloads: Vec<_> = entries.iter().filter(|entry| entry.type_only).collect();
-    let (shown, implementation) = match entries.len() > 1 && !overloads.is_empty() {
-        true => (overloads, entries.iter().find(|entry| !entry.type_only)),
-        false => (entries.iter().collect(), None),
+    let modules = lookup::bundled();
+    let target = match item.split_once('.') {
+        // The module itself, documented by the comment opening its source
+        None if item.is_empty() => modules.get(module).and_then(|found| {
+            let unit = &**found.unit();
+            Some(Target::Source {
+                unit,
+                module: found,
+                name: Some(module.to_owned()),
+                id: unit.root()?,
+            })
+        }),
+        None => dolang_ide::item(lookup::resolver(modules, None), Some(module), item),
+        Some((class, member)) => {
+            let resolve = lookup::resolver(modules, None);
+            dolang_ide::member(resolve, Some(module), class, member)
+        }
     };
-    let chosen = chosen
-        .filter(|_| shown.len() > 1)
-        .and_then(|index| shown.get(usize::try_from(index).ok()?));
-    let shown = match chosen {
-        Some(&entry) => vec![entry],
-        None => shown,
+    // One that isn't in a bundled source would only be described as bundled
+    let Some(target @ Target::Source { .. }) = target else {
+        return Vec::new();
     };
-    shown
-        .into_iter()
-        .map(|entry| {
-            let mut described = Described::entry(entry);
-            if described.prose.is_empty()
-                && let Some(implementation) = implementation
-            {
-                implementation.doc.clone_into(&mut described.prose);
-            }
-            described
-        })
+    (dolang_ide::describe(&target, chosen, None).into_iter())
+        .flat_map(Described::of)
         .collect()
 }
 
@@ -230,7 +228,8 @@ struct Described {
 
 impl Described {
     /// How hover shows a declaration: one in a unit by its signature, a
-    /// module by its import, and a bundled item from the static doc index
+    /// module by its import, and an item named only by module as its
+    /// declaration in the bundled module's source
     fn of(declaration: Declaration) -> Vec<Self> {
         match declaration {
             Declaration::Local {
@@ -257,21 +256,6 @@ impl Described {
                 item,
                 overload,
             } => bundled_hover(&module, &item, overload),
-        }
-    }
-
-    /// An entry of the static doc index
-    fn entry(entry: &doc_index::DocEntry) -> Self {
-        let shape = match entry.kind {
-            "function" | "method" | "class" => Shape::Signature,
-            "field" if entry.type_.is_some() => Shape::Signature,
-            "value" | "field" => Shape::Value,
-            _ => Shape::Other,
-        };
-        Described {
-            label: doc_index::signature(entry),
-            prose: entry.doc.to_owned(),
-            shape,
         }
     }
 
@@ -521,7 +505,7 @@ fn chosen_node<'m>(
         return None;
     };
     let id = match chosen {
-        Some(index) => dolang_ide::overload(&module.unit, id, index),
+        Some(index) => dolang_ide::overload(module.unit(), id, index),
         None => id,
     };
     Some((module, id))
@@ -535,7 +519,7 @@ fn location(
 ) -> Option<Location> {
     let (module, id) = chosen_node(target, chosen)?;
     let uri = module.uri.clone()?;
-    let unit = &module.unit;
+    let unit = module.unit();
     let span = unit.node(id)?.definition()?;
     let index = DocumentIndex::new(unit.source(), encoding);
     Some(Location::new(uri, index.range_from_span(&span)))
@@ -950,7 +934,7 @@ impl Worker {
                     name.module.clone(),
                     Module {
                         uri: Some(uri.clone()),
-                        unit: unit.clone(),
+                        source: member.source().clone(),
                     },
                 )]);
                 if let Some(Target::Source { id, .. }) = name.find(&own) {
@@ -1351,26 +1335,8 @@ pub(crate) fn check_units(
         .iter()
         .map(|member| workspace.unit(member))
         .collect();
-    let mut written = Vec::new();
-    for interface in check.written() {
-        match typeck::Typelib::read(interface.bytes()) {
-            Ok(typelib) => written.push(typelib),
-            Err(err) => {
-                let path = interface.member().path().display();
-                log::error!("typelib of {path} is unreadable: {err}");
-            }
-        }
-    }
-    // The site checked each installed export's typelib when it read it
-    let installed: Vec<_> = check
-        .installed()
-        .filter_map(|bytes| typeck::Typelib::read(bytes).ok())
-        .collect();
-    let mut builder = typeck::Check::new();
+    let mut builder = interface::check();
     builder.analysis(true).typelibs(true);
-    builder
-        .pipes(PIPES[0], PIPES[1])
-        .scripts(SCRIPTS[0], SCRIPTS[1]);
     let ids: Vec<_> = check
         .members()
         .iter()
@@ -1386,30 +1352,17 @@ pub(crate) fn check_units(
             }
         })
         .collect();
-    for typelib in &written {
-        if let Err(err) = builder.typelib(typelib) {
-            log::error!("cannot check against {}: {err}", typelib.module());
-        }
-    }
-    for typelib in check.typelibs() {
-        if let Err(err) = builder.typelib(typelib) {
-            log::error!("cannot check against {}: {err}", typelib.module());
-        }
-    }
-    for typelib in &installed {
-        if let Err(err) = builder.typelib(typelib) {
-            log::error!("cannot check against {}: {err}", typelib.module());
+    // Each was read once, when a check wrote it or it was first found
+    for interface in check.interfaces() {
+        if let Err(err) = builder.typelib(interface.typelib()) {
+            log::error!("cannot check against {}: {err}", interface.module());
         }
     }
     let checked = builder.run();
     // A module the check can't write a typelib of has none
     let typelibs = ids
         .iter()
-        .map(|id| {
-            let mut bytes = Vec::new();
-            checked.typelib((*id)?, &mut bytes).ok()?;
-            Some(bytes.into_boxed_slice())
-        })
+        .map(|id| checked.typelib_owned((*id)?).ok())
         .collect();
     let at: HashMap<UnitId, usize> = ids
         .iter()
@@ -1449,9 +1402,8 @@ pub(crate) fn check_units(
         .map(|id| id.map(|id| checked.name(id).map(str::to_owned)))
         .collect();
     let located: Vec<_> = (check.members().iter())
-        .zip(&units)
         .zip(&ids)
-        .map(|((member, unit), id)| {
+        .map(|(member, id)| {
             let id = (*id)?;
             let uri = match member.uri() {
                 Some(uri) => uri.clone(),
@@ -1459,7 +1411,7 @@ pub(crate) fn check_units(
             };
             Some(Module {
                 uri: Some(uri),
-                unit: unit.clone(),
+                source: member.source().clone(),
             })
         })
         .collect();
@@ -1467,27 +1419,16 @@ pub(crate) fn check_units(
     let modules: Modules = (names.iter().zip(&located))
         .filter_map(|(name, module)| Some((name.clone()??, module.clone()?)))
         .chain(
-            // A typelib written of a member's own unit locates its
-            // declarations in that unit
-            (check.written().iter())
-                .filter(|interface| interface.own())
-                .filter_map(|interface| {
-                    let member = interface.member();
-                    let name = member.module()?.to_owned();
-                    let uri = match member.uri() {
-                        Some(uri) => uri.clone(),
-                        None => Uri::from_file_path(member.path())?,
-                    };
-                    let unit = workspace.unit(member);
-                    let uri = Some(uri);
-                    Some((name, Module { uri, unit }))
-                }),
-        )
-        .chain(
-            // An installed export locates its declarations in a unit of its
-            // source, which only lookups read
-            (check.installed_units())
-                .map(|(name, unit)| (name.to_owned(), Module { uri: None, unit })),
+            // An interface with a source locates its declarations there: a
+            // member's typelib in the unit it was written of, and an
+            // installed export in a unit only lookups read
+            check.interfaces().iter().filter_map(|interface| {
+                let module = Module {
+                    uri: interface.uri().cloned(),
+                    source: interface.source()?.clone(),
+                };
+                Some((interface.module().to_owned(), module))
+            }),
         )
         .collect();
     let modules = Arc::new(modules);
@@ -1957,7 +1898,7 @@ fn project(
         },
     );
     // A prelude binding has no source text, so there is nowhere in this file
-    // to jump to, but it names an item of the static doc index. Its own span
+    // to jump to, but it names an item of a bundled module. Its own span
     // stands in for its declaration, which also gets it references and
     // highlights.
     let references = dolang_ide::references(&unit);
@@ -3190,34 +3131,35 @@ mod tests {
         assert!(hover_at(&mut harness, uri, 0, 3).await.is_none());
     }
 
-    /// Regression test: a prelude/import binding has no `definition()` span
-    /// (see `Kind::definition`), so the token-indexing loop used to skip it
-    /// entirely -- meaning `external_hover`'s doc-index lookup ran and built
-    /// a markdown string that nothing in `refs`/`decls` ever pointed at, and
-    /// hover silently returned `None` for every prelude/import identifier.
+    /// A prelude or import binding has no `definition()` span (see
+    /// `Kind::definition`), but is still a reference hover describes, from
+    /// its module's bundled source until a check locates it.
     #[tokio::test(flavor = "current_thread")]
-    async fn hover_resolves_prelude_items_from_the_static_doc_index() {
+    async fn hover_resolves_prelude_items_in_bundled_sources() {
+        if typelib_index::lookup("term").is_none() {
+            return;
+        }
         let mut harness = Harness::new();
         harness.initialize(vec![PositionEncodingKind::UTF16]).await;
         let uri: Uri = "file:///prelude-hover.dol".parse().unwrap();
         harness.open(uri.clone(), "echo hello\n", 1).await;
 
         let hover = hover_at(&mut harness, uri, 0, 2).await.unwrap();
-        assert_eq!(
-            hover.contents,
-            HoverContents::Markup(MarkupContent {
-                kind: MarkupKind::Markdown,
-                value: concat!(
-                    "```dolang\n# module term\ndef echo ...args -> nil\n  ...\n```\n\n",
-                    "Writes to standard output."
-                )
-                .to_owned(),
-            })
-        );
+        let HoverContents::Markup(content) = hover.contents else {
+            panic!("expected markup")
+        };
+        let label = "```dolang\n# module term\npub def echo ...args @ Value\n  ...\n```\n\n";
+        let rest = content.value.strip_prefix(label).expect(&content.value);
+        assert!(rest.starts_with("Prints arguments separated by spaces"));
+        // The docs site's markup is stripped
+        assert!(!rest.contains("```playground"), "{rest}");
     }
 
     #[tokio::test(flavor = "current_thread")]
     async fn hover_resolves_type_only_prelude_items() {
+        if typelib_index::lookup("std").is_none() {
+            return;
+        }
         let mut harness = Harness::new();
         harness.initialize(vec![PositionEncodingKind::UTF16]).await;
         let uri: Uri = "file:///type-prelude-hover.dol".parse().unwrap();
@@ -3253,34 +3195,44 @@ mod tests {
     }
 
     #[test]
-    fn bundled_overloads_leave_out_the_implementation() {
-        let described = |chosen| {
-            let found = bundled_hover("m", "grow", chosen);
+    fn bundled_items_are_described_from_their_sources() {
+        if typelib_index::lookup("proc").is_none() {
+            return;
+        }
+        let described = |module, item, chosen| {
+            let found = bundled_hover(module, item, chosen);
             (found.into_iter())
                 .map(|described| (described.label, described.prose))
                 .collect::<Vec<_>>()
         };
-        let pair = |label: &str, prose: &str| (label.to_owned(), prose.to_owned());
-        // An overload with no doc comment of its own has the implementation's
-        let int = pair(
-            "# module m\ndef grow x @ Int -> Int\n  ...",
-            "Grows a number.",
+        // An overloaded item is each of its overloads, without the
+        // implementation, until a call chooses one
+        let open = described("proc", "open", None);
+        let [(handle, _), (scoped, prose)] = &open[..] else {
+            panic!("expected two overloads: {open:?}");
+        };
+        assert!(handle.starts_with("# module proc\n@def open"), "{handle}");
+        assert!(
+            scoped.starts_with("# module proc\n@def open[R]"),
+            "{scoped}"
         );
-        let str = pair(
-            "# module m\ndef grow x @ Str -> Str\n  ...",
-            "Grows anything.",
+        assert!(prose.starts_with("Opens a handle to a process and runs a block with it."));
+        assert_eq!(described("proc", "open", Some(1)), open[1..]);
+        // A class member is found in its class
+        let kind = described("json", "DecodeError.kind", None);
+        let [(_, prose)] = &kind[..] else {
+            panic!("expected one member: {kind:?}");
+        };
+        assert_eq!(prose, "What is wrong with the document.");
+        // A module is documented by the comment opening its source
+        let module = (
+            "import json".to_owned(),
+            "JSON serialization and deserialization.".to_owned(),
         );
-        assert_eq!(described(None), [int.clone(), str.clone()]);
-        assert_eq!(described(Some(0)), [int]);
-        assert_eq!(described(Some(1)), [str]);
-        // An item that isn't overloaded is described alone
-        let echo = described_of("term", "echo");
-        assert_eq!(echo, ["Writes to standard output."]);
-    }
-
-    fn described_of(module: &str, item: &str) -> Vec<String> {
-        let found = bundled_hover(module, item, None);
-        found.into_iter().map(|described| described.prose).collect()
+        assert_eq!(described("json", "", None), [module]);
+        // What no bundled source declares has nothing to show
+        assert_eq!(described("json", "nothing", None), []);
+        assert_eq!(described("nowhere", "f", None), []);
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -4517,6 +4469,27 @@ def uses b @ Box n @ Int
             })
             .await;
         assert!(tokens.is_none());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn hover_finds_checked_bundled_items_in_their_sources() {
+        if typelib_index::lookup("math").is_none() {
+            return;
+        }
+        let mut harness = Harness::checking(Duration::from_millis(50));
+        harness.initialize(vec![PositionEncodingKind::UTF16]).await;
+        let uri: Uri = "file:///bundled-hover.dol".parse().unwrap();
+        harness
+            .open(uri.clone(), "import math\nmath.sqrt 4.0\n", 1)
+            .await;
+        let checked = harness.next_publish().await;
+        assert_eq!(checked.diagnostics, []);
+        // The check read `math` as its typelib, and its source locates `sqrt`
+        let hover = hover_text(&mut harness, uri, 1, 6).await.unwrap();
+        assert!(
+            hover.starts_with("```dolang\n# module math\npub def sqrt "),
+            "{hover}"
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]

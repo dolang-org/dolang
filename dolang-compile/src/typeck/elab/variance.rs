@@ -33,7 +33,8 @@ use std::hash::Hash;
 use rustc_hash::FxHashMap;
 
 use super::{
-    Ambient, BinderRef, DeclNode, Designated, Head, ParamTy, Referent, RestSlot, Slot, Tables, sig,
+    Ambient, BinderRef, DeclNode, Designated, Head, ParamTy, Referent, RestSlot, Slot, Tables,
+    UnitFacts, sig,
     surface::{Member, Ref, SiteId, TypeExpr, TypeKey, TypeParam},
 };
 use crate::{
@@ -67,7 +68,7 @@ pub(crate) fn variances(tables: &mut Tables<'_>) {
         }
         collect.decl(decl);
         for sig in 0..tables.sig_count(decl) {
-            for slot in 0..tables.binders(decl, sig).len() {
+            for slot in 0..tables.binder_count(decl, sig) {
                 own.push((decl, BinderRef { decl, sig, slot }));
             }
             let channels = sig::own_channels(tables, decl, sig);
@@ -80,11 +81,22 @@ pub(crate) fn variances(tables: &mut Tables<'_>) {
     }
     let constraints = collect.constraints;
     for (index, facts) in tables.facts.iter().enumerate() {
-        if tables.info(UnitId::from_index(index)).source.is_some() {
+        let UnitFacts::Lent(library) = facts else {
             continue;
-        }
-        let recorded = (facts.variance.iter()).map(|(&binder, &v)| ((binder.decl, binder), v));
-        for (key, variance) in recorded.chain(facts.captured.iter().map(|(&k, &v)| (k, v))) {
+        };
+        // A typelib's IDs are local to it
+        let shift = tables.base(UnitId::from_index(index)).decls;
+        let recorded = (library.facts.variance.iter()).map(|(&binder, &v)| (binder, binder, v));
+        let captured = (library.facts.captured.iter()).map(|(&(decl, binder), &v)| {
+            let by = BinderRef {
+                decl,
+                sig: 0,
+                slot: 0,
+            };
+            (by, binder, v)
+        });
+        for (by, binder, variance) in recorded.chain(captured) {
+            let key = (by.raised(shift).decl, binder.raised(shift));
             fixed.insert(key, Use::of(variance));
         }
     }
@@ -266,7 +278,8 @@ impl<'t> Collect<'t, '_> {
             }
             self.bound = None;
         }
-        match &decl.node {
+        let node = tables.surface(id);
+        match node {
             DeclNode::Class(class) => {
                 for super_ref in &class.supers {
                     match self.referent(&super_ref.head) {
@@ -318,7 +331,7 @@ impl<'t> Collect<'t, '_> {
                     self.decl = case.quantifier;
                     self.site(case.body, Use::CO);
                     let Some(result) = case.result else {
-                        for index in 0..tables.binders(id, 0).len() {
+                        for index in 0..tables.binder_count(id, 0) {
                             let (_, binder) = slot(index);
                             self.constraints
                                 .push((slot(index), Source::Join((case.quantifier, binder))));
@@ -366,22 +379,21 @@ impl<'t> Collect<'t, '_> {
                     self.sig(id, sig);
                 }
             }
-            // A quantified type's function is walked where it is written, and a
-            // typelib's variances were read with it
-            DeclNode::Closure(_) | DeclNode::Quantifier(_) | DeclNode::Foreign(_) => {}
+            // A quantified type's function is walked where it is written
+            DeclNode::Closure(_) | DeclNode::Quantifier(_) => {}
         }
 
         // A method uses its class's binders, and those the class captures, for it.
         // A private method is called only on `self`, from methods that count, and
         // `(init)` only on an object being constructed.
-        if let (DeclNode::Methods(methods), Some((class, _))) = (&decl.node, decl.outer)
+        if let (DeclNode::Methods(methods), Some((class, _))) = (node, decl.outer)
             && methods.iter().any(|method| match method.special {
                 Some(SpecialMethod::Init) => false,
                 Some(_) => true,
                 None => method.public,
             })
         {
-            let written = (0..tables.binders(class, 0).len()).map(|slot| BinderRef {
+            let written = (0..tables.binder_count(class, 0)).map(|slot| BinderRef {
                 decl: class,
                 sig: 0,
                 slot,
@@ -390,7 +402,6 @@ impl<'t> Collect<'t, '_> {
                 .lifted(class)
                 .expect("every declaration is lifted")
                 .iter()
-                .copied()
                 .chain(written)
             {
                 self.constraints
@@ -456,7 +467,7 @@ impl<'t> Collect<'t, '_> {
                         | Intrinsic::Clearable
                 )
             );
-            for slot in 0..tables.binders(id, 0).len() {
+            for slot in 0..tables.binder_count(id, 0) {
                 let binder = BinderRef {
                     decl: id,
                     sig: 0,
@@ -595,7 +606,7 @@ impl<'t> Collect<'t, '_> {
     /// arguments.
     fn captures(&mut self, decl: DeclId, u: Use) {
         let tables = self.tables;
-        for &binder in tables.lifted(decl).expect("every declaration is lifted") {
+        for binder in tables.lifted(decl).expect("every declaration is lifted") {
             self.path.push((decl, binder));
             self.uses(binder, u);
             self.path.pop();

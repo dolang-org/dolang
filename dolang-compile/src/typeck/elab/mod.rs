@@ -28,7 +28,6 @@ use std::{
     borrow::Cow,
     fmt::{self, Write},
     path::Path,
-    sync::Arc,
 };
 
 use bitvec::boxed::BitBox;
@@ -81,14 +80,24 @@ pub(crate) type Nominations<T> = [Option<(T, T)>; 4];
 /// about their declarations.
 ///
 /// Each unit has a [`Shard`] of its declarations and names, and the [`Facts`]
-/// elaboration concludes about its declarations. A unit's declarations, sites and
+/// elaboration concludes about its declarations, which a typelib's unit borrows
+/// from the typelib. A unit's declarations, sites and
 /// links are each numbered in one contiguous range, so an ID's unit is found by a
 /// binary search over the ranges' bases. Only what crosses units is global.
 pub(crate) struct Tables<'u> {
     /// What each unit was linked into, by [`UnitId`]
     pub(crate) shards: Vec<Shard<'u>>,
     /// What elaboration concludes about each unit's declarations, by [`UnitId`]
-    pub(crate) facts: Vec<Facts>,
+    pub(crate) facts: Vec<UnitFacts<'u>>,
+    /// What only linking can tell of each unit, by [`UnitId`]
+    pub(crate) linked: Vec<Linked>,
+    /// What each typelib's public decorated declarations settled to, which a check
+    /// takes as given, once installed, by [`UnitId`]. Empty for a unit with
+    /// source, whose own settle.
+    pub(crate) given: Vec<Vec<(DeclId, SettledMember)>>,
+    /// What tells the cases of each of a typelib's families apart, once installed,
+    /// for once the database is sealed, by [`UnitId`]
+    pub(crate) discriminants: Vec<Vec<(DeclId, Vec<Vec<TypeId>>)>>,
     /// The start of each unit's ranges, in the order the units were linked, which
     /// is the order of their IDs
     bases: Vec<Bases>,
@@ -104,17 +113,16 @@ pub(crate) struct Tables<'u> {
 
 /// What the checker knows of a unit's declarations and the names written in them.
 ///
-/// Collection fills a shard from a unit's source, and a typelib decodes to one. It
-/// is local until it is linked: its unit is unit 0, and its declarations, sites and
-/// links are numbered from 0. Linking moves it to its unit and ranges, and fills
-/// what only linking can tell: `referents`, `providers`, `sig_decls`,
-/// `sig_owners` and `kept`, which are empty until then.
+/// Collection fills a shard from a unit's source, and a typelib lends one what it
+/// holds that linking doesn't move. It is local until it is linked: its unit is unit 0, and its declarations, sites and
+/// links are numbered from 0. Linking moves it to its unit and ranges, and tells
+/// the rest of it in its [`Linked`].
 #[derive(Clone)]
 pub(crate) struct Shard<'u> {
     pub(crate) info: UnitInfo<'u>,
     /// The unit's text, by [`StrId`]: each string once. Most borrow the unit's
-    /// source or typelib; a constant type's string is folded from it.
-    pub(crate) strings: Vec<Cow<'u, str>>,
+    /// source; a constant type's string is folded from it. A typelib's are its own.
+    pub(crate) strings: Cow<'u, [Cow<'u, str>]>,
     /// The unit's declarations, from its base [`DeclId`]
     pub(crate) decls: Vec<Decl<'u>>,
     /// Every type expression written in a declaration or annotation of the unit,
@@ -123,32 +131,16 @@ pub(crate) struct Shard<'u> {
     /// What the unit's names refer to as far as the unit can tell, each once, from
     /// its base [`LinkId`]
     pub(crate) links: Vec<Link>,
-    /// What each of the unit's links refers to, from its base [`LinkId`]. Imports
-    /// and renames are chased away; aliases are not, so `Pair[Int]` refers to the
-    /// `Pair` alias.
-    pub(crate) referents: Vec<Referent>,
     /// The link of each name a unit with source writes, by the span of its head.
     /// Only lowering and the analysis, which read syntax, look a name up.
     pub(crate) refs: FxHashMap<source::Span, Written>,
     /// The modules the unit imports, and the prelude modules it uses, by
     /// [`ModuleId`]
-    pub(crate) modules: Vec<Module>,
-    /// The unit providing each module of the unit's module table, by [`ModuleId`],
-    /// or `None` for a module no unit provides
-    pub(crate) providers: Vec<Option<UnitId>>,
+    pub(crate) modules: Cow<'u, [Module]>,
     /// The unit's exports, sorted by name. Empty for a unit that is not a module.
     pub(crate) exports: Vec<Export>,
     /// Each exported variable, in the order of the spans of their names
     pub(crate) values: Vec<Value>,
-    /// The database declaration of each def or method signature. A function's own
-    /// ID holds its implementation, or its first signature when it has none.
-    pub(crate) sig_decls: FxHashMap<(DeclId, usize), DeclId>,
-    /// The signature each of the unit's other database declarations is of. They
-    /// follow its declarations.
-    pub(crate) sig_owners: Vec<(DeclId, usize)>,
-    /// Whether a typelib of the unit keeps each of its declarations, by offset, for
-    /// a unit with source whose interface names no private declaration
-    pub(crate) kept: Option<BitBox>,
     /// The types `strand`'s nominated placeholders stood for when the facts a
     /// typelib records were concluded, if they depend on them. `None` for a unit
     /// with source.
@@ -165,8 +157,103 @@ impl Shard<'_> {
     }
 }
 
-/// What elaboration concludes about one unit's declarations. A unit's facts start
-/// empty, or with what its typelib records.
+/// What only linking can tell of a unit: what depends on the units it is checked
+/// with, and where its ranges of IDs are.
+#[derive(Default)]
+pub(crate) struct Linked {
+    /// What each of the unit's links refers to, from its base [`LinkId`]. Imports
+    /// and renames are chased away; aliases are not, so `Pair[Int]` refers to the
+    /// `Pair` alias.
+    pub(crate) referents: Vec<Referent>,
+    /// The unit providing each module of the unit's module table, by [`ModuleId`],
+    /// or `None` for a module no unit provides
+    pub(crate) providers: Vec<Option<UnitId>>,
+    /// The database declaration of each def or method signature. A function's own
+    /// ID holds its implementation, or its first signature when it has none.
+    pub(crate) sig_decls: FxHashMap<(DeclId, usize), DeclId>,
+    /// The signature each of the unit's other database declarations is of. They
+    /// follow its declarations.
+    pub(crate) sig_owners: Vec<(DeclId, usize)>,
+    /// Whether a typelib of the unit keeps each of its declarations, by offset, for
+    /// a unit with source whose interface names no private declaration
+    pub(crate) kept: Option<BitBox>,
+}
+
+/// A unit's [`Facts`]: its own, which elaboration fills, or what its typelib
+/// records, which is only read
+pub(crate) enum UnitFacts<'u> {
+    Own(Box<Facts>),
+    /// A typelib's, whose IDs are local to it
+    Lent(&'u typelib::Library<'u>),
+}
+
+/// Binders as a unit's facts hold them, read in the check's numbering: a
+/// declaration's binder group, or the binders it is lifted over
+#[derive(Clone, Copy)]
+pub(crate) struct Group<'a> {
+    binders: &'a [BinderRef],
+    /// What a typelib's local declaration IDs are moved up by
+    shift: usize,
+}
+
+impl<'a> Group<'a> {
+    pub(crate) fn len(self) -> usize {
+        self.binders.len()
+    }
+
+    pub(crate) fn is_empty(self) -> bool {
+        self.binders.is_empty()
+    }
+
+    pub(crate) fn iter(self) -> GroupIter<'a> {
+        GroupIter {
+            binders: self.binders.iter(),
+            shift: self.shift,
+        }
+    }
+
+    pub(crate) fn to_vec(self) -> Vec<BinderRef> {
+        self.iter().collect()
+    }
+
+    /// Where a binder is in the group
+    pub(crate) fn position(self, binder: BinderRef) -> Option<usize> {
+        self.iter().position(|other| other == binder)
+    }
+}
+
+impl<'a> IntoIterator for Group<'a> {
+    type Item = BinderRef;
+    type IntoIter = GroupIter<'a>;
+
+    fn into_iter(self) -> GroupIter<'a> {
+        self.iter()
+    }
+}
+
+/// The binders of a [`Group`], in order
+#[derive(Clone)]
+pub(crate) struct GroupIter<'a> {
+    binders: std::slice::Iter<'a, BinderRef>,
+    shift: usize,
+}
+
+impl Iterator for GroupIter<'_> {
+    type Item = BinderRef;
+
+    fn next(&mut self) -> Option<BinderRef> {
+        self.binders.next().map(|binder| binder.raised(self.shift))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.binders.size_hint()
+    }
+}
+
+impl ExactSizeIterator for GroupIter<'_> {}
+
+/// What elaboration concludes about one unit's declarations. A typelib records
+/// those of its declarations that another unit's may ask about.
 #[derive(Clone, Default)]
 pub(crate) struct Facts {
     /// The underlying head of each transparent alias
@@ -192,16 +279,6 @@ pub(crate) struct Facts {
     /// The binder group of each declaration signature: the binders it is lifted
     /// over, its written binders, then its implicit binders
     pub(crate) groups: FxHashMap<(DeclId, usize), Vec<BinderRef>>,
-    /// What a typelib declares, in the database's form, which
-    /// [`install`](install::install) interns. `None` for a unit with source.
-    pub(crate) declared: Option<Arc<typelib::Declared>>,
-    /// What a typelib's public decorated declarations settled to, which a check
-    /// takes as given, once installed. Empty for a unit with source, whose own
-    /// settle.
-    pub(crate) given: Vec<(DeclId, SettledMember)>,
-    /// What tells the cases of each of a typelib's families apart, once installed,
-    /// for once the database is sealed
-    pub(crate) discriminants: Vec<(DeclId, Vec<Vec<TypeId>>)>,
 }
 
 /// Where a unit's ranges of IDs start
@@ -229,10 +306,19 @@ impl Bases {
 impl<'u> Tables<'u> {
     /// The tables of linked shards and their facts, whose bases are in the order
     /// they were linked
-    pub(crate) fn new(shards: Vec<Shard<'u>>, facts: Vec<Facts>, bases: Vec<Bases>) -> Self {
+    pub(crate) fn new(
+        shards: Vec<Shard<'u>>,
+        facts: Vec<UnitFacts<'u>>,
+        linked: Vec<Linked>,
+        bases: Vec<Bases>,
+    ) -> Self {
+        let count = shards.len();
         Self {
             shards,
             facts,
+            linked,
+            given: vec![Vec::new(); count],
+            discriminants: vec![Vec::new(); count],
             bases,
             designated: FxHashMap::default(),
             nominees: FxHashMap::default(),
@@ -249,6 +335,12 @@ impl<'u> Tables<'u> {
     /// The unit a declaration, or a signature's database declaration, is of
     pub(crate) fn unit_of(&self, id: DeclId) -> UnitId {
         self.bases(id.index(), |bases| bases.decls).unit
+    }
+
+    /// The unit providing a module of a unit's module table, or `None` for a
+    /// module no unit provides
+    pub(crate) fn provider(&self, unit: UnitId, module: ModuleId) -> Option<UnitId> {
+        self.linked[unit.index()].providers[module.index()]
     }
 
     /// The shard of a unit
@@ -283,7 +375,7 @@ impl<'u> Tables<'u> {
         let offset = id.index() - bases.decls;
         offset
             .checked_sub(shard.decls.len())
-            .map(|offset| shard.sig_owners[offset])
+            .map(|offset| self.linked[bases.unit.index()].sig_owners[offset])
     }
 
     /// Every declaration, in order
@@ -299,7 +391,8 @@ impl<'u> Tables<'u> {
     pub(crate) fn decl_id_count(&self) -> usize {
         self.bases.last().map_or(0, |bases| {
             let shard = &self.shards[bases.unit.index()];
-            bases.decls + shard.decls.len() + shard.sig_owners.len()
+            let linked = &self.linked[bases.unit.index()];
+            bases.decls + shard.decls.len() + linked.sig_owners.len()
         })
     }
 
@@ -344,81 +437,117 @@ impl<'u> Tables<'u> {
             .expect("every unit is linked")
     }
 
-    /// What a unit's declarations are concluded to be
-    pub(crate) fn facts_of(&self, id: DeclId) -> &Facts {
-        &self.facts[self.unit_of(id).index()]
+    /// What the unit of a declaration concludes of its declarations, and what its
+    /// facts' declaration IDs are moved up by to be the check's: its base, for a
+    /// typelib's, whose IDs are local to it
+    fn facts_of(&self, id: DeclId) -> (&Facts, usize) {
+        let bases = self.bases(id.index(), |bases| bases.decls);
+        match &self.facts[bases.unit.index()] {
+            UnitFacts::Own(facts) => (&**facts, 0),
+            UnitFacts::Lent(library) => (&library.facts, bases.decls),
+        }
     }
 
-    /// What a unit's declarations are concluded to be, to add to
+    /// What a unit with source's declarations are concluded to be, to add to.
+    /// Nothing is concluded of a typelib's.
     pub(crate) fn facts_mut(&mut self, id: DeclId) -> &mut Facts {
         let unit = self.unit_of(id);
-        &mut self.facts[unit.index()]
+        match &mut self.facts[unit.index()] {
+            UnitFacts::Own(facts) => facts,
+            UnitFacts::Lent(_) => unreachable!("a typelib's facts are only read"),
+        }
     }
 
-    /// The underlying head of a transparent alias
+    /// The facts of each unit with source
+    pub(crate) fn own_facts(&self) -> impl Iterator<Item = &Facts> {
+        self.facts.iter().filter_map(|facts| match facts {
+            UnitFacts::Own(facts) => Some(&**facts),
+            UnitFacts::Lent(_) => None,
+        })
+    }
+
+    /// The underlying head of a transparent alias with source. A typelib records
+    /// none: its alias is only its database declaration.
     pub(crate) fn alias(&self, decl: DeclId) -> Option<&Head> {
-        self.facts_of(decl).aliases.get(&decl)
+        let (facts, shift) = self.facts_of(decl);
+        facts.aliases.get(&lowered(decl, shift))
     }
 
     /// The kind of a binder
     pub(crate) fn binder_kind(&self, binder: BinderRef) -> Option<KindOf> {
-        self.facts_of(binder.decl)
-            .binder_kinds
-            .get(&binder)
-            .copied()
+        let (facts, shift) = self.facts_of(binder.decl);
+        facts.binder_kinds.get(&binder.lowered(shift)).copied()
     }
 
     /// The kind of an alias
     pub(crate) fn alias_kind(&self, decl: DeclId) -> Option<KindOf> {
-        self.facts_of(decl).alias_kinds.get(&decl).copied()
+        let (facts, shift) = self.facts_of(decl);
+        facts.alias_kinds.get(&lowered(decl, shift)).copied()
     }
 
     /// The completed signature `sig` of a def or method with source. A typelib's
     /// is only in its database declaration.
     pub(crate) fn sig(&self, decl: DeclId, sig: usize) -> Option<&Sig> {
-        self.sourced(decl);
-        self.facts_of(decl).sigs.get(&(decl, sig))
+        self.surface(decl);
+        self.facts_of(decl).0.sigs.get(&(decl, sig))
     }
 
     /// The type of a field of a class with source, by the span of its name. A
     /// typelib's class's fields are only its database members.
     pub(crate) fn field(&self, class: DeclId, name: Span) -> Option<Slot> {
-        self.sourced(class);
-        self.facts_of(class).fields.get(&(class, name)).copied()
+        self.surface(class);
+        self.facts_of(class).0.fields.get(&(class, name)).copied()
     }
 
-    /// Panics for a typelib's declaration, which has no surface to elaborate
-    fn sourced(&self, decl: DeclId) {
-        if let DeclNode::Foreign(_) = self.decl(decl).node {
-            unreachable!("a typelib's declaration has no surface");
-        }
+    /// The surface of a declaration of the unit being elaborated.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a typelib's declaration, which has none: what another unit may
+    /// ask of a declaration is in its header and the database.
+    pub(crate) fn surface(&self, decl: DeclId) -> &DeclNode {
+        (self.decl(decl).surface()).expect("a typelib's declaration has no surface")
     }
 
     /// The variance of a binder
     pub(crate) fn variance(&self, binder: BinderRef) -> Option<Variance> {
-        self.facts_of(binder.decl).variance.get(&binder).copied()
+        let (facts, shift) = self.facts_of(binder.decl);
+        facts.variance.get(&binder.lowered(shift)).copied()
+    }
+
+    /// The variance of a binder of an enclosing declaration that `decl` uses, or
+    /// `None` for one it doesn't use
+    pub(crate) fn captured(&self, decl: DeclId, binder: BinderRef) -> Option<Variance> {
+        let (facts, shift) = self.facts_of(decl);
+        let key = (lowered(decl, shift), binder.lowered(shift));
+        facts.captured.get(&key).copied()
     }
 
     /// The binders of enclosing declarations a declaration is lifted over
-    pub(crate) fn lifted(&self, decl: DeclId) -> Option<&[BinderRef]> {
-        self.facts_of(decl).lifted.get(&decl).map(Vec::as_slice)
+    pub(crate) fn lifted(&self, decl: DeclId) -> Option<Group<'_>> {
+        let (facts, shift) = self.facts_of(decl);
+        let binders = facts.lifted.get(&lowered(decl, shift))?;
+        Some(Group { binders, shift })
     }
 
     /// The binder group of a declaration signature
-    pub(crate) fn group(&self, key: (DeclId, usize)) -> Option<&[BinderRef]> {
-        self.facts_of(key.0).groups.get(&key).map(Vec::as_slice)
+    pub(crate) fn group(&self, key: (DeclId, usize)) -> Option<Group<'_>> {
+        let (facts, shift) = self.facts_of(key.0);
+        let binders = facts.groups.get(&(lowered(key.0, shift), key.1))?;
+        Some(Group { binders, shift })
     }
 
     /// The database declaration of a def or method signature
     pub(crate) fn sig_decl(&self, key: (DeclId, usize)) -> Option<DeclId> {
-        self.shard(self.unit_of(key.0)).sig_decls.get(&key).copied()
+        let linked = &self.linked[self.unit_of(key.0).index()];
+        linked.sig_decls.get(&key).copied()
     }
 
     /// What a name refers to, given its link
     pub(crate) fn linked(&self, link: Option<LinkId>) -> Option<&Referent> {
         link.map(|link| {
             let bases = self.bases(link.index(), |bases| bases.links);
-            &self.shards[bases.unit.index()].referents[link.index() - bases.links]
+            &self.linked[bases.unit.index()].referents[link.index() - bases.links]
         })
     }
 
@@ -430,7 +559,7 @@ impl<'u> Tables<'u> {
 
     /// The number of signatures of a declaration: its defs or methods, or 1
     pub(crate) fn sig_count(&self, decl: DeclId) -> usize {
-        self.decl(decl).node.sig_count()
+        self.decl(decl).sig_count()
     }
 
     /// The binders written for signature `sig` of a declaration with source.
@@ -441,8 +570,7 @@ impl<'u> Tables<'u> {
     /// from here, since it computes what the database is filled with; it meets
     /// only declarations with source.
     pub(crate) fn binders(&self, decl: DeclId, sig: usize) -> &[Binder] {
-        match &self.decl(decl).node {
-            DeclNode::Foreign(_) => unreachable!("a typelib's declaration has no surface binders"),
+        match self.surface(decl) {
             DeclNode::Class(class) => &class.binders,
             DeclNode::Alias(alias) => &alias.binders,
             DeclNode::Family(family) => &family.binders,
@@ -455,25 +583,13 @@ impl<'u> Tables<'u> {
 
     /// The number of binders written for signature `sig` of a declaration
     pub(crate) fn binder_count(&self, decl: DeclId, sig: usize) -> usize {
-        match &self.decl(decl).node {
-            DeclNode::Foreign(foreign) => foreign.sigs[sig].binders.len(),
-            _ => self.binders(decl, sig).len(),
-        }
+        self.decl(decl).header.sigs[sig].binders.len()
     }
 
     /// What a declaration of any unit writes of a binder: what another unit's
     /// declarations may ask of it
     pub(crate) fn written_binder(&self, binder: BinderRef) -> WrittenBinder {
-        if let DeclNode::Foreign(foreign) = &self.decl(binder.decl).node {
-            return foreign.sigs[binder.sig].binders[binder.slot];
-        }
-        let written = &self.binders(binder.decl, binder.sig)[binder.slot];
-        WrittenBinder {
-            kind: written.kind,
-            name: written.name.text,
-            bound: written.bound.is_some(),
-            default: written.default.is_some(),
-        }
+        self.decl(binder.decl).header.sigs[binder.sig].binders[binder.slot]
     }
 
     /// What a declaration of any unit writes of the binders of signature `sig`
@@ -515,10 +631,10 @@ impl<'u> Tables<'u> {
         if self.designated.get(&decl) == Some(&Designated::Unknown) {
             return true;
         }
-        match &self.decl(decl).node {
-            DeclNode::Alias(Alias {
+        match self.decl(decl).surface() {
+            Some(DeclNode::Alias(Alias {
                 body: Some(body), ..
-            }) if seen.insert(decl) => {
+            })) if seen.insert(decl) => {
                 let mut found = false;
                 self.site(*body)
                     .ty
@@ -531,7 +647,7 @@ impl<'u> Tables<'u> {
 
     /// Signature `sig` of a method declaration
     pub(crate) fn method(&self, decl: DeclId, sig: usize) -> &Method {
-        match &self.decl(decl).node {
+        match self.surface(decl) {
             DeclNode::Methods(methods) => &methods[sig],
             _ => unreachable!("only a method declaration has methods"),
         }
@@ -547,7 +663,7 @@ impl<'u> Tables<'u> {
                 let outer = self.decl(decl).outer;
                 self.decl(decl).kind == DeclKind::Quantifier
                     && outer.is_some_and(|(outer, _)| {
-                        matches!(self.decl(outer).node, DeclNode::Family(_))
+                        matches!(self.decl(outer).surface(), Some(DeclNode::Family(_)))
                     })
             })
         };
@@ -559,7 +675,7 @@ impl<'u> Tables<'u> {
                     self.group(key)
                         .expect("population groups each signature")
                         .iter()
-                        .map(|&binder| {
+                        .map(|binder| {
                             self.binder_kind(binder)
                                 .expect("every binder has a kind")
                                 .kind
@@ -584,14 +700,13 @@ impl<'u> Tables<'u> {
                 let slot = self
                     .group(owner)
                     .expect("a binder's declaration is grouped")
-                    .iter()
-                    .position(|other| other == binder)
+                    .position(binder)
                     .expect("a binder is in its own declaration's group");
                 let rigids = db.rigids(self.sig_decl(owner).expect("every signature is declared"));
                 // A group too large to populate left its declaration without binders
                 rigids.get(slot).copied().unwrap_or_else(|| {
                     db.unknown_of(
-                        self.binder_kind(*binder)
+                        self.binder_kind(binder)
                             .expect("every binder has a kind")
                             .kind,
                     )
@@ -637,7 +752,7 @@ impl<'u> Tables<'u> {
     /// The signature whose database declaration a declaration's own ID holds: its
     /// implementation, or its first signature when it has none
     pub(crate) fn primary_sig(&self, decl: DeclId) -> usize {
-        self.decl(decl).node.primary_sig().unwrap_or(0)
+        self.decl(decl).primary_sig().unwrap_or(0)
     }
 
     /// The export of `unit` named `name`
@@ -655,6 +770,31 @@ impl<'u> Tables<'u> {
             .expect("only a unit with source is read as text")
             .file
             .str(span)
+    }
+}
+
+/// A declaration of a typelib whose declarations a check numbers from `shift`, as
+/// the typelib numbers it
+fn lowered(decl: DeclId, shift: usize) -> DeclId {
+    DeclId::from_index(decl.index() - shift)
+}
+
+impl BinderRef {
+    /// A typelib's binder, as a check that numbers its declarations from `shift`
+    /// numbers it
+    pub(crate) fn raised(self, shift: usize) -> Self {
+        Self {
+            decl: DeclId::from_index(self.decl.index() + shift),
+            ..self
+        }
+    }
+
+    /// The reverse of [`raised`](Self::raised)
+    fn lowered(self, shift: usize) -> Self {
+        Self {
+            decl: lowered(self.decl, shift),
+            ..self
+        }
     }
 }
 
@@ -892,7 +1032,7 @@ pub(crate) enum Designated {
     Intrinsic(Intrinsic),
 }
 
-/// A source declaration
+/// A declaration, of a unit with source or of a typelib
 #[derive(Clone)]
 pub(crate) struct Decl<'u> {
     /// The shard's own unit, which a typelib leaves implicit
@@ -900,7 +1040,12 @@ pub(crate) struct Decl<'u> {
     pub(crate) kind: DeclKind,
     /// The declared name; absent for a closure
     pub(crate) name: Option<Name>,
-    pub(crate) node: DeclNode,
+    /// What the declaration writes that the database doesn't hold and another
+    /// unit's declarations may ask about
+    pub(crate) header: Cow<'u, Header>,
+    /// The declaration's surface, which only its own unit's elaboration reads;
+    /// absent for a typelib's declaration, which is held in the database's form
+    surface: Option<DeclNode>,
     /// The declaration this one is nested in, and which of its signatures, whose
     /// binders it may capture
     pub(crate) outer: Option<(DeclId, usize)>,
@@ -912,9 +1057,6 @@ pub(crate) struct Decl<'u> {
 /// A declaration's surface
 #[derive(Clone)]
 pub(crate) enum DeclNode {
-    /// A declaration of a typelib, which holds it in the database's form, with
-    /// what its signatures write of their binders
-    Foreign(Foreign),
     /// A class or protocol
     Class(Class),
     /// A transparent or opaque alias
@@ -932,26 +1074,99 @@ pub(crate) enum DeclNode {
     Quantifier(Quantifier),
 }
 
-/// What a declaration a typelib holds in the database's form writes of its
-/// signatures, as other units' declarations see them
-#[derive(Clone, Debug)]
-pub(crate) struct Foreign {
-    /// Each signature, in order
-    pub(crate) sigs: Vec<ForeignSig>,
-    /// The signature whose database declaration the declaration's own ID holds
+/// What a declaration writes of its signatures that the database doesn't hold, as
+/// other units' declarations see them. A unit with source derives it from the
+/// declaration's surface, and a typelib records it. It holds no ID but those of
+/// its unit's strings, so it is the same in every check.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Header {
+    /// Each signature, in order: a function's defs or methods, or the one
+    /// signature of any other declaration
+    pub(crate) sigs: Vec<SigHeader>,
+    /// The signature whose database declaration the declaration's own ID holds: a
+    /// def's or method's implementation, if it has one
     pub(crate) primary: Option<usize>,
 }
 
-/// A signature of a declaration a typelib holds
+impl Header {
+    /// The header of a declaration with source, whose surface writes its types at
+    /// `sites`, which are its unit's and not yet linked
+    pub(crate) fn of(node: &DeclNode, sites: &[Site]) -> Self {
+        let site = |site: SiteId| sites[site.index()].ty.span();
+        let written = |binders: &[Binder]| -> Box<[WrittenBinder]> {
+            (binders.iter())
+                .map(|binder| WrittenBinder {
+                    kind: binder.kind,
+                    name: binder.name.text,
+                    bound: binder.bound.is_some(),
+                    default: binder.default.is_some(),
+                })
+                .collect()
+        };
+        let plain = |binders: &[Binder]| SigHeader {
+            binders: written(binders),
+            located: Located::default(),
+        };
+        // Only a def or method is located, as a typelib locates them
+        let function = |binders: &[Binder], signature: &Signature| SigHeader {
+            binders: written(binders),
+            located: Located {
+                binders: (binders.iter())
+                    .map(|binder| LocatedBinder {
+                        name: binder.name.span,
+                        bound: binder.bound.map(site),
+                    })
+                    .collect(),
+                params: (signature.params.iter())
+                    .map(|param| LocatedParam {
+                        kind: match param.kind {
+                            ParamKind::Pos => ParamKind::Pos,
+                            ParamKind::Key { key } => ParamKind::Key { key },
+                            ParamKind::ConstKey { .. } => ParamKind::ConstKey { key: None },
+                            ParamKind::Rest { kind, .. } => ParamKind::Rest {
+                                kind,
+                                pattern: false,
+                            },
+                        },
+                        name: param.name,
+                        annot: param.annot.map(site),
+                    })
+                    .collect(),
+                input: signature.input.map(site),
+                output: signature.output.map(site),
+                ret: signature.ret.map(site),
+            },
+        };
+        let sigs = match node {
+            DeclNode::Class(class) => vec![plain(&class.binders)],
+            DeclNode::Alias(alias) => vec![plain(&alias.binders)],
+            DeclNode::Family(family) => vec![plain(&family.binders)],
+            DeclNode::Quantifier(quantifier) => vec![plain(&quantifier.binders)],
+            DeclNode::Closure(_) => vec![plain(&[])],
+            DeclNode::Defs(defs) => (defs.iter())
+                .map(|def| function(&def.binders, &def.sig))
+                .collect(),
+            DeclNode::Methods(methods) => (methods.iter())
+                .map(|method| function(&method.binders, &method.sig))
+                .collect(),
+        };
+        Self {
+            sigs,
+            primary: node.primary(),
+        }
+    }
+}
+
+/// A signature of a declaration, as its [`Header`] holds it
 #[derive(Clone, Debug)]
-pub(crate) struct ForeignSig {
+pub(crate) struct SigHeader {
     /// The binders it writes, in order
     pub(crate) binders: Box<[WrittenBinder]>,
     /// Where it writes what diagnostics point at
     pub(crate) located: Located,
 }
 
-/// Where a typelib's function signature writes what diagnostics about another
+/// Where a def's or method's signature writes what diagnostics about another
 /// unit's declarations point at, and how its parameters are named: what a typelib
 /// keeps of its surface beside the database's record
 #[derive(Clone, Debug, Default)]
@@ -965,15 +1180,15 @@ pub(crate) struct Located {
     pub(crate) ret: Option<Span>,
 }
 
-/// Where a typelib's binder is named and bounded
+/// Where a binder is named and bounded
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LocatedBinder {
     pub(crate) name: Span,
     pub(crate) bound: Option<Span>,
 }
 
-/// A typelib's parameter: how it is passed and named, and where it is annotated.
-/// One passed by a constant key keeps no key.
+/// A parameter: how it is passed and named, and where it is annotated. One passed
+/// by a constant key keeps no key.
 #[derive(Clone, Debug)]
 pub(crate) struct LocatedParam {
     pub(crate) kind: ParamKind,
@@ -999,29 +1214,82 @@ impl Decl<'_> {
     }
 }
 
-impl DeclNode {
+impl<'u> Decl<'u> {
+    /// A declaration of a unit with source, not yet linked
+    pub(crate) fn sourced(
+        kind: DeclKind,
+        name: Option<Name>,
+        surface: DeclNode,
+        outer: Option<(DeclId, usize)>,
+        ast: Option<DeclAst<'u>>,
+    ) -> Self {
+        Self {
+            unit: local(),
+            kind,
+            name,
+            // Filled once the surface is whole
+            header: Cow::Owned(Header::default()),
+            surface: Some(surface),
+            outer,
+            ast,
+        }
+    }
+
+    /// A typelib's declaration, not yet linked, whose header the typelib lends
+    pub(crate) fn lent(
+        kind: DeclKind,
+        name: Name,
+        header: &'u Header,
+        class: Option<DeclId>,
+    ) -> Self {
+        Self {
+            unit: local(),
+            kind,
+            name: Some(name),
+            header: Cow::Borrowed(header),
+            surface: None,
+            outer: class.map(|class| (class, 0)),
+            ast: None,
+        }
+    }
+
+    /// The declaration's surface, or `None` for a typelib's. Only the
+    /// elaboration of the declaration's own unit reads it: what another unit's
+    /// declarations ask is in its header and the database.
+    pub(crate) fn surface(&self) -> Option<&DeclNode> {
+        self.surface.as_ref()
+    }
+
+    /// The surface collection is filling
+    pub(crate) fn surface_mut(&mut self) -> &mut DeclNode {
+        (self.surface.as_mut()).expect("only a declaration with source is collected")
+    }
+
+    /// Whether the declaration is of a unit with source
+    pub(crate) fn is_sourced(&self) -> bool {
+        self.surface.is_some()
+    }
+
     /// The number of signatures: its defs or methods, or 1
     pub(crate) fn sig_count(&self) -> usize {
-        match self {
-            DeclNode::Foreign(foreign) => foreign.sigs.len(),
-            DeclNode::Defs(defs) => defs.len(),
-            DeclNode::Methods(methods) => methods.len(),
-            DeclNode::Class(_)
-            | DeclNode::Alias(_)
-            | DeclNode::Family(_)
-            | DeclNode::Closure(_)
-            | DeclNode::Quantifier(_) => 1,
-        }
+        self.header.sigs.len()
     }
 
     /// The signature whose database declaration the declaration's own ID holds: a
     /// def's or method's implementation, if it has one
     pub(crate) fn primary_sig(&self) -> Option<usize> {
+        self.header.primary
+    }
+}
+
+impl DeclNode {
+    /// A def's or method's implementation, if it has one, which its header
+    /// records as its primary signature
+    fn primary(&self) -> Option<usize> {
         match self {
             DeclNode::Defs(defs) => defs.iter().position(|def| !def.type_only),
             // A protocol member is type-only, but not an overload signature
             DeclNode::Methods(methods) => methods.iter().position(|method| !method.overload),
-            DeclNode::Foreign(foreign) => foreign.primary,
             DeclNode::Class(_)
             | DeclNode::Alias(_)
             | DeclNode::Family(_)
@@ -1033,7 +1301,7 @@ impl DeclNode {
     /// A def's or method's implementation, if it has one and `@def` overloads,
     /// which are then its type rather than the implementation's signature
     pub(crate) fn overloaded_impl(&self) -> Option<usize> {
-        let primary = self.primary_sig()?;
+        let primary = self.primary()?;
         let overloaded = match self {
             DeclNode::Defs(defs) => defs.iter().any(|def| def.type_only),
             DeclNode::Methods(methods) => methods.iter().any(|method| method.overload),
@@ -1048,8 +1316,7 @@ impl DeclNode {
             DeclNode::Defs(defs) => &defs[sig].sig,
             DeclNode::Methods(methods) => &methods[sig].sig,
             DeclNode::Closure(closure) => &closure.sig,
-            DeclNode::Foreign(_)
-            | DeclNode::Class(_)
+            DeclNode::Class(_)
             | DeclNode::Alias(_)
             | DeclNode::Family(_)
             | DeclNode::Quantifier(_) => {
@@ -2396,10 +2663,10 @@ pub(crate) fn under_alternative(
     diags: &mut [UnitDiag],
     mark: usize,
 ) {
-    let DeclNode::Quantifier(Quantifier {
+    let Some(DeclNode::Quantifier(Quantifier {
         shared: Some((bar, count)),
         ..
-    }) = &tables.decl(quantifier).node
+    })) = tables.decl(quantifier).surface()
     else {
         return;
     };

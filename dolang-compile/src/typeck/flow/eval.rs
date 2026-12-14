@@ -261,7 +261,7 @@ impl Flow<'_, '_> {
         if let Some(value) = self.settled_method(func, decl) {
             return value;
         }
-        let lifted = self.tables.lifted(decl).map_or(0, <[_]>::len);
+        let lifted = self.tables.lifted(decl).map_or(0, |lifted| lifted.len());
         if lifted == 0 {
             return function_value(self.db, self.tables, decl);
         }
@@ -420,7 +420,7 @@ impl Flow<'_, '_> {
             match *target {
                 Target::Import { module, item } => {
                     name = self.tables.str(unit, item);
-                    unit = self.tables.shard(unit).providers[module.index()]?;
+                    unit = self.tables.provider(unit, module)?;
                 }
                 _ => return Some(target),
             }

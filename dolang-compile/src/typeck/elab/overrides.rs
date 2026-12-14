@@ -21,7 +21,7 @@ use rustc_hash::FxHashMap;
 use super::{
     Decl, DeclNode, Designated, Diag, IncoherentClasses, Nonconforming, Scoped, Tables,
     TrivialProtocol, Uncallable, UnitDiag, Unresolved, sig,
-    surface::{Class, Member, MemberScope, Name, ParamKind, SiteId},
+    surface::{Class, Member, MemberScope, Name, ParamKind},
 };
 use crate::{
     RestKind,
@@ -51,7 +51,7 @@ pub(crate) fn overrides(
     let mut unresolved = Vec::new();
     for id in tables.unit_decl_ids(unit) {
         let decl = tables.decl(id);
-        let DeclNode::Class(class) = &decl.node else {
+        let Some(DeclNode::Class(class)) = decl.surface() else {
             continue;
         };
         let mut check = Check {
@@ -811,7 +811,7 @@ impl Check<'_, '_> {
                         .filter(|_| declared)
                         .and_then(|(method, name)| {
                             let (decl, sig) = self.local(method, overload)?;
-                            let span = self.binder_span(decl, method, sig, name)?;
+                            let span = self.binder_span(decl, sig, name)?;
                             Some(UnitSpan {
                                 unit: decl.unit,
                                 span,
@@ -909,18 +909,11 @@ impl Check<'_, '_> {
     fn local(&self, method: DeclId, overload: Option<usize>) -> Option<(&Decl<'_>, usize)> {
         let decl = self.tables.try_decl(method)?;
         // Its overloads' signatures, in the order the database holds them
-        let overloads: Vec<usize> = match &decl.node {
-            DeclNode::Methods(methods) => (methods.iter().enumerate())
-                .filter(|(_, method)| method.overload)
-                .map(|(sig, _)| sig)
-                .collect(),
-            DeclNode::Foreign(foreign) => (0..foreign.sigs.len())
-                .filter(|&sig| Some(sig) != foreign.primary)
-                .collect(),
-            node => return Some((decl, node.primary_sig()?)),
-        };
+        let overloads: Vec<usize> = (0..decl.sig_count())
+            .filter(|&sig| Some(sig) != decl.primary_sig())
+            .collect();
         let sig = match (overload, overloads.len()) {
-            (_, 0) => decl.node.primary_sig()?,
+            (_, 0) => decl.primary_sig()?,
             (Some(overload), _) => *overloads.get(overload)?,
             (None, 1) => overloads[0],
             (None, _) => return None,
@@ -988,63 +981,29 @@ impl Check<'_, '_> {
 
     /// The parameters of `decl`'s signature `sig`, a def's or method's of any unit
     fn params<'d>(&self, decl: &'d Decl<'_>, sig: usize) -> Vec<ParamView<'d>> {
-        match &decl.node {
-            DeclNode::Foreign(foreign) => (foreign.sigs[sig].located.params.iter())
-                .map(|param| ParamView {
-                    kind: &param.kind,
-                    name: param.name,
-                    annot: param.annot,
-                })
-                .collect(),
-            node => (node.signature(sig).params.iter())
-                .map(|param| ParamView {
-                    kind: &param.kind,
-                    name: param.name,
-                    annot: param.annot.map(|annot| self.written(annot)),
-                })
-                .collect(),
-        }
+        (decl.header.sigs[sig].located.params.iter())
+            .map(|param| ParamView {
+                kind: &param.kind,
+                name: param.name,
+                annot: param.annot,
+            })
+            .collect()
     }
 
     /// Where `decl`'s signature `sig`, a def's or method's of any unit, annotates
     /// its input, output and return
     fn annotations(&self, decl: &Decl<'_>, sig: usize) -> [Option<Span>; 3] {
-        match &decl.node {
-            DeclNode::Foreign(foreign) => {
-                let located = &foreign.sigs[sig].located;
-                [located.input, located.output, located.ret]
-            }
-            node => {
-                let signature = node.signature(sig);
-                [signature.input, signature.output, signature.ret]
-                    .map(|site| site.map(|site| self.written(site)))
-            }
-        }
+        let located = &decl.header.sigs[sig].located;
+        [located.input, located.output, located.ret]
     }
 
     /// Where `method`'s binder `name` of signature `sig` is bounded, or else named
-    fn binder_span(&self, decl: &Decl<'_>, method: DeclId, sig: usize, name: &str) -> Option<Span> {
-        let (bound, named) = match &decl.node {
-            DeclNode::Foreign(foreign) => {
-                let foreign = &foreign.sigs[sig];
-                let slot = (foreign.binders.iter())
-                    .position(|binder| self.tables.str(decl.unit, binder.name) == name)?;
-                let located = foreign.located.binders.get(slot)?;
-                (located.bound, located.name)
-            }
-            _ => {
-                let binder = (self.tables.binders(method, sig).iter())
-                    .find(|binder| self.tables.name(decl.unit, binder.name) == name)?;
-                let bound = binder.bound.map(|bound| self.written(bound));
-                (bound, binder.name.span)
-            }
-        };
-        Some(bound.unwrap_or(named))
-    }
-
-    /// Where a type is written at a site
-    fn written(&self, site: SiteId) -> Span {
-        self.tables.site(site).ty.span()
+    fn binder_span(&self, decl: &Decl<'_>, sig: usize, name: &str) -> Option<Span> {
+        let header = &decl.header.sigs[sig];
+        let slot = (header.binders.iter())
+            .position(|binder| self.tables.str(decl.unit, binder.name) == name)?;
+        let located = header.located.binders.get(slot)?;
+        Some(located.bound.unwrap_or(located.name))
     }
 
     /// How a note names a parameter list's item at `index`, by the first of
@@ -1070,7 +1029,7 @@ impl Check<'_, '_> {
         }
         let declared = methods.into_iter().find_map(|method| {
             let decl = self.tables.try_decl(method.decl)?;
-            let sig = decl.node.primary_sig()?;
+            let sig = decl.primary_sig()?;
             let name = self.param(decl, sig, schema, index)?.name?;
             let role = method
                 .role

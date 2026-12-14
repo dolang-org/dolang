@@ -1,5 +1,4 @@
-/// Converts doc Markdown, written for the mkdocs site, for hover: both the
-/// static doc index and docs read from source go through this.
+/// Converts doc Markdown, written for the mkdocs site, for hover.
 pub(crate) fn for_hover(markdown: &str) -> String {
     remove_playground_markup(&remove_manual_anchors(markdown))
 }

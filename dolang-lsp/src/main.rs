@@ -6,7 +6,8 @@ use backtrace::Backtrace;
 use tower_lsp_server::Server;
 
 mod backend;
-mod doc_index;
+mod doc_markdown;
+mod interface;
 mod lookup;
 mod module_path;
 mod settings;

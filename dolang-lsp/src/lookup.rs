@@ -1,29 +1,60 @@
 //! Declarations in the modules a check saw, found by module and name.
 //!
-//! A check keeps the units of the modules it read from source, and of those it
-//! took as typelibs written of their units, so what's found is what the
-//! check's analysis was computed against.  An installed export, which the
-//! check read as its typelib, has its unit parsed from the source in its
-//! bundle, for lookups alone.  A module it read from a bundled typelib, or
-//! from a module's last good typelib, has no source here, and is left to the
-//! static doc index.
+//! A check keeps the units of the modules it read from source, and the sources
+//! of the interfaces it read that have one, so what's found is what the
+//! check's analysis was computed against.  A member's typelib has the unit it
+//! was written of.  An installed export has the source in its bundle, parsed
+//! when a lookup first reaches it, for lookups alone, and so has a bundled
+//! module, whose source the server embeds.  A module read from its last good
+//! typelib has no source here.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+};
 
 use dolang_compile::{Kind, NodeId, Unit};
 use tower_lsp_server::ls_types::Uri;
 
-/// A module a check read from source, or took as a typelib written of `unit`
-/// or as an installed export's typelib, or a script it read from source
+use crate::{interface::Parsed, settings, typelib_index};
+
+/// A module a check read from source or as an interface with a source, or a
+/// script it read from source
 #[derive(Clone)]
 pub(crate) struct Module {
-    /// `None` for an installed export, whose source is in its bundle
+    /// `None` for a bundled module, whose source is the server's own, and for
+    /// an installed export, whose source is in its bundle
     pub(crate) uri: Option<Uri>,
-    pub(crate) unit: Arc<Unit<'static>>,
+    /// Its source, parsed when a lookup first reaches it
+    pub(crate) source: Arc<Parsed>,
+}
+
+impl Module {
+    /// Its unit.  A member's is parsed by the check that keeps it, with its
+    /// workspace's prelude; an interface's is parsed here, with the shell's.
+    pub(crate) fn unit(&self) -> &Arc<Unit<'static>> {
+        self.source.unit(|| settings::default_prelude().into())
+    }
 }
 
 /// The modules a check has the units of, by name
 pub(crate) type Modules = HashMap<String, Module>;
+
+/// The bundled modules, each with its embedded source, parsed when a lookup
+/// first reaches it.  A bundled module's interface shares its source here.
+pub(crate) fn bundled() -> &'static Modules {
+    static BUNDLED: OnceLock<Modules> = OnceLock::new();
+    BUNDLED.get_or_init(|| {
+        typelib_index::sources()
+            .map(|(name, text)| {
+                let path = PathBuf::from(format!("<bundled>/{}.dol", name.replace('.', "/")));
+                let source = Arc::new(Parsed::new(path, Some(name.to_owned()), text));
+                (name.to_owned(), Module { uri: None, source })
+            })
+            .collect()
+    })
+}
 
 /// Where a lookup among a check's modules ended
 pub(crate) type Target<'m> = dolang_ide::Target<'m, &'m Module>;
@@ -39,7 +70,7 @@ pub(crate) fn resolver<'m>(
             Some(name) => modules.get(name)?,
             None => own?,
         };
-        Some((&*module.unit, module))
+        Some((&**module.unit(), module))
     }
 }
 

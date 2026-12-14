@@ -80,14 +80,6 @@ workspace = true
 workspace = true
 
 
-[build-dependencies.serde]
-workspace = true
-features = ["derive"]
-
-
-[build-dependencies.serde_json]
-workspace = true
-
 [build-dependencies.dolang-compile]
 workspace = true
 

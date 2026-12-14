@@ -261,8 +261,7 @@ def doc_inputs spec
 # Runs `dolang -m doc` once per module, in parallel, writing each result as
 # `<module name>.json` in the spec's `doc-json` directory, and returns that
 # directory. The extraction reruns only when an input changes, so the docs
-# site, the playground and dolang-lsp's build-time doc index (see
-# dolang-lsp/build.rs) share one copy.
+# site and the playground share one copy.
 pub def extract_doc_json spec
   let out_dir = (spec.target_dir / "doc-json").absolute()
   dodo.make inputs: $doc_inputs(spec) outputs: [out_dir] do |_ctx|
@@ -308,6 +307,8 @@ pub def extract_playground_docs spec out_dir
 
 # Regenerates every bundled library's typelib for the LSP build in the spec's
 # `typelibs` directory, when an input changes, and returns that directory.
+# Each module's source is copied beside its typelib as `<module name>.dol`,
+# for the LSP to locate the module's declarations in.
 # Keep private modules too: public declarations may refer to them.
 pub def extract_typelibs spec
   let jobs = [...collect_doc_jobs()]
@@ -328,6 +329,9 @@ pub def extract_typelibs spec
       for dir = doc_paths()
         --path $dir
       ...paths
+    for job = jobs
+      let :name :path = job
+      (out_dir / "$name.dol").write $path.read()
   out_dir
 
 # Extracts the JSON cache, regenerates the docs/api page tree from it and

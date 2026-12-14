@@ -11,7 +11,9 @@ use std::fmt;
 
 use rustc_hash::FxHashSet;
 
-use super::{Ambient, BinderRef, Diag, MissingExport, Referent, Tables, Target, UnitDiag, sig};
+use super::{
+    Ambient, BinderRef, Diag, MissingExport, Referent, Tables, Target, UnitDiag, UnitFacts, sig,
+};
 use crate::{
     diag::{INVALID_SPAN, Severity, Span},
     typeck::{
@@ -29,9 +31,10 @@ use crate::{
 pub(crate) fn install(db: &mut Database, tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
     for index in 0..tables.shards.len() {
         let unit = UnitId::from_index(index);
-        let Some(declared) = tables.facts[index].declared.clone() else {
+        let UnitFacts::Lent(library) = tables.facts[index] else {
             continue;
         };
+        let declared = &library.declared;
         let base = tables.base(unit).decls;
         let (ids, stale) = declared.table.intern(db, &Resolver { tables, base });
         let ty = |node: u32| ids[node as usize];
@@ -191,9 +194,8 @@ pub(crate) fn install(db: &mut Database, tables: &mut Tables<'_>, diags: &mut Ve
             diags.push((unit, diag));
         }
 
-        let facts = &mut tables.facts[index];
-        facts.given = given;
-        facts.discriminants = discriminants;
+        tables.given[index] = given;
+        tables.discriminants[index] = discriminants;
     }
 }
 
@@ -238,7 +240,7 @@ impl Resolve for Resolver<'_, '_> {
         let kind = |binder: BinderRef| tables.binder_kind(binder).map_or(Kind::Type, |of| of.kind);
         // A typelib's own declaration's group was recorded as it was read
         if let Some(group) = tables.group((decl, 0)) {
-            return (!group.is_empty()).then(|| group.iter().copied().map(kind).collect());
+            return (!group.is_empty()).then(|| group.iter().map(kind).collect());
         }
         let written =
             (0..tables.binder_count(decl, 0)).map(|slot| BinderRef { decl, sig: 0, slot });
