@@ -105,6 +105,11 @@ impl Key {
 }
 
 impl Workspaces {
+    /// The source of the installed export at `uri`.
+    pub(crate) fn source(&self, uri: &Uri) -> Option<Arc<Parsed>> {
+        self.site.source(uri)
+    }
+
     /// Workspaces that see the exports of the programs installed in the site
     /// directory `site`, if given, from files outside a project.
     pub(crate) fn new(site: Option<PathBuf>) -> Self {
@@ -1237,7 +1242,8 @@ impl Bundled {
                 let source = lookup::bundled()
                     .get(name)
                     .expect("its source is bundled too");
-                Some(Arc::new(interface.with_source(source.source.clone(), None)))
+                let source = source.clone();
+                Some(Arc::new(interface.with_source(source.source, source.uri)))
             })
             .clone()
     }

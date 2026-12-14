@@ -21,16 +21,18 @@ use std::{
     ffi::OsString,
     fs::{self, File},
     io::Read,
-    path::{Path, PathBuf},
+    path::{MAIN_SEPARATOR, Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
 };
 
 use async_zip::base::read::mem::ZipFileReader;
 use futures::executor::block_on;
 use serde_json::Value;
+use tower_lsp_server::ls_types::Uri;
 
 use crate::{
     interface::{self, Interface, Parsed},
+    lookup::SOURCE_SCHEME,
     module_path::Stamp,
     settings,
     workspace::Bundled,
@@ -94,6 +96,16 @@ impl Site {
     /// An installed export.
     pub(crate) fn get(&self, name: &str) -> Option<Arc<Interface>> {
         self.state().exports.get(name).cloned()
+    }
+
+    /// The source of the export at `uri`, as the exports locate theirs.
+    pub(crate) fn source(&self, uri: &Uri) -> Option<Arc<Parsed>> {
+        let state = self.state();
+        let mut exports = state.exports.values();
+        exports
+            .find(|export| export.uri() == Some(uri))?
+            .source()
+            .cloned()
     }
 
     /// Brings the exports up to the bundles in the site directory, reading
@@ -192,7 +204,11 @@ impl Site {
                     .flatten()
                     .and_then(|bytes| String::from_utf8(bytes).ok());
                 let interface = match text {
-                    Some(text) => interface.with_source(source(text), None),
+                    Some(text) => {
+                        let source = source(text);
+                        let uri = source_uri(path, &source);
+                        interface.with_source(source, uri)
+                    }
                     None => interface,
                 };
                 typed.push((name.clone(), Arc::new(interface)));
@@ -287,11 +303,20 @@ impl Site {
                     })
                     .ok()?;
                 let written = Interface::written(typelib, depends?);
-                let export = written.with_source(source.clone(), None);
+                let export = written.with_source(source.clone(), source_uri(bundle, source));
                 Some((name(source), Arc::new(export)))
             })
             .collect()
     }
+}
+
+/// The URI of `source`, a member of `bundle`.  The site has one bundle of each
+/// file name, so the name stands for it.
+fn source_uri(bundle: &Path, source: &Parsed) -> Option<Uri> {
+    let file = bundle.file_name()?.to_str()?;
+    let member = source.path().strip_prefix(bundle).ok()?.to_str()?;
+    let member = member.replace(MAIN_SEPARATOR, "/");
+    format!("{SOURCE_SCHEME}:/pkg/{file}/{member}").parse().ok()
 }
 
 /// The bundles in `dir`, by file name, with their paths and stamps.
@@ -560,6 +585,10 @@ pub(crate) mod tests {
         assert!(export.depends().contains(&"std".to_owned()));
         // Lookups read the source beside it
         assert_eq!(export.source().unwrap().text(), Some("pub def\n"));
+        // And it is found by where the export says it is
+        let uri = export.uri().unwrap();
+        assert_eq!(uri.as_str(), "dolang-source:/pkg/host.dolz/lib/host.dol");
+        assert_eq!(site.source(uri).unwrap().text(), Some("pub def\n"));
     }
 
     #[test]

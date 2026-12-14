@@ -33,9 +33,10 @@ use dolang_compile::{
 use dolang_ide::{Declaration, Highlight, Reference, Shape};
 
 use crate::{
-    doc_markdown, interface,
+    doc_markdown,
+    interface::{self, Parsed},
     lookup::{self, Module, Modules, Name, Target},
-    settings::{CONFIG_FILE_NAME, Import, PROJECT_FILE_NAME},
+    settings::{self, CONFIG_FILE_NAME, Import, PROJECT_FILE_NAME},
     signature, site,
     workspace::{Check, Key, Member, Round, Typelibs, Workspace, Workspaces},
 };
@@ -189,6 +190,18 @@ fn symbol_kind(kind: &Kind<'_>, unit: &Unit<'_>) -> Option<SymbolKind> {
 /// prelude names by module: the item in the bundled module's source, or its
 /// overload `chosen`.  A module that isn't bundled has none.
 fn bundled_hover(module: &str, item: &str, chosen: Option<u32>) -> Vec<Described> {
+    let Some(target) = bundled_target(module, item) else {
+        return Vec::new();
+    };
+    (dolang_ide::describe(&target, chosen, None).into_iter())
+        .flat_map(Described::of)
+        .collect()
+}
+
+/// The declaration in a bundled module's source of `item`, as an import or
+/// the prelude names it: an item, a class's member, or with no name the
+/// module itself.  A module that isn't bundled has none.
+fn bundled_target(module: &str, item: &str) -> Option<Target<'static>> {
     let modules = lookup::bundled();
     let target = match item.split_once('.') {
         // The module itself, documented by the comment opening its source
@@ -208,12 +221,7 @@ fn bundled_hover(module: &str, item: &str, chosen: Option<u32>) -> Vec<Described
         }
     };
     // One that isn't in a bundled source would only be described as bundled
-    let Some(target @ Target::Source { .. }) = target else {
-        return Vec::new();
-    };
-    (dolang_ide::describe(&target, chosen, None).into_iter())
-        .flat_map(Described::of)
-        .collect()
+    target.filter(|target| matches!(target, Target::Source { .. }))
 }
 
 /// One declaration's docs, as hover shows them
@@ -379,8 +387,8 @@ struct Decl {
 /// A newer projection replaces the whole document, so handlers hold an `Arc`
 /// of one rather than a lock.
 struct Document {
-    /// The revision it projects
-    member: Arc<Member>,
+    /// The revision it projects, or none for a source that is no file
+    member: Option<Arc<Member>>,
     /// The revision's unit, which holds the document's source
     unit: Arc<Unit<'static>>,
     /// The unit's compile diagnostics
@@ -424,6 +432,11 @@ pub(crate) struct Checked {
 
 impl Document {
     /// The token under `pos` naming a declaration, and the declaration
+    /// Whether it projects the revision `member`
+    fn projects(&self, member: &Arc<Member>) -> bool {
+        (self.member.as_ref()).is_some_and(|own| Arc::ptr_eq(own, member))
+    }
+
     fn reference_at(&self, pos: &Position) -> Option<(Range, NodeId, &Decl)> {
         let end = self.refs.partition_point(|(range, _)| &range.start <= pos);
         let (range, id) = self.refs.get(end.checked_sub(1)?)?;
@@ -511,14 +524,20 @@ fn chosen_node<'m>(
     Some((module, id))
 }
 
-/// Where a declaration found in a module's source is, as `encoding` counts
+/// Where a declaration found in a module's source is, as `encoding` counts.
+/// One in a source that is no file is located only if the client shows such
+/// `sources`.
 fn location(
     target: &Target<'_>,
     chosen: Option<u32>,
     encoding: PositionEncodingKind,
+    sources: bool,
 ) -> Option<Location> {
     let (module, id) = chosen_node(target, chosen)?;
     let uri = module.uri.clone()?;
+    if lookup::is_source(&uri) && !sources {
+        return None;
+    }
     let unit = module.unit();
     let span = unit.node(id)?.definition()?;
     let index = DocumentIndex::new(unit.source(), encoding);
@@ -539,6 +558,9 @@ struct Config {
 /// The documents the client has open, and the workspaces they keep alive.
 struct Documents {
     handles: HashMap<Uri, Handle>,
+    /// The sources that are no files the client has open, each projected
+    /// without a check
+    sources: HashMap<Uri, Arc<Document>>,
     workspaces: Workspaces,
 }
 
@@ -564,7 +586,7 @@ impl Documents {
     /// whether it is that.
     fn project(&mut self, uri: &Uri, document: &Arc<Document>) -> bool {
         match self.handles.get_mut(uri) {
-            Some(handle) if Arc::ptr_eq(&handle.member, &document.member) => {
+            Some(handle) if document.projects(&handle.member) => {
                 handle.projected = Some(document.clone());
                 true
             }
@@ -577,8 +599,7 @@ impl Documents {
     fn checked(&self, uri: &Uri, member: &Arc<Member>) -> Option<Arc<Document>> {
         let handle = self.handles.get(uri)?;
         let document = handle.projected.as_ref()?;
-        (Arc::ptr_eq(&handle.member, member) && Arc::ptr_eq(&document.member, member))
-            .then(|| document.clone())
+        (Arc::ptr_eq(&handle.member, member) && document.projects(member)).then(|| document.clone())
     }
 }
 
@@ -591,6 +612,9 @@ pub(crate) struct Backend {
     /// Whether the client asks for inlay hints again when the server says
     /// they've changed, which a finished check does
     refresh_hints: Arc<AtomicBool>,
+    /// Whether the client shows sources that are no files, asking the server
+    /// for their text
+    source_documents: AtomicBool,
     /// The site directory whose installed programs' exports files outside a
     /// project see
     site: Option<PathBuf>,
@@ -782,7 +806,7 @@ impl Worker {
         }
         let projected = panic::catch_unwind(AssertUnwindSafe(|| {
             let unit = workspace.unit(&member);
-            project(&uri, member.clone(), unit, &encoding)
+            project(&uri, Some(member.clone()), unit, &encoding)
         }));
         // The panic hook has logged the panic itself
         let Ok(mut document) = projected else {
@@ -1233,7 +1257,7 @@ async fn publish(
                 done,
             } => {
                 let document = Arc::<Document>::from(document);
-                let version = document.member.version();
+                let version = document.member.as_ref().and_then(|member| member.version());
                 if lock().project(&uri, &document) {
                     client.publish_diagnostics(uri, diagnostics, version).await;
                 }
@@ -1707,6 +1731,7 @@ impl Backend {
     ) -> Self {
         let documents = Arc::new(Mutex::new(Documents {
             handles: HashMap::new(),
+            sources: HashMap::new(),
             workspaces: Workspaces::new(site.clone()),
         }));
         let (worker, requests) = mpsc::channel();
@@ -1739,6 +1764,7 @@ impl Backend {
             config: Default::default(),
             position_encoding: RwLock::new(PositionEncodingKind::UTF16),
             refresh_hints,
+            source_documents: AtomicBool::new(false),
             site,
         }
     }
@@ -1762,10 +1788,13 @@ impl Backend {
             }
         }
         let (_, id, _) = reference?;
-        Name::of(&document.unit, document.member.module()?, id)
+        Name::of(&document.unit, document.member.as_ref()?.module()?, id)
     }
 
     async fn document(&self, uri: &Uri) -> Option<Arc<Document>> {
+        if let Some(source) = self.documents().sources.get(uri) {
+            return Some(source.clone());
+        }
         let revision = self.documents().handles.get(uri)?.revision.clone();
         if let Ok(document) = revision.await {
             return Some(document);
@@ -1790,6 +1819,27 @@ impl Backend {
             "root": workspace.root(),
             "modulePath": workspace.module_dirs(),
         }))
+    }
+
+    /// The source at a URI of the server's own scheme: a bundled module's,
+    /// or an installed export's.
+    fn source(&self, uri: &Uri) -> Option<Arc<Parsed>> {
+        let mut bundled = lookup::bundled().values();
+        match bundled.find(|module| module.uri.as_ref() == Some(uri)) {
+            Some(module) => Some(module.source.clone()),
+            None => self.documents().workspaces.source(uri),
+        }
+    }
+
+    /// Answers `dolang/source`: the text of a source that is no file, for a
+    /// client to show.
+    async fn source_text(&self, params: TextDocumentIdentifier) -> Result<serde_json::Value> {
+        let source = self.source(&params.uri);
+        let text = source.as_ref().and_then(|source| source.text());
+        match text {
+            Some(text) => Ok(serde_json::json!({ "text": text })),
+            None => Err(jsonrpc::Error::invalid_params("no such source")),
+        }
     }
 
     fn documents(&self) -> MutexGuard<'_, Documents> {
@@ -1859,7 +1909,7 @@ impl Backend {
 /// Projects a compiled document into what requests answer from.
 fn project(
     uri: &Uri,
-    member: Arc<Member>,
+    member: Option<Arc<Member>>,
     unit: Arc<Unit<'static>>,
     encoding: &PositionEncodingKind,
 ) -> Document {
@@ -2004,6 +2054,11 @@ impl LanguageServer for Backend {
                 .and_then(|hints| hints.refresh_support)
                 .unwrap_or(false);
             self.refresh_hints.store(refresh, Ordering::Relaxed);
+            let sources = (params.initialization_options.as_ref())
+                .and_then(|options| options.get("sourceDocuments"))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            self.source_documents.store(sources, Ordering::Relaxed);
         }
         *self
             .position_encoding
@@ -2041,7 +2096,7 @@ impl LanguageServer for Backend {
                         SemanticTokensRegistrationOptions {
                             text_document_registration_options: TextDocumentRegistrationOptions {
                                 document_selector: Some(
-                                    ["file", "untitled"]
+                                    ["file", "untitled", lookup::SOURCE_SCHEME]
                                         .map(|scheme| DocumentFilter {
                                             language: Some("dolang".to_string()),
                                             scheme: Some(scheme.to_string()),
@@ -2119,6 +2174,19 @@ impl LanguageServer for Backend {
         let TextDocumentItem {
             uri, text, version, ..
         } = params.text_document;
+        // A source that is no file is read as it is: it's in no workspace, so
+        // nothing checks it, and it has no diagnostics to show
+        if lookup::is_source(&uri) {
+            let Some(source) = self.source(&uri) else {
+                return;
+            };
+            let unit = source.unit(|| settings::default_prelude().into()).clone();
+            let mut document = project(&uri, None, unit, &self.position_encoding());
+            document.diagnostics.clear();
+            document.patches.clear();
+            self.documents().sources.insert(uri, Arc::new(document));
+            return;
+        }
         // Whatever the client opens is a document, whether or not its name
         // says so
         let Some(key) = document_key(&uri) else {
@@ -2243,7 +2311,10 @@ impl LanguageServer for Backend {
     }
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
-        let handle = self.documents().handles.remove(&params.text_document.uri);
+        let mut documents = self.documents();
+        documents.sources.remove(&params.text_document.uri);
+        let handle = documents.handles.remove(&params.text_document.uri);
+        drop(documents);
         if let Some(handle) = handle {
             handle.workspace.close(&handle.key);
             self.send(Request::Due(handle.workspace));
@@ -2277,6 +2348,7 @@ impl LanguageServer for Backend {
         let Documents {
             handles,
             workspaces,
+            ..
         } = &mut *documents;
         // A check looks at the files its workspace loaded or looked for
         for workspace in workspaces.live() {
@@ -2319,6 +2391,7 @@ impl LanguageServer for Backend {
         };
         let pos = &params.text_document_position_params.position;
         let encoding = self.position_encoding();
+        let sources = self.source_documents.load(Ordering::Relaxed);
         let reference = document.reference_at(pos);
         let index = DocumentIndex::new(document.unit.source(), encoding.clone());
         let analyzed = document.analyzed();
@@ -2329,7 +2402,7 @@ impl LanguageServer for Backend {
             let (targets, chosen) =
                 document.targets(analyzed, offset, reference.map(|(_, id, _)| id));
             for target in &targets {
-                let Some(location) = location(target, chosen, encoding.clone()) else {
+                let Some(location) = location(target, chosen, encoding.clone(), sources) else {
                     continue;
                 };
                 if !found.contains(&location) {
@@ -2342,10 +2415,21 @@ impl LanguageServer for Backend {
             1 => return Ok(found.pop().map(GotoDefinitionResponse::Scalar)),
             _ => return Ok(Some(GotoDefinitionResponse::Array(found))),
         }
-        // A name declared here, or in a module with no source
-        let Some((_, _, decl)) = reference else {
+        let Some((_, id, decl)) = reference else {
             return Ok(None);
         };
+        // With no check to locate it, an import or the prelude still names an
+        // item of a bundled module
+        let bundled = (dolang_ide::declared(&document.unit, id).into_iter())
+            .find_map(|declared| match declared {
+                Declaration::Bundled { module, item, .. } => bundled_target(&module, &item),
+                _ => None,
+            })
+            .and_then(|target| location(&target, None, encoding, sources));
+        if let Some(location) = bundled {
+            return Ok(Some(GotoDefinitionResponse::Scalar(location)));
+        }
+        // A name declared here, or in a module with no source
         Ok(Some(GotoDefinitionResponse::Scalar(Location {
             uri: params
                 .text_document_position_params
@@ -2561,6 +2645,7 @@ pub(crate) fn build_service() -> (LspService<Backend>, ClientSocket) {
 fn service(init: impl FnOnce(Client) -> Backend) -> (LspService<Backend>, ClientSocket) {
     LspService::build(init)
         .custom_method("dolang/modulePath", Backend::module_path)
+        .custom_method("dolang/source", Backend::source_text)
         .finish()
 }
 
@@ -2607,6 +2692,8 @@ mod tests {
         next_id: i64,
         /// Whether it initializes as a client that refreshes inlay hints
         refreshes_hints: bool,
+        /// Whether the client shows sources that are no files
+        shows_sources: bool,
     }
 
     impl Harness {
@@ -2634,6 +2721,7 @@ mod tests {
                 socket,
                 next_id: 1,
                 refreshes_hints: false,
+                shows_sources: false,
             }
         }
 
@@ -2688,6 +2776,34 @@ mod tests {
                 serde_json::from_value(body["root"].clone()).unwrap(),
                 serde_json::from_value(body["modulePath"].clone()).unwrap(),
             )
+        }
+
+        /// The text the server gives for the source at `uri`, if it has it.
+        async fn source_text(&mut self, uri: &Uri) -> Option<String> {
+            let id = self.next_id;
+            self.next_id += 1;
+            let request = Request::build("dolang/source")
+                .params(json!({ "uri": uri }))
+                .id(id)
+                .finish();
+            let response = self.service.ready().await.unwrap().call(request).await;
+            let (_, body) = response.unwrap().unwrap().into_parts();
+            serde_json::from_value(body.ok()?["text"].clone()).unwrap()
+        }
+
+        /// Opens a document the server publishes nothing for.
+        async fn open_source(&mut self, uri: Uri, text: &str) {
+            self.send_notification::<notification::DidOpenTextDocument>(
+                DidOpenTextDocumentParams {
+                    text_document: TextDocumentItem {
+                        uri,
+                        language_id: "dolang".to_owned(),
+                        version: 1,
+                        text: text.to_owned(),
+                    },
+                },
+            )
+            .await;
         }
 
         async fn send_notification<N>(&mut self, params: N::Params)
@@ -2761,6 +2877,8 @@ mod tests {
                         ..Default::default()
                     },
                     workspace_folders: (!folders.is_empty()).then_some(folders),
+                    initialization_options: (self.shows_sources)
+                        .then(|| json!({ "sourceDocuments": true })),
                     ..Default::default()
                 })
                 .await;
@@ -4574,7 +4692,13 @@ def uses b @ Box n @ Int
         harness.open(uri.clone(), "let a = 1\n", 2).await;
 
         let backend = harness.service.inner();
-        let member = backend.document(&uri).await.unwrap().member.clone();
+        let member = backend
+            .document(&uri)
+            .await
+            .unwrap()
+            .member
+            .clone()
+            .unwrap();
         assert!(backend.documents().checked(&uri, &member).is_some());
 
         // Superseded by an edit
@@ -5628,9 +5752,97 @@ pub def f x @ Int -> Int
             );
             assert!(hover.ends_with(doc), "at {line}:{character}: {hover}");
         }
-        // Its source is in its bundle, which no editor opens
+        // Its source is in its bundle, which this client doesn't show
         assert_eq!(definition(&mut harness, &main, 1, 5).await, None);
         harness.quiet().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn definitions_reach_installed_exports_as_source_documents() {
+        // The export imports `std`, which only `dodo lsp-test` bundles
+        if typelib_index::lookup("std").is_none() {
+            return;
+        }
+        let site = Directory::new();
+        let source = "# A host\n\n# Triples a number\npub def f x @ Int -> Int\n  (x * 3)\n";
+        write_bundle(
+            &site.0.join("pkg/host.dolz"),
+            r#"{"format": 1, "exports": ["host"]}"#,
+            &[("main.dol", b""), ("lib/host.dol", source.as_bytes())],
+        );
+        let tree = Directory::repo();
+        let mut harness = Harness::with_site(Some(Duration::from_millis(10)), Some(site.0.clone()));
+        harness.shows_sources = true;
+        harness.initialize(vec![PositionEncodingKind::UTF16]).await;
+        let main = Uri::from_file_path(tree.0.join("main.dol")).unwrap();
+        harness
+            .open(main.clone(), "import host\nhost.f 1\n", 1)
+            .await;
+        let checked = harness.next_publish_for(&main).await;
+        assert_eq!(checked.diagnostics, []);
+
+        // The declaration is in the bundle's member, which the server names
+        // and gives the text of
+        let host: Uri = "dolang-source:/pkg/host.dolz/lib/host.dol".parse().unwrap();
+        let at = |line, from, to| {
+            let range = Range::new(Position::new(line, from), Position::new(line, to));
+            Some(GotoDefinitionResponse::Scalar(Location::new(
+                host.clone(),
+                range,
+            )))
+        };
+        assert_eq!(definition(&mut harness, &main, 1, 5).await, at(3, 8, 9));
+        assert_eq!(harness.source_text(&host).await.as_deref(), Some(source));
+        let missing: Uri = "dolang-source:/pkg/host.dolz/lib/other.dol"
+            .parse()
+            .unwrap();
+        assert_eq!(harness.source_text(&missing).await, None);
+
+        // Opened, it is read without a check: lookups find what it declares
+        harness.open_source(host.clone(), source).await;
+        let hover = hover_text(&mut harness, host.clone(), 3, 8).await.unwrap();
+        assert!(hover.ends_with("Triples a number"), "{hover}");
+        assert_eq!(definition(&mut harness, &host, 4, 3).await, at(3, 10, 11));
+        harness.quiet().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn definitions_reach_bundled_modules_as_source_documents() {
+        if typelib_index::lookup("term").is_none() {
+            return;
+        }
+        let main: Uri = "file:///bundled-definition.dol".parse().unwrap();
+        let found = async |harness: &mut Harness| match definition(harness, &main, 0, 2).await {
+            Some(GotoDefinitionResponse::Scalar(location)) => location,
+            other => panic!("unexpected definition response: {other:?}"),
+        };
+        // A client that doesn't show such sources is given none
+        let mut harness = Harness::new();
+        harness.initialize(vec![PositionEncodingKind::UTF16]).await;
+        harness.open(main.clone(), "echo hello\n", 1).await;
+        assert_eq!(found(&mut harness).await.uri, main);
+
+        // With no check, the prelude's name for it locates it
+        let mut harness = Harness::new();
+        harness.shows_sources = true;
+        harness.initialize(vec![PositionEncodingKind::UTF16]).await;
+        harness.open(main.clone(), "echo hello\n", 1).await;
+        let unchecked = found(&mut harness).await;
+        assert_eq!(unchecked.uri.as_str(), "dolang-source:/std/term.dol");
+        let text = harness.source_text(&unchecked.uri).await.unwrap();
+        let line = text
+            .lines()
+            .nth(unchecked.range.start.line as usize)
+            .unwrap();
+        assert!(line.starts_with("pub def echo"), "{line}");
+
+        // And a check locates it in the same place
+        let mut harness = Harness::checking(Duration::from_millis(10));
+        harness.shows_sources = true;
+        harness.initialize(vec![PositionEncodingKind::UTF16]).await;
+        harness.open(main.clone(), "echo hello\n", 1).await;
+        harness.next_publish_for(&main).await;
+        assert_eq!(found(&mut harness).await, unchecked);
     }
 
     #[tokio::test(flavor = "current_thread")]

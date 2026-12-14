@@ -4,6 +4,10 @@ import { modulePathArgs } from "./args";
 import { Executable, LanguageClient, LanguageClientOptions } from "vscode-languageclient/node";
 import { extensionVersion, resolveTool, type ToolSource } from "./tools";
 
+// The scheme of the sources the server locates declarations in that are no
+// files: bundled modules and the exports of installed programs
+const SOURCE_SCHEME = "dolang-source";
+
 function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
@@ -23,6 +27,12 @@ export class DoLanguageServer implements vscode.Disposable {
         this.context = context;
         this.log = log;
         this.serverOutput = vscode.window.createOutputChannel("Do Language Server", { log: true });
+        // Documents of a content provider are read-only
+        context.subscriptions.push(
+            vscode.workspace.registerTextDocumentContentProvider(SOURCE_SCHEME, {
+                provideTextDocumentContent: uri => this.source(uri)
+            })
+        );
     }
 
     /** Starts the server unless it is running or the workspace is untrusted. */
@@ -81,6 +91,19 @@ export class DoLanguageServer implements vscode.Disposable {
         }
     }
 
+    /** Asks the server for the text of a source that is no file. */
+    private async source(uri: vscode.Uri): Promise<string> {
+        await this.queue;
+        const client = this.client;
+        if (!client) {
+            throw new Error("The Do language server is not running");
+        }
+        const result = await client.sendRequest<{ text: string }>("dolang/source", {
+            uri: client.code2ProtocolConverter.asUri(uri)
+        });
+        return result.text;
+    }
+
     public dispose(): void {
         void this.stop();
         this.serverOutput.dispose();
@@ -113,8 +136,10 @@ export class DoLanguageServer implements vscode.Disposable {
             const clientOptions: LanguageClientOptions = {
                 documentSelector: [
                     { scheme: "file", language: "dolang" },
-                    { scheme: "untitled", language: "dolang" }
+                    { scheme: "untitled", language: "dolang" },
+                    { scheme: SOURCE_SCHEME, language: "dolang" }
                 ],
+                initializationOptions: { sourceDocuments: true },
                 synchronize: {
                     fileEvents: vscode.workspace.createFileSystemWatcher("**/*.dol")
                 },
