@@ -406,8 +406,6 @@ async fn opaque_pipe_transfers_bytes_and_reports_eof() {
     recv.read_to_end(&mut data).await.unwrap();
     assert_eq!(data, b"remote pipe");
 
-    // Stopping drains outstanding endpoints, so release them first.
-    drop(recv);
     stop_pair(client, server_task).await;
 }
 
@@ -425,8 +423,6 @@ async fn opaque_pipe_clones_have_independent_ownership() {
     recv.read_to_end(&mut data).await.unwrap();
     assert_eq!(data, b"from clone");
 
-    // Stopping drains outstanding endpoints, so release them first.
-    drop(recv);
     stop_pair(client, server_task).await;
 }
 
@@ -448,8 +444,6 @@ async fn opaque_pipe_reports_broken_pipe_after_receiver_drop() {
     .expect("remote receiver close did not reach the server");
     assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
 
-    // Stopping drains outstanding endpoints, so release them first.
-    drop(send);
     stop_pair(client, server_task).await;
 }
 
@@ -1263,47 +1257,6 @@ async fn regular_file_xattrs_round_trip_over_generic_stream() {
     file.close().await.unwrap();
 
     stop_pair(client, server_task).await;
-}
-
-#[tokio::test]
-async fn stop_drains_pipe_receivers_without_waiting_for_senders() {
-    use tokio::time::{Duration, sleep, timeout};
-
-    let (client, server_task) = connected_pair().await;
-
-    let (mut send, mut recv) = client.pipe(None).await.unwrap();
-
-    let stopping = client.clone();
-    let mut stop = tokio::spawn(async move { stopping.stop().await });
-
-    // The stop must not complete while a receiver is still outstanding.
-    sleep(Duration::from_millis(200)).await;
-    assert!(
-        !stop.is_finished(),
-        "stop completed while a pipe receiver was still open"
-    );
-
-    // Traffic through those endpoints keeps working during the drain.
-    send.write_all(b"drained").await.unwrap();
-    let mut buf = [0; 7];
-    recv.read_exact(&mut buf).await.unwrap();
-    assert_eq!(&buf, b"drained");
-
-    // New endpoints are refused, though.
-    let error = client.pipe(None).await.unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::NotConnected);
-
-    // Keep the sender alive: only the receiver should hold up shutdown.
-    drop(recv);
-
-    timeout(Duration::from_secs(5), &mut stop)
-        .await
-        .expect("stop did not complete after the receiver was closed")
-        .unwrap()
-        .expect("stop should succeed");
-    drop(send);
-    drop(client);
-    server_task.await.unwrap().unwrap();
 }
 
 /// Relative and end-relative seeks resolve against a cursor this side owns.

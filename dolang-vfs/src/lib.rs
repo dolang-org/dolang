@@ -179,6 +179,25 @@ pub struct Vfs {
     inner: VfsInner,
 }
 
+/// Compares by identity: two values are equal when they are clones of one
+/// another, so they name the same session and share its state.
+///
+/// Remote backends are equal when they use the same connection and select the
+/// same VFS through it; a nested VFS differs from the one whose connection it
+/// rides. Two direct backends created apart are unequal even though both
+/// reach the local process.
+impl PartialEq for Vfs {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.inner, &other.inner) {
+            (VfsInner::Client(a), VfsInner::Client(b)) => a.is_same_vfs(b),
+            (VfsInner::Direct(a), VfsInner::Direct(b)) => a.is_same(b),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Vfs {}
+
 impl Vfs {
     fn from_client(client: client::Client) -> Self {
         Self {

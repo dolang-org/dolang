@@ -1,7 +1,4 @@
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
+use std::sync::{Arc, atomic::Ordering};
 
 #[cfg(unix)]
 use std::{io, path::Path};
@@ -24,10 +21,11 @@ use std::os::unix::io::OwnedFd;
 use tokio::net::windows::named_pipe::NamedPipeClient;
 #[cfg(all(docsrs, not(windows)))]
 struct NamedPipeClient;
-use tokio::sync::{Mutex, watch};
+use tokio::sync::Mutex;
 #[cfg(unix)]
 use tokio::{
     net::{UnixListener, UnixStream, unix::SocketAddr},
+    sync::watch,
     task::{JoinError, JoinSet},
     time::timeout,
 };
@@ -71,83 +69,6 @@ use crate::{
 struct Connection {
     server: Arc<ServerState>,
     mode: SessionMode,
-    drain: Arc<Drain>,
-}
-
-/// Tracks outstanding stdio receivers so a stop request can drain them.
-///
-/// A stop request must not sever the connection while a peer is still relaying
-/// from a pipe receiver it obtained from this session: a stdio relay may
-/// outlive the lexical scope of the session it was created in, since pipe
-/// negotiation decides which side of a cross-domain pipeline ends up owning it.
-/// Instead, a stop marks the session as stopping (so no *new* endpoints can be
-/// created) and waits for the receivers already handed out to be closed.
-/// Senders do not delay shutdown: their destination is going away, and waiting
-/// for them can cycle with a relay waiting for transport EOF before closing.
-struct Drain {
-    /// Outstanding endpoint count in the upper bits, stopping flag in the LSB.
-    state: AtomicUsize,
-    done: watch::Sender<bool>,
-}
-
-impl Drain {
-    fn new() -> Arc<Self> {
-        Arc::new(Self {
-            state: AtomicUsize::new(0),
-            done: watch::channel(false).0,
-        })
-    }
-
-    /// Reserves `count` endpoints, or fails if the session is stopping.
-    ///
-    /// The check and the increment are separate non-atomic steps, which is
-    /// sound because every handler for a connection runs as a future on the
-    /// single serve task: no other handler can observe or modify the state
-    /// between them, since there is no await point in between. A stop landing
-    /// just after a successful reservation is equivalent to one landing just
-    /// before it, and either way the drain waits for those endpoints.
-    fn try_acquire(&self, count: usize) -> bool {
-        if self.state.load(Ordering::Acquire) & 1 != 0 {
-            return false;
-        }
-        self.state.fetch_add(count << 1, Ordering::Relaxed);
-        true
-    }
-
-    /// Returns `count` endpoints, completing the drain if it goes idle.
-    fn release(&self, count: usize) {
-        // The stopping flag plus exactly `count` endpoints means the drain has
-        // just gone idle after a stop was requested.
-        if self.state.fetch_sub(count << 1, Ordering::AcqRel) == (count << 1) | 1 {
-            self.done.send_replace(true);
-        }
-    }
-
-    /// Marks the session as stopping, completing the drain if it is already idle.
-    fn begin_stop(&self) {
-        if self.state.fetch_or(1, Ordering::AcqRel) == 0 {
-            self.done.send_replace(true);
-        }
-    }
-
-    /// Waits for a stop to be requested and all outstanding endpoints to close.
-    async fn wait(&self) {
-        let _ = self.done.subscribe().wait_for(|done| *done).await;
-    }
-}
-
-/// A reserved drain slot, returned when the endpoint holding it dies.
-///
-/// Accounting rides the endpoint's own lifetime rather than any particular
-/// message, so an endpoint reaches the drain exactly once however it ends:
-/// explicitly closed, consumed by a spawn, or released because the peer
-/// dropped the last opaque naming it.
-struct DrainSlot(Arc<Drain>);
-
-impl Drop for DrainSlot {
-    fn drop(&mut self) {
-        self.0.release(1);
-    }
 }
 
 struct RetainedVfs {
@@ -326,8 +247,6 @@ impl OpaqueResource for RetainedStdioSend {
 
 struct RetainedStdioRecv {
     stdio: Mutex<PipeRecv>,
-    /// Returned to the drain when the endpoint dies, however it ends.
-    _slot: DrainSlot,
 }
 
 impl OpaqueResource for RetainedStdioRecv {
@@ -546,7 +465,6 @@ impl Server {
         let connection = Arc::new(Connection {
             server: self.shared.clone(),
             mode: SessionMode::Native,
-            drain: Drain::new(),
         });
         let key = self.key;
         handlers.spawn(async move {
@@ -622,7 +540,6 @@ impl Server {
         let connection = Arc::new(Connection {
             server: self.shared,
             mode: self.mode,
-            drain: Drain::new(),
         });
         let rpc = self
             .rpc
@@ -718,7 +635,6 @@ impl Connection {
                 shutdown_tx: self.server.shutdown_tx.clone(),
             }),
             mode: self.mode,
-            drain: self.drain.clone(),
         })
     }
 
@@ -729,15 +645,9 @@ impl Connection {
     ) -> Result<ResponseKind> {
         let Some(vfs) = vfs else {
             // Stop accepting immediately. Existing sessions have their own
-            // connection tasks and continue draining independently.
+            // connection tasks and continue independently.
             #[cfg(unix)]
             let _ = self.server.shutdown_tx.send(());
-            // Reject new stdio endpoints, then keep serving reads, writes and
-            // closes on the ones already handed out until they are all closed.
-            // The rpc serve loop polls request handlers on the same task as it
-            // reads frames, so awaiting here does not stall the connection.
-            self.drain.begin_stop();
-            self.drain.wait().await;
             context.shutdown();
             return Ok(ResponseKind::Stop);
         };
@@ -1120,8 +1030,6 @@ impl Connection {
                 ))))
             }
             StdioRecvTarget::Opaque(stdio) => {
-                // Consuming the receiver releases its drain slot: once a child
-                // owns it, the peer is no longer relaying through it.
                 let stdio = context
                     .unregister::<RetainedStdioRecv>(stdio)
                     .map_err(|_| Self::invalid_opaque("stdio receive"))?;
@@ -1303,38 +1211,18 @@ impl Connection {
         }))
     }
 
-    /// Gates endpoint creation, reserving a drain slot only for receivers.
-    ///
-    /// Only endpoint creation is gated this way. `Spawn` and `Open` stay
-    /// available while stopping: they create no stdio endpoint of their own,
-    /// and refusing a spawn could break the very in-flight pipeline stage the
-    /// drain exists to protect.
-    fn reserve_stdio(&self, receiver: bool) -> Result<()> {
-        if self.drain.try_acquire(usize::from(receiver)) {
-            Ok(())
-        } else {
-            Err(Error::new(
-                ErrorKind::NotConnected,
-                "VFS session is stopping",
-            ))
-        }
-    }
-
     async fn handle_pipe(
         &self,
         context: &CallContext<VfsProtocol>,
         buf_size: Option<usize>,
     ) -> Result<PipeResponse> {
         let (send, recv) = self.server.vfs.pipe(buf_size).await?;
-        self.reserve_stdio(true)?;
-        let recv_slot = DrainSlot(self.drain.clone());
         Ok(PipeResponse {
             send: context.register(RetainedStdioSend {
                 stdio: Mutex::new(send),
             }),
             recv: context.register(RetainedStdioRecv {
                 stdio: Mutex::new(recv),
-                _slot: recv_slot,
             }),
         })
     }
@@ -1365,9 +1253,7 @@ impl Connection {
     /// A close that races the endpoint's own read or write leaves the contents
     /// alive until that operation finishes, and the registration alive until
     /// the peer drops its last reference. Neither is worth reporting: a peer
-    /// closing while its own I/O is in flight has no flush guarantee to lose,
-    /// and a receiver's drain slot is returned when it actually dies rather
-    /// than when this request happens to be served.
+    /// closing while its own I/O is in flight has no flush guarantee to lose.
     fn close_stdio_send(
         &self,
         context: &CallContext<VfsProtocol>,
@@ -1419,7 +1305,6 @@ impl Connection {
     ) -> Result<Gift<StdioSendMarker>> {
         let stdio = self.retained_stdio_send(context, stdio)?;
         let clone = stdio.stdio.lock().await.try_clone().await?;
-        self.reserve_stdio(false)?;
         Ok(context.register(RetainedStdioSend {
             stdio: Mutex::new(clone),
         }))
@@ -1469,11 +1354,8 @@ impl Connection {
     ) -> Result<Gift<StdioRecvMarker>> {
         let stdio = self.retained_stdio_recv(context, stdio)?;
         let clone = stdio.stdio.lock().await.try_clone().await?;
-        self.reserve_stdio(true)?;
-        let slot = DrainSlot(self.drain.clone());
         Ok(context.register(RetainedStdioRecv {
             stdio: Mutex::new(clone),
-            _slot: slot,
         }))
     }
 

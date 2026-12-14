@@ -142,6 +142,11 @@ impl Direct {
 }
 
 impl Direct {
+    /// Returns whether `other` is a clone of this backend.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.initial, &other.initial)
+    }
+
     pub(crate) fn cwd(&self) -> path::Path<'_> {
         self.initial.cwd.to_path()
     }

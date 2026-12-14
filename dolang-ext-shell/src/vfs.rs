@@ -23,7 +23,7 @@ use crate::{
         path::{create_path, path_from_value},
         resolve::{Resolution, resolve_relative},
     },
-    global::{FsTag, VfsGlobal, VfsTag},
+    global::{FsTag, Tag, VfsGlobal, VfsTag},
     local::Local,
     pipe_channel, util,
 };
@@ -506,7 +506,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
             };
 
             unpack!(strand, args =>);
-            let host_vfs = error::io_result(strand, VfsVfs::direct())?;
+            let host_vfs = strand.state::<Tag>().host().into_sys(strand)?;
             Local::with_vfs(strand, global.local, host_vfs, async move |strand| {
                 call!(strand, func, out)
             })

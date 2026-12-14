@@ -68,6 +68,16 @@ completion (a side finishing with its pipe FD):
 - `send_done()`: send releases its pipe. `SendPipe → Draining` or
   `Direct → RecvPipe`.
 
+The channel holds its ends of the pipe until it is closed, which is after the
+negotiating strand returns. A strand that opened a VFS session of its own stops
+it before then, so the pipe must not belong to that session. The channel
+records the VFS that was current when it was created, which outlives it. A
+strand negotiating in that VFS creates the pipe there. A strand in any other
+VFS creates it on the host, and its programs reach it through relays. A
+pipeline whose stages each open their own session therefore meets at a host
+pipe, and a pipeline run entirely inside one session uses that session's pipes
+directly.
+
 When transitioning from value mode to pipe mode, any buffered value is encoded
 to bytes and written into the pipe (`take_buffered_bytes()`), preserving
 ordering.
