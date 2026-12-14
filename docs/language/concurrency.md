@@ -11,10 +11,11 @@ Key features of strands:
 - **Lightweight**: Strands are not full OS threads
 - **Asynchronous**: Strands suspend when performing operations that would
   otherwise block, such as file I/O, allowing other strands to run. This is
-  handled transparently, without explicit `async` or `await` syntax. Strands
-  are not preemptible in general, so tight CPU-bound loops should be avoided.
+  handled transparently, without explicit `async` or `await` syntax. A strand
+  that runs without suspending still yields periodically, at calls and loop
+  iterations, so CPU-bound work doesn't keep other strands from running.
 - **Cancellable**: You can terminate a strand early, in which case it will
-  raise a `CanceledError` when it next attempts to suspend.
+  raise a `CanceledError` when it next suspends or yields.
 
 ### Scoped vs Background Strands
 
@@ -154,9 +155,10 @@ Resources do not guard program state; use a lock for that.
 
 ### Locks
 
-Strands switch only where one suspends, so a single read or write needs no
-lock. A [`strand.Mutex`](strand.Mutex) keeps a sequence of steps on a value
-whole across suspension points, such as I/O or channel operations:
+Strands switch only where one suspends or yields, at a call or a loop
+iteration, so a single read or write needs no lock. A
+[`strand.Mutex`](strand.Mutex) keeps a sequence of steps on a value whole across
+those points:
 
 ```playground
 #> import test:
@@ -316,7 +318,8 @@ When a strand exits with an error:
 
 When a strand is cancelled (either by propagation from a parent strand or
 explicitly), current and subsequent suspending operations fail with a
-`CanceledError`. This effect is masked during `finally` blocks in
+`CanceledError`, and so does its next periodic yield, so a loop that never
+suspends is canceled too. This effect is masked during `finally` blocks in
 [`try`/`catch`/`finally`](./error-handling.md) statements to permit
 possibly-suspending calls (e.g. to clean up temporary files).
 

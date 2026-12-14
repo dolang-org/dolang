@@ -264,7 +264,7 @@ impl<'v> Protocol<'v> for FlatMap<'v> {
                 // SAFETY: the copy moves straight into the borrowed adapter
                 this.borrow_mut(strand)?.inner = Some(unsafe { inner.dup() });
                 current = true;
-                strand.check_trap_gc()?;
+                strand.check_yield().await?;
             }
         })
     }
@@ -364,7 +364,7 @@ impl<'v> Protocol<'v> for Batches<'v> {
                 }
                 array::push(strand, &batch, Slot::reborrow(&mut item))?;
                 read += 1;
-                strand.check_trap_gc()?;
+                strand.check_yield().await?;
             }
             if read == 0 {
                 return Ok(false);
@@ -411,7 +411,7 @@ impl<'v> Protocol<'v> for Tuples<'v> {
                         format!("the source ended {read} items into a tuple of {n}"),
                     ));
                 }
-                strand.check_trap_gc()?;
+                strand.check_yield().await?;
             }
             let embryo = tuple::embryo(strand, n);
             embryo.finish_moving(strand, slots.drain(1..), out);
@@ -466,7 +466,7 @@ impl<'v> Protocol<'v> for Windows<'v> {
                 borrow.items.push_back(unsafe { item.take(strand) });
                 drop(borrow);
                 drop(old);
-                strand.check_trap_gc()?;
+                strand.check_yield().await?;
             }
             {
                 let borrow = this.borrow(strand)?;
@@ -654,7 +654,7 @@ pub(crate) async fn iter_group_by<'v, 'a, 's>(
                         )
                 })?;
             }
-            strand.check_trap_gc()?;
+            strand.check_yield().await?;
         }
         strand.store(out, &mut groups);
         Ok(())

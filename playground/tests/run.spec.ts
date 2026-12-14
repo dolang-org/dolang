@@ -63,6 +63,13 @@ test('aborting a run aborts the host call it is waiting on', async () => {
   expect(aborted).toBe(true);
 });
 
+test('aborting a run cancels a loop that never suspends', async () => {
+  const host = recordingHost();
+  const { result } = await runSource('try\n  loop\n    nil\nfinally\n  echo cleanup', host, abortAfter(50));
+  expect(result.canceled).toBe(true);
+  expect(host.chunks.join('')).toBe('cleanup\n');
+});
+
 test("the console's geometry is the host's, or none", async () => {
   const source = 'import term\nlet g = term.console.geometry()\n"$(g.rows)x$(g.cols)"';
   const host = recordingHost();

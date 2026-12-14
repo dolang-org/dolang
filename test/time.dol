@@ -162,6 +162,17 @@ def timeout_handles_completion_and_cancellation()
     worker.join()
 
 #[test]
+def timeout_interrupts_loop_that_never_suspends()
+  let cleaned = false
+  assert_throws $TimedOutError do
+    timeout 0.01 do
+      try
+        loop => nil
+      finally
+        cleaned = true
+  assert $cleaned
+
+#[test]
 def timeout_inside_interrupted_finally()
   let completed = false
   assert_throws $TimedOutError do

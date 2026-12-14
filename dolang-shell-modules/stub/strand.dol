@@ -439,8 +439,8 @@ pub class Strand
   # Cancels the strand.
   #
   # The strand raises [`CanceledError`](std.CanceledError) at once if it is
-  # suspended, and otherwise the next time it suspends. Cancellation is
-  # permanent: each later attempt to suspend raises it again. The strands of one
+  # suspended, and otherwise the next time it suspends or periodically yields.
+  # Cancellation is permanent: each later attempt to suspend raises it again. The strands of one
   # [`fork`](strand.fork) or [`pipeline`](strand.pipeline) share cancellation,
   # so canceling one cancels the others; the parent sees the error when it joins
   # them.

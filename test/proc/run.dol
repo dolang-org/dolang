@@ -91,13 +91,17 @@ def termination_policy_options()
   else
     run sh -c "exit 0" policy: {signal: :INT:, grace: 0.01, force: false}
     run sh -c "exit 0" policy: {signal: 15}
+    run sh -c "exit 0" policy: {grace: 30}
+    assert_throws $TypeError do
+      run sh -c "exit 0" policy: {grace: ("1" !@ std.Unknown)}
 
   assert_throws $ValueError do
     with_policy signal: (:lower: !@ std.Unknown) do assert true
   assert_throws $ValueError do
     with_policy signal: (15 !@ std.Unknown) do assert true
+  with_policy grace: 1 do assert true
   assert_throws $TypeError do
-    with_policy grace: 1 do assert true
+    with_policy grace: ("1" !@ std.Unknown) do assert true
 
   if (sys.os_info().os == :LINUX:)
     assert_throws $ValueError do

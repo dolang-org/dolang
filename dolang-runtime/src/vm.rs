@@ -48,8 +48,8 @@ use crate::{
     sig::{self, UnpackKey, UnpackKeyKind},
     stdlib,
     strand::{
-        Local, LocalKey, LocalRootKey, LocalVtbl, SlotCells, Strand, StrandGroup, StrandInner,
-        StrandRing, with_slots_dynamic,
+        Local, LocalKey, LocalRootKey, LocalVtbl, Pinned, SlotCells, Strand, StrandGroup,
+        StrandInner, StrandRing, with_slots_dynamic,
     },
     sym::{self, Sym},
     unpack,
@@ -363,6 +363,7 @@ pub(crate) fn force_lazy_unit<'v, A: Alloc<'v> + ?Sized>(alloc: &mut A, unit: us
 }
 
 type Trap<'v> = dyn for<'s> Fn(&mut Strand<'v, 's>) -> Result<'v, 's, ()> + 'v;
+type YieldHook<'v> = dyn for<'s, 'b> Fn(&'b mut Strand<'v, 's>) -> Pinned<'v, 's, 'b, ()> + 'v;
 type ChannelFactory<'v> = dyn for<'s> Fn(&mut Strand<'v, 's>, Slot<'v, '_>, Slot<'v, '_>) + 'v;
 type IoErrorHandler<'v> = dyn for<'s> Fn(&mut Strand<'v, 's>, io::Error) -> Error<'v, 's> + 'v;
 
@@ -381,6 +382,7 @@ pub struct Vm<'v> {
     pub(crate) importers: MonoVec<ValueCell<'v>>,
     pub(crate) pipe_handler: RefCell<Option<Box<ChannelFactory<'v>>>>,
     pub(crate) trap: RefCell<Option<Box<Trap<'v>>>>,
+    pub(crate) yield_hook: RefCell<Option<Box<YieldHook<'v>>>>,
     pub(crate) io_error_handler: RefCell<Option<Box<IoErrorHandler<'v>>>>,
     // SAFETY: GC objects may point into state, so `arena` must be cleared first (but not dropped)
     pub(crate) state: RefCell<HashMap<TypeId, ErasedState>>,
@@ -1255,6 +1257,7 @@ impl Builder<'static> {
             importers: Default::default(),
             pipe_handler: Default::default(),
             trap: Default::default(),
+            yield_hook: Default::default(),
             io_error_handler: Default::default(),
             import_cache: Default::default(),
             locals: Default::default(),
@@ -1594,6 +1597,35 @@ impl<'v> Builder<'v> {
         trap: impl for<'s> Fn(&mut Strand<'v, 's>) -> Result<'v, 's, ()> + 'v,
     ) -> &mut Self {
         *self.reg.inner.trap.borrow_mut() = Some(Box::new(trap));
+        self
+    }
+
+    /// Set the yield hook, which replaces the default yield of
+    /// [`Strand::check_yield`].
+    ///
+    /// The VM periodically suspends a running strand, after a bounded number of trap
+    /// checks, so that its executor gets a turn and interrupts reach code that would
+    /// otherwise never suspend. Each time, it calls `hook` and awaits the future it
+    /// returns; a pending interrupt raises when the future suspends or completes. The
+    /// hook is only called where the strand yields, so its future should always
+    /// suspend at least once. It may choose how: a host whose event source the
+    /// default [`yield_now`](crate::strand::yield_now) can't reach (such as a browser
+    /// event loop, which only runs between macrotasks) can yield to it here, and keep
+    /// expensive yields rare by falling back to `yield_now` most of the time.
+    ///
+    /// The future may not borrow the strand. It is pinned in the strand's own arena,
+    /// so yielding doesn't allocate.
+    pub fn yield_with<F: Future<Output = ()> + 'v>(
+        &mut self,
+        hook: impl for<'s> Fn(&mut Strand<'v, 's>) -> F + 'v,
+    ) -> &mut Self {
+        *self.reg.inner.yield_hook.borrow_mut() = Some(Box::new(move |strand| {
+            let fut = hook(strand);
+            strand.pin_future_call(async move |_| {
+                fut.await;
+                Ok(())
+            })
+        }));
         self
     }
 

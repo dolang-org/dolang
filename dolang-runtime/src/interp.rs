@@ -567,6 +567,20 @@ impl<'v> Vm<'v> {
     }
 
     pub(crate) fn check_trap<'s>(&self, strand: &mut Strand<'v, 's>) -> Result<'v, 's, ()> {
+        let inner = strand.inner;
+        if inner.sync_depth.get() != 0 {
+            // Once spent, the budget stays at 0 for the rest of the span, so every
+            // later check raises again
+            let left = inner.sync_budget.get();
+            if left == 0 {
+                inner.sync_exhausted.set(true);
+                return Err(Error::runtime(
+                    strand,
+                    "sync context exceeded its work budget",
+                ));
+            }
+            inner.sync_budget.set(left - 1);
+        }
         if let Some(trap) = self.trap.borrow().as_ref() {
             trap(strand)?
         }
@@ -847,7 +861,7 @@ impl<'v> Vm<'v> {
                         let mut res = Slot::reborrow(&mut scratch2);
                         strand.store(&mut func, frame.local(depth - count));
                         let args = Self::marshal_args(strand, frame, sig, 1).await?;
-                        self.check_trap_gc(strand)?;
+                        strand.check_yield().await?;
                         func.op_call(strand, args, Slot::reborrow(&mut res)).await?;
                         frame.items().clear();
                         frame.discard(strand, count);
@@ -865,7 +879,7 @@ impl<'v> Vm<'v> {
                         let mut res = Slot::reborrow(&mut scratch2);
                         strand.store(&mut obj, frame.local(depth - count));
                         let args = Self::marshal_args(strand, frame, sig, 1).await?;
-                        self.check_trap_gc(strand)?;
+                        strand.check_yield().await?;
                         obj.op_mcall(strand, method, args, Slot::reborrow(&mut res))
                             .await?;
                         frame.discard(strand, count);
@@ -884,7 +898,7 @@ impl<'v> Vm<'v> {
                         let mut res = Slot::reborrow(&mut scratch2);
                         strand.store(&mut ty, frame.local(depth - count));
                         let args = Self::marshal_args(strand, frame, sig, 1).await?;
-                        self.check_trap_gc(strand)?;
+                        strand.check_yield().await?;
                         ty.op_tcall(strand, method, args, Slot::reborrow(&mut res))
                             .await?;
                         frame.discard(strand, count);
@@ -951,6 +965,10 @@ impl<'v> Vm<'v> {
                                     })
                                     .await
                             }
+                            // No trap check or yield before entering the guard, as on
+                            // a call's return: a resource returned by the preceding
+                            // statement reaches the `try` that releases it without an
+                            // interrupt in between
                             builtin::GUARD => {
                                 strand
                                     .pin_future_call(async |strand| {
@@ -1091,7 +1109,7 @@ impl<'v> Vm<'v> {
                         let offset = reader.isize();
                         if offset < 0 {
                             frame.pc.set(reader.offset());
-                            self.check_trap_gc(strand)?
+                            strand.check_yield().await?
                         }
                         reader.seek(offset)
                     }
@@ -1101,7 +1119,7 @@ impl<'v> Vm<'v> {
                         let mut slot = Slot::reborrow(&mut scratch1);
                         frame.pop(strand, &mut slot);
                         if offset < 0 {
-                            self.check_trap_gc(strand)?
+                            strand.check_yield().await?
                         }
                         let value = slot.op_bool(strand)?;
                         if (op == BranchTrue) == value {
@@ -1163,7 +1181,7 @@ impl<'v> Vm<'v> {
                         let slice = frame.slots.get_unchecked(depth..depth + sig.len());
                         frame.sp.update(|s| s + sig.len());
                         if offset < 0 {
-                            self.check_trap_gc(strand)?
+                            strand.check_yield().await?
                         }
                         let matched =
                             match value.op_unpack(strand, ProtoUnpack::new(sig, slice)).await {

@@ -10,6 +10,7 @@ use dolang::{
     runtime::{
         Bytecode, Error, Frame,
         error::ErrorKind,
+        strand::yield_now,
         vm::{Builder, Span},
     },
 };
@@ -19,9 +20,11 @@ use futures::future::{self, Either};
 use host::Stream;
 use serde::Serialize;
 use std::{
+    cell::Cell,
     error::Error as StdError,
     path::{Path, PathBuf},
     pin::pin,
+    rc::Rc,
 };
 use wasm_bindgen::prelude::*;
 
@@ -177,6 +180,9 @@ fn config() -> Config<'static> {
     config
 }
 
+/// Milliseconds of running between yields to the browser's event loop.
+const MACROTASK_INTERVAL_MS: f64 = 10.0;
+
 async fn execute(source: String, host: Host, signal: AbortSignal) -> RunResult {
     let mut response = RunResult::default();
     let config = config();
@@ -235,6 +241,25 @@ async fn execute(source: String, host: Host, signal: AbortSignal) -> RunResult {
             Box::pin(host::HostWriter::new(host, Stream::Stderr)),
         );
         modules::configure(builder);
+        // The worker's `cancel` message is a macrotask, which a self-woken yield
+        // never lets run, so yield to the event loop when a turn is due. Each yield
+        // in between is the default one, which still observes an interrupt.
+        let last_turn = Rc::new(Cell::new(host::now()));
+        builder.yield_with(move |_| {
+            let now = host::now();
+            let turn = now - last_turn.get() >= MACROTASK_INTERVAL_MS;
+            if turn {
+                last_turn.set(now);
+            }
+            async move {
+                if turn {
+                    // The promise never rejects
+                    let _ = host::macrotask().await;
+                } else {
+                    yield_now().await;
+                }
+            }
+        });
         builder
             .enter_with_slots(async move |strand, [mut out]| {
                 let interrupt = strand.interrupt_token();

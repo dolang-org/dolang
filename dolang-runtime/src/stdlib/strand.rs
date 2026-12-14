@@ -953,7 +953,7 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
                     strand.output(&mut output);
                     while input.next(strand, &mut value).await? {
                         output.put(strand, &mut value).await?;
-                        strand.check_trap_gc()?
+                        strand.check_yield().await?
                     }
                     Ok(())
                 },
@@ -967,7 +967,7 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
                         arg.sink(strand, &mut output).await?;
                         while input.next(strand, &mut item).await? {
                             output.put(strand, &mut item).await?;
-                            strand.check_trap_gc()?
+                            strand.check_yield().await?
                         }
                         strand.store(out, &mut arg);
                     } else {

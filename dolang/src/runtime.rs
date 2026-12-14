@@ -74,6 +74,7 @@ pub use vm::{Alloc, AllocExt, Bytecode, BytecodeError, Frame, State, Vm};
 pub mod strand {
     pub use dolang_runtime::strand::{
         InheritKind, InterruptMask, InterruptToken, Local, LocalKey, LocalRootKey, Strand,
+        YieldNow, yield_now,
     };
 }
 

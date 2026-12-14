@@ -1,0 +1,31 @@
+import shell strand
+  fs:
+    - with_temp_dir
+  test:
+    - assert
+    - assert_throws
+    - test
+  std:
+    - CanceledError
+
+#[test]
+def termination_signal_interrupts_loop_that_never_suspends()
+  with_temp_dir do |dir|
+    let marker = (dir / "looping")
+    let cleaned = (dir / "cleaned")
+    let path = (dir / "loop.dol")
+    path.write r|
+      import fs shell
+      let marker cleaned = [...shell.args]
+      try
+        fs.Path(marker).write ""
+        loop => nil
+      finally
+        fs.Path(cleaned).write ""
+    let child = strand.spawn do
+      run $shell.exe --no-cache $path $marker $cleaned
+    # Waiting by looping works because the loop yields
+    while (!marker.exists()) => nil
+    child.cancel()
+    assert_throws $CanceledError do child.join()
+    assert $cleaned.exists()
