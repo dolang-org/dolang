@@ -1,4 +1,4 @@
-use crate::global::PipeTag;
+use crate::global::{PipeTag, Tag};
 
 use std::{
     cell::RefCell,
@@ -9,7 +9,10 @@ use std::{
     task::{Poll, Waker},
 };
 
-use dolang_vfs::process::{PipeRecv, PipeSend};
+use dolang_vfs::{
+    Vfs,
+    process::{PipeRecv, PipeSend},
+};
 use futures::io::{AsyncWriteExt as _, BufReader};
 
 use dolang::runtime::{
@@ -106,10 +109,13 @@ struct PipeChannelShared {
     /// real OS pipe, or `None` for the default. Fixed at pair-construction
     /// time so negotiation can't forget to apply it.
     buffer_size: Option<usize>,
+    /// The VFS that was current when the channel was created, which outlives
+    /// the channel. See [`pipe_vfs`].
+    origin: Vfs,
 }
 
 impl PipeChannelShared {
-    fn new(buffer_size: Option<usize>) -> Self {
+    fn new(buffer_size: Option<usize>, origin: Vfs) -> Self {
         Self {
             buffered: false,
             state: PipeState::Value,
@@ -121,6 +127,7 @@ impl PipeChannelShared {
             recv_wakers: VecDeque::new(),
             negotiate_wakers: VecDeque::new(),
             buffer_size,
+            origin,
         }
     }
 
@@ -148,10 +155,7 @@ impl PipeChannelShared {
                 if self.send_closed {
                     // The send side is permanently closed, so nothing more can
                     // arrive and no later negotiation can want this end. Drop it
-                    // instead of parking in `Draining`: the read end is a VFS
-                    // endpoint, and holding it keeps the session that owns it
-                    // alive until the channel itself is closed, which happens
-                    // outside the scope that owns the session.
+                    // instead of parking in `Draining`.
                     //
                     // This discards any bytes the program left unread in the
                     // pipe. Sequential *writers* upstream are well defined and
@@ -705,6 +709,33 @@ pub(crate) fn is_sender<'v>(strand: &Strand<'v, '_>, value: &Value<'v>) -> bool 
         .is_some_and(|global| global.types.pipe_sender.cast(value).is_some())
 }
 
+/// Chooses the VFS that a channel's pipe is created in.
+///
+/// The channel holds both ends of its pipe until it is closed, which is after
+/// the strand negotiating here has returned. A strand that opened a VFS
+/// session of its own stops it before then, so the pipe must not belong to
+/// that session: its ends would refer to a session that is gone. The pipe
+/// goes in the strand's VFS only when that is the channel's origin, which was
+/// current before the channel existed and so outlives it. Otherwise it goes on
+/// the host, and the strand's programs reach it through relays.
+fn pipe_vfs<'v, 's>(
+    shared: &RefCell<PipeChannelShared>,
+    global: State<'v, PipeGlobal<'v>>,
+    strand: &mut Strand<'v, 's>,
+) -> Result<'v, 's, Vfs> {
+    let current = global.local.get(strand).vfs();
+    let shared = shared.borrow();
+    let origin = &shared.origin;
+    if current == *origin || current.is_direct() {
+        return Ok(current);
+    }
+    if origin.is_direct() {
+        return Ok(origin.clone());
+    }
+    drop(shared);
+    strand.state::<Tag>().host().into_sys(strand)
+}
+
 pub(crate) async fn negotiate_recv<'v, 's>(
     input: &Value<'v>,
     strand: &mut Strand<'v, 's>,
@@ -756,8 +787,8 @@ async fn lease_recv<'v, 's>(
         };
         if needs_pipe && fresh_pipe.is_none() {
             let buffer_size = shared.borrow().buffer_size;
-            let local = global.local.get(strand);
-            fresh_pipe = Some(local.vfs().pipe(buffer_size).await.into_sys(strand)?);
+            let vfs = pipe_vfs(shared, global, strand)?;
+            fresh_pipe = Some(vfs.pipe(buffer_size).await.into_sys(strand)?);
             continue;
         }
 
@@ -875,8 +906,8 @@ async fn lease_send<'v, 's>(
         );
         if needs_pipe && fresh_pipe.is_none() {
             let buffer_size = shared.borrow().buffer_size;
-            let local = global.local.get(strand);
-            fresh_pipe = Some(local.vfs().pipe(buffer_size).await.into_sys(strand)?);
+            let vfs = pipe_vfs(shared, global, strand)?;
+            fresh_pipe = Some(vfs.pipe(buffer_size).await.into_sys(strand)?);
             continue;
         }
 
@@ -958,8 +989,9 @@ pub(crate) fn make_pair<'v, 's>(
     mut out_recv: Slot<'v, '_>,
     buffer_size: Option<usize>,
 ) {
-    let inner = Rc::new(RefCell::new(PipeChannelShared::new(buffer_size)));
     let global = strand.force_state::<PipeTag>();
+    let origin = global.local.get(strand).vfs();
+    let inner = Rc::new(RefCell::new(PipeChannelShared::new(buffer_size, origin)));
     let recv_annex = PipeAnnex {
         shared: inner.clone(),
         global,

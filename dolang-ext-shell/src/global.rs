@@ -1,5 +1,5 @@
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     ffi::OsStr,
     io::IsTerminal,
     pin::Pin,
@@ -92,6 +92,8 @@ pub(crate) struct Global<'v> {
     pub(crate) local: LocalKey<'v, Local>,
     pub(crate) args: RefCell<ArgsData>,
     pub(crate) program: RefCell<Option<ProgramSource>>,
+    /// The host VFS handed out by [`Global::host`], made on first use.
+    host: OnceCell<dolang_vfs::Vfs>,
 }
 
 pub(crate) struct Types<'v> {
@@ -425,7 +427,18 @@ impl<'v> Global<'v> {
             local: builder.local(),
             args: RefCell::new(Rc::from([])),
             program: RefCell::new(None),
+            host: OnceCell::new(),
         }
+    }
+
+    /// Returns the host VFS shared by everything that needs one apart from a
+    /// strand's own.
+    pub(crate) fn host(&self) -> dolang_vfs::error::Result<dolang_vfs::Vfs> {
+        if let Some(host) = self.host.get() {
+            return Ok(host.clone());
+        }
+        let host = dolang_vfs::Vfs::direct()?;
+        Ok(self.host.get_or_init(|| host).clone())
     }
 }
 

@@ -610,11 +610,9 @@ def cross_domain_pipeline_relays_between_host_and_remote_vfs()
 
 #[test]
 def cross_domain_pipeline_relays_between_two_remote_vfs()
-  # Each session is scoped to its own stage. Pipeline stages run
-  # concurrently, and a stage that loses the pipe negotiation race attaches
-  # its relay to the *other* stage's child, so it can still be reading or
-  # writing through this session after "its own" stage has finished. Stopping
-  # the session waits for receivers to drain.
+  # Each session is scoped to its own stage and stopped before the stage
+  # returns, so the pipe between the stages belongs to neither: it is a host
+  # pipe, and each stage relays to it.
   let res = sub do pipeline
     do with_remote_vfs do echo "foo"
     do with_remote_vfs do
@@ -623,11 +621,59 @@ def cross_domain_pipeline_relays_between_two_remote_vfs()
   assert_eq $res foo
 
 #[test]
+def cross_domain_pipeline_reader_negotiates_first()
+  # The reading stage negotiates pipe mode first. The channel keeps its ends
+  # of the pipe until the stage returns, which is after the stage has stopped
+  # its session, so the pipe must not belong to that session.
+  let res = sub do pipeline
+    do with_remote_vfs do
+      sleep 0.5
+      echo "foo"
+    do with_remote_vfs do cat()
+  assert_eq $res foo
+
+#[test]
+def cross_domain_pipeline_reader_exits_before_endless_writer()
+  if is_windows
+    ignore "requires Unix"
+  # The reader's session stops while the writer is still running. Closing the
+  # pipe then reaches the writer as a broken pipe, as it does locally.
+  let err = assert_throws $proc.Error do
+    pipeline
+      do with_remote_vfs do
+        sleep 0.5
+        run sh -c "while :; do echo a; done"
+      do with_remote_vfs do run head -n 1 stdout: $null
+  assert_eq $err.signal 13
+
+#[test]
+def cross_domain_pipeline_inside_remote_vfs_with_nested_stage()
+  # The pipeline starts in one session and a stage opens another inside it.
+  # Whichever stage negotiates first, the nested session can stop before the
+  # stage returns.
+  with_remote_vfs do
+    let res = sub do pipeline
+      do echo "foo"
+      do with_remote_vfs do cat()
+    assert_eq $res foo
+    let res = sub do pipeline
+      do with_remote_vfs do echo "foo"
+      do
+        sleep 0.5
+        cat()
+    assert_eq $res foo
+    let res = sub do pipeline
+      do
+        sleep 0.5
+        echo "foo"
+      do with_remote_vfs do cat()
+    assert_eq $res foo
+
+#[test]
 def stopping_remote_vfs_after_abandoned_pipeline()
   # Throwing from a later stage cancels the pipe request that set the pipeline
   # up, so its response comes back with nobody left to claim the stdio
-  # endpoints it carries. Those endpoints hold drain slots, so if nothing
-  # releases them the `stop` in `with_remote_vfs` waits on the drain forever.
+  # endpoints it carries. The `stop` in `with_remote_vfs` still completes.
   assert_throws $RuntimeError do
     with_remote_vfs do pipeline
       do run echo hi
