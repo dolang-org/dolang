@@ -1,0 +1,30 @@
+import strand
+import test:
+  - assert_eq
+  - assert_throws
+  - test
+
+# The shell's strands use pipe-backed channels, which close differently from the
+# runtime's own.
+
+#[test]
+def scope_closes_streams_left_running()
+  let ends = []
+  strand.scope do |s|
+    s.stream do strand.each do |x| x
+    s.stream do
+      try
+        loop => strand.put "data\n"
+      finally
+        ends.push producer
+  assert_eq $ends ["producer"]
+
+#[test]
+def scope_raises_a_stream_error_unless_it_was_read()
+  assert_throws $std.ValueError do
+    strand.scope do |s|
+      s.stream do throw std.ValueError "unread"
+      nil
+  strand.scope do |s|
+    let bad = s.stream do throw std.ValueError "read"
+    assert_throws $std.ValueError do bad.iter().next()

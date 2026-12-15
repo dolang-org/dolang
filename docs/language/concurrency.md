@@ -32,10 +32,13 @@ to child strands.
 **Background strands** (created by
 [`strand.spawn`](strand.spawn) and
 [`strand.stream`](strand.stream)) are not tied to a scope.
-The strand runs independently and may outlive the spawning context. You must
-manage it manually through the returned [Task](strand.Task)
-handle using [`join`](strand.Task.join) to wait for completion
-and possibly [`cancel`](strand.Strand.cancel) to terminate it.
+The strand runs independently and may outlive the spawning context, but not its
+[Task](strand.Task) handle: it is canceled once nothing refers to the handle, or
+when the program's main strand finishes. Keep the handle, and call
+[`join`](strand.Task.join) to wait for completion or
+[`cancel`](strand.Strand.cancel) to terminate the strand. An error it raises is
+lost if nobody joins it. For work that has to finish, use
+[`Scope.launch`](strand.Scope.launch).
 
 Held [`Resource`](strand.Resource)s are inherited by
 scoped strand but *not* by background strand. Later scoped state changes in one
@@ -145,9 +148,13 @@ let first = strand.scope do |s|
   task.join()
 ```
 
-[`fork`](strand.Scope.fork) starts a strand that has no task, for work whose
-result nobody collects. [`wait`](strand.Scope.wait) waits for every strand the
-handle started.
+[`launch`](strand.Scope.launch) starts a strand that has no task, for work whose
+result nobody collects. [`stream`](strand.Scope.stream) returns a
+[`Stream`](strand.Stream), as `strand.stream` does. [`wait`](strand.Scope.wait)
+waits for every strand the handle started.
+
+Once the block has returned and only streams are running, the scope closes their
+channels, so a stream still waiting for input doesn't keep it from returning.
 
 ### Shared input and output
 
@@ -350,11 +357,14 @@ When a strand exits with an error:
   to the errors the cancellation itself causes: `CanceledError`, and in
   pipelines `IterStop` and `SinkStop` from closed stages.
 - In a `scope`, an error in the block cancels the strands it started, and the
-  scope re-raises it. An error in a strand started with
-  [`Scope.spawn`](strand.Scope.spawn) stays in its task; the scope re-raises it
-  on exit if the task was never joined and never yielded by the handle. An
-  error in a strand started with [`Scope.fork`](strand.Scope.fork) cancels the
-  block, and the scope re-raises it.
+    scope re-raises it. An error in a strand started with
+    [`Scope.spawn`](strand.Scope.spawn) stays in its task; the scope re-raises
+    it on exit if the task was never joined and never yielded by the handle.
+    [`Scope.stream`](strand.Scope.stream) works the same way, except that
+    reading the error from the stream also counts, and the scope never re-raises
+    `IterStop` or `SinkStop`. An error in a strand started with
+    [`Scope.launch`](strand.Scope.launch) cancels the block, and the scope
+    re-raises it.
 
 ## Cancellation
 

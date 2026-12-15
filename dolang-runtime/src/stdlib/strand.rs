@@ -54,6 +54,53 @@ fn pipe_pair<'v>(
     }
 }
 
+/// Creates a `Stream` into `out`. `start` receives the strand's input and output, and
+/// stores the strand's `Task` into the slot it is given.
+fn new_stream<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    out: Slot<'v, '_>,
+    start: impl FnOnce(&mut Strand<'v, 's>, &Value<'v>, &Value<'v>, Slot<'v, '_>) -> Result<'v, 's, ()>,
+) -> Result<'v, 's, ()> {
+    // Channel A: handle writes → strand reads
+    // Channel B: strand writes → handle reads
+    with_slots!(strand, |mut in_send,
+                         mut in_recv,
+                         mut out_send,
+                         mut out_recv,
+                         mut handle,
+                         mut input,
+                         mut output| {
+        pipe_pair(strand, &mut in_send, &mut in_recv);
+        pipe_pair(strand, &mut out_send, &mut out_recv);
+        start(strand, &in_recv, &out_send, Slot::reborrow(&mut handle))?;
+
+        // Wrap the endpoints up front so they keep `handle` GC-reachable
+        // for as long as they're reachable themselves, even once the
+        // `Stream` returned below is not.
+        let builtin_types = strand.builtin_types();
+        let ty = builtin_types.strand_handle;
+        let task = handle.downcast_ref(ty).expect("strand handle");
+        // SAFETY (here and below): the handle and the endpoints move straight
+        // into the allocated object
+        let embryo = builtin_types.stream_sink.embryo(strand);
+        let sink = unsafe { StreamSink::new(in_send.take(strand), task.dup()) };
+        embryo.finish(strand, sink, &mut input);
+        let embryo = builtin_types.stream_iter.embryo(strand);
+        let iter = unsafe { StreamIter::new(out_recv.take(strand), task.dup()) };
+        embryo.finish(strand, iter, &mut output);
+        let embryo = builtin_types.stream.embryo(strand);
+        let stream = unsafe {
+            Stream {
+                handle: task.dup(),
+                input: input.take(strand),
+                output: output.take(strand),
+            }
+        };
+        embryo.finish_imm(strand, stream, out);
+        Ok(())
+    })
+}
+
 struct ResourceInner {
     id: u64,
     limit: usize,
@@ -998,52 +1045,16 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
                     async move |strand, arg, out| call!(strand, arg, out),
                 )
             })
-            .function("stream", async move |strand, args, mut out| {
+            .function("stream", async move |strand, args, out| {
                 unpack!(strand, args => mut callable);
-
-                // Channel A: handle writes → strand reads
-                // Channel B: strand writes → handle reads
-                with_slots!(strand, |mut in_send,
-                                     mut in_recv,
-                                     mut out_send,
-                                     mut out_recv,
-                                     mut handle,
-                                     mut input,
-                                     mut output| {
-                    pipe_pair(strand, &mut in_send, &mut in_recv);
-                    pipe_pair(strand, &mut out_send, &mut out_recv);
+                new_stream(strand, out, |strand, input, output, handle| {
                     strand.spawn_background_raw(
                         &mut callable,
                         InterruptToken::new(),
-                        Some((&in_recv, &out_send)),
-                        &mut handle,
+                        Some((input, output)),
+                        handle,
                         async move |strand, arg, out| call!(strand, arg, out),
-                    )?;
-
-                    // Wrap the endpoints up front so they keep `handle` GC-reachable
-                    // for as long as they're reachable themselves, even once the
-                    // `Stream` returned below is not.
-                    let builtin_types = strand.builtin_types();
-                    let ty = builtin_types.strand_handle;
-                    let task = handle.downcast_ref(ty).expect("strand handle");
-                    // SAFETY (here and below): the handle and the endpoints move straight
-                    // into the allocated object
-                    let embryo = builtin_types.stream_sink.embryo(strand);
-                    let sink = unsafe { StreamSink::new(in_send.take(strand), task.dup()) };
-                    embryo.finish(strand, sink, &mut input);
-                    let embryo = builtin_types.stream_iter.embryo(strand);
-                    let iter = unsafe { StreamIter::new(out_recv.take(strand), task.dup()) };
-                    embryo.finish(strand, iter, &mut output);
-                    let embryo = builtin_types.stream.embryo(strand);
-                    let stream = unsafe {
-                        Stream {
-                            handle: task.dup(),
-                            input: input.take(strand),
-                            output: output.take(strand),
-                        }
-                    };
-                    embryo.finish_imm(strand, stream, &mut out);
-                    Ok(())
+                    )
                 })
             })
             .function_with_slots(
