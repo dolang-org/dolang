@@ -124,6 +124,14 @@ Symlink aliases such as `dodo` and `dolang-test` select the corresponding
 entrypoint implicitly when available.
 [Testing](testing.md#running-tests) describes the `test` entrypoint.
 
+`transfer` runs the [`transfer`](transfer) module's `get`, `put`, `pack` and
+`unpack` from the command line. `get` downloads several sources in parallel:
+
+```bash
+dolang -m transfer get -o downloads/ https://example.com/a.tar.gz https://example.com/b.zip
+dolang -m transfer pack --format tar-zstd build dist/build.tar.zst
+```
+
 Several entrypoints run a local script, or another entrypoint, in a different
 [VFS context](vfs.md): [`ssh`](ssh.md#running-a-script-over-ssh),
 [`admin`](admin.md#running-a-script-elevated),

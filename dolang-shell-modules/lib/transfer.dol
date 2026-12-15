@@ -6,6 +6,16 @@
 #
 # Results are published atomically: output is staged and renamed into place, so
 # an interrupted operation leaves no partial destination behind.
+#
+# `dolang -m transfer` runs these from the command line, with a subcommand for
+# each and one flag for each key. Its downloads use the `transfer` application's
+# cache. `get` takes several sources, downloads up to `--jobs` of them at once,
+# and prints their local paths, or copies the files with `--output`:
+#
+# ```
+# dolang -m transfer get -o downloads/ https://example.com/a.tar.gz https://example.com/b.zip
+# dolang -m transfer unpack --strip root tool.tar.gz tool
+# ```
 
 @check strict
 
@@ -495,14 +505,21 @@ class Cache
       else
         self.#download $identity $entry $payload_name $metadata $digest_info
 
-# Resolves a local path or downloads an HTTP(S) URL into the application cache.
+# Resolves a local file or downloads an HTTP(S) URL into the application cache.
 #
 # A cached response is revalidated with whatever validators the server supplied
 # for it. An interrupted download is kept and resumed with a range request on
 # the next call, falling back to a full download when the server ignores the
 # range or the representation has changed.
+#
+# ## Errors
+#
+# | Exception                            | Condition                                                                                      |
+# | ------------------------------------ | ---------------------------------------------------------------------------------------------- |
+# | [`NotFoundError`](sys.NotFoundError) | A local `source` does not exist                                                                |
+# | [`ValueError`](std.ValueError)       | A local `source` is not a file, the digest does not match, or `app` and `cache` are both given |
 pub def get
-  # Local path or HTTP(S) URL to resolve.
+  # Local file or HTTP(S) URL to resolve.
   source @ (Str | Url | Path)
   # Application name selecting the cache directory.
   #
@@ -526,6 +543,8 @@ do -> Path
     throw std.ValueError "app: not valid together with cache"
   let location = parse_location $source
   if (type location Path)
+    if (location.metadata().type != :FILE:)
+      throw std.ValueError "not a file: $location"
     if (digest != nil)
       let digest_info = digest_spec $digest
       let actual = file_digest $location $digest_info.constructor

@@ -26,6 +26,14 @@ def local_get_returns_path()
 
 #[test]
 #[vfs]
+def local_get_requires_existing_file()
+  import sys
+  assert_throws $sys.NotFoundError do transfer.get "missing.bin"
+  Path("dir").create_dir()
+  assert_throws $ValueError do transfer.get "dir"
+
+#[test]
+#[vfs]
 def put_requires_local_source_and_url_destination()
   Path("source.bin").write b"hello"
   assert_throws $ValueError do transfer.put "source.bin" "output.bin"

@@ -243,3 +243,125 @@ def fs_change_entrypoint()
       assert_eq $file_type("junction") :DIR:
       fs_entrypoint junction set $junction $at("src")
       assert_eq $file_type("junction") :JUNCTION:
+
+# Runs `dolang -m transfer` and checks its exit status, answering its stdout.
+def transfer_entrypoint :code = 0 *arguments
+  let actual_code out _err = invoke ["-m", "transfer", ...arguments]
+  assert_eq $actual_code $code
+  if (code != 0)
+    assert_eq $out ""
+  out
+
+# Each subcommand runs with its flags, to catch broken argument wiring; what
+# the functions do is tested in `test/transfer.dol`.
+#[test]
+def transfer_pack_unpack_entrypoint()
+  import fs tar
+  import test:
+    - assert
+  with_temp_dir do |dir|
+    let at = do |name| str(dir / name)
+    fs.create_dir $at("src/sub") all: true
+    fs.write $at("src/sub/file.txt") data
+
+    transfer_entrypoint pack $at("src") $at("a.tar.gz")
+    transfer_entrypoint unpack $at("a.tar.gz") $at("out")
+    assert_eq $fs.read_str(at("out/sub/file.txt")) data
+    # The destination must not exist
+    transfer_entrypoint unpack $at("a.tar.gz") $at("out") code: 1
+
+    # Nothing to infer the format from, so it must be given
+    transfer_entrypoint pack $at("src") $at("archive") code: 1
+    transfer_entrypoint pack --format zip --prefix root $at("src") $at("archive")
+    transfer_entrypoint unpack --format zip --strip root $at("archive") $at("zipped")
+    assert_eq $fs.read_str(at("zipped/sub/file.txt")) data
+
+    transfer_entrypoint pack --mode 600 --uid 1234 --owner-name alice --mtime 1000000000
+      $at("src/sub/file.txt") $at("file.tar")
+    let entries = tar.read $at("file.tar") do |archive|
+      $
+        for entry = archive
+          - (str(entry.path), entry.mode, entry.uid, entry.owner_name, entry.mtime.unix_secs)
+    assert_eq $entries [("file.txt", 0o600, 1234, "alice", 1000000000.0)]
+
+    let bad = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    transfer_entrypoint unpack --digest $bad $at("a.tar.gz") $at("unverified") code: 1
+    assert $!fs.exists(at("unverified"))
+
+#[test]
+def transfer_get_put_entrypoint()
+  import fs http.mock
+  import fs:
+    - Path
+  with_temp_dir do |dir|
+    let at = do |name| str(dir / name)
+    fs.write $at("local.txt") hello
+    let good = "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+    let bad = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    let local = transfer_entrypoint get --digest $good $at("local.txt")
+    assert_eq $local "$(at("local.txt"))\n"
+    transfer_entrypoint get --digest $bad $at("local.txt") code: 1
+    transfer_entrypoint get $at("missing.txt") code: 1
+
+    http.mock.Server do |server|
+      server.mock
+        - method: GET
+          path: /file.bin
+          respond:
+            status: 200
+            body: payload
+        - method: GET
+          path: /other.bin
+          respond:
+            status: 200
+            body: other
+        - method: PUT
+          path: /upload
+          headers:
+            "x-token": secret
+          respond:
+            status: 201
+        - method: PUT
+          path: /fail
+          respond:
+            status: 500
+        do |handle|
+          let url = str(server.url / "/file.bin")
+          let other = str(server.url / "/other.bin")
+          # The cache follows these on Unix; Windows ignores them, so the
+          # entries are removed afterwards instead.
+          env XDG_CACHE_HOME: $at("cache") HOME: $dir do
+            let printed = transfer_entrypoint get -j 2 $url $other
+            let cached = [...printed.trim_end().split("\n").map(do |line| Path line)]
+            try
+              # Printed in the order given, whichever finishes first
+              assert_eq [...cached.map(do |path| path.name)] ["file.bin", "other.bin"]
+              assert_eq $cached[0].read_str() payload
+              assert_eq $cached[1].read_str() other
+              fs.create_dir $at("many")
+              let many = transfer_entrypoint get $url $other -o $at("many")
+              assert_eq $many "$(at("many/file.bin"))\n$(at("many/other.bin"))\n"
+              assert_eq $fs.read_str(at("many/other.bin")) other
+              # Several sources need a directory, and distinct names in it
+              transfer_entrypoint get $url $other -o $at("one.bin") code: 1
+              transfer_entrypoint get $url $url -o $at("many") code: 1
+              transfer_entrypoint get --digest $good $url $other code: 1
+              # One failure doesn't abandon the rest
+              let code out _err = invoke ["-m", "transfer", "get", str(server.url / "/missing.bin"), url]
+              assert_eq (code, out) (1, "$(cached[0])\n")
+              fs.create_dir $at("into")
+              let into = transfer_entrypoint get $url -o $at("into")
+              assert_eq $into "$(at("into/file.bin"))\n"
+              assert_eq $fs.read_str(at("into/file.bin")) payload
+              let named = transfer_entrypoint get $url -o $at("named.bin")
+              assert_eq $named "$(at("named.bin"))\n"
+              assert_eq $fs.read_str(at("named.bin")) payload
+            finally
+              for path = cached
+                path.parent.remove all: true ignore: true
+
+          transfer_entrypoint put -H "x-token: secret" $at("local.txt") $(str(server.url / "/upload"))
+          let uploads = [...handle.received().filter(do |r| r.method == "PUT")]
+          assert_eq $uploads.len 1
+          assert_eq (str uploads[0].body) hello
+          transfer_entrypoint put $at("local.txt") $(str(server.url / "/fail")) code: 1
