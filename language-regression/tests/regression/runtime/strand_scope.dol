@@ -1,0 +1,272 @@
+import strand:
+  - Scope
+  - Task
+  - channel
+  - current
+  - scope
+  - spawn
+
+def receivers bt
+  let out = $
+    for frame = bt
+      - $frame.receiver
+  out
+
+let me = current()
+
+# The scope returns its block's result, and waits for strands the block leaves
+# running.
+let finished = []
+assert_eq (scope do |_s| 7) 7
+let left = scope do |s|
+  assert (type s Scope)
+  s.spawn do
+    strand.fork (do nil)
+    finished.push a
+  s.fork do
+    strand.fork (do nil)
+    finished.push b
+  "left"
+assert_eq $left "left"
+assert_eq $finished.len 2
+
+# Tasks come in completion order, and iteration ends when none is running.
+let go_send go_recv = channel()
+let order = scope do |s|
+  let slow = s.spawn do
+    go_recv.next()
+    "slow"
+  let fast = s.spawn do "fast"
+  assert (type fast Task)
+  let seen = []
+  for task = s
+    seen.push $task.join()
+    if (task == fast)
+      assert (!slow.done)
+      go_send.put nil
+  assert_throws $std.IterStop do s.next()
+  assert_eq (s.next default: nil) nil
+  seen
+assert_eq $order ["fast", "slow"]
+
+# Iteration picks up strands started while it runs.
+let found = scope do |s|
+  s.spawn do 3
+  let seen = []
+  for task = s
+    let n = task.join()
+    seen.push $n
+    if (n > 1)
+      s.spawn do (n - 1)
+  seen
+assert_eq $found [3, 2, 1]
+
+# A handle with nothing running yields nothing.
+scope do |s|
+  assert_eq (s.next default: :NONE:) :NONE:
+  assert_eq [...s] []
+
+# A race takes the first completion and cancels the rest.
+let _hang_send hang_recv = channel()
+let loser = nil
+let winner = scope do |s|
+  loser = s.spawn do hang_recv.next()
+  s.spawn do "won"
+  let task = s.next()
+  s.cancel()
+  task.join()
+assert_eq $winner won
+assert $loser.done
+assert_throws $std.CanceledError do loser.join()
+
+# `cancel` leaves later strands alone, and a task cancels alone.
+scope do |s|
+  s.cancel()
+  let kept = s.spawn do "kept"
+  let dropped = s.spawn do hang_recv.next()
+  dropped.cancel()
+  assert_eq $kept.join() "kept"
+  assert_throws $std.CanceledError do dropped.join()
+
+# A failure stays in its task; joining it claims it.
+let survivor = scope do |s|
+  let bad = s.spawn do throw std.ValueError "bad"
+  let good = s.spawn do "good"
+  assert_throws $std.ValueError do bad.join()
+  good.join()
+assert_eq $survivor "good"
+
+# A failed task the handle yielded is claimed too.
+scope do |s|
+  s.spawn do throw std.ValueError "ignored"
+  let task = s.next()
+  assert $task.done
+
+# A failure nobody claimed is raised when the scope exits.
+let ran = false
+assert_throws $std.ValueError do
+  scope do |s|
+    s.spawn do throw std.ValueError "unclaimed"
+    s.spawn do
+      strand.fork (do nil)
+      ran = true
+    nil
+assert $ran
+
+# A forked strand's failure cancels the block, and the scope raises it.
+let unwound = nil
+let sibling = nil
+let fork_error = try
+  scope do |s|
+    sibling = s.spawn do hang_recv.next()
+    s.fork do throw std.ValueError "forked"
+    try
+      hang_recv.next()
+    catch e
+      unwound = e
+      throw e
+catch e
+  e
+assert (type fork_error std.ValueError)
+assert (type unwound std.CanceledError)
+assert_throws $std.CanceledError do sibling.join()
+
+# Forked strands aren't yielded, and canceling them isn't a failure.
+scope do |s|
+  s.fork do hang_recv.next()
+  assert_eq (s.next default: :NONE:) :NONE:
+  s.cancel()
+
+# The block's own failure cancels the other strands.
+let orphan = nil
+assert_throws $std.StateError do
+  scope do |s|
+    orphan = s.spawn do hang_recv.next()
+    throw std.StateError "block"
+assert_throws $std.CanceledError do orphan.join()
+
+# `wait` waits for forked strands and consumes nothing.
+let waited = []
+scope do |s|
+  s.fork do
+    strand.fork (do nil)
+    waited.push forked
+  s.spawn do
+    strand.fork (do nil)
+    waited.push spawned
+    s.wait()
+    waited.push "waited in child"
+  s.wait()
+  assert_eq $waited ["forked", "spawned", "waited in child"]
+  assert (s.next().done)
+
+# Every strand is a child of the strand that called `scope`, and a strand
+# started by a child is its sibling.
+let step_send step_recv = channel()
+let up_send up_recv = channel()
+scope do |s|
+  let here = current()
+  assert (here != me)
+  assert_eq $here.info().parent $me
+  assert_eq $me.children() (here,)
+  let outer = s.spawn do
+    let inner = s.spawn do
+      let short = receivers $current().backtrace()
+      let long = receivers $current().backtrace(full: true)
+      assert_eq $short[-1] "<scoped>"
+      assert (long.contains "<main>")
+      assert (!(long.contains "outer_marker"))
+      up_send.put nil
+      step_recv.next()
+      current()
+    def outer_marker()
+      up_recv.next()
+      assert_eq $inner.info().parent $me
+      assert_eq $me.children() (here, current(), inner)
+      assert_eq $inner.id $me.children()[2].id
+    outer_marker()
+    step_send.put nil
+    inner.join()
+  let inner = outer.join()
+  assert $inner.done
+assert_eq $me.children().len 0
+
+# An exited scope starts nothing, but still hands over its completed tasks.
+let escaped = nil
+scope do |s|
+  escaped = s
+  s.spawn do "late"
+  s.wait()
+assert_throws $std.StateError do escaped.spawn do nil
+assert_throws $std.StateError do escaped.fork do nil
+escaped.wait()
+escaped.cancel()
+assert_eq $escaped.next().join() late
+assert_throws $std.IterStop do escaped.next()
+
+# Canceling the strand that called `scope` cancels every strand in it.
+let inside_send inside_recv = channel()
+let child_error = nil
+let outer = spawn do
+  scope do |s|
+    s.spawn do
+      try
+        inside_send.put nil
+        hang_recv.next()
+      catch e
+        child_error = e
+        throw e
+    hang_recv.next()
+inside_recv.next()
+outer.cancel()
+assert_throws $std.CanceledError do outer.join()
+assert (type child_error std.CanceledError)
+
+# A canceled receive takes nothing from its channel.
+let item_send item_recv = channel 4
+let got = scope do |s|
+  let reader = s.spawn do item_recv.next()
+  s.spawn do nil
+  s.next()
+  reader.cancel()
+  assert_throws $std.CanceledError do reader.join()
+  item_send.put 1
+  item_recv.next()
+assert_eq $got 1
+
+# A canceled receive doesn't keep the wakeup another receiver needs.
+let pair_send pair_recv = channel()
+let woken = scope do |s|
+  let first = s.spawn do pair_recv.next()
+  let second = s.spawn do pair_recv.next()
+  s.spawn do nil
+  s.next()
+  first.cancel()
+  assert_throws $std.CanceledError do first.join()
+  pair_send.put 5
+  second.join()
+assert_eq $woken 5
+
+# Nor does a canceled send.
+let full_send full_recv = channel 1
+full_send.put 0
+let sent = scope do |s|
+  let first = s.spawn do full_send.put 1
+  let second = s.spawn do full_send.put 2
+  s.spawn do nil
+  s.next()
+  first.cancel()
+  assert_throws $std.CanceledError do first.join()
+  assert_eq $full_recv.next() 0
+  second.join()
+  full_recv.next()
+assert_eq $sent 2
+
+# Strands inherit the reservations of the strand that called `scope`.
+let limited = strand.Resource 1
+let entered = limited.with do
+  scope do |s|
+    let task = s.spawn do
+      limited.with do "entered"
+    task.join()
+assert_eq $entered "entered"

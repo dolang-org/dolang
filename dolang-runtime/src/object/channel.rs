@@ -37,13 +37,70 @@ enum SendResult {
     Stop,
 }
 
+/// Strands waiting on one end of a channel, in arrival order.
+#[derive(Default)]
+struct Waiters {
+    next_id: u64,
+    queue: VecDeque<(u64, Waker)>,
+}
+
+impl Waiters {
+    /// Queues `waker` under the ID in `waiter`, assigning one on first use. A
+    /// waiter still queued only has its waker replaced, so it keeps its place.
+    fn register(&mut self, waiter: &mut Option<u64>, waker: &Waker) {
+        let id = *waiter.get_or_insert_with(|| {
+            self.next_id += 1;
+            self.next_id
+        });
+        match self.queue.iter_mut().find(|(queued, _)| *queued == id) {
+            Some((_, queued)) => queued.clone_from(waker),
+            None => self.queue.push_back((id, waker.clone())),
+        }
+    }
+
+    fn remove(&mut self, id: u64) {
+        self.queue.retain(|(queued, _)| *queued != id);
+    }
+
+    fn wake_one(&mut self) {
+        if let Some((_, waker)) = self.queue.pop_front() {
+            waker.wake();
+        }
+    }
+
+    fn wake_all(&mut self) {
+        for (_, waker) in self.queue.drain(..) {
+            waker.wake();
+        }
+    }
+}
+
 enum RecvFuture<'v, 's, 'a> {
     Ready(Result<'v, 's, bool>),
     Pend {
         strand: &'a mut Strand<'v, 's>,
         recv: gc::Pin<'v, 'a, Header, Receiver<'v>>,
         out: Slot<'v, 'a>,
+        /// ID the future is queued under while it waits.
+        waiter: Option<u64>,
     },
+}
+
+impl Drop for RecvFuture<'_, '_, '_> {
+    /// A future dropped while it waits, as a canceled strand's is, leaves the
+    /// queue and passes on a wakeup it may have been given.
+    fn drop(&mut self) {
+        if let RecvFuture::Pend {
+            recv,
+            waiter: Some(id),
+            ..
+        } = self
+            && let Some(mut borrow) = recv.borrow_mut()
+        {
+            borrow.receivers.remove(*id);
+            borrow.receivers.wake_one();
+        }
+    }
 }
 
 enum SendFuture<'v, 's, 'a> {
@@ -52,13 +109,34 @@ enum SendFuture<'v, 's, 'a> {
         strand: &'s StrandInner<'v>,
         send: gc::Pin<'v, 'a, Header, SenderObj<'v>>,
         value: Slot<'v, 'a>,
+        /// ID the future is queued under while it waits.
+        waiter: Option<u64>,
     },
+}
+
+impl Drop for SendFuture<'_, '_, '_> {
+    /// As for [`RecvFuture`].
+    fn drop(&mut self) {
+        if let SendFuture::Pend {
+            send,
+            waiter: Some(id),
+            ..
+        } = self
+        {
+            // SAFETY: a transient pin; dropping has no strand, so it cannot collect
+            let receiver = unsafe { send.get().receiver.pin_unchecked() };
+            if let Some(mut borrow) = receiver.borrow_mut() {
+                borrow.senders.remove(*id);
+                borrow.senders.wake_one();
+            }
+        }
+    }
 }
 
 pub(crate) struct Receiver<'v> {
     queue: VecDeque<Value<'v>>,
-    senders: VecDeque<Waker>,
-    receivers: VecDeque<Waker>,
+    senders: Waiters,
+    receivers: Waiters,
     send_closed: bool,
     recv_closed: bool,
     poison: Option<(Value<'v>, Value<'v>)>,
@@ -69,16 +147,14 @@ impl<'v> Receiver<'v> {
     fn recv(
         &mut self,
         alloc: &mut dyn Alloc<'v>,
-        cx: Option<&mut task::Context<'_>>,
+        cx: Option<(&mut task::Context<'_>, &mut Option<u64>)>,
         out: Slot<'v, '_>,
     ) -> RecvResult {
         if self.recv_closed {
             RecvResult::Closed
         } else if let Some(value) = self.queue.pop_front() {
             alloc.store(out, value);
-            if let Some(wake) = self.senders.pop_front() {
-                wake.wake();
-            }
+            self.senders.wake_one();
             RecvResult::Ok
         } else if self.send_closed {
             match &self.poison {
@@ -86,14 +162,18 @@ impl<'v> Receiver<'v> {
                 None => RecvResult::Stop,
             }
         } else {
-            if let Some(cx) = cx {
-                self.receivers.push_back(cx.waker().clone());
+            if let Some((cx, waiter)) = cx {
+                self.receivers.register(waiter, cx.waker());
             }
             RecvResult::Pending
         }
     }
 
-    fn send(&mut self, value: &Value<'v>, cx: Option<&mut task::Context<'_>>) -> SendResult {
+    fn send(
+        &mut self,
+        value: &Value<'v>,
+        cx: Option<(&mut task::Context<'_>, &mut Option<u64>)>,
+    ) -> SendResult {
         if self.send_closed {
             SendResult::Closed
         } else if self.recv_closed {
@@ -101,13 +181,11 @@ impl<'v> Receiver<'v> {
         } else if self.queue.len() < self.limit {
             // SAFETY: the copy moves straight into the scanned queue
             self.queue.push_back(unsafe { value.dup() });
-            if let Some(wake) = self.receivers.pop_front() {
-                wake.wake();
-            }
+            self.receivers.wake_one();
             SendResult::Ok
         } else {
-            if let Some(cx) = cx {
-                self.senders.push_back(cx.waker().clone());
+            if let Some((cx, waiter)) = cx {
+                self.senders.register(waiter, cx.waker());
             }
             SendResult::Pending
         }
@@ -120,11 +198,21 @@ impl<'v, 's, 'a> Future for RecvFuture<'v, 's, 'a> {
     fn poll(mut self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Self::Output> {
         match &mut *self {
             RecvFuture::Ready(res) => Poll::Ready(mem::replace(res, Ok(false))),
-            RecvFuture::Pend { strand, recv, out } => {
+            RecvFuture::Pend {
+                strand,
+                recv,
+                out,
+                waiter,
+            } => {
                 let Some(mut borrow) = recv.borrow_mut() else {
                     return Poll::Ready(Err(Error::concurrency_raw(strand.inner)));
                 };
-                let res = borrow.recv(*strand, Some(cx), Slot::reborrow(out));
+                let res = borrow.recv(*strand, Some((cx, waiter)), Slot::reborrow(out));
+                if !matches!(res, RecvResult::Pending)
+                    && let Some(id) = waiter.take()
+                {
+                    borrow.receivers.remove(id);
+                }
                 if let RecvResult::Poisoned = res {
                     let (value, backtrace) = borrow.poison.as_ref().unwrap();
                     let err = Error::from_value_backtrace(strand, value, backtrace);
@@ -156,13 +244,19 @@ impl<'v, 's, 'a> Future for SendFuture<'v, 's, 'a> {
                 strand,
                 send,
                 value,
+                waiter,
             } => {
                 // SAFETY: a transient pin; polling has no strand, so it cannot collect
                 let receiver = unsafe { send.get().receiver.pin_unchecked() };
                 let Some(mut borrow) = receiver.borrow_mut() else {
                     return Poll::Ready(Err(Error::concurrency_raw(strand)));
                 };
-                let res = borrow.send(value, Some(cx));
+                let res = borrow.send(value, Some((cx, waiter)));
+                if !matches!(res, SendResult::Pending)
+                    && let Some(id) = waiter.take()
+                {
+                    borrow.senders.remove(id);
+                }
                 mem::drop(borrow);
                 match res {
                     SendResult::Ok => Poll::Ready(Ok(())),
@@ -197,9 +291,8 @@ unsafe impl<'v> Collect for Receiver<'v> {
         self.send_closed = true;
         self.recv_closed = true;
         self.poison = None;
-        for wake in self.senders.drain(0..).chain(self.receivers.drain(0..)) {
-            wake.wake();
-        }
+        self.senders.wake_all();
+        self.receivers.wake_all();
     }
 }
 
@@ -243,6 +336,7 @@ impl<'v> Protocol<'v> for Receiver<'v> {
                 strand,
                 recv: this.receiver,
                 out,
+                waiter: None,
             },
             RecvResult::Closed => {
                 RecvFuture::Ready(Err(Error::state_error(strand, "channel closed")))
@@ -274,9 +368,7 @@ impl<'v> Protocol<'v> for Receiver<'v> {
                 borrow.recv_closed = true;
                 borrow.queue.clear();
                 borrow.poison = None;
-                for wake in borrow.senders.drain(0..) {
-                    wake.wake()
-                }
+                borrow.senders.wake_all();
                 Ok(())
             }
             // Receivers queue as they wait, so they already take turns
@@ -358,6 +450,7 @@ impl<'v> Protocol<'v> for SenderObj<'v> {
                 strand: strand.inner,
                 send: this.receiver,
                 value,
+                waiter: None,
             },
             SendResult::Stop => SendFuture::Ready(Err(Error::sink_stop(strand))),
             SendResult::Closed => {
@@ -410,9 +503,7 @@ impl<'v> Protocol<'v> for SenderObj<'v> {
                         };
                         borrow.poison = Some(poison);
                     }
-                    for wake in borrow.receivers.drain(0..) {
-                        wake.wake()
-                    }
+                    borrow.receivers.wake_all();
                     Ok(())
                 })?;
                 Ok(())
@@ -458,8 +549,8 @@ pub(crate) fn pair<'v>(
     let mut recv = Slot::from_output(&mut recv);
     let receiver = Receiver {
         queue: VecDeque::new(),
-        senders: VecDeque::new(),
-        receivers: VecDeque::new(),
+        senders: Waiters::default(),
+        receivers: Waiters::default(),
         send_closed: false,
         recv_closed: false,
         poison: None,

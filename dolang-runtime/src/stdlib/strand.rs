@@ -34,6 +34,7 @@ use crate::{
 };
 
 mod lock;
+mod scope;
 
 /// Creates a channel pair using the VM's registered factory if set,
 /// otherwise falls back to the default internal channel implementation.
@@ -234,6 +235,7 @@ struct StrandTypes<'v> {
     lock: Type<'v, lock::Guard<lock::LockGrant>>,
     read_lock: Type<'v, lock::Guard<lock::ReadGrant>>,
     write_lock: Type<'v, lock::Guard<lock::WriteGrant>>,
+    scope: Type<'v, scope::Scope>,
 }
 
 struct StrandState<'v> {
@@ -568,6 +570,7 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
         let lock = reg.register_type();
         let read_lock = reg.register_type();
         let write_lock = reg.register_type();
+        let scope = reg.register_type();
         let state = reg.register_state::<StrandStateTag>(StrandState {
             resource,
             next_resource_id: Cell::new(0),
@@ -581,6 +584,7 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
                 lock,
                 read_lock,
                 write_lock,
+                scope,
             },
         });
         let input_key = reg.sym("input");
@@ -606,6 +610,7 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
             .value("Lock", state.types.lock)
             .value("ReadLock", state.types.read_lock)
             .value("WriteLock", state.types.write_lock)
+            .value("Scope", state.types.scope)
             // Implicit I/O functions (moved from former std.iter)
             .function_with_slots("put", async move |strand, args, _, [mut tmp]| {
                 unpack!(strand, args => value);
@@ -1108,6 +1113,10 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
                     .await
                 },
             )
+            .function("scope", async move |strand, args, out| {
+                unpack!(strand, args => block);
+                scope::run(strand, state.types.scope, block, out).await
+            })
             .function("fork", async move |strand, args, out| {
                 unpack!(strand, args => *thunks);
                 let thunks: Vec<_> = thunks.collect();
