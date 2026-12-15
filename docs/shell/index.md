@@ -103,7 +103,7 @@ dolang app world
 ```
 
 [`doze bundle`](../tooling/doze.md#bundling) builds one from a project.
-[Script Bundles](../tooling/bundles.md) describes the format and
+[Script Bundles](../spec/bundles.md) describes the format and
 `dolang -m compile bundle`.
 
 ### Bundled Entrypoints

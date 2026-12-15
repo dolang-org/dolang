@@ -33,8 +33,8 @@ IDE, and type checking adds another layer of defense.
 
 ## Literal by Default
 
-At [statement level](./index.md#statement-level), a token is a literal string
-unless something marks it otherwise, as in sh:
+At [statement level](../language/index.md#statement-level), a token is a literal
+string unless something marks it otherwise, as in sh:
 
 ```
 curl -fsSL https://example.com/install.sh?version=1.2
@@ -58,8 +58,8 @@ levels provide them:
 
 ## Implicit Compact Expressions
 
-Some positions are [compact expressions](./expressions.md#implicit) without a
-`$`. Each is a position where a literal string would be useless:
+Some positions are [compact expressions](../language/expressions.md#implicit)
+without a `$`. Each is a position where a literal string would be useless:
 
 | Position                | String literal there would be... |
 | ----------------------- | -------------------------------- |
@@ -103,8 +103,8 @@ The pattern and type syntax forms mirror the corresponding expression forms.
 
 ## Where Shell Meets YAML
 
-[Vertical layout](./vertical-layout.md) is where both models can apply at once,
-and the rule that decides between them is:
+[Vertical layout](../language/vertical-layout.md) is where both models can apply
+at once, and the rule that decides between them is:
 
 - **In vertical contexts, YAML conventions take precedence.** Dash and key
     items are line items: each spans its line, as a YAML scalar does, and may

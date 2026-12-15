@@ -121,8 +121,7 @@ pub class Key[T]
 # [`Mutex.with`](strand.Mutex.with) passes one to its block. The guard is live
 # until the block exits or [`release`](strand.Lock.release) is called; using a
 # dead guard raises [`StateError`](std.StateError). A live guard works from any
-# strand, so a block can hand it to the strands of a
-# [`fork`](strand.fork).
+# strand.
 pub class Lock[T]
   # Gets or sets the protected value.
   #
@@ -178,15 +177,13 @@ pub class Lock[T]
 #
 # Strands switch only where one suspends, so a single read or write needs no
 # lock. A mutex keeps a sequence of steps whole across suspension points such
-# as I/O, channel operations and [`join`](strand.Task.join).
+# as I/O.
 #
 # ```playground
 # let total = strand.Mutex 0
 # fork
 #   for _ = 0..3
-#     do
-#       total.with do |g|
-#         g.value = (g.value + 1)
+#     do total.with do |g| g.value = (g.value + 1)
 # echo (total.with do |g| g.value)
 # ```
 #
@@ -195,8 +192,8 @@ pub class Lock[T]
 # restore invariants with `try`/`finally`. Bound a wait with
 # [`time.timeout`](time.timeout).
 #
-# A strand that the host aborts while holding the lock poisons it, since its
-# cleanup may have been cut short: every later attempt to take the lock raises
+# A strand that is aborted (as by `shell.exit`) while holding a lock poisons the mutex
+# since its cleanup may have been cut short: every later attempt to take the lock raises
 # [`StateError`](std.StateError).
 pub class Mutex[T]
   # Creates a mutex guarding `value`.
@@ -214,8 +211,7 @@ pub class Mutex[T]
   #
   # [`DeadlockError`](std.DeadlockError) if the calling strand already holds
   # the lock, or a scoped parent does, as in a [`fork`](strand.fork) inside the
-  # holder's block: the wait could never end. Pass the parent's guard to such a
-  # strand instead. A background strand created with `spawn` or `stream` waits.
+  # holder's block.
   pub def with[R]
     self
     # Work to run while holding the lock.
@@ -246,19 +242,17 @@ pub class Mutex[T]
 # Grants read access to the value of an [`RwLock`](strand.RwLock).
 #
 # [`RwLock.read`](strand.RwLock.read) passes one to its block, and
-# [`WriteLock.downgrade`](strand.WriteLock.downgrade) returns one. It is live
-# and dead as a [`Lock`](strand.Lock) is.
+# [`WriteLock.downgrade`](strand.WriteLock.downgrade) returns one. It
+# becomes invalid in the same manner (release or scope exit)
+# as a [`Lock`](strand.Lock).
 pub class ReadLock[T]
   # Gets the protected value.
-  #
-  # A read lock doesn't freeze the value: a mutable value read here can still
-  # be changed, which other readers don't expect.
   #[getter]
   pub def value self -> T
     ...
 
   # Releases the lock before the block exits. Does nothing if the guard is
-  # dead.
+  # already invalid.
   pub def release self
     ...
 
@@ -329,10 +323,10 @@ pub class Resource
 # output and reservations.
 #
 # Iterating the handle yields each [`Task`](strand.Task) started by
-# [`spawn`](strand.Scope.spawn) or [`stream`](strand.Scope.stream) once, in
-# completion order. `next` waits while
-# such a task is still running and none has completed, and the iteration ends
-# when none is running:
+# [`spawn`](strand.Scope.spawn) and [`stream`](strand.Scope.stream)
+# that has completed, in completion order, waiting
+# for completion if tasks are still outstanding.  Iteration ends
+# when none are running:
 #
 # ```
 # strand.scope do |s @ strand.Scope[Str]|
@@ -341,7 +335,7 @@ pub class Resource
 #   for task = s
 #     echo $task.join()
 # ```
-pub class Scope[R]: std.Iter[Task[R]]
+pub class Scope[T]: std.Iter[Task[T]]
   # Starts a strand and returns its task.
   #
   # An error the function raises is kept in the task, and
@@ -351,11 +345,11 @@ pub class Scope[R]: std.Iter[Task[R]]
   # ## Errors
   #
   # `std.StateError` if the scope has exited.
-  pub def spawn[T @ R]
+  pub def spawn[R @ T]
     self
     # Function to run.
-    func @ (() -> T)
-  do -> Task[T]
+    func @ (() -> R)
+  do -> Task[R]
     ...
 
   # Starts a strand that has no task.
@@ -388,11 +382,11 @@ pub class Scope[R]: std.Iter[Task[R]]
   # ## Errors
   #
   # `std.StateError` if the scope has exited.
-  pub def stream[T @ R, I, O]
+  pub def stream[R @ T, I, O]
     self
     # Function to run.
-    func @ ((<PipeReceiver[I], >PipeSender[O]) -> T)
-  do -> Stream[T, O, I]
+    func @ ((<PipeReceiver[I], >PipeSender[O]) -> R)
+  do -> Stream[R, O, I]
     ...
 
   # Waits until every other strand the handle started has completed.
@@ -1055,10 +1049,10 @@ pub def with_io ...args
 #
 # If the block raises, the other strands are canceled, and `scope` raises the
 # error after they complete.
-pub def scope[C, R]
+pub def scope[T, R]
   # Block to run with the handle.
-  block @ (Scope[R] -> C)
-do -> C
+  block @ (Scope[T] -> R)
+do -> R
   ...
 
 # Runs a function in a background strand.
