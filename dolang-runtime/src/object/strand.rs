@@ -17,11 +17,12 @@ use crate::{
     gc::{Collect, arena::Visit, with_pin},
     method,
     strand::{
-        CellState, InterruptToken, RawInfo, Strand, StrandCell, StrandInner, with_slots_dynamic,
+        CellState, InterruptMask, InterruptToken, RawInfo, Strand, StrandCell, StrandInner,
+        with_slots_dynamic,
     },
     sym::{self, Sym},
     unpack,
-    value::{Slot, TypeObject, Value},
+    value::{Output, Slot, TypeObject, Value},
     vm::{AllocExt, Vm},
     with_slots,
 };
@@ -50,8 +51,9 @@ pub(crate) struct Handle<'v> {
     pub(crate) interrupt: InterruptToken<'v>,
     pub(crate) result: Option<Completion<'v>>,
     pub(crate) wakers: Vec<Waker>,
-    /// Whether an error result was delivered by `join`, or needs no delivery. A
-    /// `strand.scope` re-raises the error of a task that exits unclaimed.
+    /// Whether an error result was delivered by `join` or a stream's iterator, or
+    /// needs no delivery. A `strand.scope` re-raises the error of a task that exits
+    /// unclaimed.
     pub(crate) claimed: bool,
 }
 
@@ -342,6 +344,38 @@ impl<'v> crate::gc::Annex for Stream<'v> {
 
 pub(crate) type StreamObj<'v> = crate::gc::Imm<Stream<'v>>;
 
+impl<'v> Stream<'v> {
+    /// Closes the caller-facing endpoints, ignoring errors. The stream must stay
+    /// rooted until this completes.
+    async fn close(&self, strand: &mut Strand<'v, '_>) {
+        let close = Sym::well_known(sym::CLOSE);
+        with_slots!(strand, |mut tmp| {
+            let _ = method!(strand, &self.input, close, &mut tmp);
+            let _ = method!(strand, &self.output, close, &mut tmp);
+        });
+    }
+}
+
+/// Closes the caller-facing endpoints of `stream`, a `Stream` that stays rooted until
+/// this completes, as joining it does.
+pub(crate) async fn close_stream<'v>(strand: &mut Strand<'v, '_>, stream: &Value<'v>) {
+    let stream = stream
+        .downcast_ref(strand.builtin_types().stream)
+        .expect("a stream");
+    with_pin!(strand, stream, |stream| stream.get().close(strand).await)
+}
+
+/// Stores the [`Handle`] behind `task`, a `Task` or `Stream`, into `out`.
+pub(crate) fn task_handle<'v>(strand: &mut Strand<'v, '_>, task: &Value<'v>, out: impl Output<'v>) {
+    match task.downcast_ref(strand.builtin_types().stream) {
+        Some(stream) => {
+            with_pin!(strand, stream, |stream| strand
+                .store(out, &stream.get().handle))
+        }
+        None => strand.store(out, task),
+    }
+}
+
 /// Wraps the channel `Value` returned by `Stream::iter()`, additionally
 /// keeping the background strand's [`Handle`] GC-reachable for as long as
 /// the wrapper itself is reachable. See [`Stream`] for why this exists.
@@ -401,7 +435,19 @@ impl<'v> Protocol<'v> for StreamIter<'v> {
                 let borrow = this.borrow(strand)?;
                 strand.store(&mut value, &borrow.value);
             }
-            value.next(strand, out).await
+            let res = value.next(strand, out).await;
+            // An error is the strand's own, unless this strand was interrupted
+            if res.is_err() && !strand.interrupt_token().is_pending(InterruptMask::empty()) {
+                let borrow = this.borrow(strand)?;
+                with_pin!(strand, borrow.root, |handle| {
+                    if let Some(mut handle) = handle.borrow_mut()
+                        && let Some(Completion::Err { .. }) = handle.result
+                    {
+                        handle.claimed = true;
+                    }
+                });
+            }
+            res
         })
     }
 
@@ -604,11 +650,7 @@ impl<'v> Protocol<'v> for StreamObj<'v> {
                 unpack!(strand, args =>);
                 // The stream, pinned as the receiver, keeps its endpoints alive
                 let borrow = this.get();
-                let close = Sym::well_known(sym::CLOSE);
-                with_slots!(strand, |mut tmp| {
-                    let _ = method!(strand, &borrow.input, close, &mut tmp);
-                    let _ = method!(strand, &borrow.output, close, &mut tmp);
-                });
+                borrow.close(strand).await;
                 let handle = &borrow.handle;
                 join_handle(handle, strand, out).await
             }

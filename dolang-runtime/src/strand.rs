@@ -1924,6 +1924,32 @@ impl<'v, 's> Strand<'v, 's> {
         self.swap(unsafe { inner.output.slot() }, slot)
     }
 
+    /// Take the strand's input and output, as a stream strand does on exit, and close
+    /// both, ignoring errors. A reader of the output receives `error`, an error value
+    /// and its backtrace object, once it has drained the output.
+    pub(crate) async fn close_io(&mut self, error: Option<(&Value<'v>, &Value<'v>)>) {
+        let strand = self;
+        let close = Sym::well_known(sym::CLOSE);
+        let backtrace_key = Sym::well_known(sym::BACKTRACE);
+        with_slots!(strand, |mut io, mut out| {
+            strand.store(&mut io, Singleton::Null);
+            strand.swap_input(&mut io);
+            if !io.is_nil() {
+                let _ = method!(strand, &io, close, &mut out);
+            }
+            strand.store(&mut io, Singleton::Null);
+            strand.swap_output(&mut io);
+            if !io.is_nil() {
+                let _ = match error {
+                    Some((value, backtrace)) => {
+                        method!(strand, &io, close, value, backtrace_key: backtrace, &mut out)
+                    }
+                    None => method!(strand, &io, close, &mut out),
+                };
+            }
+        })
+    }
+
     /// Get current iterator.
     pub fn input(&mut self, out: impl Output<'v>) {
         let inner = self.inner;
@@ -2139,7 +2165,7 @@ impl<'v, 's> Strand<'v, 's> {
             drop(pending_scan);
             drop(pending);
 
-            with_slots!(strand, |mut out, mut tmp, mut poison_err, mut poison_bt| {
+            with_slots!(strand, |mut out, mut poison_err, mut poison_bt| {
                 let result = strand
                     .pin_future_call(async |strand| {
                         // SAFETY: nothing writes the start value once the strand runs
@@ -2180,29 +2206,8 @@ impl<'v, 's> Strand<'v, 's> {
                 }
 
                 if close_on_exit {
-                    let close = Sym::well_known(sym::CLOSE);
-                    let backtrace_key = Sym::well_known(sym::BACKTRACE);
-                    strand.store(&mut tmp, Singleton::Null);
-                    strand.swap_input(&mut tmp);
-                    if !tmp.is_nil() {
-                        let _ = method!(strand, &tmp, close, &mut out);
-                    }
-                    strand.store(&mut tmp, Singleton::Null);
-                    strand.swap_output(&mut tmp);
-                    if !tmp.is_nil() {
-                        let _ = if poisoned {
-                            method!(
-                                strand,
-                                &tmp,
-                                close,
-                                &poison_err,
-                                backtrace_key: &poison_bt,
-                                &mut out
-                            )
-                        } else {
-                            method!(strand, &tmp, close, &mut out)
-                        };
-                    }
+                    let error = poisoned.then_some((&*poison_err, &*poison_bt));
+                    strand.close_io(error).await;
                 }
             })
         });

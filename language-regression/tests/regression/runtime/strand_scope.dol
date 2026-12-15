@@ -1,8 +1,10 @@
 import strand:
   - Scope
+  - Stream
   - Task
   - channel
   - current
+  - each
   - scope
   - spawn
 
@@ -23,7 +25,7 @@ let left = scope do |s|
   s.spawn do
     strand.fork (do nil)
     finished.push a
-  s.fork do
+  s.launch do
     strand.fork (do nil)
     finished.push b
   "left"
@@ -113,13 +115,13 @@ assert_throws $std.ValueError do
     nil
 assert $ran
 
-# A forked strand's failure cancels the block, and the scope raises it.
+# A launched strand's failure cancels the block, and the scope raises it.
 let unwound = nil
 let sibling = nil
-let fork_error = try
+let launch_error = try
   scope do |s|
     sibling = s.spawn do hang_recv.next()
-    s.fork do throw std.ValueError "forked"
+    s.launch do throw std.ValueError "launched"
     try
       hang_recv.next()
     catch e
@@ -127,13 +129,13 @@ let fork_error = try
       throw e
 catch e
   e
-assert (type fork_error std.ValueError)
+assert (type launch_error std.ValueError)
 assert (type unwound std.CanceledError)
 assert_throws $std.CanceledError do sibling.join()
 
-# Forked strands aren't yielded, and canceling them isn't a failure.
+# Launched strands aren't yielded, and canceling them isn't a failure.
 scope do |s|
-  s.fork do hang_recv.next()
+  s.launch do hang_recv.next()
   assert_eq (s.next default: :NONE:) :NONE:
   s.cancel()
 
@@ -145,19 +147,19 @@ assert_throws $std.StateError do
     throw std.StateError "block"
 assert_throws $std.CanceledError do orphan.join()
 
-# `wait` waits for forked strands and consumes nothing.
+# `wait` waits for launched strands and consumes nothing.
 let waited = []
 scope do |s|
-  s.fork do
+  s.launch do
     strand.fork (do nil)
-    waited.push forked
+    waited.push launched
   s.spawn do
     strand.fork (do nil)
     waited.push spawned
     s.wait()
     waited.push "waited in child"
   s.wait()
-  assert_eq $waited ["forked", "spawned", "waited in child"]
+  assert_eq $waited ["launched", "spawned", "waited in child"]
   assert (s.next().done)
 
 # Every strand is a child of the strand that called `scope`, and a strand
@@ -198,7 +200,7 @@ scope do |s|
   s.spawn do "late"
   s.wait()
 assert_throws $std.StateError do escaped.spawn do nil
-assert_throws $std.StateError do escaped.fork do nil
+assert_throws $std.StateError do escaped.launch do nil
 escaped.wait()
 escaped.cancel()
 assert_eq $escaped.next().join() late
@@ -270,3 +272,95 @@ let entered = limited.with do
       limited.with do "entered"
     task.join()
 assert_eq $entered "entered"
+
+# A stream's strand has its own input and output, and the handle yields the
+# stream.
+scope do |s|
+  let double = s.stream do each do |x| (x * 2)
+  assert (type double Stream)
+  double.sink().put 21
+  assert_eq $double.iter().next() 42
+  double.join()
+  let task = s.next()
+  assert (type task Stream)
+  assert (task == double)
+  assert_throws $std.IterStop do s.next()
+
+# The scope closes the channels of streams the block leaves running, whether
+# they wait for input or for their output to be read.
+let ends = []
+scope do |s|
+  s.stream do each do |x| x
+  s.stream do
+    strand.next()
+  s.stream do
+    try
+      loop => strand.put 1
+    finally
+      ends.push producer
+  # A stream can start another one while the scope waits
+  s.stream do
+    strand.next default: nil
+    s.stream do strand.next()
+    ends.push starter
+assert_eq $ends.len 2
+
+# It leaves them open while another strand may use them.
+let read = []
+scope do |s|
+  let source = s.stream do
+    for i = 0..5
+      strand.put $i
+  s.spawn do
+    for i = source
+      read.push $i
+assert_eq $read [0, 1, 2, 3, 4]
+
+# A stream's failure is raised when the scope exits, unless it was claimed by
+# joining the stream, by the handle, or by reading it from the stream.
+assert_throws $std.ValueError do
+  scope do |s|
+    s.stream do throw std.ValueError "unclaimed"
+    nil
+scope do |s|
+  let joined = s.stream do throw std.ValueError "joined"
+  assert_throws $std.ValueError do joined.join()
+scope do |s|
+  s.stream do throw std.ValueError "yielded"
+  assert $s.next().done
+scope do |s|
+  let bad = s.stream do
+    strand.put 1
+    throw std.ValueError "read"
+  let output = bad.iter()
+  assert_eq $output.next() 1
+  assert_throws $std.ValueError do output.next()
+
+# A reader's own cancellation claims nothing.
+assert_throws $std.ValueError do
+  scope do |s|
+    let bad = s.stream do
+      strand.next()
+      throw std.ValueError "unread"
+    let reader = s.spawn do bad.iter().next()
+    s.spawn do nil
+    s.next()
+    reader.cancel()
+    assert_throws $std.CanceledError do reader.join()
+    bad.sink().put nil
+    bad.wait()
+
+# `wait` and `cancel` cover streams, as does the block's failure.
+scope do |s|
+  let stuck = s.stream do strand.next()
+  s.cancel()
+  s.wait()
+  assert $stuck.done
+  assert_throws $std.CanceledError do stuck.join()
+let dropped = nil
+assert_throws $std.StateError do
+  scope do |s|
+    dropped = s.stream do strand.next()
+    throw std.StateError "block"
+assert_throws $std.CanceledError do dropped.join()
+assert_throws $std.StateError do escaped.stream do nil

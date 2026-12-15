@@ -10,7 +10,7 @@ pub def raced() -> Int
     #   ^: flow strand.Task[1]
     let t = s.spawn do "two"
     #   ^: flow strand.Task["two"]
-    s.fork do nil
+    s.launch do nil
     let first = s.next()
     #   ^~~~~: flow strand.Task[std.Int | std.Str]
     for task = s
@@ -19,3 +19,17 @@ pub def raced() -> Int
     s.wait()
     s.cancel()
     (first.done && t.done && n.join() || 0)
+
+# A stream's input and output types come from its function, as for
+# `strand.stream`.
+pub def streamed()
+  strand.scope do |s|
+    let double = s.stream do |<std.Iter[Int]|
+      strand.each do |x @ Int| (x * 2)
+    let _ = double
+    #   ^: flow strand.Stream[nil, std.Int, std.Int]
+    double.sink().put 1
+    let n = double.iter().next()
+    #   ^: flow std.Int
+    let _ = n
+    nil

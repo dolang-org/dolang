@@ -329,7 +329,8 @@ pub class Resource
 # output and reservations.
 #
 # Iterating the handle yields each [`Task`](strand.Task) started by
-# [`spawn`](strand.Scope.spawn) once, in completion order. `next` waits while
+# [`spawn`](strand.Scope.spawn) or [`stream`](strand.Scope.stream) once, in
+# completion order. `next` waits while
 # such a task is still running and none has completed, and the iteration ends
 # when none is running:
 #
@@ -366,11 +367,32 @@ pub class Scope[R]: std.Iter[Task[R]]
   # ## Errors
   #
   # `std.StateError` if the scope has exited.
-  pub def fork
+  pub def launch
     self
     # Function to run.
     func @ (() -> nil)
   do
+    ...
+
+  # Starts a strand with channel-backed input and output and returns its stream.
+  #
+  # Once the block has returned and only streams are running, the scope closes
+  # their channels, as [`join`](strand.Stream.join) does. To let streams that use
+  # each other finish, [`wait`](strand.Scope.wait) for them in the block.
+  #
+  # An error the function raises is kept in the stream. The scope re-raises it on
+  # exit if the stream was never joined and never yielded by the handle, and its
+  # iterator never raised the error. It doesn't re-raise `std.IterStop` or
+  # `std.SinkStop`.
+  #
+  # ## Errors
+  #
+  # `std.StateError` if the scope has exited.
+  pub def stream[T @ R, I, O]
+    self
+    # Function to run.
+    func @ ((<PipeReceiver[I], >PipeSender[O]) -> T)
+  do -> Stream[T, O, I]
     ...
 
   # Waits until every other strand the handle started has completed.
@@ -549,6 +571,9 @@ pub class Strand
 
 # Handles a background strand created by [`spawn`](strand.spawn), or a strand
 # started by [`Scope.spawn`](strand.Scope.spawn).
+#
+# A background strand is canceled once nothing refers to its task. A scope keeps
+# its strands running whether or not their tasks are kept.
 pub class Task[R]: Strand
   # Whether the strand has completed and its result is available.
   #[getter]
@@ -567,7 +592,7 @@ pub class Task[R]: Strand
     ...
 
 # A [`Task`](strand.Task) with channel-backed input and output, created by
-# [`stream`](strand.stream).
+# [`stream`](strand.stream) or [`Scope.stream`](strand.Scope.stream).
 #
 # Its iterator re-raises a strand error after draining output; its sink reports
 # ordinary shutdown after input closes.
@@ -1037,6 +1062,10 @@ do -> C
   ...
 
 # Runs a function in a background strand.
+#
+# The strand is canceled once nothing refers to its task, or when the program's
+# main strand finishes. For work that has to finish, use
+# [`Scope.launch`](strand.Scope.launch).
 pub def spawn[R]
   # Function to run.
   func @ (() -> R)
@@ -1044,6 +1073,9 @@ do -> Task[R]
   ...
 
 # Runs a function in a background strand with channel-backed endpoints.
+#
+# The strand is canceled once nothing refers to the stream, its iterator or its
+# sink, or when the program's main strand finishes.
 pub def stream[R, I, O]
   # Function to run.
   func @ ((<PipeReceiver[I], >PipeSender[O]) -> R)
