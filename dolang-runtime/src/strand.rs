@@ -20,7 +20,14 @@ bitflags::bitflags! {
         const CANCELED = 1 << 0;
         /// Block timeout.
         const TIMED_OUT = 1 << 1;
+        /// Block abort. Only native code may mask it.
+        const ABORTED = 1 << 2;
     }
+}
+
+impl InterruptMask {
+    /// The causes Do code may mask, as `finally` blocks do: all but abort.
+    pub const DO: Self = Self::CANCELED.union(Self::TIMED_OUT);
 }
 
 use crate::{
@@ -517,25 +524,16 @@ pub(crate) use in_native_frame;
 pub(crate) type InterruptId = u64;
 
 struct InterruptInner {
-    canceled: Cell<bool>,
-    timed_out: Cell<bool>,
+    /// Causes that have interrupted the token; each is permanent.
+    state: Cell<InterruptMask>,
     next_id: Cell<InterruptId>,
     wakers: RefCell<Vec<(InterruptId, Waker, InterruptMask)>>,
     children: RefCell<Vec<(Weak<InterruptInner>, InterruptMask)>>,
 }
 
 impl InterruptInner {
-    fn cancel(&self) {
-        self.canceled.set(true);
-        self.wake(InterruptMask::CANCELED);
-    }
-
-    fn timeout(&self) {
-        self.timed_out.set(true);
-        self.wake(InterruptMask::TIMED_OUT);
-    }
-
-    fn wake(&self, cause: InterruptMask) {
+    fn interrupt(&self, cause: InterruptMask) {
+        self.state.set(self.state.get() | cause);
         self.wakers.borrow_mut().retain(|(_, waker, mask)| {
             if mask.contains(cause) {
                 true
@@ -549,28 +547,25 @@ impl InterruptInner {
                 return false;
             };
             if !filter.contains(cause) {
-                if cause == InterruptMask::CANCELED {
-                    child.cancel()
-                } else {
-                    child.timeout()
-                }
+                child.interrupt(cause)
             }
             true
         });
     }
 
     fn pending(&self, mask: InterruptMask) -> bool {
-        (self.canceled.get() && !mask.contains(InterruptMask::CANCELED))
-            || (self.timed_out.get() && !mask.contains(InterruptMask::TIMED_OUT))
+        !self.state.get().difference(mask).is_empty()
     }
 }
 
 /// Interrupt token.
 ///
-/// Interrupt tokens permit interrupting one or more strands, causing them to abort with
-/// [`ErrorKind::Canceled`](crate::error::ErrorKind::Canceled) or
-/// [`ErrorKind::TimedOut`](crate::error::ErrorKind::TimedOut) the next time they would
-/// suspend. Every strand has an interrupt token set when it is created.
+/// Interrupt tokens permit interrupting one or more strands, causing them to fail with
+/// [`ErrorKind::Canceled`](crate::error::ErrorKind::Canceled),
+/// [`ErrorKind::TimedOut`](crate::error::ErrorKind::TimedOut) or
+/// [`ErrorKind::Abort`](crate::error::ErrorKind::Abort) the next time they would
+/// suspend or periodically yield. Every strand has an interrupt token set when it is
+/// created.
 #[derive(Clone)]
 pub struct InterruptToken<'v> {
     inner: Rc<InterruptInner>,
@@ -581,8 +576,7 @@ impl<'v> InterruptToken<'v> {
     pub(crate) fn new() -> Self {
         Self {
             inner: Rc::new(InterruptInner {
-                canceled: Cell::new(false),
-                timed_out: Cell::new(false),
+                state: Cell::new(InterruptMask::empty()),
                 next_id: Cell::new(0),
                 wakers: Default::default(),
                 children: Default::default(),
@@ -604,6 +598,11 @@ impl<'v> InterruptToken<'v> {
         Some(id)
     }
 
+    /// Whether a cause outside `mask` has interrupted the token.
+    pub(crate) fn is_pending(&self, mask: InterruptMask) -> bool {
+        self.inner.pending(mask)
+    }
+
     pub(crate) fn unregister(&self, id: InterruptId) {
         self.inner.wakers.borrow_mut().retain(|(i, _, _)| *i != id);
     }
@@ -612,12 +611,10 @@ impl<'v> InterruptToken<'v> {
     /// Direct interruption of the returned token is not filtered.
     pub fn nested(&self, filter: InterruptMask) -> Self {
         let child = Self::new();
-        if self.inner.canceled.get() && !filter.contains(InterruptMask::CANCELED) {
-            child.inner.canceled.set(true);
-        }
-        if self.inner.timed_out.get() && !filter.contains(InterruptMask::TIMED_OUT) {
-            child.inner.timed_out.set(true);
-        }
+        child
+            .inner
+            .state
+            .set(self.inner.state.get().difference(filter));
         let mut children = self.inner.children.borrow_mut();
         // Prune dead children before the vector grows, so a long-lived token
         // that nests many short-lived ones stays bounded.
@@ -632,23 +629,40 @@ impl<'v> InterruptToken<'v> {
     /// Cancel all associated strands and nested interrupt tokens.
     /// The canceled state is permanent.
     pub fn cancel(&self) {
-        self.inner.cancel()
+        self.inner.interrupt(InterruptMask::CANCELED)
     }
 
     /// Time out all associated strands and nested interrupt tokens.
     /// The timed out state is permanent.
     pub fn timeout(&self) {
-        self.inner.timeout()
+        self.inner.interrupt(InterruptMask::TIMED_OUT)
+    }
+
+    /// Abort all associated strands and nested interrupt tokens.
+    /// The aborted state is permanent.
+    ///
+    /// Unlike cancellation, Do code can't mask an abort: `finally` blocks still
+    /// run as an aborted strand unwinds, but raise
+    /// [`ErrorKind::Abort`](crate::error::ErrorKind::Abort) again at their
+    /// next suspension or periodic yield. Native code can still mask it with
+    /// [`InterruptMask::ABORTED`] around work that must finish.
+    pub fn abort(&self) {
+        self.inner.interrupt(InterruptMask::ABORTED)
     }
 
     /// Is this interrupt token canceled?
     pub fn is_canceled(&self) -> bool {
-        self.inner.canceled.get()
+        self.inner.state.get().contains(InterruptMask::CANCELED)
     }
 
     /// Is this interrupt token timed out?
     pub fn is_timed_out(&self) -> bool {
-        self.inner.timed_out.get()
+        self.inner.state.get().contains(InterruptMask::TIMED_OUT)
+    }
+
+    /// Is this interrupt token aborted?
+    pub fn is_aborted(&self) -> bool {
+        self.inner.state.get().contains(InterruptMask::ABORTED)
     }
 }
 
@@ -864,7 +878,14 @@ pub(crate) struct StrandInner<'v> {
     interrupt_registered: Cell<bool>,
     interrupt_mask: Cell<InterruptMask>,
     // Nested synchronous calls depth
-    sync_depth: Cell<u32>,
+    pub(crate) sync_depth: Cell<u32>,
+    /// Trap checks left before the outermost [`Strand::sync`] span runs out of budget
+    pub(crate) sync_budget: Cell<u32>,
+    /// Set once the current sync span's budget is spent; every later trap check in
+    /// the span raises
+    pub(crate) sync_exhausted: Cell<bool>,
+    /// Yield checks left before [`Strand::check_yield`] next yields
+    yield_countdown: Cell<u32>,
     // Logical callable frame depth (Do + native frames only)
     call_depth: Cell<u32>,
     /// Whether the next native frame links into the backtrace: set while a logical
@@ -958,6 +979,10 @@ impl<'v> Drop for StrandInner<'v> {
 }
 
 const ARENA_DEFAULT_SIZE: usize = 1024 * 16;
+/// Yield checks between yields in [`Strand::check_yield`].
+const YIELD_INTERVAL: u32 = 1024;
+/// Trap checks a [`Strand::sync`] span, nested spans included, may make.
+pub(crate) const SYNC_BUDGET: u32 = 100_000;
 #[cfg(debug_assertions)]
 const MAX_CALL_DEPTH: u32 = 128;
 #[cfg(not(debug_assertions))]
@@ -967,7 +992,9 @@ impl<'v> StrandInner<'v> {
     pub(crate) fn interrupt_error(&self) -> Error<'v, '_> {
         let interrupt = self.interrupt.borrow();
         let mask = self.interrupt_mask.get();
-        if interrupt.is_canceled() && !mask.contains(InterruptMask::CANCELED) {
+        if interrupt.is_aborted() && !mask.contains(InterruptMask::ABORTED) {
+            Error::aborted_raw(self)
+        } else if interrupt.is_canceled() && !mask.contains(InterruptMask::CANCELED) {
             Error::canceled_raw(self)
         } else if interrupt.is_timed_out() && !mask.contains(InterruptMask::TIMED_OUT) {
             Error::timed_out_raw(self)
@@ -1009,6 +1036,9 @@ impl<'v> StrandInner<'v> {
             parent: Cell::new(null()),
             cell: OnceCell::new(),
             sync_depth: Cell::new(0),
+            sync_budget: Cell::new(0),
+            sync_exhausted: Cell::new(false),
+            yield_countdown: Cell::new(YIELD_INTERVAL),
         }
     }
 
@@ -1080,6 +1110,9 @@ impl<'v> StrandInner<'v> {
             parent: Cell::new(null()),
             cell: OnceCell::new(),
             sync_depth: Cell::new(0),
+            sync_budget: Cell::new(0),
+            sync_exhausted: Cell::new(false),
+            yield_countdown: Cell::new(YIELD_INTERVAL),
         }
     }
 
@@ -1121,6 +1154,30 @@ impl<'v> StrandInner<'v> {
     pub(crate) unsafe fn link_top_level(&self) {
         debug_assert!(self.is_leader.get());
         unsafe { self.vm.strands.push_front(NonNull::from_ref(self).cast()) }
+        if self.vm.aborted.get() {
+            self.base_interrupt.abort();
+        }
+    }
+
+    /// Abort every top-level strand and its scoped descendants, and any
+    /// top-level strand linked from now on.
+    pub(crate) fn abort_all(vm: &Vm<'v>) {
+        vm.aborted.set(true);
+        // Safety: the walk is synchronous and aborting only wakes, so every
+        // strand in the rings stays live throughout
+        unsafe {
+            let leaders: Vec<_> = vm
+                .strands
+                .iter()
+                .map(|p| &*p.cast::<StrandInner<'v>>().as_ptr())
+                .collect();
+            for leader in leaders {
+                leader.base_interrupt.abort();
+                for member in leader.group_members() {
+                    member.base_interrupt.abort();
+                }
+            }
+        }
     }
 
     /// The handle cell for this strand, allocating it on first use.
@@ -1403,6 +1460,36 @@ impl<R> Drop for Pinned<'_, '_, '_, R> {
     fn drop(&mut self) {
         self.unregister();
     }
+}
+
+/// Future that suspends once, waking itself first, so the executor can run other
+/// work before it completes. See [`yield_now`].
+#[must_use = "futures do nothing unless awaited"]
+pub struct YieldNow {
+    yielded: bool,
+}
+
+impl Future for YieldNow {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<()> {
+        if self.yielded {
+            return Poll::Ready(());
+        }
+        self.yielded = true;
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    }
+}
+
+/// Suspends once without help from the executor.
+///
+/// The future wakes itself and returns `Pending` once. This is the default yield of
+/// [`Strand::check_yield`], and a host's
+/// [`yield hook`](crate::vm::Builder::yield_with) can await it when it has no
+/// reason to yield in a more expensive way.
+pub fn yield_now() -> YieldNow {
+    YieldNow { yielded: false }
 }
 
 /// Execution context.
@@ -1768,6 +1855,61 @@ impl<'v, 's> Strand<'v, 's> {
         self.vm().check_trap_gc(self)
     }
 
+    /// Check trap, run GC if needed, and periodically yield.
+    ///
+    /// Does everything [`check_trap_gc`](Self::check_trap_gc) does, and every so many
+    /// calls suspends the strand once, so that its executor gets a turn and pending
+    /// interrupts are observed even in code that would otherwise never suspend. The
+    /// yield raises [`ErrorKind::Canceled`](crate::error::ErrorKind::Canceled) or
+    /// [`ErrorKind::TimedOut`](crate::error::ErrorKind::TimedOut) if an unmasked
+    /// interrupt is pending when it suspends or resumes. It is skipped inside
+    /// [`sync`](Self::sync), where suspending is an error. See
+    /// [`Builder::yield_with`](crate::vm::Builder::yield_with) for how a host can
+    /// replace the yield.
+    ///
+    /// Host-provided functions that loop without bound in an async context, without
+    /// calling Do code, should use this instead of `check_trap_gc`.
+    #[inline]
+    pub async fn check_yield(&mut self) -> Result<'v, 's, ()> {
+        self.check_trap_gc()?;
+        let inner = self.inner;
+        let left = inner.yield_countdown.get() - 1;
+        if left != 0 {
+            inner.yield_countdown.set(left);
+            return Ok(());
+        }
+        inner.yield_countdown.set(YIELD_INTERVAL);
+        if inner.sync_depth.get() != 0 {
+            return Ok(());
+        }
+        self.yield_strand().await
+    }
+
+    /// Suspend once through the host's yield hook, or [`yield_now`] without one.
+    #[inline(never)]
+    async fn yield_strand(&mut self) -> Result<'v, 's, ()> {
+        let inner = self.inner;
+        let vm = inner.vm;
+        // The hook only makes the future, so the borrow ends before it runs
+        let fut = match vm.yield_hook.borrow().as_ref() {
+            Some(hook) => hook(self),
+            None => self.pin_future_call(async |_| {
+                yield_now().await;
+                Ok(())
+            }),
+        };
+        fut.await?;
+        // A cause set while suspended lets the yield finish, so observe it here
+        if inner
+            .interrupt
+            .borrow()
+            .is_pending(inner.interrupt_mask.get())
+        {
+            return Err(inner.interrupt_error());
+        }
+        Ok(())
+    }
+
     /// Exchange the strand's input with the value in `slot`.
     pub(crate) fn swap_input(&mut self, slot: &mut Slot<'v, '_>) {
         let inner = self.inner;
@@ -2120,6 +2262,14 @@ impl<'v, 's> Strand<'v, 's> {
         }
     }
 
+    /// Run `f` to completion without suspending.
+    ///
+    /// The future must not suspend: if it tries, it fails with an error.
+    /// [`check_yield`](Self::check_yield) doesn't yield here. The span, including any
+    /// nested `sync` calls, may make a bounded number of trap checks. Once it has made
+    /// them, every further check in the span raises, and when the outermost `sync`
+    /// returns it gives its caller an error in place of the span's result, so code
+    /// in the span can't keep running by catching the error.
     pub fn sync<R>(
         &mut self,
         f: impl AsyncFnOnce(&mut Strand<'v, 's>) -> Result<'v, 's, R>,
@@ -2134,12 +2284,26 @@ impl<'v, 's> Strand<'v, 's> {
         let waker = unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) };
         let mut cx = Context::from_waker(&waker);
 
-        self.inner.sync_depth.update(|x| x.strict_add(1));
+        let inner = self.inner;
+        let outermost = inner.sync_depth.get() == 0;
+        if outermost {
+            // Nested spans share the outermost span's budget
+            inner.sync_budget.set(SYNC_BUDGET);
+        }
+        inner.sync_depth.update(|x| x.strict_add(1));
         // Scope `fut` so it's dropped before we update sync_depth below.
         let Poll::Ready(res) = Pin::new(&mut self.pin_future_call(f)).poll(&mut cx) else {
             unreachable!("future suspended inside sync context")
         };
-        self.inner.sync_depth.update(|x| x - 1);
+        inner.sync_depth.update(|x| x - 1);
+        if outermost && inner.sync_exhausted.replace(false) {
+            // Whatever the span made of the budget error, its caller sees a fresh one
+            drop(res);
+            return Err(Error::runtime(
+                self,
+                "sync context exceeded its work budget",
+            ));
+        }
         res
     }
 
@@ -2390,6 +2554,131 @@ mod interrupt_tests {
         assert!(!child.is_timed_out());
         child.timeout();
         assert!(child.is_timed_out());
+    }
+
+    #[test]
+    fn abort_passes_filters_for_other_causes() {
+        let parent = InterruptToken::new();
+        let before = parent.nested(InterruptMask::DO);
+        let blocked = parent.nested(InterruptMask::ABORTED);
+        parent.abort();
+        let after = parent.nested(InterruptMask::DO);
+        assert!(before.is_aborted());
+        assert!(after.is_aborted());
+        assert!(!blocked.is_aborted());
+        assert!(!before.is_canceled());
+    }
+
+    #[test]
+    fn abort_wakes_registrations_that_only_do_code_masks() {
+        let token = InterruptToken::new();
+        let (do_masked, do_waker) = counter_waker();
+        let (native_masked, native_waker) = counter_waker();
+        assert!(token.register(&do_waker, InterruptMask::DO).is_some());
+        assert!(
+            token
+                .register(&native_waker, InterruptMask::all())
+                .is_some()
+        );
+        token.abort();
+        assert_eq!(do_masked.0.load(Ordering::Relaxed), 1);
+        assert_eq!(native_masked.0.load(Ordering::Relaxed), 0);
+        assert!(token.register(&do_waker, InterruptMask::DO).is_none());
+        assert!(token.register(&do_waker, InterruptMask::all()).is_some());
+    }
+}
+
+#[cfg(test)]
+mod yield_tests {
+    use std::{future::poll_fn, pin::pin, task::Poll};
+
+    use super::{InterruptMask, YIELD_INTERVAL};
+    use crate::{error::ErrorKind, test_support::with_vm};
+
+    #[test]
+    fn check_yield_suspends_once_per_interval_outside_sync() {
+        with_vm(async |strand, []| {
+            let mut pending = 0;
+            for _ in 0..YIELD_INTERVAL * 3 {
+                let mut check = pin!(strand.check_yield());
+                let res = poll_fn(|cx| {
+                    let res = check.as_mut().poll(cx);
+                    if res.is_pending() {
+                        pending += 1;
+                    }
+                    res
+                })
+                .await;
+                assert!(res.is_ok());
+            }
+            assert_eq!(pending, 3);
+            // A yield in a sync span would fail
+            let res = strand.sync(async |strand| {
+                for _ in 0..YIELD_INTERVAL * 2 {
+                    strand.check_yield().await?;
+                }
+                Ok(())
+            });
+            assert!(res.is_ok());
+        })
+    }
+
+    #[test]
+    fn check_yield_raises_pending_interrupt_only_at_a_yield() {
+        with_vm(async |strand, []| {
+            strand.interrupt_token().cancel();
+            for _ in 1..YIELD_INTERVAL {
+                assert!(strand.check_yield().await.is_ok());
+            }
+            let kind = strand.check_yield().await.map_err(|e| e.kind());
+            assert_eq!(kind, Err(ErrorKind::Canceled));
+        })
+    }
+
+    #[test]
+    fn check_yield_observes_interrupt_set_while_suspended() {
+        with_vm(async |strand, []| {
+            for _ in 1..YIELD_INTERVAL {
+                assert!(strand.check_yield().await.is_ok());
+            }
+            let token = strand.interrupt_token();
+            let mut check = pin!(strand.check_yield());
+            let mut polls = 0;
+            let kind = poll_fn(|cx| {
+                polls += 1;
+                match check.as_mut().poll(cx) {
+                    Poll::Pending => {
+                        token.cancel();
+                        Poll::Pending
+                    }
+                    Poll::Ready(res) => Poll::Ready(res.map_err(|e| e.kind())),
+                }
+            })
+            .await;
+            assert_eq!(polls, 2);
+            assert_eq!(kind, Err(ErrorKind::Canceled));
+        })
+    }
+
+    #[test]
+    fn check_yield_raises_abort_despite_do_mask() {
+        with_vm(async |strand, []| {
+            strand.interrupt_token().abort();
+            let kind = with_interrupt_mask!(strand, InterruptMask::DO, {
+                let mut res = Ok(());
+                for _ in 0..YIELD_INTERVAL {
+                    res = strand.check_yield().await;
+                }
+                res.map_err(|e| e.kind())
+            });
+            assert_eq!(kind, Err(ErrorKind::Abort));
+            // Native code can still mask it
+            with_interrupt_mask!(strand, InterruptMask::all(), {
+                for _ in 0..YIELD_INTERVAL {
+                    assert!(strand.check_yield().await.is_ok());
+                }
+            });
+        })
     }
 }
 

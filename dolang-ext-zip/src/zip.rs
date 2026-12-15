@@ -403,7 +403,7 @@ impl<'v> Object<'v> for Archive {
 
                     if let Some(block) = block {
                         let result = call!(strand, block, &file, out);
-                        let close_result = with_interrupt_mask!(strand, InterruptMask::all(), {
+                        let close_result = with_interrupt_mask!(strand, InterruptMask::DO, {
                             method!(strand, &file, close, &mut tmp)
                         });
                         result.and(close_result)
@@ -740,7 +740,7 @@ impl<'v> Object<'v> for Entry {
                             if let Some(block) = block {
                                 let result = call!(strand, block, &file, out);
                                 let close_result =
-                                    with_interrupt_mask!(strand, InterruptMask::all(), {
+                                    with_interrupt_mask!(strand, InterruptMask::DO, {
                                         method!(strand, &file, close, &mut tmp)
                                     });
                                 result.and(close_result)
@@ -1090,7 +1090,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
                         &mut wrapper,
                     );
                     let result = call!(strand, block, &wrapper, out);
-                    let close_result = with_interrupt_mask!(strand, InterruptMask::all(), {
+                    let close_result = with_interrupt_mask!(strand, InterruptMask::DO, {
                         method!(strand, &wrapper, close, &mut tmp)
                     });
                     result.and(close_result)

@@ -116,16 +116,11 @@ fn apply_policy_values<'v, 's>(
     Ok(policy)
 }
 
+/// A `Duration`, or a number of seconds; an `Int` counts whole seconds.
 fn parse_grace<'v, 's>(
     strand: &mut Strand<'v, 's>,
     value: &Value<'v>,
 ) -> Result<'v, 's, std::time::Duration> {
-    if !dolang_ext_time::is_duration(strand, value) && value.as_f64(strand).is_none() {
-        return Err(Error::type_error(
-            strand,
-            "termination grace must be a Duration or Float",
-        ));
-    }
     dolang_ext_time::coerce_duration(strand, value, "termination grace")
 }
 

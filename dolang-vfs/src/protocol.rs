@@ -683,6 +683,9 @@ pub(crate) enum RequestKind {
     ChildTerminate {
         child: Cite<ChildMarker>,
     },
+    ChildKill {
+        child: Cite<ChildMarker>,
+    },
     ChildClose {
         child: Cite<ChildMarker>,
     },
@@ -953,6 +956,7 @@ pub(crate) enum ResponseKind {
     Spawn(Gift<ChildMarker>),
     ChildWait(ChildExit),
     ChildTerminate(Option<ChildExit>),
+    ChildKill(Option<ChildExit>),
     ChildClose,
     Query(QueryResponse),
     UserName(String),

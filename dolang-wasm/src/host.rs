@@ -71,6 +71,29 @@ extern "C" {
 
     #[wasm_bindgen(method)]
     fn abort(this: &AbortController);
+
+    type MessageChannel;
+
+    #[wasm_bindgen(constructor)]
+    fn new() -> MessageChannel;
+
+    #[wasm_bindgen(method, getter)]
+    fn port1(this: &MessageChannel) -> MessagePort;
+
+    #[wasm_bindgen(method, getter)]
+    fn port2(this: &MessageChannel) -> MessagePort;
+
+    type MessagePort;
+
+    #[wasm_bindgen(method, setter)]
+    fn set_onmessage(this: &MessagePort, handler: &Function);
+
+    #[wasm_bindgen(method, js_name = postMessage)]
+    fn post_message(this: &MessagePort, message: &JsValue);
+
+    /// `performance.now()`: milliseconds since the worker started.
+    #[wasm_bindgen(js_namespace = performance, js_name = now)]
+    pub(crate) fn now() -> f64;
 }
 
 /// Aborts an upcall's signal unless the call settled first.
@@ -229,6 +252,17 @@ impl AsyncWrite for HostWriter {
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         self.get_mut().poll_pending(cx)
     }
+}
+
+/// Resolves in a later macrotask, once the event loop has run the tasks queued
+/// before it, such as a worker's incoming messages. A `MessageChannel` round-trip
+/// does this without the clamping of nested zero-delay timers.
+pub(crate) fn macrotask() -> JsFuture {
+    JsFuture::from(Promise::new(&mut |resolve, _| {
+        let channel = MessageChannel::new();
+        channel.port1().set_onmessage(&resolve);
+        channel.port2().post_message(&JsValue::UNDEFINED);
+    }))
 }
 
 /// Resolves once `signal` aborts.

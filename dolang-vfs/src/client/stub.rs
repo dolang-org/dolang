@@ -115,8 +115,12 @@ impl Body {
 }
 
 impl Child {
-    pub(crate) async fn terminate(self) -> Result<Option<ProcessStatus>> {
-        match self {}
+    pub(crate) async fn terminate(&mut self) -> Result<Option<ProcessStatus>> {
+        match *self {}
+    }
+
+    pub(crate) async fn kill(&mut self) -> Result<Option<ProcessStatus>> {
+        match *self {}
     }
 
     pub(crate) async fn wait(&mut self) -> Result<ProcessStatus> {

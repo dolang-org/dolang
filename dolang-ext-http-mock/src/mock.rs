@@ -942,7 +942,7 @@ impl<'v> Object<'v> for Server {
             with_slots!(strand, |mut handle, tmp| {
                 start_server(this, strand, global, Slot::reborrow(&mut handle)).await?;
                 let res = call!(strand, func, &handle, out);
-                let _ = with_interrupt_mask!(strand, InterruptMask::all(), {
+                let _ = with_interrupt_mask!(strand, InterruptMask::DO, {
                     method!(strand, handle, global.syms.close, tmp)
                 });
                 res

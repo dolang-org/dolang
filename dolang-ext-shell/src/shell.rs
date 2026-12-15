@@ -1,11 +1,5 @@
 use dolang::runtime::with_instance;
-use std::{
-    borrow::Cow,
-    fmt::{self, Debug, Display},
-    path::PathBuf,
-    process::Command,
-    rc::Rc,
-};
+use std::{borrow::Cow, cell::RefCell, fmt::Debug, path::PathBuf, process::Command, rc::Rc};
 
 use dolang::runtime::redirect;
 use dolang::runtime::value::fmt::Format;
@@ -45,30 +39,47 @@ use crate::{
 
 use dolang_vfs::path as vfs_path;
 
-/// Exit error.
+/// How the script asked the host to end: recorded by `shell.exit` or
+/// `shell.exec` before they raise [`Error::abort`], and taken from
+/// [`ExitRequests`] once the VM returns.
 ///
-/// The `exit` function propagates an [`Error::abort`] containing
-/// an instance of this type as the [`Error::source`](std::error::Error::source) which
-/// can be recovered through downcasting.
+/// Only the first request counts: cleanup that runs while the script
+/// unwinds, such as a `finally` that calls `exit` again, doesn't change it.
 #[derive(Debug)]
-pub struct Exit {
-    /// Status code specified to `exit`, or `0` by default.
-    pub code: i32,
+pub enum ExitRequest {
+    /// Exit with a status code: the one given to `exit`, or `0` by default.
+    Exit(i32),
+    /// Replace the process.
+    Exec(Exec),
 }
 
-impl Display for Exit {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        <Self as Debug>::fmt(self, f)
+/// Where `shell.exit` and `shell.exec` record their [`ExitRequest`], shared
+/// with the host through [`exit_requests`](crate::exit_requests).
+#[derive(Clone, Debug, Default)]
+pub struct ExitRequests(Rc<RefCell<Option<ExitRequest>>>);
+
+impl ExitRequests {
+    /// Records `request` unless an earlier one stands.
+    fn request(&self, request: ExitRequest) {
+        self.0.borrow_mut().get_or_insert(request);
+    }
+
+    /// Whether the script has requested to end, and the request hasn't been
+    /// taken.
+    pub fn requested(&self) -> bool {
+        self.0.borrow().is_some()
+    }
+
+    /// Takes the request.
+    pub fn take(&self) -> Option<ExitRequest> {
+        self.0.borrow_mut().take()
     }
 }
 
-impl std::error::Error for Exit {}
-
 /// Process replacement requested by [`shell.exec`](https://dolang.dev/api/shell/#exec-program-args).
 ///
-/// The abort source owns a snapshot of the resolved program, arguments,
-/// working directory, and environment. Embedders may recover it by
-/// downcasting [`Error::source`](std::error::Error::source).
+/// A snapshot of the resolved program, arguments, working directory, and
+/// environment.
 #[derive(Debug)]
 pub struct Exec {
     program: PathBuf,
@@ -93,13 +104,16 @@ impl Exec {
     }
 }
 
-impl Display for Exec {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        <Self as Debug>::fmt(self, f)
-    }
+/// Records `request` unless an earlier one stands, then raises the abort that
+/// ends the script.
+fn request_exit<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    core: &Global<'v>,
+    request: ExitRequest,
+) -> Error<'v, 's> {
+    core.exit_requests.request(request);
+    Error::abort(strand)
 }
-
-impl std::error::Error for Exec {}
 
 /// Lends a handle sharing one of [`Global::stdio`]'s streams: its buffer and
 /// its lock.
@@ -685,7 +699,7 @@ pub(crate) fn configure_vm<'v>(
                     None => 0i64,
                 };
                 let code = rc.try_into().map_err(|_| Error::overflow(strand))?;
-                Err(Error::abort(strand, Exit { code }))
+                Err(request_exit(strand, &core, ExitRequest::Exit(code)))
             },
         )
         .function("exec", async move |strand, args, _| {
@@ -729,14 +743,15 @@ pub(crate) fn configure_vm<'v>(
             for value in args {
                 command_args.push(value.to_verbatim(strand)?);
             }
-            Err(Error::abort(
+            Err(request_exit(
                 strand,
-                Exec {
+                &core,
+                ExitRequest::Exec(Exec {
                     program,
                     args: command_args,
                     cwd,
                     env,
-                },
+                }),
             ))
         })
         .get("VERSION", move |strand, out| {

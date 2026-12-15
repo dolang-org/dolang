@@ -1,0 +1,109 @@
+import
+  strand:
+    - fork
+    - spawn
+  std:
+    - CanceledError
+    - RuntimeError
+    - ValueError
+
+# A loop that never suspends still yields, so a strand that waits for it by
+# looping runs alongside it, and cancellation reaches it and runs its `finally`.
+let started = false
+let cleaned = false
+let looping = spawn do
+  try
+    started = true
+    loop => nil
+  finally
+    cleaned = true
+while (!started) => nil
+looping.cancel()
+assert_throws $CanceledError do looping.join()
+assert $cleaned
+
+# A failing `fork` branch cancels a sibling that never suspends.
+let sibling_cleaned = false
+assert_throws $ValueError do
+  fork
+    do throw ValueError "stop"
+    do
+      try
+        loop => nil
+      finally
+        sibling_cleaned = true
+assert $sibling_cleaned
+
+# A loop in a `finally` yields without being canceled; the cancellation lands
+# at the first yield after it.
+let entered = false
+let release = false
+let finished = false
+let masked = spawn do
+  try
+    nil
+  finally
+    entered = true
+    while (!release) => nil
+    finished = true
+  loop => nil
+while (!entered) => nil
+masked.cancel()
+let spins = 0
+while (spins < 10000) => spins = (spins + 1)
+assert $!finished
+release = true
+assert_throws $CanceledError do masked.join()
+assert $finished
+
+# A getter that never ends fails at its caller, and catching the error inside
+# the getter doesn't keep it running or let it return normally.
+class Runaway
+  pub field caught = 0
+
+  #[getter]
+  pub def spin _self
+    loop => nil
+
+  #[getter]
+  pub def stubborn self
+    loop
+      try
+        loop => nil
+      catch _
+        self.caught = (self.caught + 1)
+
+  #[getter]
+  pub def swallowed _self
+    try
+      loop => nil
+    catch _
+      nil
+    42
+
+  #[getter]
+  pub def bounded _self
+    let i = 0
+    while (i < 60000) => i = (i + 1)
+    i
+
+  #[getter]
+  pub def twice self
+    (self.bounded + self.bounded)
+
+let runaway = Runaway()
+assert_throws $RuntimeError do runaway.spin
+assert_throws $RuntimeError do runaway.stubborn
+assert_eq $runaway.caught 1
+assert_throws $RuntimeError do runaway.swallowed
+
+# The error at the caller is ordinary: it can be caught there.
+let recovered = try
+  runaway.spin
+catch RuntimeError: _
+  :RECOVERED:
+assert_eq $recovered :RECOVERED:
+
+# Nested getters share one budget.
+assert_eq $runaway.bounded 60000
+assert_throws $RuntimeError do runaway.twice

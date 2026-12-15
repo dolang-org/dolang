@@ -194,6 +194,10 @@ pub class Lock[T]
 # is canceled releases the lock and leaves the value as it was at that point;
 # restore invariants with `try`/`finally`. Bound a wait with
 # [`time.timeout`](time.timeout).
+#
+# A strand that the host aborts while holding the lock poisons it, since its
+# cleanup may have been cut short: every later attempt to take the lock raises
+# [`StateError`](std.StateError).
 pub class Mutex[T]
   # Creates a mutex guarding `value`.
   pub def (init)
@@ -335,7 +339,7 @@ pub class Resource
 # Taking the lock raises [`StateError`](std.StateError) where
 # [`Mutex.with`](strand.Mutex.with) does, including a second read by a strand
 # that already holds a read lock. A block that raises or is canceled releases
-# the lock, as for a [`Mutex`](strand.Mutex).
+# the lock, and an aborted one poisons it, as for a [`Mutex`](strand.Mutex).
 pub class RwLock[T]
   # Creates a lock guarding `value`.
   pub def (init)
@@ -439,8 +443,8 @@ pub class Strand
   # Cancels the strand.
   #
   # The strand raises [`CanceledError`](std.CanceledError) at once if it is
-  # suspended, and otherwise the next time it suspends. Cancellation is
-  # permanent: each later attempt to suspend raises it again. The strands of one
+  # suspended, and otherwise the next time it suspends or periodically yields.
+  # Cancellation is permanent: each later attempt to suspend raises it again. The strands of one
   # [`fork`](strand.fork) or [`pipeline`](strand.pipeline) share cancellation,
   # so canceling one cancels the others; the parent sees the error when it joins
   # them.

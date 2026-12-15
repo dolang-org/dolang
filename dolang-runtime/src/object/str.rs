@@ -366,7 +366,7 @@ impl<'v> Protocol<'v> for StrObj {
                     while input.next(strand, &mut value).await? {
                         acc.extend(strand, this.str());
                         value.display(strand, &mut acc)?;
-                        strand.check_trap_gc()?;
+                        strand.check_yield().await?;
                     }
                     acc.finish(strand, out);
                     Ok(())

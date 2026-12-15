@@ -449,6 +449,7 @@ enum Variant<'v, 's> {
     IterStop,
     Canceled,
     TimedOut,
+    Aborted,
     Concurrency,
     Runtime(&'static str),
     NonLocalJump(u8, gc::Weak<'v, frame::Upvars<'v>>),
@@ -576,6 +577,7 @@ impl<'v, 's> fmt::Display for Error<'v, 's> {
             Variant::IterStop => write!(f, "iterator stopped"),
             Variant::Canceled => write!(f, "strand canceled"),
             Variant::TimedOut => write!(f, "strand timed out"),
+            Variant::Aborted => write!(f, "strand aborted"),
             Variant::Concurrency => write!(f, "conflicting concurrent operation"),
             Variant::Runtime(msg) => write!(f, "{msg}"),
             Variant::NonLocalJump(..) => write!(f, "non-local jump"),
@@ -597,7 +599,7 @@ impl<'v, 's> error::Error for Error<'v, 's> {
                 let val: &Value<'v> = root;
                 match val.downcast_ref(root.vm().builtin_types().error) {
                     Some(boxed) => match boxed.get() {
-                        Boxed::Compile(error) | Boxed::Runtime(error) | Boxed::Abort(error) => {
+                        Boxed::Compile(error) | Boxed::Runtime(error) => {
                             // Safety: the Box<dyn error::Error + 'static> is out of
                             // line and kept alive by ErrorRoot, which outlives &self.
                             Some(unsafe {
@@ -680,6 +682,7 @@ impl<'v, 's> Error<'v, 's> {
             Variant::IterStop => Self::new_info(strand, Boxed::IterStop).inner,
             Variant::Canceled => Self::new_info(strand, Boxed::Canceled).inner,
             Variant::TimedOut => Self::new_info(strand, Boxed::TimedOut).inner,
+            Variant::Aborted => Self::new_info(strand, Boxed::Abort).inner,
             Variant::Concurrency => Self::new_info(strand, Boxed::Concurrency(None)).inner,
             Variant::Runtime(msg) => Self::new_info(strand, Boxed::Runtime(msg.into())).inner,
             Variant::NonLocalJump(..) => unreachable!("non-local jump should never be boxed"),
@@ -935,10 +938,17 @@ impl<'v, 's> Error<'v, 's> {
         Self::runtime_raw(strand, "maximum call depth exceeded")
     }
 
-    /// Create error: abort. Abort errors are usually not catchable by
-    /// Do programs.
-    pub fn abort(strand: &mut Strand<'v, 's>, err: impl Into<Box<dyn error::Error>>) -> Self {
-        Self::new_info(strand, Boxed::Abort(err.into()))
+    /// Create error: abort. Do programs can't catch abort errors.
+    ///
+    /// An abort carries no payload: a host that needs to know why the VM was
+    /// aborted, such as for an exit status, records that elsewhere before
+    /// raising it.
+    pub fn abort(#[allow(unused_variables)] strand: &mut Strand<'v, 's>) -> Self {
+        Self::new_variant(Variant::Aborted)
+    }
+
+    pub(crate) fn aborted_raw(#[allow(unused_variables)] strand: &'s StrandInner<'v>) -> Self {
+        Self::new_variant(Variant::Aborted)
     }
 
     /// Create error: canceled.
@@ -992,6 +1002,7 @@ impl<'v, 's> Error<'v, 's> {
             Variant::IterStop => ErrorKind::IterStop,
             Variant::Canceled => ErrorKind::Canceled,
             Variant::TimedOut => ErrorKind::TimedOut,
+            Variant::Aborted => ErrorKind::Abort,
             Variant::Concurrency => ErrorKind::Concurrency,
             Variant::Runtime(_) => ErrorKind::Runtime,
             Variant::NonLocalJump(..) => ErrorKind::Runtime,
@@ -1180,6 +1191,7 @@ impl<'v, 's> Error<'v, 's> {
                 Variant::IterStop => Variant::IterStop,
                 Variant::Canceled => Variant::Canceled,
                 Variant::TimedOut => Variant::TimedOut,
+                Variant::Aborted => Variant::Aborted,
                 Variant::Concurrency => Variant::Concurrency,
                 Variant::Runtime(msg) => Variant::Runtime(msg),
                 Variant::NonLocalJump(i, w) => Variant::NonLocalJump(i, w),

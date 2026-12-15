@@ -4,17 +4,20 @@
 extern crate dolang_ext_load;
 
 use dolang::runtime::{redirect, with_slots};
-use std::error::Error;
+use std::{
+    cell::{Cell, OnceCell},
+    rc::Rc,
+};
 
 use tokio::runtime::Builder;
 
 use dolang::{
     extension::VmExt,
     resource,
-    runtime::{self, error::ErrorKind, vm},
+    runtime::{self, error::ErrorKind, strand::InterruptToken, vm},
 };
 
-use dolang_ext_shell::{Exec, Exit};
+use dolang_ext_shell::{ExitRequest, ExitRequests};
 
 use crate::terminal_state::TerminalRestoreGuard;
 
@@ -24,26 +27,89 @@ mod services;
 mod syntax;
 mod terminal_state;
 
+/// A signal asking the script to stop.
+#[derive(Clone, Copy)]
+enum Signal {
+    Interrupt,
+    #[cfg_attr(windows, allow(dead_code))]
+    Terminate,
+}
+
+impl Signal {
+    /// Exit status for a script aborted by this signal, as a shell reports one
+    /// killed by it.
+    fn status(self) -> i32 {
+        match self {
+            Signal::Interrupt => 130,
+            Signal::Terminate => 143,
+        }
+    }
+}
+
 #[cfg(unix)]
-async fn interrupt_signal() -> std::io::Result<()> {
+async fn interrupt_signal() -> std::io::Result<Signal> {
     use tokio::signal::unix::{SignalKind, signal};
 
     let mut terminate = signal(SignalKind::terminate())?;
     tokio::select! {
-        result = tokio::signal::ctrl_c() => result,
-        _ = terminate.recv() => Ok(()),
+        result = tokio::signal::ctrl_c() => result.map(|()| Signal::Interrupt),
+        _ = terminate.recv() => Ok(Signal::Terminate),
     }
 }
 
 #[cfg(windows)]
-async fn interrupt_signal() -> std::io::Result<()> {
+async fn interrupt_signal() -> std::io::Result<Signal> {
     use tokio::signal::windows::{ctrl_break, ctrl_c};
 
     let mut ctrl_c = ctrl_c()?;
     let mut ctrl_break = ctrl_break()?;
     tokio::select! {
-        _ = ctrl_c.recv() => Ok(()),
-        _ = ctrl_break.recv() => Ok(()),
+        _ = ctrl_c.recv() => Ok(Signal::Interrupt),
+        _ = ctrl_break.recv() => Ok(Signal::Interrupt),
+    }
+}
+
+/// What the signal handler needs from the running VM.
+struct Running<'v> {
+    interrupt: InterruptToken<'v>,
+    exits: ExitRequests,
+}
+
+/// Signal state shared between the handler and the main strand.
+#[derive(Default)]
+struct Signals<'v> {
+    running: OnceCell<Running<'v>>,
+    /// The last signal received.
+    last: Cell<Option<Signal>>,
+    /// Set once the main strand has finished, when only background strands
+    /// can still be running.
+    finished: Cell<bool>,
+    /// Set if signals can't be watched.
+    failed: Cell<bool>,
+}
+
+impl Signals<'_> {
+    /// Whether another signal can still have an effect.
+    fn listening(&self) -> bool {
+        !self.failed.get()
+            && self
+                .running
+                .get()
+                .is_none_or(|running| !running.interrupt.is_aborted())
+    }
+
+    /// The first signal cancels the script. A later one, or one after the
+    /// script asked to exit or finished, aborts it.
+    fn receive(&self, signal: Signal) {
+        let first = self.last.replace(Some(signal)).is_none();
+        let Some(running) = self.running.get() else {
+            return;
+        };
+        if first && !self.finished.get() && !running.exits.requested() {
+            running.interrupt.cancel();
+        } else {
+            running.interrupt.abort();
+        }
     }
 }
 
@@ -129,57 +195,47 @@ fn run() -> Outcome {
 
             services::register(builder);
 
-            builder
-                .enter_with_slots(async move |strand, [mut stdin, mut stdout]| {
+            let signals = Rc::new(Signals::default());
+            let enter = builder.enter_with_slots({
+                let signals = signals.clone();
+                async move |strand, [mut stdin, mut stdout]| {
                     dolang_ext_shell::stdin(strand, &mut stdin);
                     dolang_ext_shell::default_output(strand, &mut stdout);
-                    let ct = strand.interrupt_token();
+                    let exits = dolang_ext_shell::exit_requests(strand);
+                    let interrupt = strand.interrupt_token();
+                    if signals.last.get().is_some() {
+                        interrupt.cancel();
+                    }
+                    let _ = signals.running.set(Running {
+                        interrupt,
+                        exits: exits.clone(),
+                    });
                     let res = async {
                         redirect!(
-                            strand,
-                            input: stdin,
-                            output: &stdout,
-                            {
-                                dolang_ext_shell::set_args(strand, argv.into_iter().skip(1))
-                                    .await?;
-                                if let Some(program) = program {
-                                    dolang_ext_shell::set_program(strand, program).await?;
-                                }
-                                let boot = resource::get(resource::ENTRYPOINT, "boot").ok_or_else(
-                                    || {
-                                        runtime::Error::runtime(
-                                            strand,
-                                            "missing bundled boot entrypoint",
-                                        )
-                                    },
-                                )?;
-                                with_slots!(strand, |out| {
-                                    let boot =
-                                        runtime::Bytecode::new(boot.as_bytes()).map_err(|e| {
-                                            runtime::Error::runtime(
-                                                strand,
-                                                format!("invalid bundled boot entrypoint: {e}"),
-                                            )
-                                        })?;
-                                    boot.run(strand, out).await
-                                })
+                        strand,
+                        input: stdin,
+                        output: &stdout,
+                        {
+                            dolang_ext_shell::set_args(strand, argv.into_iter().skip(1)).await?;
+                            if let Some(program) = program {
+                                dolang_ext_shell::set_program(strand, program).await?;
                             }
-                        )
-                    };
-
-                    let res = {
-                        tokio::pin!(res);
-
-                        loop {
-                            tokio::select! {
-                                // Register Tokio's SIGINT handler before a readline
-                                // worker can save and later restore that handler.
-                                biased;
-                                _ = interrupt_signal(), if !ct.is_canceled() => { ct.cancel() }
-                                res = (&mut res) => { break res }
-                            }
+                            let boot = resource::get(resource::ENTRYPOINT, "boot").ok_or_else(
+                                || runtime::Error::runtime(strand, "missing bundled boot entrypoint"),
+                            )?;
+                            with_slots!(strand, |out| {
+                                let boot = runtime::Bytecode::new(boot.as_bytes()).map_err(|e| {
+                                    runtime::Error::runtime(
+                                        strand,
+                                        format!("invalid bundled boot entrypoint: {e}"),
+                                    )
+                                })?;
+                                boot.run(strand, out).await
+                            })
                         }
-                    };
+                    )
+                    }
+                    .await;
 
                     // Tokio stdio handles can retain buffered output when the
                     // runtime shuts down, so flush the process's standard
@@ -189,34 +245,51 @@ fn run() -> Outcome {
                         (result @ Err(_), _) => result,
                         (Ok(()), flush) => flush,
                     };
+                    signals.finished.set(true);
 
                     match res {
                         Ok(()) => Outcome::Exit(0),
                         Err(e) => {
-                            let exec = (e.kind() == ErrorKind::Abort)
-                                .then(|| e.source()?.downcast_ref::<Exec>())
-                                .flatten();
-                            if let Some(exec) = exec {
-                                return Outcome::Exec(Box::new(exec.command()));
-                            }
-                            let exit_code = (e.kind() == ErrorKind::Abort)
-                                .then(|| {
-                                    e.source()
-                                        .and_then(|e| e.downcast_ref::<Exit>())
-                                        .map(|exit| exit.code)
-                                })
-                                .flatten();
-
-                            if let Some(exit_code) = exit_code {
-                                Outcome::Exit(exit_code)
-                            } else {
-                                let _ = dolang_ext_shell::print_error_stderr(strand, e).await;
-                                Outcome::Exit(1)
+                            // An abort can leave an earlier error, such as the
+                            // cancellation it escalated, still propagating
+                            let aborted = e.kind() == ErrorKind::Abort
+                                || signals
+                                    .running
+                                    .get()
+                                    .is_some_and(|running| running.interrupt.is_aborted());
+                            match aborted.then(|| exits.take()).flatten() {
+                                Some(ExitRequest::Exec(exec)) => {
+                                    Outcome::Exec(Box::new(exec.command()))
+                                }
+                                Some(ExitRequest::Exit(code)) => Outcome::Exit(code),
+                                None => {
+                                    let _ = dolang_ext_shell::print_error_stderr(strand, e).await;
+                                    let signal = signals.last.get().filter(|_| aborted);
+                                    Outcome::Exit(signal.map_or(1, Signal::status))
+                                }
                             }
                         }
                     }
-                })
-                .await
+                }
+            });
+            tokio::pin!(enter);
+
+            // Signals are watched until the VM returns, background strands
+            // included
+            loop {
+                tokio::select! {
+                    // Register Tokio's SIGINT handler before a readline
+                    // worker can save and later restore that handler.
+                    biased;
+                    signal = interrupt_signal(), if signals.listening() => {
+                        match signal {
+                            Ok(signal) => signals.receive(signal),
+                            Err(_) => signals.failed.set(true),
+                        }
+                    }
+                    outcome = &mut enter => break outcome,
+                }
+            }
         })
         .await
     })

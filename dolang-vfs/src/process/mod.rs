@@ -420,13 +420,35 @@ impl Child {
         Ok(status)
     }
 
-    /// Terminates the process and returns its status when it has exited.
-    pub async fn terminate(mut self) -> Result<Option<ProcessStatus>> {
+    /// Terminates the process as its termination policy says and returns its
+    /// status when it has exited.
+    ///
+    /// If the future is dropped partway, as when the grace period is cut
+    /// short, the child is still there for [`kill`](Self::kill).
+    pub async fn terminate(&mut self) -> Result<Option<ProcessStatus>> {
         self.relays.abort_inputs();
-        let result = match self.inner {
+        let result = match &mut self.inner {
             ChildInner::Client(child) => child.terminate().await,
             ChildInner::Direct(child) => child.terminate().await,
         };
+        self.ended(result).await
+    }
+
+    /// Kills the process at once, unless its termination policy disables
+    /// forcing, and returns its status when it has exited.
+    pub async fn kill(&mut self) -> Result<Option<ProcessStatus>> {
+        self.relays.abort_inputs();
+        let result = match &mut self.inner {
+            ChildInner::Client(child) => child.kill().await,
+            ChildInner::Direct(child) => child.kill().await,
+        };
+        self.ended(result).await
+    }
+
+    async fn ended(
+        &mut self,
+        result: Result<Option<ProcessStatus>>,
+    ) -> Result<Option<ProcessStatus>> {
         if result.as_ref().is_ok_and(Option::is_some) {
             self.relays.finish().await;
         } else {

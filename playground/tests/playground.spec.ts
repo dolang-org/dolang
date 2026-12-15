@@ -143,7 +143,7 @@ test('echo output streams live before a run finishes', async ({ page }) => {
   await expect(page.locator('#status')).toHaveText('Running…');
   await expect(page.locator('#output')).toHaveText('first\n');
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(page.locator('#status')).toHaveText('Ready');
+  await expect(page.locator('#status')).toHaveText('Stopped');
 });
 
 test('Stop cancels a suspended run and keeps its output', async ({ page }) => {
@@ -161,13 +161,15 @@ test('Stop cancels a suspended run and keeps its output', async ({ page }) => {
   await expect(page.locator('#output')).toHaveText('again\n');
 });
 
-test('Stop replaces a busy worker and runs the edited source', async ({ page }) => {
-  await source(page, 'loop\n  nil');
+test('Stop cancels a loop that never suspends and runs the edited source', async ({ page }) => {
+  await source(page, 'echo start\ntry\n  loop\n    nil\nfinally\n  echo cleanup');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
-  await expect(page.locator('#status')).toHaveText('Running…');
+  await expect(page.locator('#output')).toHaveText('start\n');
   await source(page, 'echo recovered\necho 42');
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(page.locator('#status')).toHaveText('Ready');
+  await expect(page.locator('#status')).toHaveText('Stopped');
+  await expect(page.locator('#output')).toHaveText('start\ncleanup\n');
+  await expect(page.locator('#error')).toContainText('canceled');
   await expect(page.locator('.token-number')).toHaveText('42');
   await run(page);
   await expect(page.locator('#output')).toHaveText('recovered\n42\n');
@@ -182,7 +184,7 @@ test('editing during a run updates highlighting and diagnostics', async ({ page 
   await expect(page.locator('#problems')).not.toBeEmpty();
   await expect(page.locator('#status')).toHaveText('Running…');
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(page.locator('#status')).toHaveText('Ready');
+  await expect(page.locator('#status')).toHaveText('Stopped');
 });
 
 test('replacing a stuck run worker keeps the analysis worker', async ({ page }) => {
@@ -190,10 +192,16 @@ test('replacing a stuck run worker keeps the analysis worker', async ({ page }) 
     const Original = Worker;
     const urls: string[] = [];
     (window as unknown as { workerUrls: string[] }).workerUrls = urls;
+    // A run worker that never answers `cancel` stands in for one stuck in
+    // native code that never checks for cancellation
     window.Worker = class extends Original {
       constructor(url: string | URL, options?: WorkerOptions) {
         super(url, options);
         urls.push(String(url));
+      }
+      postMessage(message: unknown, options?: StructuredSerializeOptions | Transferable[]) {
+        if ((message as { type?: string }).type === 'cancel') return;
+        super.postMessage(message, options as StructuredSerializeOptions);
       }
     };
   });

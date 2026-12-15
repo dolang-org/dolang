@@ -1,0 +1,143 @@
+import proc shell strand sys time
+  fs:
+    - with_temp_dir
+  test:
+    - assert
+    - assert_eq
+    - assert_throws
+    - ignore
+    - test
+  std:
+    - CanceledError
+
+# Signals go to the child's pid, which only Unix supports.
+def signals_need_unix()
+  if (sys.os_info().family != :UNIX:)
+    ignore "signaling a process needs Unix"
+
+# Waits for `path` to appear. Looping works because the loop yields.
+def await_file path
+  while (!path.exists()) => nil
+
+# Runs `script` with `args` in the background, returning the strand. Its
+# result is the child's exit code.
+def launch dir script *args
+  let path = (dir / "script.dol")
+  path.write $script
+  strand.spawn do
+    try
+      run $shell.exe --no-cache $path ...args
+      0
+    catch proc.Error: err
+      err.rc
+
+# Opens the process whose pid `path` holds, once it has been written.
+def child_at path
+  await_file $path
+  # The file can exist before the pid is in it
+  while (path.read_str().trim() == "") => nil
+  proc.open $int(path.read_str().trim())
+
+#[test]
+def termination_signal_interrupts_loop_that_never_suspends()
+  with_temp_dir do |dir|
+    let marker = (dir / "looping")
+    let cleaned = (dir / "cleaned")
+    let path = (dir / "loop.dol")
+    path.write r|
+      import fs shell
+      let marker cleaned = [...shell.args]
+      try
+        fs.Path(marker).write ""
+        loop => nil
+      finally
+        fs.Path(cleaned).write ""
+    let child = strand.spawn do
+      run $shell.exe --no-cache $path $marker $cleaned
+    await_file $marker
+    child.cancel()
+    assert_throws $CanceledError do child.join()
+    assert $cleaned.exists()
+
+#[test]
+def second_interrupt_aborts_a_finally_that_never_ends()
+  signals_need_unix()
+  with_temp_dir do |dir|
+    let pid = (dir / "pid")
+    let unwinding = (dir / "unwinding")
+    let script = r|
+      import fs proc shell
+      let pid unwinding = [...shell.args]
+      try
+        fs.Path(pid).write "$(proc.info().pid)"
+        loop => nil
+      finally
+        fs.Path(unwinding).write ""
+        loop => nil
+    let child = launch $dir $script $pid $unwinding
+    let p = child_at $pid
+    p.signal :INT:
+    await_file $unwinding
+    p.signal :INT:
+    assert_eq $child.join() 130
+
+#[test]
+def first_exit_request_wins()
+  with_temp_dir do |dir|
+    let script = r|
+      try
+        exit 3
+      finally
+        exit 4
+    let child = launch $dir $script
+    assert_eq $child.join() 3
+
+#[test]
+def interrupt_aborts_background_strands_left_running()
+  signals_need_unix()
+  with_temp_dir do |dir|
+    let pid = (dir / "pid")
+    let unwinding = (dir / "unwinding")
+    let script = r|
+      import fs proc shell
+      let pid unwinding = [...shell.args]
+      # Bound, as a strand whose handle is garbage is canceled
+      let task = strand.spawn do
+        try
+          fs.Path(pid).write "$(proc.info().pid)"
+          loop => nil
+        finally
+          fs.Path(unwinding).write ""
+          loop => nil
+      # Waiting by looping works because the loop yields
+      while (!fs.Path(pid).exists()) => nil
+    let child = launch $dir $script $pid $unwinding
+    let p = child_at $pid
+    # The main strand has returned, so one interrupt aborts
+    await_file $unwinding
+    p.signal :INT:
+    assert_eq $child.join() 0
+
+#[test]
+def abort_kills_a_child_still_in_its_grace_period()
+  signals_need_unix()
+  with_temp_dir do |dir|
+    let pid = (dir / "pid")
+    let grandchild = (dir / "grandchild")
+    let script = r|
+      import fs proc shell
+      let pid grandchild = [...shell.args]
+      fs.Path(pid).write "$(proc.info().pid)"
+      proc.with_policy grace: 600 do
+        run sh -c r#"trap "" INT TERM; echo $$ > "$1"; while :; do sleep 0.1; done"# sh $grandchild
+    let child = launch $dir $script $pid $grandchild
+    let p = child_at $pid
+    let stubborn = child_at $grandchild
+    p.signal :INT:
+    # Signals that arrive together are delivered once, and nothing marks the
+    # cancel, so wait out its delivery
+    time.sleep 0.5
+    p.signal :INT:
+    assert_eq $child.join() 130
+    # Killed rather than left running out its grace period
+    stubborn.wait()

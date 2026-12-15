@@ -226,7 +226,7 @@ pub(crate) async fn spread_iter<'v, 's>(
             sink.positional(strand, Slot::reborrow(&mut item))?;
             count += 1;
             if count.is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                strand.check_trap_gc()?;
+                strand.check_yield().await?;
             }
         }
         Ok(())
@@ -292,7 +292,7 @@ async fn iter_extrema<'v, 'a, 's>(
                     strand.swap(Slot::reborrow(&mut best), &mut candidate);
                 }
             }
-            strand.check_trap_gc()?;
+            strand.check_yield().await?;
         }
         Ok(())
     })
@@ -325,7 +325,7 @@ async fn iter_all_any<'v, 'a, 's>(
                 strand.store(&mut out, Value::TRUE);
                 return Ok(());
             }
-            strand.check_trap_gc()?;
+            strand.check_yield().await?;
         }
         strand.store(&mut out, Value::from_bool(want_all));
         Ok(())
@@ -342,7 +342,7 @@ async fn iter_count<'v, 'a, 's>(
         while obj.next(strand, &mut item).await? {
             count += 1;
             if count.is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                strand.check_trap_gc()?;
+                strand.check_yield().await?;
             }
         }
         let value = i64::try_from(count).map_err(|_| Error::overflow(strand))?;
@@ -1260,7 +1260,7 @@ impl<'v> Protocol<'v> for Skip<'v> {
                 if !source.next(strand, &mut item).await? {
                     return Ok(false);
                 }
-                strand.check_trap_gc()?;
+                strand.check_yield().await?;
             }
         })
     }

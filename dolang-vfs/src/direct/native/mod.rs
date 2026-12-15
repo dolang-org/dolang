@@ -1063,11 +1063,23 @@ impl Child {
         Ok(ProcessStatus::from_native(status)?)
     }
 
-    pub(crate) async fn terminate(mut self) -> Result<Option<ProcessStatus>> {
-        let files = mem::take(&mut self.files);
+    pub(crate) async fn terminate(&mut self) -> Result<Option<ProcessStatus>> {
         let status = self.impl_terminate().await?;
+        self.exited(status)
+    }
+
+    pub(crate) async fn kill(&mut self) -> Result<Option<ProcessStatus>> {
+        let status = self.impl_kill().await?;
+        self.exited(status)
+    }
+
+    /// Finishes with the files handed to the child once it has exited.
+    fn exited(
+        &mut self,
+        status: Option<std::process::ExitStatus>,
+    ) -> Result<Option<ProcessStatus>> {
         if status.is_some() {
-            files.iter().for_each(ChildFile::sync);
+            self.sync_files();
         }
         Ok(status.map(ProcessStatus::from_native).transpose()?)
     }

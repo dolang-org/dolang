@@ -493,7 +493,8 @@ function stopRun() {
   postRun({ type: 'cancel', id: activeRun });
   status.textContent = 'Stopping…';
   controls();
-  // Code that never suspends cannot observe cancellation (#679).
+  // Do code observes cancellation within a bounded amount of work, but native
+  // work that never checks for it can't be stopped short of replacing the worker.
   stopTimer = setTimeout(() => {
     setError('Stopped. The run did not respond to cancellation.');
     summarize('cancelled', ', restarting');

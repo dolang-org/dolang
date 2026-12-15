@@ -2166,20 +2166,21 @@ impl Direct {
 }
 
 impl Child {
-    pub(super) async fn impl_terminate(self) -> Result<Option<std::process::ExitStatus>> {
-        let pid = self.inner.id();
-        let mut child = self.inner;
-        let Some(pid) = pid else {
-            return Ok(child.wait().await.map(Some)?);
+    pub(super) async fn impl_terminate(&mut self) -> Result<Option<std::process::ExitStatus>> {
+        let Some(pid) = self.inner.id() else {
+            return Ok(self.inner.wait().await.map(Some)?);
         };
         let _ = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid) };
 
+        let foreground = self.process_control == crate::process::ProcessControl::Foreground;
+        let job = &self.job;
+        let child = &mut self.inner;
         let wait = async {
-            if self.process_control == crate::process::ProcessControl::Foreground {
+            if foreground {
                 return Ok(child.wait().await?);
             }
             loop {
-                let active = if let Some(job) = &self.job {
+                let active = if let Some(job) = job {
                     let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { mem::zeroed() };
                     let result = unsafe {
                         QueryInformationJobObject(
@@ -2206,6 +2207,10 @@ impl Child {
         if let Ok(status) = timeout(self.termination_policy.grace, wait).await {
             return status.map(Some);
         }
+        self.impl_kill().await
+    }
+
+    pub(super) async fn impl_kill(&mut self) -> Result<Option<std::process::ExitStatus>> {
         if !self.termination_policy.force {
             return Ok(None);
         }
@@ -2214,9 +2219,9 @@ impl Child {
                 return Err(Error::last_os_error());
             }
         } else {
-            let _ = child.start_kill();
+            let _ = self.inner.start_kill();
         }
-        Ok(child.wait().await.map(Some)?)
+        Ok(self.inner.wait().await.map(Some)?)
     }
 }
 

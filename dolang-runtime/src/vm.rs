@@ -12,7 +12,7 @@ use std::{
     pin::Pin,
     ptr::NonNull,
     rc::Rc,
-    task::{Poll, Waker},
+    task::{Context, Poll, Waker},
 };
 
 use dolang_util::{alias, mono::MonoVec, verified::Verified};
@@ -48,13 +48,53 @@ use crate::{
     sig::{self, UnpackKey, UnpackKeyKind},
     stdlib,
     strand::{
-        Local, LocalKey, LocalRootKey, LocalVtbl, SlotCells, Strand, StrandGroup, StrandInner,
-        StrandRing, with_slots_dynamic,
+        InterruptId, InterruptMask, InterruptToken, Local, LocalKey, LocalRootKey, LocalVtbl,
+        Pinned, SlotCells, Strand, StrandGroup, StrandInner, StrandRing, with_slots_dynamic,
     },
     sym::{self, Sym},
     unpack,
     value::{Input, Nil, Output, Slot, Value, ValueCell},
 };
+
+/// Aborts every strand of the VM once the main strand's token is aborted, so a
+/// background strand can't outlast it.
+struct AbortWatch<'v> {
+    vm: &'v Vm<'v>,
+    main: InterruptToken<'v>,
+    registration: Cell<Option<InterruptId>>,
+}
+
+impl<'v> AbortWatch<'v> {
+    fn new(vm: &'v Vm<'v>, main: InterruptToken<'v>) -> Self {
+        Self {
+            vm,
+            main,
+            registration: Cell::new(None),
+        }
+    }
+
+    fn poll(&self, cx: &mut Context<'_>) {
+        if self.vm.aborted.get() {
+            return;
+        }
+        if let Some(id) = self.registration.take() {
+            self.main.unregister(id);
+        }
+        // Masking the other causes registers for abort alone
+        match self.main.register(cx.waker(), InterruptMask::DO) {
+            Some(id) => self.registration.set(Some(id)),
+            None => StrandInner::abort_all(self.vm),
+        }
+    }
+}
+
+impl Drop for AbortWatch<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = self.registration.take() {
+            self.main.unregister(id);
+        }
+    }
+}
 
 /// A spawned background strand future.
 pub(crate) type SpawnedFuture<'v> = Pin<Box<dyn Future<Output = ()> + 'v>>;
@@ -363,6 +403,7 @@ pub(crate) fn force_lazy_unit<'v, A: Alloc<'v> + ?Sized>(alloc: &mut A, unit: us
 }
 
 type Trap<'v> = dyn for<'s> Fn(&mut Strand<'v, 's>) -> Result<'v, 's, ()> + 'v;
+type YieldHook<'v> = dyn for<'s, 'b> Fn(&'b mut Strand<'v, 's>) -> Pinned<'v, 's, 'b, ()> + 'v;
 type ChannelFactory<'v> = dyn for<'s> Fn(&mut Strand<'v, 's>, Slot<'v, '_>, Slot<'v, '_>) + 'v;
 type IoErrorHandler<'v> = dyn for<'s> Fn(&mut Strand<'v, 's>, io::Error) -> Error<'v, 's> + 'v;
 
@@ -381,6 +422,7 @@ pub struct Vm<'v> {
     pub(crate) importers: MonoVec<ValueCell<'v>>,
     pub(crate) pipe_handler: RefCell<Option<Box<ChannelFactory<'v>>>>,
     pub(crate) trap: RefCell<Option<Box<Trap<'v>>>>,
+    pub(crate) yield_hook: RefCell<Option<Box<YieldHook<'v>>>>,
     pub(crate) io_error_handler: RefCell<Option<Box<IoErrorHandler<'v>>>>,
     // SAFETY: GC objects may point into state, so `arena` must be cleared first (but not dropped)
     pub(crate) state: RefCell<HashMap<TypeId, ErasedState>>,
@@ -411,6 +453,9 @@ pub struct Vm<'v> {
     /// Running top-level strands: the main strand and background strands that
     /// have been polled at least once.
     pub(crate) strands: StrandRing,
+    /// Set once the main strand is aborted: every top-level strand, including
+    /// any linked later, is aborted too.
+    pub(crate) aborted: Cell<bool>,
     /// Next strand handle ID; IDs are never reused.
     pub(crate) next_strand_id: Cell<u64>,
     // Strings that have to be allocated for the lifetime of the VM
@@ -1255,12 +1300,14 @@ impl Builder<'static> {
             importers: Default::default(),
             pipe_handler: Default::default(),
             trap: Default::default(),
+            yield_hook: Default::default(),
             io_error_handler: Default::default(),
             import_cache: Default::default(),
             locals: Default::default(),
             local_root_count: Cell::new(0),
             spawn_tx: Default::default(),
             strands: Default::default(),
+            aborted: Cell::new(false),
             next_strand_id: Cell::new(1),
             strings: Default::default(),
             type_singletons: Default::default(),
@@ -1597,6 +1644,35 @@ impl<'v> Builder<'v> {
         self
     }
 
+    /// Set the yield hook, which replaces the default yield of
+    /// [`Strand::check_yield`].
+    ///
+    /// The VM periodically suspends a running strand, after a bounded number of trap
+    /// checks, so that its executor gets a turn and interrupts reach code that would
+    /// otherwise never suspend. Each time, it calls `hook` and awaits the future it
+    /// returns; a pending interrupt raises when the future suspends or completes. The
+    /// hook is only called where the strand yields, so its future should always
+    /// suspend at least once. It may choose how: a host whose event source the
+    /// default [`yield_now`](crate::strand::yield_now) can't reach (such as a browser
+    /// event loop, which only runs between macrotasks) can yield to it here, and keep
+    /// expensive yields rare by falling back to `yield_now` most of the time.
+    ///
+    /// The future may not borrow the strand. It is pinned in the strand's own arena,
+    /// so yielding doesn't allocate.
+    pub fn yield_with<F: Future<Output = ()> + 'v>(
+        &mut self,
+        hook: impl for<'s> Fn(&mut Strand<'v, 's>) -> F + 'v,
+    ) -> &mut Self {
+        *self.reg.inner.yield_hook.borrow_mut() = Some(Box::new(move |strand| {
+            let fut = hook(strand);
+            strand.pin_future_call(async move |_| {
+                fut.await;
+                Ok(())
+            })
+        }));
+        self
+    }
+
     /// Sets the function that maps an [`io::Error`] to a Do error.
     ///
     /// [`io::error`](crate::io::error) calls it for errors from native byte handles, so
@@ -1624,6 +1700,7 @@ impl<'v> Builder<'v> {
         let _guard = unsafe { strand.init_group_leader(&group) };
         // Safety: `strand` stays put until it drops, which unlinks it
         unsafe { strand.link_top_level() };
+        let watch = AbortWatch::new(self.reg.inner, strand.base_interrupt().clone());
         let native = Native {
             module: "<host>".into(),
             receiver: "<enter>".into(),
@@ -1641,6 +1718,7 @@ impl<'v> Builder<'v> {
             futures::pin_mut!(main_fut);
 
             futures::future::poll_fn(|cx| {
+                watch.poll(cx);
                 // Drain spawn channel
                 while let Poll::Ready(Some(task)) = rx.poll_next_unpin(cx) {
                     background.push(task);
@@ -1663,7 +1741,17 @@ impl<'v> Builder<'v> {
         while let Ok(task) = rx.try_recv() {
             background.push(task);
         }
-        while background.next().await.is_some() {}
+        futures::future::poll_fn(|cx| {
+            watch.poll(cx);
+            while let Poll::Ready(Some(())) = background.poll_next_unpin(cx) {}
+            if background.is_empty() {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+        drop(watch);
 
         self.reg.inner.collect_full();
         res

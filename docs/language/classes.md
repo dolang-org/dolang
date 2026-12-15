@@ -116,6 +116,10 @@ t.fahrenheit = 212
 assert_eq $t.fahrenheit 212
 ```
 
+A getter or setter runs to completion without suspending, and has a bounded
+amount of work to do it in. One that runs out raises a `RuntimeError` where the
+field is accessed, even if it catches the error itself.
+
 ## Inheritance
 
 A class may specify parent classes. It inherits their fields and methods and may
