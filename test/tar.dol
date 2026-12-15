@@ -82,6 +82,7 @@ def round_trip_compression_formats()
     - [:NONE:, "tar"]
     - [:GZIP:, "tar.gz"]
     - [:ZSTD:, "tar.zst"]
+    - [:XZ:, "tar.xz"]
   for compression suffix = formats
     let path = "archive.$suffix"
     write_archive $path $compression
@@ -98,6 +99,9 @@ def compression_is_inferred_from_extension()
     - [:ZSTD:, "tar.zst"]
     - [:ZSTD:, "tzst"]
     - [:ZSTD:, "TAR.ZST"]
+    - [:XZ:, "tar.xz"]
+    - [:XZ:, "txz"]
+    - [:XZ:, "TAR.XZ"]
   for compression suffix = formats
     let path = "inferred.$suffix"
     tar.write $path do |archive|

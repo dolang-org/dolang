@@ -9,8 +9,8 @@ use std::{
 };
 
 use async_compression::tokio::{
-    bufread::{GzipDecoder, ZstdDecoder},
-    write::{GzipEncoder, ZstdEncoder},
+    bufread::{GzipDecoder, XzDecoder, ZstdDecoder},
+    write::{GzipEncoder, XzEncoder, ZstdEncoder},
 };
 use dolang::runtime::io::{IoErrorExt as _, IoResultExt as _};
 use dolang::runtime::{
@@ -42,6 +42,9 @@ use crate::header::{self, HeaderSpec};
 
 const GZIP_MAGIC: &[u8] = b"\x1f\x8b";
 const ZSTD_MAGIC: &[u8] = b"\x28\xb5\x2f\xfd";
+const XZ_MAGIC: &[u8] = b"\xfd7zXZ\x00";
+// Enough to detect any of the magic numbers above.
+const MAGIC_LEN: usize = XZ_MAGIC.len();
 
 type DynReader = Pin<Box<dyn AsyncRead + Send>>;
 type DynWriter = Pin<Box<dyn AsyncWrite + Send>>;
@@ -95,6 +98,7 @@ enum Compression {
     None,
     Gzip,
     Zstd,
+    Xz,
 }
 
 pub(crate) struct TarReader {
@@ -214,6 +218,7 @@ fn compression_sym<'v>(
         Compression::None => global.syms.none,
         Compression::Gzip => global.syms.gzip,
         Compression::Zstd => global.syms.zstd,
+        Compression::Xz => global.syms.xz,
     }
 }
 
@@ -1129,10 +1134,10 @@ async fn open_reader<'v, 's>(
     handle: ByteHandle,
 ) -> Result<'v, 's, (FrameReader<DynReader>, Compression)> {
     let mut source = handle.into_read().expect("source is readable").compat();
-    let mut magic = Vec::with_capacity(ZSTD_MAGIC.len());
-    while magic.len() < ZSTD_MAGIC.len() {
-        let mut bytes = [0; ZSTD_MAGIC.len()];
-        let want = ZSTD_MAGIC.len() - magic.len();
+    let mut magic = Vec::with_capacity(MAGIC_LEN);
+    while magic.len() < MAGIC_LEN {
+        let mut bytes = [0; MAGIC_LEN];
+        let want = MAGIC_LEN - magic.len();
         let read = source.read(&mut bytes[..want]).await.into_do_io(strand)?;
         if read == 0 {
             break;
@@ -1143,6 +1148,8 @@ async fn open_reader<'v, 's>(
         Compression::Gzip
     } else if magic.starts_with(ZSTD_MAGIC) {
         Compression::Zstd
+    } else if magic.starts_with(XZ_MAGIC) {
+        Compression::Xz
     } else {
         Compression::None
     };
@@ -1157,6 +1164,7 @@ async fn open_reader<'v, 's>(
         Compression::None => Box::pin(buffered),
         Compression::Gzip => Box::pin(GzipDecoder::new(buffered)),
         Compression::Zstd => Box::pin(ZstdDecoder::new(buffered)),
+        Compression::Xz => Box::pin(XzDecoder::new(buffered)),
     };
     // An archive may be followed by other data in the source, so reading stops at
     // the end marker.
@@ -1187,6 +1195,12 @@ fn parse_compression<'v, 's>(
             {
                 Compression::Zstd
             }
+            Some(extension)
+                if extension.eq_ignore_ascii_case("xz")
+                    || extension.eq_ignore_ascii_case("txz") =>
+            {
+                Compression::Xz
+            }
             _ => Compression::None,
         });
     };
@@ -1194,9 +1208,10 @@ fn parse_compression<'v, 's>(
         Some(sym) if sym == global.syms.none => Ok(Compression::None),
         Some(sym) if sym == global.syms.gzip => Ok(Compression::Gzip),
         Some(sym) if sym == global.syms.zstd => Ok(Compression::Zstd),
+        Some(sym) if sym == global.syms.xz => Ok(Compression::Xz),
         _ => Err(Error::value(
             strand,
-            "compression must be :NONE:, :GZIP:, or :ZSTD:",
+            "compression must be :NONE:, :GZIP:, :ZSTD:, or :XZ:",
         )),
     }
 }
@@ -1253,6 +1268,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
                 Compression::None => Box::pin(sink),
                 Compression::Gzip => Box::pin(GzipEncoder::new(sink)),
                 Compression::Zstd => Box::pin(ZstdEncoder::new(sink)),
+                Compression::Xz => Box::pin(XzEncoder::new(sink)),
             };
 
             with_slots!(strand, |mut writer| {

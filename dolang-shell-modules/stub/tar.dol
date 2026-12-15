@@ -1,4 +1,4 @@
-# Streams TAR archives with optional gzip or zstd compression.
+# Streams TAR archives with optional gzip, zstd, or xz compression.
 
 @check strict
 
@@ -20,6 +20,8 @@ pub @let Compression = $
   | :GZIP:
   # Zstandard
   | :ZSTD:
+  # XZ
+  | :XZ:
 
 # The type of a TAR entry.
 pub @let EntryType = $
@@ -387,8 +389,8 @@ pub class Writer
 # [`Io`](io.Io), such as an open [`fs.File`](fs.File), which is read without
 # being closed.
 #
-# Compression is detected from gzip or zstd magic bytes, so the source need
-# not seek.
+# Compression is detected from gzip, zstd, or xz magic bytes, so the source
+# need not seek.
 #
 # Reads POSIX ustar and pax archives and GNU archives. Reading stops at the
 # end-of-archive marker, leaving any data after it unread.
@@ -458,7 +460,8 @@ pub def write[R]
   # Compression.
   #
   # When omitted, `.gz` and `.tgz` select gzip, `.zst` and `.tzst` select
-  # zstd, and other extensions select no compression. Extension matching is
+  # zstd, `.xz` and `.txz` select xz, and other extensions select no
+  # compression. Extension matching is
   # case-insensitive. An explicit `compression` overrides the path. An
   # [`Io`](io.Io) sink has no extension, so it defaults to no compression.
   :compression @ Compression = ...

@@ -15,7 +15,7 @@ doctest = false
 
 [dependencies.async-compression]
 version = "0.4.42"
-features = ["gzip", "tokio", "zstd"]
+features = ["gzip", "tokio", "xz", "zstd"]
 
 
 [dependencies.tar-framing]
