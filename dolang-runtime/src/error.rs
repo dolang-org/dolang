@@ -37,8 +37,13 @@ pub enum ErrorKind {
     Unsupported,
     /// Attempt to modify an immutable structure
     Immutable,
-    /// Concurrent access violation
+    /// Abstract supertype of [`Conflict`](Self::Conflict) and
+    /// [`Deadlock`](Self::Deadlock); only a Do subclass constructs it directly
     Concurrency,
+    /// Operation refused because an existing use holds the resource
+    Conflict,
+    /// Wait that could never finish
+    Deadlock,
     /// Value used in a way inappropriate to its type
     Type,
     /// Caller passed a value of the correct type but invalid contents or meaning
@@ -103,6 +108,7 @@ impl ErrorKind {
         use ErrorKind::*;
         match self {
             MissingPos | MissingKey => Some(MissingItem),
+            Conflict | Deadlock => Some(Concurrency),
             UnexpectedPos | UnexpectedKey => Some(UnexpectedItem),
             Shapeless | MissingItem | UnexpectedItem => Some(Shape),
             Unsupported | Immutable | Concurrency | Type | Value | Data | State | Index | Field
@@ -450,7 +456,7 @@ enum Variant<'v, 's> {
     Canceled,
     TimedOut,
     Aborted,
-    Concurrency,
+    Conflict,
     Runtime(&'static str),
     NonLocalJump(u8, gc::Weak<'v, frame::Upvars<'v>>),
     Boxed(ErrorRoot<'v, 's>),
@@ -578,7 +584,7 @@ impl<'v, 's> fmt::Display for Error<'v, 's> {
             Variant::Canceled => write!(f, "strand canceled"),
             Variant::TimedOut => write!(f, "strand timed out"),
             Variant::Aborted => write!(f, "strand aborted"),
-            Variant::Concurrency => write!(f, "conflicting concurrent operation"),
+            Variant::Conflict => write!(f, "conflicting operation"),
             Variant::Runtime(msg) => write!(f, "{msg}"),
             Variant::NonLocalJump(..) => write!(f, "non-local jump"),
             Variant::Boxed(root) => {
@@ -683,7 +689,7 @@ impl<'v, 's> Error<'v, 's> {
             Variant::Canceled => Self::new_info(strand, Boxed::Canceled).inner,
             Variant::TimedOut => Self::new_info(strand, Boxed::TimedOut).inner,
             Variant::Aborted => Self::new_info(strand, Boxed::Abort).inner,
-            Variant::Concurrency => Self::new_info(strand, Boxed::Concurrency(None)).inner,
+            Variant::Conflict => Self::new_info(strand, Boxed::Conflict(None)).inner,
             Variant::Runtime(msg) => Self::new_info(strand, Boxed::Runtime(msg.into())).inner,
             Variant::NonLocalJump(..) => unreachable!("non-local jump should never be boxed"),
             Variant::Boxed(..) => return,
@@ -727,21 +733,31 @@ impl<'v, 's> Error<'v, 's> {
         Self::new_variant(Variant::Immutable)
     }
 
-    /// Create error: concurrent access violation
-    pub fn concurrency(#[allow(unused_variables)] strand: &mut Strand<'v, 's>) -> Self {
-        Self::new_variant(Variant::Concurrency)
+    /// Create error: operation refused because an existing use holds the
+    /// resource
+    pub fn conflict(#[allow(unused_variables)] strand: &mut Strand<'v, 's>) -> Self {
+        Self::new_variant(Variant::Conflict)
     }
 
-    /// Create error: concurrent access violation (with message)
-    pub fn concurrency_msg(
-        #[allow(unused_variables)] strand: &mut Strand<'v, 's>,
-        msg: impl Into<Cow<'v, str>>,
-    ) -> Self {
-        Self::new_info(strand, Boxed::Concurrency(Some(msg.into())))
+    /// Create error: operation refused because an existing use holds the
+    /// resource (with message)
+    pub fn conflict_msg(strand: &mut Strand<'v, 's>, msg: impl Into<Cow<'v, str>>) -> Self {
+        Self::new_info(strand, Boxed::Conflict(Some(msg.into())))
     }
 
-    pub(crate) fn concurrency_raw(#[allow(unused_variables)] strand: &'s StrandInner<'v>) -> Self {
-        Self::new_variant(Variant::Concurrency)
+    pub(crate) fn conflict_raw(#[allow(unused_variables)] strand: &'s StrandInner<'v>) -> Self {
+        Self::new_variant(Variant::Conflict)
+    }
+
+    /// Create error: a wait that could never finish
+    pub fn deadlock(strand: &mut Strand<'v, 's>, msg: impl Into<Cow<'v, str>>) -> Self {
+        Self::new_info(strand, Boxed::Deadlock(Some(msg.into())))
+    }
+
+    /// Create error from boxed contents, for a constructor whose message is
+    /// optional
+    pub(crate) fn from_boxed(strand: &mut Strand<'v, 's>, boxed: Boxed<'v>) -> Self {
+        Self::new_info(strand, boxed)
     }
 
     /// Create error: field does not exist
@@ -1003,7 +1019,7 @@ impl<'v, 's> Error<'v, 's> {
             Variant::Canceled => ErrorKind::Canceled,
             Variant::TimedOut => ErrorKind::TimedOut,
             Variant::Aborted => ErrorKind::Abort,
-            Variant::Concurrency => ErrorKind::Concurrency,
+            Variant::Conflict => ErrorKind::Conflict,
             Variant::Runtime(_) => ErrorKind::Runtime,
             Variant::NonLocalJump(..) => ErrorKind::Runtime,
             Variant::Boxed(root) => {
@@ -1192,7 +1208,7 @@ impl<'v, 's> Error<'v, 's> {
                 Variant::Canceled => Variant::Canceled,
                 Variant::TimedOut => Variant::TimedOut,
                 Variant::Aborted => Variant::Aborted,
-                Variant::Concurrency => Variant::Concurrency,
+                Variant::Conflict => Variant::Conflict,
                 Variant::Runtime(msg) => Variant::Runtime(msg),
                 Variant::NonLocalJump(i, w) => Variant::NonLocalJump(i, w),
             },

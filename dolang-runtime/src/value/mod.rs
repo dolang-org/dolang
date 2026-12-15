@@ -4096,6 +4096,10 @@ pub enum TypeObject {
     ImmutableError,
     /// `std.ConcurrencyError`
     ConcurrencyError,
+    /// `std.ConflictError`
+    ConflictError,
+    /// `std.DeadlockError`
+    DeadlockError,
     /// `std.TypeError`
     TypeError,
     /// `std.ValueError`
@@ -4173,6 +4177,8 @@ impl TypeObject {
             TypeObject::UnsupportedError => &builtins.error_unsupported,
             TypeObject::ImmutableError => &builtins.error_immutable,
             TypeObject::ConcurrencyError => &builtins.error_concurrency,
+            TypeObject::ConflictError => &builtins.error_conflict,
+            TypeObject::DeadlockError => &builtins.error_deadlock,
             TypeObject::TypeError => &builtins.error_type,
             TypeObject::ValueError => &builtins.error_value,
             TypeObject::DataError => &builtins.error_data,

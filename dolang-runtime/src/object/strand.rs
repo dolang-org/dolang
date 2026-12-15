@@ -154,9 +154,7 @@ async fn join_handle<'v, 's>(
     // Borrow only while polling so the handle remains collectable across suspension.
     future::poll_fn(|cx| {
         with_pin!(strand, handle, |handle| {
-            let mut borrow = handle
-                .borrow_mut()
-                .ok_or_else(|| Error::concurrency(strand))?;
+            let mut borrow = handle.borrow_mut().ok_or_else(|| Error::conflict(strand))?;
             if borrow.result.is_some() {
                 return Poll::Ready(Ok(()));
             }
@@ -166,9 +164,7 @@ async fn join_handle<'v, 's>(
     })
     .await?;
     with_pin!(strand, handle, |handle| {
-        let mut borrow = handle
-            .borrow_mut()
-            .ok_or_else(|| Error::concurrency(strand))?;
+        let mut borrow = handle.borrow_mut().ok_or_else(|| Error::conflict(strand))?;
         borrow.claimed = true;
         match borrow.result.as_ref().unwrap() {
             Completion::Ok(v) => {
@@ -188,9 +184,7 @@ async fn wait_handle<'v, 's>(
 ) -> Result<'v, 's, ()> {
     future::poll_fn(|cx| {
         with_pin!(strand, handle, |handle| {
-            let mut borrow = handle
-                .borrow_mut()
-                .ok_or_else(|| Error::concurrency(strand))?;
+            let mut borrow = handle.borrow_mut().ok_or_else(|| Error::conflict(strand))?;
             if borrow.result.is_some() {
                 return Poll::Ready(Ok(()));
             }
@@ -658,7 +652,7 @@ impl<'v> Protocol<'v> for StreamObj<'v> {
                 unpack!(strand, args =>);
                 let handle = &this.get().handle;
                 with_pin!(strand, handle, |handle| {
-                    let borrow = handle.borrow().ok_or_else(|| Error::concurrency(strand))?;
+                    let borrow = handle.borrow().ok_or_else(|| Error::conflict(strand))?;
                     borrow.interrupt.cancel();
                     Ok(())
                 })
@@ -718,7 +712,7 @@ impl<'v> Protocol<'v> for StreamObj<'v> {
                     .get()
                     .handle
                     .read(|p| p.borrow().map(|handle| handle.result.is_some()))
-                    .ok_or_else(|| Error::concurrency(strand))?;
+                    .ok_or_else(|| Error::conflict(strand))?;
                 strand.store(out, done);
                 Ok(())
             }
@@ -883,7 +877,7 @@ fn stream_cell<'v, 's>(
     this.get()
         .handle
         .read(|p| p.borrow().map(|handle| handle.cell.clone()))
-        .ok_or_else(|| Error::concurrency(strand))
+        .ok_or_else(|| Error::conflict(strand))
 }
 
 /// The cell behind any strand handle value.

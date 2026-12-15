@@ -538,7 +538,7 @@ impl<'b, 'v> DictPairs<'b, 'v> {
             .expect("dict accumulator");
         with_pin!(strand, dict, |dict| {
             dict.borrow_mut()
-                .ok_or_else(|| Error::concurrency(strand))?
+                .ok_or_else(|| Error::conflict(strand))?
                 .insert(
                     strand,
                     Slot::reborrow(&mut key),
@@ -748,11 +748,9 @@ impl<'v> Dict<'v> {
         f: impl FnOnce(&mut Strand<'v, 's>, &Dict<'v>) -> Result<'v, 's, R>,
     ) -> Result<'v, 's, R> {
         with_pin!(strand, container, |container| {
-            let dict = container
-                .borrow()
-                .ok_or_else(|| Error::concurrency(strand))?;
+            let dict = container.borrow().ok_or_else(|| Error::conflict(strand))?;
             if dict.epoch != epoch {
-                return Err(Error::concurrency_msg(
+                return Err(Error::state_error(
                     strand,
                     "collection was modified during iteration",
                 ));
@@ -907,11 +905,9 @@ impl<'v> Protocol<'v> for Values<'v> {
     ) -> Result<'v, 's, ()> {
         let borrow = this.borrow(strand)?;
         with_pin!(strand, borrow.container, |container| {
-            let dict = container
-                .borrow()
-                .ok_or_else(|| Error::concurrency(strand))?;
+            let dict = container.borrow().ok_or_else(|| Error::conflict(strand))?;
             if dict.epoch != borrow.epoch {
-                return Err(Error::concurrency_msg(
+                return Err(Error::state_error(
                     strand,
                     "collection was modified during iteration",
                 ));
@@ -1010,11 +1006,9 @@ impl<'v> Protocol<'v> for KeyValues<'v> {
     ) -> Result<'v, 's, ()> {
         let borrow = this.borrow(strand)?;
         with_pin!(strand, borrow.container, |container| {
-            let dict = container
-                .borrow()
-                .ok_or_else(|| Error::concurrency(strand))?;
+            let dict = container.borrow().ok_or_else(|| Error::conflict(strand))?;
             if dict.epoch != borrow.epoch {
-                return Err(Error::concurrency_msg(
+                return Err(Error::state_error(
                     strand,
                     "collection was modified during iteration",
                 ));
@@ -1126,11 +1120,9 @@ impl<'v> Protocol<'v> for Keys<'v> {
         let borrow = this.borrow(strand)?;
         let visited = borrow.visited.borrow().clone();
         with_pin!(strand, borrow.container, |container| {
-            let dict = container
-                .borrow()
-                .ok_or_else(|| Error::concurrency(strand))?;
+            let dict = container.borrow().ok_or_else(|| Error::conflict(strand))?;
             if dict.epoch != borrow.epoch {
-                return Err(Error::concurrency_msg(
+                return Err(Error::state_error(
                     strand,
                     "collection was modified during iteration",
                 ));
@@ -1307,9 +1299,9 @@ unsafe impl<'v> Collect for Unpack<'v> {
 impl<'v> Unpack<'v> {
     fn check_epoch<'s>(&self, strand: &mut Strand<'v, 's>) -> Result<'v, 's, ()> {
         with_pin!(strand, self.dict, |dict| {
-            let dict = dict.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let dict = dict.borrow().ok_or_else(|| Error::conflict(strand))?;
             if dict.epoch != self.epoch {
-                return Err(Error::concurrency_msg(
+                return Err(Error::state_error(
                     strand,
                     "collection was modified during iteration",
                 ));
@@ -1358,7 +1350,7 @@ impl<'v> Protocol<'v> for Unpack<'v> {
         let borrow = this.borrow(strand)?;
         borrow.check_epoch(strand)?;
         let (rests, skip) = with_pin!(strand, borrow.dict, |pinned| {
-            let dict = pinned.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let dict = pinned.borrow().ok_or_else(|| Error::conflict(strand))?;
             // Match against a copy, so a failure leaves the rest as it was
             let mut skip = borrow.state.skip.clone();
             let rests = dict.unpack_matched(strand, unpack, &mut skip)?;
@@ -1381,11 +1373,14 @@ impl<'v> Protocol<'v> for Unpack<'v> {
         let epoch = with_pin!(strand, container, |container| {
             Ok(container
                 .borrow()
-                .ok_or_else(|| Error::concurrency(strand))?
+                .ok_or_else(|| Error::conflict(strand))?
                 .epoch)
         })?;
         if epoch != borrow.epoch {
-            return Err(Error::concurrency(strand));
+            return Err(Error::state_error(
+                strand,
+                "collection was modified during iteration",
+            ));
         }
         let mut state = borrow.state.clone();
         let mut counter = 0usize;
@@ -1396,11 +1391,12 @@ impl<'v> Protocol<'v> for Unpack<'v> {
                     strand.check_trap()?;
                 }
                 let found = with_pin!(strand, container, |container| {
-                    let dict = container
-                        .borrow()
-                        .ok_or_else(|| Error::concurrency(strand))?;
+                    let dict = container.borrow().ok_or_else(|| Error::conflict(strand))?;
                     if dict.epoch != borrow.epoch {
-                        return Err(Error::concurrency(strand));
+                        return Err(Error::state_error(
+                            strand,
+                            "collection was modified during iteration",
+                        ));
                     }
                     let pair = state.next_pair(&dict);
                     Ok(pair.map(|(k, v)| {
@@ -1492,11 +1488,9 @@ impl<'v> Protocol<'v> for UnpackIter<'v> {
         let mut borrow = this.borrow_mut(strand)?;
         let UnpackIter { state, epoch, dict } = &mut *borrow;
         with_pin!(strand, dict, |dict_obj| {
-            let dict = dict_obj
-                .borrow()
-                .ok_or_else(|| Error::concurrency(strand))?;
+            let dict = dict_obj.borrow().ok_or_else(|| Error::conflict(strand))?;
             if dict.epoch != *epoch {
-                return Err(Error::concurrency_msg(
+                return Err(Error::state_error(
                     strand,
                     "collection was modified during iteration",
                 ));
@@ -1665,7 +1659,7 @@ impl<'v> Protocol<'v> for Dict<'v> {
         };
         let left = this.borrow(strand)?;
         with_pin!(strand, other, |other| {
-            let right = other.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let right = other.borrow().ok_or_else(|| Error::conflict(strand))?;
             // Equal pair counts make both walks end together
             if left.total_pairs != right.total_pairs {
                 strand.store(&mut out, Value::FALSE);
@@ -1707,7 +1701,7 @@ impl<'v> Protocol<'v> for Dict<'v> {
         };
         let left = this.borrow(strand)?;
         with_pin!(strand, other, |other| {
-            let right = other.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let right = other.borrow().ok_or_else(|| Error::conflict(strand))?;
             unsafe {
                 let mut i = 0usize;
                 let mut j = 0usize;
@@ -2161,11 +2155,9 @@ impl<'v> Dict<'v> {
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, bool> {
         with_pin!(strand, container, |container| {
-            let dict = container
-                .borrow()
-                .ok_or_else(|| Error::concurrency(strand))?;
+            let dict = container.borrow().ok_or_else(|| Error::conflict(strand))?;
             if dict.epoch != epoch {
-                return Err(Error::concurrency_msg(
+                return Err(Error::state_error(
                     strand,
                     "collection was modified during iteration",
                 ));

@@ -54,7 +54,7 @@ assert_eq (pairs pk) [(Tuple [:n:, 1])]
 let pm = {0: "a", 1: "b"}
 let **pf = pm
 pm.insert 2 c
-assert_throws $std.ConcurrencyError do
+assert_throws $std.StateError do
   {...pf}
 
 # Packs behave the same

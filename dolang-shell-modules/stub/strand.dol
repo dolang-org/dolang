@@ -212,8 +212,8 @@ pub class Mutex[T]
   #
   # ## Errors
   #
-  # [`StateError`](std.StateError) if the calling strand already holds the
-  # lock, or a scoped parent does, as in a [`fork`](strand.fork) inside the
+  # [`DeadlockError`](std.DeadlockError) if the calling strand already holds
+  # the lock, or a scoped parent does, as in a [`fork`](strand.fork) inside the
   # holder's block: the wait could never end. Pass the parent's guard to such a
   # strand instead. A background strand created with `spawn` or `stream` waits.
   pub def with[R]
@@ -422,7 +422,7 @@ pub class Scope[R]: std.Iter[Task[R]]
 # become a write lock: release it, take the write lock, and check the value
 # again.
 #
-# Taking the lock raises [`StateError`](std.StateError) where
+# Taking the lock raises [`DeadlockError`](std.DeadlockError) where
 # [`Mutex.with`](strand.Mutex.with) does, including a second read by a strand
 # that already holds a read lock. A block that raises or is canceled releases
 # the lock, and an aborted one poisons it, as for a [`Mutex`](strand.Mutex).

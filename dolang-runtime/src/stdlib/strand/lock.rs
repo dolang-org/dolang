@@ -567,14 +567,14 @@ fn check_owner<'v, 's>(strand: &mut Strand<'v, 's>, inner: &LockInner) -> Result
     }
     let mut ancestor = strand.inner.parent();
     if inner.is_owner(strand.inner.cell().id()) {
-        return Err(Error::state_error(
+        return Err(Error::deadlock(
             strand,
             "lock is already held by this strand",
         ));
     }
     while let Some(parent) = ancestor {
         if inner.is_owner(parent.cell().id()) {
-            return Err(Error::state_error(
+            return Err(Error::deadlock(
                 strand,
                 "lock is held by a scoped parent of this strand",
             ));

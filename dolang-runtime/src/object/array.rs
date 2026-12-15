@@ -55,7 +55,7 @@ pub(crate) fn push<'v, 's>(
         // SAFETY: the value moves straight into the borrowed array
         array
             .borrow_mut()
-            .ok_or_else(|| Error::concurrency(strand))?
+            .ok_or_else(|| Error::conflict(strand))?
             .inner
             .push(unsafe { value.take(strand) });
         Ok(())
@@ -131,7 +131,7 @@ impl<'v> Protocol<'v> for Iter<'v> {
     ) -> Result<'v, 's, ()> {
         let borrow = this.borrow(strand)?;
         with_pin!(strand, borrow.array, |array| {
-            let array_borrow = array.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let array_borrow = array.borrow().ok_or_else(|| Error::conflict(strand))?;
             let items = &array_borrow.inner;
             let start = borrow.index.min(items.len());
             unpack.sequence(
@@ -166,7 +166,7 @@ impl<'v> Protocol<'v> for Iter<'v> {
         let mut borrow = this.borrow_mut(strand)?;
         let index = borrow.index;
         let found = with_pin!(strand, borrow.array, |array| {
-            let array_borrow = array.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let array_borrow = array.borrow().ok_or_else(|| Error::conflict(strand))?;
             let value = array_borrow.inner.get(index);
             if let Some(value) = value {
                 strand.store(out, value);
@@ -278,7 +278,7 @@ impl<'v> Protocol<'v> for RestObj<'v> {
     ) -> Result<'v, 's, ()> {
         let rest = this.get();
         with_pin!(strand, rest.array, |array| {
-            let borrow = array.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let borrow = array.borrow().ok_or_else(|| Error::conflict(strand))?;
             let start = rest.start.min(borrow.inner.len());
             with_slots!(strand, |mut tmp| {
                 for item in &borrow.inner[start..] {
@@ -297,7 +297,7 @@ impl<'v> Protocol<'v> for RestObj<'v> {
     ) -> Result<'v, 's, ()> {
         let rest = this.get();
         with_pin!(strand, rest.array, |array| {
-            let borrow = array.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let borrow = array.borrow().ok_or_else(|| Error::conflict(strand))?;
             let items = &borrow.inner;
             let start = rest.start.min(items.len());
             unpack.sequence(
@@ -374,9 +374,7 @@ impl<'v> Protocol<'v> for SinkObj<'v> {
     ) -> Result<'v, 's, ()> {
         let borrow = this.get();
         with_pin!(strand, borrow.array, |array| {
-            let mut array_borrow = array
-                .borrow_mut()
-                .ok_or_else(|| Error::concurrency(strand))?;
+            let mut array_borrow = array.borrow_mut().ok_or_else(|| Error::conflict(strand))?;
             // SAFETY: the value moves straight into the borrowed array
             array_borrow.inner.push(unsafe { value.take(strand) });
             Ok(())
@@ -465,7 +463,7 @@ impl<'v> Protocol<'v> for Pairs<'v> {
     ) -> Result<'v, 's, ()> {
         let borrow = this.borrow(strand)?;
         with_pin!(strand, borrow.array, |array| {
-            let array_borrow = array.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let array_borrow = array.borrow().ok_or_else(|| Error::conflict(strand))?;
             let items = &array_borrow.inner;
             let start = borrow.index.min(items.len());
             unpack.sequence(
@@ -501,7 +499,7 @@ impl<'v> Protocol<'v> for Pairs<'v> {
         let mut borrow = this.borrow_mut(strand)?;
         let index = borrow.index;
         let found = with_pin!(strand, borrow.array, |array| 'body: {
-            let array_borrow = array.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let array_borrow = array.borrow().ok_or_else(|| Error::conflict(strand))?;
             let Some(value) = array_borrow.inner.get(index) else {
                 break 'body false;
             };
@@ -809,7 +807,7 @@ impl<'v> Protocol<'v> for Array<'v> {
         };
         let this_borrow = this.borrow(strand)?;
         with_pin!(strand, other, |other| {
-            let other_borrow = other.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let other_borrow = other.borrow().ok_or_else(|| Error::conflict(strand))?;
             let left = &this_borrow.inner;
             let right = &other_borrow.inner;
             if left.len() != right.len() {
@@ -843,7 +841,7 @@ impl<'v> Protocol<'v> for Array<'v> {
         };
         let this_borrow = this.borrow(strand)?;
         with_pin!(strand, other, |other| {
-            let other_borrow = other.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let other_borrow = other.borrow().ok_or_else(|| Error::conflict(strand))?;
             let left = &this_borrow.inner;
             let right = &other_borrow.inner;
             for i in 0..left.len().min(right.len()) {
@@ -924,8 +922,7 @@ impl<'v> Protocol<'v> for Array<'v> {
             };
             if let Some(source) = value.downcast_native(strand, strand.builtin_types().array) {
                 return with_pin!(strand, source, |source| {
-                    let source_borrow =
-                        source.borrow().ok_or_else(|| Error::concurrency(strand))?;
+                    let source_borrow = source.borrow().ok_or_else(|| Error::conflict(strand))?;
                     if let Some(mut target_borrow) = this.receiver.borrow_mut() {
                         // SAFETY: the copies move straight into the target's payload
                         target_borrow.inner.splice(

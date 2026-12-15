@@ -65,6 +65,8 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
     let error_unsupported = &bc.error_unsupported;
     let error_immutable = &bc.error_immutable;
     let error_concurrency = &bc.error_concurrency;
+    let error_conflict = &bc.error_conflict;
+    let error_deadlock = &bc.error_deadlock;
     let error_type = &bc.error_type;
     let error_value = &bc.error_value;
     let error_data = &bc.error_data;
@@ -160,6 +162,8 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
         .value("UnsupportedError", error_unsupported)
         .value("ImmutableError", error_immutable)
         .value("ConcurrencyError", error_concurrency)
+        .value("ConflictError", error_conflict)
+        .value("DeadlockError", error_deadlock)
         .value("TypeError", error_type)
         .value("ValueError", error_value)
         .value("DataError", error_data)

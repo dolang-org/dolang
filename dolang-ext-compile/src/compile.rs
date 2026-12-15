@@ -373,7 +373,7 @@ impl UnitObject {
     fn unit<'v, 's>(&self, strand: &mut Strand<'v, 's>) -> Result<'v, 's, &compile::Unit<'static>> {
         match &self.unit {
             UnitState::Ready(unit) => Ok(unit),
-            UnitState::Checking => Err(Error::concurrency_msg(strand, "unit is being checked")),
+            UnitState::Checking => Err(Error::conflict_msg(strand, "unit is being checked")),
             UnitState::Emitted => Err(Error::state_error(strand, "unit was emitted")),
         }
     }

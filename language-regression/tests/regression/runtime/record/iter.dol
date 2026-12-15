@@ -16,8 +16,8 @@ assert_eq [...r.pairs()] [(:a:, 2), (0, 3), (:a:, 4)]
 # changing the record ends iteration
 let it = r.iter()
 r.push 5
-assert_throws $std.ConcurrencyError str: "conflicting concurrent operation: collection was modified during iteration" do
+assert_throws $std.StateError str: "state error: collection was modified during iteration" do
   it.next()
 let values = r.values()
 r[0] = 6
-assert_throws $std.ConcurrencyError do values.next()
+assert_throws $std.StateError do values.next()

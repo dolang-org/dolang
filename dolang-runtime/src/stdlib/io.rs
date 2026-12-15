@@ -1320,7 +1320,7 @@ impl Cursor {
                         .downcast_native(strand, strand.builtin_types().binbuf)
                         .expect("target is a `BinBuf`");
                     with_pin!(strand, buf, |buf| {
-                        let mut buf = buf.borrow_mut().ok_or_else(|| Error::concurrency(strand))?;
+                        let mut buf = buf.borrow_mut().ok_or_else(|| Error::conflict(strand))?;
                         buf.overwrite(strand, at, &data[..n]);
                         Ok(())
                     })?;
@@ -1355,7 +1355,7 @@ impl Cursor {
                 .downcast_native(strand, strand.builtin_types().strbuf)
                 .expect("target is a `StrBuf`");
             with_pin!(strand, buf, |buf| {
-                let mut buf = buf.borrow_mut().ok_or_else(|| Error::concurrency(strand))?;
+                let mut buf = buf.borrow_mut().ok_or_else(|| Error::conflict(strand))?;
                 if !buf.overwrite(strand, at, text) {
                     return Err(Error::value(strand, "write would split a character"));
                 }
@@ -1426,7 +1426,7 @@ fn with_bytes<'v, 's, R>(
                 .downcast_native(strand, strand.builtin_types().binbuf)
                 .expect("target is a `BinBuf`");
             with_pin!(strand, buf, |buf| {
-                let buf = buf.borrow().ok_or_else(|| Error::concurrency(strand))?;
+                let buf = buf.borrow().ok_or_else(|| Error::conflict(strand))?;
                 Ok(f(strand, buf.as_slice()))
             })
         }
@@ -1435,7 +1435,7 @@ fn with_bytes<'v, 's, R>(
                 .downcast_native(strand, strand.builtin_types().strbuf)
                 .expect("target is a `StrBuf`");
             with_pin!(strand, buf, |buf| {
-                let buf = buf.borrow().ok_or_else(|| Error::concurrency(strand))?;
+                let buf = buf.borrow().ok_or_else(|| Error::conflict(strand))?;
                 Ok(f(strand, buf.as_str().as_bytes()))
             })
         }

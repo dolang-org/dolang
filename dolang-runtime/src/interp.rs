@@ -265,7 +265,7 @@ impl<'v> Vm<'v> {
                                     })?;
                                 with_pin!(strand, ns, |ns| {
                                     ns.borrow_mut()
-                                        .ok_or_else(|| Error::concurrency(strand))?
+                                        .ok_or_else(|| Error::conflict(strand))?
                                         .insert(strand, components.get(1..).unwrap_or(&[]), raw)
                                 })?;
                             }
@@ -277,7 +277,7 @@ impl<'v> Vm<'v> {
                                     .unwrap();
                                 with_pin!(strand, ns, |ns| {
                                     ns.borrow_mut()
-                                        .ok_or_else(|| Error::concurrency(strand))?
+                                        .ok_or_else(|| Error::conflict(strand))?
                                         .insert(strand, components.get(1..).unwrap_or(&[]), raw)
                                 })?;
                             }

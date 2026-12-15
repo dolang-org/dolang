@@ -16,7 +16,7 @@ import base64
     - assert_type
     - test
   std:
-    - ConcurrencyError
+    - ConflictError
     - DataError
     - Error
     - RuntimeError
@@ -150,7 +150,7 @@ def entry_size_is_enforced()
 def nested_entry_is_rejected()
   tar.write nested.tar do |archive|
     archive.entry first size: 0 do |_|
-      assert_throws $ConcurrencyError do
+      assert_throws $ConflictError do
         archive.entry second size: 0 do |_| nil
 
 #[test]

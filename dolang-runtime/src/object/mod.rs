@@ -456,6 +456,8 @@ pub(crate) struct Singletons<'v> {
     pub(crate) error_unsupported: Value<'v>,
     pub(crate) error_immutable: Value<'v>,
     pub(crate) error_concurrency: Value<'v>,
+    pub(crate) error_conflict: Value<'v>,
+    pub(crate) error_deadlock: Value<'v>,
     pub(crate) error_type: Value<'v>,
     pub(crate) error_value: Value<'v>,
     pub(crate) error_data: Value<'v>,
@@ -564,6 +566,14 @@ impl<'v> Singletons<'v> {
             error_concurrency: imm!(
                 builtin_types.error_variant_type,
                 error::VariantType(ErrorKind::Concurrency)
+            ),
+            error_conflict: imm!(
+                builtin_types.error_variant_type,
+                error::VariantType(ErrorKind::Conflict)
+            ),
+            error_deadlock: imm!(
+                builtin_types.error_variant_type,
+                error::VariantType(ErrorKind::Deadlock)
             ),
             error_type: imm!(
                 builtin_types.error_variant_type,

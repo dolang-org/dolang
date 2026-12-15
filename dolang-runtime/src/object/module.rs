@@ -436,7 +436,7 @@ impl<'v> Namespace<'v> {
             Some((&first, rest)) => with_slots!(strand, |mut sym, mut ns_slot| {
                 strand.intern_sym(first, &mut sym);
                 let inserted = with_pin!(strand, self.dict, |dict| 'body: {
-                    let dict = dict.borrow().ok_or_else(|| Error::concurrency(strand))?;
+                    let dict = dict.borrow().ok_or_else(|| Error::conflict(strand))?;
                     let Some(value) = dict.get(strand, &sym, Some(0))? else {
                         break 'body false;
                     };
@@ -447,7 +447,7 @@ impl<'v> Namespace<'v> {
                         })?;
                     with_pin!(strand, ns, |ns| {
                         ns.borrow_mut()
-                            .ok_or_else(|| Error::concurrency(strand))?
+                            .ok_or_else(|| Error::conflict(strand))?
                             .insert(strand, rest, Slot::reborrow(&mut slot))
                     })?;
                     true
@@ -461,7 +461,7 @@ impl<'v> Namespace<'v> {
                     .unwrap();
                 with_pin!(strand, ns, |ns| {
                     ns.borrow_mut()
-                        .ok_or_else(|| Error::concurrency(strand))?
+                        .ok_or_else(|| Error::conflict(strand))?
                         .insert(strand, rest, slot)
                 })?;
                 let mut hasher = strand.vm().hasher();
@@ -469,7 +469,7 @@ impl<'v> Namespace<'v> {
                 let hv = hasher.finish();
                 with_pin!(strand, self.dict, |dict| {
                     dict.borrow_mut()
-                        .ok_or_else(|| Error::concurrency(strand))?
+                        .ok_or_else(|| Error::conflict(strand))?
                         .insert(
                             strand,
                             Slot::reborrow(&mut sym),
@@ -576,11 +576,11 @@ impl<'v> Protocol<'v> for Namespace<'v> {
         with_slots!(strand, |mut key| {
             strand.store(Slot::reborrow(&mut key), field);
             with_pin!(strand, re.dict, |dict| {
-                match dict
-                    .borrow()
-                    .ok_or_else(|| Error::concurrency(strand))?
-                    .get(strand, &key, Some(0))?
-                {
+                match dict.borrow().ok_or_else(|| Error::conflict(strand))?.get(
+                    strand,
+                    &key,
+                    Some(0),
+                )? {
                     Some(value) => {
                         strand.store(&mut out, value);
                         Ok(())
@@ -620,7 +620,7 @@ impl<'v> Protocol<'v> for Namespace<'v> {
             let hv = hasher.finish();
             with_pin!(strand, re.dict, |dict| {
                 dict.borrow_mut()
-                    .ok_or_else(|| Error::concurrency(strand))?
+                    .ok_or_else(|| Error::conflict(strand))?
                     .insert(
                         strand,
                         Slot::reborrow(&mut key),

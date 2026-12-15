@@ -99,7 +99,7 @@ impl<'v> Object<'v> for Rows {
         if with_instance!(strand, stmt, |stmt| {
             stmt.annex().epoch.get() != annex.epoch
         }) {
-            return Err(Error::concurrency_msg(
+            return Err(Error::state_error(
                 strand,
                 "iterator invalidated by statement reuse",
             ));
@@ -353,7 +353,7 @@ fn with_stmt<'v, 's, R>(
     with_instance!(strand, stmt, |stmt| {
         let stmt_annex = stmt.annex();
         if stmt_annex.epoch.get() != annex.epoch {
-            return Err(Error::concurrency_msg(
+            return Err(Error::state_error(
                 strand,
                 "iterator invalidated by statement reuse",
             ));
@@ -534,7 +534,7 @@ unsafe fn get<'v, 's>(
     match &annex.data {
         RowData::Ref(row_epoch) => {
             if *row_epoch != stmt_annex.row_epoch.get() {
-                return Err(Error::concurrency_msg(
+                return Err(Error::state_error(
                     strand,
                     "row data invalidated by iterator advancing",
                 ));

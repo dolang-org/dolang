@@ -10,6 +10,8 @@ import
     - spawn
   std:
     - CanceledError
+    - ConcurrencyError
+    - DeadlockError
     - StateError
     - TypeError
 
@@ -74,12 +76,13 @@ m.with do |g|
 
 # Taking a lock the strand already holds raises.
 m.with do |_g|
-  assert_throws $StateError do m.with do |g| g
+  assert_throws $DeadlockError do m.with do |g| g
+  assert_throws $ConcurrencyError do m.with do |g| g
 
 # So does taking a lock held by a scoped parent.
 m.with do |_g|
   fork
-    do assert_throws $StateError do m.with do |g| g
+    do assert_throws $DeadlockError do m.with do |g| g
 
 # A background strand waits instead.
 let log = []
@@ -194,12 +197,12 @@ rw.read do |r|
 
 # Neither kind of lock is re-entrant.
 rw.read do |_r|
-  assert_throws $StateError do rw.read do |r| r
-  assert_throws $StateError do rw.write do |w| w
+  assert_throws $DeadlockError do rw.read do |r| r
+  assert_throws $DeadlockError do rw.write do |w| w
 rw.write do |_w|
-  assert_throws $StateError do rw.read do |r| r
+  assert_throws $DeadlockError do rw.read do |r| r
   fork
-    do assert_throws $StateError do rw.write do |w| w
+    do assert_throws $DeadlockError do rw.write do |w| w
 
 # New readers queue behind a waiting writer.
 let order = []

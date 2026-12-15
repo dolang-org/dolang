@@ -262,7 +262,7 @@ pub class PipeReceiver[T]: std.Iter[T]
   # by Do arrive as their bytes, with no boundaries between them.
   #
   # While the stream is open, iterating the receiver raises
-  # [`ConcurrencyError`](std.ConcurrencyError). Closing the stream returns the
+  # [`ConflictError`](std.ConflictError). Closing the stream returns the
   # receiver to values and discards whatever the stream read ahead. Of a value
   # sent by Do, any part the stream left unread is discarded too, so the next
   # value read is a whole one.
@@ -272,7 +272,7 @@ pub class PipeReceiver[T]: std.Iter[T]
   #
   # ## Errors
   #
-  # [`ConcurrencyError`](std.ConcurrencyError) if a program or another stream
+  # [`ConflictError`](std.ConflictError) if a program or another stream
   # holds the receiver.
   #
   # ## Example
@@ -312,12 +312,12 @@ pub class PipeSender[T]: std.Sink[T]
   # written as it reads a program's output, in lines, not as separate values.
   #
   # While the stream is open, sending values raises
-  # [`ConcurrencyError`](std.ConcurrencyError). Closing the stream returns the
+  # [`ConflictError`](std.ConflictError). Closing the stream returns the
   # sender to values.
   #
   # ## Errors
   #
-  # [`ConcurrencyError`](std.ConcurrencyError) if a program or another stream
+  # [`ConflictError`](std.ConflictError) if a program or another stream
   # holds the sender.
   pub def io
     self

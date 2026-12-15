@@ -226,7 +226,7 @@ async fn fill<'v, 's>(
     let state = &this.get().state;
     with_slots!(strand, |mut source, mut item| {
         with_pin!(strand, *state, |pin| {
-            let borrow = pin.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let borrow = pin.borrow().ok_or_else(|| Error::conflict(strand))?;
             if borrow.done {
                 return Ok(false);
             }
@@ -234,7 +234,7 @@ async fn fill<'v, 's>(
         });
         let more = source.next(strand, &mut item).await?;
         with_pin!(strand, *state, |pin| {
-            let mut borrow = pin.borrow_mut().ok_or_else(|| Error::concurrency(strand))?;
+            let mut borrow = pin.borrow_mut().ok_or_else(|| Error::conflict(strand))?;
             // SAFETY: the item moves straight out of its rooted slot
             unsafe { borrow.push(more.then(|| item.take(strand))) };
         });
@@ -271,7 +271,7 @@ impl<'v> Protocol<'v> for CursorObj<'v> {
         let Cursor { state, id } = this.get();
         loop {
             let found = with_pin!(strand, *state, |pin| {
-                let mut borrow = pin.borrow_mut().ok_or_else(|| Error::concurrency(strand))?;
+                let mut borrow = pin.borrow_mut().ok_or_else(|| Error::conflict(strand))?;
                 let pos = borrow.pos(*id);
                 if pos < borrow.end() {
                     strand.store(&mut out, &borrow.items[pos - borrow.base]);
@@ -301,7 +301,7 @@ impl<'v> Protocol<'v> for CursorObj<'v> {
             unpack.required() + unpack.optional() + usize::from(unpack.pos_rest() == Rest::None);
         loop {
             let enough = with_pin!(strand, *state, |pin| {
-                let borrow = pin.borrow().ok_or_else(|| Error::concurrency(strand))?;
+                let borrow = pin.borrow().ok_or_else(|| Error::conflict(strand))?;
                 borrow.done || borrow.end() - borrow.pos(*id) >= need
             });
             if enough || !fill(&this, strand).await? {
@@ -310,7 +310,7 @@ impl<'v> Protocol<'v> for CursorObj<'v> {
         }
         let handle = strand.builtin_types().buffered_iter;
         with_pin!(strand, *state, |pin| {
-            let mut borrow = pin.borrow_mut().ok_or_else(|| Error::concurrency(strand))?;
+            let mut borrow = pin.borrow_mut().ok_or_else(|| Error::conflict(strand))?;
             let pos = borrow.pos(*id);
             let available = borrow.end() - pos;
             let start = pos - borrow.base;

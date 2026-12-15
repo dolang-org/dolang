@@ -88,7 +88,7 @@ impl ConnectionAnnex<'_> {
     {
         // Check strand-level lock
         if self.in_use.get() {
-            return Err(Error::concurrency_msg(strand, "connection already in use"));
+            return Err(Error::conflict_msg(strand, "connection already in use"));
         }
 
         let raw = self.raw.get();
@@ -300,7 +300,7 @@ impl<'v> Object<'v> for Connection {
                     loop {
                         // Check if transaction already active
                         if annex.in_transaction.get() {
-                            return Err(Error::concurrency_msg(
+                            return Err(Error::conflict_msg(
                                 strand,
                                 "transaction already active on this connection",
                             ));
@@ -493,7 +493,7 @@ impl<'v> Object<'v> for Transaction {
                         .unwrap(),
                     |conn| {
                         if conn.annex().epoch.get() != annex.epoch {
-                            return Err(Error::concurrency_msg(strand, "stale transaction"));
+                            return Err(Error::state_error(strand, "stale transaction"));
                         }
 
                         unpack!(strand, args =>);
@@ -518,7 +518,7 @@ impl<'v> Object<'v> for Transaction {
                         .unwrap(),
                     |conn| {
                         if conn.annex().epoch.get() != annex.epoch {
-                            return Err(Error::concurrency_msg(strand, "stale transaction"));
+                            return Err(Error::state_error(strand, "stale transaction"));
                         }
 
                         unpack!(strand, args =>);

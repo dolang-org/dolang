@@ -112,8 +112,8 @@ for key value = options
 ```
 
 A rest may be a view into the original container, so it may see later changes
-to the container or raise `ConcurrencyError` if subsequent modification
-invalidates it.
+to the container or raise `StateError` if subsequent modification invalidates
+it.
 
 ## Iterators
 
