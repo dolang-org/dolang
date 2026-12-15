@@ -482,6 +482,7 @@ def archive_round_trips()
     - (:TAR:, "archive.tar")
     - (:TAR_GZIP:, "archive.tar.gz")
     - (:TAR_ZSTD:, "archive.tar.zst")
+    - (:TAR_XZ:, "archive.tar.xz")
     - (:ZIP:, "archive.zip")
   for format name = formats
     transfer.pack $source $name format: $format prefix: root
@@ -495,6 +496,18 @@ def archive_round_trips()
       assert_eq $(destination / "nested/link").metadata(resolve: :LINK:).type :SYMLINK:
       assert_eq [...(destination / "nested/link").read_link().components] ["..", "hello.txt"]
       assert_eq $(destination / "nested/link").read_str() hello
+
+#[test]
+#[vfs]
+def xz_archive_format_is_inferred_from_name()
+  let source = Path "source"
+  source.create_dir()
+  (source / "hello.txt").write hello
+
+  transfer.pack $source archive.txz
+  tar.read archive.txz do |archive| assert_eq $archive.compression :XZ:
+  transfer.unpack archive.txz out
+  assert_eq $(Path("out") / "hello.txt").read_str() hello
 
 #[test]
 #[vfs]

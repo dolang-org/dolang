@@ -32,6 +32,8 @@ pub @let ArchiveFormat = $
   | :TAR_GZIP:
   # Zstandard-compressed TAR
   | :TAR_ZSTD:
+  # XZ-compressed TAR
+  | :TAR_XZ:
   # ZIP
   | :ZIP:
 
@@ -572,17 +574,17 @@ do -> nil
   put_url $from (require_http to) $headers
 
 let ARCHIVE_FORMATS @ Set[ArchiveFormat] = Set $
-  :TAR: :TAR_GZIP: :TAR_ZSTD: :ZIP:
+  :TAR: :TAR_GZIP: :TAR_ZSTD: :TAR_XZ: :ZIP:
 
 let INPUT_FORMATS @ Set[UnpackFormat] = Set $
-  :TAR: :TAR_GZIP: :TAR_ZSTD: :ZIP: :GZIP: :ZSTD: :XZ:
+  :TAR: :TAR_GZIP: :TAR_ZSTD: :TAR_XZ: :ZIP: :GZIP: :ZSTD: :XZ:
 
 def parse_input_format format @ (UnpackFormat | nil) -> (UnpackFormat | nil)
   if (format == nil)
     return nil
   if !(INPUT_FORMATS.contains format)
     throw std.ValueError >-
-      format: expected :TAR:, :TAR_GZIP:, :TAR_ZSTD:, :ZIP:,
+      format: expected :TAR:, :TAR_GZIP:, :TAR_ZSTD:, :TAR_XZ:, :ZIP:,
       :GZIP:, :ZSTD:, or :XZ:
   format
 
@@ -590,7 +592,7 @@ def parse_archive_format format @ (ArchiveFormat | nil) -> (ArchiveFormat | nil)
   if (format == nil)
     return nil
   if !(ARCHIVE_FORMATS.contains format)
-    throw std.ValueError "format: expected :TAR:, :TAR_GZIP:, :TAR_ZSTD:, or :ZIP:"
+    throw std.ValueError "format: expected :TAR:, :TAR_GZIP:, :TAR_ZSTD:, :TAR_XZ:, or :ZIP:"
   format
 
 def archive_format_from_name name @ (Str | nil) -> (ArchiveFormat | nil)
@@ -603,6 +605,8 @@ def archive_format_from_name name @ (Str | nil) -> (ArchiveFormat | nil)
     :TAR_GZIP:
   else if (lower.ends_with ".tar.zst" || lower.ends_with ".tzst")
     :TAR_ZSTD:
+  else if (lower.ends_with ".tar.xz" || lower.ends_with ".txz")
+    :TAR_XZ:
   else if lower.ends_with ".tar"
     :TAR:
 
@@ -641,11 +645,13 @@ def output_format destination@(Url | Path) format@(ArchiveFormat | nil) -> Archi
     throw std.ValueError "can't infer archive format from destination"
   selected
 
-def compression_for format @ ArchiveFormat -> (:NONE: | :GZIP: | :ZSTD:)
+def compression_for format @ ArchiveFormat -> (:NONE: | :GZIP: | :ZSTD: | :XZ:)
   if (format == :TAR_GZIP:)
     :GZIP:
   else if (format == :TAR_ZSTD:)
     :ZSTD:
+  else if (format == :TAR_XZ:)
+    :XZ:
   else
     :NONE:
 
@@ -1249,7 +1255,8 @@ pub def unpack
   #
   # Inferred from the source name when omitted. A compressed TAR archive is
   # distinguished from a raw stream by filename: `.tar.gz` selects
-  # `:TAR_GZIP:` while `.gz` selects `:GZIP:`.
+  # `:TAR_GZIP:` while `.gz` selects `:GZIP:`, and `.tar.xz` selects
+  # `:TAR_XZ:` while `.xz` selects `:XZ:`.
   :format @ UnpackFormat = nil
   # Leading path components to
   # strip from each entry.
