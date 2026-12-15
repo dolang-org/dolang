@@ -1,0 +1,365 @@
+# Downloads, uploads, packs and extracts artifacts with the `transfer` module.
+#
+# Each subcommand wraps one `transfer` function. It takes one flag per key of
+# that function and leaves out a key that isn't given, so the function's own
+# default applies. Downloads are cached under the `transfer` application's
+# cache directory.
+
+import args fs progress shell term transfer
+  time:
+    - DateTime
+  url:
+    - Url
+
+let APP = "transfer"
+
+let error_style = term.Style fg: :BRIGHT_RED: bold: true
+
+let ARCHIVE_FORMATS = ["tar", "tar-gzip", "tar-zstd", "tar-xz", "zip"]
+let UNPACK_FORMATS = [...ARCHIVE_FORMATS, "gzip", "zstd", "xz"]
+
+# --- Argument parsing -------------------------------------------------------
+
+# Only called on one of `values:`.
+def parse_format value @ Str -> transfer.UnpackFormat
+  (sym(value.upper().replace("-", "_")) !@ transfer.UnpackFormat)
+
+def parse_header value @ Str -> (Str, Str)
+  let name header_value = value.split ":" limit: 1
+  else throw args.Error "expected a header as `Name: Value`: $value"
+  let trimmed = name.trim()
+  if (trimmed == "")
+    throw args.Error "expected a header as `Name: Value`: $value"
+  (trimmed, header_value.trim())
+
+def parse_count value @ Str -> Int
+  let count = try
+    int $value
+  catch std.RuntimeError: _
+    throw args.Error "expected an integer: $value"
+  if (count < 0)
+    throw args.Error "expected a non-negative integer: $value"
+  count
+
+def parse_jobs value @ Str -> Int
+  let jobs = parse_count $value
+  if (jobs < 1)
+    throw args.Error "--jobs must be at least 1"
+  jobs
+
+def parse_mode value @ Str -> Int
+  let digits = if value.starts_with "0o"
+    value[2..]
+  else
+    value
+  let mode = try
+    int $digits base: 8
+  catch std.RuntimeError: _
+    throw args.Error "expected an octal mode: $value"
+  if (mode < 0 || mode > 0o7777)
+    throw args.Error "expected an octal mode up to 7777: $value"
+  mode
+
+def parse_strip value @ Str -> (Int | :ROOT:)
+  if (value == "root")
+    :ROOT:
+  else
+    parse_count $value
+
+def parse_mtime value @ Str -> DateTime
+  let seconds = try
+    int $value
+  catch std.RuntimeError: _
+    nil
+  if (seconds != nil)
+    return DateTime.from_unix $seconds
+  try
+    DateTime.parse_rfc $value
+  catch std.RuntimeError: _
+    throw args.Error "expected Unix seconds or an RFC 3339 time: $value"
+
+# --- Running ----------------------------------------------------------------
+
+# Reports an error as a short message rather than a backtrace.
+def report error
+  print (error_style "error") ": "
+  echo $ str $error
+
+# Runs `body` with progress shown and exits with the status it answers, `0`
+# when it answers `nil`, or `1` when it raises.
+def run body
+  let rc = progress.with do
+    try
+      (body() || 0)
+    catch std.RuntimeError: e
+      report $e
+      1
+  exit $rc
+
+def headers_of pairs
+  $
+    for name value = pairs
+      $name: $value
+
+def is_url source @ Str -> Bool
+  (source.starts_with "http://" || source.starts_with "https://")
+
+# Where `get --output` writes: into OUTPUT under the source's name when OUTPUT
+# is a directory, and to OUTPUT itself otherwise.
+def output_target source@Str output@fs.Path -> fs.Path
+  if !(output.exists() && output.metadata().type == :DIR:)
+    return output
+  let name = if is_url(source)
+    Url(source).name
+  else
+    fs.Path(source).name
+  if (name == nil || name == "")
+    throw std.ValueError "can't infer a file name from $source; give a file path"
+  (output / name)
+
+# Copies `path` to `target` through a staged sibling, so an existing file is
+# replaced whole or not at all.
+def publish path@fs.Path target@fs.Path
+  let tmp = target.add_ext tmp
+  try
+    fs.copy $path $tmp
+    tmp.rename $target
+  finally
+    tmp.remove ignore: true
+
+# Where each of `sources` is copied to, or `nil` for each when there is no
+# `output`. Several sources need a directory to share, and must not land on
+# the same name in it.
+def output_targets sources@Array[Str] output@(fs.Path | nil) -> Array[fs.Path | nil]
+  if (output == nil)
+    return [for _ = sources => nil]
+  let is_dir = (output.exists() && output.metadata().type == :DIR:)
+  if (sources.len > 1 && !is_dir)
+    throw std.ValueError "output must be an existing directory for several sources: $output"
+  let targets @ Array[fs.Path | nil] = [...sources.map(do |source| output_target source output)]
+  let seen = Set()
+  for target = targets
+    let key = (str target)
+    if seen.contains(key)
+      throw std.ValueError "two sources would be copied to $target"
+    seen.add $key
+  targets
+
+# Gets each source on its own, so that one failure doesn't abandon the rest,
+# and prints the paths of those that succeeded in the order they were given.
+def get_artifact opts
+  let sources = opts.sources
+  if (sources.len == 0)
+    throw args.Error "expected at least one SOURCE"
+  if (opts.digest != nil && sources.len > 1)
+    throw args.Error "--digest takes a single SOURCE"
+  run do
+    let targets = output_targets $sources $opts.output
+    let results = [for _ = sources => nil]
+    strand.pool $opts.jobs $sources.enumerate() do |item|
+      let index source = item
+      try
+        let path = transfer.get $source app: $APP
+          if (opts.digest != nil)
+            digest: $opts.digest
+        let target = targets[index]
+        if (target != nil)
+          publish $path $target
+        results[index] = (target || path)
+      catch std.RuntimeError: e
+        report $e
+    for result = results
+      if (result != nil)
+        shell.stdout.write "$result\n"
+    (results.any(do |r| r == nil) && 1 || nil)
+
+def put_artifact opts
+  run do
+    transfer.put $opts.source $opts.destination
+      if (opts.header.len > 0)
+        headers: $ headers_of $opts.header
+
+def pack_artifact opts
+  run do
+    transfer.pack $opts.source $opts.destination
+      if (opts.format != nil)
+        format: $opts.format
+      if (opts.prefix != nil)
+        prefix: $opts.prefix
+      if (opts.header.len > 0)
+        headers: $ headers_of $opts.header
+      if (opts.mode != nil)
+        mode: $opts.mode
+      if (opts.dir_mode != nil)
+        dir_mode: $opts.dir_mode
+      if (opts.link_mode != nil)
+        link_mode: $opts.link_mode
+      if (opts.uid != nil)
+        uid: $opts.uid
+      if (opts.gid != nil)
+        gid: $opts.gid
+      if (opts.owner_name != nil)
+        owner_name: $opts.owner_name
+      if (opts.group_name != nil)
+        group_name: $opts.group_name
+      if (opts.mtime != nil)
+        mtime: $opts.mtime
+
+def unpack_artifact opts
+  run do
+    transfer.unpack $opts.source $opts.destination app: $APP
+      if (opts.format != nil)
+        format: $opts.format
+      if (opts.strip != nil)
+        strip: $opts.strip
+      if (opts.digest != nil)
+        digest: $opts.digest
+
+args.with
+  help: Download, upload, pack and extract artifacts.
+  - cmd: get
+    help: Download URLs into the cache, or check local files, and print their
+      paths (transfer.get).
+    jobs:
+      kind: :OPT:
+      short: j
+      parse: $parse_jobs
+      default: 4
+      meta: N
+      help: Maximum concurrent downloads
+    digest:
+      kind: :OPT:
+      default: nil
+      meta: ALG:HEX
+      help: Expected digest, such as sha256:HEX, for a single SOURCE
+    output:
+      kind: :OPT:
+      short: o
+      parse: $fs.Path
+      default: nil
+      meta: PATH
+      help: Copy each result to PATH, or into PATH under the source's name when
+        it is a directory, and print that path instead
+    sources:
+      kind: :ARG:
+      collect: true
+      help: Local paths or HTTP(S) URLs
+    $get_artifact
+  - cmd: put
+    help: Upload a local file with an HTTP PUT request (transfer.put).
+    header:
+      kind: :OPT:
+      short: H
+      parse: $parse_header
+      collect: true
+      meta: "'NAME: VALUE'"
+      help: Request header; repeat for more
+    source:
+      kind: :ARG:
+      help: Local file
+    destination:
+      kind: :ARG:
+      help: HTTP(S) URL
+    $put_artifact
+  - cmd: pack
+    help: Pack a file or directory into an archive (transfer.pack).
+    format:
+      kind: :OPT:
+      parse: $parse_format
+      default: nil
+      values: $ARCHIVE_FORMATS
+      meta: FMT
+      help: Archive format, inferred from DESTINATION's name by default
+    prefix:
+      kind: :OPT:
+      default: nil
+      meta: PATH
+      help: Relative path to put in front of every entry
+    header:
+      kind: :OPT:
+      short: H
+      parse: $parse_header
+      collect: true
+      meta: "'NAME: VALUE'"
+      help: Request header for a URL destination; repeat for more
+    mode:
+      kind: :OPT:
+      parse: $parse_mode
+      default: nil
+      meta: OCTAL
+      help: Permissions for files
+    dir_mode:
+      kind: :OPT:
+      parse: $parse_mode
+      default: nil
+      meta: OCTAL
+      help: Permissions for directories
+    link_mode:
+      kind: :OPT:
+      parse: $parse_mode
+      default: nil
+      meta: OCTAL
+      help: Permissions for symlinks
+    uid:
+      kind: :OPT:
+      parse: $parse_count
+      default: nil
+      meta: ID
+      help: Owner ID
+    gid:
+      kind: :OPT:
+      parse: $parse_count
+      default: nil
+      meta: ID
+      help: Group ID
+    owner_name:
+      kind: :OPT:
+      default: nil
+      meta: NAME
+      help: Owner name
+    group_name:
+      kind: :OPT:
+      default: nil
+      meta: NAME
+      help: Group name
+    mtime:
+      kind: :OPT:
+      parse: $parse_mtime
+      default: nil
+      meta: TIME
+      help: Modification time, as Unix seconds or RFC 3339
+    source:
+      kind: :ARG:
+      help: Local file or directory
+    destination:
+      kind: :ARG:
+      help: Local path or HTTP(S) URL
+    $pack_artifact
+  - cmd: unpack
+    help: Extract an archive or decompress a file into a new path
+      (transfer.unpack).
+    format:
+      kind: :OPT:
+      parse: $parse_format
+      default: nil
+      values: $UNPACK_FORMATS
+      meta: FMT
+      help: Input format, inferred from SOURCE by default
+    strip:
+      kind: :OPT:
+      parse: $parse_strip
+      default: nil
+      meta: N
+      help: Leading path components to strip, or root for one shared root
+    digest:
+      kind: :OPT:
+      default: nil
+      meta: ALG:HEX
+      help: Expected digest of SOURCE, such as sha256:HEX
+    source:
+      kind: :ARG:
+      help: Local path or HTTP(S) URL
+    destination:
+      kind: :ARG:
+      help: Path to create
+    $unpack_artifact
