@@ -822,7 +822,7 @@ pub(crate) struct StrandCell {
 }
 
 impl StrandCell {
-    fn new(vm: &Vm<'_>) -> Rc<Self> {
+    pub(crate) fn new(vm: &Vm<'_>) -> Rc<Self> {
         let id = vm.next_strand_id.get();
         vm.next_strand_id.set(id + 1);
         Rc::new(Self {
@@ -1951,11 +1951,28 @@ impl<'v, 's> Strand<'v, 's> {
     ) -> Result<'v, 's, R> {
         let interrupt = interrupt
             .unwrap_or_else(|| self.inner.interrupt.borrow().nested(InterruptMask::empty()));
+        self.spawn_scoped_late(|| (interrupt, None), f).await
+    }
+
+    /// [`Self::spawn_scoped`] for a strand whose interrupt token and handle cell
+    /// are settled only when it first runs: `start` is called on first poll, as the
+    /// strand is linked. A cell it returns is attached to the new strand, so a
+    /// handle made before the strand existed observes it.
+    pub(crate) async fn spawn_scoped_late<R>(
+        &self,
+        start: impl FnOnce() -> (InterruptToken<'v>, Option<Rc<StrandCell>>),
+        f: impl for<'ss> AsyncFnOnce(&mut Strand<'v, 'ss>) -> Result<'v, 'ss, R>,
+    ) -> Result<'v, 's, R> {
+        let (interrupt, cell) = start();
         // Safety: linked into the leader's group below, before anything can collect
         let strand = unsafe { StrandInner::derived(self, Some(interrupt), InheritKind::Scoped) };
         // Safety: strand is at a stable address (async fn generator state is heap-allocated)
         // and the leader's StrandGroup outlives this scoped strand.
         unsafe { strand.init_group_member(self.inner) };
+        if let Some(cell) = cell {
+            cell.attach(&strand);
+            strand.cell.set(cell).ok().expect("strand cell already set");
+        }
         let native = frame::Native {
             module: Cow::Borrowed("strand"),
             receiver: Cow::Borrowed("<scoped>"),

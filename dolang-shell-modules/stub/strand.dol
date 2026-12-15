@@ -321,6 +321,70 @@ pub class Resource
   do -> R
     ...
 
+# Adds strands to a [`scope`](strand.scope) and yields their tasks as they
+# complete.
+#
+# Every strand the handle starts is a scoped child of the strand that called
+# `scope`, whichever strand asked for it, and inherits that strand's input,
+# output and reservations.
+#
+# Iterating the handle yields each [`Task`](strand.Task) started by
+# [`spawn`](strand.Scope.spawn) once, in completion order. `next` waits while
+# such a task is still running and none has completed, and the iteration ends
+# when none is running:
+#
+# ```
+# strand.scope do |s @ strand.Scope[Str]|
+#   for url = urls
+#     s.spawn do fetch $url
+#   for task = s
+#     echo $task.join()
+# ```
+pub class Scope[R]: std.Iter[Task[R]]
+  # Starts a strand and returns its task.
+  #
+  # An error the function raises is kept in the task, and
+  # [`join`](strand.Task.join) re-raises it. The scope re-raises it on exit if
+  # the task was never joined and never yielded by the handle.
+  #
+  # ## Errors
+  #
+  # `std.StateError` if the scope has exited.
+  pub def spawn[T @ R]
+    self
+    # Function to run.
+    func @ (() -> T)
+  do -> Task[T]
+    ...
+
+  # Starts a strand that has no task.
+  #
+  # An error the function raises cancels the strand running the scope's block,
+  # and the scope raises it, as [`fork`](strand.fork) does. The handle never
+  # yields the strand.
+  #
+  # ## Errors
+  #
+  # `std.StateError` if the scope has exited.
+  pub def fork
+    self
+    # Function to run.
+    func @ (() -> nil)
+  do
+    ...
+
+  # Waits until every other strand the handle started has completed.
+  #
+  # Completed tasks stay available to the handle's iteration.
+  pub def wait self
+    ...
+
+  # Cancels every strand the handle has started that is still running.
+  #
+  # Strands started afterward aren't canceled.
+  pub def cancel self
+    ...
+
 # Guards a value so that either any number of strands read it or one strand
 # writes it.
 #
@@ -483,7 +547,8 @@ pub class Strand
   pub def info self -> StrandInfo
     ...
 
-# Handles a background strand created by [`spawn`](strand.spawn).
+# Handles a background strand created by [`spawn`](strand.spawn), or a strand
+# started by [`Scope.spawn`](strand.Scope.spawn).
 pub class Task[R]: Strand
   # Whether the strand has completed and its result is available.
   #[getter]
@@ -946,6 +1011,29 @@ do -> R
 @def with_io[R] block @ (() -> R) -> R
 
 pub def with_io ...args
+  ...
+
+# Runs a block that starts strands and waits for them as they complete.
+#
+# The block runs in a scoped strand of its own and receives a
+# [`Scope`](strand.Scope). `scope` returns the block's result once every strand
+# the handle started has completed, so none outlives the call:
+#
+# ```
+# let first = strand.scope do |s @ strand.Scope[Response]|
+#   for url = mirrors
+#     s.spawn do fetch $url
+#   let task = s.next()
+#   s.cancel()
+#   task.join()
+# ```
+#
+# If the block raises, the other strands are canceled, and `scope` raises the
+# error after they complete.
+pub def scope[C, R]
+  # Block to run with the handle.
+  block @ (Scope[R] -> C)
+do -> C
   ...
 
 # Runs a function in a background strand.

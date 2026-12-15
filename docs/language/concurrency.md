@@ -22,8 +22,9 @@ Key features of strands:
 Do distinguishes between two kinds of strands:
 
 **Scoped strands** (used by
-[`strand.fork`](strand.fork) and
-[`strand.pipeline`](strand.pipeline))
+[`strand.fork`](strand.fork),
+[`strand.pipeline`](strand.pipeline) and
+[`strand.scope`](strand.scope))
 are always joined before the function that creates them returns. You don't need
 to manage them manually, and cancellation propagates automatically from parent
 to child strands.
@@ -114,6 +115,39 @@ worker form for a known input when block results are not needed:
 strand.pool 8 $jobs do |job|
   run_job $job
 ```
+
+### `scope`
+
+`fork`, `map` and `pool` start a fixed set of strands and wait for all of them.
+[`strand.scope`](strand.scope) runs a block with a
+[`Scope`](strand.Scope) handle that starts scoped strands as it goes and yields
+their tasks as they complete:
+
+```
+strand.scope do |s|
+  for url = urls
+    s.spawn do fetch $url
+  for task = s
+    echo $task.join()
+```
+
+[`spawn`](strand.Scope.spawn) returns a [`Task`](strand.Task), as
+`strand.spawn` does. Iterating the handle waits for the next task to complete,
+and ends when none is running. The scope waits for every strand it started
+before it returns the block's result, so a race cancels the losers itself:
+
+```
+let first = strand.scope do |s|
+  for url = mirrors
+    s.spawn do fetch $url
+  let task = s.next()
+  s.cancel()
+  task.join()
+```
+
+[`fork`](strand.Scope.fork) starts a strand that has no task, for work whose
+result nobody collects. [`wait`](strand.Scope.wait) waits for every strand the
+handle started.
 
 ### Shared input and output
 
@@ -315,6 +349,12 @@ When a strand exits with an error:
   After all strands complete, one of their errors is re-raised, in preference
   to the errors the cancellation itself causes: `CanceledError`, and in
   pipelines `IterStop` and `SinkStop` from closed stages.
+- In a `scope`, an error in the block cancels the strands it started, and the
+  scope re-raises it. An error in a strand started with
+  [`Scope.spawn`](strand.Scope.spawn) stays in its task; the scope re-raises it
+  on exit if the task was never joined and never yielded by the handle. An
+  error in a strand started with [`Scope.fork`](strand.Scope.fork) cancels the
+  block, and the scope re-raises it.
 
 ## Cancellation
 

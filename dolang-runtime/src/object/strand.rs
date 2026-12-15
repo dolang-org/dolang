@@ -50,6 +50,9 @@ pub(crate) struct Handle<'v> {
     pub(crate) interrupt: InterruptToken<'v>,
     pub(crate) result: Option<Completion<'v>>,
     pub(crate) wakers: Vec<Waker>,
+    /// Whether an error result was delivered by `join`, or needs no delivery. A
+    /// `strand.scope` re-raises the error of a task that exits unclaimed.
+    pub(crate) claimed: bool,
 }
 
 impl<'v> Handle<'v> {
@@ -60,7 +63,16 @@ impl<'v> Handle<'v> {
             interrupt,
             result: None,
             wakers: Vec::new(),
+            claimed: false,
         }
+    }
+
+    /// A handle for a scoped strand. The strand's group scans its stack, so the
+    /// handle doesn't, and dropping the handle doesn't cancel the strand.
+    pub(crate) fn scoped(cell: Rc<StrandCell>, interrupt: InterruptToken<'v>) -> Self {
+        let mut handle = Self::new(cell, interrupt);
+        handle.traced = false;
+        handle
     }
 
     /// Store the value of a background strand that succeeded and wake any joiner.
@@ -152,7 +164,10 @@ async fn join_handle<'v, 's>(
     })
     .await?;
     with_pin!(strand, handle, |handle| {
-        let borrow = handle.borrow().ok_or_else(|| Error::concurrency(strand))?;
+        let mut borrow = handle
+            .borrow_mut()
+            .ok_or_else(|| Error::concurrency(strand))?;
+        borrow.claimed = true;
         match borrow.result.as_ref().unwrap() {
             Completion::Ok(v) => {
                 strand.store(out, v);

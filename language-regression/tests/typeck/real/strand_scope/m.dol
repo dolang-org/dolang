@@ -1,0 +1,21 @@
+@check strict
+
+import strand
+
+# The block's parameter names the result type of the tasks the handle yields;
+# a task keeps the type of its own function, and the scope that of its block.
+pub def raced() -> Int
+  strand.scope do |s @ strand.Scope[Int | Str]|
+    let n = s.spawn do 1
+    #   ^: flow strand.Task[1]
+    let t = s.spawn do "two"
+    #   ^: flow strand.Task["two"]
+    s.fork do nil
+    let first = s.next()
+    #   ^~~~~: flow strand.Task[std.Int | std.Str]
+    for task = s
+    #   ^~~~: flow strand.Task[std.Int | std.Str]
+      task.wait()
+    s.wait()
+    s.cancel()
+    (first.done && t.done && n.join() || 0)
