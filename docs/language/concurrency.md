@@ -212,6 +212,8 @@ echo $consumer.join()
 
 A block that raises or is canceled releases its lock and leaves the value as it
 was at that point. Use `try`/`finally` inside the block to restore an invariant.
+A strand aborted while holding a lock may not have restored it, so it poisons
+the lock: every later attempt to take it raises `StateError`.
 
 ## Pipelines
 
@@ -322,6 +324,14 @@ explicitly), current and subsequent suspending operations fail with a
 suspends is canceled too. This effect is masked during `finally` blocks in
 [`try`/`catch`/`finally`](./error-handling.md) statements to permit
 possibly-suspending calls (e.g. to clean up temporary files).
+
+A strand that doesn't respond to cancellation, such as one whose `finally`
+block never ends, can be aborted by the host: `dolang` aborts every strand on a
+second interrupt (Ctrl-C), or on the first once the script has called
+[`exit`](shell.exit) or its main strand has finished. An aborted strand raises
+[`AbortError`](std.AbortError), which can't be caught, at its next suspension
+or periodic yield, and `finally` blocks don't mask it. They still run as the
+strand unwinds, but only until they next suspend or yield.
 
 ## Inspecting Strands
 

@@ -348,9 +348,14 @@ do -> Never
 
 # Exits the shell.
 #
+# The exit unwinds the interpreter, and `catch` cannot stop it. Once a script
+# has called `exit` or [`exec`](shell.exec), the first call decides how it ends,
+# so a later one from a `finally` block that runs while it unwinds changes
+# nothing.
+#
 # ## Returns
 #
-# Never returns. The exit unwinds the interpreter, and `catch` cannot stop it.
+# Never returns.
 pub def exit
   # Exit status. Defaults to `0`.
   code @ Int = ...

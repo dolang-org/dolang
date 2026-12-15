@@ -891,7 +891,16 @@ async fn run<'v, 's>(
     };
 
     if res.is_err() {
-        let _ = with_interrupt_mask!(strand, InterruptMask::all(), proc.terminate().await);
+        // Only an abort cuts the grace period short, and then the child is
+        // killed rather than left running
+        let terminated = with_interrupt_mask!(strand, InterruptMask::DO, {
+            strand
+                .interrupt_guard(async |_strand| Ok(proc.terminate().await))
+                .await
+        });
+        if terminated.is_err() {
+            let _ = with_interrupt_mask!(strand, InterruptMask::all(), proc.kill().await);
+        }
     }
 
     res

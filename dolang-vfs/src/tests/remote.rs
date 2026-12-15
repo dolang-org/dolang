@@ -802,7 +802,7 @@ async fn cross_domain_stdin_relay_is_aborted_on_terminate() {
 
     let mut command = command_with_args(&remote_vfs, long_running_command());
     command.stdin(recv).unwrap();
-    let child = command.spawn().await.unwrap();
+    let mut child = command.spawn().await.unwrap();
 
     let status = tokio::time::timeout(std::time::Duration::from_secs(10), child.terminate())
         .await
@@ -871,7 +871,7 @@ async fn dropping_any_child_aborts_cross_domain_relay() {
 #[tokio::test]
 async fn remote_process_can_be_terminated() {
     let (client, server_task) = connected_pair().await;
-    let child = command_with_args(&client, long_running_command())
+    let mut child = command_with_args(&client, long_running_command())
         .spawn()
         .await
         .unwrap();
@@ -880,6 +880,52 @@ async fn remote_process_can_be_terminated() {
         .unwrap()
         .unwrap();
     assert!(!status.unwrap().success());
+
+    stop_pair(client, server_task).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn server_kills_a_child_whose_terminate_was_cut_short() {
+    let (client, server_task) = connected_pair().await;
+    let dir = tempdir().unwrap();
+    let pid_path = dir.path().join("stubborn.pid");
+    let script = format!(
+        "trap '' TERM; echo $$ > '{}'; while :; do sleep 0.1; done",
+        pid_path.display()
+    );
+    let mut command = client.command(typed_str("sh"));
+    command
+        .arg("-c")
+        .arg(&script)
+        .termination_policy(crate::process::TerminationPolicy::new(
+            crate::process::Signal::Term,
+            std::time::Duration::from_secs(600),
+            true,
+        ));
+    let mut child = command.spawn().await.unwrap();
+    let pid = loop {
+        if let Ok(pid) = tokio::fs::read_to_string(&pid_path).await
+            && let Ok(pid) = pid.trim().parse::<libc::pid_t>()
+        {
+            break pid;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    };
+
+    let cut_short =
+        tokio::time::timeout(std::time::Duration::from_millis(100), child.terminate()).await;
+    assert!(cut_short.is_err());
+    // The server killed it when the request was cancelled, so its status
+    // goes unreported
+    assert_eq!(child.kill().await.unwrap(), None);
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
 
     stop_pair(client, server_task).await;
 }

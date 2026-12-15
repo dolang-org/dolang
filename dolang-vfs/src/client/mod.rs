@@ -1811,6 +1811,9 @@ pub struct Command<'a> {
 pub struct Child {
     client: Client,
     state: ClientChildState,
+    /// Set while a terminate request is outstanding. The server takes the
+    /// child for it, and kills it if the request is cancelled.
+    terminating: bool,
     relays: ClientRelays,
     files: ChildFiles,
 }
@@ -2515,7 +2518,7 @@ impl Child {
         }
     }
 
-    pub(crate) async fn terminate(mut self) -> Result<Option<ProcessStatus>> {
+    pub(crate) async fn terminate(&mut self) -> Result<Option<ProcessStatus>> {
         self.relays.abort_stdin();
         if let Some(result) = self.result() {
             return result.map(Some);
@@ -2523,24 +2526,51 @@ impl Child {
         let ClientChildState::Live(child) = &self.state else {
             unreachable!();
         };
+        let request = RequestKind::ChildTerminate {
+            child: child.cite(),
+        };
+        self.terminating = true;
+        let response = self.client.request(request).await;
+        self.terminating = false;
+        match response? {
+            ResponseKind::ChildTerminate(exit) => Ok(self.ended(exit)),
+            response => Err(unexpected(response).into()),
+        }
+    }
+
+    pub(crate) async fn kill(&mut self) -> Result<Option<ProcessStatus>> {
+        self.relays.abort_stdin();
+        if let Some(result) = self.result() {
+            return result.map(Some);
+        }
+        if self.terminating {
+            // The server kills the child of a cancelled terminate request,
+            // and its status goes unreported
+            self.relays.finish();
+            return Ok(None);
+        }
+        let ClientChildState::Live(child) = &self.state else {
+            unreachable!();
+        };
         match self
             .client
-            .request(RequestKind::ChildTerminate {
+            .request(RequestKind::ChildKill {
                 child: child.cite(),
             })
             .await?
         {
-            ResponseKind::ChildTerminate(exit) => {
-                self.relays.finish();
-                let Some(exit) = exit else {
-                    return Ok(None);
-                };
-                self.files.sync(&exit);
-                self.state = ClientChildState::Exited(exit.status);
-                Ok(Some(exit.status))
-            }
+            ResponseKind::ChildKill(exit) => Ok(self.ended(exit)),
             response => Err(unexpected(response).into()),
         }
+    }
+
+    /// Records the exit a terminate or kill request reported, if any.
+    fn ended(&mut self, exit: Option<ChildExit>) -> Option<ProcessStatus> {
+        self.relays.finish();
+        let exit = exit?;
+        self.files.sync(&exit);
+        self.store_result(exit.status);
+        Some(exit.status)
     }
 }
 
@@ -2737,6 +2767,7 @@ impl<'a> Command<'a> {
             ResponseKind::Spawn(child) => Ok(Child {
                 client: client.clone(),
                 state: ClientChildState::Live(child),
+                terminating: false,
                 relays: relays.start(),
                 files,
             }),

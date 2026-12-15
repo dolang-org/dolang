@@ -12,7 +12,7 @@ use std::{
     pin::Pin,
     ptr::NonNull,
     rc::Rc,
-    task::{Poll, Waker},
+    task::{Context, Poll, Waker},
 };
 
 use dolang_util::{alias, mono::MonoVec, verified::Verified};
@@ -48,13 +48,53 @@ use crate::{
     sig::{self, UnpackKey, UnpackKeyKind},
     stdlib,
     strand::{
-        Local, LocalKey, LocalRootKey, LocalVtbl, Pinned, SlotCells, Strand, StrandGroup,
-        StrandInner, StrandRing, with_slots_dynamic,
+        InterruptId, InterruptMask, InterruptToken, Local, LocalKey, LocalRootKey, LocalVtbl,
+        Pinned, SlotCells, Strand, StrandGroup, StrandInner, StrandRing, with_slots_dynamic,
     },
     sym::{self, Sym},
     unpack,
     value::{Input, Nil, Output, Slot, Value, ValueCell},
 };
+
+/// Aborts every strand of the VM once the main strand's token is aborted, so a
+/// background strand can't outlast it.
+struct AbortWatch<'v> {
+    vm: &'v Vm<'v>,
+    main: InterruptToken<'v>,
+    registration: Cell<Option<InterruptId>>,
+}
+
+impl<'v> AbortWatch<'v> {
+    fn new(vm: &'v Vm<'v>, main: InterruptToken<'v>) -> Self {
+        Self {
+            vm,
+            main,
+            registration: Cell::new(None),
+        }
+    }
+
+    fn poll(&self, cx: &mut Context<'_>) {
+        if self.vm.aborted.get() {
+            return;
+        }
+        if let Some(id) = self.registration.take() {
+            self.main.unregister(id);
+        }
+        // Masking the other causes registers for abort alone
+        match self.main.register(cx.waker(), InterruptMask::DO) {
+            Some(id) => self.registration.set(Some(id)),
+            None => StrandInner::abort_all(self.vm),
+        }
+    }
+}
+
+impl Drop for AbortWatch<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = self.registration.take() {
+            self.main.unregister(id);
+        }
+    }
+}
 
 /// A spawned background strand future.
 pub(crate) type SpawnedFuture<'v> = Pin<Box<dyn Future<Output = ()> + 'v>>;
@@ -413,6 +453,9 @@ pub struct Vm<'v> {
     /// Running top-level strands: the main strand and background strands that
     /// have been polled at least once.
     pub(crate) strands: StrandRing,
+    /// Set once the main strand is aborted: every top-level strand, including
+    /// any linked later, is aborted too.
+    pub(crate) aborted: Cell<bool>,
     /// Next strand handle ID; IDs are never reused.
     pub(crate) next_strand_id: Cell<u64>,
     // Strings that have to be allocated for the lifetime of the VM
@@ -1264,6 +1307,7 @@ impl Builder<'static> {
             local_root_count: Cell::new(0),
             spawn_tx: Default::default(),
             strands: Default::default(),
+            aborted: Cell::new(false),
             next_strand_id: Cell::new(1),
             strings: Default::default(),
             type_singletons: Default::default(),
@@ -1656,6 +1700,7 @@ impl<'v> Builder<'v> {
         let _guard = unsafe { strand.init_group_leader(&group) };
         // Safety: `strand` stays put until it drops, which unlinks it
         unsafe { strand.link_top_level() };
+        let watch = AbortWatch::new(self.reg.inner, strand.base_interrupt().clone());
         let native = Native {
             module: "<host>".into(),
             receiver: "<enter>".into(),
@@ -1673,6 +1718,7 @@ impl<'v> Builder<'v> {
             futures::pin_mut!(main_fut);
 
             futures::future::poll_fn(|cx| {
+                watch.poll(cx);
                 // Drain spawn channel
                 while let Poll::Ready(Some(task)) = rx.poll_next_unpin(cx) {
                     background.push(task);
@@ -1695,7 +1741,17 @@ impl<'v> Builder<'v> {
         while let Ok(task) = rx.try_recv() {
             background.push(task);
         }
-        while background.next().await.is_some() {}
+        futures::future::poll_fn(|cx| {
+            watch.poll(cx);
+            while let Poll::Ready(Some(())) = background.poll_next_unpin(cx) {}
+            if background.is_empty() {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+        drop(watch);
 
         self.reg.inner.collect_full();
         res

@@ -748,7 +748,7 @@ async fn request<'v, 's>(
             .create_with_annex(st, response, global, &mut value);
         if let Some(thunk) = thunk {
             let res = call!(st, thunk, &value, out);
-            let _ = with_interrupt_mask!(st, InterruptMask::all(), {
+            let _ = with_interrupt_mask!(st, InterruptMask::DO, {
                 method!(st, value, global.syms.close, &mut tmp)
             });
             res
@@ -901,7 +901,7 @@ impl<'v> Object<'v> for Client {
                 };
                 this.create_with_annex(strand, value, ClientAnnex { global }, &mut client);
                 let res = call!(strand, func, &client, out);
-                let _ = with_interrupt_mask!(strand, InterruptMask::all(), {
+                let _ = with_interrupt_mask!(strand, InterruptMask::DO, {
                     method!(strand, client, global.syms.close, tmp)
                 });
                 res

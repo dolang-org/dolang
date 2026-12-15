@@ -17,7 +17,7 @@ use crate::{
     error::{Error, Result},
     object::native::{Instance, Mut, Object, Ref, Type, TypeBuilder},
     redirect,
-    strand::{InterruptMask, Strand},
+    strand::{InterruptMask, InterruptToken, Strand},
     unpack,
     value::{Input, Output, Singleton, Slot, Value},
     vm::AllocExt,
@@ -62,6 +62,10 @@ pub(super) struct LockInner {
     /// `wait_until` callers that released the lock until its value changes.
     sleepers: RefCell<Vec<Waiter>>,
     next_id: Cell<u64>,
+    /// Set when an aborted strand released a hold: its cleanup may have been
+    /// cut short, leaving the value inconsistent, so the lock is never granted
+    /// again.
+    poisoned: Cell<bool>,
 }
 
 impl LockInner {
@@ -71,6 +75,7 @@ impl LockInner {
             queue: RefCell::default(),
             sleepers: RefCell::default(),
             next_id: Cell::new(0),
+            poisoned: Cell::new(false),
         })
     }
 
@@ -297,14 +302,26 @@ impl Drop for Sleep {
 }
 
 /// Closes a scope and releases its holds when its block exits, however it
-/// exits.
-struct ScopeExit {
+/// exits. Releasing them because the strand was aborted poisons the lock.
+struct ScopeExit<'v> {
     inner: Rc<LockInner>,
     scope: Rc<Scope>,
+    interrupt: InterruptToken<'v>,
 }
 
-impl Drop for ScopeExit {
+impl Drop for ScopeExit<'_> {
     fn drop(&mut self) {
+        let scope = self.scope.id;
+        if self.interrupt.is_aborted()
+            && self
+                .inner
+                .holds
+                .borrow()
+                .iter()
+                .any(|hold| hold.scope == scope)
+        {
+            self.inner.poisoned.set(true);
+        }
         self.scope.closed.set(true);
         self.inner.release_scope(self.scope.id);
         // A waiter of this scope may be first in the queue
@@ -567,6 +584,15 @@ fn check_owner<'v, 's>(strand: &mut Strand<'v, 's>, inner: &LockInner) -> Result
     Ok(())
 }
 
+/// Raises if an aborted strand poisoned the lock.
+fn check_poisoned<'v, 's>(strand: &mut Strand<'v, 's>, inner: &LockInner) -> Result<'v, 's, ()> {
+    if inner.poisoned.get() {
+        Err(Error::state_error(strand, "lock is poisoned"))
+    } else {
+        Ok(())
+    }
+}
+
 /// Calls `block` with a guard of kind `G` on the lock `this`. With `wait`
 /// unset the lock is taken only if that takes no waiting, and `block` gets
 /// `nil` otherwise.
@@ -594,7 +620,9 @@ async fn enter<'v, 's, G: Grant<'v>>(
     let _exit = ScopeExit {
         inner: inner.clone(),
         scope: scope.clone(),
+        interrupt: strand.interrupt_token(),
     };
+    check_poisoned(strand, &inner)?;
     let held = if wait {
         let acquire = Acquire::new(inner.clone(), scope.clone(), hold);
         strand
@@ -603,6 +631,8 @@ async fn enter<'v, 's, G: Grant<'v>>(
     } else {
         inner.try_acquire(hold)
     };
+    // A waiter woken by the release that poisoned the lock
+    check_poisoned(strand, &inner)?;
     with_slots!(strand, |mut guard| {
         if held {
             let annex = GuardAnnex { inner, scope, hold };
@@ -680,6 +710,7 @@ impl<'v, G: Grant<'v>> Object<'v> for Guard<G> {
                                 .await?
                         };
                         slept?;
+                        check_poisoned(strand, &annex.inner)?;
                         if !retaken {
                             return guard_owner(this, strand, &mut owner);
                         }
@@ -733,7 +764,8 @@ mod tests {
 
     use futures::task::noop_waker;
 
-    use super::{Acquire, Hold, LockInner, Mode, Scope, Sleep};
+    use super::{Acquire, Hold, LockInner, Mode, Scope, ScopeExit, Sleep};
+    use crate::strand::InterruptToken;
 
     struct Count(AtomicUsize);
 
@@ -897,5 +929,57 @@ mod tests {
         assert_eq!(poll(&mut writer), Poll::Ready(true));
         inner.release(write_hold.token);
         assert!(sleep.as_mut().poll(&mut context).is_ready());
+    }
+
+    /// Runs a scope that takes the lock and exits while `interrupt` is in the
+    /// given state.
+    fn exit_holding(inner: &Rc<LockInner>, interrupt: InterruptToken<'_>) {
+        let scope = Rc::new(Scope {
+            id: inner.next_id(),
+            closed: Cell::new(false),
+        });
+        let hold = Hold {
+            token: inner.next_id(),
+            scope: scope.id,
+            owner: 0,
+            mode: Mode::Write,
+        };
+        let exit = ScopeExit {
+            inner: inner.clone(),
+            scope,
+            interrupt,
+        };
+        assert!(inner.try_acquire(hold));
+        drop(exit);
+        assert!(!inner.is_held(hold.token));
+    }
+
+    #[test]
+    fn only_an_aborted_release_poisons() {
+        let inner = LockInner::new();
+        let interrupt = InterruptToken::new();
+        interrupt.cancel();
+        exit_holding(&inner, interrupt.clone());
+        assert!(!inner.poisoned.get());
+        interrupt.abort();
+        exit_holding(&inner, interrupt);
+        assert!(inner.poisoned.get());
+    }
+
+    #[test]
+    fn an_aborted_waiter_that_holds_nothing_does_not_poison() {
+        let inner = LockInner::new();
+        let interrupt = InterruptToken::new();
+        interrupt.abort();
+        let scope = Rc::new(Scope {
+            id: inner.next_id(),
+            closed: Cell::new(false),
+        });
+        drop(ScopeExit {
+            inner: inner.clone(),
+            scope,
+            interrupt,
+        });
+        assert!(!inner.poisoned.get());
     }
 }

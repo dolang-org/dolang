@@ -14,14 +14,13 @@ use dolang::{
         vm::{Builder, Span},
     },
 };
-use dolang_ext_shell::Exit;
+use dolang_ext_shell::ExitRequest;
 use dolang_util::utf16::Offsets;
 use futures::future::{self, Either};
 use host::Stream;
 use serde::Serialize;
 use std::{
     cell::Cell,
-    error::Error as StdError,
     path::{Path, PathBuf},
     pin::pin,
     rc::Rc,
@@ -286,13 +285,12 @@ async fn execute(source: String, host: Host, signal: AbortSignal) -> RunResult {
                 match result {
                     Ok(value) => Ok(Ended::Value(value)),
                     Err(error) => {
-                        // `exit` raises an abort carrying its status, as the
-                        // shell's entry point expects
-                        let exit = (error.kind() == ErrorKind::Abort)
-                            .then(|| StdError::source(&error)?.downcast_ref::<Exit>())
-                            .flatten();
-                        if let Some(exit) = exit {
-                            return Ok(Ended::Exit(exit.code));
+                        // `exit` records its status, then raises an abort
+                        if error.kind() == ErrorKind::Abort
+                            && let Some(ExitRequest::Exit(code)) =
+                                dolang_ext_shell::exit_requests(strand).take()
+                        {
+                            return Ok(Ended::Exit(code));
                         }
                         let canceled = error.kind() == ErrorKind::Canceled;
                         let message = error.display(strand).to_string();

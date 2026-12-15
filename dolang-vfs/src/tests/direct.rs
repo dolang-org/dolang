@@ -150,7 +150,7 @@ async fn background_termination_signals_the_process_group() {
             std::time::Duration::from_secs(1),
             true,
         ));
-    let child = command.spawn().await.unwrap();
+    let mut child = command.spawn().await.unwrap();
     let descendant = wait_for_pid(&pid_path).await;
 
     assert!(child.terminate().await.unwrap().is_some());
@@ -161,6 +161,40 @@ async fn background_termination_signals_the_process_group() {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     panic!("background descendant {descendant} survived group termination");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn kill_ends_a_child_whose_terminate_was_cut_short() {
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let pid_path = dir.path().join("stubborn.pid");
+    let script = format!(
+        "trap '' TERM; echo $$ > '{}'; while :; do sleep 0.1; done",
+        pid_path.display()
+    );
+    let mut command = direct.command(crate::path::Path::unix("sh"));
+    command
+        .arg("-c")
+        .arg(&script)
+        .termination_policy(TerminationPolicy::new(
+            Signal::Term,
+            std::time::Duration::from_secs(600),
+            true,
+        ));
+    let mut child = command.spawn().await.unwrap();
+    let pid = wait_for_pid(&pid_path).await;
+
+    let cut_short =
+        tokio::time::timeout(std::time::Duration::from_millis(100), child.terminate()).await;
+    assert!(cut_short.is_err());
+    assert!(process_exists(pid));
+    let status = tokio::time::timeout(std::time::Duration::from_secs(10), child.kill())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!status.unwrap().success());
+    assert!(!process_exists(pid));
 }
 
 #[cfg(unix)]
@@ -183,7 +217,7 @@ async fn force_false_orphans_the_background_process_group() {
             std::time::Duration::from_millis(50),
             false,
         ));
-    let child = command.spawn().await.unwrap();
+    let mut child = command.spawn().await.unwrap();
     let group = wait_for_pid(&pid_path).await;
 
     assert_eq!(child.terminate().await.unwrap(), None);
@@ -206,7 +240,7 @@ async fn assert_windows_termination(control: ProcessControl) {
             std::time::Duration::from_millis(50),
             true,
         ));
-    let child = command.spawn().await.unwrap();
+    let mut child = command.spawn().await.unwrap();
     let status = tokio::time::timeout(std::time::Duration::from_secs(5), child.terminate())
         .await
         .unwrap()

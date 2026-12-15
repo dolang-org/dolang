@@ -45,7 +45,7 @@ pub use dolang_ext_term::{
 pub use dolang_vfs::Vfs;
 #[cfg(unix)]
 use nix::sys::termios::{LocalFlags, SetArg, tcgetattr, tcsetattr};
-pub use shell::{Exec, Exit};
+pub use shell::{Exec, ExitRequest, ExitRequests};
 use tokio::io::AsyncWrite;
 use tokio::io::AsyncWriteExt;
 
@@ -169,6 +169,16 @@ pub async fn set_args<'v, 's>(
         .collect::<Vec<_>>()
         .into();
     Ok(())
+}
+
+/// The exit or process replacement the script requests with `shell.exit` or
+/// `shell.exec`.
+///
+/// Those functions raise an [`ErrorKind::Abort`](dolang::runtime::ErrorKind::Abort)
+/// error with no payload; once the VM returns one, the request, if any, says
+/// how to end. An abort with no request came from elsewhere, such as the host.
+pub fn exit_requests(strand: &mut Strand<'_, '_>) -> ExitRequests {
+    strand.state::<Tag>().exit_requests.clone()
 }
 
 /// Set source program for `shell.program`.

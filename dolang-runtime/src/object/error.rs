@@ -53,7 +53,7 @@ pub(crate) enum Boxed<'v> {
     Import(alias::Box<str>),
     Compile(Box<dyn error::Error>),
     Runtime(Box<dyn error::Error>),
-    Abort(Box<dyn error::Error>),
+    Abort,
 }
 
 impl<'v> Boxed<'v> {
@@ -82,7 +82,7 @@ impl<'v> Boxed<'v> {
             Import(_) => ErrorKind::Import,
             Compile(_) => ErrorKind::Compile,
             Runtime(_) => ErrorKind::Runtime,
-            Abort(_) => ErrorKind::Abort,
+            Abort => ErrorKind::Abort,
             Canceled => ErrorKind::Canceled,
             TimedOut => ErrorKind::TimedOut,
         }
@@ -123,7 +123,7 @@ impl<'v> Display for Boxed<'v> {
             }
             Compile(error) => write!(f, "compile error: {error}"),
             Runtime(error) => Display::fmt(error, f),
-            Abort(error) => Display::fmt(error, f),
+            Abort => write!(f, "strand aborted"),
         }
     }
 }
@@ -497,9 +497,9 @@ fn construct<'v, 's>(
 
 /// Whether a variant type has a constructor, and so can be subclassed.
 ///
-/// `Abort` is sealed: it carries native content nothing in Do can supply, and
-/// letting it be subclassed would let a script mint values that
-/// [`Error::catchable`] reports as uncatchable. The abstract shape kinds have no
+/// `Abort` is sealed: only the host aborts, and constructing or subclassing it
+/// would let a script mint values that [`Error::catchable`] reports as
+/// uncatchable. The abstract shape kinds have no
 /// content of their own; a subclass derives from one of their concrete subtypes.
 fn is_constructible(kind: ErrorKind) -> bool {
     !matches!(

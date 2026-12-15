@@ -593,7 +593,10 @@ async fn serve_connection(
                     connection.handle_child_wait(&mut context, child).await
                 }
                 RequestKind::ChildTerminate { child } => {
-                    connection.handle_child_terminate(&context, child).await
+                    connection.handle_child_terminate(&mut context, child).await
+                }
+                RequestKind::ChildKill { child } => {
+                    connection.handle_child_kill(&context, child).await
                 }
                 RequestKind::ChildClose { child } => connection.handle_child_close(&context, child),
                 RequestKind::FileRead { file, offset, len } => {
@@ -713,6 +716,7 @@ impl Connection {
             | RequestKind::Spawn(_)
             | RequestKind::ChildWait { .. }
             | RequestKind::ChildTerminate { .. }
+            | RequestKind::ChildKill { .. }
             | RequestKind::ChildClose { .. } => unreachable!(),
             RequestKind::ClearCache => {
                 self.server.vfs.clear_cache().await?;
@@ -1175,12 +1179,33 @@ impl Connection {
 
     async fn handle_child_terminate(
         &self,
+        context: &mut CallContext<VfsProtocol>,
+        child: Cite<ChildMarker>,
+    ) -> Result<ResponseKind> {
+        let RetainedChild { child, files } = self.take_child(context, child)?;
+        let mut child = child.into_inner();
+        let status = match context
+            .cancel_guard(async |_| child.terminate().await)
+            .await
+        {
+            Ok(result) => result?,
+            // The client stopped waiting out the grace period, as an aborted
+            // strand does, so end the child now
+            Err(_) => child.kill().await?,
+        };
+        Ok(ResponseKind::ChildTerminate(
+            status.map(|status| child_exit(status, &files)),
+        ))
+    }
+
+    async fn handle_child_kill(
+        &self,
         context: &CallContext<VfsProtocol>,
         child: Cite<ChildMarker>,
     ) -> Result<ResponseKind> {
         let RetainedChild { child, files } = self.take_child(context, child)?;
-        let status = child.into_inner().terminate().await?;
-        Ok(ResponseKind::ChildTerminate(
+        let status = child.into_inner().kill().await?;
+        Ok(ResponseKind::ChildKill(
             status.map(|status| child_exit(status, &files)),
         ))
     }

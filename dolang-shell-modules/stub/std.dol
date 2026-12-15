@@ -1340,9 +1340,12 @@ pub class Sink[T]: Sinkable[T] @BaseSink[T]
     ...
 
 
-# Raised when execution is aborted by the host trap mechanism.
+# Raised to end the program: by [`shell.exit`](shell.exit) and
+# [`shell.exec`](shell.exec), and in every strand the host aborts, as `dolang`
+# does on a second interrupt.
 #
-# Cannot be caught.
+# Cannot be caught. An aborted strand raises it again at its next suspension or
+# periodic yield, even in a `finally` block.
 pub class AbortError: Error
 
 # The read-only half of an [`Array`](std.Array), whose elements it holds

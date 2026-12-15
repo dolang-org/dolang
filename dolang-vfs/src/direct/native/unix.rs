@@ -2072,34 +2072,26 @@ impl Direct {
 }
 
 impl Child {
-    pub(super) async fn impl_terminate(self) -> Result<Option<std::process::ExitStatus>> {
-        let mut child = self.inner;
-        let Some(pid) = child.id() else {
-            return Ok(child.wait().await.map(Some)?);
-        };
-        let target = match self.process_control {
-            ProcessControl::Foreground => pid as libc::pid_t,
-            ProcessControl::Background => -(pid as libc::pid_t),
-        };
-        let signal = signal_to_raw(self.termination_policy.signal)?;
+    /// The pid that signals go to: the child's process group when it leads
+    /// one. `None` once the child has been reaped.
+    fn signal_target(&self) -> Option<libc::pid_t> {
+        let pid = self.inner.id()? as libc::pid_t;
+        Some(match self.process_control {
+            ProcessControl::Foreground => pid,
+            ProcessControl::Background => -pid,
+        })
+    }
 
-        let send = |signal| {
-            let result = unsafe { libc::kill(target, signal) };
-            if result == 0 {
-                Ok(())
-            } else {
-                let error = Error::last_os_error();
-                if error.raw_os_error() == Some(libc::ESRCH) {
-                    Ok(())
-                } else {
-                    Err(error)
-                }
-            }
+    pub(super) async fn impl_terminate(&mut self) -> Result<Option<std::process::ExitStatus>> {
+        let Some(target) = self.signal_target() else {
+            return Ok(self.inner.wait().await.map(Some)?);
         };
-        send(signal)?;
+        send_signal(target, signal_to_raw(self.termination_policy.signal)?)?;
 
+        let process_control = self.process_control;
+        let child = &mut self.inner;
         let wait = async {
-            Ok(match self.process_control {
+            Ok(match process_control {
                 ProcessControl::Foreground => child.wait().await,
                 ProcessControl::Background => {
                     let mut root_status = None;
@@ -2127,15 +2119,35 @@ impl Child {
         if let Ok(status) = timeout(self.termination_policy.grace, wait).await {
             return status.map(Some);
         }
+        self.impl_kill().await
+    }
+
+    pub(super) async fn impl_kill(&mut self) -> Result<Option<std::process::ExitStatus>> {
         if !self.termination_policy.force {
             return Ok(None);
         }
-
-        send(libc::SIGKILL)?;
+        let Some(target) = self.signal_target() else {
+            return Ok(self.inner.wait().await.map(Some)?);
+        };
+        send_signal(target, libc::SIGKILL)?;
         // Remaining group members are not necessarily our children. In
         // particular, an orphaned zombie can keep kill(-pgid, 0) succeeding
         // indefinitely when PID 1 does not reap it.
-        Ok(child.wait().await.map(Some)?)
+        Ok(self.inner.wait().await.map(Some)?)
+    }
+}
+
+/// Sends `signal` to `target`, which may already be gone.
+fn send_signal(target: libc::pid_t, signal: libc::c_int) -> Result<()> {
+    let result = unsafe { libc::kill(target, signal) };
+    if result == 0 {
+        return Ok(());
+    }
+    let error = Error::last_os_error();
+    if error.raw_os_error() == Some(libc::ESRCH) {
+        Ok(())
+    } else {
+        Err(error)
     }
 }
 

@@ -66,6 +66,7 @@ use crate::{
             ACE_PROCESS_TRUST_LABEL, ACE_QUALIFIED, ACE_RESOURCE_ATTRIBUTE, ACE_SCOPED_POLICY_ID,
         },
     },
+    shell::ExitRequests,
     shell::{Capture, Stderr, Stdin, Stdout},
     shell_args::ArgsData,
     sys::{CpuInfo, OsInfo},
@@ -92,6 +93,8 @@ pub(crate) struct Global<'v> {
     pub(crate) local: LocalKey<'v, Local>,
     pub(crate) args: RefCell<ArgsData>,
     pub(crate) program: RefCell<Option<ProgramSource>>,
+    /// The first exit or replacement requested by `shell.exit` or `shell.exec`.
+    pub(crate) exit_requests: ExitRequests,
     /// The host VFS handed out by [`Global::host`], made on first use.
     host: OnceCell<dolang_vfs::Vfs>,
 }
@@ -427,6 +430,7 @@ impl<'v> Global<'v> {
             local: builder.local(),
             args: RefCell::new(Rc::from([])),
             program: RefCell::new(None),
+            exit_requests: ExitRequests::default(),
             host: OnceCell::new(),
         }
     }

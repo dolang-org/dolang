@@ -553,7 +553,7 @@ impl<'v> Vm<'v> {
                     _ => strand.inner.focused_slot(),
                 };
                 let _focus = strand.inner.focus_error(slot);
-                let finally_status = with_interrupt_mask!(strand, InterruptMask::all(), {
+                let finally_status = with_interrupt_mask!(strand, InterruptMask::DO, {
                     call!(strand, &finally, &mut tmp)
                 });
                 match (status, finally_status) {
