@@ -364,7 +364,7 @@ impl<'v, 'a> Array<'v, 'a> {
         with_pin!(strand, self.0, |pin| {
             let borrow = match pin.borrow() {
                 Some(b) => b,
-                None => return Err(Error::concurrency(strand)),
+                None => return Err(Error::conflict(strand)),
             };
             Ok(borrow.inner.len())
         })
@@ -380,7 +380,7 @@ impl<'v, 'a> Array<'v, 'a> {
         with_pin!(strand, self.0, |pin| {
             let borrow = match pin.borrow() {
                 Some(b) => b,
-                None => return Err(Error::concurrency(strand)),
+                None => return Err(Error::conflict(strand)),
             };
             match borrow.inner.get(index) {
                 Some(v) => {
@@ -405,7 +405,7 @@ impl<'v, 'a> Array<'v, 'a> {
                 strand.store(Slot::reborrow(&mut value_slot), value);
                 let mut borrow = match pin.borrow_mut() {
                     Some(b) => b,
-                    None => return Err(Error::concurrency(strand)),
+                    None => return Err(Error::conflict(strand)),
                 };
                 match borrow.inner.get_mut(index) {
                     Some(v) => {
@@ -431,7 +431,7 @@ impl<'v, 'a> Array<'v, 'a> {
                 strand.store(Slot::reborrow(&mut value), input);
                 let mut borrow = match pin.borrow_mut() {
                     Some(b) => b,
-                    None => return Err(Error::concurrency(strand)),
+                    None => return Err(Error::conflict(strand)),
                 };
                 // SAFETY: the value moves straight into the borrowed array
                 borrow.inner.push(unsafe { value.take(strand) });
@@ -449,7 +449,7 @@ impl<'v, 'a> Array<'v, 'a> {
         with_pin!(strand, self.0, |pin| {
             let mut borrow = match pin.borrow_mut() {
                 Some(b) => b,
-                None => return Err(Error::concurrency(strand)),
+                None => return Err(Error::conflict(strand)),
             };
             // SAFETY: the values move straight into the borrowed array
             borrow
@@ -470,7 +470,7 @@ impl<'v, 'a> Array<'v, 'a> {
         with_pin!(strand, self.0, |pin| {
             let mut borrow = match pin.borrow_mut() {
                 Some(b) => b,
-                None => return Err(Error::concurrency(strand)),
+                None => return Err(Error::conflict(strand)),
             };
             if index > borrow.inner.len() {
                 return Ok(false);
@@ -497,7 +497,7 @@ impl<'v, 'a> Array<'v, 'a> {
             let val = {
                 let mut borrow = match pin.borrow_mut() {
                     Some(b) => b,
-                    None => return Err(Error::concurrency(strand)),
+                    None => return Err(Error::conflict(strand)),
                 };
                 borrow.inner.pop()
             };
@@ -523,7 +523,7 @@ impl<'v, 'a> Array<'v, 'a> {
             let val = {
                 let mut borrow = match pin.borrow_mut() {
                     Some(b) => b,
-                    None => return Err(Error::concurrency(strand)),
+                    None => return Err(Error::conflict(strand)),
                 };
                 if index >= borrow.inner.len() {
                     return Ok(false);
@@ -541,7 +541,7 @@ impl<'v, 'a> Array<'v, 'a> {
         with_pin!(strand, self.0, |pin| {
             let mut borrow = match pin.borrow_mut() {
                 Some(b) => b,
-                None => return Err(Error::concurrency(strand)),
+                None => return Err(Error::conflict(strand)),
             };
             if index >= borrow.inner.len() {
                 return Ok(false);
@@ -556,7 +556,7 @@ impl<'v, 'a> Array<'v, 'a> {
         with_pin!(strand, self.0, |pin| {
             let mut borrow = match pin.borrow_mut() {
                 Some(b) => b,
-                None => return Err(Error::concurrency(strand)),
+                None => return Err(Error::conflict(strand)),
             };
             borrow.inner.clear();
             Ok(())
@@ -568,7 +568,7 @@ impl<'v, 'a> Array<'v, 'a> {
         with_pin!(strand, self.0, |pin| {
             let mut borrow = match pin.borrow_mut() {
                 Some(b) => b,
-                None => return Err(Error::concurrency(strand)),
+                None => return Err(Error::conflict(strand)),
             };
             borrow.inner.reverse();
             Ok(())
@@ -584,7 +584,7 @@ impl<'v, 'a> Array<'v, 'a> {
         with_pin!(strand, self.0, |pin| {
             let borrow = match pin.borrow() {
                 Some(b) => b,
-                None => return Err(Error::concurrency(strand)),
+                None => return Err(Error::conflict(strand)),
             };
             // SAFETY: `create` allocates the tuple before it runs the iterator, so the
             // copies move straight into it
@@ -612,7 +612,7 @@ impl<'v, 'a> Dict<'v, 'a> {
         with_pin!(strand, self.0, |pin| {
             let borrow = match pin.borrow() {
                 Some(b) => b,
-                None => return Err(Error::concurrency(strand)),
+                None => return Err(Error::conflict(strand)),
             };
             Ok(borrow.total_pairs)
         })
@@ -644,7 +644,7 @@ impl<'v, 'a> Dict<'v, 'a> {
                 strand.store(Slot::reborrow(&mut key_slot), key);
                 let borrow = match pin.borrow() {
                     Some(b) => b,
-                    None => return Err(Error::concurrency(strand)),
+                    None => return Err(Error::conflict(strand)),
                 };
                 match borrow.get(strand, &key_slot, instance)? {
                     Some(value) => {
@@ -677,7 +677,7 @@ impl<'v, 'a> Dict<'v, 'a> {
                 let hv = hasher.finish();
                 let mut borrow = match pin.borrow_mut() {
                     Some(b) => b,
-                    None => return Err(Error::concurrency(strand)),
+                    None => return Err(Error::conflict(strand)),
                 };
                 borrow.insert(
                     strand,
@@ -702,7 +702,7 @@ impl<'v, 'a> Dict<'v, 'a> {
                 strand.store(Slot::reborrow(&mut key_slot), key);
                 let mut borrow = match pin.borrow_mut() {
                     Some(b) => b,
-                    None => return Err(Error::concurrency(strand)),
+                    None => return Err(Error::conflict(strand)),
                 };
                 borrow.delete(strand, &key_slot)
             })
@@ -728,7 +728,7 @@ impl<'v, 'a> Set<'v, 'a> {
         with_pin!(strand, self.0, |pin| {
             let borrow = match pin.borrow() {
                 Some(b) => b,
-                None => return Err(Error::concurrency(strand)),
+                None => return Err(Error::conflict(strand)),
             };
             Ok(borrow.len())
         })
@@ -756,7 +756,7 @@ impl<'v, 'a> Set<'v, 'a> {
                 let hash = hasher.finish();
                 let borrow = match pin.borrow() {
                     Some(b) => b,
-                    None => return Err(Error::concurrency(strand)),
+                    None => return Err(Error::conflict(strand)),
                 };
                 borrow.contains(strand, &value_slot, hash)
             })
@@ -779,7 +779,7 @@ impl<'v, 'a> Set<'v, 'a> {
                 let hash = hasher.finish();
                 let mut borrow = match pin.borrow_mut() {
                     Some(b) => b,
-                    None => return Err(Error::concurrency(strand)),
+                    None => return Err(Error::conflict(strand)),
                 };
                 borrow.insert(strand, value_slot, hash)
             })
@@ -800,7 +800,7 @@ impl<'v, 'a> Set<'v, 'a> {
                 let hash = hasher.finish();
                 let mut borrow = match pin.borrow_mut() {
                     Some(b) => b,
-                    None => return Err(Error::concurrency(strand)),
+                    None => return Err(Error::conflict(strand)),
                 };
                 borrow.delete(strand, &value_slot, hash)
             })
@@ -812,7 +812,7 @@ impl<'v, 'a> Set<'v, 'a> {
         with_pin!(strand, self.0, |pin| {
             let mut borrow = match pin.borrow_mut() {
                 Some(b) => b,
-                None => return Err(Error::concurrency(strand)),
+                None => return Err(Error::conflict(strand)),
             };
             borrow.clear();
             Ok(())
@@ -867,7 +867,7 @@ impl<'v, 'a> Record<'v, 'a> {
         with_pin!(strand, self.0, |pin| {
             let borrow = match pin.borrow() {
                 Some(b) => b,
-                None => return Err(Error::concurrency(strand)),
+                None => return Err(Error::conflict(strand)),
             };
             Ok(borrow.len())
         })
@@ -902,7 +902,7 @@ impl<'v, 'a> Struct<'v, 'a> {
         with_pin!(strand, self.0, |pin| {
             let borrow = match pin.borrow() {
                 Some(b) => b,
-                None => return Err(Error::concurrency(strand)),
+                None => return Err(Error::conflict(strand)),
             };
             Ok(borrow.items().len())
         })
@@ -1122,7 +1122,7 @@ impl<'v, 'a> DictPairs<'v, 'a> {
         with_pin!(strand, self.borrow, |pin| {
             let borrow = match pin.borrow() {
                 Some(b) => b,
-                None => return Err(Error::concurrency(strand)),
+                None => return Err(Error::conflict(strand)),
             };
             Ok(dict_next_pair(&borrow, &mut self.pos, strand, key, value))
         })
@@ -1146,7 +1146,7 @@ impl<'v, 'a> SetMembers<'v, 'a> {
         with_pin!(strand, self.borrow, |pin| {
             let borrow = match pin.borrow() {
                 Some(b) => b,
-                None => return Err(Error::concurrency(strand)),
+                None => return Err(Error::conflict(strand)),
             };
             match borrow.next_from(&mut self.pos) {
                 Some(member) => {
@@ -1208,7 +1208,7 @@ impl<'v, 'a> RecordPairs<'v, 'a> {
         with_pin!(strand, self.borrow, |pin| {
             let borrow = match pin.borrow() {
                 Some(b) => b,
-                None => return Err(Error::concurrency(strand)),
+                None => return Err(Error::conflict(strand)),
             };
             let order = borrow.order();
             while let Some(item) = order.get(self.slot) {
@@ -1250,7 +1250,7 @@ impl<'v, 'a> StructPairs<'v, 'a> {
         with_pin!(strand, self.borrow, |pin| {
             let borrow = match pin.borrow() {
                 Some(b) => b,
-                None => return Err(Error::concurrency(strand)),
+                None => return Err(Error::conflict(strand)),
             };
             Ok(next_item_pair(
                 borrow.items(),

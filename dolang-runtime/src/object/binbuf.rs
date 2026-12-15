@@ -256,7 +256,7 @@ impl<'v> Protocol<'v> for BinBuf<'v> {
         };
         let this_borrow = this.borrow(strand)?;
         with_pin!(strand, other, |other| {
-            let other_borrow = other.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let other_borrow = other.borrow().ok_or_else(|| Error::conflict(strand))?;
             strand.store(
                 &mut out,
                 Value::from_bool(this_borrow.as_slice() == other_borrow.as_slice()),
@@ -276,7 +276,7 @@ impl<'v> Protocol<'v> for BinBuf<'v> {
         };
         let this_borrow = this.borrow(strand)?;
         with_pin!(strand, other, |other| {
-            let other_borrow = other.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let other_borrow = other.borrow().ok_or_else(|| Error::conflict(strand))?;
             strand.store(
                 &mut out,
                 Value::from_bool(this_borrow.as_slice() < other_borrow.as_slice()),
@@ -819,7 +819,7 @@ impl<'v> Protocol<'v> for Chunks<'v> {
     ) -> Result<'v, 's, bool> {
         let borrow = this.borrow(strand)?;
         with_pin!(strand, borrow.buf, |buf| {
-            let mut buf = buf.borrow_mut().ok_or_else(|| Error::concurrency(strand))?;
+            let mut buf = buf.borrow_mut().ok_or_else(|| Error::conflict(strand))?;
             let len = buf.len();
             if len == 0 {
                 return Ok(false);

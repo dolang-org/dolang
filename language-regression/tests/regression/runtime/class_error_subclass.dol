@@ -1,6 +1,8 @@
 import
   std:
     - AbortError
+    - ConcurrencyError
+    - ConflictError
     - DataError
     - MissingKeyError
     - RuntimeError
@@ -124,6 +126,24 @@ class SubShape: ShapeError
     impl(ShapeError).(init) $self
 
 assert_throws $TypeError str: "type error: cannot be subclassed" do SubShape()
+
+# `ConcurrencyError` can't be called, but a subclass chains to its constructor.
+class Contended: ConcurrencyError
+  def (init) self what
+    impl(ConcurrencyError).(init) $self $what
+
+let contended = Contended pool
+assert_eq (str contended) "conflicting concurrent operation: pool"
+assert (type contended ConcurrencyError)
+assert $!(type contended ConflictError)
+
+class Busy: ConflictError
+  def (init) self
+    impl(ConflictError).(init) $self busy
+
+let busy = Busy()
+assert_eq (str busy) "conflicting operation: busy"
+assert (type busy ConcurrencyError)
 
 # `ShapelessError` is concrete, so it can be subclassed.
 class NoItems: ShapelessError

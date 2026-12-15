@@ -4,7 +4,11 @@ import sqlite
   test:
     - assert
     - assert_eq
+    - assert_throws
     - test
+  std:
+    - ConflictError
+    - StateError
   fs:
     - Path
   strand:
@@ -67,3 +71,33 @@ def wal()
     conn.prepare t"SELECT COUNT(*) AS cnt FROM test" do |stmt|
       let rows = [...stmt.query()]
       assert_eq $rows[0]["cnt"] $total
+
+#[test]
+def stale_iterator()
+  sqlite.open ":memory:" do |conn|
+    conn.execute t"CREATE TABLE t (v INTEGER)"
+    conn.execute t"INSERT INTO t VALUES (1), (2)"
+    conn.prepare t"SELECT v FROM t ORDER BY v" do |stmt|
+      let first = stmt.query()
+      let second = stmt.query()
+      assert_throws $StateError do first.next()
+      let rest = [...second]
+      assert_eq $rest.len 2
+
+#[test]
+def stale_row()
+  sqlite.open ":memory:" do |conn|
+    conn.execute t"CREATE TABLE t (v INTEGER)"
+    conn.execute t"INSERT INTO t VALUES (1), (2)"
+    conn.prepare t"SELECT v FROM t ORDER BY v" do |stmt|
+      let rows = stmt.query()
+      let first = rows.next()
+      rows.next()
+      assert_throws $StateError do first["v"]
+
+#[test]
+def nested_transaction()
+  sqlite.open ":memory:" do |conn|
+    conn.transaction do |_tx|
+      assert_throws $ConflictError do
+        conn.transaction do |_inner| nil

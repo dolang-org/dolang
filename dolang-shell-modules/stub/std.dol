@@ -2483,10 +2483,36 @@ pub class CompileError: RuntimeError
     ...
 
 
-# Raised when a concurrent access violation is detected.
+# Supertype of [`ConflictError`](std.ConflictError) and
+# [`DeadlockError`](std.DeadlockError), errors from overlapping uses of a
+# resource.
+#
+# `catch ConcurrencyError` handles both. Calling `ConcurrencyError` raises
+# [`TypeError`](std.TypeError); a subclass chains to its `(init)` and constructs
+# normally.
 #[mixable]
 pub class ConcurrencyError: RuntimeError
-  # Builds an error reporting a conflicting concurrent operation.
+  # Builds an error reporting a conflicting concurrent operation, for a
+  # subclass to chain to.
+  pub def (init)
+    self
+    # detail appended to the generic message
+    message @ Str = ...
+  do
+    ...
+
+  # Raises [`TypeError`](std.TypeError): construct a subtype instead.
+  #[static]
+  pub def (call) ...args @ Value -> Never
+    ...
+
+
+# Raised when an operation is refused because an existing use still holds the
+# resource, such as a second file opened in an archive. The existing use is
+# unaffected. Overlapping uses within one strand count.
+#[mixable]
+pub class ConflictError: ConcurrencyError
+  # Builds an error reporting a conflicting operation.
   pub def (init)
     self
     # detail appended to the generic message
@@ -2521,6 +2547,22 @@ pub class DataError: RuntimeError
     self
     # description of the problem with the data
     message @ Str
+  do
+    ...
+
+
+# Raised when a wait could never finish, such as taking a
+# [`strand.Mutex`](strand.Mutex) that the calling strand already holds.
+#
+# Only waits the runtime can recognize raise it: two strands taking two locks
+# in opposite orders still wait forever.
+#[mixable]
+pub class DeadlockError: ConcurrencyError
+  # Builds an error reporting a deadlock.
+  pub def (init)
+    self
+    # detail appended to the generic message
+    message @ Str = ...
   do
     ...
 

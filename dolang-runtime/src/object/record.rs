@@ -478,7 +478,7 @@ impl<'v> Protocol<'v> for Record<'v> {
         };
         let left = this.borrow(strand)?;
         with_pin!(strand, other, |other| {
-            let right = other.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let right = other.borrow().ok_or_else(|| Error::conflict(strand))?;
             if left.len() != right.len() {
                 strand.store(&mut out, Value::FALSE);
                 return Ok(());
@@ -895,9 +895,9 @@ impl<'v> Protocol<'v> for Iter<'v> {
     ) -> Result<'v, 's, bool> {
         let iter = this.borrow(strand)?;
         with_pin!(strand, iter.record, |record| {
-            let record = record.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let record = record.borrow().ok_or_else(|| Error::conflict(strand))?;
             if record.epoch != iter.epoch {
-                return Err(Error::concurrency_msg(
+                return Err(Error::state_error(
                     strand,
                     "collection was modified during iteration",
                 ));

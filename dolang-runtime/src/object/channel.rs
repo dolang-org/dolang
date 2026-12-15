@@ -205,7 +205,7 @@ impl<'v, 's, 'a> Future for RecvFuture<'v, 's, 'a> {
                 waiter,
             } => {
                 let Some(mut borrow) = recv.borrow_mut() else {
-                    return Poll::Ready(Err(Error::concurrency_raw(strand.inner)));
+                    return Poll::Ready(Err(Error::conflict_raw(strand.inner)));
                 };
                 let res = borrow.recv(*strand, Some((cx, waiter)), Slot::reborrow(out));
                 if !matches!(res, RecvResult::Pending)
@@ -249,7 +249,7 @@ impl<'v, 's, 'a> Future for SendFuture<'v, 's, 'a> {
                 // SAFETY: a transient pin; polling has no strand, so it cannot collect
                 let receiver = unsafe { send.get().receiver.pin_unchecked() };
                 let Some(mut borrow) = receiver.borrow_mut() else {
-                    return Poll::Ready(Err(Error::concurrency_raw(strand)));
+                    return Poll::Ready(Err(Error::conflict_raw(strand)));
                 };
                 let res = borrow.send(value, Some((cx, waiter)));
                 if !matches!(res, SendResult::Pending)
@@ -320,7 +320,7 @@ impl<'v> Protocol<'v> for Receiver<'v> {
         mut out: Slot<'v, 'a>,
     ) -> impl Future<Output = Result<'v, 's, bool>> {
         let Ok(mut borrow) = this.borrow_mut(strand) else {
-            return RecvFuture::Ready(Err(Error::concurrency(strand)));
+            return RecvFuture::Ready(Err(Error::conflict(strand)));
         };
         let res = borrow.recv(strand, None, Slot::reborrow(&mut out));
         if let RecvResult::Poisoned = res {
@@ -440,7 +440,7 @@ impl<'v> Protocol<'v> for SenderObj<'v> {
         // SAFETY: a transient pin; sending cannot collect
         let receiver = unsafe { this.get().receiver.pin_unchecked() };
         let Some(mut borrow) = receiver.borrow_mut() else {
-            return SendFuture::Ready(Err(Error::concurrency(strand)));
+            return SendFuture::Ready(Err(Error::conflict(strand)));
         };
         let res = borrow.send(&value, None);
         mem::drop(borrow);
@@ -492,7 +492,7 @@ impl<'v> Protocol<'v> for SenderObj<'v> {
                 with_pin!(strand, this.get().receiver, |receiver| {
                     let mut borrow = receiver
                         .borrow_mut()
-                        .ok_or_else(|| Error::concurrency(strand))?;
+                        .ok_or_else(|| Error::conflict(strand))?;
                     borrow.send_closed = true;
                     if let Some(mut err) = err {
                         // SAFETY: the values move straight into the borrowed receiver

@@ -622,7 +622,7 @@ pub(crate) async fn iter_group_by<'v, 'a, 's>(
                 .downcast_ref(strand.builtin_types().dict)
                 .expect("a dict");
             let found = with_pin!(strand, dict, |dict| {
-                let borrow = dict.borrow().ok_or_else(|| Error::concurrency(strand))?;
+                let borrow = dict.borrow().ok_or_else(|| Error::conflict(strand))?;
                 match borrow.get(strand, &group_key, None)? {
                     Some(existing) => {
                         strand.store(&mut group, existing);
@@ -644,7 +644,7 @@ pub(crate) async fn iter_group_by<'v, 'a, 's>(
                     .expect("a dict");
                 with_pin!(strand, dict, |dict| {
                     dict.borrow_mut()
-                        .ok_or_else(|| Error::concurrency(strand))?
+                        .ok_or_else(|| Error::conflict(strand))?
                         .insert(
                             strand,
                             Slot::reborrow(&mut group_key),

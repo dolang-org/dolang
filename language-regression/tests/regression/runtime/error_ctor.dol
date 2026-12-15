@@ -3,6 +3,8 @@ import
     - UnsupportedError
     - ImmutableError
     - ConcurrencyError
+    - ConflictError
+    - DeadlockError
     - TypeError
     - ValueError
     - DataError
@@ -100,8 +102,12 @@ assert_eq (str sink_stop) "sink stopped"
 assert_ctor $UnsupportedError msg: "unsupported operation"
 assert_ctor $UnsupportedError msg: "unsupported operation: nope" "nope"
 assert_ctor $ImmutableError msg: "object is immutable"
-assert_ctor $ConcurrencyError msg: "conflicting concurrent operation"
-assert_ctor $ConcurrencyError msg: "conflicting concurrent operation: shared" "shared"
+assert_ctor $ConflictError msg: "conflicting operation"
+assert_ctor $ConflictError msg: "conflicting operation: shared" "shared"
+assert_ctor $DeadlockError msg: "deadlock"
+assert_ctor $DeadlockError msg: "deadlock: held" "held"
+assert (type (ConflictError()) ConcurrencyError)
+assert (type (DeadlockError()) ConcurrencyError)
 assert_ctor $TypeError msg: "type error: expected Int" "expected Int"
 assert_ctor $ValueError msg: "value error: expected mode" "expected mode"
 assert_ctor $DataError msg: "data error: bad syntax" "bad syntax"
@@ -138,8 +144,12 @@ assert_ctor_fail $AbortError type: $TypeError msg: "type error: not instantiable
 assert_throws $TypeError str: "type error: not instantiable" do ShapeError()
 assert_throws $TypeError str: "type error: not instantiable" do MissingItemError()
 assert_throws $TypeError str: "type error: not instantiable" do UnexpectedItemError()
+assert_throws $TypeError str: "type error: not instantiable" do ConcurrencyError()
+assert_throws $TypeError str: "type error: not instantiable" do ConcurrencyError "shared"
 
 # Error types render under their std names
 assert_eq (str ConcurrencyError) "std.ConcurrencyError"
+assert_eq (str ConflictError) "std.ConflictError"
+assert_eq (str DeadlockError) "std.DeadlockError"
 assert_eq (str TimedOutError) "std.TimedOutError"
 assert_eq (str SinkStop) "std.SinkStop"

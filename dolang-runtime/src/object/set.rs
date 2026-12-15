@@ -322,7 +322,7 @@ impl<'a, 'v, 's> Spread<'v, 's> for SetSpread<'a, 'v> {
             .expect("set accumulator");
         with_pin!(strand, set, |set| {
             set.borrow_mut()
-                .ok_or_else(|| Error::concurrency(strand))?
+                .ok_or_else(|| Error::conflict(strand))?
                 .insert(strand, value, hash)
         })?;
         Ok(())
@@ -392,9 +392,9 @@ impl<'v> Protocol<'v> for Iter<'v> {
     ) -> Result<'v, 's, bool> {
         let borrow = this.borrow(strand)?;
         with_pin!(strand, borrow.set, |set| {
-            let set = set.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let set = set.borrow().ok_or_else(|| Error::conflict(strand))?;
             if set.epoch != borrow.epoch {
-                return Err(Error::concurrency_msg(
+                return Err(Error::state_error(
                     strand,
                     "collection was modified during iteration",
                 ));
@@ -520,7 +520,7 @@ impl<'v> Protocol<'v> for Set<'v> {
         };
         let left = this.borrow(strand)?;
         with_pin!(strand, other, |other| {
-            let right = other.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let right = other.borrow().ok_or_else(|| Error::conflict(strand))?;
             if left.len() != right.len() {
                 strand.store(&mut out, Value::FALSE);
                 return Ok(());
@@ -640,7 +640,7 @@ impl<'v> Protocol<'v> for Set<'v> {
                     sym::UNION => {
                         let this = this.borrow(strand)?;
                         with_pin!(strand, other, |other| {
-                            let other = other.borrow().ok_or_else(|| Error::concurrency(strand))?;
+                            let other = other.borrow().ok_or_else(|| Error::conflict(strand))?;
                             fill_new_set(
                                 strand,
                                 out,
@@ -654,7 +654,7 @@ impl<'v> Protocol<'v> for Set<'v> {
                     sym::INTERSECT => {
                         let left = this.borrow(strand)?;
                         with_pin!(strand, other, |other| {
-                            let other = other.borrow().ok_or_else(|| Error::concurrency(strand))?;
+                            let other = other.borrow().ok_or_else(|| Error::conflict(strand))?;
                             fill_new_set(strand, out, Self::new, |strand, result| unsafe {
                                 for entry in &left.order {
                                     let Some(bucket) = entry else {
@@ -672,7 +672,7 @@ impl<'v> Protocol<'v> for Set<'v> {
                     sym::DIFF => {
                         let left = this.borrow(strand)?;
                         with_pin!(strand, other, |other| {
-                            let other = other.borrow().ok_or_else(|| Error::concurrency(strand))?;
+                            let other = other.borrow().ok_or_else(|| Error::conflict(strand))?;
                             fill_new_set(strand, out, Self::new, |strand, result| unsafe {
                                 for entry in &left.order {
                                     let Some(bucket) = entry else {
@@ -690,7 +690,7 @@ impl<'v> Protocol<'v> for Set<'v> {
                     sym::SYM_DIFF => {
                         let left = this.borrow(strand)?;
                         with_pin!(strand, other, |other| {
-                            let other = other.borrow().ok_or_else(|| Error::concurrency(strand))?;
+                            let other = other.borrow().ok_or_else(|| Error::conflict(strand))?;
                             fill_new_set(strand, out, Self::new, |strand, result| unsafe {
                                 for entry in &left.order {
                                     let Some(bucket) = entry else {
@@ -717,7 +717,7 @@ impl<'v> Protocol<'v> for Set<'v> {
                     sym::IS_SUBSET => {
                         let left = this.borrow(strand)?;
                         with_pin!(strand, other, |other| {
-                            let other = other.borrow().ok_or_else(|| Error::concurrency(strand))?;
+                            let other = other.borrow().ok_or_else(|| Error::conflict(strand))?;
                             let mut subset = true;
                             unsafe {
                                 for bucket in left.inner.iter() {
@@ -735,7 +735,7 @@ impl<'v> Protocol<'v> for Set<'v> {
                     sym::IS_SUPERSET => {
                         let left = this.borrow(strand)?;
                         with_pin!(strand, other, |other| {
-                            let other = other.borrow().ok_or_else(|| Error::concurrency(strand))?;
+                            let other = other.borrow().ok_or_else(|| Error::conflict(strand))?;
                             let mut superset = true;
                             unsafe {
                                 for bucket in other.inner.iter() {

@@ -593,7 +593,7 @@ enum StreamEnd {
 /// negotiated for it.
 ///
 /// It takes the end from the channel, whose value operations on that end
-/// raise `ConcurrencyError` until `close` gives it back. Handles lent through
+/// raise `ConflictError` until `close` gives it back. Handles lent through
 /// [`ByteIo`] share the end and fail once it is closed.
 pub(crate) struct PipeStream {
     end: Option<StreamEnd>,
@@ -777,7 +777,7 @@ async fn lease_recv<'v, 's>(
         .await;
 
         if !ready {
-            return Err(Error::concurrency_msg(strand, "program owns channel end"));
+            return Err(Error::conflict_msg(strand, "program owns channel end"));
         }
 
         let needs_pipe = {
@@ -897,7 +897,7 @@ async fn lease_send<'v, 's>(
         .await;
 
         if !ready {
-            return Err(Error::concurrency_msg(strand, "program owns channel end"));
+            return Err(Error::conflict_msg(strand, "program owns channel end"));
         }
 
         let needs_pipe = matches!(
@@ -1118,7 +1118,7 @@ impl<'v> Object<'v> for PipeReceiver {
                             drop(inner);
                             Some(RecvEndGuard::take(shared).into_sys(strand)?)
                         } else {
-                            return Err(Error::concurrency_msg(strand, "program owns channel end"));
+                            return Err(Error::conflict_msg(strand, "program owns channel end"));
                         }
                     }
                     PipeState::Draining => {
@@ -1133,11 +1133,11 @@ impl<'v> Object<'v> for PipeReceiver {
                             inner.wake_negotiators();
                             None
                         } else {
-                            return Err(Error::concurrency_msg(strand, "program owns channel end"));
+                            return Err(Error::conflict_msg(strand, "program owns channel end"));
                         }
                     }
                     PipeState::RecvPipe | PipeState::Direct => {
-                        return Err(Error::concurrency_msg(strand, "program owns channel end"));
+                        return Err(Error::conflict_msg(strand, "program owns channel end"));
                     }
                 }
             };
@@ -1306,12 +1306,12 @@ impl<'v> Object<'v> for PipeSender {
                             // opened. Wait for it to finish.
                             None
                         } else {
-                            return Err(Error::concurrency_msg(strand, "program owns channel end"));
+                            return Err(Error::conflict_msg(strand, "program owns channel end"));
                         }
                     }
                     PipeState::Draining => None,
                     PipeState::SendPipe | PipeState::Direct => {
-                        return Err(Error::concurrency_msg(strand, "program owns channel end"));
+                        return Err(Error::conflict_msg(strand, "program owns channel end"));
                     }
                 }
             };

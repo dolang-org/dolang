@@ -143,9 +143,7 @@ fn take_front<'v, 's>(
         .downcast_ref(strand.builtin_types().array)
         .expect("an array");
     let value = with_pin!(strand, array, |array| {
-        let mut borrow = array
-            .borrow_mut()
-            .ok_or_else(|| Error::concurrency(strand))?;
+        let mut borrow = array.borrow_mut().ok_or_else(|| Error::conflict(strand))?;
         if borrow.inner.is_empty() {
             return Ok(false);
         }
@@ -167,7 +165,7 @@ fn remove<'v, 's>(
     with_slots!(strand, |mut other| {
         for index in 0.. {
             let found = with_pin!(strand, array, |array| {
-                let borrow = array.borrow().ok_or_else(|| Error::concurrency(strand))?;
+                let borrow = array.borrow().ok_or_else(|| Error::conflict(strand))?;
                 match borrow.inner.get(index) {
                     Some(value) => {
                         strand.store(&mut other, value);
@@ -183,7 +181,7 @@ fn remove<'v, 's>(
                 with_pin!(strand, array, |array| {
                     array
                         .borrow_mut()
-                        .ok_or_else(|| Error::concurrency(strand))?
+                        .ok_or_else(|| Error::conflict(strand))?
                         .inner
                         .remove(index);
                 });
@@ -461,7 +459,7 @@ fn raise_unclaimed<'v, 's>(strand: &mut Strand<'v, 's>, ready: &Value<'v>) -> Re
     with_slots!(strand, |mut task, mut handle| {
         for index in 0.. {
             let found = with_pin!(strand, array, |array| {
-                let borrow = array.borrow().ok_or_else(|| Error::concurrency(strand))?;
+                let borrow = array.borrow().ok_or_else(|| Error::conflict(strand))?;
                 match borrow.inner.get(index) {
                     Some(value) => {
                         strand.store(&mut task, value);
@@ -478,9 +476,7 @@ fn raise_unclaimed<'v, 's>(strand: &mut Strand<'v, 's>, ready: &Value<'v>) -> Re
                 .downcast_ref(strand.builtin_types().strand_handle)
                 .expect("strand handle");
             let error = with_pin!(strand, handle, |handle| {
-                let mut borrow = handle
-                    .borrow_mut()
-                    .ok_or_else(|| Error::concurrency(strand))?;
+                let mut borrow = handle.borrow_mut().ok_or_else(|| Error::conflict(strand))?;
                 let unclaimed = !std::mem::replace(&mut borrow.claimed, true);
                 match &borrow.result {
                     Some(Completion::Err { value, backtrace }) if unclaimed => Some(

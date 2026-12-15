@@ -474,7 +474,7 @@ fn mutation_guard<'a, 'v, 's>(
     busy: &'a Cell<bool>,
     strand: &mut Strand<'v, 's>,
 ) -> Result<'v, 's, MutationGuard<'a>> {
-    MutationGuard::try_new(busy).ok_or_else(|| Error::concurrency(strand))
+    MutationGuard::try_new(busy).ok_or_else(|| Error::conflict(strand))
 }
 
 unsafe impl<'v> gc::ImmState for Iter<'v> {

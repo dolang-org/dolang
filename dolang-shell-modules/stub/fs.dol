@@ -941,7 +941,7 @@ pub class BaseFile: Io
 # [`RawFile`](fs.RawFile), unless the file holds pending writes or a function
 # it was passed to is reading or writing through it. Then the operation takes
 # the file exclusively while it writes them out or waits, and another operation
-# on the file raises [`ConcurrencyError`](std.ConcurrencyError) meanwhile.
+# on the file raises [`ConflictError`](std.ConflictError) meanwhile.
 #
 # A file reads lines and text as well as bytes. Text must be UTF-8, and line
 # endings are not translated.

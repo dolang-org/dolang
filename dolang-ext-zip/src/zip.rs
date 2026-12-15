@@ -314,7 +314,7 @@ impl<'v> Object<'v> for Archive {
                     let name = name.to_string(strand)?;
 
                     if annex.is_file_open() {
-                        return Err(Error::concurrency(strand));
+                        return Err(Error::conflict(strand));
                     }
 
                     let inner = {
@@ -422,7 +422,7 @@ impl<'v> Object<'v> for Archive {
                 }
 
                 if annex.is_file_open() {
-                    return Err(Error::concurrency(strand));
+                    return Err(Error::conflict(strand));
                 }
                 let mode_bits = parse_mode_bits(strand, mode, 0o755)?;
 
@@ -456,7 +456,7 @@ impl<'v> Object<'v> for Archive {
                 let name = name.to_string(strand)?;
 
                 if annex.is_file_open() {
-                    return Err(Error::concurrency(strand));
+                    return Err(Error::conflict(strand));
                 }
                 let mode_bits = parse_mode_bits(strand, mode, 0o777)?;
 
@@ -492,7 +492,7 @@ impl<'v> Object<'v> for Archive {
                 unpack!(strand, args =>);
 
                 if annex.is_file_open() {
-                    return Err(Error::concurrency(strand));
+                    return Err(Error::conflict(strand));
                 }
                 let inner = unsafe { annex.inner_mut().take() };
                 annex.closed.set(true);
@@ -707,7 +707,7 @@ impl<'v> Object<'v> for Entry {
                             let archive_annex = archive.annex();
 
                             if archive_annex.is_file_open() {
-                                return Err(Error::concurrency(strand));
+                                return Err(Error::conflict(strand));
                             }
                             let inner = unsafe {
                                 archive_annex

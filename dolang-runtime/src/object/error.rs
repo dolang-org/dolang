@@ -31,6 +31,8 @@ pub(crate) enum Boxed<'v> {
     Unsupported(Option<Cow<'v, str>>),
     Immutable,
     Concurrency(Option<Cow<'v, str>>),
+    Conflict(Option<Cow<'v, str>>),
+    Deadlock(Option<Cow<'v, str>>),
     Type(Cow<'v, str>),
     Shapeless(Cow<'v, str>),
     Value(Cow<'v, str>),
@@ -63,6 +65,8 @@ impl<'v> Boxed<'v> {
             Unsupported(_) => ErrorKind::Unsupported,
             Immutable => ErrorKind::Immutable,
             Concurrency(_) => ErrorKind::Concurrency,
+            Conflict(_) => ErrorKind::Conflict,
+            Deadlock(_) => ErrorKind::Deadlock,
             Type(_) => ErrorKind::Type,
             Shapeless(_) => ErrorKind::Shapeless,
             Value(_) => ErrorKind::Value,
@@ -99,6 +103,10 @@ impl<'v> Display for Boxed<'v> {
             Immutable => write!(f, "object is immutable"),
             Concurrency(None) => write!(f, "conflicting concurrent operation"),
             Concurrency(Some(msg)) => write!(f, "conflicting concurrent operation: {msg}"),
+            Conflict(None) => write!(f, "conflicting operation"),
+            Conflict(Some(msg)) => write!(f, "conflicting operation: {msg}"),
+            Deadlock(None) => write!(f, "deadlock"),
+            Deadlock(Some(msg)) => write!(f, "deadlock: {msg}"),
             Type(msg) => write!(f, "type error: {msg}"),
             Shapeless(msg) => write!(f, "shape error: {msg}"),
             Value(msg) => write!(f, "value error: {msg}"),
@@ -324,7 +332,13 @@ impl<'v> Protocol<'v> for VariantTypeObj {
         args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        let mut error = construct(this.get().0, strand, args)?;
+        let kind = this.get().0;
+        // Only a subclass, chaining through `(init)`, constructs the base of
+        // the concurrency errors.
+        if kind == ErrorKind::Concurrency {
+            return Err(Error::type_error(strand, "not instantiable"));
+        }
+        let mut error = construct(kind, strand, args)?;
         error.get_value(strand, out);
         Ok(())
     }
@@ -378,15 +392,18 @@ fn construct<'v, 's>(
             unpack!(strand, args =>);
             Error::immutable(strand)
         }
-        ErrorKind::Concurrency => {
+        ErrorKind::Concurrency | ErrorKind::Conflict | ErrorKind::Deadlock => {
             unpack!(strand, args => ?msg);
-            match msg {
-                Some(msg) => {
-                    let msg = expect_string(strand, &msg)?;
-                    Error::concurrency_msg(strand, msg)
-                }
-                None => Error::concurrency(strand),
-            }
+            let msg = match msg {
+                Some(msg) => Some(expect_string(strand, &msg)?.into()),
+                None => None,
+            };
+            let boxed = match kind {
+                ErrorKind::Concurrency => Boxed::Concurrency(msg),
+                ErrorKind::Conflict => Boxed::Conflict(msg),
+                _ => Boxed::Deadlock(msg),
+            };
+            Error::from_boxed(strand, boxed)
         }
         ErrorKind::Type => {
             unpack!(strand, args => msg);
@@ -514,6 +531,8 @@ fn variant_singleton<'v>(strand: &Strand<'v, '_>, kind: ErrorKind) -> &'v Value<
         ErrorKind::Unsupported => &class.error_unsupported,
         ErrorKind::Immutable => &class.error_immutable,
         ErrorKind::Concurrency => &class.error_concurrency,
+        ErrorKind::Conflict => &class.error_conflict,
+        ErrorKind::Deadlock => &class.error_deadlock,
         ErrorKind::Type => &class.error_type,
         ErrorKind::Value => &class.error_value,
         ErrorKind::Data => &class.error_data,
@@ -547,6 +566,8 @@ fn type_name(kind: ErrorKind) -> &'static str {
         ErrorKind::Unsupported => "UnsupportedError",
         ErrorKind::Immutable => "ImmutableError",
         ErrorKind::Concurrency => "ConcurrencyError",
+        ErrorKind::Conflict => "ConflictError",
+        ErrorKind::Deadlock => "DeadlockError",
         ErrorKind::Type => "TypeError",
         ErrorKind::Value => "ValueError",
         ErrorKind::Data => "DataError",

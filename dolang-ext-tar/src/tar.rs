@@ -407,7 +407,7 @@ fn take_sink<'v, 's>(
         return Err(Error::state_error(strand, "tar writer is poisoned"));
     }
     if parent.active {
-        return Err(Error::concurrency(strand));
+        return Err(Error::conflict(strand));
     }
     let sink = parent
         .sink

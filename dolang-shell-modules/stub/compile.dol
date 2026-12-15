@@ -63,7 +63,7 @@ pub @let Prelude = $
 #
 # A running [`check`](compile.check) holds its units until it finishes. Using a
 # unit meanwhile, or adding it to another check, raises
-# [`ConcurrencyError`](std.ConcurrencyError).
+# [`ConflictError`](std.ConflictError).
 #
 # ## Example
 #
@@ -1239,7 +1239,7 @@ do -> Unit
 # | `ValueError`       | A unit was compiled without `typecheck: true`       |
 # | `ValueError`       | Two units are compiled as the same module           |
 # | `StateError`       | A unit was emitted                                  |
-# | `ConcurrencyError` | A unit is given twice, or another check holds it    |
+# | `ConflictError`    | A unit is given twice, or another check holds it    |
 #
 # ## Example
 #
@@ -1304,11 +1304,11 @@ pub class Check
   #
   # ## Errors
   #
-  # | Exception        | Condition                                                  |
-  # | ---------------- | ---------------------------------------------------------- |
-  # | `std.ValueError` | `input` was compiled without `typecheck: true`, or its module was already added |
-  # | `std.StateError` | `input` was emitted                                        |
-  # | `std.ConcurrencyError` | A check holds `input`                                |
+  # | Exception           | Condition                                                                       |
+  # | ------------------- | ------------------------------------------------------------------------------- |
+  # | `std.ValueError`    | `input` was compiled without `typecheck: true`, or its module was already added |
+  # | `std.StateError`    | `input` was emitted                                                             |
+  # | `std.ConflictError` | A check holds `input`                                                           |
   pub def add
     self
     input @ (Unit | Typelib)
@@ -1326,10 +1326,10 @@ pub class Check
   #
   # ## Errors
   #
-  # | Exception              | Condition                                     |
-  # | ---------------------- | --------------------------------------------- |
-  # | `std.StateError`       | A unit was emitted after it was added         |
-  # | `std.ConcurrencyError` | A unit is added twice, or another check holds it |
+  # | Exception           | Condition                                        |
+  # | ------------------- | ------------------------------------------------ |
+  # | `std.StateError`    | A unit was emitted after it was added            |
+  # | `std.ConflictError` | A unit is added twice, or another check holds it |
   pub def run self -> Checked
     ...
 

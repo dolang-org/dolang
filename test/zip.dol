@@ -12,7 +12,7 @@ import fs
     - assert_type
     - test
   std:
-    - ConcurrencyError
+    - ConflictError
     - DataError
     - StateError
     - TypeError
@@ -71,24 +71,24 @@ def write_read()
 def nested_file_is_rejected()
   zip.open "nested.zip" "w" do |archive|
     archive.open "first.txt" do |_|
-      assert_throws $ConcurrencyError do
+      assert_throws $ConflictError do
         archive.open "second.txt" do |_| nil
-      assert_throws $ConcurrencyError do archive.close()
+      assert_throws $ConflictError do archive.close()
 
     let stale = archive.open "stale.txt"
     stale.close()
     let current = archive.open "current.txt"
     stale.close()
-    assert_throws $ConcurrencyError do
+    assert_throws $ConflictError do
       archive.open "third.txt" do |_| nil
     current.close()
 
   zip.open "nested.zip" do |archive|
     let entries = [...archive.entries]
     entries[0].open do |_|
-      assert_throws $ConcurrencyError do
+      assert_throws $ConflictError do
         entries[1].open do |_| nil
-      assert_throws $ConcurrencyError do
+      assert_throws $ConflictError do
         archive.open (str entries[1].name) do |_| nil
 
 #[test]

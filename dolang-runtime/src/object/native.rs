@@ -327,7 +327,7 @@ impl<'v, 'a, T: Object<'v>> Instance<'v, 'a, T> {
         strand: &mut Strand<'v, 's>,
         borrow: Option<gc::Ref<'v, 'a, protocol::Header, ObjectWrap<'v, T>>>,
     ) -> Result<'v, 's, Ref<'v, 'a, T>> {
-        let borrow = borrow.ok_or_else(|| Error::concurrency(strand))?;
+        let borrow = borrow.ok_or_else(|| Error::conflict(strand))?;
         if borrow.finalized {
             return Err(Error::runtime(strand, "native object finalized"));
         }
@@ -340,7 +340,7 @@ impl<'v, 'a, T: Object<'v>> Instance<'v, 'a, T> {
         strand: &mut Strand<'v, 's>,
         borrow: Option<gc::Mut<'v, 'a, protocol::Header, ObjectWrap<'v, T>>>,
     ) -> Result<'v, 's, Mut<'v, 'a, T>> {
-        let borrow = borrow.ok_or_else(|| Error::concurrency(strand))?;
+        let borrow = borrow.ok_or_else(|| Error::conflict(strand))?;
         if borrow.finalized {
             return Err(Error::runtime(strand, "native object finalized"));
         }
@@ -2082,7 +2082,7 @@ impl<'v, T: Object<'v>> Type<'v, T> {
         Ok(TypeRef(
             self.type_borrow_impl(strand)
                 .borrow()
-                .ok_or_else(|| Error::concurrency(strand))?,
+                .ok_or_else(|| Error::conflict(strand))?,
         ))
     }
 
@@ -2100,7 +2100,7 @@ impl<'v, T: Object<'v>> Type<'v, T> {
         Ok(TypeMut(
             self.type_borrow_impl(strand.vm())
                 .borrow_mut()
-                .ok_or_else(|| Error::concurrency(strand))?,
+                .ok_or_else(|| Error::conflict(strand))?,
         ))
     }
 

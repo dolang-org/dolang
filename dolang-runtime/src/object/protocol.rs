@@ -1746,7 +1746,7 @@ impl<'v, 'a, T: ?Sized + Boxable<Header>> Recv<'v, 'a, T> {
     ) -> Result<'v, 's, Ref<'v, 'a, T>> {
         self.receiver
             .borrow()
-            .ok_or_else(|| Error::concurrency(strand))
+            .ok_or_else(|| Error::conflict(strand))
     }
 
     pub(crate) fn borrow_mut<'s>(
@@ -1755,7 +1755,7 @@ impl<'v, 'a, T: ?Sized + Boxable<Header>> Recv<'v, 'a, T> {
     ) -> Result<'v, 's, Mut<'v, 'a, T>> {
         self.receiver
             .borrow_mut()
-            .ok_or_else(|| Error::concurrency(strand))
+            .ok_or_else(|| Error::conflict(strand))
     }
 
     /// A new reference to the receiver.

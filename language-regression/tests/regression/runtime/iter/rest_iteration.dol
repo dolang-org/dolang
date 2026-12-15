@@ -26,11 +26,11 @@ assert_eq [...pr] [2, 3]
 let m = {a: 1, b: 2}
 let a: _ ...mr = m
 m.insert c 3
-assert_throws $std.ConcurrencyError str: "conflicting concurrent operation: collection was modified during iteration" do
+assert_throws $std.StateError str: "state error: collection was modified during iteration" do
   collect $mr
 let m2 = {a: 1, b: 2, c: 3}
 let a: _ ...mr2 = m2
-assert_throws $std.ConcurrencyError do
+assert_throws $std.StateError do
   for _ = mr2
     m2.insert "d" 4
 

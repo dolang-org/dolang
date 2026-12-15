@@ -1090,9 +1090,7 @@ impl<'v> PackPairs<'_, 'v> {
             .downcast_ref(strand.builtin_types().arg_acc)
             .expect("source accumulator");
         with_pin!(strand, pack, |pack| {
-            let mut pack = pack
-                .borrow_mut()
-                .ok_or_else(|| Error::concurrency(strand))?;
+            let mut pack = pack.borrow_mut().ok_or_else(|| Error::conflict(strand))?;
             // SAFETY: the symbol and the value move straight into the borrowed
             // accumulator
             let key = key.map(|key| unsafe { strand.sym_obj(key) });

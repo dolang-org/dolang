@@ -13,7 +13,7 @@ import digest
     - assert_throws
     - test
   std:
-    - ConcurrencyError
+    - ConflictError
     - TypeError
     - ValueError
 
@@ -191,7 +191,7 @@ def concurrent_update_is_rejected()
   let errors = []
   stream.on_read = do
     if (errors.len == 0)
-      errors.push $ assert_throws $ConcurrencyError do state.update "x"
+      errors.push $ assert_throws $ConflictError do state.update "x"
   state.update $stream
   assert_eq $errors.len 1
   assert_eq (state.digest()) (digest.sha256 "abc")

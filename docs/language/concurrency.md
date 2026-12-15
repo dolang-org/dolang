@@ -229,9 +229,10 @@ A [`strand.RwLock`](strand.RwLock) lets any number of strands
 [`write`](strand.RwLock.write).
 
 Taking a lock that the current strand already holds raises
-[`StateError`](std.StateError), as does taking one held by a scoped parent,
-which can't release it until its child finishes. Pass the guard to the child
-instead. Background strands created with `spawn` or `stream` wait for the lock.
+[`DeadlockError`](std.DeadlockError), as does taking one held by a scoped
+parent, which can't release it until its child finishes. Pass the guard to the
+child instead. Background strands created with `spawn` or `stream` wait for the
+lock.
 
 To wait for a condition on the value, call
 [`wait_until`](strand.Lock.wait_until) on the guard. It releases the lock while

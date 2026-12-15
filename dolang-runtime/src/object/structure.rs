@@ -183,7 +183,7 @@ impl<'v> Protocol<'v> for Struct<'v> {
         };
         let left = this.borrow(strand)?;
         with_pin!(strand, other, |other| {
-            let right = other.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let right = other.borrow().ok_or_else(|| Error::conflict(strand))?;
             let flag = pack::eq_items(strand, &left.items, &right.items)?;
             strand.store(&mut out, flag);
             Ok(())
@@ -201,7 +201,7 @@ impl<'v> Protocol<'v> for Struct<'v> {
         };
         let left = this.borrow(strand)?;
         with_pin!(strand, other, |other| {
-            let right = other.borrow().ok_or_else(|| Error::concurrency(strand))?;
+            let right = other.borrow().ok_or_else(|| Error::conflict(strand))?;
             let flag = pack::lt_items(strand, &left.items, &right.items)?;
             strand.store(&mut out, flag);
             Ok(())
@@ -422,7 +422,7 @@ impl<'v> Protocol<'v> for Class {
                     return Err(Error::unexpected_key(strand, else_key));
                 }
                 let found = with_pin!(strand, expect_struct(strand, &target)?, |target| {
-                    let borrow = target.borrow().ok_or_else(|| Error::concurrency(strand))?;
+                    let borrow = target.borrow().ok_or_else(|| Error::conflict(strand))?;
                     let found = pack::find(strand, &borrow.items, &key);
                     if let Some(value) = found {
                         strand.store(&mut out, value);
@@ -445,7 +445,7 @@ impl<'v> Protocol<'v> for Class {
                 unpack!(strand, args => target, key);
                 let found = {
                     with_pin!(strand, expect_struct(strand, &target)?, |target| {
-                        let borrow = target.borrow().ok_or_else(|| Error::concurrency(strand))?;
+                        let borrow = target.borrow().ok_or_else(|| Error::conflict(strand))?;
                         Ok(pack::find_index(strand, &borrow.items, &key).is_some())
                     })?
                 };

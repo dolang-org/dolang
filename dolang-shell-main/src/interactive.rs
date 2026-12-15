@@ -235,7 +235,7 @@ impl<'v> Object<'v> for LineEditor {
                 let mut editor = borrow
                     .editor
                     .take()
-                    .ok_or_else(|| Error::concurrency_msg(strand, "editor is already reading"))?;
+                    .ok_or_else(|| Error::conflict_msg(strand, "editor is already reading"))?;
                 editor.helper_mut().unwrap().config = config;
                 drop(borrow);
 
@@ -278,7 +278,7 @@ impl<'v> Object<'v> for LineEditor {
                 let editor = borrow
                     .editor
                     .as_mut()
-                    .ok_or_else(|| Error::concurrency_msg(strand, "editor is already reading"))?;
+                    .ok_or_else(|| Error::conflict_msg(strand, "editor is already reading"))?;
                 if let Some(path) = path {
                     save_history(editor, &path);
                 }

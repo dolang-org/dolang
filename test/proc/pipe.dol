@@ -14,7 +14,7 @@ import
     - pipeline
     - stream
   std:
-    - ConcurrencyError
+    - ConflictError
     - RuntimeError
     - SinkStop
 
@@ -71,7 +71,7 @@ def receiver_lent_while_stream_open()
   let s = stream do
     let input = strand.input()
     let stream = input.io()
-    assert_throws $ConcurrencyError do input.next()
+    assert_throws $ConflictError do input.next()
     stream.close()
     stream.close()
     strand.put :READY:
@@ -113,7 +113,7 @@ def sender_io_writes_lines_then_values()
   let s @ strand.Stream[Value, (Bin | Str), Value] = stream do
     let output = strand.output()
     let stream = output.io()
-    assert_throws $ConcurrencyError do output.put "v"
+    assert_throws $ConflictError do output.put "v"
     stream.write "x\ny\n"
     stream.close()
     output.put "z"

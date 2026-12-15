@@ -27,7 +27,7 @@ pub @let Compression = $
 #
 # Returned by [`open`](zip.open). Only one file can be open at a time
 # within an archive; opening a second one while another is open raises
-# [`ConcurrencyError`](std.ConcurrencyError).
+# [`ConflictError`](std.ConflictError).
 pub class Archive
   # Immutable array-like view of [`Entry`](zip.Entry) objects for every entry
   # in the archive.
@@ -117,10 +117,10 @@ pub class Archive
   #
   # ## Errors
   #
-  # | Exception                                  | Condition                                     |
-  # | ------------------------------------------ | --------------------------------------------- |
-  # | [`NotFoundError`](sys.NotFoundError)       | In read mode, the archive has no entry `name` |
-  # | [`ConcurrencyError`](std.ConcurrencyError) | Another file is already open in the archive   |
+  # | Exception                            | Condition                                     |
+  # | ------------------------------------ | --------------------------------------------- |
+  # | [`NotFoundError`](sys.NotFoundError) | In read mode, the archive has no entry `name` |
+  # | [`ConflictError`](std.ConflictError) | Another file is already open in the archive   |
   #
   # ## Example
   #
@@ -277,8 +277,8 @@ pub class Entry
   #
   # ## Errors
   #
-  # [`ConcurrencyError`](std.ConcurrencyError) if another file is already open
-  # in the archive.
+  # [`ConflictError`](std.ConflictError) if another file is already open in
+  # the archive.
   @def open self -> File
 
   # Opens the entry for reading and calls `block` with it. The file is closed
@@ -286,8 +286,8 @@ pub class Entry
   #
   # ## Errors
   #
-  # [`ConcurrencyError`](std.ConcurrencyError) if another file is already open
-  # in the archive.
+  # [`ConflictError`](std.ConflictError) if another file is already open in
+  # the archive.
   #
   # ## Example
   #

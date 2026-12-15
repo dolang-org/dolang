@@ -1467,7 +1467,7 @@ def canceled_check_returns_its_units()
 #[test]
 def check_inputs_are_given_once()
   let lib main = checked_units "import a\n"
-  assert_throws $std.ConcurrencyError do compile.check [lib, main, main]
+  assert_throws $std.ConflictError do compile.check [lib, main, main]
   # The unit is put back
   assert_eq $compile.check([lib, main]).diagnostics.len 0
   let typelib = compile.Typelib $compile.check([lib], typelibs: true).typelib(lib)

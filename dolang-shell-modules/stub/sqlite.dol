@@ -181,7 +181,7 @@ pub class CorruptError: Error DataError
 #
 # Returned by [`open`](sqlite.open). A connection may only be used by one
 # strand at a time; concurrent access from another strand raises
-# [`ConcurrencyError`](std.ConcurrencyError).
+# [`ConflictError`](std.ConflictError).
 #
 # ## Busy retry {: #sqlite.Connection.busy-retry }
 #
@@ -409,7 +409,7 @@ pub class Connection
 # Only one query can be active on a statement at a time. Starting another
 # query, or executing the statement, invalidates the iterator the previous
 # [`query`](sqlite.Statement.query) returned, which then raises
-# [`ConcurrencyError`](std.ConcurrencyError) on use.
+# [`StateError`](std.StateError) on use.
 #
 # ```
 # open "mydb.sqlite" do |conn|
@@ -502,7 +502,7 @@ pub class Statement[S @ {*SqlValue, *(Sym): SqlValue}]
 #
 # A row is a window onto the statement's current step, not a copy of it, so
 # only the most recently yielded row is valid; using an earlier one after the
-# iterator advances raises [`ConcurrencyError`](std.ConcurrencyError). Reusing
+# iterator advances raises [`StateError`](std.StateError). Reusing
 # or closing the statement, or closing the connection, invalidates every row it
 # yielded.
 #

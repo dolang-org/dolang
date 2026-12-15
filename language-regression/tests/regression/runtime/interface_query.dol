@@ -36,7 +36,7 @@ def conflict value
   try
     value.while_borrowed do bump $value
     false
-  catch error.ConcurrencyError: _
+  catch error.ConflictError: _
     true
 
 assert (conflict c)
