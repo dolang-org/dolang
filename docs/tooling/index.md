@@ -93,7 +93,7 @@ so that plugins can be checked against them. Each is a module under `lib/` or
 exported module keeps its name. A project exports nothing unless it lists
 modules, and an export that names no module of the project is an error.
 [`doze bundle`](./doze.md#bundling) records the exports in the bundle's
-[manifest](./bundles.md#manifest).
+[manifest](../spec/bundles.md#manifest).
 
 An export can import bundled modules and the project's other exports, but no
 other module of the project, which a plugin couldn't be checked against. To

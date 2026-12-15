@@ -12,8 +12,8 @@ Key features of strands:
 - **Asynchronous**: Strands suspend when performing operations that would
   otherwise block, such as file I/O, allowing other strands to run. This is
   handled transparently, without explicit `async` or `await` syntax. A strand
-  that runs without suspending still yields periodically, at calls and loop
-  iterations, so CPU-bound work doesn't keep other strands from running.
+  that runs without suspending still yields periodically so CPU-bound work
+  doesn't keep other strands from running.
 - **Cancellable**: You can terminate a strand early, in which case it will
   raise a `CanceledError` when it next suspends or yields.
 
@@ -40,9 +40,9 @@ when the program's main strand finishes. Keep the handle, and call
 lost if nobody joins it. For work that has to finish, use
 [`Scope.launch`](strand.Scope.launch).
 
-Held [`Resource`](strand.Resource)s are inherited by
-scoped strand but *not* by background strand. Later scoped state changes in one
-strand do not impact other strands.
+Held [`Resource`](strand.Resource)s are inherited by scoped strands but *not*
+by background strands. Later scoped state changes in one strand do not impact
+other strands.
 
 ## Spawning Strands
 
@@ -190,26 +190,23 @@ network.with do
 
 Resource scopes are reentrant and scoped child strands inherit their parent's
 reservations. Background strands created with `spawn` or `stream` do not
-inherit them.
-When acquiring multiple resources, use a consistent order to avoid deadlock.
-Resources do not guard program state; use a lock for that.
+inherit them. When acquiring multiple resources, use a consistent order to
+avoid deadlock. Resources do not guard program state; use a lock for that.
 
 ### Locks
 
-Strands switch only where one suspends or yields, at a call or a loop
-iteration, so a single read or write needs no lock. A
-[`strand.Mutex`](strand.Mutex) keeps a sequence of steps on a value whole across
-those points:
+A [`strand.Mutex`](strand.Mutex) prevents more than one strand from accessing
+a value at a time:
 
 ```playground
-#> import test:
+#> import time test:
 #>   - assert_eq
 let balance = strand.Mutex 100
 
 def withdraw amount
   balance.with do |g|
     let current = g.value
-    strand.fork (do nil)    # a suspension point
+    time.sleep 0.01   # suspending point
     g.value = (current - amount)
 
 fork
@@ -219,14 +216,13 @@ fork
 assert_eq (balance.with do |g| g.value) 20
 ```
 
-The block receives a guard whose `value` reads and writes the protected value.
-The guard stops working when the block exits. It guards the value it holds, not
-what that value refers to: an array read through a guard can still be changed
-afterward.
+The block receives a guard whose `value` field reads and writes the protected
+value. The guard becomes invalid when the block exits. Note that a `Mutex`
+can't prevent the contents of a mutable value, such as an `Array`, from having
+its contents mutated outside a lock.
 
 A [`strand.RwLock`](strand.RwLock) lets any number of strands
-[`read`](strand.RwLock.read) at once, or one
-[`write`](strand.RwLock.write).
+[`read`](strand.RwLock.read) at once, or one [`write`](strand.RwLock.write).
 
 Taking a lock that the current strand already holds raises
 [`DeadlockError`](std.DeadlockError), as does taking one held by a scoped

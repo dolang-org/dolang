@@ -18,7 +18,7 @@ Modules are resolved in this order:
 For example, `dolang --module-path ./lib --module-path ../shared script.dol`
 searches `./lib`, then `../shared`, then the bundled modules.
 
-A [script bundle](../tooling/bundles.md) searches its own `lib/` before
+A [script bundle](../spec/bundles.md) searches its own `lib/` before
 these. A script that imports third-party modules should be a
 [project](../tooling/index.md), which `doze run` runs with its `lib/` on the
 module path.

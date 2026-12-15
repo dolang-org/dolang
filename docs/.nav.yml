@@ -28,7 +28,6 @@ nav:
     - language/decorators.md
     - language/error-handling.md
     - language/concurrency.md
-    - language/syntax-design.md
     - language/prelude.md
   - Type Guide:
     - types/index.md
@@ -67,9 +66,11 @@ nav:
   - Tooling Guide:
     - tooling/index.md
     - tooling/doze.md
-    - tooling/bundles.md
     - tooling/lsp.md
     - tooling/lsp-config.md
     - tooling/vscode.md
-  - Reference: api
+  - Module Reference: api
   - Rust API: rust-api.md
+  - Specifications:
+    - spec/syntax-design.md
+    - spec/bundles.md

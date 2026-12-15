@@ -11,8 +11,9 @@ The archive holds:
 - `main.dol` -- the program, unless the manifest names another
 - `lib/` -- modules, unless the manifest names other directories; `foo.bar` is
   `lib/foo/bar.dol` or `lib/foo/bar/mod.dol`
-- `stub/` -- [stub modules](./index.md#layout), named the same way, unless the
-  manifest names other directories; they are for checking and are never loaded
+- `stub/` -- [stub modules](../tooling/index.md#layout), named the same way,
+    unless the manifest names other directories; they are for checking and are
+    never loaded
 - `.dolc` files -- precompiled bytecode, used in place of a `.dol` source of
   the same name
 - `.dolt` files -- typelibs of exported modules, beside their sources; they are
@@ -46,12 +47,12 @@ so a bundle runs the same however it is invoked.
 | `exports`     | An array of the names of the modules the program exports             |
 
 Bundles built with `dolang` record `format`, `main`, `module_path` and
-`stub_path`; [`doze`](./doze.md#bundling) fills in the rest from the project's
-configuration. Paths use `/` and can't leave the archive. `dolang` refuses to
-run a bundle whose `format` is newer than it reads, or whose manifest isn't an
-object with an integer `format` and values of these types. Keys it doesn't
-know are ignored, so `format` changes only when an older reader would misread a
-bundle.
+`stub_path`; [`doze`](../tooling/doze.md#bundling) fills in the rest from the
+project's configuration. Paths use `/` and can't leave the archive. `dolang`
+refuses to run a bundle whose `format` is newer than it reads, or whose manifest
+isn't an object with an integer `format` and values of these types. Keys it
+doesn't know are ignored, so `format` changes only when an older reader would
+misread a bundle.
 
 ## Building
 
@@ -70,5 +71,5 @@ With `--shebang`, the bundle starts with that `#!` line and is made executable
 where the platform allows. An existing file at the output is replaced
 atomically, so a program running from it keeps reading the old bundle. The
 builder only compiles; run `dolang -m compile check` first to check types.
-[`doze`](./doze.md#bundling) checks and bundles a project laid out by convention
-instead.
+[`doze`](../tooling/doze.md#bundling) checks and bundles a project laid out by
+convention instead.
