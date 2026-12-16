@@ -1,0 +1,31 @@
+# A `-` directly before a number makes a constant, whose text is kept in a
+# shell argument
+echo -1 -0x10 -1.5 -1.5e-3 -1e3 -5. -1_000
+echo $type(-1) $(type -1.5) $type(-0x10)
+let a = -1
+let b = -1.5
+echo $a $b [-1, -2] {-1: -2} (a: -1) (-1..3) (-1_0)
+
+# Text that only starts like one
+echo -1foo -1-2 -1__0 1-2 foo-1 $a-1 -.5 -1.foo
+echo "$a-1 -2"
+
+# In a full expression, `-` with no space before it is an operator
+def f ...a => str $a
+let x = 5
+echo (x-1) (3-4) (3.0-4.5) (x-0x10) (x--1) (x - -1) (x..-1)
+echo (f -1) (f 1 -2) (f 1 -2.5 x) (f k: -1)
+
+# It is also one if anything postfix follows the number
+let y = -2.abs()
+echo $y (-2.abs()) (-2.5.abs()) (f -2.abs())
+# output: END
+# -1 -0x10 -1.5 -1.5e-3 -1e3 -5. -1_000
+# std.Int std.Float std.Int
+# -1 -1.5 [-1, -2] {-1: -2} (a: -1) <Range start: -1, end: 3> -10
+# -1foo -1-2 -1__0 1-2 foo-1 -1-1 -.5 -1.foo
+# -1-1 -2
+# 4 -1 -1.5 -11 6 6 <Range start: 5, end: -1>
+# (-1,) (1, -2) (1, -2.5, 5) (k: -1)
+# -2 -2 -2.5 (-2,)
+# END

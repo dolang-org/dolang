@@ -84,6 +84,7 @@ macro_rules! expr_start {
             | TokenInfo::BQuote
             | TokenInfo::TQuote
             | TokenInfo::Sym
+            | TokenInfo::Sign
             | TokenInfo::Int(_)
             | TokenInfo::F64
             | TokenInfo::Bool(_)
@@ -100,6 +101,7 @@ macro_rules! const_pattern_start {
             | TokenInfo::RawQuote
             | TokenInfo::BQuote
             | TokenInfo::Sym
+            | TokenInfo::Sign
             | TokenInfo::Int(_)
             | TokenInfo::F64
             | TokenInfo::Bool(_)
@@ -134,6 +136,7 @@ macro_rules! decay_string {
     ($token: expr) => {
         decay!($token,
             TokenInfo::Equal
+            | TokenInfo::Sign
             | TokenInfo::Int(_)
             | TokenInfo::Bool(_)
             | TokenInfo::F64

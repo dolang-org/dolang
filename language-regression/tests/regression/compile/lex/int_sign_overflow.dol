@@ -1,0 +1,26 @@
+# A magnitude of `2^127` only fits with a sign
+assert_eq (-170141183460469231731687303715884105728) (-170141183460469231731687303715884105727 - 1)
+assert_eq (-0x80000000000000000000000000000000) (-170141183460469231731687303715884105728)
+
+# Other bases wrap without a sign
+assert_eq (0xffffffffffffffffffffffffffffffff) (-1)
+
+# Past that, it is text in a shell argument
+assert_eq -170141183460469231731687303715884105729 "-170141183460469231731687303715884105729"
+# warning: overflow in constant; treated as literal
+#   --> int_sign_overflow.dol:LL:LL
+#    |
+# LL | assert_eq -170141183460469231731687303715884105729 "-170141183460469231731687303715884105729"
+#    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+assert_eq -0x80000000000000000000000000000001 "-0x80000000000000000000000000000001"
+# warning: overflow in constant; treated as literal
+#   --> int_sign_overflow.dol:LL:LL
+#    |
+# LL | assert_eq -0x80000000000000000000000000000001 "-0x80000000000000000000000000000001"
+#    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+assert_eq -340282366920938463463374607431768211456 "-340282366920938463463374607431768211456"
+# warning: overflow in constant; treated as literal
+#   --> int_sign_overflow.dol:LL:LL
+#    |
+# LL | assert_eq -340282366920938463463374607431768211456 "-340282366920938463463374607431768211456"
+#    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

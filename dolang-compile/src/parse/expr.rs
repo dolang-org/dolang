@@ -14,7 +14,9 @@ use crate::{
         Arg, ArrayElem, CondPattern, CondPatternKind, Const, DictElem, Expand, Expr, ExprBody, For,
         GetVariant, GroupDelim, Ident, If, IfBranch, Key, Pair, Pattern, Single, visit::Node,
     },
-    lex::{self, Keyword, Mode, Op, Token, TokenInfo},
+    lex::{
+        self, ErrorDiag, ErrorDiagKind, Keyword, Mode, Op, Token, TokenInfo, WarnDiag, WarnDiagKind,
+    },
     source::Span,
 };
 
@@ -424,6 +426,15 @@ impl Parser<'_> {
             Some(token!(LeftBracket, left)) => self.parse_array_literal(scope, left, None),
             Some(token!(LeftBrace, left)) => self.parse_dict_literal(scope, left),
             Some(token!(Keyword(Keyword::Do), span)) => Ok(self.parse_lambda(scope, span)?),
+            Some(token!(Sign, sign)) => {
+                // In a shell argument, a `-` may precede other text that starts
+                // with a digit
+                if mode == ExprMode::Shell && !matches!(self.peek()?, Some(token!(Int(_) | F64))) {
+                    return Ok(Expr::Literal(sign));
+                }
+                let token = self.next()?;
+                self.number(scope, mode, Some(sign), token)
+            }
             Some(token!(Key, span)) => {
                 self.push_colon(span.after_right_char());
                 if matches!(mode, ExprMode::Full | ExprMode::Compact) {
@@ -442,34 +453,7 @@ impl Parser<'_> {
                 }
                 Some(token!(Escape(c), span)) => Ok(Expr::Escape(c, span)),
                 Some(token!(Ident, span)) => Ok(Expr::Ident(Ident::new(span))),
-                Some(token!(Int(v), span)) => {
-                    if matches!(mode, ExprMode::Shell) {
-                        Ok(Expr::VerbatimInt(v, span))
-                    } else {
-                        Ok(Expr::Int(v, span))
-                    }
-                }
-                Some(token!(F64, span)) => {
-                    let str = self.file.str(span);
-                    let str = if str.contains('_') {
-                        Cow::Owned(str.replace('_', ""))
-                    } else {
-                        Cow::Borrowed(str)
-                    };
-                    let value = match str.parse::<f64>() {
-                        Ok(value) => value,
-                        Err(_) => {
-                            self.fail = true;
-                            self.diags.push(BadFloat(span));
-                            0.0
-                        }
-                    };
-                    if matches!(mode, ExprMode::Shell) {
-                        Ok(Expr::VerbatimF64(value, span))
-                    } else {
-                        Ok(Expr::F64(value, span))
-                    }
-                }
+                Some(token @ token!(Int(_) | F64)) => self.number(scope, mode, None, Some(token)),
                 Some(token!(Bool(v), span)) => Ok(Expr::Bool(v, span)),
                 Some(token!(Keyword(Keyword::Nil), span)) => Ok(Expr::Nil(span)),
                 rest => {
@@ -484,6 +468,72 @@ impl Parser<'_> {
                     if end { Ok(Expr::Error) } else { Err(err) }
                 }
             },
+        }
+    }
+
+    /// Interpret a number token, along with the `-` directly before it, if any.
+    ///
+    /// The magnitude of a decimal integer must fit once negated. Other integers
+    /// are two's-complement spellings, which wrap, unless they have a `-`. An
+    /// integer that doesn't fit is an error, or text in a shell argument.
+    fn number(
+        &mut self,
+        scope: &mut Scope,
+        mode: ExprMode,
+        sign: Option<Span>,
+        token: Option<Token>,
+    ) -> Result<Expr> {
+        let shell = mode == ExprMode::Shell;
+        match token {
+            Some(token!(TokenInfo::Int(magnitude), digits)) => {
+                let span = sign.map_or(digits, |sign| sign | digits);
+                let text = self.file.slice(digits);
+                let radix_prefix =
+                    text[0] == b'0' && text.get(1).is_some_and(u8::is_ascii_alphabetic);
+                let value = if sign.is_some() {
+                    0i128.checked_sub_unsigned(magnitude)
+                } else if radix_prefix {
+                    Some(magnitude as i128)
+                } else {
+                    i128::try_from(magnitude).ok()
+                };
+                Ok(match value {
+                    Some(value) if shell => Expr::VerbatimInt(value, span),
+                    Some(value) => Expr::Int(value, span),
+                    None if shell => {
+                        self.diags.push(WarnDiag(WarnDiagKind::OverflowLit, span));
+                        Expr::Literal(span)
+                    }
+                    None => {
+                        self.fail = true;
+                        self.diags.push(ErrorDiag(ErrorDiagKind::Overflow, span));
+                        Expr::Int(0, span)
+                    }
+                })
+            }
+            Some(token!(TokenInfo::F64, digits)) => {
+                let span = sign.map_or(digits, |sign| sign | digits);
+                let str = self.file.str(span);
+                let str = if str.contains('_') {
+                    Cow::Owned(str.replace('_', ""))
+                } else {
+                    Cow::Borrowed(str)
+                };
+                let value = match str.parse::<f64>() {
+                    Ok(value) => value,
+                    Err(_) => {
+                        self.fail = true;
+                        self.diags.push(BadFloat(span));
+                        0.0
+                    }
+                };
+                Ok(if shell {
+                    Expr::VerbatimF64(value, span)
+                } else {
+                    Expr::F64(value, span)
+                })
+            }
+            token => Err(self.syntax_error(scope, token, "invalid expression")),
         }
     }
 
@@ -702,7 +752,7 @@ impl Parser<'_> {
         min_prec: Option<Prec>,
     ) -> Result<Expr> {
         // Parse the null denotation (atomic expression or unary prefix operator)
-        let mut lhs = {
+        let lhs = {
             match self.peek()? {
                 Some(token!(TokenInfo::Op(op))) => {
                     let token = self.consume();
@@ -731,6 +781,27 @@ impl Parser<'_> {
                     self.push_colon(span.after_right_char());
                     Expr::Ident(Ident::new(span))
                 }
+                // A negative constant, unless the number has anything postfix,
+                // which binds more tightly than the `-`
+                Some(token!(TokenInfo::Sign, op_span)) => {
+                    self.advance();
+                    let token = self.next()?;
+                    if self.peek_postfix(mode)? {
+                        let operand = self.number(scope, mode, None, token)?;
+                        Expr::Unary {
+                            op: Op::Minus,
+                            expr: Box::new(self.parse_expr_tail(
+                                scope,
+                                mode,
+                                Some(Prec::UNARY),
+                                operand,
+                            )?),
+                            op_span,
+                        }
+                    } else {
+                        self.number(scope, mode, Some(op_span), token)?
+                    }
+                }
                 Some(token!(TokenInfo::DotDot)) if mode != ExprMode::Shell => {
                     let op_span = self.advance();
                     Expr::Range {
@@ -741,7 +812,18 @@ impl Parser<'_> {
                 _ => self.parse_expr_primary(scope, mode)?,
             }
         };
+        self.parse_expr_tail(scope, mode, min_prec, lhs)
+    }
 
+    /// Parse the operators, arguments, and so on that follow `lhs`, as far as
+    /// `min_prec` allows
+    fn parse_expr_tail(
+        &mut self,
+        scope: &mut Scope,
+        mode: ExprMode,
+        min_prec: Option<Prec>,
+        mut lhs: Expr,
+    ) -> Result<Expr> {
         // A binary operator after a juxtaposed call, reported once the
         // tightly spaced operators that follow it are known
         let mut spaced_op: Option<MisleadingOp> = None;
@@ -752,7 +834,19 @@ impl Parser<'_> {
             if let Some(token!(TokenInfo::Keyword(Keyword::Else))) = self.peek()? {
                 break;
             }
-            match decay_ident!(self.peek()?) {
+            let token = match decay_ident!(self.peek()?) {
+                // `a-1`
+                Some(token!(TokenInfo::Sign, span))
+                    if mode == ExprMode::Full && !self.space_before(span) =>
+                {
+                    Some(Token {
+                        info: TokenInfo::Op(Op::Minus),
+                        span,
+                    })
+                }
+                token => token,
+            };
+            match token {
                 Some(token!(TokenInfo::DotDot, span))
                     if mode != ExprMode::Shell && !self.is_prefix(mode, span) =>
                 {

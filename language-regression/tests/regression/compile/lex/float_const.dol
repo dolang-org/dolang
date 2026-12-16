@@ -26,7 +26,7 @@ catch std.FieldError: _
 assert $field_res
 
 let negative_field_res = try
-  -5.no_method()
+  let _ = -5.no_method()
   false
 catch std.FieldError: _
   true
