@@ -46,7 +46,7 @@ assert (halves.contains 1.5)
 assert (!halves.contains(1.25))
 
 # open-ended ranges
-let open = 3..
+let open = (3..)
 assert (open.contains 3)
 assert (open.contains 1000)
 assert (!open.contains(2))

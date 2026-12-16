@@ -45,7 +45,7 @@ def flaky()
   "web2 deployed after $attempts attempts"
 
 def retry times func
-  for n = 1..times
+  for n = (1..times)
     try
       return func()
     catch RuntimeError: err

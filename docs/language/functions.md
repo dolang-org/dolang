@@ -73,7 +73,7 @@ call, so `[]` gives a fresh array each time, and it may use earlier parameters:
 #> import test:
 #>   - assert_eq
 def window start end = (start + 10)
-  start..end
+  (start..end)
 
 assert_eq (window 5) (5..15)
 assert_eq (window 5 20) (5..20)

@@ -85,7 +85,7 @@ pub def tail_results a@Bool b@Bool >Sink[Int]
 pub def repeated n@Int >Sink[Int | Str]
   pipe
     do put 1
-    for _ = 0..n
+    for _ = (0..n)
       do for x
         let _ = x
         #       ^: flow std.Int | std.Str

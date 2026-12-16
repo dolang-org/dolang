@@ -134,7 +134,7 @@ for key = keys
   key.mode = 1
   key.bad_hash = true
 # Fresh keys can compare normally; stored keys must not be invoked by growth.
-for id = 3..80
+for id = (3..80)
   let key = Key $id
   d.insert $key $id
   s.add $key

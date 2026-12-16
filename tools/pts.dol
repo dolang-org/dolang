@@ -31,7 +31,7 @@ let argv = [...rest]
 
 # Returns the value of an option given as `NAME VALUE` or `NAMEVALUE`.
 def option argv@Array[Str] name@Str -> (Str | nil)
-  for i = 0..argv.len
+  for i = (0..argv.len)
     let a = argv[i]
     if (a == name && i + 1 < argv.len)
       return argv[i + 1]
@@ -43,7 +43,7 @@ def option argv@Array[Str] name@Str -> (Str | nil)
 # `-CKEY=VALUE`.
 def codegen argv@Array[Str] key@Str -> (Str | nil)
   let prefix = "$key="
-  for i = 0..argv.len
+  for i = (0..argv.len)
     let a = argv[i]
     let value = if (a == "-C" && i + 1 < argv.len)
       argv[i + 1]

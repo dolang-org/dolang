@@ -147,7 +147,7 @@ assert_eq $buffered $
 
 # Reads and writes at least a buffer long skip the buffer
 let chunk = BinBuf()
-for _ = 0..1000
+for _ = (0..1000)
   chunk.extend b"0123456789"
 let chunk = (chunk.freeze())
 let large = both b"" do |s wrap|

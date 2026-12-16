@@ -37,7 +37,7 @@ def bump()
       g.value = (seen + 1)
       active = (active - 1)
 let bumps = [bump(), bump(), bump()]
-for _ = 0..3
+for _ = (0..3)
   gate_send.put ok
 for task = bumps
   task.join()

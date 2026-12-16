@@ -431,6 +431,7 @@ impl Parser<'_> {
             Some(token!(Ellipsis)) => {
                 let ellipsis_span = self.advance();
                 let expr = self.parse_expr(scope, ExprMode::Compact)?;
+                let expr = self.compact_range(scope, expr)?;
                 args.push(Arg::Expand(Self::expansion(expr, ellipsis_span, None)));
                 Ok(())
             }

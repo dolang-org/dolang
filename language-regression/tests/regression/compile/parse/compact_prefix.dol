@@ -1,0 +1,30 @@
+# Compact expressions take unary prefix operators, and end at a binary one
+let base = v1
+# error: unbound identifier
+#   --> compact_prefix.dol:LL:LL
+#    |
+# LL | let base = v1
+#    |            ^^
+let head = v2
+# error: unbound identifier
+#   --> compact_prefix.dol:LL:LL
+#    |
+# LL | let head = v2
+#    |            ^^
+let x = 5
+let flag = false
+
+echo $base..$head $base..x $base...$head
+echo $-x $~x $!flag
+echo $..x
+for i = ..2 => echo $i
+let arr = [0, 1, 2, 3]
+echo $arr[1..] $(1..3)
+# output: END
+# v1..v2 v1..x v1...v2
+# -5 -6 true
+# <Range start: nil, end: 5>
+# 0
+# 1
+# [1, 2, 3] <Range start: 1, end: 3>
+# END

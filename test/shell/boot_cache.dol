@@ -57,7 +57,7 @@ def cache_settings_and_execution_errors()
     let marker = (dir / "marker")
     error_script.write "import fs\nfs.append $(dbg(str(marker))) x\nthrow std.RuntimeError failed\n"
     import proc
-    for _ = 0..2
+    for _ = (0..2)
       assert_throws $proc.Error do
         run $shell.exe $error_script stderr: (BinBuf())
     assert_eq $marker.read_str() "xx"
@@ -74,7 +74,7 @@ def cached_scripts_do_not_retry_runtime_bytecode_errors()
       fs.append $(dbg(str(marker))) x
       load.run b"invalid bytecode"
     import proc
-    for _ = 0..2
+    for _ = (0..2)
       assert_throws $proc.Error do
         run $shell.exe $script stderr: (BinBuf())
     assert_eq $(entries dir).len 1

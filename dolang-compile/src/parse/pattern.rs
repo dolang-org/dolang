@@ -1188,7 +1188,8 @@ impl Parser<'_> {
                         }
                         Expr::Stub(span)
                     } else {
-                        self.parse_expr(scope, ExprMode::Compact)?
+                        let expr = self.parse_expr(scope, ExprMode::Compact)?;
+                        self.compact_range(scope, expr)?
                     };
                     let fold = expr.fold(self.file);
                     Some(PatDefault {

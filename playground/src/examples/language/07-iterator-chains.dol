@@ -1,5 +1,5 @@
 # title: Iterator Chains
-let numbers = 1..11
+let numbers = (1..11)
 
 let even_squares = [...numbers.filter(do |x| x % 2 == 0).map(do |x| x * x).take 3]
 echo "First three even squares: $even_squares"

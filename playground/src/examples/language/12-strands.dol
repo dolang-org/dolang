@@ -34,7 +34,7 @@ echo $backup.join()
 echo ── Channels ────────────────────────────
 let send recv = strand.channel()
 let producer = spawn do
-  for n = 1..4
+  for n = (1..4)
     send.put "job $n"
     time.sleep 0.05
   send.close()

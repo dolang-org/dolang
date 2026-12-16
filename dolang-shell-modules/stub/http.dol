@@ -137,7 +137,7 @@ pub @let TransportErrorKind = $
 #
 # ```
 # let response = nil
-# for attempt = 0..3
+# for attempt = (0..3)
 #   try
 #     response = get https://mirror.example.com/file
 #     break

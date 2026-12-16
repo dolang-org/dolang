@@ -111,9 +111,9 @@ let label = (condition && "yes" || "no")
 ```playground
 #> import test:
 #>   - assert_eq
-let bounded = 1..5
+let bounded = (1..5)
 let from_start = ..5
-let to_end = 1..
+let to_end = (1..)
 let all = ..
 assert_eq [...bounded] [1, 2, 3, 4]
 assert_eq [...from_start] [0, 1, 2, 3, 4]
@@ -148,10 +148,9 @@ The `$` prefix introduces a compact expression at statement level. It supports:
 - Variable access: `$name`
 - Field access: `$person.name`
 - Indexing: `$arr[0]`
-- Range expressions: `$start..end`, `$start..`, `$..end`, `$..`
 - C-style calls: `$func(arg1, arg2)`
 - Chaining: `$obj.method(arg).field[0]`
-- Boolean not: `$!flag`
+- Unary prefix operators: `$!flag`, `$-n`, `$~mask`, `$..end`
 
 ```playground
 let person = {name: "Alice", age: 30}
@@ -159,6 +158,11 @@ echo $person.len
 echo $person[:age:]
 echo $str(person[:age:])
 ```
+
+Binary operators, `..` among them, end a compact expression. After `$`, the
+rest of the argument is text, so `$base..$head` is a string such as `v1..v2`,
+as `git log` expects. Parenthesize a range with a start: `$(start..end)`, or
+`for i = (0..n)`.
 
 ### Implicit
 

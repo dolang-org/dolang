@@ -184,7 +184,7 @@ def provenance indices
   "\n".join $lines
 
 def generate paths
-  for index = 0..5
+  for index = (0..5)
     verify_source $SOURCES[index] $paths[index]
   let linux linux_aliases = parse_errno $paths[0..2]
   let freebsd freebsd_aliases = parse_errno [paths[2]]

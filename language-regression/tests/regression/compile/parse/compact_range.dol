@@ -1,0 +1,58 @@
+# A range with a start needs parentheses where nothing concatenates with it
+let xs = [1]
+def f *_pos
+  nil
+
+for i = 0..5
+  # error: range needs parentheses here
+  #   --> compact_range.dol:LL:LL
+  #    |
+  # LL | for i = 0..5
+  #    |          ^^
+  #    |
+  # help: wrap the range in parentheses
+  #    |
+  # LL - for i = 0..5
+  # LL + for i = (0..5)
+  #    |
+  echo $i
+
+let r = 1..
+# error: range needs parentheses here
+#   --> compact_range.dol:LL:LL
+#    |
+# LL | let r = 1..
+#    |          ^^
+#    |
+# help: wrap the range in parentheses
+#    |
+# LL - let r = 1..
+# LL + let r = (1..)
+#    |
+echo $r
+
+def g n = 0..3 => n
+# error: range needs parentheses here
+#   --> compact_range.dol:LL:LL
+#    |
+# LL | def g n = 0..3 => n
+#    |            ^^
+#    |
+# help: wrap the range in parentheses
+#    |
+# LL - def g n = 0..3 => n
+# LL + def g n = (0..3) => n
+#    |
+
+f ...xs..3
+# error: range needs parentheses here
+#   --> compact_range.dol:LL:LL
+#    |
+# LL | f ...xs..3
+#    |        ^^
+#    |
+# help: wrap the range in parentheses
+#    |
+# LL - f ...xs..3
+# LL + f ...(xs..3)
+#    |

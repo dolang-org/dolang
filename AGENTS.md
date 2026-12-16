@@ -149,8 +149,10 @@ Spacing never changes precedence: `(f a+b)` is `(f a) + b`. Write `(f (a + b))`.
 #### 3. Compact Expression Level — after `$` or in implicit positions
 
 A `$` at statement level starts a compact expression: variable access, field
-access, indexing, C-style calls, and chaining. It does **not** support binary
-operators or indented blocks.
+access, indexing, C-style calls, chaining and unary prefix operators (`$!flag`,
+`$-n`, `$~mask`, `$..n`). It does **not** support binary operators, `..`
+included, or indented blocks: `$base..$head` is the text `v1..v2`, and a range
+needs parentheses, as in `for i = (0..n)`.
 
 Several positions are **implicitly** compact expressions (no `$` needed, and
 using `$` is an error):
@@ -430,7 +432,7 @@ for item = [1, 2, 3]
 for k v = {name: "Alice", age: 30}   # dicts iterate as (key, value) tuples
   echo "$k: $v"
 
-for i = 0..5                        # 0, 1, 2, 3, 4
+for i = (0..5)                      # 0, 1, 2, 3, 4
   echo $i
 
 loop                                # until break, return or throw
@@ -448,7 +450,8 @@ body, a `catch`) can't hold `if` or `try`, even as a `let` RHS; use a block or
 `else if`. A `let`/`bind`/`match` there leaves a following `else` to the `if`.
 
 Range syntax is `start..end` (end exclusive), `start..`, `..end`, and `..`; a
-missing start counts from 0. It also slices: `$arr[1..]`, `(s[..n])`. Use
+missing start counts from 0. Outside brackets, parenthesize a range with a
+start: `let r = (1..5)`. It also slices: `$arr[1..]`, `(s[..n])`. Use
 `Range start end step` only when a step is needed (`Range 5 1 -1` counts down);
 `5..1` is empty.
 

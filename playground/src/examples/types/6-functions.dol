@@ -7,7 +7,7 @@ def retry[T]
   attempts @ Int
   action @ (Int -> T)
 do -> T
-  for attempt = 1..attempts
+  for attempt = (1..attempts)
     try
       return action $attempt
     catch err

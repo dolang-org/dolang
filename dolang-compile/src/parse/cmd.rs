@@ -235,6 +235,7 @@ impl Parser<'_> {
     pub(super) fn parse_cmd_arg0(&mut self, scope: &mut Scope) -> Result<Expr> {
         use TokenInfo::*;
         let res = self.parse_expr(scope, ExprMode::Compact)?;
+        let res = self.compact_range(scope, res)?;
         match self.peek()? {
             Some(token!(ArgSep)) => {
                 self.advance();
@@ -250,6 +251,28 @@ impl Parser<'_> {
             }
         }
         Ok(res)
+    }
+
+    /// Require whitespace or the end of the command after an argument, so
+    /// that nothing more joins it as another argument
+    fn end_cmd_arg(&mut self, scope: &mut Scope, ctx: CmdContext) -> Result<()> {
+        use TokenInfo::*;
+        match self.peek()? {
+            Some(token!(ArgSep)) => {
+                self.advance();
+            }
+            None | Some(token!(StmtSep | Indent | Dedent)) => (),
+            Some(token!(FatArrow)) if ctx.ends_at_arrow() => (),
+            _ => {
+                let token = self.consume();
+                return Err(self.syntax_error(
+                    scope,
+                    Some(token),
+                    "expected whitespace or end of statement",
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn parse_cmd_arg_expr(&mut self, scope: &mut Scope, ctx: CmdContext) -> Result<(Expr, bool)> {
@@ -332,7 +355,23 @@ impl Parser<'_> {
         }
     }
 
+    /// Parse an argument, or the end of the arguments, returning whether the
+    /// arguments ended
     fn parse_cmd_arg(
+        &mut self,
+        scope: &mut Scope,
+        ctx: CmdContext,
+        args: &mut Vec<Arg>,
+    ) -> Result<bool> {
+        let count = args.len();
+        let ended = self.parse_cmd_arg_item(scope, ctx, args)?;
+        if !ended && args.len() > count {
+            self.end_cmd_arg(scope, ctx)?;
+        }
+        Ok(ended)
+    }
+
+    fn parse_cmd_arg_item(
         &mut self,
         scope: &mut Scope,
         ctx: CmdContext,
@@ -407,6 +446,7 @@ impl Parser<'_> {
             Some(token!(Ellipsis)) => {
                 let ellipsis_span = self.advance();
                 let expr = self.parse_expr(scope, ExprMode::Compact)?;
+                let expr = self.compact_range(scope, expr)?;
                 args.push(Arg::Expand(Self::expansion(expr, ellipsis_span, None)));
                 Ok(false)
             }
