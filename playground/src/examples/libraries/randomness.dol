@@ -1,4 +1,4 @@
-# title: Random Names and UUIDs
+# title: Randomness
 import rand uuid:
   - Uuid
   - Guid
@@ -6,20 +6,20 @@ import rand uuid:
 # The module functions draw from a secure generator, fit for secrets
 let adjective = rand.pick ["quiet", "bright", "swift"]
 let animal = rand.pick ["otter", "fox", "owl"]
-echo "Name: $adjective-$animal-$(rand.int(10..100))"
-echo "Token: $(rand.str(16))"
-echo "PIN: $(rand.str(6, alphabet: "0123456789"))"
+echo "Name: $adjective-$animal-$(rand.int $ 10..100)"
+echo "Token: $(rand.str 16)"
+echo "PIN: $(rand.str 6 alphabet: "0123456789")"
 echo "Key: ${rand.bin(8):x}"
 
 # A range with a step samples only the values it iterates over
-echo "Port: $(rand.int(Range(8000, 9000, 10)))"
-echo "Retry in $(rand.float(0.5..1.5))s"
+echo "Port: $(rand.int $ (8000..9000).by 10)"
+echo "Retry in $(rand.float $ 0.5..1.5)s"
 echo "Coin flip: $(rand.bool() && "heads" || "tails")"
 
 # A seeded generator repeats its sequence on every run
 let rng = rand.Rng seed: 2026
 let hosts = ["web1", "web2", "web3", "db1", "db2"]
-echo "Canary hosts: $(rng.sample(hosts, 2))"
+echo "Canary hosts: $(rng.sample hosts 2)"
 let order = [...hosts]
 rng.shuffle $order
 echo "Rollout order: $order"
@@ -34,8 +34,8 @@ for id = ids
 let id = Uuid "{67E55044-10B1-426F-9247-BB680E5FE0C8}"
 echo "Parsed: $id"
 echo "Simple: $(id.hex)"
-echo "Same as URN: $(Uuid("urn:uuid:$id") == id)"
-echo "Same as bytes: $(Uuid(id.bytes) == id)"
+echo "Same as URN: $(Uuid "urn:uuid:$id" == id)"
+echo "Same as bytes: $(Uuid id.bytes == id)"
 echo "Between NIL and MAX: $(Uuid.NIL < id && id < Uuid.MAX)"
 
 # A Guid exposes the fields of a Windows GUID, whose bytes order differently
