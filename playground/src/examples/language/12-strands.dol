@@ -1,5 +1,9 @@
 # title: Strands
 import time
+import strand:
+  - from
+  - where
+  - collect
 
 # Strands are lightweight tasks. Each suspends while it waits, so the others
 # run in the meantime, with no `async` or `await`.
@@ -37,6 +41,18 @@ let producer = spawn do
 for job = recv
   echo "received $job"
 producer.join()
+
+# A pipeline runs each stage in its own strand and connects them with
+# channels. A `for` with no `=` reads a stage's input and `put` writes its
+# output.
+echo ── Pipelines ───────────────────────────
+let squares = pipeline
+  do from (1..8)
+  do where do |n| (n % 2 == 1)
+  do for n => put "$n squared is $(n * n)"
+  do collect()
+for line = squares
+  echo $line
 
 # A scope starts strands as it goes and yields each as it finishes, here to
 # take the fastest of several mirrors and cancel the rest
