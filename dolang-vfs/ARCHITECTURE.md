@@ -153,10 +153,7 @@ syntax directly. The child serves the direct backend until shutdown or
 disconnect.
 
 For automated tests, `vfs.windows_admin(elevate: false)` uses a normal
-same-user process launch instead. Windows release validation must also accept a
-real UAC prompt, perform an operation requiring administrator access, call
-`stop()`, and confirm that the child exits. Cancelling the prompt must return
-an error without leaving a child process.
+same-user process launch instead; the UAC path itself is untested (#2305).
 
 An elevated Windows VFS process cannot reliably use console handles inherited
 from its non-elevated parent. Programs which require console input or output

@@ -602,7 +602,8 @@ impl<'db> Solver<'db> {
 
     /// Whether a diagnostic of a case's trial is a contradiction of what tells
     /// the case from the others: the keys its schema has, and the items its
-    /// family's other cases share no value with (see [`Case::discriminants`]).
+    /// family's other cases share no value with (see
+    /// [`Database::discriminate`]).
     /// Type arguments and a function's signature tell no cases apart, so a
     /// contradiction within one of such an item isn't one. What its other
     /// items are, and the application of its family it builds, are checked of
@@ -751,7 +752,7 @@ impl<'db> Solver<'db> {
 
     /// Whether a schema may fit a case of a family by what's read of both
     /// without solving. It can't where an item the case writes that tells it from
-    /// the family's other cases (see [`Case::discriminants`]) is literals, and
+    /// the family's other cases (see [`Database::discriminate`]) is literals, and
     /// the schema's item of that key is another literal, or where the case
     /// requires a literal key that the schema, each of whose items is required
     /// and has a literal key, lacks. Its trial would reject it by that item or

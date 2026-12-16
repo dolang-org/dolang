@@ -1,3 +1,12 @@
+//! The bytecode CFG: what [`crate::lower`] builds and [`crate::emit`]
+//! linearizes.
+//!
+//! It is close to the VM: a [`Graph`] holds functions, each with entry and exit
+//! blocks, and lexical [`Scope`]s, which hold captured variables in upvar
+//! records at runtime. A [`Block`] holds stack-machine instructions and ends in
+//! a terminal. Non-local exits branch through `NlGuard` scopes. Type checking
+//! uses a different graph (`typeck/cfg`).
+
 use std::cell::{Ref, RefCell, RefMut};
 
 use rustc_hash::FxHashSet;

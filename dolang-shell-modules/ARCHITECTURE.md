@@ -3,9 +3,8 @@
 Owns the stock Do modules bundled into the shell binary, and the typelibs of
 every bundled module, native or not.
 
-- **Source ownership**: `lib/` contains the standard Do modules previously
-  embedded by `dolang-shell`. `stub/` declares the native modules of `dolang`
-  and the extensions.
+- **Source ownership**: `lib/` contains the standard Do modules. `stub/`
+    declares the native modules of `dolang` and the extensions.
 - **Build-time compilation**: `build.rs` compiles `lib/` sources into bytecode
   and typelibs, and stubs into typelibs, and generates a public resource
   table. A table there selects sources by feature: each optional extension has

@@ -2,7 +2,7 @@
 
 HTTP client for Do via `reqwest`. A `Global` singleton holds VM registrations.
 `Client` objects expose standard HTTP verbs; requests take a URL and optional
-callback plus keyword arguments (`body`, `lines`, `json`, `multipart`,
+callback plus key arguments (`body`, `lines`, `json`, `multipart`,
 `headers`, `query`, `status`). The extension registers an `http` module
 exporting `Client`, the response and error types, and a function for each verb
 that uses a fresh client. The `url` module and `Url` object live in

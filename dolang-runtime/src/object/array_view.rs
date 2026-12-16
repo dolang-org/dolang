@@ -110,7 +110,7 @@ pub trait ArrayLike<'v>: 'v {
 /// [`Object`] method implementations over an [`ArrayLike`] projection of a native object.
 ///
 /// To expose the projection itself as a value, use
-/// [`AllocExt::array_view`](crate::vm::AllocExt::array_view).
+/// [`AllocExt::array_view`].
 pub struct ArrayView<'v, I: ArrayLike<'v>>(Infallible, PhantomData<(&'v (), I)>);
 
 impl<'v, I: ArrayLike<'v>> ArrayView<'v, I> {

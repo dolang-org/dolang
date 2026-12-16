@@ -45,7 +45,7 @@
 //! back edge. The collection keeps an [`Item::For`] and [`Item::If`] tree with
 //! the variables as its leaves, which says only how often each value occurs.
 //! The variables and the comprehension's bindings start as bottom
-//! ([`Var::bottom`]), so a path that doesn't assign one adds nothing to it.
+//! ([`VarFlags::BOTTOM`]), so a path that doesn't assign one adds nothing to it.
 //!
 //! A `finally` is entered by [`Terminal::Leave`] with a tag saying how to continue
 //! once [`Terminal::EndFinally`] ends it: at a block, or by rethrowing. Lowering

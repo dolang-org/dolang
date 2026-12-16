@@ -1057,7 +1057,7 @@ impl<'v, 'a> FmtParam<'v, 'a> {
     }
 }
 
-/// Type-discriminating view of a [`Value`].
+/// Type-discriminating view of a [`Value`](crate::value::Value).
 ///
 /// New variants may be added as more types gain a view, so a consumer outside
 /// this crate must decide what an unrecognized one means rather than being

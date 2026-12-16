@@ -1,4 +1,45 @@
 //! Reduction of one subtype judgment.
+//!
+//! [`Solver::reduce`] tries its rules in order, each of which may decide the
+//! judgment or leave it to the next, and then relates the heads by their forms
+//! ([`Solver::structure`]):
+//!
+//! 1. identity, the dynamic type and bottom;
+//! 2. forms that can't be judged: `Unsupported`, and an escaped rigid;
+//! 3. a schema rigid or skolem as the schema that only includes it;
+//! 4. an inference variable on either side, which takes a bound and waits;
+//! 5. a union listing the left side, or expanding its pack;
+//! 6. a rigid or skolem on the left, through its bounds;
+//! 7. projections, related by their variances;
+//! 8. a rigid or skolem on the right, below which is only itself;
+//! 9. a stuck projection on the right, through what it lowers to;
+//! 10. a union on the right, through one of its members;
+//! 11. an overloaded function on the left, as one of its overloads.
+//!
+//! These principles hold across the rules:
+//!
+//! - The dynamic type is consistent with everything of its kind, in either
+//!   direction and in any position. Consistency isn't transitive, so no rule
+//!   chains through it: `Int` and `Str` are each consistent with `Unknown`, and
+//!   still unrelated. A union on the left keeps it as an ordinary member, so
+//!   every other member must still hold.
+//! - Inputs are assumed well formed. Exposure substitutes a generic's arguments
+//!   without checking their bounds, which well-formedness checking establishes.
+//!   Matching constructors decompose by declared variance.
+//! - Nominal judgments walk the inheritance graph left to right and depth
+//!   first, carrying substitutions, as runtime member lookup does. The first
+//!   declaration that matches decides, even when its arguments then contradict
+//!   or stay unresolved, and an earlier incomplete branch isn't skipped to
+//!   find a later match. Nothing is inferred speculatively or combined from
+//!   several paths.
+//! - A function type is below another when its parameters include the other's,
+//!   its result is below the other's, and its ambient channels are above the
+//!   other's. Channels are implicit arguments, so both are contravariant.
+//! - A closed union on the right is proved by a member, each probed in
+//!   isolation so that no bound leaks into this solver. A literal, function or
+//!   class on the left contradicts it only when every member refutes it (see
+//!   [`Solver::closed_member`]). A union still to infer through chooses its
+//!   member by trials (see [`super::alternatives`]).
 
 use std::ops::ControlFlow::{self, Break, Continue};
 

@@ -1298,7 +1298,7 @@ fn components(nodes: &[DeclId], edges: &FxHashMap<DeclId, Vec<DeclId>>) -> Vec<V
 }
 
 /// The item each of a variadic binder's items is bounded by, if its bound is
-/// only that: the schema [`populate`](super::populate) makes of an item bound.
+/// only that: the schema [`populate`](super::populate()) makes of an item bound.
 /// An item of `Value` bounds only the lanes, which the schema shows.
 fn each_item(db: &Database, rest: Rest, bound: TypeId) -> Option<TypeId> {
     let Type::Schema(items) = db.ty(bound) else {

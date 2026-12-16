@@ -4,9 +4,10 @@
 //!
 //! A variant is a run analyzed again with its root's declared type taken from
 //! one overload. Its parameter list is walked against the overload's argument
-//! schema as a pattern ([`Solver::bind_schema`]), so overloads that differ in
-//! arity need nothing special: an absent parameter takes its default's own type,
-//! and a present one skips its default. What the variants report is merged, each
+//! schema as a pattern
+//! ([`Solver::bind_schema`](crate::typeck::solver::Solver::bind_schema)), so
+//! overloads that differ in arity need nothing special: an absent parameter
+//! takes its default's own type, and a present one skips its default. What the variants report is merged, each
 //! problem once, under the overloads that found it.
 
 use super::{At, Flow, Problem, Results, State};

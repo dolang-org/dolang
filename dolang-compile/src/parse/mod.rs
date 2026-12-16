@@ -1,3 +1,16 @@
+//! The parser: recursive descent over the lexer's tokens, with Pratt parsing
+//! for operators (`expr.rs`).
+//!
+//! [`ExprMode`] is the language's syntactic level: `Shell` at statement level,
+//! `Compact` after `$` and in the positions that are implicitly compact, and
+//! `Full` inside brackets. The submodules follow the grammar: statements,
+//! commands, vertical layout, patterns, types, strings and templates, imports,
+//! functions and classes. Diagnostics are in `diag.rs`.
+//!
+//! Errors are recorded and parsing continues where it can. With `recover`, the
+//! partial tree is kept, for tooling; without it, a unit with errors parses to
+//! an empty block.
+
 use self::stream::Peek;
 use crate::{
     ast::{Arg, Block, Expand, Expr, Function, GroupDelim, Ident, Key, Root, Single},

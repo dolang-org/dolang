@@ -140,8 +140,8 @@ pub class Server: Func
   pub def (init) self
     ...
 
-  # The server's base URL. Use `/` to build
-  # request paths.
+  # The server's base URL. Use `/` to build request paths: the URL's string
+  # form ends in `/`, so `"$(server.url)/users"` has a double slash.
   #
   # ## Example
   #

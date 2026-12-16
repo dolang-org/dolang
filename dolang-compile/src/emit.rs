@@ -1,3 +1,6 @@
+//! Emission: the bytecode CFG written as a bytecode file, with each function's
+//! code, constants and the debug tables that map instructions back to spans.
+
 use std::{
     borrow::Cow,
     cell::{Cell, RefCell},

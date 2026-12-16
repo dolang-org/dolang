@@ -6,7 +6,7 @@ runtime, and supporting file I/O through the shell VFS on Unix.
 
 ## Object Model
 
-Four object types are exposed to Do programs:
+These object types are exposed to Do programs:
 
 - **Connection** - Database connection. Methods: `prepare`, `execute`, `close`,
   `transaction`. Has a strand-level `in_use` flag that prevents concurrent

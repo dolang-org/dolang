@@ -1,3 +1,9 @@
+//! The Do compiler frontend: source to bytecode, and type checking.
+//!
+//! [`Config::unit`] parses and elaborates a source file into a [`Unit`], and
+//! [`Unit::emit`] writes its bytecode. [`typeck::Check`] checks a set of units
+//! together. The design is in this crate's `ARCHITECTURE.md`.
+
 #![deny(warnings)]
 
 pub(crate) mod ast;
