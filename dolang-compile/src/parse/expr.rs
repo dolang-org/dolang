@@ -42,6 +42,9 @@ struct Prec(
 
 impl Prec {
     const INDEX: Self = Self(Assoc::Left, 2100);
+    /// Tighter than a juxtaposed call, whose callee or argument it can start,
+    /// but looser than anything postfix
+    const UNARY: Self = Self(Assoc::Right, 2050);
     const CALL: Self = Self(Assoc::Left, 2000);
     const SHIFT: Self = Self(Assoc::Left, 1175);
     const RANGE: Self = Self(Assoc::Left, 1150);
@@ -97,7 +100,7 @@ impl Op {
 
     fn unary_prec(&self) -> Option<Prec> {
         Some(match self {
-            Op::Minus | Op::Bang | Op::Tilde => Prec(Assoc::Right, 1900),
+            Op::Minus | Op::Bang | Op::Tilde => Prec::UNARY,
             _ => return None,
         })
     }

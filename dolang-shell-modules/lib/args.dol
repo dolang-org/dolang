@@ -324,7 +324,7 @@ class Param
 
   pub def coerce self value@Str -> Value
     let values = self.values
-    if (values != nil && !values.contains value)
+    if (values != nil && !values.contains(value))
       throw Error "unexpected value for $(self.name): $value" nil
     self.parse $value
 
@@ -742,7 +742,7 @@ class Parser
         let col = "  $(pad_right cs col_w)"
         if o.help
           let h = o.help
-          if (has_default o && o.default != nil && !type o Flag)
+          if (has_default o && o.default != nil && !type(o, Flag))
             lines.push "$col$h (default: $(o.default))"
           else
             lines.push "$col$h"

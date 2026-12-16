@@ -1378,8 +1378,8 @@ pub class BaseArray[T]: Iterable[T] @Seq[T]
   # let arr = [1, 2, 3, "hello"]
   # assert (arr.contains 2)
   # assert (arr.contains "hello")
-  # assert (!arr.contains 4)
-  # assert (![].contains 1)
+  # assert (!arr.contains(4))
+  # assert (![].contains(1))
   # ```
   pub def contains
     self
@@ -2596,12 +2596,12 @@ do
   #
   # # Key-only check. A bareword key is a `Sym`, so `"a"` would not match it.
   # assert (d.contains :a:)
-  # assert (!d.contains :z:)
+  # assert (!d.contains(:z:))
   #
   # # Key + value check (multi-map aware)
   # assert (d.contains :a: 1)
   # assert (d.contains :a: 3)
-  # assert (!d.contains :a: 2)
+  # assert (!d.contains(:a:, 2))
   # ```
   pub def contains
     self
@@ -4590,15 +4590,15 @@ pub class Range[T @ Step[T]]: Iterable[T] @Spread[T]
   # let r1 = Range 0 5
   # assert (r1.contains 0)
   # assert (r1.contains 4)
-  # assert (!r1.contains 5)
+  # assert (!r1.contains(5))
   #
   # let r2 = Range 5 0 -2
   # assert (r2.contains 5)
   # assert (r2.contains 1)
-  # assert (!r2.contains 2)
+  # assert (!r2.contains(2))
   #
   # # Without a step, the range ascends, and 5..0 is empty
-  # assert (!(Range 5 0).contains 3)
+  # assert (!(Range 5 0).contains(3))
   # ```
   pub def contains
     self
@@ -5089,7 +5089,7 @@ pub class Str: @Index[Range[Int], Str]
   # #>   - assert
   # assert ("foobar".contains "foo")
   # assert ("foobar".contains "bar")
-  # assert (!"foobar".contains "baz")
+  # assert (!"foobar".contains("baz"))
   # assert ("foobar".contains "")  # empty string is always contained
   # ```
   pub def contains

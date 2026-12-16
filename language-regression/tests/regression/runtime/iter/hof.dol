@@ -24,13 +24,13 @@ assert ([1, 2, 3].iter().all())
 assert (![1, 0, 3].iter().all())
 assert ([].iter().all())
 assert ([1, 2, 3].iter().all (do |x| x > 0))
-assert (![1, 2, 3].iter().all (do |x| x < 3))
+assert (![1, 2, 3].iter().all(do |x| x < 3))
 
 assert ([0, 0, 3].iter().any())
 assert (![0, false, nil].iter().any())
 assert (![].iter().any())
 assert ([1, 2, 3].iter().any (do |x| x > 2))
-assert (![1, 2, 3].iter().any (do |x| x > 5))
+assert (![1, 2, 3].iter().any(do |x| x > 5))
 
 let seen = []
 let ok = [1, 2, 3].iter().all do |x|

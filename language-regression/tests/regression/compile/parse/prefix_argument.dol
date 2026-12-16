@@ -1,0 +1,24 @@
+# A prefix operator applies to a juxtaposed call's callee or argument alone
+def f ...a => str $a
+let a = 1
+let xs = [10, 20]
+
+echo (f !a a) (f a !a a) (f !a !a) (f !f(a) a) (f !xs[0] a) (f k: !a a)
+
+# Negating makes a callable that prefixes its result
+class Sign
+  field text = ""
+  def (init) self text
+    self.#text = text
+  def (neg) self => Sign "-$(self.#text)"
+  def (call) self x => "$(self.#text)$x"
+let s = Sign "+"
+echo (s 1) (-s 1) (- s 1) (--s 1) (1 == 1 && -s 2)
+
+# Anything postfix binds more tightly
+echo (!f(a)) (!xs[0]) (!xs.len) (-xs[0] + 1)
+# output: END
+# (false, 1) (1, false, 1) (false, false) (false, 1) (false, 1) (k: false, 1)
+# +1 -+1 -+1 --+1 -+2
+# false false false -9
+# END
