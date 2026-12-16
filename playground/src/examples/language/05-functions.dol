@@ -1,0 +1,65 @@
+# title: Functions
+# A function returns the result of its last statement. `=>` puts a short body
+# on the same line.
+echo ── Return values ───────────────────────
+def area w h
+  (w * h)
+def double x => (x * 2)
+echo (area 3 4) (double 21)
+
+# A default may use earlier parameters, and is evaluated on each call.
+# `key: name` takes a key argument under a different local name.
+echo ── Defaults and key parameters ─────────
+def window start end = (start + 10) step: by = 1
+  [...Range(start, end, by)]
+echo (window 5) (window 0 20 step: 5)
+
+# `*` collects extra positional arguments, `**` extra key arguments, and `...`
+# both at once
+echo ── Rest parameters ─────────────────────
+def run cmd *args **opts
+  echo "$cmd args=$args opts=$opts"
+def log level ...rest
+  echo "[$level]" ...rest
+run ls -l -a color: always
+log INFO deployed web1 in: 3s
+
+# A long parameter list can go in a block, with `do` starting the body
+echo ── Vertical parameters ─────────────────
+def build
+  :image
+  :tag = "latest"
+  :push = false
+  ...extra
+do
+  echo "building $image:$tag push=$push" ...extra
+build image: api --no-cache
+build image: web tag: v2 push: true
+
+# `do` creates a block, which is an anonymous function closure
+echo ── Closures ────────────────────────────
+def counter n
+  do
+    n = (n + 1)
+    n
+let next_id = counter 100
+next_id()
+echo "next id:" $next_id()
+
+# If introduced in a full expression context (e.g. within parentheses),
+# its body is a single expression
+echo ── Anonymous functions ─────────────────
+let names = ["web", "db", "cache"]
+echo [...names.map(do |n| n.upper())]
+let shout = (do |s| "$(s.upper())!")
+echo (shout "hello")
+
+# `return` in a `do` block leaves the enclosing `def`
+echo ── Returning from a block ──────────────
+def describe services name
+  let port = services.get $name else: do
+    return "$name is not a known service"
+  "$name listens on port $port"
+let services = {"ssh": 22, "http": 80}
+echo $ describe $services http
+echo $ describe $services smtp

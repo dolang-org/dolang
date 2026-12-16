@@ -1,0 +1,63 @@
+# title: Commands
+# At statement level, words are literal strings, as in a shell. Punctuation
+# and operators are part of the text.
+echo ── Literal words ───────────────────────
+echo deploying to https://example.com/api?version=2
+
+let one = 1
+
+# Parentheses introduce a conventional full expression context with arithmetic
+# operators, bare words as variables, etc.
+echo ── Expressions ─────────────────────────
+echo 1+1 = (1 + one * one)
+
+# This prints how many arguments it receives, and what they are
+def show ...args
+  echo $args.len arguments: $args
+
+# Example function for later
+def address host :port = 22 :user = "root"
+  "$user@$host:$port"
+
+# Example variables for later
+let target = "web server"
+let hosts = ["web1", "db1"]
+let empty = ""
+let ready = false
+let version = 3
+
+# `$` starts a compact expression, supports variables, field access,
+# indexing, C-style calls, and unary operators.  Unlike in a shell, a substitution is
+# always exactly one argument: it isn't split on spaces, and an empty value
+# isn't dropped.
+echo ── Substitution ────────────────────────
+show deploy web server now
+show deploy $target now
+show before $empty after
+show $hosts[0] $hosts.len $target.upper() $!ready
+echo $address(hosts[0])
+echo $address("db2", port: 2222)
+
+# Compact expressions, literal strings, and quoted strings are implicitly concatenated
+echo ── Concatenation ───────────────────────
+show $hosts[1]:5432 app-v$version".tar.gz"
+
+# `f()` calls a function with no arguments
+echo ── Zero-argument calls ─────────────────
+show()
+
+# Key arguments name a parameter. `:user` passes the variable `user` as
+# `user:`, and `...` spreads a collection's items as arguments.
+echo ── Key arguments ───────────────────────
+let user = "deploy"
+let opts = (port: 2200, user: "admin")
+show db3 port: 2222 :user
+show db4 ...opts
+
+# `$` followed by a space treats the rest of the line as a command, and passes
+# its result as one argument.
+echo ── Low-precedence calls ────────────────
+echo $ address db5 port: 2022
+
+# Each `$` takes everything after it, so a chain of calls nests to the right
+echo $ address $ target.replace " " "-"

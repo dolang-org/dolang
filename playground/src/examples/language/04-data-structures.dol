@@ -1,0 +1,63 @@
+# title: Data Structures
+# Arrays are mutable sequences, and tuples immutable ones. `(x,)` is a tuple of
+# one item.
+echo ── Arrays and tuples ───────────────────
+let hosts = ["web1", "web2"]
+hosts.push db1
+echo $hosts $hosts[0] $hosts[-1] $hosts[1..]
+let point = (3, 4)
+echo $point $point[1] (dbg (point,))
+
+# Dicts map keys to values, in insertion order. A bare key is a symbol, while
+# a quoted, numeric, `$` or parenthesized key is evaluated.
+echo ── Dicts ───────────────────────────────
+let field = "id"
+let user = {
+  name: "alice", "full name": "Alice Smith", 42: "answer",
+  $field: 7, (field.upper()): "uid",
+}
+user[:shell:] = "/bin/bash"
+echo $user[:name:] $user["full name"] $user[42] $user["id"] $user["ID"]
+echo $user.get(:missing:, default: "none") $user.contains(:shell:)
+for key value = user
+  echo "  $key = $value"
+
+# A pack is a tuple that also has symbol keys, as a call's arguments do. A
+# record is its mutable counterpart, written with braces.
+echo ── Packs and records ───────────────────
+let request = ("GET", "/index.html", http: 1.1)
+echo $request[0] $request[1] $request[:http:]
+echo $request.with(http: 2)
+let job = {"build", "test", timeout: 60}
+job.push deploy
+job[:timeout:] = 120
+echo $job
+
+# A struct reads and writes its keys as fields
+echo ── Structs ─────────────────────────────
+let server = struct host: localhost port: 22
+server.port = 2222
+echo "$(server.host):$(server.port)"
+
+# A set holds each value once, keeping the first order it saw them in
+echo ── Sets ────────────────────────────────
+let tags = Set ["linux", "web", "linux", "prod"]
+tags.add web
+echo [...tags] $tags.contains("prod")
+
+# `...` spreads one collection into another, or into a call's arguments. A
+# dict can hold a key more than once, and indexing gives its latest value.
+echo ── Spreading ───────────────────────────
+let more = [...hosts, "cache1"]
+let defaults = {port: 80, tls: false}
+let site = {...defaults, tls: true, name: "docs"}
+echo $more $site $site[:tls:]
+echo ...more
+
+# `for` and `if` inside a literal generate its items
+echo ── Comprehensions ──────────────────────
+let ports = [for i = 0..3 => 8000 + i]
+let sites = [{name: "docs", tls: true}, {name: "old", tls: false}]
+let secure = [for :name :tls = sites => if tls => name]
+let by_host = {for i h = hosts.enumerate() => (h): i}
+echo $ports $secure $by_host
