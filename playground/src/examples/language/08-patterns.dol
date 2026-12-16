@@ -1,0 +1,70 @@
+# title: Pattern Matching
+# `let` unpacks sequences by position and keyed values by key. `...` collects
+# what's left, and parentheses unpack a nested item.
+echo ── Unpacking ───────────────────────────
+let first second ...rest = [1, 2, 3, 4]
+echo $first $second [...rest]
+let :name port: listen = {name: "web", port: 8080}
+echo $name $listen
+let host (lo hi) = ("db1", (5432, 5440))
+echo "$host ports $lo-$hi"
+
+# `for` unpacks each item it visits
+echo ── Patterns in for ─────────────────────
+for :name :role = [{name: "web1", role: "frontend"}, {name: "db1", role: "database"}]
+  echo "$name is a $role"
+
+# `bind` lays a pattern out vertically, and fills absent items from defaults
+echo ── bind ────────────────────────────────
+def connect options
+  bind options
+    :host
+    :port = 22
+    :user = "root"
+  "$user@$host:$port"
+echo $ connect {host: "db1"}
+echo $ connect {host: "db2", port: 2222, user: "admin"}
+
+# With `else`, a failed match runs a branch that must leave
+echo ── let with else ───────────────────────
+def parse_setting line
+  let key value = line.split "=" limit: 1
+  else return nil
+  (key.trim(), value.trim())
+echo $ parse_setting "timeout = 30"
+echo $ parse_setting "verbose"
+
+# `if let` tests whether a pattern matches. `Array(...)` tests the type before
+# unpacking.
+echo ── if let ──────────────────────────────
+for item = [[1, 2], [1, 2, 3], 42]
+  if let Array(a b) = item
+    echo "pair $a $b"
+  else
+    echo "not a pair: $item"
+
+# `match` tries arms in order. Patterns can test a type with `C(...)`, compare
+# with a constant, list alternatives with `|`, and add an `if` guard.
+echo ── match ───────────────────────────────
+def describe request
+  match request
+    "ping" => "health check"
+    Str(path) if path.starts_with "/api/" => "API call to $path"
+    Str(path) => "page $path"
+    ("GET" | "HEAD") Str(path) => "read of $path"
+    "POST" path Dict(body) => "write of $(body.len) field(s) to $path"
+    Int(code) if (code >= 400) => "error $code"
+    :status ... => "response $status"
+    _ => "unknown"
+
+let requests = $
+  - ping
+  - /api/users
+  - /index.html
+  - ["HEAD", "/logo.png"]
+  - ["POST", "/users", {name: "alice"}]
+  - 404
+  - {status: 200, body: "ok"}
+  - (1, 2, 3)
+for request = requests
+  echo $ describe $request

@@ -1,0 +1,64 @@
+# title: Iterator Chains
+# Arrays, ranges, dicts, strings and other iterables share these methods. Most
+# return a lazy iterator, which does no work until something consumes it: a
+# spread, a `for` loop, or a method that returns a single result.
+echo ── Laziness ────────────────────────────
+let noisy = (1..1000).map do |x|
+  echo "  computing $x"
+  (x * 10)
+echo "Nothing computed yet"
+echo "First two: $([...noisy.take 2])"
+
+# `map` and `filter` transform items one at a time. `flat_map` and `flatten`
+# splice in the items of nested iterables.
+echo ── Transforming ────────────────────────
+let numbers = (1..11)
+let even_squares = numbers.filter(do |x| x % 2 == 0).map(do |x| x * x)
+echo "Even squares: $([...even_squares])"
+let steps = ["build test", "deploy"].flat_map do |s| s.split " "
+echo "Steps: $([...steps])"
+echo "Flattened: $([...[[1, 2], [], [3]].flatten()])"
+
+# `skip` and `take` count items, and their `_while` forms test them
+echo ── Slicing ─────────────────────────────
+echo "Middle: $([...numbers.skip(3).take(4)])"
+let log = ["# config", "# v2", "start", "work", "stop", "cleanup"]
+let body = log.skip_while(do |l| l.starts_with "#").take_while(do |l| l != "stop")
+echo "Between header and stop: $([...body])"
+
+# `zip` walks iterables side by side, `chain` runs them end to end, and
+# `enumerate` numbers the items
+echo ── Combining ───────────────────────────
+let hosts = ["web1", "web2", "db1"]
+let ports = [80, 8080, 5432]
+for i (host port) = hosts.zip(ports).enumerate()
+  echo "$i: $host:$port"
+echo "All targets: $([...hosts.chain ["cache1"] ["queue1"]])"
+
+# `batches`, `tuples` and `windows` group consecutive items
+echo ── Grouping ────────────────────────────
+echo "Batches of 2: $([...hosts.batches 2])"
+for key value = ["region", "eu", "tier", "web"].tuples 2
+  echo "$key=$value"
+let readings = [3, 7, 6, 12]
+let deltas = readings.windows(2).map do |(a b)| (b - a)
+echo "Changes: $([...deltas])"
+let by_kind = hosts.group_by(do |h| h[..-1])
+echo "By kind: $by_kind"
+echo "As dict: $({...hosts.zip(ports).kv()})"
+
+# These consume the items to produce one result
+echo ── Reducing ────────────────────────────
+echo "Sum: $(numbers.fold(0, do |acc x| acc + x))"
+echo "Any over 9: $(numbers.any do |x| x > 9), all positive: $(numbers.all do |x| x > 0)"
+echo "First over 4: $(numbers.find do |x| x > 4)"
+echo "Missing: $(numbers.find (do |x| x > 99) default: nil)"
+echo "Longest name: $(hosts.max key: do |h| h.len), least port: $(ports.min())"
+echo "Odd count: $(numbers.filter(do |x| x % 2 == 1).count())"
+
+# An iterator hands out each item once, so it can be consumed piecemeal
+echo ── Stepping ────────────────────────────
+let it = hosts.iter()
+echo "Next: $(it.next())"
+echo "Rest: $([...it])"
+echo "After the end: $(it.next default: "done")"

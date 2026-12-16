@@ -182,7 +182,7 @@ pub class Lock[T]
 # ```playground
 # let total = strand.Mutex 0
 # fork
-#   for _ = 0..3
+#   for _ = (0..3)
 #     do total.with do |g| g.value = (g.value + 1)
 # echo (total.with do |g| g.value)
 # ```

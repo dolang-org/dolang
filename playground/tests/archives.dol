@@ -46,7 +46,7 @@ assert_eq (change.apply "alpha\nbeta\n") "alpha\ngamma\n"
 
 let done = progress.with do
   progress.show total: 3 message: counting do |indicator|
-    for _ = 0..3
+    for _ = (0..3)
       indicator.delta()
     indicator.position
 assert_eq $done 3

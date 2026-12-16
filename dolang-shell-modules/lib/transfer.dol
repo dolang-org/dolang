@@ -998,7 +998,7 @@ do -> (Array[Placed], Dict[Str, Placed])
       let output = (record_path output_parts)
       if (outputs.contains output)
         throw std.ValueError "duplicate archive output: $output"
-      for end = 1..output_parts.len
+      for end = (1..output_parts.len)
         let ancestor_key = (record_path output_parts[..end])
         let ancestor_record = (outputs.get ancestor_key)
         if (ancestor_record && ancestor_record.kind != :DIR:)

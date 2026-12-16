@@ -1820,7 +1820,7 @@ pub class Image
     # Image removal is idempotent, so retry briefly instead; if an earlier
     # attempt got the image after all, a later one finding it gone is success.
     let racy = (force && self.#runtime.id == :PODMAN:)
-    for attempt = 1..(RMI_RETRY_ATTEMPTS + 1)
+    for attempt = (1..RMI_RETRY_ATTEMPTS + 1)
       let out @ Array[Str] = []
       let lines @ Array[Str] = []
       try

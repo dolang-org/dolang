@@ -273,7 +273,7 @@ def check_module_channels fail
       source = "$(source)throw std.TypeError(\"module failed\")\n"
     path.write $source
     # The first run compiles, the second loads the cache entry.
-    for _ = 0..2
+    for _ = (0..2)
       let output = []
       strand.pipeline input: [11, 12] output: $output
         do
@@ -310,7 +310,7 @@ def run_passes_channels_through()
       strand.put $strand.input().next()
       import std
       strand.put $strand.input().next()
-    for _ = 0..2
+    for _ = (0..2)
       let output = []
       # A script reads and writes the script channels; feeding it plain values
       # shows that the run passes the caller's channels through unchanged.
@@ -331,7 +331,7 @@ def run_does_not_retry_runtime_bytecode_errors()
       load.run b"invalid bytecode"
     # Redirected to a plain sink, which a script's channels don't fit.
     let run = (exec.run !@ std.Unknown)
-    for _ = 0..2
+    for _ = (0..2)
       let output = []
       strand.redirect output: $output do
         assert_throws $load.BytecodeError do run $path

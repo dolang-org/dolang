@@ -1,4 +1,4 @@
-# title: HTTP requests
+# title: HTTP Requests
 import http url strand:
  - from
  - pool

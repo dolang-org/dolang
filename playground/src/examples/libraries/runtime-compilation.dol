@@ -1,4 +1,4 @@
-# title: Runtime compilation
+# title: Runtime Compilation
 import compile load
 
 # Compile a source string and execute the resulting bytecode.

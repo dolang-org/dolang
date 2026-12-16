@@ -1,0 +1,84 @@
+# title: Strands
+import time
+import strand:
+  - from
+  - where
+  - collect
+
+# Strands are lightweight tasks. Each suspends while it waits, so the others
+# run in the meantime, with no `async` or `await`.
+def check host delay
+  time.sleep $delay
+  echo "  $host finished"
+  "$host ok after ${delay:.2f}s"
+
+# `spawn` starts a strand in the background, and `join` waits for its result
+echo ── spawn ───────────────────────────────
+let backup = spawn do check backup 0.3
+echo "backup running: $(!backup.done)"
+
+# `fork` runs blocks at once and waits for them all. Its results are in the
+# order of the blocks, whichever finishes first.
+echo ── fork ────────────────────────────────
+let results = fork
+  for host delay = [("web1", 0.2), ("web2", 0.1), ("db1", 0.15)]
+    do check $host $delay
+for line = results
+  echo $line
+
+# Join our background strand from earlier
+echo $backup.join()
+
+# A channel carries values from one strand to another. Iterating the receiving
+# end ends once the sender closes.
+echo ── Channels ────────────────────────────
+let send recv = strand.channel()
+let producer = spawn do
+  for n = (1..4)
+    send.put "job $n"
+    time.sleep 0.05
+  send.close()
+for job = recv
+  echo "received $job"
+producer.join()
+
+# A pipeline runs each stage in its own strand and connects them with
+# channels. A `for` with no `=` reads a stage's input and `put` writes its
+# output.
+echo ── Pipelines ───────────────────────────
+let squares = pipeline
+  do from (1..8)
+  do where do |n| (n % 2 == 1)
+  do for n => put "$n squared is $(n * n)"
+  do collect()
+for line = squares
+  echo $line
+
+# A scope starts strands as it goes and yields each as it finishes, here to
+# take the fastest of several mirrors and cancel the rest
+echo ── Scopes ──────────────────────────────
+let mirrors = [("eu", 0.3), ("us", 0.1), ("asia", 0.2)]
+let fastest = strand.scope do |s|
+  for name delay = mirrors
+    s.spawn do
+      time.sleep $delay
+      name
+  let first = s.next().join()
+  s.cancel()
+  first
+echo "fastest mirror: $fastest"
+
+# A mutex lets one strand at a time change a shared value
+echo ── Mutexes ─────────────────────────────
+let balance = strand.Mutex 100
+
+def withdraw amount
+  balance.with do |g|
+    let current = g.value
+    time.sleep 0.01
+    g.value = (current - amount)
+
+fork
+  do withdraw 30
+  do withdraw 50
+echo "balance:" $balance.with(do |g| g.value)

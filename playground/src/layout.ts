@@ -52,8 +52,8 @@ export function layout(workspace: HTMLElement, divider: HTMLElement, toggle: HTM
 
   const setEditorOnly = (editorOnly: boolean) => {
     workspace.classList.toggle('editor-only', editorOnly);
-    toggle.textContent = editorOnly ? 'Show results' : 'Hide results';
     toggle.setAttribute('aria-expanded', String(!editorOnly));
+    toggle.title = editorOnly ? 'Show results' : 'Hide results';
     store('editor-only', editorOnly);
   };
   setEditorOnly(stored('editor-only') === true);

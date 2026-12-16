@@ -172,7 +172,7 @@ A failure that type checking can't rule out needs a type callers can catch:
 
 The distinction between `ValueError` and `DataError` follows what the operation
 is for. Bad contents in what it exists to parse or decode raise `DataError`, as
-`Int "abc"` does. Bad options or settings that control how it works raise
+`int "abc"` does. Bad options or settings that control how it works raise
 `ValueError`, as `indent: -1` does.
 
 ## Subclassing Error Types

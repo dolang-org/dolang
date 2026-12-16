@@ -154,7 +154,7 @@ def native_consumers_use_byte_io()
 # Puts lines until the sink stops, then records the error that stopped it.
 def put_until_stopped seen
   try
-    for _ = 0..100000 => strand.put "x\n"
+    for _ = (0..100000) => strand.put "x\n"
   catch err
     seen.push (type err)
     throw err

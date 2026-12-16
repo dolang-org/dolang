@@ -3,6 +3,15 @@ import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 import type { EditorView } from '@codemirror/view';
 
+// The examples drawer's entry for example `name`
+const example = (page: Page, name: string) => page.locator(`#examples [data-example="${name}"]`);
+// Loads example `name` from the drawer, opening it if need be
+async function pick(page: Page, name: string) {
+  const toggle = page.locator('#example-title');
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+  await example(page, name).click();
+}
+
 // Each test has a context of its own, so its origin private file system starts
 // empty.
 
@@ -14,7 +23,7 @@ async function source(page: Page, value: string) {
 }
 async function run(page: Page) {
   await page.getByRole('button', { name: 'Run', exact: true }).click();
-  await expect(page.locator('#status')).toHaveText(/Finished|Failed/);
+  await expect(page.locator('#run-summary')).not.toBeEmpty();
   await expect(page.locator('#error')).toBeEmpty();
 }
 
@@ -194,7 +203,7 @@ test('the Files tab is read-only while a script runs', async ({ page }) => {
   await seed(page, { '/kept.txt': 'kept' });
   await source(page, 'import time\ntime.sleep 1000\n');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
-  await expect(page.locator('#status')).toHaveText('Running…');
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeEnabled();
   await openFiles(page);
   await expect(page.locator('#files-note')).toBeVisible();
   for (const name of ['Upload', 'New folder', 'Delete']) await expect(button(page, name)).toBeDisabled();
@@ -203,7 +212,7 @@ test('the Files tab is read-only while a script runs', async ({ page }) => {
   await expect(button(page, 'Download')).toBeEnabled();
 
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(page.locator('#status')).toHaveText('Stopped');
+  await expect(page.locator('#run-summary')).toHaveText(/^Cancelled after /);
   await openFiles(page);
   await expect(page.locator('#files-note')).toBeHidden();
   await expect(button(page, 'Delete')).toBeEnabled();
@@ -287,7 +296,7 @@ test('/tmp is emptied when the page loads', async ({ page }) => {
 });
 
 test('the Files example keeps its files from one run to the next', async ({ page }) => {
-  await page.locator('#example').selectOption('Files');
+  await pick(page, 'Files');
   await run(page);
   await expect(page.locator('#output')).toContainText('run 1\n');
   await run(page);
@@ -302,7 +311,7 @@ test('the Files example keeps its files from one run to the next', async ({ page
 
 test('the Checksums example lists the files in storage', async ({ page }) => {
   await seed(page, { '/a.txt': 'alpha', '/d/b.txt': 'beta' });
-  await page.locator('#example').selectOption('Checksums');
+  await pick(page, 'Checksums');
   await run(page);
   const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
   await expect(page.locator('#output')).toContainText(`${sha256('alpha')}  /a.txt`);

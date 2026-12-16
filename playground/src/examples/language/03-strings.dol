@@ -1,0 +1,66 @@
+# title: Strings
+let name = "Alice"
+let disks = ["sda", "sdb", "nvme0n1"]
+
+# `$name` interpolates a variable, and `$(...)` any expression
+echo ── Interpolation ───────────────────────
+echo "Hello, $name!"
+echo "Checking $(disks.len) disks: $(", ".join(disks))"
+
+# `$name` stops at the name, so the text after it can start with `.`
+let basename = "report"
+echo "Writing $basename.txt"
+echo "Its first disk is $(disks[0]), not $disks[0]"
+
+# `${value:spec}` formats as it interpolates: width, alignment, precision and
+# base
+echo ── Formatting ──────────────────────────
+let usage = {sda: 41.3, sdb: 7.5, nvme0n1: 88.0}
+for disk used = usage
+  echo "${disk:<8}|${used:6.1f}%|"
+echo "Permissions ${0o755:o}, mask ${255:#x}, flags ${5:04b}"
+
+# `str` gives a value's plain text, which interpolation uses, and `dbg` a form
+# that shows its type
+echo ── str and dbg ─────────────────────────
+echo (str name) (dbg name) (dbg :ready:) (dbg [1, "two"])
+
+# Raw strings take `\` and `$` literally, and `#` delimiters allow quotes
+echo ── Raw strings ─────────────────────────
+echo r"^\d+\.\d+$" r"C:\Users\$name"
+echo r#"She said, "hi""#
+
+# A here string is the indented block after `|`. Its indentation is removed,
+# and it keeps interpolation.
+echo ── Here strings ────────────────────────
+let config = |
+  [server]
+  name = "$name"
+  disks = $(disks.len)
+echo $config
+
+# `|-` drops the final line break, and `r|` takes the text raw
+let script = r|-
+  #!/bin/sh
+  echo "$HOME"
+echo $script
+
+# `>-` folds the lines of a wrapped string
+let rsync = >-
+  rsync --archive --delete
+  --exclude .git
+  src/ $name@backup:/srv/
+echo $rsync
+
+# Strings have methods for common edits
+echo ── Methods ─────────────────────────────
+let line = "  KEY=Some Value  "
+echo (dbg line.trim())
+echo [...line.trim().split("=")]
+echo $line.trim().lower().replace(" ", "_")
+echo $line.contains("Value") $line.trim().starts_with("KEY")
+
+# `b"..."` is a `Bin` of bytes rather than a `Str` of text
+echo ── Binary strings ──────────────────────
+let crlf = b"\r\n"
+echo $crlf.len (dbg crlf) $Bin("é").len

@@ -12,7 +12,7 @@ import type {
   AnalysisReply, AnalysisRequest, Diagnostic, HoverTip, InlayHint, PageCall, RunReply, RunRequest, Occurrence, Stream,
   TokenRange,
 } from './protocol';
-import { exampleFiles, exampleGroups, examples } from './examples';
+import { exampleGroups, examples } from './examples';
 import { decodeSource, encodeSource } from './share';
 import { loadDraft, saveDraft, store, stored } from './drafts';
 import { doIndentation } from './indent';
@@ -20,16 +20,15 @@ import { layout, tabs } from './layout';
 import { problems } from './problems';
 import { files } from './files';
 import { help } from './help';
+import { picker } from './picker';
 import { backtrace } from './trace';
 import { measure, watch, type Geometry } from './geometry';
 import './style.css';
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const runButton = element<HTMLButtonElement>('run');
-const runLabel = element('run-label');
 const shareButton = element<HTMLButtonElement>('share');
 const copyButton = element<HTMLButtonElement>('copy-output');
-const revertButton = element<HTMLButtonElement>('revert');
 const summary = element('run-summary');
 const showResults = layout(element('workspace'), element('divider'), element<HTMLButtonElement>('toggle-output'));
 // The Files tab lists the file system only once it's first shown.
@@ -46,8 +45,6 @@ const selectTab = tabs(element('execution').querySelector('[role=tablist]')!, id
 });
 const problemList = problems(element('problems'), element('problems-count'), new URL('../api/', document.baseURI));
 const trace = backtrace(element('backtrace'));
-const select = element<HTMLSelectElement>('example');
-const status = element('status');
 const tokenEffect = StateEffect.define<TokenRange[]>();
 const highlights = StateField.define<DecorationSet>({
   create: () => Decoration.none,
@@ -125,11 +122,13 @@ const inlayHints = StateField.define<DecorationSet>({
 });
 const showHints = new Compartment();
 const hintsShown = (on: boolean) => on ? EditorView.decorations.from(inlayHints) : [];
-const hintToggle = element<HTMLInputElement>('type-hints');
-hintToggle.checked = stored('hints') !== false;
-hintToggle.onchange = () => {
-  store('hints', hintToggle.checked);
-  view.dispatch({ effects: showHints.reconfigure(hintsShown(hintToggle.checked)) });
+const hintToggle = element<HTMLButtonElement>('type-hints');
+const hintsOn = () => hintToggle.getAttribute('aria-pressed') === 'true';
+hintToggle.setAttribute('aria-pressed', String(stored('hints') !== false));
+hintToggle.onclick = () => {
+  hintToggle.setAttribute('aria-pressed', String(!hintsOn()));
+  store('hints', hintsOn());
+  view.dispatch({ effects: showHints.reconfigure(hintsShown(hintsOn())) });
 };
 
 // How long the cursor must rest before its name's occurrences are marked.
@@ -205,8 +204,6 @@ function flushDraft() {
 }
 
 const exampleText = (label: string) => label === blankLabel ? '' : examples[label];
-// The editor's file name, after the example last loaded
-const sourceName = () => label === blankLabel ? 'playground.dol' : exampleFiles[label];
 
 // The editor's first text, its example label, and the text that counts as
 // unedited. A restored draft counts as edited unless it matches its example.
@@ -232,7 +229,6 @@ async function initialSource(): Promise<{ doc: string, label: string, loaded: st
 function controls() {
   const running = activeRun !== undefined;
   runButton.classList.toggle('running', running);
-  runLabel.textContent = running ? 'Stop' : 'Run';
   runButton.disabled = running ? stopping : !runner.ready;
   // A script's open files are locked until its run ends.
   fileTree.setRunning(running);
@@ -374,7 +370,8 @@ function start<R extends AnalysisReply | RunReply>(slot: Slot, worker: Worker, h
   };
 }
 function failLoad(message: string) {
-  setError(message);
+  setError(`Could not load playground. Reload to retry.\n${message}`);
+  showResults();
   dropHovers();
   clearTimeout(timer);
   for (const slot of [analysis, runner]) {
@@ -384,7 +381,6 @@ function failLoad(message: string) {
   }
   activeRun = undefined;
   endStop();
-  status.textContent = 'Could not load playground. Reload to retry.';
   controls();
 }
 function startAnalysisWorker() {
@@ -424,18 +420,16 @@ function startAnalysisWorker() {
   });
   postAnalysis({ type: 'docs', url: new URL('docs/', document.baseURI).href });
 }
-function replaceRunWorker(message = 'Loading…') {
+function replaceRunWorker() {
   endStop();
   activeRun = undefined;
-  status.textContent = message;
   start<RunReply>(runner, new Worker(new URL('./run-worker.ts', import.meta.url), { type: 'module' }), {
     ready() {
-      status.textContent = 'Ready';
       controls();
     },
     crash(message) {
       setError(message);
-      replaceRunWorker('Restarting…');
+      replaceRunWorker();
     },
     reply(reply) {
       if (reply.type === 'call') {
@@ -457,7 +451,6 @@ function replaceRunWorker(message = 'Loading…') {
         if (error) trace.show(error);
         const { canceled, exit } = reply.value;
         const failed = error !== undefined || (exit ?? 0) !== 0;
-        status.textContent = canceled ? 'Stopped' : failed ? 'Failed' : 'Finished';
         if (exit !== undefined) summarize('exited', '', exit);
         else summarize(canceled ? 'cancelled' : error ? 'raised' : 'finished');
         showSnapshot();
@@ -484,21 +477,19 @@ function startRun() {
   activeRun = ++requestId;
   runStart = performance.now();
   postRun({ type: 'run', id: activeRun, version, source: view.state.doc.toString(), geometry: consoleSize });
-  status.textContent = 'Running…';
   controls();
 }
 function stopRun() {
   if (activeRun === undefined || stopping) return;
   stopping = true;
   postRun({ type: 'cancel', id: activeRun });
-  status.textContent = 'Stopping…';
   controls();
   // Do code observes cancellation within a bounded amount of work, but native
   // work that never checks for it can't be stopped short of replacing the worker.
   stopTimer = setTimeout(() => {
     setError('Stopped. The run did not respond to cancellation.');
     summarize('cancelled', ', restarting');
-    replaceRunWorker('Restarting…');
+    replaceRunWorker();
   }, stopGraceMs);
 }
 runButton.onclick = () => activeRun === undefined ? startRun() : stopRun();
@@ -531,31 +522,19 @@ copyButton.onclick = async () => {
   }
 };
 help(element<HTMLButtonElement>('help'), element<HTMLDialogElement>('help-dialog'), new URL('docs/', document.baseURI));
-select.add(new Option(blankLabel, blankLabel));
-for (const [label, names] of exampleGroups) {
-  const group = select.appendChild(Object.assign(document.createElement('optgroup'), { label }));
-  for (const name of names) group.appendChild(new Option(name, name));
-}
-select.onchange = () => {
-  if (view.state.doc.toString() !== loadedDoc && !confirm('Replace your edits with this example?')) {
-    select.value = label;
-    return;
-  }
-  label = select.value;
+// Loads example `name`, asking first if that would replace edits. Choosing
+// the current one again restores it, and undo brings the edits back.
+function choose(name: string): boolean {
+  if (view.state.doc.toString() !== loadedDoc && !confirm('Replace your edits with this example?')) return false;
+  label = name;
   loadedDoc = exampleText(label);
-  element('source-name').textContent = sourceName();
-  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: loadedDoc } });
-};
-// Reverting restores the text last loaded, unless that was nothing
-function updateRevert() {
-  revertButton.disabled = !loadedDoc || view.state.doc.toString() === loadedDoc;
-}
-revertButton.onclick = () => {
-  if (!confirm('Discard your edits and restore the source as it was loaded?')) return;
-  // Undo brings the edits back
+  element('example-name').textContent = label;
   view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: loadedDoc }, annotations: isolateHistory.of('full') });
   view.focus();
-};
+  return true;
+}
+const markExample = picker({ pane: element('examples'), list: element('example-list'),
+  toggle: element<HTMLButtonElement>('example-title') }, blankLabel, exampleGroups, choose);
 addEventListener('pagehide', () => { if (view) flushDraft(); });
 
 async function init() {
@@ -567,7 +546,7 @@ async function init() {
     parent: element('editor'),
     state: EditorState.create({
       doc,
-      extensions: [lineNumbers(), history(), highlights, occurrences, inlayHints, showHints.of(hintsShown(hintToggle.checked)),
+      extensions: [lineNumbers(), history(), highlights, occurrences, inlayHints, showHints.of(hintsShown(hintsOn())),
         EditorView.lineWrapping, doIndentation(),
         highlightActiveLine(), highlightActiveLineGutter(), highlightSelectionMatches(), bracketMatching(),
         closeBrackets(), EditorState.languageData.of(() => [{ closeBrackets: { brackets: ['(', '[', '{', '"'] } }]),
@@ -591,7 +570,6 @@ async function init() {
             unsaved = true;
             clearTimeout(draftTimer);
             draftTimer = setTimeout(flushDraft, draftDelayMs);
-            updateRevert();
           }
           if (update.docChanged || update.selectionSet) scheduleOccurrences();
         }),
@@ -601,10 +579,9 @@ async function init() {
   // Lets tests edit through CodeMirror; DOM selection races its focus handling.
   problemList.attach(view);
   trace.attach(view);
-  updateRevert();
   (window as { playground?: { view: EditorView } }).playground = { view };
-  select.value = label;
-  element('source-name').textContent = sourceName();
+  markExample(label);
+  element('example-name').textContent = label;
   shareButton.disabled = false;
   startAnalysisWorker();
   replaceRunWorker();

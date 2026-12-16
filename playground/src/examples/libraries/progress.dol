@@ -13,7 +13,7 @@ def package()
   let chunk = "a line of build output\n".repeat 64
   progress.show total: (chunk.len * 4) units: :BYTES: message: compressing do |indicator|
     compress.compress (io.Cursor archive) :ZSTD: do |stream|
-      for _ = 0..4
+      for _ = (0..4)
         stream.write $chunk
         indicator.delta $chunk.len
   archive.len

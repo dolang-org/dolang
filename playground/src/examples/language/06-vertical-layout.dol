@@ -1,0 +1,91 @@
+# title: Vertical Layout
+# This prints how many arguments it receives, and what they are
+def count ...args
+  echo $args.len $args
+
+# An indented block under a command continues its arguments. A `-` line is one
+# argument, spaces included, and a `key: value` line is a key argument. Other
+# lines hold several arguments separated by spaces, as the first line does.
+echo ── Vertical arguments ──────────────────
+let host = "db1"
+count build -v
+  -Wall -Werror :host
+  - file name.c
+  output: build/app
+  label: $ host.upper()
+
+# `$` followed by a block builds data instead: an array from positional items,
+# a dict from keys, and a record from both
+echo ── Vertical data ───────────────────────
+let flags = $
+  -Wall -Werror
+  - file name.c
+let config = $
+  host: localhost
+  port: 8080
+let task = $
+  - build
+  help: compile the sources
+echo $flags $config $task
+
+# A block under a `-` or key nests another structure. A long text value
+# continues on lines indented past it.
+echo ── Nested data ─────────────────────────
+let people = $
+  - name: Bob
+    roles: $
+      dev ops
+  - name: Alice
+    roles:
+      - admin
+    motd: Welcome back. Remember to rotate
+      the deploy keys this week.
+echo $people[1][:roles:] $people[0][:roles:]
+echo $people[1][:motd:]
+
+# `if` and `match` add items only where they apply, and `...` spreads a
+# collection's items
+echo ── Conditional items ───────────────────
+def build_args level :dry_run = false *extra
+  $
+    --color
+    if dry_run => --dry-run
+    match level
+      Int(n) if (n > 1) => --jobs $n
+      :QUIET: => --quiet --no-progress
+      _ => --verbose
+    ...extra
+
+echo $ build_args 4
+echo $ build_args :QUIET: dry_run: true src tests
+
+# `for` adds its body's items once per element, so the block acts as a
+# comprehension. Each branch of an `if` can add different items.
+echo ── Comprehensions ──────────────────────
+echo
+  for n = ..6
+    if (n % 2 == 0)
+      "$n (even)"
+    else
+      "$n (odd)"
+
+# Comprehensions can sit alongside plain items in the same block
+let menu = $
+  - starter
+  for course = (1..4)
+    - "course $course"
+  - dessert
+echo $menu
+
+# `key: value` lines make the same construct build a dict instead of an array
+let squares = $
+  for n = (1..6)
+    $n: (n * n)
+echo $squares
+
+# Nested `for` loops behave like a Cartesian product
+let grid = $
+  for row = (1..3)
+    for col = (1..3)
+      [row, col]
+echo $grid

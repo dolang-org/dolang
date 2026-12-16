@@ -53,6 +53,14 @@ test('delimiters are punctuation', () => {
   expect(kinds('let x = (1 + 2)\nfoo\n  - 1\n')).toContain('punctuation');
 });
 
+test('the `do` ending vertical parameters is a keyword, in functions and methods', () => {
+  const source = 'def build\n  :tag\ndo\n  tag\nclass C\n  def m\n    self\n  do self\n';
+  const tokens = new Analysis(source).tokens();
+  for (const at of [source.indexOf('do\n'), source.lastIndexOf('do')]) {
+    expect(tokens.find(token => token.from === at), `at ${at}`).toEqual({ from: at, to: at + 2, kind: 'keyword' });
+  }
+});
+
 test('a sigil is highlighted apart from what it introduces, in strings too', () => {
   const sigilAt = (source: string, at: number) => {
     const tokens = new Analysis(source).tokens();

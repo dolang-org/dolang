@@ -34,7 +34,7 @@ def forked_windows_read_concurrently()
   let chunk = (data.len // 4)
   def check file @ (File | RawFile)
     let strands = []
-    for i = 0..4
+    for i = (0..4)
       let start = (i * chunk)
       let w = Window $file.fork() (start..(start + chunk))
       let s = spawn do

@@ -1,4 +1,4 @@
-# title: XML editing
+# title: XML Editing
 import xml
 
 let domain = xml.decode r|

@@ -1,0 +1,34 @@
+# An argument must be followed by whitespace or the end of the command
+def f *_pos **_keys
+  nil
+let xs = [1]
+let k = 1
+
+f ...xs"foo"
+# error: expected whitespace or end of statement
+#   --> arg_separator.dol:LL:LL
+#    |
+# LL | f ...xs"foo"
+#    |        ^
+
+f :k"foo"
+# error: expected whitespace or end of statement
+#   --> arg_separator.dol:LL:LL
+#    |
+# LL | f :k"foo"
+#    |     ^
+
+f :k$k
+# error: expected whitespace or end of statement
+#   --> arg_separator.dol:LL:LL
+#    |
+# LL | f :k$k
+#    |     ^
+
+f
+  1 ...xs"foo"
+# error: expected whitespace or end of statement
+#   --> arg_separator.dol:LL:LL
+#    |
+# LL |   1 ...xs"foo"
+#    |          ^

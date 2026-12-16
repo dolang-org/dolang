@@ -139,7 +139,7 @@ iterable:
 for item = [1, 2, 3]
   echo $item
 
-for i = 0..3
+for i = (0..3)
   echo $i
 ```
 
@@ -163,7 +163,7 @@ for item = items => echo $item
 `break` exits the innermost loop, and `continue` skips to its next iteration:
 
 ```playground
-for i = 0..10
+for i = (0..10)
   if (i % 2 == 0)
     continue
   if (i > 7)

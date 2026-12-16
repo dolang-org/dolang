@@ -1,0 +1,55 @@
+# title: Error Handling
+import std:
+  - DataError
+  - RuntimeError
+
+# A custom error class
+class DeployError: RuntimeError
+  pub field host = nil
+
+  def (init) self host reason
+    impl(RuntimeError).(init) $self "$host: $reason"
+    self.host = host
+
+def deploy host
+  if (host == "db1") => throw DeployError $host "disk full"
+  if (host == "cache1") => throw std.ValueError "unknown role"
+  "$host deployed"
+
+# Handlers are tried in order, and match subclasses. `finally` runs either way.
+echo ── Catching errors ─────────────────────
+for host = ["web1", "db1", "cache1"]
+  try
+    echo $ deploy $host
+  catch DeployError: err
+    echo "deploy failed on $(err.host): $err"
+  catch err
+    echo "unexpected $(type err): $err"
+  finally
+    echo "  done with $host"
+
+# `try` gives a value, from its body or the handler that ran
+echo ── try as a value ──────────────────────
+def parse_port text
+  try int $text
+  catch DataError: _ => 80
+
+echo (parse_port "8443") (parse_port "http")
+
+# A retry loop, which passes on the last error with `throw`
+echo ── Retrying ────────────────────────────
+let attempts = 0
+def flaky()
+  attempts = (attempts + 1)
+  if (attempts < 3) => throw DeployError web2 "attempt $attempts timed out"
+  "web2 deployed after $attempts attempts"
+
+def retry times func
+  for n = (1..times)
+    try
+      return func()
+    catch RuntimeError: err
+      echo "  retrying: $err"
+      if (n == times - 1) => throw err
+
+echo $ retry 5 $flaky

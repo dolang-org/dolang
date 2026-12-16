@@ -45,7 +45,7 @@ assert_eq $data[Range 3 0 -1] b"dcb"
 assert_eq $data[Range nil nil -1] b"dcba"
 
 let values = []
-for i = 2..
+for i = (2..)
   if (i >= 5)
     break
   values.push $i
@@ -54,7 +54,7 @@ assert_eq $values [2, 3, 4]
 let d = {}
 d[1..3] = "hit"
 assert_eq $d[1..3] "hit"
-let same = 1..3
+let same = (1..3)
 assert_eq $d[same] "hit"
 
 let edit = [0, 1, 2, 3]

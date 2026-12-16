@@ -116,6 +116,47 @@ impl Diagnose for ImplicitDelimitedConcat {
     }
 }
 
+/// A range after a command's receiver or another compact expression that
+/// isn't concatenated, as in `for i = 0..5`. Compact expressions take `..`
+/// only as a prefix.
+#[derive(Clone, Copy)]
+pub(super) struct CompactRange {
+    pub(super) op_span: Span,
+    pub(super) range: Span,
+}
+
+impl Patch for CompactRange {
+    fn span(&self) -> Span {
+        self.range
+    }
+
+    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "wrap the range in parentheses")
+    }
+
+    fn sub(&self, file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "({})", file.str(self.range))
+    }
+}
+
+impl Diagnose for CompactRange {
+    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "range needs parentheses here")
+    }
+
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn span(&self) -> Span {
+        self.op_span
+    }
+
+    fn patches(&self) -> Box<dyn Iterator<Item = Box<dyn Patch>>> {
+        Box::new([Box::new(*self) as Box<dyn Patch>].into_iter())
+    }
+}
+
 /// A key, such as `other:` in `key: x other: y`, written later on the line of
 /// a key item in a block that bin-packs. It is text in the key item's value,
 /// though it reads like another key argument.

@@ -304,6 +304,7 @@ impl Parser<'_> {
             special,
             binders,
             arrow_span,
+            do_span,
             func: Function {
                 params,
                 input: implicits.input,
@@ -331,6 +332,7 @@ impl Parser<'_> {
             special,
             binders,
             arrow_span,
+            do_span,
             func,
         } = self.parse_def_common(scope, false, at_span, ctx)?;
         self.overload_decorators(&decorators, at_span);
@@ -348,6 +350,7 @@ impl Parser<'_> {
             binders,
             func,
             arrow_span,
+            do_span,
             pub_span,
             node: None,
         })
@@ -368,6 +371,7 @@ impl Parser<'_> {
             special,
             binders,
             arrow_span,
+            do_span,
             func,
         } = self.parse_def_common(scope, protocol, at_span, StmtContext::Block)?;
         self.overload_decorators(&decorators, at_span);
@@ -384,6 +388,7 @@ impl Parser<'_> {
             binders,
             func,
             arrow_span,
+            do_span,
             pub_span,
         })
     }
@@ -444,5 +449,7 @@ struct DefCommon {
     special: Option<SpecialMethod>,
     binders: Option<Box<Binders>>,
     arrow_span: Option<Span>,
+    /// The `do` ending vertical parameters
+    do_span: Option<Span>,
     func: Function,
 }

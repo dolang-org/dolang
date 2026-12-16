@@ -1,0 +1,72 @@
+# title: Decorators
+# A decorator is a function that receives a function, method, or class and returns
+# a replacement. This one wraps a function to log each call.
+echo ── Wrapping a function ─────────────────
+def logged func
+  do |...args|
+    echo "-> $func" ...args
+    let result = func ...args
+    echo "<- $func = $result"
+    result
+
+#[logged]
+def add a b
+  (a + b)
+
+add 2 3
+
+# Some decorators return a function unchanged after recording it. Calling a
+# factory such as `task "..."` gives the decorator to apply.
+echo ── Registering functions ───────────────
+let tasks = {}
+
+def task help
+  do |func|
+    tasks[str(func)] = (help: help, run: func)
+    func
+
+#[task "Compile the sources"]
+def build()
+  echo "building"
+
+#[task "Run the test suite"]
+def check()
+  build()
+  echo "testing"
+
+for name (:help ...) = tasks
+  echo "${name:<8} $help"
+tasks["check"][:run:]()
+
+# A decorator that caches results, so repeated calls skip the work
+echo ── Memoizing ───────────────────────────
+def memoize func
+  let cache = {}
+  do |n|
+    if !cache.contains(n)
+      cache[n] = func(n)
+    cache[n]
+
+#[memoize]
+def fib n
+  if (n < 2)
+    n
+  else
+    (fib(n - 1) + fib(n - 2))
+
+echo "fib(30) = $(fib 30)"
+
+# Decorators apply from the bottom up, and work on classes too
+echo ── Class decorators ────────────────────
+let registry = []
+
+def register cls
+  registry.push $cls
+  cls
+
+#[register]
+#[final]
+class Plugin
+  pub field name = "base"
+
+echo "registered:" ...registry

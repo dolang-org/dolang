@@ -1659,7 +1659,7 @@ class DomainImpl
     # Seconds between key presses.
     :interval @ (Int | Float) = nil
   do
-    for press = 0..repeat
+    for press = (0..repeat)
       if (press > 0 && interval != nil)
         time.sleep $interval
       try
@@ -2098,7 +2098,7 @@ do -> DomainImpl
         # A forwarded port is only known to be free once libvirt has bound it,
         # so a collision means re-emitting the document with a fresh one.
         let started = false
-        for attempt = 0..PORT_ATTEMPTS
+        for attempt = (0..PORT_ATTEMPTS)
           if (attempt > 0)
             config.guest.port = rand.int (PORT_START..PORT_END)
           # Left in the work directory, which is where `DomainXml.generated_xml`

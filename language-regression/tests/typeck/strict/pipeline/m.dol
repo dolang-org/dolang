@@ -197,7 +197,7 @@ pub def streamed()
 pub def ranged n@Int
   let res = pipeline
     do put 1
-    for _ = 0..n
+    for _ = (0..n)
       - do each do |x| x
     do collect()
   let _ = res

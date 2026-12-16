@@ -3,8 +3,8 @@ use std::{borrow::Cow, cmp::Ordering};
 use super::{
     Error, ExprMode, Parser, Result, Scope,
     diag::{
-        AmbigIndex, BadFloat, InvalidCompactOp, MisleadingArg, MisleadingDollar, MisleadingOp,
-        NonConstExpr,
+        AmbigIndex, BadFloat, CompactRange, InvalidCompactOp, MisleadingArg, MisleadingDollar,
+        MisleadingOp, NonConstExpr,
     },
     stream::ExpectKind,
     string::StrKind,
@@ -85,7 +85,7 @@ impl Op {
     }
 
     fn is_compact_unary(&self) -> bool {
-        matches!(self, Op::Bang)
+        matches!(self, Op::Bang | Op::Minus | Op::Tilde)
     }
 
     fn is_compact_binary(&self) -> bool {
@@ -126,6 +126,27 @@ impl Parser<'_> {
         Ok(match self.peek()? {
             None | Some(token!(expr_tail_break!())) => None,
             _ => Some(self.parse_expr_prec(scope, mode, Some(Prec::RANGE.tighter(min_prec)))?),
+        })
+    }
+
+    /// Recover from a range directly after the compact expression `lhs`
+    /// where nothing concatenates with it, as in `for i = 0..5`, reporting
+    /// that it needs parentheses
+    pub(super) fn compact_range(&mut self, scope: &mut Scope, lhs: Expr) -> Result<Expr> {
+        let Some(token!(TokenInfo::DotDot, op_span)) = self.peek()? else {
+            return Ok(lhs);
+        };
+        self.advance();
+        let rhs = self.parse_range_tail(scope, ExprMode::Compact, None)?;
+        let end = rhs.as_ref().map_or(op_span, Expr::span);
+        self.fail = true;
+        self.diags.push(CompactRange {
+            op_span,
+            range: lhs.span() | end,
+        });
+        Ok(Expr::Range {
+            exprs: Box::new([Some(lhs), rhs]),
+            op_span,
         })
     }
 
@@ -847,8 +868,10 @@ impl Parser<'_> {
                 token => token,
             };
             match token {
+                // Compact expressions take `..` only as a prefix, so that
+                // `$base..$head` concatenates
                 Some(token!(TokenInfo::DotDot, span))
-                    if mode != ExprMode::Shell && !self.is_prefix(mode, span) =>
+                    if mode == ExprMode::Full && !self.is_prefix(mode, span) =>
                 {
                     let prec = Prec::RANGE;
                     if prec.terminate(&min_prec) {
