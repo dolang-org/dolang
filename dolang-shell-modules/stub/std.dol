@@ -6178,7 +6178,7 @@ pub class UnsupportedError: RuntimeError
 # `ValueError` covers the options, modes, and settings that control how an
 # operation works. Invalid contents in what the operation exists to parse or
 # decode raise [`DataError`](std.DataError), which is deliberately a sibling of
-# `ValueError` rather than a subtype: `Int "abc"` raises `DataError`, and
+# `ValueError` rather than a subtype: `int "abc"` raises `DataError`, and
 # `indent: -1` raises `ValueError`.
 #[mixable]
 pub class ValueError: RuntimeError
