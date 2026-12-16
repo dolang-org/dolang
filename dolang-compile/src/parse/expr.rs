@@ -3,8 +3,8 @@ use std::{borrow::Cow, cmp::Ordering};
 use super::{
     Error, ExprMode, Parser, Result, Scope,
     diag::{
-        AmbigIndex, BadFloat, InvalidCompactOp, MisleadingArg, MisleadingCall, MisleadingDollar,
-        MisleadingOp, NonConstExpr,
+        AmbigIndex, BadFloat, InvalidCompactOp, MisleadingArg, MisleadingDollar, MisleadingOp,
+        NonConstExpr,
     },
     stream::ExpectKind,
     string::StrKind,
@@ -662,10 +662,14 @@ impl Parser<'_> {
     ///
     /// This parser handles several syntactic ambiguities:
     ///
+    /// ## Postfix vs Juxtaposition
+    /// In a full expression, `(` or `[` with no space before it is postfix: a
+    /// C-style call or an index. After a space, it starts an argument of a
+    /// juxtaposed call, so `f (x)[0]` passes `(x)[0]`.
+    ///
     /// ## Indexing vs Array Literals
-    /// `a[b]` could be indexing or a call with an array literal.
-    /// We initially assume indexing, but if we see `[]`, `...`, or `,` inside,
-    /// we reinterpret as a call with an array literal argument.
+    /// `a[b]` is indexing, but if we see `[]`, `...`, `for`, `if` or `,` inside,
+    /// we reinterpret as a call with an array literal argument, and warn.
     ///
     /// ## Juxtaposition Calls
     /// `f x` is a function call without parentheses.
@@ -715,10 +719,6 @@ impl Parser<'_> {
             }
         };
 
-        // A C-style call separated from its callee by whitespace, which looks like
-        // a call with a tuple or `Pack`. Reported once the call is final, since
-        // juxtaposing another argument turns it into exactly that.
-        let mut spaced_call: Option<MisleadingCall> = None;
         // A binary operator after a juxtaposed call, reported once the
         // tightly spaced operators that follow it are known
         let mut spaced_op: Option<MisleadingOp> = None;
@@ -845,6 +845,36 @@ impl Parser<'_> {
                         }
                     }
                 }
+                // C-style call
+                Some(token!(TokenInfo::LeftParen, left)) if self.is_postfix(mode, &lhs, left) => {
+                    if Prec::INDEX.terminate(&min_prec) {
+                        break;
+                    }
+                    // Compact mode gives up at a call of a call's result
+                    if mode == ExprMode::Compact && matches!(lhs, Expr::Call { .. }) {
+                        break;
+                    }
+                    self.advance();
+                    let (args, paren_span) = self.with_mode(Mode::FullExpr, |this| {
+                        let args = this.parse_arg_pack(scope)?;
+                        if this.peek_cast()?.is_some() {
+                            let token = this.peek()?;
+                            return Err(this.syntax_error(
+                                scope,
+                                token,
+                                "a cast in a call's arguments needs its own \
+                                 parentheses, as in `f((x @ T))`",
+                            ));
+                        }
+                        let right = this.expect_matching(scope, ExpectKind::RightParen, left);
+                        Ok((args, left | right))
+                    })?;
+                    lhs = Expr::Call {
+                        arg0: Box::new(lhs),
+                        args,
+                        delim: Some(GroupDelim::Paren(paren_span)),
+                    };
+                }
                 // Indexing
                 //
                 // **Syntactic ambiguity**: `a[b]` could be either:
@@ -853,126 +883,79 @@ impl Parser<'_> {
                 //
                 // **Resolution strategy**: We initially assume indexing (the more common case). If
                 // we encounter certain markers inside the brackets, we reinterpret as a function
-                // call with an array literal argument:
+                // call with an array literal argument, and emit an AmbigIndex warning, since the
+                // call should be spaced or parenthesized:
                 // - `[]` (empty): definitely an empty array literal, not valid indexing
-                // - `...` (ellipsis): indicates array spread, not valid indexing syntax
+                // - `...` (ellipsis), `for` or `if`: not valid indexing syntax
                 // - `,` (comma): multi-element array literal
-                //
-                // This can lead to confusing error messages if the user actually meant indexing but
-                // made a syntax error. We emit AmbigIndex warning when there's whitespace between
-                // the base expression and `[` to help catch cases like `f [x]` where the user
-                // probably meant `f([x])` not `f[x]`.
-                Some(token!(TokenInfo::LeftBracket)) => {
+                Some(token!(TokenInfo::LeftBracket, left)) if self.is_postfix(mode, &lhs, left) => {
                     if Prec::INDEX.terminate(&min_prec) {
                         break;
                     }
-                    let left = self.advance();
-                    match self.peek()? {
-                        Some(token!(TokenInfo::RightBracket)) => {
-                            // Empty brackets `[]` - reinterpret as call with empty array literal
-                            // Example: `f[]` should be `f([])` not indexing into f
-                            let rhs = Expr::Array {
-                                elems: vec![],
-                                bracket_span: Some(left | self.advance()),
-                            };
-                            match lhs {
-                                Expr::Call {
-                                    ref mut args,
-                                    delim: None,
-                                    ..
-                                } => args.push(Self::positional_arg(rhs)),
-                                _ => {
-                                    lhs = Expr::Call {
-                                        arg0: Box::new(lhs),
-                                        args: vec![Self::positional_arg(rhs)],
-                                        delim: None,
-                                    };
-                                }
-                            }
-                            continue;
-                        }
+                    self.advance();
+                    let array = match self.peek()? {
                         Some(
                             token!(
-                                TokenInfo::Ellipsis
+                                TokenInfo::RightBracket
+                                    | TokenInfo::Ellipsis
                                     | TokenInfo::Keyword(Keyword::For | Keyword::If)
                             ),
-                        ) => {
-                            // Ellipsis `...` inside brackets - array literal with spread
-                            // Example: `f[...a]` should be `f([...a])` not indexing.
-                            // Likewise a `for` or `if` element: `f[for x = xs => x]`
-                            let rhs = self.parse_array_literal(scope, left, None)?;
-                            match lhs {
-                                Expr::Call {
-                                    ref mut args,
-                                    delim: None,
-                                    ..
-                                } => args.push(Self::positional_arg(rhs)),
-                                _ => {
-                                    lhs = Expr::Call {
-                                        arg0: Box::new(lhs),
-                                        args: vec![Self::positional_arg(rhs)],
-                                        delim: None,
-                                    }
+                        ) => self.parse_array_literal(scope, left, None)?,
+                        _ => {
+                            let index = self.with_mode(Mode::FullExpr, |this| {
+                                this.parse_expr(scope, ExprMode::Full)
+                            })?;
+                            match self.next()? {
+                                Some(token!(TokenInfo::RightBracket, right)) => {
+                                    lhs = Expr::Index {
+                                        bracket_span: left | right,
+                                        exprs: [lhs, index].into(),
+                                    };
+                                    continue;
                                 }
-                            }
-                            continue;
-                        }
-                        _ => (),
-                    }
-                    let index = self.with_mode(Mode::FullExpr, |this| {
-                        this.parse_expr(scope, ExprMode::Full)
-                    })?;
-                    match self.next()? {
-                        Some(token!(TokenInfo::RightBracket, right)) => {
-                            if lhs.span().end != left.start {
-                                self.diags.push(AmbigIndex(lhs.span(), left | right));
-                            }
-                            lhs = Expr::Index {
-                                bracket_span: left | right,
-                                exprs: [lhs, index].into(),
-                            }
-                        }
-                        Some(token!(TokenInfo::Comma, span)) => {
-                            // Comma inside brackets - multi-element array literal
-                            // Example: `f[a, b]` should be `f([a, b])`
-                            let rhs = self.parse_array_literal(scope, left, Some((index, span)))?;
-                            match lhs {
-                                Expr::Call {
-                                    ref mut args,
-                                    delim: None,
-                                    ..
-                                } => args.push(Self::positional_arg(rhs)),
-                                _ => {
-                                    lhs = Expr::Call {
-                                        arg0: Box::new(lhs),
-                                        args: vec![Self::positional_arg(rhs)],
-                                        delim: None,
-                                    }
+                                Some(token!(TokenInfo::Comma, span)) => {
+                                    self.parse_array_literal(scope, left, Some((index, span)))?
+                                }
+                                None => {
+                                    // Actually an index expression
+                                    lhs = Expr::Index {
+                                        bracket_span: left
+                                            | self.expect_matching(
+                                                scope,
+                                                ExpectKind::RightBracket,
+                                                left,
+                                            ),
+                                        exprs: [lhs, index].into(),
+                                    };
+                                    break;
+                                }
+                                token => {
+                                    return Err(self.syntax_error(
+                                        scope,
+                                        token,
+                                        "invalid expression in index or Array literal",
+                                    ));
                                 }
                             }
                         }
-                        None => {
-                            // Actually an index expression
-                            lhs = Expr::Index {
-                                bracket_span: left
-                                    | self.expect_matching(scope, ExpectKind::RightBracket, left),
-                                exprs: [lhs, index].into(),
-                            };
-                            break;
-                        }
-                        token => {
-                            return Err(self.syntax_error(
-                                scope,
-                                token,
-                                "invalid expression in index or Array literal",
-                            ));
-                        }
-                    }
+                    };
+                    // A space would make an argument's call into two arguments,
+                    // apply anything postfix to the array alone, and end a compact
+                    // expression
+                    let space = mode == ExprMode::Full
+                        && !Prec::CALL.terminate(&min_prec)
+                        && !self.peek_postfix(mode)?;
+                    self.diags.push(AmbigIndex {
+                        callee_span: lhs.span(),
+                        array_span: array.span(),
+                        space,
+                    });
+                    lhs = Self::juxtapose(lhs, Self::positional_arg(array));
                 }
                 // Juxtaposition (call expression)
                 Some(
                     token!(
-                        info @ (expr_start_not_left_bracket!()
+                        info @ (expr_start!()
                         | TokenInfo::Keyword(Keyword::Do)
                         | TokenInfo::Ident
                         | TokenInfo::Op(Op::Bang)
@@ -982,44 +965,9 @@ impl Parser<'_> {
                     ),
                 ) => {
                     // Only C-style calls are possible in compact mode
-                    if mode == ExprMode::Compact && !matches!(info, TokenInfo::LeftParen) {
+                    if mode == ExprMode::Compact {
                         break;
                     }
-                    let info = info.clone();
-                    let mut juxta_warn = false;
-                    // Immediately invoking the result of a C-style call is disallowed.
-                    // Convert it into a regular call whose first argument is a group,
-                    // tuple, or `Pack`, unless in compact mode, where we give up parsing
-                    if let Expr::Call {
-                        arg0,
-                        args,
-                        delim: Some(GroupDelim::Paren(paren_span)),
-                    } = lhs
-                    {
-                        if mode != ExprMode::Compact {
-                            let arg0_span = arg0.span();
-                            if arg0_span.end == paren_span.start {
-                                juxta_warn = true;
-                            }
-                            if spaced_call.is_some_and(|call| call.paren_span == paren_span) {
-                                spaced_call = None;
-                            }
-                            lhs = Expr::Call {
-                                arg0,
-                                args: vec![Self::positional_arg(Self::paren_expr(
-                                    args, paren_span,
-                                ))],
-                                delim: None,
-                            };
-                        } else {
-                            lhs = Expr::Call {
-                                arg0,
-                                args,
-                                delim: Some(GroupDelim::Paren(paren_span)),
-                            };
-                            break;
-                        }
-                    };
                     let prec = Prec::CALL;
                     if prec.terminate(&min_prec) {
                         break;
@@ -1044,75 +992,23 @@ impl Parser<'_> {
                             let expr = self.parse_expr_prec(scope, mode, Some(prec))?;
                             Arg::Expand(Self::expansion(expr, token.span, None))
                         }
-                        TokenInfo::LeftParen if !matches!(lhs, Expr::Call { .. }) => {
-                            let left = self.advance();
-                            let callee_span = lhs.span();
-                            let (args, paren_span) = self.with_mode(Mode::FullExpr, |this| {
-                                let args = this.parse_arg_pack(scope)?;
-                                if this.peek_cast()?.is_some() {
-                                    let token = this.peek()?;
-                                    return Err(this.syntax_error(
-                                        scope,
-                                        token,
-                                        "a cast in a call's arguments needs its own \
-                                         parentheses, as in `f((x @ T))`",
-                                    ));
-                                }
-                                let right =
-                                    this.expect_matching(scope, ExpectKind::RightParen, left);
-                                Ok((args, left | right))
-                            })?;
-                            if callee_span.end != left.start {
-                                let kind = Self::paren_kind(&args);
-                                if kind != ParenKind::Group {
-                                    spaced_call = Some(MisleadingCall {
-                                        callee_span,
-                                        paren_span,
-                                        args: kind == ParenKind::Pack,
-                                    });
-                                }
-                            }
-                            lhs = Expr::Call {
-                                arg0: Box::new(lhs),
-                                args,
-                                delim: Some(GroupDelim::Paren(paren_span)),
-                            };
-                            continue;
-                        }
                         _ => Self::positional_arg(self.parse_expr_prec(scope, mode, Some(prec))?),
                     };
-                    // Join argument to existing call create new one
-                    match lhs {
-                        Expr::Call {
-                            ref mut args,
-                            ref arg0,
-                            ..
-                        } => {
-                            let prev_span = args.last().unwrap().span();
-                            let arg_span = arg.span();
-                            if juxta_warn {
-                                self.diags.push(MisleadingArg {
-                                    arg0_span: arg0.span(),
-                                    arg_span,
-                                    patch_span: prev_span,
-                                })
-                            } else if prev_span.end == arg_span.start {
-                                self.diags.push(MisleadingArg {
-                                    arg0_span: arg0.span(),
-                                    arg_span,
-                                    patch_span: arg_span,
-                                })
-                            }
-                            args.push(arg);
-                        }
-                        _ => {
-                            lhs = Expr::Call {
-                                arg0: Box::new(lhs),
-                                args: vec![arg],
-                                delim: None,
-                            }
+                    if let Expr::Call {
+                        arg0,
+                        args,
+                        delim: None,
+                    } = &lhs
+                    {
+                        let arg_span = arg.span();
+                        if args.last().unwrap().span().end == arg_span.start {
+                            self.diags.push(MisleadingArg {
+                                arg0_span: arg0.span(),
+                                arg_span,
+                            })
                         }
                     }
+                    lhs = Self::juxtapose(lhs, arg);
                 }
                 None | Some(token!(expr_tail_break!())) => break,
                 _ => {
@@ -1122,13 +1018,61 @@ impl Parser<'_> {
             }
         }
 
-        if let Some(call) = spaced_call {
-            self.diags.push(call);
-        }
         if let Some(op) = spaced_op {
             self.diags.push(op);
         }
         Ok(lhs)
+    }
+
+    /// Whether the byte before `span` is whitespace, or it starts the file
+    fn space_before(&self, span: Span) -> bool {
+        span.start == 0
+            || self.file.slice(Span {
+                start: span.start - 1,
+                end: span.start,
+            })[0]
+                .is_ascii_whitespace()
+    }
+
+    /// Whether the `(` or `[` at `span` applies to `lhs`, rather than starting
+    /// an argument. In a full expression, that takes no space before it. It
+    /// can't apply to a ditto key, the one argument that doesn't already include
+    /// anything postfix after it.
+    fn is_postfix(&self, mode: ExprMode, lhs: &Expr, span: Span) -> bool {
+        if mode != ExprMode::Full {
+            return true;
+        }
+        let after_ditto_key = matches!(
+            lhs,
+            Expr::Call { args, delim: None, .. }
+                if matches!(args.last(), Some(Arg::Key(key)) if key.key_span == key.expr.span())
+        );
+        !self.space_before(span) && !after_ditto_key
+    }
+
+    /// Whether a field access, call or index of the expression just parsed is
+    /// next
+    fn peek_postfix(&mut self, mode: ExprMode) -> Result<bool> {
+        Ok(match self.peek()? {
+            Some(token!(TokenInfo::Op(Op::Dot | Op::DotHash))) => true,
+            Some(token!(TokenInfo::LeftParen | TokenInfo::LeftBracket, span)) => {
+                mode != ExprMode::Full || !self.space_before(span)
+            }
+            _ => false,
+        })
+    }
+
+    /// Pass `arg` to `lhs` by juxtaposition, joining it onto a call that is
+    /// already juxtaposed
+    fn juxtapose(mut lhs: Expr, arg: Arg) -> Expr {
+        if let Expr::Call {
+            args, delim: None, ..
+        } = &mut lhs
+        {
+            args.push(arg);
+            return lhs;
+        }
+        Self::finish_call(lhs, vec![arg])
     }
 
     /// Note a binary operator whose left operand is a juxtaposed call, when

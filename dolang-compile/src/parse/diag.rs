@@ -158,47 +158,48 @@ impl Diagnose for KeyInKeyItem {
     }
 }
 
-pub(super) struct AmbigIndex(pub(super) Span, pub(super) Span);
-
-enum AmbigIndexPatchKind {
-    NoSpace,
-    Parens,
+/// An array literal directly after its callee, such as `f[1, 2]`, which looks
+/// like an index
+#[derive(Clone, Copy)]
+pub(super) struct AmbigIndex {
+    pub(super) callee_span: Span,
+    pub(super) array_span: Span,
+    /// Whether the array is still the callee's argument after a space
+    pub(super) space: bool,
 }
 
-struct AmbigIndexPatch(AmbigIndexPatchKind, Span, Span);
-
-impl Patch for AmbigIndexPatch {
+impl Patch for AmbigIndex {
     fn span(&self) -> Span {
-        match self.0 {
-            AmbigIndexPatchKind::NoSpace => self.1 | self.2,
-            AmbigIndexPatchKind::Parens => self.2,
+        if self.space {
+            Span {
+                start: self.array_span.start,
+                end: self.array_span.start,
+            }
+        } else {
+            self.array_span
         }
     }
 
     fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
-        match self.0 {
-            AmbigIndexPatchKind::NoSpace => write!(w, "remove space"),
-            AmbigIndexPatchKind::Parens => {
-                write!(w, "wrap with parentheses to call with a singleton list")
-            }
+        if self.space {
+            write!(w, "insert a space")
+        } else {
+            write!(w, "wrap in parentheses")
         }
     }
 
     fn sub(&self, file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
-        let index = file.str(self.2);
-        match self.0 {
-            AmbigIndexPatchKind::NoSpace => {
-                let lhs = file.str(self.1);
-                write!(w, "{lhs}{index}")
-            }
-            AmbigIndexPatchKind::Parens => write!(w, "({index})"),
+        if self.space {
+            write!(w, " ")
+        } else {
+            write!(w, "({})", file.str(self.array_span))
         }
     }
 }
 
 impl Diagnose for AmbigIndex {
     fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
-        write!(w, "index separated by whitespace is misleading")
+        write!(w, "array argument looks like an index")
     }
 
     fn severity(&self) -> Severity {
@@ -206,88 +207,11 @@ impl Diagnose for AmbigIndex {
     }
 
     fn span(&self) -> Span {
-        self.0 | self.1
+        self.callee_span | self.array_span
     }
 
     fn patches(&self) -> Box<dyn Iterator<Item = Box<dyn Patch>>> {
-        Box::new(
-            [
-                Box::new(AmbigIndexPatch(
-                    AmbigIndexPatchKind::NoSpace,
-                    self.0,
-                    self.1,
-                )) as Box<dyn Patch>,
-                Box::new(AmbigIndexPatch(AmbigIndexPatchKind::Parens, self.0, self.1)),
-            ]
-            .into_iter(),
-        )
-    }
-}
-
-/// A C-style call whose arguments are separated from the callee by whitespace,
-/// such as `f (1, 2)`, which looks like a call with a tuple or `Pack`.
-#[derive(Clone, Copy)]
-pub(super) struct MisleadingCall {
-    pub(super) callee_span: Span,
-    pub(super) paren_span: Span,
-    /// Whether the parentheses would make a `Pack` rather than a tuple
-    pub(super) args: bool,
-}
-
-enum MisleadingCallPatchKind {
-    NoSpace,
-    Parens,
-}
-
-struct MisleadingCallPatch(MisleadingCallPatchKind, MisleadingCall);
-
-impl Patch for MisleadingCallPatch {
-    fn span(&self) -> Span {
-        self.1.callee_span | self.1.paren_span
-    }
-
-    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
-        match self.0 {
-            MisleadingCallPatchKind::NoSpace => write!(w, "remove space"),
-            MisleadingCallPatchKind::Parens => {
-                let kind = if self.1.args { "a `Pack`" } else { "a tuple" };
-                write!(w, "wrap with parentheses to call with {kind}")
-            }
-        }
-    }
-
-    fn sub(&self, file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
-        let callee = file.str(self.1.callee_span);
-        let args = file.str(self.1.paren_span);
-        match self.0 {
-            MisleadingCallPatchKind::NoSpace => write!(w, "{callee}{args}"),
-            MisleadingCallPatchKind::Parens => write!(w, "{callee}({args})"),
-        }
-    }
-}
-
-impl Diagnose for MisleadingCall {
-    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
-        write!(w, "call arguments separated by whitespace are misleading")
-    }
-
-    fn severity(&self) -> Severity {
-        Severity::Warning
-    }
-
-    fn span(&self) -> Span {
-        self.callee_span | self.paren_span
-    }
-
-    fn patches(&self) -> Box<dyn Iterator<Item = Box<dyn Patch>>> {
-        Box::new(
-            [
-                Box::new(MisleadingCallPatch(MisleadingCallPatchKind::NoSpace, *self))
-                    as Box<dyn Patch>,
-                Box::new(MisleadingCallPatch(MisleadingCallPatchKind::Parens, *self)),
-            ]
-            .into_iter(),
-        )
+        Box::new([Box::new(*self) as Box<dyn Patch>].into_iter())
     }
 }
 
@@ -347,14 +271,13 @@ impl Diagnose for FmtParamOutsideSeq {
 pub(super) struct MisleadingArg {
     pub(super) arg0_span: Span,
     pub(super) arg_span: Span,
-    pub(super) patch_span: Span,
 }
 
 impl Patch for MisleadingArg {
     fn span(&self) -> Span {
         Span {
-            start: self.patch_span.start,
-            end: self.patch_span.start,
+            start: self.arg_span.start,
+            end: self.arg_span.start,
         }
     }
 

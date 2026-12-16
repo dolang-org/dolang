@@ -1,0 +1,44 @@
+# In a full expression, `(` or `[` applies to what it touches, and starts an
+# argument after a space
+def f ...a => str $a
+def g ...a => do |...b| "$a then $b"
+def id x => x
+let xs = [10, 20]
+
+echo (f(1, 2)) (f (1, 2)) (f ()) (f (a: 1)) (f (1))
+echo (f [1]) (f xs[1]) (f xs [1]) (f 0 [1, 2]) (f [1] (2))
+echo (f id(1)) (f id (1)) (f id(1) id(2)) (f a: id(1)) (f ...id(xs))
+
+# Anything postfix after a spaced argument belongs to the argument
+echo (f (xs)[0]) (f (xs).iter().count()) (f [5, 6][1]) (f (id)(3))
+
+# A call's result can be called
+echo (g(1)(2)) (g(1) 2) (g(1) 2 3) (g(1) [2, 3])
+
+# Operators apply to the call
+echo (id(1) + id (2)) (-id(1)) (!id (nil))
+
+# A newline or comment is a space
+echo (f
+  (1, 2)
+  [3])
+echo (f # comment
+  [3])
+echo (f
+  # comment
+  (xs)[0])
+
+# An argument's parentheses can hold a cast
+echo (f (1 @ Int))
+# output: END
+# (1, 2) ((1, 2),) ((),) ((a: 1),) (1,)
+# ([1],) (20,) ([10, 20], [1]) (0, [1, 2]) ([1], 2)
+# (1,) (<id>, 1) (1, 2) (a: 1) (10, 20)
+# (10,) (2,) (6,) (3,)
+# (1,) then (2,) (1,) then (2,) (1,) then (2, 3) (1,) then ([2, 3],)
+# 3 -1 true
+# ((1, 2), [3])
+# ([3],)
+# (10,)
+# (1,)
+# END
