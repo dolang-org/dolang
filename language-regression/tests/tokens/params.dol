@@ -12,9 +12,18 @@ def connect
   :flag = true
   #     ^: delim
   #       ^~~~: constant
+#~: keyword
 do
   dbg $p
   dbg $flag
+
+# So is the one ending a method's
+class Widget
+  def resize
+    self
+    :width
+  #~: keyword
+  do width
 
 # A `?` before a sub-pattern lets its item be absent.
 let f = do |?k: (a = 1)| a

@@ -2782,6 +2782,8 @@ pub(crate) struct Def {
     pub(crate) func: Function,
     /// The `=>` before a same-line body
     pub(crate) arrow_span: Option<Span>,
+    /// The `do` ending vertical parameters
+    pub(crate) do_span: Option<Span>,
     pub(crate) pub_span: Option<Span>,
     /// The document node of a type-only def, which has no variable to carry it
     pub(crate) node: Option<doc::Id>,
@@ -2814,6 +2816,9 @@ impl Node for Def {
         if let Some(arrow_span) = self.arrow_span {
             visit.token(Token::Operator, arrow_span, None)?;
         }
+        if let Some(do_span) = self.do_span {
+            visit.token(Token::Keyword, do_span, None)?;
+        }
         visit.node(&self.func)
     }
 
@@ -2839,6 +2844,8 @@ pub(crate) struct Method {
     pub(crate) func: Function,
     /// The `=>` before a same-line body
     pub(crate) arrow_span: Option<Span>,
+    /// The `do` ending vertical parameters
+    pub(crate) do_span: Option<Span>,
     pub(crate) pub_span: Option<Span>,
 }
 
@@ -2858,6 +2865,9 @@ impl Node for Method {
         }
         if let Some(arrow_span) = self.arrow_span {
             visit.token(Token::Operator, arrow_span, None)?;
+        }
+        if let Some(do_span) = self.do_span {
+            visit.token(Token::Keyword, do_span, None)?;
         }
         visit.node(&self.func)
     }
