@@ -32,8 +32,8 @@ echo 1+1 https://example.com
 ### Full Expression Level
 
 Within parentheses `()`, brackets `[]`, and braces `{}`, syntax switches to
-**C-like expressions** where whitespace is insignificant and operators work as
-expected:
+**C-like expressions** where operators work as expected and a line break is
+like any other space:
 
 ```
 echo (1 + 1)

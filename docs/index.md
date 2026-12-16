@@ -58,8 +58,8 @@ compact expressions.
 run gcc -o main main.c -Wall -Werror -lm
 ```
 
-**Full expressions.** Parentheses switch to expression syntax with operators,
-calls, and insignificant whitespace.
+**Full expressions.** Parentheses switch to expression syntax with operators
+and calls, and can span lines.
 
 ```
 let total = (price * tax_rate + shipping)

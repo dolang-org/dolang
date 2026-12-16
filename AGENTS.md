@@ -83,9 +83,9 @@ expression inside `()`.
 
 #### 2. Full Expression Level (C-Like) — inside `()`, `[]`, `{}`
 
-Within parentheses, brackets, and braces, parsing switches to C-like: whitespace
-is insignificant, operators work normally, `$` is **not used** (and using it is
-a syntax error or means something different).
+Within parentheses, brackets, and braces, parsing switches to C-like: operators
+work normally, newlines are ordinary spaces, `$` is **not used** (and using it
+is a syntax error or means something different).
 
 ```
 let x = (1 + 2 * 3)           # 7
@@ -131,10 +131,20 @@ let r = (add 1 2)          # juxtaposition
 let r = (add(1, 2))        # C-style
 ```
 
-Whitespace before `(` only matters at statement level: `let t = f (1, 2)` passes
-one tuple and `let t = f(1, 2)` passes two arguments, but inside `()` both
-`(f (1, 2))` and `(f(1, 2))` are C-style calls. Pass a lone tuple there as
-`(f((1, 2)))`.
+Inside `()` too, a space before `(`, `[`, `-` or `..` can start an argument:
+
+```
+(f(1, 2))      # two arguments
+(f (1, 2))     # one tuple
+(f xs[0])      # passes an element
+(f xs [0])     # passes `xs` and an array
+(f (x).y)      # passes `(x).y`; use `(f(x).y)` for a field of the result
+(a-b) (a - b)  # subtraction
+(f a -b)       # passes `a` and `-b`
+(!f(x))        # negates the result; `(!f x)` would call `!f`
+```
+
+Spacing never changes precedence: `(f a+b)` is `(f a) + b`. Write `(f (a + b))`.
 
 #### 3. Compact Expression Level — after `$` or in implicit positions
 
