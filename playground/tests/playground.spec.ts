@@ -2,6 +2,15 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 import type { EditorView } from '@codemirror/view';
 
+// The examples drawer's entry for example `name`
+const example = (page: Page, name: string) => page.locator(`#examples [data-example="${name}"]`);
+// Loads example `name` from the drawer, opening it if need be
+async function pick(page: Page, name: string) {
+  const toggle = page.getByRole('button', { name: 'Examples', exact: true });
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+  await example(page, name).click();
+}
+
 // Replaces the source as one CodeMirror transaction. Input through the DOM
 // selection races CodeMirror's focus handling, which can collapse the selection
 // so the text is inserted at the old cursor instead.
@@ -70,8 +79,8 @@ for (const path of ['/', '/repo/playground/']) {
     await page.goto(path);
     await run(page);
     await expect(page.locator('#output')).toHaveText('Hello, world!\n');
-    const names = await page.locator('#example option').evaluateAll(options =>
-      options.map(option => (option as HTMLOptionElement).value));
+    const names = await page.locator('#examples [data-example]').evaluateAll(entries =>
+      entries.map(entry => (entry as HTMLElement).dataset.example));
     expect(names.filter(name => name !== 'Blank').sort()).toEqual(exampleTitles);
     expect(errors).toEqual([]);
   });
@@ -82,7 +91,7 @@ for (const path of ['/', '/repo/playground/']) {
       page.on('pageerror', error => errors.push(error.message));
       const routed = await routeJsonPlaceholder(page);
       await page.goto(path);
-      await page.locator('#example').selectOption(name);
+      await pick(page, name);
       await expect(page.locator('#problems')).toHaveAttribute('data-checked');
       await expect(page.locator('#problems'), name).toBeEmpty();
       await run(page);
@@ -292,7 +301,7 @@ test('Share link round-trips compressed source and selects Blank on load', async
   await page.goto(url);
   await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeEnabled();
   await expect(page.getByRole('textbox', { name: 'Do source' })).toHaveText('echo shared-source');
-  await expect(page.locator('#example')).toHaveValue('Blank');
+  await expect(example(page, 'Blank')).toHaveAttribute('aria-current', 'true');
   await run(page);
   await expect(page.locator('#output')).toHaveText('shared-source\n');
 });
@@ -686,31 +695,86 @@ test('choosing an example asks before replacing edits', async ({ page }) => {
     return dialogs.length === 1 ? dialog.dismiss() : dialog.accept();
   });
   // Unedited text is replaced without asking
-  await page.locator('#example').selectOption('Blank');
+  await pick(page, 'Blank');
   await expect(editorText(page)).toHaveText('');
   expect(dialogs).toEqual([]);
   await source(page, 'echo edited');
-  await page.locator('#example').selectOption('Hello, Do');
-  await expect(page.locator('#example')).toHaveValue('Blank');
+  await pick(page, 'Hello, Do');
+  await expect(example(page, 'Blank')).toHaveAttribute('aria-current', 'true');
   await expect(editorText(page)).toHaveText('echo edited');
-  await page.locator('#example').selectOption('Hello, Do');
-  await expect(page.locator('#example')).toHaveValue('Hello, Do');
+  await pick(page, 'Hello, Do');
+  await expect(example(page, 'Hello, Do')).toHaveAttribute('aria-current', 'true');
   await expect(editorText(page)).toContainText('Hello');
   expect(dialogs).toHaveLength(2);
+});
+
+test('the examples drawer closes once an example loads, on Escape, and on a click elsewhere', async ({ page }) => {
+  const drawer = page.locator('#examples');
+  const toggle = page.getByRole('button', { name: 'Examples', exact: true });
+  await expect(drawer).toBeHidden();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  // Opening it focuses the current example
+  await expect(example(page, 'Hello, Do')).toBeFocused();
+  await expect(example(page, 'Hello, Do')).toHaveAttribute('aria-current', 'true');
+  await example(page, 'Classes').click();
+  await expect(drawer).toBeHidden();
+  await expect(page.locator('#source-name')).toHaveText('classes.dol');
+  await toggle.click();
+  await page.keyboard.press('Escape');
+  await expect(drawer).toBeHidden();
+  await expect(toggle).toBeFocused();
+  await toggle.click();
+  await page.locator('#execution').click();
+  await expect(drawer).toBeHidden();
+});
+
+test('the examples drawer keeps collapsed groups across visits', async ({ page }) => {
+  const toggle = page.getByRole('button', { name: 'Examples', exact: true });
+  await toggle.click();
+  await page.locator('#examples summary', { hasText: 'Libraries' }).click();
+  await expect(example(page, 'Checksums')).toBeHidden();
+  await expect(example(page, 'Classes')).toBeVisible();
+  await page.reload();
+  await toggle.click();
+  await expect(example(page, 'Checksums')).toBeHidden();
+  await expect(example(page, 'Classes')).toBeVisible();
+});
+
+test('the arrow keys move between the visible examples', async ({ page }) => {
+  await page.getByRole('button', { name: 'Examples', exact: true }).click();
+  await expect(example(page, 'Hello, Do')).toBeFocused();
+  // Group headings are entries too
+  await page.keyboard.press('ArrowUp');
+  await expect(page.locator('#examples summary').first()).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(example(page, 'Blank')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expect(example(page, 'Commands')).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(page.locator('#examples .example').last()).toBeFocused();
+  // Entering one loads it
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#examples')).toBeHidden();
+  await expect(example(page, 'Blank')).toHaveAttribute('aria-current', 'true');
+  await expect(editorText(page)).toHaveText('');
 });
 
 test('the source is named for the example last loaded, without its order prefix', async ({ page }) => {
   page.on('dialog', dialog => dialog.accept());
   const name = page.locator('#source-name');
   await expect(name).toHaveText('hello.dol');
-  await page.locator('#example').selectOption('Checksums');
+  await pick(page, 'Checksums');
   await expect(name).toHaveText('checksums.dol');
   // Edits keep the name
   await source(page, 'echo edited');
   await expect(name).toHaveText('checksums.dol');
-  await page.locator('#example').selectOption('Classes');
+  await pick(page, 'Classes');
   await expect(name).toHaveText('classes.dol');
-  await page.locator('#example').selectOption('Blank');
+  await pick(page, 'Blank');
   await expect(name).toHaveText('playground.dol');
 });
 
@@ -726,7 +790,7 @@ test('a draft survives a reload, and a shared link wins over it without replacin
   // A restored draft is an edit, so replacing it asks
   let asked = false;
   page.once('dialog', dialog => { asked = true; return dialog.dismiss(); });
-  await page.locator('#example').selectOption('Blank');
+  await pick(page, 'Blank');
   await expect(editorText(page)).toHaveText('echo draft');
   expect(asked).toBe(true);
   await page.goto(shared);
@@ -1106,7 +1170,7 @@ test('an error shows its backtrace, linked to the source as it changes', async (
 
 test('Revert restores the loaded example after asking', async ({ page }) => {
   const revert = page.getByRole('button', { name: 'Revert' });
-  await page.locator('#example').selectOption('Hello, Do');
+  await pick(page, 'Hello, Do');
   await expect(revert).toBeDisabled();
   const original = await doc(page);
   await source(page, 'echo edited');
@@ -1124,7 +1188,7 @@ test('Revert restores the loaded example after asking', async ({ page }) => {
   await expect.poll(() => doc(page)).toBe('echo edited');
   // Blank has nothing to revert to
   page.once('dialog', dialog => dialog.accept());
-  await page.locator('#example').selectOption('Blank');
+  await pick(page, 'Blank');
   await source(page, 'echo edited');
   await expect(revert).toBeDisabled();
 });

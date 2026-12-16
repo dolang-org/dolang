@@ -3,6 +3,15 @@ import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 import type { EditorView } from '@codemirror/view';
 
+// The examples drawer's entry for example `name`
+const example = (page: Page, name: string) => page.locator(`#examples [data-example="${name}"]`);
+// Loads example `name` from the drawer, opening it if need be
+async function pick(page: Page, name: string) {
+  const toggle = page.getByRole('button', { name: 'Examples', exact: true });
+  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+  await example(page, name).click();
+}
+
 // Each test has a context of its own, so its origin private file system starts
 // empty.
 
@@ -287,7 +296,7 @@ test('/tmp is emptied when the page loads', async ({ page }) => {
 });
 
 test('the Files example keeps its files from one run to the next', async ({ page }) => {
-  await page.locator('#example').selectOption('Files');
+  await pick(page, 'Files');
   await run(page);
   await expect(page.locator('#output')).toContainText('run 1\n');
   await run(page);
@@ -302,7 +311,7 @@ test('the Files example keeps its files from one run to the next', async ({ page
 
 test('the Checksums example lists the files in storage', async ({ page }) => {
   await seed(page, { '/a.txt': 'alpha', '/d/b.txt': 'beta' });
-  await page.locator('#example').selectOption('Checksums');
+  await pick(page, 'Checksums');
   await run(page);
   const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
   await expect(page.locator('#output')).toContainText(`${sha256('alpha')}  /a.txt`);

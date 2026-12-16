@@ -20,6 +20,7 @@ import { layout, tabs } from './layout';
 import { problems } from './problems';
 import { files } from './files';
 import { help } from './help';
+import { picker } from './picker';
 import { backtrace } from './trace';
 import { measure, watch, type Geometry } from './geometry';
 import './style.css';
@@ -46,7 +47,6 @@ const selectTab = tabs(element('execution').querySelector('[role=tablist]')!, id
 });
 const problemList = problems(element('problems'), element('problems-count'), new URL('../api/', document.baseURI));
 const trace = backtrace(element('backtrace'));
-const select = element<HTMLSelectElement>('example');
 const status = element('status');
 const tokenEffect = StateEffect.define<TokenRange[]>();
 const highlights = StateField.define<DecorationSet>({
@@ -531,21 +531,17 @@ copyButton.onclick = async () => {
   }
 };
 help(element<HTMLButtonElement>('help'), element<HTMLDialogElement>('help-dialog'), new URL('docs/', document.baseURI));
-select.add(new Option(blankLabel, blankLabel));
-for (const [label, names] of exampleGroups) {
-  const group = select.appendChild(Object.assign(document.createElement('optgroup'), { label }));
-  for (const name of names) group.appendChild(new Option(name, name));
-}
-select.onchange = () => {
-  if (view.state.doc.toString() !== loadedDoc && !confirm('Replace your edits with this example?')) {
-    select.value = label;
-    return;
-  }
-  label = select.value;
+// Loads example `name`, asking first if that would replace edits
+function choose(name: string): boolean {
+  if (view.state.doc.toString() !== loadedDoc && !confirm('Replace your edits with this example?')) return false;
+  label = name;
   loadedDoc = exampleText(label);
   element('source-name').textContent = sourceName();
   view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: loadedDoc } });
-};
+  return true;
+}
+const markExample = picker({ pane: element('examples'), list: element('example-list'),
+  toggle: element<HTMLButtonElement>('examples-toggle') }, blankLabel, exampleGroups, choose);
 // Reverting restores the text last loaded, unless that was nothing
 function updateRevert() {
   revertButton.disabled = !loadedDoc || view.state.doc.toString() === loadedDoc;
@@ -603,7 +599,7 @@ async function init() {
   trace.attach(view);
   updateRevert();
   (window as { playground?: { view: EditorView } }).playground = { view };
-  select.value = label;
+  markExample(label);
   element('source-name').textContent = sourceName();
   shareButton.disabled = false;
   startAnalysisWorker();
