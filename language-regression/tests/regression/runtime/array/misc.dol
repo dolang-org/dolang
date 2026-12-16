@@ -60,14 +60,14 @@ assert (arr.contains 1)
 assert (arr.contains 2)
 assert (arr.contains 3)
 assert (arr.contains "hello")
-assert (!arr.contains 4)
-assert (!arr.contains "world")
-assert (!arr.contains nil)
+assert (!arr.contains(4))
+assert (!arr.contains("world"))
+assert (!arr.contains(nil))
 let nested_arr = [1, 2]
 assert (arr.contains nested_arr)
 let nested_dict = {"key": "value"}
 assert (arr.contains nested_dict)
-assert (![].contains 1)
+assert (![].contains(1))
 
 let sort_default = [3, 1, 2, 1]
 sort_default.sort()

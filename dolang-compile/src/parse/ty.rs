@@ -858,6 +858,7 @@ impl Parser<'_> {
                         | TokenInfo::RawQuote
                         | TokenInfo::BQuote
                         | TokenInfo::TQuote
+                        | TokenInfo::Sign
                         | TokenInfo::Int(_)
                         | TokenInfo::F64
                         | TokenInfo::Bool(_)

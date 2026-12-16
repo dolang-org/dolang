@@ -144,6 +144,12 @@ impl Parser<'_> {
                     Ok(FmtParamName::Pos(0, span))
                 }
             },
+            Some(token!(TokenInfo::Sign, sign)) => {
+                let span = sign | self.advance();
+                self.fail = true;
+                self.diags.push(BadFmtParamName(span));
+                Ok(FmtParamName::Pos(0, span))
+            }
             Some(token!(TokenInfo::Ident, span)) => Ok(FmtParamName::Named(span)),
             // The lexer glues a name to a following `:`, so `${#foo:>8}` hands
             // back a `Key`. Its span excludes the colon; put the colon back and

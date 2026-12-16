@@ -1,0 +1,148 @@
+def f x => x
+def g :k => k
+def h x y => (x + y)
+let k = 1
+
+# Misleading: the operator applies to the call, not its last argument
+echo (f 1..3)
+# warning: operator spacing is misleading
+#   --> misleading_operator.dol:LL:LL
+#    |
+# LL | echo (f 1..3)
+#    |       ---^^
+#    |       |
+#    |       the operator applies to the result of this call
+#    |
+# help: wrap the argument in parentheses
+#    |
+# LL - echo (f 1..3)
+# LL + echo (f (1..3))
+#    |
+# help: space the operator
+#    |
+# LL | echo (f 1 .. 3)
+#    |           ~~
+echo (f 1+2)
+# warning: operator spacing is misleading
+#   --> misleading_operator.dol:LL:LL
+#    |
+# LL | echo (f 1+2)
+#    |       ---^
+#    |       |
+#    |       the operator applies to the result of this call
+#    |
+# help: wrap the argument in parentheses
+#    |
+# LL - echo (f 1+2)
+# LL + echo (f (1+2))
+#    |
+# help: space the operator
+#    |
+# LL | echo (f 1 + 2)
+#    |           ~
+echo (f 1+ 2)
+# warning: operator spacing is misleading
+#   --> misleading_operator.dol:LL:LL
+#    |
+# LL | echo (f 1+ 2)
+#    |       ---^
+#    |       |
+#    |       the operator applies to the result of this call
+#    |
+# help: wrap the argument in parentheses
+#    |
+# LL - echo (f 1+ 2)
+# LL + echo (f (1+ 2))
+#    |
+# help: space the operator
+#    |
+# LL | echo (f 1 + 2)
+#    |          +
+
+# A prefix operator doesn't extend the argument either
+echo (h 3 -k*2)
+# warning: operator spacing is misleading
+#   --> misleading_operator.dol:LL:LL
+#    |
+# LL | echo (h 3 -k*2)
+#    |       ------^
+#    |       |
+#    |       the operator applies to the result of this call
+#    |
+# help: wrap the argument in parentheses
+#    |
+# LL - echo (h 3 -k*2)
+# LL + echo (h 3 (-k*2))
+#    |
+# help: space the operator
+#    |
+# LL | echo (h 3 -k * 2)
+#    |              ~
+
+# Wrapping keeps a key argument's key outside the parentheses
+echo (g k: 1+2)
+# warning: operator spacing is misleading
+#   --> misleading_operator.dol:LL:LL
+#    |
+# LL | echo (g k: 1+2)
+#    |       ------^
+#    |       |
+#    |       the operator applies to the result of this call
+#    |
+# help: wrap the argument in parentheses
+#    |
+# LL - echo (g k: 1+2)
+# LL + echo (g k: (1+2))
+#    |
+# help: space the operator
+#    |
+# LL | echo (g k: 1 + 2)
+#    |              ~
+
+# A ditto key can only be spaced
+echo (g :k+2)
+# warning: operator spacing is misleading
+#   --> misleading_operator.dol:LL:LL
+#    |
+# LL | echo (g :k+2)
+#    |       ----^
+#    |       |
+#    |       the operator applies to the result of this call
+#    |
+# help: space the operator
+#    |
+# LL | echo (g :k + 2)
+#    |            ~
+
+# Later tightly spaced operators extend what the argument looks like
+echo (f 1+2*3+4)
+# warning: operator spacing is misleading
+#   --> misleading_operator.dol:LL:LL
+#    |
+# LL | echo (f 1+2*3+4)
+#    |       ---^
+#    |       |
+#    |       the operator applies to the result of this call
+#    |
+# help: wrap the argument in parentheses
+#    |
+# LL - echo (f 1+2*3+4)
+# LL + echo (f (1+2*3+4))
+#    |
+# help: space the operator
+#    |
+# LL | echo (f 1 + 2*3+4)
+#    |           ~
+
+# Unambiguous
+echo (f 1 + 2) ((f 1) + 2) (f(1)..3) (f (1..3)) (f(1..3))
+# output: END
+# <Range start: 1, end: 3>
+# 3
+# 3
+# 4
+# 3
+# 3
+# 11
+# 3 3 <Range start: 1, end: 3> <Range start: 1, end: 3> <Range start: 1, end: 3>
+# END

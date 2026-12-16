@@ -154,7 +154,7 @@ pub(crate) enum ErrorDiagKind {
     Overflow,
 }
 
-pub(crate) struct ErrorDiag(ErrorDiagKind, Span);
+pub(crate) struct ErrorDiag(pub(crate) ErrorDiagKind, pub(crate) Span);
 
 impl Diagnose for ErrorDiag {
     fn span(&self) -> Span {
@@ -189,7 +189,7 @@ pub(crate) enum WarnDiagKind {
     OverflowLit,
 }
 
-pub(crate) struct WarnDiag(WarnDiagKind, Span);
+pub(crate) struct WarnDiag(pub(crate) WarnDiagKind, pub(crate) Span);
 
 impl Diagnose for WarnDiag {
     fn span(&self) -> Span {
@@ -229,6 +229,13 @@ pub(crate) enum Mode {
     HeredocIntro,
 }
 
+impl Mode {
+    /// Whether the contents are text, where a number is never a constant
+    fn is_text(self) -> bool {
+        matches!(self, Mode::String | Mode::Heredoc | Mode::RawHeredoc)
+    }
+}
+
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum RawToken {
     Arrow,
@@ -241,7 +248,7 @@ enum RawToken {
     Escape(char),
     EscapeByte(u8),
     Equal,
-    Int(i128),
+    Int(u128),
     F64,
     Ident,
     Indent,
@@ -252,6 +259,7 @@ enum RawToken {
     NewlineIndent,
     Question,
     RightParen,
+    Sign,
     Space,
     LeftBracket,
     RightBracket,
@@ -301,7 +309,7 @@ enum RawState {
     Error,
     Exponent,
     ExponentStart,
-    ExponentStartAfterDot { negative: bool },
+    ExponentStartAfterDot,
     Float,
     Gt,
     GtEq,
@@ -325,7 +333,7 @@ enum RawState {
     RightBrace,
     RightBracket,
     RightParen,
-    Integer { negative: bool, radix: u8 },
+    Integer { radix: u8 },
     Slash,
     SlashSlash,
     Space,
@@ -336,8 +344,8 @@ enum RawState {
     EmitDotBeforeParen,
     EmitDotDot,
     Tilde,
-    PostDot { negative: bool },
-    LeadingZero { negative: bool },
+    PostDot,
+    LeadingZero,
     Hash,
     // A `#` at the start of a line in Shell mode, while a `NewlineIndent` is
     // pending: either a decorator or a comment line folded into the indent
@@ -476,6 +484,21 @@ impl<'a, I: Iterator<Item = u8>> RawLexer<'a, I> {
 
     fn error(&mut self, e: ErrorDiagKind) -> Option<Result<(RawToken, Span), ErrorDiag>> {
         self.error_adj(e, 0, 0)
+    }
+
+    /// The token for a decimal integer, or `None` if it overflows where that is
+    /// an error. Its magnitude may be one that only fits negated.
+    fn decimal(&self, adjust_end: i32) -> Option<RawToken> {
+        if self.acc <= i128::MIN.unsigned_abs() {
+            return Some(RawToken::Int(self.acc));
+        }
+        if self.mode == Mode::FullExpr {
+            return None;
+        }
+        if !self.mode.is_text() {
+            self.warn_adj(WarnDiagKind::OverflowLit, 0, adjust_end);
+        }
+        Some(RawToken::Literal)
     }
 
     fn token_adj(
@@ -702,13 +725,13 @@ macro_rules! lex {
                 Some(b'0') => {
                     $self.acc = 0;
                     $self.underline = false;
-                    emit!($self.$method, $token, LeadingZero { negative: false });
+                    emit!($self.$method, $token, LeadingZero);
                 }
                 #[allow(unreachable_patterns)]
                 Some(c @ b'1'..=b'9') => {
                     $self.acc = (c - b'0') as u128;
                     $self.underline = false;
-                    emit!($self.$method, $token, Integer { negative: false, radix: 10 });
+                    emit!($self.$method, $token, Integer { radix: 10 });
                 }
             };
             { $($rest)* }
@@ -1016,11 +1039,13 @@ impl<'a, I: Iterator<Item = u8>> Iterator for RawLexer<'a, I> {
                 Minus => symbol!(self, RawToken::Op(Op::Minus), {
                     match Some(b'0') => {
                         self.acc = 0;
-                        self.trans(LeadingZero { negative: true })
+                        self.underline = false;
+                        return self.token(RawToken::Sign, LeadingZero)
                     },
                     match Some(c@b'1'..=b'9') => {
                         self.acc = (c - b'0') as u128;
-                        self.trans(Integer { negative: true, radix: 10 })
+                        self.underline = false;
+                        return self.token(RawToken::Sign, Integer { radix: 10 })
                     },
                     match Some(b'>') => self.trans(Arrow),
                 }),
@@ -1106,37 +1131,17 @@ impl<'a, I: Iterator<Item = u8>> Iterator for RawLexer<'a, I> {
                 Literal => literal!(self, RawToken::Literal, {
                     match Some(_) => (),
                 }),
-                Integer { negative, radix } => number!(self,
-                    if self.underline {
+                Integer { radix } => number!(self,
+                    // A deferred diagnostic means that the magnitude overflowed
+                    if self.underline || self.defer.is_some() {
                         RawToken::Literal
-                    } else if negative {
-                        match 0i128.checked_sub_unsigned(self.acc) {
-                            Some(v) => RawToken::Int(v),
-                            None => {
-                                if self.mode == Mode::FullExpr {
-                                    return self.error_adj(ErrorDiagKind::Overflow, 0, -1)
-                                }
-                                if self.mode != Mode::String || radix == 8 {
-                                    self.warn_adj(WarnDiagKind::OverflowLit, 0, -1);
-                                }
-                                RawToken::Literal
-                            }
-                        }
                     } else if radix == 10 {
-                        match i128::try_from(self.acc) {
-                            Ok(v) => RawToken::Int(v),
-                            Err(_) => {
-                                if self.mode == Mode::FullExpr {
-                                    return self.error_adj(ErrorDiagKind::Overflow, 0, -1)
-                                }
-                                if !matches!(self.mode, Mode::String | Mode::Heredoc | Mode::RawHeredoc) {
-                                    self.warn_adj(WarnDiagKind::OverflowLit, 0, -1);
-                                }
-                                RawToken::Literal
-                            }
+                        match self.decimal(-1) {
+                            Some(token) => token,
+                            None => return self.error_adj(ErrorDiagKind::Overflow, 0, -1),
                         }
                     } else {
-                        RawToken::Int(self.acc as i128)
+                        RawToken::Int(self.acc)
                     }, {
                         match Some(b'_') => {
                             if self.underline {
@@ -1160,10 +1165,10 @@ impl<'a, I: Iterator<Item = u8>> Iterator for RawLexer<'a, I> {
                                     if self.mode == Mode::FullExpr {
                                         self.acc = 0;
                                         return self.error(ErrorDiagKind::Overflow);
-                                    } else {
-                                        if !matches!(self.mode, Mode::String | Mode::Heredoc | Mode::RawHeredoc) && self.defer.is_none() {
-                                            self.defer(Defer::Warn(WarnDiagKind::OverflowLit));
-                                        }
+                                    }
+                                    self.acc = u128::MAX;
+                                    if !self.mode.is_text() && self.defer.is_none() {
+                                        self.defer(Defer::Warn(WarnDiagKind::OverflowLit));
                                     }
                                 }
                             }
@@ -1173,7 +1178,7 @@ impl<'a, I: Iterator<Item = u8>> Iterator for RawLexer<'a, I> {
                         } else {
                             self.underline = false;
                             self.defer = None;
-                            self.trans(PostDot { negative })
+                            self.trans(PostDot)
                         },
                         match Some(b'e') if radix == 10 => if self.underline {
                             self.trans(Literal)
@@ -1189,36 +1194,36 @@ impl<'a, I: Iterator<Item = u8>> Iterator for RawLexer<'a, I> {
                         },
                     }
                 ),
-                LeadingZero { negative } => {
+                LeadingZero => {
                     number!(self, if self.underline { RawToken::Literal } else { RawToken::Int(0) }, {
                         match Some(b'x' | b'X') => {
                             self.acc = 0;
                             self.underline = true;
-                            self.trans(Integer { negative, radix: 16 })
+                            self.trans(Integer { radix: 16 })
                         },
                         match Some(b'o' | b'O') => {
                             self.acc = 0;
                             self.underline = true;
-                            self.trans(Integer { negative, radix: 8 })
+                            self.trans(Integer { radix: 8 })
                         },
                         match Some(b'b' | b'B') => {
                             self.acc = 0;
                             self.underline = true;
-                            self.trans(Integer { negative, radix: 2 })
+                            self.trans(Integer { radix: 2 })
                         },
                         match Some(c @ b'0'..=b'9') => {
                             self.acc = (c - b'0') as u128;
                             self.underline = false;
-                            self.trans(Integer { negative, radix: 10 })
+                            self.trans(Integer { radix: 10 })
                         },
                         match Some(b'_') => {
                             self.acc = 0;
                             self.underline = true;
-                            self.trans(Integer { negative, radix: 10 })
+                            self.trans(Integer { radix: 10 })
                         },
                         match Some(b'.') => {
                             self.underline = false;
-                            self.trans(PostDot { negative })
+                            self.trans(PostDot)
                         },
                         match Some(b'e') => {
                             self.underline = false;
@@ -1226,27 +1231,15 @@ impl<'a, I: Iterator<Item = u8>> Iterator for RawLexer<'a, I> {
                         },
                     }, {})
                 }
-                PostDot { negative } => {
+                PostDot => {
                     number!(self, RawToken::F64, {
                         // Anything after a floating point other than `e` or numbers
                         // means we misinterpreted a field/method expression
                         match Some(c@(b'.' | b'A'..=b'Z' | b'a'..=b'z' | b'_' | b'(')) if c != b'e' => {
                             return self.token_adj(
-                                match if negative {
-                                    0i128.checked_sub_unsigned(self.acc)
-                                } else {
-                                    i128::try_from(self.acc).ok()
-                                } {
-                                    Some(v) => RawToken::Int(v),
-                                    None => {
-                                        if self.mode == Mode::FullExpr {
-                                            return self.error_adj(ErrorDiagKind::Overflow, 0, -1)
-                                        }
-                                        if !matches!(self.mode, Mode::String | Mode::Heredoc | Mode::RawHeredoc) {
-                                            self.warn_adj(WarnDiagKind::OverflowLit, 0, -1);
-                                        }
-                                        RawToken::Literal
-                                    }
+                                match self.decimal(-1) {
+                                    Some(token) => token,
+                                    None => return self.error_adj(ErrorDiagKind::Overflow, 0, -1),
                                 },
                                 match c {
                                     b'.' => EmitDotDot,
@@ -1259,7 +1252,7 @@ impl<'a, I: Iterator<Item = u8>> Iterator for RawLexer<'a, I> {
                         },
                     }, {
                         match Some(b'0'..=b'9') => self.trans(Float),
-                        match Some(b'e') => self.trans(ExponentStartAfterDot { negative }),
+                        match Some(b'e') => self.trans(ExponentStartAfterDot),
                     })
                 }
                 Float => {
@@ -1284,27 +1277,15 @@ impl<'a, I: Iterator<Item = u8>> Iterator for RawLexer<'a, I> {
                 }, {
                     match Some(..) => self.trans(Literal),
                 }),
-                ExponentStartAfterDot { negative } => {
+                ExponentStartAfterDot => {
                     number!(self, RawToken::F64, {
                         match Some(b'+' | b'-' | b'0'..=b'9') => self.trans(Exponent),
                     }, {
                         match Some(b'a'..=b'z' | b'A'..=b'Z' | b'_') => {
                             let res = self.token_adj(
-                                match if negative {
-                                    0i128.checked_sub_unsigned(self.acc)
-                                } else {
-                                    i128::try_from(self.acc).ok()
-                                } {
-                                    Some(v) => RawToken::Int(v),
-                                    None => {
-                                        if self.mode == Mode::FullExpr {
-                                            return self.error_adj(ErrorDiagKind::Overflow, 0, -2)
-                                        }
-                                        if !matches!(self.mode, Mode::String | Mode::Heredoc | Mode::RawHeredoc) {
-                                            self.warn_adj(WarnDiagKind::OverflowLit, 0, -2);
-                                        }
-                                        RawToken::Literal
-                                    }
+                                match self.decimal(-2) {
+                                    Some(token) => token,
+                                    None => return self.error_adj(ErrorDiagKind::Overflow, 0, -2),
                                 },
                                 EmitDotBeforeE,
                                 0,
@@ -1633,7 +1614,8 @@ pub(crate) enum TokenInfo {
     Escape(char),
     EscapeByte(u8),
     Equal,
-    Int(i128),
+    /// The magnitude of an integer constant. A decimal one is at most `2^127`.
+    Int(u128),
     F64,
     Ident,
     Indent,
@@ -1644,6 +1626,8 @@ pub(crate) enum TokenInfo {
     Op(Op),
     Question,
     RightParen,
+    /// A `-` directly before a digit
+    Sign,
     StmtSep,
     LeftBracket,
     RightBracket,
@@ -2098,6 +2082,7 @@ impl<'a> Iterator for Lexer<'a> {
                 Ok((Equal, span)) => self.token(TokenInfo::Equal, span),
                 Ok((Int(v), span)) => self.token(TokenInfo::Int(v), span),
                 Ok((F64, span)) => self.token(TokenInfo::F64, span),
+                Ok((Sign, span)) => self.token(TokenInfo::Sign, span),
                 Ok((Ident, span)) => self.token(
                     KEYWORDS
                         .get(self.file.slice(span))

@@ -6,7 +6,7 @@ expressions (after `$`), and string interpolation (inside string literals).
 ## Full Expressions
 
 Within parentheses `()`, brackets `[]`, and braces `{}`, Do uses C-like syntax
-where whitespace is insignificant and operators are available:
+where operators are available and a line break is like any other space:
 
 ```playground
 let result = (1 + 2 * 3)     # 7
@@ -46,6 +46,30 @@ let value = (
 )
 ```
 
+### Spacing
+
+Since a space can separate a function from its arguments, spacing decides what
+some tokens mean after a value:
+
+| Token     | No space before            | Space before                                    |
+| --------- | -------------------------- | ----------------------------------------------- |
+| `(`, `[`  | Calls or indexes the value | Starts an argument                              |
+| `-`, `..` | Binary operator            | Starts an argument, unless a space also follows |
+| `!`, `~`  | Starts an argument         | Starts an argument                              |
+
+```playground
+def f ...args => str $args
+let a = 5
+let xs = [10, 20]
+echo (f xs[0]) (f xs [0])     # (10,) ([10, 20], [0])
+echo (f(1, 2)) (f (1, 2))     # (1, 2) ((1, 2),)
+echo (a-1) (a - 1) (f a -1)   # 4 4 (5, -1)
+```
+
+Other spacing makes no difference. In particular, it doesn't change an
+operator's precedence: `(f a+1)` adds 1 to the result of `f a`, and gives a
+warning.
+
 ### Operator Precedence
 
 From lowest to highest:
@@ -61,8 +85,12 @@ From lowest to highest:
 9. `<<`, `>>`
 10. `+`, `-`
 11. `*`, `/`, `//`, `%`
-12. Unary `-`, `!`, `~`
-13. Call, index, field access
+12. Juxtaposed call: `f a b`
+13. Unary `-`, `!`, `~`
+14. C-style call, index, field access
+
+A prefix operator applies to a juxtaposed call's callee or argument, not the
+whole call, so negate a call's result with `(!f(x))` rather than `(!f x)`.
 
 A cast (`@` or `!@` followed by a type), comes last in its parentheses and
 applies to everything before it.

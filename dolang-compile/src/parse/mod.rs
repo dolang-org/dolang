@@ -74,25 +74,21 @@ macro_rules! decay_shell {
 }
 
 /// Match a token that can start an expression (string literals, numeric literals, etc.)
-macro_rules! expr_start_not_left_bracket {
+macro_rules! expr_start {
     () => {
         TokenInfo::LeftParen
+            | TokenInfo::LeftBracket
             | TokenInfo::LeftBrace
             | TokenInfo::DQuote
             | TokenInfo::RawQuote
             | TokenInfo::BQuote
             | TokenInfo::TQuote
             | TokenInfo::Sym
+            | TokenInfo::Sign
             | TokenInfo::Int(_)
             | TokenInfo::F64
             | TokenInfo::Bool(_)
             | TokenInfo::Keyword(Keyword::Nil)
-    };
-}
-
-macro_rules! expr_start {
-    () => {
-        expr_start_not_left_bracket!() | TokenInfo::LeftBracket
     };
 }
 
@@ -105,6 +101,7 @@ macro_rules! const_pattern_start {
             | TokenInfo::RawQuote
             | TokenInfo::BQuote
             | TokenInfo::Sym
+            | TokenInfo::Sign
             | TokenInfo::Int(_)
             | TokenInfo::F64
             | TokenInfo::Bool(_)
@@ -139,6 +136,7 @@ macro_rules! decay_string {
     ($token: expr) => {
         decay!($token,
             TokenInfo::Equal
+            | TokenInfo::Sign
             | TokenInfo::Int(_)
             | TokenInfo::Bool(_)
             | TokenInfo::F64

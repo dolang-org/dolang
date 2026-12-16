@@ -47,10 +47,10 @@ def count ...args
   args.len
 assert_eq (count(for x = xs => x, 0)) 4
 
-# `f[...]` with an element is a call with an array, as with a spread
+# An array with an element can be juxtaposed
 def first a
   a[0]
-assert_eq (first[for x = xs => x * 3]) 3
+assert_eq (first [for x = xs => x * 3]) 3
 
 # Braces: a computed key makes a dict, and a positional item a record
 let src = {a: 1, b: 2}

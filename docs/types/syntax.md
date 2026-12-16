@@ -3,7 +3,7 @@
 An annotation or return type is a compact type expression which admits only
 dotted type names, application of generic arguments; whitespace terminates the
 type expression. More complex type expressions require delimiters for grouping.
-This applies *even in contexts that are otherwise space-insensitive*: in `(do
+This applies *even inside an expression's delimiters*: in `(do
 |x @ Int| -> Array[Int] [x])`, the space after `Array[Int]` ends the type and
 begins the lambda body. Within a type's own `()`, `[]`, and `{}`, whitespace is
 insignificant.

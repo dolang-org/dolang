@@ -264,7 +264,7 @@ def range_headers metadata@Partial offset@Int -> Dict[Str, Str | DateTime]
     "range": "bytes=$offset-"
     # `If-Range` needs a strong validator: a weak ETag says two representations
     # are equivalent, not byte-identical, which is not enough to splice ranges.
-    if (etag && !etag.starts_with "W/")
+    if (etag && !etag.starts_with("W/"))
       "if-range": $etag
     else if modified
       "if-range": $ DateTime.parse_rfc $modified

@@ -1,0 +1,15 @@
+# A compact expression can call a call's result
+def add x => do |y| do |z| (x + y + z)
+let xs = [3, 4]
+
+echo $add(1)(2)(3) $add(1)(2)(xs[1])-x
+let a = add(1)(2)(3)
+let b = add(1)(2) 4
+echo $a $b
+if add(0)(0)(1)
+  echo yes
+# output: END
+# 6 7-x
+# 6 7
+# yes
+# END

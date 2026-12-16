@@ -1,27 +1,49 @@
-(echo 1(2))
+def f ...a => str $a
+let a = 1
+# Misleading: arguments with no space between them
+echo (f 1"x")
 # warning: juxtaposed argument is misleading
 #   --> misleading_arg.dol:LL:LL
 #    |
-# LL | (echo 1(2))
-#    |  ----  ^^^
-#    |  |
-#    |  expression is actually an argument to this function
+# LL | echo (f 1"x")
+#    |       -  ^^^
+#    |       |
+#    |       expression is actually an argument to this function
 #    |
 # help: insert a space
 #    |
-# LL | (echo 1 (2))
-#    |        +
+# LL | echo (f 1 "x")
+#    |          +
 
-(echo(1) 2)
+# Nothing postfix applies to a ditto key
+echo (f :a(2))
 # warning: juxtaposed argument is misleading
 #   --> misleading_arg.dol:LL:LL
 #    |
-# LL | (echo(1) 2)
-#    |  ----    ^
-#    |  |
-#    |  expression is actually an argument to this function
+# LL | echo (f :a(2))
+#    |       -   ^^^
+#    |       |
+#    |       expression is actually an argument to this function
 #    |
 # help: insert a space
 #    |
-# LL | (echo (1) 2)
-#    |      +
+# LL | echo (f :a (2))
+#    |           +
+echo (f :a[2])
+# warning: juxtaposed argument is misleading
+#   --> misleading_arg.dol:LL:LL
+#    |
+# LL | echo (f :a[2])
+#    |       -   ^^^
+#    |       |
+#    |       expression is actually an argument to this function
+#    |
+# help: insert a space
+#    |
+# LL | echo (f :a [2])
+#    |           +
+# output: END
+# (1, "x")
+# (a: 1, 2)
+# (a: 1, [2])
+# END

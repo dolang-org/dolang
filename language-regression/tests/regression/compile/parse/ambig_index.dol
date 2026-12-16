@@ -1,24 +1,123 @@
 let foo = [1]
-# Unambiguous
+let xs = [2, 3]
+def id x => x
+# Unambiguous: an index, or an array argument
 echo (foo[0])
-# Unambiguous
-echo (echo [1, 2])
-# Also unambiguous
-echo (echo([0]))
-echo (foo [0])
-# warning: index separated by whitespace is misleading
+echo (str [1, 2])
+echo (str([0]))
+echo (str [0])
+echo (str [])
+
+# Misleading: an array argument that looks like an index
+echo (str[])
+# warning: array argument looks like an index
 #   --> ambig_index.dol:LL:LL
 #    |
-# LL | echo (foo [0])
-#    |       ^^^^^^^
+# LL | echo (str[])
+#    |       ^^^^^
 #    |
-# help: remove space
+# help: insert a space
 #    |
-# LL - echo (foo [0])
-# LL + echo (foo[0])
+# LL | echo (str [])
+#    |          +
+echo (str[...xs])
+# warning: array argument looks like an index
+#   --> ambig_index.dol:LL:LL
 #    |
-# help: wrap with parentheses to call with a singleton list
+# LL | echo (str[...xs])
+#    |       ^^^^^^^^^^
 #    |
-# LL - echo (foo [0])
-# LL + echo (foo ([0]))
+# help: insert a space
 #    |
+# LL | echo (str [...xs])
+#    |          +
+echo (str[for x = xs => x])
+# warning: array argument looks like an index
+#   --> ambig_index.dol:LL:LL
+#    |
+# LL | echo (str[for x = xs => x])
+#    |       ^^^^^^^^^^^^^^^^^^^^
+#    |
+# help: insert a space
+#    |
+# LL | echo (str [for x = xs => x])
+#    |          +
+echo (str[1, 2])
+# warning: array argument looks like an index
+#   --> ambig_index.dol:LL:LL
+#    |
+# LL | echo (str[1, 2])
+#    |       ^^^^^^^^^
+#    |
+# help: insert a space
+#    |
+# LL | echo (str [1, 2])
+#    |          +
+
+# A space would make these two arguments, or end the expression
+echo (echo "a" str[1, 2])
+# warning: array argument looks like an index
+#   --> ambig_index.dol:LL:LL
+#    |
+# LL | echo (echo "a" str[1, 2])
+#    |                ^^^^^^^^^
+#    |
+# help: wrap in parentheses
+#    |
+# LL - echo (echo "a" str[1, 2])
+# LL + echo (echo "a" str([1, 2]))
+#    |
+echo $str[1, 2]
+# warning: array argument looks like an index
+#   --> ambig_index.dol:LL:LL
+#    |
+# LL | echo $str[1, 2]
+#    |       ^^^^^^^^^
+#    |
+# help: wrap in parentheses
+#    |
+# LL - echo $str[1, 2]
+# LL + echo $str([1, 2])
+#    |
+
+# Anything postfix applies to the call, so a space would change its meaning
+echo (id[4, 5][0])
+# warning: array argument looks like an index
+#   --> ambig_index.dol:LL:LL
+#    |
+# LL | echo (id[4, 5][0])
+#    |       ^^^^^^^^
+#    |
+# help: wrap in parentheses
+#    |
+# LL - echo (id[4, 5][0])
+# LL + echo (id([4, 5])[0])
+#    |
+echo $id[4, 5][0]
+# warning: array argument looks like an index
+#   --> ambig_index.dol:LL:LL
+#    |
+# LL | echo $id[4, 5][0]
+#    |       ^^^^^^^^
+#    |
+# help: wrap in parentheses
+#    |
+# LL - echo $id[4, 5][0]
+# LL + echo $id([4, 5])[0]
+#    |
+# output: END
+# 1
+# [1, 2]
+# [0]
+# [0]
+# []
+# []
+# [2, 3]
+# [2, 3]
+# [1, 2]
+# a [1, 2]
+# nil
+# [1, 2]
+# 4
+# 4
+# END

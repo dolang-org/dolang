@@ -126,7 +126,7 @@ impl From<&TokenInfo> for ExpectKind {
             At => ExpectKind::At,
             BangAt => ExpectKind::BangAt,
             Question => ExpectKind::Question,
-            Bool(_) | Int(_) | F64 | Keyword(Keyword::Nil) => ExpectKind::Const,
+            Bool(_) | Sign | Int(_) | F64 | Keyword(Keyword::Nil) => ExpectKind::Const,
             DecoratorOpen => ExpectKind::DecoratorOpen,
             Dedent => ExpectKind::Dedent,
             Dollar => ExpectKind::Dollar,

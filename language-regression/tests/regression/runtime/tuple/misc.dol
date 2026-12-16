@@ -12,9 +12,9 @@ assert (tup.contains 1)
 assert (tup.contains 2)
 assert (tup.contains 3)
 assert (tup.contains "hello")
-assert (!tup.contains 4)
-assert (!tup.contains "world")
-assert (!tup.contains nil)
+assert (!tup.contains(4))
+assert (!tup.contains("world"))
+assert (!tup.contains(nil))
 let nested_arr = [1, 2]
 assert (tup.contains nested_arr)
 let nested_dict = {"key": "value"}

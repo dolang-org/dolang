@@ -50,8 +50,9 @@ Scripts still need arithmetic, indexing, field access, etc. Two expression
 levels provide them:
 
 - **Full expressions** in `()`, `[]` and `{}` are C-like: operators work and
-  whitespace is insignificant. Brackets already delimit them, so no sigil is
-  needed.
+  expressions can span lines. Brackets already delimit them, so no sigil is
+  needed. Commands can be called the same way in them as at statement level, so
+  [a space can start an argument](../language/expressions.md#spacing).
 - **Compact expressions** after `$` cover what most commonly appears inside an
   argument: variables, fields, indexing and even C-style calls, but ending at
   whitespace.

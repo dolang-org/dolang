@@ -15,19 +15,6 @@ echo (a: 1) (1, a: 2) (:x) (:x,) (...(pack a: 1), b: 2)
 (echo (x,) 3)
 (echo (a: 1) 3)
 (echo (...rest) 3)
-(echo(1, 2) 3)
-# warning: juxtaposed argument is misleading
-#   --> tuple_literal.dol:LL:LL
-#    |
-# LL | (echo(1, 2) 3)
-#    |  ----       ^
-#    |  |
-#    |  expression is actually an argument to this function
-#    |
-# help: insert a space
-#    |
-# LL | (echo (1, 2) 3)
-#    |      +
 # output: END
 # () (1,) 1 (1, 2, 3) (1, 2, 3) (1, 2, 3) (2, 3)
 # (1, 2, 3) (2, (2,))
@@ -37,5 +24,4 @@ echo (a: 1) (1, a: 2) (:x) (:x,) (...(pack a: 1), b: 2)
 # (1,) 3
 # (a: 1) 3
 # (2, 3) 3
-# (1, 2) 3
 # END
