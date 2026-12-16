@@ -6,7 +6,7 @@ use std::{
 use crate::{
     diag::{AnnotationKind, NoteKind, Severity},
     lex::Op,
-    source::{Annotate, Diagnose, File, Note, Patch, Span},
+    source::{Annotate, Diagnose, File, Note, Offset, Patch, Span},
 };
 
 pub(super) struct SyntaxDiag {
@@ -396,6 +396,106 @@ impl Diagnose for MisleadingArg {
 
     fn patches(&self) -> Box<dyn Iterator<Item = Box<dyn Patch>>> {
         Box::new([Box::new(*self) as Box<dyn Patch>].into_iter())
+    }
+
+    fn annotations(&self) -> Box<dyn Iterator<Item = Box<dyn Annotate>>> {
+        Box::new([Box::new(*self) as Box<dyn Annotate>].into_iter())
+    }
+}
+
+/// A binary operator after a juxtaposed call, spaced so that its left operand
+/// looks like the call's last argument rather than the call, as in `(f a..b)`
+#[derive(Copy, Clone)]
+pub(super) struct MisleadingOp {
+    pub(super) call_span: Span,
+    /// Where the last argument's expression starts, if wrapping it in
+    /// parentheses keeps the argument valid
+    pub(super) wrap_start: Option<Offset>,
+    pub(super) op_span: Span,
+    pub(super) rhs_span: Option<Span>,
+    /// The end of the tightly spaced operator chain
+    pub(super) end: Offset,
+}
+
+#[derive(Copy, Clone)]
+enum MisleadingOpPatchKind {
+    Parens,
+    Space,
+}
+
+struct MisleadingOpPatch(MisleadingOpPatchKind, MisleadingOp);
+
+impl Patch for MisleadingOpPatch {
+    fn span(&self) -> Span {
+        let diag = &self.1;
+        match self.0 {
+            MisleadingOpPatchKind::Parens => Span {
+                start: diag.wrap_start.unwrap(),
+                end: diag.end,
+            },
+            MisleadingOpPatchKind::Space => Span {
+                start: diag.call_span.end,
+                end: diag.rhs_span.map_or(diag.op_span.end, |rhs| rhs.start),
+            },
+        }
+    }
+
+    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
+        match self.0 {
+            MisleadingOpPatchKind::Parens => write!(w, "wrap the argument in parentheses"),
+            MisleadingOpPatchKind::Space => write!(w, "space the operator"),
+        }
+    }
+
+    fn sub(&self, file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
+        let diag = &self.1;
+        match self.0 {
+            MisleadingOpPatchKind::Parens => write!(w, "({})", file.str(self.span())),
+            MisleadingOpPatchKind::Space => {
+                let op = file.str(diag.op_span);
+                if diag.rhs_span.is_some() {
+                    write!(w, " {op} ")
+                } else {
+                    write!(w, " {op}")
+                }
+            }
+        }
+    }
+}
+
+impl Annotate for MisleadingOp {
+    fn kind(&self) -> AnnotationKind {
+        AnnotationKind::Context
+    }
+
+    fn span(&self) -> Span {
+        self.call_span
+    }
+
+    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "the operator applies to the result of this call")
+    }
+}
+
+impl Diagnose for MisleadingOp {
+    fn severity(&self) -> Severity {
+        Severity::Warning
+    }
+
+    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "operator spacing is misleading")
+    }
+
+    fn span(&self) -> Span {
+        self.op_span
+    }
+
+    fn patches(&self) -> Box<dyn Iterator<Item = Box<dyn Patch>>> {
+        let parens = self
+            .wrap_start
+            .map(|_| Box::new(MisleadingOpPatch(MisleadingOpPatchKind::Parens, *self)) as _);
+        let space = Box::new(MisleadingOpPatch(MisleadingOpPatchKind::Space, *self)) as _;
+        Box::new(parens.into_iter().chain([space]))
     }
 
     fn annotations(&self) -> Box<dyn Iterator<Item = Box<dyn Annotate>>> {

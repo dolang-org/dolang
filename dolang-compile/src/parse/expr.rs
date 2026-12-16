@@ -4,7 +4,7 @@ use super::{
     Error, ExprMode, Parser, Result, Scope,
     diag::{
         AmbigIndex, BadFloat, InvalidCompactOp, MisleadingArg, MisleadingCall, MisleadingDollar,
-        NonConstExpr,
+        MisleadingOp, NonConstExpr,
     },
     stream::ExpectKind,
     string::StrKind,
@@ -719,6 +719,9 @@ impl Parser<'_> {
         // a call with a tuple or `Pack`. Reported once the call is final, since
         // juxtaposing another argument turns it into exactly that.
         let mut spaced_call: Option<MisleadingCall> = None;
+        // A binary operator after a juxtaposed call, reported once the
+        // tightly spaced operators that follow it are known
+        let mut spaced_op: Option<MisleadingOp> = None;
 
         loop {
             // An `else` ends an `if` element's item, for the error that it takes
@@ -733,8 +736,10 @@ impl Parser<'_> {
                         break;
                     }
                     self.advance();
+                    let rhs = self.parse_range_tail(scope, mode)?;
+                    Self::misleading_op(&mut spaced_op, &lhs, span, rhs.as_ref());
                     lhs = Expr::Range {
-                        exprs: Box::new([Some(lhs), self.parse_range_tail(scope, mode)?]),
+                        exprs: Box::new([Some(lhs), rhs]),
                         op_span: span,
                     };
                 }
@@ -786,6 +791,7 @@ impl Parser<'_> {
                         };
                     } else {
                         let rhs = self.parse_expr_prec(scope, mode, Some(prec))?;
+                        Self::misleading_op(&mut spaced_op, &lhs, span, Some(&rhs));
                         lhs = match lhs {
                             // A chain of the same short circuit is one node
                             Expr::Logical {
@@ -1119,7 +1125,56 @@ impl Parser<'_> {
         if let Some(call) = spaced_call {
             self.diags.push(call);
         }
+        if let Some(op) = spaced_op {
+            self.diags.push(op);
+        }
         Ok(lhs)
+    }
+
+    /// Note a binary operator whose left operand is a juxtaposed call, when
+    /// the operator isn't spaced on both sides, as in `(f a..b)`. Tightly
+    /// spaced operators that follow it extend the expression it suggests is
+    /// the argument.
+    fn misleading_op(
+        pending: &mut Option<MisleadingOp>,
+        lhs: &Expr,
+        op_span: Span,
+        rhs: Option<&Expr>,
+    ) {
+        let rhs_span = rhs.map(Expr::span);
+        let end = rhs_span.unwrap_or(op_span).end;
+        let tight_left = lhs.span().end == op_span.start;
+        let tight_right = rhs_span.is_some_and(|rhs| op_span.end == rhs.start);
+        if !tight_left && !tight_right {
+            return;
+        }
+        if let Some(op) = pending {
+            op.end = end;
+            return;
+        }
+        let Expr::Call {
+            args, delim: None, ..
+        } = lhs
+        else {
+            return;
+        };
+        let Some(arg) = args.last() else {
+            return;
+        };
+        // Wrap only the argument's expression, so a key stays a key. A ditto
+        // key has no expression of its own to wrap.
+        let expr = match arg {
+            Arg::Pos(Single { expr, .. }) | Arg::Expand(Expand { expr, .. }) => Some(expr),
+            Arg::Key(Key { key_span, expr, .. }) if *key_span != expr.span() => Some(expr),
+            _ => None,
+        };
+        *pending = Some(MisleadingOp {
+            call_span: lhs.span(),
+            wrap_start: expr.map(|expr| expr.span().start),
+            op_span,
+            rhs_span,
+            end,
+        });
     }
 
     pub(super) fn parse_expr(&mut self, scope: &mut Scope, mode: ExprMode) -> Result<Expr> {
