@@ -10,11 +10,8 @@ header { padding: 1.2rem 4vw; display: flex; justify-content: space-between; ali
 main { max-width: 105rem; margin: auto; padding: 2rem 4vw; }
 h1 { font-size: clamp(1.7rem, 3vw, 2.5rem); letter-spacing: -.035em; margin: 0; }
 footer { color: #a3a9bf; line-height: 1.6; }
-.toolbar { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; margin: 0 0 1rem; }
 button, select { font: inherit; border: 1px solid #454b65; background: #252a3b; color: #f0f1f8; border-radius: 5px; padding: .5rem .9rem; }
 button { cursor: pointer; }
-.toolbar .toggle { display: flex; align-items: center; gap: .4rem; cursor: pointer; color: #c8cde0; }
-.toolbar .toggle input { margin: 0; accent-color: #7f8fe0; }
 button:hover:enabled { background: #39415d; }
 button:disabled { opacity: .4; cursor: default; }
 #run { display: inline-flex; align-items: center; justify-content: center; gap: .35em; min-width: 5.6em; background: #7185e7; color: #101425; font-weight: 700; border-color: #7185e7; }
@@ -25,13 +22,33 @@ button:disabled { opacity: .4; cursor: default; }
 #run.running { background: #ff7a85; border-color: #ff7a85; }
 #run.running:hover:enabled { background: #ff97a0; }
 #run .stop-icon, #run.running .run-icon { display: none; }
+/* Both labels take the same cell, so the button is as wide either way */
+.run-labels { display: inline-grid; }
+.run-labels > span { grid-area: 1 / 1; }
+#run .stop-label, #run.running .run-label { visibility: hidden; }
+#run.running .stop-label { visibility: visible; }
 #run.running .stop-icon { display: inline; }
-#status { color: #a3a9bf; margin-left: auto; font-size: .9rem; }
-/* The examples drawer, over the side of the workspace */
-.desk { position: relative; }
-#examples { position: absolute; z-index: 300; inset: 0 auto 0 0; width: min(16rem, 85%); display: flex; flex-direction: column; border: 1px solid #454b65; border-radius: 8px 0 0 8px; overflow: hidden; background: #1d202d; box-shadow: 4px 0 24px rgb(10 11 16 / .55); }
+/* The editor's title bar holds its controls: the example's title, which
+   opens the drawer, then the run controls and toggles that show as pressed */
+/* Its buttons fit the panel titles' shared height */
+.panel-title.source-bar { flex-wrap: wrap; gap: .4rem; padding: .3rem .6rem; font-family: system-ui, sans-serif; }
+.panel-title.source-bar button { font: 13px system-ui, sans-serif; padding: .3rem .7rem; }
+.panel-title.source-bar #run { min-width: 5em; padding: .3rem .7rem; }
+.example-title { display: inline-flex; align-items: center; gap: .3em; min-width: 0; max-width: 100%; border-color: transparent; background: none; color: #e6e8f0; }
+.panel-title.source-bar .example-title { font: 600 .95rem system-ui, sans-serif; padding: .3rem .4rem .3rem .6rem; }
+.example-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.example-title svg { flex: none; width: 1.2em; height: 1.2em; fill: #8d97ae; transition: transform .15s; }
+.example-title[aria-expanded=true] { background: #39415d; }
+.example-title[aria-expanded=true] svg { transform: rotate(180deg); }
+.example-title:hover svg { fill: #e6e8f0; }
+/* Right-justified, so the title's length never moves Run */
+.bar-actions { display: flex; align-items: center; gap: .4rem; margin-left: auto; }
+button.toggle { color: #a3a9bf; }
+button.toggle[aria-pressed=true] { background: #2f3858; border-color: #7185e7; color: #f0f1f8; box-shadow: inset 0 1px 3px rgb(10 11 16 / .5); }
+.editor-area { position: relative; }
+/* The examples drawer, over the side of the editor */
+#examples { position: absolute; z-index: 300; inset: 0 auto 0 0; width: min(16rem, 85%); display: flex; flex-direction: column; border-right: 1px solid #454b65; overflow: hidden; background: #1d202d; box-shadow: 4px 0 24px rgb(10 11 16 / .55); }
 #examples[hidden] { display: none; }
-#examples-toggle[aria-expanded=true] { background: #39415d; border-color: #7185e7; }
 .example-list { position: relative; flex: 1 0 0; height: 0; overflow-y: auto; padding: .3rem 0 .5rem; font-size: .9rem; }
 .example-list summary { padding: .5rem .8rem .25rem; color: #8d97ae; font-size: .75rem; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; cursor: pointer; user-select: none; }
 .example-list summary:hover { color: #e6e8f0; }
@@ -40,6 +57,16 @@ button.example { display: block; width: 100%; padding: .25rem .8rem .25rem 1.6re
 .example-list > button.example { padding-left: .8rem; }
 button.example:hover:enabled { background: #222636; color: #e6e8f0; }
 button.example[aria-current=true] { background: #2a3150; border-left-color: #7185e7; color: #fff; }
+/* The results' fold tab sits on the divider, level with the titles; with the
+   results hidden, it sits on the right edge, pointing the other way */
+.workspace { position: relative; }
+.fold { position: absolute; z-index: 5; top: calc((1.4rem + 1.275rem) / 2); left: calc(var(--split, 60%) + 2.5px); transform: translate(-50%, -50%); display: flex; align-items: center; justify-content: center; width: 20px; height: 32px; padding: 0; border: 1px solid #454b65; border-radius: 6px; background: #252a3b; color: #a3a9bf; }
+.fold svg { width: 16px; height: 16px; fill: none; stroke: currentcolor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.fold:hover:enabled, .fold:focus-visible { color: #f0f1f8; border-color: #7185e7; outline: none; }
+.editor-only > .fold { left: auto; right: 0; transform: translateY(-50%); border-right: 0; border-radius: 6px 0 0 6px; }
+.editor-only > .fold svg { transform: rotate(180deg); }
+.panel-title.source-bar { padding-right: calc(.6rem + 12px); }
+.editor-only .panel-title.source-bar { padding-right: calc(.6rem + 20px); }
 .workspace { display: grid; grid-template-columns: minmax(0, var(--split, 60%)) auto minmax(0, 1fr); align-items: stretch; border: 1px solid #363b50; border-radius: 8px; overflow: hidden; }
 .workspace section { min-width: 0; background: #1d202d; display: flex; flex-direction: column; }
 .divider { width: 5px; cursor: col-resize; background: #363b50; touch-action: none; }
@@ -47,7 +74,8 @@ button.example[aria-current=true] { background: #2a3150; border-left-color: #718
 .resizing { cursor: col-resize; user-select: none; }
 .workspace.editor-only { grid-template-columns: minmax(0, 1fr); }
 .editor-only > .divider, .editor-only > #execution { display: none; }
-.panel-title { display: flex; align-items: center; gap: .5em; padding: .7rem 1rem; color: #b0b7cf; background: #252938; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: .85rem; line-height: 1.275rem; }
+/* Each panel's title is as tall, whatever it holds: its padding and a line */
+.panel-title { display: flex; align-items: center; gap: .5em; padding: .7rem 1rem; min-height: calc(1.4rem + 1.275rem); color: #b0b7cf; background: #252938; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: .85rem; line-height: 1.275rem; }
 #snapshot { font: 12px system-ui, sans-serif; align-self: center; }
 .panel-actions[hidden] { display: none; }
 .tabs { display: flex; gap: .2rem; margin: -.7rem 0; align-self: stretch; }
@@ -189,7 +217,7 @@ footer { margin-top: 2rem; font-size: .85rem; }
 .ansi-bright-magenta-fg { color: #dcc4ff; } .ansi-bright-magenta-bg { background: #8a63bd; }
 .ansi-bright-cyan-fg { color: #a8ece4; } .ansi-bright-cyan-bg { background: #45948c; }
 .ansi-bright-white-fg { color: #ffffff; } .ansi-bright-white-bg { background: #e6e8f0; }
-@media (max-width: 720px) { .workspace { grid-template-columns: 1fr; } .divider { display: none; } #execution { border-top: 1px solid #363b50; } #status { width: 100%; margin: 0; } #output { flex: none; height: var(--panel-height); } .tabpanel { flex: none; height: auto; } #problems-panel, #files-panel { height: var(--panel-height); } }
+@media (max-width: 720px) { .workspace { grid-template-columns: 1fr; } .fold { left: auto; right: 0; transform: translateY(-50%); border-right: 0; border-radius: 6px 0 0 6px; } .panel-title.source-bar { padding-right: calc(.6rem + 20px); } .divider { display: none; } #execution { border-top: 1px solid #363b50; } #output { flex: none; height: var(--panel-height); } .tabpanel { flex: none; height: auto; } #problems-panel, #files-panel { height: var(--panel-height); } }
 
 #help-dialog { width: min(52rem, calc(100vw - 2rem)); max-height: min(44rem, calc(100vh - 2rem)); padding: 0; border: 1px solid #454b65; border-radius: 8px; background: #1d202d; color: #e6e8f0; }
 #help-dialog[open] { display: flex; flex-direction: column; }

@@ -7,7 +7,7 @@ import type { EditorView } from '@codemirror/view';
 const example = (page: Page, name: string) => page.locator(`#examples [data-example="${name}"]`);
 // Loads example `name` from the drawer, opening it if need be
 async function pick(page: Page, name: string) {
-  const toggle = page.getByRole('button', { name: 'Examples', exact: true });
+  const toggle = page.locator('#example-title');
   if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
   await example(page, name).click();
 }
@@ -23,7 +23,7 @@ async function source(page: Page, value: string) {
 }
 async function run(page: Page) {
   await page.getByRole('button', { name: 'Run', exact: true }).click();
-  await expect(page.locator('#status')).toHaveText(/Finished|Failed/);
+  await expect(page.locator('#run-summary')).not.toBeEmpty();
   await expect(page.locator('#error')).toBeEmpty();
 }
 
@@ -203,7 +203,7 @@ test('the Files tab is read-only while a script runs', async ({ page }) => {
   await seed(page, { '/kept.txt': 'kept' });
   await source(page, 'import time\ntime.sleep 1000\n');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
-  await expect(page.locator('#status')).toHaveText('Running…');
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeEnabled();
   await openFiles(page);
   await expect(page.locator('#files-note')).toBeVisible();
   for (const name of ['Upload', 'New folder', 'Delete']) await expect(button(page, name)).toBeDisabled();
@@ -212,7 +212,7 @@ test('the Files tab is read-only while a script runs', async ({ page }) => {
   await expect(button(page, 'Download')).toBeEnabled();
 
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(page.locator('#status')).toHaveText('Stopped');
+  await expect(page.locator('#run-summary')).toHaveText(/^Cancelled after /);
   await openFiles(page);
   await expect(page.locator('#files-note')).toBeHidden();
   await expect(button(page, 'Delete')).toBeEnabled();

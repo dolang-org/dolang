@@ -6,7 +6,7 @@ import type { EditorView } from '@codemirror/view';
 const example = (page: Page, name: string) => page.locator(`#examples [data-example="${name}"]`);
 // Loads example `name` from the drawer, opening it if need be
 async function pick(page: Page, name: string) {
-  const toggle = page.getByRole('button', { name: 'Examples', exact: true });
+  const toggle = page.locator('#example-title');
   if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
   await example(page, name).click();
 }
@@ -22,7 +22,7 @@ async function source(page: Page, value: string) {
 }
 async function run(page: Page) {
   await page.getByRole('button', { name: 'Run', exact: true }).click();
-  await expect(page.locator('#status')).toHaveText(/Finished|Failed/);
+  await expect(page.locator('#run-summary')).not.toBeEmpty();
 }
 
 // The examples' titles, as the page lists them, read from the first line of
@@ -146,13 +146,25 @@ test('Unicode highlighting survives incomplete source and rapid edits', async ({
   await expect(page.locator('#problems')).toBeEmpty();
 });
 
+test('the Run button is as wide as Stop', async ({ page }) => {
+  const button = page.locator('#run');
+  await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeEnabled();
+  const run = (await button.boundingBox())!.width;
+  await source(page, 'loop\n  nil');
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+  expect((await button.boundingBox())!.width).toBe(run);
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(page.locator('#run-summary')).toHaveText(/^Cancelled after /);
+});
+
 test('echo output streams live before a run finishes', async ({ page }) => {
   await source(page, 'echo first\nloop\n  nil');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
-  await expect(page.locator('#status')).toHaveText('Running…');
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeEnabled();
   await expect(page.locator('#output')).toHaveText('first\n');
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(page.locator('#status')).toHaveText('Stopped');
+  await expect(page.locator('#run-summary')).toHaveText(/^Cancelled after /);
 });
 
 test('Stop cancels a suspended run and keeps its output', async ({ page }) => {
@@ -160,7 +172,7 @@ test('Stop cancels a suspended run and keeps its output', async ({ page }) => {
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.locator('#output')).toHaveText('start\n');
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(page.locator('#status')).toHaveText('Stopped');
+  await expect(page.locator('#run-summary')).toHaveText(/^Cancelled after /);
   await expect(page.locator('#output')).toHaveText('start\ncleanup\n');
   await expect(page.locator('#error')).toContainText('canceled');
   await expect(page.locator('#backtrace .frame-head').last()).toHaveText(/<main>line 3$/);
@@ -176,7 +188,7 @@ test('Stop cancels a loop that never suspends and runs the edited source', async
   await expect(page.locator('#output')).toHaveText('start\n');
   await source(page, 'echo recovered\necho 42');
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(page.locator('#status')).toHaveText('Stopped');
+  await expect(page.locator('#run-summary')).toHaveText(/^Cancelled after /);
   await expect(page.locator('#output')).toHaveText('start\ncleanup\n');
   await expect(page.locator('#error')).toContainText('canceled');
   await expect(page.locator('.token-number')).toHaveText('42');
@@ -187,13 +199,13 @@ test('Stop cancels a loop that never suspends and runs the edited source', async
 test('editing during a run updates highlighting and diagnostics', async ({ page }) => {
   await source(page, 'loop\n  nil');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
-  await expect(page.locator('#status')).toHaveText('Running…');
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeEnabled();
   await source(page, 'echo 42\nmissing');
   await expect(page.locator('.token-number')).toHaveText('42');
   await expect(page.locator('#problems')).not.toBeEmpty();
-  await expect(page.locator('#status')).toHaveText('Running…');
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(page.locator('#status')).toHaveText('Stopped');
+  await expect(page.locator('#run-summary')).toHaveText(/^Cancelled after /);
 });
 
 test('replacing a stuck run worker keeps the analysis worker', async ({ page }) => {
@@ -218,9 +230,11 @@ test('replacing a stuck run worker keeps the analysis worker', async ({ page }) 
   await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeEnabled();
   await source(page, 'loop\n  nil');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
-  await expect(page.locator('#status')).toHaveText('Running…');
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(page.locator('#status')).toHaveText('Ready');
+  // Greyed out until the run ends
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeEnabled();
   const urls = await page.evaluate(() => (window as unknown as { workerUrls: string[] }).workerUrls);
   expect(urls.filter(url => /analysis-worker/.test(url))).toHaveLength(1);
   expect(urls.filter(url => /run-worker/.test(url))).toHaveLength(2);
@@ -232,7 +246,7 @@ test('completed run keeps its source snapshot while latest analysis resumes', as
   await source(page, 'let x = 0\nwhile (x < 1000000)\n  x = (x + 1)\necho $x');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await source(page, 'echo "new source"');
-  await expect(page.locator('#status')).toHaveText('Finished');
+  await expect(page.locator('#run-summary')).toHaveText(/^Finished in /);
   await expect(page.locator('#output')).toHaveText('1000000\n');
   await expect(page.locator('#snapshot')).toHaveText('(earlier source)');
   await expect(page.locator('.token-number')).toHaveCount(0);
@@ -270,8 +284,7 @@ test('delayed obsolete analysis cannot replace current highlights', async ({ pag
 test('Wasm initialization failures are visible', async ({ page }) => {
   await page.route('**/*.wasm', route => route.abort());
   await page.reload();
-  await expect(page.locator('#status')).toContainText('Could not load playground');
-  await expect(page.locator('#error')).not.toBeEmpty();
+  await expect(page.locator('#error')).toContainText('Could not load playground');
   await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeDisabled();
 });
 
@@ -293,9 +306,9 @@ test('boxed floating point special values work on Wasm', async ({ page }) => {
   await expect(page.locator('#output')).toHaveText('["inf", "-inf", "NaN", false]\n');
 });
 
-test('Share link round-trips compressed source and selects Blank on load', async ({ page }) => {
+test('Share round-trips compressed source and selects Blank on load', async ({ page }) => {
   await source(page, 'echo shared-source');
-  await page.getByRole('button', { name: 'Share link' }).click();
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
   await expect.poll(() => page.url()).toContain('?src=');
   const url = page.url();
   await page.goto(url);
@@ -710,7 +723,7 @@ test('choosing an example asks before replacing edits', async ({ page }) => {
 
 test('the examples drawer closes once an example loads, on Escape, and on a click elsewhere', async ({ page }) => {
   const drawer = page.locator('#examples');
-  const toggle = page.getByRole('button', { name: 'Examples', exact: true });
+  const toggle = page.locator('#example-title');
   await expect(drawer).toBeHidden();
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -719,7 +732,7 @@ test('the examples drawer closes once an example loads, on Escape, and on a clic
   await expect(example(page, 'Hello, Do')).toHaveAttribute('aria-current', 'true');
   await example(page, 'Classes').click();
   await expect(drawer).toBeHidden();
-  await expect(page.locator('#source-name')).toHaveText('classes.dol');
+  await expect(page.locator('#example-title')).toHaveText('Classes');
   await toggle.click();
   await page.keyboard.press('Escape');
   await expect(drawer).toBeHidden();
@@ -730,7 +743,7 @@ test('the examples drawer closes once an example loads, on Escape, and on a clic
 });
 
 test('the examples drawer keeps collapsed groups across visits', async ({ page }) => {
-  const toggle = page.getByRole('button', { name: 'Examples', exact: true });
+  const toggle = page.locator('#example-title');
   await toggle.click();
   await page.locator('#examples summary', { hasText: 'Libraries' }).click();
   await expect(example(page, 'Checksums')).toBeHidden();
@@ -742,7 +755,7 @@ test('the examples drawer keeps collapsed groups across visits', async ({ page }
 });
 
 test('the arrow keys move between the visible examples', async ({ page }) => {
-  await page.getByRole('button', { name: 'Examples', exact: true }).click();
+  await page.locator('#example-title').click();
   await expect(example(page, 'Hello, Do')).toBeFocused();
   // Group headings are entries too
   await page.keyboard.press('ArrowUp');
@@ -763,24 +776,22 @@ test('the arrow keys move between the visible examples', async ({ page }) => {
   await expect(editorText(page)).toHaveText('');
 });
 
-test('the source is named for the example last loaded, without its order prefix', async ({ page }) => {
+test('the title bar names the example last loaded', async ({ page }) => {
   page.on('dialog', dialog => dialog.accept());
-  const name = page.locator('#source-name');
-  await expect(name).toHaveText('hello.dol');
+  const title = page.locator('#example-title');
+  await expect(title).toHaveText('Hello, Do');
   await pick(page, 'Checksums');
-  await expect(name).toHaveText('checksums.dol');
+  await expect(title).toHaveText('Checksums');
   // Edits keep the name
   await source(page, 'echo edited');
-  await expect(name).toHaveText('checksums.dol');
-  await pick(page, 'Classes');
-  await expect(name).toHaveText('classes.dol');
+  await expect(title).toHaveText('Checksums');
   await pick(page, 'Blank');
-  await expect(name).toHaveText('playground.dol');
+  await expect(title).toHaveText('Blank');
 });
 
 test('a draft survives a reload, and a shared link wins over it without replacing it', async ({ page }) => {
   await source(page, 'echo shared');
-  await page.getByRole('button', { name: 'Share link' }).click();
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
   await expect.poll(() => page.url()).toContain('?src=');
   const shared = page.url();
   await source(page, 'echo draft');
@@ -909,20 +920,21 @@ test('type hints follow checks, and clicking one inserts its annotation', async 
 });
 
 test('the type hints toggle hides them and is kept across reloads', async ({ page }) => {
-  const toggle = page.getByLabel('Type hints');
-  await expect(toggle).toBeChecked();
+  const toggle = page.getByRole('button', { name: 'Hints', exact: true });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await source(page, 'let a = (1 + 2)\necho $a');
   const hint = page.locator('.cm-inlay-hint');
   await expect(hint).toHaveCount(1);
-  await toggle.uncheck();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(hint).toHaveCount(0);
   await expect.poll(() => savedDraft(page)).toContain('let a');
   await page.reload();
   await expect(page.locator('#problems')).toHaveAttribute('data-checked');
-  await expect(toggle).not.toBeChecked();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(hint).toHaveCount(0);
   // Shown again without another check
-  await toggle.check();
+  await toggle.click();
   await expect(hint).toHaveText([' @ Int']);
 });
 
@@ -947,19 +959,18 @@ test('a summary says how each run ended', async ({ page }) => {
   await source(page, 'echo before\nexit()\necho after');
   await run(page);
   await expect(page.locator('#run-summary')).toHaveText(/^Exited with status 0 after /);
-  await expect(page.locator('#status')).toHaveText('Finished');
+  await expect(page.locator('#run-summary')).toHaveClass('finished');
   await expect(page.locator('#error')).toBeEmpty();
   await expect(page.locator('#output')).toHaveText('before\n');
   await source(page, 'exit 2');
   await run(page);
   await expect(page.locator('#run-summary')).toHaveText(/^Exited with status 2 after /);
   await expect(page.locator('#run-summary')).toHaveClass('raised');
-  await expect(page.locator('#status')).toHaveText('Failed');
   await expect(page.locator('#error')).toBeEmpty();
   await source(page, 'import time\ntime.sleep 1000');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.locator('#run-summary')).toBeEmpty();
-  await expect(page.locator('#status')).toHaveText('Running…');
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(page.locator('#run-summary')).toHaveText(/^Cancelled after /);
 });
@@ -991,9 +1002,11 @@ test('the divider resizes the editor and is kept across reloads', async ({ page 
   // Dragging follows the pointer, within limits
   const box = (await page.locator('#workspace').boundingBox())!;
   const handle = (await divider.boundingBox())!;
-  await page.mouse.move(handle.x + 2, handle.y + 20);
+  // Below the fold tab, which sits on its top
+  const y = handle.y + handle.height / 2;
+  await page.mouse.move(handle.x + 2, y);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 0.05, handle.y + 20);
+  await page.mouse.move(box.x + box.width * 0.05, y);
   await page.mouse.up();
   await expect(divider).toHaveAttribute('aria-valuenow', '20');
   await page.reload();
@@ -1001,7 +1014,22 @@ test('the divider resizes the editor and is kept across reloads', async ({ page 
 });
 
 test('the results can be hidden, and a run shows them again', async ({ page }) => {
-  await page.getByRole('button', { name: 'Hide results' }).click();
+  const toggle = page.getByRole('button', { name: 'Results', exact: true });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  // It sits on the divider, and on the right edge once the results are hidden
+  const center = async (selector: string) => {
+    const box = (await page.locator(selector).boundingBox())!;
+    return box.x + box.width / 2;
+  };
+  expect(Math.abs(await center('#toggle-output') - await center('#divider'))).toBeLessThan(1);
+  await toggle.click();
+  const workspace = (await page.locator('#workspace').boundingBox())!;
+  const tab = (await toggle.boundingBox())!;
+  expect(Math.abs(tab.x + tab.width - (workspace.x + workspace.width - 1))).toBeLessThan(1);
+  await toggle.click();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle).toHaveAttribute('title', 'Show results');
   await expect(page.locator('#execution')).toBeHidden();
   await expect(page.locator('#divider')).toBeHidden();
   await page.reload();
@@ -1009,7 +1037,7 @@ test('the results can be hidden, and a run shows them again', async ({ page }) =
   await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeEnabled();
   await run(page);
   await expect(page.locator('#execution')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Hide results' })).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 });
 
 test('hover fits bundled examples and signatures without scrolling sideways', async ({ page }) => {
@@ -1168,27 +1196,18 @@ test('an error shows its backtrace, linked to the source as it changes', async (
   expect(selected).toBe('json.decode $text');
 });
 
-test('Revert restores the loaded example after asking', async ({ page }) => {
-  const revert = page.getByRole('button', { name: 'Revert' });
+test('choosing the current example again restores it after asking', async ({ page }) => {
   await pick(page, 'Hello, Do');
-  await expect(revert).toBeDisabled();
   const original = await doc(page);
   await source(page, 'echo edited');
-  await expect(revert).toBeEnabled();
   page.once('dialog', dialog => dialog.dismiss());
-  await revert.click();
+  await pick(page, 'Hello, Do');
   expect(await doc(page)).toBe('echo edited');
   page.once('dialog', dialog => dialog.accept());
-  await revert.click();
-  await expect(revert).toBeDisabled();
+  await pick(page, 'Hello, Do');
   expect(await doc(page)).toBe(original);
   // Undo brings the edits back
   await expect(page.locator('.cm-content')).toBeFocused();
   await page.keyboard.press('ControlOrMeta+z');
   await expect.poll(() => doc(page)).toBe('echo edited');
-  // Blank has nothing to revert to
-  page.once('dialog', dialog => dialog.accept());
-  await pick(page, 'Blank');
-  await source(page, 'echo edited');
-  await expect(revert).toBeDisabled();
 });
