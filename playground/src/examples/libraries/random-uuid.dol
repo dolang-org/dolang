@@ -1,4 +1,4 @@
-# title: Random names and UUIDs
+# title: Random Names and UUIDs
 import rand uuid:
   - Uuid
   - Guid
