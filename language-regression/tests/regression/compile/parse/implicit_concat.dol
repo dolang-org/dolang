@@ -11,7 +11,7 @@ assert_eq $foo:$bar:baz "jam:lid:baz"
 assert_eq $foo:bar:baz "jam:bar:baz"
 assert_eq $(id foo)bar "jambar"
 assert_eq $id(foo)bar "jambar"
-assert_eq $id(foo)(bar) "jam(bar)"
+assert_eq $id(id)(foo)bar "jambar"
 
 let address = $
   host_ip: 127.0.0.1

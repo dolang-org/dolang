@@ -853,10 +853,6 @@ impl Parser<'_> {
                     if Prec::INDEX.terminate(&min_prec) {
                         break;
                     }
-                    // Compact mode gives up at a call of a call's result
-                    if mode == ExprMode::Compact && matches!(lhs, Expr::Call { .. }) {
-                        break;
-                    }
                     self.advance();
                     let (args, paren_span) = self.with_mode(Mode::FullExpr, |this| {
                         let args = this.parse_arg_pack(scope)?;
