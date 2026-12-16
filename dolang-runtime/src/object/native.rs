@@ -138,7 +138,7 @@ macro_rules! with_instance {
     }};
 }
 
-/// Witness that a [`Value`] has dynamic type `T`, obtained from [`Type::downcast`].
+/// Witness that a [`Value`] has dynamic type `T`, obtained from [`Type::cast`].
 ///
 /// Use [`with_instance!`](crate::with_instance) to obtain an
 /// [`Instance`] for a bounded scope.

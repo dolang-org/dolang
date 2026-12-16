@@ -1,4 +1,31 @@
 //! Static checking of a set of compilation units.
+//!
+//! A [`Check`] collects the units checked together: units compiled with
+//! [`Config::typecheck`](crate::Config::typecheck), and [`Typelib`]s standing for
+//! modules without their source. A [`UnitId`] means something only within its
+//! check. A module name may be added once. Paths don't identify units.
+//!
+//! A driver adds the units it starts from, then asks [`Check::missing`] what
+//! they import that no unit provides, adds what it can find, from source or a
+//! typelib, and repeats until every missing module is one it already looked
+//! for. The check reports imports of what's still missing as not found.
+//! [`Check::depends`] lists what one unit needs: its imports, the prelude
+//! modules it uses, `std`, and for `strand`, the modules of the nominated pipe
+//! and script channel types.
+//!
+//! The embedding states what the environment provides by nominating classes
+//! for `strand`'s placeholders: [`Check::pipes`] for pipe ends and
+//! [`Check::scripts`] for a script's input and output. A module's top level has
+//! `Value` channels. A script's and a REPL turn's have the script placeholders,
+//! which are dynamic when nothing is nominated or `strand` isn't checked.
+//!
+//! [`Check::run`] returns a [`Checked`], which borrows none of its units. It
+//! holds the checker's diagnostics with locations already resolved to lines
+//! and columns, each naming its unit. A unit's own compile diagnostics stay
+//! with the unit. On request it also holds an [`Analysis`] of what was
+//! concluded at each span, and each module's typelib.
+//!
+//! The design is in `ARCHITECTURE.md` in this directory.
 
 mod analysis;
 pub(crate) mod cfg;

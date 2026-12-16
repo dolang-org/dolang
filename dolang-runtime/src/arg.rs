@@ -539,7 +539,7 @@ impl<'v, 'a> ExactSizeIterator for KeyArgs<'v, 'a> {}
 /// This binds each parameter as a local, raising the unpacking error with `?`. Parameters are:
 /// - `x`: a required positional argument, bound to the pattern `x` as a [`Slot`]
 /// - `key: x`: a required key argument, where `key` is a [`Sym`] (typically obtained from
-///   [`Builder::sym`](crate::vm::Builder::sym)), either an identifier or any expression in
+///   [`Register::sym`](crate::vm::Register::sym)), either an identifier or any expression in
 ///   parentheses
 /// - `:key`: shorthand for `key: key`, binding the argument over the [`Sym`]
 /// - `?x`, `?key: x`, `?:key`: optional counterparts, bound as [`Option<Slot>`]
@@ -657,17 +657,17 @@ macro_rules! unpack {
 /// ```
 /// where:
 /// - `strand`: the current [`Strand`]
-/// - `rcvr`: the call receiver, a [`&Value`](Value) (or something that derefs to one)
+/// - `rcvr`: the call receiver, a [`&Value`](crate::value::Value) (or something that derefs to one)
 /// - `pos`: positional argument, anything that implements [`Input`]
 /// - `key`: key for a key argument, which should be an in-scope [`Sym`] (typically obtained from
-///   [`Builder::sym`](crate::vm::Builder::sym)).
+///   [`Register::sym`](crate::vm::Register::sym)).
 /// - `val`: value for key argument, the same as positional
 /// - `out`: where to place the output value on success, anything that implements
 ///   [`Output`](value::Output)
 ///
 /// The call runs and is awaited inline, so the macro must be used in an async context and
-/// evaluates to the call's [`Result`](crate::error::Result). An argument moved out of a
-/// [`Slot`](value::Slot) is moved back when the call finishes or is dropped.
+/// evaluates to the call's [`Result`]. An argument moved out of a
+/// [`Slot`] is moved back when the call finishes or is dropped.
 #[macro_export]
 macro_rules! call {
     (impl $strand: expr, $rcvr: expr,
@@ -713,18 +713,18 @@ macro_rules! call {
 /// ```
 /// where:
 /// - `strand`: the current [`Strand`]
-/// - `rcvr`: the method call receiver, a [`&Value`](Value) (or something that derefs to one)
+/// - `rcvr`: the method call receiver, a [`&Value`](crate::value::Value) (or something that derefs to one)
 /// - `method`: a [`Sym`] representing the method to invoke
 /// - `pos`: positional argument, anything that implements [`Input`]
 /// - `key`: key for a key argument, which should be an in-scope [`Sym`] (typically obtained from
-///   [`Builder::sym`](crate::vm::Builder::sym)).
+///   [`Register::sym`](crate::vm::Register::sym)).
 /// - `val`: value for key argument, the same as positional
 /// - `out`: where to place the output value on success, anything that implements
 ///   [`Output`](value::Output)
 ///
 /// The call runs and is awaited inline, so the macro must be used in an async context and
-/// evaluates to the call's [`Result`](crate::error::Result). An argument moved out of a
-/// [`Slot`](value::Slot) is moved back when the call finishes or is dropped.
+/// evaluates to the call's [`Result`]. An argument moved out of a
+/// [`Slot`] is moved back when the call finishes or is dropped.
 #[macro_export]
 macro_rules! method {
     (impl $strand: expr, $rcvr: expr, $method: expr,

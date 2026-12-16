@@ -950,7 +950,7 @@ pub(crate) struct DeclSource {
     pub(crate) is_final: bool,
     /// Whether it is a class that may be combined with unrelated classes, so
     /// that it takes the position of its nearest disjoint ancestor (see
-    /// [`Database::disjoint_ancestor`])
+    /// [`disjoint`])
     pub(crate) is_mixable: bool,
     /// Whether its decorators replace its value: a method's besides a leading
     /// designated `getter` or `setter`, so that member lookup reads what they

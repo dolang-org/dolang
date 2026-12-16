@@ -16,6 +16,77 @@
 //! projections imply (see [`Database::implied_bounds`]), which instantiation
 //! establishes as it does declared ones. Any other declaration's rigid has
 //! escaped its check.
+//!
+//! # Terms
+//!
+//! A term is an inference variable or a [`TypeView`]: a canonical type with an
+//! interned environment, a chain of frames each substituting one binder group.
+//! A substitution keeps its own environment, so open arguments and nested
+//! quantifiers need neither inference IDs in canonical types nor eager
+//! rebuilding. Resolving a free reference switches to its replacement's
+//! environment. Exposing a declaration resets to its empty defining
+//! environment, and instantiating it extends that with the arguments. No
+//! solver ID ever enters the canonical database: [`Solver::reify`] rebuilds a
+//! fully resolved view, and an unsolved variable leaves a residual.
+//!
+//! # Quantifiers and scopes
+//!
+//! A quantifier on the left is instantiated: each binder gets a fresh variable,
+//! bounded by its binder's bound, recorded per obligation so reprocessing makes
+//! no new ones. A quantifier on the right is skolemized: its body must hold for
+//! every choice, so it must hold for fresh skolems, which never leave the
+//! solver. Each skolemization opens a scope inside the obligation's innermost
+//! one. A variable sees only the skolems of its own scope and those around it.
+//! An escaping lower bound that is a whole skolem is promoted to the skolem's
+//! bound, and any other escaping bound leaves its judgment residual. A
+//! solution holding skolems is chosen only by identity, never joined or
+//! probed. At quiescence the solver settles its scopes' variables itself,
+//! innermost first; the root scope's are left to the caller unless the solver
+//! is closed. A quantified type on the right of a variable or a class instance
+//! is residual, since that would need impredicative instantiation.
+//!
+//! # Fixed point and commitment
+//!
+//! Obligations are interned by their operands and environments, and can be
+//! reduced again. Each has a replaceable current reduction and subscribes to
+//! the variables it mentions, which queue it when they're assigned. Reduction
+//! and candidate evaluation alternate until neither has work. Adding a
+//! constraint resumes the fixed point, and an unchanged solve does nothing.
+//!
+//! A variable is assigned in one of two ways:
+//!
+//! - **Forced**: the join of its reifiable lower bounds, `C`, is admitted by
+//!   every reifiable upper bound and proved below one of them, so the bounds
+//!   force `C`. A bound holding the dynamic type admits `C` but never forces
+//!   it, since consistency isn't antisymmetric. So forcing never assigns
+//!   `Unknown`.
+//! - **Defaulted**, at the caller's request ([`Solver::default`]): the join of
+//!   its lower bounds once they are all solved. `Unknown` among them makes it
+//!   `Unknown`. A type variable with no lower bound is never defaulted. A
+//!   default decays fresh literals unless that would break a bound. Rules
+//!   decay only where a literal would lock in ([`Solver::locked`]), and
+//!   [`Solver::raised`] helps a caller choose what to default.
+//!
+//! Defaulted assignments are marked, so a contradiction through one is
+//! reported as an inference choice. An occurs check labels judgments that
+//! wait on a variable whose candidate would contain itself.
+//!
+//! # Outcomes and reporting
+//!
+//! Each root is proven, contradicted or residual; quiescence alone proves
+//! nothing. A work budget covers the solver's lifetime, forks and probes
+//! included, and exhausting it ([`Residual::Exhausted`]) leaves everything
+//! pending undecided. A structural limit ([`Residual::Limit`]) leaves only the
+//! judgment that reached it undecided.
+//!
+//! A root carries origins for its actual and expected sides, and obligations
+//! keep historical labeled edges, so a contradiction is explained along a path
+//! to every root it reaches. A path without an assignment edge is preferred. A
+//! contravariant step swaps which side is which. A root made by
+//! [`Solver::expect`] bounds what a rule's result is expected to be, and a
+//! contradiction derived from it ([`Solver::derived`]) is left to whatever set
+//! the expectation, which reads the result apart from it
+//! ([`Solver::reify_apart`]).
 
 use std::{
     cell::{Cell, OnceCell, RefCell},

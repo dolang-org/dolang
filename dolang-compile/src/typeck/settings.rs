@@ -3,10 +3,11 @@
 //! A preset, `strict` or `gradual`, fills every setting, and a unit's `@check`
 //! may then [override](Override) some of them. The flags follow the preset alone.
 //! One of them, [`sound_omissions`](Settings::sound_omissions), changes what the
-//! unit's interface means, so a typelib records it; anything else that would
-//! change a signature belongs under it. The rest only change how the unit's own
-//! code is checked and diagnosed. They apply by the unit doing the check, not the
-//! unit that declared what is checked, and a typelib doesn't record them.
+//! unit's interface means; a typelib holds the signatures it elaborated, not the
+//! flag. Anything else that would change a signature belongs under it. The rest
+//! only change how the unit's own code is checked and diagnosed. They apply by
+//! the unit doing the check, not the unit that declared what is checked, and a
+//! typelib doesn't record them.
 
 use crate::diag::Severity;
 

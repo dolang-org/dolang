@@ -1,3 +1,42 @@
+//! Strands: cooperative tasks over plain futures, with hierarchical
+//! cancellation and rooting frames for native code.
+//!
+//! # The strand tree
+//!
+//! Every scoped strand belongs to the group of its nearest top-level strand
+//! (the main strand or a background strand) and is linked into the leader's
+//! flat `descendants` ring, which the GC walks without recursion. Leaders link
+//! their otherwise unused `group_link` into the VM's `strands` ring when they
+//! first run, and unlink when their [`StrandInner`] drops. A scoped strand
+//! also points to its scoped parent, which always outlives it; immediate
+//! children are found by filtering the group ring on that pointer.
+//!
+//! Handles reach strands through a shared [`StrandCell`]. A background
+//! strand's [`StrandInner`] lives by value in its future, so it drops when the
+//! strand exits rather than when its last `Task` handle goes away. The cell
+//! is attached on first poll, once the inner has a stable address; until then
+//! the `Task` handle can't trace the queued `start` value, which is
+//! conservative under reference counting.
+//!
+//! Introspection walks these rings and frame chains synchronously and builds
+//! Do values only afterwards, since any suspension could let a strand exit. A
+//! suspended strand's `sp` points at its innermost frame: Do and slot frames
+//! push it for the GC, and async native frames push it so backtraces include
+//! the call a strand is blocked in. The running strand walks from its live
+//! `fp` instead.
+//!
+//! # Rooting
+//!
+//! A [`ScanScope`] owns a [`frame::Scan`]: borrowed data and a function that
+//! visits it, headed by a type-erased [`frame::ScanFrame`] that its unsafe
+//! `enter` links onto the frame chain and that drop unlinks. `enter` hands
+//! back a [`Strand`] whose frame pointer is the linked frame. `with_slots!`
+//! declares [`SlotCells`] in the enclosing future, outside the scope that
+//! roots them, and runs the body inline with `strand` rebound to that handle;
+//! `with_slots_dynamic!` does the same with [`DynSlotCells`], whose cells
+//! never move as it grows. A scan frame holds a shared borrow of what it
+//! roots, so rooted data that changes needs interior mutability.
+
 use std::{
     borrow::Cow,
     cell::{Cell, OnceCell, RefCell},
@@ -41,7 +80,7 @@ use crate::{
     vm::{Alloc, AllocExt, Vm},
 };
 
-/// Run a block with scratch [`Slot`](crate::value::Slot)s rooted for its duration.
+/// Run a block with scratch [`Slot`]s rooted for its duration.
 ///
 /// Invoke as:
 ///
@@ -346,7 +385,7 @@ impl Drop for InterruptTokenGuard<'_, '_> {
     }
 }
 
-/// Run a block with a runtime-sized scratch [`Slots`](crate::value::Slots) allocation.
+/// Run a block with a runtime-sized scratch [`Slots`] allocation.
 ///
 /// The frame starts with `len` nil cells and grows by
 /// [`Slots::push`](crate::value::Slots::push). Like [`with_slots!`](crate::with_slots), the body runs inline with `strand` rebound to a
@@ -2379,7 +2418,7 @@ impl<'v, 'a> Alloc<'v> for Strand<'v, 'a> {
 /// ```
 ///
 /// - `input: x` and `output: x` replace the iterator and the sink with `x`, which can be
-///   anything that implements [`Input`](crate::value::Input).
+///   anything that implements [`Input`].
 /// - `?input: x` and `?output: x` take an [`Option`] of one, and leave the channel alone
 ///   when it is `None`.
 /// - Either channel can be left out, but `input` comes before `output`.

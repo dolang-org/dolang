@@ -7,7 +7,7 @@
 //! what diagnostics point at. Declarations are numbered in the order they are
 //! written, which is the module's. Types are nodes of one table (see [`types`]).
 //! Flags are packed into bytes. Spans are written apart from what holds them, as
-//! one stream (see [`spans`](super::spans)), each relative to the one before it.
+//! one stream (see [`spans`]), each relative to the one before it.
 //! Strings are numbered as the encoder first meets them, and each is written once.
 //!
 //! Decoding checks everything the database asserts of what is installed in it, so
@@ -48,7 +48,7 @@ pub(super) struct Content<S> {
     pub(super) path: u32,
     pub(super) strings: Vec<S>,
     /// Every span the content holds, in the order [`visit_spans`] visits them, as
-    /// [`spans`](super::spans) writes them
+    /// [`spans`] writes them
     spans: Vec<u32>,
     /// The checker's types the declarations hold, each node after its children
     pub(super) types: Vec<Ty>,

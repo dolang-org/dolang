@@ -32,7 +32,9 @@ Extensions: `dolang-ext-*` crates, registered via the `extension!` macro.
 Tests: `language-regression/tests/` (core language), `dolang-ext-*/tests/`
 (per-extension tests), `test/` (shell integration tests).
 
-Crates may have `ARCHITECTURE.md` files with detailed design notes.
+Crates may have `ARCHITECTURE.md` files with design notes. Before writing or
+editing one, read
+[`agents/ARCHITECTURE_STYLE.md`](./agents/ARCHITECTURE_STYLE.md).
 
 ## Do Language Syntax Summary
 

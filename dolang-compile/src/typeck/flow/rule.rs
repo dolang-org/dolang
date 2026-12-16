@@ -1,6 +1,25 @@
 //! Checking rules. Each run of a rule solves its constraints with a fresh solver,
 //! and only reified types leave it.
 //!
+//! The rules, each documented where it's made:
+//!
+//! - a call ([`Flow::call`]), including a value called through its `(call)`
+//!   ([`Flow::call_value`]) and an overloaded callee, whose overloads the solver
+//!   chooses among by trials;
+//! - a member use, operator, index or constructor (see [`super::member`]);
+//! - a collection literal ([`Flow::collection`]), and a comprehension's items,
+//!   passed as often as its `for` and `if` tree says ([`Flow::gather`]);
+//! - a template ([`Flow::fmt_seq`]), an interpolation ([`Flow::fmt`]) and a
+//!   binary string ([`Flow::bin_concat`]);
+//! - a `for` item, through the iteratee's `(iter)` and `(next)`, and an
+//!   unpacking pattern ([`Flow::unpack`]).
+//!
+//! What a rule's arguments are expected to be comes from its callee's
+//! parameters. A type fixed before the fixed point, such as a local's
+//! annotation, a def's declared result, or a parameter that doesn't mention the
+//! callee's binders, bounds the rule's result as an expectation root (see
+//! [`Solver::expect`]), whose contradictions are left to whatever expects it.
+//!
 //! A rule contributes its results only once it's decided: solved without
 //! contradiction, with every result solved without defaulting. Until then it
 //! contributes bottom, which adds nothing and never has to be retracted. When the
@@ -4657,7 +4676,13 @@ impl<'a> Flow<'a, '_> {
         self.fmt_application(Designated::Fmt, vec![values, schema])
     }
 
-    /// A template retains its values and the distinct names its consumer binds.
+    /// A template retains its values and the distinct names its consumer binds:
+    /// it is `Fmt[V, S]`, where `V` joins the interpolated values' types and `S`
+    /// holds one required item for each distinct hole. Numeric names are
+    /// positions only for the contiguous prefix from zero; names after a gap stay
+    /// integer keys. An expected template schema gives the holes their types.
+    /// Otherwise a hole takes any value, dynamically outside a sound body. A
+    /// nested template contributes its type to `V`, not its holes to `S`.
     pub(super) fn fmt_seq(
         &mut self,
         at: At,

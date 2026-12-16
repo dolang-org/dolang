@@ -1,3 +1,17 @@
+//! Elaboration: name resolution and static checks over the parsed AST, in place.
+//!
+//! Each name use is resolved to a `(index, depth)` pair: a variable of a
+//! lexical scope, counted outward. Each variable records where its binding
+//! came from ([`Origin`]) and how it's used ([`VarFlags`]): captured, exported,
+//! used, and so on.
+//! Lowering and the type checker read these and need no side table.
+//!
+//! Elaboration also rejects what the grammar allows but the language doesn't:
+//! a `break`, `continue` or `return` with nowhere to go, `pub` or a schema
+//! family below the top level, private access through anything but a receiver,
+//! and the like. It warns about unused bindings and a few lints. A unit that
+//! fails to elaborate is never lowered.
+
 use std::{
     cell::Cell,
     fmt::{self, Write},

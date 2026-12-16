@@ -371,8 +371,8 @@ impl<'v> Protocol<'v> for VariantTypeObj {
 
 /// Builds the boxed error a variant type's constructor produces.
 ///
-/// Shared by [`VariantType::op_call`] and the `(init)` case of
-/// [`VariantType::op_tcall`], so a Do subclass chaining to its supertype gets
+/// Shared by [`VariantTypeObj`]'s `op_call` and the `(init)` case of its
+/// `op_tcall`, so a Do subclass chaining to its supertype gets
 /// exactly the arguments the direct constructor takes.
 fn construct<'v, 's>(
     kind: ErrorKind,

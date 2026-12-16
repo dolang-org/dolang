@@ -1,3 +1,89 @@
+//! The language server: request handlers, the compile-and-check worker, and
+//! the applier that publishes results.
+//!
+//! # Ordering
+//!
+//! Opening, editing, saving and closing a document update its handle and its
+//! workspace before the handler's first `await`, so they apply in the order
+//! the client sent them. Edits can still arrive out of order, so a revision of
+//! an open document replaces another only if its version isn't older; a
+//! reopen starts over, and a save is a revision at the current version.
+//!
+//! A request awaits the projection of the document's current revision, since
+//! its positions refer to the text the client last sent; ordering requests
+//! after edits is the client's business. If the worker passes over a
+//! revision, superseded or failing to compile, the request answers from the
+//! last published projection.
+//!
+//! # The worker
+//!
+//! [`Worker`] runs on a thread of its own. It projects each revision into a
+//! [`Document`]: the unit, semantic tokens, references, declarations, symbols
+//! and quick fixes. A revision with the same text as the one it replaces
+//! keeps its unit, and its check if the client had it open. Compile
+//! diagnostics are published at once.
+//!
+//! Every change to a workspace's table, from a handler or a file on disk,
+//! puts its check off by [`CHECK_DELAY`]; the worker waits on its channel
+//! with `recv_timeout` until the earliest check is due. A check covers the
+//! members whose checks aren't valid, not the open ones; opening a document
+//! only decides whether its check is published. Each member gets the
+//! checker's diagnostics located in it and the run's analysis. An open one
+//! republishes its compile diagnostics merged with the checker's.
+//!
+//! With nothing else to do, the worker indexes each workspace's module path,
+//! [`INDEX_BATCH`] modules at a time.
+//!
+//! The applier task publishes a projection's diagnostics, and stores it on the
+//! handle, only if its revision is still current. Once it has attached the
+//! checks it has, it asks a client that supports it to refresh inlay hints.
+//!
+//! # Requests answered from checks
+//!
+//! Hover and inlay hints read the analysis of the document's check. Before a
+//! document has a check, hover and go to definition find what an import or
+//! the prelude names in the bundled sources alone. Declarations in other
+//! modules are found through [`lookup`], from the units the check kept, so
+//! they agree with its analysis.
+//!
+//! Find references for a declaration other modules may name goes to the
+//! worker. It finishes indexing, checks the members importing the
+//! declaration's module whose checks aren't valid ([`REFERENCES_BATCH`] at a
+//! time), then scans each importer's analysis for uses the forward lookups
+//! resolve to the declaration, identified by [`Name`] rather than by node,
+//! since checks may hold different revisions of the module. Local
+//! declarations, and those in scripts, answer from the document's own
+//! syntactic uses.
+//!
+//! Workspace symbols also go to the worker, which finishes indexing every live
+//! workspace and searches their members: top-level items and members of
+//! top-level classes, matched as a case-insensitive subsequence and ranked
+//! exact, prefix, then shorter, up to [`MAX_SYMBOLS`].
+//!
+//! # Source documents
+//!
+//! A bundled module's source is embedded in the server and an installed
+//! export's is in its bundle, so neither is a file the client can open. Each
+//! has a `dolang-source:` URI (`/std/<module>.dol`, or
+//! `/pkg/<bundle>/<member path>`), whose text the custom request
+//! `dolang/source` returns. Go to definition targets one only for a client
+//! that sets `sourceDocuments` in its initialization options. An open source
+//! document is in no workspace: it has no check and no diagnostics, and keeps
+//! its text across a reinstall until it is opened again.
+//!
+//! # Watchers
+//!
+//! When the client allows it, the server watches `.dol` sources and
+//! configuration files. A source event puts every live workspace's check off,
+//! and the check finds what changed on disk; a module held by an open
+//! document ignores its file. A configuration event retires the workspaces
+//! whose roots contain it and moves their open documents to the workspaces
+//! they now find. Wildcard roots expand only when a configuration loads.
+//!
+//! `dolang/modulePath` reports a document's root and the existing directories
+//! of its module path, so an editor can run scripts the way the server checks
+//! them.
+
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet, hash_map::Entry},

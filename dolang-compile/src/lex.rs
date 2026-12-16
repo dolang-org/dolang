@@ -1,3 +1,13 @@
+//! The lexer, which the parser drives token by token.
+//!
+//! Lexing is modal: the same text tokenizes differently at statement level,
+//! inside brackets, and in strings and here strings, so the parser sets the
+//! [`Mode`] as the syntax level changes. Indentation becomes `Indent` and
+//! `Dedent` tokens, and a line break at the same depth a `StmtSep`. At
+//! statement level, whitespace is an `ArgSep` token rather than being skipped,
+//! which is how the parser tells `$a.b` from `$a .b`: a compact expression
+//! ends at the first `ArgSep`.
+
 use std::{
     fmt::{self, Debug, Display, Formatter, Write},
     mem,

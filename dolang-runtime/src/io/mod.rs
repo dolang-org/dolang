@@ -18,7 +18,7 @@
 //! Errors cross a handle as [`io::Error`]s. An exception from a Do stream method becomes
 //! one through the [`IoError`] interface or the core table, and a consumer maps a
 //! handle's error back with [`error`], which defers to the VM's
-//! [I/O error handler](crate::vm::Register::io_error_handler).
+//! [I/O error handler](crate::vm::Builder::io_error_handler).
 
 pub(crate) mod bridge;
 
@@ -252,7 +252,7 @@ enum CoreClass {
 /// A Do error that crossed a byte handle in its core form.
 ///
 /// [`error`] recognizes it, so it comes back as its own class even when an
-/// [I/O error handler](crate::vm::Register::io_error_handler) is installed.
+/// [I/O error handler](crate::vm::Builder::io_error_handler) is installed.
 #[derive(Debug)]
 struct CoreError {
     class: CoreClass,
@@ -311,7 +311,7 @@ pub(crate) fn from_do<'v, 's>(strand: &mut Strand<'v, 's>, mut err: Error<'v, 's
 /// Maps an I/O error to a Do error.
 ///
 /// An error a Do stream raised through the bridge comes back as its core class. The
-/// VM's [I/O error handler](crate::vm::Register::io_error_handler) maps anything else,
+/// VM's [I/O error handler](crate::vm::Builder::io_error_handler) maps anything else,
 /// and without one, the core table applies: invalid input raises a `ValueError`,
 /// invalid data a `DataError`, a timeout a `TimedOutError`, and anything else a
 /// `RuntimeError` with the error's message.

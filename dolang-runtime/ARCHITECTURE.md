@@ -44,58 +44,39 @@ instances to uphold GC invariants.
 
 ## Garbage Collector
 
-The GC uses reference counting with trial deletion for cycle detection. Objects
-are allocated with headers containing a vtable pointer and bookkeeping fields.
-The vtable provides methods to visit and clear reachable objects during cycle
-collection. Concrete vtables are generally constructed automatically from
-a trait implementation (`Collect`).
+The GC uses reference counting with trial deletion for cycle detection. Object
+headers hold a vtable pointer and bookkeeping; the vtable visits and clears an
+object's references during cycle collection, and is usually derived from a
+`Collect` implementation. Cycle collection runs at a threshold scaled to the
+surviving cyclic set (`gc/arena.rs`), and far more often under Miri.
 
-Cycle collection runs when net allocations reach `max(10000, live)`, where
-`live` estimates the cyclic objects surviving the last collection. The
-collector counts objects in its initialization pass and subtracts objects it
-clears. Miri uses a fixed threshold of 10 to exercise collection frequently.
+The rules below are written for a future tracing or moving collector as well
+as the current one, so code that satisfies them today keeps working.
 
 Native code may hold a GC reference across an await only where the collector
-visits it: a `with_slots!` slot, data visited by a `strand::ScanScope` (as
-`with_scan!` sets up), an error (whose value and backtrace live in a slot of the
-strand's `ErrorTable`), or a GC-visited object. A `ScanScope` owns a
-`frame::Scan`: borrowed data and a function that visits it, headed by a
-type-erased `frame::ScanFrame` that its unsafe `enter` links onto the frame
-chain, where `scan_stack` visits it, and that drop unlinks. `enter` also hands
-back a `Strand` handle on the same `StrandInner` whose frame pointer is the
-linked frame. `with_slots!` declares `SlotCells` in the enclosing future,
-outside the scope that roots them, so the body runs inline with `strand` rebound
-to that handle; `with_slots_dynamic!` does the same with `DynSlotCells`, a
-`MonoVec` of cells that `Slots::push` grows without moving them, and
-`call!`/`method!` with `ArgCells`. A scan frame holds a
-shared borrow of what it roots, so rooted data that changes needs interior
-mutability (`Cell`, `RefCell`, or `UnsafeCell`). Setup code outside any strand,
-such as `ModuleBuilder`, roots what it holds with `Arena::scan` instead: a guard
-that owns a closure visiting the data. The current collector never calls it, but
-a tracing collector would treat each live guard as a root. Outside those, a
-reference may sit unvisited, such as in a local on the Rust stack, only while no
-collection can happen at all; a tracing collector would miss it. Count every GC
-allocation, and any code reached with a `Strand`, as a possible collection, even
-though collections currently happen only at explicit safepoints. `Slot::new` is
-`unsafe` for this reason: creating a slot over a location claims the collector
-can see it.
+visits it: a `with_slots!` slot, data visited by a `with_scan!` scope, an error
+(rooted in the strand's `ErrorTable`), or a GC-visited object. Rooting frames
+are described in the `strand.rs` module doc. Setup code outside any strand,
+such as `ModuleBuilder`, roots what it holds with `Arena::scan`, a guard that a
+tracing collector would treat as a root. Outside those, a reference may sit
+unvisited, such as in a Rust local, only while no collection can happen. Count
+every GC allocation, and any code reached with a `Strand`, as a possible
+collection, even though collections currently happen only at explicit
+safepoints. `Slot::new` is `unsafe` for this reason: creating a slot over a
+location claims the collector can see it.
 
 An owned reference outside a scanned location is _loose_. GC handles are not
-`Clone`: duplicating one is `gc::Base::dup`, which is `unsafe`, as are functions
-whose results hold loose handles, such as `UnwindEntry::dup` and the backtrace
-walkers. The same holds for `Value`: `Value::dup`, `Value::from_object`,
-`from_input`, `ValueCell::new` and `from_value` are `unsafe`, as are the
-producers of fresh handles (`GcObj::new`, `Recv::to_strong`, `Vm::sym_obj` and
-the symbol registration functions). Safe code copies a value by passing `&value`
-as an `Input` to an `Output`. The usual justification is that the reference
-moves straight into a scanned location, with no allocation or strand access in
-between. Allocating an embryo first (below) and duplicating into its payload is
-the common way to arrange that; helpers that create an object from a reference
-take a closure that they call after allocating. `PinStr` and `PinBin` own their
-references as roots by design. Code with a value to place writes it through an
-`Output` rather than holding it: `AllocExt::store` with an `Input`, or a
-`TypeHandle` create method, into a `with_slots!` slot when it is only needed for
-a while.
+`Clone`, and everything that duplicates a handle or produces a fresh or loose
+one is `unsafe` (`gc::Base::dup`, `Value::dup`, `Value::from_object`,
+`ValueCell::new`, `GcObj::new`, the symbol registration functions, and so on).
+Safe code copies a value by passing `&value` as an `Input` to an `Output`. The
+usual justification for the unsafe forms is that the reference moves straight
+into a scanned location, with no allocation or strand access in between;
+allocating an embryo first (below) arranges that, and helpers that create an
+object from a reference take a closure they call after allocating. `PinStr` and
+`PinBin` own their references as roots by design. Code with a value to place
+writes it through an `Output` (`AllocExt::store`, a `TypeHandle` create method)
+rather than holding it.
 
 Every write to a scanned location takes an `Alloc` witness: `AllocExt::store`
 and `AllocExt::swap`, and inside the crate `Slot::take`, the `GcSlot` writes,
@@ -222,35 +203,18 @@ the type's constructor) and supports subtype checks for exception catching,
 etc. `Instance<'v, 'a, T>` and `Type<'v, T>` are the safe handle types for
 instances and singletons respectively.
 
-A type object's own members are its type namespace, never its instance methods.
-`impl(T)` returns a proxy (`object/impl_proxy.rs`) whose method calls go to
-`Protocol::op_tcall` on `T`: the method runs as `T`'s implementation on the
-instance passed first, which must be one of `T`'s. The compiler emits `TypeCall`
-for `impl(T).m(...)` when `impl` is the prelude's, so the direct form creates no
-proxy.
-
-Calling `type` on a native singleton returns a metaclass proxy. Its methods are
-unbound and take the native type or a subtype's type object first. Its `(get)`
-and `(set)` accessors likewise address type properties and dynamic type hooks.
-Equality and hashing identify the proxied singleton; the proxy's own type is
-`Type`.
+A type object's own members are its type namespace, never its instance
+methods. `impl(T)` reaches `T`'s instance methods without dispatching on the
+instance (`object/impl_proxy.rs`); the compiler emits `TypeCall` for the direct
+`impl(T).m(...)` form, so it creates no proxy. Calling `type` on a native
+singleton returns a metaclass proxy whose methods are unbound and address type
+properties and hooks.
 
 Rust code can query a value for a Rust interface named by an `InterfaceTag`
-(`object/interface.rs`). `Value::query` passes a `Request` to the object's
-`op_provide`, which `ObjectWrap` forwards to `Object::provide` and
-`ClassInstance` forwards to each native super slot until one answers. A
-provider lends the interface from inside a borrow of its state, so the
-consumer receives it in a synchronous closure rather than as a return value.
-Errors from either side propagate; a query nothing answers fails with an
-unsupported error, which consumers with a fallback test for.
-
-The first such interface, `io::ByteIo`, hands an owned `ByteHandle` over
-futures-io traits from a native byte source or sink to another extension.
-Providers inherit `io.Io` (`io/protocol.rs`), an abstract type like `Iterable`
-that declares the stream methods and capability getters. Taking it closes the
-provider. A provider's read-ahead travels with the handle as a private
-prefix served before the underlying I/O; a seekable handle realigns past it
-before seeking or writing.
+(`object/interface.rs`). A provider lends the interface from inside a borrow of
+its state, so the consumer receives it in a synchronous closure rather than as
+a return value. The first such interface, `io::ByteIo`, lends a native byte
+stream to another extension; see the `io` module doc.
 
 Do class proxies use the same native type dispatch for inherited members.
 Native handlers receive the registered base `Type<T>` handle even when the
@@ -281,7 +245,7 @@ tokens to allow explicit cancellation to propagate. Cancellation is handled at
 the deepest `Future` in the call stack by dropping it and propagating a
 cancellation error instead, allowing Do code (or any native functions) to
 handle it using ordinary `Result` mechanisms instead of unceremoniously calling
-`Drop` impls. Cancellation tokens are hierachical so that cancellation can
+`Drop` impls. Cancellation tokens are hierarchical so that cancellation can
 propagate to scoped strands (e.g. in pipelines). Only `async`/`await`/`Future`
 and the `futures` crate are used in this scheme, so the system is agnostic as
 to the overarching runtime (e.g. `tokio`). As with VMs, strand-scoped types
@@ -289,32 +253,13 @@ carry an invariant `'s` lifetime brand to prevent e.g. returning an error on a
 strand from which it didn't originate (without an explicit re-homing step at
 join boundaries).
 
-### Strand Tree
-
-Every scoped strand belongs to the group of its nearest top-level strand (the
-main strand or a background strand), linked into the leader's flat
-`descendants` ring, which the GC walks without recursion. Leaders link their
-otherwise unused `group_link` into the VM's `strands` ring when they first run,
-and unlink when their `StrandInner` drops. A scoped strand also points to its
-scoped parent, which always outlives it; immediate children are found by
-filtering the group ring on that pointer.
-
-Handles reach strands through a shared `StrandCell`: a pointer that the
-`StrandInner` clears when it drops, plus an ID that is never reused. A
-background strand's `StrandInner` lives by value in its future, so it drops when
-the strand exits rather than when its last `Task` handle goes away. The cell is
-attached on first poll, once the inner has a stable address; until then the
-`Task` handle can't trace the queued `start` value, which is conservative under
-refcounting.
-
-Introspection walks these rings and frame chains synchronously and builds Do
-values only afterwards, since any suspension could let a strand exit. A
-suspended strand's `sp` points at its innermost frame: Do and slot frames push
-it for the GC, and async native frames push it so backtraces include the call a
-strand is blocked in. The running strand walks from its live `fp` instead.
+Scoped strands form a tree under top-level strands (the main strand and
+background strands). Its layout, the handle cells, and rooting frames are in
+the `strand.rs` module doc.
 
 ## Standard Library
 
-The standard library is mostly implemented as Rust at the moment. It consists
-of the core data types (`str`, `dict`, `array`, ...) and a handful of native
-modules providing standard functions.
+The core data types (`str`, `dict`, `array`, ...) are object types in
+`object/`; the native modules built into the runtime (`fmt`, `io`, `math`,
+`strand`, ...) are in `stdlib/`. Modules written in Do, and stubs for native
+ones, live in `dolang-shell-modules`.

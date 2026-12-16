@@ -51,7 +51,7 @@ impl SiteId {
     }
 }
 
-/// An entry of a shard's [`referents`](super::Shard::referents): something a unit's names refer to, as
+/// An entry of a shard's [`links`](super::Shard::links): something a unit's names refer to, as
 /// collection resolved it
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct LinkId(u32);
@@ -161,7 +161,7 @@ pub(crate) enum TypeExpr {
         interned: Interned,
     },
     /// A function type quantified over the binders of an anonymous
-    /// [`Quantifier`](DeclNode::Quantifier) declaration, e.g. `@[T] (T) -> T`. The
+    /// [`Quantifier`] declaration, e.g. `@[T] (T) -> T`. The
     /// function is ungrouped.
     Quantified {
         span: Span,

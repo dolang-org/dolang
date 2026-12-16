@@ -23,7 +23,7 @@ pub(crate) mod arena;
 ///
 /// Invoke as `with_pin!(strand, obj, |pin| body)`.  The closure-like pattern binds the
 /// [`BasePin`], which can't outlive the body.  `strand` must be the name of the current
-/// [`Strand`].  The body runs inline, as for [`with_slots!`](crate::with_slots): `?` and
+/// [`Strand`](crate::strand::Strand).  The body runs inline, as for [`with_slots!`](crate::with_slots): `?` and
 /// `return` leave the enclosing function.
 macro_rules! with_pin {
     ($strand:ident, $obj:expr, |$pin:pat_param| $body:expr) => {{
@@ -343,7 +343,7 @@ impl<'v, T: Upcast<Header>> Base<'v, T> {
     ///
     /// # Safety
     /// No collection may happen before the pin's last use.  Prefer a scoped or
-    /// [`Access`](crate::strand::Access) pin where one is available.
+    /// [`Access`] pin where one is available.
     pub(crate) unsafe fn pin_unchecked(&self) -> BasePin<'v, '_, T> {
         unsafe { BasePin::new_unchecked(self.ptr) }
     }

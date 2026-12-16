@@ -1,31 +1,15 @@
 # dolang-ext-http-mock Architecture
 
 Implements the `http.mock` module: a local HTTP server, served with hyper on
-the VM's own thread, whose responses come from mocks registered from Do.
-`server.mock` takes a **variadic list of matcher/response dicts** (dash
-items), each shaped `{method:, path:, path_regex:, headers:, query:,
-body_json:, respond:, expect:, name:}`, so one call can register related
-mocks together, such as a specific matcher plus a catch-all fallback on the
-same path.
+the VM's own thread, whose responses come from mocks registered from Do. The
+stub (`dolang-shell-modules/stub/http/mock.dol`) documents the API.
 
-A `do |handle|` block (or the persistent no-block return value) receives a
-**single** `Mock` object (Rust struct `MockObject`) covering every dash item
-of that call. `MockObject` holds a `Vec<MockEntry>`, one per item, each with
-its matchers, static response, `expect`, `name` and hit count; `received`,
-`verify` and `unmount` operate across every entry. If exposing items
-separately is ever needed, `MockObject` could grow an array-like view over its
-entries without changing this outer shape.
-
-Dict keys are looked up via pre-interned `Sym`s (`global.syms.*`), never raw
-`&str` literals — bareword vertical-layout/dict-literal keys (`method:
-GET`) compile to `Sym` values, not `Str`, so a `Dict::get(strand, "method",
-...)` lookup silently never matches.
-
-`Server` exposes `.url` (a `url.Url`). Build request paths with `/`, not
-string interpolation: `Url`'s string form has a trailing slash
-(`http://host:port/`), so `"$(server.url)/get"` produces a double slash;
-`(server.url / "/get")` (the leading-slash "absolute path" form of `/`) is the
-correct way to target a path.
+One `server.mock` call takes several matcher/response items, so related mocks
+(a specific matcher and a catch-all on the same path) register together, and
+returns a single `Mock` (`MockObject`) holding one `MockEntry` per item.
+`received`, `verify` and `unmount` act across all its entries. If items ever
+need exposing separately, `MockObject` can grow an array-like view without
+changing this shape.
 
 ## Two halves
 

@@ -25,7 +25,7 @@
 //! strand got it, so the owner runs under an interrupt of its own: closing the handle
 //! stops the servers once they are idle, and dropping it interrupts them, even in the
 //! middle of a stream method. An exception from a stream method reaches the handle as an [`std::io::Error`]
-//! made by [`from_do`](crate::io::from_do).
+//! made by [`from_do`].
 //!
 //! A forkable stream's `fork` is served like the other methods. The handle of the stream
 //! it returns has its own owner, so it outlives this stream's handle.

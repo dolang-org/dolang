@@ -377,7 +377,7 @@ impl<'v> Value<'v> {
     }
 
     /// Call `method` as this type's own instance implementation on the instance `args`
-    /// begins with; see [`Protocol::op_tcall`](crate::object::protocol::Protocol::op_tcall)
+    /// begins with; see [`Protocol::op_tcall`]
     pub(crate) async fn op_tcall<'a, 's>(
         &self,
         strand: &'a mut Strand<'v, 's>,
@@ -441,11 +441,11 @@ impl<'v> Value<'v> {
         }
     }
 
-    /// Downcast `self` to the native type `T`, looking through [`ClassInstance`] native
+    /// Downcast `self` to the native type `T`, looking through [`ClassInstance`](crate::object::class::ClassInstance) native
     /// slots when a direct downcast fails.
     ///
     /// Tries [`Value::downcast_ref`] on `self` directly first.  If that returns [`None`]
-    /// and `self` is a [`ClassInstance`], tries [`Value::downcast_ref`] against each
+    /// and `self` is a [`ClassInstance`](crate::object::class::ClassInstance), tries [`Value::downcast_ref`] against each
     /// initialized native slot in turn, returning the first match.
     pub(crate) fn downcast_native<'a, T: ?Sized + Protocol<'v>>(
         &'a self,
@@ -455,12 +455,12 @@ impl<'v> Value<'v> {
         self.downcast_native_with(vm.builtin_types().class_instance, vtbl)
     }
 
-    /// [`Value::downcast_native`] against a pre-obtained [`ClassInstance`] type handle.
+    /// [`Value::downcast_native`] against a pre-obtained [`ClassInstance`](crate::object::class::ClassInstance) type handle.
     ///
     /// Handles are plain vtable pointers, so a caller that has one cached (such as
-    /// [`Type`](crate::object::Type)) can look through subclass slots without holding a
+    /// [`Type`](crate::object::native::Type)) can look through subclass slots without holding a
     /// [`Vm`] reference — which matters in contexts where none exists, such as
-    /// [`Object::finalize`](crate::object::Object::finalize).
+    /// [`Object::finalize`](crate::object::native::Object::finalize).
     pub(crate) fn downcast_native_with<'a, T: ?Sized + Protocol<'v>>(
         &'a self,
         class_instance: TypeHandle<'v, class::ClassInstance<'v>>,
@@ -2109,7 +2109,7 @@ impl<'v> Value<'v> {
         }
     }
 
-    /// Downcast to [`Bool`]
+    /// Downcast to [`Bool`](crate::object::types::Bool)
     ///
     /// If you want to convert to `Bool` based on "truthiness", use [`Value::to_bool`].
     ///
@@ -3441,7 +3441,7 @@ pub(crate) mod private {
 /// Rust values with a direct Do counterpart (numbers, strings, symbols), references to
 /// values that are already rooted ([`&Value`](Value), [`Slot`], [`Root`], object
 /// handles), and fixed singletons ([`Nil`], [`TypeObject`], [`Singleton`]). New compound
-/// objects are built with [`AllocExt`](crate::vm::AllocExt) or [`Strand`] methods
+/// objects are built with [`AllocExt`] or [`Strand`] methods
 /// instead.
 pub trait Input<'v> {
     /// Store the value into `out`.
@@ -3461,8 +3461,8 @@ pub trait Input<'v> {
 /// Call output parameter.
 ///
 /// This trait abstracts over types that may be passed to receive a [`Value`]. Write
-/// to an output with [`AllocExt::store`](crate::vm::AllocExt::store) or
-/// [`AllocExt::swap`](crate::vm::AllocExt::swap).
+/// to an output with [`AllocExt::store`] or
+/// [`AllocExt::swap`].
 pub trait Output<'v>: Sized {
     #[doc(hidden)]
     fn as_slot(this: &mut Self, _: private::Sealed) -> Slot<'v, '_>;
@@ -3532,7 +3532,7 @@ impl<'v, 'a> Slot<'v, 'a> {
 
     /// Swaps the values of two slots.
     ///
-    /// Only for [`AllocExt::swap`](crate::vm::AllocExt::swap), which holds the
+    /// Only for [`AllocExt::swap`], which holds the
     /// [`Alloc`] witness every write requires.
     pub(crate) fn swap_raw(this: &mut Self, other: &mut Slot<'v, '_>) {
         // Safety: each slot has exclusive access to its location, so the two cannot

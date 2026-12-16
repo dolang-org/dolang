@@ -1,3 +1,13 @@
+//! Lowering of the elaborated AST into the bytecode CFG ([`crate::cfg`]).
+//!
+//! A focused block is extended and switched as control flow requires.
+//! Variables resolve to locals or upvars by their `(index, depth)` resolution.
+//! What the runtime implements with closures, a `try`'s parts and the guard
+//! that catches a `do` block's non-local `break`, `continue` or `return`
+//! (`NlGuard`), is lowered to synthetic functions. The type checker lowers the
+//! same AST separately (`typeck/lower.rs`), so syntax that changes control flow
+//! needs both.
+
 use std::{cell::OnceCell, mem};
 
 use dolang_bytecode::builtin;
@@ -2955,7 +2965,7 @@ impl<'a, 'c> Scope<'a, 'c> {
 
     /// Emit the action for a single NL dispatch branch.
     /// `action`: 1=break, 2=continue, 3=return.
-    /// Stack on entry: [result]. Result is NIL from NlGuard dispatch.
+    /// Stack on entry: `[result]`. Result is NIL from NlGuard dispatch.
     fn lower_nl_dispatch_action(
         &mut self,
         guard: &'a NlGuard,

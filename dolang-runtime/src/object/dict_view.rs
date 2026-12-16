@@ -134,7 +134,7 @@ pub trait DictLike<'v>: 'v {
 /// [`Object`] method implementations over a [`DictLike`] projection of a native object.
 ///
 /// To expose the projection itself as a value, use
-/// [`AllocExt::dict_view`](crate::vm::AllocExt::dict_view).
+/// [`AllocExt::dict_view`].
 pub struct DictView<'v, I: DictLike<'v>>(Infallible, PhantomData<(&'v (), I)>);
 
 impl<'v, I: DictLike<'v>> DictView<'v, I> {
