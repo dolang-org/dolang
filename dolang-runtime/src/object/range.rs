@@ -329,6 +329,22 @@ impl<'v> Protocol<'v> for RangeObj<'v> {
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
         match method.tag() {
+            sym::BY => {
+                unpack!(strand, args => mut step);
+                with_slots!(strand, |mut start, mut end| {
+                    let borrow = this.get();
+                    strand.store(Slot::reborrow(&mut start), &borrow.start);
+                    strand.store(Slot::reborrow(&mut end), &borrow.end);
+                    let embryo = strand.builtin_types().range.embryo(strand);
+                    // SAFETY: the range is allocated; the values move from their
+                    // rooted slots straight into it
+                    let range = unsafe {
+                        Range::new(start.take(strand), end.take(strand), step.take(strand))
+                    };
+                    embryo.finish_imm(strand, range, out);
+                    Ok(())
+                })
+            }
             sym::CONTAINS => {
                 unpack!(strand, args => value);
                 let borrow = this.get();
@@ -387,7 +403,7 @@ impl<'v> Protocol<'v> for RangeObj<'v> {
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
         match field.tag() {
-            sym::CONTAINS => {
+            sym::BY | sym::CONTAINS => {
                 super::BoundMethod::create(strand, &this, field, out);
                 Ok(())
             }

@@ -4554,7 +4554,7 @@ pub class Range[T @ Step[T]]: Iterable[T] @Spread[T]
   # Iteration counts from `start`, or 0 when it is `nil`, toward `end` by
   # `step`, which defaults to `1`. A range whose end lies on the wrong side of
   # its start for the step is empty: `5..1` has no values, while
-  # `Range 5 1 -1` yields 5, 4, 3, 2. A range with no `end` iterates forever.
+  # `(5..1).by -1` yields 5, 4, 3, 2. A range with no `end` iterates forever.
   # Iterating with a zero step raises [`ValueError`](std.ValueError).
   pub def (init) self start@(T|nil) = ... end@(T|nil) = ... step@(T|nil) = ...
     ...
@@ -4572,6 +4572,15 @@ pub class Range[T @ Step[T]]: Iterable[T] @Spread[T]
   # The step size, or `nil` when unset.
   #[getter]
   pub def step self -> (T | nil)
+    ...
+
+  # Returns a range with the same bounds that counts by `step`, replacing any
+  # step this range has.
+  #
+  # ```playground
+  # echo [...(0..10).by 3] [...(5..1).by -1]
+  # ```
+  pub def by self step @ T -> Range[T]
     ...
 
   @def contains[U @ Stride[U]] self @ Range[U] value@U -> Bool

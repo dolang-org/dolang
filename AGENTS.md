@@ -451,9 +451,8 @@ body, a `catch`) can't hold `if` or `try`, even as a `let` RHS; use a block or
 
 Range syntax is `start..end` (end exclusive), `start..`, `..end`, and `..`; a
 missing start counts from 0. Outside brackets, parenthesize a range with a
-start: `let r = (1..5)`. It also slices: `$arr[1..]`, `(s[..n])`. Use
-`Range start end step` only when a step is needed (`Range 5 1 -1` counts down);
-`5..1` is empty.
+start: `let r = (1..5)`. It also slices: `$arr[1..]`, `(s[..n])`. Give a step
+with `by`: `(5..1).by -1` counts down; `5..1` is empty.
 
 `if` as RHS of `let`/assignment:
 

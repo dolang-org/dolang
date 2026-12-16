@@ -137,9 +137,10 @@ assert_eq $arr[..] [0, 1, 2, 3]
 Ranges are iterable. A missing start counts from 0, and `a..` and `..` are
 unbounded.
 
-Iteration counts up by 1 unless [`Range`](std.Range) is given a step. A range
-whose end lies on the wrong side of its start is empty, so `5..1` has no
-values. Count down with a negative step: `Range 5 1 -1` yields 5, 4, 3, 2.
+Iteration counts up by 1 unless [`by`](std.Range.by) gives a step:
+`(0..10).by 3` yields 0, 3, 6, 9. A range whose end lies on the wrong side of
+its start is empty, so `5..1` has no values. Count down with a negative step:
+`(5..1).by -1` yields 5, 4, 3, 2.
 
 ## Compact Expressions
 

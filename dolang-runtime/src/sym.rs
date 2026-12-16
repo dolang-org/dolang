@@ -57,6 +57,7 @@ well_known_symbols! {
     (Add, "add", ADD),
     (Append, "append", APPEND),
     (Backtrace, "backtrace", BACKTRACE),
+    (By, "by", BY),
     (Children, "children", CHILDREN),
     (Full, "full", FULL),
     (Id, "id", ID),

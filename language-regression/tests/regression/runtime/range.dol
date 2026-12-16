@@ -60,6 +60,22 @@ assert_eq [...(Range 5 1 1)] []
 assert_eq [...(3..3)] []
 assert_eq [...(Range 5 1 -1)] [5, 4, 3, 2]
 assert_eq [...(Range 0 7 3)] [0, 3, 6]
+
+# `by` keeps the bounds and replaces the step
+assert_eq [...(0..10).by 3] [0, 3, 6, 9]
+assert_eq [...(5..1).by -1] [5, 4, 3, 2]
+assert_eq [...(Range 0 7 3).by 2] [0, 2, 4, 6]
+assert_eq [...(1..).by(2).take 3] [1, 3, 5]
+assert_eq [...(..4).by 2] [0, 2]
+assert_eq ((0..10).by 3) (Range 0 10 3)
+let by_two = (0..10).by 2
+assert_eq $by_two.start 0
+assert_eq $by_two.end 10
+assert_eq $by_two.step 2
+assert ((0..10).by(3).contains 9)
+assert (!(0..10).by(3).contains(4))
+let bound_by = (0..6).by
+assert_eq [...bound_by(3)] [0, 3]
 assert (!(5..1).contains(3))
 assert (!(Range 1 5 -1).contains(3))
 
