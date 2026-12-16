@@ -26,13 +26,13 @@ enum ParenKind {
     Pack,
 }
 
-#[derive(PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Assoc {
     Left,
     Right,
 }
 
-#[derive(PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Prec(
     /// Associativity
     Assoc,
@@ -49,6 +49,14 @@ impl Prec {
     const SHIFT: Self = Self(Assoc::Left, 1175);
     const RANGE: Self = Self(Assoc::Left, 1150);
     const DOLLAR_CALL: Self = Self(Assoc::Right, 500);
+
+    /// The tighter of this and a surrounding minimum
+    fn tighter(self, min: Option<Prec>) -> Self {
+        match min {
+            Some(min) if min.1 > self.1 => min,
+            _ => self,
+        }
+    }
 
     fn terminate(&self, min: &Option<Prec>) -> bool {
         match min {
@@ -107,10 +115,15 @@ impl Op {
 }
 
 impl Parser<'_> {
-    fn parse_range_tail(&mut self, scope: &mut Scope, mode: ExprMode) -> Result<Option<Expr>> {
+    fn parse_range_tail(
+        &mut self,
+        scope: &mut Scope,
+        mode: ExprMode,
+        min_prec: Option<Prec>,
+    ) -> Result<Option<Expr>> {
         Ok(match self.peek()? {
             None | Some(token!(expr_tail_break!())) => None,
-            _ => Some(self.parse_expr_prec(scope, mode, Some(Prec::RANGE))?),
+            _ => Some(self.parse_expr_prec(scope, mode, Some(Prec::RANGE.tighter(min_prec)))?),
         })
     }
 
@@ -411,10 +424,6 @@ impl Parser<'_> {
             Some(token!(LeftBracket, left)) => self.parse_array_literal(scope, left, None),
             Some(token!(LeftBrace, left)) => self.parse_dict_literal(scope, left),
             Some(token!(Keyword(Keyword::Do), span)) => Ok(self.parse_lambda(scope, span)?),
-            Some(token!(DotDot, span)) if !matches!(mode, ExprMode::Shell) => Ok(Expr::Range {
-                exprs: Box::new([None, self.parse_range_tail(scope, mode)?]),
-                op_span: span,
-            }),
             Some(token!(Key, span)) => {
                 self.push_colon(span.after_right_char());
                 if matches!(mode, ExprMode::Full | ExprMode::Compact) {
@@ -670,6 +679,10 @@ impl Parser<'_> {
     /// C-style call or an index. After a space, it starts an argument of a
     /// juxtaposed call, so `f (x)[0]` passes `(x)[0]`.
     ///
+    /// ## Prefix vs Binary Operators
+    /// In a full expression, `-` or `..` with a space before it and none after
+    /// starts an argument: `f -x` is a call and `f - x` or `f-x` is not.
+    ///
     /// ## Indexing vs Array Literals
     /// `a[b]` is indexing, but if we see `[]`, `...`, `for`, `if` or `,` inside,
     /// we reinterpret as a call with an array literal argument, and warn.
@@ -718,6 +731,13 @@ impl Parser<'_> {
                     self.push_colon(span.after_right_char());
                     Expr::Ident(Ident::new(span))
                 }
+                Some(token!(TokenInfo::DotDot)) if mode != ExprMode::Shell => {
+                    let op_span = self.advance();
+                    Expr::Range {
+                        exprs: Box::new([None, self.parse_range_tail(scope, mode, min_prec)?]),
+                        op_span,
+                    }
+                }
                 _ => self.parse_expr_primary(scope, mode)?,
             }
         };
@@ -733,20 +753,24 @@ impl Parser<'_> {
                 break;
             }
             match decay_ident!(self.peek()?) {
-                Some(token!(TokenInfo::DotDot, span)) if !matches!(mode, ExprMode::Shell) => {
+                Some(token!(TokenInfo::DotDot, span))
+                    if mode != ExprMode::Shell && !self.is_prefix(mode, span) =>
+                {
                     let prec = Prec::RANGE;
                     if prec.terminate(&min_prec) {
                         break;
                     }
                     self.advance();
-                    let rhs = self.parse_range_tail(scope, mode)?;
+                    let rhs = self.parse_range_tail(scope, mode, min_prec)?;
                     Self::misleading_op(&mut spaced_op, &lhs, span, rhs.as_ref());
                     lhs = Expr::Range {
                         exprs: Box::new([Some(lhs), rhs]),
                         op_span: span,
                     };
                 }
-                Some(token!(TokenInfo::Op(op), span)) if op.is_binary() => {
+                Some(token!(TokenInfo::Op(op), span))
+                    if op.is_binary() && !(op == Op::Minus && self.is_prefix(mode, span)) =>
+                {
                     if mode == ExprMode::Compact && !op.is_compact_binary() {
                         break;
                     }
@@ -957,7 +981,8 @@ impl Parser<'_> {
                         info @ (expr_start!()
                         | TokenInfo::Keyword(Keyword::Do)
                         | TokenInfo::Ident
-                        | TokenInfo::Op(Op::Bang)
+                        | TokenInfo::Op(Op::Bang | Op::Tilde | Op::Minus)
+                        | TokenInfo::DotDot
                         | TokenInfo::DittoKey
                         | TokenInfo::Ellipsis
                         | TokenInfo::Key)
@@ -1025,12 +1050,24 @@ impl Parser<'_> {
 
     /// Whether the byte before `span` is whitespace, or it starts the file
     fn space_before(&self, span: Span) -> bool {
-        span.start == 0
-            || self.file.slice(Span {
-                start: span.start - 1,
-                end: span.start,
-            })[0]
-                .is_ascii_whitespace()
+        self.file.content().as_bytes()[..span.start as usize]
+            .last()
+            .is_none_or(u8::is_ascii_whitespace)
+    }
+
+    /// Whether the byte after `span` is whitespace, a comma or a closing
+    /// delimiter, or `span` ends the file
+    fn space_after(&self, span: Span) -> bool {
+        self.file.content().as_bytes()[span.end as usize..]
+            .first()
+            .is_none_or(|b| b.is_ascii_whitespace() || b",)]}".contains(b))
+    }
+
+    /// Whether the `-` or `..` at `span`, after an operand, is a prefix operator
+    /// starting an argument, rather than a binary operator. In a full
+    /// expression, that takes a space before it and none after.
+    fn is_prefix(&self, mode: ExprMode, span: Span) -> bool {
+        mode == ExprMode::Full && self.space_before(span) && !self.space_after(span)
     }
 
     /// Whether the `(` or `[` at `span` applies to `lhs`, rather than starting
