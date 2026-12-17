@@ -521,7 +521,8 @@ function startRun() {
   outputVersion = version;
   showSnapshot();
   showResults();
-  selectTab('output-tab');
+  // Strands stays up, to catch what the run does early
+  if (element('strands-tab').getAttribute('aria-selected') !== 'true') selectTab('output-tab');
   // The pane may have just been shown, before an observer could see it
   consoleSize = measure(element('output')) ?? consoleSize;
   activeRun = ++requestId;

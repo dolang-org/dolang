@@ -1151,6 +1151,14 @@ test('the results have Output and Problems tabs, and a run shows Output', async 
   await expect(page.getByRole('tab', { name: 'Output' })).toHaveAttribute('aria-selected', 'true');
 });
 
+test('a run keeps the Strands tab selected', async ({ page }) => {
+  await source(page, 'echo hi');
+  await page.getByRole('tab', { name: 'Strands' }).click();
+  await run(page);
+  await expect(page.getByRole('tab', { name: 'Strands' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#strands-panel')).toBeVisible();
+});
+
 test("the results header matches the editor's, whichever tab's actions it shows", async ({ page }) => {
   await source(page, 'echo hi');
   const height = async (selector: string) => (await page.locator(selector).boundingBox())!.height;
