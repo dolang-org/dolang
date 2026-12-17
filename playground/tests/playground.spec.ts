@@ -748,6 +748,10 @@ test('the examples drawer keeps collapsed groups across visits', async ({ page }
   await page.locator('#examples summary', { hasText: 'Libraries' }).click();
   await expect(example(page, 'Checksums')).toBeHidden();
   await expect(example(page, 'Classes')).toBeVisible();
+  // The group hides its entries at once, but `toggle`, which stores them, is
+  // dispatched later
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('dolang-playground:collapsed-examples')))
+    .toBe('["Libraries"]');
   await page.reload();
   await toggle.click();
   await expect(example(page, 'Checksums')).toBeHidden();
