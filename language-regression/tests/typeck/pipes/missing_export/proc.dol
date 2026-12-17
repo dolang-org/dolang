@@ -1,1 +1,3 @@
 pub class PipeReceiver[T]: Iter[T]
+  pub def (next) self -> T
+    ...

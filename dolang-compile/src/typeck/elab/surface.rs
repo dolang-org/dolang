@@ -445,6 +445,8 @@ pub(crate) struct Method {
     pub(crate) scope: MemberScope,
     /// Its decorators, besides `class` and `static`
     pub(crate) decorators: Vec<Decorator>,
+    /// Its body, if it has one besides a `...` stub
+    pub(crate) body: Option<Span>,
 }
 
 /// A decorator, as far as elaboration can tell what it is

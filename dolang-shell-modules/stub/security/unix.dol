@@ -93,6 +93,10 @@ pub class Permission: Iterable[PermissionBit] @Spread[PermissionBit]
   pub def (spread) self -> Spread[PermissionBit]
     ...
 
+  # Returns an iterator over the flags it holds.
+  pub def (iter) self -> Iter[PermissionBit]
+    ...
+
 
 # A POSIX.1e entry's qualifier: whom an [`Ace`](security.unix.Ace) applies to.
 pub @let AceType = $

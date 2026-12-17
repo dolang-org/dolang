@@ -132,9 +132,16 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
             crate::object::field_proxy::create(strand, &value, out)
         })
         .function("abstract", async move |strand, args, out| {
-            unpack!(strand, args => class);
-            class::mark(strand, &class, TypeFlags::ABSTRACT)?;
-            strand.store(out, class);
+            unpack!(strand, args => mut member);
+            if member
+                .downcast_ref(strand.builtin_types().class_object)
+                .is_some()
+            {
+                class::mark(strand, &member, TypeFlags::ABSTRACT)?;
+            } else {
+                class::make_abstract(strand, &mut member)?;
+            }
+            strand.store(out, member);
             Ok(())
         })
         .function("exhaustive", async move |strand, args, out| {

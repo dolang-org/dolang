@@ -23,7 +23,13 @@ pub @let PipeReceiver[I] = ...
 #    |           ---- declared here
 
 pub class Plain: Sink[Value]
+  pub def (put) self value @ Value
+    ...
+
 pub class Pair[A, B]: Iter[A]
+  pub def (next) self -> A
+    ...
+
   pub def second self -> B
     ...
 

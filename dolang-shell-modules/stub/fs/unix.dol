@@ -141,6 +141,10 @@ pub class Mode: Iterable[ModeBit] @Spread[ModeBit]
   pub def (spread) self -> Spread[ModeBit]
     ...
 
+  # Returns an iterator over the flags it holds.
+  pub def (iter) self -> Iter[ModeBit]
+    ...
+
 # [`fs.Path`](fs.Path) using Unix path syntax.
 #
 # See [`fs.Path`](fs.Path) for fields, methods, and operators.

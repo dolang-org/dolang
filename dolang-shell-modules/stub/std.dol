@@ -190,7 +190,8 @@ pub def dict[...Ts @ {*(Sym): Value}] ...pairs @ Ts -> Dict[Ts]
 pub def fields[T] value @ T -> FieldProxy[Fields[T], MutFields[T]]
   ...
 
-# Decorator forbidding instances of a class other than its subclasses'.
+# Decorator forbidding instances of a class other than its subclasses', or
+# declaring a method its subclasses override.
 #
 # Calling an abstract class, or passing it to `impl(Type).(call)`, raises a
 # [`TypeError`](std.TypeError), which the type checker reports too. A subclass isn't
@@ -198,28 +199,38 @@ pub def fields[T] value @ T -> FieldProxy[Fields[T], MutFields[T]]
 # class's. An abstract class with a class-level `(call)` can still be called, for
 # example to choose a subclass to instantiate.
 #
+# An abstract method belongs to an abstract class, and its body is `...`.
+# Calling it raises [`UnsupportedError`](std.UnsupportedError) without running
+# anything. The type checker requires a class that isn't abstract to override
+# each abstract method it inherits. `abstract` combines with `getter`, `setter`
+# and `class` in either order, but not with `static`.
+#
 # ```playground
 # #> import test:
 # #>   - assert_eq
 # #[abstract]
 # class Shape
-#   pub def sides _self
-#     0
+#   #[abstract]
+#   pub def sides self -> Int
+#     ...
+#
+#   pub def describe self
+#     "$(self.sides()) sides"
 #
 # class Square: Shape
 #   pub def sides _self
 #     4
 #
-# assert_eq $Square().sides() 4
+# assert_eq $Square().describe() "4 sides"
 # ```
 #
 # ## Errors
 #
 # | Exception | Condition |
 # | --- | --- |
-# | [`TypeError`](std.TypeError) | `cls` isn't a class written in Do. |
-# | [`StateError`](std.StateError) | `cls` is already defined. |
-pub def abstract[T] cls @ Meta[T] -> Meta[T]
+# | [`TypeError`](std.TypeError) | `member` isn't a class written in Do, a function, a getter or a setter, or is `static`. |
+# | [`StateError`](std.StateError) | `member` is a class that's already defined. |
+pub def abstract[T] member @ T -> T
   ...
 
 # Decorator making a class's direct subclasses its only kinds.
@@ -1252,6 +1263,7 @@ pub class Iterable[T]: @BaseIterable[T]
     ...
 
   # Returns an iterator over the items.
+  #[abstract]
   pub def (iter) self -> BaseIter[T]
     ...
 
@@ -1381,6 +1393,7 @@ pub class Sinkable[T]: @BaseSinkable[T]
     ...
 
   # Returns a sink that writes to the value.
+  #[abstract]
   pub def (sink) self -> Sink[T]
     ...
 
@@ -1451,7 +1464,12 @@ pub class Sink[T]: Sinkable[T] @BaseSink[T]
     ...
 
   # Writes a value.
+  #[abstract]
   pub def (put) self value @ T
+    ...
+
+  # Returns the sink itself.
+  pub def (sink) self -> Sink[T]
     ...
 
 
@@ -1769,6 +1787,10 @@ pub class Array[T]: BaseArray[T] Sinkable[T] @MutSeq[T]
   # [`TypeError`](std.TypeError). A slice with a step other than 1 can't be
   # assigned and raises [`IndexError`](std.IndexError).
   pub def (assign) self key value
+    ...
+
+  # Returns a sink that appends to the array.
+  pub def (sink) self -> Sink[T]
     ...
 
 
@@ -4482,6 +4504,7 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
     ...
 
   # Returns the next value, raising [`IterStop`](std.IterStop) once exhausted.
+  #[abstract]
   pub def (next) self -> T
     ...
 

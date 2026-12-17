@@ -2089,7 +2089,8 @@ impl<'u> Scope<'_, '_, 'u> {
             .find(|found| found.name.span == self.locate(method.name_span))
             .expect("a method's signature is collected");
         let form = sig::method_form(self.lower.tables, surface);
-        // `class` and `static` say the method's namespace, by syntax
+        // `class` and `static` say the method's namespace, by syntax, and std's
+        // `abstract` keeps the method's type. The rest line up with the surface's.
         let mut applied: Vec<_> = method
             .decorators
             .iter()
@@ -2097,6 +2098,9 @@ impl<'u> Scope<'_, '_, 'u> {
                 !matches!(&decorator.expr, ast::Expr::Ident(ident)
                     if matches!(self.text(ident.span), "class" | "static"))
             })
+            .zip(&surface.decorators)
+            .filter(|(_, decorator)| !sig::is_abstract(self.lower.tables, decorator))
+            .map(|(decorator, _)| decorator)
             .collect();
         match form {
             Form::Plain => return,

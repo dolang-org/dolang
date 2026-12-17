@@ -1,0 +1,135 @@
+# An abstract method raises when called, without running anything, until a
+# subclass overrides it. `#[abstract]` composes with `#[getter]`, `#[setter]` and
+# `#[class]` in either order, but not with `#[static]`.
+
+let message = "unsupported operation: abstract method called"
+
+#[abstract]
+class Shape
+  #[abstract]
+  pub def area self -> Int
+    ...
+
+  pub def describe self
+    "area $(self.area())"
+
+  #[abstract]
+  #[getter]
+  pub def name self -> Str
+    ...
+
+  #[getter]
+  #[abstract]
+  pub def label self -> Str
+    ...
+
+  #[abstract]
+  #[setter]
+  pub def size self value @ Int
+    ...
+
+  #[setter]
+  #[abstract]
+  pub def scale self value @ Int
+    ...
+
+  #[abstract]
+  #[class]
+  pub def make cls
+    ...
+
+  #[class]
+  #[abstract]
+  pub def unit cls
+    ...
+
+  #[class]
+  #[abstract]
+  #[getter]
+  pub def kind cls
+    ...
+
+# The checker reports what this class leaves abstract; the runtime raises only
+# when it's called
+class Blank: Shape
+
+let blank = Blank()
+assert_throws $std.UnsupportedError str: $message do blank.area()
+assert_throws $std.UnsupportedError str: $message do blank.describe()
+assert_throws $std.UnsupportedError str: $message do blank.name
+assert_throws $std.UnsupportedError str: $message do blank.label
+assert_throws $std.UnsupportedError str: $message do
+  blank.size = 1
+assert_throws $std.UnsupportedError str: $message do
+  blank.scale = 1
+assert_throws $std.UnsupportedError str: $message do Blank.make()
+assert_throws $std.UnsupportedError str: $message do Blank.unit()
+assert_throws $std.UnsupportedError str: $message do Blank.kind
+
+# The body never runs, nor are the arguments checked
+#[abstract]
+class Loud
+  #[abstract]
+  pub def speak _self _n @ Int
+    throw std.ValueError "ran"
+
+class Quiet: Loud
+assert_throws $std.UnsupportedError str: $message do Quiet().speak()
+
+# An override runs
+class Square: Shape
+  field side = 2
+
+  pub def area self
+    (self.#side * self.#side)
+
+  #[getter]
+  pub def name _self
+    "square"
+
+  #[getter]
+  pub def label _self
+    "sq"
+
+  #[setter]
+  pub def size self value
+    self.#side = value
+
+  #[setter]
+  pub def scale self value
+    self.#side = (self.#side * value)
+
+  #[class]
+  pub def make cls
+    cls()
+
+  #[class]
+  pub def unit _cls
+    1
+
+  #[class]
+  #[getter]
+  pub def kind _cls
+    "polygon"
+
+let square = Square.make()
+assert_eq $square.describe() "area 4"
+assert_eq $square.name "square"
+assert_eq $square.label "sq"
+square.size = 3
+assert_eq $square.area() 9
+square.scale = 2
+assert_eq $square.area() 36
+assert_eq $Square.unit() 1
+assert_eq $Square.kind "polygon"
+
+# An abstract method is a function, which displays as the method
+assert (type impl(Shape).area Func)
+assert_eq (str impl(Shape).area) "Shape.area"
+
+# A static member can't be abstract, whichever decorator comes first
+let static_message = "type error: a static member can't be abstract"
+assert_throws $std.TypeError str: $static_message do
+  import method_abstract_static: _
+assert_throws $std.TypeError str: $static_message do
+  import method_abstract_static_first: _

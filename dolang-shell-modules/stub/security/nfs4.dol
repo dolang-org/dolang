@@ -82,6 +82,10 @@ pub class Mask: Iterable[MaskBit] @Spread[MaskBit]
   pub def (spread) self -> Spread[MaskBit]
     ...
 
+  # Returns an iterator over the flags it holds.
+  pub def (iter) self -> Iter[MaskBit]
+    ...
+
 
 # A symbol naming a flag of a [`Flags`](security.nfs4.Flags).
 pub @let FlagBit = $
@@ -148,6 +152,10 @@ pub class Flags: Iterable[FlagBit] @Spread[FlagBit]
 
   # Spreads the names of the set flags positionally.
   pub def (spread) self -> Spread[FlagBit]
+    ...
+
+  # Returns an iterator over the flags it holds.
+  pub def (iter) self -> Iter[FlagBit]
     ...
 
 

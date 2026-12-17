@@ -19,10 +19,10 @@
 use rustc_hash::FxHashMap;
 
 use super::{
-    Decl, DeclNode, Designated, Diag, FinalUnsealed, IncoherentClasses, Nonconforming,
-    RefusedInheritance, Scoped, Tables, TrivialProtocol, Uncallable, UnitDiag, UnreadableHeir,
-    Unresolved, sig,
-    surface::{Class, Member, MemberScope, Name, ParamKind},
+    AbstractBody, AbstractInConcrete, AbstractInherited, AbstractStatic, Decl, DeclNode,
+    Designated, Diag, FinalUnsealed, IncoherentClasses, Nonconforming, RefusedInheritance, Scoped,
+    Tables, TrivialProtocol, Uncallable, UnitDiag, UnreadableHeir, Unresolved, sig,
+    surface::{Class, Decorator, Member, MemberScope, Name, ParamKind},
 };
 use crate::{
     RestKind,
@@ -30,8 +30,8 @@ use crate::{
     diag::Span,
     typeck::{
         solver::{
-            Contradicted, Contradiction, Gas, Inheritance, Issue, Masked, Node, Provenance, Reach,
-            Requirement, RequirementKind, Residual, Solver, Status, Step, Term,
+            Contradicted, Contradiction, Gas, Inheritance, Issue, Lookup, Masked, Node, Provenance,
+            Reach, Requirement, RequirementKind, Residual, Solver, Status, Step, Term,
         },
         r#type::{
             Argument, Database, DeclId, DeclKind, Element, Heirs, Intrinsic, Kind, Literal,
@@ -146,6 +146,10 @@ impl Check<'_, '_> {
         self.inheritable();
         self.trivial();
         self.callable(&solver, instance);
+        self.abstracts();
+        if runtime && !db.declaration(self.id).source.is_abstract {
+            self.inherited_abstracts(&solver, instance);
+        }
         let spans = self.member_spans();
         let mut pending = Vec::new();
         for super_ref in &self.class.supers {
@@ -383,6 +387,94 @@ impl Check<'_, '_> {
             };
             self.diags.push((self.unit, Diag::new(diag)));
         }
+    }
+
+    /// Report each of the declaration's own abstract methods that can't be: one in a
+    /// class that isn't abstract, a static one, or one with a body
+    fn abstracts(&mut self) {
+        let (db, tables) = (self.db, self.tables);
+        let source = &db.declaration(self.id).source;
+        let abstract_class = source.kind == DeclKind::Class && source.is_abstract;
+        for member in &self.class.members {
+            let Member::Method { decl, sig } = *member else {
+                continue;
+            };
+            let method = tables.method(decl, sig);
+            let decorator = method
+                .decorators
+                .iter()
+                .find_map(|decorator| match decorator {
+                    Decorator::Ident(name) if sig::is_abstract(tables, decorator) => {
+                        Some(name.span)
+                    }
+                    _ => None,
+                });
+            let Some(decorator) = decorator else {
+                continue;
+            };
+            if method.scope == MemberScope::Static {
+                let diag = AbstractStatic { span: decorator };
+                self.diags.push((self.unit, Diag::new(diag)));
+            } else if !abstract_class {
+                let diag = AbstractInConcrete {
+                    span: method.name.span,
+                };
+                self.diags.push((self.unit, Diag::new(diag)));
+            }
+            if let Some(span) = method.body {
+                self.diags
+                    .push((self.unit, Diag::new(AbstractBody { span })));
+            }
+        }
+    }
+
+    /// Report each abstract method a class with instances inherits at runtime
+    /// without overriding
+    fn inherited_abstracts(&mut self, solver: &Solver<'_>, instance: TypeId) {
+        let db = self.db;
+        let Some(span) = self.tables.decl(self.id).name_span() else {
+            return;
+        };
+        let instance = solver.closed(instance);
+        let lineage = match solver.lineage(instance) {
+            Ok(lineage) => lineage,
+            Err(issue) => return self.undecided(span, issue),
+        };
+        let mut seen = Vec::new();
+        for decl in lineage {
+            for &(key, ref member) in db.declaration(decl).members.iter() {
+                let scope = member.scope();
+                if scope == Scope::Static
+                    || seen.contains(&(key, scope))
+                    || !self.is_abstract(decl, key, scope)
+                {
+                    continue;
+                }
+                seen.push((key, scope));
+                // The runtime finds the member where the nearest class declares it
+                let provider = match solver.inherited_member(instance, key, scope, true) {
+                    Ok(Lookup::Found(found)) => found.class,
+                    Ok(_) => continue,
+                    Err(issue) => {
+                        self.undecided(span, issue);
+                        continue;
+                    }
+                };
+                if provider == self.id || !self.is_abstract(provider, key, scope) {
+                    continue;
+                }
+                let method = format!("{}.{}", self.name(provider), db.member_name(key));
+                let diag = AbstractInherited { span, method };
+                self.diags.push((self.unit, Diag::new(diag)));
+            }
+        }
+    }
+
+    /// Whether `class`'s member `key` of `scope` is abstract: a method, or either
+    /// accessor of a property
+    fn is_abstract(&self, class: DeclId, key: MemberKey, scope: Scope) -> bool {
+        let (methods, _) = self.methods(class, key, scope);
+        (methods.iter()).any(|method| self.db.declaration(method.decl).source.is_abstract)
     }
 
     /// Warn of an instance `(call)` in a class that doesn't reach `Func`, since

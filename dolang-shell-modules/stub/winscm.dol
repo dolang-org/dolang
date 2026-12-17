@@ -307,6 +307,10 @@ pub class ServiceType: Iterable[ServiceTypeFlag] @Spread[ServiceTypeFlag]
   pub def (spread) self -> Spread[ServiceTypeFlag]
     ...
 
+  # Returns an iterator over the flags it holds.
+  pub def (iter) self -> Iter[ServiceTypeFlag]
+    ...
+
 
 # A status change in a [`NotifyMask`](winscm.NotifyMask).
 pub @let NotifyChange = $
@@ -392,6 +396,10 @@ pub class NotifyMask: Iterable[NotifyChange] @Spread[NotifyChange]
 
   # Spreads the names of the set flags positionally.
   pub def (spread) self -> Spread[NotifyChange]
+    ...
+
+  # Returns an iterator over the flags it holds.
+  pub def (iter) self -> Iter[NotifyChange]
     ...
 
 
@@ -483,6 +491,10 @@ pub class ServiceControlsAccepted: Iterable[AcceptedControl] @Spread[AcceptedCon
 
   # Spreads the names of the set flags positionally.
   pub def (spread) self -> Spread[AcceptedControl]
+    ...
+
+  # Returns an iterator over the flags it holds.
+  pub def (iter) self -> Iter[AcceptedControl]
     ...
 
 

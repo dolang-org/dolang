@@ -960,7 +960,8 @@ pub(crate) struct DeclSource {
     pub(crate) name: Option<SymbolId>,
     pub(crate) span: UnitSpan,
     /// Whether it is a class the runtime forbids instantiating, so that only its
-    /// subclasses have instances of their own
+    /// subclasses have instances of their own, or a method that raises when
+    /// called, which a concrete subclass must override
     pub(crate) is_abstract: bool,
     /// Whether it is a class whose direct subclasses, all of its own module, are
     /// its cases (see [`Database::subclasses`])

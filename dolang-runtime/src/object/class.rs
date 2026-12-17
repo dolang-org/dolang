@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     cell::{Cell, RefCell},
     collections::{HashMap, hash_map::Entry},
     hash::DefaultHasher,
@@ -28,7 +29,7 @@ use crate::{
         sym::SymObj,
     },
     redirect,
-    strand::{Strand, with_scan, with_slots_dynamic},
+    strand::{Strand, in_native_frame, with_scan, with_slots_dynamic},
     sym::{self, Sym},
     unpack,
     value::{Input, Nil, Output, Singleton, Slot, TypeObject, Value, ValueCell},
@@ -401,6 +402,12 @@ async fn build<'v, 's>(
                 let accessor = unwrap_accessor(strand, &mut value);
                 if accessor.is_none() && !is_function(strand, &value) {
                     return Err(Error::type_error(strand, "method value must be a function"));
+                }
+                if scope == MemberScope::Static && is_abstract_method(strand, &value) {
+                    return Err(Error::type_error(
+                        strand,
+                        "a static member can't be abstract",
+                    ));
                 }
                 let property = |value| match accessor {
                     Some(AccessorKind::Getter) => Some(Property {
@@ -782,8 +789,8 @@ impl AccessorKind {
 /// the marker, so a property's accessors are called directly.
 pub(crate) struct Accessor<'v> {
     kind: AccessorKind,
-    /// The function it wraps.
-    func: Value<'v>,
+    /// The function it wraps, which `#[abstract]` replaces in place.
+    func: ValueCell<'v>,
 }
 
 unsafe impl<'v> gc::ImmState for Accessor<'v> {
@@ -880,7 +887,7 @@ impl<'v> Protocol<'v> for AccessorTypeObj {
         // straight into it
         let accessor = Accessor {
             kind,
-            func: unsafe { func.take(strand) },
+            func: unsafe { ValueCell::from_value(func.take(strand)) },
         };
         embryo.finish_imm(strand, accessor, out);
         Ok(())
@@ -902,6 +909,156 @@ fn unwrap_accessor<'v>(
         strand.store(Slot::reborrow(value), func);
         Some(kind)
     })
+}
+
+/// A method declared `#[abstract]`: calling it raises without running anything. It
+/// keeps the function it replaces, which names it.
+pub(crate) struct AbstractMethod<'v> {
+    func: Value<'v>,
+}
+
+unsafe impl<'v> gc::ImmState for AbstractMethod<'v> {
+    const CYCLIC: bool = true;
+}
+
+impl<'v> Annex for AbstractMethod<'v> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
+        self.func.accept(visit)
+    }
+}
+
+pub(crate) type AbstractMethodObj<'v> = gc::Imm<AbstractMethod<'v>>;
+
+impl<'v> Protocol<'v> for AbstractMethodObj<'v> {
+    const NATIVE_FRAMES: bool = false;
+
+    fn op_type<'a, 's>(
+        _this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        out: Slot<'v, 'a>,
+    ) {
+        strand.store(out, &strand.singletons().func)
+    }
+
+    fn op_display<'a, 's>(
+        this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        w: &mut dyn Format<'v>,
+    ) -> Result<'v, 's, ()> {
+        this.get().func.display(strand, w)
+    }
+
+    fn op_debug<'a, 's>(
+        this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        w: &mut dyn Format<'v>,
+    ) -> Result<'v, 's, ()> {
+        crate::fmt!(strand, w, "<abstract ")?;
+        this.get().func.display(strand, w)?;
+        crate::fmt!(strand, w, ">")
+    }
+
+    async fn op_call<'a, 's>(
+        this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        _args: Args<'v, 'a>,
+        _out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        // Name the method in the backtrace with a frame of its own, as its body
+        // would have had
+        let names = match this
+            .get()
+            .func
+            .downcast_ref(strand.builtin_types().function)
+        {
+            Some(func) => with_pin!(strand, func, |func| {
+                let func = func.get();
+                let name = func.module.func_name(func.id).map(str::to_owned);
+                let module = func.module.module_name().unwrap_or_default().to_owned();
+                name.map(|name| (module, name))
+            }),
+            None => None,
+        };
+        let Some((module, name)) = names else {
+            return Err(Error::unsupported(strand, "abstract method called"));
+        };
+        in_native_frame!(
+            strand,
+            Cow::Owned(module),
+            Cow::Owned(name),
+            None,
+            Err(Error::unsupported(strand, "abstract method called")),
+        )
+    }
+}
+
+/// Make the member in `value` abstract for `#[abstract]`, in place: a function
+/// becomes an [`AbstractMethod`], and a `class` marker or accessor has the function
+/// it wraps replaced, so the decorators compose in any order.
+pub(crate) fn make_abstract<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: &mut Slot<'v, '_>,
+) -> Result<'v, 's, ()> {
+    if value
+        .downcast_ref(strand.builtin_types().abstract_method)
+        .is_some()
+    {
+        return Ok(());
+    }
+    let scopes = strand.vm().state::<MemberScopeTag>();
+    if scopes.statik.cast(value).is_some() {
+        return Err(Error::type_error(
+            strand,
+            "a static member can't be abstract",
+        ));
+    }
+    if let Some(cast) = scopes.class.cast(value) {
+        return with_slots!(strand, |mut inner| {
+            with_instance!(strand, cast, |inst| {
+                let marker = inst.borrow(strand)?;
+                strand.store(&mut inner, native::Ref::slot::<0>(&marker));
+                Ok(())
+            })?;
+            make_abstract(strand, &mut inner)?;
+            with_instance!(strand, cast, |inst| {
+                let mut marker = inst.borrow_mut(strand)?;
+                strand.store(native::Mut::slot_mut::<0>(&mut marker), inner);
+                Ok(())
+            })
+        });
+    }
+    if let Some(accessor) = value.downcast_ref(strand.builtin_types().accessor) {
+        return with_slots!(strand, |mut inner| {
+            with_pin!(strand, accessor, |accessor| {
+                strand.store(&mut inner, &accessor.get().func);
+            });
+            make_abstract(strand, &mut inner)?;
+            let accessor = value.downcast_ref(strand.builtin_types().accessor).unwrap();
+            with_pin!(strand, accessor, |accessor| {
+                // SAFETY: nothing else reads or writes the cell during the store
+                strand.store(unsafe { accessor.get().func.slot() }, inner);
+            });
+            Ok(())
+        });
+    }
+    if !is_function(strand, value) {
+        return Err(Error::type_error(strand, "expected a class or function"));
+    }
+    let embryo = strand.builtin_types().abstract_method.embryo(strand);
+    // SAFETY: the function moves from its rooted slot straight into the allocated
+    // method, which then lands back in the slot
+    let method = AbstractMethod {
+        func: unsafe { value.take(strand) },
+    };
+    embryo.finish_imm(strand, method, Slot::reborrow(value));
+    Ok(())
+}
+
+/// Whether `value` is a method made abstract by `#[abstract]`.
+pub(crate) fn is_abstract_method<'v>(strand: &Strand<'v, '_>, value: &Value<'v>) -> bool {
+    value
+        .downcast_ref(strand.builtin_types().abstract_method)
+        .is_some()
 }
 
 /// Marker wrapper produced by the prelude `class` decorator.

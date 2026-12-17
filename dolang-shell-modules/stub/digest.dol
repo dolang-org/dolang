@@ -68,6 +68,11 @@ pub class State: Sink[Str | Bin | Io]
   do -> State
     ...
 
+  # Updates the digest state with the value's bytes, as
+  # [`update`](digest.State.update) does.
+  pub def (put) self value @ (Str | Bin | Io)
+    ...
+
 # [`State`](digest.State) handle for BLAKE3.
 pub class Blake3: State
   # Creates a BLAKE3 digest state handle.

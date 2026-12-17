@@ -22,7 +22,10 @@ export interface Entity {
   type_only?: boolean;
   doc?: string | null;
   binders?: BinderJson[];
-  /** A class's `abstract`, `exhaustive`, `final`, `mixable` and `unsealed` decorators, the last with any module names */
+  /**
+   * A class's `abstract`, `exhaustive`, `final`, `mixable` and `unsealed` decorators, the last with
+   * any module names, or a method's or field's `abstract`
+   */
   decorators?: string[];
   params?: ParamJson[];
   /** A member's scope: `instance`, `class` or `static` */
@@ -216,7 +219,7 @@ function accessor(entity: Entity): Entity | undefined {
   if (entity.kind !== 'field' || entity.access?.length !== 1) return undefined;
   const setter = entity.access[0] === 'set';
   return {
-    ...entity, kind: 'method', decorators: [setter ? 'setter' : 'getter'],
+    ...entity, kind: 'method', decorators: [...entity.decorators ?? [], setter ? 'setter' : 'getter'],
     params: setter ? [{ kind: 'pos', name: 'value', type: entity.type }] : [],
     returns: setter ? undefined : entity.type, type: undefined,
   };
@@ -239,7 +242,11 @@ export function label(module: string, entity: Entity, owner?: Entity): string {
     switch (entity.kind) {
       case 'class':
         return signature({ form: 'class', ...common, decorators: entity.decorators ?? [], supers: [] });
-      case 'field': return signature({ form: 'field', pub: false, name: entity.name, type: typed });
+      case 'field': {
+        // A field's signature has no decorators, so an abstract one's go above it
+        const marks = (entity.decorators ?? []).map(item => `#[${item}]\n`).join('');
+        return marks + signature({ form: 'field', pub: false, name: entity.name, type: typed });
+      }
       case 'alias': return `@let ${named(entity.name, binders)} = ${typed ?? '...'}`;
       case 'family': return `@match ${named(entity.name, binders)}`;
       case 'function':

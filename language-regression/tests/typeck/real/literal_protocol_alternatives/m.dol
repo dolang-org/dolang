@@ -6,6 +6,9 @@
 pub @let Right = (:A: | :B:)
 
 pub class Mask: Iterable[Right]
+  pub def (iter) self -> Iter[Right]
+    ...
+
   @def (call) cls ...flags@Right -> Mask
   @def (call) cls flags@BaseIterable[Right] -> Mask
   @def (call) cls :int@Int -> Mask

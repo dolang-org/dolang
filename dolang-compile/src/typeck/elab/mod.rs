@@ -2503,6 +2503,90 @@ impl Report for RefusedInheritance {
     }
 }
 
+/// An abstract method in a class that isn't abstract, which could have instances
+/// whose method raises
+struct AbstractInConcrete {
+    span: Span,
+}
+
+impl Report for AbstractInConcrete {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "abstract method in a class that isn't abstract")
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// A static method marked `#[abstract]`, which no subclass inherits to override
+struct AbstractStatic {
+    span: Span,
+}
+
+impl Report for AbstractStatic {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "a static method can't be abstract")
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// An abstract method with a body, which never runs
+struct AbstractBody {
+    span: Span,
+}
+
+impl Report for AbstractBody {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "an abstract method's body must be `...`")
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// A class that isn't abstract inheriting an abstract method it doesn't override
+struct AbstractInherited {
+    span: Span,
+    /// The method, qualified by the class declaring it
+    method: String,
+}
+
+impl Report for AbstractInherited {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "abstract method `{}` isn't overridden", self.method)
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+
+    fn notes(&self) -> Vec<(NoteKind, String)> {
+        let note = "override it, or mark the class `#[abstract]`".to_owned();
+        vec![(NoteKind::Help, note)]
+    }
+}
+
 /// A class marked both `#[final]` and `#[unsealed]`
 struct FinalUnsealed {
     span: Span,

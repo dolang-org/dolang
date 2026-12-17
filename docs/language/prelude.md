@@ -11,7 +11,7 @@ Embedded runtimes may provide a different additional prelude.
 
 | Name                           | Description                                                 |
 | ------------------------------ | ----------------------------------------------------------- |
-| [`abstract`](std.abstract)     | Decorator forbidding direct instances                       |
+| [`abstract`](std.abstract)     | Decorator for abstract classes and methods                  |
 | [`Array`](std.Array)           | [`Array`](std.Array) type                                   |
 | [`array`](std.array)           | Variadic array factory                                      |
 | [`Bin`](std.Bin)               | [`Bin`](std.Bin) type                                       |

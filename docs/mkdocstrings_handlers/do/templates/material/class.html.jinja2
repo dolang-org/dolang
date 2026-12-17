@@ -59,7 +59,7 @@
      with any other field/method/module across the whole site that happens to
      share it (autorefs registers heading ids workspace-wide, not per-page). #}
   {{ "" | heading(heading_level + 2, id=field._anchor, hidden=true, toc_label=field.name) }}
-  <dt><code>{{ field.name }}{% if field.type %} @ {{ field.type | convert_markdown(heading_level + 2, field._anchor ~ "--type", strip_paragraph=true) }}{% endif %}</code>{% if field.access %} <sup class="do-access">[{{ field.access | join(", ") }}]</sup>{% endif %}</dt>
+  <dt><code>{% if "abstract" in (field.decorators or []) %}#[abstract] {% endif %}{{ field.name }}{% if field.type %} @ {{ field.type | convert_markdown(heading_level + 2, field._anchor ~ "--type", strip_paragraph=true) }}{% endif %}</code>{% if field.access %} <sup class="do-access">[{{ field.access | join(", ") }}]</sup>{% endif %}</dt>
   {% if field.doc %}
   <dd>{{ field.doc | convert_markdown(heading_level + 2, field._anchor) }}</dd>
   {% else %}
@@ -73,7 +73,8 @@
 {{ title | heading(heading_level + 1, skip_inventory=true, id=anchor) }}
 {% for method in items %}
 {% set method_id = method._anchor %}
-{% set sig = method.signature %}
+{# An abstract method says so before its name, as an abstract class does #}
+{% set sig = ("#[abstract] " if "abstract" in (method.decorators or []) else "") ~ method.signature %}
 {{ params.signature_heading(sig, method.return_type, heading_level + 2, method_id, "method", method.toc_signature, method.overload) }}
 {% if method.doc_intro %}
 {{ method.doc_intro | convert_markdown(heading_level + 1, method_id) }}

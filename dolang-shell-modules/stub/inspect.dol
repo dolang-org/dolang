@@ -66,6 +66,10 @@ pub class Backtrace: std.Iterable[Frame] @std.Seq[Frame]
   pub def (spread) self -> Spread[Frame]
     ...
 
+  # Returns an iterator over the frames, innermost first.
+  pub def (iter) self -> std.Iter[Frame]
+    ...
+
 # One call in a [`Backtrace`](inspect.Backtrace).
 #[final]
 pub class Frame

@@ -1,0 +1,6 @@
+# A static abstract method, which the class body refuses
+class Bad
+  #[static]
+  #[abstract]
+  pub def nope()
+    ...
