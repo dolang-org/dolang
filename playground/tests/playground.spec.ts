@@ -1143,7 +1143,7 @@ test('the results have Output and Problems tabs, and a run shows Output', async 
   await expect(page.locator('#problems-panel')).toBeVisible();
   await expect(page.locator('#output-panel')).toBeHidden();
   await expect(page.getByRole('button', { name: 'Copy' })).toBeHidden();
-  await problemsTab.press('ArrowLeft');
+  await problemsTab.press('ArrowRight');
   await expect(page.getByRole('tab', { name: 'Output' })).toBeFocused();
   await expect(page.locator('#output-panel')).toBeVisible();
   await problemsTab.click();
