@@ -1516,16 +1516,32 @@ impl<'u> Walk<'_, 'u> {
         let mut decorators = Vec::new();
         for decorator in &class.decorators {
             self.expr(frame, &decorator.expr);
-            // Only std's `final` is recognized so far
-            if let Expr::Ident(ident) = &decorator.expr
-                && let Some(res) = ident.res
+            // Only std's marks, such as `final`, are recognized
+            let (ident, args) = match (&decorator.expr, decorator.call()) {
+                (Expr::Ident(ident), _) => (ident, None),
+                (_, Some((ident, args))) => (ident, Some(args)),
+                _ => {
+                    decorators.push(surface::Decorator::Other);
+                    continue;
+                }
+            };
+            if let Some(res) = ident.res
                 && let Some(entry) = frame.value_entry(res)
             {
                 self.refer(ident.span, entry, &[]);
             }
-            decorators.push(match &decorator.expr {
-                Expr::Ident(ident) => surface::Decorator::Ident(self.reference(ident.span, &[])),
-                _ => surface::Decorator::Other,
+            let name = self.reference(ident.span, &[]);
+            decorators.push(match args {
+                None => surface::Decorator::Ident(name),
+                Some(args) => surface::Decorator::Call(
+                    name,
+                    args.iter()
+                        .map(|arg| {
+                            let text = arg.literal_str(self.file);
+                            (self.at(arg.span()), text.map(Into::into))
+                        })
+                        .collect(),
+                ),
             });
         }
         let id = self.declared(class.ident.span);

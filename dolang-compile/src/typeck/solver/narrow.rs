@@ -12,6 +12,13 @@
 //! where another binder leaves no sound argument. An empty result is bottom, making the edge
 //! unreachable.
 //!
+//! A class marked `#[exhaustive]` has only its direct subclasses' instances, and
+//! those exactly its own unless it's abstract. So where a negative relation rules
+//! out a class some of an abstract one's cases reach, the member becomes the
+//! others, each applied as above, and is dropped once none is left. A rigid is
+//! kept as itself until then, since no type is both it and a case. A class that
+//! isn't abstract is kept whole: no type is exactly it.
+//!
 //! A final class without binders, such as `Nil`, also excludes a member it isn't
 //! below, as a structural protocol it doesn't conform to.
 //!
@@ -279,6 +286,12 @@ impl Solver<'_> {
                 {
                     None
                 }
+                Member::Class(nominal) => {
+                    let left = self.without(&nominal, kept, class);
+                    // Its cases may be a rigid's bound's
+                    let rigid = !matches!(self.head(self.closed(kept)), Ok(Head::Nominal(_)));
+                    left.map(|left| if rigid { kept } else { left })
+                }
                 _ => Some(kept),
             },
             (Narrowing::Exact, false) => match seen {
@@ -298,6 +311,41 @@ impl Solver<'_> {
                 Member::Literal(_, Some(nominal)) if nominal.declaration == class => None,
                 _ => Some(kept),
             },
+        }
+    }
+
+    /// `kept`, whose class `nominal` doesn't reach `class`, without the cases that
+    /// do if it's exhaustive and abstract, or `None` if it has no others. It's
+    /// unchanged if none does, or if an argument for another can't be found.
+    fn without(&self, nominal: &Nominal, kept: TypeId, class: DeclId) -> Option<TypeId> {
+        let decl = nominal.declaration;
+        let cases = match self.db.subclasses(decl) {
+            Some(cases) if self.db.declaration(decl).source.is_abstract => cases,
+            _ => return Some(kept),
+        };
+        let mut left = self.db.bottom();
+        let mut excluded = false;
+        for &case in cases {
+            if self.db.reaches_decl(case, class) {
+                excluded = true;
+                continue;
+            }
+            let below = self.below(case, nominal, kept);
+            if below == kept {
+                return Some(kept);
+            }
+            let remaining = match self.classify(below) {
+                Member::Class(nominal) => self.without(&nominal, below, class),
+                _ => Some(below),
+            };
+            excluded |= remaining != Some(below);
+            if let Some(remaining) = remaining {
+                left = self.lub(left, remaining);
+            }
+        }
+        match excluded {
+            true => (left != self.db.bottom()).then_some(left),
+            false => Some(kept),
         }
     }
 
@@ -496,7 +544,7 @@ impl Solver<'_> {
 
     /// `class`, which a value of `member` is an instance of, with the arguments
     /// that carry down from `member`, and the rest as for [`Solver::whole`]
-    fn below(&self, class: DeclId, member: &Nominal, kept: TypeId) -> TypeId {
+    pub(super) fn below(&self, class: DeclId, member: &Nominal, kept: TypeId) -> TypeId {
         let Some(binders) = self.binders(class) else {
             return self.whole(class, kept);
         };

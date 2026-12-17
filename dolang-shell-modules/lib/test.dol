@@ -932,6 +932,7 @@ do
   collect_key.value.add_tags $(check_tags "test tags" values)
 
 # Raised when an assertion fails.
+#[unsealed]
 pub class Assert: std.RuntimeError
   # The assertion's message, or `nil` if none was given.
   pub field message @ (Str | nil) = nil
@@ -956,6 +957,7 @@ pub class Assert: std.RuntimeError
 #
 # Raise it from a test function, or call [`skip`](test.skip), to mark the test
 # as skipped rather than failed.
+#[unsealed]
 pub class Skip: std.RuntimeError
   # Skip message, or `nil` if none was given.
   pub field message @ (Str | nil) = nil
@@ -976,6 +978,7 @@ do
   throw Skip $msg
 
 # Raised to omit a test case from the report.
+#[unsealed]
 pub class Ignore: std.RuntimeError
   # Ignore message, or `nil` if none was given.
   pub field message @ (Str | nil) = nil

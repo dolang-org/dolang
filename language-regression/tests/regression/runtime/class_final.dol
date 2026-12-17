@@ -1,5 +1,4 @@
-# A final class refuses subclasses, and `#[final]` refuses a class that already
-# has one. `Nil`, `Bool` and `Sym` are final, which keeps their values canonical.
+# A final class refuses subclasses. `Nil`, `Bool` and `Sym` are final, which keeps their values canonical.
 
 let message = "type error: cannot inherit from final type std.Nil"
 assert_throws $std.TypeError str: $message do
@@ -30,30 +29,18 @@ assert_throws $std.TypeError str: $message do inspect.Frame()
 # static fields through it
 import class_final_bases:
   - Leaf
-  - Twice
 
 let leaf = Leaf 3
 assert_eq $leaf.bump() 3
 assert_eq $Leaf.count() 1
-assert_throws $std.TypeError do
+let message = "type error: cannot inherit from final type class_final_bases.Leaf"
+assert_throws $std.TypeError str: $message do
   import class_final_sub: _
 
-# Making a class final returns it, and doing so twice is harmless
-assert_eq (final (final Twice)) $Twice
-assert_throws $std.TypeError do
+# Making a class final twice is harmless
+let message = "type error: cannot inherit from final type class_final_bases.Twice"
+assert_throws $std.TypeError str: $message do
   import class_final_subtwice: _
-
-# A class that already has a subclass can't become final, even after a failed
-# attempt
-class Base
-class Child: Base
-assert_throws $std.StateError do final $Base
-assert_throws $std.StateError do final $Base
-class Grandchild: Child
-
-# A class marks only its direct supertypes as inherited from
-final $Grandchild
-assert_throws $std.StateError do final $Child
 
 # Only a class written in Do can be made final
 assert_throws $std.TypeError do final $Int

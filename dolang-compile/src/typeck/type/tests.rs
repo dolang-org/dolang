@@ -92,8 +92,11 @@ fn source(db: &mut Database, kind: DeclKind, name: &str) -> DeclSource {
             unit,
             span: Span::new(0, 0, 10),
         },
+        is_abstract: false,
+        is_exhaustive: false,
         is_final: false,
         is_mixable: false,
+        heirs: Heirs::default(),
         decorated: false,
     }
 }
@@ -355,8 +358,11 @@ fn symbols_are_interned_independently_of_units() {
                 unit,
                 span: Span::new(0, 2, 5),
             },
+            is_abstract: false,
+            is_exhaustive: false,
             is_final: false,
             is_mixable: false,
+            heirs: Heirs::default(),
             decorated: false,
         };
         db.populate(decl, definition(decl_source.clone(), ty));

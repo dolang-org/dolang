@@ -2502,6 +2502,11 @@ impl<'v, T: NodeMarker + 'static> Object<'v> for NodeObject<T> {
                 project_import(this, strand, true, out)
             });
         }
+        if T::NAME == "Decorator" {
+            builder = builder.get("callee", |this, strand, out| {
+                project_callee(this, strand, out)
+            });
+        }
         if matches!(T::NAME, "Decorator" | "Break" | "Continue" | "Return") {
             builder = builder.get("target", |this, strand, out| {
                 project_target(this, strand, out)
@@ -2934,7 +2939,7 @@ fn project_target<'v, 's, T: NodeMarker + 'static>(
     let (v, u) = with_node(this, strand, |n, u| {
         (
             match n.kind() {
-                compile::Kind::Decorator { target }
+                compile::Kind::Decorator { target, .. }
                 | compile::Kind::Break { target }
                 | compile::Kind::Continue { target }
                 | compile::Kind::Return { target } => target,
@@ -2942,6 +2947,22 @@ fn project_target<'v, 's, T: NodeMarker + 'static>(
             },
             u,
         )
+    })?;
+    if let Some(v) = v {
+        create_node_id(strand, u, v, &mut out)
+    } else {
+        strand.store(out, Nil)
+    };
+    Ok(())
+}
+fn project_callee<'v, 's, T: NodeMarker + 'static>(
+    this: Instance<'v, '_, NodeObject<T>>,
+    strand: &mut Strand<'v, 's>,
+    mut out: Slot<'v, '_>,
+) -> Result<'v, 's, ()> {
+    let (v, u) = with_node(this, strand, |n, u| match n.kind() {
+        compile::Kind::Decorator { callee, .. } => (callee, u),
+        _ => unreachable!(),
     })?;
     if let Some(v) = v {
         create_node_id(strand, u, v, &mut out)

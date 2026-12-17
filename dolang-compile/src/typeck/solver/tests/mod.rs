@@ -1,8 +1,8 @@
 use super::*;
 use crate::typeck::settings::GRADUAL;
 use crate::typeck::r#type::{
-    BinderOrigin, BinderSource, BoundRef, DeclKind, DeclSource, Declaration, Rest, SchemaItem,
-    Supertype, UnionMember,
+    BinderOrigin, BinderSource, BoundRef, DeclKind, DeclSource, Declaration, Heirs, Rest,
+    SchemaItem, Supertype, UnionMember,
 };
 use dolang_util::alias;
 
@@ -111,8 +111,11 @@ fn reserve(db: &mut Database, kind: DeclKind, name: &str) -> (DeclId, TypeId, De
             unit: db.allocate_unit(),
             span: crate::diag::Span::new(0, 0, 1),
         },
+        is_abstract: false,
+        is_exhaustive: false,
         is_final: false,
         is_mixable: false,
+        heirs: Heirs::default(),
         decorated: false,
     };
     (id, ty, source)

@@ -15,7 +15,7 @@ use crate::{
     object::{
         BoundMethod, dict,
         native::{Instance, Object, Spread, Type as NativeType, Unpack, UnpackItem},
-        protocol::{GcObj, Inspect, Protocol, Recv, members},
+        protocol::{GcObj, Inspect, Protocol, Recv, TypeFlags, members},
     },
     strand::{Strand, with_slots_dynamic},
     sym,
@@ -1212,9 +1212,7 @@ impl<'v> Protocol<'v> for Type {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: false,
-            is_final: true,
-            is_mixable: false,
+            flags: TypeFlags::FINAL,
             members: members![..Value],
             type_members: members![
                 Method(sym::VERBATIM_METHOD),

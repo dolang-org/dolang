@@ -207,10 +207,61 @@ do
   pub field name
 ```
 
+### Abstract Classes
+
+The [`abstract`](std.abstract) decorator marks a class that exists to be
+inherited from. Instantiating it raises a [`TypeError`](std.TypeError), but a
+subclass works as usual:
+
+```playground
+#> import test:
+#>   - assert_eq
+#[abstract]
+class Shape
+  pub field name
+
+  def (init) self name
+    self.name = name
+
+class Square: Shape
+  pub field side
+
+  def (init) self side
+    impl(Shape).(init) $self square
+    self.side = side
+
+assert_eq $Square(3).name "square"
+# Shape shape    # TypeError: Shape is abstract
+```
+
+Subclasses aren't abstract unless they're also decorated.
+
+### Sealed Classes
+
+A class is sealed by default: only the module that declares it can inherit from
+it. Defining a subclass anywhere else raises a [`TypeError`](std.TypeError). The
+[`unsealed`](std.unsealed) decorator lets any module inherit from a class, or
+only the modules it names:
+
+```
+#[unsealed]
+pub class Plugin
+
+#[unsealed "shapes.flat" "shapes.solid"]
+pub class Shape
+```
+
+Each name is a full module name, as `import` takes. Only direct inheritance is
+checked, so an unsealed subclass of a sealed class can be subclassed anywhere.
+Scripts and REPL input have no module name and count as one module.
+
+Built-in types are sealed too, unless their signature shows `#[unsealed]`.
+
 ### Final Classes
 
-The [`final`](std.final) decorator forbids subclassing a class. Defining a
-subclass of a final class raises a [`TypeError`](std.TypeError).
+The [`final`](std.final) decorator forbids subclassing a class, even in its own
+module. Defining a subclass of a final class raises a
+[`TypeError`](std.TypeError). A class can't be both final and unsealed.
 
 ```
 #[final]
@@ -219,6 +270,38 @@ class Point
 
 class Point3: Point   # TypeError: cannot inherit from final type
 ```
+
+### Exhaustive Classes
+
+The [`exhaustive`](std.exhaustive) decorator tells the type checker that a
+class's direct subclasses are its only kinds, so a `match` over an abstract one
+needs no fallback arm:
+
+```playground
+#> import test:
+#>   - assert_eq
+#[exhaustive]
+#[abstract]
+class Shape
+
+class Circle: Shape
+  pub field radius = 1
+
+class Square: Shape
+  pub field side = 1
+
+def width shape @ Shape
+  match shape
+    Circle(c) => (c.radius * 2)
+    Square(s) => s.side
+
+assert_eq $width(Circle()) 2
+```
+
+It changes nothing at runtime. A class can't be both exhaustive and unsealed,
+since other modules could then add more kinds. See
+[Exhaustive Classes](../types/classes.md#exhaustive-classes) for what the
+checker does.
 
 ## Type Inspection
 

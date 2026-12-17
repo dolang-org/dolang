@@ -19,7 +19,8 @@ pub enum Signature {
         type_only: bool,
         name: String,
         binders: Vec<String>,
-        /// `final` and `mixable`
+        /// `abstract`, `exhaustive`, `final`, `mixable` and `unsealed`, with any module names as
+        /// written
         decorators: Vec<String>,
         supers: Vec<String>,
     },
@@ -185,13 +186,10 @@ pub fn signature(unit: &Unit<'_>, id: NodeId) -> Option<Signature> {
         children
             .iter()
             .filter_map(|child| {
-                let Kind::Decorator {
-                    target: Some(target),
-                } = child.kind()
-                else {
+                let Kind::Decorator { target, callee } = child.kind() else {
                     return None;
                 };
-                let item = match unit.node(target)?.kind() {
+                let item = match unit.node(target.or(callee)?)?.kind() {
                     Kind::PreludeItem {
                         module: "std",
                         item,
@@ -202,7 +200,18 @@ pub fn signature(unit: &Unit<'_>, id: NodeId) -> Option<Signature> {
                     }
                     _ => return None,
                 };
-                items.contains(&item).then(|| item.to_owned())
+                if !items.contains(&item) {
+                    return None;
+                }
+                // Of these, only `unsealed` takes arguments
+                match (target, item) {
+                    (Some(_), _) => Some(item.to_owned()),
+                    (None, "unsealed") => {
+                        let text = one_line(unit, child.span()?);
+                        Some(text.strip_prefix("#[")?.strip_suffix(']')?.to_owned())
+                    }
+                    _ => None,
+                }
             })
             .collect()
     };
@@ -214,7 +223,7 @@ pub fn signature(unit: &Unit<'_>, id: NodeId) -> Option<Signature> {
             type_only,
             name,
             binders: binders(),
-            decorators: designated(&["final", "mixable"]),
+            decorators: designated(&["abstract", "exhaustive", "final", "mixable", "unsealed"]),
             // A class's types are its superclasses
             supers: spans(|kind| matches!(kind, Kind::Type { .. }))
                 .iter()

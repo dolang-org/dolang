@@ -12,7 +12,7 @@ use crate::{
     with_slots,
 };
 
-use super::protocol::{Inspect, Protocol, Recv, Spread, Unpack};
+use super::protocol::{Inspect, Protocol, Recv, Spread, TypeFlags, Unpack};
 
 /// Creates a backtrace object of the entries `entries` returns.
 ///
@@ -103,9 +103,7 @@ impl<'v> Protocol<'v> for BacktraceObj<'v> {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: false,
-            is_final: false,
-            is_mixable: false,
+            flags: TypeFlags::empty(),
             members: members![
                 ..Value,
                 Getter(sym::LEN),
@@ -368,9 +366,7 @@ impl<'v> Protocol<'v> for FrameObj<'v> {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: false,
-            is_final: true,
-            is_mixable: false,
+            flags: TypeFlags::FINAL,
             members: members![
                 ..Value,
                 Getter(sym::MODULE),
@@ -468,9 +464,7 @@ impl<'v> Protocol<'v> for Type {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: false,
-            is_final: true,
-            is_mixable: false,
+            flags: TypeFlags::FINAL,
             members: members![..Value],
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -528,9 +522,7 @@ impl<'v> Protocol<'v> for FrameType {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: false,
-            is_final: true,
-            is_mixable: false,
+            flags: TypeFlags::FINAL,
             members: members![..Value],
             type_members: members![
                 Method(sym::VERBATIM_METHOD),

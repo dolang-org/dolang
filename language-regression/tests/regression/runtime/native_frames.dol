@@ -1,4 +1,3 @@
-import io
 
 # The native frames of the error `f` raises, innermost first, from the frame
 # `after` frames out up to the next Do frame
@@ -60,10 +59,10 @@ assert_eq (native_frames do Mine().boom()) []
 
 # Delegation is transparent: a native method reached through a Do subclass,
 # an explicit superclass call or the native type itself gets one frame
-class Cur: io.Cursor
-assert_eq (native_frames do Cur("abc").write "x") ["io.Cursor write"]
-assert_eq (native_frames do io.Cursor.write(Cur("abc"), "x")) ["io.Cursor write"]
-assert_eq (native_frames do io.Cursor("abc").write "x") ["io.Cursor write"]
+class Arr: Array
+assert_eq (native_frames do Arr([]).insert 5 "x") ["std.Array insert"]
+assert_eq (native_frames do Array.insert(Arr([]), 5, "x")) ["std.Array insert"]
+assert_eq (native_frames do [].insert 5 "x") ["std.Array insert"]
 
 # A special method called by name runs its operation under one frame
 assert_eq (native_frames do [1].(get) :x:) ["std.Array (get)"]

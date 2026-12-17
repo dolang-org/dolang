@@ -10,7 +10,8 @@ use crate::{
         BoundMethod,
         class::ClassEntry,
         protocol::{
-            Inspect, MemberKind, Protocol, Recv, is_special_mcall, is_universal_member, members,
+            Inspect, MemberKind, Protocol, Recv, TypeFlags, is_special_mcall, is_universal_member,
+            members,
         },
     },
     strand::Strand,
@@ -113,7 +114,7 @@ impl<'v> Protocol<'v> for ImplProxyObj<'v> {
                     return Ok(());
                 }
                 Some(
-                    ClassEntry::Abstract(_, MemberKind::Method)
+                    ClassEntry::Stateless(_, MemberKind::Method)
                     | ClassEntry::Delegate(_, MemberKind::Method),
                 ) => true,
                 Some(_) => false,
@@ -177,9 +178,7 @@ impl<'v> Protocol<'v> for ImplTypeObj {
     // Final; `impl` makes its instances
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: false,
-            is_final: true,
-            is_mixable: false,
+            flags: TypeFlags::FINAL,
             members: members![..Value],
             type_members: &[],
         })

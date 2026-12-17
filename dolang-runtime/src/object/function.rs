@@ -18,7 +18,7 @@ use crate::{
 };
 
 use super::protocol::{
-    Inspect, Protocol, Recv, abstract_call, abstract_tcall, instance_get_fallback,
+    Inspect, Protocol, Recv, TypeFlags, abstract_call, abstract_tcall, instance_get_fallback,
 };
 
 /// Type-erased native function. The closure `F` is stored behind a `NonNull<()>`
@@ -377,9 +377,7 @@ impl<'v> Protocol<'v> for Type {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: true,
-            is_final: false,
-            is_mixable: false,
+            flags: TypeFlags::ABSTRACT | TypeFlags::STATELESS | TypeFlags::UNSEALED,
             members: members![],
             type_members: members![
                 Method(sym::VERBATIM_METHOD),

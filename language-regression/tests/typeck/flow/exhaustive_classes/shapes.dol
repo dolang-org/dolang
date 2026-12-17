@@ -1,0 +1,95 @@
+# Classes whose direct subclasses are their only kinds
+
+import std
+
+#[exhaustive]
+#[abstract]
+pub class Shape
+
+pub class Circle: Shape
+pub class Square: Shape
+
+# A case may be divided itself
+#[exhaustive]
+#[abstract]
+pub class Polygon: Shape
+
+#[mixable]
+pub class Named
+
+pub class Triangle: Polygon
+pub class Hexagon: Polygon Named
+
+# Without `#[abstract]`, an instance may be of no case
+#[exhaustive]
+pub class Node
+
+pub class Leaf: Node
+pub class Branch: Node
+
+# Without `#[exhaustive]`, nothing is known of the subclasses
+#[abstract]
+pub class Loose
+
+pub class Tight: Loose
+
+#[exhaustive]
+#[abstract]
+pub class Result[T]
+# warning: unused binder
+#   --> shapes.dol:LL:LL
+#    |
+# LL | pub class Result[T]
+#    |                  ^
+
+pub class Good[T]: Result[T]
+  pub field value @ T
+
+  pub def (init) self value@T
+    self.value = value
+
+pub class Bad[T]: Result[T]
+  pub field message @ Str = ""
+
+# No argument is known for `E` from a `Result`
+#[exhaustive]
+#[abstract]
+pub class Outcome[T]
+# warning: unused binder
+#   --> shapes.dol:LL:LL
+#    |
+# LL | pub class Outcome[T]
+#    |                   ^
+
+pub class Done[T]: Outcome[T]
+pub class Failed[T, E]: Outcome[T]
+  pub field errors @ Array[E] = []
+
+#[exhaustive]
+#[abstract]
+pub class Failure: std.RuntimeError
+
+pub class Missing: Failure
+pub class Broken: Failure
+
+#[exhaustive]
+#[abstract]
+pub class Record2D
+  pub field id @ Int = 0
+
+#[final]
+pub class Dot: Record2D
+  pub field x @ Int = 0
+  pub field tag @ Str = ""
+
+#[final]
+pub class Line: Record2D
+  pub field x @ Str = ""
+
+#[exhaustive]
+pub class Item
+  pub field id @ Int = 0
+
+#[final]
+pub class Extra: Item
+  pub field note @ Str = ""

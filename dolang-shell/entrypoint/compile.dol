@@ -17,12 +17,15 @@ let PRELUDE_ITEMS = Set $
   - setter
   - class
   - static
+  - abstract
+  - exhaustive
   - final
   - mixable
+  - unsealed
 
 # The class decorators the type checker designates, which are part of a
 # class's contract and so are recorded on its entity
-let CLASS_DECORATORS = ["final", "mixable"]
+let CLASS_DECORATORS = ["abstract", "exhaustive", "final", "mixable", "unsealed"]
 
 # Where a span starts, with its line and column counted from zero.
 def pos_json pos
@@ -621,6 +624,22 @@ class Document
         result.push $tree
     result
 
+  # A class's designated decorators, in source order. One given module names keeps
+  # them, as `unsealed "fs.unix"`.
+  def marks self own
+    let result = []
+    for child = own
+      if type(child, compile.Decorator)
+        let id = (child.target || child.callee)
+        let mark = self.#class_decorators.find default: nil do |entry| (entry[1] == id)
+        if (mark != nil)
+          if (child.target != nil)
+            result.push $mark[0]
+          else if (mark[0] == "unsealed")
+            let text = self.#text $child.span
+            result.push $ " ".join $text[2..-1].split("\n").map(do |line| line.trim())
+    result
+
   def add_member self node member
     let list = self.#members.get $node.parent else: do return
     # A getter and a setter describe one field, documented by both: the
@@ -648,7 +667,7 @@ class Document
     let list = []
     let binders = self.#binders(id)
     let own = self.#own(id)
-    let decorators = [...self.#class_decorators.filter(do |entry| decorated(own, entry[1])).map(do |entry| entry[0])]
+    let decorators = self.#marks $own
     self.#members[id] = list
     self.#entities.push $
       kind: "class"

@@ -1,0 +1,98 @@
+# A class is sealed unless `#[unsealed]` opens it: only its own module may inherit
+# from it.
+
+import shapes:
+  - @Protocol
+  - Sealed
+import shapes
+
+pub class Sub: Sealed[Int]
+# error: `Sub` inherits from sealed class `Sealed`
+#   --> m.dol:LL:LL
+#    |
+# LL | pub class Sub: Sealed[Int]
+#    |                ^^^^^^
+#    |
+#    = note: only `shapes` may inherit from it
+
+pub class Below: shapes.Through
+pub class Mine: shapes.Open
+pub class Further: Below
+pub class Unnamed: shapes.Named
+# error: `Unnamed` inherits from sealed class `Named`
+#   --> m.dol:LL:LL
+#    |
+# LL | pub class Unnamed: shapes.Named
+#    |                    ^^^^^^^^^^^^
+#    |
+#    = note: only `shapes`, `shapes.flat`, `shapes.solid` and `other` may inherit from it
+
+pub class Last: shapes.Final
+# error: `Last` inherits from final class `Final`
+#   --> m.dol:LL:LL
+#    |
+# LL | pub class Last: shapes.Final
+#    |                 ^^^^^^^^^^^^
+
+pub class Wide: shapes.One
+# error: `Wide` inherits from sealed class `One`
+#   --> m.dol:LL:LL
+#    |
+# LL | pub class Wide: shapes.One
+#    |                 ^^^^^^^^^^
+#    |
+#    = note: only `shapes` and `other` may inherit from it
+
+# A protocol is open to every module, and so is a claim of one
+pub @class Extended: Protocol
+pub class Claims: @Protocol @Extended
+
+# A built-in is as its stub says
+pub class Numbers: Set[Int]
+# error: `Numbers` inherits from sealed class `Set`
+#   --> m.dol:LL:LL
+#    |
+# LL | pub class Numbers: Set[Int]
+#    |                    ^^^
+#    |
+#    = note: only `std` may inherit from it
+
+pub class Num: Int
+
+# Conflicting marks
+#[final]
+#[unsealed]
+pub class Both
+# error: `Both` is both final and unsealed
+#   --> m.dol:LL:LL
+#    |
+# LL | pub class Both
+#    |           ^^^^
+
+#[unsealed "shapes"]
+#[final]
+pub class BothNamed
+# error: `BothNamed` is both final and unsealed
+#   --> m.dol:LL:LL
+#    |
+# LL | pub class BothNamed
+#    |           ^^^^^^^^^
+
+# The checker can't read a name that isn't a literal
+let name = "shapes"
+#[unsealed "shapes" name]
+pub class Computed
+# error: `unsealed` takes module names as string literals
+#   --> m.dol:LL:LL
+#    |
+# LL | #[unsealed "shapes" name]
+#    |                     ^^^^
+
+# Either form gives the class back
+pub def forms()
+  let open = unsealed $Mine
+  let _ = open
+  #       ^~~~: flow std.Meta[m.Mine]
+  let named = unsealed("a", "b")(Mine)
+  let _ = named
+  #       ^~~~~: flow std.Meta[m.Mine]

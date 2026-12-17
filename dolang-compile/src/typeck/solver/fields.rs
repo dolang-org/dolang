@@ -13,6 +13,10 @@
 //! with no value fitting it. A decorated member or a structural supertype, whose
 //! members are unknown, opens the schema the same way.
 //!
+//! A class marked `#[exhaustive]` has only its direct subclasses' instances and,
+//! unless it's abstract, those exactly its own. Its schemas combine theirs as a
+//! union's do, and its own exact instances' with them, which admit no further key.
+//!
 //! A union's read schema is the join of its members': a key all of them have is
 //! required, at the union of its values, and one only some have is optional. Its
 //! set schema is their meet: the keys all of them set, at the meet of their
@@ -249,13 +253,53 @@ impl Solver<'_> {
             }
             Receiver::Dynamic => return Ok(None),
         };
+        let source = &self.db.declaration(nominal.declaration).source;
+        let cases = self.db.subclasses(nominal.declaration);
+        let mut combined = match cases {
+            Some(_) if !source.is_abstract => Some(self.own_members(&nominal, access, false)?),
+            _ => None,
+        };
+        if let Some(cases) = cases.filter(|cases| !cases.is_empty()) {
+            let target = self.reify(term)?;
+            for &case in cases {
+                let case = self.below(case, &nominal, target);
+                // No argument is known for the case, so neither are its members
+                if case == target {
+                    return Ok(Some(self.own_members(&nominal, access, true)?));
+                }
+                let Some(next) = self.target_members(case, access)? else {
+                    return Ok(None);
+                };
+                combined = Some(match combined {
+                    Some(previous) => self.combine_members(previous, next, access)?,
+                    None => next,
+                });
+            }
+        }
+        match combined {
+            Some(_) => Ok(combined),
+            None => Ok(Some(self.own_members(
+                &nominal,
+                access,
+                !source.is_final,
+            )?)),
+        }
+    }
+
+    /// The members a class declares or inherits, and others if it's `open`
+    fn own_members(
+        &self,
+        nominal: &Nominal,
+        access: FieldAccess,
+        open: bool,
+    ) -> Result<Members, Issue> {
         let mut members = Members {
             items: Vec::new(),
-            open: !self.db.declaration(nominal.declaration).source.is_final,
+            open,
         };
         let mut seen = FxHashSet::default();
         let mut path = FxHashSet::default();
-        self.mro(nominal, false, &mut path, 0, &mut |visited| {
+        self.mro(nominal.clone(), false, &mut path, 0, &mut |visited| {
             let Visited::Nominal(nominal) = visited else {
                 members.open = true;
                 return Ok(None::<()>);
@@ -291,7 +335,7 @@ impl Solver<'_> {
             }
             Ok(None)
         })?;
-        Ok(Some(members))
+        Ok(members)
     }
 
     /// What a property's getter reads or its setter takes: the union over its

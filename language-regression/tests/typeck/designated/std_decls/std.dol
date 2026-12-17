@@ -35,6 +35,9 @@ pub class Nil
 pub class Iter[T]
   pub def next self -> T
     ...
+pub def unsealed cls
+  cls
+#[unsealed]
 pub class Sink[T]
   pub def put self value @ T
     ...

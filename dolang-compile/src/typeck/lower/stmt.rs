@@ -1904,10 +1904,11 @@ impl<'u> Scope<'_, '_, 'u> {
             self.class_defaults_value(class, decl);
         }
         let value = expr(ExprKind::Class(decl), self.locate(span));
-        // `final` and `mixable` return the class they are given, so the binding
-        // keeps the class object's type; the applications are still checked
+        // `abstract`, `exhaustive`, `final`, `mixable` and `unsealed` return the class
+        // they are given, so the binding keeps the class object's type; the applications are still
+        // checked
         let source = &self.lower.db.declaration(decl).source;
-        let marked = source.is_final || source.is_mixable;
+        let marked = !class.decorators.is_empty() && !source.decorated;
         if let Some(var) = self.export_var(decl, &class.decorators, &class.ident) {
             self.export_region(decl, var, &class.ident, &class.decorators, value, None);
             self.static_fields(var, span, statics);

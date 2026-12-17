@@ -381,6 +381,7 @@ pub @let AccessRight = $
 #
 # Domain-specific rights such as [`winreg.AccessMask`](winreg.AccessMask) are
 # subtypes. This type names generically applicable rights only.
+#[unsealed "fs.windows" "winreg" "winscm"]
 pub class AccessMask: Iterable[AccessRight] @Spread[AccessRight]
   # The object-specific low 16 bits.
   #[getter]

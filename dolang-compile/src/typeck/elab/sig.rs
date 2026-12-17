@@ -18,13 +18,13 @@ use dolang_util::sort::SortDyn;
 
 use super::{
     Ambient, BadNominee, BinderRef, DeclNode, Designated, Diag, KindOf, MisdeclaredIntrinsic,
-    MissingAnnotation, MissingIntrinsic, PLACEHOLDERS, ParamTy, Referent, RestSlot, Sig, Slot,
+    MissingAnnotation, MissingIntrinsic, PLACEHOLDERS, ParamTy, Ref, Referent, RestSlot, Sig, Slot,
     Tables, Target, UnitDiag,
     surface::{BinderKind, Class, Decorator, Member, MemberScope, Method, ParamKind, Signature},
 };
 use crate::diag::Span;
 use crate::typeck::settings::Settings;
-use crate::typeck::r#type::{DeclId, DeclKind, Intrinsic, Kind, Scope, UnitId, UnitSpan};
+use crate::typeck::r#type::{DeclId, DeclKind, Heirs, Intrinsic, Kind, Scope, UnitId, UnitSpan};
 
 /// Complete every def and method signature, record every field's type, and find
 /// the designated declarations of `std`.
@@ -377,15 +377,56 @@ fn decorator_designation(tables: &Tables<'_>, decorator: &Decorator) -> Option<D
     let Decorator::Ident(name) = decorator else {
         return None;
     };
+    named_designation(tables, *name)
+}
+
+fn named_designation(tables: &Tables<'_>, name: Ref) -> Option<Designated> {
     match tables.linked(name.link) {
         Some(Referent::Decl(decl)) => tables.designated.get(decl).copied(),
         _ => None,
     }
 }
 
-/// Whether a class's decorators are all std's `final` and `mixable`, each of
-/// which returns the class it is given after marking it, and `mark` is one of
-/// them. Without decorators, a class has no mark.
+/// The arguments of each std `unsealed` with arguments among a class's decorators
+pub(crate) fn unsealed_args<'a>(
+    tables: &Tables<'_>,
+    class: &'a Class,
+) -> impl Iterator<Item = &'a [(Span, Option<Box<str>>)]> {
+    class
+        .decorators
+        .iter()
+        .filter_map(|decorator| match decorator {
+            Decorator::Call(name, args)
+                if named_designation(tables, *name) == Some(Designated::Unsealed) =>
+            {
+                Some(&args[..])
+            }
+            _ => None,
+        })
+}
+
+/// Which modules a class's marks let inherit from it. Unlike the other marks, these
+/// count among any decorators, since the class is otherwise taken to be sealed. A mark
+/// that is diagnosed lets any module.
+pub(crate) fn heirs(tables: &Tables<'_>, class: &Class) -> Heirs {
+    let bare = (class.decorators.iter())
+        .any(|decorator| decorator_designation(tables, decorator) == Some(Designated::Unsealed));
+    let mut modules = Vec::new();
+    for (_, name) in unsealed_args(tables, class).flatten() {
+        match name {
+            Some(name) => modules.push(name.clone()),
+            None => return Heirs::All,
+        }
+    }
+    match bare {
+        true => Heirs::All,
+        false => Heirs::Modules(modules.into()),
+    }
+}
+
+/// Whether a class's decorators are all std's `abstract`, `exhaustive`, `final`, `mixable`
+/// and `unsealed`, each of which returns the class it is given after marking it, and
+/// `mark` is one of them. Without decorators, a class has no mark.
 pub(crate) fn decorated(tables: &Tables<'_>, class: &Class, mark: Designated) -> bool {
     class
         .decorators
@@ -394,20 +435,31 @@ pub(crate) fn decorated(tables: &Tables<'_>, class: &Class, mark: Designated) ->
         && marked_only(tables, class)
 }
 
-/// Whether a class's decorators are all std's `final` and `mixable`, which keep
-/// its class object
+/// Whether a class's decorators are all std's `abstract`, `exhaustive`, `final`, `mixable`
+/// and `unsealed`, which keep its class object
 fn marked_only(tables: &Tables<'_>, class: &Class) -> bool {
-    class.decorators.iter().all(|decorator| {
-        matches!(
+    class.decorators.iter().all(|decorator| match decorator {
+        Decorator::Call(name, args) => {
+            named_designation(tables, *name) == Some(Designated::Unsealed)
+                && !args.is_empty()
+                && args.iter().all(|(_, text)| text.is_some())
+        }
+        _ => matches!(
             decorator_designation(tables, decorator),
-            Some(Designated::Final | Designated::Mixable)
-        )
+            Some(
+                Designated::Abstract
+                    | Designated::Exhaustive
+                    | Designated::Final
+                    | Designated::Mixable
+                    | Designated::Unsealed
+            )
+        ),
     })
 }
 
 /// Whether a def's or class's decorators replace its value: a def's
-/// implementation's, or a class's that aren't all std's `final` and `mixable`. A
-/// protocol has no value.
+/// implementation's, or a class's that aren't all std's `abstract`,
+/// `exhaustive`, `final`, `mixable` and `unsealed`. A protocol has no value.
 pub(crate) fn replaced(tables: &Tables<'_>, decl: DeclId) -> bool {
     let owner = tables.decl(decl);
     match tables.surface(decl) {
@@ -619,8 +671,11 @@ pub(super) fn designation(tables: &Tables<'_>, decl: DeclId) -> Option<(Designat
         ("std", "Unpack") => (Designated::Unpack, DeclKind::Protocol),
         ("std", "getter") => (Designated::Getter, DeclKind::Function),
         ("std", "setter") => (Designated::Setter, DeclKind::Function),
+        ("std", "abstract") => (Designated::Abstract, DeclKind::Function),
+        ("std", "exhaustive") => (Designated::Exhaustive, DeclKind::Function),
         ("std", "final") => (Designated::Final, DeclKind::Function),
         ("std", "mixable") => (Designated::Mixable, DeclKind::Function),
+        ("std", "unsealed") => (Designated::Unsealed, DeclKind::Function),
         _ => return None,
     })
 }

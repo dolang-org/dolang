@@ -156,6 +156,82 @@ out of a union.
 A [final](../language/classes.md#final-classes) class has no subclasses, so the
 checker treats its values as outside every class it doesn't inherit from.
 
+## Sealed Classes
+
+Inheriting from a [sealed](../language/classes.md#sealed-classes) class in
+another module is an error, unless `#[unsealed]` names that module, as is
+inheriting from a final class anywhere. The checker reads the module names from
+the decorator, so each must be a string literal.
+
+```
+import shapes   # declares `pub class Shape`
+
+class Square: shapes.Shape   # error: `Square` inherits from sealed class `Shape`
+```
+
+Protocols aren't sealed: any module can claim or extend one.
+
+## Abstract Classes
+
+Instantiating an [abstract](../language/classes.md#abstract-classes) class is an
+error. Its class object can't be passed as a function either, unless it has a
+class-level `(call)`:
+
+```
+#[abstract]
+class Shape
+  pub field name @ Str = ""
+
+class Square: Shape
+
+def build make @ (() -> Shape) -> Shape
+  make()
+
+build $Square
+build $Shape   # error: a class object of `Shape` isn't a `() -> Shape`
+Shape()        # error: `Shape` is abstract
+```
+
+## Exhaustive Classes
+
+The checker treats an
+[exhaustive](../language/classes.md#exhaustive-classes) class that is also
+abstract as the union of its direct subclasses when a type test or `match` arm
+rules some of them out:
+
+```
+#[exhaustive]
+#[abstract]
+pub class Shape
+
+pub class Circle: Shape
+pub class Square: Shape
+pub class Triangle: Shape
+
+def sides shape @ Shape -> Int
+  match shape
+    Circle(_) => 0
+    Square(_) => 4
+    other
+      # other is Triangle
+      3
+```
+
+A subclass that is itself exhaustive and abstract is divided the same way. If
+the class isn't abstract, a value may be an instance of the class itself, so
+ruling out its subclasses leaves the class whole.
+
+A value whose type is a binder, as in `[T @ Shape] shape @ T`, keeps that type
+when a subclass is ruled out, so its `match` needs a fallback arm. Annotate the
+parameter `@ Shape` where the binder isn't needed.
+
+[`Fields`](std.Fields) and [`MutFields`](std.MutFields) of an exhaustive class
+combine those of its subclasses as they do for a union. They list every member
+if each subclass is final or exhaustive.
+
+An exhaustive class can't be unsealed, and each direct subclass of a public one
+must be public, since other modules must be able to name it.
+
 ## Object Initialization
 
 The checker verifies that a class's `(init)` initializes all its annotated

@@ -965,6 +965,12 @@ impl<'v> Vm<'v> {
                                     })
                                     .await
                             }
+                            builtin::CLASS_FREEZE => {
+                                unpack!(strand, args => value);
+                                class::freeze(strand, &value)?;
+                                strand.store(Slot::reborrow(&mut res), value);
+                                Ok(())
+                            }
                             // No trap check or yield before entering the guard, as on
                             // a call's return: a resource returned by the preceding
                             // statement reaches the `try` that releases it without an

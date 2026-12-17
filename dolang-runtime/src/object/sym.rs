@@ -16,7 +16,7 @@ use crate::{
     vm::{AllocExt, Vm},
 };
 
-use super::protocol::{GcObj, Inspect, Protocol, Recv, members};
+use super::protocol::{GcObj, Inspect, Protocol, Recv, TypeFlags, members};
 
 pub(crate) struct SymData {
     pub(crate) tag: Tag,
@@ -155,9 +155,7 @@ impl<'v> Protocol<'v> for Type {
     // inspection serves something besides inheritance.
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: false,
-            is_final: true,
-            is_mixable: false,
+            flags: TypeFlags::FINAL,
             members: members![..Value],
             type_members: &[],
         })

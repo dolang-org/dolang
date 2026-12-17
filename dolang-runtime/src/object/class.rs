@@ -21,8 +21,9 @@ use crate::{
         interface::Request,
         native,
         protocol::{
-            Delegated, Dispatch, Inspect, Member, MemberKind, Recv, Spread, instance_get_fallback,
-            instance_mcall_fallback, is_special_mcall, recv_mcall,
+            Delegated, Dispatch, Inspect, Member, MemberKind, Recv, Spread, TypeFlags,
+            abstract_call, instance_get_fallback, instance_mcall_fallback, is_special_mcall,
+            recv_mcall,
         },
         sym::SymObj,
     },
@@ -202,7 +203,7 @@ struct ClassTables<'v> {
     field_defaults: RefCell<Vec<FieldDefault<'v>>>,
     type_field_defaults: RefCell<Vec<FieldDefault<'v>>>,
     native_supers: RefCell<Vec<Value<'v>>>,
-    abstract_supers: RefCell<Vec<Value<'v>>>,
+    stateless_supers: RefCell<Vec<Value<'v>>>,
     entries: RefCell<HashMap<Sym<'v, 'static>, ClassEntry<'v>>>,
     type_entries: RefCell<HashMap<Sym<'v, 'static>, ClassTypeEntry<'v>>>,
     type_fields: RefCell<Vec<Value<'v>>>,
@@ -214,7 +215,7 @@ impl<'v> ClassTables<'v> {
         for values in [
             &self.supers,
             &self.native_supers,
-            &self.abstract_supers,
+            &self.stateless_supers,
             &self.type_fields,
         ] {
             for value in values.borrow().iter() {
@@ -444,23 +445,22 @@ async fn build<'v, 's>(
     }
 
     // A final type has no subclasses, which the type checker relies on. Supers are
-    // marked inherited before any field default runs, so a default can't make one
-    // final while this class is still being created; a creation that fails later
-    // leaves the mark, which only forbids `#[final]`.
+    // frozen before any field default runs, so a default can't make one final while
+    // this class is still being created; a creation that fails later leaves them
+    // frozen, which only rules out `#[final]` and the like.
     for sup in tables.supers.borrow().iter() {
-        let is_final = match sup.downcast_ref(strand.builtin_types().class_object) {
-            Some(cls) => cls.annex().is_final.get(),
-            None => sup
-                .op_inspect(strand)
-                .is_some_and(|inspect| inspect.is_final),
+        let refusal = if type_flags(strand, sup).contains(TypeFlags::FINAL) {
+            "final"
+        } else if !is_open_to(strand, sup, module_name.as_deref()) {
+            "sealed"
+        } else {
+            continue;
         };
-        if is_final {
-            let name = sup.to_string(strand)?;
-            return Err(Error::type_error(
-                strand,
-                format!("cannot inherit from final type {name}"),
-            ));
-        }
+        let name = sup.to_string(strand)?;
+        return Err(Error::type_error(
+            strand,
+            format!("cannot inherit from {refusal} type {name}"),
+        ));
     }
     // Disjoint types form a tree under `Value`, so the supers' nearest disjoint
     // ancestors must lie on one chain. Its lowest is this class's nearest disjoint
@@ -493,14 +493,12 @@ async fn build<'v, 's>(
     *tables.supers_glb.borrow_mut() = Some(glb);
 
     for sup in tables.supers.borrow().iter() {
-        if let Some(cls) = sup.downcast_ref(strand.builtin_types().class_object) {
-            cls.annex().inherited.set(true);
-        }
+        freeze(strand, sup)?;
     }
 
     // Build native_supers and entries in a single left-to-right MRO pass.
-    // native_supers: non-abstract native type objects; index == ClassInstance native slot.
-    // abstract_supers: abstract native type objects, direct and inherited; entries store
+    // native_supers: native type objects with a representation; index == ClassInstance native slot.
+    // stateless_supers: the other native type objects, direct and inherited; entries store
     // the type object directly.
     // entries: built left-to-right with first-insertion-wins (MRO order).
 
@@ -517,7 +515,7 @@ async fn build<'v, 's>(
             if let Some(cls) = sup.downcast_ref(strand.builtin_types().class_object) {
                 let cls = cls.annex();
                 let mut native_supers = tables.native_supers.borrow_mut();
-                let mut abstract_supers = tables.abstract_supers.borrow_mut();
+                let mut stateless_supers = tables.stateless_supers.borrow_mut();
                 let mut entries = tables.entries.borrow_mut();
                 let mut type_entries = tables.type_entries.borrow_mut();
                 let mut field_defaults = tables.field_defaults.borrow_mut();
@@ -529,11 +527,11 @@ async fn build<'v, 's>(
                     }
                     native_supers.push(unsafe { type_obj.dup() });
                 }
-                for type_obj in cls.abstract_supers.iter() {
-                    if abstract_supers.iter().any(|s| s.repr_eq(type_obj)) {
+                for type_obj in cls.stateless_supers.iter() {
+                    if stateless_supers.iter().any(|s| s.repr_eq(type_obj)) {
                         continue;
                     }
-                    abstract_supers.push(unsafe { type_obj.dup() });
+                    stateless_supers.push(unsafe { type_obj.dup() });
                 }
                 // Merge parent's entries (left-wins). Abstract entries copy the value directly.
                 for (sym, entry) in cls.entries.iter() {
@@ -560,8 +558,8 @@ async fn build<'v, 's>(
                                 .expect("bug: parent Delegate slot not found in our native_supers");
                             ClassEntry::Delegate(our_slot, *kind)
                         }
-                        ClassEntry::Abstract(type_obj, kind) => {
-                            ClassEntry::Abstract(unsafe { type_obj.dup() }, *kind)
+                        ClassEntry::Stateless(type_obj, kind) => {
+                            ClassEntry::Stateless(unsafe { type_obj.dup() }, *kind)
                         }
                     };
                     entries.insert(*sym, new_entry);
@@ -609,7 +607,7 @@ async fn build<'v, 's>(
                 // Direct native super. Skip if already seen (inherited via a ClassObject parent).
                 if tables.native_supers.borrow().iter().any(|s| s.repr_eq(sup))
                     || tables
-                        .abstract_supers
+                        .stateless_supers
                         .borrow()
                         .iter()
                         .any(|s| s.repr_eq(sup))
@@ -617,19 +615,19 @@ async fn build<'v, 's>(
                     continue;
                 }
                 let mut entries = tables.entries.borrow_mut();
-                if inspect.is_abstract {
-                    // Abstract super: store the type-object directly in each entry.
+                if inspect.flags.contains(TypeFlags::STATELESS) {
+                    // Stateless super: store the type-object directly in each entry.
                     tables
-                        .abstract_supers
+                        .stateless_supers
                         .borrow_mut()
                         .push(unsafe { sup.dup() });
                     for member in inspect.members {
                         entries.entry(member_sym(member)).or_insert_with(|| {
-                            ClassEntry::Abstract(unsafe { sup.dup() }, member.kind)
+                            ClassEntry::Stateless(unsafe { sup.dup() }, member.kind)
                         });
                     }
                 } else {
-                    // Concrete native super: members dispatched via instance native slot.
+                    // Native super with a representation: members dispatched via instance native slot.
                     let mut native_supers = tables.native_supers.borrow_mut();
                     let our_slot = native_supers.len();
                     native_supers.push(unsafe { sup.dup() });
@@ -699,7 +697,7 @@ async fn build<'v, 's>(
                     ClassEntry::Field(_) => MemberKind::Property,
                     ClassEntry::Method(_) => MemberKind::Method,
                     ClassEntry::Property(property) => property.kind(),
-                    ClassEntry::Delegate(_, kind) | ClassEntry::Abstract(_, kind) => *kind,
+                    ClassEntry::Delegate(_, kind) | ClassEntry::Stateless(_, kind) => *kind,
                 },
             )
         })
@@ -742,14 +740,13 @@ async fn build<'v, 's>(
         field_defaults: tables.field_defaults.take().into(),
         type_field_defaults: tables.type_field_defaults.take().into(),
         native_supers: tables.native_supers.take().into(),
-        abstract_supers: tables.abstract_supers.take().into(),
+        stateless_supers: tables.stateless_supers.take().into(),
         supers_glb: tables
             .supers_glb
             .take()
             .expect("bug: supers' glb computed before the annex"),
-        is_final: Cell::new(false),
-        is_mixable: Cell::new(false),
-        inherited: Cell::new(false),
+        flags: Cell::new(TypeFlags::empty()),
+        heirs: RefCell::new(Vec::new()),
     };
     embryo.finish_with_annex(
         strand,
@@ -963,41 +960,89 @@ impl StateTag for MemberScopeTag {
     type State<'v> = MemberScopeTypes<'v>;
 }
 
-/// Forbid inheriting from a class, as `#[final]` does
-pub(crate) fn make_final<'v, 's>(
+/// Set a flag on a class, as `#[final]` and `#[mixable]` do.
+pub(crate) fn mark<'v, 's>(
     strand: &mut Strand<'v, 's>,
     class: &Value<'v>,
+    flag: TypeFlags,
 ) -> Result<'v, 's, ()> {
+    markable(strand, class)?.insert_flags(flag);
+    Ok(())
+}
+
+/// Let the named modules inherit from a class, as `#[unsealed "a" "b"]` does.
+pub(crate) fn unseal_for<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    class: &Value<'v>,
+    modules: &[Box<str>],
+) -> Result<'v, 's, ()> {
+    let annex = markable(strand, class)?;
+    annex.heirs.borrow_mut().extend_from_slice(modules);
+    Ok(())
+}
+
+/// Settle a class's marks, checking that they agree. A class is frozen once its
+/// decorators have run, or when a class inherits from it before then, since the
+/// subclass is checked against the marks it has. Any other value is left alone, as a
+/// decorator may return one.
+pub(crate) fn freeze<'v, 's>(strand: &mut Strand<'v, 's>, value: &Value<'v>) -> Result<'v, 's, ()> {
+    let Some(class) = value.downcast_ref(strand.builtin_types().class_object) else {
+        return Ok(());
+    };
+    let annex = class.annex();
+    let flags = annex.flags.get();
+    if flags.contains(TypeFlags::FROZEN) {
+        return Ok(());
+    }
+    if flags.contains(TypeFlags::UNSEALED) || !annex.heirs.borrow().is_empty() {
+        let conflict = if flags.contains(TypeFlags::FINAL) {
+            Some("a class can't be both final and unsealed")
+        } else if flags.contains(TypeFlags::EXHAUSTIVE) {
+            Some("a class can't be both exhaustive and unsealed")
+        } else {
+            None
+        };
+        if let Some(conflict) = conflict {
+            return Err(Error::state_error(strand, conflict));
+        }
+    }
+    annex.insert_flags(TypeFlags::FROZEN);
+    Ok(())
+}
+
+/// A class that still takes marks: one written in Do that isn't frozen.
+fn markable<'v, 'a, 's>(
+    strand: &mut Strand<'v, 's>,
+    class: &'a Value<'v>,
+) -> Result<'v, 's, &'a ClassObjectAnnex<'v>> {
     let Some(class) = class.downcast_ref(strand.builtin_types().class_object) else {
         return Err(Error::type_error(strand, "expected a class"));
     };
     let annex = class.annex();
-    if annex.inherited.get() {
-        return Err(Error::state_error(
-            strand,
-            "a class already inherits from this one",
-        ));
+    if annex.flags.get().contains(TypeFlags::FROZEN) {
+        return Err(Error::state_error(strand, "class is already defined"));
     }
-    annex.is_final.set(true);
-    Ok(())
+    Ok(annex)
 }
 
-/// Let a class be combined with unrelated classes, as `#[mixable]` does.
-pub(crate) fn make_mixable<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    class: &Value<'v>,
-) -> Result<'v, 's, ()> {
-    let Some(class) = class.downcast_ref(strand.builtin_types().class_object) else {
-        return Err(Error::type_error(strand, "expected a class"));
-    };
-    if class.annex().inherited.get() {
-        return Err(Error::state_error(
-            strand,
-            "a class already inherits from this one",
-        ));
+/// Whether a class in `module` may inherit from a runtime supertype that isn't final. Code
+/// without a module name, such as scripts and REPL turns, counts as one module.
+fn is_open_to<'v>(strand: &Strand<'v, '_>, ty: &Value<'v>, module: Option<&str>) -> bool {
+    if type_flags(strand, ty).contains(TypeFlags::UNSEALED) {
+        return true;
     }
-    class.annex().is_mixable.set(true);
-    Ok(())
+    let Some(class) = ty.downcast_ref(strand.builtin_types().class_object) else {
+        return false;
+    };
+    let annex = class.annex();
+    annex.module_name.as_deref() == module
+        || module.is_some_and(|module| annex.heirs.borrow().iter().any(|heir| **heir == *module))
+}
+
+/// The flags of a runtime supertype.
+fn type_flags<'v>(strand: &Strand<'v, '_>, ty: &Value<'v>) -> TypeFlags {
+    ty.op_inspect(strand)
+        .map_or(TypeFlags::empty(), |inspect| inspect.flags)
 }
 
 /// The nearest disjoint ancestor of a runtime supertype: the type itself unless it's
@@ -1005,7 +1050,7 @@ pub(crate) fn make_mixable<'v, 's>(
 fn disjoint_ancestor<'v, 'a>(strand: &Strand<'v, '_>, ty: &'a Value<'v>) -> &'a Value<'v> {
     if let Some(cls) = ty.downcast_ref(strand.builtin_types().class_object) {
         let annex = cls.annex();
-        return if annex.is_mixable.get() {
+        return if annex.flags.get().contains(TypeFlags::MIXABLE) {
             &annex.supers_glb
         } else {
             ty
@@ -1014,10 +1059,7 @@ fn disjoint_ancestor<'v, 'a>(strand: &Strand<'v, '_>, ty: &'a Value<'v>) -> &'a 
     if let Some(ancestor) = super::error::disjoint_ancestor(strand, ty) {
         return ancestor;
     }
-    if ty
-        .op_inspect(strand)
-        .is_some_and(|inspect| inspect.is_mixable)
-    {
+    if type_flags(strand, ty).contains(TypeFlags::MIXABLE) {
         &strand.singletons().value
     } else {
         ty
@@ -1107,7 +1149,7 @@ impl<'v> FieldDefault<'v> {
 impl<'v> ClassEntry<'v> {
     fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         match self {
-            Self::Method(v) | Self::Abstract(v, _) => v.accept(visit),
+            Self::Method(v) | Self::Stateless(v, _) => v.accept(visit),
             Self::Property(property) => property.accept(visit),
             Self::Field(_) | Self::Delegate(..) => ControlFlow::Continue(()),
         }
@@ -1124,9 +1166,9 @@ pub(crate) enum ClassEntry<'v> {
     Property(Property<'v>),
     /// Native delegation: index into instance `natives`.
     Delegate(usize, MemberKind),
-    /// Abstract delegation: the type-object singleton to dispatch to.
+    /// Delegation to a stateless native type: the type-object singleton to dispatch to.
     /// Dispatched on the type object with the instance as delegator.
-    Abstract(Value<'v>, MemberKind),
+    Stateless(Value<'v>, MemberKind),
 }
 
 /// A member of a Do class's type-object namespace.
@@ -1198,7 +1240,7 @@ impl<'v> ClassTypeEntry<'v> {
 }
 
 /// The immutable half of a class object: everything fixed at class creation,
-/// and the two flags that rule out each other later.
+/// and the flags that decorators and subclasses set later.
 ///
 /// Living in the annex keeps member lookup and dispatch free of the runtime
 /// borrow check; only class-level field storage needs one.
@@ -1222,21 +1264,26 @@ pub(crate) struct ClassObjectAnnex<'v> {
     // Defaults for class-level field slots (indexed by ClassTypeEntry::Field(n)).
     // Retained so a subclass can re-run them into its own storage.
     pub(crate) type_field_defaults: alias::Box<[FieldDefault<'v>]>,
-    // Non-abstract native supers, in transitive collection order (left-to-right).
+    // Native supers with a representation, in transitive collection order (left-to-right).
     // Index in this slice == slot index in ClassInstance::native_slots.
     pub(crate) native_supers: alias::Box<[Value<'v>]>,
-    // Abstract native supers, direct and inherited, in the same order. They answer
+    // The other native supers, direct and inherited, in the same order. They answer
     // interface queries after the native slots.
-    pub(crate) abstract_supers: alias::Box<[Value<'v>]>,
+    pub(crate) stateless_supers: alias::Box<[Value<'v>]>,
     // The glb of the supers' nearest disjoint ancestors, `Value` when there are none;
     // this class's nearest disjoint ancestor while it's mixable.
     pub(crate) supers_glb: Value<'v>,
-    // Set by `#[final]`; no class may then inherit from this one.
-    pub(crate) is_final: Cell<bool>,
-    // Set by `#[mixable]`, before any class inherits from this one.
-    pub(crate) is_mixable: Cell<bool>,
-    // Set once a class inherits from this one; `#[final]` then fails.
-    pub(crate) inherited: Cell<bool>,
+    // Set by decorators such as `#[final]` until the class is frozen.
+    flags: Cell<TypeFlags>,
+    // The other modules that may inherit from this class, set as `flags` are. Empty
+    // unless `#[unsealed]` names some.
+    heirs: RefCell<Vec<Box<str>>>,
+}
+
+impl ClassObjectAnnex<'_> {
+    fn insert_flags(&self, flags: TypeFlags) {
+        self.flags.set(self.flags.get() | flags);
+    }
 }
 
 /// The mutable half of a class object: storage for class-level fields.
@@ -1314,7 +1361,11 @@ impl<'v> Annex for ClassObjectAnnex<'v> {
         {
             v.accept(visit)?;
         }
-        for v in self.native_supers.iter().chain(self.abstract_supers.iter()) {
+        for v in self
+            .native_supers
+            .iter()
+            .chain(self.stateless_supers.iter())
+        {
             v.accept(visit)?;
         }
         ControlFlow::Continue(())
@@ -1387,9 +1438,7 @@ impl<'v> Protocol<'v> for ClassObject<'v> {
     fn op_inspect<'a>(this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         let annex = this.annex();
         Some(Inspect {
-            is_abstract: false,
-            is_final: annex.is_final.get(),
-            is_mixable: annex.is_mixable.get(),
+            flags: annex.flags.get(),
             members: &annex.members,
             type_members: &annex.type_members,
         })
@@ -1523,11 +1572,11 @@ impl<'v> Protocol<'v> for ClassObject<'v> {
                         ..
                     })) => strand
                         .sync(async |strand| isolated!(strand, call!(strand, getter, obj, out))),
-                    Some(ClassEntry::Method(_) | ClassEntry::Abstract(_, MemberKind::Method)) => {
+                    Some(ClassEntry::Method(_) | ClassEntry::Stateless(_, MemberKind::Method)) => {
                         BoundMethod::create(strand, obj, field, out);
                         Ok(())
                     }
-                    Some(ClassEntry::Abstract(type_obj, _)) => {
+                    Some(ClassEntry::Stateless(type_obj, _)) => {
                         Delegated::new(type_obj, &obj).op_get(strand, field, out)
                     }
                     Some(ClassEntry::Property { .. }) => Err(Error::field(strand, field)),
@@ -1597,7 +1646,7 @@ impl<'v> Protocol<'v> for ClassObject<'v> {
                     }),
                     Some(
                         ClassEntry::Method(_)
-                        | ClassEntry::Abstract(_, _)
+                        | ClassEntry::Stateless(_, _)
                         | ClassEntry::Property { .. },
                     ) => Err(Error::field(strand, field)),
                     Some(ClassEntry::Delegate(slot, _)) => {
@@ -1639,7 +1688,7 @@ impl<'v> Protocol<'v> for ClassObject<'v> {
                     return v.op_call(strand, args, out).await;
                 }
                 let inherited = match me.entry(method) {
-                    Some(ClassEntry::Abstract(type_obj, MemberKind::Method)) => {
+                    Some(ClassEntry::Stateless(type_obj, MemberKind::Method)) => {
                         Some((type_obj, false))
                     }
                     Some(ClassEntry::Delegate(slot, MemberKind::Method)) => {
@@ -1766,6 +1815,7 @@ impl<'v> Protocol<'v> for ClassObject<'v> {
 }
 
 /// Default instantiation: allocate the instance, seed its fields, and run `(init)`.
+/// An abstract class refuses it.
 ///
 /// Reachable explicitly as `impl(Type).(call) Class ...` even when the class overrides
 /// `(call)` at the class level.
@@ -1776,6 +1826,11 @@ pub(crate) async fn instantiate<'v, 'a, 's>(
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
     let me = this.annex();
+    if me.flags.get().contains(TypeFlags::ABSTRACT) {
+        let mut name = String::new();
+        ClassObject::op_display(this, strand, &mut name)?;
+        return Err(abstract_call(strand, &name));
+    }
     let native_slot_count = me.native_supers.len();
     let field_count = me.field_defaults.len();
 
@@ -1825,7 +1880,7 @@ pub(crate) async fn instantiate<'v, 'a, 's>(
                     .op_tcall(strand, init, args, tmp)
                     .await?;
             }
-            Some(ClassEntry::Abstract(type_obj, MemberKind::Method)) => {
+            Some(ClassEntry::Stateless(type_obj, MemberKind::Method)) => {
                 args.prepend_self(strand, &inst);
                 type_obj.op_tcall(strand, init, args, tmp).await?;
             }
@@ -2282,7 +2337,7 @@ fn class_sync_binary_op_entry<'v, 'a, 's>(
                 )
             })
         }
-        ClassEntry::Abstract(type_obj, _) => with_slots!(strand, |mut delegator| {
+        ClassEntry::Stateless(type_obj, _) => with_slots!(strand, |mut delegator| {
             strand.store(Slot::reborrow(&mut delegator), &this);
             class_dispatch_binary_op(
                 Delegated::new(type_obj, &delegator),
@@ -2512,7 +2567,7 @@ impl<'v> Protocol<'v> for ClassInstance<'v> {
                 Delegated::new(native, &delegator)
                     .op_provide(&mut Request::new(strand, &mut *answer))?;
             }
-            for sup in this.annex().prefix.class.annex().abstract_supers.iter() {
+            for sup in this.annex().prefix.class.annex().stateless_supers.iter() {
                 if answer.is_done() {
                     break;
                 }
@@ -2664,11 +2719,11 @@ impl<'v> Protocol<'v> for ClassInstance<'v> {
                 getter: Some(getter),
                 ..
             })) => strand.sync(async |strand| isolated!(strand, call!(strand, getter, &this, out))),
-            Some(ClassEntry::Method(_) | ClassEntry::Abstract(_, MemberKind::Method)) => {
+            Some(ClassEntry::Method(_) | ClassEntry::Stateless(_, MemberKind::Method)) => {
                 BoundMethod::create(strand, &this, field, out);
                 Ok(())
             }
-            Some(ClassEntry::Abstract(type_obj, _)) => {
+            Some(ClassEntry::Stateless(type_obj, _)) => {
                 with_slots!(strand, |mut delegator| {
                     strand.store(Slot::reborrow(&mut delegator), &this);
                     Delegated::new(type_obj, &delegator).op_get(strand, field, out)
@@ -2795,12 +2850,12 @@ impl<'v> Protocol<'v> for ClassInstance<'v> {
                 });
             }
             // An abstract supertype's method is its implementation, run on this
-            Some(ClassEntry::Abstract(type_obj, MemberKind::Method)) => {
+            Some(ClassEntry::Stateless(type_obj, MemberKind::Method)) => {
                 let mut args = args;
                 args.prepend_self(strand, &this);
                 return type_obj.op_tcall(strand, method, args, out).await;
             }
-            Some(ClassEntry::Abstract(type_obj, _)) => {
+            Some(ClassEntry::Stateless(type_obj, _)) => {
                 return with_slots!(strand, |mut delegator| {
                     strand.store(Slot::reborrow(&mut delegator), &this);
                     Delegated::new(type_obj, &delegator)
@@ -2912,7 +2967,7 @@ impl<'v> Protocol<'v> for ClassInstance<'v> {
                         .await
                 })
             }
-            Some(ClassEntry::Abstract(type_obj, MemberKind::Method)) => {
+            Some(ClassEntry::Stateless(type_obj, MemberKind::Method)) => {
                 with_slots!(strand, |mut delegator| {
                     strand.store(Slot::reborrow(&mut delegator), &this);
                     Delegated::new(type_obj, &delegator)
@@ -2943,7 +2998,7 @@ impl<'v> Protocol<'v> for ClassInstance<'v> {
                         .await
                 })
             }
-            Some(ClassEntry::Abstract(type_obj, MemberKind::Method)) => {
+            Some(ClassEntry::Stateless(type_obj, MemberKind::Method)) => {
                 with_slots!(strand, |mut delegator| {
                     strand.store(Slot::reborrow(&mut delegator), &this);
                     Delegated::new(type_obj, &delegator)
@@ -2979,7 +3034,7 @@ impl<'v> Protocol<'v> for ClassInstance<'v> {
                         .await
                 })
             }
-            Some(ClassEntry::Abstract(type_obj, MemberKind::Method)) => {
+            Some(ClassEntry::Stateless(type_obj, MemberKind::Method)) => {
                 with_slots!(strand, |mut delegator| {
                     strand.store(Slot::reborrow(&mut delegator), &this);
                     Delegated::new(type_obj, &delegator)
@@ -3039,7 +3094,7 @@ impl<'v> Protocol<'v> for ClassInstance<'v> {
                         .await
                 })
             }
-            Some(ClassEntry::Abstract(type_obj, MemberKind::Method)) => {
+            Some(ClassEntry::Stateless(type_obj, MemberKind::Method)) => {
                 with_slots!(strand, |mut delegator| {
                     strand.store(Slot::reborrow(&mut delegator), &this);
                     Delegated::new(type_obj, &delegator)

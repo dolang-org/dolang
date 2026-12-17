@@ -24,7 +24,7 @@ use crate::{
 
 use super::{
     BoundMethod, iter,
-    protocol::{Inspect, Protocol, Recv, concrete_tcall},
+    protocol::{Inspect, Protocol, Recv, TypeFlags, concrete_tcall},
     range,
 };
 
@@ -987,9 +987,7 @@ impl<'v> Protocol<'v> for Type {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: false,
-            is_final: false,
-            is_mixable: false,
+            flags: TypeFlags::UNSEALED,
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
                 Method(sym::STR_METHOD),

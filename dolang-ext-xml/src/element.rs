@@ -516,6 +516,7 @@ fn constructor_attrs<'v, 's>(
 impl<'v> Object<'v> for Element {
     const MODULE: &'static str = "xml";
     const NAME: &'static str = "Element";
+    const UNSEALED: bool = true;
     const SLOTS: usize = 1;
     type Annex = ElementAnnex;
     type Type = ();

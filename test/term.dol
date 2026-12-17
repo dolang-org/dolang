@@ -159,6 +159,11 @@ def console_geometry()
   assert (g.cols == nil || type g.cols == Int)
 
 #[test]
+def console_is_abstract()
+  let console = (term.Console !@ std.Unknown)
+  assert_throws $TypeError str: "type error: term.Console is abstract" do console()
+
+#[test]
 def text_string_coercion()
   let text = term.text("red", fg: :RED:, bold: true)
   assert_eq (type text) $term.Text

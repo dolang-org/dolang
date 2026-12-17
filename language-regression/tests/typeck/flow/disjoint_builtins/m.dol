@@ -3,7 +3,7 @@
 # kinds below `RuntimeError` are mixable.
 
 import std:
-  - IterStop
+  Error: AnyError
   - RuntimeError
   - ValueError
   - FmtValue
@@ -103,19 +103,21 @@ pub class Both: Int Str
 
 pub class Quantity: Float
 
-# A module's error may also be one of the error kinds, but not a stop signal
+# A module's error may also be one of the error kinds, unless it's unrelated to
+# `RuntimeError`
 pub class Error: RuntimeError
 pub class Invalid: Error ValueError
   def (init) self msg @ Str
     impl(Error).(init) $self $msg
     impl(ValueError).(init) $self $msg
 
-pub class Stopped: IterStop ValueError
-  # error: `Stopped` inherits from unrelated disjoint classes `IterStop` and `RuntimeError`
+pub class Stop: AnyError
+
+pub class Stopped: Stop ValueError
+  # error: `Stopped` inherits from unrelated disjoint classes `Stop` and `RuntimeError`
   #   --> m.dol:LL:LL
   #    |
-  # LL | pub class Stopped: IterStop ValueError
+  # LL | pub class Stopped: Stop ValueError
   #    |           ^^^^^^^
   def (init) self msg @ Str
-    impl(IterStop).(init) $self
     impl(ValueError).(init) $self $msg

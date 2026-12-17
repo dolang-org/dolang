@@ -1,0 +1,64 @@
+# A class takes marks such as `#[final]` only until its decorators have run.
+
+import class_unsealed_bases:
+  - Open
+  - Sealed
+
+let defined = "state error: class is already defined"
+let marks = [abstract, final, mixable, unsealed, unsealed("a")]
+
+# Each mark returns the class while its decorators run
+def marked cls
+  assert_eq $abstract(cls) $cls
+  assert_eq $mixable(cls) $cls
+  assert_eq $unsealed(cls) $cls
+  assert_eq $unsealed("a", "b")(cls) $cls
+  cls
+
+#[marked]
+class Marked
+assert_throws $std.TypeError do Marked()
+
+# A finished class takes none, whether decorated or not, and whichever module
+# declared it
+class Plain
+for cls = [Plain, Marked, Open, Sealed]
+  for mark = marks
+    assert_throws $std.StateError str: $defined do mark $cls
+assert (type Plain() Plain)
+
+# What the decorators return is frozen, so a replacement is too. It may inherit
+# from the class it replaces, which then takes no more marks either.
+import class_freeze_held:
+  - held
+def replace cls
+  held.push $cls
+  import class_freeze_replacement:
+    - Replacement
+  assert_throws $std.StateError str: $defined do final $cls
+  Replacement
+
+#[replace]
+#[unsealed]
+class Replaced
+  pub def original _self
+    true
+
+assert Replaced().original()
+assert Replaced().replaced()
+assert_eq (Replaced == held[0]) false
+assert_throws $std.StateError str: $defined do final $Replaced
+
+# A replacement's own declaration finishes it, so marks above the decorator that
+# returns it come too late
+assert_throws $std.StateError str: $defined do
+  import class_freeze_late: _
+
+# A decorator may return something other than a class
+#[(do |cls| [cls])]
+class Listed
+assert_eq $Listed.len 1
+assert (type Listed[0]() Listed[0])
+#[(do |_| Int)]
+class Native
+assert_eq $Native $Int

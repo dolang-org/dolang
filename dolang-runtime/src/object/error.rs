@@ -23,7 +23,8 @@ use crate::{
 };
 
 use super::protocol::{
-    Inspect, Protocol, Recv, abstract_call, abstract_tcall, concrete_tcall, instance_get_fallback,
+    Inspect, Protocol, Recv, TypeFlags, abstract_call, abstract_tcall, concrete_tcall,
+    instance_get_fallback,
 };
 
 #[derive(Debug)]
@@ -210,9 +211,7 @@ impl<'v> Protocol<'v> for Type {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: true,
-            is_final: false,
-            is_mixable: false,
+            flags: TypeFlags::ABSTRACT | TypeFlags::STATELESS | TypeFlags::UNSEALED,
             members: &[],
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -315,9 +314,7 @@ impl<'v> Protocol<'v> for VariantTypeObj {
 
     fn op_inspect<'a>(this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: false,
-            is_final: false,
-            is_mixable: this.get().0.is_mixable(),
+            flags: variant_flags(this.get().0),
             members: members![..Value, Method(sym::INIT_METHOD), Method(sym::FMT_METHOD),],
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -335,10 +332,9 @@ impl<'v> Protocol<'v> for VariantTypeObj {
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
         let kind = this.get().0;
-        // Only a subclass, chaining through `(init)`, constructs the base of
-        // the concurrency errors.
-        if kind == ErrorKind::Concurrency {
-            return Err(Error::type_error(strand, "not instantiable"));
+        if kind.is_abstract() {
+            let name = format!("std.{}", type_name(kind));
+            return Err(abstract_call(strand, &name));
         }
         let mut error = construct(kind, strand, args)?;
         error.get_value(strand, out);
@@ -355,9 +351,6 @@ impl<'v> Protocol<'v> for VariantTypeObj {
         let kind = this.get().0;
         match method.tag() {
             sym::INIT_METHOD => {
-                if !is_constructible(kind) {
-                    return Err(Error::type_error(strand, "cannot be subclassed"));
-                }
                 unpack!(strand, args => self_val, ...rest);
                 let mut error = construct(kind, strand, rest)?;
                 error.get_value(strand, Slot::reborrow(&mut out));
@@ -514,17 +507,13 @@ fn construct<'v, 's>(
     })
 }
 
-/// Whether a variant type has a constructor, and so can be subclassed.
-///
-/// `Abort` is sealed: only the host aborts, and constructing or subclassing it
-/// would let a script mint values that [`Error::catchable`] reports as
-/// uncatchable. The abstract shape kinds have no
-/// content of their own; a subclass derives from one of their concrete subtypes.
-fn is_constructible(kind: ErrorKind) -> bool {
-    !matches!(
-        kind,
-        ErrorKind::Abort | ErrorKind::Shape | ErrorKind::MissingItem | ErrorKind::UnexpectedItem
-    )
+fn variant_flags(kind: ErrorKind) -> TypeFlags {
+    let mut flags = TypeFlags::empty();
+    flags.set(TypeFlags::ABSTRACT, kind.is_abstract());
+    flags.set(TypeFlags::MIXABLE, kind.is_mixable());
+    flags.set(TypeFlags::FINAL, kind.is_final());
+    flags.set(TypeFlags::UNSEALED, kind.is_unsealed());
+    flags
 }
 
 /// The nearest disjoint ancestor of `ty` if it's an error kind's type object.

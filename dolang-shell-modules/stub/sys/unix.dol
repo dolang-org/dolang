@@ -14,6 +14,8 @@ pub @let Os = $
   | :FREEBSD:
 
 # [`sys.ErrorCode`](sys.ErrorCode) originating from a Unix system.
+#[abstract]
+#[unsealed "sys.linux" "sys.macos" "sys.freebsd"]
 pub class Errno: sys.ErrorCode
   # The originating operating system.
   #[getter]

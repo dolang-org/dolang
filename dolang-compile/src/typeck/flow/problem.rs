@@ -168,6 +168,11 @@ pub(crate) enum Problem {
         name: String,
         misuse: MemberUse,
     },
+    /// An abstract class instantiated
+    Abstract {
+        span: Span,
+        class: String,
+    },
     /// `impl(Type).(call)` passed a class with its own `(call)`, outside the class
     BypassedFactory {
         span: Span,
@@ -308,6 +313,7 @@ impl Report for Problem {
             | Problem::Default { span, .. }
             | Problem::MissingMember { span, .. }
             | Problem::MemberUse { span, .. }
+            | Problem::Abstract { span, .. }
             | Problem::BypassedFactory { span, .. }
             | Problem::MissingExport { span, .. }
             | Problem::Unassigned { span, .. }
@@ -600,6 +606,7 @@ impl Report for Problem {
                 MemberUse::Method => write!(w, "`{name}` is a method, which can't be assigned"),
                 MemberUse::Module => write!(w, "`{name}` is a module, which can't be assigned"),
             },
+            Problem::Abstract { class, .. } => write!(w, "`{class}` is abstract"),
             Problem::BypassedFactory { class, .. } => write!(
                 w,
                 "`impl(Type).(call)` bypasses `{class}`'s `(call)`, which only `{class}` itself may do"

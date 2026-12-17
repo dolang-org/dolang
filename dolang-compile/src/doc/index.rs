@@ -1007,9 +1007,10 @@ impl Index<'_> {
                 Expr::Ident(ident) => ident.res.and_then(|res| res.node),
                 _ => None,
             };
+            let callee = (decorator.call()).and_then(|(ident, _)| ident.res?.node);
             self.table.push(Node::new(
                 Some(parent),
-                Kind::Decorator { target },
+                Kind::Decorator { target, callee },
                 Some(decorator.open_span | decorator.close_span),
                 None,
             ));

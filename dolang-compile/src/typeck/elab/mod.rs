@@ -7,6 +7,7 @@
 mod alias;
 mod capture;
 mod collect;
+mod exhaustive;
 mod families;
 mod ids;
 mod install;
@@ -55,6 +56,7 @@ pub(crate) use super::report::{Diag, UnitDiag};
 pub(crate) use alias::aliases;
 pub(crate) use capture::captures;
 pub(crate) use collect::{Export, Link, Module, Value, collect, find_export, link};
+pub(crate) use exhaustive::exhaustive;
 pub(crate) use families::families;
 pub(crate) use install::install;
 pub(crate) use judge::Scoped;
@@ -993,10 +995,16 @@ pub(crate) enum Designated {
     Getter,
     /// `std.setter`, which makes a method a computed field's setter
     Setter,
+    /// `std.abstract`, which forbids instantiating a class
+    Abstract,
+    /// `std.exhaustive`, which makes a class's direct subclasses its cases
+    Exhaustive,
     /// `std.final`, which forbids subclassing a class
     Final,
     /// `std.mixable`, which lets a class be combined with unrelated classes
     Mixable,
+    /// `std.unsealed`, which lets other modules inherit from a class
+    Unsealed,
     /// `std.Fmt`, the value of a `t"..."` sequence
     Fmt,
     /// `std.FmtValue`, an interpolation binding a value to a specification
@@ -2441,6 +2449,137 @@ impl Report for IncoherentClasses {
             "`{}` inherits from unrelated disjoint classes `{}` and `{}`",
             self.class, self.first, self.second
         )
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// A class inheriting from one that its module may not inherit from
+struct RefusedInheritance {
+    span: Span,
+    class: String,
+    supertype: String,
+    /// The modules that may inherit from a sealed class; absent for a final one
+    heirs: Option<Vec<String>>,
+}
+
+impl Report for RefusedInheritance {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        let refusal = match self.heirs {
+            Some(_) => "sealed",
+            None => "final",
+        };
+        write!(
+            w,
+            "`{}` inherits from {refusal} class `{}`",
+            self.class, self.supertype
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+
+    fn notes(&self) -> Vec<(NoteKind, String)> {
+        let Some((last, rest)) = self.heirs.as_deref().and_then(<[_]>::split_last) else {
+            return Vec::new();
+        };
+        let mut note = "only ".to_owned();
+        for (index, module) in rest.iter().enumerate() {
+            let separator = if index == 0 { "" } else { ", " };
+            note.push_str(&format!("{separator}`{module}`"));
+        }
+        if !rest.is_empty() {
+            note.push_str(" and ");
+        }
+        note.push_str(&format!("`{last}` may inherit from it"));
+        vec![(NoteKind::Info, note)]
+    }
+}
+
+/// A class marked both `#[final]` and `#[unsealed]`
+struct FinalUnsealed {
+    span: Span,
+    class: String,
+}
+
+impl Report for FinalUnsealed {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "`{}` is both final and unsealed", self.class)
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// A class marked both `#[exhaustive]` and `#[unsealed]`
+struct ExhaustiveUnsealed {
+    span: Span,
+    class: String,
+}
+
+impl Report for ExhaustiveUnsealed {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "`{}` is both exhaustive and unsealed", self.class)
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// A subclass of a public exhaustive class that other modules can't name
+struct PrivateCase {
+    span: Span,
+    class: String,
+    case: String,
+}
+
+impl Report for PrivateCase {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "`{}` inherits from public exhaustive class `{}` but isn't public",
+            self.case, self.class
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// An argument of `#[unsealed]` the checker can't read a module name from
+struct UnreadableHeir {
+    span: Span,
+}
+
+impl Report for UnreadableHeir {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "`unsealed` takes module names as string literals")
     }
 
     fn span(&self) -> Span {

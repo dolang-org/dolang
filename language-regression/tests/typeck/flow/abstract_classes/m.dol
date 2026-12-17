@@ -1,0 +1,110 @@
+# An abstract class can't be instantiated, by calling it or otherwise, though its
+# subclasses can.
+
+import shapes
+import std:
+  - @Meta
+
+#[abstract]
+pub class Base
+  #[static]
+  field count = 0
+
+  pub field size @ Int = 0
+
+  def (init) self size @ Int
+    # An abstract class's binding is the class, so it reaches its private members
+    Base.#count = (Base.#count + 1)
+    self.size = size
+
+pub class Sub: Base
+  def (init) self
+    impl(Base).(init) $self 1
+
+#[abstract]
+pub class Box[T]
+  pub field item @ T
+
+  def (init) self item @ T
+    self.item = item
+
+pub class IntBox: Box[Int]
+
+pub def calls()
+  # The arguments aren't checked, but the result is still an instance
+  let base = Base "x"
+  # error: `m.Base` is abstract
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let base = Base "x"
+  #    |              ^^^^^^^^
+  let _ = base
+  #       ^~~~: flow m.Base
+  let _ = Sub()
+  let _ = Box 1
+  # error: `m.Box` is abstract
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = Box 1
+  #    |           ^^^^^
+  let _ = IntBox 1
+  let _ = (impl(Type).(call) Base 1)
+# error: `m.Base` is abstract
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _ = (impl(Type).(call) Base 1)
+#    |                              ^^^^
+
+# So is one another module declares
+pub def imported()
+  shapes.Shape()
+# error: `shapes.Shape` is abstract
+#   --> m.dol:LL:LL
+#    |
+# LL |   shapes.Shape()
+#    |   ^^^^^^^^^^^^^^
+
+# A class object that can't be called doesn't fit a function type
+def build make @ (() -> Value)
+  make()
+
+pub def functions()
+  build $Sub
+  build $shapes.Shape
+# error: expected `() -> Value`, found `std.Meta[shapes.Shape]`
+#   --> m.dol:LL:LL
+#    |
+# LL |   build $shapes.Shape
+#    |          ^^^^^^^^^^^^
+
+# A `Type` of it holds a subclass's object, and the class itself is a value
+pub def values() -> Meta[Base]
+  Base
+
+# A class-level `(call)` is still called, but can't instantiate the class
+#[abstract]
+pub class Factory
+  #[class]
+  pub def (call) _cls -> Product
+    Product.make()
+
+  #[static]
+  pub def bypass()
+    impl(Type).(call) $Factory
+# error: `m.Factory` is abstract
+#   --> m.dol:LL:LL
+#    |
+# LL |     impl(Type).(call) $Factory
+#    |                        ^^^^^^^
+
+pub class Product: Factory
+  #[static]
+  pub def make() -> Product
+    impl(Type).(call) $Product
+
+pub def factories()
+  let product = Factory()
+  let _ = product
+  #       ^~~~~~~: flow m.Product
+  let make @ (() -> Product) = Factory
+  make()

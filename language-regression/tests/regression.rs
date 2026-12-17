@@ -103,6 +103,7 @@ mod detail {
 
     impl<'v> Object<'v> for Foo {
         const NAME: &'v str = "Foo";
+        const UNSEALED: bool = true;
         const MODULE: &'v str = "regression2";
 
         type Annex = ();
@@ -215,6 +216,7 @@ mod detail {
 
     impl<'v> Object<'v> for Counter {
         const NAME: &'v str = "Counter";
+        const UNSEALED: bool = true;
         const MODULE: &'v str = "regression2";
 
         type Annex = ();
@@ -700,6 +702,7 @@ mod detail {
         const ZERO: Self = TestFlags(0);
         const MODULE: &'static str = "regression2";
         const NAME: &'static str = "TestFlags";
+        const UNSEALED: bool = true;
         const BITS: &'static [(&'static str, Self)] = &[
             ("NONE", TestFlags(0)),
             ("READ_WRITE", TestFlags(3)),

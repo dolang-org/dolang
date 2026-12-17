@@ -1,0 +1,87 @@
+# An abstract class can't be instantiated, though its subclasses can.
+# `#[abstract]` returns the class it is given, so the binding still grants private
+# access.
+
+#[abstract]
+class Shape
+  #[static]
+  field count = 0
+
+  pub field name
+
+  def (init) self name
+    Shape.#count = (Shape.#count + 1)
+    self.name = name
+
+  #[static]
+  pub def made()
+    Shape.#count
+
+let message = "type error: __main__.Shape is abstract"
+assert_throws $std.TypeError str: $message do Shape circle
+assert_throws $std.TypeError str: $message do impl(Type).(call) $Shape circle
+assert_eq $Shape.made() 0
+
+# A subclass isn't abstract, and chains to the abstract class's `(init)`
+class Square: Shape
+  def (init) self
+    impl(Shape).(init) $self square
+
+let square = Square()
+assert_eq $square.name "square"
+assert (type square Shape)
+assert_eq $Shape.made() 1
+
+# A subclass may be abstract too
+#[abstract]
+class Round: Shape
+class Circle: Round
+assert_throws $std.TypeError do Round round
+assert_eq $Circle("circle").name "circle"
+
+# A class-level `(call)` still runs, so it can choose a subclass, but can't
+# instantiate the class itself
+#[abstract]
+class Animal
+  #[class]
+  pub def (call) cls kind
+    if (kind == "dog")
+      impl(Type).(call) $Dog
+    else
+      impl(Type).(call) $cls
+
+class Dog: Animal
+
+assert_eq (type (Animal dog)) $Dog
+# error: unbound identifier
+#   --> class_abstract.dol:LL:LL
+#    |
+# LL | assert_eq (type (Animal dog)) $Dog
+#    |                         ^^^
+assert_throws $std.TypeError do Animal cat
+
+# Marks combine
+#[abstract]
+#[mixable]
+class Named
+class Both: Square Named
+assert_throws $std.TypeError do Named()
+assert (type Both() Named)
+#[abstract]
+#[final]
+class Statics
+  #[static]
+  pub def answer()
+    42
+assert_eq $Statics.answer() 42
+assert_throws $std.TypeError do Statics()
+
+# Marking a class twice is harmless
+#[abstract]
+#[abstract]
+class Twice
+assert_throws $std.TypeError do Twice()
+
+# Only a class written in Do can be made abstract
+assert_throws $std.TypeError do abstract $Int
+assert_throws $std.TypeError do abstract 1

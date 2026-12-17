@@ -26,6 +26,21 @@ def bindings_and_retained_functions()
     echo $f()
   assert_eq $text "20\n10\n"
 
+# Turns count as one module, so a later one inherits from an earlier one's sealed
+# class, but not from a module's
+#[test]
+def later_turns_inherit_from_sealed_classes()
+  let text = repl r|
+    class Base
+
+    class Sub: Base
+
+    echo $type(Sub(), Base)
+    class _Sub: std.Set
+
+  assert (text.contains "true\n")
+  assert (text.contains "cannot inherit from sealed type std.Set")
+
 #[test]
 def echoes_only_non_nil_results()
   assert_eq (repl "(40 + 2)\nnil\n") "↪ 42\n"

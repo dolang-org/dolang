@@ -18,8 +18,8 @@ use crate::{
         interface::Request,
         io::{provide_bridge, recv_get, recv_mcall},
         protocol::{
-            Inspect, Member, Protocol, Recv, Spread, Unpack, abstract_call, abstract_tcall,
-            instance_get_fallback, is_special_mcall, members,
+            Inspect, Member, Protocol, Recv, Spread, TypeFlags, Unpack, abstract_call,
+            abstract_tcall, instance_get_fallback, is_special_mcall, members,
         },
         tuple,
     },
@@ -34,6 +34,12 @@ use crate::{
     vm::{AllocExt, Vm},
     with_slots,
 };
+
+/// The flags of the iteration interfaces, which any class may implement.
+const INTERFACE_FLAGS: TypeFlags = TypeFlags::ABSTRACT
+    .union(TypeFlags::STATELESS)
+    .union(TypeFlags::MIXABLE)
+    .union(TypeFlags::UNSEALED);
 
 /// Methods of [`Iter`] that [`Iterable`] forwards, by materializing an
 /// iterator from the receiver with `iter` and re-dispatching onto it.
@@ -563,9 +569,7 @@ impl<'v> Protocol<'v> for Iterable {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: true,
-            is_final: false,
-            is_mixable: true,
+            flags: INTERFACE_FLAGS,
             members: iterable_members(),
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -637,9 +641,7 @@ impl<'v> Protocol<'v> for Sinkable {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: true,
-            is_final: false,
-            is_mixable: true,
+            flags: INTERFACE_FLAGS,
             members: sinkable_members(),
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -1503,9 +1505,7 @@ impl<'v> Protocol<'v> for Iter {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: true,
-            is_final: false,
-            is_mixable: true,
+            flags: INTERFACE_FLAGS,
             members: iter_members(),
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -1743,9 +1743,7 @@ impl<'v> Protocol<'v> for Sink {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: true,
-            is_final: false,
-            is_mixable: true,
+            flags: INTERFACE_FLAGS,
             members: sink_members(),
             type_members: members![
                 Method(sym::VERBATIM_METHOD),

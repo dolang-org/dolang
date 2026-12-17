@@ -28,8 +28,8 @@ use crate::util::{data_bytes, write_data};
 /// writers from interleaving. A console implements `write_some`, and overrides
 /// `write` to keep the pieces together; `put` and the rest come from `Io`.
 ///
-/// Native extension types cannot be abstract, so the methods here throw rather
-/// than being absent. The concrete implementations are the host console
+/// The type is abstract, but it can't leave single methods abstract, so the ones
+/// a subclass must supply throw. The concrete implementations are the host console
 /// installed with [`crate::install_console`], `term.IoConsole` (an adapter
 /// over any `Io`), and whatever Do code subclasses this with.
 pub struct Console;
@@ -37,12 +37,14 @@ pub struct Console;
 impl<'v> Object<'v> for Console {
     const NAME: &'v str = "Console";
     const MODULE: &'v str = "term";
+    const ABSTRACT: bool = true;
+    const UNSEALED: bool = true;
     type Annex = ();
     type Type = ();
     type TypeAnnex = ();
 
-    /// Constructible so that Do classes can subclass it: a native supertype has
-    /// to be initializable for `Console.(init) $self` to fill its slot.
+    /// Reached only from a subclass's `impl(Console).(init) $self`, whose native slot
+    /// this fills.
     async fn new<'a, 's>(
         this: dolang::runtime::Type<'v, Self>,
         strand: &'a mut Strand<'v, 's>,

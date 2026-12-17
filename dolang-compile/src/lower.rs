@@ -2441,6 +2441,14 @@ impl<'a, 'c> Scope<'a, 'c> {
         ));
         self.apply_decorators(&node.decorators);
 
+        // Freeze what the decorators returned, since that's what later code sees
+        let freeze_sig = sig::Pack::new([sig::Arg::Value].into_iter());
+        let freeze_sig = self.packtab.id(&freeze_sig);
+        self.block.insts.push(Inst(
+            InstInfo::Builtin(builtin::CLASS_FREEZE, freeze_sig),
+            span,
+        ));
+
         // Store class object into the class name variable
         let res = node.ident.res.as_ref().expect("unresolved class name");
         self.lower_store_res(res, node.ident.span, want_result);

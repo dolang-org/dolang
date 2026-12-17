@@ -6,7 +6,9 @@ use crate::{
     arg::Args,
     error::{Error, Result},
     gc::{Collect, arena::Visit},
-    object::protocol::{Inspect, Protocol, Recv, concrete_tcall, instance_get_fallback, members},
+    object::protocol::{
+        Inspect, Protocol, Recv, TypeFlags, concrete_tcall, instance_get_fallback, members,
+    },
     strand::Strand,
     sym::{self, Sym},
     unpack,
@@ -620,9 +622,7 @@ impl<'v> Protocol<'v> for Float {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: false,
-            is_final: false,
-            is_mixable: false,
+            flags: TypeFlags::UNSEALED,
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
                 Method(sym::STR_METHOD),

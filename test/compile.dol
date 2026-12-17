@@ -677,6 +677,7 @@ def decorators_resolve_to_the_prelude_item_they_name()
 
   let decorator = nodes_of(nodes, compile.Decorator)[0]
   assert_eq $decorator[1].target $getter[0]
+  assert_eq $decorator[1].callee nil
 
   # The decorator hangs off the method it decorates, so a consumer needs no
   # source text to know which declaration carries it.
@@ -1418,17 +1419,16 @@ def typelib_locations_count_characters()
   let source = |
     pub class S
     pub class T
-    pub class Base
+    pub @class Base
       pub def m self a @ S = "é\t" b @ S = S()
-        nil
   let lib = compile.compile "lib.dol" $source module: lib typecheck: true
   let main = compile.compile "main.dol" "import lib\n" typecheck: true
   let written = compile.check [lib, main] typelibs: true
   let typelib = compile.Typelib $written.typelib(lib)
-  # An override's mismatched `b` points to the annotation of the one it overrides
+  # A method's mismatched `b` points to the annotation of the one it implements
   let source = |
     import lib
-    class Derived: lib.Base
+    class Derived: @lib.Base
       pub def m self a @ lib.S = lib.S() b @ lib.T = lib.T()
         nil
   let main = compile.compile "main.dol" $source typecheck: true

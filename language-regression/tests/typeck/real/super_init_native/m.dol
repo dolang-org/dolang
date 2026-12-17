@@ -1,29 +1,29 @@
 # A native superclass is initialized by calling its `(init)`, as any other is
-import fs.unix:
-  - Mode
-import http:
-  - Client
+import sys:
+  Error: SysError
+import xml:
+  - Element
 
-pub class Perms: Mode
+pub class Item: Element
   def (init) self
-    impl(Mode).(init) $self :OWNER_READ:
+    impl(Element).(init) $self item
 
-pub class PermsMissing: Mode
+pub class ItemMissing: Element
   def (init) _self
-    # error: `(init)` returns before superclass `fs.unix.Mode` is initialized
+    # error: `(init)` returns before superclass `xml.Element` is initialized
     #   --> m.dol:LL:LL
     #    |
     # LL |   def (init) _self
     #    |        ^^^^
     nil
 
-pub class Session: Client
+pub class Stopped: SysError
   def (init) self
-    impl(Client).(init) $self cookies: true
+    impl(SysError).(init) $self "stopped"
 
-pub class SessionMissing: Client
+pub class StoppedMissing: SysError
   def (init) _self
-    # error: `(init)` returns before superclass `http.Client` is initialized
+    # error: `(init)` returns before superclass `sys.Error` is initialized
     #   --> m.dol:LL:LL
     #    |
     # LL |   def (init) _self

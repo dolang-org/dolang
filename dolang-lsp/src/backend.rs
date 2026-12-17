@@ -226,6 +226,7 @@ fn static_fields(unit: &Unit<'_>) -> HashSet<NodeId> {
         .filter_map(|(_, node)| match node.kind() {
             Kind::Decorator {
                 target: Some(target),
+                ..
             } => Some((node.parent()?, target)),
             _ => None,
         })
@@ -3250,6 +3251,9 @@ mod tests {
             "  #[static]\n",
             "  pub def unit()\n",
             "    1\n",
+            "#[unsealed \"a\"\n",
+            "  \"b\"]\n",
+            "pub class Plugin\n",
         );
         harness.open(uri.clone(), source, 1).await;
 
@@ -3330,6 +3334,12 @@ mod tests {
         assert_eq!(
             local_hover.contents,
             markdown("```dolang\nlet local @ Int = ...\n```")
+        );
+
+        let unsealed_hover = hover_at(&mut harness, uri.clone(), 38, 11).await.unwrap();
+        assert_eq!(
+            unsealed_hover.contents,
+            markdown("```dolang\n#[unsealed \"a\" \"b\"]\npub class Plugin\n```")
         );
 
         assert!(hover_at(&mut harness, uri, 0, 3).await.is_none());

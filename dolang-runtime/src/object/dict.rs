@@ -29,7 +29,9 @@ use crate::{
 
 use super::{
     BoundMethod, index, iter,
-    protocol::{GcObj, Inspect, Protocol, Recv, Spread, concrete_tcall, instance_get_fallback},
+    protocol::{
+        GcObj, Inspect, Protocol, Recv, Spread, TypeFlags, concrete_tcall, instance_get_fallback,
+    },
     tuple,
 };
 
@@ -2461,9 +2463,7 @@ impl<'v> Protocol<'v> for Type {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: false,
-            is_final: false,
-            is_mixable: false,
+            flags: TypeFlags::UNSEALED,
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
                 Method(sym::STR_METHOD),

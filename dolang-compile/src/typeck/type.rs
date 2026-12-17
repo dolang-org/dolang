@@ -939,12 +939,32 @@ impl DeclKind {
     }
 }
 
+/// The modules besides a class's own that may inherit from it, unless it's final
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Heirs {
+    All,
+    /// Those named, if any: a sealed class has none
+    Modules(Box<[Box<str>]>),
+}
+
+impl Default for Heirs {
+    fn default() -> Self {
+        Self::Modules(Box::default())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct DeclSource {
     pub(crate) kind: DeclKind,
     pub(crate) result_kind: Kind,
     pub(crate) name: Option<SymbolId>,
     pub(crate) span: UnitSpan,
+    /// Whether it is a class the runtime forbids instantiating, so that only its
+    /// subclasses have instances of their own
+    pub(crate) is_abstract: bool,
+    /// Whether it is a class whose direct subclasses, all of its own module, are
+    /// its cases (see [`Database::subclasses`])
+    pub(crate) is_exhaustive: bool,
     /// Whether it is a class the runtime forbids subclassing, so that it has
     /// no subclasses besides those it is declared with
     pub(crate) is_final: bool,
@@ -952,6 +972,8 @@ pub(crate) struct DeclSource {
     /// that it takes the position of its nearest disjoint ancestor (see
     /// [`disjoint`])
     pub(crate) is_mixable: bool,
+    /// Which modules may inherit from it, if it is a class
+    pub(crate) heirs: Heirs,
     /// Whether its decorators replace its value: a method's besides a leading
     /// designated `getter` or `setter`, so that member lookup reads what they
     /// settle to, or a def's or class's ([`sig::replaced`]), so that its value
@@ -1230,6 +1252,8 @@ struct Local {
     declarations: Declarations,
     /// Each function's signatures, when it has more than one
     overloads: FxHashMap<DeclId, alias::Box<[DeclId]>>,
+    /// Each soundly marked exhaustive class's direct subclasses
+    subclasses: FxHashMap<DeclId, alias::Box<[DeclId]>>,
     intrinsics: Intrinsics,
     pending_kinds: RefCell<Vec<(TypeId, Kind)>>,
 }
@@ -1290,11 +1314,13 @@ impl SettledMember {
 struct Declared {
     declarations: alias::Box<[Declaration]>,
     overloads: FxHashMap<DeclId, alias::Box<[DeclId]>>,
+    /// Each soundly marked exhaustive class's direct subclasses
+    subclasses: FxHashMap<DeclId, alias::Box<[DeclId]>>,
     intrinsics: Intrinsics,
 }
 
 impl Shared {
-    /// The root's declarations, overloads and intrinsics
+    /// The root's declarations, what's recorded of them, and intrinsics
     fn declared(&self) -> &Declared {
         match (&self.declared, &self.parent) {
             (Some(declared), _) => declared,
@@ -1397,7 +1423,7 @@ struct Fixed {
 }
 
 enum Phase {
-    Local(Local),
+    Local(Box<Local>),
     Fork(Arc<Shared>),
 }
 
@@ -1446,12 +1472,13 @@ impl Default for Database {
                 unknown_schema: leaf(Type::Unknown(Kind::Schema)),
                 unit_count: 0,
             },
-            phase: Phase::Local(Local {
+            phase: Phase::Local(Box::new(Local {
                 declarations: Declarations::Building(Vec::new()),
                 overloads: FxHashMap::default(),
+                subclasses: FxHashMap::default(),
                 intrinsics: Intrinsics::default(),
                 pending_kinds: RefCell::new(Vec::new()),
-            }),
+            })),
             types,
             gradual,
             open,
@@ -1479,12 +1506,17 @@ impl Database {
     /// its base, which its own forks read through.
     pub(crate) fn share(self) -> Arc<Shared> {
         let (parent, declared) = match self.phase {
-            Phase::Local(Local {
-                declarations: Declarations::Frozen(declarations),
-                overloads,
-                intrinsics,
-                pending_kinds,
-            }) => {
+            Phase::Local(local) => {
+                let Local {
+                    declarations,
+                    overloads,
+                    subclasses,
+                    intrinsics,
+                    pending_kinds,
+                } = *local;
+                let Declarations::Frozen(declarations) = declarations else {
+                    panic!("only a sealed database can be shared");
+                };
                 assert!(
                     pending_kinds.into_inner().is_empty(),
                     "every kind is known once sealed"
@@ -1492,11 +1524,11 @@ impl Database {
                 let declared = Declared {
                     declarations,
                     overloads,
+                    subclasses,
                     intrinsics,
                 };
                 (None, Some(declared))
             }
-            Phase::Local(_) => panic!("only a sealed database can be shared"),
             Phase::Fork(base) => (Some(base), None),
         };
         let (types, symbols) = parent
@@ -1656,6 +1688,30 @@ impl Database {
                 .insert(id, overloads.into())
                 .is_none(),
             "overloads already set: {id:?}"
+        );
+    }
+
+    /// An exhaustive class's direct subclasses, in declaration order: each instance
+    /// of the class is an instance of one of them, or exactly of the class unless
+    /// it's abstract. `None` for a class that isn't marked exhaustive, or whose mark
+    /// is diagnosed.
+    pub(crate) fn subclasses(&self, id: DeclId) -> Option<&[DeclId]> {
+        let subclasses = match &self.phase {
+            Phase::Local(local) => &local.subclasses,
+            Phase::Fork(base) => &base.declared().subclasses,
+        };
+        subclasses.get(&id).map(|subclasses| &**subclasses)
+    }
+
+    /// Record an exhaustive class's direct subclasses once, before sealing
+    pub(crate) fn set_subclasses(&mut self, id: DeclId, subclasses: Vec<DeclId>) {
+        self.require_open();
+        assert!(
+            self.local_mut()
+                .subclasses
+                .insert(id, subclasses.into())
+                .is_none(),
+            "subclasses already set: {id:?}"
         );
     }
 
@@ -1847,12 +1903,11 @@ impl Database {
     /// Every declaration of a sealed database
     pub(crate) fn declarations(&self) -> impl Iterator<Item = (DeclId, &Declaration)> {
         let declarations = match &self.phase {
-            Phase::Local(Local {
-                declarations: Declarations::Frozen(declarations),
-                ..
-            }) => declarations,
+            Phase::Local(local) => match &local.declarations {
+                Declarations::Frozen(declarations) => declarations,
+                Declarations::Building(_) => panic!("declaration database is not sealed"),
+            },
             Phase::Fork(base) => &base.declared().declarations,
-            Phase::Local(_) => panic!("declaration database is not sealed"),
         };
         declarations
             .iter()

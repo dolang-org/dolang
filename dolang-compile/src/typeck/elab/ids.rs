@@ -312,7 +312,7 @@ impl Visit for DeclNode {
                 supers.visit(ids);
                 members.visit(ids);
                 for decorator in decorators {
-                    if let Decorator::Ident(name) = decorator {
+                    if let Decorator::Ident(name) | Decorator::Call(name, _) = decorator {
                         name.visit(ids);
                     }
                 }
@@ -342,7 +342,7 @@ impl Visit for DeclNode {
                     method.binders.visit(ids);
                     method.sig.visit(ids);
                     for decorator in &mut method.decorators {
-                        if let Decorator::Ident(name) = decorator {
+                        if let Decorator::Ident(name) | Decorator::Call(name, _) = decorator {
                             name.visit(ids);
                         }
                     }

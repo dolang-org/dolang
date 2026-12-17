@@ -1513,6 +1513,7 @@ pub @match Cmd[N]
   => Cmd[M]
   name: N
 
+#[unsealed \"a.b\" \"c\"]
 pub class Config[T]
   field port @ T = ...
 
@@ -1598,6 +1599,7 @@ const OVERRIDDEN: &str = "
 pub class Num
 pub class Whole: Num
 
+#[unsealed]
 pub class Base
   field v @ Whole = ...
 

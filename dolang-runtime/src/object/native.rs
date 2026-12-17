@@ -32,8 +32,8 @@ use super::{
     BoundMethod,
     interface::Request,
     protocol::{
-        self, GcObj, Inspect, Member, MemberKind, Protocol, TypeHandle, concrete_tcall,
-        is_special_mcall, recv_special_mcall, special_mcall_direct,
+        self, GcObj, Inspect, Member, MemberKind, Protocol, TypeFlags, TypeHandle, abstract_call,
+        concrete_tcall, is_special_mcall, recv_special_mcall, special_mcall_direct,
     },
 };
 use dolang_util::alias;
@@ -452,10 +452,19 @@ pub trait Object<'v>: Sized + 'v {
     const NAME: &'v str;
     /// Number of [`Value`] slots available.  Access these with [`Ref::slot`] and [`Mut::slot`].
     const SLOTS: usize = 0;
-    /// Whether a Do class may not inherit from the type. A final type's stub should
-    /// mark its class `#[final]`, which lets the type checker treat it as disjoint
-    /// from classes outside its supertypes.
+    /// Whether the type has no subclasses, native ones included. A final type's stub
+    /// should mark its class `#[final]`, which lets the type checker treat it as
+    /// disjoint from classes outside its supertypes.
     const FINAL: bool = false;
+    /// Whether calling the type raises. A subclass's `(init)` still reaches
+    /// [`Object::new`], which supplies the state its instance holds for the type. An
+    /// abstract type's stub should mark its class `#[abstract]`.
+    const ABSTRACT: bool = false;
+    /// Whether a Do class may inherit from the type. Without it, the type is sealed. An
+    /// unsealed type's stub should mark its class `#[unsealed]`. Inheritance between
+    /// native types isn't checked, so a type that only other native types inherit from
+    /// stays sealed here, and its stub names their modules.
+    const UNSEALED: bool = false;
     /// Immutable annex.  An object's annex can be accessed via [`Instance::annex`] without a
     /// runtime borrow check.
     type Annex: 'v;
@@ -2378,11 +2387,11 @@ impl<'v, 'a> TypeBuilderInner<'v, 'a> {
         self.type_entries.push((self.vm.sym(name), entry));
     }
 
-    /// Register an abstract supertype type object.
+    /// Register a supertype that has no representation of its own, such as `Io`.
     ///
     /// # Panics
     ///
-    /// Panics if the provided type object does not support inheritance or is not abstract.
+    /// Panics if the provided type object does not support inheritance or has a representation.
     #[inline(never)]
     pub fn supertype(&mut self, supertype: impl Input<'v>) {
         let supers = self.supers.clone();
@@ -2395,9 +2404,9 @@ impl<'v, 'a> TypeBuilderInner<'v, 'a> {
         let Some(inspect) = supertype.op_inspect(self.vm) else {
             panic!("native object supertype must support inspect");
         };
-        if !inspect.is_abstract {
+        if !inspect.flags.contains(TypeFlags::STATELESS) {
             panic!(
-                "native object supertype must be abstract; a concrete supertype's representation \
+                "native object supertype must be stateless; another supertype's representation \
                  cannot be inherited by a native type, so use `nominal_supertype` and implement \
                  its interface directly"
             );
@@ -2449,8 +2458,8 @@ impl<'v, 'a> TypeBuilderInner<'v, 'a> {
                 .op_inspect(self.vm)
                 .expect("native object supertype must support inspect");
             assert!(
-                inspect.is_abstract,
-                "native object supertype must be abstract"
+                inspect.flags.contains(TypeFlags::STATELESS),
+                "native object supertype must be stateless"
             );
             for member in inspect.members {
                 // Safety: all supertypes available at native type registration time
@@ -2648,11 +2657,11 @@ impl<'v, 'a, T: Object<'v>> TypeBuilder<'v, 'a, T> {
         }
     }
 
-    /// Register an abstract supertype type object.
+    /// Register a supertype that has no representation of its own, such as `Io`.
     ///
     /// # Panics
     ///
-    /// Panics if the provided type object does not support inheritance or is not abstract.
+    /// Panics if the provided type object does not support inheritance or has a representation.
     pub fn supertype(mut self, supertype: impl Input<'v>) -> Self {
         self.inner.supertype(supertype);
         self
@@ -3283,10 +3292,15 @@ impl<'v, T: Object<'v>> Protocol<'v> for TypeObjectWrap<'v, T> {
     }
 
     fn op_inspect<'a>(this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
+        const {
+            assert!(!(T::FINAL && T::UNSEALED), "a final type can't be unsealed");
+        }
+        let mut flags = TypeFlags::empty();
+        flags.set(TypeFlags::FINAL, T::FINAL);
+        flags.set(TypeFlags::UNSEALED, T::UNSEALED);
+        flags.set(TypeFlags::ABSTRACT, T::ABSTRACT);
         Some(Inspect {
-            is_abstract: false,
-            is_final: T::FINAL,
-            is_mixable: false,
+            flags,
             members: &this.vtbl().members,
             type_members: &this.vtbl().type_members,
         })
@@ -3298,6 +3312,10 @@ impl<'v, T: Object<'v>> Protocol<'v> for TypeObjectWrap<'v, T> {
         args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
+        if T::ABSTRACT {
+            let name = format!("{}.{}", T::MODULE, T::NAME);
+            return Err(abstract_call(strand, &name));
+        }
         let ty = this.ty(strand.vm());
         T::new(ty, strand, args, out).await
     }
