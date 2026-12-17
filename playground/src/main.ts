@@ -127,7 +127,7 @@ const showHints = new Compartment();
 const hintsShown = (on: boolean) => on ? EditorView.decorations.from(inlayHints) : [];
 const hintToggle = element<HTMLButtonElement>('type-hints');
 const hintsOn = () => hintToggle.getAttribute('aria-pressed') === 'true';
-hintToggle.setAttribute('aria-pressed', String(stored('hints') !== false));
+hintToggle.setAttribute('aria-pressed', String(stored('hints') === true));
 hintToggle.onclick = () => {
   hintToggle.setAttribute('aria-pressed', String(!hintsOn()));
   store('hints', hintsOn());

@@ -693,8 +693,7 @@ test('hover on an overloaded bundled call shows the chosen overload', async ({ p
 test('hover on an overloaded bundled name shows its overloads with the implementation doc', async ({ page }) => {
   const text = 'let f = int\necho $f';
   await source(page, text);
-  // The hint after `f` moves the name once the check finishes
-  await expect(page.locator('.cm-inlay-hint')).toHaveCount(1);
+  await expect(page.locator('#problems')).toHaveAttribute('data-checked');
   const tip = await hoverAt(page, text.indexOf('int') + 1);
   await expect(tip.locator('pre', { hasText: '# module' })).toHaveText([
     '# module std\ndef int value @ (Bool | Int | Float | Str) -> Int\n  ...',
@@ -714,7 +713,7 @@ test('hover on an overloaded local function shows its overloads', async ({ page 
   const text = 'let n = 1\n# Twice a number\n@def twice x @ Int -> Int\n@def twice x @ Str -> Str\n'
     + '# Twice anything\ndef twice x\n  (x + x)\nlet f = twice\necho $f';
   await source(page, text);
-  await expect(page.locator('.cm-inlay-hint')).toHaveCount(1);
+  await expect(page.locator('#problems')).toHaveAttribute('data-checked');
   const tip = await hoverAt(page, text.lastIndexOf('twice') + 1);
   await expect(tip.locator('pre')).toHaveText(['@def twice x @ Int -> Int', '@def twice x @ Str -> Str']);
   await expect(tip).toContainText('Twice a number');
@@ -984,7 +983,13 @@ test('the cursor marks the names of its declaration', async ({ page }) => {
   await expect(page.locator('.cm-occurrence')).toHaveCount(0);
 });
 
+// Turns on the type hints, which start off
+async function showHints(page: Page) {
+  await page.getByRole('button', { name: 'Hints', exact: true }).click();
+}
+
 test('type hints follow checks, and clicking one inserts its annotation', async ({ page }) => {
+  await showHints(page);
   await source(page, 'let a = (1 + 2)\nlet x = 1\necho $a $x');
   await expect(page.locator('#problems')).toHaveAttribute('data-checked');
   // A literal binding gets none
@@ -1001,26 +1006,32 @@ test('type hints follow checks, and clicking one inserts its annotation', async 
   await expect(hint).toHaveCount(0);
 });
 
-test('the type hints toggle hides them and is kept across reloads', async ({ page }) => {
+test('type hints start off, and their toggle is kept across reloads', async ({ page }) => {
   const toggle = page.getByRole('button', { name: 'Hints', exact: true });
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await source(page, 'let a = (1 + 2)\necho $a');
+  await expect(page.locator('#problems')).toHaveAttribute('data-checked');
   const hint = page.locator('.cm-inlay-hint');
-  await expect(hint).toHaveCount(1);
+  await expect(hint).toHaveCount(0);
+  // Shown without another check
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(hint).toHaveText([' @ Int']);
+  await expect.poll(() => savedDraft(page)).toContain('let a');
+  await page.reload();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(hint).toHaveText([' @ Int']);
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(hint).toHaveCount(0);
-  await expect.poll(() => savedDraft(page)).toContain('let a');
   await page.reload();
   await expect(page.locator('#problems')).toHaveAttribute('data-checked');
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(hint).toHaveCount(0);
-  // Shown again without another check
-  await toggle.click();
-  await expect(hint).toHaveText([' @ Int']);
 });
 
 test('a long type hint is cut short and titled in full', async ({ page }) => {
+  await showHints(page);
   await source(page, 'let long = [{a: 1, b: [(1 + 2)], c: :x:, d: nil, e: [(1 + 2.0)]}]\necho $long');
   const hint = page.locator('.cm-inlay-hint');
   await expect(hint).toHaveText(/^ @ Array\[Dict\[.*…$/);
