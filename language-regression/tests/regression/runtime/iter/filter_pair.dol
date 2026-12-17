@@ -1,4 +1,4 @@
-let filtered = ([10, 20, 30]).pairs().filter do |pair| (pair[1] >= 20)
+let filtered = ([10, 20, 30]).enumerate().filter do |pair| (pair[1] >= 20)
 
 let k v = filtered.max()
 assert_eq $k 2

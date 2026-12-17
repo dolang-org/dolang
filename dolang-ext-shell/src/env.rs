@@ -180,7 +180,7 @@ impl<'v> Object<'v> for Env<'v> {
 
     fn build<'a>(mut builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
         for name in [
-            "get", "keys", "values", "pairs", "contains", "count", "delete", "pop", "clear",
+            "get", "keys", "values", "contains", "count", "delete", "pop", "clear",
         ] {
             let method = builder.sym(name);
             builder = builder.method(name, async move |this, strand, args, out| {

@@ -179,6 +179,7 @@ impl<'v> Protocol<'v> for ImplTypeObj {
         Some(Inspect {
             is_abstract: false,
             is_final: true,
+            is_mixable: false,
             members: members![..Value],
             type_members: &[],
         })

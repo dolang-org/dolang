@@ -131,7 +131,9 @@ narrowed the same way inside `Type`, as in `cls @ Type[X]`.
 
 Every class is disjoint unless it is decorated with the prelude's
 [`mixable`](std.mixable). A class can't inherit from two disjoint classes
-unless one of the two inherits from the other.
+unless one of the two inherits from the other. The checker reports such a
+class, and defining it raises a [`TypeError`](std.TypeError) in unchecked code
+too.
 
 ```
 #[mixable]

@@ -4,7 +4,7 @@ def capture ...args
   args
 assert_eq (capture(...{a: 1, b: 2}.iter())) (pack (:a:, 1) (:b:, 2))
 assert_throws $std.UnexpectedPosError do {...{a: 1, b: 2}.iter()}
-assert_eq (capture(...[10, 20].pairs())) (pack (0, 10) (1, 20))
+assert_eq (capture(...[10, 20].enumerate())) (pack (0, 10) (1, 20))
 assert_eq (capture(...[(:a:, 1), (:b:, 2)].kv())) (pack a: 1 b: 2)
 assert_eq {...[(:a:, 1), (:a:, 2)].kv()} {a: 1, a: 2}
 assert_eq (Dict([(0, "zero"), (1, "one")].kv())) {0: "zero", 1: "one"}

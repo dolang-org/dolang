@@ -22,7 +22,17 @@ assert_eq (rec.get -4) nil
 assert_eq (rec.get :b:) "second"
 assert_eq (rec.get :z: default: 42) 42
 assert_eq (rec.get :z: else: do 43) 43
-assert_eq (rec.get "a") nil
+assert_throws $TypeError do rec.get "a"
+# An instance picks one value of a repeated key, the last by default
+assert_eq (rec.get :a: 0) "first"
+assert_eq (rec.get :a: 1) "second"
+assert_eq (rec.get :a: -2) "first"
+assert_eq (rec.get :a: 2) nil
+assert_eq (rec.get :b: -2 default: 0) 0
+# A position has only instance 0
+assert_eq (rec.get 1 0) 2
+assert_eq (rec.get 1 -1) 2
+assert_eq (rec.get 1 1) nil
 assert_eq (impl(Pack).get rec :b:) "second"
 
 # Indexing takes a position or a symbol
@@ -37,8 +47,52 @@ assert_throws $TypeError do rec["a"]
 
 # Keys are not fields
 assert_throws $std.FieldError do rec.a
-assert_throws $std.FieldError do rec.keys
-assert_throws $std.FieldError do rec.pairs
+
+# count counts positions plus distinct keys, unlike len
+assert_eq $rec.count() 5
+assert_eq $rec.len 6
+assert_eq (rec.count :a:) 2
+assert_eq (rec.count :z:) 0
+assert_eq (rec.count 2) 1
+assert_eq (rec.count 3) 0
+assert_throws $TypeError do rec.count "a"
+
+# keys yields each position, and each key once at its first value
+assert_eq [...rec.keys()] [0, 1, 2, :a:, :b:]
+assert_eq [...(pack b: 1 a: 2 b: 3).keys()] [:b:, :a:]
+
+# values yields every value, or one position's or key's values
+assert_eq [...rec.values()] [1, 2, 3, "first", "second", "second"]
+assert_eq [...rec.values :a:] ["first", "second"]
+assert_eq [...rec.values :z:] []
+assert_eq [...rec.values -1] [3]
+assert_eq [...rec.values 3] []
+assert_eq $rec.values(:a:).len 2
+let first ...others = rec.values :a:
+assert_eq $first "first"
+assert_eq [...others] ["second"]
+
+# contains tests a position or key, or with a value, whether it holds it
+assert (rec.contains 0)
+assert (!rec.contains(3))
+assert (rec.contains :a:)
+assert (!rec.contains(:z:))
+assert (rec.contains :a: "first")
+assert (rec.contains :a: "second")
+assert (!rec.contains(:a:, "third"))
+assert (rec.contains 1 2)
+assert (!rec.contains(1, 3))
+assert_throws $TypeError do rec.contains "a"
+
+assert_eq $rec.copy() $rec
+
+# A captured rest is a `Pack` that can be queried by key
+def collect ...rest
+  rest
+let captured = collect 1 tag: a tag: b
+assert_eq (captured.get :tag: 0) "a"
+assert_eq [...captured.keys()] [0, :tag:]
+assert (captured.contains :tag: "b")
 
 # A `Pack` is Iterable over its key/value pairs
 assert (type rec Iterable)
@@ -58,6 +112,9 @@ let custom = MyRecord {name: "Alice", age: 30}
 assert_eq $custom[:name:] "Alice"
 assert_eq $custom[:age:] 30
 assert (type custom MyRecord)
+let custom_copy = custom.copy()
+assert (type custom_copy MyRecord)
+assert_eq $custom_copy[:name:] "Alice"
 
 # A lookup resolves to the *last* value for the key, so a duplicate key
 # overrides the ones before it: last wins, the same rule dict indexing follows.

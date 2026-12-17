@@ -105,6 +105,7 @@ impl<'v> Protocol<'v> for BacktraceObj<'v> {
         Some(Inspect {
             is_abstract: false,
             is_final: false,
+            is_mixable: false,
             members: members![
                 ..Value,
                 Getter(sym::LEN),
@@ -369,6 +370,7 @@ impl<'v> Protocol<'v> for FrameObj<'v> {
         Some(Inspect {
             is_abstract: false,
             is_final: true,
+            is_mixable: false,
             members: members![
                 ..Value,
                 Getter(sym::MODULE),
@@ -468,6 +470,7 @@ impl<'v> Protocol<'v> for Type {
         Some(Inspect {
             is_abstract: false,
             is_final: true,
+            is_mixable: false,
             members: members![..Value],
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -527,6 +530,7 @@ impl<'v> Protocol<'v> for FrameType {
         Some(Inspect {
             is_abstract: false,
             is_final: true,
+            is_mixable: false,
             members: members![..Value],
             type_members: members![
                 Method(sym::VERBATIM_METHOD),

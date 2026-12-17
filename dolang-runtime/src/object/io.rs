@@ -130,6 +130,7 @@ impl<'v> Protocol<'v> for Io {
         Some(Inspect {
             is_abstract: true,
             is_final: false,
+            is_mixable: false,
             members: members![
                 Getter(sym::READABLE),
                 Getter(sym::WRITABLE),

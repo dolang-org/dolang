@@ -379,6 +379,7 @@ impl<'v> Protocol<'v> for Type {
         Some(Inspect {
             is_abstract: true,
             is_final: false,
+            is_mixable: false,
             members: members![],
             type_members: members![
                 Method(sym::VERBATIM_METHOD),

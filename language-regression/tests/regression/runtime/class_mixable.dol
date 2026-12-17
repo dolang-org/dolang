@@ -20,6 +20,45 @@ assert (type square Shape)
 assert (type square Named)
 assert_eq $square.bump() 1
 
+# Unrelated disjoint classes can't be combined, whether written in Do or native
+assert_throws $std.TypeError do
+  import class_mixable_unrelated: _
+assert_throws $std.TypeError do
+  import class_mixable_builtins: _
+
+# A mixable class combines only with classes related to its nearest disjoint
+# superclass
+#[mixable]
+class Outlined: Shape
+
+class Box: Outlined Square
+assert (type Box() Named)
+assert_throws $std.TypeError do
+  import class_mixable_ancestor: _
+
+# Diamond inheritance through mixable classes
+#[mixable]
+class Left: Shape
+#[mixable]
+class Right: Shape
+class Both: Left Right
+assert (type Both() Shape)
+
+# Most error kinds are mixable, but stay under `RuntimeError`, or under the
+# disjoint `MissingItemError` and `UnexpectedItemError`
+class BadInput: std.ValueError std.TypeError
+  def (init) self message
+    impl(std.ValueError).(init) $self $message
+    impl(std.TypeError).(init) $self $message
+
+let bad = BadInput "bad"
+assert (type bad std.TypeError)
+assert (type bad std.RuntimeError)
+assert_throws $std.TypeError do
+  import class_mixable_error: _
+assert_throws $std.TypeError do
+  import class_mixable_error_kinds: _
+
 # Marking a class twice, or as final too, is harmless
 assert_eq (mixable (mixable Icon)) $Icon
 #[final]

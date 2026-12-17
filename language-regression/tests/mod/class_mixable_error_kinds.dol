@@ -1,0 +1,2 @@
+# Mixable error kinds stay under their disjoint parents
+class _Both: std.MissingKeyError std.UnexpectedKeyError

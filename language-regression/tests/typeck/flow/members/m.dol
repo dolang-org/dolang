@@ -458,6 +458,19 @@ pub def tuple_get t @ Tuple[Int, Str]
   let _ = t.get 0
   #   ^: flow nil | std.Int | std.Str
 
+# A pack's read-only methods select by key, as a record's do
+pub def pack_methods p @ Pack[Int, a: Str, *b: Bool]
+  let _ = p.get :a:
+  #   ^: flow nil | std.Str
+  let _ = p.get :b: 0 default: false
+  #   ^: flow false | std.Bool
+  let _ = p.keys()
+  #   ^: flow std.UnpackIter[0 | :a: | :b:]
+  let _ = p.values :b:
+  #   ^: flow std.UnpackIter[std.Bool]
+  let _ = p.copy()
+  #   ^: flow (std.Int, a: std.Str, *b: std.Bool)
+
 # An assigned value is a setter's, `(set)`'s or `(assign)`'s argument, so it's
 # expected to be what the parameter takes, as a field's value is expected to be
 # the field's type

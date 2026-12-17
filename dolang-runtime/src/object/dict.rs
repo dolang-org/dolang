@@ -1815,10 +1815,6 @@ impl<'v> Protocol<'v> for Dict<'v> {
                 unpack!(strand, args => key);
                 Self::mcall_delete(this, strand, key, out)
             }
-            sym::PAIRS => {
-                unpack!(strand, args =>);
-                Self::op_iter(this, strand, out).await
-            }
             sym::KEYS => {
                 unpack!(strand, args =>);
                 let borrow = this.borrow(strand)?;
@@ -1910,7 +1906,6 @@ impl<'v> Protocol<'v> for Dict<'v> {
             | sym::INSERT
             | sym::POP
             | sym::DELETE
-            | sym::PAIRS
             | sym::KEYS
             | sym::VALUES
             | sym::COUNT
@@ -2468,6 +2463,7 @@ impl<'v> Protocol<'v> for Type {
         Some(Inspect {
             is_abstract: false,
             is_final: false,
+            is_mixable: false,
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
                 Method(sym::STR_METHOD),
@@ -2485,7 +2481,6 @@ impl<'v> Protocol<'v> for Type {
                 Method(sym::GET),
                 Method(sym::POP),
                 Method(sym::DELETE),
-                Method(sym::PAIRS),
                 Method(sym::KEYS),
                 Method(sym::VALUES),
                 Method(sym::COUNT),

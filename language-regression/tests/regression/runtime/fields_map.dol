@@ -40,11 +40,11 @@ assert_eq (view.get :missing: else: (do 7)) 7
 let get = view.get
 assert_eq (get :label:) L
 
-# Keys, values and pairs share one order.
+# Keys, values and iteration share one order.
 let keys = [...view.keys()]
 assert_eq (Set keys) (Set [:label:, :x:, :y:])
 assert_eq [...view.values()] [for k = keys => view[k]]
-assert_eq [...view.pairs()] [for k = keys => (k, view[k])]
+assert_eq [...view.iter()] [for k = keys => (k, view[k])]
 assert_eq [...view.values :y:] ["a"]
 assert_eq [...view.values :missing:] []
 assert (type (view.keys()) std.Iter)

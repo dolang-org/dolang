@@ -139,7 +139,6 @@ well_known_symbols! {
     (SinkMethod, "(sink)", SINK_METHOD),
     (Sink, "sink", SINK),
     (Pack, "pack", PACK),
-    (Pairs, "pairs", PAIRS),
     (Pop, "pop", POP),
     (Premap, "premap", PREMAP),
     (Prelocked, "prelocked", PRELOCKED),

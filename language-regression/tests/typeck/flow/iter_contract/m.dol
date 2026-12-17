@@ -67,12 +67,8 @@ pub def seq_spreads source @ SeqRest[Int]
 pub def factories a @ Array[Int] t @ Tuple[Int, Str] d @ Dict[Str, Int]
   let _ = a.iter()
   #   ^: flow std.UnpackIter[std.Int]
-  let _ = a.pairs()
-  #   ^: flow std.UnpackIter[(std.Int, std.Int)]
   let _ = t.iter()
   #   ^: flow std.UnpackIter[std.Int | std.Str]
-  let _ = t.pairs()
-  #   ^: flow std.UnpackIter[(std.Int, Value)]
   let _ = d.keys()
   #   ^: flow std.UnpackIter[std.Str]
   let _ = d.values()

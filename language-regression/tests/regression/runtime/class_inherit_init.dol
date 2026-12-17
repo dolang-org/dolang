@@ -31,11 +31,13 @@ class Base
   def (init) self value :scale = 1
     self.value = (value * scale)
 
+#[mixable]
 class Child: Base
 class Grandchild: Child
 assert_eq (Grandchild(7, scale: 3).value) 21
 
 # The first constructor in the existing left-to-right MRO wins.
+#[mixable]
 class Other: Base
   def (init) self value :scale = 1
     self.value = (value + scale)
@@ -52,6 +54,7 @@ class Override: Child
 assert_eq (Override().value) 42
 
 # A parent without a constructor does not hide a later native constructor.
+#[mixable]
 class Empty
 class Mixed: Empty Struct
 assert_eq (Mixed({x: 2})[:x:]) 2

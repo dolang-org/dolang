@@ -3,11 +3,13 @@ class A
   pub def greet _self
     "from A"
 
+#[mixable]
 class B: A
   pub field y = 2
   pub def greet _self
     "from B"
 
+#[mixable]
 class C: A
   pub field z = 3
 

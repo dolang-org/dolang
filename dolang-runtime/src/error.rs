@@ -119,6 +119,27 @@ impl ErrorKind {
         }
     }
 
+    /// Whether the kind's class is mixable, as `std.dol` marks it.
+    pub(crate) fn is_mixable(self) -> bool {
+        use ErrorKind::*;
+        !matches!(
+            self,
+            Runtime | Shape | MissingItem | UnexpectedItem | SinkStop | IterStop | Abort | Canceled
+        )
+    }
+
+    /// The nearest kind that isn't mixable: the kind itself, or one of its parents.
+    /// Every mixable kind has one.
+    pub(crate) fn disjoint_ancestor(self) -> ErrorKind {
+        let mut kind = self;
+        while kind.is_mixable() {
+            kind = kind
+                .parent()
+                .expect("bug: mixable error kind without a disjoint parent");
+        }
+        kind
+    }
+
     /// Is this kind `other`, or a subkind of it?
     pub fn is_subkind_of(self, other: ErrorKind) -> bool {
         let mut kind = Some(self);

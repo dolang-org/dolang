@@ -565,6 +565,7 @@ impl<'v> Protocol<'v> for Iterable {
         Some(Inspect {
             is_abstract: true,
             is_final: false,
+            is_mixable: true,
             members: iterable_members(),
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -638,6 +639,7 @@ impl<'v> Protocol<'v> for Sinkable {
         Some(Inspect {
             is_abstract: true,
             is_final: false,
+            is_mixable: true,
             members: sinkable_members(),
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -1503,6 +1505,7 @@ impl<'v> Protocol<'v> for Iter {
         Some(Inspect {
             is_abstract: true,
             is_final: false,
+            is_mixable: true,
             members: iter_members(),
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -1742,6 +1745,7 @@ impl<'v> Protocol<'v> for Sink {
         Some(Inspect {
             is_abstract: true,
             is_final: false,
+            is_mixable: true,
             members: sink_members(),
             type_members: members![
                 Method(sym::VERBATIM_METHOD),

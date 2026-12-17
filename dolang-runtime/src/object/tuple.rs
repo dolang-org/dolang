@@ -520,20 +520,6 @@ impl<'v> Protocol<'v> for TupleObj<'v> {
                 }
                 Ok(())
             }
-            sym::PAIRS => {
-                unpack!(strand, args =>);
-                let embryo = strand.builtin_types().tuple_pairs.embryo(strand);
-                // SAFETY: the iterator is allocated; the pinned receiver is copied straight into it
-                embryo.finish(
-                    strand,
-                    Pairs {
-                        tuple: unsafe { this.to_strong() },
-                        index: 0,
-                    },
-                    out,
-                );
-                Ok(())
-            }
             sym::CONTAINS => {
                 unpack!(strand, args => needle);
                 let inner = this.items();
@@ -581,7 +567,7 @@ impl<'v> Protocol<'v> for TupleObj<'v> {
                 strand.store(out, this.items().len());
                 Ok(())
             }
-            sym::PAIRS | sym::GET | sym::CONTAINS | sym::COPY => {
+            sym::GET | sym::CONTAINS | sym::COPY => {
                 BoundMethod::create(strand, &this, field, out);
                 Ok(())
             }
@@ -708,129 +694,6 @@ impl<'v> Protocol<'v> for Iter<'v> {
     }
 }
 
-pub(crate) struct Pairs<'v> {
-    tuple: GcObj<'v, TupleObj<'v>>,
-    index: usize,
-}
-
-unsafe impl<'v> Collect for Pairs<'v> {
-    const CYCLIC: bool = true;
-    type Annex = ();
-
-    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
-        self.tuple.accept(visit)
-    }
-
-    fn clear(&mut self) {
-        // tuple can't be cleared, but the tuple itself can be
-    }
-}
-
-impl<'v> Protocol<'v> for Pairs<'v> {
-    const MODULE: &'v str = "std";
-    const NAME: &'v str = "TuplePairs";
-
-    async fn op_spread<'a, 's>(
-        this: Recv<'v, 'a, Self>,
-        strand: &'a mut Strand<'v, 's>,
-        sink: &'a mut dyn crate::object::protocol::Spread<'v, 's>,
-    ) -> Result<'v, 's, ()> {
-        super::iter::spread_iter(strand, &this, sink).await
-    }
-
-    async fn op_iter<'a, 's>(
-        this: Recv<'v, 'a, Self>,
-        strand: &'a mut Strand<'v, 's>,
-        out: Slot<'v, 'a>,
-    ) -> Result<'v, 's, ()> {
-        strand.store(out, &this);
-        Ok(())
-    }
-
-    async fn op_unpack<'a, 's>(
-        this: Recv<'v, 'a, Self>,
-        strand: &'a mut Strand<'v, 's>,
-        unpack: Unpack<'v, 'a>,
-    ) -> Result<'v, 's, ()> {
-        let borrow = this.borrow(strand)?;
-        with_pin!(strand, borrow.tuple, |tuple| {
-            let items = tuple.items();
-            let start = borrow.index.min(items.len());
-            unpack.sequence(
-                strand,
-                items.len() - start,
-                |strand, i, slot| {
-                    let index = i64::try_from(start + i).map_err(|_| Error::overflow(strand))?;
-                    create_pair(strand, index, &items[start + i], slot);
-                    Ok(())
-                },
-                |strand, consumed, slot| {
-                    let embryo = strand.builtin_types().tuple_pairs.embryo(strand);
-                    // SAFETY: the reference moves straight into the allocated iterator
-                    embryo.finish(
-                        strand,
-                        Pairs {
-                            tuple: unsafe { borrow.tuple.dup() },
-                            index: start + consumed,
-                        },
-                        slot,
-                    );
-                    Ok(())
-                },
-            )
-        })
-    }
-
-    async fn op_next<'a, 's>(
-        this: Recv<'v, 'a, Self>,
-        strand: &'a mut Strand<'v, 's>,
-        out: Slot<'v, 'a>,
-    ) -> Result<'v, 's, bool> {
-        let mut borrow = this.borrow_mut(strand)?;
-        let index = borrow.index;
-        let found = with_pin!(
-            strand,
-            borrow.tuple,
-            |tuple| match tuple.items().get(index) {
-                Some(value) => {
-                    create_pair(strand, index as i64, value, out);
-                    true
-                }
-                None => false,
-            }
-        );
-        borrow.index += usize::from(found);
-        Ok(found)
-    }
-
-    fn op_type<'a, 's>(
-        _this: Recv<'v, 'a, Self>,
-        strand: &'a mut Strand<'v, 's>,
-        out: Slot<'v, 'a>,
-    ) {
-        strand.store(out, &strand.singletons().input_iter)
-    }
-
-    fn op_get<'a, 's>(
-        this: Recv<'v, 'a, Self>,
-        strand: &'a mut Strand<'v, 's>,
-        field: Sym<'v, 'a>,
-        out: Slot<'v, 'a>,
-    ) -> Result<'v, 's, ()> {
-        iter::iter_get(strand, &this, field, out)
-    }
-
-    async fn op_mcall<'a, 's>(
-        this: Recv<'v, 'a, Self>,
-        strand: &'a mut Strand<'v, 's>,
-        method: Sym<'v, 'a>,
-        args: Args<'v, 'a>,
-        out: Slot<'v, 'a>,
-    ) -> Result<'v, 's, ()> {
-        iter::unpack_iter_mcall(strand, &this, method, args, out).await
-    }
-}
-
 // ── Tuple Class ─────────────────────────────────────────────────
 
 pub(crate) struct Type;
@@ -888,6 +751,7 @@ impl<'v> Protocol<'v> for Type {
         Some(Inspect {
             is_abstract: false,
             is_final: false,
+            is_mixable: false,
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
                 Method(sym::STR_METHOD),
@@ -902,7 +766,6 @@ impl<'v> Protocol<'v> for Type {
                 Method(sym::LT_METHOD),
                 Getter(sym::LEN),
                 Method(sym::GET),
-                Method(sym::PAIRS),
                 Method(sym::COPY),
                 Method(sym::CONTAINS),
                 Method(sym::INDEX_METHOD),

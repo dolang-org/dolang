@@ -145,7 +145,7 @@ def cache_path
 do -> fs.Path
   import digest
   let source = source_identity $path
-  let key = dbg ["dolang-shell-cache-v5", source, mode, diagnose, fail, [...prelude.pairs()]]
+  let key = dbg ["dolang-shell-cache-v5", source, mode, diagnose, fail, [...prelude.iter()]]
   let hash = digest.blake3 $key
   vfs.with_host do (fs.cache_dir(app: "dolang") / "bytecode" / "${hash:x}.dolc")
 

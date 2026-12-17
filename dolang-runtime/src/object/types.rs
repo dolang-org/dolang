@@ -112,6 +112,7 @@ impl<'v> Protocol<'v> for Value {
         Some(Inspect {
             is_abstract: true,
             is_final: false,
+            is_mixable: false,
             members: value_members(),
             type_members: members![],
         })
@@ -199,6 +200,7 @@ impl<'v> Protocol<'v> for Type {
         Some(Inspect {
             is_abstract: true,
             is_final: false,
+            is_mixable: false,
             members: value_members(),
             type_members: members![],
         })
@@ -346,6 +348,7 @@ impl<'v> Protocol<'v> for Bool {
         Some(Inspect {
             is_abstract: false,
             is_final: true,
+            is_mixable: false,
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
                 Method(sym::STR_METHOD),
@@ -419,6 +422,7 @@ impl<'v> Protocol<'v> for NilType {
         Some(Inspect {
             is_abstract: false,
             is_final: true,
+            is_mixable: false,
             members: members![..Value],
             type_members: &[],
         })

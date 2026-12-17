@@ -216,9 +216,10 @@ pub def final[T] cls @ Meta[T] -> Meta[T]
 # A class is disjoint unless it is mixable, and no class can inherit from two
 # disjoint classes neither of which inherits from the other. A mixable class
 # takes the place of its nearest disjoint superclass, so subclasses of unrelated
-# disjoint classes may share it as a superclass. The type checker reports a
-# class that breaks this rule, and relies on it to know that unrelated disjoint
-# classes share no instances. See
+# disjoint classes may share it as a superclass. Defining a class that breaks
+# this rule raises a [`TypeError`](std.TypeError), and the type checker reports
+# it. The checker relies on the rule to know that unrelated disjoint classes
+# share no instances. See
 # [Disjoint Classes](../../types/classes.md#disjoint-classes).
 #
 # ```playground
@@ -754,9 +755,6 @@ pub @class Map[S @ {**}]: Mixed[S]
   @def values self -> Iter[Values[S]]
   @def values[K] self key @ K -> Iter[IndexItem[S, K]]
   pub def values self key = ...
-
-  # Yields key-value pairs, as ordinary iteration does.
-  pub def pairs self -> Iter[Entries[S]]
 
   # Destructures by key, leaving a rest that can also be destructured.
   pub def (unpack) self -> MixedRest[S]
@@ -1420,20 +1418,6 @@ pub class BaseArray[T]: Iterable[T] @Seq[T]
 
   # Returns an iterator with read-only unpacking.
   pub def iter self -> UnpackIter[T]
-    ...
-
-  # Returns an iterator yielding `(index, value)` pairs.
-  #
-  # ## Example
-  #
-  # ```playground
-  # for i v = [10, 20, 30].pairs()
-  #   echo "$i: $v"
-  # # 0: 10
-  # # 1: 20
-  # # 2: 30
-  # ```
-  pub def pairs self -> UnpackIter[Tuple[Int, T]]
     ...
 
   @def (index)[K] self key@K -> IndexItem[{*T}, K]
@@ -2658,15 +2642,8 @@ do
   # Returns an iterator of keys. Each distinct key is yielded exactly once, in the
   # order its first pair was inserted.
   #
-  # To visit each value of a repeated key, use
-  # [`pairs`](std.BaseDict.pairs) instead.
+  # To visit each value of a repeated key, iterate the dictionary instead.
   pub def keys self -> UnpackIter[Keys[S]]
-    ...
-
-  # Returns an iterator yielding `(key, value)` pairs, the same as ordinary
-  # iteration, so that a [`Dict`](std.Dict) and an [`Array`](std.Array) can be
-  # iterated by key and value alike.
-  pub def pairs self -> Iter[Entries[S]]
     ...
 
   # Returns an iterator of values. With no argument, it yields all stored values in
@@ -2916,11 +2893,6 @@ do
   # Returns an iterator of keys: each position, and each distinct key once, in
   # the order its first value was added.
   pub def keys self -> UnpackIter[Keys[Ts]]
-    ...
-
-  # Returns an iterator yielding `(key, value)` pairs, the same as ordinary
-  # iteration.
-  pub def pairs self -> Iter[Entries[Ts]]
     ...
 
   # Returns an iterator of values. With a `key`, it yields only that position's
@@ -4672,13 +4644,62 @@ do
   pub def (init) self source @ Spread[Ts]
     ...
 
-  # Gets the value for a symbol or position, with an optional default.
-  pub def get[D = nil]
+  # Tests whether a position or key is present. With a `value`, tests whether
+  # the position holds it, or any value of the key equals it.
+  pub def contains
     self
-    key @ (Int | Sym)
+    # the position or key
+    key @ Value
+    # a value to look for
+    value @ Value = ...
+  do -> Bool
+    ...
+
+  # Returns a shallow copy. Because packs are immutable, the returned copy may
+  # be the same object.
+  #
+  # When inherited by a Do subclass, `copy()` calls the subclass constructor with
+  # the source pack as a single positional argument.
+  pub def copy self -> Pack[...Ts]
+    ...
+
+  # Returns the number of positional items plus the number of distinct keys,
+  # or with a `key`, how many values it has.
+  pub def count self key @ Value = ... -> Int
+    ...
+
+  # Retrieves a positional item or a value of a key. Returns `nil` if it's
+  # missing and no alternative is provided.
+  #
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
+  # let p = pack first tag: a tag: b
+  # assert_eq (p.get :tag:) "b"
+  # assert_eq (p.get :tag: 0) "a"
+  # assert_eq (p.get 1 default: "none") "none"
+  # ```
+  pub def get[K, D = nil]
+    self
+    # the position or key
+    key @ K
+    # which value of a repeated key to retrieve (0-indexed; negative counts from end; default: last)
+    instance @ Int = ...
     :default @ D = ...
     :else @ (() -> D) = ...
-  do -> (Value | D)
+  do -> (IndexItem[Ts, K] | D)
+    ...
+
+  # Returns an iterator of keys: each position, and each distinct key once, in
+  # the order its first value was added.
+  pub def keys self -> UnpackIter[Keys[Ts]]
+    ...
+
+  # Returns an iterator of values. With a `key`, it yields only that position's
+  # value or that key's values.
+  @def values self -> UnpackIter[Values[Ts]]
+  @def values[K] self key@K -> UnpackIter[IndexItem[Ts, K]]
+  pub def values self key = ...
     ...
 
   # Replaces keys in a new `Pack`, leaving the original unchanged.
@@ -6060,10 +6081,6 @@ do
   pub def iter self -> UnpackIter[Union[...Ts]]
     ...
 
-  # Returns an iterator yielding `(index, value)` pairs.
-  pub def pairs self -> UnpackIter[Tuple[Int, Value]]
-    ...
-
   @def (index)[K] self key@K -> IndexItem[Ts, K]
   @def (index) self range@Range[Int] -> Tuple[*Union[...Ts]]
 
@@ -6072,7 +6089,7 @@ do
   # ```playground
   # #> import test:
   # #>   - assert_eq
-  # let pair = {name: "Alice"}.pairs().next()
+  # let pair = {name: "Alice"}.iter().next()
   # assert_eq $pair[0] :name:
   # assert_eq $pair[1] "Alice"
   # assert_eq $pair[-1] "Alice"

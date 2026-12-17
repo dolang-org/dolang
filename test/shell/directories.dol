@@ -41,7 +41,7 @@ def boot_options_deliver_history_and_prelude()
       assert_eq $_boot_options.history (s.args[0] == "true")
       assert_eq $_boot_options.fail :WARNING:
       assert_eq $_boot_options.diagnose :WARNING:
-      assert_eq [..._boot_options.prelude.pairs()] [("shell", "s")]
+      assert_eq [..._boot_options.prelude.iter()] [("shell", "s")]
     run $shell.exe --fail warning --import shell=s $script true
     run $shell.exe --fail warning --no-history --import shell=s $script false
     if (sys.os_info().family == :UNIX: && sys.os_info().os != :MACOS:)
