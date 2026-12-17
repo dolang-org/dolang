@@ -32,7 +32,7 @@ use super::{
     BoundMethod,
     interface::Request,
     protocol::{
-        self, GcObj, Inspect, Member, MemberKind, Protocol, TypeHandle, concrete_tcall,
+        self, GcObj, Inspect, Member, MemberKind, Protocol, TypeFlags, TypeHandle, concrete_tcall,
         is_special_mcall, recv_special_mcall, special_mcall_direct,
     },
 };
@@ -2395,7 +2395,7 @@ impl<'v, 'a> TypeBuilderInner<'v, 'a> {
         let Some(inspect) = supertype.op_inspect(self.vm) else {
             panic!("native object supertype must support inspect");
         };
-        if !inspect.is_abstract {
+        if !inspect.flags.contains(TypeFlags::ABSTRACT) {
             panic!(
                 "native object supertype must be abstract; a concrete supertype's representation \
                  cannot be inherited by a native type, so use `nominal_supertype` and implement \
@@ -2449,7 +2449,7 @@ impl<'v, 'a> TypeBuilderInner<'v, 'a> {
                 .op_inspect(self.vm)
                 .expect("native object supertype must support inspect");
             assert!(
-                inspect.is_abstract,
+                inspect.flags.contains(TypeFlags::ABSTRACT),
                 "native object supertype must be abstract"
             );
             for member in inspect.members {
@@ -3284,9 +3284,11 @@ impl<'v, T: Object<'v>> Protocol<'v> for TypeObjectWrap<'v, T> {
 
     fn op_inspect<'a>(this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: false,
-            is_final: T::FINAL,
-            is_mixable: false,
+            flags: if T::FINAL {
+                TypeFlags::FINAL
+            } else {
+                TypeFlags::empty()
+            },
             members: &this.vtbl().members,
             type_members: &this.vtbl().type_members,
         })

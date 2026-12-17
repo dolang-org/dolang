@@ -11,8 +11,8 @@ use crate::{
     object::{
         class,
         protocol::{
-            Inspect, Protocol, Recv, abstract_call, abstract_tcall, instance_get_fallback, members,
-            value_members,
+            Inspect, Protocol, Recv, TypeFlags, abstract_call, abstract_tcall,
+            instance_get_fallback, members, value_members,
         },
     },
     strand::Strand,
@@ -110,9 +110,7 @@ impl<'v> Protocol<'v> for Value {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: true,
-            is_final: false,
-            is_mixable: false,
+            flags: TypeFlags::ABSTRACT,
             members: value_members(),
             type_members: members![],
         })
@@ -198,9 +196,7 @@ impl<'v> Protocol<'v> for Type {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: true,
-            is_final: false,
-            is_mixable: false,
+            flags: TypeFlags::ABSTRACT,
             members: value_members(),
             type_members: members![],
         })
@@ -346,9 +342,7 @@ impl<'v> Protocol<'v> for Bool {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: false,
-            is_final: true,
-            is_mixable: false,
+            flags: TypeFlags::FINAL,
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
                 Method(sym::STR_METHOD),
@@ -420,9 +414,7 @@ impl<'v> Protocol<'v> for NilType {
     // inspection serves something besides inheritance.
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: false,
-            is_final: true,
-            is_mixable: false,
+            flags: TypeFlags::FINAL,
             members: members![..Value],
             type_members: &[],
         })

@@ -21,8 +21,8 @@ use crate::{
         interface::Request,
         native,
         protocol::{
-            Delegated, Dispatch, Inspect, Member, MemberKind, Recv, Spread, instance_get_fallback,
-            instance_mcall_fallback, is_special_mcall, recv_mcall,
+            Delegated, Dispatch, Inspect, Member, MemberKind, Recv, Spread, TypeFlags,
+            instance_get_fallback, instance_mcall_fallback, is_special_mcall, recv_mcall,
         },
         sym::SymObj,
     },
@@ -446,15 +446,9 @@ async fn build<'v, 's>(
     // A final type has no subclasses, which the type checker relies on. Supers are
     // marked inherited before any field default runs, so a default can't make one
     // final while this class is still being created; a creation that fails later
-    // leaves the mark, which only forbids `#[final]`.
+    // leaves it marked inherited, which only rules out `#[final]` and the like.
     for sup in tables.supers.borrow().iter() {
-        let is_final = match sup.downcast_ref(strand.builtin_types().class_object) {
-            Some(cls) => cls.annex().is_final.get(),
-            None => sup
-                .op_inspect(strand)
-                .is_some_and(|inspect| inspect.is_final),
-        };
-        if is_final {
+        if type_flags(strand, sup).contains(TypeFlags::FINAL) {
             let name = sup.to_string(strand)?;
             return Err(Error::type_error(
                 strand,
@@ -494,7 +488,7 @@ async fn build<'v, 's>(
 
     for sup in tables.supers.borrow().iter() {
         if let Some(cls) = sup.downcast_ref(strand.builtin_types().class_object) {
-            cls.annex().inherited.set(true);
+            cls.annex().insert_flags(TypeFlags::INHERITED);
         }
     }
 
@@ -617,7 +611,7 @@ async fn build<'v, 's>(
                     continue;
                 }
                 let mut entries = tables.entries.borrow_mut();
-                if inspect.is_abstract {
+                if inspect.flags.contains(TypeFlags::ABSTRACT) {
                     // Abstract super: store the type-object directly in each entry.
                     tables
                         .abstract_supers
@@ -747,9 +741,7 @@ async fn build<'v, 's>(
             .supers_glb
             .take()
             .expect("bug: supers' glb computed before the annex"),
-        is_final: Cell::new(false),
-        is_mixable: Cell::new(false),
-        inherited: Cell::new(false),
+        flags: Cell::new(TypeFlags::empty()),
     };
     embryo.finish_with_annex(
         strand,
@@ -963,41 +955,32 @@ impl StateTag for MemberScopeTag {
     type State<'v> = MemberScopeTypes<'v>;
 }
 
-/// Forbid inheriting from a class, as `#[final]` does
-pub(crate) fn make_final<'v, 's>(
+/// Set a flag on a class, as `#[final]` and `#[mixable]` do. Only a class written in Do
+/// that nothing inherits from yet takes one, since subclasses were checked against the
+/// flags it had.
+pub(crate) fn mark<'v, 's>(
     strand: &mut Strand<'v, 's>,
     class: &Value<'v>,
+    flag: TypeFlags,
 ) -> Result<'v, 's, ()> {
     let Some(class) = class.downcast_ref(strand.builtin_types().class_object) else {
         return Err(Error::type_error(strand, "expected a class"));
     };
     let annex = class.annex();
-    if annex.inherited.get() {
+    if annex.flags.get().contains(TypeFlags::INHERITED) {
         return Err(Error::state_error(
             strand,
             "a class already inherits from this one",
         ));
     }
-    annex.is_final.set(true);
+    annex.insert_flags(flag);
     Ok(())
 }
 
-/// Let a class be combined with unrelated classes, as `#[mixable]` does.
-pub(crate) fn make_mixable<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    class: &Value<'v>,
-) -> Result<'v, 's, ()> {
-    let Some(class) = class.downcast_ref(strand.builtin_types().class_object) else {
-        return Err(Error::type_error(strand, "expected a class"));
-    };
-    if class.annex().inherited.get() {
-        return Err(Error::state_error(
-            strand,
-            "a class already inherits from this one",
-        ));
-    }
-    class.annex().is_mixable.set(true);
-    Ok(())
+/// The flags of a runtime supertype.
+fn type_flags<'v>(strand: &Strand<'v, '_>, ty: &Value<'v>) -> TypeFlags {
+    ty.op_inspect(strand)
+        .map_or(TypeFlags::empty(), |inspect| inspect.flags)
 }
 
 /// The nearest disjoint ancestor of a runtime supertype: the type itself unless it's
@@ -1005,7 +988,7 @@ pub(crate) fn make_mixable<'v, 's>(
 fn disjoint_ancestor<'v, 'a>(strand: &Strand<'v, '_>, ty: &'a Value<'v>) -> &'a Value<'v> {
     if let Some(cls) = ty.downcast_ref(strand.builtin_types().class_object) {
         let annex = cls.annex();
-        return if annex.is_mixable.get() {
+        return if annex.flags.get().contains(TypeFlags::MIXABLE) {
             &annex.supers_glb
         } else {
             ty
@@ -1014,10 +997,7 @@ fn disjoint_ancestor<'v, 'a>(strand: &Strand<'v, '_>, ty: &'a Value<'v>) -> &'a 
     if let Some(ancestor) = super::error::disjoint_ancestor(strand, ty) {
         return ancestor;
     }
-    if ty
-        .op_inspect(strand)
-        .is_some_and(|inspect| inspect.is_mixable)
-    {
+    if type_flags(strand, ty).contains(TypeFlags::MIXABLE) {
         &strand.singletons().value
     } else {
         ty
@@ -1198,7 +1178,7 @@ impl<'v> ClassTypeEntry<'v> {
 }
 
 /// The immutable half of a class object: everything fixed at class creation,
-/// and the two flags that rule out each other later.
+/// and the flags that decorators and subclasses set later.
 ///
 /// Living in the annex keeps member lookup and dispatch free of the runtime
 /// borrow check; only class-level field storage needs one.
@@ -1231,12 +1211,14 @@ pub(crate) struct ClassObjectAnnex<'v> {
     // The glb of the supers' nearest disjoint ancestors, `Value` when there are none;
     // this class's nearest disjoint ancestor while it's mixable.
     pub(crate) supers_glb: Value<'v>,
-    // Set by `#[final]`; no class may then inherit from this one.
-    pub(crate) is_final: Cell<bool>,
-    // Set by `#[mixable]`, before any class inherits from this one.
-    pub(crate) is_mixable: Cell<bool>,
-    // Set once a class inherits from this one; `#[final]` then fails.
-    pub(crate) inherited: Cell<bool>,
+    // Set by decorators such as `#[final]` until a class inherits from this one.
+    flags: Cell<TypeFlags>,
+}
+
+impl ClassObjectAnnex<'_> {
+    fn insert_flags(&self, flags: TypeFlags) {
+        self.flags.set(self.flags.get() | flags);
+    }
 }
 
 /// The mutable half of a class object: storage for class-level fields.
@@ -1387,9 +1369,7 @@ impl<'v> Protocol<'v> for ClassObject<'v> {
     fn op_inspect<'a>(this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         let annex = this.annex();
         Some(Inspect {
-            is_abstract: false,
-            is_final: annex.is_final.get(),
-            is_mixable: annex.is_mixable.get(),
+            flags: annex.flags.get(),
             members: &annex.members,
             type_members: &annex.type_members,
         })

@@ -3,7 +3,8 @@ use std::hash::Hasher;
 use crate::{
     error::Error,
     object::{
-        array::Array, class, dict::Dict, float, int, pack, record::Record, structure::Struct, tuple,
+        array::Array, class, dict::Dict, float, int, pack, protocol::TypeFlags, record::Record,
+        structure::Struct, tuple,
     },
     unpack,
     value::StrEmbryo,
@@ -124,13 +125,13 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
         })
         .function("final", async move |strand, args, out| {
             unpack!(strand, args => class);
-            class::make_final(strand, &class)?;
+            class::mark(strand, &class, TypeFlags::FINAL)?;
             strand.store(out, class);
             Ok(())
         })
         .function("mixable", async move |strand, args, out| {
             unpack!(strand, args => class);
-            class::make_mixable(strand, &class)?;
+            class::mark(strand, &class, TypeFlags::MIXABLE)?;
             strand.store(out, class);
             Ok(())
         })

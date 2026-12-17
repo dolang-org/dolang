@@ -26,14 +26,26 @@ use crate::{
     with_slots,
 };
 
+bitflags::bitflags! {
+    /// Properties of a type that bear on instantiating it and inheriting from it.
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub(crate) struct TypeFlags: u8 {
+        /// The type has no instances of its own.
+        const ABSTRACT = 1 << 0;
+        /// The type refuses subclasses.
+        const FINAL = 1 << 1;
+        /// The type combines with unrelated disjoint types. A mixable built-in's
+        /// nearest disjoint ancestor is `Value`, except for error kinds; see
+        /// `class::disjoint_ancestor`.
+        const MIXABLE = 1 << 2;
+        /// A class inherits from the type, so its other flags are settled. Tracked only
+        /// for classes written in Do.
+        const INHERITED = 1 << 3;
+    }
+}
+
 pub(crate) struct Inspect<'v, 'a> {
-    pub(crate) is_abstract: bool,
-    /// Whether the type refuses subclasses
-    pub(crate) is_final: bool,
-    /// Whether the type combines with unrelated disjoint types. A mixable built-in's
-    /// nearest disjoint ancestor is `Value`, except for error kinds; see
-    /// `class::disjoint_ancestor`
-    pub(crate) is_mixable: bool,
+    pub(crate) flags: TypeFlags,
     pub(crate) members: &'a [Member<'v, 'a>],
     pub(crate) type_members: &'a [Member<'v, 'a>],
 }

@@ -23,7 +23,8 @@ use crate::{
 };
 
 use super::protocol::{
-    Inspect, Protocol, Recv, abstract_call, abstract_tcall, concrete_tcall, instance_get_fallback,
+    Inspect, Protocol, Recv, TypeFlags, abstract_call, abstract_tcall, concrete_tcall,
+    instance_get_fallback,
 };
 
 #[derive(Debug)]
@@ -210,9 +211,7 @@ impl<'v> Protocol<'v> for Type {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: true,
-            is_final: false,
-            is_mixable: false,
+            flags: TypeFlags::ABSTRACT,
             members: &[],
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -315,9 +314,11 @@ impl<'v> Protocol<'v> for VariantTypeObj {
 
     fn op_inspect<'a>(this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: false,
-            is_final: false,
-            is_mixable: this.get().0.is_mixable(),
+            flags: if this.get().0.is_mixable() {
+                TypeFlags::MIXABLE
+            } else {
+                TypeFlags::empty()
+            },
             members: members![..Value, Method(sym::INIT_METHOD), Method(sym::FMT_METHOD),],
             type_members: members![
                 Method(sym::VERBATIM_METHOD),

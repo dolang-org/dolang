@@ -63,8 +63,8 @@ use crate::{
         interface::Request,
         iter::{Surface, classify, iter_get, iter_mcall, sink_get, sink_mcall, spread_iter},
         protocol::{
-            Inspect, Protocol, Recv, Spread, abstract_call, abstract_tcall, instance_get_fallback,
-            is_special_mcall, members,
+            Inspect, Protocol, Recv, Spread, TypeFlags, abstract_call, abstract_tcall,
+            instance_get_fallback, is_special_mcall, members,
         },
     },
     strand::{InterruptMask, Strand},
@@ -128,9 +128,7 @@ impl<'v> Protocol<'v> for Io {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            is_abstract: true,
-            is_final: false,
-            is_mixable: false,
+            flags: TypeFlags::ABSTRACT,
             members: members![
                 Getter(sym::READABLE),
                 Getter(sym::WRITABLE),
