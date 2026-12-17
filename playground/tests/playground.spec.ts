@@ -256,7 +256,6 @@ test('the Strands tab shows the running strands as a tree, and empties when the 
   // under the main strand's innermost frame
   await expect.poll(() => strandRows(page)).toEqual([
     expect.stringMatching(/^1 strand \d+$/),
-    '2 <host>.<enter>',
     '2 <main>',
     '2 strand.fork',
     expect.stringMatching(/^3 strand \d+$/),
@@ -264,7 +263,6 @@ test('the Strands tab shows the running strands as a tree, and empties when the 
     '4 nap',
     '4 time.sleep',
     expect.stringMatching(/^1 strand \d+$/),
-    '2 strand.spawn',
     '2 <main>.<do>',
     '2 nap',
     '2 time.sleep',
@@ -295,7 +293,7 @@ test('a stuck run keeps its last strands once stopped', async ({ page }) => {
   await source(page, 'def spin()\n  loop\n    nil\nspin()');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await page.getByRole('tab', { name: 'Strands' }).click();
-  const rows = [expect.stringMatching(/^1 strand \d+$/), '2 <host>.<enter>', '2 <main>', '2 spin'];
+  const rows = [expect.stringMatching(/^1 strand \d+$/), '2 <main>', '2 spin'];
   await expect.poll(() => strandRows(page)).toEqual(rows);
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeEnabled();

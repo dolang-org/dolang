@@ -175,7 +175,8 @@ scope do |s|
     let inner = s.spawn do
       let short = receivers $current().backtrace()
       let long = receivers $current().backtrace(full: true)
-      assert_eq $short[-1] "<scoped>"
+      assert_eq $short[-1] "<main>.<do>"
+      assert_eq $long[short.len] "scope"
       assert (long.contains "<main>")
       assert (!(long.contains "outer_marker"))
       up_send.put nil

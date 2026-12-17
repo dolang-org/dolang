@@ -26,7 +26,7 @@ use crate::{
     arg::Args,
     bytecode::file,
     error::{Error, Result},
-    frame::{self, CallFrame, Native},
+    frame::{self, CallFrame},
     gc::{
         self, Boxable, Gc,
         arena::{Arena, Header, Scan, Visit},
@@ -1746,14 +1746,10 @@ impl<'v> Builder<'v> {
         // Safety: `strand` stays put until it drops, which unlinks it
         unsafe { strand.link_top_level() };
         let watch = AbortWatch::new(self.reg.inner, strand.base_interrupt().clone());
-        let native = Native {
-            module: "<host>".into(),
-            receiver: "<enter>".into(),
-            method: None,
-            parent: None,
-        };
-        let _sp = unsafe { strand.push_sp(frame::Ptr::Native(NonNull::from_ref(&native))) };
-        let mut strand = unsafe { Strand::from_native_frame(&strand, &native) };
+        let root = frame::Boundary { parent: None };
+        let _sp = unsafe { strand.push_sp(frame::Ptr::Boundary(NonNull::from_ref(&root))) };
+        // Safety: `root` outlives `strand`
+        let mut strand = unsafe { Strand::from_root(&strand, &root) };
 
         let mut background = FuturesUnordered::new();
 
@@ -1917,7 +1913,7 @@ mod tests {
     use std::{cell::Cell, hash::Hasher, rc::Rc};
 
     use super::*;
-    use crate::{frame::Frame, strand::yield_now, test_support::with_builder};
+    use crate::{strand::yield_now, test_support::with_builder};
 
     #[test]
     fn snapshot_captures_suspended_strands() {
@@ -1941,8 +1937,9 @@ mod tests {
             assert_ne!(main.id(), background.id());
             assert_eq!(main.parent(), None);
             assert_eq!(background.parent(), None);
-            assert_eq!(main.backtrace().last().unwrap().receiver(), "<enter>");
-            assert_eq!(background.backtrace().last().unwrap().receiver(), "spawn");
+            // Neither runs a frame of its own, and their roots don't show
+            assert!(main.backtrace().is_empty());
+            assert!(background.backtrace().is_empty());
             assert!(vm.snapshot().await.is_err());
         });
     }

@@ -40,7 +40,7 @@ assert_eq $all[0].strand $me
 assert_eq $all[0].parent nil
 let main_receivers = receivers $all[0].backtrace
 assert (main_receivers.contains "<main>")
-assert_eq $main_receivers[-1] "<enter>"
+assert_eq $main_receivers[-1] "<main>"
 
 # A suspended background strand shows where it is blocked.
 def waiter()
@@ -65,7 +65,8 @@ let s_receivers = receivers $s_info.backtrace
 # Innermost is the input the stream waits on, read by `next`
 assert_eq $s_receivers[1] "next"
 assert (s_receivers.contains "waiter")
-assert (s_receivers.contains "spawn")
+# Outermost is the strand's own function
+assert_eq $s_receivers[-1] "<main>.<do>"
 # The backtrace is cached once built
 assert_eq $s_info.backtrace.len $s_info.backtrace.len
 assert_eq (receivers(s.backtrace())) $s_receivers
@@ -80,8 +81,9 @@ let child_info = fork
     assert_eq $here.info().parent $me
     let short = receivers $here.backtrace()
     let long = receivers $here.backtrace(full: true)
-    assert_eq $short[-1] "<scoped>"
-    assert (long.len > short.len)
+    # The strand's own function is outermost; a full one continues at `fork`
+    assert_eq $short[-1] "<main>.<do>"
+    assert_eq $long[short.len] "fork"
     assert (long.contains "<main>")
     assert (!(short.contains "<main>"))
     # Wait for the sibling so both are live together
@@ -94,7 +96,7 @@ let child_info = fork
     assert_eq $kids[1] $here
     # The first child is suspended; its backtrace shows where
     let waiting = receivers $kids[0].backtrace()
-    assert_eq $waiting[-1] "<scoped>"
+    assert_eq $waiting[-1] "<main>.<do>"
     assert_eq $kids[0].info().parent $me
     go_send.put nil
     here

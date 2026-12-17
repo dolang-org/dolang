@@ -85,21 +85,16 @@ struct StrandInfo {
     id: u64,
     /// The scoped parent's ID, `None` for a top-level strand
     parent: Option<u64>,
-    /// Innermost first, without the boundary that links a scoped strand to its
-    /// parent
+    /// Innermost first
     frames: Vec<RunFrame>,
 }
 
 impl StrandInfo {
     fn new(source: &str, offsets: &Offsets, strand: &StrandSnapshot) -> Self {
-        let mut frames = strand.backtrace();
-        if strand.parent().is_some() {
-            frames = frames.split_last().map_or(frames, |(_, rest)| rest);
-        }
         Self {
             id: strand.id(),
             parent: strand.parent(),
-            frames: (frames.iter())
+            frames: (strand.backtrace().iter())
                 .map(|frame| run_frame(source, offsets, frame))
                 .collect(),
         }

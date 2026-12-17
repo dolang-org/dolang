@@ -533,16 +533,16 @@ pub class Strand
 
   # Captures the strand's calls, as an [`inspect.Backtrace`](inspect.Backtrace).
   #
-  # The capture ends at the strand's own start, which for a scoped strand is a
-  # `<scoped>` entry. A strand that hasn't started yet has an empty backtrace.
+  # The capture ends at the strand's outermost call. A strand that hasn't
+  # started yet has an empty backtrace.
   #
   # ## Errors
   #
   # `std.StateError` if the strand has exited.
   pub def backtrace
     self
-    # Whether to continue past `<scoped>` into the parent's calls. False by
-    # default.
+    # Whether a scoped strand's capture continues into its parent's calls.
+    # False by default.
     :full @ Bool = ...
   do -> Backtrace
     ...

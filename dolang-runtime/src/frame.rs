@@ -253,6 +253,14 @@ pub(crate) struct Native<'v> {
     pub(crate) parent: Option<Ptr<'v>>,
 }
 
+/// The root of a strand's frame chain.
+///
+/// The GC walk and a backtrace stop here, though a full backtrace of a scoped
+/// strand continues into its parent's frames. Backtraces never show it.
+pub(crate) struct Boundary<'v> {
+    pub(crate) parent: Option<Ptr<'v>>,
+}
+
 /// The type-erased head of a [`Scan`]: the link on the frame chain and the glue that
 /// visits through it.
 ///
@@ -336,7 +344,7 @@ impl<'v, T> Scan<'v, T> {
 pub(crate) enum Ptr<'v> {
     Do(NonNull<CallFrame<'v>>),
     Native(NonNull<Native<'v>>),
-    Boundary(NonNull<Native<'v>>),
+    Boundary(NonNull<Boundary<'v>>),
     Scan(NonNull<ScanFrame<'v>>),
 }
 
@@ -664,8 +672,8 @@ impl<'v, 'a> FrameInfo<'v, 'a> {
                 let loaded = &head.program;
                 loaded.func_source(head.func, head.pc.get())
             }
-            Ptr::Native(_) | Ptr::Boundary(_) => None,
-            Ptr::Scan(_) => unreachable!(),
+            Ptr::Native(_) => None,
+            Ptr::Boundary(_) | Ptr::Scan(_) => unreachable!(),
         }
     }
 
@@ -686,11 +694,11 @@ impl<'v, 'a> FrameInfo<'v, 'a> {
                     .func_name(head.func)
                     .unwrap_or(if head.func == 0 { "<main>" } else { "?" })
             }
-            Ptr::Native(head) | Ptr::Boundary(head) => {
+            Ptr::Native(head) => {
                 let head = unsafe { head.as_ref() };
                 head.receiver.as_ref()
             }
-            Ptr::Scan(_) => unreachable!(),
+            Ptr::Boundary(_) | Ptr::Scan(_) => unreachable!(),
         }
     }
 
@@ -700,11 +708,11 @@ impl<'v, 'a> FrameInfo<'v, 'a> {
     pub fn method(&self) -> Option<&str> {
         match self.0 {
             Ptr::Do(_) => None,
-            Ptr::Native(head) | Ptr::Boundary(head) => {
+            Ptr::Native(head) => {
                 let head = unsafe { head.as_ref() };
                 head.method.as_deref()
             }
-            Ptr::Scan(_) => unreachable!(),
+            Ptr::Boundary(_) | Ptr::Scan(_) => unreachable!(),
         }
     }
 
@@ -716,11 +724,11 @@ impl<'v, 'a> FrameInfo<'v, 'a> {
                 let head = unsafe { head.as_ref() };
                 head.program.module_name()
             }
-            Ptr::Native(head) | Ptr::Boundary(head) => {
+            Ptr::Native(head) => {
                 let head = unsafe { head.as_ref() };
                 Some(head.module.as_ref())
             }
-            Ptr::Scan(_) => unreachable!(),
+            Ptr::Boundary(_) | Ptr::Scan(_) => unreachable!(),
         }
     }
 }
@@ -761,10 +769,14 @@ impl<'v, 'a> Iterator for FrameIter<'v, 'a> {
                     self.head = head.parent;
                     break Some(FrameInfo(ptr, PhantomData));
                 }
-                Some(ptr @ (Ptr::Native(head) | Ptr::Boundary(head))) => {
+                Some(ptr @ Ptr::Native(head)) => {
                     let head = unsafe { head.as_ref() };
                     self.head = head.parent;
                     break Some(FrameInfo(ptr, PhantomData));
+                }
+                Some(Ptr::Boundary(head)) => {
+                    let head = unsafe { head.as_ref() };
+                    self.head = head.parent;
                 }
                 Some(Ptr::Scan(head)) => {
                     let head = unsafe { head.as_ref() };
