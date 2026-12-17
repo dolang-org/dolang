@@ -12,7 +12,7 @@ import type {
   AnalysisReply, AnalysisRequest, Diagnostic, HoverTip, InlayHint, PageCall, RunReply, RunRequest, Occurrence, Stream,
   TokenRange,
 } from './protocol';
-import { exampleGroups, examples } from './examples';
+import { exampleGroups, examples, exampleSlugs, exampleTitles } from './examples';
 import { decodeSource, encodeSource } from './share';
 import { loadDraft, saveDraft, store, stored } from './drafts';
 import { doIndentation } from './indent';
@@ -220,7 +220,16 @@ const exampleText = (label: string) => label === blankLabel ? '' : examples[labe
 // The editor's first text, its example label, and the text that counts as
 // unedited. A restored draft counts as edited unless it matches its example.
 async function initialSource(): Promise<{ doc: string, label: string, loaded: string }> {
-  const shared = new URLSearchParams(location.search).get('src');
+  const params = new URLSearchParams(location.search);
+  const slug = params.get('example');
+  if (slug !== null) {
+    if (Object.hasOwn(exampleTitles, slug)) {
+      const title = exampleTitles[slug];
+      return { doc: examples[title], label: title, loaded: examples[title] };
+    }
+    console.warn(`No example "${slug}"; loading default example instead.`);
+  }
+  const shared = params.get('src');
   if (shared) {
     try {
       const doc = await decodeSource(shared);
@@ -538,8 +547,13 @@ function stopRun() {
 runButton.onclick = () => activeRun === undefined ? startRun() : stopRun();
 shareButton.onclick = async () => {
   try {
-    const param = await encodeSource(view.state.doc.toString());
-    const url = `${location.origin}${location.pathname}?src=${param}`;
+    // An unedited example is shared by name, so the link stays short and
+    // follows later changes to the example.
+    const doc = view.state.doc.toString();
+    const query = label !== blankLabel && doc === loadedDoc
+      ? `example=${exampleSlugs[label]}`
+      : `src=${await encodeSource(doc)}`;
+    const url = `${location.origin}${location.pathname}?${query}`;
     window.history.replaceState(null, '', url);
     await navigator.clipboard.writeText(url);
     flash(shareButton, 'Copied!');

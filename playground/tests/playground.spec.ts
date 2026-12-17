@@ -378,6 +378,25 @@ test('Share round-trips compressed source and selects Blank on load', async ({ p
   await expect(page.locator('#output')).toHaveText('shared-source\n');
 });
 
+test('Share names an unedited example and loads it selected', async ({ page }) => {
+  await pick(page, 'Classes');
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
+  await expect.poll(() => page.url()).toContain('?example=language/classes');
+  const url = page.url();
+  // CodeMirror renders only the visible lines, so compare its document
+  const doc = () => page.evaluate(() =>
+    (window as unknown as { playground: { view: EditorView } }).playground.view.state.doc.toString());
+  const text = await doc();
+  await page.goto('/');
+  await source(page, 'echo other');
+  await expect.poll(() => savedDraft(page)).toContain('echo other');
+  await page.goto(url);
+  await expect(example(page, 'Classes')).toHaveAttribute('aria-current', 'true');
+  expect(await doc()).toBe(text);
+  await page.goto('/?example=language/no-such-example');
+  await expect(editorText(page)).toHaveText('echo other');
+});
+
 test('http requests run through fetch in Wasm', async ({ page, baseURL }) => {
   await source(page, `let base = "${baseURL}"\n` + readFileSync(new URL('./http.dol', import.meta.url), 'utf8'));
   await run(page);
