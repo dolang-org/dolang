@@ -102,8 +102,8 @@ def platform_error_codes_are_indexable_and_constructible()
   assert_throws $TypeError do sys.linux.Errno[("EAGAIN" !@ std.Unknown)]
   let abstract = (sys.unix.Errno !@ std.Unknown)
   assert_throws $TypeError do abstract[:EAGAIN:]
-  assert_throws $TypeError do (sys.ErrorCode !@ std.Unknown) 1
-  assert_throws $TypeError do (sys.unix.Errno !@ std.Unknown) 1
+  assert_throws $TypeError str: "type error: sys.unix.Errno is abstract" do (sys.unix.Errno !@ std.Unknown) 1
+  assert_throws $TypeError str: "type error: sys.ErrorCode is abstract" do (ErrorCode !@ std.Unknown) 1
   assert_throws $ValueError do sys.windows.WinError -1
 
 #[test]

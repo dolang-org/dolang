@@ -19,7 +19,7 @@ pub enum Signature {
         type_only: bool,
         name: String,
         binders: Vec<String>,
-        /// `final` and `mixable`
+        /// `abstract`, `final` and `mixable`
         decorators: Vec<String>,
         supers: Vec<String>,
     },
@@ -214,7 +214,7 @@ pub fn signature(unit: &Unit<'_>, id: NodeId) -> Option<Signature> {
             type_only,
             name,
             binders: binders(),
-            decorators: designated(&["final", "mixable"]),
+            decorators: designated(&["abstract", "final", "mixable"]),
             // A class's types are its superclasses
             supers: spans(|kind| matches!(kind, Kind::Type { .. }))
                 .iter()

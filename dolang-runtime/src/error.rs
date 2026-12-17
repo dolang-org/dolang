@@ -119,6 +119,12 @@ impl ErrorKind {
         }
     }
 
+    /// Whether the kind's class is abstract, as `std.dol` marks it.
+    pub(crate) fn is_abstract(self) -> bool {
+        use ErrorKind::*;
+        matches!(self, Concurrency | Shape | MissingItem | UnexpectedItem)
+    }
+
     /// Whether the kind's class is mixable, as `std.dol` marks it.
     pub(crate) fn is_mixable(self) -> bool {
         use ErrorKind::*;

@@ -21,6 +21,9 @@ pub def getter func
 pub def setter func
   ...
 
+pub def abstract cls
+  ...
+
 pub def final cls
   ...
 

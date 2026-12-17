@@ -144,6 +144,9 @@ impl Flow<'_, '_> {
                     self.missing(ty, None, self.special("call"), span, Vec::new());
                     CallTarget::new(None)
                 }
+                Constructor::Init(_) if self.is_abstract(class) => {
+                    self.abstract_target(class, generic, span)
+                }
                 Constructor::Init(signature) => {
                     let signature = signature.map(|signature| self.construction_at(ty, signature));
                     self.init_target(class, signature, generic, span)
@@ -230,6 +233,25 @@ impl Flow<'_, '_> {
         }
     }
 
+    fn is_abstract(&self, class: DeclId) -> bool {
+        self.db.declaration(class).source.is_abstract
+    }
+
+    /// Report instantiating an abstract class. Its arguments aren't checked, and the
+    /// result is still an instance.
+    fn abstract_target(&mut self, class: DeclId, generic: bool, span: Span) -> CallTarget {
+        self.failures += 1;
+        let ty = self.db.intern(Type::Decl(class));
+        if self.observing() {
+            let class = self.shown(ty);
+            self.problem(Problem::Abstract { span, class });
+        }
+        CallTarget {
+            instance: (!generic).then_some(ty),
+            ..CallTarget::new(None)
+        }
+    }
+
     /// A call of `impl(Type).(call)`, which instantiates the class object it's passed
     /// first, with the rest of its arguments, whatever `(call)` the class has. It
     /// needs the class's own object, since a subclass's `(init)` needn't conform,
@@ -268,6 +290,9 @@ impl Flow<'_, '_> {
                 }
                 let generic = matches!(self.db.ty(object), Type::Quantified { .. });
                 match self.solver(&Gas::default()).default_construction(class) {
+                    _ if self.is_abstract(class) => {
+                        self.abstract_target(class, generic, first.span)
+                    }
                     Some(signature) => {
                         let signature =
                             signature.map(|signature| self.construction_at(object, signature));

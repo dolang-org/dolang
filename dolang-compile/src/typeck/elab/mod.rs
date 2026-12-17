@@ -993,6 +993,8 @@ pub(crate) enum Designated {
     Getter,
     /// `std.setter`, which makes a method a computed field's setter
     Setter,
+    /// `std.abstract`, which forbids instantiating a class
+    Abstract,
     /// `std.final`, which forbids subclassing a class
     Final,
     /// `std.mixable`, which lets a class be combined with unrelated classes

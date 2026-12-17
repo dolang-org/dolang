@@ -156,6 +156,27 @@ out of a union.
 A [final](../language/classes.md#final-classes) class has no subclasses, so the
 checker treats its values as outside every class it doesn't inherit from.
 
+## Abstract Classes
+
+Instantiating an [abstract](../language/classes.md#abstract-classes) class is an
+error. Its class object can't be passed as a function either, unless it has a
+class-level `(call)`:
+
+```
+#[abstract]
+class Shape
+  pub field name @ Str = ""
+
+class Square: Shape
+
+def build make @ (() -> Shape) -> Shape
+  make()
+
+build $Square
+build $Shape   # error: a class object of `Shape` isn't a `() -> Shape`
+Shape()        # error: `Shape` is abstract
+```
+
 ## Object Initialization
 
 The checker verifies that a class's `(init)` initializes all its annotated

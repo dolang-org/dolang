@@ -242,21 +242,25 @@ def class_members()
   # Private members are left out
   assert_eq [...point["members"].filter(do |m| m["name"] == "helper")] []
 
-# A class records the prelude's `final` and `mixable` decorators, and no others.
+# A class records the prelude's `abstract`, `final` and `mixable` decorators, and
+# no others.
 #[test]
-def final_and_mixable_are_recorded()
+def marking_decorators_are_recorded()
   let out = extract_source |-
     #[final]
     #[mixable]
     pub class Both
     #[mixable]
     pub class Named
+    #[abstract]
+    pub class Base
     def tag cls
       cls
     #[tag]
     pub class Tagged
   assert_eq (entity(out, "Both")["decorators"]) ["final", "mixable"]
   assert_eq (entity(out, "Named")["decorators"]) ["mixable"]
+  assert_eq (entity(out, "Base")["decorators"]) ["abstract"]
   assert (!entity(out, "Tagged").contains("decorators"))
   # A local binding spelled `final` is not the prelude's
   let shadowed = extract_source |-

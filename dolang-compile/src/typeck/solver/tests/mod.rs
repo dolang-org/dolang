@@ -111,6 +111,7 @@ fn reserve(db: &mut Database, kind: DeclKind, name: &str) -> (DeclId, TypeId, De
             unit: db.allocate_unit(),
             span: crate::diag::Span::new(0, 0, 1),
         },
+        is_abstract: false,
         is_final: false,
         is_mixable: false,
         decorated: false,

@@ -177,6 +177,7 @@ impl Solver<'_> {
 
     /// A class's default construction, which runs `(init)` whatever `(call)`
     /// the class has: `impl(Type).(call)`'s, and a class object's without a `(call)`.
+    /// The caller rejects an abstract class.
     /// `None` if it's dynamic, and `Some(None)` if a signature doesn't reify or
     /// take a receiver.
     pub(crate) fn default_construction(&self, class: DeclId) -> Option<Option<Signature>> {
@@ -389,7 +390,8 @@ impl Solver<'_> {
     /// and otherwise, only for the `exact` object, its class's own static
     /// `(call)` or instantiation through `(init)`. A `Type[C]` may hold a
     /// subclass's object, which inherits no static and whose `(init)` needn't
-    /// conform, so without a class-level `(call)` it isn't callable.
+    /// conform, so without a class-level `(call)` it isn't callable. Nor is an
+    /// abstract class's without either `(call)`.
     fn object_signatures(&self, class: Nominal, exact: bool) -> Result<Option<Signatures>, Issue> {
         match self.object_member(class.clone(), exact, self.call_key(), false)? {
             Lookup::Found(found) if found.scope == Scope::Class => {
@@ -401,7 +403,7 @@ impl Solver<'_> {
             Lookup::Found(_) | Lookup::Missing => {}
             Lookup::Dynamic | Lookup::Fallback { .. } => return Ok(None),
         }
-        if !exact {
+        if !exact || self.db.declaration(class.declaration).source.is_abstract {
             return Err(Issue::Contradiction(Contradiction::Outside));
         }
         let signatures = match self.default_construction(class.declaration) {

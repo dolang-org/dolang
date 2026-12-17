@@ -207,6 +207,35 @@ do
   pub field name
 ```
 
+### Abstract Classes
+
+The [`abstract`](std.abstract) decorator marks a class that exists to be
+inherited from. Instantiating it raises a [`TypeError`](std.TypeError), but a
+subclass works as usual:
+
+```playground
+#> import test:
+#>   - assert_eq
+#[abstract]
+class Shape
+  pub field name
+
+  def (init) self name
+    self.name = name
+
+class Square: Shape
+  pub field side
+
+  def (init) self side
+    impl(Shape).(init) $self square
+    self.side = side
+
+assert_eq $Square(3).name "square"
+# Shape shape    # TypeError: Shape is abstract
+```
+
+Subclasses aren't abstract unless they're also decorated.
+
 ### Final Classes
 
 The [`final`](std.final) decorator forbids subclassing a class. Defining a

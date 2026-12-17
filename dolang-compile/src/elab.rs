@@ -3584,8 +3584,8 @@ impl<'a> Elaborater<'a> {
         }
     }
 
-    /// Whether a decorator is the canonical prelude `final` or `mixable`, which
-    /// return the class they are given.
+    /// Whether a decorator is the canonical prelude `abstract`, `final` or
+    /// `mixable`, which return the class they are given.
     fn is_marking_decorator(&self, scope: &Scope<'_>, decorator: &ast::Decorator) -> bool {
         let ast::Expr::Ident(ident) = &decorator.expr else {
             return false;
@@ -3596,7 +3596,8 @@ impl<'a> Elaborater<'a> {
         let Origin::PreludeItem { module, item } = scope.origin(res) else {
             return false;
         };
-        &self.bintab[module] == "std" && matches!(&self.bintab[item], "final" | "mixable")
+        &self.bintab[module] == "std"
+            && matches!(&self.bintab[item], "abstract" | "final" | "mixable")
     }
 
     fn visit_field_decorators(
@@ -3809,8 +3810,8 @@ impl<'a> Elaborater<'a> {
 
         // Visit the class body in a new class scope. A decorator's result
         // need not be the class, so a decorated class's binding grants no
-        // private access, unless every decorator is `final` or `mixable`,
-        // which return their argument.
+        // private access, unless every decorator is `abstract`, `final` or
+        // `mixable`, which return their argument.
         {
             let binding = class
                 .decorators

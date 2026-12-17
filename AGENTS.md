@@ -636,7 +636,7 @@ echo $p.magnitude()           # method call
 
 Classes are disjoint by default: the checker rejects a class inheriting from
 two unrelated classes. Mark the extra parents `#[mixable]` (prelude decorator;
-`#[final]` forbids subclassing):
+`#[final]` forbids subclassing, `#[abstract]` forbids direct instances):
 
 ```
 #[mixable]

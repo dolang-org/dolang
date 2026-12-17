@@ -127,6 +127,7 @@ pub(crate) fn install(db: &mut Database, tables: &mut Tables<'_>, diags: &mut Ve
                         result_kind: record.result,
                         name,
                         span,
+                        is_abstract: record.is_abstract,
                         is_final: record.is_final,
                         is_mixable: record.is_mixable,
                         decorated: record.decorated,

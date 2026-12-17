@@ -383,9 +383,9 @@ fn decorator_designation(tables: &Tables<'_>, decorator: &Decorator) -> Option<D
     }
 }
 
-/// Whether a class's decorators are all std's `final` and `mixable`, each of
-/// which returns the class it is given after marking it, and `mark` is one of
-/// them. Without decorators, a class has no mark.
+/// Whether a class's decorators are all std's `abstract`, `final` and `mixable`,
+/// each of which returns the class it is given after marking it, and `mark` is one
+/// of them. Without decorators, a class has no mark.
 pub(crate) fn decorated(tables: &Tables<'_>, class: &Class, mark: Designated) -> bool {
     class
         .decorators
@@ -394,20 +394,20 @@ pub(crate) fn decorated(tables: &Tables<'_>, class: &Class, mark: Designated) ->
         && marked_only(tables, class)
 }
 
-/// Whether a class's decorators are all std's `final` and `mixable`, which keep
-/// its class object
+/// Whether a class's decorators are all std's `abstract`, `final` and `mixable`,
+/// which keep its class object
 fn marked_only(tables: &Tables<'_>, class: &Class) -> bool {
     class.decorators.iter().all(|decorator| {
         matches!(
             decorator_designation(tables, decorator),
-            Some(Designated::Final | Designated::Mixable)
+            Some(Designated::Abstract | Designated::Final | Designated::Mixable)
         )
     })
 }
 
 /// Whether a def's or class's decorators replace its value: a def's
-/// implementation's, or a class's that aren't all std's `final` and `mixable`. A
-/// protocol has no value.
+/// implementation's, or a class's that aren't all std's `abstract`, `final` and
+/// `mixable`. A protocol has no value.
 pub(crate) fn replaced(tables: &Tables<'_>, decl: DeclId) -> bool {
     let owner = tables.decl(decl);
     match tables.surface(decl) {
@@ -619,6 +619,7 @@ pub(super) fn designation(tables: &Tables<'_>, decl: DeclId) -> Option<(Designat
         ("std", "Unpack") => (Designated::Unpack, DeclKind::Protocol),
         ("std", "getter") => (Designated::Getter, DeclKind::Function),
         ("std", "setter") => (Designated::Setter, DeclKind::Function),
+        ("std", "abstract") => (Designated::Abstract, DeclKind::Function),
         ("std", "final") => (Designated::Final, DeclKind::Function),
         ("std", "mixable") => (Designated::Mixable, DeclKind::Function),
         _ => return None,

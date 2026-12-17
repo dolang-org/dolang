@@ -17,12 +17,13 @@ let PRELUDE_ITEMS = Set $
   - setter
   - class
   - static
+  - abstract
   - final
   - mixable
 
 # The class decorators the type checker designates, which are part of a
 # class's contract and so are recorded on its entity
-let CLASS_DECORATORS = ["final", "mixable"]
+let CLASS_DECORATORS = ["abstract", "final", "mixable"]
 
 # Where a span starts, with its line and column counted from zero.
 def pos_json pos

@@ -563,7 +563,7 @@ impl<'v> Protocol<'v> for Iterable {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            flags: TypeFlags::ABSTRACT | TypeFlags::MIXABLE,
+            flags: TypeFlags::ABSTRACT | TypeFlags::STATELESS | TypeFlags::MIXABLE,
             members: iterable_members(),
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -635,7 +635,7 @@ impl<'v> Protocol<'v> for Sinkable {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            flags: TypeFlags::ABSTRACT | TypeFlags::MIXABLE,
+            flags: TypeFlags::ABSTRACT | TypeFlags::STATELESS | TypeFlags::MIXABLE,
             members: sinkable_members(),
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -1499,7 +1499,7 @@ impl<'v> Protocol<'v> for Iter {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            flags: TypeFlags::ABSTRACT | TypeFlags::MIXABLE,
+            flags: TypeFlags::ABSTRACT | TypeFlags::STATELESS | TypeFlags::MIXABLE,
             members: iter_members(),
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -1737,7 +1737,7 @@ impl<'v> Protocol<'v> for Sink {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            flags: TypeFlags::ABSTRACT | TypeFlags::MIXABLE,
+            flags: TypeFlags::ABSTRACT | TypeFlags::STATELESS | TypeFlags::MIXABLE,
             members: sink_members(),
             type_members: members![
                 Method(sym::VERBATIM_METHOD),

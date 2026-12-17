@@ -55,6 +55,7 @@ trait CodeType<'v>: Sized + 'v {
     const NAME: &'v str;
     const MODULE: &'v str;
     const ERRNO: bool = false;
+    /// The system whose codes these are. A type without one is an abstract supertype.
     const OPERATING_SYSTEM: Option<OperatingSystem> = None;
 
     fn value(raw: i32) -> i64 {
@@ -90,6 +91,7 @@ pub(crate) fn system_code_name(
 impl<'v, T: CodeType<'v>> Object<'v> for CodeObject<T> {
     const NAME: &'v str = T::NAME;
     const MODULE: &'v str = T::MODULE;
+    const ABSTRACT: bool = T::OPERATING_SYSTEM.is_none();
     type Annex = CodeAnnex;
     type Type = ();
     type TypeAnnex = ();

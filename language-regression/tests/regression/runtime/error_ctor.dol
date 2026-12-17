@@ -141,11 +141,11 @@ assert_ctor_fail $CompileError type: $TypeError msg: "type error: expected `Str`
 assert_ctor_fail $RuntimeError type: $TypeError msg: "type error: expected `Str`" 123
 
 assert_ctor_fail $AbortError type: $TypeError msg: "type error: not instantiable" "stop"
-assert_throws $TypeError str: "type error: not instantiable" do ShapeError()
-assert_throws $TypeError str: "type error: not instantiable" do MissingItemError()
-assert_throws $TypeError str: "type error: not instantiable" do UnexpectedItemError()
-assert_throws $TypeError str: "type error: not instantiable" do ConcurrencyError()
-assert_throws $TypeError str: "type error: not instantiable" do ConcurrencyError "shared"
+assert_throws $TypeError str: "type error: std.ShapeError is abstract" do ShapeError()
+assert_throws $TypeError str: "type error: std.MissingItemError is abstract" do MissingItemError()
+assert_throws $TypeError str: "type error: std.UnexpectedItemError is abstract" do UnexpectedItemError()
+assert_throws $TypeError str: "type error: std.ConcurrencyError is abstract" do ConcurrencyError()
+assert_throws $TypeError str: "type error: std.ConcurrencyError is abstract" do ConcurrencyError "shared"
 
 # Error types render under their std names
 assert_eq (str ConcurrencyError) "std.ConcurrencyError"

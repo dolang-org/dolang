@@ -114,7 +114,7 @@ impl<'v> Protocol<'v> for ImplProxyObj<'v> {
                     return Ok(());
                 }
                 Some(
-                    ClassEntry::Abstract(_, MemberKind::Method)
+                    ClassEntry::Stateless(_, MemberKind::Method)
                     | ClassEntry::Delegate(_, MemberKind::Method),
                 ) => true,
                 Some(_) => false,

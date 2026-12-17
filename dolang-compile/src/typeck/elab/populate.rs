@@ -1298,6 +1298,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                     unit: decl.unit,
                     span: sig_span(tables, key.0, key.1),
                 },
+                is_abstract: false,
                 is_final: false,
                 is_mixable: false,
                 decorated: false,
@@ -1396,6 +1397,8 @@ impl<'t, 'u> Populate<'t, 'u> {
             DeclNode::Class(class) => {
                 let body = self.db.intern(Type::Decl(id));
                 let mut declaration = self.declaration((id, 0), decl.kind, Kind::Type, body);
+                declaration.source.is_abstract =
+                    sig::decorated(tables, class, Designated::Abstract);
                 declaration.source.is_final = sig::decorated(tables, class, Designated::Final);
                 declaration.source.is_mixable = sig::decorated(tables, class, Designated::Mixable);
                 declaration.source.decorated = sig::replaced(tables, id);
@@ -1517,6 +1520,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                             unit: decl.unit,
                             span: quantifier.span,
                         },
+                        is_abstract: false,
                         is_final: false,
                         is_mixable: false,
                         decorated: false,

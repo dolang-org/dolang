@@ -111,8 +111,10 @@ echo $registry
 This is useful for registries, metadata attachment, or replacing the class with
 an adapted version.
 
-The prelude's `final` decorator returns the class after forbidding subclasses
-of it. See [Final Classes](./classes.md#final-classes).
+The prelude's `abstract` and `final` decorators return the class after
+forbidding instances or subclasses of it. See
+[Abstract Classes](./classes.md#abstract-classes) and
+[Final Classes](./classes.md#final-classes).
 
 ## Method Decorators
 

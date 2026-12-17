@@ -123,6 +123,12 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
             unpack!(strand, args => value);
             crate::object::field_proxy::create(strand, &value, out)
         })
+        .function("abstract", async move |strand, args, out| {
+            unpack!(strand, args => class);
+            class::mark(strand, &class, TypeFlags::ABSTRACT)?;
+            strand.store(out, class);
+            Ok(())
+        })
         .function("final", async move |strand, args, out| {
             unpack!(strand, args => class);
             class::mark(strand, &class, TypeFlags::FINAL)?;

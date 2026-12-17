@@ -160,7 +160,7 @@ fn definition_within<'v>(vm: &Vm<'v>, value: &Value<'v>, depth: usize) -> Option
         let class = receiver.downcast_ref(types.class_object)?;
         let class = class.annex();
         if let Some(
-            ClassEntry::Abstract(_, MemberKind::Method)
+            ClassEntry::Stateless(_, MemberKind::Method)
             | ClassEntry::Delegate(_, MemberKind::Method),
         ) = class.entry(method)
         {

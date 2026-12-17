@@ -190,6 +190,38 @@ pub def dict[...Ts @ {*(Sym): Value}] ...pairs @ Ts -> Dict[Ts]
 pub def fields[T] value @ T -> FieldProxy[Fields[T], MutFields[T]]
   ...
 
+# Decorator forbidding instances of a class other than its subclasses'.
+#
+# Calling an abstract class, or passing it to `impl(Type).(call)`, raises a
+# [`TypeError`](std.TypeError), which the type checker reports too. A subclass isn't
+# abstract unless it's also decorated, and its `(init)` may call the abstract
+# class's. An abstract class with a class-level `(call)` can still be called, for
+# example to choose a subclass to instantiate.
+#
+# ```playground
+# #> import test:
+# #>   - assert_eq
+# #[abstract]
+# class Shape
+#   pub def sides _self
+#     0
+#
+# class Square: Shape
+#   pub def sides _self
+#     4
+#
+# assert_eq $Square().sides() 4
+# ```
+#
+# ## Errors
+#
+# | Exception | Condition |
+# | --- | --- |
+# | [`TypeError`](std.TypeError) | `cls` isn't a class written in Do. |
+# | [`StateError`](std.StateError) | A class already inherits from `cls`. |
+pub def abstract[T] cls @ Meta[T] -> Meta[T]
+  ...
+
 # Decorator forbidding subclasses of a class.
 #
 # A class that inherits from a final class fails to be created. Since a final
@@ -495,11 +527,11 @@ pub def verbatim value @ Value -> Str
 # The abstract base type for all errors. All error types in `std` inherit
 # from `Error`, so it can be used as a catch-all in typed `catch` handlers.
 #
-# `Error` is abstract: it has no representation of its own, so it can't be
-# constructed. A class can inherit from it directly, but has no constructor to
-# chain to and must define its own `(str)`. Such a class is not a
+# A class can inherit from `Error` directly, but must define its own `(str)`. Such a
+# class is not a
 # [`RuntimeError`](std.RuntimeError), so `catch RuntimeError` doesn't handle
 # it; subclass `RuntimeError` or one of its subtypes for ordinary errors.
+#[abstract]
 pub class Error
 
 
@@ -556,8 +588,8 @@ pub class RuntimeError: Error
 # Binding arguments and destructuring share one mechanism, so `def f x y`,
 # `bind args`, and `let a b = parts` all raise the same errors. A conditional
 # pattern, such as a `match` arm, fails to match on any `ShapeError` rather than
-# raising it. `ShapeError` is abstract: catch it, but construct or subclass one
-# of its concrete subtypes.
+# raising it. Subclass one of its concrete subtypes, not `ShapeError` itself.
+#[abstract]
 pub class ShapeError: RuntimeError
 
 
@@ -857,6 +889,7 @@ pub @class MutSeq[T]: Seq[T] AssignSeq[T]
 #
 # assert_eq [...Bag().map(do |x| x * 2)] [2, 4, 6]
 # ```
+#[abstract]
 #[mixable]
 pub class Iterable[T]: @BaseIterable[T]
   # Returns an iterator over the value.
@@ -1162,6 +1195,7 @@ pub class Iterable[T]: @BaseIterable[T]
 # doubled.put 3
 # assert_eq $items [6]
 # ```
+#[abstract]
 #[mixable]
 pub class Sinkable[T]: @BaseSinkable[T]
   # Returns a sink over the value.
@@ -1294,6 +1328,7 @@ pub class Sinkable[T]: @BaseSinkable[T]
 # scaled.put 2
 # assert_eq $c.items [1, 20]
 # ```
+#[abstract]
 #[mixable]
 pub class Sink[T]: Sinkable[T] @BaseSink[T]
   @def prechomp[U @ (Str | Bin)] self @ Sink[U] -> Sink[U]
@@ -2471,9 +2506,8 @@ pub class CompileError: RuntimeError
 # [`DeadlockError`](std.DeadlockError), errors from overlapping uses of a
 # resource.
 #
-# `catch ConcurrencyError` handles both. Calling `ConcurrencyError` raises
-# [`TypeError`](std.TypeError); a subclass chains to its `(init)` and constructs
-# normally.
+# `catch ConcurrencyError` handles both.
+#[abstract]
 #[mixable]
 pub class ConcurrencyError: RuntimeError
   # Builds an error reporting a conflicting concurrent operation, for a
@@ -3213,7 +3247,7 @@ pub @let FmtKind = $
   | :EXP:
   | :FIXED:
 
-# `Func` is the abstract supertype of function values.
+# The supertype of function values.
 #
 # In a type, `Func` is any function. A class that declares `(call)` names
 # `Func` among its supertypes to be passed as a function, with its `(call)`'s
@@ -3222,6 +3256,7 @@ pub @let FmtKind = $
 # `Func` is disjoint, so a class that inherits another disjoint class can't
 # also be a `Func`. Its instances are still called through `(call)`. To pass one
 # as a function, pass its bound `obj.(call)` or a `do` block that calls it.
+#[abstract]
 pub class Func
 
 # An unbound interpolation in a [`Fmt`](std.Fmt).
@@ -4098,7 +4133,7 @@ pub class IterStop: Error
     ...
 
 
-# Abstract mix-in that gives an iterator the methods below. A class that implements
+# Mix-in that gives an iterator the methods below. A class that implements
 # [`(next)`](std.BaseIter) and subclasses `Iter` gets these methods for free,
 # along with an `(iter)` that returns the iterator itself. Built-in iterators
 # are `Iter`. See [Classes](../../language/classes.md#next-iterator-protocol)
@@ -4121,6 +4156,7 @@ pub class IterStop: Error
 #
 # assert_eq [...Countdown(3).map(do |x| x * 10)] [30, 20, 10]
 # ```
+#[abstract]
 #[mixable]
 pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   # Consumes the iterator and tests whether every value is truthy, or satisfies
@@ -4409,8 +4445,8 @@ pub @class UnpackIter[T]: Iter[T] Unpack[T, Rest: UnpackIter[T]]
   pub def (iter) self -> UnpackIter[T]
 
 
-# Supertype of errors for a missing positional or key item. Abstract, like
-# [`ShapeError`](std.ShapeError).
+# Supertype of errors for a missing positional or key item.
+#[abstract]
 pub class MissingItemError: ShapeError
 
 
@@ -6144,8 +6180,8 @@ pub class TypeError: RuntimeError
     ...
 
 
-# The type of a class whose instances are `T`. `Type` is the type of all types
-# and cannot be constructed directly.
+# The type of a class whose instances are `T`. `Type` is the type of all types.
+#[abstract]
 pub class Type[T]: Func
   field instance @ Phantom[T]
 
@@ -6157,8 +6193,8 @@ pub class Type[T]: Func
   pub def (call) self *args **opts
     ...
 
-# Supertype of errors for an unexpected positional or key item. Abstract, like
-# [`ShapeError`](std.ShapeError).
+# Supertype of errors for an unexpected positional or key item.
+#[abstract]
 pub class UnexpectedItemError: ShapeError
 
 
@@ -6217,9 +6253,10 @@ pub class ValueError: RuntimeError
     ...
 
 
-# `Value` is the abstract supertype of all values.
+# The supertype of all values.
 #
 # Every value has its members, and a class declares one only to replace it.
+#[abstract]
 pub class Value
   # Returns the hash code, which is equal for equal values.
   pub def (hash) self -> Int

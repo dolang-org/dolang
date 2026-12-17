@@ -211,7 +211,7 @@ impl<'v> Protocol<'v> for Type {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            flags: TypeFlags::ABSTRACT,
+            flags: TypeFlags::ABSTRACT | TypeFlags::STATELESS,
             members: &[],
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -314,11 +314,7 @@ impl<'v> Protocol<'v> for VariantTypeObj {
 
     fn op_inspect<'a>(this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            flags: if this.get().0.is_mixable() {
-                TypeFlags::MIXABLE
-            } else {
-                TypeFlags::empty()
-            },
+            flags: variant_flags(this.get().0),
             members: members![..Value, Method(sym::INIT_METHOD), Method(sym::FMT_METHOD),],
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -336,10 +332,9 @@ impl<'v> Protocol<'v> for VariantTypeObj {
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
         let kind = this.get().0;
-        // Only a subclass, chaining through `(init)`, constructs the base of
-        // the concurrency errors.
-        if kind == ErrorKind::Concurrency {
-            return Err(Error::type_error(strand, "not instantiable"));
+        if kind.is_abstract() {
+            let name = format!("std.{}", type_name(kind));
+            return Err(abstract_call(strand, &name));
         }
         let mut error = construct(kind, strand, args)?;
         error.get_value(strand, out);
@@ -513,6 +508,13 @@ fn construct<'v, 's>(
             Error::timed_out(strand)
         }
     })
+}
+
+fn variant_flags(kind: ErrorKind) -> TypeFlags {
+    let mut flags = TypeFlags::empty();
+    flags.set(TypeFlags::ABSTRACT, kind.is_abstract());
+    flags.set(TypeFlags::MIXABLE, kind.is_mixable());
+    flags
 }
 
 /// Whether a variant type has a constructor, and so can be subclassed.

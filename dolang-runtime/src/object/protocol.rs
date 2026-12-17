@@ -30,7 +30,7 @@ bitflags::bitflags! {
     /// Properties of a type that bear on instantiating it and inheriting from it.
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
     pub(crate) struct TypeFlags: u8 {
-        /// The type has no instances of its own.
+        /// The type can't be instantiated, though its subclasses can.
         const ABSTRACT = 1 << 0;
         /// The type refuses subclasses.
         const FINAL = 1 << 1;
@@ -41,6 +41,9 @@ bitflags::bitflags! {
         /// A class inherits from the type, so its other flags are settled. Tracked only
         /// for classes written in Do.
         const INHERITED = 1 << 3;
+        /// A native type without a representation, so an instance of a subclass has no
+        /// native slot for it.
+        const STATELESS = 1 << 4;
     }
 }
 
@@ -3334,7 +3337,7 @@ pub(crate) fn abstract_init<'v, 's, T: ?Sized + Protocol<'v>>(
     Ok(())
 }
 
-/// The error from calling an abstract native type object, named `name`.
+/// The error from instantiating an abstract type named `name`.
 pub(crate) fn abstract_call<'v, 's>(strand: &mut Strand<'v, 's>, name: &str) -> Error<'v, 's> {
     Error::type_error(strand, format!("{name} is abstract"))
 }
