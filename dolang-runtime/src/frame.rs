@@ -34,6 +34,24 @@ pub trait Frame {
     fn module(&self) -> Option<Cow<'_, str>>;
 }
 
+impl<F: Frame + ?Sized> Frame for &F {
+    fn source(&self) -> Option<(Cow<'_, str>, Span)> {
+        (**self).source()
+    }
+
+    fn receiver(&self) -> Cow<'_, str> {
+        (**self).receiver()
+    }
+
+    fn method(&self) -> Option<Cow<'_, str>> {
+        (**self).method()
+    }
+
+    fn module(&self) -> Option<Cow<'_, str>> {
+        (**self).module()
+    }
+}
+
 pub(crate) struct CallFrame<'v> {
     pub(crate) parent: Option<Ptr<'v>>,
     pub(crate) program: Gc<'v, Program<'v>>,

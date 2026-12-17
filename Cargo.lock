@@ -1276,6 +1276,7 @@ dependencies = [
  "futures",
  "libc",
  "rustyline",
+ "signal-hook-registry",
  "tokio",
  "windows-sys 0.61.2",
 ]

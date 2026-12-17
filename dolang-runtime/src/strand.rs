@@ -23,7 +23,8 @@
 //! suspended strand's `sp` points at its innermost frame: Do and slot frames
 //! push it for the GC, and async native frames push it so backtraces include
 //! the call a strand is blocked in. The running strand walks from its live
-//! `fp` instead.
+//! `fp` instead. [`Vm::snapshot`] does the walk in a task on the VM's event
+//! loop, where no strand is running, and returns owned data.
 //!
 //! # Rooting
 //!
@@ -71,7 +72,7 @@ impl InterruptMask {
 
 use crate::{
     error::{BacktraceIter, Error, ErrorSlot, ErrorTable, Result, UnwindEntry},
-    frame::{self, FrameIter, Native},
+    frame::{self, Frame, FrameIter, Native, Span},
     gc::arena::Visit,
     method,
     object::{BuiltinTypes, Singletons, protocol::GcObj, range, strand::Handle, tuple},
@@ -1385,6 +1386,108 @@ pub(crate) struct RawInfo<'v> {
     pub(crate) entries: Vec<UnwindEntry<'v>>,
 }
 
+/// Every running strand in the VM: each top-level strand in creation order,
+/// followed by its scoped descendants in creation order.
+///
+/// # Safety
+/// The strands must not be used past the next yield, which could let one exit.
+unsafe fn running_strands<'a, 'v>(vm: &'a Vm<'v>) -> Vec<&'a StrandInner<'v>> {
+    let mut leaders: Vec<_> = unsafe { vm.strands.iter() }
+        .map(|p| unsafe { &*p.cast::<StrandInner<'v>>().as_ptr() })
+        .collect();
+    leaders.reverse();
+    let mut out = Vec::new();
+    for leader in leaders {
+        out.push(leader);
+        out.extend(leader.group_members());
+    }
+    out
+}
+
+/// One frame of a [`StrandSnapshot`]'s backtrace.
+#[derive(Clone, Debug)]
+pub struct FrameSnapshot {
+    source: Option<(String, Span)>,
+    receiver: String,
+    method: Option<String>,
+    module: Option<String>,
+}
+
+impl FrameSnapshot {
+    fn new(entry: &UnwindEntry<'_>) -> Self {
+        Self {
+            source: entry.source().map(|(path, span)| (path.into_owned(), span)),
+            receiver: entry.receiver().into_owned(),
+            method: entry.method().map(Cow::into_owned),
+            module: entry.module().map(Cow::into_owned),
+        }
+    }
+}
+
+impl Frame for FrameSnapshot {
+    fn source(&self) -> Option<(Cow<'_, str>, Span)> {
+        let (path, span) = self.source.as_ref()?;
+        Some((Cow::Borrowed(path), *span))
+    }
+
+    fn receiver(&self) -> Cow<'_, str> {
+        Cow::Borrowed(&self.receiver)
+    }
+
+    fn method(&self) -> Option<Cow<'_, str>> {
+        self.method.as_deref().map(Cow::Borrowed)
+    }
+
+    fn module(&self) -> Option<Cow<'_, str>> {
+        self.module.as_deref().map(Cow::Borrowed)
+    }
+}
+
+/// One strand's state, as captured by [`Vm::snapshot`].
+#[derive(Clone, Debug)]
+pub struct StrandSnapshot {
+    id: u64,
+    parent: Option<u64>,
+    backtrace: Vec<FrameSnapshot>,
+}
+
+impl StrandSnapshot {
+    /// The strand's ID, which is never reused and matches `strand.Strand.id` in Do.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// ID of the scoped parent, or `None` for a top-level strand.
+    pub fn parent(&self) -> Option<u64> {
+        self.parent
+    }
+
+    /// The strand's frames, deepest first, up to its scoped parent's.
+    pub fn backtrace(&self) -> &[FrameSnapshot] {
+        &self.backtrace
+    }
+
+    /// Capture every running strand in the VM, in the order of [`running_strands`].
+    ///
+    /// # Safety
+    /// Every strand must be suspended.
+    pub(crate) unsafe fn capture(vm: &Vm<'_>) -> Vec<Self> {
+        // Safety: the walk is synchronous, so the strands stay live and suspended.
+        // The loose entries drop before anything allocates a GC object.
+        unsafe { running_strands(vm) }
+            .into_iter()
+            .map(|strand| Self {
+                id: strand.cell().id(),
+                parent: strand.parent().map(|parent| parent.cell().id()),
+                backtrace: unsafe { strand.suspended_entries(false) }
+                    .iter()
+                    .map(FrameSnapshot::new)
+                    .collect(),
+            })
+            .collect()
+    }
+}
+
 /// Collect backtrace entries from a frame chain, deepest first.
 ///
 /// Records a `<scoped>` boundary and stops there unless `full` is set, in which
@@ -1504,7 +1607,7 @@ impl<R> Drop for Pinned<'_, '_, '_, R> {
 /// Future that suspends once, waking itself first, so the executor can run other
 /// work before it completes. See [`yield_now`].
 #[must_use = "futures do nothing unless awaited"]
-pub struct YieldNow {
+pub(crate) struct YieldNow {
     yielded: bool,
 }
 
@@ -1524,10 +1627,8 @@ impl Future for YieldNow {
 /// Suspends once without help from the executor.
 ///
 /// The future wakes itself and returns `Pending` once. This is the default yield of
-/// [`Strand::check_yield`], and a host's
-/// [`yield hook`](crate::vm::Builder::yield_with) can await it when it has no
-/// reason to yield in a more expensive way.
-pub fn yield_now() -> YieldNow {
+/// [`Strand::yield_now`].
+pub(crate) fn yield_now() -> YieldNow {
     YieldNow { yielded: false }
 }
 
@@ -1705,9 +1806,8 @@ impl<'v, 's> Strand<'v, 's> {
 
     /// Observe every running strand in the VM, without allocating GC objects.
     ///
-    /// Each top-level strand comes in creation order, followed by its scoped
-    /// descendants in creation order.  Strands still queued in the spawn
-    /// channel are not included.
+    /// The order is that of [`running_strands`].  Strands still queued in the
+    /// spawn channel are not included.
     ///
     /// # Safety
     /// The entries are loose, as for [`UnwindEntry::dup`].
@@ -1715,22 +1815,10 @@ impl<'v, 's> Strand<'v, 's> {
         // Safety: the walk is synchronous, so every strand in the rings stays
         // live and suspended (except this one) throughout.
         unsafe {
-            let mut leaders: Vec<_> = self
-                .inner
-                .vm
-                .strands
-                .iter()
-                .map(|p| &*p.cast::<StrandInner<'v>>().as_ptr())
-                .collect();
-            leaders.reverse();
-            let mut out = Vec::new();
-            for leader in leaders {
-                out.push(self.observe(leader));
-                for member in leader.group_members() {
-                    out.push(self.observe(member));
-                }
-            }
-            out
+            running_strands(self.inner.vm)
+                .into_iter()
+                .map(|strand| self.observe(strand))
+                .collect()
         }
     }
 
@@ -1898,13 +1986,9 @@ impl<'v, 's> Strand<'v, 's> {
     ///
     /// Does everything [`check_trap_gc`](Self::check_trap_gc) does, and every so many
     /// calls suspends the strand once, so that its executor gets a turn and pending
-    /// interrupts are observed even in code that would otherwise never suspend. The
-    /// yield raises [`ErrorKind::Canceled`](crate::error::ErrorKind::Canceled) or
-    /// [`ErrorKind::TimedOut`](crate::error::ErrorKind::TimedOut) if an unmasked
-    /// interrupt is pending when it suspends or resumes. It is skipped inside
-    /// [`sync`](Self::sync), where suspending is an error. See
-    /// [`Builder::yield_with`](crate::vm::Builder::yield_with) for how a host can
-    /// replace the yield.
+    /// interrupts are observed even in code that would otherwise never suspend, as
+    /// [`yield_now`](Self::yield_now) does. The yield is skipped inside
+    /// [`sync`](Self::sync), where suspending is an error.
     ///
     /// Host-provided functions that loop without bound in an async context, without
     /// calling Do code, should use this instead of `check_trap_gc`.
@@ -1921,12 +2005,23 @@ impl<'v, 's> Strand<'v, 's> {
         if inner.sync_depth.get() != 0 {
             return Ok(());
         }
-        self.yield_strand().await
+        self.yield_now().await
     }
 
-    /// Suspend once through the host's yield hook, or [`yield_now`] without one.
+    /// Suspend once, so that the executor gets a turn, and raise any pending interrupt.
+    ///
+    /// Raises [`ErrorKind::Canceled`](crate::error::ErrorKind::Canceled),
+    /// [`ErrorKind::TimedOut`](crate::error::ErrorKind::TimedOut) or
+    /// [`ErrorKind::Abort`](crate::error::ErrorKind::Abort) if an unmasked interrupt is
+    /// pending when the strand suspends or resumes. Inside [`sync`](Self::sync),
+    /// suspending is an error. See
+    /// [`Builder::yield_with`](crate::vm::Builder::yield_with) for how a host can
+    /// replace the way a strand yields.
+    ///
+    /// Loops should use [`check_yield`](Self::check_yield), which yields only
+    /// periodically.
     #[inline(never)]
-    async fn yield_strand(&mut self) -> Result<'v, 's, ()> {
+    pub async fn yield_now(&mut self) -> Result<'v, 's, ()> {
         let inner = self.inner;
         let vm = inner.vm;
         // The hook only makes the future, so the borrow ends before it runs
@@ -2090,7 +2185,7 @@ impl<'v, 's> Strand<'v, 's> {
     ///
     /// The strand's `Task` handle is written to `out`.
     ///
-    /// Returns an error if the spawn channel is not available (e.g. the VM is shutting down).
+    /// Returns an error if the main strand has finished (the VM is shutting down).
     pub(crate) fn spawn_background_raw<F>(
         &mut self,
         arg: impl Input<'v>,
@@ -2109,7 +2204,7 @@ impl<'v, 's> Strand<'v, 's> {
     {
         let close_on_exit = stream.is_some();
         let vm = self.vm();
-        if vm.spawn_tx.borrow().is_none() {
+        if vm.draining.get() || vm.spawn_tx.borrow().is_none() {
             return Err(Error::runtime(self, "cannot spawn: VM is shutting down"));
         }
 
@@ -2681,6 +2776,16 @@ mod yield_tests {
                 Ok(())
             });
             assert!(res.is_ok());
+        })
+    }
+
+    #[test]
+    fn yield_now_raises_pending_interrupt_at_once() {
+        with_vm(async |strand, []| {
+            assert!(strand.yield_now().await.is_ok());
+            strand.interrupt_token().cancel();
+            let kind = strand.yield_now().await.map_err(|e| e.kind());
+            assert_eq!(kind, Err(ErrorKind::Canceled));
         })
     }
 

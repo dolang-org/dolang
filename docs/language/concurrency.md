@@ -375,7 +375,8 @@ possibly-suspending calls (e.g. to clean up temporary files).
 A strand that doesn't respond to cancellation, such as one whose `finally`
 block never ends, can be aborted by the host: `dolang` aborts every strand on a
 second interrupt (Ctrl-C), or on the first once the script has called
-[`exit`](shell.exit) or its main strand has finished. An aborted strand raises
+[`exit`](shell.exit) or its main strand has finished. On Unix, a `SIGQUIT`
+(Ctrl-\\) aborts them at once. An aborted strand raises
 [`AbortError`](std.AbortError), which can't be caught, at its next suspension
 or periodic yield, and `finally` blocks don't mask it. They still run as the
 strand unwinds, but only until they next suspend or yield.
@@ -398,6 +399,19 @@ for info = strand.snapshot()
 
 [`shell.render_frame`](shell.render_frame) formats a single frame, for layouts
 such as one line per strand.
+
+To inspect a script that is already running, send `dolang` a `SIGUSR1` on Unix.
+It prints a tree of strands to stderr, each with its outermost call first and
+its scoped children branching from its last, and the script carries on. This
+also shows which strands are holding up an exit:
+
+```
+kill -USR1 $pid
+```
+
+On macOS and FreeBSD, `SIGINFO` (Ctrl-T) does the same from the script's own
+terminal. `SIGQUIT` (Ctrl-\\) prints the tree and then aborts the script; a
+second one kills `dolang` outright.
 
 A [`Strand`](strand.Strand) handle observes a strand without keeping it alive
 or joining it. [`strand.current`](strand.current) returns one for the current

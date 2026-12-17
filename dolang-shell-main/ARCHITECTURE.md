@@ -10,6 +10,14 @@ Reusable process lifecycle for `dolang`-style binaries.
   an exit status or replacing the process. Signals cancel the root strand;
   output is flushed before runtime shutdown. Unhandled errors are printed as
   a last resort.
+- **Strand dump**: on Unix, SIGUSR1 prints every strand's backtrace, as does
+  SIGINFO where it exists. The handler is a future polled beside the VM, so it
+  needs no strand and still works while the VM waits for background strands. It
+  is polled first, as an uncaught SIGUSR1 kills the process.
+- **SIGQUIT**: handled by the same future, which dumps and then aborts the main
+  strand, even if an earlier abort is stuck. A second SIGQUIT restores the
+  default action from the signal handler itself, so it kills the process when
+  the event loop is blocked.
 - **Startup policy**: supplied entirely by boot. This crate installs no module
   search paths, bundled-module importer, CLI parser, or bytecode cache.
   Embedders link exactly one boot entrypoint; linked resource table order does

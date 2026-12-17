@@ -17,7 +17,7 @@ use std::{
 
 use dolang_util::{alias, mono::MonoVec, verified::Verified};
 use futures::{
-    channel::mpsc,
+    channel::{mpsc, oneshot},
     stream::{FuturesUnordered, StreamExt},
 };
 
@@ -49,7 +49,8 @@ use crate::{
     stdlib,
     strand::{
         InterruptId, InterruptMask, InterruptToken, Local, LocalKey, LocalRootKey, LocalVtbl,
-        Pinned, SlotCells, Strand, StrandGroup, StrandInner, StrandRing, with_slots_dynamic,
+        Pinned, SlotCells, Strand, StrandGroup, StrandInner, StrandRing, StrandSnapshot,
+        with_slots_dynamic,
     },
     sym::{self, Sym},
     unpack,
@@ -95,6 +96,18 @@ impl Drop for AbortWatch<'_> {
         }
     }
 }
+
+/// The VM isn't inside [`Builder::enter`], so it can't run a task.
+#[derive(Clone, Copy, Debug)]
+pub struct NotRunning;
+
+impl std::fmt::Display for NotRunning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("VM is not running")
+    }
+}
+
+impl std::error::Error for NotRunning {}
 
 /// A spawned background strand future.
 pub(crate) type SpawnedFuture<'v> = Pin<Box<dyn Future<Output = ()> + 'v>>;
@@ -449,7 +462,11 @@ pub struct Vm<'v> {
     pub(crate) error_kind_vtbls: MonoVec<NonNull<ObjectVtbl<'v>>>,
     pub(crate) locals: MonoVec<LocalVtbl<'v>>,
     pub(crate) local_root_count: Cell<usize>,
+    /// Sends tasks to the event loop; `None` outside [`Builder::enter`].
     pub(crate) spawn_tx: RefCell<Option<mpsc::UnboundedSender<SpawnedFuture<'v>>>>,
+    /// Set once the main future has finished, when `enter` only waits for the
+    /// tasks left: new tasks still run, but strands can't be spawned.
+    pub(crate) draining: Cell<bool>,
     /// Running top-level strands: the main strand and background strands that
     /// have been polled at least once.
     pub(crate) strands: StrandRing,
@@ -516,6 +533,32 @@ impl<'v> Vm<'v> {
             .expect("vm task spawned outside enter()")
             .unbounded_send(Box::pin(task))
             .expect("spawn channel closed");
+    }
+
+    /// Capture every running strand and its backtrace.
+    ///
+    /// Unlike `strand.snapshot` in Do, this needs no [`Strand`], so a host can call it
+    /// from outside the VM, such as from a signal handler's future. The VM's event loop
+    /// does the capture between strand polls, so the future passed to
+    /// [`Builder::enter`] must be polled alongside this one. Strands that haven't
+    /// started running are not included.
+    ///
+    /// It works until [`Builder::enter`] returns, including while that waits for
+    /// background strands after the main future finishes.
+    pub async fn snapshot(&'v self) -> std::result::Result<Vec<StrandSnapshot>, NotRunning> {
+        let (tx, rx) = oneshot::channel();
+        let task = async move {
+            // Safety: only `enter` polls tasks, and it polls one future at a time, so
+            // no strand is running
+            let _ = tx.send(unsafe { StrandSnapshot::capture(self) });
+        };
+        self.spawn_tx
+            .borrow()
+            .as_ref()
+            .ok_or(NotRunning)?
+            .unbounded_send(Box::pin(task))
+            .map_err(|_| NotRunning)?;
+        rx.await.map_err(|_| NotRunning)
     }
 
     pub(crate) fn string(&self, str: &str) -> &'v str {
@@ -1306,6 +1349,7 @@ impl Builder<'static> {
             locals: Default::default(),
             local_root_count: Cell::new(0),
             spawn_tx: Default::default(),
+            draining: Cell::new(false),
             strands: Default::default(),
             aborted: Cell::new(false),
             next_strand_id: Cell::new(1),
@@ -1645,7 +1689,7 @@ impl<'v> Builder<'v> {
     }
 
     /// Set the yield hook, which replaces the default yield of
-    /// [`Strand::check_yield`].
+    /// [`Strand::yield_now`] and [`Strand::check_yield`].
     ///
     /// The VM periodically suspends a running strand, after a bounded number of trap
     /// checks, so that its executor gets a turn and interrupts reach code that would
@@ -1653,9 +1697,9 @@ impl<'v> Builder<'v> {
     /// returns; a pending interrupt raises when the future suspends or completes. The
     /// hook is only called where the strand yields, so its future should always
     /// suspend at least once. It may choose how: a host whose event source the
-    /// default [`yield_now`](crate::strand::yield_now) can't reach (such as a browser
-    /// event loop, which only runs between macrotasks) can yield to it here, and keep
-    /// expensive yields rare by falling back to `yield_now` most of the time.
+    /// default yield, which only wakes itself, can't reach (such as a browser event
+    /// loop, which only runs between macrotasks) can yield to it here, and keep
+    /// expensive yields rare by only waking itself most of the time.
     ///
     /// The future may not borrow the strand. It is pinned in the strand's own arena,
     /// so yielding doesn't allocate.
@@ -1694,6 +1738,7 @@ impl<'v> Builder<'v> {
     pub async fn enter<R>(&mut self, f: impl AsyncFnOnce(&mut Strand<'v, '_>) -> R) -> R {
         let (tx, mut rx) = mpsc::unbounded();
         *self.reg.inner.spawn_tx.borrow_mut() = Some(tx);
+        self.reg.inner.draining.set(false);
 
         let group = StrandGroup::new();
         let strand = StrandInner::new(self.reg.inner, None);
@@ -1731,26 +1776,31 @@ impl<'v> Builder<'v> {
             .await
         };
 
-        // Close spawn channel
-        *self.reg.inner.spawn_tx.borrow_mut() = None;
+        // Refuse new strands, but keep running tasks while the remaining strands unwind
+        self.reg.inner.draining.set(true);
 
         // Cancel all join handles so orphaned background strands can unwind
         self.reg.inner.arena.cancel_join_handles();
 
         // Drain remaining background tasks
-        while let Ok(task) = rx.try_recv() {
-            background.push(task);
-        }
         futures::future::poll_fn(|cx| {
             watch.poll(cx);
-            while let Poll::Ready(Some(())) = background.poll_next_unpin(cx) {}
-            if background.is_empty() {
-                Poll::Ready(())
-            } else {
-                Poll::Pending
+            loop {
+                // A finished task may have sent another
+                while let Poll::Ready(Some(task)) = rx.poll_next_unpin(cx) {
+                    background.push(task);
+                }
+                match background.poll_next_unpin(cx) {
+                    Poll::Ready(Some(())) => {}
+                    Poll::Ready(None) => break Poll::Ready(()),
+                    Poll::Pending => break Poll::Pending,
+                }
             }
         })
         .await;
+
+        // Close spawn channel, now empty
+        *self.reg.inner.spawn_tx.borrow_mut() = None;
         drop(watch);
 
         self.reg.inner.collect_full();
@@ -1867,7 +1917,71 @@ mod tests {
     use std::{cell::Cell, hash::Hasher, rc::Rc};
 
     use super::*;
-    use crate::test_support::with_builder;
+    use crate::{frame::Frame, strand::yield_now, test_support::with_builder};
+
+    #[test]
+    fn snapshot_captures_suspended_strands() {
+        with_builder(async |builder| {
+            let (vm, strands) = builder
+                .enter_with_slots(async |strand, [mut task]| {
+                    strand
+                        .spawn_background(Nil, None, &mut task, async |_, _, _| {
+                            futures::future::pending().await
+                        })
+                        .unwrap();
+                    // Let the background strand start
+                    yield_now().await;
+                    let vm = strand.vm();
+                    (vm, vm.snapshot().await.unwrap())
+                })
+                .await;
+            let [main, background] = &strands[..] else {
+                panic!("expected two strands: {strands:?}");
+            };
+            assert_ne!(main.id(), background.id());
+            assert_eq!(main.parent(), None);
+            assert_eq!(background.parent(), None);
+            assert_eq!(main.backtrace().last().unwrap().receiver(), "<enter>");
+            assert_eq!(background.backtrace().last().unwrap().receiver(), "spawn");
+            assert!(vm.snapshot().await.is_err());
+        });
+    }
+
+    #[test]
+    fn snapshot_works_while_draining() {
+        with_builder(async |builder| {
+            let captured = Rc::new(Cell::new(None));
+            let result = captured.clone();
+            builder
+                .enter_with_slots(async move |strand, [mut task]| {
+                    strand
+                        .spawn_background(Nil, None, &mut task, async move |strand, _, mut out| {
+                            // As in a `finally` block: shutdown cancels the strand
+                            let _mask = strand.interrupt_mask_guard(InterruptMask::DO);
+                            let vm = strand.vm();
+                            while !vm.draining.get() {
+                                yield_now().await;
+                            }
+                            let strands = vm.snapshot().await.unwrap();
+                            let spawn = strand.spawn_background(
+                                Nil,
+                                None,
+                                &mut out,
+                                async |_, _, _| Ok(()),
+                            );
+                            result.set(Some((strands.len(), spawn.is_err())));
+                            Ok(())
+                        })
+                        .unwrap();
+                    yield_now().await;
+                })
+                .await;
+            let (strands, spawn_failed) = captured.take().expect("background strand finished");
+            // The main strand stays linked until `enter` returns
+            assert_eq!(strands, 2);
+            assert!(spawn_failed);
+        });
+    }
 
     #[test]
     fn invalid_bytecode_fails_to_decode() {

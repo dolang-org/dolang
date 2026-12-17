@@ -63,8 +63,8 @@ pub mod io {
 pub mod vm {
     pub use dolang_runtime::frame::{Frame, Pos, Span};
     pub use dolang_runtime::vm::{
-        Alloc, AllocExt, Builder, Bytecode, BytecodeError, ModuleBuilder, Register, State,
-        StateTag, Vm,
+        Alloc, AllocExt, Builder, Bytecode, BytecodeError, ModuleBuilder, NotRunning, Register,
+        State, StateTag, Vm,
     };
 }
 
@@ -73,8 +73,8 @@ pub use vm::{Alloc, AllocExt, Bytecode, BytecodeError, Frame, State, Vm};
 /// Strands
 pub mod strand {
     pub use dolang_runtime::strand::{
-        InheritKind, InterruptMask, InterruptToken, Local, LocalKey, LocalRootKey, Strand,
-        YieldNow, yield_now,
+        FrameSnapshot, InheritKind, InterruptMask, InterruptToken, Local, LocalKey, LocalRootKey,
+        Strand, StrandSnapshot,
     };
 }
 
