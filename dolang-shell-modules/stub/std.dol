@@ -4643,13 +4643,62 @@ do
   pub def (init) self source @ Spread[Ts]
     ...
 
-  # Gets the value for a symbol or position, with an optional default.
-  pub def get[D = nil]
+  # Tests whether a position or key is present. With a `value`, tests whether
+  # the position holds it, or any value of the key equals it.
+  pub def contains
     self
-    key @ (Int | Sym)
+    # the position or key
+    key @ Value
+    # a value to look for
+    value @ Value = ...
+  do -> Bool
+    ...
+
+  # Returns a shallow copy. Because packs are immutable, the returned copy may
+  # be the same object.
+  #
+  # When inherited by a Do subclass, `copy()` calls the subclass constructor with
+  # the source pack as a single positional argument.
+  pub def copy self -> Pack[...Ts]
+    ...
+
+  # Returns the number of positional items plus the number of distinct keys,
+  # or with a `key`, how many values it has.
+  pub def count self key @ Value = ... -> Int
+    ...
+
+  # Retrieves a positional item or a value of a key. Returns `nil` if it's
+  # missing and no alternative is provided.
+  #
+  # ```playground
+  # #> import test:
+  # #>   - assert_eq
+  # let p = pack first tag: a tag: b
+  # assert_eq (p.get :tag:) "b"
+  # assert_eq (p.get :tag: 0) "a"
+  # assert_eq (p.get 1 default: "none") "none"
+  # ```
+  pub def get[K, D = nil]
+    self
+    # the position or key
+    key @ K
+    # which value of a repeated key to retrieve (0-indexed; negative counts from end; default: last)
+    instance @ Int = ...
     :default @ D = ...
     :else @ (() -> D) = ...
-  do -> (Value | D)
+  do -> (IndexItem[Ts, K] | D)
+    ...
+
+  # Returns an iterator of keys: each position, and each distinct key once, in
+  # the order its first value was added.
+  pub def keys self -> UnpackIter[Keys[Ts]]
+    ...
+
+  # Returns an iterator of values. With a `key`, it yields only that position's
+  # value or that key's values.
+  @def values self -> UnpackIter[Values[Ts]]
+  @def values[K] self key@K -> UnpackIter[IndexItem[Ts, K]]
+  pub def values self key = ...
     ...
 
   # Replaces keys in a new `Pack`, leaving the original unchanged.

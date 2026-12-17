@@ -14,7 +14,7 @@ use crate::{
     gc::{Collect, arena::Visit, with_pin},
     object::protocol::{Unpack, UnpackItem, members},
     strand::Strand,
-    sym::{self, Sym},
+    sym::{self, Sym, Tag},
     unpack,
     value::{Output, Slot, TypeObject, Value},
     vm::{Alloc, AllocExt, Vm},
@@ -24,7 +24,7 @@ use crate::{
 use super::{
     BoundMethod,
     arg::ArgAcc,
-    iter,
+    index, iter,
     protocol::{GcObj, Inspect, Protocol, Recv, Spread, concrete_tcall, instance_get_fallback},
     sym::SymObj,
     tuple,
@@ -126,6 +126,101 @@ pub(crate) unsafe fn pack_items<'v>(
     .collect()
 }
 
+/// A key of a `Pack` or `Record`: a position, as given, or a symbol
+pub(crate) enum Key<'v, 'k> {
+    Pos(i64),
+    Sym(Sym<'v, 'k>),
+}
+
+impl<'v, 'k> Key<'v, 'k> {
+    /// The key `key` names, or `None` if it is neither a symbol nor an integer
+    pub(crate) fn new(strand: &mut Strand<'v, '_>, key: &'k Value<'v>) -> Option<Self> {
+        if let Some(sym) = key.as_sym(strand) {
+            Some(Self::Sym(sym))
+        } else if key.is_int(strand) {
+            // An integer too big for `i64` is no position
+            Some(Self::Pos(key.to_i64(strand).unwrap_or(i64::MAX)))
+        } else {
+            None
+        }
+    }
+}
+
+/// An optional instance argument, as an index
+pub(crate) fn instance<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    instance: Option<Slot<'v, '_>>,
+) -> Result<'v, 's, Option<i64>> {
+    instance
+        .map(|instance| instance.to_i64(strand).map_err(|_| Error::index(strand)))
+        .transpose()
+}
+
+/// Settles a lookup that found nothing: the default, the `else:` callback's
+/// result, or `missing`.
+pub(crate) async fn fallback<'v, 'a, 's>(
+    strand: &'a mut Strand<'v, 's>,
+    default: Option<Slot<'v, 'a>>,
+    or_else: Option<Slot<'v, 'a>>,
+    mut out: Slot<'v, 'a>,
+    missing: impl FnOnce(&mut Strand<'v, 's>) -> Result<'v, 's, ()>,
+) -> Result<'v, 's, ()> {
+    if let Some(mut default) = default {
+        strand.store(&mut out, &mut default);
+        Ok(())
+    } else if let Some(or_else) = or_else {
+        call!(strand, or_else, out)
+    } else {
+        missing(strand)?;
+        strand.store(&mut out, Value::NIL);
+        Ok(())
+    }
+}
+
+/// The `n`th of `indices`, counting from the end if `n` is negative
+fn nth_index(mut indices: impl DoubleEndedIterator<Item = usize>, n: i64) -> Option<usize> {
+    if n >= 0 {
+        indices.nth(usize::try_from(n).ok()?)
+    } else {
+        indices
+            .rev()
+            .nth(usize::try_from(n.unsigned_abs() - 1).ok()?)
+    }
+}
+
+/// The indices in `items` of the instances of `tag`
+fn key_indices<'v>(items: &[ArgItem<'v>], tag: Tag) -> impl DoubleEndedIterator<Item = usize> {
+    items
+        .iter()
+        .enumerate()
+        .filter(move |(_, (k, _))| k.as_ref().is_some_and(|k| k.tag() == tag))
+        .map(|(i, _)| i)
+}
+
+/// The index in `items` that `key` selects: the positional item it numbers,
+/// counting from the end if it is negative, or an instance of a symbol, by
+/// default its latest. A position has only instance 0.
+pub(crate) fn key_index<'v>(
+    items: &[ArgItem<'v>],
+    key: &Key<'v, '_>,
+    instance: Option<i64>,
+) -> Option<usize> {
+    match key {
+        Key::Pos(index) => {
+            if instance.is_some_and(|instance| index::element(1, instance).is_none()) {
+                return None;
+            }
+            let positions = items
+                .iter()
+                .enumerate()
+                .filter(|(_, (k, _))| k.is_none())
+                .map(|(i, _)| i);
+            nth_index(positions, *index)
+        }
+        Key::Sym(sym) => nth_index(key_indices(items, sym.tag()), instance.unwrap_or(-1)),
+    }
+}
+
 /// The index in `items` for `key`: the positional item it numbers if it is an
 /// integer, counting from the end if it is negative, or the latest instance of
 /// it if it is a symbol
@@ -134,23 +229,7 @@ pub(crate) fn find_index<'v>(
     items: &[ArgItem<'v>],
     key: &Value<'v>,
 ) -> Option<usize> {
-    if let Some(sym) = key.as_sym(strand) {
-        return items
-            .iter()
-            .rposition(|(k, _)| k.as_ref().is_some_and(|k| k.tag() == sym.tag()));
-    }
-    let index = key.to_i64(strand).ok()?;
-    let mut positions = items
-        .iter()
-        .enumerate()
-        .filter(|(_, (k, _))| k.is_none())
-        .map(|(i, _)| i);
-    if index >= 0 {
-        positions.nth(usize::try_from(index).ok()?)
-    } else {
-        let back = usize::try_from(index.unsigned_abs() - 1).ok()?;
-        positions.rev().nth(back)
-    }
+    key_index(items, &Key::new(strand, key)?, None)
 }
 
 /// The value in `items` for `key`, as [`find_index`] finds it
@@ -498,15 +577,26 @@ fn copy_items<'v>(
 
 // ── Iter ────────────────────────────────────────────────────────────
 
-/// An iterator over a `Pack`'s `(key, value)` pairs.
+/// What a [`pack::Iter`](Iter) yields for each item
+#[derive(Clone, Copy)]
+pub(crate) enum Mode {
+    /// `(key, value)` pairs, a position's key being its index
+    Pairs,
+    Keys,
+    Values,
+}
+
+/// An iterator over a `Pack`'s items, skipping the indices in `skip`.
 pub(crate) struct Iter<'v> {
     args: GcObj<'v, PackObj<'v>>,
     skip: HashSet<usize>,
     pos: usize,
     int: i64,
+    mode: Mode,
 }
 
 impl<'v> Iter<'v> {
+    /// An iterator of `(key, value)` pairs
     pub(crate) fn new(
         args: GcObj<'v, PackObj<'v>>,
         skip: HashSet<usize>,
@@ -518,22 +608,26 @@ impl<'v> Iter<'v> {
             skip,
             pos,
             int,
+            mode: Mode::Pairs,
         }
     }
 
-    /// Advances past the next item, placing it into `out` as a `(key, value)` pair
-    fn next_pair(&mut self, strand: &mut Strand<'v, '_>, out: impl Output<'v>) -> bool {
+    /// Advances past the next item, placing what the mode yields for it into `out`
+    fn next_item(&mut self, strand: &mut Strand<'v, '_>, out: impl Output<'v>) -> bool {
         let items = self.args.items();
         let Some(index) = first_visible_index(items, &self.skip, self.pos) else {
             return false;
         };
         let (key, value) = &items[index];
-        match key {
-            Some(key) => tuple::create_pair(strand, key, value, out),
-            None => {
-                tuple::create_pair(strand, self.int, value, out);
-                self.int += 1;
-            }
+        match (self.mode, key) {
+            (Mode::Values, _) => strand.store(out, value),
+            (Mode::Keys, Some(key)) => strand.store(out, key),
+            (Mode::Keys, None) => strand.store(out, self.int),
+            (Mode::Pairs, Some(key)) => tuple::create_pair(strand, key, value, out),
+            (Mode::Pairs, None) => tuple::create_pair(strand, self.int, value, out),
+        }
+        if key.is_none() {
+            self.int += 1;
         }
         self.pos = index + 1;
         true
@@ -580,11 +674,17 @@ impl<'v> Protocol<'v> for Iter<'v> {
         let iter = this.borrow(strand)?;
         // SAFETY: TODO(#1707): the cursor's reference is loose across the unpack
         let args = unsafe { iter.args.dup() };
-        let cursor = Iter::new(args, iter.skip.clone(), iter.pos, iter.int);
+        let cursor = Iter {
+            args,
+            skip: iter.skip.clone(),
+            pos: iter.pos,
+            int: iter.int,
+            mode: iter.mode,
+        };
         unpack.cursor(
             strand,
             cursor,
-            |strand, cursor, slot| cursor.next_pair(strand, slot),
+            |strand, cursor, slot| cursor.next_item(strand, slot),
             |strand, cursor, slot| {
                 strand
                     .builtin_types()
@@ -600,7 +700,7 @@ impl<'v> Protocol<'v> for Iter<'v> {
         strand: &'a mut Strand<'v, 's>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, bool> {
-        Ok(this.borrow_mut(strand)?.next_pair(strand, out))
+        Ok(this.borrow_mut(strand)?.next_item(strand, out))
     }
 
     async fn op_spread<'a, 's>(
@@ -864,16 +964,11 @@ impl<'v> Protocol<'v> for PackObj<'v> {
         index: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        if !index.is_int(strand) && index.as_sym(strand).is_none() {
-            return Err(Error::type_error(
-                strand,
-                "a pack only supports symbol and integer keys",
-            ));
-        }
+        let key = pack_key(strand, index)?;
         let borrow = this.get();
-        match find(strand, &borrow.items, index) {
-            Some(value) => {
-                strand.store(out, value);
+        match key_index(&borrow.items, &key, None) {
+            Some(index) => {
+                strand.store(out, &borrow.items[index].1);
                 Ok(())
             }
             None => Err(Error::index(strand)),
@@ -902,7 +997,14 @@ impl<'v> Protocol<'v> for PackObj<'v> {
                 strand.store(out, len);
                 Ok(())
             }
-            sym::GET | sym::WITH | sym::WITHOUT => {
+            sym::GET
+            | sym::WITH
+            | sym::WITHOUT
+            | sym::KEYS
+            | sym::VALUES
+            | sym::COUNT
+            | sym::COPY
+            | sym::CONTAINS => {
                 BoundMethod::create(strand, &this, field, out);
                 Ok(())
             }
@@ -921,23 +1023,121 @@ impl<'v> Protocol<'v> for PackObj<'v> {
             sym::GET => {
                 let default = Sym::well_known(sym::DEFAULT);
                 let else_key = Sym::well_known(sym::ELSE);
-                unpack!(strand, args => key, ?:default, ?else_key: or_else);
+                unpack!(strand, args => key, ?instance_arg, ?:default, ?else_key: or_else);
                 if default.is_some() && or_else.is_some() {
                     return Err(Error::unexpected_key(strand, else_key));
                 }
+                let key = pack_key(strand, &key)?;
+                let instance = instance(strand, instance_arg)?;
                 let borrow = this.get();
-                if let Some(value) = find(strand, &borrow.items, &key) {
-                    strand.store(&mut out, value);
+                if let Some(index) = key_index(&borrow.items, &key, instance) {
+                    strand.store(&mut out, &borrow.items[index].1);
                     Ok(())
-                } else if let Some(mut default) = default {
-                    strand.store(&mut out, &mut default);
-                    Ok(())
-                } else if let Some(or_else) = or_else {
-                    call!(strand, or_else, out)
                 } else {
-                    strand.store(&mut out, Value::NIL);
-                    Ok(())
+                    fallback(strand, default, or_else, out, |_| Ok(())).await
                 }
+            }
+            sym::KEYS => {
+                unpack!(strand, args =>);
+                // Each key yields at its first instance
+                let mut seen = HashSet::new();
+                let skip = this
+                    .get()
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (key, _))| key.as_ref().is_some_and(|key| !seen.insert(key.tag())))
+                    .map(|(i, _)| i)
+                    .collect();
+                create_iter(strand, &this, skip, Mode::Keys, out);
+                Ok(())
+            }
+            sym::VALUES => {
+                unpack!(strand, args => ?key);
+                let key = key.as_ref().map(|key| pack_key(strand, key)).transpose()?;
+                let borrow = this.get();
+                let skip = match key {
+                    None => HashSet::new(),
+                    Some(Key::Sym(key)) => {
+                        let tag = key.tag();
+                        (0..borrow.items.len())
+                            .filter(|&i| borrow.items[i].0.as_ref().is_none_or(|k| k.tag() != tag))
+                            .collect()
+                    }
+                    Some(key @ Key::Pos(_)) => {
+                        // A position has at most one value
+                        let found = key_index(&borrow.items, &key, None);
+                        (0..borrow.items.len())
+                            .filter(|&i| Some(i) != found)
+                            .collect()
+                    }
+                };
+                create_iter(strand, &this, skip, Mode::Values, out);
+                Ok(())
+            }
+            sym::COUNT => {
+                unpack!(strand, args => ?key);
+                let key = key.as_ref().map(|key| pack_key(strand, key)).transpose()?;
+                let items = &this.get().items;
+                let count = match key {
+                    None => {
+                        let mut keys = HashSet::new();
+                        let mut positions = 0;
+                        for (key, _) in items.iter() {
+                            match key {
+                                Some(key) => {
+                                    keys.insert(key.tag());
+                                }
+                                None => positions += 1,
+                            }
+                        }
+                        positions + keys.len()
+                    }
+                    Some(key @ Key::Pos(_)) => usize::from(key_index(items, &key, None).is_some()),
+                    Some(Key::Sym(key)) => key_indices(items, key.tag()).count(),
+                };
+                let count = i64::try_from(count).map_err(|_| Error::overflow(strand))?;
+                strand.store(out, count);
+                Ok(())
+            }
+            sym::CONTAINS => {
+                unpack!(strand, args => key, ?expected);
+                let key = pack_key(strand, &key)?;
+                let items = &this.get().items;
+                let found = match (&key, expected) {
+                    (_, None) => key_index(items, &key, None).is_some(),
+                    (Key::Pos(_), Some(expected)) => match key_index(items, &key, None) {
+                        Some(index) => items[index].1.eq(strand, &expected)?,
+                        None => false,
+                    },
+                    (Key::Sym(sym), Some(expected)) => {
+                        let mut found = false;
+                        for (i, index) in key_indices(items, sym.tag()).enumerate() {
+                            if (i + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
+                                strand.check_trap()?;
+                            }
+                            if items[index].1.eq(strand, &expected)? {
+                                found = true;
+                                break;
+                            }
+                        }
+                        found
+                    }
+                };
+                strand.store(out, found);
+                Ok(())
+            }
+            sym::COPY => {
+                unpack!(strand, args =>);
+                if this.delegator().is_some() {
+                    return with_slots!(strand, |mut receiver, mut ty| {
+                        strand.store(Slot::reborrow(&mut receiver), &this);
+                        receiver.op_type(strand, Slot::reborrow(&mut ty));
+                        call!(strand, &ty, &receiver, out)
+                    });
+                }
+                strand.store(out, &this);
+                Ok(())
             }
             sym::WITH => {
                 unpack!(strand, args => **updates);
@@ -1032,13 +1232,7 @@ impl<'v> Protocol<'v> for PackObj<'v> {
         strand: &'a mut Strand<'v, 's>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        let embryo = strand.builtin_types().pack_iter.embryo(strand);
-        // SAFETY: the iterator is allocated; the pinned receiver is copied straight into it
-        embryo.finish(
-            strand,
-            Iter::new(unsafe { this.to_strong() }, HashSet::new(), 0, 0),
-            out,
-        );
+        create_iter(strand, &this, HashSet::new(), Mode::Pairs, out);
         Ok(())
     }
 
@@ -1064,6 +1258,35 @@ impl<'v> Protocol<'v> for PackObj<'v> {
             self::unpack(strand, args, unpack)
         })
     }
+}
+
+/// The pack key `key` names
+fn pack_key<'v, 'k, 's>(
+    strand: &mut Strand<'v, 's>,
+    key: &'k Value<'v>,
+) -> Result<'v, 's, Key<'v, 'k>> {
+    Key::new(strand, key)
+        .ok_or_else(|| Error::type_error(strand, "a pack only supports symbol and integer keys"))
+}
+
+/// Store an iterator over the items of `this` not in `skip` into `out`
+fn create_iter<'v>(
+    strand: &mut Strand<'v, '_>,
+    this: &Recv<'v, '_, PackObj<'v>>,
+    skip: HashSet<usize>,
+    mode: Mode,
+    out: Slot<'v, '_>,
+) {
+    let embryo = strand.builtin_types().pack_iter.embryo(strand);
+    // SAFETY: the iterator is allocated; the pinned receiver is copied straight into it
+    let iter = Iter {
+        args: unsafe { this.to_strong() },
+        skip,
+        pos: 0,
+        int: 0,
+        mode,
+    };
+    embryo.finish(strand, iter, out);
 }
 
 // ── Pack Class ────────────────────────────────────────────────────
@@ -1190,6 +1413,11 @@ impl<'v> Protocol<'v> for Class {
                 Method(sym::GET),
                 Method(sym::WITH),
                 Method(sym::WITHOUT),
+                Method(sym::KEYS),
+                Method(sym::VALUES),
+                Method(sym::COUNT),
+                Method(sym::COPY),
+                Method(sym::CONTAINS),
                 Method(sym::INDEX_METHOD),
                 Method(sym::ITER_METHOD),
                 Method(sym::UNPACK_METHOD),

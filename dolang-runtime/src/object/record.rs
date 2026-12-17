@@ -31,7 +31,7 @@ use crate::{
 
 use super::{
     BoundMethod, index, iter,
-    pack::{self, ArgItem},
+    pack::{self, ArgItem, Key, fallback, instance},
     protocol::{GcObj, Inspect, Protocol, Recv, Spread, concrete_tcall, instance_get_fallback},
     tuple,
 };
@@ -76,36 +76,13 @@ unsafe impl<'v> Collect for Record<'v> {
     }
 }
 
-/// A record key: a position, as given, or a symbol
-enum Key<'v, 'k> {
-    Pos(i64),
-    Sym(Sym<'v, 'k>),
-}
-
-impl<'v, 'k> Key<'v, 'k> {
-    fn new<'s>(strand: &mut Strand<'v, 's>, key: &'k Value<'v>) -> Result<'v, 's, Self> {
-        if let Some(sym) = key.as_sym(strand) {
-            Ok(Self::Sym(sym))
-        } else if key.is_int(strand) {
-            // An integer too big for `i64` is no position
-            Ok(Self::Pos(key.to_i64(strand).unwrap_or(i64::MAX)))
-        } else {
-            Err(Error::type_error(
-                strand,
-                "records only support symbol and integer keys",
-            ))
-        }
-    }
-}
-
-/// An optional instance argument, as an index
-fn instance<'v, 's>(
+/// The record key `key` names
+fn record_key<'v, 'k, 's>(
     strand: &mut Strand<'v, 's>,
-    instance: Option<Slot<'v, '_>>,
-) -> Result<'v, 's, Option<i64>> {
-    instance
-        .map(|instance| instance.to_i64(strand).map_err(|_| Error::index(strand)))
-        .transpose()
+    key: &'k Value<'v>,
+) -> Result<'v, 's, Key<'v, 'k>> {
+    Key::new(strand, key)
+        .ok_or_else(|| Error::type_error(strand, "records only support symbol and integer keys"))
 }
 
 impl<'v> Record<'v> {
@@ -386,27 +363,6 @@ fn snapshot<'v, 's>(
     Ok(())
 }
 
-/// Settles a lookup that found nothing: the default, the `else:` callback's
-/// result, or `missing`.
-async fn fallback<'v, 'a, 's>(
-    strand: &'a mut Strand<'v, 's>,
-    default: Option<Slot<'v, 'a>>,
-    or_else: Option<Slot<'v, 'a>>,
-    mut out: Slot<'v, 'a>,
-    missing: impl FnOnce(&mut Strand<'v, 's>) -> Result<'v, 's, ()>,
-) -> Result<'v, 's, ()> {
-    if let Some(mut default) = default {
-        strand.store(&mut out, &mut default);
-        Ok(())
-    } else if let Some(or_else) = or_else {
-        call!(strand, or_else, out)
-    } else {
-        missing(strand)?;
-        strand.store(&mut out, Value::NIL);
-        Ok(())
-    }
-}
-
 impl<'v> Protocol<'v> for Record<'v> {
     const MODULE: &'v str = "std";
     const NAME: &'v str = "Record";
@@ -507,7 +463,7 @@ impl<'v> Protocol<'v> for Record<'v> {
         index: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        let key = Key::new(strand, index)?;
+        let key = record_key(strand, index)?;
         let borrow = this.borrow(strand)?;
         match borrow.get(&key, None) {
             Some(value) => {
@@ -524,7 +480,7 @@ impl<'v> Protocol<'v> for Record<'v> {
         key: Slot<'v, 'a>,
         mut value: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        let key = Key::new(strand, &key)?;
+        let key = record_key(strand, &key)?;
         if this
             .borrow_mut(strand)?
             // SAFETY: the value moves straight into the borrowed record
@@ -584,7 +540,7 @@ impl<'v> Protocol<'v> for Record<'v> {
             }
             sym::INSERT => {
                 unpack!(strand, args => key, mut value);
-                let key = Key::new(strand, &key)?;
+                let key = record_key(strand, &key)?;
                 if this
                     .borrow_mut(strand)?
                     // SAFETY: the value moves straight into the borrowed record
@@ -618,7 +574,7 @@ impl<'v> Protocol<'v> for Record<'v> {
                 if default.is_some() && or_else.is_some() {
                     return Err(Error::unexpected_key(strand, else_key));
                 }
-                let key = Key::new(strand, &key)?;
+                let key = record_key(strand, &key)?;
                 let instance = instance(strand, instance_arg)?;
                 let found = {
                     let record = this.borrow(strand)?;
@@ -639,7 +595,7 @@ impl<'v> Protocol<'v> for Record<'v> {
                 if default.is_some() && or_else.is_some() {
                     return Err(Error::unexpected_key(strand, else_key));
                 }
-                let key = Key::new(strand, &key)?;
+                let key = record_key(strand, &key)?;
                 let instance = instance(strand, instance_arg)?;
                 if this
                     .borrow_mut(strand)?
@@ -654,7 +610,7 @@ impl<'v> Protocol<'v> for Record<'v> {
             }
             sym::DELETE => {
                 unpack!(strand, args => key);
-                let key = Key::new(strand, &key)?;
+                let key = record_key(strand, &key)?;
                 let deleted = this.borrow_mut(strand)?.delete(&key);
                 strand.store(out, deleted);
                 Ok(())
@@ -665,7 +621,11 @@ impl<'v> Protocol<'v> for Record<'v> {
             }
             sym::VALUES => {
                 unpack!(strand, args => ?key);
-                let mode = match key.as_ref().map(|key| Key::new(strand, key)).transpose()? {
+                let mode = match key
+                    .as_ref()
+                    .map(|key| record_key(strand, key))
+                    .transpose()?
+                {
                     None => Mode::Values,
                     Some(Key::Sym(key)) => Mode::KeyValues(key.tag()),
                     Some(key @ Key::Pos(_)) => {
@@ -686,7 +646,10 @@ impl<'v> Protocol<'v> for Record<'v> {
             }
             sym::COUNT => {
                 unpack!(strand, args => ?key);
-                let key = key.as_ref().map(|key| Key::new(strand, key)).transpose()?;
+                let key = key
+                    .as_ref()
+                    .map(|key| record_key(strand, key))
+                    .transpose()?;
                 let count = this.borrow(strand)?.count(key.as_ref());
                 let count = i64::try_from(count).map_err(|_| Error::overflow(strand))?;
                 strand.store(out, count);
@@ -694,7 +657,7 @@ impl<'v> Protocol<'v> for Record<'v> {
             }
             sym::CONTAINS => {
                 unpack!(strand, args => key, ?expected);
-                let key = Key::new(strand, &key)?;
+                let key = record_key(strand, &key)?;
                 let borrow = this.borrow(strand)?;
                 let found = match (&key, expected) {
                     (_, None) => borrow.slot(&key, None).is_some(),
