@@ -47,3 +47,18 @@ class ShadowedScope
 #    |
 # LL |   pub field value = 1
 #    |       ^^^^^
+
+# The rule applies to each decorator of a list
+class ListedScope
+  # warning: unused variable
+  #   --> class_field_decorators.dol:LL:LL
+  #    |
+  # LL | class ListedScope
+  #    |       ^^^^^^^^^^^
+  #[static, setter]
+  pub field value = 1
+# error: only the prelude `class` and `static` decorators are supported on a field
+#   --> class_field_decorators.dol:LL:LL
+#    |
+# LL |   pub field value = 1
+#    |       ^^^^^

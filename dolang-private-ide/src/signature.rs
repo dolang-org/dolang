@@ -206,10 +206,7 @@ pub fn signature(unit: &Unit<'_>, id: NodeId) -> Option<Signature> {
                 // Of these, only `unsealed` takes arguments
                 match (target, item) {
                     (Some(_), _) => Some(item.to_owned()),
-                    (None, "unsealed") => {
-                        let text = one_line(unit, child.span()?);
-                        Some(text.strip_prefix("#[")?.strip_suffix(']')?.to_owned())
-                    }
+                    (None, "unsealed") => Some(one_line(unit, child.span()?)),
                     _ => None,
                 }
             })

@@ -27,6 +27,19 @@ def renamed()
   nil
 ```
 
+One `#[...]` can hold several decorators, separated by commas as array literal
+elements are. A trailing comma is allowed, and the list can continue onto
+further lines inside the brackets:
+
+```
+#[test, vfs windows: false]
+def reads_back()
+  nil
+```
+
+Each decorator is written out: `...` spreads and `for` or `if` elements aren't
+allowed, and `#[]` is an error.
+
 ## Valid Positions
 
 Decorators are valid in four places:
@@ -66,6 +79,10 @@ def work()
 
 Conceptually, this binds `work` to `outer(inner(<function value>))`. The same
 ordering applies to classes and methods.
+
+Decorators sharing brackets are ordered as if each were on its own line, so
+`#[outer, inner]` means the same as the example above. Their expressions are
+evaluated from top to bottom and left to right, and the first is outermost.
 
 ## Function Decorators
 

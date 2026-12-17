@@ -2765,13 +2765,28 @@ impl Node for PrimStmt {
     }
 }
 
+/// One decorator of a `#[...]`, which may hold several separated by commas. Each
+/// owns the punctuation around it.
 pub(crate) struct Decorator {
-    pub(crate) open_span: Span,
+    /// `#[`, on the first decorator of its brackets
+    pub(crate) open_span: Option<Span>,
     pub(crate) expr: Expr,
-    pub(crate) close_span: Span,
+    /// The `,` after it
+    pub(crate) comma_span: Option<Span>,
+    /// `]`, on the last decorator of its brackets
+    pub(crate) close_span: Option<Span>,
 }
 
 impl Decorator {
+    /// Where the decorator is: its brackets when it is alone in them, or else its
+    /// expression
+    pub(crate) fn site(&self) -> Span {
+        match (self.open_span, self.close_span) {
+            (Some(open), Some(close)) => open | close,
+            _ => self.expr.span(),
+        }
+    }
+
     /// The name the decorator calls with arguments, as `#[unsealed "a" "b"]` does, and
     /// the arguments
     pub(crate) fn call(&self) -> Option<(&Ident, &[Arg])> {
@@ -2787,9 +2802,17 @@ impl Decorator {
 
 impl Node for Decorator {
     fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
-        visit.token(Token::Delim, self.open_span, None)?;
+        if let Some(span) = self.open_span {
+            visit.token(Token::Delim, span, None)?;
+        }
         visit.node(&self.expr)?;
-        visit.token(Token::Delim, self.close_span, None)
+        if let Some(span) = self.comma_span {
+            visit.token(Token::Delim, span, None)?;
+        }
+        if let Some(span) = self.close_span {
+            visit.token(Token::Delim, span, None)?;
+        }
+        ControlFlow::Continue(())
     }
 
     fn kind(&self) -> NodeKind {

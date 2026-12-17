@@ -65,3 +65,22 @@ class Commented
 
 assert_eq $(Commented()).method() 7
 assert_eq $calls[-1] method
+
+# Decorators sharing brackets are ordered as if each had its own line, and mix
+# with separate lines: top to bottom, then left to right, outermost first.
+let start = calls.len
+
+#[make_wrap "a", make_wrap "b"]
+#[make_wrap "c",
+  make_wrap "d",]
+def listed x
+  (x * 3)
+
+assert_eq (calls[start..]) ["eval a", "eval b", "eval c", "eval d"]
+assert_eq (listed 2) 6
+assert_eq (calls[(start + 4)..]) ["a", "b", "c", "d"]
+
+#[class_tag, class_tag]
+class TwiceTagged
+
+assert_eq $calls[-2..] ["class-decorated", "class-decorated"]

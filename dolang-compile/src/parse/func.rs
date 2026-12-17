@@ -155,16 +155,64 @@ impl Parser<'_> {
         let mut decorators = Vec::new();
         while let Some(token!(TokenInfo::DecoratorOpen)) = self.peek()? {
             let open_span = self.expect(scope, &[ExpectKind::DecoratorOpen])?;
-            let expr = self.with_mode(lex::Mode::FullExpr, |this| {
-                let expr = this.parse_expr(scope, ExprMode::Full)?;
-                let close_span = this.expect_matching(scope, ExpectKind::RightBracket, open_span);
-                Ok(Decorator {
-                    open_span,
-                    expr,
-                    close_span,
-                })
+            let first = decorators.len();
+            self.with_mode(lex::Mode::FullExpr, |this| {
+                let close_span = loop {
+                    if let Some(token!(TokenInfo::RightBracket)) = this.peek()? {
+                        break this.advance();
+                    }
+                    match this.peek()? {
+                        None => {
+                            break this.expect_matching(scope, ExpectKind::RightBracket, open_span);
+                        }
+                        // Each decorator is written out, for the checker and the doc
+                        // extractor
+                        Some(
+                            token @ token!(
+                                TokenInfo::Ellipsis
+                                    | TokenInfo::Keyword(Keyword::For | Keyword::If)
+                            ),
+                        ) => {
+                            this.advance();
+                            return Err(this.syntax_error(
+                                scope,
+                                Some(token),
+                                "a decorator can't be a spread or a `for` or `if` element",
+                            ));
+                        }
+                        _ => {}
+                    }
+                    let expr = this.parse_expr(scope, ExprMode::Full)?;
+                    let comma_span = this.consume_comma()?;
+                    decorators.push(Decorator {
+                        open_span: None,
+                        expr,
+                        comma_span,
+                        close_span: None,
+                    });
+                    if comma_span.is_none() {
+                        break this.expect_matching(scope, ExpectKind::RightBracket, open_span);
+                    }
+                };
+                match &mut decorators[first..] {
+                    [] => {
+                        this.fail = true;
+                        this.diags.push(SyntaxDiag::new(
+                            open_span | close_span,
+                            "expected a decorator",
+                        ));
+                    }
+                    [only] => {
+                        only.open_span = Some(open_span);
+                        only.close_span = Some(close_span);
+                    }
+                    [first, .., last] => {
+                        first.open_span = Some(open_span);
+                        last.close_span = Some(close_span);
+                    }
+                }
+                Ok(())
             })?;
-            decorators.push(expr);
             self.expect(scope, &[ExpectKind::StmtSep])?;
         }
         Ok(decorators)

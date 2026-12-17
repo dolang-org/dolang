@@ -9,9 +9,9 @@ pub class Shape
 pub class Circle: Shape
 pub class Square: Shape
 
-# A case may be divided itself
-#[exhaustive]
-#[abstract]
+# A case may be divided itself. Decorators sharing brackets apply as on
+# separate lines.
+#[exhaustive, abstract]
 pub class Polygon: Shape
 
 #[mixable]

@@ -1011,7 +1011,7 @@ impl Index<'_> {
             self.table.push(Node::new(
                 Some(parent),
                 Kind::Decorator { target, callee },
-                Some(decorator.open_span | decorator.close_span),
+                Some(decorator.expr.span()),
                 None,
             ));
         }
