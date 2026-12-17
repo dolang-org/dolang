@@ -32,8 +32,8 @@ const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: stri
   return node;
 };
 
-// A frame's function, qualified by its module if it has one
-function name(frame: RunFrame): HTMLElement {
+/** A frame's function, qualified by its module if it has one */
+export function frameName(frame: RunFrame): HTMLElement {
   const node = element('code', 'frame-name');
   if (frame.module !== undefined) node.append(element('span', 'frame-module', frame.module), element('span', 'frame-dot', '.'));
   if (frame.method !== undefined) {
@@ -54,19 +54,23 @@ export function backtrace(list: HTMLElement) {
 
   const line = (doc: Text, pos: number) => doc.lineAt(pos).number;
 
+  // Selects the code at `at`, in the source the latest run started with,
+  // where the edits since have moved it
+  function goTo(at: { from: number; to: number }) {
+    const anchor = edits.mapPos(at.from, 1);
+    view.dispatch({ selection: { anchor, head: Math.max(anchor, edits.mapPos(at.to, -1)) }, scrollIntoView: true });
+    view.focus();
+  }
+
   function frame(entry: RunFrame, index: number, width: number, shown: Set<string>): HTMLElement {
     const item = element('li', 'frame');
     item.style.setProperty('--index-width', `${width}ch`);
     const head = element('div', 'frame-head');
-    head.append(element('span', 'frame-index', String(index).padStart(width)), name(entry));
+    head.append(element('span', 'frame-index', String(index).padStart(width)), frameName(entry));
     const at = entry.at;
     if (at && 'from' in at && ran) {
       const place = element('button', 'frame-place', `line ${line(ran, at.from)}`);
-      place.onclick = () => {
-        const anchor = edits.mapPos(at.from, 1);
-        view.dispatch({ selection: { anchor, head: Math.max(anchor, edits.mapPos(at.to, -1)) }, scrollIntoView: true });
-        view.focus();
-      };
+      place.onclick = () => goTo(at);
       head.append(place);
       item.append(head);
       // Each frame's code once, as the shell shows it
@@ -93,6 +97,9 @@ export function backtrace(list: HTMLElement) {
       ran = view.state.doc;
       edits = ChangeSet.empty(ran.length);
     },
+    goTo,
+    /** The line of `pos` in the source the latest run started with */
+    line(pos: number): number | undefined { return ran && line(ran, pos); },
     /** Shows the backtrace of `error`, raised by the latest run */
     show(error: RunError) {
       frames = error.frames;

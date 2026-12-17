@@ -19,6 +19,7 @@ import { doIndentation } from './indent';
 import { layout, tabs } from './layout';
 import { problems } from './problems';
 import { files } from './files';
+import { strands } from './strands';
 import { help } from './help';
 import { picker } from './picker';
 import { backtrace } from './trace';
@@ -42,9 +43,11 @@ const selectTab = tabs(element('execution').querySelector('[role=tablist]')!, id
   element('output-actions').hidden = id !== 'output-tab';
   element('files-actions').hidden = id !== 'files-tab';
   if (id === 'files-tab') void fileTree.refresh();
+  pollStrands();
 });
 const problemList = problems(element('problems'), element('problems-count'), new URL('../api/', document.baseURI));
 const trace = backtrace(element('backtrace'));
+const strandTree = strands(element('strands'), element('strands-note'), trace);
 const tokenEffect = StateEffect.define<TokenRange[]>();
 const highlights = StateField.define<DecorationSet>({
   create: () => Decoration.none,
@@ -137,6 +140,10 @@ const occurrenceDelayMs = 250;
 
 // How long a canceled run may take to unwind before its worker is replaced.
 const stopGraceMs = 1000;
+// How often the Strands tab asks for a snapshot, after the last one arrived
+const strandPollMs = 250;
+// How long a snapshot may take before the tree is marked stale
+const strandStaleMs = 1000;
 
 // A worker and its generation; replies from replaced workers are ignored.
 interface Slot { worker?: Worker; generation: number; ready: boolean }
@@ -158,6 +165,11 @@ let activeRun: number | undefined;
 let runStart = 0;
 let stopping = false;
 let stopTimer: ReturnType<typeof setTimeout> | undefined;
+// Whether a snapshot request awaits its reply, and the timers for the next one
+// and for marking the tree stale
+let strandsPending = false;
+let strandTimer: ReturnType<typeof setTimeout> | undefined;
+let staleTimer: ReturnType<typeof setTimeout> | undefined;
 let outputVersion: number | undefined;
 let timer: ReturnType<typeof setTimeout>;
 let occurrenceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -232,6 +244,21 @@ function controls() {
   runButton.disabled = running ? stopping : !runner.ready;
   // A script's open files are locked until its run ends.
   fileTree.setRunning(running);
+}
+// Asks for a snapshot of the active run's strands, while the Strands tab is
+// shown and no earlier request is pending.
+function pollStrands() {
+  clearTimeout(strandTimer);
+  if (strandsPending || activeRun === undefined || document.hidden || element('strands-panel').hidden) return;
+  strandsPending = true;
+  postRun({ type: 'strands', id: activeRun });
+  staleTimer = setTimeout(() => strandTree.setStale(true), strandStaleMs);
+}
+// Forgets a pending snapshot request, whose worker is gone.
+function dropStrandRequest() {
+  strandsPending = false;
+  clearTimeout(strandTimer);
+  clearTimeout(staleTimer);
 }
 function showSnapshot() {
   element('snapshot').textContent = outputVersion !== undefined && outputVersion !== version ? '(earlier source)' : '';
@@ -423,12 +450,14 @@ function startAnalysisWorker() {
 function replaceRunWorker() {
   endStop();
   activeRun = undefined;
+  dropStrandRequest();
   start<RunReply>(runner, new Worker(new URL('./run-worker.ts', import.meta.url), { type: 'module' }), {
     ready() {
       controls();
     },
     crash(message) {
       setError(message);
+      strandTree.clear();
       replaceRunWorker();
     },
     reply(reply) {
@@ -441,11 +470,22 @@ function replaceRunWorker() {
         }
       } else if (reply.type === 'abortCall') {
         // Page calls complete synchronously, so there is nothing to abort.
+      } else if (reply.type === 'strands') {
+        dropStrandRequest();
+        // One for a run that has since ended can only hold up the next run's
+        if (reply.id !== activeRun) {
+          pollStrands();
+          return;
+        }
+        if (reply.strands) strandTree.show(reply.strands);
+        strandTimer = setTimeout(pollStrands, strandPollMs);
       } else if (reply.type === 'result' && reply.id === activeRun) {
         for (const stream of streams) appendOutput(stream);
         endStop();
         activeRun = undefined;
         outputVersion = reply.version;
+        clearTimeout(staleTimer);
+        strandTree.clear();
         const error = reply.value.error;
         setError(error?.message ?? '');
         if (error) trace.show(error);
@@ -468,6 +508,7 @@ function startRun() {
   setError('');
   trace.clear();
   trace.started();
+  strandTree.clear();
   outputVersion = version;
   showSnapshot();
   showResults();
@@ -478,6 +519,7 @@ function startRun() {
   runStart = performance.now();
   postRun({ type: 'run', id: activeRun, version, source: view.state.doc.toString(), geometry: consoleSize });
   controls();
+  pollStrands();
 }
 function stopRun() {
   if (activeRun === undefined || stopping) return;
@@ -489,6 +531,7 @@ function stopRun() {
   stopTimer = setTimeout(() => {
     setError('Stopped. The run did not respond to cancellation.');
     summarize('cancelled', ', restarting');
+    strandTree.stopped();
     replaceRunWorker();
   }, stopGraceMs);
 }
@@ -536,6 +579,7 @@ function choose(name: string): boolean {
 const markExample = picker({ pane: element('examples'), list: element('example-list'),
   toggle: element<HTMLButtonElement>('example-title') }, blankLabel, exampleGroups, choose);
 addEventListener('pagehide', () => { if (view) flushDraft(); });
+document.addEventListener('visibilitychange', pollStrands);
 
 async function init() {
   const initial = await initialSource();

@@ -1,6 +1,6 @@
 // The module the playground ships, loaded in Node for specs without a page.
 import { readFileSync } from 'node:fs';
-import { Analyzed, initSync, run, type Host } from '../pkg/dolang_wasm.js';
+import { Analyzed, initSync, Probe, run, type Host } from '../pkg/dolang_wasm.js';
 import type { Diagnostic, Hover, Occurrence, RunResult, TokenRange } from '../src/protocol';
 import type { Geometry } from '../src/geometry';
 
@@ -34,8 +34,9 @@ export async function runSource(
   source: string,
   host: Host & { chunks: string[] } = recordingHost(),
   signal = new AbortController().signal,
+  probe = new Probe(),
 ): Promise<{ result: RunResult; output: string }> {
-  const result: RunResult = await run(source, host, signal);
+  const result: RunResult = await run(source, host, signal, probe);
   return { result, output: host.chunks.join('') };
 }
 
