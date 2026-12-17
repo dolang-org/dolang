@@ -1,6 +1,6 @@
 # An abstract class can't be instantiated, though its subclasses can.
 # `#[abstract]` returns the class it is given, so the binding still grants private
-# access, and it refuses a class that already has a subclass.
+# access.
 
 #[abstract]
 class Shape
@@ -77,15 +77,10 @@ assert_eq $Statics.answer() 42
 assert_throws $std.TypeError do Statics()
 
 # Marking a class twice is harmless
-assert_eq (abstract Circle) $Circle
-assert_eq (abstract Circle) $Circle
-assert_throws $std.TypeError do Circle circle
-
-# A class that already has a subclass can't become abstract
-class Base
-class _Child: Base
-assert_throws $std.StateError do abstract $Base
-assert (type Base() Base)
+#[abstract]
+#[abstract]
+class Twice
+assert_throws $std.TypeError do Twice()
 
 # Only a class written in Do can be made abstract
 assert_throws $std.TypeError do abstract $Int

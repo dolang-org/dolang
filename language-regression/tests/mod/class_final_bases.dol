@@ -15,6 +15,8 @@ pub class Leaf
   pub def count()
     Leaf.#count
 
+#[final]
+#[final]
 pub class Twice
 
 #[unsealed]

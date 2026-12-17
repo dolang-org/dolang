@@ -38,9 +38,9 @@ bitflags::bitflags! {
         /// nearest disjoint ancestor is `Value`, except for error kinds; see
         /// `class::disjoint_ancestor`.
         const MIXABLE = 1 << 2;
-        /// A class inherits from the type, so its other flags are settled. Tracked only
-        /// for classes written in Do.
-        const INHERITED = 1 << 3;
+        /// The type's other flags are settled. Tracked only for classes written in Do;
+        /// see `class::freeze`.
+        const FROZEN = 1 << 3;
         /// A native type without a representation, so an instance of a subclass has no
         /// native slot for it.
         const STATELESS = 1 << 4;

@@ -321,6 +321,7 @@ pub enum Builtin {
     TypeAssert,
     ValueAssert,
     Record,
+    ClassFreeze,
     _LEN,
 }
 
@@ -348,6 +349,7 @@ pub mod builtin {
     pub const VALUE_ASSERT: usize = ValueAssert as usize;
     pub const TYPE_ASSERT: usize = TypeAssert as usize;
     pub const RECORD: usize = Record as usize;
+    pub const CLASS_FREEZE: usize = ClassFreeze as usize;
 }
 
 pub const BUILTINS: [&str; Builtin::_LEN as usize] = [
@@ -373,6 +375,7 @@ pub const BUILTINS: [&str; Builtin::_LEN as usize] = [
     "type_assert",
     "value_assert",
     "record",
+    "class_freeze",
 ];
 
 trait Encode {

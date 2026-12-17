@@ -445,9 +445,9 @@ async fn build<'v, 's>(
     }
 
     // A final type has no subclasses, which the type checker relies on. Supers are
-    // marked inherited before any field default runs, so a default can't make one
-    // final while this class is still being created; a creation that fails later
-    // leaves it marked inherited, which only rules out `#[final]` and the like.
+    // frozen before any field default runs, so a default can't make one final while
+    // this class is still being created; a creation that fails later leaves them
+    // frozen, which only rules out `#[final]` and the like.
     for sup in tables.supers.borrow().iter() {
         let refusal = if type_flags(strand, sup).contains(TypeFlags::FINAL) {
             "final"
@@ -493,9 +493,7 @@ async fn build<'v, 's>(
     *tables.supers_glb.borrow_mut() = Some(glb);
 
     for sup in tables.supers.borrow().iter() {
-        if let Some(cls) = sup.downcast_ref(strand.builtin_types().class_object) {
-            cls.annex().insert_flags(TypeFlags::INHERITED);
-        }
+        freeze(strand, sup)?;
     }
 
     // Build native_supers and entries in a single left-to-right MRO pass.
@@ -968,18 +966,7 @@ pub(crate) fn mark<'v, 's>(
     class: &Value<'v>,
     flag: TypeFlags,
 ) -> Result<'v, 's, ()> {
-    let annex = markable(strand, class)?;
-    let conflict = match flag {
-        TypeFlags::FINAL => {
-            annex.flags.get().contains(TypeFlags::UNSEALED) || !annex.heirs.borrow().is_empty()
-        }
-        TypeFlags::UNSEALED => annex.flags.get().contains(TypeFlags::FINAL),
-        _ => false,
-    };
-    if conflict {
-        return Err(final_and_unsealed(strand));
-    }
-    annex.insert_flags(flag);
+    markable(strand, class)?.insert_flags(flag);
     Ok(())
 }
 
@@ -990,19 +977,36 @@ pub(crate) fn unseal_for<'v, 's>(
     modules: &[Box<str>],
 ) -> Result<'v, 's, ()> {
     let annex = markable(strand, class)?;
-    if annex.flags.get().contains(TypeFlags::FINAL) {
-        return Err(final_and_unsealed(strand));
-    }
     annex.heirs.borrow_mut().extend_from_slice(modules);
     Ok(())
 }
 
-fn final_and_unsealed<'v, 's>(strand: &mut Strand<'v, 's>) -> Error<'v, 's> {
-    Error::state_error(strand, "a class can't be both final and unsealed")
+/// Settle a class's marks, checking that they agree. A class is frozen once its
+/// decorators have run, or when a class inherits from it before then, since the
+/// subclass is checked against the marks it has. Any other value is left alone, as a
+/// decorator may return one.
+pub(crate) fn freeze<'v, 's>(strand: &mut Strand<'v, 's>, value: &Value<'v>) -> Result<'v, 's, ()> {
+    let Some(class) = value.downcast_ref(strand.builtin_types().class_object) else {
+        return Ok(());
+    };
+    let annex = class.annex();
+    let flags = annex.flags.get();
+    if flags.contains(TypeFlags::FROZEN) {
+        return Ok(());
+    }
+    if flags.contains(TypeFlags::FINAL)
+        && (flags.contains(TypeFlags::UNSEALED) || !annex.heirs.borrow().is_empty())
+    {
+        return Err(Error::state_error(
+            strand,
+            "a class can't be both final and unsealed",
+        ));
+    }
+    annex.insert_flags(TypeFlags::FROZEN);
+    Ok(())
 }
 
-/// A class that still takes marks: one written in Do that nothing inherits from yet,
-/// since subclasses were checked against the marks it had.
+/// A class that still takes marks: one written in Do that isn't frozen.
 fn markable<'v, 'a, 's>(
     strand: &mut Strand<'v, 's>,
     class: &'a Value<'v>,
@@ -1011,11 +1015,8 @@ fn markable<'v, 'a, 's>(
         return Err(Error::type_error(strand, "expected a class"));
     };
     let annex = class.annex();
-    if annex.flags.get().contains(TypeFlags::INHERITED) {
-        return Err(Error::state_error(
-            strand,
-            "a class already inherits from this one",
-        ));
+    if annex.flags.get().contains(TypeFlags::FROZEN) {
+        return Err(Error::state_error(strand, "class is already defined"));
     }
     Ok(annex)
 }
@@ -1268,7 +1269,7 @@ pub(crate) struct ClassObjectAnnex<'v> {
     // The glb of the supers' nearest disjoint ancestors, `Value` when there are none;
     // this class's nearest disjoint ancestor while it's mixable.
     pub(crate) supers_glb: Value<'v>,
-    // Set by decorators such as `#[final]` until a class inherits from this one.
+    // Set by decorators such as `#[final]` until the class is frozen.
     flags: Cell<TypeFlags>,
     // The other modules that may inherit from this class, set as `flags` are. Empty
     // unless `#[unsealed]` names some.

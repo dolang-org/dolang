@@ -218,7 +218,7 @@ pub def fields[T] value @ T -> FieldProxy[Fields[T], MutFields[T]]
 # | Exception | Condition |
 # | --- | --- |
 # | [`TypeError`](std.TypeError) | `cls` isn't a class written in Do. |
-# | [`StateError`](std.StateError) | A class already inherits from `cls`. |
+# | [`StateError`](std.StateError) | `cls` is already defined. |
 pub def abstract[T] cls @ Meta[T] -> Meta[T]
   ...
 
@@ -226,7 +226,8 @@ pub def abstract[T] cls @ Meta[T] -> Meta[T]
 #
 # A class that inherits from a final class fails to be created. Since a final
 # class has no subclasses, the type checker knows that its instances belong to
-# no class other than its supertypes.
+# no class other than its supertypes. Defining a class that is both final and
+# [`unsealed`](std.unsealed) raises a [`StateError`](std.StateError).
 #
 # ```playground
 # #[final]
@@ -239,7 +240,7 @@ pub def abstract[T] cls @ Meta[T] -> Meta[T]
 # | Exception | Condition |
 # | --- | --- |
 # | [`TypeError`](std.TypeError) | `cls` isn't a class written in Do. |
-# | [`StateError`](std.StateError) | A class already inherits from `cls`, or `cls` is unsealed. |
+# | [`StateError`](std.StateError) | `cls` is already defined. |
 pub def final[T] cls @ Meta[T] -> Meta[T]
   ...
 
@@ -272,7 +273,7 @@ pub def final[T] cls @ Meta[T] -> Meta[T]
 # | Exception | Condition |
 # | --- | --- |
 # | [`TypeError`](std.TypeError) | `cls` isn't a class written in Do. |
-# | [`StateError`](std.StateError) | A class already inherits from `cls`. |
+# | [`StateError`](std.StateError) | `cls` is already defined. |
 pub def mixable[T] cls @ Meta[T] -> Meta[T]
   ...
 
@@ -288,7 +289,8 @@ pub def mixable[T] cls @ Meta[T] -> Meta[T]
 # subclass of a sealed class. Code outside a module, such as a script, counts as
 # one module. Inheriting from a class sealed against the module raises a
 # [`TypeError`](std.TypeError), and the type checker reports it. See
-# [Sealed Classes](../../language/classes.md#sealed-classes).
+# [Sealed Classes](../../language/classes.md#sealed-classes). Defining a class that
+# is both unsealed and [`final`](std.final) raises a [`StateError`](std.StateError).
 #
 # ```playground
 # #[unsealed]
@@ -302,7 +304,7 @@ pub def mixable[T] cls @ Meta[T] -> Meta[T]
 # | Exception | Condition |
 # | --- | --- |
 # | [`TypeError`](std.TypeError) | `cls` isn't a class written in Do, or a module name isn't a string. |
-# | [`StateError`](std.StateError) | A class already inherits from `cls`, or `cls` is final. |
+# | [`StateError`](std.StateError) | `cls` is already defined. |
 @def unsealed[T] cls @ Meta[T] -> Meta[T]
 @def unsealed *modules@Str -> (@[T] Meta[T] -> Meta[T])
 pub def unsealed ...args

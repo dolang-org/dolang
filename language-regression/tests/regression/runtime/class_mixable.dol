@@ -1,6 +1,5 @@
 # A mixable class may be combined with unrelated classes. `#[mixable]` returns
-# the class it is given, so the binding still grants private access, and it
-# refuses a class that already has a subclass.
+# the class it is given, so the binding still grants private access.
 
 #[mixable]
 class Named
@@ -18,6 +17,7 @@ class Icon: Named
 let square = Square()
 assert (type square Shape)
 assert (type square Named)
+assert (type Icon() Named)
 assert_eq $square.bump() 1
 
 # Unrelated disjoint classes can't be combined, whether written in Do or native
@@ -60,16 +60,11 @@ assert_throws $std.TypeError do
   import class_mixable_error_kinds: _
 
 # Marking a class twice, or as final too, is harmless
-assert_eq (mixable (mixable Icon)) $Icon
+#[mixable]
 #[final]
 #[mixable]
 class Leaf
-assert_eq (mixable(Leaf)) $Leaf
-
-# A class that already has a subclass can't become mixable
-class Base
-class _Child: Base
-assert_throws $std.StateError do mixable $Base
+assert (type Leaf() Leaf)
 
 # Only a class written in Do can be made mixable
 assert_throws $std.TypeError do mixable $Int

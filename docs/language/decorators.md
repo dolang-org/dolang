@@ -116,7 +116,9 @@ forbidding instances or subclasses of it, and `unsealed` returns it after
 letting other modules inherit from it. See
 [Abstract Classes](./classes.md#abstract-classes),
 [Sealed Classes](./classes.md#sealed-classes) and
-[Final Classes](./classes.md#final-classes).
+[Final Classes](./classes.md#final-classes). Use them only to decorate a class
+declaration: once the class is defined, they raise a
+[`StateError`](std.StateError).
 
 ## Method Decorators
 
