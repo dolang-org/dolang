@@ -42,11 +42,7 @@
             <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd></dt><dd>In the Files tab, move the focused entry: pick a folder with the arrow keys, then <kbd>Enter</kbd></dd>
           </dl>
           <h3>Type hints</h3>
-          <p>Once the source is checked, the type of each unannotated binding shows after its name. Click one to insert it as the annotation. <b>Hints</b> above the editor hides them.</p>
-          <h3>Strands</h3>
-          <p>While a script runs, the <b>Strands</b> tab shows its strands as a tree, each with its calls outermost first and its scoped children under its innermost call. Click a call to go to its line. Strands that start and finish between updates don’t show.</p>
-          <h3>Prelude</h3>
-          <p>The <a href="../shell/#shell-prelude">shell prelude</a> is available: the <a href="../language/prelude/">core prelude</a>, plus <a href="../api/term/#term.echo"><code>echo</code></a> and <a href="../api/term/#term.print"><code>print</code></a>, <a href="../api/shell/#shell.exit"><code>exit</code></a>, <a href="../api/shell/#shell.cd"><code>cd</code></a>, <a href="../api/shell/#shell.env"><code>env</code></a>, <a href="../api/shell/#shell.sub"><code>sub</code></a>, <a href="../api/proc/#proc.run"><code>run</code></a>, and the <a href="../api/shell/"><code>shell</code></a> module. In the browser, <code>run</code> can’t start programs, <code>env</code> is empty, <code>sub</code> has no standard output to capture, and <code>exit</code> stops the run.</p>
+          <p>Click <b>Hints</b> to enable and disable inlay type hints.</p>
           <h3>Modules</h3>
           <ul class="modules">
             <li data-module="args"><a href="../api/args/"><code>args</code></a><span class="module-summary"><span class="module-note"> There is no command line: pass <code>args:</code>.</span></span></li>
@@ -54,7 +50,7 @@
             <li data-module="compile"><a href="../api/compile/"><code>compile</code></a><span class="module-summary"></span></li>
             <li data-module="compress"><a href="../api/compress/"><code>compress</code></a><span class="module-summary"></span></li>
             <li data-module="digest"><a href="../api/digest/"><code>digest</code></a><span class="module-summary"></span></li>
-            <li data-module="fs"><a href="../api/fs/"><code>fs</code></a><span class="module-summary"><span class="module-note"> Files are kept in your browser’s storage for this page, and shown in the <b>Files</b> tab. There are no links, owners or attributes, so <code>metadata</code> and <code>entries</code> give the plain <code>Metadata</code> and <code>DirEntry</code>. The home and data directories are the root; <code>temp_dir()</code> is <code>/tmp</code>, emptied when the page loads, and <code>cache_dir()</code> is <code>/cache</code>. <code>fs_metadata</code> reports the storage quota.</span></span></li>
+            <li data-module="fs"><a href="../api/fs/"><code>fs</code></a><span class="module-summary"><span class="module-note"> Files are kept in your browser’s storage for this page, and shown in the <b>Files</b> tab.</span></span></li>
             <li data-module="glob"><a href="../api/glob/"><code>glob</code></a><span class="module-summary"></span></li>
             <li data-module="http"><a href="../api/http/"><code>http</code></a><span class="module-summary"><span class="module-note"> Cross-origin requests need CORS.</span></span></li>
             <li data-module="inspect"><a href="../api/inspect/"><code>inspect</code></a><span class="module-summary"></span></li>
@@ -72,10 +68,10 @@
             <li data-module="shlex"><a href="../api/shlex/"><code>shlex</code></a><span class="module-summary"></span></li>
             <li data-module="std"><a href="../api/std/"><code>std</code></a><span class="module-summary"></span></li>
             <li data-module="strand"><a href="../api/strand/"><code>strand</code></a><span class="module-summary"></span></li>
-            <li data-module="sys"><a href="../api/sys/"><code>sys</code></a><span class="module-summary"><span class="module-note"> The OS and its family are both <code>:WEB:</code>.</span></span></li>
+            <li data-module="sys"><a href="../api/sys/"><code>sys</code></a><span class="module-summary"></span></li>
             <li data-module="tar"><a href="../api/tar/"><code>tar</code></a><span class="module-summary"></span></li>
             <li data-module="term"><a href="../api/term/"><code>term</code></a><span class="module-summary"></span></li>
-            <li data-module="test"><a href="../api/test/"><code>test</code></a><span class="module-summary"><span class="module-note"> Assertions work; running test files needs a filesystem.</span></span></li>
+            <li data-module="test"><a href="../api/test/"><code>test</code></a><span class="module-summary"></span></li>
             <li data-module="time"><a href="../api/time/"><code>time</code></a><span class="module-summary"></span></li>
             <li data-module="toml"><a href="../api/toml/"><code>toml</code></a><span class="module-summary"></span></li>
             <li data-module="url"><a href="../api/url/"><code>url</code></a><span class="module-summary"></span></li>
@@ -85,10 +81,9 @@
             <li data-module="zip"><a href="../api/zip/"><code>zip</code></a><span class="module-summary"></span></li>
           </ul>
           <h3>Limits</h3>
-          <p>Everything runs in your browser. Files live in the browser’s private storage for this page, which keeps them across runs and reloads; the <b>Files</b> tab shows them, and uploads and downloads them. Programs can’t be run, and operations that need them, or that the storage lacks, raise <a href="../api/std/UnsupportedError/"><code>UnsupportedError</code></a>.</p>
+          <p>Everything runs in your browser. Files live in the browser’s private storage for this page. Programs can’t be run.  Unsupported operations throw <a href="../api/std/UnsupportedError/"><code>UnsupportedError</code></a>.</p>
         </div>
       </dialog>
-      <footer>Runs entirely in your browser.</footer>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
