@@ -60,7 +60,7 @@ futures.workspace = true
 js-sys = "0.3"
 serde = { workspace = true, features = ["derive"] }
 serde-wasm-bindgen = "0.6"
-tokio.workspace = true
+tokio = { workspace = true, features = ["rt"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 

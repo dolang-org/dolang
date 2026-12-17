@@ -10,7 +10,6 @@ use dolang::{
     runtime::{
         Bytecode, Error, Frame,
         error::ErrorKind,
-        strand::yield_now,
         vm::{Builder, Span},
     },
 };
@@ -242,7 +241,7 @@ async fn execute(source: String, host: Host, signal: AbortSignal) -> RunResult {
         modules::configure(builder);
         // The worker's `cancel` message is a macrotask, which a self-woken yield
         // never lets run, so yield to the event loop when a turn is due. Each yield
-        // in between is the default one, which still observes an interrupt.
+        // in between only wakes itself, which still observes an interrupt.
         let last_turn = Rc::new(Cell::new(host::now()));
         builder.yield_with(move |_| {
             let now = host::now();
@@ -255,7 +254,7 @@ async fn execute(source: String, host: Host, signal: AbortSignal) -> RunResult {
                     // The promise never rejects
                     let _ = host::macrotask().await;
                 } else {
-                    yield_now().await;
+                    tokio::task::yield_now().await;
                 }
             }
         });

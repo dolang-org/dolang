@@ -259,6 +259,9 @@ impl<'v> Object<'v> for LineEditor {
                 })?;
                 let (editor, result) = result;
                 this.borrow_mut(strand)?.editor = Some(editor);
+                // The REPL may not suspend again before its next masked read, so
+                // raise an interrupt that arrived during this one here
+                strand.yield_now().await?;
                 match result {
                     Ok(line) => strand.store(out, line.as_str()),
                     Err(ReadlineError::Eof) => strand.store(out, eof),

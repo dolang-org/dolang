@@ -1607,7 +1607,7 @@ impl<R> Drop for Pinned<'_, '_, '_, R> {
 /// Future that suspends once, waking itself first, so the executor can run other
 /// work before it completes. See [`yield_now`].
 #[must_use = "futures do nothing unless awaited"]
-pub struct YieldNow {
+pub(crate) struct YieldNow {
     yielded: bool,
 }
 
@@ -1627,10 +1627,8 @@ impl Future for YieldNow {
 /// Suspends once without help from the executor.
 ///
 /// The future wakes itself and returns `Pending` once. This is the default yield of
-/// [`Strand::check_yield`], and a host's
-/// [`yield hook`](crate::vm::Builder::yield_with) can await it when it has no
-/// reason to yield in a more expensive way.
-pub fn yield_now() -> YieldNow {
+/// [`Strand::yield_now`].
+pub(crate) fn yield_now() -> YieldNow {
     YieldNow { yielded: false }
 }
 
@@ -1988,13 +1986,9 @@ impl<'v, 's> Strand<'v, 's> {
     ///
     /// Does everything [`check_trap_gc`](Self::check_trap_gc) does, and every so many
     /// calls suspends the strand once, so that its executor gets a turn and pending
-    /// interrupts are observed even in code that would otherwise never suspend. The
-    /// yield raises [`ErrorKind::Canceled`](crate::error::ErrorKind::Canceled) or
-    /// [`ErrorKind::TimedOut`](crate::error::ErrorKind::TimedOut) if an unmasked
-    /// interrupt is pending when it suspends or resumes. It is skipped inside
-    /// [`sync`](Self::sync), where suspending is an error. See
-    /// [`Builder::yield_with`](crate::vm::Builder::yield_with) for how a host can
-    /// replace the yield.
+    /// interrupts are observed even in code that would otherwise never suspend, as
+    /// [`yield_now`](Self::yield_now) does. The yield is skipped inside
+    /// [`sync`](Self::sync), where suspending is an error.
     ///
     /// Host-provided functions that loop without bound in an async context, without
     /// calling Do code, should use this instead of `check_trap_gc`.
@@ -2011,12 +2005,23 @@ impl<'v, 's> Strand<'v, 's> {
         if inner.sync_depth.get() != 0 {
             return Ok(());
         }
-        self.yield_strand().await
+        self.yield_now().await
     }
 
-    /// Suspend once through the host's yield hook, or [`yield_now`] without one.
+    /// Suspend once, so that the executor gets a turn, and raise any pending interrupt.
+    ///
+    /// Raises [`ErrorKind::Canceled`](crate::error::ErrorKind::Canceled),
+    /// [`ErrorKind::TimedOut`](crate::error::ErrorKind::TimedOut) or
+    /// [`ErrorKind::Abort`](crate::error::ErrorKind::Abort) if an unmasked interrupt is
+    /// pending when the strand suspends or resumes. Inside [`sync`](Self::sync),
+    /// suspending is an error. See
+    /// [`Builder::yield_with`](crate::vm::Builder::yield_with) for how a host can
+    /// replace the way a strand yields.
+    ///
+    /// Loops should use [`check_yield`](Self::check_yield), which yields only
+    /// periodically.
     #[inline(never)]
-    async fn yield_strand(&mut self) -> Result<'v, 's, ()> {
+    pub async fn yield_now(&mut self) -> Result<'v, 's, ()> {
         let inner = self.inner;
         let vm = inner.vm;
         // The hook only makes the future, so the borrow ends before it runs
@@ -2771,6 +2776,16 @@ mod yield_tests {
                 Ok(())
             });
             assert!(res.is_ok());
+        })
+    }
+
+    #[test]
+    fn yield_now_raises_pending_interrupt_at_once() {
+        with_vm(async |strand, []| {
+            assert!(strand.yield_now().await.is_ok());
+            strand.interrupt_token().cancel();
+            let kind = strand.yield_now().await.map_err(|e| e.kind());
+            assert_eq!(kind, Err(ErrorKind::Canceled));
         })
     }
 

@@ -1689,7 +1689,7 @@ impl<'v> Builder<'v> {
     }
 
     /// Set the yield hook, which replaces the default yield of
-    /// [`Strand::check_yield`].
+    /// [`Strand::yield_now`] and [`Strand::check_yield`].
     ///
     /// The VM periodically suspends a running strand, after a bounded number of trap
     /// checks, so that its executor gets a turn and interrupts reach code that would
@@ -1697,9 +1697,9 @@ impl<'v> Builder<'v> {
     /// returns; a pending interrupt raises when the future suspends or completes. The
     /// hook is only called where the strand yields, so its future should always
     /// suspend at least once. It may choose how: a host whose event source the
-    /// default [`yield_now`](crate::strand::yield_now) can't reach (such as a browser
-    /// event loop, which only runs between macrotasks) can yield to it here, and keep
-    /// expensive yields rare by falling back to `yield_now` most of the time.
+    /// default yield, which only wakes itself, can't reach (such as a browser event
+    /// loop, which only runs between macrotasks) can yield to it here, and keep
+    /// expensive yields rare by only waking itself most of the time.
     ///
     /// The future may not borrow the strand. It is pinned in the strand's own arena,
     /// so yielding doesn't allocate.

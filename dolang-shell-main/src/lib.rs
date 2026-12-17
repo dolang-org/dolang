@@ -32,6 +32,8 @@ mod terminal_state;
 enum Signal {
     Interrupt,
     #[cfg_attr(windows, allow(dead_code))]
+    Quit,
+    #[cfg_attr(windows, allow(dead_code))]
     Terminate,
 }
 
@@ -41,6 +43,7 @@ impl Signal {
     fn status(self) -> i32 {
         match self {
             Signal::Interrupt => 130,
+            Signal::Quit => 131,
             Signal::Terminate => 143,
         }
     }
@@ -69,22 +72,69 @@ async fn interrupt_signal() -> std::io::Result<Signal> {
     }
 }
 
-/// Writes every strand's backtrace to the console on each SIGUSR1. Never finishes.
+/// Waits for `signal`, or forever if it can't be watched.
+#[cfg(unix)]
+async fn received(signal: &mut Option<tokio::signal::unix::Signal>) {
+    if let Some(signal) = signal
+        && signal.recv().await.is_some()
+    {
+        return;
+    }
+    std::future::pending().await
+}
+
+/// Makes every SIGQUIT after the first kill the process from the signal handler,
+/// so that one still works when the event loop is blocked.
+#[cfg(unix)]
+fn kill_on_second_quit() -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static RECEIVED: AtomicBool = AtomicBool::new(false);
+
+    // Safety: the action only uses an atomic and async-signal-safe functions
+    unsafe {
+        signal_hook_registry::register(libc::SIGQUIT, || {
+            if RECEIVED.swap(true, Ordering::Relaxed) {
+                // SIGQUIT is blocked while this runs, so it takes effect on return
+                libc::signal(libc::SIGQUIT, libc::SIG_DFL);
+                libc::raise(libc::SIGQUIT);
+            }
+        })?;
+    }
+    Ok(())
+}
+
+/// Writes every strand's backtrace to the console on each SIGUSR1, SIGINFO or
+/// SIGQUIT, and then aborts the script for SIGQUIT. Never finishes.
 #[cfg(unix)]
 async fn dump_strands(signals: &Signals<'_>) {
     use tokio::signal::unix::{SignalKind, signal};
 
-    if let Ok(mut requests) = signal(SignalKind::user_defined1()) {
-        while requests.recv().await.is_some() {
-            let Some(running) = signals.running.get() else {
-                continue;
-            };
-            if let Ok(strands) = running.vm.snapshot().await {
-                let _ = dolang_ext_shell::print_strands_stderr(running.vm, &strands).await;
-            }
+    let mut usr1 = signal(SignalKind::user_defined1()).ok();
+    #[cfg(any(target_os = "freebsd", target_os = "macos"))]
+    let mut info = signal(SignalKind::info()).ok();
+    #[cfg(not(any(target_os = "freebsd", target_os = "macos")))]
+    let mut info = None;
+    // Without the second-signal handler, SIGQUIT keeps its default action
+    let mut quit = kill_on_second_quit()
+        .and_then(|()| signal(SignalKind::quit()))
+        .ok();
+
+    loop {
+        let quitting = tokio::select! {
+            () = received(&mut quit) => true,
+            () = received(&mut usr1) => false,
+            () = received(&mut info) => false,
+        };
+        if let Some(running) = signals.running.get()
+            && let Ok(strands) = running.vm.snapshot().await
+        {
+            let _ = dolang_ext_shell::print_strands_stderr(running.vm, &strands).await;
+        }
+        if quitting {
+            signals.abort(Signal::Quit);
         }
     }
-    std::future::pending().await
 }
 
 #[cfg(windows)]
@@ -133,6 +183,15 @@ impl Signals<'_> {
         if first && !self.finished.get() && !running.exits.requested() {
             running.interrupt.cancel();
         } else {
+            running.interrupt.abort();
+        }
+    }
+
+    /// Aborts the script on behalf of `signal`, without canceling it first.
+    #[cfg_attr(windows, allow(dead_code))]
+    fn abort(&self, signal: Signal) {
+        self.last.set(Some(signal));
+        if let Some(running) = self.running.get() {
             running.interrupt.abort();
         }
     }
@@ -220,6 +279,9 @@ fn run() -> Outcome {
 
             services::register(builder);
 
+            // Unlike the default yield, this lets Tokio poll I/O and timers first
+            builder.yield_with(|_| tokio::task::yield_now());
+
             let signals = Rc::new(Signals::default());
             let enter = builder.enter_with_slots({
                 let signals = signals.clone();
@@ -228,8 +290,10 @@ fn run() -> Outcome {
                     dolang_ext_shell::default_output(strand, &mut stdout);
                     let exits = dolang_ext_shell::exit_requests(strand);
                     let interrupt = strand.interrupt_token();
-                    if signals.last.get().is_some() {
-                        interrupt.cancel();
+                    match signals.last.get() {
+                        Some(Signal::Quit) => interrupt.abort(),
+                        Some(_) => interrupt.cancel(),
+                        None => {}
                     }
                     let _ = signals.running.set(Running {
                         vm: strand.vm(),

@@ -446,6 +446,10 @@ version = "1.0.228"
 version = "1.0.149"
 
 
+[workspace.dependencies.signal-hook-registry]
+version = "1.4"
+
+
 [workspace.dependencies.thiserror]
 version = "2"
 

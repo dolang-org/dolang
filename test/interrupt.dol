@@ -82,8 +82,28 @@ def second_interrupt_aborts_a_finally_that_never_ends()
     assert_eq $child.join() 130
 
 #[test]
-def strand_dump_leaves_the_script_running()
+def quit_aborts_a_finally_that_never_ends()
   signals_need_unix()
+  with_temp_dir do |dir|
+    let pid = (dir / "pid")
+    let unwinding = (dir / "unwinding")
+    let script = r|
+      import fs proc shell
+      let pid unwinding = [...shell.args]
+      try
+        fs.Path(pid).write "$(proc.info().pid)"
+      finally
+        fs.Path(unwinding).write ""
+        loop => nil
+    let child = launch $dir $script $pid $unwinding
+    let p = child_at $pid
+    await_file $unwinding
+    p.signal :QUIT:
+    assert_eq $child.join() 131
+
+# Sends `signal`, which should only dump strands, to a script that then has to
+# finish by itself.
+def check_dump_leaves_script_running signal
   with_temp_dir do |dir|
     let pid = (dir / "pid")
     let dumped = (dir / "dumped")
@@ -96,11 +116,23 @@ def strand_dump_leaves_the_script_running()
       task.cancel()
     let child = launch $dir $script $pid $dumped
     let p = child_at $pid
-    p.signal :USR1:
+    p.signal $signal
     # Nothing marks the dump, so wait out its delivery
     time.sleep 0.5
     dumped.write ""
     assert_eq $child.join() 0
+
+#[test]
+def strand_dump_leaves_the_script_running()
+  signals_need_unix()
+  check_dump_leaves_script_running :USR1:
+
+#[test]
+def status_request_leaves_the_script_running()
+  let os = sys.os_info().os
+  if (os != :MACOS: && os != :FREEBSD:)
+    ignore "only macOS and FreeBSD have SIGINFO"
+  check_dump_leaves_script_running :INFO:
 
 #[test]
 def first_exit_request_wins()
