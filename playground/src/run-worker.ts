@@ -1,10 +1,10 @@
-import init, { run, type Host } from '../pkg/dolang_wasm.js';
+import init, { Probe, run, type Host } from '../pkg/dolang_wasm.js';
 import wasmUrl from '../pkg/dolang_wasm_bg.wasm?url';
 import type { Geometry } from './geometry';
 import type { PageCall, RunReply, RunRequest } from './protocol';
 
 const reply = (message: RunReply) => self.postMessage(message);
-const runs = new Map<number, AbortController>();
+const runs = new Map<number, { controller: AbortController; probe: Probe }>();
 const calls = new Map<number, { resolve: () => void; reject: (error: Error) => void }>();
 let nextCall = 0;
 // The output pane's size, as the page last reported it
@@ -45,14 +45,22 @@ let pending = init({ module_or_path: wasmUrl }).then(clearTemp).then(() => reply
 pending.catch(error => reply({ type: 'failure', message: String(error) }));
 self.onmessage = (event: MessageEvent<RunRequest>) => {
   const request = event.data;
-  // Cancellation, call results and sizes bypass the queue, since the run they
-  // affect is still pending in it.
+  // Cancellation, snapshots, call results and sizes bypass the queue, since
+  // the run they affect is still pending in it.
   if (request.type === 'resize') {
     geometry = request.geometry;
     return;
   }
   if (request.type === 'cancel') {
-    runs.get(request.id)?.abort();
+    runs.get(request.id)?.controller.abort();
+    return;
+  }
+  if (request.type === 'strands') {
+    const { id } = request;
+    const probe = runs.get(id)?.probe;
+    (probe ? probe.snapshot() : Promise.resolve(undefined))
+      .then(strands => reply({ type: 'strands', id, strands }))
+      .catch(error => reply({ type: 'failure', message: String(error) }));
     return;
   }
   if (request.type === 'return') {
@@ -65,13 +73,15 @@ self.onmessage = (event: MessageEvent<RunRequest>) => {
   const { id, version, source } = request;
   geometry = request.geometry ?? geometry;
   const controller = new AbortController();
-  runs.set(id, controller);
+  const probe = new Probe();
+  runs.set(id, { controller, probe });
   pending = pending.then(async () => {
     try {
-      const value = await run(source, host(id), controller.signal);
+      const value = await run(source, host(id), controller.signal, probe);
       reply({ type: 'result', id, version, value });
     } finally {
       runs.delete(id);
+      probe.free();
     }
   }).catch(error => reply({ type: 'failure', message: String(error) }));
 };

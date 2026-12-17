@@ -8,18 +8,24 @@ use dolang::{
     compile::Config,
     extension::Extension,
     runtime::{
-        Bytecode, Error, Frame,
+        Bytecode, Error, Frame, Vm,
         error::ErrorKind,
+        strand::StrandSnapshot,
         vm::{Builder, Span},
     },
 };
 use dolang_ext_shell::ExitRequest;
 use dolang_util::utf16::Offsets;
-use futures::future::{self, Either};
+use futures::{
+    StreamExt,
+    channel::{mpsc, oneshot},
+    future::{self, Either},
+};
 use host::Stream;
+use js_sys::Promise;
 use serde::Serialize;
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     path::{Path, PathBuf},
     pin::pin,
     rc::Rc,
@@ -71,6 +77,73 @@ enum FramePlace {
         line: u32,
         column: u32,
     },
+}
+
+/// A running strand, as a [`Probe`] reports it
+#[derive(Serialize)]
+struct StrandInfo {
+    id: u64,
+    /// The scoped parent's ID, `None` for a top-level strand
+    parent: Option<u64>,
+    /// Innermost first
+    frames: Vec<RunFrame>,
+}
+
+impl StrandInfo {
+    fn new(source: &str, offsets: &Offsets, strand: &StrandSnapshot) -> Self {
+        Self {
+            id: strand.id(),
+            parent: strand.parent(),
+            frames: (strand.backtrace().iter())
+                .map(|frame| run_frame(source, offsets, frame))
+                .collect(),
+        }
+    }
+}
+
+/// A request for a snapshot, answered with the running strands
+type SnapshotRequest = oneshot::Sender<Vec<StrandInfo>>;
+
+/// Snapshots of the strands of a run in progress.
+///
+/// Make one for each run and pass it to `run`.
+#[wasm_bindgen]
+pub struct Probe {
+    requests: mpsc::UnboundedSender<SnapshotRequest>,
+    /// Taken by the run that answers them
+    receiver: RefCell<Option<mpsc::UnboundedReceiver<SnapshotRequest>>>,
+}
+
+#[wasm_bindgen]
+impl Probe {
+    #[wasm_bindgen(constructor)]
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Probe {
+        let (requests, receiver) = mpsc::unbounded();
+        Probe {
+            requests,
+            receiver: RefCell::new(Some(receiver)),
+        }
+    }
+
+    /// The strands running now, as `{ id, parent?, frames }`: `parent` is the
+    /// scoped parent's ID, and `frames` the strand's backtrace, innermost first,
+    /// as an error's. Resolves to `undefined` before the run starts and once it
+    /// has ended.
+    #[wasm_bindgen(unchecked_return_type = "Promise<any>")]
+    pub fn snapshot(&self) -> Promise {
+        let (reply, strands) = oneshot::channel();
+        // Until a run takes the receiver, no one would answer
+        if self.receiver.borrow().is_none() {
+            let _ = self.requests.unbounded_send(reply);
+        }
+        wasm_bindgen_futures::future_to_promise(async move {
+            match strands.await {
+                Ok(strands) => serde_wasm_bindgen::to_value(&strands).map_err(Into::into),
+                Err(_) => Ok(JsValue::UNDEFINED),
+            }
+        })
+    }
 }
 
 /// The path the source runs under
@@ -181,7 +254,12 @@ fn config() -> Config<'static> {
 /// Milliseconds of running between yields to the browser's event loop.
 const MACROTASK_INTERVAL_MS: f64 = 10.0;
 
-async fn execute(source: String, host: Host, signal: AbortSignal) -> RunResult {
+async fn execute(
+    source: String,
+    host: Host,
+    signal: AbortSignal,
+    snapshots: Option<mpsc::UnboundedReceiver<SnapshotRequest>>,
+) -> RunResult {
     let mut response = RunResult::default();
     let config = config();
     let unit = config.unit(Path::new(SOURCE_PATH), source.as_str());
@@ -258,8 +336,12 @@ async fn execute(source: String, host: Host, signal: AbortSignal) -> RunResult {
                 }
             }
         });
-        builder
-            .enter_with_slots(async move |strand, [mut out]| {
+        // The VM, once it runs, for snapshots
+        let running = Rc::new(Cell::new(None::<&Vm>));
+        let enter = builder.enter_with_slots({
+            let running = running.clone();
+            async move |strand, [mut out]| {
+                running.set(Some(strand.vm()));
                 let interrupt = strand.interrupt_token();
                 let result = {
                     let run = pin!(async {
@@ -299,8 +381,29 @@ async fn execute(source: String, host: Host, signal: AbortSignal) -> RunResult {
                         Err((RunError { message, frames }, canceled))
                     }
                 }
-            })
-            .await
+            }
+        });
+        // Answers snapshots for as long as the VM runs, background strands
+        // included. A request it can't answer resolves to nothing.
+        let serve = async {
+            if let Some(mut requests) = snapshots {
+                while let Some(reply) = requests.next().await {
+                    if let Some(vm) = running.get()
+                        && let Ok(strands) = vm.snapshot().await
+                    {
+                        let strands = (strands.iter())
+                            .map(|strand| StrandInfo::new(source, offsets, strand))
+                            .collect();
+                        let _ = reply.send(strands);
+                    }
+                }
+            }
+            future::pending().await
+        };
+        match future::select(pin!(enter), pin!(serve)).await {
+            Either::Left((result, _)) => result,
+            Either::Right((never, _)) => never,
+        }
     })
     .await;
     match result {
@@ -314,10 +417,16 @@ async fn execute(source: String, host: Host, signal: AbortSignal) -> RunResult {
     response
 }
 
-/// Runs `source` in a fresh VM. Aborting `signal` cancels the run.
-#[wasm_bindgen]
-pub async fn run(source: String, host: Host, signal: AbortSignal) -> Result<JsValue, JsValue> {
-    serde_wasm_bindgen::to_value(&execute(source, host, signal).await).map_err(Into::into)
+/// Runs `source` in a fresh VM. Aborting `signal` cancels the run, and `probe`
+/// takes snapshots of its strands. A probe serves only the first run it's
+/// passed to.
+#[wasm_bindgen(unchecked_return_type = "Promise<any>")]
+pub fn run(source: String, host: Host, signal: AbortSignal, probe: &Probe) -> Promise {
+    let snapshots = probe.receiver.borrow_mut().take();
+    wasm_bindgen_futures::future_to_promise(async move {
+        serde_wasm_bindgen::to_value(&execute(source, host, signal, snapshots).await)
+            .map_err(Into::into)
+    })
 }
 
 /// A source compiled for highlighting and checking.

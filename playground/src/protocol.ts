@@ -136,6 +136,14 @@ export interface RunFrame {
   /** The code running in the frame: in the source run, in UTF-16 offsets, or elsewhere */
   at?: { from: number; to: number } | { path: string; line: number; column: number };
 }
+/** A running strand, from a snapshot of a run */
+export interface StrandInfo {
+  id: number;
+  /** The scoped parent's ID, absent for a top-level strand */
+  parent?: number;
+  /** Innermost first, as in an error's backtrace */
+  frames: RunFrame[];
+}
 /** Host methods the worker forwards to the page. */
 export type PageMethod = 'write';
 /** A host method's arguments without its trailing `AbortSignal`. */
@@ -162,6 +170,8 @@ export type RunRequest =
   /** `geometry` is the output pane's size when the run starts */
   | { type: 'run'; id: number; version: number; source: string; geometry?: Geometry }
   | { type: 'cancel'; id: number }
+  /** A snapshot of run `id`'s strands */
+  | { type: 'strands'; id: number }
   /** The output pane's new size, for the console of the run and those after it */
   | { type: 'resize'; geometry: Geometry }
   | { type: 'return'; callId: number; error?: string };
@@ -169,4 +179,6 @@ export type RunReply =
   | Lifecycle
   | ({ type: 'call'; id: number; callId: number } & PageCall)
   | { type: 'abortCall'; callId: number }
-  | { type: 'result'; id: number; version: number; value: RunResult };
+  | { type: 'result'; id: number; version: number; value: RunResult }
+  /** Absent `strands` when run `id` isn't running */
+  | { type: 'strands'; id: number; strands?: StrandInfo[] };

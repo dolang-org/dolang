@@ -545,7 +545,7 @@ mod tests {
             strand(2, Some(1), &["outer", "fork"]),
             strand(3, Some(2), &["inner"]),
             strand(4, Some(1), &["sleep"]),
-            strand(5, None, &["spawn"]),
+            strand(5, None, &["work"]),
         ]);
         let expected = "\
 strand 1
@@ -560,7 +560,7 @@ strand 1
      ╰ sleep
 
 strand 5
-╰ spawn
+╰ work
 ";
         assert_eq!(rendered, expected);
     }

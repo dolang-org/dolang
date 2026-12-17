@@ -1,7 +1,8 @@
 // Runs through the module the playground ships, without a page: how the run
 // adapter treats its host, and what the extensions do in Wasm.
 import { expect, test } from '@playwright/test';
-import type { Host } from '../pkg/dolang_wasm.js';
+import { Probe, type Host } from '../pkg/dolang_wasm.js';
+import type { StrandInfo } from '../src/protocol';
 import { abortAfter, recordingHost, runSource } from './wasm';
 
 test('echo prints key arguments, one host write per line', async () => {
@@ -110,6 +111,28 @@ test('an error carries its backtrace, in UTF-16 offsets', async () => {
     return [frame.receiver, source.slice(frame.at.from, frame.at.to)];
   });
   expect(frames).toEqual([['fail', 'throw std.RuntimeError "bad $x"'], ['<main>', 'fail 1']]);
+});
+
+test('a probe snapshots the running strands, with frames in UTF-16 offsets', async () => {
+  const source = 'import time\n# é😀\ndef nap => time.sleep 0.3\nlet bg = spawn do nap()\nfork\n  do nap()\nbg.join()\n';
+  const probe = new Probe();
+  // Before the run starts, there is nothing to see
+  expect(await probe.snapshot()).toBeUndefined();
+  const run = runSource(source, recordingHost(), new AbortController().signal, probe);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  const strands: StrandInfo[] = await probe.snapshot();
+  const here = (strand: StrandInfo) => strand.frames.flatMap(frame =>
+    frame.at && 'from' in frame.at ? [`${frame.receiver}: ${source.slice(frame.at.from, frame.at.to)}`] : []);
+  const main = strands.find(strand => strand.parent === undefined && here(strand).some(line => line.startsWith('<main>')));
+  expect(main).toBeDefined();
+  expect(here(main!).at(-1)).toMatch(/^<main>: fork/);
+  const scoped = strands.filter(strand => strand.parent === main!.id);
+  expect(scoped.map(here)).toEqual([[expect.stringMatching(/^nap: time.sleep/), expect.stringMatching(/nap\(\)/)]]);
+  const background = strands.filter(strand => strand !== main && strand.parent === undefined);
+  expect(background.map(here)).toEqual([[expect.stringMatching(/^nap: time.sleep/), expect.stringMatching(/nap\(\)/)]]);
+  expect((await run).result.error).toBeUndefined();
+  // Once the run has ended, there is nothing to see again
+  expect(await probe.snapshot()).toBeUndefined();
 });
 
 test("http's client refuses the options the browser can't honor", async () => {

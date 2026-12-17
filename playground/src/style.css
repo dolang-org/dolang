@@ -94,7 +94,13 @@ button.example[aria-current=true] { background: #2a3150; border-left-color: #718
 #problems.stale button { pointer-events: none; }
 #files-panel { overflow-y: auto; }
 .tree { flex: 1 0 auto; padding: .4rem 0; font: 13px "JetBrains Mono", ui-monospace, monospace; outline: none; }
-.tree:empty::before { content: "No files yet. Upload some, or write them from a script with fs."; display: block; padding: .3rem 1rem; color: #8d97ae; font: .9rem system-ui, sans-serif; }
+#files:empty::before { content: "No files yet. Upload some, or write them from a script with fs."; display: block; padding: .3rem 1rem; color: #8d97ae; font: .9rem system-ui, sans-serif; }
+#strands:empty::before { content: "No script is running. While one runs, its strands show here."; display: block; padding: .3rem 1rem; color: #8d97ae; font: .9rem system-ui, sans-serif; }
+#strands.stale { opacity: .6; }
+#strands .tree-item.here { cursor: pointer; }
+.tree-name.strand { color: #e6e8f0; font-weight: 600; }
+.strands-note { margin: 0; padding: .4rem 1rem; font-size: .85rem; color: #8d97ae; border-bottom: 1px solid #363b50; }
+.strands-note[hidden] { display: none; }
 .tree.drop-target { background: #232a40; box-shadow: inset 0 0 0 1px #7185e7; }
 .tree-item { display: flex; align-items: baseline; gap: .5em; padding: .15rem 1rem .15rem calc(1rem + var(--level, 0) * 1.2em); cursor: default; white-space: nowrap; }
 .tree-item:hover { background: #222636; }

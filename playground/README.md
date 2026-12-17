@@ -74,6 +74,21 @@ are locked, so the tab only reads while a run is in progress; the worker closes
 them when the run ends. The examples that write files keep them under
 `/examples/`, in a directory of their own.
 
+The Strands tab shows the running script's strands as a tree, as `dolang`'s
+SIGUSR1 dump does: each strand's frames outermost first, with its scoped
+children under its innermost frame. While a run is in progress and the tab is
+visible, the page asks the run worker for a snapshot 250 ms after the last one
+arrived, and marks the tree stale while a reply is more than a second late. The
+worker answers through a `Probe` that it passes to `run`, without waiting for
+the run queue. `Vm::snapshot` captures the strands between strand polls, and
+the VM's yield hook gives the worker's event loop a turn about every 10 ms, so
+a script that never suspends still answers, but a long native call delays the
+reply. Rows are keyed by strand ID and by frame position counted from the
+outermost frame, so expansion and focus survive updates. Strands that start
+and finish between two snapshots never show. The tree empties when the run
+ends, except when a stuck run's worker is replaced, which keeps the last
+snapshot to show where it was stuck.
+
 ## Build
 
 Install Node 24 and the `wasm32-unknown-unknown` Rust target:
@@ -130,7 +145,9 @@ Loading failures are displayed and can be retried by reloading the page.
 
 ### Host
 
-`run(source, host, signal)` executes with a `Host` object and an `AbortSignal`.
+`run(source, host, signal, probe)` executes with a `Host` object, an
+`AbortSignal` and a `Probe`, whose `snapshot()` resolves to the run's strands,
+or to `undefined` before the run starts and after it ends.
 `Host` is declared in `dolang-wasm/src/host.rs` and emitted into the generated
 TypeScript bindings, so the worker's implementation is type-checked. Host
 methods may return a `Promise`, which the VM awaits. Each call also receives an

@@ -1278,7 +1278,7 @@ impl<'v> StrandInner<'v> {
 
     /// Backtrace of this strand while it is suspended, walked from `sp`.
     ///
-    /// Stops after the nearest `<scoped>` boundary unless `full` is set.
+    /// Stops at the strand's own root unless `full` is set.
     ///
     /// # Safety
     /// The strand must be suspended (not the running strand), so `sp` is accurate.
@@ -1490,8 +1490,9 @@ impl StrandSnapshot {
 
 /// Collect backtrace entries from a frame chain, deepest first.
 ///
-/// Records a `<scoped>` boundary and stops there unless `full` is set, in which
-/// case the walk continues into the scoped parent's frames.
+/// Stops at the nearest boundary, a strand's root, unless `full` is set, in which
+/// case the walk continues into a scoped strand's parent's frames.  Boundaries
+/// and scan frames have no entries.
 ///
 /// # Safety
 /// Every frame reachable from `head` must be live.  The entries are loose, as for
@@ -1509,17 +1510,20 @@ unsafe fn walk_entries<'v>(mut head: Option<frame::Ptr<'v>>, full: bool) -> Vec<
                 });
                 head = frame.parent;
             }
-            frame::Ptr::Native(frame) | frame::Ptr::Boundary(frame) => {
+            frame::Ptr::Native(frame) => {
                 let frame = unsafe { frame.as_ref() };
                 out.push(UnwindEntry::Native {
                     module: frame.module.clone(),
                     receiver: frame.receiver.clone(),
                     method: frame.method.clone(),
                 });
-                if !full && matches!(ptr, frame::Ptr::Boundary(_)) {
+                head = frame.parent;
+            }
+            frame::Ptr::Boundary(frame) => {
+                if !full {
                     break;
                 }
-                head = frame.parent;
+                head = unsafe { frame.as_ref() }.parent;
             }
             frame::Ptr::Scan(frame) => {
                 let frame = unsafe { frame.as_ref() };
@@ -1640,13 +1644,18 @@ pub struct Strand<'v, 's> {
 }
 
 impl<'v, 's> Strand<'v, 's> {
-    pub(crate) unsafe fn from_native_frame(
+    /// A handle on `inner` whose frame pointer is its root `frame`.
+    ///
+    /// # Safety
+    ///
+    /// `frame` must outlive the handle.
+    pub(crate) unsafe fn from_root(
         inner: &'s StrandInner<'v>,
-        frame: &frame::Native<'v>,
+        frame: &frame::Boundary<'v>,
     ) -> Self {
         Self {
             inner,
-            fp: frame::Ptr::Native(NonNull::from_ref(frame)),
+            fp: frame::Ptr::Boundary(NonNull::from_ref(frame)),
             phantom: PhantomData,
         }
     }
@@ -1765,8 +1774,8 @@ impl<'v, 's> Strand<'v, 's> {
         unsafe { walk_entries(Some(self.fp), true) }
     }
 
-    /// Live backtrace of this (running) strand, stopping after the nearest
-    /// `<scoped>` boundary unless `full` is set.
+    /// Live backtrace of this (running) strand, stopping at its own root unless
+    /// `full` is set.
     ///
     /// # Safety
     /// The entries are loose, as for [`UnwindEntry::dup`].
@@ -2133,36 +2142,19 @@ impl<'v, 's> Strand<'v, 's> {
             cell.attach(&strand);
             strand.cell.set(cell).ok().expect("strand cell already set");
         }
-        let native = frame::Native {
-            module: Cow::Borrowed("strand"),
-            receiver: Cow::Borrowed("<scoped>"),
-            method: None,
+        let root = frame::Boundary {
             parent: Some(self.fp),
         };
         // Seed `sp` with the boundary so a suspended walk can reach it.  The GC
         // stops at boundaries.
         strand
             .sp
-            .set(Some(frame::Ptr::Boundary(NonNull::from_ref(&native))));
-        let mut strand = Strand {
-            inner: &strand,
-            fp: frame::Ptr::Boundary(NonNull::from_ref(&native)),
-            phantom: PhantomData,
-        };
-        match f(&mut strand).await {
-            Ok(r) => Ok(r),
-            Err(mut e) => {
-                e.push_backtrace(
-                    &mut strand,
-                    UnwindEntry::Native {
-                        module: native.module.clone(),
-                        receiver: native.receiver,
-                        method: None,
-                    },
-                );
-                Err(e.migrate(&mut strand, self.inner))
-            }
-        }
+            .set(Some(frame::Ptr::Boundary(NonNull::from_ref(&root))));
+        // Safety: `root` outlives the handle
+        let mut strand = unsafe { Strand::from_root(&strand, &root) };
+        f(&mut strand)
+            .await
+            .map_err(|e| e.migrate(&mut strand, self.inner))
     }
 
     /// Spawn a background strand that runs `f` and returns a `Handle`.
@@ -2271,19 +2263,14 @@ impl<'v, 's> Strand<'v, 's> {
                 .expect("strand cell already set");
             cell.attach(&inner);
             drop(cell);
-            let native = frame::Native {
-                module: Cow::Borrowed("strand"),
-                receiver: Cow::Borrowed("spawn"),
-                method: None,
-                parent: None,
-            };
+            let root = frame::Boundary { parent: None };
             // Initialize as group leader
             let group = StrandGroup::new();
             let _guard = unsafe { inner.init_group_leader(&group) };
             unsafe { inner.link_top_level() };
-            let _sp = unsafe { inner.push_sp(frame::Ptr::Native(NonNull::from_ref(&native))) };
-            // Safety: native outlives strand
-            let mut strand = unsafe { Strand::from_native_frame(&inner, &native) };
+            let _sp = unsafe { inner.push_sp(frame::Ptr::Boundary(NonNull::from_ref(&root))) };
+            // Safety: `root` outlives `strand`
+            let mut strand = unsafe { Strand::from_root(&inner, &root) };
             // `inner` is scanned from here on: take over the pending values
             {
                 // SAFETY: the future owns `inner`, and no other slot over `pending` lives
