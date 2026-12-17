@@ -1,5 +1,10 @@
 pub class PipeReceiver[T]: Iter[T]
+  pub def (next) self -> T
+    ...
+
   pub def lines self -> PipeReceiver[T]
     ...
 
 pub class PipeSender[T]: Sink[T]
+  pub def (put) self value @ T
+    ...

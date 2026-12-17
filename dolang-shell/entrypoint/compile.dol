@@ -370,7 +370,7 @@ def doc_line line
 # already-built [`Index`](#Index) rather than re-walking `unit.nodes()`.
 class Document
   field unit module all index root
-  field getter setter class_target static_target class_decorators
+  field getter setter class_target static_target abstract_target class_decorators
   field members entities
 
   def (init) self unit module all index
@@ -387,6 +387,7 @@ class Document
     self.#setter = decorators.get "setter" default: nil
     self.#class_target = decorators.get "class" default: nil
     self.#static_target = decorators.get "static" default: nil
+    self.#abstract_target = decorators.get "abstract" default: nil
     self.#class_decorators = [...CLASS_DECORATORS.filter(do |name| decorators.contains name).map(do |name| [name, decorators[name]])]
     self.#members = {}
     self.#entities = []
@@ -643,9 +644,12 @@ class Document
   def add_member self node member
     let list = self.#members.get $node.parent else: do return
     # A getter and a setter describe one field, documented by both: the
-    # getter's comment first, then the setter's
+    # getter's comment first, then the setter's. They agree on whether it's
+    # abstract, or are listed apart.
     if (member[:kind:] == "field")
-      let same = list.find default: nil do |m| [:kind:, :name:, :scope:, :pub:].all(do |k| m[k] == member[k])
+      let marks = do |m| m.get :decorators: default: nil
+      let same = list.find default: nil do |m|
+        ([:kind:, :name:, :scope:, :pub:].all(do |k| m[k] == member[k]) && marks(m) == marks(member))
       if (same != nil)
         let first second = if (member[:access:] == ["get"])
           [member, same]
@@ -818,11 +822,14 @@ class Document
     let own = self.#own(id)
     # A setter's field type is that of the value it takes
     let value = self.#params(id).get 0 default: {}
+    let is_abstract = decorated(own, self.#abstract_target)
     self.#add_member $node $
       if decorated(own, self.#getter)
         kind: "field"
         name: (self.#text(node.name))
         pub: $is_pub
+        if is_abstract
+          decorators: ["abstract"]
         span: (span_json(node.name))
         doc: (self.#doc_of(node))
         scope: (self.#member_scope(id, node))
@@ -833,6 +840,8 @@ class Document
         kind: "field"
         name: (self.#text(node.name))
         pub: $is_pub
+        if is_abstract
+          decorators: ["abstract"]
         span: (span_json(node.name))
         doc: (self.#doc_of(node))
         scope: (self.#member_scope(id, node))
@@ -846,6 +855,8 @@ class Document
         special: $special
         if node.type_only
           type_only: true
+        if is_abstract
+          decorators: ["abstract"]
         span: (span_json(node.name))
         doc: (self.#doc_of(node))
         scope: (self.#member_scope(id, node))

@@ -283,6 +283,47 @@ def marking_decorators_are_recorded()
     pub class Leaf
   assert (!entity(shadowed, "Leaf").contains("decorators"))
 
+# An abstract method records the prelude's `abstract`, as does a getter or
+# setter. A field's getter and setter are merged only if both are abstract or
+# neither is.
+#[test]
+def abstract_members_are_recorded()
+  let out = extract_source |-
+    #[abstract]
+    pub class Shape
+      #[abstract]
+      pub def area self
+        ...
+      #[getter]
+      #[abstract]
+      pub def name self
+        ...
+      #[abstract]
+      #[setter]
+      pub def name self value
+        ...
+      #[abstract]
+      #[getter]
+      pub def size self
+        ...
+      #[setter]
+      pub def size self value
+        nil
+      #[abstract]
+      pub def (iter) self
+        ...
+      pub def plain self
+        nil
+  let shape = entity $out Shape
+  assert_eq (member(shape, "area")["decorators"]) ["abstract"]
+  assert_eq (member(shape, "(iter)")["decorators"]) ["abstract"]
+  assert (!member(shape, "plain").contains("decorators"))
+  let name = member $shape name
+  assert_eq $name["decorators"] ["abstract"]
+  assert_eq $name["access"] ["get", "set"]
+  let sizes = [...shape["members"].filter(do |m| m["name"] == "size")]
+  assert_eq [...sizes.map(do |m| m.get "decorators" default: nil)] [["abstract"], nil]
+
 # In std itself, the designated decorators are std's own declarations.
 #[test]
 def std_designates_its_own_decorators()

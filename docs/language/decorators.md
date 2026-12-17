@@ -152,6 +152,10 @@ config.port = 9090
 assert_eq $config.port 9090
 ```
 
+The prelude's `abstract` decorator makes a method abstract: calling it raises an
+error until a subclass overrides it. See
+[Abstract Classes](./classes.md#abstract-classes).
+
 ## Type Checking
 
 The checker types a public `def`, `class`, or method of a public class as what

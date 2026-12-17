@@ -192,6 +192,19 @@ build $Shape   # error: a class object of `Shape` isn't a `() -> Shape`
 Shape()        # error: `Shape` is abstract
 ```
 
+A class that isn't abstract must override each abstract method it inherits, and
+an override is checked against the abstract method's type:
+
+```
+#[abstract]
+class Shape
+  #[abstract]
+  pub def area self -> Int
+    ...
+
+class Square: Shape   # error: abstract method `Shape.area` isn't overridden
+```
+
 ## Exhaustive Classes
 
 The checker treats an

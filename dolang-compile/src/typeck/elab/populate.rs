@@ -1502,6 +1502,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                                 .iter()
                                 .find(|method| !method.overload)
                                 .unwrap_or(&methods[0]);
+                            declaration.source.is_abstract = sig::abstract_method(tables, primary);
                             sig::method_form(tables, primary).decorated()
                         }
                         _ => sig::replaced(tables, id),

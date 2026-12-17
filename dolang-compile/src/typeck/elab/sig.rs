@@ -356,20 +356,33 @@ impl Form {
 }
 
 /// The form of a method, from its decorators besides `class` and `static`, whose
-/// meaning is fixed by syntax. The runtime makes a computed field only of std's
-/// `getter` and `setter`, recognized by what their names resolve to when written
-/// first, which is applied last. Any other decorators may replace the method with
-/// any value, which settling finds.
+/// meaning is fixed by syntax, and std's `abstract`, which keeps the method's type
+/// wherever it's written. The runtime makes a computed field only of std's `getter`
+/// and `setter`, recognized by what their names resolve to when written first,
+/// which is applied last. Any other decorators may replace the method with any
+/// value, which settling finds.
 pub(crate) fn method_form(tables: &Tables<'_>, method: &Method) -> Form {
-    let Some((first, rest)) = method.decorators.split_first() else {
+    let mut decorators =
+        (method.decorators.iter()).filter(|decorator| !is_abstract(tables, decorator));
+    let Some(first) = decorators.next() else {
         return Form::Plain;
     };
-    let decorated = !rest.is_empty();
+    let decorated = decorators.next().is_some();
     match decorator_designation(tables, first) {
         Some(Designated::Getter) => Form::Getter { decorated },
         Some(Designated::Setter) => Form::Setter { decorated },
         _ => Form::Decorated,
     }
+}
+
+/// Whether a decorator is std's `abstract`
+pub(crate) fn is_abstract(tables: &Tables<'_>, decorator: &Decorator) -> bool {
+    decorator_designation(tables, decorator) == Some(Designated::Abstract)
+}
+
+/// Whether a method is declared with std's `abstract`
+pub(crate) fn abstract_method(tables: &Tables<'_>, method: &Method) -> bool {
+    (method.decorators.iter()).any(|decorator| is_abstract(tables, decorator))
 }
 
 /// The designation of the declaration a decorator names, if any

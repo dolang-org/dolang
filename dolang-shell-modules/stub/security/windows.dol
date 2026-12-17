@@ -455,6 +455,10 @@ pub class AccessMask: Iterable[AccessRight] @Spread[AccessRight]
   pub def (spread) self -> Spread[AccessRight]
     ...
 
+  # Returns an iterator over the flags it holds.
+  pub def (iter) self -> Iter[AccessRight]
+    ...
+
 # A symbol naming a flag of an [`AceFlags`](security.windows.AceFlags).
 #
 # The trust-protected-filter flag occupies the same bit as
@@ -539,6 +543,10 @@ pub class AceFlags: Iterable[AceFlag] @Spread[AceFlag]
   pub def (spread) self -> Spread[AceFlag]
     ...
 
+  # Returns an iterator over the flags it holds.
+  pub def (iter) self -> Iter[AceFlag]
+    ...
+
 # A symbol naming a flag of a [`SecDescControl`](security.windows.SecDescControl).
 pub @let SecDescControlFlag = $
   # Owner supplied by a default method
@@ -610,6 +618,10 @@ pub class SecDescControl: Iterable[SecDescControlFlag] @Spread[SecDescControlFla
   pub def (spread) self -> Spread[SecDescControlFlag]
     ...
 
+  # Returns an iterator over the flags it holds.
+  pub def (iter) self -> Iter[SecDescControlFlag]
+    ...
+
 # A symbol naming components of a [`SecInfo`](security.windows.SecInfo).
 pub @let SecInfoComponent = $
   # Owner SID
@@ -661,6 +673,10 @@ pub class SecInfo: Iterable[SecInfoComponent] @Spread[SecInfoComponent]
 
   # Spreads the names of the set flags positionally.
   pub def (spread) self -> Spread[SecInfoComponent]
+    ...
+
+  # Returns an iterator over the flags it holds.
+  pub def (iter) self -> Iter[SecInfoComponent]
     ...
 
 # A symbol naming an attribute of a [`TokenGroupAttributes`](security.windows.TokenGroupAttributes).
@@ -722,6 +738,10 @@ pub class TokenGroupAttributes: Iterable[TokenGroupAttribute] @Spread[TokenGroup
 
   # Spreads the names of the set flags positionally.
   pub def (spread) self -> Spread[TokenGroupAttribute]
+    ...
+
+  # Returns an iterator over the flags it holds.
+  pub def (iter) self -> Iter[TokenGroupAttribute]
     ...
 
 # Windows security identifier.

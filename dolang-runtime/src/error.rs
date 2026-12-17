@@ -269,7 +269,10 @@ impl<'v> UnwindEntry<'v> {
             UnwindEntry::Do { program, .. } => program
                 .module_name()
                 .map(|name| Cow::Owned(name.to_owned())),
-            UnwindEntry::Native { module, .. } => Some(Cow::Borrowed(module.as_ref())),
+            // A native frame standing in for a script's function has no module
+            UnwindEntry::Native { module, .. } => {
+                (!module.is_empty()).then(|| Cow::Borrowed(module.as_ref()))
+            }
         }
     }
 }

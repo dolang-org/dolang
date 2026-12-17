@@ -278,6 +278,11 @@ pub class Receiver[T]: std.Iter[T]
   pub def close self
     ...
 
+  # Receives the next value, ending iteration once the channel is closed and
+  # drained.
+  pub def (next) self -> T
+    ...
+
 # Limits concurrent entry into application-defined scopes.
 pub class Resource
   # Creates a resource with `count` concurrent reservations.
@@ -401,6 +406,11 @@ pub class Scope[T]: std.Iter[Task[T]]
   pub def cancel self
     ...
 
+  # Returns the next task to complete, waiting for one if needed, and ends
+  # iteration when none are running.
+  pub def (next) self -> Task[T]
+    ...
+
 # Guards a value so that either any number of strands read it or one strand
 # writes it.
 #
@@ -503,6 +513,10 @@ pub class Sender[T]: std.Sink[T]
     # Backtrace to report with `error`.
     :backtrace @ Backtrace = ...
   do
+    ...
+
+  # Sends a value to the channel.
+  pub def (put) self value @ T
     ...
 
 # Observes a strand without joining it or keeping it alive.
@@ -616,6 +630,14 @@ pub class Stream[R, I, O]: Task[R] Iterable[I] Sinkable[O] @Spread[I]
 
   # Returns a sink into the strand's input.
   pub def sink self -> StreamSink[O]
+    ...
+
+  # Returns an iterator over the strand's output.
+  pub def (iter) self -> Iter[I]
+    ...
+
+  # Returns a sink that sends to the strand's input.
+  pub def (sink) self -> Sink[O]
     ...
 
 # The type of [`Stream.iter`](strand.Stream.iter), an iterator over a stream

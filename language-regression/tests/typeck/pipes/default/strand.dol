@@ -7,7 +7,12 @@ pub @let PipeReceiver[I] = ...
 #        ^~~~~~~~~~~~: decl [I +] strand.Receiver[I]
 
 pub class Sender[T]: Sink[T]
+  pub def (put) self value @ T
+    ...
+
 pub class Receiver[T]: Iter[T]
+  pub def (next) self -> T
+    ...
 
 pub def stream[R, I, O]
   func @ ((<PipeReceiver[I], >PipeSender[O]) -> R)

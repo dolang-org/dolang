@@ -32,7 +32,7 @@ pub enum Signature {
         type_only: bool,
         name: String,
         binders: Vec<String>,
-        /// A method's `getter`, `setter`, `class` or `static`
+        /// A method's `abstract`, `getter`, `setter`, `class` or `static`
         decorators: Vec<String>,
         params: Vec<Param>,
         /// Whether it has a body, which a type-only declaration doesn't
@@ -255,10 +255,13 @@ pub fn signature(unit: &Unit<'_>, id: NodeId) -> Option<Signature> {
                     )
                 });
             let type_only = bodiless && !protocol;
-            // A getter or setter is used as a field, not called, and a class
-            // or static method lives on the type object
+            // An abstract method raises when called, a getter or setter is used
+            // as a field, not called, and a class or static method lives on the
+            // type object
             let decorators = match kind {
-                Kind::Method { .. } => designated(&["getter", "setter", "class", "static"]),
+                Kind::Method { .. } => {
+                    designated(&["abstract", "getter", "setter", "class", "static"])
+                }
                 _ => Vec::new(),
             };
             Signature::Def {
@@ -277,7 +280,7 @@ pub fn signature(unit: &Unit<'_>, id: NodeId) -> Option<Signature> {
             type_only: false,
             name,
             binders: binders(),
-            decorators: Vec::new(),
+            decorators: designated(&["abstract"]),
             params: params(),
             body: !type_only,
             returns: ty(),

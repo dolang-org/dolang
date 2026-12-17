@@ -1664,6 +1664,8 @@ impl<'u> Walk<'_, 'u> {
                     let (binders, signature) =
                         self.def(&group, id, sig, method.binders.as_deref(), &method.func);
                     let name = self.name(method.name_span);
+                    let body = (!method.type_only && method.func.stub_span.is_none())
+                        .then(|| self.at(method.func.body.span()));
                     let DeclNode::Methods(methods) = self.node(id) else {
                         unreachable!("a method is collected into methods")
                     };
@@ -1677,6 +1679,7 @@ impl<'u> Walk<'_, 'u> {
                         public: method.pub_span.is_some(),
                         scope,
                         decorators,
+                        body,
                     });
                     members.push(surface::Member::Method { decl: id, sig });
                 }

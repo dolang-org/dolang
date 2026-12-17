@@ -295,6 +295,10 @@ pub class PipeReceiver[T]: std.Iter[T]
   pub def close self
     ...
 
+  # Receives the next value, ending iteration once the sender closes.
+  pub def (next) self -> T
+    ...
+
 # Sends values to a strand pipe.
 #
 # Created for connections between
@@ -344,6 +348,10 @@ pub class PipeSender[T]: std.Sink[T]
     # Backtrace for `error`.
     :backtrace @ inspect.Backtrace = ...
   do
+    ...
+
+  # Sends a value to the receiver.
+  pub def (put) self value @ T
     ...
 
 # An open handle to a process that is not a child of this one.

@@ -1,0 +1,133 @@
+# A class with instances must override each abstract method it inherits. An
+# abstract method belongs to an abstract class, isn't static, and has `...` for
+# its body. It keeps its type, so a subclass's override is checked against it.
+
+#[abstract]
+pub class Shape
+  #[abstract]
+  pub def area self -> Int
+    ...
+
+  #[abstract]
+  #[getter]
+  pub def name self -> Str
+    ...
+
+  #[setter]
+  #[abstract]
+  pub def size self value @ Int
+    ...
+
+  #[class]
+  #[abstract]
+  pub def make cls -> Shape
+    ...
+
+  pub def describe self -> Str
+    "area $(self.area())"
+
+pub class Square: Shape
+  # error: abstract method `Shape.name` isn't overridden
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub class Square: Shape
+  #    |           ^^^^^^
+  #    |
+  #    = help: override it, or mark the class `#[abstract]`
+  # error: abstract method `Shape.size` isn't overridden
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub class Square: Shape
+  #    |           ^^^^^^
+  #    |
+  #    = help: override it, or mark the class `#[abstract]`
+  # error: abstract method `Shape.make` isn't overridden
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub class Square: Shape
+  #    |           ^^^^^^
+  #    |
+  #    = help: override it, or mark the class `#[abstract]`
+  pub def area _self
+    4
+
+# A middle class may override some of them, and leave the rest abstract
+#[abstract]
+pub class Polygon: Shape
+  pub def area _self
+    3
+
+  #[getter]
+  pub def name _self
+    "polygon"
+
+pub class Triangle: Polygon
+  # error: abstract method `Shape.make` isn't overridden
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub class Triangle: Polygon
+  #    |           ^^^^^^^^
+  #    |
+  #    = help: override it, or mark the class `#[abstract]`
+  #[setter]
+  pub def size _self _value
+    nil
+
+pub class Hexagon: Polygon
+  #[setter]
+  pub def size _self _value
+    nil
+
+  #[class]
+  pub def make _cls
+    Hexagon()
+
+# An override is checked against the abstract method's type
+#[abstract]
+pub class Wrong: Shape
+  pub def area _self -> Str
+    # error: `area` does not match `Shape.area`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   pub def area self -> Int
+    #    |                        --- as `Shape.area` declares it
+    # ...
+    # LL |   pub def area _self -> Str
+    #    |           ^^^^          --- return type: `std.Str` here, but `std.Int` in `Shape.area`
+    "four"
+
+pub def uses shape @ Shape -> (Int, Str)
+  (shape.area(), shape.name)
+
+pub class Plain
+  #[abstract]
+  pub def oops self
+    # error: abstract method in a class that isn't abstract
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   pub def oops self
+    #    |           ^^^^
+    ...
+
+#[abstract]
+pub class Static
+  #[abstract]
+  # error: a static method can't be abstract
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   #[abstract]
+  #    |     ^^^^^^^^
+  #[static]
+  pub def nope()
+    ...
+
+#[abstract]
+pub class Bodied
+  #[abstract]
+  pub def run _self
+    1
+# error: an abstract method's body must be `...`
+#   --> m.dol:LL:LL
+#    |
+# LL |     1
+#    |     ^

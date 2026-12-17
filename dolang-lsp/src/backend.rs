@@ -3254,6 +3254,14 @@ mod tests {
             "#[unsealed \"a\"\n",
             "  \"b\"]\n",
             "pub class Plugin\n",
+            "#[abstract]\n",
+            "pub class Base\n",
+            "  #[abstract]\n",
+            "  pub def run self\n",
+            "    ...\n",
+            "  #[abstract]\n",
+            "  pub def (iter) self\n",
+            "    ...\n",
         );
         harness.open(uri.clone(), source, 1).await;
 
@@ -3296,6 +3304,18 @@ mod tests {
         assert_eq!(
             static_method.contents,
             markdown("```dolang\nclass Shape\n  #[static]\n  pub def unit()\n    ...\n```")
+        );
+
+        // An abstract method says so, special or not
+        let abstract_method = hover_at(&mut harness, uri.clone(), 42, 11).await.unwrap();
+        assert_eq!(
+            abstract_method.contents,
+            markdown("```dolang\nclass Base\n  #[abstract]\n  pub def run self\n    ...\n```")
+        );
+        let abstract_special = hover_at(&mut harness, uri.clone(), 45, 12).await.unwrap();
+        assert_eq!(
+            abstract_special.contents,
+            markdown("```dolang\nclass Base\n  #[abstract]\n  def (iter) self\n    ...\n```")
         );
 
         let field_hover = hover_at(&mut harness, uri.clone(), 4, 13).await.unwrap();

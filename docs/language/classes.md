@@ -236,6 +236,37 @@ assert_eq $Square(3).name "square"
 
 Subclasses aren't abstract unless they're also decorated.
 
+An abstract class may declare abstract methods for its subclasses to override.
+An abstract method's body is `...`, and calling it raises an
+[`UnsupportedError`](std.UnsupportedError):
+
+```playground
+#> import test:
+#>   - assert_eq
+#[abstract]
+class Shape
+  #[abstract]
+  pub def area self
+    ...
+
+  pub def describe self
+    "area $(self.area())"
+
+class Square: Shape
+  pub field side
+
+  def (init) self side
+    self.side = side
+
+  pub def area self
+    (self.side * self.side)
+
+assert_eq $Square(3).describe() "area 9"
+```
+
+`abstract` combines with `getter`, `setter` and `class`, in either order, but
+not with `static`, since a static method isn't inherited.
+
 ### Sealed Classes
 
 A class is sealed by default: only the module that declares it can inherit from
@@ -611,7 +642,7 @@ Runs when a `for` loop or an iterator method needs an iterator:
 ```playground
 #> import test:
 #>   - assert_eq
-class NumberRange: Iter
+class NumberRange: Iterable
   field start = 0
   field stop = 0
 
@@ -623,7 +654,7 @@ class NumberRange: Iter
     (self.#start..self.#stop).iter()
 
 let r = NumberRange 0 5
-assert_eq [...r] [0, 1, 2, 3, 4]
+assert_eq [...r.map(do |n| n * 2)] [0, 2, 4, 6, 8]
 ```
 
 ### `(next)`: Iterator Protocol

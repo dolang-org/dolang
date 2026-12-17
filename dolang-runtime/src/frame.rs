@@ -726,7 +726,8 @@ impl<'v, 'a> FrameInfo<'v, 'a> {
             }
             Ptr::Native(head) => {
                 let head = unsafe { head.as_ref() };
-                Some(head.module.as_ref())
+                // A native frame standing in for a script's function has no module
+                (!head.module.is_empty()).then_some(head.module.as_ref())
             }
             Ptr::Boundary(_) | Ptr::Scan(_) => unreachable!(),
         }
