@@ -1,0 +1,3 @@
+class Shape
+class Image
+class _Tile: Shape Image

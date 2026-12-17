@@ -186,7 +186,10 @@ let rex = LoudDog Rex dog
 assert_eq $rex.describe() "Rex is a dog! pet=companion"
 ```
 
-At most one parent class may be non-mixable. When parents define the same
+Parents that aren't mixable must be related, one inheriting from the other, and
+a mixable parent counts as its nearest superclass that isn't. Defining a class
+that breaks this rule raises a [`TypeError`](std.TypeError). When parents
+define the same
 member, the earlier parent in the list wins. A class's own members always
 override inherited ones.
 

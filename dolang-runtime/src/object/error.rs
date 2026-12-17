@@ -212,6 +212,7 @@ impl<'v> Protocol<'v> for Type {
         Some(Inspect {
             is_abstract: true,
             is_final: false,
+            is_mixable: false,
             members: &[],
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -312,10 +313,11 @@ impl<'v> Protocol<'v> for VariantTypeObj {
         crate::fmt!(strand, w, "std.{}", type_name(this.get().0))
     }
 
-    fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
+    fn op_inspect<'a>(this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
             is_abstract: false,
             is_final: false,
+            is_mixable: this.get().0.is_mixable(),
             members: members![..Value, Method(sym::INIT_METHOD), Method(sym::FMT_METHOD),],
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -523,6 +525,16 @@ fn is_constructible(kind: ErrorKind) -> bool {
         kind,
         ErrorKind::Abort | ErrorKind::Shape | ErrorKind::MissingItem | ErrorKind::UnexpectedItem
     )
+}
+
+/// The nearest disjoint ancestor of `ty` if it's an error kind's type object.
+pub(crate) fn disjoint_ancestor<'v>(
+    strand: &Strand<'v, '_>,
+    ty: &Value<'v>,
+) -> Option<&'v Value<'v>> {
+    let variant = ty.downcast_ref(strand.builtin_types().error_variant_type)?;
+    let kind = variant.read(|p| p.get().0);
+    Some(variant_singleton(strand, kind.disjoint_ancestor()))
 }
 
 fn variant_singleton<'v>(strand: &Strand<'v, '_>, kind: ErrorKind) -> &'v Value<'v> {

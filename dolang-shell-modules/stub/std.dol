@@ -216,9 +216,10 @@ pub def final[T] cls @ Meta[T] -> Meta[T]
 # A class is disjoint unless it is mixable, and no class can inherit from two
 # disjoint classes neither of which inherits from the other. A mixable class
 # takes the place of its nearest disjoint superclass, so subclasses of unrelated
-# disjoint classes may share it as a superclass. The type checker reports a
-# class that breaks this rule, and relies on it to know that unrelated disjoint
-# classes share no instances. See
+# disjoint classes may share it as a superclass. Defining a class that breaks
+# this rule raises a [`TypeError`](std.TypeError), and the type checker reports
+# it. The checker relies on the rule to know that unrelated disjoint classes
+# share no instances. See
 # [Disjoint Classes](../../types/classes.md#disjoint-classes).
 #
 # ```playground

@@ -30,6 +30,10 @@ pub(crate) struct Inspect<'v, 'a> {
     pub(crate) is_abstract: bool,
     /// Whether the type refuses subclasses
     pub(crate) is_final: bool,
+    /// Whether the type combines with unrelated disjoint types. A mixable built-in's
+    /// nearest disjoint ancestor is `Value`, except for error kinds; see
+    /// `class::disjoint_ancestor`
+    pub(crate) is_mixable: bool,
     pub(crate) members: &'a [Member<'v, 'a>],
     pub(crate) type_members: &'a [Member<'v, 'a>],
 }

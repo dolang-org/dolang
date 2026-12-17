@@ -206,6 +206,7 @@ struct ClassTables<'v> {
     entries: RefCell<HashMap<Sym<'v, 'static>, ClassEntry<'v>>>,
     type_entries: RefCell<HashMap<Sym<'v, 'static>, ClassTypeEntry<'v>>>,
     type_fields: RefCell<Vec<Value<'v>>>,
+    supers_glb: RefCell<Option<Value<'v>>>,
 }
 
 impl<'v> ClassTables<'v> {
@@ -219,6 +220,9 @@ impl<'v> ClassTables<'v> {
             for value in values.borrow().iter() {
                 value.accept(visit)?;
             }
+        }
+        if let Some(glb) = self.supers_glb.borrow().as_ref() {
+            glb.accept(visit)?;
         }
         for sym in self.symbols.borrow().iter() {
             sym.accept(visit)?;
@@ -458,6 +462,36 @@ async fn build<'v, 's>(
             ));
         }
     }
+    // Disjoint types form a tree under `Value`, so the supers' nearest disjoint
+    // ancestors must lie on one chain. Its lowest is this class's nearest disjoint
+    // ancestor once it's mixable.
+    let glb = {
+        let supers = tables.supers.borrow();
+        // `None` is `Value`, which not every type object reports as a supertype
+        let mut glb: Option<&Value<'v>> = None;
+        for sup in supers.iter() {
+            let ancestor = disjoint_ancestor(strand, sup);
+            let Some(lower) = glb else {
+                glb = Some(ancestor);
+                continue;
+            };
+            if ancestor.op_subtype(strand, lower) {
+                glb = Some(ancestor);
+            } else if !lower.op_subtype(strand, ancestor) {
+                let lower = lower.to_string(strand)?;
+                let ancestor = ancestor.to_string(strand)?;
+                return Err(Error::type_error(
+                    strand,
+                    format!("cannot combine unrelated disjoint types {lower} and {ancestor}"),
+                ));
+            }
+        }
+        let glb = glb.unwrap_or(&strand.singletons().value);
+        // SAFETY: the value moves straight into the scanned builder tables
+        unsafe { glb.dup() }
+    };
+    *tables.supers_glb.borrow_mut() = Some(glb);
+
     for sup in tables.supers.borrow().iter() {
         if let Some(cls) = sup.downcast_ref(strand.builtin_types().class_object) {
             cls.annex().inherited.set(true);
@@ -709,7 +743,12 @@ async fn build<'v, 's>(
         type_field_defaults: tables.type_field_defaults.take().into(),
         native_supers: tables.native_supers.take().into(),
         abstract_supers: tables.abstract_supers.take().into(),
+        supers_glb: tables
+            .supers_glb
+            .take()
+            .expect("bug: supers' glb computed before the annex"),
         is_final: Cell::new(false),
+        is_mixable: Cell::new(false),
         inherited: Cell::new(false),
     };
     embryo.finish_with_annex(
@@ -943,8 +982,7 @@ pub(crate) fn make_final<'v, 's>(
     Ok(())
 }
 
-/// Let a class be combined with unrelated classes, as `#[mixable]` does. The
-/// type checker relies on the mark; the runtime doesn't enforce it yet.
+/// Let a class be combined with unrelated classes, as `#[mixable]` does.
 pub(crate) fn make_mixable<'v, 's>(
     strand: &mut Strand<'v, 's>,
     class: &Value<'v>,
@@ -958,7 +996,32 @@ pub(crate) fn make_mixable<'v, 's>(
             "a class already inherits from this one",
         ));
     }
+    class.annex().is_mixable.set(true);
     Ok(())
+}
+
+/// The nearest disjoint ancestor of a runtime supertype: the type itself unless it's
+/// mixable.
+fn disjoint_ancestor<'v, 'a>(strand: &Strand<'v, '_>, ty: &'a Value<'v>) -> &'a Value<'v> {
+    if let Some(cls) = ty.downcast_ref(strand.builtin_types().class_object) {
+        let annex = cls.annex();
+        return if annex.is_mixable.get() {
+            &annex.supers_glb
+        } else {
+            ty
+        };
+    }
+    if let Some(ancestor) = super::error::disjoint_ancestor(strand, ty) {
+        return ancestor;
+    }
+    if ty
+        .op_inspect(strand)
+        .is_some_and(|inspect| inspect.is_mixable)
+    {
+        &strand.singletons().value
+    } else {
+        ty
+    }
 }
 
 pub(crate) fn register_member_scopes<'v>(builder: &mut Builder<'v>) -> MemberScopeTypes<'v> {
@@ -1165,8 +1228,13 @@ pub(crate) struct ClassObjectAnnex<'v> {
     // Abstract native supers, direct and inherited, in the same order. They answer
     // interface queries after the native slots.
     pub(crate) abstract_supers: alias::Box<[Value<'v>]>,
+    // The glb of the supers' nearest disjoint ancestors, `Value` when there are none;
+    // this class's nearest disjoint ancestor while it's mixable.
+    pub(crate) supers_glb: Value<'v>,
     // Set by `#[final]`; no class may then inherit from this one.
     pub(crate) is_final: Cell<bool>,
+    // Set by `#[mixable]`, before any class inherits from this one.
+    pub(crate) is_mixable: Cell<bool>,
     // Set once a class inherits from this one; `#[final]` then fails.
     pub(crate) inherited: Cell<bool>,
 }
@@ -1229,6 +1297,7 @@ impl<'v> Annex for ClassObjectAnnex<'v> {
         for sup in self.supers.iter() {
             sup.accept(visit)?;
         }
+        self.supers_glb.accept(visit)?;
         for sym in self.symbols.iter() {
             sym.accept(visit)?;
         }
@@ -1320,6 +1389,7 @@ impl<'v> Protocol<'v> for ClassObject<'v> {
         Some(Inspect {
             is_abstract: false,
             is_final: annex.is_final.get(),
+            is_mixable: annex.is_mixable.get(),
             members: &annex.members,
             type_members: &annex.type_members,
         })

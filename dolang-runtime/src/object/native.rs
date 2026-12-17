@@ -3286,6 +3286,7 @@ impl<'v, T: Object<'v>> Protocol<'v> for TypeObjectWrap<'v, T> {
         Some(Inspect {
             is_abstract: false,
             is_final: T::FINAL,
+            is_mixable: false,
             members: &this.vtbl().members,
             type_members: &this.vtbl().type_members,
         })

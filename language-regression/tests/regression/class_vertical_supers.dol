@@ -3,6 +3,7 @@ class Base
   pub def who _self
     "base"
 
+#[mixable]
 class Other
   pub def who _self
     "other"

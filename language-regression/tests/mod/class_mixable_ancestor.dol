@@ -1,0 +1,8 @@
+# A mixable class stays under its disjoint superclass
+class Shape
+class Image
+
+#[mixable]
+class Named: Shape
+
+class _Tile: Named Image
