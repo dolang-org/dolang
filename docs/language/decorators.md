@@ -112,12 +112,14 @@ This is useful for registries, metadata attachment, or replacing the class with
 an adapted version.
 
 The prelude's `abstract` and `final` decorators return the class after
-forbidding instances or subclasses of it, and `unsealed` returns it after
-letting other modules inherit from it. See
+forbidding instances or subclasses of it, `unsealed` returns it after letting
+other modules inherit from it, and `exhaustive` returns it after marking its
+direct subclasses as its only kinds. See
 [Abstract Classes](./classes.md#abstract-classes),
-[Sealed Classes](./classes.md#sealed-classes) and
-[Final Classes](./classes.md#final-classes). Use them only to decorate a class
-declaration: once the class is defined, they raise a
+[Sealed Classes](./classes.md#sealed-classes),
+[Final Classes](./classes.md#final-classes) and
+[Exhaustive Classes](./classes.md#exhaustive-classes). Use them only to decorate
+a class declaration: once the class is defined, they raise a
 [`StateError`](std.StateError).
 
 ## Method Decorators

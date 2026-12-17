@@ -1,0 +1,3 @@
+#[unsealed "other"]
+#[exhaustive]
+class _Both

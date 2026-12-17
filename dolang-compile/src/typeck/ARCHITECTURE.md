@@ -17,8 +17,8 @@ typelibs. The passes, in `Check::elaborate` order:
 
 1. **Elaborate declarations** (`elab/`): collect each unit's declaration
    surface, link names across units, then solve aliases, kinds, signatures,
-   captures and variances. Install typelib declarations, then populate the
-   database. Then **seal** it.
+   captures and variances. Install typelib declarations, populate the
+   database, and find each exhaustive class's subclasses. Then **seal** it.
 2. **Post-seal declaration checks**: receiver specialization, alias recursion,
    schema-family and overload disjointness.
 3. **Per unit, in parallel**: lower to the typing CFG (`lower.rs` → `cfg/`),

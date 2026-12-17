@@ -3584,9 +3584,9 @@ impl<'a> Elaborater<'a> {
         }
     }
 
-    /// Whether a decorator is the canonical prelude `abstract`, `final`, `mixable` or
-    /// `unsealed`, which return the class they are given, or is `unsealed` with module
-    /// names, which makes a decorator that does.
+    /// Whether a decorator is the canonical prelude `abstract`, `exhaustive`,
+    /// `final`, `mixable` or `unsealed`, which return the class they are given, or is
+    /// `unsealed` with module names, which makes a decorator that does.
     fn is_marking_decorator(&self, scope: &Scope<'_>, decorator: &ast::Decorator) -> bool {
         let (ident, args) = match &decorator.expr {
             ast::Expr::Ident(ident) => (ident, None),
@@ -3605,7 +3605,7 @@ impl<'a> Elaborater<'a> {
             return false;
         }
         match (&self.bintab[item], args) {
-            ("abstract" | "final" | "mixable" | "unsealed", None) => true,
+            ("abstract" | "exhaustive" | "final" | "mixable" | "unsealed", None) => true,
             ("unsealed", Some(args)) => {
                 !args.is_empty() && args.iter().all(|arg| arg.literal_str(self.file).is_some())
             }
@@ -3823,8 +3823,8 @@ impl<'a> Elaborater<'a> {
 
         // Visit the class body in a new class scope. A decorator's result
         // need not be the class, so a decorated class's binding grants no
-        // private access, unless every decorator is `abstract`, `final`, `mixable`
-        // or `unsealed`, which return their argument.
+        // private access, unless every decorator is `abstract`, `exhaustive`,
+        // `final`, `mixable` or `unsealed`, which return their argument.
         {
             let binding = class
                 .decorators

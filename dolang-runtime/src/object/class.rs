@@ -994,13 +994,17 @@ pub(crate) fn freeze<'v, 's>(strand: &mut Strand<'v, 's>, value: &Value<'v>) -> 
     if flags.contains(TypeFlags::FROZEN) {
         return Ok(());
     }
-    if flags.contains(TypeFlags::FINAL)
-        && (flags.contains(TypeFlags::UNSEALED) || !annex.heirs.borrow().is_empty())
-    {
-        return Err(Error::state_error(
-            strand,
-            "a class can't be both final and unsealed",
-        ));
+    if flags.contains(TypeFlags::UNSEALED) || !annex.heirs.borrow().is_empty() {
+        let conflict = if flags.contains(TypeFlags::FINAL) {
+            Some("a class can't be both final and unsealed")
+        } else if flags.contains(TypeFlags::EXHAUSTIVE) {
+            Some("a class can't be both exhaustive and unsealed")
+        } else {
+            None
+        };
+        if let Some(conflict) = conflict {
+            return Err(Error::state_error(strand, conflict));
+        }
     }
     annex.insert_flags(TypeFlags::FROZEN);
     Ok(())

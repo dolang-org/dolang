@@ -7,6 +7,7 @@
 mod alias;
 mod capture;
 mod collect;
+mod exhaustive;
 mod families;
 mod ids;
 mod install;
@@ -55,6 +56,7 @@ pub(crate) use super::report::{Diag, UnitDiag};
 pub(crate) use alias::aliases;
 pub(crate) use capture::captures;
 pub(crate) use collect::{Export, Link, Module, Value, collect, find_export, link};
+pub(crate) use exhaustive::exhaustive;
 pub(crate) use families::families;
 pub(crate) use install::install;
 pub(crate) use judge::Scoped;
@@ -995,6 +997,8 @@ pub(crate) enum Designated {
     Setter,
     /// `std.abstract`, which forbids instantiating a class
     Abstract,
+    /// `std.exhaustive`, which makes a class's direct subclasses its cases
+    Exhaustive,
     /// `std.final`, which forbids subclassing a class
     Final,
     /// `std.mixable`, which lets a class be combined with unrelated classes
@@ -2512,6 +2516,51 @@ impl Report for FinalUnsealed {
 
     fn message(&self, w: &mut dyn Write) -> fmt::Result {
         write!(w, "`{}` is both final and unsealed", self.class)
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// A class marked both `#[exhaustive]` and `#[unsealed]`
+struct ExhaustiveUnsealed {
+    span: Span,
+    class: String,
+}
+
+impl Report for ExhaustiveUnsealed {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "`{}` is both exhaustive and unsealed", self.class)
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// A subclass of a public exhaustive class that other modules can't name
+struct PrivateCase {
+    span: Span,
+    class: String,
+    case: String,
+}
+
+impl Report for PrivateCase {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "`{}` inherits from public exhaustive class `{}` but isn't public",
+            self.case, self.class
+        )
     }
 
     fn span(&self) -> Span {

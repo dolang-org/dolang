@@ -1904,8 +1904,8 @@ impl<'u> Scope<'_, '_, 'u> {
             self.class_defaults_value(class, decl);
         }
         let value = expr(ExprKind::Class(decl), self.locate(span));
-        // `abstract`, `final`, `mixable` and `unsealed` return the class they are given,
-        // so the binding keeps the class object's type; the applications are still
+        // `abstract`, `exhaustive`, `final`, `mixable` and `unsealed` return the class
+        // they are given, so the binding keeps the class object's type; the applications are still
         // checked
         let source = &self.lower.db.declaration(decl).source;
         let marked = !class.decorators.is_empty() && !source.decorated;

@@ -424,9 +424,9 @@ pub(crate) fn heirs(tables: &Tables<'_>, class: &Class) -> Heirs {
     }
 }
 
-/// Whether a class's decorators are all std's `abstract`, `final`, `mixable` and `unsealed`,
-/// each of which returns the class it is given after marking it, and `mark` is one
-/// of them. Without decorators, a class has no mark.
+/// Whether a class's decorators are all std's `abstract`, `exhaustive`, `final`, `mixable`
+/// and `unsealed`, each of which returns the class it is given after marking it, and
+/// `mark` is one of them. Without decorators, a class has no mark.
 pub(crate) fn decorated(tables: &Tables<'_>, class: &Class, mark: Designated) -> bool {
     class
         .decorators
@@ -435,8 +435,8 @@ pub(crate) fn decorated(tables: &Tables<'_>, class: &Class, mark: Designated) ->
         && marked_only(tables, class)
 }
 
-/// Whether a class's decorators are all std's `abstract`, `final`, `mixable` and
-/// `unsealed`, which keep its class object
+/// Whether a class's decorators are all std's `abstract`, `exhaustive`, `final`, `mixable`
+/// and `unsealed`, which keep its class object
 fn marked_only(tables: &Tables<'_>, class: &Class) -> bool {
     class.decorators.iter().all(|decorator| match decorator {
         Decorator::Call(name, args) => {
@@ -448,6 +448,7 @@ fn marked_only(tables: &Tables<'_>, class: &Class) -> bool {
             decorator_designation(tables, decorator),
             Some(
                 Designated::Abstract
+                    | Designated::Exhaustive
                     | Designated::Final
                     | Designated::Mixable
                     | Designated::Unsealed
@@ -457,8 +458,8 @@ fn marked_only(tables: &Tables<'_>, class: &Class) -> bool {
 }
 
 /// Whether a def's or class's decorators replace its value: a def's
-/// implementation's, or a class's that aren't all std's `abstract`, `final`,
-/// `mixable` and `unsealed`. A protocol has no value.
+/// implementation's, or a class's that aren't all std's `abstract`,
+/// `exhaustive`, `final`, `mixable` and `unsealed`. A protocol has no value.
 pub(crate) fn replaced(tables: &Tables<'_>, decl: DeclId) -> bool {
     let owner = tables.decl(decl);
     match tables.surface(decl) {
@@ -671,6 +672,7 @@ pub(super) fn designation(tables: &Tables<'_>, decl: DeclId) -> Option<(Designat
         ("std", "getter") => (Designated::Getter, DeclKind::Function),
         ("std", "setter") => (Designated::Setter, DeclKind::Function),
         ("std", "abstract") => (Designated::Abstract, DeclKind::Function),
+        ("std", "exhaustive") => (Designated::Exhaustive, DeclKind::Function),
         ("std", "final") => (Designated::Final, DeclKind::Function),
         ("std", "mixable") => (Designated::Mixable, DeclKind::Function),
         ("std", "unsealed") => (Designated::Unsealed, DeclKind::Function),

@@ -222,6 +222,47 @@ pub def fields[T] value @ T -> FieldProxy[Fields[T], MutFields[T]]
 pub def abstract[T] cls @ Meta[T] -> Meta[T]
   ...
 
+# Decorator making a class's direct subclasses its only kinds.
+#
+# Only the module that declares the class can inherit from it, so the type checker
+# knows every subclass. If the class is also [`abstract`](std.abstract), ruling
+# out each of them in a `match` or by type tests leaves nothing:
+#
+# ```playground
+# #> import test:
+# #>   - assert_eq
+# #[exhaustive]
+# #[abstract]
+# class Shape
+#
+# class Circle: Shape
+#   pub field radius @ Float = 1.0
+#
+# class Square: Shape
+#   pub field side @ Float = 2.0
+#
+# def width shape @ Shape -> Float
+#   match shape
+#     Circle(c) => (c.radius * 2)
+#     Square(s) => s.side
+#
+# assert_eq $width(Square()) 2.0
+# ```
+#
+# The mark has no effect at runtime, except that defining a class that is both
+# exhaustive and [`unsealed`](std.unsealed) raises a [`StateError`](std.StateError).
+# The type checker requires each direct subclass of a public exhaustive class to be
+# public. See [Exhaustive Classes](../../types/classes.md#exhaustive-classes).
+#
+# ## Errors
+#
+# | Exception | Condition |
+# | --- | --- |
+# | [`TypeError`](std.TypeError) | `cls` isn't a class written in Do. |
+# | [`StateError`](std.StateError) | `cls` is already defined. |
+pub def exhaustive[T] cls @ Meta[T] -> Meta[T]
+  ...
+
 # Decorator forbidding subclasses of a class.
 #
 # A class that inherits from a final class fails to be created. Since a final
@@ -290,7 +331,8 @@ pub def mixable[T] cls @ Meta[T] -> Meta[T]
 # one module. Inheriting from a class sealed against the module raises a
 # [`TypeError`](std.TypeError), and the type checker reports it. See
 # [Sealed Classes](../../language/classes.md#sealed-classes). Defining a class that
-# is both unsealed and [`final`](std.final) raises a [`StateError`](std.StateError).
+# is both unsealed and either [`final`](std.final) or [`exhaustive`](std.exhaustive)
+# raises a [`StateError`](std.StateError).
 #
 # ```playground
 # #[unsealed]
@@ -626,6 +668,7 @@ pub class RuntimeError: Error
 # pattern, such as a `match` arm, fails to match on any `ShapeError` rather than
 # raising it. Subclass one of its concrete subtypes, not `ShapeError` itself.
 #[abstract]
+#[exhaustive]
 pub class ShapeError: RuntimeError
 
 
@@ -4505,6 +4548,7 @@ pub @class UnpackIter[T]: Iter[T] Unpack[T, Rest: UnpackIter[T]]
 
 # Supertype of errors for a missing positional or key item.
 #[abstract]
+#[exhaustive]
 pub class MissingItemError: ShapeError
 
 
@@ -6265,6 +6309,7 @@ pub class Type[T]: Func
 
 # Supertype of errors for an unexpected positional or key item.
 #[abstract]
+#[exhaustive]
 pub class UnexpectedItemError: ShapeError
 
 

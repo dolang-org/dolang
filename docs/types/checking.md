@@ -137,6 +137,10 @@ def report x @ (std.TypeError | Dict[Str, Str])
     echo $x
 ```
 
+A failed test for a subclass of an
+[exhaustive](./classes.md#exhaustive-classes) abstract class leaves its other
+subclasses.
+
 ### Correlated Narrowing
 
 A pattern that unpacks a union value links the value to the items it binds.

@@ -1,0 +1,40 @@
+# `#[exhaustive]` informs the type checker: at runtime it only conflicts with
+# `#[unsealed]`, since other modules could then add subclasses.
+
+#[exhaustive]
+#[abstract]
+class Shape
+  #[static]
+  field count = 0
+
+  # The binding is still the class, so it reaches its private members
+  def (init) _self
+    Shape.#count = (Shape.#count + 1)
+
+  #[static]
+  pub def made()
+    Shape.#count
+
+class Circle: Shape
+class Square: Shape
+
+def sides shape
+  match shape
+    Circle(_) => 0
+    Square(_) => 4
+
+assert_eq $sides(Circle()) 0
+assert_eq $sides(Square()) 4
+assert_eq $Shape.made() 2
+
+let conflict = "state error: a class can't be both exhaustive and unsealed"
+assert_throws $std.StateError str: $conflict do
+  import class_exhaustive_unsealed: _
+assert_throws $std.StateError str: $conflict do
+  import class_exhaustive_named: _
+
+# Only a class written in Do that isn't defined yet can be marked
+assert_throws $std.StateError str: "state error: class is already defined" do
+  exhaustive $Circle
+assert_throws $std.TypeError do exhaustive $Int
+assert_throws $std.TypeError do exhaustive 1

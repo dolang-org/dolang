@@ -128,6 +128,7 @@ pub(crate) fn install(db: &mut Database, tables: &mut Tables<'_>, diags: &mut Ve
                         name,
                         span,
                         is_abstract: record.is_abstract,
+                        is_exhaustive: record.is_exhaustive,
                         is_final: record.is_final,
                         is_mixable: record.is_mixable,
                         heirs: record.heirs.clone(),

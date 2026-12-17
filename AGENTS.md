@@ -649,7 +649,9 @@ class LoudDog: Animal Pet
 
 Classes are also sealed by default: only the declaring module can inherit from
 one, whether written in Do or native. `#[unsealed]` opens it to any module, and
-`#[unsealed "a.b" "c"]` to those named. Protocols aren't sealed.
+`#[unsealed "a.b" "c"]` to those named. Protocols aren't sealed. With
+`#[exhaustive]` and `#[abstract]`, the checker knows that a `match` covering
+every direct subclass is complete.
 
 An empty `:` introduces vertical supertypes. Mix bin-packed lines and single
 supertype dash lines; a dedented `do` ends the list. Protocols use the same

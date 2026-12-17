@@ -112,6 +112,7 @@ fn reserve(db: &mut Database, kind: DeclKind, name: &str) -> (DeclId, TypeId, De
             span: crate::diag::Span::new(0, 0, 1),
         },
         is_abstract: false,
+        is_exhaustive: false,
         is_final: false,
         is_mixable: false,
         heirs: Heirs::default(),

@@ -1299,6 +1299,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                     span: sig_span(tables, key.0, key.1),
                 },
                 is_abstract: false,
+                is_exhaustive: false,
                 is_final: false,
                 is_mixable: false,
                 heirs: Heirs::default(),
@@ -1400,6 +1401,8 @@ impl<'t, 'u> Populate<'t, 'u> {
                 let mut declaration = self.declaration((id, 0), decl.kind, Kind::Type, body);
                 declaration.source.is_abstract =
                     sig::decorated(tables, class, Designated::Abstract);
+                declaration.source.is_exhaustive =
+                    sig::decorated(tables, class, Designated::Exhaustive);
                 declaration.source.is_final = sig::decorated(tables, class, Designated::Final);
                 declaration.source.is_mixable = sig::decorated(tables, class, Designated::Mixable);
                 declaration.source.heirs = sig::heirs(tables, class);
@@ -1523,6 +1526,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                             span: quantifier.span,
                         },
                         is_abstract: false,
+                        is_exhaustive: false,
                         is_final: false,
                         is_mixable: false,
                         heirs: Heirs::default(),

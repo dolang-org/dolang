@@ -242,8 +242,8 @@ def class_members()
   # Private members are left out
   assert_eq [...point["members"].filter(do |m| m["name"] == "helper")] []
 
-# A class records the prelude's `abstract`, `final`, `mixable` and `unsealed`
-# decorators, and no others.
+# A class records the prelude's `abstract`, `exhaustive`, `final`, `mixable` and
+# `unsealed` decorators, and no others.
 #[test]
 def marking_decorators_are_recorded()
   let out = extract_source |-
@@ -254,6 +254,9 @@ def marking_decorators_are_recorded()
     pub class Named
     #[abstract]
     pub class Base
+    #[exhaustive]
+    #[abstract]
+    pub class Kinds
     #[unsealed]
     pub class Open
     #[mixable]
@@ -267,6 +270,7 @@ def marking_decorators_are_recorded()
   assert_eq (entity(out, "Both")["decorators"]) ["final", "mixable"]
   assert_eq (entity(out, "Named")["decorators"]) ["mixable"]
   assert_eq (entity(out, "Base")["decorators"]) ["abstract"]
+  assert_eq (entity(out, "Kinds")["decorators"]) ["exhaustive", "abstract"]
   assert_eq (entity(out, "Open")["decorators"]) ["unsealed"]
   let shared = entity(out, "Shared")["decorators"]
   assert_eq $shared ["mixable", r#"unsealed "fs.unix" "fs.windows""#]

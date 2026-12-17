@@ -1,0 +1,29 @@
+@check strict
+
+# Where strict mode finds no argument for a case, the class stays whole.
+
+import shapes:
+  - Result
+  # warning: unused variable
+  #   --> strict.dol:LL:LL
+  #    |
+  # LL |   - Result
+  #    |     ^^^^^^
+  - Good
+  - Outcome
+  # warning: unused variable
+  #   --> strict.dol:LL:LL
+  #    |
+  # LL |   - Outcome
+  #    |     ^^^^^^^
+  - Done
+
+pub def carried r @ Result[Int]
+  if !type(r, Good)
+    let _ = r
+    #       ^: flow shapes.Bad[std.Int]
+
+pub def whole r @ Outcome[Int]
+  if !type(r, Done)
+    let _ = r
+    #       ^: flow shapes.Outcome[std.Int]

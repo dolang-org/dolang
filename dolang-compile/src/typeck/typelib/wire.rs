@@ -161,6 +161,7 @@ const MIXABLE: u8 = 2;
 const DECORATED: u8 = 4;
 const ABSTRACT: u8 = 8;
 const UNSEALED: u8 = 16;
+const EXHAUSTIVE: u8 = 32;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum WireOrigin {
@@ -366,7 +367,8 @@ pub(super) fn encode(source: &Source<'_, '_>) -> Option<Content<String>> {
                 | flag(source.is_mixable, MIXABLE)
                 | flag(source.decorated, DECORATED)
                 | flag(source.is_abstract, ABSTRACT)
-                | flag(source.heirs == Heirs::All, UNSEALED);
+                | flag(source.heirs == Heirs::All, UNSEALED)
+                | flag(db.subclasses(id).is_some(), EXHAUSTIVE);
             let heirs = match &source.heirs {
                 Heirs::All => Vec::new(),
                 Heirs::Modules(modules) => {
@@ -802,7 +804,8 @@ where
                 true => Vec::new(),
                 false => group(record.ty),
             };
-            if record.flags & !(FINAL | MIXABLE | DECORATED | ABSTRACT | UNSEALED) != 0 {
+            if record.flags & !(FINAL | MIXABLE | DECORATED | ABSTRACT | UNSEALED | EXHAUSTIVE) != 0
+            {
                 return Err("a declaration has unknown flags");
             }
             if !record.supertypes.is_empty() && !db_kind.nominal() {
@@ -1052,6 +1055,7 @@ where
                 kind: db_kind,
                 result,
                 is_abstract: record.flags & ABSTRACT != 0,
+                is_exhaustive: record.flags & EXHAUSTIVE != 0,
                 is_final: record.flags & FINAL != 0,
                 is_mixable: record.flags & MIXABLE != 0,
                 heirs: match record.flags & UNSEALED != 0 {

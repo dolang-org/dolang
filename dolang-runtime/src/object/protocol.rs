@@ -47,6 +47,8 @@ bitflags::bitflags! {
         /// Any module may inherit from the type. Without it, only the declaring module
         /// may, and those a class written in Do names.
         const UNSEALED = 1 << 5;
+        /// The type's direct subclasses are the only kinds of it, for the type checker.
+        const EXHAUSTIVE = 1 << 6;
     }
 }
 

@@ -137,6 +137,12 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
             strand.store(out, class);
             Ok(())
         })
+        .function("exhaustive", async move |strand, args, out| {
+            unpack!(strand, args => class);
+            class::mark(strand, &class, TypeFlags::EXHAUSTIVE)?;
+            strand.store(out, class);
+            Ok(())
+        })
         .function("final", async move |strand, args, out| {
             unpack!(strand, args => class);
             class::mark(strand, &class, TypeFlags::FINAL)?;

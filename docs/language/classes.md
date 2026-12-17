@@ -271,6 +271,38 @@ class Point
 class Point3: Point   # TypeError: cannot inherit from final type
 ```
 
+### Exhaustive Classes
+
+The [`exhaustive`](std.exhaustive) decorator tells the type checker that a
+class's direct subclasses are its only kinds, so a `match` over an abstract one
+needs no fallback arm:
+
+```playground
+#> import test:
+#>   - assert_eq
+#[exhaustive]
+#[abstract]
+class Shape
+
+class Circle: Shape
+  pub field radius = 1
+
+class Square: Shape
+  pub field side = 1
+
+def width shape @ Shape
+  match shape
+    Circle(c) => (c.radius * 2)
+    Square(s) => s.side
+
+assert_eq $width(Circle()) 2
+```
+
+It changes nothing at runtime. A class can't be both exhaustive and unsealed,
+since other modules could then add more kinds. See
+[Exhaustive Classes](../types/classes.md#exhaustive-classes) for what the
+checker does.
+
 ## Type Inspection
 
 `type` gives a value's class, or tests whether a value is an instance of a

@@ -24,6 +24,9 @@ pub def setter func
 pub def abstract cls
   ...
 
+pub def exhaustive cls
+  ...
+
 pub def final cls
   ...
 

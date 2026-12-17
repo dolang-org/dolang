@@ -1,0 +1,241 @@
+# An exhaustive, abstract class is its direct subclasses, so ruling them all out
+# leaves nothing.
+
+import shapes:
+  - Shape
+  - Circle
+  - Square
+  - Polygon
+  - Named
+  - Triangle
+  - @Node
+  - Leaf
+  - Branch
+  - @Loose
+  - Tight
+  - @Result
+  - Good
+  - @Outcome
+  - Done
+  - Failure
+  - Missing
+  - @Record2D
+  - @Item
+import std
+
+pub def covered s @ Shape -> Int
+  match s
+    Circle(_) => 0
+    Square(_) => 4
+    Polygon(_) => 3
+
+pub def nested s @ Shape -> Int
+  match s
+    Circle(_) | Square(_) => 0
+    Triangle(_) => 3
+    rest
+      let _ = rest
+      #       ^~~~: flow shapes.Hexagon
+      6
+
+pub def uncovered s @ Shape -> Int
+  match s
+    # error: `nil` does not fit the declared result `std.Int`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   match s
+    #    |   ^^^^^
+    Circle(_) => 0
+    Triangle(_) => 3
+
+# A guarded arm rules nothing out
+pub def guarded s @ Shape flag @ Bool
+  match s
+    Circle(_) if flag => 0
+    rest
+      let _ = rest
+      #       ^~~~: flow shapes.Circle | shapes.Polygon | shapes.Square
+      1
+
+pub def tests s @ Shape
+  if (type s Square)
+    return nil
+  let _ = s
+  #       ^: flow shapes.Circle | shapes.Polygon
+  if (type s Polygon)
+    return nil
+  let _ = s
+  #       ^: flow shapes.Circle
+
+# A class that isn't one of the cases can still rule out those inheriting from it
+pub def crossing s @ Shape
+  if !type(s, Named)
+    let _ = s
+    #       ^: flow shapes.Circle | shapes.Square | shapes.Triangle
+
+# A test that rules nothing out leaves the type as it was
+pub def unrelated s @ Shape
+  if !type(s, Int)
+    let _ = s
+    #       ^: flow shapes.Shape
+
+pub def optional s @ (Shape | nil)
+  if !type(s, Circle)
+    let _ = s
+    #       ^: flow nil | shapes.Polygon | shapes.Square
+
+pub def concrete n @ Node -> Int
+  match n
+    Leaf(_) => 0
+    Branch(_) => 1
+    rest
+      let _ = rest
+      #       ^~~~: flow shapes.Node
+      2
+
+pub def loose l @ Loose
+  if !type(l, Tight)
+    let _ = l
+    #       ^: flow shapes.Loose
+
+pub def generic r @ Result[Int]
+  match r
+    Good(g)
+      let _ = g
+      #       ^: flow shapes.Good[std.Int]
+      nil
+    rest
+      let _ = rest
+      #       ^~~~: flow shapes.Bad[std.Int]
+      nil
+
+pub def gradual r @ Outcome[Int]
+  if !type(r, Done)
+    let _ = r
+    #       ^: flow shapes.Failed[std.Int, Unknown]
+
+# No type is both the binder's and a remaining case, so the value keeps the binder's
+pub def bound[T @ Shape] s @ T -> T
+  if (type s Circle)
+    return s
+  # error: `shapes.Circle` does not fit the declared result `T`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |     return s
+  #    |            ^
+  let _ = s
+  #       ^: flow m.bound.#0
+  s
+
+pub def caught -> Int
+  try
+    throw Missing("gone")
+  catch Failure: e
+    match e
+      Missing(_) => 1
+      rest
+        let _ = rest
+        #       ^~~~: flow shapes.Broken
+        2
+
+pub def union_fields r @ Record2D
+  let view = fields(r)
+  let _ = view[:id:]
+  #   ^: flow std.Int
+  let _ = view[:x:]
+  #   ^: flow std.Int | std.Str
+  let _ = view.get(:tag:)
+  #   ^: flow nil | std.Str
+  let _ = view[:other:]
+  # error: expected `:id: | :tag: | :x:`, found `:other:`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = view[:other:]
+  #    |                ^^^^^^^
+  view[:id:] = 1
+  view[:x:] = 1
+# error: expected `Never`, found `1`
+#   --> m.dol:LL:LL
+#    |
+# LL |   view[:x:] = 1
+#    |               ^
+
+pub def own_fields i @ Item
+  let view = fields(i)
+  let _ = view[:id:]
+  #   ^: flow std.Int
+  let _ = view[:other:]
+# error: expected `:id: | :note:`, found `:other:`
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _ = view[:other:]
+#    |                ^^^^^^^
+
+# Other modules can't add a case
+pub class Oval: Shape
+# error: `Oval` inherits from sealed class `Shape`
+#   --> m.dol:LL:LL
+#    |
+# LL | pub class Oval: Shape
+#    |                 ^^^^^
+#    |
+#    = note: only `shapes` may inherit from it
+
+#[exhaustive]
+#[unsealed]
+pub class Both
+# error: `Both` is both exhaustive and unsealed
+#   --> m.dol:LL:LL
+#    |
+# LL | pub class Both
+#    |           ^^^^
+
+#[unsealed "a"]
+#[exhaustive]
+pub class BothNamed
+# error: `BothNamed` is both exhaustive and unsealed
+#   --> m.dol:LL:LL
+#    |
+# LL | pub class BothNamed
+#    |           ^^^^^^^^^
+
+#[exhaustive]
+#[abstract]
+pub class Public
+
+pub class Shown: Public
+class Hidden: Public
+# warning: unused variable
+#   --> m.dol:LL:LL
+#    |
+# LL | class Hidden: Public
+#    |       ^^^^^^
+# error: `Hidden` inherits from public exhaustive class `Public` but isn't public
+#   --> m.dol:LL:LL
+#    |
+# LL | class Hidden: Public
+#    |       ^^^^^^
+
+# Its mark can't hold, so it isn't divided
+pub def undivided p @ Public
+  if !type(p, Shown)
+    let _ = p
+    #       ^: flow m.Public
+
+# A class that isn't public may have private cases
+#[exhaustive]
+#[abstract]
+class Own
+
+class First: Own
+class Second: Own
+
+def private o @ Own -> Int
+  # warning: unused variable
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | def private o @ Own -> Int
+  #    |     ^^^^^^^
+  match o
+    First(_) => 1
+    Second(_) => 2

@@ -157,7 +157,7 @@ impl Database {
 
     /// Whether `from` names `to` among its supertypes, directly or through
     /// theirs, type arguments aside
-    fn reaches_decl(&self, from: DeclId, to: DeclId) -> bool {
+    pub(crate) fn reaches_decl(&self, from: DeclId, to: DeclId) -> bool {
         let mut seen = FxHashSet::default();
         let mut stack = vec![from];
         while let Some(decl) = stack.pop() {

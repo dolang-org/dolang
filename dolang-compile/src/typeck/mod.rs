@@ -382,6 +382,7 @@ impl<'u> Check<'u> {
         elab::variances(&mut tables);
         elab::install(&mut db, &mut tables, &mut diags);
         elab::populate(&mut db, &mut tables, &mut diags);
+        elab::exhaustive(&mut db, &tables, &mut diags);
         db.seal();
         elab::specialize(&mut db, &tables, &mut diags);
         let mut recursion = Vec::new();
