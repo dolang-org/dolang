@@ -1,0 +1,68 @@
+# A class is sealed unless `#[unsealed]` opens it: only its own module may inherit
+# from it.
+
+import class_unsealed_bases:
+  - Named
+  - Open
+  - Own
+  - Sealed
+  - Through
+
+let sealed = "type error: cannot inherit from sealed type class_unsealed_bases"
+assert_throws $std.TypeError str: "$sealed.Sealed" do
+  import class_unsealed_sealed: _
+
+class Sub: Open
+assert (type Sub() Open)
+
+# An unsealed subclass of a sealed class passes it on
+class Below: Through
+assert (type Below() Sealed)
+
+# Only the modules a class names may inherit from it, besides its own
+import class_unsealed_named: named
+import class_unsealed_other: other
+assert (type named.Sub() Named)
+assert (type other.Sub() Named)
+assert (type Own() Named)
+assert_throws $std.TypeError str: "$sealed.Named" do
+  import class_unsealed_unnamed: _
+
+# Either form keeps the binding the class, so it reaches private static fields
+assert_eq $Open.count() 1
+assert_eq $Named.count() 3
+
+# Built-in types are sealed unless their stubs say otherwise
+assert_throws $std.TypeError str: "type error: cannot inherit from sealed type std.Set" do
+  import class_unsealed_set: _
+
+# Both forms return the class
+class Plain
+assert_eq (unsealed Plain) $Plain
+assert_eq (unsealed("a", "b")(Plain)) $Plain
+
+# A final class can't be unsealed, in either order
+let conflict = "state error: a class can't be both final and unsealed"
+assert_throws $std.StateError str: $conflict do final $Plain
+class Marked
+unsealed("a")(Marked)
+assert_throws $std.StateError str: $conflict do final $Marked
+#[final]
+class Last
+assert_throws $std.StateError str: $conflict do unsealed $Last
+assert_throws $std.StateError str: $conflict do unsealed("a")(Last)
+
+# A class that already has a subclass takes neither form
+class Base
+class Child: Base
+assert_throws $std.StateError do unsealed $Base
+assert_throws $std.StateError do unsealed("a")(Base)
+
+# Only a class written in Do can be unsealed, and only to modules named by strings
+assert_throws $std.TypeError do unsealed $Int
+assert_throws $std.TypeError do unsealed("a")(Int)
+assert_throws $std.TypeError do unsealed 1
+assert_throws $std.TypeError do unsealed a 1
+assert_throws $std.UnexpectedPosError do unsealed $Child 1
+assert_throws $std.UnexpectedKeyError do unsealed a b: 1
+assert_throws $std.MissingPosError do unsealed()

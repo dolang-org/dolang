@@ -164,7 +164,10 @@ pub(crate) enum Kind {
 
     // References to a construct that is not an ancestor
     Decorator {
+        /// The node the expression names, when it's an identifier
         target: Option<Id>,
+        /// The node the expression calls, when it calls an identifier
+        callee: Option<Id>,
     },
     Break {
         target: Option<Id>,

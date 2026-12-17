@@ -452,6 +452,9 @@ pub(crate) struct Method {
 pub(crate) enum Decorator {
     /// A bare name
     Ident(Ref),
+    /// A name called with arguments, on a class: where each is, and its text if it's
+    /// a string literal
+    Call(Ref, Vec<(Span, Option<Box<str>>)>),
     /// Anything else
     Other,
 }

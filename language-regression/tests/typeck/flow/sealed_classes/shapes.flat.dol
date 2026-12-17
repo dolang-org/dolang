@@ -1,0 +1,13 @@
+# A module `shapes.Named` names
+
+import shapes
+
+pub class Flat: shapes.Named
+pub class Wide: shapes.One
+# error: `Wide` inherits from sealed class `One`
+#   --> shapes.flat.dol:LL:LL
+#    |
+# LL | pub class Wide: shapes.One
+#    |                 ^^^^^^^^^^
+#    |
+#    = note: only `shapes` and `other` may inherit from it

@@ -125,6 +125,24 @@ impl ErrorKind {
         matches!(self, Concurrency | Shape | MissingItem | UnexpectedItem)
     }
 
+    /// Whether the kind's class is final, as `std.dol` marks it. Only the host aborts,
+    /// and a subclass would let a script make values that [`Error::catchable`] reports
+    /// as uncatchable.
+    pub(crate) fn is_final(self) -> bool {
+        matches!(self, ErrorKind::Abort)
+    }
+
+    /// Whether any module may inherit from the kind's class, as `std.dol` marks it. The
+    /// abstract shape kinds have no content of their own, so a subclass derives from one
+    /// of their concrete subtypes.
+    pub(crate) fn is_unsealed(self) -> bool {
+        use ErrorKind::*;
+        !matches!(
+            self,
+            Shape | MissingItem | UnexpectedItem | SinkStop | IterStop | Abort | Canceled
+        )
+    }
+
     /// Whether the kind's class is mixable, as `std.dol` marks it.
     pub(crate) fn is_mixable(self) -> bool {
         use ErrorKind::*;

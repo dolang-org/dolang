@@ -3584,11 +3584,16 @@ impl<'a> Elaborater<'a> {
         }
     }
 
-    /// Whether a decorator is the canonical prelude `abstract`, `final` or
-    /// `mixable`, which return the class they are given.
+    /// Whether a decorator is the canonical prelude `abstract`, `final`, `mixable` or
+    /// `unsealed`, which return the class they are given, or is `unsealed` with module
+    /// names, which makes a decorator that does.
     fn is_marking_decorator(&self, scope: &Scope<'_>, decorator: &ast::Decorator) -> bool {
-        let ast::Expr::Ident(ident) = &decorator.expr else {
-            return false;
+        let (ident, args) = match &decorator.expr {
+            ast::Expr::Ident(ident) => (ident, None),
+            _ => match decorator.call() {
+                Some((ident, args)) => (ident, Some(args)),
+                None => return false,
+            },
         };
         let Some(res) = ident.res else {
             return false;
@@ -3596,8 +3601,16 @@ impl<'a> Elaborater<'a> {
         let Origin::PreludeItem { module, item } = scope.origin(res) else {
             return false;
         };
-        &self.bintab[module] == "std"
-            && matches!(&self.bintab[item], "abstract" | "final" | "mixable")
+        if &self.bintab[module] != "std" {
+            return false;
+        }
+        match (&self.bintab[item], args) {
+            ("abstract" | "final" | "mixable" | "unsealed", None) => true,
+            ("unsealed", Some(args)) => {
+                !args.is_empty() && args.iter().all(|arg| arg.literal_str(self.file).is_some())
+            }
+            _ => false,
+        }
     }
 
     fn visit_field_decorators(
@@ -3810,8 +3823,8 @@ impl<'a> Elaborater<'a> {
 
         // Visit the class body in a new class scope. A decorator's result
         // need not be the class, so a decorated class's binding grants no
-        // private access, unless every decorator is `abstract`, `final` or
-        // `mixable`, which return their argument.
+        // private access, unless every decorator is `abstract`, `final`, `mixable`
+        // or `unsealed`, which return their argument.
         {
             let binding = class
                 .decorators

@@ -37,8 +37,8 @@ use crate::{
     typeck::report::Report,
     typeck::r#type::{
         Argument, Binder, BinderOrigin, BinderSource, Binding, BoundRef, Case, Database, DeclId,
-        DeclKind, DeclSource, Declaration, Element, Function, Intrinsic, Kind, Literal, Mapping,
-        Member, MemberKey, Multiplicity, Rest, SchemaItem, Scope, Supertype, Type, TypeId,
+        DeclKind, DeclSource, Declaration, Element, Function, Heirs, Intrinsic, Kind, Literal,
+        Mapping, Member, MemberKey, Multiplicity, Rest, SchemaItem, Scope, Supertype, Type, TypeId,
         UnionMember, UnitId, UnitSpan, Variance,
     },
 };
@@ -1301,6 +1301,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                 is_abstract: false,
                 is_final: false,
                 is_mixable: false,
+                heirs: Heirs::default(),
                 decorated: false,
             },
             ty: self.db.intern(Type::Quantified {
@@ -1401,6 +1402,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                     sig::decorated(tables, class, Designated::Abstract);
                 declaration.source.is_final = sig::decorated(tables, class, Designated::Final);
                 declaration.source.is_mixable = sig::decorated(tables, class, Designated::Mixable);
+                declaration.source.heirs = sig::heirs(tables, class);
                 declaration.source.decorated = sig::replaced(tables, id);
                 let mut supertypes = Vec::new();
                 for super_ref in &class.supers {
@@ -1523,6 +1525,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                         is_abstract: false,
                         is_final: false,
                         is_mixable: false,
+                        heirs: Heirs::default(),
                         decorated: false,
                     },
                     ty: self.db.unknown(),

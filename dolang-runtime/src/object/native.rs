@@ -452,14 +452,19 @@ pub trait Object<'v>: Sized + 'v {
     const NAME: &'v str;
     /// Number of [`Value`] slots available.  Access these with [`Ref::slot`] and [`Mut::slot`].
     const SLOTS: usize = 0;
-    /// Whether a Do class may not inherit from the type. A final type's stub should
-    /// mark its class `#[final]`, which lets the type checker treat it as disjoint
-    /// from classes outside its supertypes.
+    /// Whether the type has no subclasses, native ones included. A final type's stub
+    /// should mark its class `#[final]`, which lets the type checker treat it as
+    /// disjoint from classes outside its supertypes.
     const FINAL: bool = false;
     /// Whether calling the type raises. A subclass's `(init)` still reaches
     /// [`Object::new`], which supplies the state its instance holds for the type. An
     /// abstract type's stub should mark its class `#[abstract]`.
     const ABSTRACT: bool = false;
+    /// Whether a Do class may inherit from the type. Without it, the type is sealed. An
+    /// unsealed type's stub should mark its class `#[unsealed]`. Inheritance between
+    /// native types isn't checked, so a type that only other native types inherit from
+    /// stays sealed here, and its stub names their modules.
+    const UNSEALED: bool = false;
     /// Immutable annex.  An object's annex can be accessed via [`Instance::annex`] without a
     /// runtime borrow check.
     type Annex: 'v;
@@ -3287,8 +3292,12 @@ impl<'v, T: Object<'v>> Protocol<'v> for TypeObjectWrap<'v, T> {
     }
 
     fn op_inspect<'a>(this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
+        const {
+            assert!(!(T::FINAL && T::UNSEALED), "a final type can't be unsealed");
+        }
         let mut flags = TypeFlags::empty();
         flags.set(TypeFlags::FINAL, T::FINAL);
+        flags.set(TypeFlags::UNSEALED, T::UNSEALED);
         flags.set(TypeFlags::ABSTRACT, T::ABSTRACT);
         Some(Inspect {
             flags,

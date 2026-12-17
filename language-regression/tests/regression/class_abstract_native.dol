@@ -50,10 +50,6 @@ class MyIo: io.Io
   def (init) self
     impl(io.Io).(init) $self
 
-class MyType: Type
-  def (init) self
-    impl(Type).(init) $self
-
 let my_error = MyError()
 assert_eq (str my_error) "mine"
 let my_value = MyValue()
@@ -70,8 +66,6 @@ let my_sink = MySink()
 assert (type my_sink Sink)
 let my_io = MyIo()
 assert (type my_io io.Io)
-let my_type = MyType()
-assert (type my_type Type)
 
 assert_throws $std.TypeError str: "type error: std.Error is abstract" do std.Error()
 assert_throws $std.TypeError str: "type error: std.Error is abstract" do std.Error "x"

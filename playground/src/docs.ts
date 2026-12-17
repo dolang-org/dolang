@@ -22,7 +22,7 @@ export interface Entity {
   type_only?: boolean;
   doc?: string | null;
   binders?: BinderJson[];
-  /** A class's `abstract`, `final` and `mixable` decorators */
+  /** A class's `abstract`, `final`, `mixable` and `unsealed` decorators, the last with any module names */
   decorators?: string[];
   params?: ParamJson[];
   /** A member's scope: `instance`, `class` or `static` */

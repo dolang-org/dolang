@@ -236,10 +236,32 @@ assert_eq $Square(3).name "square"
 
 Subclasses aren't abstract unless they're also decorated.
 
+### Sealed Classes
+
+A class is sealed by default: only the module that declares it can inherit from
+it. Defining a subclass anywhere else raises a [`TypeError`](std.TypeError). The
+[`unsealed`](std.unsealed) decorator lets any module inherit from a class, or
+only the modules it names:
+
+```
+#[unsealed]
+pub class Plugin
+
+#[unsealed "shapes.flat" "shapes.solid"]
+pub class Shape
+```
+
+Each name is a full module name, as `import` takes. Only direct inheritance is
+checked, so an unsealed subclass of a sealed class can be subclassed anywhere.
+Scripts and REPL input have no module name and count as one module.
+
+Built-in types are sealed too, unless their signature shows `#[unsealed]`.
+
 ### Final Classes
 
-The [`final`](std.final) decorator forbids subclassing a class. Defining a
-subclass of a final class raises a [`TypeError`](std.TypeError).
+The [`final`](std.final) decorator forbids subclassing a class, even in its own
+module. Defining a subclass of a final class raises a
+[`TypeError`](std.TypeError). A class can't be both final and unsealed.
 
 ```
 #[final]

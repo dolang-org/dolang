@@ -239,7 +239,7 @@ pub def abstract[T] cls @ Meta[T] -> Meta[T]
 # | Exception | Condition |
 # | --- | --- |
 # | [`TypeError`](std.TypeError) | `cls` isn't a class written in Do. |
-# | [`StateError`](std.StateError) | A class already inherits from `cls`. |
+# | [`StateError`](std.StateError) | A class already inherits from `cls`, or `cls` is unsealed. |
 pub def final[T] cls @ Meta[T] -> Meta[T]
   ...
 
@@ -274,6 +274,38 @@ pub def final[T] cls @ Meta[T] -> Meta[T]
 # | [`TypeError`](std.TypeError) | `cls` isn't a class written in Do. |
 # | [`StateError`](std.StateError) | A class already inherits from `cls`. |
 pub def mixable[T] cls @ Meta[T] -> Meta[T]
+  ...
+
+# Decorator letting other modules inherit from a class.
+#
+# A class is sealed unless it is unsealed: only the module that declares it can
+# inherit from it. Given a class, as in `#[unsealed]`, this lets any module inherit
+# from it. Given module names, as in `#[unsealed "shapes.flat" "shapes.solid"]`,
+# it returns a decorator letting those modules do so, beside the declaring one. For
+# the type checker to read the names, each must be a string literal.
+#
+# Only direct inheritance is checked, so any module can inherit from an unsealed
+# subclass of a sealed class. Code outside a module, such as a script, counts as
+# one module. Inheriting from a class sealed against the module raises a
+# [`TypeError`](std.TypeError), and the type checker reports it. See
+# [Sealed Classes](../../language/classes.md#sealed-classes).
+#
+# ```playground
+# #[unsealed]
+# class Plugin
+#   pub def run _self
+#     nil
+# ```
+#
+# ## Errors
+#
+# | Exception | Condition |
+# | --- | --- |
+# | [`TypeError`](std.TypeError) | `cls` isn't a class written in Do, or a module name isn't a string. |
+# | [`StateError`](std.StateError) | A class already inherits from `cls`, or `cls` is final. |
+@def unsealed[T] cls @ Meta[T] -> Meta[T]
+@def unsealed *modules@Str -> (@[T] Meta[T] -> Meta[T])
+pub def unsealed ...args
   ...
 
 # Coerces or parses a value as a [`Float`](std.Float).
@@ -532,6 +564,7 @@ pub def verbatim value @ Value -> Str
 # [`RuntimeError`](std.RuntimeError), so `catch RuntimeError` doesn't handle
 # it; subclass `RuntimeError` or one of its subtypes for ordinary errors.
 #[abstract]
+#[unsealed]
 pub class Error
 
 
@@ -547,8 +580,8 @@ pub class Error
 #
 # ## Subclassing
 #
-# A class may inherit from `RuntimeError` or any of its subtypes. The subclass
-# must chain to the supertype's constructor, which is what gives the instance
+# A class may inherit from `RuntimeError` or any of its unsealed subtypes. The
+# subclass must chain to the supertype's constructor, which is what gives the instance
 # its string form:
 #
 # ```playground
@@ -570,6 +603,7 @@ pub class Error
 # ```
 #
 # See [Error handling](../../language/error-handling.md#subclassing-error-types).
+#[unsealed]
 pub class RuntimeError: Error
   # Builds a runtime error carrying `message` verbatim — unlike the more specific
   # types, it adds no prefix of its own.
@@ -891,6 +925,7 @@ pub @class MutSeq[T]: Seq[T] AssignSeq[T]
 # ```
 #[abstract]
 #[mixable]
+#[unsealed]
 pub class Iterable[T]: @BaseIterable[T]
   # Returns an iterator over the value.
   pub def iter self -> Iter[T]
@@ -1197,6 +1232,7 @@ pub class Iterable[T]: @BaseIterable[T]
 # ```
 #[abstract]
 #[mixable]
+#[unsealed]
 pub class Sinkable[T]: @BaseSinkable[T]
   # Returns a sink over the value.
   pub def sink self -> Sink[T]
@@ -1330,6 +1366,7 @@ pub class Sinkable[T]: @BaseSinkable[T]
 # ```
 #[abstract]
 #[mixable]
+#[unsealed]
 pub class Sink[T]: Sinkable[T] @BaseSink[T]
   @def prechomp[U @ (Str | Bin)] self @ Sink[U] -> Sink[U]
 
@@ -1377,8 +1414,9 @@ pub class Sink[T]: Sinkable[T] @BaseSink[T]
 # [`shell.exec`](shell.exec), and in every strand the host aborts, as `dolang`
 # does on a second interrupt.
 #
-# Cannot be caught. An aborted strand raises it again at its next suspension or
+# Cannot be caught or constructed. An aborted strand raises it again at its next suspension or
 # periodic yield, even in a `finally` block.
+#[final]
 pub class AbortError: Error
 
 # The read-only half of an [`Array`](std.Array), whose elements it holds
@@ -1387,6 +1425,7 @@ pub class AbortError: Error
 # Use `BaseArray` for inputs that only read an array. Unlike [`Seq`](std.Seq),
 # it requires an actual array. It is `Array` at runtime; the view neither
 # prevents mutation through another reference nor takes a snapshot.
+#[unsealed]
 pub class BaseArray[T]: Iterable[T] @Seq[T]
   # Returns the number of elements.
   #
@@ -1521,6 +1560,7 @@ pub class BaseArray[T]: Iterable[T] @Seq[T]
 #
 # The element type is invariant. Use [`BaseArray`](std.BaseArray) for a
 # covariant read view, or [`Seq`](std.Seq) to accept other sequences too.
+#[unsealed]
 pub class Array[T]: BaseArray[T] Sinkable[T] @MutSeq[T]
   # Builds an array from one iterable. The lowercase `array` factory instead
   # collects its positional arguments verbatim.
@@ -2492,6 +2532,7 @@ pub let class @ Value = ...
 
 # Raised on compilation errors.
 #[mixable]
+#[unsealed]
 pub class CompileError: RuntimeError
   # Builds an error reporting a compilation failure.
   pub def (init)
@@ -2509,6 +2550,7 @@ pub class CompileError: RuntimeError
 # `catch ConcurrencyError` handles both.
 #[abstract]
 #[mixable]
+#[unsealed]
 pub class ConcurrencyError: RuntimeError
   # Builds an error reporting a conflicting concurrent operation, for a
   # subclass to chain to.
@@ -2529,6 +2571,7 @@ pub class ConcurrencyError: RuntimeError
 # resource, such as a second file opened in an archive. The existing use is
 # unaffected. Overlapping uses within one strand count.
 #[mixable]
+#[unsealed]
 pub class ConflictError: ConcurrencyError
   # Builds an error reporting a conflicting operation.
   pub def (init)
@@ -2541,6 +2584,7 @@ pub class ConflictError: ConcurrencyError
 
 # Raised when a cyclic module dependency is detected.
 #[mixable]
+#[unsealed]
 pub class CyclicImportError: RuntimeError
   # Builds an error naming the module at which an import cycle was detected.
   pub def (init)
@@ -2559,6 +2603,7 @@ pub class CyclicImportError: RuntimeError
 # control an operation. A class may also mix in a shape error where both
 # apply, such as a key missing from a decoded document.
 #[mixable]
+#[unsealed]
 pub class DataError: RuntimeError
   # Builds an error reporting invalid data.
   pub def (init)
@@ -2575,6 +2620,7 @@ pub class DataError: RuntimeError
 # Only waits the runtime can recognize raise it: two strands taking two locks
 # in opposite orders still wait forever.
 #[mixable]
+#[unsealed]
 pub class DeadlockError: ConcurrencyError
   # Builds an error reporting a deadlock.
   pub def (init)
@@ -2590,6 +2636,7 @@ pub class DeadlockError: ConcurrencyError
 # reads a dict takes a `BaseDict`, so it accepts dicts with narrower items.
 #
 # `BaseDict` is `Dict` at runtime, so only a dict is a `BaseDict`.
+#[unsealed]
 pub class BaseDict[S @ {**}]:
   @Map[S] @Index[S] @Spread[S]
   Iterable[Entries[S]]
@@ -2752,6 +2799,7 @@ do
 # - **`get`** and **`pop`** accept an `instance` parameter to access specific
 #   values by their position (0-indexed) among values for that key; negative
 #   instance indexes count from the end
+#[unsealed]
 pub class Dict[S @ {**}]: BaseDict[S] @MutMap[S] @Assign[S]
   # Builds a dictionary by spreading one source, as `{...source}` does.
   #
@@ -3075,6 +3123,7 @@ pub class Record[...Ts @ {*Value, *(Sym): Value}]: BaseRecord[...Ts] @MutMixed[T
 
 # Raised when accessing a nonexistent field on an object.
 #[mixable]
+#[unsealed]
 pub class FieldError: RuntimeError
   # Builds an error naming a field that does not exist.
   pub def (init)
@@ -3089,6 +3138,7 @@ pub class FieldError: RuntimeError
 #
 # Rounding preserves signed zero and rounds halfway cases away from zero.
 # `signum` returns NaN for NaN and distinguishes positive and negative zero.
+#[unsealed]
 pub class Float
   # Difference between `1.0` and the next greater representable value.
   #[static]
@@ -3257,6 +3307,7 @@ pub @let FmtKind = $
 # also be a `Func`. Its instances are still called through `(call)`. To pass one
 # as a function, pass its bound `obj.(call)` or a `do` block that calls it.
 #[abstract]
+#[unsealed]
 pub class Func
 
 # An unbound interpolation in a [`Fmt`](std.Fmt).
@@ -3932,6 +3983,7 @@ pub @class Getter[T, R]
 
 # Raised when attempting to mutate an immutable value.
 #[mixable]
+#[unsealed]
 pub class ImmutableError: RuntimeError
   # Builds an error reporting an attempt to mutate an immutable object.
   pub def (init) self
@@ -3947,6 +3999,7 @@ pub class Impl[T]
 
 # Raised when a module import fails (e.g. module not found).
 #[mixable]
+#[unsealed]
 pub class ImportError: RuntimeError
   # Builds an error naming a module that could not be found.
   pub def (init)
@@ -3960,6 +4013,7 @@ pub class ImportError: RuntimeError
 # Raised when accessing an array or other indexed collection with an out-of-bounds
 # index.
 #[mixable]
+#[unsealed]
 pub class IndexError: RuntimeError
   # Builds an error reporting an out-of-range or otherwise invalid index.
   pub def (init) self
@@ -3969,6 +4023,7 @@ pub class IndexError: RuntimeError
 # 128-bit signed integers.
 #
 # The rounding methods return the receiver unchanged.
+#[unsealed]
 pub class Int
   # Smallest representable integer.
   #[static]
@@ -4158,6 +4213,7 @@ pub class IterStop: Error
 # ```
 #[abstract]
 #[mixable]
+#[unsealed]
 pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   # Consumes the iterator and tests whether every value is truthy, or satisfies
   # `pred`, as [`Iterable.all`](std.Iterable.all) does.
@@ -4452,6 +4508,7 @@ pub class MissingItemError: ShapeError
 
 # Raised when a required key item is not provided.
 #[mixable]
+#[unsealed]
 pub class MissingKeyError: MissingItemError
   # Builds an error naming a missing key item.
   pub def (init)
@@ -4464,6 +4521,7 @@ pub class MissingKeyError: MissingItemError
 
 # Raised when a required positional item is not provided.
 #[mixable]
+#[unsealed]
 pub class MissingPosError: MissingItemError
   # Builds an error naming a missing positional item.
   pub def (init)
@@ -4515,6 +4573,7 @@ pub class Null: Iter[Never] @UnpackIter[Never] Io
 
 # Raised on integer overflow.
 #[mixable]
+#[unsealed]
 pub class OverflowError: RuntimeError
   # Builds an error reporting numeric overflow.
   pub def (init) self
@@ -4656,6 +4715,7 @@ pub class Range[T @ Step[T]]: Iterable[T] @Spread[T]
 # let updated = old.with status: ready
 # echo $updated
 # ```
+#[unsealed]
 pub class Pack[...Ts]:
   Iterable[Entries[Ts]] @Mixed[Ts]
 do
@@ -4962,6 +5022,7 @@ pub @class Setter[T, V]
 # fails to match. `Str` and `Bin` raise it too: unpack a view such as
 # `s.scalars()` instead.
 #[mixable]
+#[unsealed]
 pub class ShapelessError: ShapeError
   # Builds an error describing a value that cannot be unpacked.
   pub def (init)
@@ -4988,6 +5049,7 @@ pub class SinkStop: Error
 # Raised when an operation is invalid for the current object or runtime state,
 # such as using a closed handle or stale reference.
 #[mixable]
+#[unsealed]
 pub class StateError: RuntimeError
   # Builds an error reporting an operation attempted in the wrong state.
   pub def (init)
@@ -5042,6 +5104,7 @@ pub @class StaticSetter[V]
 pub let static @ Value = ...
 
 # Strings are immutable sequences of UTF-8 bytes.
+#[unsealed]
 pub class Str: @Index[Range[Int], Str]
   # Accepts a string or decodes UTF-8 binary data. The lowercase `str` function
   # instead returns the general-purpose textual representation of any value.
@@ -5856,6 +5919,7 @@ pub class StrBuf: @Index[Range[Int], Str] @Assign[Range[Int], Str] Sink[Value]
 # reads a struct takes a `BaseStruct`, so it accepts structs with narrower items.
 #
 # `BaseStruct` is `Struct` at runtime, so only a struct is a `BaseStruct`.
+#[unsealed]
 pub class BaseStruct[...Ts @ {*Value, *(Sym): Value}]:
   @BaseIterable[Entries[Ts]] @Index[Ts] @Spread[Ts]
   - @Unpack[Ts, Rest: MixedRest[Ts], Pos: SeqRest[Ts]]
@@ -5943,6 +6007,7 @@ do
 #
 # The type arguments type each item, so the type checker reports reading or
 # writing a name the schema lacks.
+#[unsealed]
 pub class Struct[...Ts @ {*Value, *(Sym): Value}]: BaseStruct[...Ts] @Assign[Ts]
   # Builds a struct from one spreadable source of key-value pairs.
   #
@@ -6041,6 +6106,7 @@ pub class Sym
 # Raised when a strand times out. As with cancellation, a strand raises it the
 # next time it suspends.
 #[mixable]
+#[unsealed]
 pub class TimedOutError: RuntimeError
   # Builds an error reporting that a strand timed out.
   pub def (init) self
@@ -6051,6 +6117,7 @@ pub class TimedOutError: RuntimeError
 # certain operations such as iterating over key-value pairs. The `Tuple` type
 # object is in the prelude, so `Tuple(iterable)` is available without an
 # explicit import.
+#[unsealed]
 pub class Tuple[*Ts]:
   - @Spread[Ts]
   - @Unpack[Ts, Rest: SeqRest[Ts]]
@@ -6170,6 +6237,7 @@ do
 
 # Raised when an operation receives a value of the wrong type.
 #[mixable]
+#[unsealed]
 pub class TypeError: RuntimeError
   # Builds an error reporting a value of the wrong type.
   pub def (init)
@@ -6200,6 +6268,7 @@ pub class UnexpectedItemError: ShapeError
 
 # Raised when a key item is unexpected or repeats a named parameter.
 #[mixable]
+#[unsealed]
 pub class UnexpectedKeyError: UnexpectedItemError
   # Builds an error naming an unexpected key item.
   pub def (init)
@@ -6212,6 +6281,7 @@ pub class UnexpectedKeyError: UnexpectedItemError
 
 # Raised when an unexpected positional item is passed.
 #[mixable]
+#[unsealed]
 pub class UnexpectedPosError: UnexpectedItemError
   # Builds an error naming an unexpected positional item.
   pub def (init)
@@ -6224,6 +6294,7 @@ pub class UnexpectedPosError: UnexpectedItemError
 
 # Raised when an unsupported operation is attempted.
 #[mixable]
+#[unsealed]
 pub class UnsupportedError: RuntimeError
   # Builds an error reporting that an operation is not supported.
   pub def (init)
@@ -6243,6 +6314,7 @@ pub class UnsupportedError: RuntimeError
 # `ValueError` rather than a subtype: `int "abc"` raises `DataError`, and
 # `indent: -1` raises `ValueError`.
 #[mixable]
+#[unsealed]
 pub class ValueError: RuntimeError
   # Builds an error reporting a value of the right type but unusable contents.
   pub def (init)
@@ -6257,6 +6329,7 @@ pub class ValueError: RuntimeError
 #
 # Every value has its members, and a class declares one only to replace it.
 #[abstract]
+#[unsealed]
 pub class Value
   # Returns the hash code, which is equal for equal values.
   pub def (hash) self -> Int
@@ -6298,6 +6371,7 @@ pub class Value
 
 # Raised on integer division or modulo by zero.
 #[mixable]
+#[unsealed]
 pub class ZeroDivError: RuntimeError
   # Builds an error reporting division by an integer zero.
   pub def (init) self

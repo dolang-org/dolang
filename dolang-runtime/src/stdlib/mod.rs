@@ -1,13 +1,15 @@
 use std::hash::Hasher;
 
 use crate::{
+    arg::Arg,
     error::Error,
     object::{
         array::Array, class, dict::Dict, float, int, pack, protocol::TypeFlags, record::Record,
         structure::Struct, tuple,
     },
+    strand::Strand,
     unpack,
-    value::StrEmbryo,
+    value::{StrEmbryo, Value},
     vm::{AllocExt, Builder},
     with_str,
 };
@@ -18,6 +20,12 @@ pub(crate) mod io;
 pub(crate) mod inspect;
 mod math;
 mod strand;
+
+/// A module name given to `unsealed`.
+fn module_name<'v>(strand: &mut Strand<'v, '_>, value: &Value<'v>) -> Option<Box<str>> {
+    let name = value.as_str(strand)?;
+    Some(with_str!(strand, name, |name| name.into()))
+}
 
 pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
     let base = builder.sym("base");
@@ -139,6 +147,36 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
             unpack!(strand, args => class);
             class::mark(strand, &class, TypeFlags::MIXABLE)?;
             strand.store(out, class);
+            Ok(())
+        })
+        .function("unsealed", async move |strand, args, out| {
+            unpack!(strand, args => first, ...rest);
+            let Some(module) = module_name(strand, &first) else {
+                unpack!(strand, rest =>);
+                class::mark(strand, &first, TypeFlags::UNSEALED)?;
+                strand.store(out, first);
+                return Ok(());
+            };
+            let mut modules = vec![module];
+            for arg in rest {
+                let name = match arg {
+                    Arg::Pos(name) => name,
+                    Arg::Key(key, _) => return Err(Error::unexpected_key(strand, key)),
+                };
+                let Some(module) = module_name(strand, &name) else {
+                    return Err(Error::type_error(strand, "expected string module name"));
+                };
+                modules.push(module);
+            }
+            strand.native_function(
+                async move |strand, args, out| {
+                    unpack!(strand, args => class);
+                    class::unseal_for(strand, &class, &modules)?;
+                    strand.store(out, class);
+                    Ok(())
+                },
+                out,
+            );
             Ok(())
         })
         .value("Module", module)

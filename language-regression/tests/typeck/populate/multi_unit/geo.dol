@@ -1,5 +1,6 @@
 # A generic class, an alias of it, and a subclass, across units
 
+#[unsealed]
 pub class Box[T]
   pub field item @ T = ...
 pub @let Boxes[T] = Box[Box[T]]

@@ -1748,6 +1748,19 @@ pub(crate) enum Arg {
     Match(Match<ExprBody<Arg>>),
 }
 
+impl Arg {
+    /// The string a positional argument writes literally
+    pub(crate) fn literal_str(&self, file: &File<'_>) -> Option<String> {
+        match self {
+            Arg::Pos(arg) => match arg.expr.fold(file)? {
+                Const::Str(text) => Some(text),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
 impl Node for Arg {
     fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
         match self {
@@ -2756,6 +2769,20 @@ pub(crate) struct Decorator {
     pub(crate) open_span: Span,
     pub(crate) expr: Expr,
     pub(crate) close_span: Span,
+}
+
+impl Decorator {
+    /// The name the decorator calls with arguments, as `#[unsealed "a" "b"]` does, and
+    /// the arguments
+    pub(crate) fn call(&self) -> Option<(&Ident, &[Arg])> {
+        match &self.expr {
+            Expr::Call { arg0, args, .. } => match &**arg0 {
+                Expr::Ident(ident) => Some((ident, args)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
 }
 
 impl Node for Decorator {

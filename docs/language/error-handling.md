@@ -207,8 +207,8 @@ catch NoDomainError: err
 ```
 
 Inherit from the type that describes the failure — `DataError` for a malformed
-document, `RuntimeError` when nothing more specific fits. Every concrete `std`
-error type is subclassable. [`AbortError`](std.AbortError) can be neither
-subclassed nor constructed, and neither can the abstract `ShapeError`,
-`MissingItemError`, and `UnexpectedItemError`; subclass one of their concrete
-subtypes instead.
+document, `RuntimeError` when nothing more specific fits. `RuntimeError` and the
+`std` error types below it are [unsealed](./classes.md#sealed-classes), except
+for `ShapeError`, `MissingItemError`, and `UnexpectedItemError`; subclass one of
+their concrete subtypes instead. To let other modules inherit from an error
+class of your own, mark it `#[unsealed]`.

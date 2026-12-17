@@ -939,6 +939,20 @@ impl DeclKind {
     }
 }
 
+/// The modules besides a class's own that may inherit from it, unless it's final
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Heirs {
+    All,
+    /// Those named, if any: a sealed class has none
+    Modules(Box<[Box<str>]>),
+}
+
+impl Default for Heirs {
+    fn default() -> Self {
+        Self::Modules(Box::default())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct DeclSource {
     pub(crate) kind: DeclKind,
@@ -955,6 +969,8 @@ pub(crate) struct DeclSource {
     /// that it takes the position of its nearest disjoint ancestor (see
     /// [`disjoint`])
     pub(crate) is_mixable: bool,
+    /// Which modules may inherit from it, if it is a class
+    pub(crate) heirs: Heirs,
     /// Whether its decorators replace its value: a method's besides a leading
     /// designated `getter` or `setter`, so that member lookup reads what they
     /// settle to, or a def's or class's ([`sig::replaced`]), so that its value

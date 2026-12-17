@@ -1,0 +1,4 @@
+import class_unsealed_bases:
+  - Named
+
+pub class Sub: Named

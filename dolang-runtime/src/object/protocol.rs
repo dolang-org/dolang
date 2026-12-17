@@ -44,6 +44,9 @@ bitflags::bitflags! {
         /// A native type without a representation, so an instance of a subclass has no
         /// native slot for it.
         const STATELESS = 1 << 4;
+        /// Any module may inherit from the type. Without it, only the declaring module
+        /// may, and those a class written in Do names.
+        const UNSEALED = 1 << 5;
     }
 }
 

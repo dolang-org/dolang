@@ -449,13 +449,18 @@ async fn build<'v, 's>(
     // final while this class is still being created; a creation that fails later
     // leaves it marked inherited, which only rules out `#[final]` and the like.
     for sup in tables.supers.borrow().iter() {
-        if type_flags(strand, sup).contains(TypeFlags::FINAL) {
-            let name = sup.to_string(strand)?;
-            return Err(Error::type_error(
-                strand,
-                format!("cannot inherit from final type {name}"),
-            ));
-        }
+        let refusal = if type_flags(strand, sup).contains(TypeFlags::FINAL) {
+            "final"
+        } else if !is_open_to(strand, sup, module_name.as_deref()) {
+            "sealed"
+        } else {
+            continue;
+        };
+        let name = sup.to_string(strand)?;
+        return Err(Error::type_error(
+            strand,
+            format!("cannot inherit from {refusal} type {name}"),
+        ));
     }
     // Disjoint types form a tree under `Value`, so the supers' nearest disjoint
     // ancestors must lie on one chain. Its lowest is this class's nearest disjoint
@@ -743,6 +748,7 @@ async fn build<'v, 's>(
             .take()
             .expect("bug: supers' glb computed before the annex"),
         flags: Cell::new(TypeFlags::empty()),
+        heirs: RefCell::new(Vec::new()),
     };
     embryo.finish_with_annex(
         strand,
@@ -956,14 +962,51 @@ impl StateTag for MemberScopeTag {
     type State<'v> = MemberScopeTypes<'v>;
 }
 
-/// Set a flag on a class, as `#[final]` and `#[mixable]` do. Only a class written in Do
-/// that nothing inherits from yet takes one, since subclasses were checked against the
-/// flags it had.
+/// Set a flag on a class, as `#[final]` and `#[mixable]` do.
 pub(crate) fn mark<'v, 's>(
     strand: &mut Strand<'v, 's>,
     class: &Value<'v>,
     flag: TypeFlags,
 ) -> Result<'v, 's, ()> {
+    let annex = markable(strand, class)?;
+    let conflict = match flag {
+        TypeFlags::FINAL => {
+            annex.flags.get().contains(TypeFlags::UNSEALED) || !annex.heirs.borrow().is_empty()
+        }
+        TypeFlags::UNSEALED => annex.flags.get().contains(TypeFlags::FINAL),
+        _ => false,
+    };
+    if conflict {
+        return Err(final_and_unsealed(strand));
+    }
+    annex.insert_flags(flag);
+    Ok(())
+}
+
+/// Let the named modules inherit from a class, as `#[unsealed "a" "b"]` does.
+pub(crate) fn unseal_for<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    class: &Value<'v>,
+    modules: &[Box<str>],
+) -> Result<'v, 's, ()> {
+    let annex = markable(strand, class)?;
+    if annex.flags.get().contains(TypeFlags::FINAL) {
+        return Err(final_and_unsealed(strand));
+    }
+    annex.heirs.borrow_mut().extend_from_slice(modules);
+    Ok(())
+}
+
+fn final_and_unsealed<'v, 's>(strand: &mut Strand<'v, 's>) -> Error<'v, 's> {
+    Error::state_error(strand, "a class can't be both final and unsealed")
+}
+
+/// A class that still takes marks: one written in Do that nothing inherits from yet,
+/// since subclasses were checked against the marks it had.
+fn markable<'v, 'a, 's>(
+    strand: &mut Strand<'v, 's>,
+    class: &'a Value<'v>,
+) -> Result<'v, 's, &'a ClassObjectAnnex<'v>> {
     let Some(class) = class.downcast_ref(strand.builtin_types().class_object) else {
         return Err(Error::type_error(strand, "expected a class"));
     };
@@ -974,8 +1017,21 @@ pub(crate) fn mark<'v, 's>(
             "a class already inherits from this one",
         ));
     }
-    annex.insert_flags(flag);
-    Ok(())
+    Ok(annex)
+}
+
+/// Whether a class in `module` may inherit from a runtime supertype that isn't final. Code
+/// without a module name, such as scripts and REPL turns, counts as one module.
+fn is_open_to<'v>(strand: &Strand<'v, '_>, ty: &Value<'v>, module: Option<&str>) -> bool {
+    if type_flags(strand, ty).contains(TypeFlags::UNSEALED) {
+        return true;
+    }
+    let Some(class) = ty.downcast_ref(strand.builtin_types().class_object) else {
+        return false;
+    };
+    let annex = class.annex();
+    annex.module_name.as_deref() == module
+        || module.is_some_and(|module| annex.heirs.borrow().iter().any(|heir| **heir == *module))
 }
 
 /// The flags of a runtime supertype.
@@ -1214,6 +1270,9 @@ pub(crate) struct ClassObjectAnnex<'v> {
     pub(crate) supers_glb: Value<'v>,
     // Set by decorators such as `#[final]` until a class inherits from this one.
     flags: Cell<TypeFlags>,
+    // The other modules that may inherit from this class, set as `flags` are. Empty
+    // unless `#[unsealed]` names some.
+    heirs: RefCell<Vec<Box<str>>>,
 }
 
 impl ClassObjectAnnex<'_> {

@@ -67,7 +67,7 @@ const STD_PRELUDE: &[&str] = &[
     "Pack", "Record", "Set", "Sink", "Sinkable", "Str", "StrBuf", "Struct", "Sym", "Tuple", "Type",
     "Value", "abstract", "array", "bool", "class", "dbg", "dict", "fields", "final", "float",
     "getter", "impl", "int", "mixable", "pack", "record", "setter", "static", "str", "struct",
-    "sym", "tuple", "type",
+    "sym", "tuple", "type", "unsealed",
 ];
 
 const STD_TYPE_PRELUDE: &[&str] = &[
@@ -548,8 +548,9 @@ impl<'a> Node<'a> {
             doc::Kind::Finally => Kind::Finally,
             doc::Kind::ForElem => Kind::ForElem,
             doc::Kind::IfElem => Kind::IfElem,
-            doc::Kind::Decorator { target } => Kind::Decorator {
+            doc::Kind::Decorator { target, callee } => Kind::Decorator {
                 target: target.map(public_node_id),
+                callee: callee.map(public_node_id),
             },
             doc::Kind::Break { target } => Kind::Break {
                 target: target.map(public_node_id),
@@ -829,6 +830,8 @@ pub enum Kind<'a> {
     Decorator {
         /// The node the decorator expression names, when it is an identifier
         target: Option<NodeId>,
+        /// The node the decorator expression calls, when it calls an identifier
+        callee: Option<NodeId>,
     },
     /// A `break`
     Break {

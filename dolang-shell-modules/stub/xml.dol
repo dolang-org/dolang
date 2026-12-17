@@ -111,6 +111,7 @@ pub class EncodeError: std.ValueError
 # serialized inside a document. Setting an invalid name, an empty namespace, or
 # the `xmlns` namespace raises `ValueError`, as does adding text or an attribute
 # value containing a character XML forbids.
+#[unsealed]
 pub class Element: @Index[{*(Str | (Str, Str)): Str, *Node}] @Assign[Str | (Str, Str), Str] @Spread[Node]
   # Creates an element, optionally with attributes and children.
   #

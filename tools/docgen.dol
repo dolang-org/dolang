@@ -180,7 +180,8 @@ def binder_text binder
   text
 
 # A class page's title, naming its binders for the nav, and its heading, which
-# declares them in full after any `#[abstract]`, `#[final]` or `#[mixable]`. A protocol's name
+# declares them in full after any `#[abstract]`, `#[final]`, `#[mixable]` or
+# `#[unsealed]`. A protocol's name
 # keeps the `@` it is declared with, so it is not mistaken for a class.
 def class_titles entry
   let bare binders protocol decorators = entry

@@ -35,7 +35,7 @@ use crate::{
             Nominations, Referent, SigHeader, Target, WrittenBinder, local,
             surface::{BinderKind, ModuleId, Name, ParamKind, StrId},
         },
-        r#type::{BinderOrigin, DeclId, DeclKind, Kind, Member, Scope, Variance},
+        r#type::{BinderOrigin, DeclId, DeclKind, Heirs, Kind, Member, Scope, Variance},
     },
 };
 
@@ -96,6 +96,8 @@ pub(super) struct WireRecord {
     pub(super) kind: WireDeclKind,
     pub(super) result: WireKind,
     pub(super) flags: u8,
+    /// The other modules that may inherit from a class, unless all may
+    pub(super) heirs: Vec<u32>,
     pub(super) ty: u32,
     pub(super) binders: Vec<(u32, WireOrigin)>,
     pub(super) supertypes: Vec<(u32, bool)>,
@@ -158,6 +160,7 @@ const FINAL: u8 = 1;
 const MIXABLE: u8 = 2;
 const DECORATED: u8 = 4;
 const ABSTRACT: u8 = 8;
+const UNSEALED: u8 = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum WireOrigin {
@@ -362,7 +365,14 @@ pub(super) fn encode(source: &Source<'_, '_>) -> Option<Content<String>> {
             let flags = flag(source.is_final, FINAL)
                 | flag(source.is_mixable, MIXABLE)
                 | flag(source.decorated, DECORATED)
-                | flag(source.is_abstract, ABSTRACT);
+                | flag(source.is_abstract, ABSTRACT)
+                | flag(source.heirs == Heirs::All, UNSEALED);
+            let heirs = match &source.heirs {
+                Heirs::All => Vec::new(),
+                Heirs::Modules(modules) => {
+                    modules.iter().map(|module| strings.text(module)).collect()
+                }
+            };
             let binders = (declaration.binders.iter())
                 .map(|binder| {
                     let origin = match binder.origin {
@@ -429,6 +439,7 @@ pub(super) fn encode(source: &Source<'_, '_>) -> Option<Content<String>> {
                 kind: decl_kind(source.kind)?,
                 result: kind(source.result_kind),
                 flags,
+                heirs,
                 ty: encode.ty(declaration.ty)?,
                 binders,
                 supertypes,
@@ -791,7 +802,7 @@ where
                 true => Vec::new(),
                 false => group(record.ty),
             };
-            if record.flags & !(FINAL | MIXABLE | DECORATED | ABSTRACT) != 0 {
+            if record.flags & !(FINAL | MIXABLE | DECORATED | ABSTRACT | UNSEALED) != 0 {
                 return Err("a declaration has unknown flags");
             }
             if !record.supertypes.is_empty() && !db_kind.nominal() {
@@ -1043,6 +1054,18 @@ where
                 is_abstract: record.flags & ABSTRACT != 0,
                 is_final: record.flags & FINAL != 0,
                 is_mixable: record.flags & MIXABLE != 0,
+                heirs: match record.flags & UNSEALED != 0 {
+                    true => Heirs::All,
+                    false => Heirs::Modules(
+                        (record.heirs.iter())
+                            .map(|&module| {
+                                let module = strings.get(module as usize);
+                                let module = module.ok_or("a string is out of range")?;
+                                Ok(module.as_ref().into())
+                            })
+                            .collect::<Result<_, &'static str>>()?,
+                    ),
+                },
                 decorated: record.flags & DECORATED != 0,
                 span: record.span,
                 ty: record.ty,

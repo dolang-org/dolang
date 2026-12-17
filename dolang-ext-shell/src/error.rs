@@ -46,6 +46,7 @@ pub(crate) struct SysError;
 impl<'v> SysErrorType<'v> for SysError {
     const NAME: &'v str = "Error";
     const KIND: ErrorKind = ErrorKind::Other;
+    const UNSEALED: bool = true;
 }
 
 sys_error_types!(
@@ -150,11 +151,14 @@ trait SysErrorType<'v>: Sized + 'v {
     const NAME: &'v str;
     /// The kind the class answers with when it crosses a byte handle.
     const KIND: ErrorKind;
+    /// Whether any module may inherit from the class.
+    const UNSEALED: bool = false;
 }
 
 impl<'v, T: SysErrorType<'v>> Object<'v> for SysErrorObject<T> {
     const NAME: &'v str = T::NAME;
     const MODULE: &'v str = "sys";
+    const UNSEALED: bool = T::UNSEALED;
     type Annex = SysErrorAnnex;
     type Type = ();
     type TypeAnnex = ();

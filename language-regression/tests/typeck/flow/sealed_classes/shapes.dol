@@ -1,0 +1,29 @@
+# Classes other modules may or may not inherit from
+
+pub class Sealed[T]
+  pub field item @ (T | nil) = nil
+
+#[unsealed]
+pub class Open
+
+# The declaring module may always inherit from its own classes
+#[unsealed]
+pub class Through: Sealed[Int]
+
+#[unsealed "shapes.flat" r"shapes.solid"]
+#[unsealed "other"]
+pub class Named
+  #[static]
+  field count @ Int = 0
+
+  # The binding is still the class, so it reaches its private members
+  def (init) _self
+    Named.#count = (Named.#count + 1)
+
+#[unsealed "other"]
+pub class One
+
+#[final]
+pub class Final
+
+pub @class Protocol

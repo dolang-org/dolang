@@ -49,10 +49,10 @@ assert (type(Dashed(), Base))
 import class_final_bases: bases
 
 class Dotted:
-  - bases.Twice
+  - bases.Open
 do
 
-assert (type(Dotted(), bases.Twice))
+assert (type(Dotted(), bases.Open))
 
 class Following
 assert_eq (type(Following())) $Following

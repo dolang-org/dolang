@@ -35,6 +35,12 @@ use crate::{
     with_slots,
 };
 
+/// The flags of the iteration interfaces, which any class may implement.
+const INTERFACE_FLAGS: TypeFlags = TypeFlags::ABSTRACT
+    .union(TypeFlags::STATELESS)
+    .union(TypeFlags::MIXABLE)
+    .union(TypeFlags::UNSEALED);
+
 /// Methods of [`Iter`] that [`Iterable`] forwards, by materializing an
 /// iterator from the receiver with `iter` and re-dispatching onto it.
 ///
@@ -563,7 +569,7 @@ impl<'v> Protocol<'v> for Iterable {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            flags: TypeFlags::ABSTRACT | TypeFlags::STATELESS | TypeFlags::MIXABLE,
+            flags: INTERFACE_FLAGS,
             members: iterable_members(),
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -635,7 +641,7 @@ impl<'v> Protocol<'v> for Sinkable {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            flags: TypeFlags::ABSTRACT | TypeFlags::STATELESS | TypeFlags::MIXABLE,
+            flags: INTERFACE_FLAGS,
             members: sinkable_members(),
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -1499,7 +1505,7 @@ impl<'v> Protocol<'v> for Iter {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            flags: TypeFlags::ABSTRACT | TypeFlags::STATELESS | TypeFlags::MIXABLE,
+            flags: INTERFACE_FLAGS,
             members: iter_members(),
             type_members: members![
                 Method(sym::VERBATIM_METHOD),
@@ -1737,7 +1743,7 @@ impl<'v> Protocol<'v> for Sink {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            flags: TypeFlags::ABSTRACT | TypeFlags::STATELESS | TypeFlags::MIXABLE,
+            flags: INTERFACE_FLAGS,
             members: sink_members(),
             type_members: members![
                 Method(sym::VERBATIM_METHOD),

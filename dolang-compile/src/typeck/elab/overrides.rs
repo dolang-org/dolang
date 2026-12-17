@@ -19,8 +19,9 @@
 use rustc_hash::FxHashMap;
 
 use super::{
-    Decl, DeclNode, Designated, Diag, IncoherentClasses, Nonconforming, Scoped, Tables,
-    TrivialProtocol, Uncallable, UnitDiag, Unresolved, sig,
+    Decl, DeclNode, Designated, Diag, FinalUnsealed, IncoherentClasses, Nonconforming,
+    RefusedInheritance, Scoped, Tables, TrivialProtocol, Uncallable, UnitDiag, UnreadableHeir,
+    Unresolved, sig,
     surface::{Class, Member, MemberScope, Name, ParamKind},
 };
 use crate::{
@@ -33,7 +34,7 @@ use crate::{
             Requirement, RequirementKind, Residual, Solver, Status, Step, Term,
         },
         r#type::{
-            Argument, Database, DeclId, DeclKind, Element, Intrinsic, Kind, Literal,
+            Argument, Database, DeclId, DeclKind, Element, Heirs, Intrinsic, Kind, Literal,
             Member as Declared, MemberKey, Multiplicity, NoAncestor, Scope, Style, Type, TypeId,
             UnitId, UnitSpan,
         },
@@ -142,6 +143,7 @@ impl Check<'_, '_> {
         solver.close();
         let instance = self.instance();
         self.coherent();
+        self.inheritable();
         self.trivial();
         self.callable(&solver, instance);
         let spans = self.member_spans();
@@ -319,6 +321,68 @@ impl Check<'_, '_> {
             second: name(second),
         };
         self.diags.push((self.unit, Diag::new(diag)));
+    }
+
+    /// Report each class that the runtime would refuse to let the class inherit from,
+    /// and any marks on the class itself that conflict or can't be read
+    fn inheritable(&mut self) {
+        let (db, tables, class) = (self.db, self.tables, self.class);
+        for (span, name) in sig::unsealed_args(tables, class).flatten() {
+            if name.is_none() {
+                let diag = UnreadableHeir { span: *span };
+                self.diags.push((self.unit, Diag::new(diag)));
+            }
+        }
+        let source = &db.declaration(self.id).source;
+        if source.is_final
+            && source.heirs != Heirs::default()
+            && let Some(span) = tables.decl(self.id).name_span()
+        {
+            let class = self.name(self.id).to_owned();
+            self.diags
+                .push((self.unit, Diag::new(FinalUnsealed { span, class })));
+        }
+        // A protocol's supertypes are only claims
+        if source.kind != DeclKind::Class {
+            return;
+        }
+        let module = tables.info(self.unit).module;
+        for super_ref in &class.supers {
+            if super_ref.type_only {
+                continue;
+            }
+            let Some(ty) = super_ref.interned.get() else {
+                continue;
+            };
+            let Ok(Some(supertype)) = db.supertype_decl(ty) else {
+                continue;
+            };
+            let source = &db.declaration(supertype).source;
+            if source.kind != DeclKind::Class {
+                continue;
+            }
+            // Code without a module name, such as a script, counts as one module
+            let own = tables.info(tables.decl(supertype).unit).module;
+            let heirs = match &source.heirs {
+                _ if source.is_final => None,
+                Heirs::All => continue,
+                Heirs::Modules(_) if module == own => continue,
+                Heirs::Modules(modules) => {
+                    if module.is_some_and(|module| modules.iter().any(|heir| **heir == *module)) {
+                        continue;
+                    }
+                    let modules = modules.iter().map(|module| &**module);
+                    Some(own.into_iter().chain(modules).map(str::to_owned).collect())
+                }
+            };
+            let diag = RefusedInheritance {
+                span: super_ref.head.span,
+                class: self.name(self.id).to_owned(),
+                supertype: self.name(supertype).to_owned(),
+                heirs,
+            };
+            self.diags.push((self.unit, Diag::new(diag)));
+        }
     }
 
     /// Warn of an instance `(call)` in a class that doesn't reach `Func`, since

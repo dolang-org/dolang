@@ -10,6 +10,9 @@ pub class Iter[T]
 pub class Sink[T]
   pub def send self item @ T -> nil
     ...
+pub def unsealed cls
+  ...
+#[unsealed]
 pub class Func
 
 pub def getter func

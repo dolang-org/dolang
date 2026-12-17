@@ -112,8 +112,10 @@ This is useful for registries, metadata attachment, or replacing the class with
 an adapted version.
 
 The prelude's `abstract` and `final` decorators return the class after
-forbidding instances or subclasses of it. See
-[Abstract Classes](./classes.md#abstract-classes) and
+forbidding instances or subclasses of it, and `unsealed` returns it after
+letting other modules inherit from it. See
+[Abstract Classes](./classes.md#abstract-classes),
+[Sealed Classes](./classes.md#sealed-classes) and
 [Final Classes](./classes.md#final-classes).
 
 ## Method Decorators

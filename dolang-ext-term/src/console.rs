@@ -38,6 +38,7 @@ impl<'v> Object<'v> for Console {
     const NAME: &'v str = "Console";
     const MODULE: &'v str = "term";
     const ABSTRACT: bool = true;
+    const UNSEALED: bool = true;
     type Annex = ();
     type Type = ();
     type TypeAnnex = ();

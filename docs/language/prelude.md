@@ -54,6 +54,7 @@ Embedded runtimes may provide a different additional prelude.
 | [`tuple`](std.tuple)       | Variadic tuple factory                                |
 | [`Type`](std.Type)         | [`Type`](std.Type) type                               |
 | [`type`](std.type)         | Type query and test function                          |
+| [`unsealed`](std.unsealed) | Decorator letting other modules inherit from a class  |
 | [`Value`](std.Value)       | Supertype of all values                               |
 
 ## Checker-only names from `std`

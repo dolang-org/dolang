@@ -110,7 +110,7 @@ impl<'v> Protocol<'v> for Value {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            flags: TypeFlags::ABSTRACT | TypeFlags::STATELESS,
+            flags: TypeFlags::ABSTRACT | TypeFlags::STATELESS | TypeFlags::UNSEALED,
             members: value_members(),
             type_members: members![],
         })

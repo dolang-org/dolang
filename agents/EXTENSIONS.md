@@ -189,6 +189,16 @@ also register a `buffer` method that returns `this`. Otherwise it inherits
 `Iter.buffer`, which wraps it in a redundant buffer. See `RegexSplit` in
 `dolang-ext-regex` for an example.
 
+Three constants say how Do code may use the type's class, and its stub must mark
+the class the same way. `ABSTRACT` forbids calling it, as `#[abstract]` does,
+and `FINAL` declares that nothing inherits from it, as `#[final]` does. A type
+is sealed by default, so no Do class can inherit from it; `UNSEALED` lets any,
+as `#[unsealed]` does. Set it only for a type designed to be subclassed, whose
+methods work on an instance of a Do subclass. The runtime doesn't check
+inheritance between native types, but the type checker does, through their
+stubs: when a native type in another module inherits from one, name that module
+in the supertype's stub, as in `#[unsealed "fs.unix" "fs.windows"]`.
+
 Comparison methods (`eq`, `lt`, and so on) must decline an operand of a type
 they don't compare with by returning `Err(Error::unsupported(strand, "`==`"))`
 (with the matching operator), never `Ok(false)`. Declining lets the right

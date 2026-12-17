@@ -16,3 +16,6 @@ pub class Leaf
     Leaf.#count
 
 pub class Twice
+
+#[unsealed]
+pub class Open

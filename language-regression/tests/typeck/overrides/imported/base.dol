@@ -1,6 +1,7 @@
 pub class Num
 pub class Whole: Num
 
+#[unsealed]
 pub class Base
   pub def pos _self a @ Whole -> Whole
     ...

@@ -128,7 +128,7 @@ impl<'v> Protocol<'v> for Io {
 
     fn op_inspect<'a>(_this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
         Some(Inspect {
-            flags: TypeFlags::ABSTRACT | TypeFlags::STATELESS,
+            flags: TypeFlags::ABSTRACT | TypeFlags::STATELESS | TypeFlags::UNSEALED,
             members: members![
                 Getter(sym::READABLE),
                 Getter(sym::WRITABLE),

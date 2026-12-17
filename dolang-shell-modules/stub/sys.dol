@@ -10,6 +10,7 @@ import
 # `Error` is raised for system and I/O failures.
 #
 # It can be subclassed for library-specific operational failures.
+#[unsealed]
 pub class Error: std.RuntimeError
   # Creates a system error.
   #
@@ -84,6 +85,7 @@ pub class Error: std.RuntimeError
 # `str(code)` returns the native symbolic name when known and the decimal value
 # otherwise.
 #[abstract]
+#[unsealed "sys.unix" "sys.windows"]
 pub class ErrorCode
   # The raw integer value.
   #[getter]

@@ -641,6 +641,11 @@ pub class Reference: Node
 # What it decorates is its parent, and its `target` is the node the decorator
 # expression names when that expression is an identifier.
 pub class Decorator: Reference
+  # The ID of the node the decorator expression calls, or `nil` when the
+  # expression doesn't call an identifier or the compiler could not resolve it.
+  #[getter]
+  pub def callee self -> (NodeId | nil)
+    ...
 
 # A `break`. Its `target` is the loop broken out of.
 pub class Break: Reference

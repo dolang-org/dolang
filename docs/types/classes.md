@@ -156,6 +156,21 @@ out of a union.
 A [final](../language/classes.md#final-classes) class has no subclasses, so the
 checker treats its values as outside every class it doesn't inherit from.
 
+## Sealed Classes
+
+Inheriting from a [sealed](../language/classes.md#sealed-classes) class in
+another module is an error, unless `#[unsealed]` names that module, as is
+inheriting from a final class anywhere. The checker reads the module names from
+the decorator, so each must be a string literal.
+
+```
+import shapes   # declares `pub class Shape`
+
+class Square: shapes.Shape   # error: `Square` inherits from sealed class `Shape`
+```
+
+Protocols aren't sealed: any module can claim or extend one.
+
 ## Abstract Classes
 
 Instantiating an [abstract](../language/classes.md#abstract-classes) class is an

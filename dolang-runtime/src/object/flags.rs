@@ -110,6 +110,9 @@ pub trait FlagLike:
     /// this type lacks is a value error.
     const COERCE: FlagCoercion = FlagCoercion::None;
 
+    /// Whether a Do class may inherit from the type, as [`Object::UNSEALED`].
+    const UNSEALED: bool = false;
+
     /// The integer form of `self`, or `None` if it has none. Called only
     /// when [`INT`](Self::INT) is set.
     fn to_i128(self) -> Option<i128> {
@@ -514,6 +517,7 @@ fn positional_arg<'v, 'a, 's>(
 impl<'v, F: FlagLike> Object<'v> for Flags<F> {
     const NAME: &'v str = F::NAME;
     const MODULE: &'v str = F::MODULE;
+    const UNSEALED: bool = F::UNSEALED;
     type Annex = F;
     type Type = ();
     type TypeAnnex = FlagTable<'v, F>;

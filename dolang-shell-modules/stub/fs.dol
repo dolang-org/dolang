@@ -254,6 +254,7 @@ pub @let CreateOptions = $
 # for entry = dir.entries()
 #   echo (dir / entry)
 # ```
+#[unsealed "fs.unix" "fs.windows"]
 pub class DirEntry
   # The final path component for the entry.
   #
@@ -1163,6 +1164,7 @@ pub class Temp[F @ BaseFile]
 # and [`fs.windows.FsMetadata`](fs.windows.FsMetadata). In the browser, where
 # the filesystem is the page's storage, the metadata is a plain `FsMetadata`
 # with its quota as the capacity and `opfs` as its type.
+#[unsealed "fs.unix" "fs.windows"]
 pub class FsMetadata
   # Total filesystem capacity in bytes.
   #[getter]
@@ -1216,6 +1218,7 @@ pub class FsMetadata
 # and [`fs.windows.Metadata`](fs.windows.Metadata). In the browser, which has
 # no ownership, modes or attributes, the metadata is a plain `Metadata`.
 # Unix attribute getters return `nil` when unavailable or inapplicable.
+#[unsealed "fs.unix" "fs.windows"]
 pub class Metadata
   # File size in bytes.
   #[getter]
@@ -1277,6 +1280,7 @@ pub class Metadata
 # The supertype of [`fs.unix.Path`](fs.unix.Path) and
 # [`fs.windows.Path`](fs.windows.Path); which of the two a constructed path
 # is depends on the current VFS context.
+#[unsealed "fs.unix" "fs.windows"]
 pub class Path
   # Converts a string or another path to a path of the current VFS context's
   # type.

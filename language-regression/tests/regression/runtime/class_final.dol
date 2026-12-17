@@ -35,12 +35,14 @@ import class_final_bases:
 let leaf = Leaf 3
 assert_eq $leaf.bump() 3
 assert_eq $Leaf.count() 1
-assert_throws $std.TypeError do
+let message = "type error: cannot inherit from final type class_final_bases.Leaf"
+assert_throws $std.TypeError str: $message do
   import class_final_sub: _
 
 # Making a class final returns it, and doing so twice is harmless
 assert_eq (final (final Twice)) $Twice
-assert_throws $std.TypeError do
+let message = "type error: cannot inherit from final type class_final_bases.Twice"
+assert_throws $std.TypeError str: $message do
   import class_final_subtwice: _
 
 # A class that already has a subclass can't become final, even after a failed

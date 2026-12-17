@@ -50,8 +50,8 @@ catch sys.Error: error
 Use native codes only when recovery genuinely depends on a platform-specific
 condition. Prefer the categorized subclasses otherwise.
 
-Libraries can construct or subclass these errors while retaining a native
-code:
+Libraries can construct these errors, or inherit from `sys.Error` itself, while
+retaining a native code:
 
 ```
 class ServiceError: sys.Error

@@ -95,6 +95,7 @@ fn source(db: &mut Database, kind: DeclKind, name: &str) -> DeclSource {
         is_abstract: false,
         is_final: false,
         is_mixable: false,
+        heirs: Heirs::default(),
         decorated: false,
     }
 }
@@ -359,6 +360,7 @@ fn symbols_are_interned_independently_of_units() {
             is_abstract: false,
             is_final: false,
             is_mixable: false,
+            heirs: Heirs::default(),
             decorated: false,
         };
         db.populate(decl, definition(decl_source.clone(), ty));

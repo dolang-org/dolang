@@ -1,0 +1,32 @@
+pub class Sealed
+
+#[unsealed]
+pub class Open
+  #[static]
+  field count = 0
+
+  def (init) _self
+    Open.#count = (Open.#count + 1)
+
+  #[static]
+  pub def count()
+    Open.#count
+
+# The declaring module may always inherit from its own classes
+#[unsealed]
+pub class Through: Sealed
+
+#[unsealed "class_unsealed_other"]
+#[unsealed "elsewhere" "class_unsealed_named"]
+pub class Named
+  #[static]
+  field count = 0
+
+  def (init) _self
+    Named.#count = (Named.#count + 1)
+
+  #[static]
+  pub def count()
+    Named.#count
+
+pub class Own: Named
