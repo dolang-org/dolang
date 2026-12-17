@@ -82,6 +82,27 @@ def second_interrupt_aborts_a_finally_that_never_ends()
     assert_eq $child.join() 130
 
 #[test]
+def strand_dump_leaves_the_script_running()
+  signals_need_unix()
+  with_temp_dir do |dir|
+    let pid = (dir / "pid")
+    let dumped = (dir / "dumped")
+    let script = r|
+      import fs proc shell
+      let pid dumped = [...shell.args]
+      let task = strand.spawn do loop => nil
+      fs.Path(pid).write "$(proc.info().pid)"
+      while (!fs.Path(dumped).exists()) => nil
+      task.cancel()
+    let child = launch $dir $script $pid $dumped
+    let p = child_at $pid
+    p.signal :USR1:
+    # Nothing marks the dump, so wait out its delivery
+    time.sleep 0.5
+    dumped.write ""
+    assert_eq $child.join() 0
+
+#[test]
 def first_exit_request_wins()
   with_temp_dir do |dir|
     let script = r|

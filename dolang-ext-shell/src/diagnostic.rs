@@ -1,7 +1,7 @@
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
-    fs,
+    fs, io,
     ops::Range,
     path::Path,
 };
@@ -10,8 +10,11 @@ use annotate_snippets::{AnnotationKind, Group, Level, Renderer, Snippet, rendere
 use anstyle::{AnsiColor, Style};
 use dolang::{
     compile::{Diag, Unit},
-    runtime::{Error, Frame, Result, Strand, Value, vm::Span},
+    runtime::{Error, Frame, Result, Strand, Value, Vm, strand::StrandSnapshot, vm::Span},
 };
+use tokio::io::AsyncWriteExt;
+
+use crate::global::Tag;
 
 #[derive(Clone)]
 struct RenderedFrame {
@@ -305,6 +308,159 @@ pub(crate) fn render_frame_value<'v, 's>(
     Ok(out)
 }
 
+/// A strand's place in a [`StrandTree`]
+struct RenderedStrand {
+    id: u64,
+    parent: Option<u64>,
+    /// Outermost first, without the boundary that links a scoped strand to its
+    /// parent
+    frames: Vec<RenderedFrame>,
+}
+
+impl RenderedStrand {
+    fn new(strand: &StrandSnapshot) -> Self {
+        let mut frames = collect_frames(strand.backtrace());
+        if strand.parent().is_some() {
+            frames.pop();
+        }
+        frames.reverse();
+        Self {
+            id: strand.id(),
+            parent: strand.parent(),
+            frames,
+        }
+    }
+}
+
+/// Renders strands as a tree, outermost frame first.
+///
+/// A parent can't make calls while it has scoped children, so they all branch from
+/// its innermost frame.
+struct StrandTree<'a> {
+    children: HashMap<Option<u64>, Vec<&'a RenderedStrand>>,
+    cwd: Option<&'a Path>,
+    cols: Option<u16>,
+    source_cache: SourceCache,
+    out: String,
+}
+
+impl<'a> StrandTree<'a> {
+    fn render(strands: &'a [RenderedStrand], cwd: Option<&'a Path>, cols: Option<u16>) -> String {
+        let mut children: HashMap<_, Vec<_>> = HashMap::new();
+        for strand in strands {
+            children.entry(strand.parent).or_default().push(strand);
+        }
+        let mut tree = Self {
+            children,
+            cwd,
+            cols,
+            source_cache: SourceCache::default(),
+            out: String::new(),
+        };
+        for (i, strand) in tree.take_children(None).into_iter().enumerate() {
+            if i > 0 {
+                tree.out.push('\n');
+            }
+            tree.strand(strand, "", "");
+        }
+        tree.out
+    }
+
+    fn take_children(&mut self, parent: Option<u64>) -> Vec<&'a RenderedStrand> {
+        self.children.remove(&parent).unwrap_or_default()
+    }
+
+    /// Append the tree lines that start an output line
+    fn lines(&mut self, lines: &str) {
+        if !lines.is_empty() {
+            self.out
+                .push_str(&render_styled(Style::new().dimmed(), lines));
+        }
+    }
+
+    /// Append `strand` and its descendants, the first line after `first` and the
+    /// others after `rest`
+    fn strand(&mut self, strand: &RenderedStrand, first: &str, rest: &str) {
+        self.lines(first);
+        self.out.push_str(&render_styled(
+            Style::new().bold(),
+            format_args!("strand {}", strand.id),
+        ));
+        self.out.push('\n');
+
+        let mut code = self.innermost_code(strand, rest);
+        let last = strand.frames.len().saturating_sub(1);
+        for (i, frame) in strand.frames.iter().enumerate() {
+            let (corner, line) = if i == last {
+                ("╰ ", "  ")
+            } else {
+                ("│ ", "│ ")
+            };
+            self.lines(&format!("{rest}{corner}"));
+            render_frame_into(&mut self.out, frame, self.cwd, &mut self.source_cache, None);
+            self.out.push('\n');
+            if let Some((_, code)) = code.take_if(|(index, _)| *index == i) {
+                for code in code.lines() {
+                    self.lines(&format!("{rest}{line}"));
+                    self.out.push_str(code);
+                    self.out.push('\n');
+                }
+            }
+        }
+
+        let rest = if strand.frames.is_empty() {
+            rest.to_owned()
+        } else {
+            format!("{rest}  ")
+        };
+        let mut children = self.take_children(Some(strand.id)).into_iter().peekable();
+        while let Some(child) = children.next() {
+            let (branch, line) = if children.peek().is_some() {
+                ("├─ ", "│  ")
+            } else {
+                ("╰─ ", "   ")
+            };
+            self.strand(child, &format!("{rest}{branch}"), &format!("{rest}{line}"));
+        }
+    }
+
+    /// The innermost frame of `strand` whose source can be read, and its code, to
+    /// go after `rest` and the strand's own line
+    fn innermost_code(&mut self, strand: &RenderedStrand, rest: &str) -> Option<(usize, String)> {
+        /// Columns code gets however deep the tree is
+        const MIN_WIDTH: usize = 20;
+        let used = rest.chars().count() + 2;
+        let width = (self.cols).map(|cols| usize::from(cols).saturating_sub(used).max(MIN_WIDTH));
+        strand
+            .frames
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(i, frame)| {
+                let (path, span) = frame.source.as_ref()?;
+                Some((i, self.source_cache.render_snippet(path, *span, width)?))
+            })
+    }
+}
+
+/// Write a tree of strands and their backtraces to the host console, or through
+/// the extension that has taken the terminal over.
+///
+/// This needs no strand, so a host can report on a VM that is busy or stuck, with
+/// what [`Vm::snapshot`] captured.
+pub async fn print_strands_stderr(vm: &Vm<'_>, strands: &[StrandSnapshot]) -> io::Result<()> {
+    let terminal = &vm.state::<Tag>().terminal;
+    let cwd = std::env::current_dir().ok();
+    let strands: Vec<_> = strands.iter().map(RenderedStrand::new).collect();
+    let mut out = StrandTree::render(&strands, cwd.as_deref(), terminal.geometry().1);
+    if !terminal.ansi.get() {
+        out = console::strip_ansi_codes(&out).into_owned();
+    }
+    let mut writer = terminal.writer.lock().await;
+    writer.write_all(out.as_bytes()).await?;
+    writer.flush().await
+}
+
 async fn write_preformatted_stderr<'v, 's>(
     strand: &mut Strand<'v, 's>,
     rendered: &str,
@@ -359,4 +515,59 @@ pub async fn print_check_diag_stderr<'v, 's>(
         dolang_ext_compile::ColorMode::Always,
     );
     write_preformatted_stderr(strand, &rendered).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strand(id: u64, parent: Option<u64>, frames: &[&str]) -> RenderedStrand {
+        let frames = frames
+            .iter()
+            .map(|receiver| RenderedFrame {
+                module: None,
+                receiver: (*receiver).to_owned(),
+                method: None,
+                source: None,
+            })
+            .collect();
+        RenderedStrand { id, parent, frames }
+    }
+
+    fn render(strands: &[RenderedStrand]) -> String {
+        console::strip_ansi_codes(&StrandTree::render(strands, None, None)).into_owned()
+    }
+
+    #[test]
+    fn strand_tree_branches_from_innermost_frame() {
+        let rendered = render(&[
+            strand(1, None, &["main", "fork"]),
+            strand(2, Some(1), &["outer", "fork"]),
+            strand(3, Some(2), &["inner"]),
+            strand(4, Some(1), &["sleep"]),
+            strand(5, None, &["spawn"]),
+        ]);
+        let expected = "\
+strand 1
+│ main
+╰ fork
+  ├─ strand 2
+  │  │ outer
+  │  ╰ fork
+  │    ╰─ strand 3
+  │       ╰ inner
+  ╰─ strand 4
+     ╰ sleep
+
+strand 5
+╰ spawn
+";
+        assert_eq!(rendered, expected);
+    }
+
+    #[test]
+    fn strand_tree_keeps_children_of_strand_without_frames() {
+        let rendered = render(&[strand(1, None, &[]), strand(2, Some(1), &["sleep"])]);
+        assert_eq!(rendered, "strand 1\n╰─ strand 2\n   ╰ sleep\n");
+    }
 }

@@ -399,6 +399,15 @@ for info = strand.snapshot()
 [`shell.render_frame`](shell.render_frame) formats a single frame, for layouts
 such as one line per strand.
 
+To inspect a script that is already running, send `dolang` a `SIGUSR1` on Unix.
+It prints a tree of strands to stderr, each with its outermost call first and
+its scoped children branching from its last, and the script carries on. This
+also shows which strands are holding up an exit:
+
+```
+kill -USR1 $pid
+```
+
 A [`Strand`](strand.Strand) handle observes a strand without keeping it alive
 or joining it. [`strand.current`](strand.current) returns one for the current
 strand, and a [`Task`](strand.Task) is also one. Handles compare equal when they

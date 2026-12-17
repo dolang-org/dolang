@@ -23,7 +23,8 @@
 //! suspended strand's `sp` points at its innermost frame: Do and slot frames
 //! push it for the GC, and async native frames push it so backtraces include
 //! the call a strand is blocked in. The running strand walks from its live
-//! `fp` instead.
+//! `fp` instead. [`Vm::snapshot`] does the walk in a task on the VM's event
+//! loop, where no strand is running, and returns owned data.
 //!
 //! # Rooting
 //!
@@ -71,7 +72,7 @@ impl InterruptMask {
 
 use crate::{
     error::{BacktraceIter, Error, ErrorSlot, ErrorTable, Result, UnwindEntry},
-    frame::{self, FrameIter, Native},
+    frame::{self, Frame, FrameIter, Native, Span},
     gc::arena::Visit,
     method,
     object::{BuiltinTypes, Singletons, protocol::GcObj, range, strand::Handle, tuple},
@@ -1385,6 +1386,108 @@ pub(crate) struct RawInfo<'v> {
     pub(crate) entries: Vec<UnwindEntry<'v>>,
 }
 
+/// Every running strand in the VM: each top-level strand in creation order,
+/// followed by its scoped descendants in creation order.
+///
+/// # Safety
+/// The strands must not be used past the next yield, which could let one exit.
+unsafe fn running_strands<'a, 'v>(vm: &'a Vm<'v>) -> Vec<&'a StrandInner<'v>> {
+    let mut leaders: Vec<_> = unsafe { vm.strands.iter() }
+        .map(|p| unsafe { &*p.cast::<StrandInner<'v>>().as_ptr() })
+        .collect();
+    leaders.reverse();
+    let mut out = Vec::new();
+    for leader in leaders {
+        out.push(leader);
+        out.extend(leader.group_members());
+    }
+    out
+}
+
+/// One frame of a [`StrandSnapshot`]'s backtrace.
+#[derive(Clone, Debug)]
+pub struct FrameSnapshot {
+    source: Option<(String, Span)>,
+    receiver: String,
+    method: Option<String>,
+    module: Option<String>,
+}
+
+impl FrameSnapshot {
+    fn new(entry: &UnwindEntry<'_>) -> Self {
+        Self {
+            source: entry.source().map(|(path, span)| (path.into_owned(), span)),
+            receiver: entry.receiver().into_owned(),
+            method: entry.method().map(Cow::into_owned),
+            module: entry.module().map(Cow::into_owned),
+        }
+    }
+}
+
+impl Frame for FrameSnapshot {
+    fn source(&self) -> Option<(Cow<'_, str>, Span)> {
+        let (path, span) = self.source.as_ref()?;
+        Some((Cow::Borrowed(path), *span))
+    }
+
+    fn receiver(&self) -> Cow<'_, str> {
+        Cow::Borrowed(&self.receiver)
+    }
+
+    fn method(&self) -> Option<Cow<'_, str>> {
+        self.method.as_deref().map(Cow::Borrowed)
+    }
+
+    fn module(&self) -> Option<Cow<'_, str>> {
+        self.module.as_deref().map(Cow::Borrowed)
+    }
+}
+
+/// One strand's state, as captured by [`Vm::snapshot`].
+#[derive(Clone, Debug)]
+pub struct StrandSnapshot {
+    id: u64,
+    parent: Option<u64>,
+    backtrace: Vec<FrameSnapshot>,
+}
+
+impl StrandSnapshot {
+    /// The strand's ID, which is never reused and matches `strand.Strand.id` in Do.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// ID of the scoped parent, or `None` for a top-level strand.
+    pub fn parent(&self) -> Option<u64> {
+        self.parent
+    }
+
+    /// The strand's frames, deepest first, up to its scoped parent's.
+    pub fn backtrace(&self) -> &[FrameSnapshot] {
+        &self.backtrace
+    }
+
+    /// Capture every running strand in the VM, in the order of [`running_strands`].
+    ///
+    /// # Safety
+    /// Every strand must be suspended.
+    pub(crate) unsafe fn capture(vm: &Vm<'_>) -> Vec<Self> {
+        // Safety: the walk is synchronous, so the strands stay live and suspended.
+        // The loose entries drop before anything allocates a GC object.
+        unsafe { running_strands(vm) }
+            .into_iter()
+            .map(|strand| Self {
+                id: strand.cell().id(),
+                parent: strand.parent().map(|parent| parent.cell().id()),
+                backtrace: unsafe { strand.suspended_entries(false) }
+                    .iter()
+                    .map(FrameSnapshot::new)
+                    .collect(),
+            })
+            .collect()
+    }
+}
+
 /// Collect backtrace entries from a frame chain, deepest first.
 ///
 /// Records a `<scoped>` boundary and stops there unless `full` is set, in which
@@ -1705,9 +1808,8 @@ impl<'v, 's> Strand<'v, 's> {
 
     /// Observe every running strand in the VM, without allocating GC objects.
     ///
-    /// Each top-level strand comes in creation order, followed by its scoped
-    /// descendants in creation order.  Strands still queued in the spawn
-    /// channel are not included.
+    /// The order is that of [`running_strands`].  Strands still queued in the
+    /// spawn channel are not included.
     ///
     /// # Safety
     /// The entries are loose, as for [`UnwindEntry::dup`].
@@ -1715,22 +1817,10 @@ impl<'v, 's> Strand<'v, 's> {
         // Safety: the walk is synchronous, so every strand in the rings stays
         // live and suspended (except this one) throughout.
         unsafe {
-            let mut leaders: Vec<_> = self
-                .inner
-                .vm
-                .strands
-                .iter()
-                .map(|p| &*p.cast::<StrandInner<'v>>().as_ptr())
-                .collect();
-            leaders.reverse();
-            let mut out = Vec::new();
-            for leader in leaders {
-                out.push(self.observe(leader));
-                for member in leader.group_members() {
-                    out.push(self.observe(member));
-                }
-            }
-            out
+            running_strands(self.inner.vm)
+                .into_iter()
+                .map(|strand| self.observe(strand))
+                .collect()
         }
     }
 
@@ -2090,7 +2180,7 @@ impl<'v, 's> Strand<'v, 's> {
     ///
     /// The strand's `Task` handle is written to `out`.
     ///
-    /// Returns an error if the spawn channel is not available (e.g. the VM is shutting down).
+    /// Returns an error if the main strand has finished (the VM is shutting down).
     pub(crate) fn spawn_background_raw<F>(
         &mut self,
         arg: impl Input<'v>,
@@ -2109,7 +2199,7 @@ impl<'v, 's> Strand<'v, 's> {
     {
         let close_on_exit = stream.is_some();
         let vm = self.vm();
-        if vm.spawn_tx.borrow().is_none() {
+        if vm.draining.get() || vm.spawn_tx.borrow().is_none() {
             return Err(Error::runtime(self, "cannot spawn: VM is shutting down"));
         }
 

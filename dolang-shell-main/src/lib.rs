@@ -14,7 +14,7 @@ use tokio::runtime::Builder;
 use dolang::{
     extension::VmExt,
     resource,
-    runtime::{self, error::ErrorKind, strand::InterruptToken, vm},
+    runtime::{self, Vm, error::ErrorKind, strand::InterruptToken, vm},
 };
 
 use dolang_ext_shell::{ExitRequest, ExitRequests};
@@ -69,8 +69,33 @@ async fn interrupt_signal() -> std::io::Result<Signal> {
     }
 }
 
-/// What the signal handler needs from the running VM.
+/// Writes every strand's backtrace to the console on each SIGUSR1. Never finishes.
+#[cfg(unix)]
+async fn dump_strands(signals: &Signals<'_>) {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    if let Ok(mut requests) = signal(SignalKind::user_defined1()) {
+        while requests.recv().await.is_some() {
+            let Some(running) = signals.running.get() else {
+                continue;
+            };
+            if let Ok(strands) = running.vm.snapshot().await {
+                let _ = dolang_ext_shell::print_strands_stderr(running.vm, &strands).await;
+            }
+        }
+    }
+    std::future::pending().await
+}
+
+#[cfg(windows)]
+async fn dump_strands(_signals: &Signals<'_>) {
+    std::future::pending().await
+}
+
+/// What the signal handlers need from the running VM.
 struct Running<'v> {
+    #[cfg_attr(windows, allow(dead_code))]
+    vm: &'v Vm<'v>,
     interrupt: InterruptToken<'v>,
     exits: ExitRequests,
 }
@@ -207,6 +232,7 @@ fn run() -> Outcome {
                         interrupt.cancel();
                     }
                     let _ = signals.running.set(Running {
+                        vm: strand.vm(),
                         interrupt,
                         exits: exits.clone(),
                     });
@@ -273,6 +299,8 @@ fn run() -> Outcome {
                 }
             });
             tokio::pin!(enter);
+            let dump = dump_strands(&signals);
+            tokio::pin!(dump);
 
             // Signals are watched until the VM returns, background strands
             // included
@@ -287,6 +315,7 @@ fn run() -> Outcome {
                             Err(_) => signals.failed.set(true),
                         }
                     }
+                    () = &mut dump => {}
                     outcome = &mut enter => break outcome,
                 }
             }
