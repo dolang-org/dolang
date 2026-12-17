@@ -186,7 +186,7 @@ def binder_text binder
 def class_titles entry
   let bare binders protocol decorators = entry
   let name = (protocol && "@$bare" || bare)
-  let prefix = "".join([...decorators.map(do |d| "#[$d] ")])
+  let prefix = (decorators.len && "#[$(", ".join(decorators))] " || "")
   if !binders.len
     return [name, "$prefix$name"]
   let names = [...binders.map(binder_name)]

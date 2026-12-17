@@ -68,7 +68,7 @@ export function member(module: string | undefined, header: string | undefined, l
 /** A declaration's signature, as `declaration_label` writes it. */
 export function signature(signature: Signature): string {
   const pub = (is: boolean) => is ? 'pub ' : '';
-  const decorators = (items: string[]) => items.map(item => `#[${item}]\n`).join('');
+  const decorators = (items: string[]) => items.length ? `#[${items.join(', ')}]\n` : '';
   const named = (name: string, binders: string[]) => binders.length ? `${name}[${binders.join(', ')}]` : name;
   switch (signature.form) {
     case 'class': {

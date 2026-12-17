@@ -34,13 +34,13 @@ test('signatures include annotated types', () => {
   expect(label('m', { kind: 'field', name: 'x', type: name('Int'), access: ['set'], scope: 'instance' }, box))
     .toBe('# module m\nclass Box[T]\n  #[setter]\n  def x self value@Int\n    ...');
   expect(label('m', { kind: 'class', name: 'Sym', decorators: ['final', 'mixable'] }))
-    .toBe('# module m\n#[final]\n#[mixable]\nclass Sym');
+    .toBe('# module m\n#[final, mixable]\nclass Sym');
   // An abstract method or field says so
   const abstract = ['abstract'];
   expect(label('m', { kind: 'method', name: 'area', scope: 'instance', decorators: abstract }, box))
     .toBe('# module m\nclass Box[T]\n  #[abstract]\n  def area self\n    ...');
   expect(label('m', { kind: 'field', name: 'x', type: name('Int'), access: ['get'], scope: 'instance', decorators: abstract }, box))
-    .toBe('# module m\nclass Box[T]\n  #[abstract]\n  #[getter]\n  def x self -> Int\n    ...');
+    .toBe('# module m\nclass Box[T]\n  #[abstract, getter]\n  def x self -> Int\n    ...');
   expect(label('m', { kind: 'field', name: 'x', type: name('Int'), access: ['get', 'set'], scope: 'instance', decorators: abstract }, box))
     .toBe('# module m\nclass Box[T]\n  #[abstract]\n  field x @ Int');
   expect(label('m', { kind: 'module', name: 'm' })).toBe('import m');

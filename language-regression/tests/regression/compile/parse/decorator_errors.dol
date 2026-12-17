@@ -47,3 +47,40 @@ class Overloads
   #[class]
   pub def (call) cls x
     x
+
+# Each decorator of a list is written out
+#[]
+# error: expected a decorator
+#   --> decorator_errors.dol:LL:LL
+#    |
+# LL | #[]
+#    | ^^^
+def empty()
+  nil
+
+#[...decorators]
+# error: a decorator can't be a spread or a `for` or `if` element
+#   --> decorator_errors.dol:LL:LL
+#    |
+# LL | #[...decorators]
+#    |   ^^^
+def spread()
+  nil
+
+#[for d = decorators => d]
+# error: a decorator can't be a spread or a `for` or `if` element
+#   --> decorator_errors.dol:LL:LL
+#    |
+# LL | #[for d = decorators => d]
+#    |   ^^^
+def comprehended()
+  nil
+
+#[if true => tag]
+# error: a decorator can't be a spread or a `for` or `if` element
+#   --> decorator_errors.dol:LL:LL
+#    |
+# LL | #[if true => tag]
+#    |   ^^
+def conditional()
+  nil

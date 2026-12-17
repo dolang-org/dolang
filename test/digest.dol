@@ -143,8 +143,7 @@ def digest_functions_reject_non_string_non_binary()
     digest.md5 (123 !@ std.Unknown)
   assert_eq (str md5_err) "type error: expected `Str`, `Bin`, or a byte I/O provider"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def hashes_open_files()
   let data = b"file contents"
   fs.Path("data.txt").write $data

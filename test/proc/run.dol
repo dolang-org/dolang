@@ -78,8 +78,7 @@ def windows_process_arguments()
   assert_eq (shlex.quote "two words") "'two words'"
   assert_eq [...(shlex.split "'two words'")] ["two words"]
 
-#[test]
-#[vfs]
+#[test, vfs]
 def termination_policy_options()
   with_policy signal: :INT: grace: 0.01 force: false do
     assert true
@@ -110,8 +109,7 @@ def termination_policy_options()
     assert_throws $ValueError do
       run sh -c "exit 0" policy: {signal: :PWR:}
 
-#[test]
-#[vfs]
+#[test, vfs]
 def background_strand_process_groups()
   if is_windows
     ignore "Unix process-group assertion"
@@ -141,22 +139,19 @@ def background_strand_process_groups()
         break
       sleep 0.1
 
-#[test]
-#[vfs]
+#[test, vfs]
 def echo_sub()
   let res = sub do echo hello world
   assert_eq $res "hello world"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def cat_file()
   let path = Path "fixture.txt"
   path.write "[package]\nname = fixture\n"
   let content = sub do cat $path
   assert (content.starts_with "[package]")
 
-#[test]
-#[vfs]
+#[test, vfs]
 def grep_file()
   let path = Path "fixture.toml"
   path.write |
@@ -173,8 +168,7 @@ def grep_file()
     - "[dependencies.dolang]"
     - "[dependencies.dolang-vfs]"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def pipeline_grep()
   let path = Path "fixture.toml"
   path.write |
@@ -196,8 +190,7 @@ def pipeline_grep()
     - "[dependencies.dolang]"
     - "[dependencies.dolang-vfs]"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def path_selector()
   let name = if is_windows
     "cmd.exe"
@@ -216,8 +209,7 @@ def path_selector()
       constructed ok
       run $path ok
 
-#[test]
-#[vfs]
+#[test, vfs]
 def program_proxies()
   let echo = run["echo"]
   let clang = run["clang++"]
@@ -242,8 +234,7 @@ def run_unpack_and_spread_rejected()
   assert_throws $RuntimeError do [...(run !@ std.Unknown)]
 
 
-#[test]
-#[vfs]
+#[test, vfs]
 def pipe_deferred_recv_transition()
   let res = sub do pipeline
     do echo "foo"
@@ -252,8 +243,7 @@ def pipe_deferred_recv_transition()
       cat()
   assert_eq $res foo
 
-#[test]
-#[vfs]
+#[test, vfs]
 def pipe_receive_side_value_flush()
   let res = sub do pipeline
     do strand.put "foo"
@@ -265,8 +255,7 @@ def pipe_receive_side_value_flush()
 # A value buffered on the send side is flushed into the pipe as its own bytes
 # when the channel degrades, so it lands exactly as it was put -- no separator
 # appears that the script did not write.
-#[test]
-#[vfs]
+#[test, vfs]
 def pipe_send_side_value_flush()
   let res = sub do pipeline
     do
@@ -277,8 +266,7 @@ def pipe_send_side_value_flush()
       cat()
   assert_eq $res "foo\nfoo"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def formatted_values_stream_to_capture_and_pipe()
   let res = sub do strand.put (Rendered())
   assert_eq $res rendered
@@ -290,16 +278,14 @@ def formatted_values_stream_to_capture_and_pipe()
 
 # Framing is chosen per redirect and never changes content, so what a stage
 # writes is what the next stage reads back -- whichever way either one frames.
-#[test]
-#[vfs]
+#[test, vfs]
 def stdout_takes_any_sinkable_value()
   # `stdout:` only needs `(sink)`, not `Sinkable`
   let lines = Lines()
   cat stdin: (["foo", "bar"].crimp()) stdout: $lines
   assert_eq $lines.items ["foo\n", "bar\n"]
 
-#[test]
-#[vfs]
+#[test, vfs]
 def redirect_framing_is_lossless_in_both_modes()
   # Values are written verbatim, so unterminated ones run together and the
   # single line that results is what comes back.
@@ -352,8 +338,7 @@ def redirect_framing_is_lossless_in_both_modes()
 
 # Framing across a process boundary is decided independently on each side and
 # neither side's choice is visible in the bytes.
-#[test]
-#[vfs]
+#[test, vfs]
 def stdio_adapters_frame_without_transforming()
   let script = Path "stdio-child.dol"
   script.write r|
@@ -459,8 +444,7 @@ def stream_child()
       shell.stdin.read 1
   script
 
-#[test]
-#[vfs]
+#[test, vfs]
 def stream_stdin_is_forwarded()
   let res = sub chomp: false do cat stdin: (io.Concat ["one", "two"] end: "\n")
   assert_eq $res "one\ntwo\n"
@@ -471,8 +455,7 @@ def stream_stdin_is_forwarded()
   cat stdin: (io.Buffered (Memory b"\xff\x00raw\n")) stdout: $out
   assert_eq $out.bytes() b"\xff\x00raw\n"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def stream_output_is_forwarded()
   let script = stream_child()
   # The bytes arrive as is, whatever the `mode:`.
@@ -492,8 +475,7 @@ def stream_output_is_forwarded()
   run $exe $script stdout stdout: $buf
   assert_eq $buf.freeze() b"\xffraw\r\n"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def stderr_merges_only_into_the_same_destination()
   let script = Path "both-child.dol"
   script.write r|
@@ -512,21 +494,18 @@ def stderr_merges_only_into_the_same_destination()
   run $exe $script stdout: $both stderr: $both
   assert_eq $both.freeze() b"out\nerr\n"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def failing_stream_fails_successful_child()
   let err = assert_throws $ValueError do cat stdin: $Memory(fail: "source broke")
   assert_eq (str err) "value error: source broke"
   err = assert_throws $ValueError do echo hi stdout: $Memory(fail: "sink broke")
   assert_eq (str err) "value error: sink broke"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def child_may_leave_forwarded_stdin_unread()
   run $exe $stream_child() one stdin: $Endless()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def missing_program_yields_sys_error()
   let err = assert_throws $sys.NotFoundError do
     run __dolang_missing_program__
@@ -542,8 +521,7 @@ def missing_program_yields_sys_error()
     assert_eq $errno.os $sys.os_info().os
     assert_eq (str errno) ENOENT
 
-#[test]
-#[vfs]
+#[test, vfs]
 def non_zero_exit_yields_proc_error()
   let err = if is_windows
     assert_throws $proc.Error do
@@ -562,8 +540,7 @@ def non_zero_exit_yields_proc_error()
     "sh exited with status: 42"
   assert_eq (str err) $expected
 
-#[test]
-#[vfs]
+#[test, vfs]
 def signaled_process_yields_proc_error()
   if is_windows
     ignore "requires Unix"
@@ -573,8 +550,7 @@ def signaled_process_yields_proc_error()
   assert_eq $err.signal 15
   assert_eq (str err) "sh terminated by signal: 15"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def proc_error_is_caught_by_runtime_error()
   if is_windows
     assert_throws $RuntimeError do
@@ -720,8 +696,7 @@ def cross_domain_redirects_host_process_stdout_into_remote_file()
       output.close()
     assert_eq (path.read_str().trim_end "\r\n") "remote-stdout"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def sub_strips_exactly_one_line_ending()
   let script = Path "chomp-child.dol"
   script.write r|
@@ -736,8 +711,7 @@ def sub_strips_exactly_one_line_ending()
   ]
     assert_eq (sub do run exe script (json.encode input)) $expected
 
-#[test]
-#[vfs]
+#[test, vfs]
 def native_line_ending()
   let expected = (sys.os_info().family == :WINDOWS: && "\r\n" || "\n")
   assert_eq (shell.line_ending()) $expected

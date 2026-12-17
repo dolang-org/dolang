@@ -1680,8 +1680,7 @@ class Source: io.Io
   pub def read_some _self _size
     b""
 
-#[test]
-#[vfs]
+#[test, vfs]
 def emit_to_file()
   let expected = sum_unit().emit()
   let unit = sum_unit()
@@ -1755,8 +1754,7 @@ class Chunks: io.Io
     self.#pos = end
     chunk
 
-#[test]
-#[vfs]
+#[test, vfs]
 def compile_reads_source_from_io()
   assert_eq 2 $ load.run $compile.compile("sum.dol", Chunks(b"(1 + 1)")).emit()
   # A stream is read from where it is
@@ -1770,8 +1768,7 @@ def compile_reads_source_from_io()
   let diag = bad.diagnostics[0]
   assert ("$(diag.render())".contains "let =")
 
-#[test]
-#[vfs]
+#[test, vfs]
 def compile_rejects_bad_source_io()
   assert_throws $std.ValueError do compile.compile "sink.dol" $Collect()
   assert_throws $std.ValueError do compile.compile "latin.dol" $Chunks(b"\xff\n")
@@ -1781,8 +1778,7 @@ def compile_rejects_bad_source_io()
   file.close()
   assert_throws $std.StateError do compile.compile closed.dol $file
 
-#[test]
-#[vfs]
+#[test, vfs]
 def typelib_reads_from_io()
   let source = "import a:\n  - Present\nlet present @ Present = Present()\n"
   let lib _ = checked_units $source

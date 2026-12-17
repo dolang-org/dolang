@@ -21,15 +21,15 @@ def pair[F] f @ F -> Tuple[F, F]
   (f, f)
 
 #[hide]
+# warning: a def's decorators give a type naming private class `Secret`
+#   --> m.dol:LL:LL
+#    |
+# LL | #[hide]
+#    | ^^^^^^^
+#    |
+#    = note: an importer sees it as `Unknown`
+#    = help: declare `Secret` with `pub`
 pub def hidden x @ Int -> Int
-  # warning: a def's decorators give a type naming private class `Secret`
-  #   --> m.dol:LL:LL
-  #    |
-  # LL | #[hide]
-  #    | ^^
-  #    |
-  #    = note: an importer sees it as `Unknown`
-  #    = help: declare `Secret` with `pub`
   x
 
 #[pair]
@@ -37,27 +37,27 @@ pub class Paired
   pub field n @ Int = 1
 
 #[pair]
+# warning: a def's decorators give a type no typelib can write: a generic function as a type argument
+#   --> m.dol:LL:LL
+#    |
+# LL | #[pair]
+#    | ^^^^^^^
+#    |
+#    = note: an importer sees it as `Unknown`
 pub def doubled x @ Int -> Int
-  # warning: a def's decorators give a type no typelib can write: a generic function as a type argument
-  #   --> m.dol:LL:LL
-  #    |
-  # LL | #[pair]
-  #    | ^^
-  #    |
-  #    = note: an importer sees it as `Unknown`
   x
 
 pub class Box
   #[hide_method]
+  # warning: a method's decorators give a type naming private class `Secret`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   #[hide_method]
+  #    |   ^^^^^^^^^^^^^^
+  #    |
+  #    = note: an importer sees it as `Unknown`
+  #    = help: declare `Secret` with `pub`
   pub def leaked _self -> Int
-    # warning: a method's decorators give a type naming private class `Secret`
-    #   --> m.dol:LL:LL
-    #    |
-    # LL |   #[hide_method]
-    #    |   ^^
-    #    |
-    #    = note: an importer sees it as `Unknown`
-    #    = help: declare `Secret` with `pub`
     1
 
   #[hide_method]

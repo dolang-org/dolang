@@ -3262,6 +3262,9 @@ mod tests {
             "  #[abstract]\n",
             "  pub def (iter) self\n",
             "    ...\n",
+            "#[final,\n",
+            "  unsealed \"m\"]\n",
+            "pub class Sealed\n",
         );
         harness.open(uri.clone(), source, 1).await;
 
@@ -3360,6 +3363,13 @@ mod tests {
         assert_eq!(
             unsealed_hover.contents,
             markdown("```dolang\n#[unsealed \"a\" \"b\"]\npub class Plugin\n```")
+        );
+
+        // Decorators sharing brackets, or not, render as one list
+        let list_hover = hover_at(&mut harness, uri.clone(), 49, 11).await.unwrap();
+        assert_eq!(
+            list_hover.contents,
+            markdown("```dolang\n#[final, unsealed \"m\"]\npub class Sealed\n```")
         );
 
         assert!(hover_at(&mut harness, uri, 0, 3).await.is_none());

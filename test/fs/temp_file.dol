@@ -29,8 +29,7 @@ import
     - os_info
     - UnsupportedError
 
-#[test]
-#[vfs]
+#[test, vfs]
 def with_temp_file_removes_the_file()
   create_dir scratch
   let path = with_temp_file parent: scratch do |tmp|
@@ -44,8 +43,7 @@ def with_temp_file_removes_the_file()
   assert $!path.exists()
   assert_eq $entries("scratch").len 0
 
-#[test]
-#[vfs]
+#[test, vfs]
 def with_temp_file_removes_the_file_on_error()
   create_dir scratch
   let err = assert_throws $RuntimeError do
@@ -55,8 +53,7 @@ def with_temp_file_removes_the_file_on_error()
   assert_eq (str err) "intentional error"
   assert_eq $entries("scratch").len 0
 
-#[test]
-#[vfs]
+#[test, vfs]
 def with_temp_file_names()
   create_dir scratch
   let names = {}
@@ -73,15 +70,13 @@ def with_temp_file_names()
   assert_throws $ValueError do create_temp_file suffix: "a\\b"
   assert_throws $TypeError do create_temp_file prefix: (1 !@ Str)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def with_temp_file_unbuffered()
   with_temp_file parent: . buffer: false do |tmp|
     assert (type tmp.file RawFile)
     tmp.file.write b"\x00\x01"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def persist_moves_the_file()
   with_temp_file parent: . do |tmp|
     tmp.file.write "persisted"
@@ -90,8 +85,7 @@ def persist_moves_the_file()
     assert_throws $StateError do tmp.persist other.txt
   assert_eq (read_str "dest.txt") "persisted"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def persist_replaces_by_default()
   write dest.txt old
   with_temp_file parent: . do |tmp|
@@ -104,8 +98,7 @@ def persist_replaces_by_default()
     assert_throws $refused do tmp.persist dest.txt replace: false
   assert_eq (read_str "dest.txt") "new"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def persist_after_close()
   for sync = [false, true]
     with_temp_file parent: . do |tmp|
@@ -114,8 +107,7 @@ def persist_after_close()
       tmp.persist closed.txt :sync
     assert_eq (read_str "closed.txt") "closed"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def keep_leaves_the_file()
   let kept = with_temp_file parent: . do |tmp|
     tmp.file.write "kept"
@@ -124,16 +116,14 @@ def keep_leaves_the_file()
     kept
   assert_eq (read_str kept) "kept"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def block_may_move_the_file()
   with_temp_file parent: . do |tmp|
     tmp.file.close()
     rename $tmp.path moved.txt
   assert $(Path "moved.txt").exists()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def temp_file_mode()
   if (os_info().family != :UNIX:)
     assert_throws $UnsupportedError do with_temp_file mode: 0o644 do |_| nil
@@ -145,8 +135,7 @@ def temp_file_mode()
     let unix_fs.Metadata(meta) = metadata $tmp.path
     assert_eq (meta.mode.int & 0o777) 0o640
 
-#[test]
-#[vfs]
+#[test, vfs]
 def create_temp_file_leaves_a_closed_file()
   create_dir scratch
   let path = create_temp_file parent: scratch suffix: .txt

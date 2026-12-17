@@ -618,8 +618,7 @@ pub def verbatim value @ Value -> Str
 # class is not a
 # [`RuntimeError`](std.RuntimeError), so `catch RuntimeError` doesn't handle
 # it; subclass `RuntimeError` or one of its subtypes for ordinary errors.
-#[abstract]
-#[unsealed]
+#[abstract, unsealed]
 pub class Error
 
 
@@ -678,8 +677,7 @@ pub class RuntimeError: Error
 # `bind args`, and `let a b = parts` all raise the same errors. A conditional
 # pattern, such as a `match` arm, fails to match on any `ShapeError` rather than
 # raising it. Subclass one of its concrete subtypes, not `ShapeError` itself.
-#[abstract]
-#[exhaustive]
+#[abstract, exhaustive]
 pub class ShapeError: RuntimeError
 
 
@@ -979,9 +977,7 @@ pub @class MutSeq[T]: Seq[T] AssignSeq[T]
 #
 # assert_eq [...Bag().map(do |x| x * 2)] [2, 4, 6]
 # ```
-#[abstract]
-#[mixable]
-#[unsealed]
+#[abstract, mixable, unsealed]
 pub class Iterable[T]: @BaseIterable[T]
   # Returns an iterator over the value.
   pub def iter self -> Iter[T]
@@ -1287,9 +1283,7 @@ pub class Iterable[T]: @BaseIterable[T]
 # doubled.put 3
 # assert_eq $items [6]
 # ```
-#[abstract]
-#[mixable]
-#[unsealed]
+#[abstract, mixable, unsealed]
 pub class Sinkable[T]: @BaseSinkable[T]
   # Returns a sink over the value.
   pub def sink self -> Sink[T]
@@ -1422,9 +1416,7 @@ pub class Sinkable[T]: @BaseSinkable[T]
 # scaled.put 2
 # assert_eq $c.items [1, 20]
 # ```
-#[abstract]
-#[mixable]
-#[unsealed]
+#[abstract, mixable, unsealed]
 pub class Sink[T]: Sinkable[T] @BaseSink[T]
   @def prechomp[U @ (Str | Bin)] self @ Sink[U] -> Sink[U]
 
@@ -2598,8 +2590,7 @@ pub class CanceledError: Error
 pub let class @ Value = ...
 
 # Raised on compilation errors.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class CompileError: RuntimeError
   # Builds an error reporting a compilation failure.
   pub def (init)
@@ -2615,9 +2606,7 @@ pub class CompileError: RuntimeError
 # resource.
 #
 # `catch ConcurrencyError` handles both.
-#[abstract]
-#[mixable]
-#[unsealed]
+#[abstract, mixable, unsealed]
 pub class ConcurrencyError: RuntimeError
   # Builds an error reporting a conflicting concurrent operation, for a
   # subclass to chain to.
@@ -2637,8 +2626,7 @@ pub class ConcurrencyError: RuntimeError
 # Raised when an operation is refused because an existing use still holds the
 # resource, such as a second file opened in an archive. The existing use is
 # unaffected. Overlapping uses within one strand count.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class ConflictError: ConcurrencyError
   # Builds an error reporting a conflicting operation.
   pub def (init)
@@ -2650,8 +2638,7 @@ pub class ConflictError: ConcurrencyError
 
 
 # Raised when a cyclic module dependency is detected.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class CyclicImportError: RuntimeError
   # Builds an error naming the module at which an import cycle was detected.
   pub def (init)
@@ -2669,8 +2656,7 @@ pub class CyclicImportError: RuntimeError
 # [`ValueError`](std.ValueError), which covers values the caller passes to
 # control an operation. A class may also mix in a shape error where both
 # apply, such as a key missing from a decoded document.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class DataError: RuntimeError
   # Builds an error reporting invalid data.
   pub def (init)
@@ -2686,8 +2672,7 @@ pub class DataError: RuntimeError
 #
 # Only waits the runtime can recognize raise it: two strands taking two locks
 # in opposite orders still wait forever.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class DeadlockError: ConcurrencyError
   # Builds an error reporting a deadlock.
   pub def (init)
@@ -3189,8 +3174,7 @@ pub class Record[...Ts @ {*Value, *(Sym): Value}]: BaseRecord[...Ts] @MutMixed[T
 
 
 # Raised when accessing a nonexistent field on an object.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class FieldError: RuntimeError
   # Builds an error naming a field that does not exist.
   pub def (init)
@@ -3373,8 +3357,7 @@ pub @let FmtKind = $
 # `Func` is disjoint, so a class that inherits another disjoint class can't
 # also be a `Func`. Its instances are still called through `(call)`. To pass one
 # as a function, pass its bound `obj.(call)` or a `do` block that calls it.
-#[abstract]
-#[unsealed]
+#[abstract, unsealed]
 pub class Func
 
 # An unbound interpolation in a [`Fmt`](std.Fmt).
@@ -4049,8 +4032,7 @@ pub @class Getter[T, R]
 
 
 # Raised when attempting to mutate an immutable value.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class ImmutableError: RuntimeError
   # Builds an error reporting an attempt to mutate an immutable object.
   pub def (init) self
@@ -4065,8 +4047,7 @@ pub class Impl[T]
 
 
 # Raised when a module import fails (e.g. module not found).
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class ImportError: RuntimeError
   # Builds an error naming a module that could not be found.
   pub def (init)
@@ -4079,8 +4060,7 @@ pub class ImportError: RuntimeError
 
 # Raised when accessing an array or other indexed collection with an out-of-bounds
 # index.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class IndexError: RuntimeError
   # Builds an error reporting an out-of-range or otherwise invalid index.
   pub def (init) self
@@ -4278,9 +4258,7 @@ pub class IterStop: Error
 #
 # assert_eq [...Countdown(3).map(do |x| x * 10)] [30, 20, 10]
 # ```
-#[abstract]
-#[mixable]
-#[unsealed]
+#[abstract, mixable, unsealed]
 pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   # Consumes the iterator and tests whether every value is truthy, or satisfies
   # `pred`, as [`Iterable.all`](std.Iterable.all) does.
@@ -4570,14 +4548,12 @@ pub @class UnpackIter[T]: Iter[T] Unpack[T, Rest: UnpackIter[T]]
 
 
 # Supertype of errors for a missing positional or key item.
-#[abstract]
-#[exhaustive]
+#[abstract, exhaustive]
 pub class MissingItemError: ShapeError
 
 
 # Raised when a required key item is not provided.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class MissingKeyError: MissingItemError
   # Builds an error naming a missing key item.
   pub def (init)
@@ -4589,8 +4565,7 @@ pub class MissingKeyError: MissingItemError
 
 
 # Raised when a required positional item is not provided.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class MissingPosError: MissingItemError
   # Builds an error naming a missing positional item.
   pub def (init)
@@ -4641,8 +4616,7 @@ pub class Null: Iter[Never] @UnpackIter[Never] Io
 
 
 # Raised on integer overflow.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class OverflowError: RuntimeError
   # Builds an error reporting numeric overflow.
   pub def (init) self
@@ -5090,8 +5064,7 @@ pub @class Setter[T, V]
 # An `(unpack)` method can raise it to decline, so that a conditional pattern
 # fails to match. `Str` and `Bin` raise it too: unpack a view such as
 # `s.scalars()` instead.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class ShapelessError: ShapeError
   # Builds an error describing a value that cannot be unpacked.
   pub def (init)
@@ -5117,8 +5090,7 @@ pub class SinkStop: Error
 
 # Raised when an operation is invalid for the current object or runtime state,
 # such as using a closed handle or stale reference.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class StateError: RuntimeError
   # Builds an error reporting an operation attempted in the wrong state.
   pub def (init)
@@ -6174,8 +6146,7 @@ pub class Sym
 
 # Raised when a strand times out. As with cancellation, a strand raises it the
 # next time it suspends.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class TimedOutError: RuntimeError
   # Builds an error reporting that a strand timed out.
   pub def (init) self
@@ -6305,8 +6276,7 @@ do
 
 
 # Raised when an operation receives a value of the wrong type.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class TypeError: RuntimeError
   # Builds an error reporting a value of the wrong type.
   pub def (init)
@@ -6331,14 +6301,12 @@ pub class Type[T]: Func
     ...
 
 # Supertype of errors for an unexpected positional or key item.
-#[abstract]
-#[exhaustive]
+#[abstract, exhaustive]
 pub class UnexpectedItemError: ShapeError
 
 
 # Raised when a key item is unexpected or repeats a named parameter.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class UnexpectedKeyError: UnexpectedItemError
   # Builds an error naming an unexpected key item.
   pub def (init)
@@ -6350,8 +6318,7 @@ pub class UnexpectedKeyError: UnexpectedItemError
 
 
 # Raised when an unexpected positional item is passed.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class UnexpectedPosError: UnexpectedItemError
   # Builds an error naming an unexpected positional item.
   pub def (init)
@@ -6363,8 +6330,7 @@ pub class UnexpectedPosError: UnexpectedItemError
 
 
 # Raised when an unsupported operation is attempted.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class UnsupportedError: RuntimeError
   # Builds an error reporting that an operation is not supported.
   pub def (init)
@@ -6383,8 +6349,7 @@ pub class UnsupportedError: RuntimeError
 # decode raise [`DataError`](std.DataError), which is deliberately a sibling of
 # `ValueError` rather than a subtype: `int "abc"` raises `DataError`, and
 # `indent: -1` raises `ValueError`.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class ValueError: RuntimeError
   # Builds an error reporting a value of the right type but unusable contents.
   pub def (init)
@@ -6398,8 +6363,7 @@ pub class ValueError: RuntimeError
 # The supertype of all values.
 #
 # Every value has its members, and a class declares one only to replace it.
-#[abstract]
-#[unsealed]
+#[abstract, unsealed]
 pub class Value
   # Returns the hash code, which is equal for equal values.
   pub def (hash) self -> Int
@@ -6440,8 +6404,7 @@ pub class Value
     ...
 
 # Raised on integer division or modulo by zero.
-#[mixable]
-#[unsealed]
+#[mixable, unsealed]
 pub class ZeroDivError: RuntimeError
   # Builds an error reporting division by an integer zero.
   pub def (init) self

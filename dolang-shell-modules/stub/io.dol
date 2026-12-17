@@ -86,8 +86,7 @@
 # compress.decompress (Memory gzipped) do |stream|
 #   echo (stream.read_all_str())
 # ```
-#[abstract]
-#[unsealed]
+#[abstract, unsealed]
 pub class Io: Sink[Value]
   # Whether the stream reads. A closed stream does not.
   #[getter]

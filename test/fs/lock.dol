@@ -15,8 +15,7 @@ import strand sys
   time:
     - sleep
 
-#[test]
-#[vfs]
+#[test, vfs]
 def scoped_file_locks()
   if (sys.os_info().os == :FREEBSD:)
     ignore "requires byte-range locks"
@@ -39,8 +38,7 @@ def scoped_file_locks()
         first.try_lock (0..10) do |other|
           assert $other
 
-#[test]
-#[vfs]
+#[test, vfs]
 def shared_file_locks()
   let path = "shared_file_lock.bin"
   open $path w+ do |first|
@@ -52,8 +50,7 @@ def shared_file_locks()
             third.try_lock (..) do |exclusive|
               assert_eq $exclusive nil
 
-#[test]
-#[vfs]
+#[test, vfs]
 def finite_empty_range_behavior()
   let path = "empty_file_lock.bin"
   open $path w+ do |first|
@@ -76,8 +73,7 @@ def finite_empty_range_behavior()
         first.lock (4..4) do |_|
           nil
 
-#[test]
-#[vfs]
+#[test, vfs]
 def cancellation_awaits_unlock()
   let path = "canceled_file_lock.bin"
   open $path w+ do |first|
@@ -93,8 +89,7 @@ def cancellation_awaits_unlock()
       second.try_lock (..) do |guard|
         assert $guard
 
-#[test]
-#[vfs]
+#[test, vfs]
 def closing_file_releases_scoped_locks()
   let path = "closed_file_lock.bin"
   open $path w+ do |first|
@@ -105,8 +100,7 @@ def closing_file_releases_scoped_locks()
           assert $other
         guard.release()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def unscoped_lock_excludes_until_released()
   let path = "unscoped_file_lock.bin"
   open $path w+ do |first|
@@ -119,8 +113,7 @@ def unscoped_lock_excludes_until_released()
       second.try_lock (..) do |other|
         assert $other
 
-#[test]
-#[vfs]
+#[test, vfs]
 def unscoped_try_lock_returns_lock_or_nil()
   let path = "unscoped_try_file_lock.bin"
   open $path w+ do |first|
@@ -139,8 +132,7 @@ def unscoped_try_lock_returns_lock_or_nil()
         else throw RuntimeError "exclusive lock was not acquired"
         acquired.release()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def closing_file_releases_unscoped_locks()
   let path = "closed_unscoped_file_lock.bin"
   let first = open $path w+

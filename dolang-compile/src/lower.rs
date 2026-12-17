@@ -2222,7 +2222,7 @@ impl<'a, 'c> Scope<'a, 'c> {
         for decorator in decorators.iter().rev() {
             self.block
                 .insts
-                .push(Inst(InstInfo::Call(sig), decorator.open_span));
+                .push(Inst(InstInfo::Call(sig), decorator.site()));
         }
     }
 

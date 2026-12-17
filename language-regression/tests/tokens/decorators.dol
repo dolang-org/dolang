@@ -1,0 +1,14 @@
+# Each decorator of a list owns the punctuation around it, so every `#[`, `,`
+# and `]` is a delimiter token.
+
+def tag x => x
+
+#~: delim
+#[tag, tag,
+#    ^: delim
+#         ^: delim
+  tag]
+# ^~~: variable
+#    ^: delim
+def f()
+  nil

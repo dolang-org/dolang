@@ -79,12 +79,12 @@ pub class Box
 
   #[strs]
   #[getter]
+  # error: expected `m.Box -> std.Int`, found `std.Getter[m.Box, std.Int]`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   #[getter]
+  #    |   ^^^^^^^^^
   pub def inner _self -> Int
-    # error: expected `m.Box -> std.Int`, found `std.Getter[m.Box, std.Int]`
-    #   --> m.dol:LL:LL
-    #    |
-    # LL |   #[getter]
-    #    |   ^^
     1
 
   #[getter]

@@ -638,7 +638,7 @@ class Document
             result.push $mark[0]
           else if (mark[0] == "unsealed")
             let text = self.#text $child.span
-            result.push $ " ".join $text[2..-1].split("\n").map(do |line| line.trim())
+            result.push $ " ".join $text.split("\n").map(do |line| line.trim())
     result
 
   def add_member self node member

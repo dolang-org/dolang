@@ -88,8 +88,7 @@ def stop_marked_process worker
   # something a cleanup step should raise.
   worker.wait()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def enumerate_yields_process_records()
   let count = 0
   for info = proc.enumerate()
@@ -103,8 +102,7 @@ def enumerate_yields_process_records()
       break
   assert (count > 0) "process table was empty"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def open_a_process_by_pid_and_terminate_it()
   let worker pid nonce = start_marked_process()
   try
@@ -167,8 +165,7 @@ def open_a_process_by_pid_and_terminate_it()
   finally
     stop_marked_process $worker
 
-#[test]
-#[vfs]
+#[test, vfs]
 def describe_a_process_by_pid_without_opening_it()
   let worker pid nonce = start_marked_process()
   try
@@ -202,8 +199,7 @@ def describe_a_process_by_pid_without_opening_it()
   finally
     stop_marked_process $worker
 
-#[test]
-#[vfs]
+#[test, vfs]
 def describe_the_target_process_without_a_pid()
   let target = proc.info()
   assert_type $proc.Info $target
@@ -235,15 +231,13 @@ def describe_the_target_process_without_a_pid()
   assert_eq $again.pid $target.pid
   assert_eq $again.name $target.name
 
-#[test]
-#[vfs]
+#[test, vfs]
 def info_rejects_absent_and_malformed_targets()
   assert_throws $sys.NotFoundError do proc.info $absent_pid
   assert_throws $TypeError do proc.info ("not a pid" !@ std.Unknown)
   assert_throws $ValueError do proc.info -1
 
-#[test]
-#[vfs]
+#[test, vfs]
 def open_with_a_block_scopes_the_handle()
   let worker pid _nonce = start_marked_process()
   try
@@ -269,8 +263,7 @@ def open_with_a_block_scopes_the_handle()
   finally
     stop_marked_process $worker
 
-#[test]
-#[vfs]
+#[test, vfs]
 def kill_a_process()
   let worker pid _nonce = start_marked_process()
   try
@@ -285,8 +278,7 @@ def kill_a_process()
   finally
     stop_marked_process $worker
 
-#[test]
-#[vfs]
+#[test, vfs]
 def open_an_enumerated_record()
   let worker pid _nonce = start_marked_process()
   try
@@ -304,8 +296,7 @@ def open_an_enumerated_record()
   finally
     stop_marked_process $worker
 
-#[test]
-#[vfs]
+#[test, vfs]
 def open_rejects_absent_and_malformed_targets()
   assert_throws $sys.NotFoundError do proc.open $absent_pid
   assert_throws $TypeError do proc.open ("not a pid" !@ std.Unknown)

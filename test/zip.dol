@@ -18,8 +18,7 @@ import fs
     - TypeError
     - ValueError
 
-#[test]
-#[vfs]
+#[test, vfs]
 def write_read()
   zip.open "test.zip" "w" do |archive|
     assert_type $zip.Archive $archive
@@ -66,8 +65,7 @@ def write_read()
       let target = file.read 1024
       assert_eq (str target) "hello.txt"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def nested_file_is_rejected()
   zip.open "nested.zip" "w" do |archive|
     archive.open "first.txt" do |_|
@@ -91,16 +89,14 @@ def nested_file_is_rejected()
       assert_throws $ConflictError do
         archive.open (str entries[1].name) do |_| nil
 
-#[test]
-#[vfs]
+#[test, vfs]
 def corrupt_archives_raise_data_errors()
   fs.Path("garbage.zip").write ("x".repeat(1024))
   assert_throws $DataError do
     zip.open garbage.zip do |archive|
       archive.entries
 
-#[test]
-#[vfs]
+#[test, vfs]
 def stored_compression()
   zip.open "stored.zip" "w" do |archive|
     archive.open "stored.txt" compression: :STORED: do |file|
@@ -120,8 +116,7 @@ def stored_compression()
       entry.open do |file|
         assert_eq (str (file.read 1024)) "Hello, World!"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def read_transfers_the_whole_count()
   let data = ("abcdefghij".repeat 200000)
   zip.open "large.zip" "w" do |archive|
@@ -134,8 +129,7 @@ def read_transfers_the_whole_count()
       assert_eq $whole.len $data.len
       assert_eq (str whole) $data
 
-#[test]
-#[vfs]
+#[test, vfs]
 def read_to_end()
   let data = ("abcdefghij".repeat 200000)
   zip.open "all.zip" "w" do |archive|
@@ -157,8 +151,7 @@ def read_to_end()
       assert_eq $file.read() b""
       assert_eq $file.read() b""
 
-#[test]
-#[vfs]
+#[test, vfs]
 def invalid_compression_is_rejected()
   zip.open "invalid.zip" "w" do |archive|
     assert_throws $ValueError do
@@ -169,8 +162,7 @@ def invalid_compression_is_rejected()
 # writer patches the header in place on close and cannot grow it. Passing a
 # reserving hint for a tiny entry exercises that path — reserve, then patch
 # back a size that fits — without writing 4 GiB.
-#[test]
-#[vfs]
+#[test, vfs]
 def zip64_size_hint()
   let hint = (5 * 1024 * 1024 * 1024)
   zip.open "zip64.zip" "w" do |archive|
@@ -184,8 +176,7 @@ def zip64_size_hint()
     entries[0].open do |file|
       assert_eq (str (file.read 1024)) "Hello, World!"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def default_modes()
   zip.open "defaults.zip" "w" do |archive|
     archive.open "file.txt" do |file| file.write "data"
@@ -196,8 +187,7 @@ def default_modes()
     let modes = [for entry = archive.entries => entry.mode]
     assert_eq $modes [0o100644, 0o040755, 0o120777]
 
-#[test]
-#[vfs]
+#[test, vfs]
 def mode_and_lookup_errors()
   zip.open "modes.zip" "w" do |archive|
     assert_throws $StateError do archive.entries
@@ -210,8 +200,7 @@ def mode_and_lookup_errors()
     assert_throws $StateError do archive.create_dir "dir"
     assert_throws $StateError do archive.symlink "hello.txt" "link"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def crc_mismatch_raises_data_error()
   zip.open "crc.zip" "w" do |archive|
     archive.open "data.txt" compression: :STORED: do |file|
@@ -223,8 +212,7 @@ def crc_mismatch_raises_data_error()
     archive.open "data.txt" do |file|
       assert_throws $DataError do file.read()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def write_options_are_rejected_in_read_mode()
   zip.open "options.zip" "w" do |archive|
     archive.open "hello.txt" do |file|
@@ -236,8 +224,7 @@ def write_options_are_rejected_in_read_mode()
     assert_throws $TypeError do
       archive.open "hello.txt" compression: :STORED: do |_| nil
 
-#[test]
-#[vfs]
+#[test, vfs]
 def open_from_file()
   zip.open "from_file.zip" "w" do |archive|
     archive.open "hello.txt" do |file|
@@ -250,8 +237,7 @@ def open_from_file()
     file.seek start: 0
     assert_eq $file.read(2) b"PK"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def an_open_archive_shares_the_file()
   zip.open "shared.zip" "w" do |archive|
     archive.open "hello.txt" do |entry|
@@ -268,8 +254,7 @@ def an_open_archive_shares_the_file()
       assert_eq (str (entry.read())) "Hello, World!"
     archive.close()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def write_through_file()
   fs.open through_file.zip w do |file|
     zip.open $file "w" do |archive|
@@ -280,8 +265,7 @@ def write_through_file()
     archive.open "hello.txt" do |entry|
       assert_eq (str (entry.read())) "Hello, World!"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def read_only_file_is_rejected_for_write()
   zip.open "read_only.zip" "w" do |archive|
     archive.open "hello.txt" do |file|
@@ -298,8 +282,7 @@ def non_provider_is_rejected()
   assert_throws $TypeError do
     zip.open (1 !@ Str)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def write_takes_pieces()
   zip.open "pieces.zip" "w" do |archive|
     archive.open "a.txt" do |file|
@@ -317,8 +300,7 @@ def write_takes_pieces()
       assert_eq (file.read()) b"line\x00\n"
 
 # Functions that accept an `Io` read and write a file through its methods.
-#[test]
-#[vfs]
+#[test, vfs]
 def native_consumers_use_a_file()
   zip.open "nested.zip" "w" do |archive|
     archive.open "data.gz" compression: :STORED: do |file|

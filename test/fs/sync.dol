@@ -19,8 +19,7 @@ import
 # what these check is the plumbing: that each spelling reaches the backend, and
 # that the data is intact afterwards. A durability test would need a crash.
 
-#[test]
-#[vfs]
+#[test, vfs]
 def file_sync_flushes_an_open_handle()
   let path = "test_sync_file.txt"
   open $path w do |file|
@@ -29,8 +28,7 @@ def file_sync_flushes_an_open_handle()
     file.sync data: true
   assert_eq (read_str path) "alpha\n"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def path_sync_and_fs_sync_flush_by_name()
   let path = "test_sync_path.bin"
   write $path b"abc"
@@ -42,8 +40,7 @@ def path_sync_and_fs_sync_flush_by_name()
 
   assert_eq (read path) b"abc"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def sync_rejects_a_missing_file()
   # Opened rather than created: syncing a file into existence would be a
   # strange thing to have asked for, so a missing path is an error.

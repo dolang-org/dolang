@@ -11,8 +11,7 @@ import
     - write
     - Path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def file_set_size_preserves_buffered_cursor()
   let path = "test_set_size_file.txt"
   write $path "alpha\nbeta\n"
@@ -23,8 +22,7 @@ def file_set_size_preserves_buffered_cursor()
     assert_eq (file.tell()) 6
     assert_eq (file.read_str()) ""
 
-#[test]
-#[vfs]
+#[test, vfs]
 def path_set_size_and_fs_set_size_adjust_file_length()
   let path = "test_set_size_path.bin"
   write $path b"abc"

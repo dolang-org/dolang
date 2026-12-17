@@ -152,9 +152,7 @@ def macos_supp block ...rest
 def macos_fail block ...rest
   unsupported_wrap :MACOS: $block ...rest
 
-#[test]
-#[vfs]
-#[posix_supp]
+#[test, vfs, posix_supp]
 def accesses_posix_acl_metadata()
   let path = Path test_posix_acl.txt
   let dir = Path test_posix_acl_dir
@@ -192,8 +190,7 @@ def accesses_posix_acl_metadata()
   remove $path
   remove $dir all: true
 
-#[test]
-#[vfs]
+#[test, vfs]
 def validates_acl_setter_inputs_before_filesystem_access()
   let path = Path acl_setter_validation.txt
   let spec = declarative_posix_acl 1234
@@ -207,9 +204,7 @@ def validates_acl_setter_inputs_before_filesystem_access()
     assert_throws $ValueError do file.set_acl $built kind: :POSIX:
   remove $path
 
-#[test]
-#[vfs]
-#[nfs4_supp]
+#[test, vfs, nfs4_supp]
 def accesses_nfs4_acl_metadata()
   let path = Path test_nfs4_acl.txt
   open $path w do |file|
@@ -238,9 +233,7 @@ def accesses_nfs4_acl_metadata()
 
   remove $path
 
-#[test]
-#[vfs]
-#[posix_fail]
+#[test, vfs, posix_fail]
 def rejects_posix_acl_metadata_when_unsupported()
   let path = Path test_posix_acl.txt
   let value = extended_posix_acl 12345
@@ -253,9 +246,7 @@ def rejects_posix_acl_metadata_when_unsupported()
     assert_throws $UnsupportedError do file.set_acl $value
   remove $path
 
-#[test]
-#[vfs]
-#[nfs4_fail]
+#[test, vfs, nfs4_fail]
 def rejects_nfs4_acl_metadata_when_unsupported()
   let path = Path test_nfs4_acl.txt
   let value = extended_nfs4_acl 12345
@@ -268,9 +259,7 @@ def rejects_nfs4_acl_metadata_when_unsupported()
     assert_throws $UnsupportedError do file.set_acl $value
   remove $path
 
-#[test]
-#[vfs]
-#[macos_supp]
+#[test, vfs, macos_supp]
 def accesses_macos_acl_metadata()
   let path = Path test_macos_acl.txt
   open $path w do |file|
@@ -296,9 +285,7 @@ def accesses_macos_acl_metadata()
 
   remove $path
 
-#[test]
-#[vfs]
-#[macos_fail]
+#[test, vfs, macos_fail]
 def rejects_macos_acl_metadata_when_unsupported()
   let path = Path test_macos_acl.txt
   let value = extended_macos_acl (Uuid.generate())

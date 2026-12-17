@@ -244,7 +244,7 @@ export function label(module: string, entity: Entity, owner?: Entity): string {
         return signature({ form: 'class', ...common, decorators: entity.decorators ?? [], supers: [] });
       case 'field': {
         // A field's signature has no decorators, so an abstract one's go above it
-        const marks = (entity.decorators ?? []).map(item => `#[${item}]\n`).join('');
+        const marks = entity.decorators?.length ? `#[${entity.decorators.join(', ')}]\n` : '';
         return marks + signature({ form: 'field', pub: false, name: entity.name, type: typed });
       }
       case 'alias': return `@let ${named(entity.name, binders)} = ${typed ?? '...'}`;

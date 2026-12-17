@@ -27,8 +27,7 @@ def payload() -> Bin
     out.extend "line $i\n"
   out.freeze()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def round_trip()
   let data = payload()
   for format ext = FORMATS
@@ -43,8 +42,7 @@ def round_trip()
       assert_eq $stream.read() $data
       assert_eq $stream.read() b""
 
-#[test]
-#[vfs]
+#[test, vfs]
 def sized_reads()
   compress.compress data.gz :GZIP: do |stream| stream.write "hello world"
   compress.decompress data.gz do |stream|
@@ -52,16 +50,14 @@ def sized_reads()
     assert_eq $stream.read(100) b" world"
     assert_eq $stream.read(1) b""
 
-#[test]
-#[vfs]
+#[test, vfs]
 def write_pieces()
   compress.compress data.gz :GZIP: do |stream|
     assert_eq (stream.write "hello" b" " "world") 11
   compress.decompress data.gz do |stream|
     assert_eq $stream.read() b"hello world"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def levels()
   let data = payload()
   for level = [:FASTEST:, :BEST:, :DEFAULT:, 3]
@@ -69,8 +65,7 @@ def levels()
     compress.decompress data.zst do |stream| assert_eq $stream.read() $data
   assert_throws $ValueError do compress.compress data.gz :GZIP: level: (:HIGH: !@ std.Unknown)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def auto_detects_format()
   for format ext = FORMATS
     let name = "data.$ext"
@@ -86,15 +81,13 @@ def auto_detects_format()
   fs.Path("empty").write ""
   assert_throws $DataError do compress.decompress empty
 
-#[test]
-#[vfs]
+#[test, vfs]
 def invalid_format()
   fs.Path("data").write ""
   assert_throws $ValueError do compress.decompress data (:BZIP2: !@ std.Unknown)
   assert_throws $ValueError do compress.compress out (:AUTO: !@ std.Unknown)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def chains_through_streams()
   compress.compress nested.zst :ZSTD: do |outer|
     compress.compress $outer :GZIP: do |inner|
@@ -111,8 +104,7 @@ def chains_through_streams()
   compress.decompress nested.zst do |outer|
     assert_eq $outer.read(2) b"\x1f\x8b"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def files_stay_open()
   fs.open data.xz w do |file|
     compress.compress $file :XZ: do |stream| stream.write "from a file"
@@ -125,8 +117,7 @@ def files_stay_open()
       assert_eq $stream.read() b"from a file"
     file.read()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def a_lent_compressor_stays_open()
   let stream = compress.compress data.gz :GZIP:
   stream.write "handed on"
@@ -140,8 +131,7 @@ def a_lent_compressor_stays_open()
     compress.decompress $stream :ZSTD: do |inner|
       assert_eq $inner.read() b" and wrapped"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def rejects_wrong_direction()
   fs.Path("data.gz").write ""
   fs.open data.gz w do |file|
@@ -152,8 +142,7 @@ def rejects_wrong_direction()
     assert_eq $file.read() b"still-open"
   assert_throws $TypeError do compress.decompress (1 !@ fs.Path)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def closed_streams()
   let stream = compress.compress data.gz :GZIP:
   stream.close()
@@ -166,8 +155,7 @@ def closed_streams()
   reader.close()
   assert_throws $StateError do reader.read()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def truncated_stream_raises()
   let data = payload()
   for format ext = FORMATS
@@ -179,8 +167,7 @@ def truncated_stream_raises()
     assert_throws $sys.UnexpectedEofError do
       compress.decompress $name do |stream| stream.read()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def corrupt_stream_raises()
   let data = payload()
   for format ext = FORMATS
@@ -195,8 +182,7 @@ def corrupt_stream_raises()
     assert_throws $sys.InvalidDataError do
       compress.decompress $name do |stream| stream.read()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def concatenated_members()
   compress.compress first.gz :GZIP: do |stream| stream.write "one "
   compress.compress second.gz :GZIP: do |stream| stream.write two

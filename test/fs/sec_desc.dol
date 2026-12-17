@@ -17,8 +17,7 @@ import sys std
     - SecDesc
     - SecInfo
 
-#[test]
-#[vfs]
+#[test, vfs]
 def query_security_descriptors()
   let path = Path test_sec_desc.txt
   open $path w do |file|

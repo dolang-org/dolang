@@ -42,7 +42,8 @@ pub(crate) fn parameter(param: &Param) -> String {
     text
 }
 
-/// A declaration's signature as Do: decorators on lines of their own, then
+/// A declaration's signature as Do: its decorators in one `#[...]` on a line of
+/// its own, then
 /// its header, and a `...` body for a function with one
 pub(crate) fn render(signature: &Signature) -> String {
     let named = |name: &str, binders: &[String]| match binders {
@@ -50,10 +51,10 @@ pub(crate) fn render(signature: &Signature) -> String {
         _ => format!("{name}[{}]", binders.join(", ")),
     };
     let decorated = |decorators: &[String]| -> String {
-        decorators
-            .iter()
-            .map(|decorator| format!("#[{decorator}]\n"))
-            .collect()
+        match decorators {
+            [] => String::new(),
+            _ => format!("#[{}]\n", decorators.join(", ")),
+        }
     };
     let public = |is_pub| if is_pub { "pub " } else { "" };
     match signature {

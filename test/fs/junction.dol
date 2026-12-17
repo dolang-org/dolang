@@ -25,8 +25,7 @@ def file_type path resolve
   let meta = metadata $path :resolve
   meta.type
 
-#[test]
-#[vfs]
+#[test, vfs]
 def set_read_and_clear_junction()
   if !is_windows()
     ignore "requires Windows"
@@ -49,8 +48,7 @@ def set_read_and_clear_junction()
   link.set_junction nil
   assert_throws $sys.InvalidInputError do link.read_junction()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def set_junction_through_file()
   if !is_windows()
     ignore "requires Windows"
@@ -65,8 +63,7 @@ def set_junction_through_file()
     dir.set_junction nil
   assert_eq (file_type "link" :CROSS:) :DIR:
 
-#[test]
-#[vfs]
+#[test, vfs]
 def create_junction_makes_directory()
   if !is_windows()
     ignore "requires Windows"
@@ -80,8 +77,7 @@ def create_junction_makes_directory()
   assert_throws $sys.AlreadyExistsError do create_junction $target other
   assert_eq (file_type "other" :CROSS:) :DIR:
 
-#[test]
-#[vfs]
+#[test, vfs]
 def junction_needs_an_empty_directory()
   if !is_windows()
     ignore "requires Windows"
@@ -93,8 +89,7 @@ def junction_needs_an_empty_directory()
   assert_throws $sys.Error do link.set_junction target
   assert $file.exists()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def junctions_unsupported_elsewhere()
   if is_windows()
     ignore "requires a platform without junctions"

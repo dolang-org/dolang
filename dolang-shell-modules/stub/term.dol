@@ -115,8 +115,7 @@ pub @let StyleOptions = $
 #
 # A console whose own methods call `echo` does not recurse: while a write is
 # being dispatched, console output falls through to the host.
-#[abstract]
-#[unsealed]
+#[abstract, unsealed]
 pub class Console: Io
   # Initializes the base console. A subclass calls this from its own `(init)`.
   pub def (init) self

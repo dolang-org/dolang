@@ -14,8 +14,7 @@ import sys
     - open
     - Path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def fs_hard_link_creates_linked_file()
   let target = Path "target.txt"
   let link = Path "link.txt"
@@ -34,8 +33,7 @@ def fs_hard_link_creates_linked_file()
     assert (target_metadata.nlink >= 2)
     assert (link_metadata.nlink >= 2)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def path_hard_link_creates_linked_file()
   let target = Path "target.txt"
   let link = Path "link.txt"
@@ -48,8 +46,7 @@ def path_hard_link_creates_linked_file()
   open $link r do |f|
     assert_eq (f.read_str()) "hello"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def hard_link_missing_source_fails()
   let target = Path "missing.txt"
   let link = Path "link.txt"

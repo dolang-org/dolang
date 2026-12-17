@@ -23,8 +23,7 @@ import
 import std:
   - RuntimeError
 
-#[test]
-#[vfs]
+#[test, vfs]
 def numeric_id()
   let test_path = "test_chown_ids.txt"
 
@@ -42,8 +41,7 @@ def numeric_id()
 
   remove $test_path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def multiple_paths()
   let first = "test_update_metadata_first.txt"
   let second = "test_update_metadata_second.txt"
@@ -60,8 +58,7 @@ def multiple_paths()
 
   remove $first $second
 
-#[test]
-#[vfs]
+#[test, vfs]
 def owner_and_group_name()
   let test_path = "test_chown_names.txt"
 
@@ -79,8 +76,7 @@ def owner_and_group_name()
 
   remove $test_path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def group_only()
   let test_path = "test_chown_group.txt"
 
@@ -95,8 +91,7 @@ def group_only()
 
   remove $test_path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def empty_patch_is_noop()
   let test_path = "test_chown_missing.txt"
 
@@ -107,8 +102,7 @@ def empty_patch_is_noop()
 
   remove $test_path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def unknown_owner_fails()
   let test_path = "test_chown_unknown.txt"
 
@@ -120,8 +114,7 @@ def unknown_owner_fails()
 
   remove $test_path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def follow_controls_symlink_handling()
   let link_path = "test_chown_link"
   let missing_target = "test_chown_missing_target"

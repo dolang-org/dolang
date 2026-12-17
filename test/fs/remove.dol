@@ -43,16 +43,14 @@ def assert_tree_copy dest
   assert_eq $link.type :SYMLINK:
   assert_eq (read_str(dest / "nested" / "file.txt")) nested
 
-#[test]
-#[vfs]
+#[test, vfs]
 def remove_all_keeps_link_target()
   let tree outside = make_tree()
   remove $tree all: true
   assert $!exists(tree)
   assert $exists(outside / "keep.txt")
 
-#[test]
-#[vfs]
+#[test, vfs]
 def remove_all_with_each_stop()
   let tree outside = make_tree()
   for stop = [:MOUNT:, :CROSS:]
@@ -61,8 +59,7 @@ def remove_all_with_each_stop()
     assert $!exists("copy")
     assert $exists(outside / "keep.txt")
 
-#[test]
-#[vfs]
+#[test, vfs]
 def remove_without_all()
   let tree outside = make_tree()
   assert_throws $IsADirectoryError do remove (tree / "nested")
@@ -71,8 +68,7 @@ def remove_without_all()
   assert $!exists(tree / "link")
   assert $exists(outside / "keep.txt")
 
-#[test]
-#[vfs]
+#[test, vfs]
 def recursion_rejects_bad_stop()
   let tree _ = make_tree()
   assert_throws $ValueError do remove $tree all: true stop: (:LINK: !@ std.Unknown)
@@ -88,8 +84,7 @@ def recursion_rejects_bad_stop()
   assert $!exists("moved")
   assert $!exists("copy")
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copy_follow_follows_links()
   let tree _ = make_tree()
   copy $tree copy all: true follow: true
@@ -99,8 +94,7 @@ def copy_follow_follows_links()
   tree.copy (Path "copy2") all: true follow: true stop: :CROSS:
   assert_eq (read_str(Path("copy2") / "link" / "keep.txt")) keep
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copy_all_keeps_links_as_links()
   let tree _ = make_tree()
   for i stop = [false, :MOUNT:, :CROSS:].enumerate()
@@ -108,8 +102,7 @@ def copy_all_keeps_links_as_links()
     tree.copy $dest all: true stop: $stop
     assert_tree_copy $dest
 
-#[test]
-#[vfs]
+#[test, vfs]
 def move_all_with_stop()
   let tree outside = make_tree()
   move $tree moved all: true stop: :CROSS:

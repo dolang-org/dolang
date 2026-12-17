@@ -82,8 +82,7 @@ def scratch_user block ...rest
   finally
     user.delete()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def unsupported_without_windows_backend()
   if (sys.os_info().family == :WINDOWS:)
     ignore "only exercises the non-Windows backend"
@@ -124,8 +123,7 @@ def unsupported_without_windows_backend()
 
 # Credential shapes are rejected before the NetAPI call, so this runs
 # everywhere rather than only on a domain-joined Windows machine.
-#[test]
-#[vfs]
+#[test, vfs]
 def join_credentials_are_validated()
   assert_throws $ValueError do
     winnet.join_domain corp.example.com account: r"CORP\joiner"
@@ -144,8 +142,7 @@ def join_credentials_are_validated()
       password: secret
       machine_password: other
 
-#[test]
-#[vfs]
+#[test, vfs]
 def domain_membership_is_readable()
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires Windows NetAPI"
@@ -202,9 +199,7 @@ def domain_mutation block ...rest
     skip "set DOLANG_WINNET_TEST_DOMAIN, _ACCOUNT and _PASSWORD"
   block domain: $domain account: $account password: $password ...rest
 
-#[test]
-#[vfs]
-#[domain_mutation]
+#[test, vfs, domain_mutation]
 def domain_join_lifecycle :domain :account :password
   let before = winnet.join_status()
   if (before.kind == :DOMAIN:)
@@ -224,9 +219,7 @@ def domain_join_lifecycle :domain :account :password
   # so the unjoin must be observable the same way.
   assert (winnet.join_status().kind != :DOMAIN:)
 
-#[test]
-#[vfs]
-#[domain_mutation]
+#[test, vfs, domain_mutation]
 def offline_join_provisioning :domain ..._credentials
   # NetProvisionComputerAccount runs as the calling user, so the fixture's
   # credentials do not apply here.
@@ -275,10 +268,7 @@ def scratch_connection block :share ...rest
   finally
     connection.disconnect()
 
-#[test]
-#[vfs]
-#[scratch_share]
-#[scratch_connection]
+#[test, vfs, scratch_share, scratch_connection]
 def smb_connection_lifecycle :connection :share
   let initial = connection.info()
   assert_type $winnet.Connection $connection
@@ -295,9 +285,7 @@ def smb_connection_lifecycle :connection :share
   assert_eq $winnet.connection(initial).info().remote $initial.remote
   assert $winnet.connections().any(do |entry| entry.remote == initial.remote)
 
-#[test]
-#[vfs]
-#[scratch_share]
+#[test, vfs, scratch_share]
 def smb_connection_disconnect :share
   # Connects on its own behalf rather than disconnecting the fixture's.
   let connection = try
@@ -315,9 +303,7 @@ def smb_connection_disconnect :share
   finally
     connection.disconnect()
 
-#[test]
-#[vfs]
-#[scratch_share]
+#[test, vfs, scratch_share]
 def smb_connection_scope :share
   # The block's value is the result of the scoped form.
   let seen = try
@@ -343,18 +329,14 @@ def smb_connection_scope :share
   assert_throws $NotFoundError do
     winnet.connection \\localhost\$share.name
 
-#[test]
-#[vfs]
-#[scratch_share]
+#[test, vfs, scratch_share]
 def smb_connection_persistence_requires_device :share
   # Windows only remembers connections that redirect a device, so this is
   # rejected rather than silently producing a mapping that vanishes at logon.
   assert_throws $ValueError do
     winnet.connect \\localhost\$share.name persistent: true
 
-#[test]
-#[vfs]
-#[scratch_share]
+#[test, vfs, scratch_share]
 def local_share_lifecycle :share
   let initial = share.info()
   let name = initial.name
@@ -380,8 +362,7 @@ def local_share_lifecycle :share
   assert_eq $updated.max_uses nil
   assert_type $SecDesc $updated.sec_desc
 
-#[test]
-#[vfs]
+#[test, vfs]
 def local_share_delete()
   # Creates the share it deletes. A fixture's share belongs to the fixture, and
   # a failure to delete that one has to fail the test rather than be tolerated.
@@ -400,10 +381,7 @@ def local_share_delete()
     assert_throws $NotFoundError do
       winnet.share $name
 
-#[test]
-#[vfs]
-#[serialized_accounts]
-#[scratch_user]
+#[test, vfs, serialized_accounts, scratch_user]
 def local_user_lifecycle :user
   let initial = user.info()
   let name = initial.name
@@ -510,9 +488,7 @@ def local_user_lifecycle :user
   let renamed_lookup = winnet.user $renamed
   assert_eq (str renamed_lookup.sid) (str user.sid)
 
-#[test]
-#[vfs]
-#[serialized_accounts]
+#[test, vfs, serialized_accounts]
 def local_user_delete()
   # Creates the account it deletes, for the same reason as `local_share_delete`.
   if (sys.os_info().family != :WINDOWS:)
@@ -528,10 +504,7 @@ def local_user_delete()
   assert_throws $NotFoundError do
     winnet.user $name
 
-#[test]
-#[vfs]
-#[serialized_accounts]
-#[scratch_user]
+#[test, vfs, serialized_accounts, scratch_user]
 def local_user_account_rights :user
   let right = "SeServiceLogonRight"
   try
@@ -546,9 +519,7 @@ def local_user_account_rights :user
     user.revoke_right $right
   assert_eq $user.rights().any(do |value| value == right) false
 
-#[test]
-#[vfs]
-#[serialized_accounts]
+#[test, vfs, serialized_accounts]
 def local_account_policy()
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires Windows account policy"
@@ -563,8 +534,7 @@ def local_account_policy()
   assert_type $Duration $policy.lockout_observation_window
   assert_type $Int $policy.lockout_threshold
 
-#[test]
-#[vfs]
+#[test, vfs]
 def update_local_account_policy()
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires Windows account policy"
@@ -600,11 +570,7 @@ def scratch_group block ...rest
   finally
     group.delete()
 
-#[test]
-#[vfs]
-#[serialized_accounts]
-#[scratch_user]
-#[scratch_group]
+#[test, vfs, serialized_accounts, scratch_user, scratch_group]
 def local_group_lifecycle :user :group
   let name = group.info().name
   let user_name = user.info().name
@@ -665,8 +631,7 @@ def local_group_lifecycle :user :group
   let renamed_lookup = winnet.group $renamed
   assert_eq (str renamed_lookup.sid) (str group.sid)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def credential_storage_policy()
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires the Windows connection backend"

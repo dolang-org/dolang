@@ -1772,7 +1772,7 @@ impl<'u> Scope<'_, '_, 'u> {
     ) -> Expr {
         let decorators: Vec<_> = decorators
             .into_iter()
-            .map(|decorator| (self.expr(&decorator.expr), decorator.open_span))
+            .map(|decorator| (self.expr(&decorator.expr), decorator.site()))
             .collect();
         decorators
             .into_iter()
@@ -2034,7 +2034,7 @@ impl<'u> Scope<'_, '_, 'u> {
         dest: Option<VarId>,
     ) {
         let span = self.locate(ident.span);
-        let decorator = self.locate(decorators[0].open_span);
+        let decorator = self.locate(decorators[0].site());
         self.region(decl, Owner::Export { span }, decorator, |scope| {
             let value = scope.decorate(decorators, value);
             scope.bind_name(ident, value, None, None);
@@ -2113,7 +2113,7 @@ impl<'u> Scope<'_, '_, 'u> {
             return;
         }
         let value = synthetic(ExprKind::Lambda(func), self.locate(method.name_span));
-        let decorator = self.locate(applied[0].open_span);
+        let decorator = self.locate(applied[0].site());
         self.region(decl, Owner::Method { class, func }, decorator, |scope| {
             let value = scope.decorate(applied, value);
             scope.temporary(value)

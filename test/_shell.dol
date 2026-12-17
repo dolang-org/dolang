@@ -51,8 +51,7 @@ def compile_returns_bin()
   assert_type $Bin $bytecode
   assert_eq 2 $ load.run $bytecode
 
-#[test]
-#[vfs]
+#[test, vfs]
 def compile_from_file_source()
   fs.Path("sum.dol").write "(1 + 1)"
   let bytecode = fs.open sum.dol do |file| _shell.compile sum.dol $file
