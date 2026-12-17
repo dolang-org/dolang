@@ -21,8 +21,7 @@ import sys
     - write
     - XattrEntry
 
-#[test]
-#[vfs]
+#[test, vfs]
 def module_path_and_file_operations()
   if (sys.os_info().os == :WINDOWS: && sys.os_info().is_wine)
     ignore "Windows EA xattr operations are unsupported under Wine"
@@ -53,8 +52,7 @@ def module_path_and_file_operations()
   assert_throws $RuntimeError do
     xattr $path "text"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def unix_namespace_handling()
   if !(sys.os_info().os == :LINUX: || sys.os_info().os == :FREEBSD:)
     ignore "requires Linux or FreeBSD"
@@ -85,16 +83,14 @@ def unix_namespace_handling()
       break
   assert $saw_explicit
 
-#[test]
-#[vfs]
+#[test, vfs]
 def rejects_invalid_argument_types()
   let path = Path "file.txt"
   write $path "payload"
 
   assert_throws $TypeError do set_xattr $path bad (1 !@ std.Unknown)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def rejects_invalid_namespace_argument()
   if ((sys.os_info().os == :WINDOWS:) && sys.os_info().is_wine)
     ignore "Windows EA xattr validation setup is unsupported under Wine"
@@ -110,8 +106,7 @@ def names found
   sorted.sort()
   sorted
 
-#[test]
-#[vfs]
+#[test, vfs]
 def xattrs_is_seq()
   if (sys.os_info().os == :WINDOWS: && sys.os_info().is_wine)
     ignore "Windows EA xattr operations are unsupported under Wine"

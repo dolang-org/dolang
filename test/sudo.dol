@@ -92,8 +92,7 @@ def sudo_pids() -> Array[Str]
     if (err.rc != 1) => throw err
   pids
 
-#[test]
-#[backend]
+#[test, backend]
 def with_elevates()
   with_sudo_image dolang-test-sudo-with-elevates:latest do
     let tester_uid = uid_of tester
@@ -107,8 +106,7 @@ def with_elevates()
         let shadow = read_str /etc/shadow
         assert $ shadow.contains "tester:"
 
-#[test]
-#[backend]
+#[test, backend]
 def with_non_root_user()
   with_sudo_image dolang-test-sudo-with-non-root:latest do
     let other_uid = uid_of other
@@ -116,8 +114,7 @@ def with_non_root_user()
       sudo.with user: other do
         assert_eq $euid() $other_uid
 
-#[test]
-#[backend]
+#[test, backend]
 def run_elevates()
   with_sudo_image dolang-test-sudo-run-elevates:latest do
     sudo.with user: tester do
@@ -126,8 +123,7 @@ def run_elevates()
       sudo.run id -u stdout: $lines.prechomp()
       assert_eq $lines[0] "0"
 
-#[test]
-#[backend]
+#[test, backend]
 def run_redirects()
   with_sudo_image dolang-test-sudo-run-redirects:latest do
     sudo.with user: tester do
@@ -139,8 +135,7 @@ def run_redirects()
       sudo.run sh -c "echo oops >&2" stderr: :STDOUT: stdout: $merged.prechomp()
       assert $ merged.contains oops
 
-#[test]
-#[backend]
+#[test, backend]
 def session_reuses_agent()
   with_sudo_image dolang-test-sudo-session-reuses:latest do
     sudo.with user: tester do
@@ -157,8 +152,7 @@ def session_reuses_agent()
       assert_eq $sudo_pids() $before
       s.stop()
 
-#[test]
-#[backend]
+#[test, backend]
 def session_block_stops()
   with_sudo_image dolang-test-sudo-session-block:latest do
     sudo.with user: tester do
@@ -174,8 +168,7 @@ def session_block_stops()
       assert $failed
       assert_eq $sudo_pids() $before
 
-#[test]
-#[backend]
+#[test, backend]
 def session_unknown_user_fails()
   with_sudo_image dolang-test-sudo-session-unknown-user:latest do
     sudo.with user: tester do
@@ -186,8 +179,7 @@ def session_unknown_user_fails()
         true
       assert $failed
 
-#[test]
-#[backend]
+#[test, backend]
 def with_unknown_user_fails()
   with_sudo_image dolang-test-sudo-unknown-user:latest do
     let failed = try
@@ -197,8 +189,7 @@ def with_unknown_user_fails()
       true
     assert $failed
 
-#[test]
-#[backend]
+#[test, backend]
 def admin_session_reuses_sudo()
   with_sudo_image dolang-test-admin-session-reuses:latest do
     sudo.with user: tester do
@@ -217,8 +208,7 @@ def admin_session_reuses_sudo()
       assert_eq $sudo_pids() $before
       s.stop()
 
-#[test]
-#[backend]
+#[test, backend]
 def admin_session_elevates_from_root()
   with_sudo_image dolang-test-admin-session-root:latest do
     let before = sudo_pids()

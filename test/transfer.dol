@@ -18,22 +18,19 @@ import fs.unix: unix_fs
 import time:
   - DateTime
 
-#[test]
-#[vfs]
+#[test, vfs]
 def local_get_returns_path()
   Path("source.bin").write b"hello"
   assert_eq (transfer.get "source.bin") (Path "source.bin")
 
-#[test]
-#[vfs]
+#[test, vfs]
 def local_get_requires_existing_file()
   import sys
   assert_throws $sys.NotFoundError do transfer.get "missing.bin"
   Path("dir").create_dir()
   assert_throws $ValueError do transfer.get "dir"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def put_requires_local_source_and_url_destination()
   Path("source.bin").write b"hello"
   assert_throws $ValueError do transfer.put "source.bin" "output.bin"
@@ -41,8 +38,7 @@ def put_requires_local_source_and_url_destination()
   assert_throws $ValueError do
     transfer.put "https://example.invalid/source.bin" "https://example.invalid/upload"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def http_get_downloads_and_caches()
   http.mock.Server do |server|
     server.mock
@@ -58,8 +54,7 @@ def http_get_downloads_and_caches()
         assert_eq $result.read_str() hello
         assert_eq $result.parent.parent (Path "artifacts")
 
-#[test]
-#[vfs]
+#[test, vfs]
 def http_get_revalidates_with_etag()
   http.mock.Server do |server|
     server.mock
@@ -88,8 +83,7 @@ def http_get_revalidates_with_etag()
         assert_eq $requests.len 2
         assert_eq (requests[1].headers.get "if-none-match") "v1"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def http_get_verifies_digest()
   http.mock.Server do |server|
     server.mock
@@ -137,8 +131,7 @@ def seed_partial cache url name bytes :etag = nil :total = nil
   write_cache_metadata $entry $metadata
   entry
 
-#[test]
-#[vfs]
+#[test, vfs]
 def http_get_resumes_partial_download()
   http.mock.Server do |server|
     let cache = Path "cache"
@@ -164,8 +157,7 @@ def http_get_resumes_partial_download()
         assert_eq (metadata.get "state") nil
         assert_eq (metadata.get "size") 5
 
-#[test]
-#[vfs]
+#[test, vfs]
 def http_get_restarts_when_range_is_ignored()
   http.mock.Server do |server|
     let cache = Path "cache"
@@ -183,8 +175,7 @@ def http_get_restarts_when_range_is_ignored()
         assert_eq $handle.received().len 1
         assert (!(entry / "file.bin.part").exists())
 
-#[test]
-#[vfs]
+#[test, vfs]
 def http_get_restarts_on_invalid_content_range()
   http.mock.Server do |server|
     let cache = Path "cache"
@@ -214,8 +205,7 @@ def http_get_restarts_on_invalid_content_range()
         assert_eq $handle.received().len 2
         assert (!(entry / "file.bin.part").exists())
 
-#[test]
-#[vfs]
+#[test, vfs]
 def http_get_restarts_on_unsatisfiable_range()
   http.mock.Server do |server|
     let cache = Path "cache"
@@ -239,8 +229,7 @@ def http_get_restarts_on_unsatisfiable_range()
         assert_eq $handle.received().len 2
         assert (!(entry / "file.bin.part").exists())
 
-#[test]
-#[vfs]
+#[test, vfs]
 def http_get_verifies_digest_across_resumed_data()
   http.mock.Server do |server|
     let url = (server.url / "/file.bin")
@@ -269,8 +258,7 @@ def http_get_verifies_digest_across_resumed_data()
         assert (!(bad_entry / "file.bin").exists())
         assert (!(bad_entry / "metadata.json").exists())
 
-#[test]
-#[vfs]
+#[test, vfs]
 def http_get_retains_partial_on_short_body()
   http.mock.Server do |server|
     let cache = Path "cache"
@@ -310,8 +298,7 @@ def http_get_retains_partial_on_short_body()
         assert_eq $result.read_str() helloworld
         assert (!(entry / "file.bin.part").exists())
 
-#[test]
-#[vfs]
+#[test, vfs]
 def http_get_treats_metadata_without_state_as_complete()
   http.mock.Server do |server|
     let cache = Path "cache"
@@ -338,8 +325,7 @@ def http_get_treats_metadata_without_state_as_complete()
         assert_eq $result.read_str() hello
         assert_eq $handle.received().len 1
 
-#[test]
-#[vfs]
+#[test, vfs]
 def http_get_refetches_when_cached_payload_is_gone()
   http.mock.Server do |server|
     let cache = Path "cache"
@@ -378,8 +364,7 @@ def http_get_refetches_when_cached_payload_is_gone()
         assert_eq $handle.received().len 2
         assert_eq (read_cache_metadata(entry).get "size") 5
 
-#[test]
-#[vfs]
+#[test, vfs]
 def http_put_uploads_local_file()
   Path("upload.bin").write b"payload-bytes"
   http.mock.Server do |server|
@@ -395,8 +380,7 @@ def http_put_uploads_local_file()
         assert_eq $requests[0].method "PUT"
         assert_eq (str requests[0].body) "payload-bytes"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def http_put_propagates_error_on_failure_status()
   Path("upload.bin").write b"payload-bytes"
   http.mock.Server do |server|
@@ -409,15 +393,13 @@ def http_put_propagates_error_on_failure_status()
         assert_throws $http.Error do
           transfer.put "upload.bin" (server.url / "/upload")
 
-#[test]
-#[vfs]
+#[test, vfs]
 def pack_requires_local_source()
   assert_throws $ValueError do
     transfer.pack "https://example.invalid/source" archive.tar
   assert (!(Path("archive.tar").exists()))
 
-#[test]
-#[vfs]
+#[test, vfs]
 def pack_uploads_with_headers()
   let source = Path "source"
   source.create_dir()
@@ -437,8 +419,7 @@ def pack_uploads_with_headers()
         transfer.pack $source (server.url / "/archive.tar") headers: {"x-token": "secret"}
         assert_eq $handle.received().len 1
 
-#[test]
-#[vfs]
+#[test, vfs]
 def unpack_downloads_and_verifies_url()
   let source = Path "source"
   source.create_dir()
@@ -463,8 +444,7 @@ def unpack_downloads_and_verifies_url()
         transfer.unpack $url out digest: $good cache: (Path "cache") strip: :ROOT:
         assert_eq $(Path("out") / "hello.txt").read_str() hello
 
-#[test]
-#[vfs]
+#[test, vfs]
 def unpack_verifies_local_digest()
   let source = Path "source"
   source.create_dir()
@@ -474,8 +454,7 @@ def unpack_verifies_local_digest()
   assert_throws $ValueError do transfer.unpack archive.tar out digest: $bad
   assert (!(Path("out").exists()))
 
-#[test]
-#[vfs]
+#[test, vfs]
 def archive_round_trips()
   let source = Path "source"
   (source / "nested").create_dir all: true
@@ -505,8 +484,7 @@ def archive_round_trips()
       assert_eq [...(destination / "nested/link").read_link().components] ["..", "hello.txt"]
       assert_eq $(destination / "nested/link").read_str() hello
 
-#[test]
-#[vfs]
+#[test, vfs]
 def xz_archive_format_is_inferred_from_name()
   let source = Path "source"
   source.create_dir()
@@ -517,8 +495,7 @@ def xz_archive_format_is_inferred_from_name()
   transfer.unpack archive.txz out
   assert_eq $(Path("out") / "hello.txt").read_str() hello
 
-#[test]
-#[vfs]
+#[test, vfs]
 def pack_omits_source_directory()
   let source = Path "source"
   (source / "nested").create_dir all: true
@@ -536,8 +513,7 @@ def pack_omits_source_directory()
     assert_eq $(destination / "nested/data.bin").read() b"\x01\x02"
     assert (!(destination / "source").exists())
 
-#[test]
-#[vfs]
+#[test, vfs]
 def pack_applies_overrides()
   let source = Path "source"
   (source / "nested").create_dir all: true
@@ -576,8 +552,7 @@ def compress_raw source destination format
   compress.compress $destination $format do |stream|
     stream.write $source.read()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def raw_compression_round_trips()
   let source = Path "payload.bin"
   source.write b"\x00hello\xffworld\n"
@@ -596,8 +571,7 @@ def raw_compression_round_trips()
   transfer.unpack payload.data explicit-output format: :XZ:
   assert_eq (Path("explicit-output").read()) $source.read()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def raw_decompression_validates_destination_and_strip()
   let source = Path "payload.bin"
   source.write b"hello"
@@ -608,8 +582,7 @@ def raw_decompression_validates_destination_and_strip()
   assert_throws $ValueError do transfer.unpack payload.gz stripped strip: 1
   assert (!(Path("stripped").exists()))
 
-#[test]
-#[vfs]
+#[test, vfs]
 def corrupt_raw_input_is_not_published()
   Path("corrupt.xz").write b"not xz"
   let e = assert_throws $transfer.ArchiveError do transfer.unpack corrupt.xz output
@@ -617,40 +590,35 @@ def corrupt_raw_input_is_not_published()
   assert e.detail
   assert (!(Path("output").exists()))
 
-#[test]
-#[vfs]
+#[test, vfs]
 def extraction_rejects_existing_destination()
   tar.write archive.tar do |archive|
     archive.entry file size: 1 do |entry| entry.write x
   Path("out").create_dir()
   assert_throws $ValueError do transfer.unpack archive.tar out
 
-#[test]
-#[vfs]
+#[test, vfs]
 def extraction_rejects_unsafe_zip_paths()
   zip.open unsafe.zip w do |archive|
     archive.open "../escape" do |file| file.write nope
   assert_throws $ValueError do transfer.unpack unsafe.zip out
   assert (!(Path("escape").exists()))
 
-#[test]
-#[vfs]
+#[test, vfs]
 def extraction_rejects_escaping_symlink_targets()
   tar.write unsafe-link.tar do |archive|
     archive.symlink (unix_fs.Path "../../escape") (unix_fs.Path "dir/link")
   assert_throws $ValueError do transfer.unpack unsafe-link.tar out
   assert (!(Path("escape").exists()))
 
-#[test]
-#[vfs]
+#[test, vfs]
 def root_strip_requires_one_root()
   tar.write roots.tar do |archive|
     archive.entry (unix_fs.Path "one/a") size: 1 do |entry| entry.write a
     archive.entry (unix_fs.Path "two/b") size: 1 do |entry| entry.write b
   assert_throws $ValueError do transfer.unpack roots.tar out strip: :ROOT:
 
-#[test]
-#[vfs]
+#[test, vfs]
 def hard_links_are_created_after_files()
   tar.write links.tar do |archive|
     archive.create_dir root
@@ -659,8 +627,7 @@ def hard_links_are_created_after_files()
   transfer.unpack links.tar out strip: :ROOT:
   assert_eq (Path("out/link").read_str()) hello
 
-#[test]
-#[vfs]
+#[test, vfs]
 def extraction_rejects_duplicates()
   tar.write duplicate.tar do |archive|
     archive.entry item size: 1 do |entry| entry.write a

@@ -32,16 +32,14 @@ def access_masks_are_precise_and_lossless()
   assert $unknown.contains(:GENERIC_READ:)
   assert $unknown.contains(:QUERY_VALUE:)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def unsupported_without_windows_backend()
   if (sys.os_info().family == :WINDOWS:)
     ignore "only exercises the non-Windows stub backend"
   assert_throws $UnsupportedError do
     winreg.open :CURRENT_USER:
 
-#[test]
-#[vfs]
+#[test, vfs]
 def registry_crud_round_trips()
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires a real Windows registry"
@@ -231,8 +229,7 @@ def registry_crud_round_trips()
   parent.close()
   root.close()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def app_hive_round_trips()
   if !(sys.os_info().family == :WINDOWS: && !sys.os_info().is_wine)
     ignore "requires Windows outside Wine"
@@ -251,8 +248,7 @@ def load_hive_rejects_other_roots()
   assert_throws $ValueError do
     winreg.load_hive root: (:CURRENT_USER: !@ std.Unknown) name: dolang-test file: C:/nonexistent.hive do |_hive| nil
 
-#[test]
-#[vfs]
+#[test, vfs]
 def load_hive_round_trips()
   if !(sys.os_info().family == :WINDOWS: && !sys.os_info().is_wine)
     ignore "requires Windows outside Wine"

@@ -149,8 +149,7 @@ class Drain: io.Io
   pub def write_some _self _data
     0
 
-#[test]
-#[vfs]
+#[test, vfs]
 def load_from_file()
   fs.Path("sum.dolc").write $ emit_sum()
   fs.open sum.dolc buffer: false do |file|
@@ -398,8 +397,7 @@ def registration_during_import_applies_to_the_next_resolution()
     for handle = added
       handle.unregister()
 
-#[test]
-#[parametrize fail: [false, true]]
+#[test, parametrize fail: [false, true]]
 def unregistering_a_running_callback_discards_its_result :fail
   let entered_send entered = strand.channel()
   let release_send release = strand.channel()

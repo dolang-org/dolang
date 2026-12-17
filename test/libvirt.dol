@@ -126,8 +126,7 @@ def artifacts_are_fetched_before_anything_is_created()
               digest: $WRONG_DIGEST
       assert (!workdir.exists())
 
-#[test tags: ["slow", "release"]]
-#[cached]
+#[test tags: ["slow", "release"], cached]
 def freebsd()
   require_guest_host()
   with_temp_dir do |dir|
@@ -193,8 +192,7 @@ def freebsd()
         domain.destroy()
       domain.undefine()
 
-#[test tags: ["slow", "release"]]
-#[cached]
+#[test tags: ["slow", "release"], cached]
 def windows()
   require_guest_host()
   # Neither is needed by the cloud-init path, so they are checked here rather

@@ -30,8 +30,7 @@ let stdio_launchers = [[vfs_bin, "--stdio"]]
 if (sys.os_info().family == :WINDOWS:)
   stdio_launchers.push [exe, "--vfs", "--stdio"]
 
-#[test]
-#[vfs]
+#[test, vfs]
 def resets_context_to_defaults()
   # Change directory, re-enter host context
   with_temp_dir do |dir| cd $dir do with_host do
@@ -87,8 +86,7 @@ def stdio_vfs_runs_over_strand_stream()
 
     open $marker r do |file| assert_eq $file.read_str() "remote"
 
-#[test]
-#[parametrize command: stdio_launchers]
+#[test, parametrize command: stdio_launchers]
 def stopping_stdio_vfs_joins_launcher :command
   with_temp_dir do |dir|
     let marker = (dir / "stopped")

@@ -18,8 +18,7 @@ import sys
   time:
     - DateTime
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copy_file()
   let src = Path "source.txt"
   let dst = Path "dest.txt"
@@ -33,8 +32,7 @@ def copy_file()
     let contents = f.read_str()
     assert_eq $contents "hello world"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copy_over_existing_file()
   let src = Path "source.txt"
   let dst = Path "dest.txt"
@@ -51,8 +49,7 @@ def copy_over_existing_file()
     let contents = f.read_str()
     assert_eq $contents "new content"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copy_non_existent_file_fails()
   let src = Path "nonexistent.txt"
   let dst = Path "dest.txt"
@@ -60,8 +57,7 @@ def copy_non_existent_file_fails()
   assert_throws $RuntimeError do
     copy $src $dst
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copy_directory_requires_all()
   let src = Path "src"
   create_dir $src
@@ -71,8 +67,7 @@ def copy_directory_requires_all()
   assert_throws $RuntimeError do
     copy $src $dst
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copy_directory_with_all()
   let src = Path "src"
   let nested = (src / "nested")
@@ -88,8 +83,7 @@ def copy_directory_with_all()
     let contents = f.read_str()
     assert_eq $contents "nested content"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def path_copy_method()
   let src = Path "source.txt"
   let dst = Path "dest.txt"
@@ -103,8 +97,7 @@ def path_copy_method()
     let contents = f.read_str()
     assert_eq $contents "copied with method"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copy_preserves_symlink()
   let target = Path "target.txt"
   let link = Path "link.txt"
@@ -120,8 +113,7 @@ def copy_preserves_symlink()
   assert_eq $meta.type :SYMLINK:
   assert_eq $copied.read_link() $target
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copy_to_non_existent_directory_fails()
   let src = Path "source.txt"
   let dst = (Path "nonexistent" / "dest.txt")
@@ -132,8 +124,7 @@ def copy_to_non_existent_directory_fails()
   assert_throws $RuntimeError do
     copy $src $dst
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copy_keeps_modified_times()
   let src = Path "src"
   let nested = (src / "nested")
@@ -154,8 +145,7 @@ def copy_keeps_modified_times()
   assert_eq $copied_nested.metadata().modified.unix_secs 2000.0
   assert_eq $dst.metadata().modified.unix_secs 3000.0
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copy_into_existing_directory_needs_merge()
   create_dir src
   create_dir dst
@@ -163,8 +153,7 @@ def copy_into_existing_directory_needs_merge()
   assert_throws $sys.AlreadyExistsError do
     copy src dst all: true
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copy_merge_into_empty_directory()
   let src = Path "src"
   create_dir (src / "nested") all: true
@@ -180,8 +169,7 @@ def copy_merge_into_empty_directory()
   assert_eq $nested_dst.exists() false
   assert_eq $dst.metadata().modified.unix_secs 3000.0
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copy_merge_into_populated_tree()
   let src = Path "src"
   create_dir (src / "kept") all: true
@@ -199,8 +187,7 @@ def copy_merge_into_populated_tree()
   assert_eq ((dst / "kept" / "extra.txt").read_str()) "extra"
   assert_eq ((dst / "new" / "file.txt").read_str()) "added"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copy_merge_replaces_rather_than_writes_through()
   let src = Path "src"
   create_dir $src
@@ -215,8 +202,7 @@ def copy_merge_replaces_rather_than_writes_through()
   assert_eq ((dst / "file.txt").read_str()) "new"
   assert_eq ((Path "outside.txt").read_str()) "old"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copy_merge_kind_mismatch_raises()
   create_dir (Path "src" / "sub") all: true
   create_dir dst
@@ -237,8 +223,7 @@ def copy_merge_kind_mismatch_raises()
     copy other other-dst all: true merge: true
   assert_eq $keep.exists() true
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copy_merge_never_follows_destination_links()
   create_dir (Path "src" / "sub") all: true
   (Path "src" / "sub" / "file.txt").write "content"
@@ -251,8 +236,7 @@ def copy_merge_never_follows_destination_links()
   let through = (Path "outside" / "file.txt")
   assert_eq $through.exists() false
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copy_merge_into_itself_raises()
   create_dir src
   (Path "src" / "file.txt").write "content"

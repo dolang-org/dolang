@@ -16,8 +16,7 @@ import sys
   time:
     - DateTime
 
-#[test]
-#[vfs]
+#[test, vfs]
 def update_metadata_updates_timestamps()
   let test_path = "test_utime.txt"
   let first_modified = DateTime.from_unix(1234)
@@ -61,8 +60,7 @@ def update_metadata_updates_timestamps()
 
   remove $test_path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def update_metadata_updates_directory_timestamps()
   let path = Path "test_utime_dir"
   let modified = DateTime.from_unix 5678

@@ -247,15 +247,13 @@ def class_members()
 #[test]
 def marking_decorators_are_recorded()
   let out = extract_source |-
-    #[final]
-    #[mixable]
+    #[final, mixable]
     pub class Both
     #[mixable]
     pub class Named
     #[abstract]
     pub class Base
-    #[exhaustive]
-    #[abstract]
+    #[exhaustive, abstract]
     pub class Kinds
     #[unsealed]
     pub class Open
@@ -294,16 +292,13 @@ def abstract_members_are_recorded()
       #[abstract]
       pub def area self
         ...
-      #[getter]
-      #[abstract]
+      #[getter, abstract]
       pub def name self
         ...
-      #[abstract]
-      #[setter]
+      #[abstract, setter]
       pub def name self value
         ...
-      #[abstract]
-      #[getter]
+      #[abstract, getter]
       pub def size self
         ...
       #[setter]

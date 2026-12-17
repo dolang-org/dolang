@@ -75,8 +75,7 @@ def check_archive path compression
     assert_type $unix_fs.Path $hardlink.link_name
     assert_eq [...hardlink.link_name.components] ["hello.txt"]
 
-#[test]
-#[vfs]
+#[test, vfs]
 def round_trip_compression_formats()
   let formats = $
     - [:NONE:, "tar"]
@@ -88,8 +87,7 @@ def round_trip_compression_formats()
     write_archive $path $compression
     check_archive $path $compression
 
-#[test]
-#[vfs]
+#[test, vfs]
 def compression_is_inferred_from_extension()
   let formats = $
     - [:NONE:, "tar"]
@@ -116,8 +114,7 @@ def compression_is_inferred_from_extension()
   tar.read forced.tar.gz do |archive|
     assert_eq $archive.compression :NONE:
 
-#[test]
-#[vfs]
+#[test, vfs]
 def advancing_invalidates_entry_and_skips_payload()
   let path = "archive.tar"
   tar.write $path do |archive|
@@ -132,8 +129,7 @@ def advancing_invalidates_entry_and_skips_payload()
     assert_eq (second.read 10) b"xyz"
     assert_throws $StateError do first.read 1
 
-#[test]
-#[vfs]
+#[test, vfs]
 def entry_size_is_enforced()
   let overflow = assert_throws $ValueError do
     tar.write too-large.tar do |archive|
@@ -145,16 +141,14 @@ def entry_size_is_enforced()
       archive.entry item size: 3 do |entry| entry.write ab
   assert ((str underflow).contains "declared 3 bytes")
 
-#[test]
-#[vfs]
+#[test, vfs]
 def nested_entry_is_rejected()
   tar.write nested.tar do |archive|
     archive.entry first size: 0 do |_|
       assert_throws $ConflictError do
         archive.entry second size: 0 do |_| nil
 
-#[test]
-#[vfs]
+#[test, vfs]
 def scoped_handles_are_invalid_after_return()
   let escaped_writer = nil
   tar.write scoped.tar do |archive|
@@ -167,8 +161,7 @@ def scoped_handles_are_invalid_after_return()
     escaped_entry = archive.next()
   assert_throws $StateError do escaped_entry.read 1
 
-#[test]
-#[vfs]
+#[test, vfs]
 def errors_still_close_entry_and_archive_scopes()
   tar.write entry-error.tar do |archive|
     assert_throws $RuntimeError do
@@ -187,8 +180,7 @@ def errors_still_close_entry_and_archive_scopes()
     assert_eq $archive.compression :GZIP:
     assert_eq $archive.next().path (unix_fs.Path "complete")
 
-#[test]
-#[vfs]
+#[test, vfs]
 def open_files_stay_open()
   fs.open archive.tar w do |file|
     write_archive $file :NONE:
@@ -201,8 +193,7 @@ def open_files_stay_open()
     assert_type $fs.RawFile $file
     check_archive $file :NONE:
 
-#[test]
-#[vfs]
+#[test, vfs]
 def io_sinks_default_to_no_compression()
   fs.open plain.tar.gz w do |file|
     tar.write $file do |archive|
@@ -223,8 +214,7 @@ def unseekable_streams()
   let source = MemIo $sink.data write: false seek: false
   check_archive $source :GZIP:
 
-#[test]
-#[vfs]
+#[test, vfs]
 def rejects_wrong_values()
   assert_throws $TypeError do tar.read (1 !@ fs.Path) do |_| nil
   assert_throws $TypeError do tar.write (1 !@ fs.Path) do |_| nil
@@ -239,8 +229,7 @@ def rejects_wrong_values()
       tar.write $file do |_| nil
     assert_eq $file.read() b"still-open"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def corrupt_archives_raise_data_errors()
   fs.Path("garbage.tar").write ("x".repeat(1024))
   assert_throws $DataError do
@@ -253,8 +242,7 @@ def corrupt_archives_raise_data_errors()
       for _ = archive
         nil
 
-#[test]
-#[vfs]
+#[test, vfs]
 def entries_are_io()
   tar.write pieces.tar do |archive|
     archive.entry item size: 6 do |entry|
@@ -279,8 +267,7 @@ def entries_are_io()
 
 # Functions that accept an `Io` write an entry directly, while its scope lasts,
 # and read an entry while it is current.
-#[test]
-#[vfs]
+#[test, vfs]
 def native_consumers_use_entries()
   compress.compress probe.gz :GZIP: do |stream| stream.write "hello\n"
   let size = fs.Path("probe.gz").metadata().size
@@ -305,8 +292,7 @@ def native_consumers_use_entries()
     assert_throws $Error do compress.decompress $entry :GZIP: do |stream| stream.read_all()
 
 # Values too long for their ustar fields go in pax records.
-#[test]
-#[vfs]
+#[test, vfs]
 def long_header_values_round_trip()
   let owner = ("o".repeat 33)
   let target = ("t".repeat 101)
@@ -335,8 +321,7 @@ def long_header_values_round_trip()
     assert_eq (str second.path) $long
     assert_eq (second.read 2) b"yz"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def bad_header_values_raise_value_errors()
   tar.write bad_values.tar do |archive|
     assert_throws $ValueError do
@@ -369,8 +354,7 @@ def reads_gnu_archives()
     assert_eq $entry.mtime (time.DateTime.from_unix 1700000000)
     assert_eq (entry.read 10) b"gnu\n"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def unsafe_entry_paths_raise_value_errors()
   tar.write paths.tar do |archive|
     for path = ["/abs", "a/../b", "", "./"]

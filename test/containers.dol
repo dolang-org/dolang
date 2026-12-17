@@ -72,8 +72,7 @@ def clean_container name block
     progress.show message: "removing container" icon: 🧹 do |_|
       remove_container $name
 
-#[test]
-#[backend]
+#[test, backend]
 def read_ubuntu_release()
   let runtime = runtime()
   let overrides = $
@@ -93,8 +92,7 @@ def read_ubuntu_release()
 
 # The entrypoint reads the script on the host and runs it against the
 # container, so the stock image needs no dolang.
-#[test]
-#[backend]
+#[test, backend]
 def entrypoint_runs_local_script()
   let entrypoint = (runtime() == docker && "docker" || "podman")
   with_temp_dir do |dir|
@@ -108,8 +106,7 @@ def entrypoint_runs_local_script()
         ubuntu:24.04 $script arg
     assert_eq $output "Ubuntu value /tmp arg"
 
-#[test]
-#[backend]
+#[test, backend]
 def entrypoint_execs_in_running_container()
   let runtime = runtime()
   let entrypoint = (runtime == docker && "docker" || "podman")
@@ -130,8 +127,7 @@ def entrypoint_execs_in_running_container()
           --env TEST_DOLANG_CONTAINER_SET=value $name $script arg
       assert_eq $output "65534 value /tmp arg"
 
-#[test]
-#[backend]
+#[test, backend]
 def read_fedora_packages()
   let runtime = runtime()
   let pkgs = runtime.with fedora:43 do
@@ -141,8 +137,7 @@ def read_fedora_packages()
   assert $ pkgs.contains bash
   assert $ pkgs.contains sudo
 
-#[test]
-#[backend]
+#[test, backend]
 def run_direct_command()
   let runtime = runtime()
   let overrides = $
@@ -154,8 +149,7 @@ def run_direct_command()
   assert $ release.contains "NAME=\"Ubuntu\""
   assert $ release.contains "VERSION_ID=\"24.04\""
 
-#[test]
-#[backend]
+#[test, backend]
 def run_structured_options()
   let runtime = runtime()
   let name = "dolang-test-run-structured-options"
@@ -182,8 +176,7 @@ def run_structured_options()
     user: "65534:65534"
   assert_eq $output "/tmp\nvalue\n65534"
 
-#[test]
-#[backend]
+#[test, backend]
 def image_build_inspect_remove()
   let runtime = runtime()
   let image_tag = "dolang-test-image-inspect-remove:latest"
@@ -229,8 +222,7 @@ def image_build_inspect_remove()
     true
   assert $gone
 
-#[test]
-#[backend]
+#[test, backend]
 def image_build_multi_tag()
   let runtime = runtime()
   let image_tag = "dolang-test-image-multi-tag:latest"
@@ -248,8 +240,7 @@ def image_build_multi_tag()
 
   latest.remove force: true
 
-#[test]
-#[backend]
+#[test, backend]
 def image_build_patch_step()
   let runtime = runtime()
   let tag = "dolang-test-image-patch-step:latest"
@@ -274,8 +265,7 @@ def image_build_patch_step()
     let contents = runtime.with $tag do path.read_str()
     assert_eq $contents "beta\n"
 
-#[test]
-#[backend]
+#[test, backend]
 def image_build_untagged()
   let runtime = runtime()
   let img = runtime.build
@@ -289,8 +279,7 @@ def image_build_untagged()
   assert_eq $img.tags().len 0
   img.remove()
 
-#[test]
-#[backend]
+#[test, backend]
 def image_save_load()
   let runtime = runtime()
   let image_archive_tag = "dolang-test-image-save-load:latest"
@@ -322,8 +311,7 @@ def image_save_load()
   let restored = runtime.image $image_archive_tag
   restored.remove()
 
-#[test]
-#[backend]
+#[test, backend]
 def push_missing_image()
   let runtime = runtime()
   let missing = try
@@ -333,8 +321,7 @@ def push_missing_image()
     true
   assert $missing
 
-#[test]
-#[backend]
+#[test, backend]
 def container_inspect_lifecycle()
   let runtime = runtime()
   let name = "dolang-test-container-inspect-lifecycle"
@@ -411,8 +398,7 @@ def container_inspect_lifecycle()
             true
           assert $gone
 
-#[test]
-#[backend]
+#[test, backend]
 def container_create_structured_lifecycle()
   let runtime = runtime()
   let name = "dolang-test-container-create-structured"
@@ -472,8 +458,7 @@ def container_create_structured_lifecycle()
           assert_eq $state.ports[0].container_port 8080
           assert_eq $state.ports[0].protocol :TCP:
 
-#[test]
-#[backend]
+#[test, backend]
 def container_wait_status()
   let runtime = runtime()
   let success_name = "dolang-test-container-wait-success"
@@ -497,8 +482,7 @@ def container_wait_status()
       true
     assert $failed
 
-#[test]
-#[backend]
+#[test, backend]
 def container_with_non_root_user()
   let runtime = runtime()
   let name = "dolang-test-container-with-non-root"
@@ -511,8 +495,7 @@ def container_with_non_root_user()
     assert_eq $uid "65534"
     assert_eq $ctr.state().state :RUNNING:
 
-#[test]
-#[backend]
+#[test, backend]
 def container_with_user_override()
   let runtime = runtime()
   let name = "dolang-test-container-with-user"

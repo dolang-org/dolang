@@ -37,8 +37,7 @@ def unix()
 def wine()
   (os_info().os == :WINDOWS: && os_info().is_wine)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def replace_creates_a_file()
   create_dir dir
   let result = replace dir/new.txt do |file|
@@ -60,8 +59,7 @@ def replace_uses_the_umask_directly()
     open (dir / "plain.txt") w do |_| nil
     assert_eq (mode (dir / "new.txt")) (mode (dir / "plain.txt"))
 
-#[test]
-#[vfs]
+#[test, vfs]
 def replace_replaces_a_file()
   write target.txt old
   # Wine can't rename over a file that is open, as Windows does with POSIX
@@ -79,8 +77,7 @@ def replace_replaces_a_file()
   finally
     old.close()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def replace_keeps_the_mode()
   if !unix()
     write target.txt old
@@ -97,8 +94,7 @@ def replace_keeps_the_mode()
   replace target.txt mode: 0o604 do |file| file.write "newer"
   assert_eq (mode "target.txt") 0o604
 
-#[test]
-#[vfs]
+#[test, vfs]
 def replace_discards_on_error()
   create_dir dir
   write dir/target.txt old
@@ -110,8 +106,7 @@ def replace_discards_on_error()
   assert_eq (read_str "dir/target.txt") "old"
   assert_eq $entries("dir").len 1
 
-#[test]
-#[vfs]
+#[test, vfs]
 def replace_unbuffered_and_closed()
   replace raw.bin buffer: false do |file|
     assert (type file RawFile)
@@ -123,8 +118,7 @@ def replace_unbuffered_and_closed()
       file.close()
     assert_eq (read_str "closed.txt") "closed"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def replace_follows_links()
   create_dir dir
   write dir/real.txt old

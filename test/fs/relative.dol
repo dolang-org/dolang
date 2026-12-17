@@ -67,8 +67,7 @@ def windows_paths()
     assert_throws $ValueError do relative $path $base
     assert_throws $ValueError do path.relative $base
 
-#[test]
-#[vfs]
+#[test, vfs]
 def current_directory()
   # The fixture changes the strand's directory, including through a remote VFS.
   let cwd = cd()
@@ -112,8 +111,7 @@ def incompatible_types()
   assert_throws $TypeError do relative (42 !@ std.Unknown)
   assert_throws $TypeError do (Path "a").relative (42 !@ std.Unknown)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def lexical_symlinks()
   let destination = Path.join "real" "deep"
   create_dir $destination all: true
@@ -154,8 +152,7 @@ def shorten_paths()
     assert_eq $path.shorten(base) $expected
     assert_type (type expected) (shorten path base)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def shorten_current_directory()
   let cwd = cd()
   assert_eq (shorten (cwd / "missing/file")) (Path "missing/file")

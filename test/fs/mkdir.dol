@@ -14,8 +14,7 @@ import sys
     - Path
     - metadata
 
-#[test]
-#[vfs]
+#[test, vfs]
 def create_dir_creates_single_directory()
   let new_dir = Path "new_directory"
 
@@ -27,8 +26,7 @@ def create_dir_creates_single_directory()
   let meta = metadata $new_dir
   assert_eq $meta.type :DIR:
 
-#[test]
-#[vfs]
+#[test, vfs]
 def create_dir_fails_if_exists()
   let new_dir = Path "existing"
 
@@ -37,8 +35,7 @@ def create_dir_fails_if_exists()
   assert_throws $RuntimeError do
     create_dir $new_dir
 
-#[test]
-#[vfs]
+#[test, vfs]
 def create_dir_all_creates_nested_directories()
   let nested = (Path "a" / "b" / "c")
 
@@ -48,8 +45,7 @@ def create_dir_all_creates_nested_directories()
   assert $((Path "a" / "b")).exists()
   assert $nested.exists()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def path_create_dir_method()
   let path = Path "method_test"
 
@@ -59,8 +55,7 @@ def path_create_dir_method()
   let meta = path.metadata()
   assert_eq $meta.type :DIR:
 
-#[test]
-#[vfs]
+#[test, vfs]
 def path_create_dir_all()
   let nested = (Path "x" / "y" / "z")
 
@@ -68,8 +63,7 @@ def path_create_dir_all()
 
   assert nested.exists()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def create_dir_all_is_idempotent()
   let path = Path "idempotent"
 
@@ -79,8 +73,7 @@ def create_dir_all_is_idempotent()
   create_dir $path all: true
   assert $path.exists()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def existing_path_yields_already_exists_error()
   let path = Path "existing"
   path.create_dir()

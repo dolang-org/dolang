@@ -10,23 +10,20 @@ import fs sys
   fs:
     - Path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def absolute_paths()
   assert $fs.home_dir().is_absolute
   assert $fs.cache_dir().is_absolute
   assert $fs.temp_dir().is_absolute
 
-#[test]
-#[vfs]
+#[test, vfs]
 def scoped_home_on_unix()
   if (sys.os_info().family != :UNIX:)
     ignore "requires Unix"
   env HOME: /tmp/dolang-home do
     assert_eq (fs.home_dir()) (Path "/tmp/dolang-home")
 
-#[test]
-#[vfs]
+#[test, vfs]
 def relative_home_rejected_on_unix()
   if (sys.os_info().family != :UNIX:)
     ignore "requires Unix"
@@ -34,40 +31,35 @@ def relative_home_rejected_on_unix()
     env HOME: relative-home do
       fs.home_dir()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def cache_dir_on_macos()
   if (sys.os_info().os != :MACOS:)
     ignore "requires macOS"
   env HOME: /tmp/dolang-home XDG_CACHE_HOME: /tmp/dolang-cache do
     assert_eq (fs.cache_dir()) (Path "/tmp/dolang-home/Library/Caches")
 
-#[test]
-#[vfs]
+#[test, vfs]
 def cache_dir_on_unix_non_macos()
   if !(sys.os_info().family == :UNIX: && sys.os_info().os != :MACOS:)
     ignore "requires Unix outside macOS"
   env HOME: /tmp/dolang-home XDG_CACHE_HOME: /tmp/dolang-cache do
     assert_eq (fs.cache_dir()) (Path "/tmp/dolang-cache")
 
-#[test]
-#[vfs]
+#[test, vfs]
 def temp_dir_on_unix()
   if (sys.os_info().family != :UNIX:)
     ignore "requires Unix"
   env TMPDIR: nil do
     assert_eq (fs.temp_dir()) (Path "/tmp")
 
-#[test]
-#[vfs]
+#[test, vfs]
 def temp_dir_honors_tmpdir_on_unix()
   if (sys.os_info().family != :UNIX:)
     ignore "requires Unix"
   env TMPDIR: /tmp/dolang-tmp do
     assert_eq (fs.temp_dir()) (Path "/tmp/dolang-tmp")
 
-#[test]
-#[vfs]
+#[test, vfs]
 def data_and_state_dirs_on_unix_non_macos()
   if !(sys.os_info().family == :UNIX: && sys.os_info().os != :MACOS:)
     ignore "requires Unix outside macOS"
@@ -87,8 +79,7 @@ def data_and_state_dirs_on_unix_non_macos()
     assert_throws $sys.Error do
       env XDG_STATE_HOME: $value do fs.state_dir()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def data_and_state_dirs_on_macos()
   if (sys.os_info().os != :MACOS:)
     ignore "requires macOS"
@@ -98,8 +89,7 @@ def data_and_state_dirs_on_macos()
     assert_eq (fs.state_dir()) nil
     assert_eq (fs.state_dir app: "dolang") nil
 
-#[test]
-#[vfs]
+#[test, vfs]
 def data_and_state_dirs_on_windows()
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires Windows"

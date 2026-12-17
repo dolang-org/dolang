@@ -41,17 +41,14 @@ def flags_raw_integer_round_trip()
   assert_eq $access.int 2147483664
   assert $access.contains(:SERVICE_START:)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def unsupported_without_windows_backend()
   if (sys.os_info().family == :WINDOWS:)
     ignore "only exercises the non-Windows stub backend"
   assert_throws $UnsupportedError do
     winscm.open access: :SC_MANAGER_CONNECT:
 
-#[test]
-#[vfs]
-#[serialized_scm]
+#[test, vfs, serialized_scm]
 def scm_crud_round_trips()
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires a real Windows SCM"
@@ -143,10 +140,7 @@ def scratch_service block ...rest
       finally
         service.close()
 
-#[test]
-#[vfs]
-#[serialized_scm]
-#[scratch_service]
+#[test, vfs, serialized_scm, scratch_service]
 def status_change_notification :service
   # A matching current state delivers a notification immediately. Starting
   # cmd.exe only produces a fleeting transition, and a worker reaching the
@@ -156,10 +150,7 @@ def status_change_notification :service
   assert_type $winscm.Status $status
   assert_eq $status.current_state :STOPPED:
 
-#[test]
-#[vfs]
-#[serialized_scm]
-#[scratch_service]
+#[test, vfs, serialized_scm, scratch_service]
 def canceled_notification_leaves_service_usable :service
   assert_throws $std.TimedOutError do
     time.timeout 0.2 do

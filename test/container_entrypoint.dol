@@ -11,8 +11,7 @@ import proc
 
 # Option conflicts are refused before any container runtime is contacted, so
 # these run without Docker or Podman.
-#[test]
-#[parametrize entrypoint: ["docker", "podman"]]
+#[test, parametrize entrypoint: ["docker", "podman"]]
 def rejects_options_for_the_other_mode :entrypoint
   with_temp_dir do |dir|
     let err = (dir / "err.txt")

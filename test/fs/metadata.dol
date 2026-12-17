@@ -35,8 +35,7 @@ import sys
   time:
     - DateTime
 
-#[test]
-#[vfs]
+#[test, vfs]
 def basic()
   let test_path = "test_metadata.txt"
 
@@ -56,8 +55,7 @@ def basic()
   # Cleanup
   remove $test_path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def timestamps()
   let test_path = "test_metadata_time.txt"
 
@@ -76,8 +74,7 @@ def timestamps()
   # Cleanup
   remove $test_path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def closed_fails()
   let test_path = "test_metadata_closed.txt"
 
@@ -89,8 +86,7 @@ def closed_fails()
 
   remove $test_path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def unix_fields()
   if (sys.os_info().family == :WINDOWS:)
     ignore "requires non-Windows"
@@ -118,8 +114,7 @@ def unix_fields()
 
   remove $test_path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def windows_attrs()
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires Windows"
@@ -172,8 +167,7 @@ def windows_attrs()
 
   remove $test_path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def windows_batch_attrs()
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires Windows"
@@ -194,8 +188,7 @@ def windows_batch_attrs()
   remove $first
   remove $second
 
-#[test]
-#[vfs]
+#[test, vfs]
 def linux_attrs()
   if (sys.os_info().os != :LINUX:)
     ignore "requires Linux"
@@ -233,8 +226,7 @@ def linux_attrs()
 
   remove $test_path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def macos_attrs()
   if (sys.os_info().os != :MACOS:)
     ignore "requires macOS"
@@ -263,8 +255,7 @@ def macos_attrs()
 
   remove $test_path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def len_type()
   # Test metadata returns correct len and type for a file
   let test_path = "test_metadata_len.txt"
@@ -280,8 +271,7 @@ def len_type()
 
   remove $test_path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def fs_basic()
   let test_path = "test_fs_metadata.txt"
 
@@ -309,8 +299,7 @@ def fs_basic()
 
   remove $test_path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def freebsd_attrs()
   if (sys.os_info().os != :FREEBSD:)
     ignore "requires FreeBSD"
@@ -341,8 +330,7 @@ def freebsd_attrs()
 
   remove $test_path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def unix_raw()
   if (sys.os_info().family == :WINDOWS:)
     ignore "requires non-Windows"
@@ -367,8 +355,7 @@ def unix_raw()
 
   remove $test_path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def nominal_platform_classes()
   open entry.txt w do |file| file.write "data"
   let meta = metadata entry.txt
@@ -417,8 +404,7 @@ def nominal_platform_classes()
       assert_eq $unix_filesystem.no_atime nil
   remove entry.txt
 
-#[test]
-#[vfs]
+#[test, vfs]
 def is_mount_marked_from_mount_up()
   if (sys.os_info().os != :LINUX:)
     ignore "requires Linux"

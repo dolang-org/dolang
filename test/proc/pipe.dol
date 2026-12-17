@@ -19,8 +19,7 @@ import
     - SinkStop
 
 # A program's bytes come through a receiver's stream exactly, without framing.
-#[test]
-#[vfs]
+#[test, vfs]
 def receiver_io_reads_program_bytes()
   let res = pipeline
     do echo foo
@@ -126,8 +125,7 @@ def write_then_put()
 
 # A program reads a sender's stream as bytes, and values sent afterward go into
 # the same pipe.
-#[test]
-#[vfs]
+#[test, vfs]
 def sender_io_feeds_program()
   let res = pipeline
     do write_then_put()
@@ -161,8 +159,7 @@ def put_until_stopped seen
 
 # A program that exits without reading its input stops the sender with
 # `SinkStop`, which the pipeline treats as expected downstream termination.
-#[test]
-#[vfs]
+#[test, vfs]
 def early_program_exit_stops_sender()
   let seen = []
   let res = pipeline
@@ -184,8 +181,7 @@ def early_receiver_exit_stops_sender()
 
 # The sender's stop doesn't hide a failure from the program that stopped it.
 # Whether the sender stops or is canceled first is a race.
-#[test]
-#[vfs]
+#[test, vfs]
 def failing_program_still_raises()
   assert_throws $proc.Error do
     pipeline

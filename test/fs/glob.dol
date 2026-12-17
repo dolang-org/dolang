@@ -23,29 +23,21 @@ def populate block ...rest
   Path("build.rs").write ""
   block(...rest)
 
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def basic()
   assert_eq [...glob "*.rs"] [Path "build.rs"]
 
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def max_depth()
   assert_eq [...glob "**/*.rs" max_depth: 1] [Path "build.rs"]
 
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def path()
   assert_eq [...Path("src").glob("*.rs")] [Path "src/foo.rs", Path "src/lib.rs"]
 
 # Wildcards match a hidden entry only with `hidden: true`. A component that
 # starts with a literal `.` matches a name that starts with one.
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def hidden()
   Path(".cache").create_dir()
   Path(".cache/data").write ""
@@ -64,55 +56,41 @@ def hidden()
 # A pattern with no wildcards names one path, so it matches that path and
 # nothing else: a literal directory isn't walked, and a literal file comes back
 # without a trailing separator, which every later `stat` would reject.
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def literal_file()
   assert_eq [...glob "build.rs"] [Path "build.rs"]
   # The consequence, not just the spelling: the result has to be usable.
   fs.remove all: true ...glob("build.rs")
   assert (!Path("build.rs").exists())
 
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def literal_dir()
   assert_eq [...glob "src"] [Path "src"]
 
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def literal_missing()
   assert_eq [...glob "nonexistent.rs"] []
 
 # A literal prefix that doesn't lead to a directory has nothing below it to
 # match.
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def missing_prefix()
   assert_eq [...glob "missing/*.rs"] []
   assert_eq [...glob "missing/deeper/**/*.rs"] []
 
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def prefix_through_file()
   assert_eq [...glob "build.rs/*.rs"] []
   assert_eq [...glob "build.rs/sub/*.rs"] []
 
 # The same holds for the path searched from.
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def path_missing_root()
   assert_eq [...Path("missing").glob("*.rs")] []
   assert_eq [...Path("build.rs").glob("*.rs")] []
   assert_eq [...Path("build.rs/sub").glob("*.rs")] []
 
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def result_is_seq()
   let paths = glob "src/*.rs"
   assert_eq $paths.len 2
@@ -134,10 +112,7 @@ def with_link block ...rest
   symlink_dir $Path("outside").canonical() (Path "src/link")
   block(...rest)
 
-#[test]
-#[vfs]
-#[populate]
-#[with_link]
+#[test, vfs, populate, with_link]
 def stops_at_links_by_default()
   assert_eq [...glob "src/**/*.rs"] [Path "src/foo.rs", Path "src/lib.rs"]
   assert_eq [...glob "src/**/*.rs" stop: :CROSS:] [Path "src/foo.rs", Path "src/lib.rs"]
@@ -145,29 +120,21 @@ def stops_at_links_by_default()
   # The link itself still matches
   assert_eq [...glob "src/l*"] [Path "src/lib.rs", Path "src/link"]
 
-#[test]
-#[vfs]
-#[populate]
-#[with_link]
+#[test, vfs, populate, with_link]
 def follow_follows_links()
   let expected = [Path "src/foo.rs", Path "src/lib.rs", Path "src/link/out.rs"]
   assert_eq [...glob "src/**/*.rs" follow: true] $expected
   assert_eq [...glob "src/**/*.rs" follow: true stop: :CROSS:] $expected
   assert_eq [...Path("src").glob("**/*.rs", follow: true)] $expected
 
-#[test]
-#[vfs]
-#[populate]
-#[with_link]
+#[test, vfs, populate, with_link]
 def base_link_is_followed()
   assert_eq [...glob "src/link/*"] [Path "src/link/out.rs"]
   assert_eq [...Path("src/link").glob("*")] [Path "src/link/out.rs"]
 
 # With `ignore: true`, a link back to a directory the search is inside
 # matches as itself, holding nothing.
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def ignore_cycles()
   symlink_dir $Path("src").canonical() (Path "src/up")
   assert_throws $std.Error do [...glob "src/**" follow: true]
@@ -176,9 +143,7 @@ def ignore_cycles()
   assert_eq [...Path("src").glob("**", follow: true, ignore: true)] $expected
   assert_throws $std.TypeError do [...glob "*" ignore: (1 !@ std.Unknown)]
 
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def rejects_bad_stop()
   assert_throws $ValueError do [...glob "*" stop: (:TARGET: !@ std.Unknown)]
   assert_throws $ValueError do [...glob "*" stop: (:LINK: !@ std.Unknown)]
@@ -188,9 +153,7 @@ def rejects_bad_stop()
   assert_throws $std.Error do [...(glob !@ std.Unknown) "*" resolve: :LINK:]
 
 # With a block, `glob` passes it an iterator and returns its result.
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def scoped()
   let found = glob "**/*.rs" sorted: true do |paths|
     assert_type $std.Iter $paths
@@ -207,9 +170,7 @@ def scoped()
   assert_throws $std.TypeError do
     glob "*" sorted: (1 !@ std.Unknown) do |paths| paths.next()
 
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def scoped_closed_on_exit()
   let saved = glob "**/*.rs" do |paths|
     paths.next()
@@ -217,9 +178,7 @@ def scoped_closed_on_exit()
   assert_throws $std.StateError do
     saved.next()
 
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def scoped_closed_on_error()
   let saved = nil
   assert_throws $ValueError do
@@ -229,9 +188,7 @@ def scoped_closed_on_error()
   assert_throws $std.StateError do
     saved.next()
 
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def scoped_rejects_pattern_before_block()
   let ran = false
   assert_throws $std.Error do
@@ -240,9 +197,7 @@ def scoped_rejects_pattern_before_block()
   assert $ !ran
 
 # With `limit:`, the search ends once it has that many matches.
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def limit()
   assert_eq [...glob "**/*.rs" limit: 1] [Path "build.rs"]
   assert_eq [...glob "**/*.rs" limit: 2] [Path "build.rs", Path "src/foo.rs"]
@@ -257,9 +212,7 @@ def limit()
 
 # A block gets every match in whatever order they are found, unless it asks
 # for them sorted. `sorted: false` returns them so.
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def unsorted()
   let expected = [Path "build.rs", Path "src/foo.rs", Path "src/lib.rs"]
   let streamed = glob "**/*.rs" do |paths| [...paths]
@@ -275,9 +228,7 @@ def unsorted()
   assert_throws $std.TypeError do [...glob "*" sorted: (1 !@ std.Unknown)]
 
 # Several patterns are one search: a path is found once, in sorted order.
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def several_patterns()
   assert_eq [...glob "src/*.rs" "*.rs" "**/lib.rs"] $
     - $Path("build.rs")
@@ -295,9 +246,7 @@ def several_patterns()
   assert_throws $std.TypeError do [...glob((1 !@ std.Unknown), "*.rs")]
 
 # `exclude:` leaves out what its patterns match and everything below.
-#[test]
-#[vfs]
-#[populate]
+#[test, vfs, populate]
 def exclude()
   Path("src/gen").create_dir()
   Path("src/gen/out.rs").write ""

@@ -27,8 +27,7 @@ import compress
     - TypeError
     - ValueError
 
-#[test]
-#[vfs]
+#[test, vfs]
 def header_then_decompress()
   compress.compress body.gz :GZIP: do |stream| stream.write "compressed body"
   let body = fs.Path("body.gz").read()
@@ -44,8 +43,7 @@ def header_then_decompress()
     buf.seek start: 0
     assert_eq $buf.read_line() "header line\n"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def lending_keeps_write_order()
   let buf = Buffered $fs.open("data", "w", buffer: false)
   buf.write "plain "
@@ -60,8 +58,7 @@ def lending_keeps_write_order()
   compress.decompress $buf do |stream|
     assert_eq $stream.read(10) b"compressed"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def write_pieces()
   let buf = Buffered $fs.open("data", "w", buffer: false)
   assert_eq (buf.write "one" b"\n" "two") 7
@@ -69,8 +66,7 @@ def write_pieces()
   buf.close()
   assert_eq (fs.Path("data").read_str()) "one\ntwo\nthree"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def lines()
   fs.Path("lines.txt").write "one\r\ntwo\nthree"
   let buf = Buffered $fs.open("lines.txt", buffer: false)
@@ -86,8 +82,7 @@ def lines()
   assert_eq [...buf.lines().chomp()] ["one", "two", "three"]
   buf.close()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def read_str()
   # "é" is two bytes, and "€" three.
   fs.Path("text.txt").write "aé€b"
@@ -103,8 +98,7 @@ def read_str()
   assert_eq $buf.read_str() "é€b"
   buf.close()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def invalid_utf8()
   fs.Path("bad.txt").write b"ok\n\xff\xfe\n"
   let buf = Buffered $fs.open("bad.txt", buffer: false)
@@ -122,8 +116,7 @@ def invalid_utf8()
   assert_throws $RuntimeError do buf.read_str()
   buf.close()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def tell_and_seek()
   fs.Path("seek.txt").write "0123456789"
   let buf = Buffered $fs.open("seek.txt", buffer: false)
@@ -137,8 +130,7 @@ def tell_and_seek()
   assert_eq $buf.read() b"89"
   buf.close()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def read_write_switching()
   let buf = Buffered $fs.open("rw.txt", "w+", buffer: false)
   buf.write "hello world"
@@ -152,8 +144,7 @@ def read_write_switching()
   buf.close()
   assert_eq $fs.Path("rw.txt").read() b"hello WORLD"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def large_transfers()
   let data = BinBuf()
   for i = (0..5000)
@@ -168,8 +159,7 @@ def large_transfers()
   assert_eq $buf.read() $data
   buf.close()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def put_and_flush()
   let file = fs.open out.txt w buffer: false
   let buf = Buffered $file
@@ -192,8 +182,7 @@ def closing_a_buffer_leaves_its_source_open()
   assert_eq $source.data b"data"
   assert_eq $source.closed false
 
-#[test]
-#[vfs]
+#[test, vfs]
 def wrong_direction()
   fs.Path("ro.txt").write "data"
   let buf = Buffered $fs.open("ro.txt", buffer: false)
@@ -207,8 +196,7 @@ def wrong_direction()
   buf.close()
   assert_throws $TypeError do Buffered (1 !@ std.Unknown)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def streams_are_io()
   fs.Path("plain.txt").write "plain"
   let buf = Buffered $fs.open("plain.txt", buffer: false)
@@ -226,8 +214,7 @@ def streams_are_io()
     stream.close()
     assert_eq $stream.readable false
 
-#[test]
-#[vfs]
+#[test, vfs]
 def helpers_on_native_streams()
   fs.Path("in.txt").write "héllo\nworld\n"
   let raw = fs.open in.txt buffer: false
@@ -248,8 +235,7 @@ def helpers_on_native_streams()
   assert_throws $RuntimeError do bad.read_all_str()
   bad.close()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copy_between_native_streams()
   fs.Path("in.txt").write "data"
   let source = fs.open in.txt buffer: false
@@ -471,8 +457,7 @@ def zip_through_cursors()
       assert_eq (file.read_all_str()) "Hello, World!"
 
 # A bounded window reads an archive stored partway through a file
-#[test]
-#[vfs]
+#[test, vfs]
 def zip_embedded_in_file()
   let buf = BinBuf()
   zip.open (Cursor buf) "w" do |out|
@@ -487,8 +472,7 @@ def zip_embedded_in_file()
       source.open "inner.txt" do |entry|
         assert_eq (entry.read_all_str()) "inside"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def window_writes_file()
   fs.open data.bin w do |file| file.write "0123456789"
   fs.open data.bin r+ do |file|

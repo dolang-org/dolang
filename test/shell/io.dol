@@ -212,8 +212,7 @@ def the_value_edge_round_trips()
 
 # The child takes what is left of the input, and reading through the file
 # afterwards picks up after it rather than reading the same bytes again.
-#[test]
-#[vfs]
+#[test, vfs]
 def input_reads_on_after_a_child()
   let echo = script $cd() echo.dol $ r|
     import shell
@@ -378,8 +377,7 @@ def naming_shell_stderr_inherits_the_stream()
 
 
 # Writing after a child continues after its output, on either stream.
-#[test]
-#[vfs]
+#[test, vfs]
 def output_continues_after_a_child()
   let path = script $cd() output.dol $ r|
     import shell

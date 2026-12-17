@@ -16,8 +16,7 @@ import sys
   time:
     - DateTime
 
-#[test]
-#[vfs]
+#[test, vfs]
 def move_file()
   let src = Path "source.txt"
   let dst = Path "dest.txt"
@@ -31,8 +30,7 @@ def move_file()
   open $dst r do |f|
     assert_eq (f.read_str()) "hello move"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def move_directory_requires_all()
   let src = Path "src"
   create_dir $src
@@ -41,8 +39,7 @@ def move_directory_requires_all()
   assert_throws $RuntimeError do
     move $src $dst
 
-#[test]
-#[vfs]
+#[test, vfs]
 def move_directory_with_all()
   let src = Path "src"
   let nested = (src / "nested")
@@ -58,8 +55,7 @@ def move_directory_with_all()
   open (dst / "nested" / "file.txt") r do |f|
     assert_eq (f.read_str()) "nested move"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def path_move_method()
   let src = Path "source.txt"
   let dst = Path "dest.txt"
@@ -73,8 +69,7 @@ def path_move_method()
   open $dst r do |f|
     assert_eq (f.read_str()) "method move"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def move_merge_into_populated_tree()
   let src = Path "src"
   create_dir (src / "kept") all: true
@@ -95,8 +90,7 @@ def move_merge_into_populated_tree()
   assert_eq ((dst / "new" / "deep" / "file.txt").read_str()) "added"
   assert_eq $dst.metadata().modified.unix_secs 3000.0
 
-#[test]
-#[vfs]
+#[test, vfs]
 def move_merge_kind_mismatch_raises()
   create_dir (Path "src" / "sub") all: true
   create_dir dst
@@ -108,8 +102,7 @@ def move_merge_kind_mismatch_raises()
   assert $kept.exists()
   assert_eq ((Path "dst" / "sub").read_str()) "file"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def move_without_merge_into_populated_directory_raises()
   create_dir src
   create_dir dst

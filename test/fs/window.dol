@@ -25,8 +25,7 @@ import std:
 def numbered()
   "".join ((0..20000).map(do |i| "$i\n"))
 
-#[test]
-#[vfs]
+#[test, vfs]
 def forked_windows_read_concurrently()
   let path = "test_fs_window_concurrent.bin"
   write $path $numbered()
@@ -52,8 +51,7 @@ def forked_windows_read_concurrently()
   open $path buffer: false $check
   remove $path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def forked_window_leaves_file_position()
   let path = "test_fs_window_position.bin"
   write $path b"abcdefgh"
@@ -68,8 +66,7 @@ def forked_window_leaves_file_position()
   open $path buffer: false $check
   remove $path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def forked_window_sees_pending_writes()
   let path = "test_fs_window_pending.bin"
   open $path "w+" do |file|
@@ -79,8 +76,7 @@ def forked_window_sees_pending_writes()
     assert_eq (file.tell()) 5
   remove $path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def window_writes_file()
   let path = "test_fs_window_write.bin"
   def check file @ (File | RawFile)
@@ -95,8 +91,7 @@ def window_writes_file()
   open $path "r+" buffer: false $check
   remove $path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def seekable_files_fork()
   let path = "test_fs_window_forkable.bin"
   write $path b"abc"
@@ -112,8 +107,7 @@ def seekable_files_fork()
     check (open path mode buffer: false) $forkable
   remove $path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def fork_has_its_own_position()
   let path = "test_fs_fork.bin"
   def check file @ (File | RawFile)
@@ -136,8 +130,7 @@ def fork_has_its_own_position()
   open $path "r+" buffer: false $check
   remove $path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def append_file_does_not_fork()
   let path = "test_fs_no_fork.bin"
   open $path "a" do |file|

@@ -34,8 +34,7 @@ import
     - os_info
     - UnsupportedError
 
-#[test]
-#[vfs]
+#[test, vfs]
 def basic_open()
   let path = "open_basic.txt"
   open $path w do |file|
@@ -48,8 +47,7 @@ def basic_open()
   f.close()
   f.close()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def block_scope()
   let path = "open_block.txt"
   open $path w do |file|
@@ -63,8 +61,7 @@ def block_scope()
   assert_eq $result "success"
 
 
-#[test]
-#[vfs]
+#[test, vfs]
 def buffer_chooses_types()
   for mode = ["r", "w", "a", "r+", "w+", "a+"]
     open modes.txt w do |file| file.write "hello\n"
@@ -94,8 +91,7 @@ def buffer_chooses_types()
         open $path $mode buffer: true do |file| assert (type file File)
         open $path $mode buffer: false do |file| assert (type file RawFile)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def b_modes_are_rejected()
   open modes.txt w do |file| file.write "hello"
   for mode = ["rb", "wb", "r+b", "a+b"]
@@ -107,8 +103,7 @@ def b_modes_are_rejected()
   assert_throws $TypeError do open modes.txt buffer: (1 !@ std.Unknown)
   assert_throws $TypeError do open modes.txt buffer: (nil !@ std.Unknown)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def exclusive_modes_create_new_files()
   open fresh.txt x do |file| file.write "one"
   assert_eq (read_str "fresh.txt") "one"
@@ -119,8 +114,7 @@ def exclusive_modes_create_new_files()
     file.seek start: 0
     assert_eq (file.read_str()) "two"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def default_modes_and_block_cleanup()
   open default.txt w do |file| file.write "hello"
   let path = Path default.txt
@@ -148,16 +142,14 @@ def default_modes_and_block_cleanup()
   for file = held
     assert_throws $StateError do file.read()
 
-#[test]
-#[vfs]
+#[test, vfs]
 def block_form_flushes_buffered_writes()
   open flushed.txt w do |file|
     file.write "pending"
     assert_eq (read_str "flushed.txt") ""
   assert_eq (read_str "flushed.txt") "pending"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def reads_and_iteration_depend_on_buffering()
   open values.txt w do |file| file.write "one\ntwo\n"
   open values.txt do |file|
@@ -173,8 +165,7 @@ def reads_and_iteration_depend_on_buffering()
     for chunk = file
       assert (type chunk Bin)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def kinds_can_be_matched()
   open match.txt w do |file| file.write "hello"
   def label file @ (File | RawFile)
@@ -184,8 +175,7 @@ def kinds_can_be_matched()
   assert_eq (open "match.txt" buffer: true label) buffered
   assert_eq (open "match.txt" buffer: false label) raw
 
-#[test]
-#[vfs]
+#[test, vfs]
 def files_are_io_streams()
   open io.txt w do |file| file.write "hello"
   def check file @ (File | RawFile)
@@ -194,8 +184,7 @@ def files_are_io_streams()
   open io.txt buffer: true $check
   open io.txt buffer: false $check
 
-#[test]
-#[vfs]
+#[test, vfs]
 def capabilities_follow_the_mode()
   open caps.txt w do |file| file.write "hello"
   let cases @ Array[(OpenHow, Array[Bool])] = $
@@ -211,8 +200,7 @@ def capabilities_follow_the_mode()
     check (open "caps.txt" mode) $caps
     check (open "caps.txt" mode buffer: false) $caps
 
-#[test]
-#[vfs]
+#[test, vfs]
 def granular_access()
   open access.txt w do |file| file.write "hello"
   # No access keyword reads
@@ -232,8 +220,7 @@ def granular_access()
   assert_eq (read_str "access.txt") "Jello!?"
   assert_throws $TypeError do open access.txt write: (:TRUNCATE: !@ std.Unknown)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def granular_disposition()
   # Nothing is created or truncated unless asked for
   assert_throws $NotFoundError do open missing.txt write: true
@@ -253,8 +240,7 @@ def granular_disposition()
     assert_eq (file.read_str()) ""
   assert_eq (read_str "readonly.txt") ""
 
-#[test]
-#[vfs]
+#[test, vfs]
 def granular_conflicts()
   open conflicts.txt w do |file| file.write "x"
   assert_throws $ValueError do open conflicts.txt exists: :FAIL: missing: :FAIL:
@@ -266,8 +252,7 @@ def granular_conflicts()
     assert_throws $ValueError do open conflicts.txt r ...(options !@ std.Unknown)
     assert_throws $ValueError do (Path "conflicts.txt").open r ...(options !@ std.Unknown)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def creation_mode()
   if (os_info().family != :UNIX:)
     assert_throws $UnsupportedError do open mode.txt write: true missing: :CREATE: mode: 0o600
@@ -280,8 +265,7 @@ def creation_mode()
   let unix_fs.Metadata(opened) = metadata mode.txt
   assert_eq (opened.mode.int & 0o777) 0o600
 
-#[test]
-#[vfs]
+#[test, vfs]
 def windows_only_options()
   if (os_info().family == :WINDOWS:)
     return nil
@@ -298,8 +282,7 @@ def windows_only_options()
   open windows.txt share: [:READ:, :WRITE:, :DELETE:] do |file|
     assert_eq (file.read_str()) "x"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def windows_options()
   if (os_info().family != :WINDOWS:)
     return nil
@@ -349,8 +332,7 @@ def windows_options()
   open dir_handle read: false backup: true do |file|
     assert_eq [file.readable, file.writable] [false, false]
 
-#[test]
-#[vfs]
+#[test, vfs]
 def link_handles()
   if (os_info().os != :LINUX:)
     return nil

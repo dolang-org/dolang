@@ -28,8 +28,7 @@ def seeded path content
     f.write $content
   path
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copies_to_end_of_source()
   seeded "streaming-src.txt" "0123456789"
   open "streaming-src.txt" r do |src|
@@ -42,8 +41,7 @@ def copies_to_end_of_source()
   let content = fs.read_str "streaming-dst.txt"
   assert_eq $content "0123456789"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copies_a_range_without_moving_either_cursor()
   seeded "ranged-src.txt" "0123456789"
   seeded "ranged-dst.txt" "XXXXXXXXXX"
@@ -56,8 +54,7 @@ def copies_a_range_without_moving_either_cursor()
   let content = fs.read_str "ranged-dst.txt"
   assert_eq $content "XXX234XXXX"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copies_an_open_ended_range()
   seeded "open-end-src.txt" "0123456789"
   open "open-end-src.txt" r do |src|
@@ -67,8 +64,7 @@ def copies_an_open_ended_range()
   let content = fs.read_str "open-end-dst.txt"
   assert_eq $content "6789"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copies_a_range_with_an_implicit_start()
   seeded "implicit-start-src.txt" "0123456789"
   open "implicit-start-src.txt" r do |src|
@@ -78,8 +74,7 @@ def copies_a_range_with_an_implicit_start()
   let content = fs.read_str "implicit-start-dst.txt"
   assert_eq $content "01230123456789"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copies_a_size_from_the_cursor()
   seeded "sized-src.txt" "0123456789"
   open "sized-src.txt" r do |src|
@@ -92,8 +87,7 @@ def copies_a_size_from_the_cursor()
   let content = fs.read_str "sized-dst.txt"
   assert_eq $content "456"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def comes_up_short_only_at_end_of_source()
   seeded "short-src.txt" "01234"
   open "short-src.txt" r do |src|
@@ -104,8 +98,7 @@ def comes_up_short_only_at_end_of_source()
   let content = fs.read_str "short-dst.txt"
   assert_eq $content "01234"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copies_nothing_for_an_empty_range()
   seeded "empty-src.txt" "0123456789"
   seeded "empty-dst.txt" "ABC"
@@ -115,8 +108,7 @@ def copies_nothing_for_an_empty_range()
   let content = fs.read_str "empty-dst.txt"
   assert_eq $content "ABC"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def successive_copies_follow_the_destination_cursor()
   seeded "successive-src.txt" "0123456789"
   open "successive-src.txt" r do |src|
@@ -128,8 +120,7 @@ def successive_copies_follow_the_destination_cursor()
   let content = fs.read_str "successive-dst.txt"
   assert_eq $content "012789"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def appends_to_an_append_handle()
   seeded "append-src.txt" "0123456789"
   seeded "append-dst.txt" "start:"
@@ -142,8 +133,7 @@ def appends_to_an_append_handle()
   let content = fs.read_str "append-dst.txt"
   assert_eq $content "start:0189"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def refuses_an_offset_on_an_append_handle()
   seeded "append-offset-src.txt" "0123456789"
   seeded "append-offset-dst.txt" "start:"
@@ -154,8 +144,7 @@ def refuses_an_offset_on_an_append_handle()
       assert_throws $UnsupportedError do
         copy_data $src $dst range: (0..2) clone: :REQUIRE:
 
-#[test]
-#[vfs]
+#[test, vfs]
 def the_method_form_matches_the_module_form()
   seeded "forms-src.txt" "0123456789"
   open "forms-src.txt" r do |src|
@@ -167,8 +156,7 @@ def the_method_form_matches_the_module_form()
   let b = fs.read_str "forms-b.txt"
   assert_eq $a $b
 
-#[test]
-#[vfs]
+#[test, vfs]
 def rejects_a_range_together_with_a_size()
   seeded "both-src.txt" "0123456789"
   open "both-src.txt" r do |src|
@@ -176,8 +164,7 @@ def rejects_a_range_together_with_a_size()
       assert_throws $ValueError do
         copy_data $src $dst range: (0..2) size: 2
 
-#[test]
-#[vfs]
+#[test, vfs]
 def rejects_a_malformed_range()
   seeded "bad-range-src.txt" "0123456789"
   open "bad-range-src.txt" r do |src|
@@ -191,8 +178,7 @@ def rejects_a_malformed_range()
       assert_throws $TypeError do
         copy_data $src $dst range: ("0..5" !@ std.Unknown)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def rejects_a_non_file_argument()
   seeded "non-file-src.txt" "0123456789"
   open "non-file-src.txt" r do |src|
@@ -201,8 +187,7 @@ def rejects_a_non_file_argument()
     assert_throws $TypeError do
       src.copy_data ("not-a-handle" !@ std.Unknown)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def rejects_a_closed_handle()
   seeded "closed-src.txt" "0123456789"
   let src = open "closed-src.txt" r
@@ -211,8 +196,7 @@ def rejects_a_closed_handle()
     assert_throws $StateError do
       copy_data $src $dst range: (0..2)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copies_between_disjoint_regions_of_one_handle()
   seeded "self-disjoint.txt" "0123456789"
   open "self-disjoint.txt" r+ do |f|
@@ -220,8 +204,7 @@ def copies_between_disjoint_regions_of_one_handle()
   let content = fs.read_str "self-disjoint.txt"
   assert_eq $content "0123450129"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def rejects_a_cursor_copy_from_a_handle_to_itself()
   seeded "self-cursor.txt" "0123456789"
   open "self-cursor.txt" r+ do |f|
@@ -232,8 +215,7 @@ def rejects_a_cursor_copy_from_a_handle_to_itself()
     assert_throws $StateError do
       f.copy_data $f range: (0..4)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def rejects_overlapping_regions_of_one_file()
   seeded "overlap.txt" "0123456789"
   open "overlap.txt" r+ do |f|
@@ -246,8 +228,7 @@ def rejects_overlapping_regions_of_one_file()
       assert_throws $InvalidInputError do
         copy_data $src $dst range: (0..8) offset: 4
 
-#[test]
-#[vfs]
+#[test, vfs]
 def clone_modes_are_accepted_and_require_is_conditional()
   seeded "clone-src.txt" "0123456789"
   let cloned = 0
@@ -276,8 +257,7 @@ def clone_modes_are_accepted_and_require_is_conditional()
   else
     assert_eq $cloned 0
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copies_more_than_one_chunk()
   # Larger than the 2 MiB VFS operation bound, so the Do binding must loop.
   seeded "large-src.bin" $CHUNK
@@ -292,8 +272,7 @@ def copies_more_than_one_chunk()
   # several megabytes of it.
   assert (str(content) == CHUNK) "large copy content differs"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def large_same_file_copies_validate_and_preserve_the_whole_request()
   let filler = "x".repeat $CHUNK.len
   seeded "large-self.bin" "$CHUNK$filler"
@@ -306,8 +285,7 @@ def large_same_file_copies_validate_and_preserve_the_whole_request()
   let content = fs.read_str "large-self.bin"
   assert (content == "$CHUNK$CHUNK") "large same-file copy content differs"
 
-#[test]
-#[vfs]
+#[test, vfs]
 def required_clone_loops_when_the_filesystem_supports_it()
   seeded "large-clone-src.bin" $CHUNK
   let cloned = 0
@@ -325,8 +303,7 @@ def required_clone_loops_when_the_filesystem_supports_it()
   else
     assert_eq $cloned 0
 
-#[test]
-#[vfs]
+#[test, vfs]
 def append_copy_loops_and_tracks_the_actual_end()
   seeded "large-append-src.bin" $CHUNK
   seeded "large-append-dst.bin" "prefix"
@@ -337,8 +314,7 @@ def append_copy_loops_and_tracks_the_actual_end()
   let content = fs.read "large-append-dst.bin"
   assert_eq $content.len (CHUNK.len + 6)
 
-#[test]
-#[vfs]
+#[test, vfs]
 def relays_between_two_sessions()
   seeded "cross-session-src.txt" $CHUNK
   open "cross-session-src.txt" r do |src|
@@ -353,8 +329,7 @@ def relays_between_two_sessions()
   assert (content == CHUNK) "relay copy content differs"
 
 
-#[test]
-#[vfs]
+#[test, vfs]
 def copies_between_file_kinds()
   seeded mixed-src.txt "hello"
   def copy src@(fs.File | fs.RawFile) dst@(fs.File | fs.RawFile)
