@@ -545,7 +545,7 @@ test("the console's geometry is the output pane's, so its lines fit", async ({ p
 
   // The Progress example's lines fit a desktop-sized pane
   await page.setViewportSize({ width: 1600, height: 900 });
-  await source(page, readFileSync(new URL('../src/examples/libraries/progress.dol', import.meta.url), 'utf8'));
+  await source(page, readFileSync(new URL('../src/examples/modules/progress.dol', import.meta.url), 'utf8'));
   await run(page);
   await expect(page.locator('#error')).toBeEmpty();
   const lines = await wrappedLines(page);
@@ -822,13 +822,13 @@ test('the examples drawer closes once an example loads, on Escape, and on a clic
 test('the examples drawer keeps collapsed groups across visits', async ({ page }) => {
   const toggle = page.locator('#example-title');
   await toggle.click();
-  await page.locator('#examples summary', { hasText: 'Libraries' }).click();
+  await page.locator('#examples summary', { hasText: 'Modules' }).click();
   await expect(example(page, 'Checksums')).toBeHidden();
   await expect(example(page, 'Classes')).toBeVisible();
   // The group hides its entries at once, but `toggle`, which stores them, is
   // dispatched later
   await expect.poll(() => page.evaluate(() => localStorage.getItem('dolang-playground:collapsed-examples')))
-    .toBe('["Libraries"]');
+    .toBe('["Modules"]');
   await page.reload();
   await toggle.click();
   await expect(example(page, 'Checksums')).toBeHidden();

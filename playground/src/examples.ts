@@ -11,7 +11,7 @@ const files = import.meta.glob('./examples/*/*.dol', { eager: true, query: '?raw
 
 const groupLabels: Record<string, string> = {
   language: 'Language',
-  libraries: 'Libraries',
+  modules: 'Modules',
   types: 'Type Checking',
 };
 
