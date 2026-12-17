@@ -106,6 +106,8 @@ dodo playground-test
 ```
 
 The task builds production assets and tests the browser UI with Chromium.
+Arguments after `--` go to `playwright test`, as in
+`dodo playground-test -- -g "examples drawer"`.
 Specs without a page, such as `run.spec.ts` and `analysis.spec.ts`, load the
 shipped module in Node to test the adapter and analysis directly.
 `dodo wasm-lint` checks the adapter with Clippy.

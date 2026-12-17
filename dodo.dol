@@ -800,9 +800,14 @@ dodo.rules $
 
   "playground-test":
     help: build and test the browser playground (requires Playwright Chromium)
+    rest:
+      kind: :ARG:
+      meta: ARGS
+      help: "arguments to `playwright test`"
+      collect: true
     do |args|
       playground_build (Spec args tuple: WASM_TUPLE profile: "wasm")
-      dodo.show npm --prefix playground test
+      dodo.show npm --prefix playground test -- ...args.rest
 
   "wasm-lint":
     help: check dolang-wasm and the crates it builds for wasm for clippy warnings
