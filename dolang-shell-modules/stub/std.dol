@@ -755,9 +755,6 @@ pub @class Map[S @ {**}]: Mixed[S]
   @def values[K] self key @ K -> Iter[IndexItem[S, K]]
   pub def values self key = ...
 
-  # Yields key-value pairs, as ordinary iteration does.
-  pub def pairs self -> Iter[Entries[S]]
-
   # Destructures by key, leaving a rest that can also be destructured.
   pub def (unpack) self -> MixedRest[S]
 
@@ -1420,20 +1417,6 @@ pub class BaseArray[T]: Iterable[T] @Seq[T]
 
   # Returns an iterator with read-only unpacking.
   pub def iter self -> UnpackIter[T]
-    ...
-
-  # Returns an iterator yielding `(index, value)` pairs.
-  #
-  # ## Example
-  #
-  # ```playground
-  # for i v = [10, 20, 30].pairs()
-  #   echo "$i: $v"
-  # # 0: 10
-  # # 1: 20
-  # # 2: 30
-  # ```
-  pub def pairs self -> UnpackIter[Tuple[Int, T]]
     ...
 
   @def (index)[K] self key@K -> IndexItem[{*T}, K]
@@ -2658,15 +2641,8 @@ do
   # Returns an iterator of keys. Each distinct key is yielded exactly once, in the
   # order its first pair was inserted.
   #
-  # To visit each value of a repeated key, use
-  # [`pairs`](std.BaseDict.pairs) instead.
+  # To visit each value of a repeated key, iterate the dictionary instead.
   pub def keys self -> UnpackIter[Keys[S]]
-    ...
-
-  # Returns an iterator yielding `(key, value)` pairs, the same as ordinary
-  # iteration, so that a [`Dict`](std.Dict) and an [`Array`](std.Array) can be
-  # iterated by key and value alike.
-  pub def pairs self -> Iter[Entries[S]]
     ...
 
   # Returns an iterator of values. With no argument, it yields all stored values in
@@ -2916,11 +2892,6 @@ do
   # Returns an iterator of keys: each position, and each distinct key once, in
   # the order its first value was added.
   pub def keys self -> UnpackIter[Keys[Ts]]
-    ...
-
-  # Returns an iterator yielding `(key, value)` pairs, the same as ordinary
-  # iteration.
-  pub def pairs self -> Iter[Entries[Ts]]
     ...
 
   # Returns an iterator of values. With a `key`, it yields only that position's
@@ -6060,10 +6031,6 @@ do
   pub def iter self -> UnpackIter[Union[...Ts]]
     ...
 
-  # Returns an iterator yielding `(index, value)` pairs.
-  pub def pairs self -> UnpackIter[Tuple[Int, Value]]
-    ...
-
   @def (index)[K] self key@K -> IndexItem[Ts, K]
   @def (index) self range@Range[Int] -> Tuple[*Union[...Ts]]
 
@@ -6072,7 +6039,7 @@ do
   # ```playground
   # #> import test:
   # #>   - assert_eq
-  # let pair = {name: "Alice"}.pairs().next()
+  # let pair = {name: "Alice"}.iter().next()
   # assert_eq $pair[0] :name:
   # assert_eq $pair[1] "Alice"
   # assert_eq $pair[-1] "Alice"

@@ -762,7 +762,6 @@ impl<'v> Protocol<'v> for ViewObj<'v> {
         } else if matches!(
             field.tag(),
             sym::GET
-                | sym::PAIRS
                 | sym::KEYS
                 | sym::VALUES
                 | sym::COUNT

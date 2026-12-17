@@ -22,7 +22,6 @@ use crate::{
     error::{Error, ErrorKind, Result, UnwindEntry},
     frame::Frame,
     gc::{self, Base, BaseWeak, Collect, Gc, arena},
-    method,
     object::{
         self, BoundMethod, backtrace,
         bin::BinObj,
@@ -35,7 +34,7 @@ use crate::{
     },
     stdlib::fmt as fmt_obj,
     strand::{PinScope, Strand, in_native_frame},
-    sym::{self, Sym},
+    sym::Sym,
     vm::{Alloc, AllocExt, Vm},
     with_slots,
 };
@@ -1972,16 +1971,6 @@ impl<'v> Value<'v> {
         let _op = strand.start_op();
         self.op_sink(strand, Output::as_slot(&mut out, private::Sealed))
             .await
-    }
-
-    /// Iterate pairs.  This is a shortcut to call the `pairs` method on the value.
-    #[inline]
-    pub async fn pairs<'a, 's>(
-        &self,
-        strand: &'a mut Strand<'v, 's>,
-        out: impl Output<'v>,
-    ) -> Result<'v, 's, ()> {
-        method!(strand, self, Sym::well_known(sym::PAIRS), out)
     }
 
     /// Receive from iterator

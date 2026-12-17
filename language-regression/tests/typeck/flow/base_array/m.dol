@@ -47,8 +47,6 @@ pub def read view @ BaseArray[Int]
   #   ^: flow std.Bool
   let _ = view.iter()
   #   ^: flow std.UnpackIter[std.Int]
-  let _ = view.pairs()
-  #   ^: flow std.UnpackIter[(std.Int, std.Int)]
   let _ = [...view]
   #   ^: flow std.Array[std.Int]
   let first ...rest = view

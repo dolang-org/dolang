@@ -48,7 +48,7 @@ assert_eq $seen [1, 2]
 
 assert_eq ([1, 2, 3, 4].iter().count()) 4
 assert_eq ([1, 2, 3, 4].iter().filter(do |x| x % 2 == 0).count()) 2
-assert_eq ([1, 2, 3].pairs().count()) 3
+assert_eq ([1, 2, 3].enumerate().count()) 3
 
 assert_eq ([1, 2, 3, 4].iter().fold 0 (do |acc x| acc + x)) 10
 assert_eq ([1, 2, 3, 4].iter().fold 1 (do |acc x| acc * x)) 24

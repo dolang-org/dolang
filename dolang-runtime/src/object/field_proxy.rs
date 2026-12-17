@@ -136,7 +136,7 @@ impl<'v> Protocol<'v> for FieldProxy<'v> {
                 strand.store(out, len);
                 Ok(())
             }
-            sym::CONTAINS | sym::COUNT | sym::GET | sym::KEYS | sym::VALUES | sym::PAIRS => {
+            sym::CONTAINS | sym::COUNT | sym::GET | sym::KEYS | sym::VALUES => {
                 BoundMethod::create(strand, &this, field, out);
                 Ok(())
             }
@@ -241,12 +241,6 @@ impl<'v> Protocol<'v> for FieldProxy<'v> {
                     None => 0..fields.symbols.len(),
                 };
                 create_iter(strand, &fields, range, Yields::Values, out);
-                Ok(())
-            }
-            sym::PAIRS => {
-                unpack!(strand, args =>);
-                let fields = this.borrow(strand)?;
-                create_iter(strand, &fields, 0..fields.symbols.len(), Yields::Pairs, out);
                 Ok(())
             }
             _ => super::iter::iterable_mcall(strand, &this, method, args, out).await,

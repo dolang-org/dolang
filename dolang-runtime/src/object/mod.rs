@@ -111,7 +111,6 @@ pub(crate) struct BuiltinTypes<'v> {
     pub(crate) array_iter: TypeHandle<'v, array::Iter<'v>>,
     pub(crate) array_rest: TypeHandle<'v, array::RestObj<'v>>,
     pub(crate) array_sink: TypeHandle<'v, array::SinkObj<'v>>,
-    pub(crate) array_pairs: TypeHandle<'v, array::Pairs<'v>>,
     pub(crate) array: TypeHandle<'v, array::Array<'v>>,
     pub(crate) array_view: TypeHandle<'v, array_view::ViewObj<'v>>,
     pub(crate) array_view_iter: TypeHandle<'v, array_view::IterObj<'v>>,
@@ -186,7 +185,6 @@ pub(crate) struct BuiltinTypes<'v> {
     pub(crate) accessor_type: TypeHandle<'v, class::AccessorTypeObj>,
     pub(crate) tuple: TypeHandle<'v, tuple::TupleObj<'v>>,
     pub(crate) tuple_iter: TypeHandle<'v, tuple::Iter<'v>>,
-    pub(crate) tuple_pairs: TypeHandle<'v, tuple::Pairs<'v>>,
 
     // Builtin type object vtbls
     pub(crate) value_type: TypeHandle<'v, types::Value>,
@@ -263,7 +261,6 @@ impl<'v> BuiltinTypes<'v> {
             array_iter: types.register_type_handle(),
             array_rest: types.register_type_handle(),
             array_sink: types.register_type_handle(),
-            array_pairs: types.register_type_handle(),
             array: types.register_type_handle(),
             array_view: types.register_type_handle(),
             array_view_iter: types.register_type_handle(),
@@ -335,7 +332,6 @@ impl<'v> BuiltinTypes<'v> {
             strbuf_chunks: types.register_type_handle(),
             sym: types.register_type_handle(),
             tuple_iter: types.register_type_handle(),
-            tuple_pairs: types.register_type_handle(),
             tuple: types.register_type_handle(),
             verbatim_f64: types.register_type_handle(),
             verbatim_int: types.register_type_handle(),

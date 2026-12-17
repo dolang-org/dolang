@@ -30,7 +30,7 @@ assert_eq (filtered.min()) 2
 let ranged = (Range start: 5 end: 0 step: -1).iter()
 assert_eq (ranged.min()) 1
 
-let pair = ([10, 20]).pairs().max()
+let pair = ([10, 20]).enumerate().max()
 assert_eq $pair[0] 1
 assert_eq $pair[1] 20
 

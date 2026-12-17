@@ -38,7 +38,6 @@ assert_throws $TypeError do rec["a"]
 # Keys are not fields
 assert_throws $std.FieldError do rec.a
 assert_throws $std.FieldError do rec.keys
-assert_throws $std.FieldError do rec.pairs
 
 # A `Pack` is Iterable over its key/value pairs
 assert (type rec Iterable)

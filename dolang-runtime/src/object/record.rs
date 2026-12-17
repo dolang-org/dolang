@@ -555,7 +555,6 @@ impl<'v> Protocol<'v> for Record<'v> {
             | sym::GET
             | sym::POP
             | sym::DELETE
-            | sym::PAIRS
             | sym::KEYS
             | sym::VALUES
             | sym::COUNT
@@ -659,10 +658,6 @@ impl<'v> Protocol<'v> for Record<'v> {
                 let deleted = this.borrow_mut(strand)?.delete(&key);
                 strand.store(out, deleted);
                 Ok(())
-            }
-            sym::PAIRS => {
-                unpack!(strand, args =>);
-                Iter::create(strand, &this, Mode::Pairs, out)
             }
             sym::KEYS => {
                 unpack!(strand, args =>);
@@ -1030,7 +1025,6 @@ impl<'v> Protocol<'v> for Class {
                 Method(sym::GET),
                 Method(sym::POP),
                 Method(sym::DELETE),
-                Method(sym::PAIRS),
                 Method(sym::KEYS),
                 Method(sym::VALUES),
                 Method(sym::COUNT),

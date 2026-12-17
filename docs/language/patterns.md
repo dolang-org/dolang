@@ -210,7 +210,7 @@ bind point => Point $
 for k v = {name: "Alice", age: 30}
   echo "$k: $v"
 
-for index value = [10, 20, 30].pairs()
+for index value = [10, 20, 30].enumerate()
   echo "$index: $value"
 
 for :name :age = [{name: "Alice", age: 30}, {name: "Bob", age: 44}]
