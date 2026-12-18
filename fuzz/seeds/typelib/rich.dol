@@ -1,0 +1,25 @@
+pub @match Cmd[N]
+  | @[M]
+    cmd: M
+  => Cmd[M]
+  name: N
+
+#[unsealed "a.b" "c"]
+pub class Config[T]
+  field port @ T = ...
+
+  #[getter]
+  pub def port obj -> T
+    obj.#port
+
+  #[setter]
+  pub def port obj value @ T
+    obj.#port = value
+
+  pub def pick[U @ Int] self u @ U :key @ Str = "k" *more @ Int <Int -> (T, U)
+    ...
+
+pub def named[N] _spec @ BaseDict[Cmd[N]] -> N
+  ...
+
+pub @let Pairs[*Ts] = Tuple[...Ts, ...Ts]

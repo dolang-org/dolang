@@ -1,0 +1,19 @@
+import lib:
+  - Box
+  - double
+  - first
+  - @Pair
+  - @Shape
+  - limit
+  - loose
+  - apply
+  - nest
+let b @ Box[Int] = Box 1
+apply $first 1
+apply $double 1
+let p @ Pair[Int] = (1, 2)
+let s @ Shape = nil
+double 2
+first [1]
+let l @ Str = limit
+let m @ Str = loose
