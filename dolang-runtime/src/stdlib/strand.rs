@@ -33,6 +33,7 @@ use crate::{
     with_instance, with_interrupt_mask, with_slots,
 };
 
+mod lazy;
 mod lock;
 mod scope;
 
@@ -277,6 +278,7 @@ impl<'v> Local<'v> for StrandLocalData {
 struct StrandTypes<'v> {
     key: Type<'v, Key>,
     resource: Type<'v, Resource>,
+    lazy: Type<'v, lazy::Lazy>,
     mutex: Type<'v, lock::Mutex>,
     rwlock: Type<'v, lock::RwLock>,
     lock: Type<'v, lock::Guard<lock::LockGrant>>,
@@ -291,6 +293,7 @@ struct StrandState<'v> {
     local: LocalKey<'v, StrandLocalData>,
     local_root: LocalRootKey<'v>,
     types: StrandTypes<'v>,
+    lazy: lazy::LazySyms<'v>,
 }
 
 struct StrandStateTag;
@@ -612,12 +615,19 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
     builder.lazy::<StrandStateTag>(&["strand"], move |reg| {
         let key = reg.register_type();
         let resource_type = reg.register_type();
+        let lazy = reg.register_type();
         let mutex = reg.register_type();
         let rwlock = reg.register_type();
         let lock = reg.register_type();
         let read_lock = reg.register_type();
         let write_lock = reg.register_type();
         let scope = reg.register_type();
+        let lazy_syms = lazy::LazySyms {
+            pending: reg.sym("PENDING"),
+            running: reg.sym("RUNNING"),
+            done: reg.sym("DONE"),
+            error: reg.sym("ERROR"),
+        };
         let state = reg.register_state::<StrandStateTag>(StrandState {
             resource,
             next_resource_id: Cell::new(0),
@@ -626,6 +636,7 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
             types: StrandTypes {
                 key,
                 resource: resource_type,
+                lazy,
                 mutex,
                 rwlock,
                 lock,
@@ -633,6 +644,7 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
                 write_lock,
                 scope,
             },
+            lazy: lazy_syms,
         });
         let input_key = reg.sym("input");
         let output_key = reg.sym("output");
@@ -652,6 +664,7 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
             .value("StrandInfo", strand_info_class)
             .value("Key", state.types.key)
             .value("Resource", state.types.resource)
+            .value("Lazy", state.types.lazy)
             .value("Mutex", state.types.mutex)
             .value("RwLock", state.types.rwlock)
             .value("Lock", state.types.lock)

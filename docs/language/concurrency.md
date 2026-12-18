@@ -253,6 +253,32 @@ was at that point. Use `try`/`finally` inside the block to restore an invariant.
 A strand aborted while holding a lock may not have restored it, so it poisons
 the lock: every later attempt to take it raises `StateError`.
 
+### Lazy values
+
+A [`strand.Lazy`](strand.Lazy) computes a value on its first call and gives
+the same value on every later call:
+
+```playground
+#> import test:
+#>   - assert_eq
+let loads = 0
+let port = strand.Lazy do
+  loads = (loads + 1)
+  8080
+
+let ports = fork
+  do port()
+  do port()
+
+assert_eq $ports (8080, 8080)
+assert_eq $loads 1
+```
+
+A strand that calls it while another strand runs the block waits for the
+result. If the block raises, every later call raises the same error, and the
+block doesn't run again. [`get`](strand.Lazy.get) reads the value without
+running the block, and [`state`](strand.Lazy.state) tells whether it has run.
+
 ## Pipelines
 
 ### `pipeline`

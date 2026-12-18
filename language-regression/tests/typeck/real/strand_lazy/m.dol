@@ -1,0 +1,24 @@
+@check strict
+
+import strand
+
+def run_twice f@(() -> Int) -> Int
+  (f() + f())
+
+pub def forced n@Int -> Int
+  let lazy = strand.Lazy do n
+  let value = lazy()
+  #   ^~~~~: flow std.Int
+  (value + run_twice lazy)
+
+pub def peeked n@Int s@Str -> (Int | Str | nil)
+  let lazy = strand.Lazy do n
+  let missing = lazy.get()
+  #   ^~~~~~~: flow nil | std.Int
+  let fallback = lazy.get default: $s
+  #   ^~~~~~~~: flow std.Int | std.Str
+  (missing || fallback)
+
+pub def state s@Str -> Bool
+  let lazy = strand.Lazy do s
+  (lazy.state == :DONE:)

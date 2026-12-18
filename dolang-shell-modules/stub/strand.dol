@@ -116,6 +116,67 @@ pub class Key[T]
   do -> R
     ...
 
+# Computes a value on its first call and gives the same value on every later
+# call.
+#
+# ```playground
+# let port = strand.Lazy do
+#   echo loading
+#   8080
+# echo $port()
+# echo $port()
+# ```
+#
+# `block` runs at most once. Its result may be `nil`. A strand that calls a
+# `Lazy` while another strand runs `block` waits for it to finish. The `Lazy`
+# drops `block` once it starts, along with what it captured.
+#
+# If `block` raises, every later call raises the same error, including from
+# strands that were waiting for it, and `block` doesn't run again. Only the
+# first call's error has a backtrace through `block`. Cancellation of the
+# strand running `block` is such an error.
+pub class Lazy[T]: Func
+  # Creates a `Lazy` that computes its value with `block`.
+  pub def (init)
+    self
+    # Computes the value.
+    block @ (() -> T)
+  do
+    ...
+
+  # Gives the value, running `block` if it hasn't run.
+  #
+  # ## Errors
+  #
+  # | Exception | Condition |
+  # | --- | --- |
+  # | the error `block` raised | `block` raised, on this call or an earlier one |
+  # | [`DeadlockError`](std.DeadlockError) | `block` is running on the calling strand, or on a scoped parent of it, as in a [`fork`](strand.fork) inside `block` |
+  pub def (call) self -> T
+    ...
+
+  # Gives the value if `block` has finished, and otherwise `default`, the
+  # result of `else`, or `nil`, without running `block`.
+  #
+  # ## Errors
+  #
+  # The error `block` raised, if it raised.
+  pub def get[D = nil]
+    self
+    # Given if the value isn't ready.
+    :default @ D = ...
+    # Called if the value isn't ready.
+    :else @ (() -> D) = ...
+  do -> (T | D)
+    ...
+
+  # How far computing the value has gone: `:PENDING:` before the first call,
+  # `:RUNNING:` while `block` runs, `:DONE:` once it has returned and
+  # `:ERROR:` once it has raised.
+  #[getter]
+  pub def state self -> (:PENDING: | :RUNNING: | :DONE: | :ERROR:)
+    ...
+
 # Grants access to the value of a [`Mutex`](strand.Mutex).
 #
 # [`Mutex.with`](strand.Mutex.with) passes one to its block. The guard is live
