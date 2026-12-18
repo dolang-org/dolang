@@ -312,39 +312,6 @@ pub(crate) fn eq_items<'v, 's>(
     Ok(true)
 }
 
-pub(crate) fn lt_items<'a, 'v: 'a, 's>(
-    strand: &mut Strand<'v, 's>,
-    left: impl IntoIterator<Item = &'a ArgItem<'v>>,
-    right: impl IntoIterator<Item = &'a ArgItem<'v>>,
-) -> Result<'v, 's, bool> {
-    let (mut left, mut right) = (left.into_iter(), right.into_iter());
-    let (mut lint, mut rint) = (0, 0);
-    let mut index = 0;
-    with_slots!(strand, |mut lk, mut rk| {
-        loop {
-            let Some((lkey, lvalue)) = left.next() else {
-                return Ok(right.next().is_some());
-            };
-            let Some((rkey, rvalue)) = right.next() else {
-                return Ok(false);
-            };
-            index += 1;
-            if index % crate::INTERRUPT_INTERVAL == 0 {
-                strand.check_trap()?;
-            }
-            set_key(strand, lkey, lint, Slot::reborrow(&mut lk));
-            set_key(strand, rkey, rint, Slot::reborrow(&mut rk));
-            lint += i64::from(lkey.is_none());
-            rint += i64::from(rkey.is_none());
-            for (l, r) in [(&*lk, &*rk), (lvalue, rvalue)] {
-                if !l.eq(strand, r)? {
-                    return l.lt(strand, r);
-                }
-            }
-        }
-    })
-}
-
 /// Spreads `items` into `sink` as positional and symbol-keyed items.
 pub(crate) fn spread_items<'v, 's>(
     strand: &mut Strand<'v, 's>,
@@ -363,19 +330,6 @@ pub(crate) fn spread_items<'v, 's>(
         }
         Ok(())
     })
-}
-
-/// Places the key of an item into `out`: the symbol, or the position `int` counts
-fn set_key<'v>(
-    strand: &mut Strand<'v, '_>,
-    key: &Option<GcObj<'v, SymObj>>,
-    int: i64,
-    out: Slot<'v, '_>,
-) {
-    match key {
-        Some(key) => strand.store(out, key),
-        None => strand.store(out, int),
-    }
 }
 
 // ── Unpacking ───────────────────────────────────────────────────────
@@ -952,22 +906,6 @@ impl<'v> Protocol<'v> for PackObj<'v> {
         Ok(())
     }
 
-    fn op_lt<'a, 's>(
-        this: Recv<'v, 'a, Self>,
-        strand: &'a mut Strand<'v, 's>,
-        other: &Value<'v>,
-        mut out: Slot<'v, '_>,
-    ) -> Result<'v, 's, ()> {
-        let Some(other) = other.downcast_ref(strand.builtin_types().pack) else {
-            return Err(Error::unsupported(strand, "`<`"));
-        };
-        let left = this.get();
-        let right = other.items();
-        let flag = lt_items(strand, &left.items, right)?;
-        strand.store(&mut out, flag);
-        Ok(())
-    }
-
     fn op_index<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
@@ -1417,7 +1355,6 @@ impl<'v> Protocol<'v> for Class {
                 ..Value,
                 Method(sym::INIT_METHOD),
                 Method(sym::FMT_METHOD),
-                Method(sym::LT_METHOD),
                 Getter(sym::LEN),
                 Method(sym::GET),
                 Method(sym::WITH),

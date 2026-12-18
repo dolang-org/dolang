@@ -2859,19 +2859,6 @@ do
   pub def (unpack) self -> MixedRest[S]
     ...
 
-  # Dicts compare lexicographically in insertion order: by the first entries
-  # that differ, key before value, and otherwise by size. Those keys or values
-  # must be ordered themselves.
-  #
-  # ```playground
-  # #> import test:
-  # #>   - assert
-  # assert ({a: 1} < {a: 2})
-  # assert ({a: 1} < {a: 1, b: 0})
-  # ```
-  pub def (lt) self other @ BaseDict[{**}] -> Bool
-    ...
-
 
 # Dictionaries are **ordered**, mutable key-value mappings. They preserve
 # insertion order and are **multi-maps**: a single key can have multiple values.
@@ -3099,16 +3086,6 @@ do
   # Destructures the record: positional patterns take its positional items,
   # and key patterns its keys.
   pub def (unpack) self -> MixedRest[Ts]
-    ...
-
-  # Records compare by their items, as [`Pack`](std.Pack) values do.
-  #
-  # ```playground
-  # #> import test:
-  # #>   - assert
-  # assert ({1, a: 1} < {1, a: 2})
-  # ```
-  pub def (lt) self other @ BaseRecord[...] -> Bool
     ...
 
 
@@ -4966,19 +4943,6 @@ do
   pub def (spread) self -> Spread[Ts]
     ...
 
-  # Packs compare lexicographically in order: by the first items that differ,
-  # key before value, and otherwise by length. A positional item's key is its
-  # position. Those keys or values must be ordered themselves.
-  #
-  # ```playground
-  # #> import test:
-  # #>   - assert
-  # assert ((a: 1) < (a: 2))
-  # assert ((1, a: 1) < (1, a: 1, 0))
-  # ```
-  pub def (lt) self other @ Pack[...] -> Bool
-    ...
-
 
 # Sets are ordered, mutable collections with unique membership semantics.
 #
@@ -6117,16 +6081,6 @@ do
 
   # Unpacks items by position and symbol, as a [`Pack`](std.Pack) does.
   pub def (unpack) self -> Unpack[Ts, Rest: MixedRest[Ts], Pos: SeqRest[Ts]]
-    ...
-
-  # Structs compare by their items, as [`Pack`](std.Pack) values do.
-  #
-  # ```playground
-  # #> import test:
-  # #>   - assert
-  # assert (Struct((a: 1)) < Struct((a: 2)))
-  # ```
-  pub def (lt) self other @ BaseStruct[...] -> Bool
     ...
 
 

@@ -191,24 +191,6 @@ impl<'v> Protocol<'v> for Struct<'v> {
         })
     }
 
-    fn op_lt<'a, 's>(
-        this: Recv<'v, 'a, Self>,
-        strand: &'a mut Strand<'v, 's>,
-        other: &Value<'v>,
-        mut out: Slot<'v, '_>,
-    ) -> Result<'v, 's, ()> {
-        let Some(other) = other.downcast_ref(strand.builtin_types().structure) else {
-            return Err(Error::unsupported(strand, "`<`"));
-        };
-        let left = this.borrow(strand)?;
-        with_pin!(strand, other, |other| {
-            let right = other.borrow().ok_or_else(|| Error::conflict(strand))?;
-            let flag = pack::lt_items(strand, &left.items, &right.items)?;
-            strand.store(&mut out, flag);
-            Ok(())
-        })
-    }
-
     fn op_index<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
@@ -396,7 +378,6 @@ impl<'v> Protocol<'v> for Class {
                 ..Value,
                 Method(sym::INIT_METHOD),
                 Method(sym::FMT_METHOD),
-                Method(sym::LT_METHOD),
                 Method(sym::INDEX_METHOD),
                 Method(sym::ASSIGN_METHOD),
                 Method(sym::ITER_METHOD),

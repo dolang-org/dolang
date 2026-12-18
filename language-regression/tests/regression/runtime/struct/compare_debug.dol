@@ -9,12 +9,6 @@ assert (!((struct a: 1 b: 2) == (struct b: 2 a: 1)))
 assert (!((struct a: 1) == (struct a: 2)))
 assert (!((struct a: 1) == (pack a: 1)))
 
-# Ordering follows `Pack`
-assert ((struct 1) < (struct 1 2))
-assert ((struct 1) < (struct 2))
-assert (!((struct 1) < (struct 1)))
-assert_throws $std.TypeError do ((struct 1) < (pack 1))
-
 # Equal structs hash equally, but not as the equal `Pack` does
 assert_eq (std.hash (struct a: 1)) (std.hash (struct a: 1))
 assert ((std.hash (struct a: 1)) != (std.hash (pack a: 1)))

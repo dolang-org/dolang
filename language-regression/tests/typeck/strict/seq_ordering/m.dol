@@ -1,11 +1,7 @@
-# Strings, binary data, buffers, arrays, tuples, dicts, packs, structs and
-# records are ordered, so every comparison operator takes two of the same kind.
+# Strings, binary data, buffers, arrays and tuples are ordered, so every
+# comparison operator takes two of the same kind.
 
 @check strict
-
-import std:
-  - @BaseRecord
-  - @BaseStruct
 
 pub def strs a @ Str b @ Str -> Bool
   (a < b && a <= b || a > b || a >= b)
@@ -29,15 +25,3 @@ pub def mismatched a @ Str b @ Bin -> Bool
 
 pub def bufs a @ StrBuf b @ StrBuf c @ BinBuf d @ BinBuf -> Bool
   (a < b && c >= d)
-
-pub def dicts a @ Dict[{**Int}] b @ BaseDict[{name: Str}] -> Bool
-  (a < b && b > a)
-
-pub def packs a @ Pack[a: Int] b @ Pack[Int, b: Str] -> Bool
-  (a < b && a <= b)
-
-pub def structs a @ Struct[a: Int] b @ BaseStruct[Str] -> Bool
-  (a > b)
-
-pub def records a @ Record[a: Int] b @ BaseRecord[Int, b: Str] -> Bool
-  (a < b && a >= b)
