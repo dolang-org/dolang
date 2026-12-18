@@ -28,13 +28,15 @@ use dolang_util::sort::SortDyn;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
-    AccessorChannel, BadRecursion, BinderRef, BoundViolation, DeclNode, Designated, Diag,
-    DynamicCast, Fill, Head, KeyedPatternPacks, NegativeCount, NotAClass, ParameterKeys,
+    AccessorChannel, BadRecursion, BinderRef, BoundLanes, BoundViolation, DeclNode, Designated,
+    Diag, DynamicCast, Fill, Head, KeyedPatternPacks, NegativeCount, NotAClass, ParameterKeys,
     QuantifiedArgument, Referent, RestLanes, Role, SettledCycle, SettledValue, Tables, UnitDiag,
     UnquotableResult, interface,
     quote::Unquotable,
     sig::{self, Form},
-    surface::{Class, Interned, ParamKind, Ref, TypeExpr, TypeKey, TypeParam, TypeQuant},
+    surface::{
+        Class, Interned, ParamKind, Quantifier, Ref, TypeExpr, TypeKey, TypeParam, TypeQuant,
+    },
 };
 use crate::{
     RestKind,
@@ -727,12 +729,15 @@ impl Check<'_, '_> {
         }
     }
 
-    /// Check a declaration signature as declared: its binder defaults, and a def's
-    /// or method's rests and written channels
+    /// Check a declaration signature as declared: its binders' bounds and
+    /// defaults, and a def's or method's rests and written channels
     fn signature(&mut self, id: DeclId, sig: usize) {
         let decl = self.declaration((id, sig));
         if let Some(DeclNode::Class(class)) = self.tables.decl(id).surface() {
             self.supertypes(id, decl, class);
+        }
+        if let Some(DeclNode::Quantifier(quantifier)) = self.tables.decl(id).surface() {
+            return self.quantifier(id, decl, quantifier);
         }
         let declaration = self.db.declaration(decl);
         // An alias without binders may be of a quantified type
@@ -742,8 +747,11 @@ impl Check<'_, '_> {
             return self.function_signature(id, sig, decl, declaration.ty);
         };
         for (slot, binder) in binders.iter().enumerate() {
-            let (Some(default), Some(span)) = (binder.default, declaration.binders[slot].default)
-            else {
+            let source = &declaration.binders[slot];
+            if let Some(span) = source.bound {
+                self.bound_lanes(decl, binder, span);
+            }
+            let (Some(default), Some(span)) = (binder.default, source.default) else {
                 continue;
             };
             // Both are interpreted in the group, so they relate under its rigids as written
@@ -766,6 +774,35 @@ impl Check<'_, '_> {
             );
         }
         self.function_signature(id, sig, decl, *body);
+    }
+
+    /// Check the binders of a quantified type or a family's case, which its type
+    /// holds: its declaration is only the group its sites are checked in
+    fn quantifier(&mut self, id: DeclId, decl: DeclId, quantifier: &Quantifier) {
+        let tables = self.tables;
+        let unit = tables.decl(id).unit;
+        let Some(Type::Quantified { binders, .. }) =
+            quantifier.interned.get().map(|ty| self.db.ty(ty))
+        else {
+            return;
+        };
+        for (binder, written) in binders.iter().zip(&quantifier.binders) {
+            if let Some(bound) = written.bound {
+                let span = tables.site_ty(bound).span();
+                self.bound_lanes(decl, binder, UnitSpan { unit, span });
+            }
+        }
+    }
+
+    /// Check that a rest binder's written bound admits only the items its sigil
+    /// takes: positional for `*`, keyed by symbols for `**`, and either for
+    /// `...`. Both are interpreted in `decl`'s group.
+    fn bound_lanes(&mut self, decl: DeclId, binder: &Binder, span: UnitSpan) {
+        let (Binding::Rest(rest), Some(bound)) = (binder.binding, binder.bound) else {
+            return;
+        };
+        let verdict = self.relate(Some(decl), bound, self.db.rest_shape(rest));
+        self.report(verdict, span, BoundLanes(span.span, rest));
     }
 
     /// Check a class's supertypes, which are applications with no type expression

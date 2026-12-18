@@ -834,6 +834,8 @@ pub(crate) struct BinderSource {
         reason = "diagnostics don't cite a binder's declaration yet"
     )]
     pub(crate) span: UnitSpan,
+    /// Where its bound is written, in the declaration that owns it
+    pub(crate) bound: Option<UnitSpan>,
     pub(crate) default: Option<UnitSpan>,
     pub(crate) origin: BinderOrigin,
 }

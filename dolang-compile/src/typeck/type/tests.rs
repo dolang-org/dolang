@@ -250,6 +250,7 @@ fn decay_locked_keeps_only_covariant_literals() {
         let metadata = BinderSource {
             name: source.name.unwrap(),
             span: source.span,
+            bound: None,
             default: None,
             origin: BinderOrigin::Written,
         };
@@ -479,6 +480,7 @@ fn generic_definitions_remain_quantified_and_metadata_is_parallel() {
                 binders: vec![BinderSource {
                     name: binder_name,
                     span,
+                    bound: None,
                     default: None,
                     origin: BinderOrigin::Written,
                 }]
@@ -534,6 +536,7 @@ fn nominal_supertypes_use_the_structural_binder_scope() {
         let metadata = BinderSource {
             name: src.name.unwrap(),
             span: src.span,
+            bound: None,
             default: None,
             origin: BinderOrigin::Written,
         };
@@ -1853,6 +1856,7 @@ fn generic(db: &mut Database, name: &str, count: usize, body: TypeId) -> DeclId 
         .map(|_| BinderSource {
             name: source.name.unwrap(),
             span: source.span,
+            bound: None,
             default: None,
             origin: BinderOrigin::Written,
         })
@@ -3084,6 +3088,7 @@ fn erased_arguments_are_written_as_their_bounds_where_they_vary() {
         let metadata = BinderSource {
             name: source.name.unwrap(),
             span: source.span,
+            bound: None,
             default: None,
             origin: BinderOrigin::Written,
         };

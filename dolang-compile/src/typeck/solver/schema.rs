@@ -1561,7 +1561,17 @@ impl Solver<'_> {
                 let Some((bound, _)) = self.abstract_bound(Abstract::Skolem(id)) else {
                     return Err(Residual::Unsupported("an included skolem without a bound").into());
                 };
-                return self.include_rigid(term, bound, multiplicity, item, keep, shape, depth);
+                let binding = Some(self.skolem(id).binding);
+                return self.include_rigid(
+                    term,
+                    bound,
+                    binding,
+                    multiplicity,
+                    item,
+                    keep,
+                    shape,
+                    depth,
+                );
             }
             // A schema family's application stays whole: on the expected side
             // it takes the items left over, which must fit one of its cases
@@ -1621,12 +1631,21 @@ impl Solver<'_> {
                 Ok(())
             }
             Type::Rigid { .. } => {
-                self.rigid(view.ty)?;
+                let binding = self.rigid(view.ty)?.map(|binder| binder.binding);
                 let Some((bound, _)) = self.abstract_bound(Abstract::Rigid(view.ty)) else {
                     return Err(Residual::Unsupported("an included rigid without a bound").into());
                 };
                 let rigid = self.closed(view.ty);
-                self.include_rigid(rigid, bound, multiplicity, item, keep, shape, depth)
+                self.include_rigid(
+                    rigid,
+                    bound,
+                    binding,
+                    multiplicity,
+                    item,
+                    keep,
+                    shape,
+                    depth,
+                )
             }
             // A repeated schema interning didn't reduce may stand for several
             // counts, so it's opaque as a rigid is: on the actual side, one
@@ -1638,7 +1657,7 @@ impl Solver<'_> {
                     environment: view.environment,
                 });
                 let repeat = Term::View(view);
-                self.include_rigid(repeat, any, multiplicity, item, keep, shape, depth)
+                self.include_rigid(repeat, any, None, multiplicity, item, keep, shape, depth)
             }
             _ => Err(Residual::Unsupported("this kind of included schema").into()),
         }
@@ -2028,12 +2047,15 @@ impl Solver<'_> {
     }
 
     /// Flatten an included rigid or skolem into `shape`: opaque, or its bound if
-    /// `keep` leaves it out
+    /// `keep` leaves it out. A `*` or `**` binder's sigil gives its lanes, which
+    /// its bound stays within and may map over the binder itself. Any other's
+    /// are read from its bound, which may narrow a `...` binder's.
     #[expect(clippy::too_many_arguments, reason = "an inclusion's parts")]
     fn include_rigid(
         &self,
         rigid: Term,
         bound: Term,
+        binding: Option<Binding>,
         multiplicity: Multiplicity,
         item: usize,
         keep: Option<&FxHashSet<Term>>,
@@ -2046,7 +2068,10 @@ impl Solver<'_> {
         if multiplicity != Multiplicity::Required {
             return Err(Residual::Unsupported("an optional or repeated included rigid").into());
         }
-        let lanes = self.lanes(bound, depth + 1)?;
+        let lanes = match binding {
+            Some(Binding::Rest(lanes @ (Rest::Positional | Rest::Keyed))) => lanes,
+            _ => self.lanes(bound, depth + 1)?,
+        };
         shape.positional.push(Slot::Opaque(shape.opaque.len()));
         shape.opaque.push(Opaque {
             opacity: Opacity::Rigid(rigid),
@@ -2056,7 +2081,6 @@ impl Solver<'_> {
         Ok(())
     }
 
-    /// Which lanes the schemas below a bound can occupy
     /// The schema of just the mapping an item is, `{...P}` viewed in `view`'s
     /// environment, if it's one: a mapped inclusion, or the inclusion of such a
     /// schema
@@ -2091,6 +2115,7 @@ impl Solver<'_> {
         Ok(lanes.expect("a mapping has a pack"))
     }
 
+    /// Which lanes the schemas below a bound can occupy
     fn lanes(&self, bound: Term, depth: usize) -> Result<Rest, Issue> {
         let mut shape = Shape::default();
         self.include(bound, Multiplicity::Required, 0, None, &mut shape, depth)?;

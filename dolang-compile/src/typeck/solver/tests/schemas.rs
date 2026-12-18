@@ -255,6 +255,35 @@ fn rest_shape_inclusions_of_rigids_and_unknown() {
 
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_star_binders_rigid_takes_its_sigils_lanes() {
+    let mut db = Database::new();
+    let cmp = nominal(&mut db, "Cmp", vec![binder(Variance::Invariant)], vec![]);
+    let pack = db.intern(Type::Bound {
+        reference: BoundRef::new(0, 0),
+        kind: Kind::Schema,
+    });
+    // Its bound maps over the binder itself, so its lanes can't be read from it
+    let over_itself = db.mapped(Mapping {
+        packs: vec![pack].into(),
+        key: None,
+        value: apply(&db, cmp, &[reference(&db, 0, 0)]),
+    });
+    let of_pack = items(&db, vec![include(Multiplicity::Required, pack)]);
+    let body = function(&db, &[], db.top());
+    let binder = bounded(
+        Kind::Schema,
+        Binding::Rest(Rest::Positional),
+        Some(over_itself),
+    );
+    let f = generic(&mut db, vec![binder], body);
+    db.seal();
+    let values = db.rest_shape(Rest::Positional);
+    assert_eq!(under(&db, f, of_pack, values).status, Status::Proven);
+    assert_eq!(under(&db, f, over_itself, values).status, Status::Proven);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn schema_contents_can_skip_optional_atoms() {
     let mut db = Database::new();
     let int = int(&mut db);
