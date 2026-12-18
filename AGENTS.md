@@ -654,6 +654,11 @@ one, whether written in Do or native. `#[unsealed]` opens it to any module, and
 `#[exhaustive]` and `#[abstract]`, the checker knows that a `match` covering
 every direct subclass is complete.
 
+An abstract class may mark methods `#[abstract]`, with `...` as the body. A
+class that isn't abstract must override every abstract method it inherits,
+including the prelude's: a `class X: Iter` defines `(next)`, which ends by
+throwing `std.IterStop()`, and a `class X: Iterable` defines `(iter)`.
+
 An empty `:` introduces vertical supertypes. Mix bin-packed lines and single
 supertype dash lines; a dedented `do` ends the list. Protocols use the same
 layout, with implicitly checker-only supertypes:
