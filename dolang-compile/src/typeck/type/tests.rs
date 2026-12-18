@@ -2091,6 +2091,30 @@ fn a_keyed_mapping_keys_each_item_by_its_key() {
 
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_mapping_over_a_mapping_not_yet_known_stays() {
+    let mut db = Database::new();
+    let pack = reference(&mut db, 0, 0, Kind::Schema);
+    let pattern = reference(&mut db, 0, 0, Kind::Type);
+    let (_, boxed, _) = declare(&mut db, DeclKind::Class, "Box");
+    let boxed = intern(
+        &mut db,
+        Type::Apply {
+            base: boxed,
+            args: vec![Argument::Positional(pattern)].into(),
+            kind: Kind::Type,
+        },
+    );
+    let inner = map(&mut db, &[pack], boxed);
+    let outer = map(&mut db, &[inner], boxed);
+    assert_ne!(outer, inner);
+    assert_eq!(
+        db.mapping(outer).map(|mapping| &mapping.packs[..]),
+        Some(&[inner][..])
+    );
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn a_mapping_over_a_known_pack_reduces_item_by_item() {
     let mut db = Database::new();
     // `(item) -> T`, where `T` is outside the mapping

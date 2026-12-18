@@ -2847,6 +2847,12 @@ impl Database {
             }
         };
         if let [items] = &spliced[..] {
+            // Over just a mapping not yet known, it's already as reduced as it gets
+            if let [only] = &items[..]
+                && matches!(only.element, Element::Map(_))
+            {
+                return None;
+            }
             let items = items.iter().map(|spliced| match spliced.element {
                 Element::Positional(ty) => mapped(spliced.multiplicity, None, &[ty]),
                 Element::Keyed { key, value } => mapped(spliced.multiplicity, Some(key), &[value]),
