@@ -250,6 +250,7 @@ fn decay_locked_keeps_only_covariant_literals() {
         let metadata = BinderSource {
             name: source.name.unwrap(),
             span: source.span,
+            bound: None,
             default: None,
             origin: BinderOrigin::Written,
         };
@@ -479,6 +480,7 @@ fn generic_definitions_remain_quantified_and_metadata_is_parallel() {
                 binders: vec![BinderSource {
                     name: binder_name,
                     span,
+                    bound: None,
                     default: None,
                     origin: BinderOrigin::Written,
                 }]
@@ -534,6 +536,7 @@ fn nominal_supertypes_use_the_structural_binder_scope() {
         let metadata = BinderSource {
             name: src.name.unwrap(),
             span: src.span,
+            bound: None,
             default: None,
             origin: BinderOrigin::Written,
         };
@@ -1853,6 +1856,7 @@ fn generic(db: &mut Database, name: &str, count: usize, body: TypeId) -> DeclId 
         .map(|_| BinderSource {
             name: source.name.unwrap(),
             span: source.span,
+            bound: None,
             default: None,
             origin: BinderOrigin::Written,
         })
@@ -2086,6 +2090,30 @@ fn a_keyed_mapping_keys_each_item_by_its_key() {
     );
     assert!(
         matches!(db.ty(mixed), Type::Schema(items) if matches!(items[1].element, Element::Map(_)))
+    );
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_mapping_over_a_mapping_not_yet_known_stays() {
+    let mut db = Database::new();
+    let pack = reference(&mut db, 0, 0, Kind::Schema);
+    let pattern = reference(&mut db, 0, 0, Kind::Type);
+    let (_, boxed, _) = declare(&mut db, DeclKind::Class, "Box");
+    let boxed = intern(
+        &mut db,
+        Type::Apply {
+            base: boxed,
+            args: vec![Argument::Positional(pattern)].into(),
+            kind: Kind::Type,
+        },
+    );
+    let inner = map(&mut db, &[pack], boxed);
+    let outer = map(&mut db, &[inner], boxed);
+    assert_ne!(outer, inner);
+    assert_eq!(
+        db.mapping(outer).map(|mapping| &mapping.packs[..]),
+        Some(&[inner][..])
     );
 }
 
@@ -3060,6 +3088,7 @@ fn erased_arguments_are_written_as_their_bounds_where_they_vary() {
         let metadata = BinderSource {
             name: source.name.unwrap(),
             span: source.span,
+            bound: None,
             default: None,
             origin: BinderOrigin::Written,
         };

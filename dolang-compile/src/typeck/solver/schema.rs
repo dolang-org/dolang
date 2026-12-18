@@ -958,6 +958,12 @@ impl Solver<'_> {
     /// created once per obligation and lanes, which tell apart a positional and
     /// a keyed mapping of the same obligation.
     ///
+    /// Obligations inverting mappings over the same packs, for as many items,
+    /// share the variables, since they stand for the same items. Otherwise a
+    /// pack bounded by a mapping over itself, as `Us @ {...P[Us]}` is, would
+    /// never settle: each inversion gives the pack a lower bound of its
+    /// variables, which its bound is inverted for again.
+    ///
     /// The mapping's view is kept with them, so that reducing the obligation
     /// again derives the same judgments. Its head is found again with the
     /// variables solved since substituted into a new environment, which would
@@ -987,16 +993,29 @@ impl Solver<'_> {
             }
             Some(inversion) => (inversion.variables, view),
             None => {
-                let scope = self.scope(&[mapping])?;
-                let group = (0..count)
-                    .map(|_| self.fresh(Kind::Type, Rest::All, scope))
-                    .collect();
-                let environment = self.intern_environment(self.empty_environment(), group);
+                let key = PackItems {
+                    packs: packs
+                        .iter()
+                        .map(|&pack| {
+                            let pack = view.child(pack);
+                            self.resolve(pack).unwrap_or(pack)
+                        })
+                        .collect(),
+                    lanes: var.lanes,
+                    count,
+                    scope: self.scope(&[mapping])?,
+                };
+                let environment = self.pack_items_of(&key).unwrap_or_else(|| {
+                    let group = (0..count)
+                        .map(|_| self.fresh(Kind::Type, Rest::All, key.scope))
+                        .collect();
+                    self.intern_environment(self.empty_environment(), group)
+                });
                 let inversion = Inversion {
                     variables: environment,
                     mapping: view,
                 };
-                self.record_inversion(obligation, var.lanes, inversion);
+                self.record_inversion(obligation, var.lanes, key, inversion);
                 (environment, view)
             }
         };
@@ -1539,10 +1558,20 @@ impl Solver<'_> {
             }
             Head::Infer(_) => return Err(Residual::Inference.into()),
             Head::Skolem(id) => {
-                let Some((bound, _)) = self.abstract_bound(Abstract::Skolem(id)) else {
+                let Some(bound) = self.standing_bound(Abstract::Skolem(id)) else {
                     return Err(Residual::Unsupported("an included skolem without a bound").into());
                 };
-                return self.include_rigid(term, bound, multiplicity, item, keep, shape, depth);
+                let binding = Some(self.skolem(id).binding);
+                return self.include_rigid(
+                    term,
+                    bound,
+                    binding,
+                    multiplicity,
+                    item,
+                    keep,
+                    shape,
+                    depth,
+                );
             }
             // A schema family's application stays whole: on the expected side
             // it takes the items left over, which must fit one of its cases
@@ -1602,12 +1631,21 @@ impl Solver<'_> {
                 Ok(())
             }
             Type::Rigid { .. } => {
-                self.rigid(view.ty)?;
-                let Some((bound, _)) = self.abstract_bound(Abstract::Rigid(view.ty)) else {
+                let binding = self.rigid(view.ty)?.map(|binder| binder.binding);
+                let Some(bound) = self.standing_bound(Abstract::Rigid(view.ty)) else {
                     return Err(Residual::Unsupported("an included rigid without a bound").into());
                 };
                 let rigid = self.closed(view.ty);
-                self.include_rigid(rigid, bound, multiplicity, item, keep, shape, depth)
+                self.include_rigid(
+                    rigid,
+                    bound,
+                    binding,
+                    multiplicity,
+                    item,
+                    keep,
+                    shape,
+                    depth,
+                )
             }
             // A repeated schema interning didn't reduce may stand for several
             // counts, so it's opaque as a rigid is: on the actual side, one
@@ -1619,7 +1657,7 @@ impl Solver<'_> {
                     environment: view.environment,
                 });
                 let repeat = Term::View(view);
-                self.include_rigid(repeat, any, multiplicity, item, keep, shape, depth)
+                self.include_rigid(repeat, any, None, multiplicity, item, keep, shape, depth)
             }
             _ => Err(Residual::Unsupported("this kind of included schema").into()),
         }
@@ -1935,17 +1973,15 @@ impl Solver<'_> {
     /// The bound of a rigid or skolem an opaque stands for
     fn opaque_bound(&self, rigid: Term) -> Result<Term, Issue> {
         let bound = match self.head(rigid)? {
-            Head::Skolem(id) => self.abstract_bound(Abstract::Skolem(id)),
+            Head::Skolem(id) => self.standing_bound(Abstract::Skolem(id)),
             Head::Structural(view) if self.rigid(view.ty)?.is_some() => {
-                self.abstract_bound(Abstract::Rigid(view.ty))
+                self.standing_bound(Abstract::Rigid(view.ty))
             }
             _ => {
                 return Err(Residual::Unsupported("a mapping over a mapping over a rigid").into());
             }
         };
-        bound
-            .map(|(bound, _)| bound)
-            .ok_or_else(|| Residual::Unsupported("an included rigid without a bound").into())
+        bound.ok_or_else(|| Residual::Unsupported("an included rigid without a bound").into())
     }
 
     /// Relate mappings of the same pattern pack by pack, at the pattern's
@@ -2009,12 +2045,15 @@ impl Solver<'_> {
     }
 
     /// Flatten an included rigid or skolem into `shape`: opaque, or its bound if
-    /// `keep` leaves it out
+    /// `keep` leaves it out. A `*` or `**` binder's sigil gives its lanes, which
+    /// its bound stays within and may map over the binder itself. Any other's
+    /// are read from its bound, which may narrow a `...` binder's.
     #[expect(clippy::too_many_arguments, reason = "an inclusion's parts")]
     fn include_rigid(
         &self,
         rigid: Term,
         bound: Term,
+        binding: Option<Binding>,
         multiplicity: Multiplicity,
         item: usize,
         keep: Option<&FxHashSet<Term>>,
@@ -2027,7 +2066,10 @@ impl Solver<'_> {
         if multiplicity != Multiplicity::Required {
             return Err(Residual::Unsupported("an optional or repeated included rigid").into());
         }
-        let lanes = self.lanes(bound, depth + 1)?;
+        let lanes = match binding {
+            Some(Binding::Rest(lanes @ (Rest::Positional | Rest::Keyed))) => lanes,
+            _ => self.lanes(bound, depth + 1)?,
+        };
         shape.positional.push(Slot::Opaque(shape.opaque.len()));
         shape.opaque.push(Opaque {
             opacity: Opacity::Rigid(rigid),
@@ -2037,7 +2079,6 @@ impl Solver<'_> {
         Ok(())
     }
 
-    /// Which lanes the schemas below a bound can occupy
     /// The schema of just the mapping an item is, `{...P}` viewed in `view`'s
     /// environment, if it's one: a mapped inclusion, or the inclusion of such a
     /// schema
@@ -2072,6 +2113,7 @@ impl Solver<'_> {
         Ok(lanes.expect("a mapping has a pack"))
     }
 
+    /// Which lanes the schemas below a bound can occupy
     fn lanes(&self, bound: Term, depth: usize) -> Result<Rest, Issue> {
         let mut shape = Shape::default();
         self.include(bound, Multiplicity::Required, 0, None, &mut shape, depth)?;

@@ -42,7 +42,9 @@ def apply[R, *Ps, **Ks] func@((*Ps, **Ks) -> R) *args@Ps **kw@Ks -> R
 ## Bounds and Defaults
 
 `@` gives a binder a bound and `=` gives it a default; both are type
-expressions. Variadic binders cannot have defaults.
+expressions. Variadic binders cannot have defaults. A variadic binder's bound is
+the type of each argument it collects, as in `*K @ Sym`, or a schema of only the
+arguments its form binds.
 
 ```
 def lookup[K @ (Str | Sym), V = nil] key@K -> V

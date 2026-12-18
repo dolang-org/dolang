@@ -1264,6 +1264,10 @@ impl<'t, 'u> Populate<'t, 'u> {
             sources.push(BinderSource {
                 name,
                 span: span(name_span),
+                bound: written
+                    .and_then(|written| written.bound)
+                    .filter(|_| origin == BinderOrigin::Written)
+                    .map(|bound| span(tables.site_ty(bound).span())),
                 default: written
                     .and_then(|written| written.default)
                     .filter(|_| origin == BinderOrigin::Written)

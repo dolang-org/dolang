@@ -188,6 +188,17 @@ struct Inversion {
     mapping: TypeView,
 }
 
+/// What tells apart the item variables of inversions: the packs a mapping is
+/// over, the lanes and number of the items it must admit, and the scope the
+/// variables are in
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct PackItems {
+    packs: Box<[Term]>,
+    lanes: Rest,
+    count: usize,
+    scope: ScopeId,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Relation {
     /// `actual <: expected`
@@ -1016,6 +1027,9 @@ struct Skolem {
     /// [`Database::implied_bounds`]). Never declared, so they don't affect
     /// variance.
     implied: MonoVec<Term>,
+    /// Its bound over what stands for it there, if its bound maps over it (see
+    /// [`Database::standin`]). Set with its bound.
+    standin: Cell<Option<Term>>,
     scope: ScopeId,
 }
 
@@ -1142,6 +1156,10 @@ pub(crate) struct Solver<'db> {
     /// inverted it and the mapping's lanes, so reprocessing reuses its
     /// variables and derives the same judgments
     inversions: RefCell<FxHashMap<(ObligationId, Rest), Inversion>>,
+    /// The item variables inversions created, by the packs they stand for the
+    /// items of, so every mapping over the same packs is inverted into the same
+    /// variables (see [`PackItems`])
+    pack_items: RefCell<FxHashMap<PackItems, EnvironmentId>>,
     /// The remainder variable each split created, by the obligation that split,
     /// so reprocessing reuses it
     splits: RefCell<FxHashMap<ObligationId, Term>>,
@@ -1300,6 +1318,7 @@ impl<'db> Solver<'db> {
             instantiations: RefCell::new(FxHashMap::default()),
             skolemizations: RefCell::new(FxHashMap::default()),
             inversions: RefCell::new(FxHashMap::default()),
+            pack_items: RefCell::new(FxHashMap::default()),
             splits: RefCell::new(FxHashMap::default()),
             skolems: MonoVec::new(),
             scopes,
@@ -1613,6 +1632,41 @@ impl<'db> Solver<'db> {
     /// just one
     fn abstract_bound(&self, of: Abstract) -> Option<(Term, Step)> {
         self.abstract_bounds(of).into_iter().next()
+    }
+
+    /// A rigid's or skolem's bound over what stands for it there, if it is a
+    /// schema whose bound maps over it (see [`Database::standin`]). It is below
+    /// this, which doesn't refer to it.
+    fn standin_bound(&self, of: Abstract) -> Option<Term> {
+        match of {
+            Abstract::Rigid(ty) => {
+                let Type::Rigid { decl, slot, .. } = *self.db.ty(ty) else {
+                    unreachable!()
+                };
+                let Type::Quantified { binders, .. } = self.db.ty(self.db.declaration(decl).ty)
+                else {
+                    unreachable!("a rigid of a declaration without binders")
+                };
+                let binder = &binders[usize::from(slot)];
+                let standin = self.db.standin(binder, slot)?;
+                let mut rigids = self
+                    .groups
+                    .get(&decl)
+                    .cloned()
+                    .unwrap_or_else(|| self.db.rigids(decl));
+                rigids[usize::from(slot)] = standin;
+                Some(self.closed(self.db.substitute(binder.bound?, &rigids)))
+            }
+            Abstract::Skolem(id) => self.skolem(id).standin.get(),
+        }
+    }
+
+    /// The bound a rigid or skolem schema is read through where the bound takes
+    /// its place: [`Self::standin_bound`]'s if its bound maps over it, and
+    /// otherwise its first bound
+    fn standing_bound(&self, of: Abstract) -> Option<Term> {
+        self.standin_bound(of)
+            .or_else(|| self.abstract_bound(of).map(|(bound, _)| bound))
     }
 
     /// The first bound of a term that is a rigid in scope or a skolem, closed,
@@ -5280,6 +5334,20 @@ impl<'db> Solver<'db> {
             if active.contains(&id) {
                 let start = path.iter().rposition(|&on| on == id).unwrap();
                 if !self.coinductive(&path[start..], &steps[start + 1..], step.as_ref()) {
+                    // A rigid or skolem is below only what its bound is. Its
+                    // bound's being so can't rest on that again without a
+                    // guard, as it would where the bound maps over it.
+                    let bound = |step: &Option<Step>| {
+                        matches!(step, Some(Step::RigidBound | Step::SkolemBound))
+                    };
+                    let after = steps[start + 1..].iter().chain([&step]);
+                    if let Some(from) = after.into_iter().position(bound) {
+                        diagnostics.push(Diagnostic {
+                            issue: Issue::Contradiction(Contradiction::Rigid),
+                            path: path[..=start + from].to_vec(),
+                        });
+                        continue;
+                    }
                     // A closed cycle needs a guard that well-formedness
                     // ensures; one through an open judgment rests on inference
                     let residual = match path[start..].iter().all(|&on| self.closed_relation(on)) {

@@ -38,8 +38,8 @@ use super::report::{Annotation, Report};
 use super::settings::Settings;
 use super::solver::Unadmitted;
 use super::r#type::{
-    BoundRef, Database, DeclId, DeclKind, Function, Intrinsic, Kind, Scope, SettledMember, Type,
-    TypeId, UnitId, UnitSpan, Variance,
+    BoundRef, Database, DeclId, DeclKind, Function, Intrinsic, Kind, Rest, Scope, SettledMember,
+    Type, TypeId, UnitId, UnitSpan, Variance,
 };
 use super::typelib;
 use crate::{
@@ -2083,6 +2083,28 @@ impl Report for BoundViolation {
 
     fn span(&self) -> Span {
         self.span
+    }
+}
+
+/// A rest binder's bound that may have items its sigil doesn't take
+struct BoundLanes(Span, Rest);
+
+impl Report for BoundLanes {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        let (sigil, items) = match self.1 {
+            Rest::Positional => ("*", "positional items"),
+            Rest::Keyed => ("**", "items keyed by symbols"),
+            Rest::All => ("...", "positional items and items keyed by symbols"),
+        };
+        write!(w, "a `{sigil}` binder's bound must have only {items}")
+    }
+
+    fn span(&self) -> Span {
+        self.0
     }
 }
 

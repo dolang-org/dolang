@@ -1,0 +1,78 @@
+# A binder bounded by a mapping over itself is no more than its sigil says
+# where it is used, and a binder without a sigil may have any keys
+
+@check strict
+
+pub @class Lt[T]
+  pub def (lt) self other@T -> Bool
+
+pub class Row[*Ts]
+  # warning: unused binder
+  #   --> decls.dol:LL:LL
+  #    |
+  # LL | pub class Row[*Ts]
+  #    |                ^^
+  pub def (init) _self
+    nil
+
+pub class Opts[**Ks]
+  # warning: unused binder
+  #   --> decls.dol:LL:LL
+  #    |
+  # LL | pub class Opts[**Ks]
+  #    |                  ^^
+  pub def (init) _self
+    nil
+
+pub class Bag[...Ts]
+  # warning: unused binder
+  #   --> decls.dol:LL:LL
+  #    |
+  # LL | pub class Bag[...Ts]
+  #    |                  ^^
+  pub def (init) _self
+    nil
+
+pub class Keyed[**Ks @ {...Lt[Ks]}]
+  pub def (init) _self
+    nil
+
+pub def keyed_row[**Ks @ {...Lt[Ks]}] _a@Row[...Ks] -> nil
+  # error: this does not satisfy `*Ts @ {*Value}`
+  #   --> decls.dol:LL:LL
+  #    |
+  # LL | pub def keyed_row[**Ks @ {...Lt[Ks]}] _a@Row[...Ks] -> nil
+  #    |                                                 ^^
+  nil
+
+pub def row_opts[*Us @ {...Lt[Us]}] _a@Opts[...Us] -> nil
+  # error: this does not satisfy `**Ks @ {*(Sym): Value}`
+  #   --> decls.dol:LL:LL
+  #    |
+  # LL | pub def row_opts[*Us @ {...Lt[Us]}] _a@Opts[...Us] -> nil
+  #    |                                                ^^
+  nil
+
+pub def all_row[...Ts @ {...Lt[Ts]}] _a@Row[...Ts] -> nil
+  # error: this does not satisfy `*Ts @ {*Value}`
+  #   --> decls.dol:LL:LL
+  #    |
+  # LL | pub def all_row[...Ts @ {...Lt[Ts]}] _a@Row[...Ts] -> nil
+  #    |                                                ^^
+  nil
+
+pub def bare_bag[S @ {...Lt[S]}] _a@Bag[...S] -> nil
+  # error: this does not satisfy `...Ts @ {*, *(Sym): Value}`
+  #   --> decls.dol:LL:LL
+  #    |
+  # LL | pub def bare_bag[S @ {...Lt[S]}] _a@Bag[...S] -> nil
+  #    |                                            ^
+  nil
+
+pub def written _a@Keyed[x: Int] _b@Keyed[("x"): Int] -> nil
+  # error: this does not satisfy `**Ks @ {...Lt[Ks]}`
+  #   --> decls.dol:LL:LL
+  #    |
+  # LL | pub def written _a@Keyed[x: Int] _b@Keyed[("x"): Int] -> nil
+  #    |                                                  ^^^
+  nil

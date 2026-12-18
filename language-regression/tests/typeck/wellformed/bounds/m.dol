@@ -99,3 +99,78 @@ pub let outside @ Within[Int, Num] = ...
 #    |
 # LL | pub let outside @ Within[Int, Num] = ...
 #    |                               ^^^
+
+# A rest binder's bound has only the items its sigil takes, whether it is
+# written as a schema or as the type of each item.
+pub def each[*Ts @ Num] *rest@...Ts
+  rest
+
+pub def listed[*Ts @ {Num, ?Int}] *rest@...Ts
+  rest
+
+pub def named[*Ts @ {size: Num}] *rest@...Ts
+  # error: a `*` binder's bound must have only positional items
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub def named[*Ts @ {size: Num}] *rest@...Ts
+  #    |                     ^^^^^^^^^^^
+  rest
+
+pub def options[**Ks @ {size: Num, ?depth: Int}] **rest@...Ks
+  rest
+
+pub def unnamed[**Ks @ {*Num}] **rest@...Ks
+  # error: a `**` binder's bound must have only items keyed by symbols
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub def unnamed[**Ks @ {*Num}] **rest@...Ks
+  #    |                        ^^^^^^
+  rest
+
+pub def either[...Ts @ {*Num, size: Int}] ...rest@...Ts
+  rest
+
+pub class Texts[...Ts @ {*Num, (Text): Int}]
+  # error: a `...` binder's bound must have only positional items and items keyed by symbols
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub class Texts[...Ts @ {*Num, (Text): Int}]
+  #    |                         ^^^^^^^^^^^^^^^^^^^
+  pub def same _self -> Texts[...Ts]
+    ...
+
+pub def anything[**Ks @ {...}] **rest@...Ks
+  # error: a `**` binder's bound must have only items keyed by symbols
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub def anything[**Ks @ {...}] **rest@...Ks
+  #    |                         ^^^^^
+  rest
+
+pub class Columns[*Ts @ {size: Num}]
+  # error: a `*` binder's bound must have only positional items
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub class Columns[*Ts @ {size: Num}]
+  #    |                         ^^^^^^^^^^^
+  pub def same _self -> Columns[...Ts]
+    ...
+
+pub @let Visit = (@[**Ks @ {*Num}] (...Ks) -> nil)
+# error: a `**` binder's bound must have only items keyed by symbols
+#   --> m.dol:LL:LL
+#    |
+# LL | pub @let Visit = (@[**Ks @ {*Num}] (...Ks) -> nil)
+#    |                            ^^^^^^
+
+pub @match Sized[T]
+  @[*Ts @ {size: Num}] first: T rest: Columns[...Ts] => Sized[T]
+# error: a `*` binder's bound must have only positional items
+#   --> m.dol:LL:LL
+#    |
+# LL |   @[*Ts @ {size: Num}] first: T rest: Columns[...Ts] => Sized[T]
+#    |           ^^^^^^^^^^^
+
+# A bound may map over its own binder, whose sigil says which items it takes.
+pub def ordered[*Ts @ {...Cmp[Ts]}] *rest@...Ts
+  rest

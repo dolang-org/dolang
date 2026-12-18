@@ -448,6 +448,55 @@ fn pack_binders_take_the_remaining_arguments() {
 
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_pack_bounded_by_a_mapping_over_itself_settles() {
+    use Multiplicity::Required as Req;
+    let mut db = Database::new();
+    let cmp = nominal(&mut db, "Cmp", vec![binder(Variance::Invariant)], vec![]);
+    let comparable = |db: &mut Database, name| {
+        let (id, ty, source) = reserve(db, DeclKind::Class, name);
+        let cmp = apply(db, cmp, &[ty]);
+        populate(db, id, source, ty, vec![cmp]);
+        ty
+    };
+    let ord = comparable(&mut db, "Ord");
+    let num = comparable(&mut db, "Num");
+    let str = nominal(&mut db, "Str", vec![], vec![]);
+    let ps = schema_reference(&db, 0);
+    let bound = db.mapped(Mapping {
+        packs: vec![ps].into(),
+        key: None,
+        value: apply(&db, cmp, &[reference(&db, 0, 0)]),
+    });
+    // each[*Ps @ {...Cmp[Ps]}] *rest@...Ps -> nil
+    let each = quantified(
+        &db,
+        vec![bounded(
+            Kind::Schema,
+            Binding::Rest(Rest::Positional),
+            Some(bound),
+        )],
+        db.intern(Type::Function(Function {
+            params: items(&db, vec![include(Req, ps)]),
+            result: db.top(),
+            input: None,
+            output: None,
+        })),
+    );
+    db.seal();
+    let gas = Gas::default();
+    let (mut s, _, _) = solve_call(&db, &gas, each, &[ord, num], Some(db.top()));
+    assert!(
+        default_all(&mut s)
+            .iter()
+            .all(|o| o.status == Status::Proven)
+    );
+    let gas = Gas::default();
+    let (_, _, outcome) = solve_call(&db, &gas, each, &[ord, str], Some(db.top()));
+    assert!(contradiction(&outcome, Contradiction::UnrelatedNominals));
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn closed_solvers_settle_their_own_variables() {
     let mut db = Database::new();
     let int = int(&mut db);
