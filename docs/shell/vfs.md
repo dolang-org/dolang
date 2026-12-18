@@ -85,9 +85,11 @@ even when another context is current.
 Handles remain valid only while their originating VFS context remains
 connected. Calling `stop()`, losing the connection, or leaving a helper that
 owns a block-scoped connection invalidates its handles. `ssh.with`,
-`docker.with`, `podman.with`, `wsl.with_linux`, `wsl.with_windows`, `sudo.with`,
-and `admin.with` all tear down the context upon leaving the provided block, so
-any I/O to `File`s opened in the block must also take place within it.
+`docker.with`, `podman.with`, `toolbx.with`, `wsl.with_linux`,
+`wsl.with_windows`, `sudo.with`, and `admin.with` all tear down the context
+upon leaving the provided block, so any I/O to `File`s opened in the block must
+also take place within it. A session from `sudo.session` or `toolbx.session`
+lasts across its `with` blocks until `stop()`.
 
 Manually constructed `Vfs` instances are not automatically torn down; that is
 the user's responsibility.
@@ -137,8 +139,8 @@ prove the key is dropped without using up the listener. `--key-stdin` works
 the same way with `--listen` and `vfs.connect_unix`.
 
 The helpers that start an agent for you — `docker.with`, `podman.with`, their
-`build` counterparts, `toolbx.with`, and `sudo.with` — do this themselves,
-generating a fresh key per session.
+`build` counterparts, `toolbx.with`, `toolbx.session`, `sudo.with` and
+`sudo.session` — do this themselves, generating a fresh key per session.
 
 Unix socket connections and listeners, and Windows administrator connections,
 are resolved through the active context. This makes it possible to enter an SSH

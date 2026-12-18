@@ -3,14 +3,12 @@
 
 @check strict
 
-import _vfs proc term time
+import _vfs proc term time vfs
   fs:
     - @Path
     - with_temp_dir
   std:
     - RuntimeError
-  vfs:
-    - listen_unix
   _container.common:
     - runtime_dir
 
@@ -41,10 +39,161 @@ do -> nil
       --container $name
     -- "env" ...(_vfs.env_args cd env) $cmd ...args
 
+# A toolbox context opened by [`session`](toolbx.session).
+#
+# The agent keeps running until [`stop`](toolbx.Session.stop), and
+# [`with`](toolbx.Session.with) can enter it any number of times. A session
+# dropped without being stopped ends when its background strand unwinds.
+pub class Session
+  field vfs @ vfs.Vfs
+  field handle @ strand.Stream[Value, vfs.Vfs, Value]
+  field stopped @ Bool = false
+
+  def (init) self agent@vfs.Vfs handle@strand.Stream[Value, vfs.Vfs, Value]
+    self.#vfs = agent
+    self.#handle = handle
+
+  # Runs a block in the toolbox.
+  #
+  # Each entry starts from the session's initial directory.
+  pub def with[R]
+    self
+    # Block to run.
+    func @ (() -> R)
+  do -> R
+    self.#vfs.with $func
+
+  # Ends the session and waits for `toolbox run` to exit. Stopping again does
+  # nothing.
+  pub def stop self
+    if self.#stopped => return
+    self.#stopped = true
+    let handle = self.#handle
+    let stopped = false
+    try
+      time.timeout 30 do self.#vfs.stop()
+      stopped = true
+    finally
+      # Without a clean stop the agent may never exit, so neither would
+      # `toolbox run`.
+      if !stopped => handle.cancel()
+    handle.join()
+    nil
+
+# Starts an agent in a toolbox container and runs a block with the session.
+#
+# Starting the container, or any prompt to create it, happens before the block
+# starts. The session is stopped when the block exits.
+#
+# ## Example
+#
+# ```
+# toolbx.session do |s|
+#   s.with do run dnf install -y gcc
+#   build_on_host()
+#   s.with do run make -C /tmp/example
+# ```
+@def session[R]
+  # Block receiving the [`Session`](toolbx.Session).
+  func @ (Session -> R)
+  # Toolbox container. Defaults to the default toolbox.
+  :name @ Str = ...
+  # Initial working directory in the container.
+  :cd @ (Str | Path) = ...
+  # Initial environment overrides. `nil` unsets a variable, and `:INHERIT:`
+  # copies it from the calling context.
+  :env @ BaseDict[Str | Sym, Value] = ...
+do -> R
+
+# Starts an agent in a toolbox container and returns the session.
+#
+# Starting the container, or any prompt to create it, happens before this
+# returns. Stop the session with [`stop`](toolbx.Session.stop), or use the
+# block form, which always does.
+#
+# ## Example
+#
+# ```
+# let s = toolbx.session()
+# try
+#   s.with do run dnf list --installed
+# finally
+#   s.stop()
+# ```
+@def session
+  # Toolbox container. Defaults to the default toolbox.
+  :name @ Str = ...
+  # Initial working directory in the container.
+  :cd @ (Str | Path) = ...
+  # Initial environment overrides. `nil` unsets a variable, and `:INHERIT:`
+  # copies it from the calling context.
+  :env @ BaseDict[Str | Sym, Value] = ...
+do -> Session
+
+pub def session
+  func = nil
+  :name = nil
+  :cd = nil
+  :env = ({} @ BaseDict[Str | Sym, Value])
+do
+  let s = open $name $cd $env
+  if (type func std.Nil) => return s
+  try func(s)
+  finally s.stop()
+
+def open
+  name @ (Str | nil)
+  cd @ (Str | Path | nil)
+  env @ BaseDict[Str | Sym, Value]
+do -> Session
+  let agent = _vfs.bin()
+  let console = term.output()
+  # `toolbox run` lasts as long as the session, so it and the accept run in a
+  # background strand, which hands the session back as its first output. The
+  # launcher throwing when it exits unconnected is what ends a wait that
+  # nothing would otherwise end.
+  let handle @ strand.Stream[Value, vfs.Vfs, Value] = stream do
+    # The runtime directory is shared with the toolbox, so the agent can reach
+    # a socket bound there. The agent runs as this user, so the socket needs no
+    # wider mode, but anything else running as this user could reach it too:
+    # the key is what identifies the real agent.
+    let key = _vfs.key()
+    with_temp_dir parent: $runtime_dir() do |subdir|
+      subdir.update_metadata mode: 0o700
+      let socket = (subdir / "socket")
+      vfs.listen_unix $socket :key do |listener|
+        let connected = false
+        fork
+          do
+            let input = _vfs.key_input(key).iter()
+            strand.with_io :input output: $console do
+              run $agent --key-stdin --connect $socket :env
+                if (name != nil) => :name
+                if (cd != nil) => :cd
+            if !connected => throw RuntimeError "toolbox agent exited without connecting"
+          do
+            let agent = listener.accept()
+            connected = true
+            put $agent
+  # A failed launch surfaces here: the output channel re-raises the strand's
+  # error once it is exhausted, so `else:` only covers a clean exit that
+  # produced nothing.
+  let started = false
+  try
+    let agent = handle.iter().next else: do
+      handle.join()
+      throw RuntimeError "toolbox agent exited without connecting"
+    started = true
+    Session $agent $handle
+  finally
+    # However the wait ends without a session, `toolbox run` must not outlive
+    # it.
+    if !started => handle.cancel()
+
 # Runs `block` inside a toolbox container.
 #
 # Filesystem access, spawned programs, and environment use the toolbox for the
-# duration of the block.
+# duration of the block. This is a [`session`](toolbx.session) entered once.
 #
 # ## Example
 #
@@ -62,36 +211,6 @@ pub def with[R]
   # copies it from the calling context.
   :env @ BaseDict[Str | Sym, Value] = {}
 do -> R
-  let agent = _vfs.bin()
-  # The runtime directory is shared with the toolbox, so the agent can reach a
-  # socket bound there. The agent runs as this user, so the socket needs no
-  # wider mode, but anything else running as this user could reach it too:
-  # the key is what identifies the real agent.
-  let key = _vfs.key()
-  with_temp_dir parent: $runtime_dir() do |subdir|
-    subdir.update_metadata mode: 0o700
-    let socket = (subdir / "socket")
-    listen_unix $socket :key do |listener|
-      let connected = false
-      let results = fork
-        do
-          # Locals, since a test of what a block captures doesn't narrow it
-          let container = name
-          let dir = cd
-          let input = _vfs.key_input(key).iter()
-          strand.with_io :input output: $term.output() do
-            run $agent --key-stdin --connect $socket :env
-              if (container != nil)
-                name: $container
-              if (dir != nil)
-                cd: $dir
-          # Nothing else ends the wait for an agent that will never connect.
-          if !connected => throw RuntimeError "toolbox agent exited without connecting"
-        do
-          let agent = listener.accept()
-          connected = true
-          try
-            agent.with $block
-          finally
-            time.timeout 30 do agent.stop()
-      results[1]
+  let s = open $name $cd $env
+  try s.with $block
+  finally s.stop()

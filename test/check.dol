@@ -320,6 +320,12 @@ def vfs_scopes_preserve_unconstrained_input()
 
       pub def in_toolbox() -> Int
         toolbx.with do 42
+
+      pub def in_toolbox_session() -> Int
+        toolbx.session do |s| s.with do 42
+
+      pub def toolbox_session() -> toolbx.Session
+        toolbx.session name: example
     let out = BinBuf()
     run $shell.exe -m compile check --fail warning $source stdout: $out stderr: :STDOUT: mode: :CHUNK:
     assert ((printed out).contains "0 diagnostics")
