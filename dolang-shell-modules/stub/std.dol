@@ -3101,6 +3101,16 @@ do
   pub def (unpack) self -> MixedRest[Ts]
     ...
 
+  # Records compare by their items, as [`Pack`](std.Pack) values do.
+  #
+  # ```playground
+  # #> import test:
+  # #>   - assert
+  # assert ({1, a: 1} < {1, a: 2})
+  # ```
+  pub def (lt) self other @ BaseRecord[...] -> Bool
+    ...
+
 
 # Records are ordered, mutable sequences of positional items and symbol-keyed
 # items: the mutable counterpart of [`Pack`](std.Pack), as
