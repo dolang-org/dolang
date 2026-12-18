@@ -82,8 +82,33 @@ pub(crate) trait RecvFrame: Send {
         )))
     }
 
-    async fn recv<B: BufMut>(&mut self, buffer: &mut B) -> io::Result<usize> {
-        poll_fn(|cx| self.poll_read_once(cx, buffer)).await
+    fn recv<'f, B: BufMut>(&'f mut self, buffer: &'f mut B) -> Recv<'f, Self, B>
+    where
+        Self: Sized,
+    {
+        Recv {
+            frame: self,
+            buffer,
+        }
+    }
+}
+
+/// The future [`RecvFrame::recv`] returns.
+///
+/// A named type rather than an `async fn` because rustc nightly 2026-12-17
+/// (rust-lang/rust#166951) cannot prove `Send` for a spawned future that
+/// awaits an opaque future over a nested reference such as `&mut &mut [u8]`.
+pub(crate) struct Recv<'f, F, B> {
+    frame: &'f mut F,
+    buffer: &'f mut B,
+}
+
+impl<F: RecvFrame, B: BufMut> Future for Recv<'_, F, B> {
+    type Output = io::Result<usize>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        this.frame.poll_read_once(cx, this.buffer)
     }
 }
 

@@ -2093,6 +2093,7 @@ mod tests {
     use std::io;
     #[cfg(unix)]
     use std::os::fd::OwnedFd;
+    use std::task::Context;
     use std::time::Duration;
 
     use super::*;
@@ -2120,20 +2121,24 @@ mod tests {
         fn drain_fds(&mut self) -> Vec<OwnedFd> {
             Vec::new()
         }
-        async fn recv<B: BufMut>(&mut self, buffer: &mut B) -> io::Result<usize> {
+        fn poll_read_once<B: BufMut>(
+            &mut self,
+            _cx: &mut Context<'_>,
+            buffer: &mut B,
+        ) -> Poll<io::Result<usize>> {
             let Some(front) = self.chunks.front_mut() else {
-                return Ok(0);
+                return Poll::Ready(Ok(0));
             };
             let n = front.len().min(buffer.remaining_mut());
             if n == 0 {
-                return Ok(0);
+                return Poll::Ready(Ok(0));
             }
             buffer.put_slice(&front[..n]);
             front.advance(n);
             if front.is_empty() {
                 self.chunks.pop_front();
             }
-            Ok(n)
+            Poll::Ready(Ok(n))
         }
     }
 
