@@ -1,0 +1,105 @@
+import
+  strand:
+    - Lazy
+    - channel
+    - fork
+    - spawn
+  std:
+    - CanceledError
+    - DeadlockError
+    - UnexpectedKeyError
+    - ValueError
+
+# The block runs on the first call only, and `nil` is a result like any other.
+let runs = 0
+let once = Lazy do
+  runs = (runs + 1)
+  nil
+assert_eq $once.state :PENDING:
+assert_eq (once.get default: 5) 5
+assert_eq (once.get else: do 6) 6
+assert_eq (once.get()) nil
+assert_eq $runs 0
+assert_eq (once()) nil
+assert_eq (once()) nil
+assert_eq $runs 1
+assert_eq $once.state :DONE:
+assert_eq (once.get default: 5) nil
+
+# A `Lazy` is a callable.
+let answer = Lazy do 42
+assert (type answer std.Func)
+assert_eq ((spawn answer).join()) 42
+assert_eq (answer.get else: do 0) 42
+
+# A strand that calls it while the block runs waits for the block's result.
+let gate_send gate_recv = channel()
+let shared_runs = 0
+let shared = Lazy do
+  shared_runs = (shared_runs + 1)
+  gate_recv.next()
+let results = fork
+  do shared()
+  do shared()
+  do
+    assert_eq $shared.state :RUNNING:
+    assert_eq (shared.get default: :NONE:) :NONE:
+    gate_send.put 7
+    shared()
+assert_eq $results (7, 7, 7)
+assert_eq $shared_runs 1
+
+# An error is stored and raised by every later call and by `get`.
+let bad_runs = 0
+let bad = Lazy do
+  bad_runs = (bad_runs + 1)
+  throw ValueError "bad"
+assert_throws $ValueError do bad()
+assert_eq $bad.state :ERROR:
+assert_throws $ValueError do bad()
+assert_throws $ValueError do bad.get default: 0
+assert_eq $bad_runs 1
+
+# Strands waiting on a block that raises get its error.
+let fail_send fail_recv = channel()
+let failing = Lazy do
+  fail_recv.next()
+  throw ValueError "late"
+def caught()
+  try failing()
+  catch ValueError: e => e
+let errors = fork
+  do caught()
+  do caught()
+  do
+    fail_send.put ok
+    caught()
+for e = errors => assert (type e ValueError)
+
+# Cancellation of the strand running the block is stored as its error.
+let started_send started_recv = channel()
+let _never_send never_recv = channel()
+let stuck = Lazy do
+  started_send.put ok
+  never_recv.next()
+let runner = spawn do stuck()
+started_recv.next()
+runner.cancel()
+assert_throws $CanceledError do runner.join()
+assert_eq $stuck.state :ERROR:
+assert_throws $CanceledError do stuck()
+
+# Calling it from the strand running its block, or from a scoped child of that
+# strand, would wait forever.
+let recursive = nil
+recursive = Lazy do recursive()
+assert_throws $DeadlockError do recursive()
+assert_eq $recursive.state :ERROR:
+let forked = nil
+forked = Lazy do
+  let inner = fork do forked()
+  inner[0]
+assert_throws $DeadlockError do forked()
+
+# `default:` and `else:` exclude each other.
+assert_throws $UnexpectedKeyError do once.get default: 1 else: do 2
