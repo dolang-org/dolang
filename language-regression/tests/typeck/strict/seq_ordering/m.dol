@@ -1,7 +1,19 @@
 # Strings, binary data, buffers, arrays and tuples are ordered, so every
-# comparison operator takes two of the same kind.
+# comparison operator takes two of the same kind. Arrays and tuples are ordered
+# when their items are.
 
 @check strict
+
+import std:
+  - @Lt
+
+pub class Opaque
+  pub def (init) _self
+    nil
+
+pub def least[T @ Lt[T]] a@T b@T -> T
+  if (a < b) => return a
+  b
 
 pub def strs a @ Str b @ Str -> Bool
   (a < b && a <= b || a > b || a >= b)
@@ -9,11 +21,20 @@ pub def strs a @ Str b @ Str -> Bool
 pub def bins a @ Bin b @ Bin -> Bool
   (a < b && b >= a)
 
-pub def arrays a @ Array[Int] b @ BaseArray[Str] -> Bool
+pub def arrays a @ Array[Int] b @ BaseArray[Int] -> Bool
   (a < b && b > a)
 
-pub def tuples a @ Tuple[Int, Str] b @ Tuple[*Int] -> Bool
-  (a < b && a >= b)
+pub def tuples a @ Tuple[Int, Str] b @ Tuple[Int, Str] c @ Tuple[*Int] -> Bool
+  (a < b && a >= b && c < c)
+
+pub def nested a @ Array[Tuple[Int, Str]] b @ Tuple[Array[Str], Int] -> Bool
+  (a < a && b > b)
+
+pub def bounded a @ Array[Int] b @ Tuple[Int, Str] -> nil
+  least 1 2
+  least $a $a
+  least $b $b
+  nil
 
 pub def mismatched a @ Str b @ Bin -> Bool
   (a < b)
@@ -22,6 +43,89 @@ pub def mismatched a @ Str b @ Bin -> Bool
 #    |
 # LL |   (a < b)
 #    |        ^
+
+pub def mismatched_arrays a @ Array[Int] b @ BaseArray[Str] -> Bool
+  (a < b)
+# error: `std.BaseArray[std.Str]` does not fit this parameter
+#   --> m.dol:LL:LL
+#    |
+# LL |   (a < b)
+#    |        ^
+#    |
+#    = note: `std.Str` does not fit `std.Float | std.Int`
+#    = note: `std.Str` doesn't accept `std.Int`
+#    = note: in `{std.Str, std.Str}`
+#    = note: in member `(lt)`
+#    = note: in `std.Str`
+
+pub def mismatched_tuples a @ Tuple[Int, Str] b @ Tuple[*Int] -> Bool
+  (a < b)
+# error: `(*std.Int)` does not fit this parameter
+#   --> m.dol:LL:LL
+#    |
+# LL |   (a < b)
+#    |        ^
+#    |
+#    = note: `std.Int` does not fit `std.Str`
+#    = note: in `{*std.Int}`
+#    = note: `std.Float | std.Int` doesn't accept `std.Str`
+#    = note: in `{std.Int, std.Float | std.Int}`
+#    = note: in member `(lt)`
+#    = note: in `std.Int`
+#    = note: in `{*std.Int}`
+
+pub def opaque_array a @ Array[Opaque] b @ Array[Opaque] -> Bool
+  (a < b)
+# error: this call does not fit `@[U @ std.Lt[U]] (std.BaseArray[U], std.BaseArray[U]) -> std.Bool`
+#   --> m.dol:LL:LL
+#    |
+# LL |   (a < b)
+#    |    ^^^^^
+# error: expected `std.BaseArray[m.Opaque]`, found `std.Array[m.Opaque]`
+#   --> m.dol:LL:LL
+#    |
+# LL |   (a < b)
+#    |        ^
+#    |
+#    = note: `m.Opaque` has no `(lt)`, which `std.Lt[m.Opaque]` requires
+
+pub def opaque_tuple a @ Tuple[Int, Opaque] b @ Tuple[Int, Opaque] -> Bool
+  (a < b)
+# error: this call does not fit `@[*Us @ {...std.Lt[Us]}] (std.Tuple[...Us], std.Tuple[...Us]) -> std.Bool`
+#   --> m.dol:LL:LL
+#    |
+# LL |   (a < b)
+#    |    ^^^^^
+# error: `(std.Int, m.Opaque)` does not fit this parameter
+#   --> m.dol:LL:LL
+#    |
+# LL |   (a < b)
+#    |        ^
+#    |
+#    = note: `m.Opaque` has no `(lt)`, which `std.Lt[m.Opaque]` requires
+#    = note: in `{std.Int, m.Opaque}`
+
+pub def opaque_bounded a @ Array[Opaque] -> nil
+  least $a $a
+  # error: this call does not fit `@[T1 @ std.Lt[T1]] (T1, T1) -> T1`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   least $a $a
+  #    |   ^^^^^^^^^^^
+  # error: `std.Array[m.Opaque]` does not fit this parameter
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   least $a $a
+  #    |             ^
+  #    |
+  #    = note: `m.Opaque` has no `(lt)`, which `std.Lt[m.Opaque]` requires
+  #    = note: in `m.Opaque`
+  #    = note: in `std.BaseArray[m.Opaque]`
+  #    = note: in `{std.BaseArray[m.Opaque], std.BaseArray[m.Opaque]}`
+  #    = note: in member `(lt)`
+  #    = note: `m.Opaque` has no `(lt)`, which `std.Lt[m.Opaque]` requires
+  #    = note: in member `(lt)`
+  nil
 
 pub def bufs a @ StrBuf b @ StrBuf c @ BinBuf d @ BinBuf -> Bool
   (a < b && c >= d)

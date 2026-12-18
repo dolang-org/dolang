@@ -1610,8 +1610,10 @@ pub class BaseArray[T]: Iterable[T] @Seq[T]
   pub def (spread) self -> Spread[T]
     ...
 
+  @def (lt)[U @ Lt[U]] self@BaseArray[U] other@BaseArray[U] -> Bool
+
   # Arrays compare lexicographically: by the first elements that differ, and
-  # otherwise by length. Those elements must be ordered themselves.
+  # otherwise by length. Those elements must be [`Lt`](std.Lt) themselves.
   #
   # ```playground
   # #> import test:
@@ -1619,7 +1621,7 @@ pub class BaseArray[T]: Iterable[T] @Seq[T]
   # assert ([1, 2] < [1, 3])
   # assert ([1, 2] < [1, 2, 0])
   # ```
-  pub def (lt) self other @ BaseArray[Value] -> Bool
+  pub def (lt) self other
     ...
 
 
@@ -4656,17 +4658,24 @@ pub class OverflowError: RuntimeError
     ...
 
 
+# Values ordered against values of type `T` by `<`, `<=`, `>` and `>=`.
+#
+# [`Int`](std.Int) and [`Float`](std.Float) are `Lt[Int]` and `Lt[Float]`, and
+# so is each of [`Str`](std.Str), [`Bin`](std.Bin) and the other ordered types
+# against itself. An array or tuple is `Lt` of its own type when its items are.
+pub @class Lt[T]
+  # Tests whether this value is less than `other`.
+  pub def (lt) self other@T -> Bool
+
+
 # Values a [`Range`](std.Range) counts through.
 #
 # Adding and comparing two values of type `T` gives a `T` and a
 # [`Bool`](std.Bool). [`Int`](std.Int) and [`Float`](std.Float) are steps; a
 # literal type such as `1` is not, since `1 + 1` is an `Int`.
-pub @class Step[T]
+pub @class Step[T]: Lt[T]
   # Adds `other`.
   pub def (add) self other@T -> T
-
-  # Tests whether this value is less than `other`.
-  pub def (lt) self other@T -> Bool
 
 
 # A [`Step`](std.Step) that also subtracts and takes remainders, so a value can
@@ -6330,16 +6339,18 @@ do
   pub def (spread) self -> Spread[Ts]
     ...
 
+  @def (lt)[*Us @ {...Lt[Us]}] self@Tuple[...Us] other@Tuple[...Us] -> Bool
+
   # Tuples compare lexicographically: by the first items that differ, and
-  # otherwise by length. Those items must be ordered themselves.
+  # otherwise by length. Those items must be [`Lt`](std.Lt) themselves.
   #
   # ```playground
   # #> import test:
   # #>   - assert
   # assert ((1, 2) < (1, 3))
-  # assert ((1, 2) < (1, 2, 0))
+  # assert (("a", 2) < ("b", 1))
   # ```
-  pub def (lt) self other @ Tuple[*Value] -> Bool
+  pub def (lt) self other
     ...
 
 
