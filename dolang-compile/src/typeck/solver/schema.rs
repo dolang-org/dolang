@@ -958,6 +958,12 @@ impl Solver<'_> {
     /// created once per obligation and lanes, which tell apart a positional and
     /// a keyed mapping of the same obligation.
     ///
+    /// Obligations inverting mappings over the same packs, for as many items,
+    /// share the variables, since they stand for the same items. Otherwise a
+    /// pack bounded by a mapping over itself, as `Us @ {...P[Us]}` is, would
+    /// never settle: each inversion gives the pack a lower bound of its
+    /// variables, which its bound is inverted for again.
+    ///
     /// The mapping's view is kept with them, so that reducing the obligation
     /// again derives the same judgments. Its head is found again with the
     /// variables solved since substituted into a new environment, which would
@@ -987,16 +993,29 @@ impl Solver<'_> {
             }
             Some(inversion) => (inversion.variables, view),
             None => {
-                let scope = self.scope(&[mapping])?;
-                let group = (0..count)
-                    .map(|_| self.fresh(Kind::Type, Rest::All, scope))
-                    .collect();
-                let environment = self.intern_environment(self.empty_environment(), group);
+                let key = PackItems {
+                    packs: packs
+                        .iter()
+                        .map(|&pack| {
+                            let pack = view.child(pack);
+                            self.resolve(pack).unwrap_or(pack)
+                        })
+                        .collect(),
+                    lanes: var.lanes,
+                    count,
+                    scope: self.scope(&[mapping])?,
+                };
+                let environment = self.pack_items_of(&key).unwrap_or_else(|| {
+                    let group = (0..count)
+                        .map(|_| self.fresh(Kind::Type, Rest::All, key.scope))
+                        .collect();
+                    self.intern_environment(self.empty_environment(), group)
+                });
                 let inversion = Inversion {
                     variables: environment,
                     mapping: view,
                 };
-                self.record_inversion(obligation, var.lanes, inversion);
+                self.record_inversion(obligation, var.lanes, key, inversion);
                 (environment, view)
             }
         };

@@ -188,6 +188,17 @@ struct Inversion {
     mapping: TypeView,
 }
 
+/// What tells apart the item variables of inversions: the packs a mapping is
+/// over, the lanes and number of the items it must admit, and the scope the
+/// variables are in
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct PackItems {
+    packs: Box<[Term]>,
+    lanes: Rest,
+    count: usize,
+    scope: ScopeId,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Relation {
     /// `actual <: expected`
@@ -1142,6 +1153,10 @@ pub(crate) struct Solver<'db> {
     /// inverted it and the mapping's lanes, so reprocessing reuses its
     /// variables and derives the same judgments
     inversions: RefCell<FxHashMap<(ObligationId, Rest), Inversion>>,
+    /// The item variables inversions created, by the packs they stand for the
+    /// items of, so every mapping over the same packs is inverted into the same
+    /// variables (see [`PackItems`])
+    pack_items: RefCell<FxHashMap<PackItems, EnvironmentId>>,
     /// The remainder variable each split created, by the obligation that split,
     /// so reprocessing reuses it
     splits: RefCell<FxHashMap<ObligationId, Term>>,
@@ -1300,6 +1315,7 @@ impl<'db> Solver<'db> {
             instantiations: RefCell::new(FxHashMap::default()),
             skolemizations: RefCell::new(FxHashMap::default()),
             inversions: RefCell::new(FxHashMap::default()),
+            pack_items: RefCell::new(FxHashMap::default()),
             splits: RefCell::new(FxHashMap::default()),
             skolems: MonoVec::new(),
             scopes,

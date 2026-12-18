@@ -16,9 +16,9 @@ use rustc_hash::{FxBuildHasher, FxHashMap};
 use super::{
     Alternatives, Bases, Bounds, Constructor, DeclId, Dependency, Environment, EnvironmentId,
     GenericMember, InferVarId, Inversion, Issue, Link, Lookup, Members, ObligationId,
-    ObligationLayer, Partner, Relation, Residual, Rest, Root, Route, Scope, ScopeId, Signature,
-    Skolem, SkolemId, Solver, State, Status, Step, Term, TypeId, Variable, VariableLayer,
-    VariableState,
+    ObligationLayer, PackItems, Partner, Relation, Residual, Rest, Root, Route, Scope, ScopeId,
+    Signature, Skolem, SkolemId, Solver, State, Status, Step, Term, TypeId, Variable,
+    VariableLayer, VariableState,
 };
 
 /// A work budget, shared by a solver and the solvers nested in it. Each unit of
@@ -277,6 +277,7 @@ impl<'db> Solver<'db> {
             instantiations: RefCell::default(),
             skolemizations: RefCell::default(),
             inversions: RefCell::default(),
+            pack_items: RefCell::default(),
             splits: RefCell::default(),
             skolems: MonoVec::new(),
             scopes: MonoVec::new(),
@@ -992,12 +993,17 @@ impl<'db> Solver<'db> {
         &self,
         obligation: ObligationId,
         lanes: Rest,
+        packs: PackItems,
         inversion: Inversion,
     ) {
         self.writable();
         self.inversions
             .borrow_mut()
             .insert((obligation, lanes), inversion);
+        self.pack_items
+            .borrow_mut()
+            .entry(packs)
+            .or_insert(inversion.variables);
     }
 
     /// The remainder variable an obligation's split created, if it has one
@@ -1102,6 +1108,15 @@ impl<'db> Solver<'db> {
     }
 
     /// What trials judge in place of `term`, if anything (see [`Solver::blind`])
+    /// The item variables an inversion over the same packs created, if one has
+    pub(super) fn pack_items_of(&self, key: &PackItems) -> Option<EnvironmentId> {
+        self.pack_items
+            .borrow()
+            .get(key)
+            .copied()
+            .or_else(|| self.open_parent()?.pack_items_of(key))
+    }
+
     pub(super) fn blinded(&self, term: Term) -> Option<Term> {
         self.blinded
             .get(&term)
@@ -1122,6 +1137,7 @@ pub(crate) struct Delta {
     instantiations: FxHashMap<ObligationId, EnvironmentId>,
     skolemizations: FxHashMap<ObligationId, EnvironmentId>,
     inversions: FxHashMap<(ObligationId, Rest), Inversion>,
+    pack_items: FxHashMap<PackItems, EnvironmentId>,
     splits: FxHashMap<ObligationId, Term>,
     skolems: MonoVec<Skolem>,
     scopes: MonoVec<Scope>,
@@ -1160,6 +1176,7 @@ impl<'db> Solver<'db> {
             instantiations,
             skolemizations,
             inversions,
+            pack_items,
             splits,
             skolems,
             scopes,
@@ -1199,6 +1216,7 @@ impl<'db> Solver<'db> {
             instantiations: instantiations.into_inner(),
             skolemizations: skolemizations.into_inner(),
             inversions: inversions.into_inner(),
+            pack_items: pack_items.into_inner(),
             splits: splits.into_inner(),
             skolems,
             scopes,
@@ -1231,6 +1249,7 @@ impl<'db> Solver<'db> {
             instantiations,
             skolemizations,
             inversions,
+            pack_items,
             splits,
             mut skolems,
             mut scopes,
@@ -1334,6 +1353,7 @@ impl<'db> Solver<'db> {
         self.instantiations.get_mut().extend(instantiations);
         self.skolemizations.get_mut().extend(skolemizations);
         self.inversions.get_mut().extend(inversions);
+        self.pack_items.get_mut().extend(pack_items);
         self.splits.get_mut().extend(splits);
         self.alternatives.get_mut().extend(alternatives);
         self.blinded.extend(blinded);
