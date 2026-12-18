@@ -1690,61 +1690,6 @@ impl<'v> Protocol<'v> for Dict<'v> {
         })
     }
 
-    fn op_lt<'a, 's>(
-        this: Recv<'v, 'a, Self>,
-        strand: &'a mut Strand<'v, 's>,
-        other: &Value<'v>,
-        mut out: Slot<'v, '_>,
-    ) -> Result<'v, 's, ()> {
-        let other = if let Some(other) = other.downcast_ref(strand.builtin_types().dict) {
-            other
-        } else {
-            return Err(Error::unsupported(strand, "`<`"));
-        };
-        let left = this.borrow(strand)?;
-        with_pin!(strand, other, |other| {
-            let right = other.borrow().ok_or_else(|| Error::conflict(strand))?;
-            unsafe {
-                let mut i = 0usize;
-                let mut j = 0usize;
-                while i < left.index.len() && j < right.index.len() {
-                    let l = if let Some(l) = left.index.get_unchecked(i) {
-                        l
-                    } else {
-                        i += 1;
-                        continue;
-                    };
-                    let r = if let Some(r) = right.index.get_unchecked(j) {
-                        r
-                    } else {
-                        j += 1;
-                        continue;
-                    };
-
-                    if (i + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                        strand.check_trap()?;
-                    }
-                    let (l, subl) = (l.0.as_ref(), l.1);
-                    let (r, subr) = (r.0.as_ref(), r.1);
-                    for (l, r) in [(&l.key, &r.key), (l.value.at(subl), r.value.at(subr))] {
-                        if !l.eq(strand, r)? {
-                            let flag = l.lt(strand, r)?;
-                            strand.store(&mut out, flag);
-                            return Ok(());
-                        }
-                    }
-                    i += 1;
-                    j += 1;
-                }
-                strand.store(
-                    &mut out,
-                    Value::from_bool(right.table.len() > left.table.len()),
-                );
-                Ok(())
-            }
-        })
-    }
-
     fn op_index<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
@@ -2474,7 +2419,6 @@ impl<'v> Protocol<'v> for Type {
                 ..Value,
                 Method(sym::INIT_METHOD),
                 Method(sym::FMT_METHOD),
-                Method(sym::LT_METHOD),
                 Getter(sym::LEN),
                 Method(sym::CLEAR),
                 Method(sym::INSERT),
