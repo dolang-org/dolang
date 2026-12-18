@@ -410,7 +410,16 @@ impl Solver<'_> {
         if bounds.len() > 1 {
             return self.below_any_bound(&bounds, expected).map(Break);
         }
-        if let Some((bound, step)) = bounds.pop() {
+        if let Some((mut bound, step)) = bounds.pop() {
+            // A bound that maps over its own binder may ask the same of the
+            // binder again. What stands for the binder there is above the
+            // bound and doesn't, so it is asked first.
+            if let Some(standin) = self.standin_bound(of)
+                && let (Ok(actual), Ok(expected)) = (self.reify(standin), self.reify(expected))
+                && self.probe(actual, expected)? == Status::Proven
+            {
+                bound = standin;
+            }
             self.derive(obligation, bound, expected, step);
             return Ok(Break(()));
         }
@@ -2288,6 +2297,10 @@ impl Solver<'_> {
                 (None, _) => continue,
             };
             self.derive(obligation, *term, bound, Step::InstantiationBound(index));
+            if let Some(shape) = self.db.sigil_shape(binder, index as u16) {
+                let shape = self.closed(shape);
+                self.derive(obligation, *term, shape, Step::InstantiationBound(index));
+            }
         }
         // A rigid takes its implied bounds as facts, so each instantiation
         // establishes them
@@ -2320,12 +2333,13 @@ impl Solver<'_> {
                     binding: binder.binding,
                     bound: Cell::new(None),
                     implied: MonoVec::new(),
+                    standin: Cell::new(None),
                     scope,
                 }))
             })
             .collect();
         let environment = self.intern_environment(view.environment, group.clone());
-        for (binder, term) in binders.iter().zip(&group) {
+        for (slot, (binder, term)) in binders.iter().zip(&group).enumerate() {
             let bound = match (binder.bound, binder.binding) {
                 (Some(bound), _) => Some(self.view(bound, environment)),
                 (None, Binding::Rest(rest)) => Some(self.closed(self.db.rest_shape(rest))),
@@ -2335,6 +2349,13 @@ impl Solver<'_> {
                 unreachable!()
             };
             self.skolem(id).bound.set(bound);
+            let standin =
+                (binder.bound.zip(self.db.standin(binder, slot as u16))).map(|(bound, standin)| {
+                    let mut group = group.clone();
+                    group[slot] = self.closed(standin);
+                    self.view(bound, self.intern_environment(view.environment, group))
+                });
+            self.skolem(id).standin.set(standin);
         }
         for (slot, bound) in self.db.implied_bounds(view.ty) {
             let Term::Skolem(id) = group[usize::from(slot)] else {

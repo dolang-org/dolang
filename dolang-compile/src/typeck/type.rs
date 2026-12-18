@@ -3868,6 +3868,77 @@ impl Database {
         }
     }
 
+    /// Whether a binder's bound is a schema with a mapping over the binder
+    /// itself, at `slot` of its group
+    fn maps_over_itself(&self, binder: &Binder, slot: u16) -> bool {
+        let Some(Type::Schema(items)) = binder.bound.map(|bound| self.ty(bound)) else {
+            return false;
+        };
+        let own = |ty: &TypeId| {
+            matches!(*self.ty(*ty), Type::Bound { reference, .. }
+            if reference.depth == 0 && reference.slot == slot)
+        };
+        items.iter().any(|item| match &item.element {
+            Element::Map(mapping) => mapping.packs.iter().any(own),
+            _ => false,
+        })
+    }
+
+    /// What stands for a schema binder inside its own bound, where the bound is
+    /// read in the binder's place and maps over it, as `Us @ {...Lt[Us]}` does.
+    /// Reading the bound as written would meet the binder again without end.
+    /// The bound over this pack is one every pack satisfying the bound is
+    /// below: the widest pack the binder can be where the bound uses its items
+    /// covariantly, and that pack with each item the bottom type where it uses
+    /// them contravariantly. The widest pack is its sigil's shape, which its
+    /// bound stays within, or any items for a binder without one. `None` if the
+    /// bound doesn't map over the binder, at `slot` of its group, or uses its
+    /// items both ways.
+    pub(crate) fn standin(&self, binder: &Binder, slot: u16) -> Option<TypeId> {
+        if !self.maps_over_itself(binder, slot) {
+            return None;
+        }
+        let widest = match binder.binding {
+            Binding::Rest(rest) => self.rest_shape(rest),
+            _ => {
+                let top = self.top();
+                let items = [
+                    Element::Positional(top),
+                    Element::Keyed {
+                        key: top,
+                        value: top,
+                    },
+                ];
+                let items = items.map(|element| SchemaItem {
+                    multiplicity: Multiplicity::Repeated,
+                    element,
+                });
+                self.intern(Type::Schema(items.to_vec().into()))
+            }
+        };
+        match self.slot_variance(binder.bound?, slot)? {
+            Variance::Covariant => Some(widest),
+            Variance::Contravariant => Some(self.mapped(Mapping {
+                packs: vec![widest].into(),
+                key: None,
+                value: self.bottom(),
+            })),
+            Variance::Invariant => None,
+        }
+    }
+
+    /// The shape a rest binder's sigil gives it, where an argument must fit it
+    /// as well as the bound: the bound maps over the binder, so it follows the
+    /// argument's keys and lanes rather than limiting them
+    pub(crate) fn sigil_shape(&self, binder: &Binder, slot: u16) -> Option<TypeId> {
+        match binder.binding {
+            Binding::Rest(rest) if self.maps_over_itself(binder, slot) => {
+                Some(self.rest_shape(rest))
+            }
+            _ => None,
+        }
+    }
+
     /// A class applied to `given` for its first binders and to its later binders'
     /// defaults, each of which sees the arguments before it; `None` if one of
     /// those has no default

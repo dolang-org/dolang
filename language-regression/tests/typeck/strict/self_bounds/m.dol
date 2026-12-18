@@ -1,0 +1,341 @@
+# A variadic binder's bound may map over the binder itself, requiring each
+# argument it collects to relate to itself
+
+@check strict
+
+pub @class Lt[T]
+  pub def (lt) self other@T -> Bool
+
+pub class Opaque
+  pub def (init) _self
+    nil
+
+pub class Row[*Ts]
+  # warning: unused binder
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub class Row[*Ts]
+  #    |                ^^
+  pub def (init) _self
+    nil
+
+  @def (lt)[*Us @ {...Lt[Us]}] self@Row[...Us] other@Row[...Us] -> Bool
+  pub def (lt) _self _other
+    true
+
+pub class Opts[**Ks]
+  # warning: unused binder
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub class Opts[**Ks]
+  #    |                  ^^
+  pub def (init) _self
+    nil
+
+pub class Bag[...Ts]
+  # warning: unused binder
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub class Bag[...Ts]
+  #    |                  ^^
+  pub def (init) _self
+    nil
+
+pub class Table[S @ {...}]
+  # warning: unused binder
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub class Table[S @ {...}]
+  #    |                 ^
+  pub def (init) _self
+    nil
+
+pub def pos[*Us @ {...Lt[Us]}] _a@Row[...Us] _b@Row[...Us] -> Bool
+  true
+
+pub def key[**Ks @ {...Lt[Ks]}] _a@Opts[...Ks] _b@Opts[...Ks] -> Bool
+  true
+
+pub def all[...Ts @ {...Lt[Ts]}] _a@Bag[...Ts] _b@Bag[...Ts] -> Bool
+  true
+
+pub def bare[S @ {...Lt[S]}] _a@Table[S] _b@Table[S] -> Bool
+  true
+
+pub def rests[*Us @ {...Lt[Us]}] *_rest@...Us -> Bool
+  true
+
+pub def use_pos a@Row[Int, Str] b@Row[Int, Opaque] -> Bool
+  pos $a $a
+  pos $b $b
+# error: this call does not fit `@[*S1 @ {...m.Lt[S1]}] (m.Row[...S1], m.Row[...S1]) -> std.Bool`
+#   --> m.dol:LL:LL
+#    |
+# LL |   pos $b $b
+#    |   ^^^^^^^^^
+# error: `m.Row[std.Int, m.Opaque]` does not fit this parameter
+#   --> m.dol:LL:LL
+#    |
+# LL |   pos $b $b
+#    |           ^
+#    |
+#    = note: `m.Opaque` has no `(lt)`, which `m.Lt[m.Opaque]` requires
+#    = note: in `{std.Int, m.Opaque}`
+
+pub def use_key a@Opts[x: Int, y: Str] b@Opts[x: Opaque] -> Bool
+  key $a $a
+  key $b $b
+# error: this call does not fit `@[**S1 @ {...m.Lt[S1]}] (m.Opts[...S1], m.Opts[...S1]) -> std.Bool`
+#   --> m.dol:LL:LL
+#    |
+# LL |   key $b $b
+#    |   ^^^^^^^^^
+# error: `m.Opts[x: m.Opaque]` does not fit this parameter
+#   --> m.dol:LL:LL
+#    |
+# LL |   key $b $b
+#    |           ^
+#    |
+#    = note: `m.Opaque` has no `(lt)`, which `m.Lt[m.Opaque]` requires
+#    = note: in `{x: m.Opaque}`
+
+pub def use_all a@Bag[Int, y: Str] b@Bag[Int, y: Opaque] -> Bool
+  all $a $a
+  all $b $b
+# error: this call does not fit `@[...S1 @ {...m.Lt[S1]}] (m.Bag[...S1], m.Bag[...S1]) -> std.Bool`
+#   --> m.dol:LL:LL
+#    |
+# LL |   all $b $b
+#    |   ^^^^^^^^^
+# error: `m.Bag[std.Int, y: m.Opaque]` does not fit this parameter
+#   --> m.dol:LL:LL
+#    |
+# LL |   all $b $b
+#    |           ^
+#    |
+#    = note: `m.Opaque` has no `(lt)`, which `m.Lt[m.Opaque]` requires
+#    = note: in `{std.Int, y: m.Opaque}`
+
+pub def use_bare a@Table[{Int, y: Str}] b@Table[{Int, y: Opaque}] -> Bool
+  bare $a $a
+  bare $b $b
+# error: this call does not fit `@[S1 @ {...m.Lt[S1]}] (m.Table[S1], m.Table[S1]) -> std.Bool`
+#   --> m.dol:LL:LL
+#    |
+# LL |   bare $b $b
+#    |   ^^^^^^^^^^
+# error: `m.Table[{std.Int, y: m.Opaque}]` does not fit this parameter
+#   --> m.dol:LL:LL
+#    |
+# LL |   bare $b $b
+#    |            ^
+#    |
+#    = note: `m.Opaque` has no `(lt)`, which `m.Lt[m.Opaque]` requires
+#    = note: in `{std.Int, y: m.Opaque}`
+
+pub def use_rests -> Bool
+  rests 1 "a"
+  rests 1 $Opaque()
+# error: this call does not fit `@[*S1 @ {...m.Lt[S1]}] (...S1) -> std.Bool`
+#   --> m.dol:LL:LL
+#    |
+# LL |   rests 1 $Opaque()
+#    |   ^^^^^^^^^^^^^^^^^
+# error: `{1, m.Opaque}` does not fit this parameter
+#   --> m.dol:LL:LL
+#    |
+# LL |   rests 1 $Opaque()
+#    |         ^
+#    |
+#    = note: `m.Opaque` has no `(lt)`, which `m.Lt[m.Opaque]` requires
+# error: `m.Opaque` does not fit this parameter
+#   --> m.dol:LL:LL
+#    |
+# LL |   rests 1 $Opaque()
+#    |            ^^^^^^^^
+#    |
+#    = note: `m.Opaque` has no `(lt)`, which `m.Lt[m.Opaque]` requires
+
+# The binder's sigil still limits what it collects, which the bound follows
+pub def by_schema[**Ks @ {...Lt[Ks]}] _a@Table[Ks] -> Bool
+  true
+
+pub def use_by_schema a@Table[{x: Int}] b@Table[{("x"): Int}] c@Table[{Int}] -> Bool
+  by_schema $a
+  by_schema $b
+  # error: `m.Table[{"x": std.Int}]` does not fit this parameter
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   by_schema $b
+  #    |              ^
+  #    |
+  #    = note: `"x"` does not fit `std.Sym`
+  #    = note: in `{"x": std.Int}`
+  by_schema $c
+# error: `m.Table[{std.Int}]` does not fit this parameter
+#   --> m.dol:LL:LL
+#    |
+# LL |   by_schema $c
+#    |              ^
+#    |
+#    = note: `{**}` doesn't admit positional `std.Int`
+#    = note: `{*(std.Sym): Value}` doesn't admit positional `std.Int`
+
+# A function with the same bound passes its arguments on
+pub def fwd_pos[*Vs @ {...Lt[Vs]}] a@Row[...Vs] -> Bool
+  pos $a $a
+
+pub def fwd_key[**Vs @ {...Lt[Vs]}] a@Opts[...Vs] -> Bool
+  key $a $a
+
+pub def fwd_all[...Vs @ {...Lt[Vs]}] a@Bag[...Vs] -> Bool
+  all $a $a
+
+pub def fwd_bare[V @ {...Lt[V]}] a@Table[V] -> Bool
+  bare $a $a
+
+pub def unbounded[*Vs] a@Row[...Vs] -> Bool
+  pos $a $a
+# error: this call does not fit `@[*S1 @ {...m.Lt[S1]}] (m.Row[...S1], m.Row[...S1]) -> std.Bool`
+#   --> m.dol:LL:LL
+#    |
+# LL |   pos $a $a
+#    |   ^^^^^^^^^
+# error: `m.Row[...Vs]` does not fit this parameter
+#   --> m.dol:LL:LL
+#    |
+# LL |   pos $a $a
+#    |           ^
+#    |
+#    = note: `Vs` doesn't accept `{*}`
+#    = note: `Value` does not fit `m.Lt[Value]`
+#    = note: in `Vs`
+#    = note: `{*}` does not fit `Vs`
+#    = note: in `Vs`
+#    = note: `{*}` does not fit `{...m.Lt[Vs]}`
+#    = note: in `Vs`
+#    = note: `Value` does not fit `m.Lt[Value]`
+#    = note: in `{*}`
+#    = note: in `Vs`
+
+# Operators find the overload
+pub def ordered a@Row[Int, Str] b@Row[Int, Str] -> Bool
+  (a < b)
+
+pub def nested a@Row[Row[Int], Str] b@Row[Row[Int], Str] -> Bool
+  (a < b)
+
+pub def unordered a@Row[Int, Opaque] b@Row[Int, Opaque] -> Bool
+  (a < b)
+# error: this call does not fit `@[*Us @ {...m.Lt[Us]}] (m.Row[...Us], m.Row[...Us]) -> std.Bool`
+#   --> m.dol:LL:LL
+#    |
+# LL |   (a < b)
+#    |    ^^^^^
+# error: `m.Row[std.Int, m.Opaque]` does not fit this parameter
+#   --> m.dol:LL:LL
+#    |
+# LL |   (a < b)
+#    |        ^
+#    |
+#    = note: `m.Opaque` has no `(lt)`, which `m.Lt[m.Opaque]` requires
+#    = note: in `{std.Int, m.Opaque}`
+
+pub def mixed a@Row[Int, Str] b@Row[Str, Int] -> Bool
+  (a < b)
+# error: `m.Row[std.Str, std.Int]` does not fit this parameter
+#   --> m.dol:LL:LL
+#    |
+# LL |   (a < b)
+#    |        ^
+#    |
+#    = note: `std.Int` doesn't accept `std.Str`
+#    = note: in `{std.Str, std.Int}`
+#    = note: `std.Str` doesn't accept `std.Int`
+#    = note: in `{std.Str, std.Int}`
+#    = note: `std.Int` does not fit `std.Str`
+#    = note: in `{std.Str, std.Int}`
+#    = note: `std.Float | std.Int` doesn't accept `std.Str`
+#    = note: in `{std.Int, std.Float | std.Int}`
+#    = note: in member `(lt)`
+#    = note: in `std.Int`
+#    = note: in `{std.Str, std.Int}`
+#    = note: `std.Str` does not fit `std.Float | std.Int`
+#    = note: in `{std.Str, std.Int}`
+#    = note: `std.Str` doesn't accept `std.Int`
+#    = note: in `{std.Str, std.Str}`
+#    = note: in member `(lt)`
+#    = note: in `std.Str`
+#    = note: in `{std.Str, std.Int}`
+
+pub def least[T @ Lt[T]] a@T b@T -> T
+  if (a < b) => return a
+  b
+
+pub def through a@Row[Int, Str] b@Row[Int, Str] -> Row[Int, Str]
+  least $a $b
+
+pub def through_bad a@Row[Int, Opaque] b@Row[Int, Opaque] -> Row[Int, Opaque]
+  least $a $b
+# error: this call does not fit `@[T1 @ m.Lt[T1]] (T1, T1) -> T1`
+#   --> m.dol:LL:LL
+#    |
+# LL |   least $a $b
+#    |   ^^^^^^^^^^^
+# error: `m.Row[std.Int, m.Opaque]` does not fit this parameter
+#   --> m.dol:LL:LL
+#    |
+# LL |   least $a $b
+#    |             ^
+#    |
+#    = note: `m.Opaque` has no `(lt)`, which `m.Lt[m.Opaque]` requires
+#    = note: in `{std.Int, m.Opaque}`
+#    = note: in `{m.Row[std.Int, m.Opaque], m.Row[std.Int, m.Opaque]}`
+#    = note: in member `(lt)`
+#    = note: `m.Opaque` has no `(lt)`, which `m.Lt[m.Opaque]` requires
+#    = note: in `m.Opaque`
+#    = note: in `{std.Int, m.Opaque}`
+#    = note: in `{m.Row[std.Int, m.Opaque], m.Row[std.Int, m.Opaque]}`
+#    = note: in member `(lt)`
+
+# Quantified types
+pub let same @ (@[*Us @ {...Lt[Us]}] (Row[...Us], Row[...Us]) -> Bool) = pos
+pub let either @ (@[...Us @ {...Lt[Us]}] (Bag[...Us], Bag[...Us]) -> Bool) = all
+pub let wider @ (@[*Us] (Row[...Us], Row[...Us]) -> Bool) = pos
+# error: `@[*S1 @ {...m.Lt[S1]}] (m.Row[...S1], m.Row[...S1]) -> std.Bool` does not fit the annotation `@[*S1] (m.Row[...S1], m.Row[...S1]) -> std.Bool`
+#   --> m.dol:LL:LL
+#    |
+# LL | pub let wider @ (@[*Us] (Row[...Us], Row[...Us]) -> Bool) = pos
+#    |                                                             ^^^
+
+# Overrides
+pub class Base
+  pub def (init) _self
+    nil
+
+  pub def cmp[*Us @ {...Lt[Us]}] _self _a@Row[...Us] -> Bool
+    true
+
+pub class Same: Base
+  pub def cmp[*Us @ {...Lt[Us]}] _self _a@Row[...Us] -> Bool
+    false
+
+pub class Wider: Base
+  pub def cmp[*Us] _self _a@Row[...Us] -> Bool
+    false
+
+pub class Plain
+  pub def (init) _self
+    nil
+
+  pub def cmp[*Us] _self _a@Row[...Us] -> Bool
+    true
+
+pub class Narrower: Plain
+  pub def cmp[*Us @ {...Lt[Us]}] _self _a@Row[...Us] -> Bool
+    # error: `cmp` does not match `Plain.cmp`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   pub def cmp[*Us @ {...Lt[Us]}] _self _a@Row[...Us] -> Bool
+    #    |           ^^^
+    false

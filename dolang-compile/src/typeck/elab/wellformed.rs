@@ -652,7 +652,13 @@ impl Check<'_, '_> {
             if self.rejected_mapping(scope, args[slot]) {
                 continue;
             }
-            let verdict = self.relate(scope, args[slot], bound);
+            // A bound that doesn't limit the argument to the binder's sigil
+            // leaves that to the sigil's shape, which is then asked first
+            let shape = self.db.sigil_shape(binder, slot as u16);
+            let verdict = match shape.map(|shape| self.relate(scope, args[slot], shape)) {
+                Some(verdict @ (Verdict::Fails | Verdict::Undecided(_))) => verdict,
+                _ => self.relate(scope, args[slot], bound),
+            };
             let at = spans[slot];
             let binder = self.binder(unit, decl, slot, binder);
             self.report(

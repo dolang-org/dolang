@@ -282,6 +282,93 @@ fn a_star_binders_rigid_takes_its_sigils_lanes() {
     assert_eq!(under(&db, f, over_itself, values).status, Status::Proven);
 }
 
+/// A function whose one binder, a schema with `binding`, is bounded by a
+/// mapping of `Lt`, contravariant, over itself: the declaration, `{...S}`, the
+/// bound, and `Ord`, which is below `Lt[Ord]`
+fn bounded_over_itself(binding: Binding) -> (Database, DeclId, TypeId, TypeId, TypeId) {
+    let mut db = Database::new();
+    let sym = nominal(&mut db, "Sym", vec![], vec![]);
+    db.set_intrinsic(Intrinsic::Sym, sym);
+    let lt = nominal(&mut db, "Lt", vec![binder(Variance::Contravariant)], vec![]);
+    let (id, ord, source) = reserve(&mut db, DeclKind::Class, "Ord");
+    let supers = vec![apply(&db, lt, &[ord])];
+    populate(&mut db, id, source, ord, supers);
+    let pack = db.intern(Type::Bound {
+        reference: BoundRef::new(0, 0),
+        kind: Kind::Schema,
+    });
+    let bound = db.mapped(Mapping {
+        packs: vec![pack].into(),
+        key: None,
+        value: apply(&db, lt, &[reference(&db, 0, 0)]),
+    });
+    let of_pack = items(&db, vec![include(Multiplicity::Required, pack)]);
+    let body = db.intern(Type::Function(Function {
+        params: of_pack,
+        result: db.top(),
+        input: None,
+        output: None,
+    }));
+    let f = generic(
+        &mut db,
+        vec![bounded(Kind::Schema, binding, Some(bound))],
+        body,
+    );
+    (db, f, of_pack, bound, ord)
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_rest_binder_bounded_over_itself_stays_within_its_sigil() {
+    for rest in [Rest::Positional, Rest::Keyed, Rest::All] {
+        let (mut db, f, of_pack, bound, _) = bounded_over_itself(Binding::Rest(rest));
+        db.seal();
+        let shape = db.rest_shape(rest);
+        assert_eq!(under(&db, f, of_pack, shape).status, Status::Proven);
+        assert_eq!(under(&db, f, bound, shape).status, Status::Proven);
+        assert_eq!(under(&db, f, of_pack, bound).status, Status::Proven);
+    }
+    let (mut db, f, of_pack, ..) = bounded_over_itself(Binding::Rest(Rest::Positional));
+    db.seal();
+    let keyed = db.rest_shape(Rest::Keyed);
+    assert_eq!(under(&db, f, of_pack, keyed).status, Status::Contradicted);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_schema_binder_bounded_over_itself_has_any_keys() {
+    let (mut db, f, of_pack, bound, _) = bounded_over_itself(Binding::Positional);
+    db.seal();
+    // Whether its keys are symbols rests on its bound, whose keys are its own
+    let outcome = under(&db, f, of_pack, db.rest_shape(Rest::All));
+    assert_eq!(outcome.status, Status::Contradicted);
+    assert!(contradiction(&outcome, Contradiction::Rigid));
+    assert_eq!(under(&db, f, of_pack, bound).status, Status::Proven);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_bound_over_its_binder_leaves_the_sigil_to_instantiation() {
+    let (mut db, f, _, _, ord) = bounded_over_itself(Binding::Rest(Rest::Keyed));
+    let sym = db.intrinsic(Intrinsic::Sym).unwrap();
+    let taking = |key| {
+        let params = items(&db, vec![keyed(Multiplicity::Repeated, key, ord)]);
+        db.intern(Type::Function(Function {
+            params,
+            result: db.top(),
+            input: None,
+            output: None,
+        }))
+    };
+    let (symbols, others) = (taking(sym), taking(ord));
+    let generic = db.declaration(f).ty;
+    db.seal();
+    assert_eq!(check(&db, generic, generic).status, Status::Proven);
+    assert_eq!(check(&db, generic, symbols).status, Status::Proven);
+    // `Ord` keys satisfy the bound, which maps over them, but not `**`
+    assert_eq!(check(&db, generic, others).status, Status::Contradicted);
+}
+
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn schema_contents_can_skip_optional_atoms() {
