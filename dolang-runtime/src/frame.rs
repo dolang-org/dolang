@@ -196,10 +196,7 @@ impl<'v> CallFrame<'v> {
                 .iter()
                 .enumerate()
             {
-                strand.store(
-                    slots.get_unchecked(offset + unpack.required + i).slot(),
-                    default,
-                )
+                strand.store(slots.get_unchecked(offset + pos + i).slot(), default)
             }
 
             for (i, key) in unpack.keys.iter().enumerate() {
