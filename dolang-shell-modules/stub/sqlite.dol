@@ -535,7 +535,7 @@ pub class Statement[S @ {*SqlValue, *(Sym): SqlValue}]
 # ## Unpacking
 #
 # A positional item binds the column at its position, and a keyed item the
-# column with that name. Keyed items don't shift positions, and one column may
+# column with that name, given as a symbol or a string. Keyed items don't shift positions, and one column may
 # be matched both ways. Without a rest, every column must be matched.
 #
 # A rest holds the columns no item matched, in column order. A `*rest` gives
@@ -547,6 +547,7 @@ pub class Statement[S @ {*SqlValue, *(Sym): SqlValue}]
 # # Columns: id, name, email
 # let id :name *rest = row       # rest holds email
 # let first :id ...rest = row    # first and id are the same column
+# let "email": email ... = row
 # for column value = rest
 #   echo "$column = $(str value)"
 # ```
@@ -557,9 +558,12 @@ pub class Statement[S @ {*SqlValue, *(Sym): SqlValue}]
 # let *values = row
 # let **columns = row
 # let list = [...values]
-# let user = Record $columns
+# let user = {...columns}
 # ```
-pub class Row: @Index[Int | Str, Value] @Unpack[{*Value, *(Sym): Value}, Rest: MixedRest[{*Value, *(Sym): Value}], Pos: SeqRest[{*Value, *(Sym): Value}]]
+pub class Row:
+  - @Index[Int | Str | Sym, Value]
+  - @Unpack[{*Value, *(Sym): Value, *(Str): Value}, Rest: MixedRest[{*Value, *(Sym): Value, *(Str): Value}], Pos: SeqRest[{*Value, *(Sym): Value, *(Str): Value}]]
+do
   # Reads a column by position or by name.
   #
   # ## Errors
@@ -571,19 +575,19 @@ pub class Row: @Index[Int | Str, Value] @Unpack[{*Value, *(Sym): Value}, Rest: M
   # ```
   # echo $ str row[0]
   # echo $ str row["name"]
+  # echo $ str row[:name:]
   # ```
   pub def (index)
     self
     # Column position or
     # name.
-    key @ (Int | Str)
+    key @ (Int | Str | Sym)
   do -> Value
     ...
 
   # Destructures the row by position or by column name.
-  pub def (unpack) self -> Unpack[{*Value, *(Sym): Value}, Rest: MixedRest[{*Value, *(Sym): Value}], Pos: SeqRest[{*Value, *(Sym): Value}]]
+  pub def (unpack) self -> Unpack[{*Value, *(Sym): Value, *(Str): Value}, Rest: MixedRest[{*Value, *(Sym): Value, *(Str): Value}], Pos: SeqRest[{*Value, *(Sym): Value, *(Str): Value}]]
     ...
-
 
 
 # A database transaction in progress.

@@ -295,10 +295,14 @@ unsafe fn unpack_row<'v, 's, 'a>(
                         (view != View::Pos)
                             .then(|| strand.access(|x| find_column(raw, name.as_str(x), consumed)))
                             .flatten()
+                    } else if let Some(name) = key.as_sym(strand) {
+                        (view != View::Pos)
+                            .then(|| find_column(raw, name.as_str(strand), consumed))
+                            .flatten()
                     } else {
                         return Err(Error::type_error(
                             strand,
-                            "expected Int or Str for column key",
+                            "expected Int, Str or Sym for column key",
                         ));
                     };
                     if !bind(strand, index, slot, default)? {
@@ -468,10 +472,12 @@ impl<'v> Object<'v> for Row {
                 strand
                     .access(|x| find_column(raw, name.as_str(x), None))
                     .map_or(-1, |index| index as i32)
+            } else if let Some(name) = index.as_sym(strand) {
+                find_column(raw, name.as_str(strand), None).map_or(-1, |index| index as i32)
             } else {
                 return Err(Error::type_error(
                     strand,
-                    "expected Int or Str for column key",
+                    "expected Int, Str or Sym for column key",
                 ));
             };
 
