@@ -1,0 +1,28 @@
+# An item under a record's `if` outside every `for` is held back for the
+# record's schema, as one under a `for` is, so a literal there takes the
+# schema's item type rather than decaying
+
+@let Entry = Dict[{name: Str, link: Bool}]
+
+pub def items enabled @ Bool
+  let _ @ Record[*(Entry | Int)] = {if enabled => {name: "b", link: true}}
+  let _ @ Record[*(Entry | Int)] = {1, if enabled => {name: "b", link: true}}
+  let _ @ Record[*Entry] = {if enabled => if (!enabled) => {name: "b", link: true}}
+  let _ @ Record[*Entry, **Int] = $
+    - name: a
+      link: false
+    if enabled
+      - name: b
+        link: true
+    else
+      - name: c
+        link: true
+    k: 1
+  let _ @ Record[*(Entry | Int)] = {if enabled => {name: 1, link: true}}
+# error: expected `{name: std.Str, link: std.Bool}`, found `{name: 1, link: true}`
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _ @ Record[*(Entry | Int)] = {if enabled => {name: 1, link: true}}
+#    |                                                   ^^^^^^^^^^^^^^^^^^^^^
+#    |
+#    = note: `1` does not fit `std.Str`

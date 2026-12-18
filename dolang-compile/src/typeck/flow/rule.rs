@@ -1186,11 +1186,10 @@ pub(super) fn passed_signature(
 }
 
 /// Whether to hold an item back: if it takes an expectation that its position
-/// doesn't give yet, as a collection literal, range, call or template does. One
-/// in an `if` outside every `for` isn't, since the `if`'s branches are compared
-/// as they're gathered. A call that can't use its context is finished once
-/// it's prepared (see [`Flow::held_call`]).
-fn hold(gathering: &Gathering<'_>, place: Place, expected: Option<TypeId>, value: &Expr) -> bool {
+/// doesn't give yet, as a collection literal, range, call or template does. A
+/// call that can't use its context is finished once it's prepared (see
+/// [`Flow::held_call`]).
+fn hold(gathering: &Gathering<'_>, expected: Option<TypeId>, value: &Expr) -> bool {
     let takes = matches!(
         value.kind,
         ExprKind::Collection { .. }
@@ -1198,7 +1197,7 @@ fn hold(gathering: &Gathering<'_>, place: Place, expected: Option<TypeId>, value
             | ExprKind::Call { .. }
             | ExprKind::Fmt(_)
     );
-    gathering.hold && expected.is_none() && takes && !(place.comprehension && place.group.is_none())
+    gathering.hold && expected.is_none() && takes
 }
 
 /// A call's own arguments, what its result is expected to be, and where it is,
@@ -3544,7 +3543,7 @@ impl<'a> Flow<'a, '_> {
                 Item::Pos(value) => {
                     let expected = gathering.expected();
                     gathering.advance(place);
-                    let ty = match hold(gathering, place, expected, value) {
+                    let ty = match hold(gathering, expected, value) {
                         true => match self.prepare(at, state, operands, value) {
                             Ok(prepared) => {
                                 values.held.push(prepared);
@@ -3568,7 +3567,7 @@ impl<'a> Flow<'a, '_> {
                             .iter()
                             .find_map(|&(name, ty)| (name == key).then_some(ty))
                     });
-                    let ty = match hold(gathering, place, expected, value) {
+                    let ty = match hold(gathering, expected, value) {
                         true => match self.prepare(at, state, operands, value) {
                             Ok(prepared) => {
                                 values.held.push(prepared);
@@ -3600,7 +3599,7 @@ impl<'a> Flow<'a, '_> {
                         out.push(placed(lambda));
                         continue;
                     }
-                    let ty = match key_produced && hold(gathering, place, None, value) {
+                    let ty = match key_produced && hold(gathering, None, value) {
                         true => match self.prepare(at, state, operands, value) {
                             Ok(prepared) => {
                                 values.held.push(prepared);
