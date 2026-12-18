@@ -1,9 +1,4 @@
-use std::{
-    borrow::Cow,
-    collections::BTreeMap,
-    panic::{self, AssertUnwindSafe},
-    path::Path,
-};
+use std::{borrow::Cow, collections::BTreeMap, path::Path};
 
 use super::{FileHeader, HEADER, Invalid, Library, types, wire};
 use crate::{
@@ -610,51 +605,6 @@ fn private_in_interface() {
             "`{private}` is not exportable"
         );
     }
-}
-
-/// Corrupting any byte must make reading fail, or leave a typelib the checker
-/// handles without panicking.
-#[test]
-#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
-fn corruption() {
-    fuzz(&typelib(), 1, check);
-}
-
-/// Corrupting any byte of a typelib with settled declarations must make reading
-/// fail, or leave one the checker handles without panicking.
-#[test]
-#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
-fn settled_corruption() {
-    let unit = compile(DECORATED, Mode::Module { name: "lib".into() });
-    let std = compile("", Mode::Module { name: "std".into() });
-    fuzz(&write(&unit, &[]).unwrap(), 1, |bytes| {
-        check_decorated(bytes, &std).map(drop)
-    });
-}
-
-/// Check each corruption of each byte of `bytes` by `check`, which must not panic,
-/// and must read some of them
-fn fuzz<T, E>(bytes: &[u8], step: usize, check: impl Fn(&[u8]) -> Result<T, E>) {
-    let mut read_ok = 0;
-    let mut panics = Vec::new();
-    for index in (0..bytes.len()).step_by(step) {
-        for mask in [0x01, 0x80, 0xff] {
-            let mut corrupt = bytes.to_vec();
-            corrupt[index] ^= mask;
-            match panic::catch_unwind(AssertUnwindSafe(|| check(&corrupt).is_ok())) {
-                Ok(ok) => read_ok += usize::from(ok),
-                Err(_) => panics.push((index, mask)),
-            }
-        }
-    }
-    assert!(
-        panics.is_empty(),
-        "corrupting these bytes panics: {panics:x?}"
-    );
-    assert!(
-        read_ok > 0,
-        "some corruptions are read, so the checker is exercised"
-    );
 }
 
 const MISSING: &str = "import gone
@@ -1562,11 +1512,10 @@ fn check_rich(typelib: &[u8], std: &Unit<'_>) -> Result<Vec<String>, crate::Erro
 }
 
 /// A script's diagnostics against `RICH` are the same from source and from its
-/// typelib, and corrupting any byte of the typelib must make reading fail, or
-/// leave one the checker handles without panicking
+/// typelib
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
-fn rich_corruption() {
+fn rich_from_typelib() {
     let unit = compile(RICH, Mode::Module { name: "lib".into() });
     let std = std_stub();
     let bytes = write_with(&unit, &[&std]);
@@ -1590,8 +1539,6 @@ fn rich_corruption() {
         .map(|diag| diag.message().to_string())
         .collect();
     assert_eq!(from_typelib, from_source);
-    // Every third byte, as checking the richer module is slower
-    fuzz(&bytes, 3, |bytes| check_rich(bytes, &std));
 }
 
 /// A module whose class a script's overrides fail to match

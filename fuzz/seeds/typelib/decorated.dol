@@ -1,0 +1,16 @@
+def same[F] f @ F -> F
+  f
+
+#[same]
+pub def g[T] x @ T -> T
+  x
+
+@def over x @ Str -> Str
+#[same]
+pub def over x
+  x
+
+pub class Box
+  #[same]
+  pub def get self -> Box
+    self

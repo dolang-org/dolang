@@ -163,6 +163,8 @@ dodo shell-test -- --tags parser test
 | `test-miri`               | Runs selected crates under Miri with nightly Rust.                                                                                                       |
 | `gen-bytecode-fuzz-seeds` | Generates the bytecode fuzzer's seed corpus.                                                                                                             |
 | `fuzz-bytecode`           | Regenerates the seed corpus and runs the bytecode fuzzer.                                                                                                |
+| `gen-typelib-fuzz-seeds`  | Generates the typelib fuzzer's seed corpus.                                                                                                              |
+| `fuzz-typelib`            | Regenerates the seed corpus and runs the typelib fuzzer.                                                                                                 |
 
 The build checks the modules it bundles from `dolang-shell-modules/lib` and
 `dolang-shell-modules/stub` together, and fails on any diagnostic.

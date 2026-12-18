@@ -1,0 +1,35 @@
+pub class Box[T]
+  pub field value @ T
+
+  def (init) self value @ T
+    self.value = value
+
+  pub def get self -> T
+    self.value
+
+pub @class Shape
+  pub def area self -> Int
+
+pub @let Pair[T @ Int = Int] = Tuple[T, T]
+
+pub class Many[*Ts, **Ks]
+pub @let Items = Many[Int, *Str, ?Int, *, **Int, ?key: Int, *(Str): Int, :Int, **, ...{*Int}]
+
+@def double x@Int -> Int
+@def double x@Str -> Str
+pub def double x
+  let twice = do |y| y + y
+  @let Local = Int
+  twice $x
+
+pub def first[T] items @ Array[T] :key @ Str = "a" *rest @ Int -> T
+  items[0]
+
+pub @let Ident = (@[T @ Value = Int] (T) -> T)
+pub def apply f @ Ident x @ Int -> Int
+  f $x
+pub def nest f @ (@[U] (U, (@[V] (V) -> V)) -> U) -> Int
+  1
+
+pub let limit @ Int = 1
+pub let loose = 2

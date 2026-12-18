@@ -34,3 +34,19 @@ path = "src/bin/gen-bytecode-seeds.rs"
 test = false
 doc = false
 bench = false
+
+
+[[bin]]
+name = "typelib_check"
+path = "fuzz_targets/typelib_check.rs"
+test = false
+doc = false
+bench = false
+
+
+[[bin]]
+name = "gen-typelib-seeds"
+path = "src/bin/gen-typelib-seeds.rs"
+test = false
+doc = false
+bench = false

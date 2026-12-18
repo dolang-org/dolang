@@ -624,12 +624,21 @@ impl Direct {
         {
             return Ok(metadata);
         }
+        // Reading the flags opens the file, which a caller that can stat it
+        // may not be allowed to do, so `EACCES` and `EPERM` mean unknown too
         let attrs = match Self::attrs_from_path(path.to_path_buf(), true) {
             Ok(attrs) => Some(attrs),
             Err(error)
                 if matches!(
                     error.raw_os_error(),
-                    Some(libc::ENOTTY | libc::EOPNOTSUPP | libc::EINVAL | libc::ENXIO)
+                    Some(
+                        libc::ENOTTY
+                            | libc::EOPNOTSUPP
+                            | libc::EINVAL
+                            | libc::ENXIO
+                            | libc::EACCES
+                            | libc::EPERM
+                    )
                 ) =>
             {
                 None

@@ -1,0 +1,8 @@
+import lib:
+  - g
+  - over
+  - Box
+let _a @ Str = (g 1)
+over "x"
+let b = Box()
+b.get()

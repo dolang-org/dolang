@@ -312,15 +312,24 @@ pub(crate) fn eq_items<'v, 's>(
     Ok(true)
 }
 
-pub(crate) fn lt_items<'v, 's>(
+pub(crate) fn lt_items<'a, 'v: 'a, 's>(
     strand: &mut Strand<'v, 's>,
-    left: &[ArgItem<'v>],
-    right: &[ArgItem<'v>],
+    left: impl IntoIterator<Item = &'a ArgItem<'v>>,
+    right: impl IntoIterator<Item = &'a ArgItem<'v>>,
 ) -> Result<'v, 's, bool> {
+    let (mut left, mut right) = (left.into_iter(), right.into_iter());
     let (mut lint, mut rint) = (0, 0);
+    let mut index = 0;
     with_slots!(strand, |mut lk, mut rk| {
-        for (index, ((lkey, lvalue), (rkey, rvalue))) in left.iter().zip(right.iter()).enumerate() {
-            if (index + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
+        loop {
+            let Some((lkey, lvalue)) = left.next() else {
+                return Ok(right.next().is_some());
+            };
+            let Some((rkey, rvalue)) = right.next() else {
+                return Ok(false);
+            };
+            index += 1;
+            if index % crate::INTERRUPT_INTERVAL == 0 {
                 strand.check_trap()?;
             }
             set_key(strand, lkey, lint, Slot::reborrow(&mut lk));
@@ -333,7 +342,6 @@ pub(crate) fn lt_items<'v, 's>(
                 }
             }
         }
-        Ok(right.len() > left.len())
     })
 }
 

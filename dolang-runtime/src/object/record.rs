@@ -459,6 +459,25 @@ impl<'v> Protocol<'v> for Record<'v> {
         })
     }
 
+    /// Orders the items as `Pack` does
+    fn op_lt<'a, 's>(
+        this: Recv<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        other: &Value<'v>,
+        mut out: Slot<'v, '_>,
+    ) -> Result<'v, 's, ()> {
+        let Some(other) = other.downcast_ref(strand.builtin_types().record) else {
+            return Err(Error::unsupported(strand, "`<`"));
+        };
+        let left = this.borrow(strand)?;
+        with_pin!(strand, other, |other| {
+            let right = other.borrow().ok_or_else(|| Error::conflict(strand))?;
+            let flag = pack::lt_items(strand, left.items(), right.items())?;
+            strand.store(&mut out, flag);
+            Ok(())
+        })
+    }
+
     fn op_index<'a, 's>(
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,

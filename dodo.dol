@@ -726,6 +726,24 @@ dodo.rules $
         target/fuzz-corpus/bytecode_deserialize
         -- ...args.rest
 
+  "gen-typelib-fuzz-seeds":
+    help: generate typelib fuzz seeds
+    do |_|
+      run_cargo run -p dolang-fuzz --bin gen-typelib-seeds
+
+  "fuzz-typelib":
+    help: run the typelib fuzzer
+    rest:
+      kind: :ARG:
+      meta: ARGS
+      help: "arguments to `cargo +nightly fuzz run`"
+      collect: true
+    do |args|
+      run_cargo run -p dolang-fuzz --bin gen-typelib-seeds
+      run_cargo +nightly fuzz run typelib_check
+        target/fuzz-corpus/typelib_check
+        -- ...args.rest
+
   cov:
     help: run coverage collection
     do |args|

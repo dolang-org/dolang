@@ -97,6 +97,21 @@ pub class Both: Int Str
   #    |
   # LL | pub class Both: Int Str
   #    |           ^^^^
+  # error: `(lt)` from `Int` does not match `Str.(lt)`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL | pub class Both: Int Str
+  #    |                     ^^^
+  #    |
+  #   ::: dolang-shell-modules/stub/std.dol:LL:LL
+  #    |
+  # LL |   pub def (lt) self other @ (Int | Float) -> Bool
+  #    |                             ------------- as `(lt)` from `Int` declares it
+  # ...
+  # LL |   pub def (lt) self other @ Str -> Bool
+  #    |                             --- as `Str.(lt)` declares it
+  #    |
+  #    = note: parameter `other`: `std.Float | std.Int` here, but `std.Str` in `Str.(lt)`
   def (init) self
     impl(Int).(init) $self 1
     impl(Str).(init) $self "a"

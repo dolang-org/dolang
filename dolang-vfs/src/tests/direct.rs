@@ -2564,6 +2564,29 @@ async fn direct_windows_streams() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+async fn direct_metadata_of_unreadable_file() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Permissions don't stop the superuser
+    if nix::unistd::geteuid().is_root() {
+        return;
+    }
+    let direct = Vfs::direct().unwrap();
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("execute-only");
+    std::fs::write(&path, "").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o111)).unwrap();
+
+    let metadata = direct.metadata(typed(&path)).await;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+    let metadata = metadata.unwrap();
+    assert_eq!(metadata.file_type, FileType::File);
+    assert_eq!(metadata.linux_attrs(), None);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 async fn direct_linux_attrs() {
     let direct = Vfs::direct().unwrap();
     let dir = tempdir().unwrap();
