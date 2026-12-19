@@ -187,7 +187,7 @@ impl<'u> Lower<'_, 'u> {
                         module: self.text(*module),
                     },
                 ),
-                ImportElement::Items { module, items } => {
+                ImportElement::Items { module, items, .. } => {
                     // Never exported, even by a public import: an importer reaches
                     // the item through the module that exports it
                     for item in items.iter().filter(|item| !item.is_type_only()) {

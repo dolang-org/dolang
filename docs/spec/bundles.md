@@ -10,7 +10,7 @@ The archive holds:
 - `manifest.json` -- the [manifest](#manifest), which a bundle may lack
 - `main.dol` -- the program, unless the manifest names another
 - `lib/` -- modules, unless the manifest names other directories; `foo.bar` is
-  `lib/foo/bar.dol` or `lib/foo/bar/mod.dol`
+  `lib/foo/bar.dol` or `lib/foo/bar/_.dol`
 - `stub/` -- [stub modules](../tooling/index.md#layout), named the same way,
     unless the manifest names other directories; they are for checking and are
     never loaded

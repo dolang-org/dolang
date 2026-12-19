@@ -1,0 +1,20 @@
+# A braced item list owns its braces and commas, and `.` is an item naming the
+# module itself.
+
+import parent_ns.child: {., value: v, @Thing}
+#      ^~~~~~~~~~~~~~~: module_name
+#                       ^: delim
+#                        ^: module_item
+#                         ^: delim
+#                           ^~~~~: module_item
+#                                  ^: variable
+#                                   ^: delim
+#                                     ^: annotation
+#                                      ^~~~~: type_token
+#                                           ^: delim
+
+import nested.child: {.: c}
+#                     ^: module_item
+#                        ^: variable
+
+dbg $v $c $parent_ns

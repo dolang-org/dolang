@@ -88,7 +88,10 @@ syn region dolTypeFamily start="@match\s\+" end="^\ze\S" contains=dolTypeOnly,@d
 syn match dolFamilyKey "[A-Za-z_][A-Za-z0-9_]*:" contained contains=dolColon
 syn match dolFamilyKeyword "@\@1<=match\>" contained containedin=dolTypeFamily
 syn match dolImportType "\%(\<import\s\+\|^\s*\%(-\s\+\)\=\)\@<=@\%(\%(def\|class\|let\|match\|import\|check\)\>\)\@![A-Za-z_][A-Za-z0-9_]*\%([.][A-Za-z_][A-Za-z0-9_]*\)*" contains=dolTypeName,dolTypeMarker
-syn region dolImport matchgroup=dolInclude start="\%([A-Za-z0-9_.#]\)\@<!\<import\>\%(:\)\@!" end="$" contains=dolInclude,dolImportType,dolIdentifier,dolColon,dolComment
+syn region dolImport matchgroup=dolInclude start="\%([A-Za-z0-9_.#]\)\@<!\<import\>\%(:\)\@!" end="$" contains=dolInclude,dolImportType,dolImportBraces,dolIdentifier,dolColon,dolComment
+" A braced item list may continue past the end of the line.
+syn region dolImportBraces matchgroup=dolDelimiter start="{" end="}" contained contains=dolImportBraceType,dolIdentifier,dolColon,dolDelimiter,dolComment
+syn match dolImportBraceType "@[A-Za-z_][A-Za-z0-9_]*" contained contains=dolTypeName,dolTypeMarker
 
 syn cluster dolPatterns contains=dolPatternType,dolPatternGroup,dolIdentifier,dolRest,dolPatternBar,dolPatternDollar,dolAnnotation,@dolStrings,dolNumber,dolConstant,dolKey,dolDittoKey,dolSymbol,dolListItem,dolComment
 syn match dolPatternType "[A-Za-z_][A-Za-z0-9_]*\%([.][A-Za-z_][A-Za-z0-9_]*\)*\ze\%((\|\s\+\$\s*$\)" contained

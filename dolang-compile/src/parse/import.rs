@@ -1,9 +1,20 @@
 use super::{Parser, Result, Scope, stream::ExpectKind};
 use crate::{
     ast::{Ident, Import, ImportElement, ImportItem, TypeOnly},
-    lex::{Keyword, Op, Token, TokenInfo},
+    lex::{self, Keyword, Op, Token, TokenInfo},
     source::Span,
 };
+
+/// Where an import item is written
+#[derive(Clone, Copy)]
+enum ItemPlace {
+    /// First on a line of a vertical item block
+    LineStart,
+    /// After another item on a line of a vertical item block
+    Packed,
+    /// In a braced item list
+    Braced,
+}
 
 impl Parser<'_> {
     fn reinterpret_module_name(&mut self, scope: &mut Scope, mut token: Token) -> Result<Token> {
@@ -108,9 +119,12 @@ impl Parser<'_> {
                         delim_span: Some(minus_span),
                         type_only: None,
                     },
-                    Some(token!(At, at_span)) => {
-                        self.parse_type_import_item(scope, Some(minus_span), at_span, false)?
-                    }
+                    Some(token!(At, at_span)) => self.parse_type_import_item(
+                        scope,
+                        Some(minus_span),
+                        at_span,
+                        ItemPlace::LineStart,
+                    )?,
                     Some(token @ token!(Key)) => {
                         return Err(self.syntax_error(
                             scope,
@@ -134,7 +148,12 @@ impl Parser<'_> {
             }
             Some(token!(At)) => {
                 let at_span = self.advance();
-                let item = self.parse_type_import_item(scope, None, at_span, packed)?;
+                let place = if packed {
+                    ItemPlace::Packed
+                } else {
+                    ItemPlace::LineStart
+                };
+                let item = self.parse_type_import_item(scope, None, at_span, place)?;
                 if let ImportItem::Renamed { .. } = item {
                     items.push(item);
                     return self.expect_import_line_end(
@@ -206,7 +225,7 @@ impl Parser<'_> {
         scope: &mut Scope,
         minus_span: Option<Span>,
         at_span: Span,
-        packed: bool,
+        place: ItemPlace,
     ) -> Result<ImportItem> {
         use self::Ident;
         use TokenInfo::*;
@@ -229,14 +248,19 @@ impl Parser<'_> {
                         "renamed import items omit `-`",
                     ));
                 }
-                if packed {
-                    return Err(self.syntax_error(
-                        scope,
-                        Some(token),
-                        "renamed import items must start a line",
-                    ));
+                match place {
+                    ItemPlace::Packed => {
+                        return Err(self.syntax_error(
+                            scope,
+                            Some(token),
+                            "renamed import items must start a line",
+                        ));
+                    }
+                    ItemPlace::LineStart => {
+                        self.expect(scope, &[ExpectKind::ArgSep])?;
+                    }
+                    ItemPlace::Braced => {}
                 }
-                self.expect(scope, &[ExpectKind::ArgSep])?;
                 match decay_ident!(self.next()?) {
                     Some(token!(Ident, span)) => Ok(ImportItem::Renamed {
                         item,
@@ -253,6 +277,156 @@ impl Parser<'_> {
             }
             other => Err(self.syntax_error(scope, other, "expected item name after `@`")),
         }
+    }
+
+    /// Parse a braced item list after `module:`, from the `{`. The named items become
+    /// one [`ImportElement::Items`], and each `.` an import of the module itself.
+    fn parse_import_brace(
+        &mut self,
+        scope: &mut Scope,
+        module: Span,
+        elems: &mut Vec<ImportElement>,
+    ) -> Result<()> {
+        use TokenInfo::*;
+
+        let mut items = Vec::new();
+        let mut modules = Vec::new();
+        let mut delims = Vec::new();
+        self.with_mode(lex::Mode::FullExpr, |this| {
+            delims.push(this.advance());
+            loop {
+                if let Some(token!(RightBrace)) = this.peek()?
+                    && !(items.is_empty() && modules.is_empty())
+                {
+                    delims.push(this.advance());
+                    break Ok(());
+                }
+                this.parse_import_item_braced(scope, module, &mut items, &mut modules)?;
+                match this.peek()? {
+                    Some(token!(Comma)) => {
+                        delims.push(this.advance());
+                    }
+                    Some(token!(RightBrace)) => {}
+                    None => {
+                        this.expect(scope, &[ExpectKind::RightBrace])?;
+                    }
+                    other => {
+                        return Err(this.syntax_error(
+                            scope,
+                            other,
+                            "expected `,` or `}` after import item",
+                        ));
+                    }
+                }
+            }
+        })?;
+        elems.push(ImportElement::Items {
+            module,
+            items,
+            delims,
+        });
+        elems.append(&mut modules);
+        Ok(())
+    }
+
+    /// Parse one item of a braced item list.
+    fn parse_import_item_braced(
+        &mut self,
+        scope: &mut Scope,
+        module: Span,
+        items: &mut Vec<ImportItem>,
+        modules: &mut Vec<ImportElement>,
+    ) -> Result<()> {
+        use self::{Ident, Op};
+        use TokenInfo::*;
+
+        let mut type_only = None;
+        if let Some(token!(At)) = self.peek()? {
+            let at_span = self.advance();
+            if !matches!(self.peek()?, Some(token!(Op(Op::Dot)))) {
+                items.push(self.parse_type_import_item(scope, None, at_span, ItemPlace::Braced)?);
+                return Ok(());
+            }
+            type_only = Some(TypeOnly {
+                at_span: Some(at_span),
+                node: None,
+            });
+        }
+        match decay_ident!(self.next()?) {
+            Some(token!(Op(Op::Dot), dot_span)) => {
+                let next = self.peek()?;
+                if let Some(token!(Colon, delim_span)) = next {
+                    self.advance();
+                    match decay_ident!(self.next()?) {
+                        Some(token!(Ident, span)) => modules.push(ImportElement::ModuleRenamed {
+                            module,
+                            bind: Ident::new(span),
+                            delim_span,
+                            type_only,
+                            dot_span: Some(dot_span),
+                        }),
+                        other => {
+                            return Err(self.syntax_error(
+                                scope,
+                                other,
+                                "expected identifier for renamed module import",
+                            ));
+                        }
+                    }
+                } else if let Some(token @ token!(Ident | Op(Op::Dot) | DotDot | Ellipsis, span)) =
+                    decay_ident!(next)
+                    && span.start == dot_span.end
+                {
+                    return Err(self.syntax_error(
+                        scope,
+                        Some(token),
+                        "`.` names the module alone",
+                    ));
+                } else {
+                    modules.push(ImportElement::ModuleAsIs {
+                        module,
+                        bind: Ident::new(self.module_name_first(module)),
+                        insert: false,
+                        type_only,
+                        dot_span: Some(dot_span),
+                    });
+                }
+            }
+            Some(token!(Ident, span)) => items.push(ImportItem::AsIs {
+                bind: Ident::new(span),
+                delim_span: None,
+                type_only,
+            }),
+            Some(token!(Key, item)) => match decay_ident!(self.next()?) {
+                Some(token!(Ident, span)) => items.push(ImportItem::Renamed {
+                    item,
+                    bind: Ident::new(span),
+                    delim_span: item.after_right_char(),
+                    type_only,
+                }),
+                other => {
+                    return Err(self.syntax_error(
+                        scope,
+                        other,
+                        "expected identifier for renamed import",
+                    ));
+                }
+            },
+            Some(token @ token!(Ellipsis)) => {
+                return Err(self.syntax_error(scope, Some(token), "import items can't be spread"));
+            }
+            Some(token @ token!(DittoKey)) => {
+                return Err(self.syntax_error(
+                    scope,
+                    Some(token),
+                    "import items are written without `:`",
+                ));
+            }
+            other => {
+                return Err(self.syntax_error(scope, other, "expected imported item name"));
+            }
+        }
+        Ok(())
     }
 
     /// Parse the rest of `@module.name`, after the `@`.
@@ -272,6 +446,7 @@ impl Parser<'_> {
                 at_span: Some(at_span),
                 node: None,
             }),
+            dot_span: None,
         })
     }
 
@@ -306,6 +481,7 @@ impl Parser<'_> {
                         bind: Ident::new(self.module_name_first(span)),
                         insert: false,
                         type_only: None,
+                        dot_span: None,
                     });
                 }
                 return self.expect_import_line_end(
@@ -334,10 +510,18 @@ impl Parser<'_> {
                         elems.push(ImportElement::Items {
                             module: module_span,
                             items,
+                            delims: Vec::new(),
                         });
                         return Ok(());
                     }
                     self.expect(scope, &[ExpectKind::ArgSep])?;
+                    if let Some(token!(LeftBrace)) = self.peek()? {
+                        self.parse_import_brace(scope, module_span, elems)?;
+                        return self.expect_import_line_end(
+                            scope,
+                            "braced item imports must be alone on a vertical continuation line",
+                        );
+                    }
                     match decay_ident!(self.next()?) {
                         Some(token!(TokenInfo::Ident, span)) => {
                             elems.push(ImportElement::ModuleRenamed {
@@ -345,6 +529,7 @@ impl Parser<'_> {
                                 bind: Ident::new(span),
                                 delim_span: span.after_right_char(),
                                 type_only: None,
+                                dot_span: None,
                             });
                             return self.expect_import_line_end(
                                 scope,
@@ -365,6 +550,7 @@ impl Parser<'_> {
                         bind: Ident::new(self.module_name_first(module_span)),
                         insert: false,
                         type_only: None,
+                        dot_span: None,
                     }
                 }
             }
@@ -487,6 +673,7 @@ impl Parser<'_> {
                             elems.push(ImportElement::Items {
                                 module: mod_span,
                                 items: self.parse_import_items(scope)?,
+                                delims: Vec::new(),
                             });
                             self.expect(scope, &[ExpectKind::Dedent])?;
                             break Ok(Import {
@@ -497,12 +684,17 @@ impl Parser<'_> {
                             });
                         }
                         self.expect(scope, &[ExpectKind::ArgSep])?;
+                        if let Some(token!(LeftBrace)) = self.peek()? {
+                            self.parse_import_brace(scope, mod_span, &mut elems)?;
+                            continue;
+                        }
                         match decay_ident!(self.next()?) {
                             Some(token!(TokenInfo::Ident, span)) => ImportElement::ModuleRenamed {
                                 module: mod_span,
                                 bind: Ident::new(span),
                                 delim_span: mod_span.after_right_char(),
                                 type_only: None,
+                                dot_span: None,
                             },
                             other => {
                                 return Err(self.syntax_error(
@@ -518,6 +710,7 @@ impl Parser<'_> {
                             bind: Ident::new(self.module_name_first(mod_span)),
                             insert: false,
                             type_only: None,
+                            dot_span: None,
                         }
                     }
                 }

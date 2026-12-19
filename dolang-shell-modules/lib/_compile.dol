@@ -3,18 +3,20 @@ import _shell compile io shell term
   fs:
     - Path
 
-# A source's module name under a search directory, `a/b.dol` being `a.b`, or
-# `nil` when it isn't under the directory.
+# A source's module name under a search directory, `a/b.dol` or `a/b/_.dol`
+# being `a.b`, or `nil` when it isn't under the directory or names no module.
 def module_under file dir
   let parts = [...file.canonical().components]
   let base = [...dir.canonical().components]
   if (parts.len <= base.len || parts[..base.len] != base)
     return nil
   let rest = parts[base.len..]
-  if (rest[rest.len - 1] == "mod.dol")
+  if (rest[rest.len - 1] == "_.dol")
     rest.pop()
   else
     rest[rest.len - 1] = Path(rest[rest.len - 1]).stem
+  if (rest.len == 0)
+    return nil
   ".".join $rest
 
 # A source's module name under the first of the directories it is under, or
@@ -96,11 +98,12 @@ do
       more = true
       let relative = name.replace(".", "/")
       let candidates = $
-        for dir = dirs
-          - (dir / "$relative.dol")
-          - (dir / "$relative/mod.dol")
-          if !script
-            - (dir / "$relative.dolt")
+        if !name.split(".").any(do |part| part == "_")
+          for dir = dirs
+            - (dir / "$relative.dol")
+            - (dir / "$relative/_.dol")
+            if !script
+              - (dir / "$relative.dolt")
       let file = candidates.find (do |file| file.exists()) default: nil
       if (file != nil)
         add $file $name

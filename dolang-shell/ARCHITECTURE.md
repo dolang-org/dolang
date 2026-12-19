@@ -11,7 +11,7 @@ modules in `dolang-shell-modules`, and stock entrypoints here.
   alone, before importing any Do module. It supplies `_boot_options` once the
   arguments are parsed, then, once boot has loaded `exec`, searches the
   ordered `--module-path` roots with `exec.find` (`foo.dol` before
-  `foo/mod.dol`, either also as `.dolc`), and falls back to bundled modules.
+  `foo/_.dol`, either also as `.dolc`), and falls back to bundled modules.
   Bootstrap modules therefore resolve only to bundled ones, and since the
   handler is never unregistered, boot and programs share their instances.
   Module resolution, source compilation, and cache IO run under

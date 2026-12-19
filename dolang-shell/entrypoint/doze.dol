@@ -598,14 +598,14 @@ class Project
     compiler
 
 # The name of the module whose source is `file` under `dir`: `lib/a/b.dol` or
-# `lib/a/b/mod.dol` is `a.b`.
+# `lib/a/b/_.dol` is `a.b`.
 def module_name dir@Path file@Path -> Str
-  let named = if (file.name == "mod.dol")
+  let named = if (file.name == "_.dol")
     (file.parent !@ Path)
   else
     file.without_ext()
   let parts = [...named.relative(dir).components]
-  if (parts.len == 0 || parts.any(do |part| IDENTIFIER.match(part) == nil))
+  if (parts.len == 0 || parts.any(do |part| part == "_" || IDENTIFIER.match(part) == nil))
     throw ProjectError "invalid module path: $file"
   ".".join $parts
 

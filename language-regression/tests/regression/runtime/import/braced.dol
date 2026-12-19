@@ -1,0 +1,71 @@
+# Braced item lists are the inline form of an item block.
+import import_fixture: {add, add: plus}
+assert_eq (add 1 2) 3
+assert_eq (plus 2 3) 5
+
+# Several modules may share the first line, and a list may span lines.
+import import_fixture: {add: sum,} nested.child: {
+  value,
+}
+assert_eq (sum 1 1) 2
+assert_eq $value 42
+
+# `.` imports the module itself, as a plain import does.
+def dot()
+  import parent_ns.child: {., value}
+  [parent_ns.child.value, value]
+
+assert_eq (dot()) [42, 42]
+
+# `.` merges with the namespace an earlier import bound.
+def dot_merges()
+  import parent_ns
+  import parent_ns.child: {.}
+  [parent_ns.top, parent_ns.child.value]
+
+assert_eq (dot_merges()) [1, 42]
+
+def dot_renamed()
+  import parent_ns.child: {.: child}
+  child.value
+
+assert_eq (dot_renamed()) 42
+
+# The lines of a vertical import take braced lists.
+def vertical()
+  import
+    import_fixture
+    nested.child: {value: v}
+  [import_fixture.add(v, 1), v]
+
+assert_eq (vertical()) [43, 42]
+
+# Checker-only items import nothing.
+import
+  @missing_module: {@Thing, @.: m}
+  # error: expected module name
+  #   --> braced.dol:LL:LL
+  #    |
+  # LL |   @missing_module: {@Thing, @.: m}
+  #    |    ^^^^^^^^^^^^^^
+  import_fixture: {@Adder}
+# error: expected whitespace or end of statement
+#   --> braced.dol:LL:LL
+#    |
+# LL |   import_fixture: {@Adder}
+#    |                 ^
+
+def accepts x @Thing y @ m.Other z @Adder
+  [x, y, z]
+
+assert_eq (accepts 1 2 3) [1, 2, 3]
+
+@import missing.dotted: {Thing: Dotted, .}
+
+def accepts_dotted x @Dotted y @ missing.dotted.Other
+  [x, y]
+
+assert_eq (accepts_dotted 1 2) [1, 2]
+
+pub import parent_ns.child: {.: reexported}
+assert_eq $reexported.value 42

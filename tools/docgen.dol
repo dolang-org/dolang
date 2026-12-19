@@ -17,13 +17,13 @@ def doc_paths()
     dolang-shell-modules/stub
 
 # Module-name resolution for a .dol source under a search dir: `foo/bar.dol`
-# is module `foo.bar`; `foo/mod.dol` is module `foo`. This is also how
+# is module `foo.bar`; `foo/_.dol` is module `foo`. This is also how
 # identifiers are keyed in the pre-extracted JSON cache the mkdocstrings
 # handler (docs/mkdocstrings_handlers/do/__init__.py) reads.
 def dol_module_name path base
   let rel = path.relative $base
   let parts = [...rel.parent.components]
-  if (rel.name != "mod.dol")
+  if (rel.name != "_.dol")
     parts.push $rel.stem
   ".".join $parts
 

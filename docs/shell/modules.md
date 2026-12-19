@@ -29,14 +29,16 @@ Dotted module names map to file paths. For a module name like `foo.bar.baz`,
 the shell tries:
 
 1. `<search_path>/foo/bar/baz.dol`, then `<search_path>/foo/bar/baz.dolc`
-2. `<search_path>/foo/bar/baz/mod.dol`, then
-   `<search_path>/foo/bar/baz/mod.dolc`
+2. `<search_path>/foo/bar/baz/_.dol`, then
+   `<search_path>/foo/bar/baz/_.dolc`
 
-A `.dolc` file holds precompiled bytecode.
+A `.dolc` file holds precompiled bytecode. A module's source can sit beside the
+directory of its submodules, as `foo.dol` with `foo/bar.dol`, or inside it, as
+`foo/_.dol`. No module is named `_`, so `import foo._` fails.
 
 ```
 import mylib
-# Searches for mylib.dol or mylib/mod.dol in module paths
+# Searches for mylib.dol or mylib/_.dol in module paths
 ```
 
 ## Bytecode Cache

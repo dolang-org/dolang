@@ -1,0 +1,63 @@
+pub import foo.bar: {.}
+# error: public dotted module imports must be renamed
+#   --> import_braced_errors.dol:LL:LL
+#    |
+# LL | pub import foo.bar: {.}
+#    |            ^^^^^^^
+
+import foo: {}
+# error: expected imported item name
+#   --> import_braced_errors.dol:LL:LL
+#    |
+# LL | import foo: {}
+#    |              ^
+
+import foo: {...rest}
+# error: import items can't be spread
+#   --> import_braced_errors.dol:LL:LL
+#    |
+# LL | import foo: {...rest}
+#    |              ^^^
+
+import foo: {:name}
+# error: import items are written without `:`
+#   --> import_braced_errors.dol:LL:LL
+#    |
+# LL | import foo: {:name}
+#    |               ^^^^
+
+import foo: {.tools}
+# error: `.` names the module alone
+#   --> import_braced_errors.dol:LL:LL
+#    |
+# LL | import foo: {.tools}
+#    |               ^^^^^
+
+import foo: {..}
+# error: expected imported item name
+#   --> import_braced_errors.dol:LL:LL
+#    |
+# LL | import foo: {..}
+#    |              ^^
+
+import foo: {a b}
+# error: expected `,` or `}` after import item
+#   --> import_braced_errors.dol:LL:LL
+#    |
+# LL | import foo: {a b}
+#    |                ^
+
+import foo: {a: }
+# error: expected identifier for renamed import
+#   --> import_braced_errors.dol:LL:LL
+#    |
+# LL | import foo: {a: }
+#    |                 ^
+
+import
+  foo: {a} bar
+# error: braced item imports must be alone on a vertical continuation line
+#   --> import_braced_errors.dol:LL:LL
+#    |
+# LL |   foo: {a} bar
+#    |            ^^^

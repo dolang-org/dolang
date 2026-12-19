@@ -96,7 +96,7 @@ def module_paths_preserve_order_and_modules_have_no_cli_prelude()
     let second = (dir / "second")
     (first / "pkg").create_dir all: true
     second.create_dir()
-    (first / "pkg/mod.dol").write "pub let value = 1\n"
+    (first / "pkg/_.dol").write "pub let value = 1\n"
     (second / "pkg.dol").write "pub let value = 2\n"
     let script = (dir / "main.dol")
     script.write r|

@@ -900,7 +900,7 @@ impl<'u> Walk<'_, 'u> {
                                 module: file.str(*module),
                             },
                         ),
-                        ImportElement::Items { module, items } => {
+                        ImportElement::Items { module, items, .. } => {
                             for item in items.iter().filter(|item| !item.is_type_only()) {
                                 let target =
                                     self.import(file.str(*module), file.str(item.item()), None);
@@ -2031,7 +2031,7 @@ impl<'u> Walk<'_, 'u> {
                             let target = Target::Module(self.module(file.str(*module), None));
                             add(self, exports, bind.span, target)
                         }
-                        ImportElement::Items { module, items } => {
+                        ImportElement::Items { module, items, .. } => {
                             for item in items {
                                 let target =
                                     self.import(file.str(*module), file.str(item.item()), None);

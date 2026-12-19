@@ -3188,6 +3188,7 @@ impl<'a> Elaborater<'a> {
                     bind,
                     insert,
                     type_only,
+                    ..
                 } => {
                     if type_only.is_some() {
                         continue;
@@ -3231,7 +3232,6 @@ impl<'a> Elaborater<'a> {
                     });
                 }
                 ImportElement::Items { items, .. } => {
-                    assert!(!items.is_empty());
                     for item in items.iter_mut() {
                         // Only types can name the item, so it binds no variable
                         if item.is_type_only() {

@@ -692,6 +692,7 @@ import math: m                # alias
 import math:                  # specific items names
   - add
   - subtract
+import math: {add, subtract: sub} # inline; `.` names the module
 ```
 
 ### Error Handling

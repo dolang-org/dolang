@@ -69,10 +69,22 @@ def resolves_modules_inside_the_bundle_once()
       "main.dol": "import a c\nput \"\$(a.value) \$(c.value)\\n\"\n"
       "lib/a.dol": "import b\npub let value = (b.value + 1)\n"
       "lib/c.dol": "import b\npub let value = (b.value + 2)\n"
-      "lib/b/mod.dol": "echo loading b\npub let value = 40\n"
+      "lib/b/_.dol": "echo loading b\npub let value = 40\n"
     let out err = capture $exe $app
     assert_eq $out "41 42\n"
     assert_eq $err "loading b\n"
+
+#[test]
+def underscore_names_no_bundled_module()
+  fs.with_temp_dir do |dir|
+    let app = (dir / "app")
+    make_bundle $app $
+      "main.dol": "import b.mod\nput \"\$(b.mod.value)\\n\"\nimport b._\n"
+      "lib/b/_.dol": "pub let value = 1\n"
+      "lib/b/mod.dol": "pub let value = 2\n"
+    let output _rc = fail_bundle $app
+    assert $output.starts_with("2\n") $output
+    assert $output.contains("b._") $output
 
 #[test]
 def bundled_modules_precede_global_ones()
@@ -179,7 +191,7 @@ def manifests_place_the_entry_and_modules()
       "manifest.json": $manifest
       "bin/start.dol": "import a\nimport b\nput \"\$(a.value) \$(b.value)\\n\"\n"
       "mods/a.dol": "pub let value = \"a\"\n"
-      "more/lib/b/mod.dol": "pub let value = \"b\"\n"
+      "more/lib/b/_.dol": "pub let value = \"b\"\n"
       # Neither the default entry nor the default module directory is used
       "main.dol": "put \"wrong main\\n\"\n"
       "lib/a.dol": "pub let value = \"wrong a\"\n"

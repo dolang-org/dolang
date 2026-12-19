@@ -81,7 +81,7 @@ path = ["lib", "*/stub"]
 bundled = true
 ```
 
-`path` lists directories searched in order. `a/b.dol` or `a/b/mod.dol` under
+`path` lists directories searched in order. `a/b.dol` or `a/b/_.dol` under
 one of them is module `a.b`. A `*` matches any run of characters within one
 path component, except a leading `.`; matches are taken in name order.
 

@@ -253,7 +253,7 @@ do -> (Program | nil)
 # Finds a module by name under the given directories and loads it, for an
 # import handler or a plugin loader.
 #
-# Module `a.b` is `a/b.dol` or `a/b/mod.dol` under a directory, or the same with
+# Module `a.b` is `a/b.dol` or `a/b/_.dol` under a directory, or the same with
 # `.dolc`, and the first directory holding one wins.
 #
 # ## Returns

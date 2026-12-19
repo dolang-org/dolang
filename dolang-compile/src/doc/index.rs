@@ -963,7 +963,7 @@ impl Index<'_> {
                         self.declaration(scope, bind, kind, element_span);
                     }
                 }
-                ImportElement::Items { module, items } => {
+                ImportElement::Items { module, items, .. } => {
                     for item in items {
                         let item_span = item.span();
                         let (span, bind, type_only) = match item {
