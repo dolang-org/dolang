@@ -7,9 +7,7 @@ Examples in this guide check results with `assert` and `assert_eq` from the
 `test` module. To run one on its own, import them first:
 
 ```
-import test:
-  - assert
-  - assert_eq
+import test: {assert, assert_eq}
 ```
 
 ## Syntactic Levels

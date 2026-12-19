@@ -1,6 +1,4 @@
-import std:
-  - Fmt
-  - FmtValue
+import std: {Fmt, FmtValue}
 
 let name = "world"
 let n = 42

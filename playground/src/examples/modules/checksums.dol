@@ -1,7 +1,6 @@
 # title: Checksums
 import digest fs
-import strand:
-  - from
+import strand: {from}
 
 # Lists every file in the browser's storage with its SHA-256 checksum, as
 # `sha256sum` prints them. Upload files in the Files tab, or run the Archives

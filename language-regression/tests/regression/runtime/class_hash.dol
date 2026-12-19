@@ -1,6 +1,5 @@
 # Test (hash) special method
-import std:
-  - hash
+import std: {hash}
 
 class Point
   pub field x = 0

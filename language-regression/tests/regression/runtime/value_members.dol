@@ -1,7 +1,4 @@
-import std:
-  - hash
-  - verbatim
-  - null
+import std: {hash, verbatim, null}
 
 # Defaults expose the existing operations, including when the member is saved.
 def check value

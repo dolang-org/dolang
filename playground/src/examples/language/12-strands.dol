@@ -1,9 +1,6 @@
 # title: Strands
 import time
-import strand:
-  - from
-  - where
-  - collect
+import strand: {from, where, collect}
 
 # Strands are lightweight tasks. Each suspends while it waits, so the others
 # run in the meantime, with no `async` or `await`.

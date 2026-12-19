@@ -1,7 +1,4 @@
-import test:
-  - assert_eq
-  - assert_throws
-  - test
+import test: {assert_eq, assert_throws, test}
 
 import fs:
   - open
@@ -10,16 +7,12 @@ import fs:
   - @File
   - @RawFile
 
-import io:
-  - Window
+import io: {Window}
 
 import digest
 
-import testlib.vfs:
-  - vfs
-import std:
-  - StateError
-  - UnsupportedError
+import testlib.vfs: {vfs}
+import std: {StateError, UnsupportedError}
 
 # Distinct bytes at every offset, longer than a file buffer.
 def numbered()

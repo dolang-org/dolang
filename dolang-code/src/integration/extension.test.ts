@@ -269,8 +269,8 @@ suite("Integration", () => {
             assert.deepStrictEqual(
                 tests.map(item => [item.label, item.range?.start.line]),
                 [
-                    ["greets", 8],
-                    ["fails", 12]
+                    ["greets", 6],
+                    ["fails", 10]
                 ]
             );
             assert.strictEqual(file.error, undefined);
@@ -328,7 +328,7 @@ suite("Integration", () => {
             assert.strictEqual(message.expectedOutput, '"Goodbye, Ada!"');
             assert.strictEqual(message.actualOutput, '"Hello, Ada!"');
             assert.strictEqual(message.location?.uri.fsPath, item.uri?.fsPath);
-            assert.strictEqual(message.location?.range.start.line, 13);
+            assert.strictEqual(message.location?.range.start.line, 11);
         });
     });
 });

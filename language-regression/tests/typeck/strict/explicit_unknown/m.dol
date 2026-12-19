@@ -3,8 +3,7 @@
 
 @check strict
 
-import std:
-  - @Unknown
+import std: {@Unknown}
 
 def takes_int n @ Int -> Int
   n

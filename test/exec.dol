@@ -49,8 +49,7 @@ def run_injects_import_items()
   fs.with_temp_dir do |dir|
     let script = (dir / "script.dol")
     script.write |
-      import config:
-        - answer
+      import config: {answer}
       answer
     assert_eq (exec.run script import: {config: {answer: 42}}) 42
 

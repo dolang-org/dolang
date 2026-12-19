@@ -2,8 +2,7 @@
 
 @check strict
 
-import io:
-  - @Io
+import io: {@Io}
 @import strand:
   - @ScriptInput
   - @ScriptOutput

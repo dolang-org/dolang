@@ -1,6 +1,4 @@
-import test:
-  - assert
-  - assert_eq
+import test: {assert, assert_eq}
 
 import fs security sys
 

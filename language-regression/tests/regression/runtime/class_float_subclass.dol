@@ -1,5 +1,4 @@
-import std:
-  - hash
+import std: {hash}
 
 # Basic subclassing of Float
 class MyFloat: Float

@@ -3,8 +3,7 @@
 # A literal key takes as many items with its key as it admits, in order, and
 # the rest go to a domain.
 
-import std:
-  - @Unpack
+import std: {@Unpack}
 
 pub def keyword :key @ Int ...rest @ Str -> nil
   ...

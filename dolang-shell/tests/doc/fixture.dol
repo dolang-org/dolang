@@ -4,8 +4,7 @@
 #
 # See [`Point`](#fixture--Point).
 
-import std:
-  - Pack
+import std: {Pack}
 
 import std
 

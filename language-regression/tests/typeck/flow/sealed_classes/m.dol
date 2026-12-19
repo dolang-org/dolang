@@ -1,9 +1,7 @@
 # A class is sealed unless `#[unsealed]` opens it: only its own module may inherit
 # from it.
 
-import shapes:
-  - @Protocol
-  - Sealed
+import shapes: {@Protocol, Sealed}
 import shapes
 
 pub class Sub: Sealed[Int]

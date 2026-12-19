@@ -120,7 +120,7 @@ runs:
     - name: Set up runner
       shell: dolang --fail warning --no-cache --module-path ${{ github.action_path }}/lib {0}
       env:
-        CI_SHELL: ${{ github.action_path }}/lib/shell.dol
+        CI_SHELL: ${{ github.action_path }}/lib/wrapper.dol
         CI_TARGET: ${{ inputs.target }}
         CI_RUST: ${{ inputs.rust }}
         CI_VIRT: ${{ inputs.virt }}

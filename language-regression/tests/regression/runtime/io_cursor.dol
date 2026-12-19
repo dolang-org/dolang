@@ -4,8 +4,7 @@ import io:
   - Cursor
   - Io
   - Window
-import regression2:
-  - byte_write
+import regression2: {byte_write}
 
 # io.Cursor: a seekable Io over in-memory data
 

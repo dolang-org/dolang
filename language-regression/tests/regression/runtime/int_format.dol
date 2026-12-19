@@ -1,5 +1,4 @@
-import std:
-  - FmtValue
+import std: {FmtValue}
 
 # Immediate integers
 assert_eq (str (FmtValue 0 kind: :BIN:)) "0"

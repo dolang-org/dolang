@@ -3,8 +3,7 @@
 
 @check strict
 
-import std:
-  - @Step
+import std: {@Step}
 
 pub def literal_loop()
   for x = (0..3)

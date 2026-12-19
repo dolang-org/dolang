@@ -1,8 +1,6 @@
 import http
 import http.mock
-import test:
-  - assert_eq
-  - test
+import test: {assert_eq, test}
 
 #[test]
 def url_object_as_request_target()

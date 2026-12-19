@@ -1,19 +1,9 @@
-import test:
-  - assert_eq
-  - assert_throws
-  - test
+import test: {assert_eq, assert_throws, test}
 
-import fs:
-  - open
-  - remove
-  - write
+import fs: {open, remove, write}
 
-import testlib.vfs:
-  - vfs
-import std:
-  - MissingPosError
-  - UnexpectedKeyError
-  - ValueError
+import testlib.vfs: {vfs}
+import std: {MissingPosError, UnexpectedKeyError, ValueError}
 
 #[test, vfs]
 def seek_and_tell()

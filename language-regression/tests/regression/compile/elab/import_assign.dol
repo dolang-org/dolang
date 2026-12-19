@@ -55,6 +55,5 @@ def inner()
   #    |
   # LL | def inner()
   #    |     ^^^^^
-  import import_fixture:
-    - add
+  import import_fixture: {add}
   add = 8

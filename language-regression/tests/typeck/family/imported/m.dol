@@ -2,10 +2,7 @@
 
 @check strict
 
-import lib:
-  - parse
-  - told
-  - @SpecSchema
+import lib: {parse, told, @SpecSchema}
 
 pub def own[T] spec @ BaseDict[SpecSchema[T]] -> T
   let _ = spec

@@ -1,9 +1,7 @@
 # Tests the `greet` module.
 
 import greet
-import test:
-  - assert_eq
-  - test
+import test: {assert_eq, test}
 
 #[test]
 def greets()

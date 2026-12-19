@@ -4,8 +4,7 @@
 # covariantly. A count binder keeps the literal it's given, so a function can
 # take its result's length as an argument.
 
-import std:
-  - @Repeat
+import std: {@Repeat}
 
 @def fill[T, N @ Int] x@T n@N -> Tuple[...Repeat[T, N]]
 pub def fill x n

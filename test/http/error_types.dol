@@ -1,10 +1,7 @@
 import http
 import http.mock
 import sys
-import std:
-  - DataError
-  - RuntimeError
-  - ValueError
+import std: {DataError, RuntimeError, ValueError}
 import test:
   - assert
   - assert_eq

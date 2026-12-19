@@ -4,9 +4,7 @@
 
 @check strict
 
-import std:
-  - @IndexItem
-  - @Keys
+import std: {@IndexItem, @Keys}
 
 pub class Typed[S @ {format: Str, count: Int}]
   field values @ Pack[...S]

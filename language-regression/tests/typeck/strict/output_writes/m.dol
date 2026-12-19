@@ -3,9 +3,6 @@
 
 @check strict
 
-import strand:
-  - stream
-
 def quiet() => nil
 
 def sends[T] sink @ Sink[T] value @ T

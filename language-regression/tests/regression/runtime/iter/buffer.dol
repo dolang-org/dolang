@@ -1,6 +1,4 @@
-import std:
-  - Iter
-  - null
+import std: {Iter, null}
 
 # `buffer` makes a stream unpackable, reading only as far as the pattern needs.
 let calls = 0

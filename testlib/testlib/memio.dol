@@ -1,7 +1,6 @@
 @check strict
 
-import io:
-  - Io
+import io: {Io}
 
 # An in-memory byte stream.
 #

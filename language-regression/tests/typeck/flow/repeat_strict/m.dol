@@ -5,10 +5,7 @@
 
 @check strict
 
-import std:
-  - @AssignItem
-  - @IndexItem
-  - @Repeat
+import std: {@AssignItem, @IndexItem, @Repeat}
 
 pub def need[N @ Int] _n@N _t@Tuple[...Repeat[Int, N]]
   nil

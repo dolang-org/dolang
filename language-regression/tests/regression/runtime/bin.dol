@@ -1,5 +1,4 @@
-import std:
-  - FmtValue
+import std: {FmtValue}
 
 # Binary string literals and operations
 

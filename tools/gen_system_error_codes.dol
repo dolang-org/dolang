@@ -3,8 +3,7 @@
 # Local inputs permit offline regeneration. Omit all inputs to download them.
 
 import args digest fs http shell time xml zip
-import regex:
-  - Regex
+import regex: {Regex}
 
 let DEFINE = Regex r"(?m)^\s*#\s*define\s+(E[A-Z0-9_]+)\s+([^\s/]+)"
 let NUMBER = Regex r"^\(?([0-9]+)\)?$"

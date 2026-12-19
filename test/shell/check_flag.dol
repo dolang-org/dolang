@@ -89,8 +89,7 @@ def args_types_parameters_from_their_specs()
     (dir / "main.dol").write r|
       @check strict
       import args
-      import fs:
-        - Path
+      import fs: {Path}
       def level s@Str -> (:LOW: | :HIGH:)
         let _ = s
         :LOW:
@@ -269,8 +268,7 @@ def dodo_types_task_handlers_from_their_specs()
     (dir / "main.dol").write r|
       @check strict
       import dodo
-      import fs:
-        - Path
+      import fs: {Path}
       dodo.rules $
         common:
           debug:

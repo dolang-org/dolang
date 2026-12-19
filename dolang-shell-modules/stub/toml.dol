@@ -2,8 +2,7 @@
 
 @check strict
 
-import std:
-  - @BaseStruct
+import std: {@BaseStruct}
 
 # What is wrong with TOML input; see
 # [`DecodeError.kind`](toml.DecodeError.kind).

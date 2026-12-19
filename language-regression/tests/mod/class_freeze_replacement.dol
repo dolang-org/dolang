@@ -1,5 +1,4 @@
-import class_freeze_held:
-  - held
+import class_freeze_held: {held}
 
 let Original = held[0]
 pub class Replacement: Original

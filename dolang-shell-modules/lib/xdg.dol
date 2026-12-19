@@ -6,9 +6,7 @@
 
 @check strict
 
-import fs:
-  - Path
-  - home_dir
+import fs: {Path, home_dir}
 
 def env_path name @ Str -> (Path | nil)
   let value = env.get $name

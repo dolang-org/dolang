@@ -1,5 +1,4 @@
-import std:
-  - Sink
+import std: {Sink}
 
 # A class that subclasses `Sink` and implements only `(put)` inherits a
 # `(sink)` that returns the sink itself.

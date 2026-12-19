@@ -1,7 +1,4 @@
-import std:
-  - MissingPosError
-  - UnexpectedKeyError
-  - UnexpectedPosError
+import std: {MissingPosError, UnexpectedKeyError, UnexpectedPosError}
 
 let data = $
   - 1

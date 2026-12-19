@@ -1,10 +1,9 @@
-import import_fixture:
-  - add
+import import_fixture: {add}
 # warning: unused variable
 #   --> bind_shadows_import.dol:LL:LL
 #    |
-# LL |   - add
-#    |     ^^^
+# LL | import import_fixture: {add}
+#    |                         ^^^
 
 def add x y
   (x - y)

@@ -1,17 +1,10 @@
 import _vfs
 import proc
 import time
-import vfs:
-  - Vfs
-import fs:
-  - with_temp_dir
-import sys:
-  - NotFoundError
-  - UnsupportedError
-import test:
-  - assert_eq
-  - assert_throws
-  - test
+import vfs: {Vfs}
+import fs: {with_temp_dir}
+import sys: {NotFoundError, UnsupportedError}
+import test: {assert_eq, assert_throws, test}
 
 def script dir name source
   let path = (dir / name)

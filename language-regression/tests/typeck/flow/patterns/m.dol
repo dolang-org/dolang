@@ -3,8 +3,7 @@
 # `Rest` its class claims for what the pattern leaves, which by default only
 # spreads.
 
-import std:
-  - @Unpack
+import std: {@Unpack}
 
 pub def tuple_rest()
   let a ...r = (1, "a", true)

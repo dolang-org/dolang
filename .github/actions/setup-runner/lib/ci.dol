@@ -44,7 +44,7 @@ let RUNNER_BALLAST = $
 let RESTORE_FREE = (40 * 1024 * 1024 * 1024)
 let MINT_FREE = (64 * 1024 * 1024 * 1024)
 
-let PROGRESS_STYLE = $
+let PROGRESS_STYLE @ progress.Style = $
   message:
     width: 120
 
@@ -102,7 +102,7 @@ def install_wrapper shell
 # names come from the symbol table, so those survive regardless.
 #
 # The VM target needs these forwarded into the guest as well; `VM_ENV` in
-# shell.dol next door lists them.
+# wrapper.dol next door lists them.
 def configure_cargo()
   export CARGO_PROFILE_DEV_DEBUG line-tables-only
   export CARGO_PROFILE_TEST_DEBUG line-tables-only

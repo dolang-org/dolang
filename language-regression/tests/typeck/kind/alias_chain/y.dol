@@ -1,4 +1,3 @@
-import z:
-  - @Fields
+import z: {@Fields}
 
 pub @let Mid = Fields

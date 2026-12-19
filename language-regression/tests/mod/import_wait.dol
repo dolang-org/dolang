@@ -1,5 +1,4 @@
-import regression2:
-  - async
+import regression2: {async}
 
 async nil
 

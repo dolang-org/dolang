@@ -1,8 +1,5 @@
 import strand
-import test:
-  - assert_eq
-  - assert_throws
-  - test
+import test: {assert_eq, assert_throws, test}
 
 # The shell's strands use pipe-backed channels, which close differently from the
 # runtime's own.

@@ -15,8 +15,7 @@ import compress digest http http.mock json tar transfer zip
     - test
 
 import fs.unix: unix_fs
-import time:
-  - DateTime
+import time: {DateTime}
 
 #[test, vfs]
 def local_get_returns_path()

@@ -1,2 +1,1 @@
-pub import b:
-  - X
+pub import b: {X}

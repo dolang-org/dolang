@@ -29,9 +29,7 @@ functions when the current VFS context does not target a Unix system raises
 about the identity under which the shell or VFS process is running:
 
 ```
-import security.unix:
-  - id
-  - group_name
+import security.unix: {id, group_name}
 
 let identity = id()
 echo "uid=$(identity.uid) gid=$(identity.gid)"
@@ -87,12 +85,8 @@ supported on FreeBSD only.
 
 ```
 import fs
-import security.nfs4:
-  - Acl
-  - Ace
-  - Mask
-import security.unix:
-  - id
+import security.nfs4: {Acl, Ace, Mask}
+import security.unix: {id}
 
 let identity = id()
 let read = Mask(:READ_DATA:, :READ_ATTRIBUTES:, :READ_ACL:)
@@ -125,10 +119,7 @@ UUID before it reaches the file's ACL, so an `Ace`'s principal is a
 
 ```
 import fs
-import security.macos:
-  - Acl
-  - Ace
-  - Mask
+import security.macos: {Acl, Ace, Mask}
 
 let owner = uuid.Uuid "..."
 let read = Mask(:READ_DATA:, :READ_ATTRIBUTES:, :READ_SECURITY:)
@@ -163,8 +154,7 @@ import security.macos:
   - Mask
   - uuid_for_uid
   - id_for_uuid
-import security.unix:
-  - id
+import security.unix: {id}
 
 let owner = uuid_for_uid $id().euid
 let read = Mask(:READ_DATA:, :READ_ATTRIBUTES:, :READ_SECURITY:)
@@ -188,8 +178,7 @@ returns a [`TokenInfo`](security.windows.TokenInfo) captured for the
 active Windows target:
 
 ```
-import security.windows:
-  - token_info
+import security.windows: {token_info}
 
 let token = token_info()
 let account = token.user_sid.lookup()
@@ -212,8 +201,7 @@ resolution and
 direction:
 
 ```
-import security.windows:
-  - SidName
+import security.windows: {SidName}
 
 let admins = SidName.lookup "BUILTIN\\Administrators"
 echo "$(admins.sid): $(admins.qualified_name) ($(admins.kind))"
@@ -243,8 +231,7 @@ Read selected components with
 [`fs.windows.sec_desc`](fs.windows.sec_desc):
 
 ```
-import fs.windows:
-  - sec_desc
+import fs.windows: {sec_desc}
 
 let desc = sec_desc config.ini
 echo "owner: $(desc.owner.lookup().qualified_name)"
@@ -263,11 +250,8 @@ Apply a modified descriptor with
 [`fs.windows.update_sec_desc`](fs.windows.update_sec_desc):
 
 ```
-import fs.windows:
-  - sec_desc
-  - update_sec_desc
-import security.windows:
-  - SidName
+import fs.windows: {sec_desc, update_sec_desc}
+import security.windows: {SidName}
 
 let desc = sec_desc config.ini
 let owner = (SidName.lookup "BUILTIN\\Administrators").sid

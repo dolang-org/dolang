@@ -1,7 +1,4 @@
-import std:
-  - @Unpack
-  - @UnpackIter
-  - @Spread
+import std: {@Unpack, @UnpackIter, @Spread}
 
 # Iterable promises iteration, but does not promise spreading.
 pub def iterable_source source @ Iterable[Int]

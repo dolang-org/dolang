@@ -1,6 +1,4 @@
-import std:
-  - @BaseArray
-  - @Seq
+import std: {@BaseArray, @Seq}
 
 pub def reads _items @ BaseArray[Str | Sym]
   ...

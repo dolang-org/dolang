@@ -4,8 +4,7 @@
 # where a type is expected likewise. A strict unit's are checked in
 # `union_members_strict`.
 
-import json:
-  - @DecodeValue
+import json: {@DecodeValue}
 
 pub class Cat
   pub field name @ Str = ""

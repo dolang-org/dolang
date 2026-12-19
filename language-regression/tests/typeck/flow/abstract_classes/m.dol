@@ -2,8 +2,7 @@
 # subclasses can.
 
 import shapes
-import std:
-  - @Meta
+import std: {@Meta}
 
 #[abstract]
 pub class Base

@@ -1,2 +1,1 @@
-pub import a:
-  - Thing
+pub import a: {Thing}

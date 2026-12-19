@@ -2,9 +2,7 @@
 # re-export. One without an annotation, or bound by a rest, is dynamic.
 
 import lib
-import re:
-  - count
-  - renamed
+import re: {count, renamed}
 
 let _ = lib.count
 #   ^: flow std.Int
@@ -73,8 +71,7 @@ def _reads()
 
 # A def narrows against an imported class, which the import assigns after the
 # def's first pass reads it
-import lib:
-  - Box
+import lib: {Box}
 def _narrows x @ (Box | Str)
   if (type x Box)
     let n = x.n

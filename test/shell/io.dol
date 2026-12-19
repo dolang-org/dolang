@@ -13,11 +13,8 @@ import test:
   - assert_eq
   - assert_throws
   - test
-import testlib.vfs:
-  - vfs
-import std:
-  - Error
-  - TypeError
+import testlib.vfs: {vfs}
+import std: {Error, TypeError}
 
 # Writes `source` into the temp dir and returns the script path, so tests can
 # name it in a `run` invocation without the here string swallowing the
@@ -57,8 +54,7 @@ def stdin_handle_shares_the_buffered_reader()
     let src = r|
       import shell
       import fs
-      import strand:
-        - next
+      import strand: {next}
       let first = next()
       let rest = str $shell.stdin.read()
       fs.write $shell.args[0] "$first|$rest"
@@ -79,8 +75,6 @@ def put_and_write_are_both_verbatim()
   with_temp_dir do |dir|
     let src = r|
       import shell
-      import strand:
-        - put
       put a
       shell.stdout.write b
       shell.stdout.write "c\n"

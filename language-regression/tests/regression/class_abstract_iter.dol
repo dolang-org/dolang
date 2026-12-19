@@ -1,6 +1,4 @@
-import std:
-  - Iter
-  - Sink
+import std: {Iter, Sink}
 
 # Trivial inheritance: abstract iterator types are pure_virtual,
 # so Do classes can subclass them without a native (init) call doing anything.

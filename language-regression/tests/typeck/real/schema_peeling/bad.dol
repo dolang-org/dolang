@@ -2,10 +2,7 @@
 
 @check strict
 
-import m:
-  - apply_fixture
-  - curry
-  - inject
+import m: {apply_fixture, curry, inject}
 
 def combo :kind@Str :extra@Str
   let _ @ (Str, Str) = (kind, extra)

@@ -7,11 +7,8 @@
 
 @check strict
 
-import fs:
-  - @Path
-import proc:
-  - @PipeReceiver
-  - @PipeSender
+import fs: {@Path}
+import proc: {@PipeReceiver, @PipeSender}
 
 # An execution context: another machine, container, or privilege level.
 #

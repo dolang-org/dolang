@@ -1,8 +1,7 @@
 # title: Input and Output
 @check strict
 
-import strand:
-  - collect
+import strand: {collect}
 
 # Besides its parameters, a function reads its strand's input and writes its
 # output. `<T` gives the type it reads, and `>T` the type it writes.

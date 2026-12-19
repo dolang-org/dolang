@@ -1,7 +1,5 @@
 # title: Error Handling
-import std:
-  - DataError
-  - RuntimeError
+import std: {DataError, RuntimeError}
 
 # A custom error class
 class DeployError: RuntimeError

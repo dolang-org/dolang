@@ -9,17 +9,11 @@ import std:
   - FmtValue
   - FmtParam
   - StrBuf
-import json:
-  - @DecodeValue
-import url:
-  - Url
-import fs:
-  - File
-  - Path
-import security.windows:
-  - Sid
-import uuid:
-  - Uuid
+import json: {@DecodeValue}
+import url: {Url}
+import fs: {File, Path}
+import security.windows: {Sid}
+import uuid: {Uuid}
 
 pub def decoded d @ DecodeValue
   if let Dict(o) = d

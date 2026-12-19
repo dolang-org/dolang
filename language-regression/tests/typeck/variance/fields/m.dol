@@ -2,8 +2,7 @@
 # through `self`, and `(init)` only while constructing, so neither counts. A
 # `Phantom` field always uses its arguments covariantly.
 
-import std:
-  - @Phantom
+import std: {@Phantom}
 
 pub class Cell[T]
   #       ^~~~: decl [T] nominal

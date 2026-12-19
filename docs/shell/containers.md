@@ -33,8 +33,7 @@ the host VFS context:
 
 ```
 import podman vfs
-import fs:
-  - Path
+import fs: {Path}
 
 podman.with ubuntu:24.04 do
   let release = Path("/etc/os-release").read_str()

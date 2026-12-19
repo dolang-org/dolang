@@ -1,12 +1,7 @@
 import http
 import http.mock
-import std:
-  - DataError
-  - hash
-import test:
-  - assert_eq
-  - assert_throws
-  - test
+import std: {DataError, hash}
+import test: {assert_eq, assert_throws, test}
 
 def assert_err msg block
   let actual = try

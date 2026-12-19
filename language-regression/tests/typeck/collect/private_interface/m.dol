@@ -1,5 +1,4 @@
-import std:
-  - @Phantom
+import std: {@Phantom}
 
 class C
 

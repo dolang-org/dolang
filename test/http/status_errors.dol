@@ -1,11 +1,7 @@
 import http
 import http.mock
-import std:
-  - RuntimeError
-import test:
-  - assert
-  - assert_eq
-  - test
+import std: {RuntimeError}
+import test: {assert, assert_eq, test}
 
 #[test]
 def not_found_error()

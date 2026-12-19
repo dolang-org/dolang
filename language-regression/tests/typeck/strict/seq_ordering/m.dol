@@ -4,8 +4,7 @@
 
 @check strict
 
-import std:
-  - @Lt
+import std: {@Lt}
 
 pub class Opaque
   pub def (init) _self

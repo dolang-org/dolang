@@ -1,5 +1,4 @@
-import std:
-  - Tuple
+import std: {Tuple}
 # Basic subclassing of tuple
 class MyTuple: Tuple
   def (init) self source

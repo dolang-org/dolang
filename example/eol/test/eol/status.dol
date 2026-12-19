@@ -1,14 +1,9 @@
 # Tests `eol.status`, as of a fixed date.
 
-import eol:
-  - Release
+import eol: {Release}
 import eol.status: status
-import time:
-  - Date
-import test:
-  - assert_eq
-  - parametrize
-  - test
+import time: {Date}
+import test: {assert_eq, parametrize, test}
 
 let TODAY = Date.from_ymd 2026 1 1
 

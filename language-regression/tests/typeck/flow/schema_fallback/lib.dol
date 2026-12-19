@@ -1,10 +1,7 @@
 # A class whose fields come from a schema, read and written through generic
 # `(get)` and `(set)` overloads whose types project it
 
-import std:
-  - @AssignItem
-  - @IndexItem
-  - @Keys
+import std: {@AssignItem, @IndexItem, @Keys}
 
 pub class Named[S @ {*(Sym): Value}]
   field values @ Pack[...S]

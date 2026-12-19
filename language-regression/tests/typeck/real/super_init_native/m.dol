@@ -1,8 +1,7 @@
 # A native superclass is initialized by calling its `(init)`, as any other is
 import sys:
   Error: SysError
-import xml:
-  - Element
+import xml: {Element}
 
 pub class Item: Element
   def (init) self

@@ -4,9 +4,7 @@
 
 @check strict
 
-import std:
-  - @Index
-  - @Union
+import std: {@Index, @Union}
 
 def first[T] xs @ Seq[T] -> T
   xs[0]

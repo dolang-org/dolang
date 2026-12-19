@@ -1,9 +1,7 @@
 # A member is explained in this unit, and pointed to where the member it
 # overrides declares the part at fault in another
 
-import base:
-  - Base
-  - @Whole
+import base: {Base, @Whole}
 
 pub class Positional: Base
   pub def pos _self b @ Str -> Whole

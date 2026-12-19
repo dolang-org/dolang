@@ -1,8 +1,7 @@
 # A schema bound is followed through aliases across units, whatever order the
 # units are checked in.
 
-import y:
-  - @Mid
+import y: {@Mid}
 
 pub class Keyed[S @ Mid]
   pub field items @ ((...S) -> nil) = ...

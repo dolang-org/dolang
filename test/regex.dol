@@ -1,9 +1,7 @@
 import regex
-import regex:
-  - Regex
+import regex: {Regex}
 import std
-import std:
-  - Iter
+import std: {Iter}
 import test:
   - assert
   - assert_eq

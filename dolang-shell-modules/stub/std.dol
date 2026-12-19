@@ -3,8 +3,7 @@
 
 @check strict
 
-import io:
-  - Io
+import io: {Io}
 
 # The union of its type arguments. `Union[Int, Str]` is `(Int | Str)`, and an
 # expanded schema adds its items' types, as in `Union[T, ...Us]`.

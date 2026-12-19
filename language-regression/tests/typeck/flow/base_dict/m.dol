@@ -1,8 +1,7 @@
 # A `BaseDict` is the read-only half of `Dict`, so it holds its items
 # covariantly: it takes a dict with narrower items, where a `Dict` can't.
 
-import std:
-  - @BaseDict
+import std: {@BaseDict}
 
 pub def reads _d @ BaseDict[{a: (Int | Str)}]
   ...

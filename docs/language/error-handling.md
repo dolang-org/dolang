@@ -73,9 +73,7 @@ Same-line and indented bodies can be mixed in one `try`.
 Errors can be caught by type. Handlers are tried in order:
 
 ```
-import std:
-  - TypeError
-  - IndexError
+import std: {TypeError, IndexError}
 
 try
   something()
@@ -112,8 +110,7 @@ error from the body or catch handlers.
 All three clauses can be used together:
 
 ```
-import std:
-  - TypeError
+import std: {TypeError}
 
 try
   let conn = connect()
@@ -182,9 +179,7 @@ define its own error class. Inherit from the closest `std` error type and chain
 to its constructor, passing up the message the error should display:
 
 ```
-import std:
-  - RuntimeError
-  - ValueError
+import std: {RuntimeError, ValueError}
 
 class NoDomainError: RuntimeError
   pub field name = nil

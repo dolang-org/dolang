@@ -1,7 +1,4 @@
-import std:
-  - FmtSpec
-  - FmtValue
-  - verbatim
+import std: {FmtSpec, FmtValue, verbatim}
 
 # A class implementing (fmt) receives a reified FmtSpec and does its own layout.
 class Field

@@ -6,10 +6,8 @@
 
 @check strict
 
-import fs:
-  - @Path
-import io:
-  - Io
+import fs: {@Path}
+import io: {Io}
 
 # A compression format.
 pub @let Format = $

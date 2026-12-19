@@ -3,8 +3,7 @@
 
 @check strict
 
-import std:
-  - @Index
+import std: {@Index}
 
 pub @class Both[T]: Index[T] Index[{*(Range[Int]): Both[T]}]
   #[getter]

@@ -1,6 +1,4 @@
-import std:
-  - FmtSpec
-  - FmtValue
+import std: {FmtSpec, FmtValue}
 
 let empty = FmtSpec()
 assert $ type $empty $FmtSpec

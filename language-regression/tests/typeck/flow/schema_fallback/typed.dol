@@ -3,9 +3,7 @@
 
 @check strict
 
-import std:
-  - @IndexItem
-  - @Keys
+import std: {@IndexItem, @Keys}
 
 pub class Typed[S @ {*(Sym): Value}]
   field values @ Pack[...S]

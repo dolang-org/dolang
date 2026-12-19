@@ -1,8 +1,5 @@
 import std: error
-import std:
-  - IterStop
-  - RuntimeError
-  - TypeError
+import std: {IterStop, RuntimeError, TypeError}
 
 # Test 1: typed catch matches correct error type
 let result = try

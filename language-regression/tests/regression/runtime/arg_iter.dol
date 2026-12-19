@@ -1,5 +1,4 @@
-import std:
-  - UnexpectedKeyError
+import std: {UnexpectedKeyError}
 
 def collect_pos ...args
   let *pos = args

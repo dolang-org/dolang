@@ -3,9 +3,7 @@
 # schema without positions takes it as a key, and a schema whose keys may be
 # indexes alongside its positions is a conflict.
 
-import std:
-  - @AssignItem
-  - @IndexItem
+import std: {@AssignItem, @IndexItem}
 
 pub @class Indexed[S @ {...}]
   pub def (index)[K] self key@K -> IndexItem[S, K]

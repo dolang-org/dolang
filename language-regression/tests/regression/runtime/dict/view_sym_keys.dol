@@ -1,5 +1,4 @@
-import regression2:
-  - key_view
+import regression2: {key_view}
 
 # Dict views match keys as `Dict` does: a symbol pattern looks up the symbol
 # and never a string of the same name. `key_view()` unpacks through

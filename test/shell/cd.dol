@@ -1,9 +1,6 @@
 import fs
 import sys
-import test:
-  - assert_eq
-  - ignore
-  - test
+import test: {assert_eq, ignore, test}
 
 def require_windows()
   if (sys.os_info().family != :WINDOWS:)

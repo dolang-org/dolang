@@ -9,10 +9,7 @@ module and runs the tests it registered.
 The [`test`](test.test) decorator registers a function taking no arguments:
 
 ```
-import test:
-  - assert_eq
-  - assert_throws
-  - test
+import test: {assert_eq, assert_throws, test}
 
 #[test]
 def adds()
@@ -80,12 +77,8 @@ for it, and calls the test with those arguments and any keys it adds. The test
 takes the added keys as key parameters:
 
 ```
-import fs:
-  - with_temp_dir
-import test:
-  - assert_eq
-  - fixture
-  - test
+import fs: {with_temp_dir}
+import test: {assert_eq, fixture, test}
 
 #[fixture]
 def temp_dir block ...rest

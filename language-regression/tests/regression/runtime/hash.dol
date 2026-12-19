@@ -1,6 +1,5 @@
 # Regression tests for hash, equality, and comparison on symbols, strings, arrays, and dicts
-import std:
-  - hash
+import std: {hash}
 
 # Helper to test hash consistency (use dict keys to verify equality implies same hash)
 def test_hash_eq x y expect_eq

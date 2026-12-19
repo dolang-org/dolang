@@ -2,8 +2,7 @@
 
 import eol http
 import http.mock
-import time:
-  - Date
+import time: {Date}
 import test:
   - assert
   - assert_eq

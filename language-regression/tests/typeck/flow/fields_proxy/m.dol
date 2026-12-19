@@ -2,8 +2,7 @@
 # assigns `MutFields[T]`, and unpacking, spreading and iteration read
 # `Fields[T]`. A class that isn't final may have subclasses with more members.
 
-import std:
-  - @FieldProxy
+import std: {@FieldProxy}
 
 #[final]
 pub class Point

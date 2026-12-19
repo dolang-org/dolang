@@ -2,10 +2,7 @@
 # The overloads establish a protocol's `IndexItem` of another schema, so the
 # implementations, whose results couldn't, aren't compared with it.
 
-import std:
-  - @Index
-  - @IndexItem
-  - @Union
+import std: {@Index, @IndexItem, @Union}
 
 pub @class Positions[T]
   pub def (index)[K] self key@K -> IndexItem[{*T}, K]

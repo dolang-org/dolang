@@ -2,8 +2,7 @@
 
 @check strict
 
-import std:
-  - @Unpack
+import std: {@Unpack}
 
 pub def impossible() -> nil
   let _a _b = (4,)

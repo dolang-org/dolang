@@ -1,8 +1,6 @@
 # An alias's head is found through aliases, across units, to what is not one.
 
-import a:
-  - @Base
-  - @Prim
+import a: {@Base, @Prim}
 
 pub @let Chain = Base
 #        ^~~~~: decl a.Base

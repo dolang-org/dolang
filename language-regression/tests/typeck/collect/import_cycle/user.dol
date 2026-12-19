@@ -1,4 +1,3 @@
-import a:
-  - @X
+import a: {@X}
 
 pub let x @ X = nil

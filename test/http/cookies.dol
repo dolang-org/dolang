@@ -3,10 +3,7 @@ import
   http.mock
   std:
     - TypeError
-import test:
-  - assert
-  - assert_eq
-  - test
+import test: {assert, assert_eq, test}
 
 def assert_err func type: ty :msg ...rest
   let res = try

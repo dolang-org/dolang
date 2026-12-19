@@ -20,8 +20,7 @@ import
   fs.unix: unix_fs
   security.unix:
     - Permission
-import std:
-  - RuntimeError
+import std: {RuntimeError}
 
 #[test, vfs]
 def numeric_id()

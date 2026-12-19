@@ -7,10 +7,8 @@
 @check strict
 
 import std
-import fs:
-  - @Path
-import io:
-  - Io
+import fs: {@Path}
+import io: {Io}
 @import inspect term
 
 # The input a script runs with: strings, with their bytes through

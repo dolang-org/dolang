@@ -1,5 +1,4 @@
-import std:
-  - verbatim
+import std: {verbatim}
 
 let foo = :foo:
 let bar = sym "foo"

@@ -4,9 +4,7 @@
 # member collects what the one it reaches rejects. Only several reached members
 # could split its values between them.
 
-import std:
-  - @BaseArray
-  - @BaseDict
+import std: {@BaseArray, @BaseDict}
 
 pub @let Encodable = $
   | Bool

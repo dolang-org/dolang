@@ -2,8 +2,7 @@
 
 @check strict
 
-import std:
-  - @BaseStruct
+import std: {@BaseStruct}
 
 # What is wrong with a JSON document; see
 # [`DecodeError.kind`](json.DecodeError.kind).

@@ -1,7 +1,4 @@
-import std:
-  - FieldError
-  - Iterable
-  - Sinkable
+import std: {FieldError, Iterable, Sinkable}
 
 # `x.foo(..)` on an Iterable means `x.iter().foo(..)`, so every forwarded
 # method works directly on a container.

@@ -2,11 +2,8 @@
 
 @check strict
 
-import std:
-  - RuntimeError
-  - DataError
-import fs:
-  - @Path
+import std: {RuntimeError, DataError}
+import fs: {@Path}
 
 # A value accepted by [`encode`](patch.encode).
 pub @let EncodeValue = (Patch | BaseIterable[Patch])

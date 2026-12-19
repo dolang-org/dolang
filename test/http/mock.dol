@@ -1,8 +1,6 @@
 import http
 import http.mock
-import std:
-  - MissingPosError
-  - ValueError
+import std: {MissingPosError, ValueError}
 import test:
   - Assert
   - assert

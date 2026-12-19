@@ -986,10 +986,7 @@ def check p
 # under a search directory. As with `extract`, diagnostics are rendered only
 # when one is at or above `--fail`, and then nothing is written.
 def typelib p
-  import _compile:
-    - gather
-    - is_typelib
-    - module_among
+  import _compile: {gather, is_typelib, module_among}
   let :sources :module :path :output :no_bundled :fail ... = p
   let dirs = [...path.map do |dir| (Path dir)]
   if (sources.len == 0)

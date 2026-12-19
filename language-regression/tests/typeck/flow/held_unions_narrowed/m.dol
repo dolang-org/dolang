@@ -1,9 +1,7 @@
 # A handler in a record held back for a union of dict and record schemas widens
 # the binder that the arguments not held back raise
 
-import std:
-  - @BaseDict
-  - @BaseRecord
+import std: {@BaseDict, @BaseRecord}
 
 pub @let Flag = BaseDict[{flag: Str}]
 pub @let Cmd[R] = BaseRecord[cmd: Str, *(Item[R] | (Int -> R))]

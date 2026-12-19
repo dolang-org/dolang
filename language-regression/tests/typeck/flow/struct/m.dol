@@ -2,9 +2,7 @@
 # the item it keys, typed by projecting the schema. `BaseStruct` is the
 # read-only half, which holds its items covariantly.
 
-import std:
-  - @BaseStruct
-  - @Spread
+import std: {@BaseStruct, @Spread}
 
 pub def fields s @ Struct[host: Str, port: Int, cb: ((Int) -> Str), ...{?user: Str}]
   let _ = s.host

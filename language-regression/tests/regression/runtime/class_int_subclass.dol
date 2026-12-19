@@ -1,6 +1,4 @@
-import std:
-  - FmtValue
-  - hash
+import std: {FmtValue, hash}
 
 # Basic subclassing of Int
 class MyInt: Int

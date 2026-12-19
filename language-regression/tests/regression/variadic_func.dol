@@ -1,6 +1,4 @@
-import std:
-  - Iterable
-  - UnexpectedPosError
+import std: {Iterable, UnexpectedPosError}
 
 def foo first ...rest
   echo $first
