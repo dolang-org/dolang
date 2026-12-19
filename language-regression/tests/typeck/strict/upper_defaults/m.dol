@@ -42,3 +42,11 @@ pub def defaults()
   let _ = b
   #       ^: flow std.Iterable[Value]
   nil
+
+def call[S @ {*Int}] _f @ ((...S) -> nil) => nil
+
+def two_values _a@Value _b@Value => nil
+
+# A parameter list bounds a schema binder from above, item by item
+pub def parameters()
+  call $two_values

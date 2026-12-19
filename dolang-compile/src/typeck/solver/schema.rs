@@ -276,19 +276,20 @@ impl Solver<'_> {
         let mut values = Vec::new();
         let key = match place {
             ItemPlace::Position(index) => {
-                // The indexes an item may sit at run from the fewest items
-                // before it to the most
+                // The indexes an item may cover run from the fewest items
+                // before it to one short of the most items through it
                 let (mut fewest, mut most) = (0, Some(0));
                 for slot in &shape.positional {
                     let Slot::Atom(atom) = slot else {
                         continue;
                     };
-                    if fewest <= index && most.is_none_or(|most| index <= most) {
+                    let (min, max) = range(atom.multiplicity);
+                    let through = most.zip(max).map(|(most, max)| most + max);
+                    if fewest <= index && through.is_none_or(|through| index < through) {
                         values.push(self.reify(atom.ty)?);
                     }
-                    let (min, max) = range(atom.multiplicity);
                     fewest += min;
-                    most = most.zip(max).map(|(most, max)| most + max);
+                    most = through;
                 }
                 let index = i128::try_from(index).map_err(|_| Residual::Inference)?;
                 self.db.intern(Type::Literal(Literal::Int(index)))

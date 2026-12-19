@@ -1062,9 +1062,11 @@ fn schema_upper_bounds_keep_shape_and_constrain_values() {
     let int = int(&mut db);
     let key = db.intern(Type::Literal(Literal::Sym(db.intern_symbol("name"))));
     let unknown = db.unknown();
+    // Each position past the first lands on the bound's repeated one too
     let shape = items(
         &db,
         vec![
+            item(Multiplicity::Required, Element::Positional(unknown)),
             item(Multiplicity::Required, Element::Positional(unknown)),
             item(
                 Multiplicity::Required,
@@ -1093,6 +1095,7 @@ fn schema_upper_bounds_keep_shape_and_constrain_values() {
     let expected = items(
         &db,
         vec![
+            item(Multiplicity::Required, Element::Positional(int)),
             item(Multiplicity::Required, Element::Positional(int)),
             item(Multiplicity::Required, Element::Keyed { key, value: int }),
         ],
