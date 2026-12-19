@@ -1,0 +1,83 @@
+# A collection literal whose expectation gives it one type is that type, and
+# each of its items is checked against what that type expects of it, in the
+# rule's own solver. A function generic over its channels or binders is then
+# instantiated against the item's type, rather than becoming a generic element
+# type, which the checker doesn't infer.
+
+@check strict
+
+def f x@Int -> Int => x
+def k x@Int <Value >Value -> Int => x
+def id[T] x@T -> T => x
+
+pub def take _fs @ Array[((Int, <Value, >Value) -> Int)] -> nil
+  nil
+pub def pair _p @ Tuple[((Int, <Value, >Value) -> Int), Int] -> nil
+  nil
+pub def apply_all[T] _fs @ Array[((T, <Value, >Value) -> T)] x@T -> T
+  x
+pub def either _d @ (Dict[{a: Int, **Int}] | Dict[{b: Int, **Int}]) -> nil
+  nil
+
+# Against an annotation
+pub def annotated()
+  let g @ (Int -> Int) = f
+  let a @ Array[(Int -> Int)] = [g]
+  #   ^: flow std.Array[(std.Int, <Value, >Value) -> std.Int]
+  let b @ Array[(Int -> Int)] = [id]
+  let c @ Array[(Int -> Int)] = [f, k]
+  let t @ Tuple[(Int -> Int)] = (g,)
+  #   ^: flow ((std.Int, <Value, >Value) -> std.Int,)
+  let u @ Tuple[(Int -> Int), Int] = (f, 1)
+  let _ = (a, b, c, t, u)
+
+# Held back for a call, against a parameter that's solved
+pub def held()
+  take [f]
+  pair (f, 1)
+
+# Against a parameter open in the callee's binder, which the item is checked
+# with
+pub def open()
+  let r = apply_all [f] 1
+  #   ^: flow std.Int
+  let _ = r
+
+# An item that doesn't fit is reported where it is
+pub def misfit()
+  take ["s"]
+  # error: expected `std.Int -> std.Int`, found `"s"`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   take ["s"]
+  #    |         ^^^
+  pair ("s", 1)
+  # error: expected `(std.Int -> std.Int, std.Int)`, found `("s", 1)`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   pair ("s", 1)
+  #    |        ^^^^^^^^
+  #    |
+  #    = note: `"s"` does not fit `std.Int -> std.Int`
+  #    = note: in `{"s", 1}`
+
+# A dict that several candidates fit is ambiguous, and one that none fits is
+# checked against the whole union, which stays undecided until members can be
+# told apart by their schemas (#1326)
+pub def dicts()
+  either {a: 1, b: 2}
+  # error: the checker can't verify this
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   either {a: 1, b: 2}
+  #    |   ^^^^^^^^^^^^^^^^^^^
+  #    |
+  #    = note: it doesn't handle a type that may be inside a union member
+  either {c: 1}
+  # error: the checker can't verify this
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   either {c: 1}
+  #    |   ^^^^^^^^^^^^^
+  #    |
+  #    = note: it doesn't handle a type that may be inside a union member

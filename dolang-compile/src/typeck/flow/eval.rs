@@ -203,8 +203,13 @@ impl Flow<'_, '_> {
         let (mark, diverged) = (self.results.as_ref().map(Results::mark), self.diverged);
         let mut operands = operands.iter().take(super::holes(value)).copied().collect();
         let found = self.expect(at, &mut state.clone(), &mut operands, value, Some(ty));
-        let fits = found != self.db.bottom() && found != self.db.unknown() && self.below(found, ty);
+        let mut fits =
+            found != self.db.bottom() && found != self.db.unknown() && self.below(found, ty);
         if let (Some(results), Some(mark)) = (&mut self.results, mark) {
+            // A collection checked against the type is that type, so it fits
+            // only if checking its items found nothing
+            fits &= results.problems.len() == mark.problems.len()
+                && results.unresolved.len() == mark.unresolved.len();
             results.rewind(mark);
         }
         self.diverged = diverged;

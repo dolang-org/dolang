@@ -167,11 +167,11 @@ pub def literals ints @ Array[Int]
   let _ = funcs
   #       ^~~~~: flow std.Array[(std.Int, <std.Iter[Value], >std.Sink[Value]) -> std.Int]
   let _bad @ BaseArray[Str] = [1]
-  # error: `std.Array[1]` does not fit the annotation `std.BaseArray[std.Str]`
+  # error: expected `std.Str`, found `1`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _bad @ BaseArray[Str] = [1]
-  #    |                               ^^^
+  #    |                                ^
   let inferred = [1]
   inferred.push "wrong"
 # error: expected `std.Int`, found `"wrong"`
@@ -184,13 +184,11 @@ pub def literal_call()
   reads ["a"]
   reads []
   reads [1]
-# error: expected `std.BaseArray[std.Str | std.Sym]`, found `std.Array[1]`
+# error: expected `std.Str | std.Sym`, found `1`
 #   --> m.dol:LL:LL
 #    |
 # LL |   reads [1]
-#    |         ^^^
-#    |
-#    = note: `1` does not fit `std.Str | std.Sym`
+#    |          ^
 
 pub def either _items @ (std.Mixed[{*(Sym): Int}] | BaseArray[(Int) -> Int])
   ...

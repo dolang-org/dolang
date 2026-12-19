@@ -310,9 +310,10 @@ pub def held ints @ Array[Int] strs @ Array[Str]
   #                            ^: flow std.Str
   both $strs $made(do |y| drop y)
   #                            ^: flow std.Str
-  # Even where the callback's result raises its binder too
+  # Even where the callback's result raises its binder too, which keeps the
+  # literal, as `id 1` does
   let _ = twice 1 [(do |y| y)]
-  #                        ^: flow std.Int
+  #                        ^: flow 1
 
 # A rest parameter binds a tuple of its items
 pub def rested *xs @ Str

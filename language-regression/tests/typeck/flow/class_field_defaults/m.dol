@@ -8,11 +8,11 @@ pub class Foo[T]
 
   #[class]
   pub field items @ Array[T] = [1]
-  # error: `std.Array[1]` does not fit the annotation `std.Array[T]`
+  # error: expected `T`, found `1`
   #   --> m.dol:LL:LL
   #    |
   # LL |   pub field items @ Array[T] = [1]
-  #    |                                ^^^
+  #    |                                 ^
 
   #[class]
   pub field count @ Int = "none"
