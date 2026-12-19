@@ -408,7 +408,7 @@ test('portable extensions and dynamic modules execute in Wasm', async ({ page })
   await source(page, readFileSync(new URL('./extensions.dol', import.meta.url), 'utf8'));
   await expect(page.locator('#problems')).toHaveAttribute('data-checked');
   // The checker can't see the module the import handler provides
-  await expect(page.locator('#problems .problem-head')).toHaveText([/^errormodule dynamic not foundline 44$/]);
+  await expect(page.locator('#problems .problem-head')).toHaveText([/^errormodule dynamic not foundline 42$/]);
   await run(page);
   await expect(page.locator('#error')).toBeEmpty();
   await expect(page.locator('#output')).toHaveText('extensions passed\n');
