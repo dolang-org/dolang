@@ -1,0 +1,31 @@
+# A template whose holes no schema below the binder's bound can hold doesn't
+# fit the callee: a position where the bound has no positions, or fewer
+# positions than the bound requires.
+
+@check strict
+
+import std: {@Fmt}
+
+def keys[S @ {*(Int): Str, *(Sym): Str}] _t @ Fmt[Value, S] -> Str
+  ...
+
+def pair[S @ {Int, Str}] _t @ Fmt[Value, S] -> Str
+  ...
+
+pub def holes()
+  let _ = keys t"$#0"
+  # error: this call does not fit `@[S1 @ {*(std.Int): std.Str, *(std.Sym): std.Str}] std.Fmt[Value, S1] -> std.Str`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = keys t"$#0"
+  #    |           ^^^^^^^^^^^
+  let _ = pair t"$#0"
+  # error: expected `std.Fmt[Value, {std.Int, std.Str}]`, found `std.Fmt[Value, {std.Int}]`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = pair t"$#0"
+  #    |                ^^^^^^
+  #    |
+  #    = note: `{std.Int}` doesn't admit positional `std.Str`
+  #    = note: `{Value}` doesn't admit positional `std.Str`
+  nil

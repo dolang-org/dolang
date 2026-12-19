@@ -3430,7 +3430,10 @@ impl<'db> Solver<'db> {
                 .upper()
                 .map(|term| self.reify(term))
                 .collect::<Result<Vec<_>, _>>()?;
-            let candidate = self.upper_schema(&upper)?;
+            // A refuted candidate is what any solution would be: its bounds'
+            // obligations fail against it, each where it comes from
+            let (UpperSchema::Solved(candidate) | UpperSchema::Refuted(candidate)) =
+                self.upper_schema(&upper)?;
             self.state_mut(id).mark(VariableFlags::DEFAULTED);
             self.assign(id, self.closed(candidate));
             return Ok(self.closed(candidate));
@@ -5855,6 +5858,7 @@ use nest::{Nesting, Parent, Revisit};
 pub(crate) use overlap::{Hint, Unadmitted, Vacancy};
 use projection::{Approximation, Evaluation};
 pub(crate) use schema::ItemPlace;
+use schema::UpperSchema;
 pub(crate) use unpack::{Bound, PatternShape, Presence, Reason, Unpacked};
 
 #[cfg(test)]
