@@ -455,6 +455,9 @@ impl<'db> Solver<'db> {
         // The alternatives strict trials rejected, each with what its trial
         // judged
         let mut rejected = Vec::new();
+        // Those rejected only by what's expected of an argument held back in
+        // them (see [`Solver::seed`])
+        let mut seeded = Vec::new();
         // Only the arguments choose an overload, under the least choice of its
         // own binders, as a call of it alone is solved
         let owned = selections.is_some();
@@ -551,7 +554,12 @@ impl<'db> Solver<'db> {
                             possible.push(index)
                         }
                         Status::Contradicted if lenient => {}
-                        Status::Contradicted => rejected.push((index, relation)),
+                        Status::Contradicted => {
+                            if fork.seeded_only(&outcome) {
+                                seeded.push(index);
+                            }
+                            rejected.push((index, relation));
+                        }
                         // Overloads give different results, so another that also takes the
                         // call leaves it ambiguous
                         Status::Proven if free && !owned => {
@@ -564,6 +572,13 @@ impl<'db> Solver<'db> {
             if lenient && possible.len() > 1 {
                 possible.clear();
             }
+        }
+        // What's expected of an argument held back chooses among alternatives
+        // that take it otherwise. Where it rules out every one, those it alone
+        // rules out stay possible: it's the argument that doesn't fit what's
+        // expected of it, which its own check reports.
+        if possible.is_empty() && !seeded.is_empty() {
+            possible = seeded;
         }
         Ok(match possible[..] {
             [index] => (Verdict::Chosen(index), vec![], vec![]),
@@ -680,6 +695,22 @@ impl<'db> Solver<'db> {
         }
         let expected = self.expected();
         !expected.is_empty() && leaves.all(|leaf| expected.contains(leaf))
+    }
+
+    /// Whether each of an outcome's contradictions derives from what's
+    /// expected of an argument held back (see [`Solver::seed`])
+    fn seeded_only(&self, outcome: &Outcome) -> bool {
+        let mut leaves = outcome
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| matches!(diagnostic.issue, Issue::Contradiction(_)))
+            .filter_map(|diagnostic| diagnostic.path.last())
+            .peekable();
+        if leaves.peek().is_none() {
+            return false;
+        }
+        let seeded = self.seeded();
+        !seeded.is_empty() && leaves.all(|leaf| seeded.contains(leaf))
     }
 
     /// Whether a call's arguments may fit its callee's parameters by their

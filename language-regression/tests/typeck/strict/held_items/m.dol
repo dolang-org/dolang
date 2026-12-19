@@ -1,0 +1,76 @@
+# An item that takes an expectation, held inside an argument that's held back,
+# is checked against what the argument's expectation gives it, and a misfit is
+# reported at the item, as it is where nothing is held back
+@check strict
+
+@def held _x @ Array[Int]
+def held _x
+  nil
+
+def plain _x @ Array[Int]
+  nil
+
+def bound[S @ {*Int}] _x @ Tuple[Int, ...S] ..._args @ S
+  nil
+
+pub def held_items()
+  held [[1]]
+  # error: expected `std.Int`, found `std.Array[std.Int]`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   held [[1]]
+  #    |         ^^^
+  held [(1..2)]
+  # error: expected `std.Int`, found `std.Range[std.Int]`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   held [(1..2)]
+  #    |          ^^^^
+  held [do |x| x]
+  # error: expected `std.Int`, found `(Unknown, <Unknown, >Unknown) -> Value`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   held [do |x| x]
+  #    |         ^^^^^^^^
+  nil
+
+pub def plain_items()
+  plain [[1]]
+  # error: expected `std.Int`, found `std.Array[std.Int]`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   plain [[1]]
+  #    |          ^^^
+  plain [(1..2)]
+  # error: expected `std.Int`, found `std.Range[std.Int]`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   plain [(1..2)]
+  #    |           ^^^^
+  plain [do |x| x]
+  # error: expected `std.Int`, found `(Unknown, <Unknown, >Unknown) -> Value`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   plain [do |x| x]
+  #    |          ^^^^^^^^
+  nil
+
+pub def bound_items()
+  bound ([],)
+  # error: expected `(std.Int,)`, found `(Unknown,)`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   bound ([],)
+  #    |         ^^^^^
+  bound ((do |x| x),)
+  # error: expected `(std.Int,)`, found `((Unknown, <Unknown, >Unknown) -> Value,)`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   bound ((do |x| x),)
+  #    |         ^^^^^^^^^^^^^
+  nil
+
+pub def fitting()
+  held [[1][0], (1 + 1)]
+  bound (1,)
+  nil

@@ -1764,6 +1764,7 @@ impl<'a> Flow<'a, '_> {
                         .reify_apart(checked, &found)
                         .or_else(|_| solver.reify(checked))
                         .or_else(|_| solver.reify_found(checked))
+                        .or_else(|_| solver.reify_open(checked, &found))
                         .ok();
                     let problems: Vec<Problem> = match *kind {
                         // An argument is reported once, with a note for each of
@@ -5901,7 +5902,7 @@ fn collection_constraint<'p>(
                             ItemAt::Positional => element,
                             ItemAt::Keyword(_) | ItemAt::Pair(_) => rule.closed(unknown),
                         };
-                        rule.constrain(term, element, Provenance::default());
+                        rule.constrain(term, element, checked(span));
                     }
                     Value::Spread(ty, span) => {
                         let schema = rule.term(|holes| {
@@ -5920,13 +5921,13 @@ fn collection_constraint<'p>(
                         let term = rule.positional(values, &placed.value, placed.group.is_some());
                         rule.constrain(term, element, Provenance::default());
                     }
-                    Value::Held(at, index, _) => {
+                    Value::Held(at, index, span) => {
                         let term = rule.hold(&values.held[index], placed.group.is_some());
                         let element = match at {
                             ItemAt::Positional => element,
                             ItemAt::Keyword(_) | ItemAt::Pair(_) => rule.closed(unknown),
                         };
-                        rule.constrain(term, element, Provenance::default());
+                        rule.constrain(term, element, checked(span));
                     }
                 }
             }
