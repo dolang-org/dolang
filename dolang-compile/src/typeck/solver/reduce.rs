@@ -130,7 +130,7 @@ impl Solver<'_> {
             a,
             b,
         };
-        let rules: [Rule<'_>; 12] = [
+        let rules: [Rule<'_>; 13] = [
             Self::identical,
             Self::judgeable,
             Self::abstract_schema,
@@ -138,6 +138,7 @@ impl Solver<'_> {
             Self::listed,
             Self::pack,
             Self::bounded,
+            Self::literal_run,
             Self::projections,
             Self::abstract_right,
             Self::lowered,
@@ -369,6 +370,174 @@ impl Solver<'_> {
         Ok(Continue(()))
     }
 
+    /// The members of a union that's a run: two or more literals of one class
+    /// that has infinitely many, as written. Anything that isn't a literal
+    /// takes every literal of a class or none, so a run is related as one.
+    fn run(&self, view: TypeView) -> Option<Vec<TypeId>> {
+        let Type::Union(members) = self.db.ty(view.ty) else {
+            return None;
+        };
+        if members.len() < 2 {
+            return None;
+        }
+        let mut class = None;
+        members
+            .iter()
+            .map(|member| {
+                let UnionMember::Type(ty) = *member else {
+                    return None;
+                };
+                let Type::Literal(literal) = self.db.ty(ty) else {
+                    return None;
+                };
+                let intrinsic = literal.intrinsic();
+                let infinite =
+                    matches!(intrinsic, Intrinsic::Int | Intrinsic::Str | Intrinsic::Sym);
+                (infinite && *class.get_or_insert(intrinsic) == intrinsic).then_some(ty)
+            })
+            .collect()
+    }
+
+    /// Collect the literals a type is, through aliases, solved variables and
+    /// nested unions. Whether it's only literals.
+    fn gather_literals(&self, term: Term, found: &mut FxHashSet<TypeId>) -> Result<bool, Issue> {
+        let Head::Structural(view) = self.head(term)? else {
+            return Ok(false);
+        };
+        match self.db.ty(view.ty) {
+            Type::Literal(_) => {
+                found.insert(view.ty);
+                Ok(true)
+            }
+            Type::Union(members) => {
+                let mut only = true;
+                for member in members.iter() {
+                    only &= match *member {
+                        UnionMember::Type(ty) => self.gather_literals(view.child(ty), found)?,
+                        _ => false,
+                    };
+                }
+                Ok(only)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// A run on the left (see [`Self::run`]) is related whole, so that the
+    /// work is in proportion to its literals and not to their pairs with what
+    /// it's related to.
+    ///
+    /// It's below a class or protocol if one of its literals is. Of a union,
+    /// the literals the union lists are below it, and the rest are below one
+    /// member that's a class, a protocol or an unsolved variable. One of them
+    /// shows which closed member that is; otherwise trials choose, giving a
+    /// variable one bound rather than one for each literal.
+    /// Only variables could take some of the rest each, by their bounds, which
+    /// isn't found: where trials reject every member and two or more are
+    /// variables, the judgment is residual. Any other member leaves the
+    /// literals to be related one by one (see [`Self::projections`]).
+    fn literal_run(&self, j: &Judgment) -> Result<ControlFlow<()>, Issue> {
+        let Head::Structural(view) = &j.a else {
+            return Ok(Continue(()));
+        };
+        let Some(run) = self.run(*view) else {
+            return Ok(Continue(()));
+        };
+        let expected = match &j.b {
+            Head::Nominal(_) => {
+                self.derive(
+                    j.obligation,
+                    view.child(run[0]),
+                    j.expected,
+                    Step::UnionMember(0),
+                );
+                return Ok(Break(()));
+            }
+            Head::Structural(expected) => *expected,
+            _ => return Ok(Continue(())),
+        };
+        let Type::Union(members) = self.db.ty(expected.ty) else {
+            return Ok(Continue(()));
+        };
+        // A judgment with alternatives keeps them, whatever its variables have
+        // been solved to since
+        if self.has_alternatives(j.obligation) {
+            let none = Issue::Contradiction(Contradiction::Outside);
+            self.choose(j.obligation, j.actual, Vec::new(), Step::UnionMember, none)?;
+            return Ok(Break(()));
+        }
+        let mut listed = FxHashSet::default();
+        let mut others = Vec::new();
+        let mut variables = 0;
+        for member in members.iter() {
+            let UnionMember::Type(ty) = *member else {
+                return Ok(Continue(()));
+            };
+            let term = expected.child(ty);
+            if self.gather_literals(term, &mut listed)? {
+                continue;
+            }
+            match self.head(term)? {
+                Head::Infer(_) => variables += 1,
+                Head::Nominal(_) => {}
+                _ => return Ok(Continue(())),
+            }
+            others.push(term);
+        }
+        let rest: Vec<TypeId> = run
+            .iter()
+            .copied()
+            .filter(|ty| !listed.contains(ty))
+            .collect();
+        let Some(&first) = rest.first() else {
+            return Ok(Break(()));
+        };
+        // Closed members take every literal left or none, which one of them
+        // shows. Where none does, that one says so of the whole union.
+        let closed: Option<Vec<TypeId>> =
+            others.iter().map(|&term| self.reify(term).ok()).collect();
+        if let Some(closed) = closed {
+            let literal = self.reify(view.child(first))?;
+            let mut rejected = true;
+            for member in closed {
+                match self.probe(literal, member)? {
+                    Status::Proven => return Ok(Break(())),
+                    Status::Contradicted => {}
+                    Status::Unresolved => rejected = false,
+                }
+            }
+            if rejected {
+                let index = run
+                    .iter()
+                    .position(|&ty| ty == first)
+                    .expect("one of the run");
+                let step = Step::UnionMember(index);
+                self.derive(j.obligation, view.child(first), j.expected, step);
+                return Ok(Break(()));
+            }
+        }
+        let actual = match rest[..] {
+            [literal] => view.child(literal),
+            _ if rest.len() == run.len() => j.actual,
+            _ => {
+                let rest = rest.into_iter().map(UnionMember::Type).collect();
+                view.child(self.db.intern(Type::Union(rest)))
+            }
+        };
+        if let [other] = others[..] {
+            self.derive(j.obligation, actual, other, Step::UnionMember(0));
+            return Ok(Break(()));
+        }
+        let none = match variables {
+            0 | 1 => Issue::Contradiction(Contradiction::Outside),
+            _ => {
+                Residual::Unsupported("literals that different members of a union may take").into()
+            }
+        };
+        self.choose(j.obligation, actual, others, Step::UnionMember, none)?;
+        Ok(Break(()))
+    }
+
     /// A positional pack's items are each below a union that expands it
     fn pack(&self, j: &Judgment) -> Result<ControlFlow<()>, Issue> {
         let binding = match &j.a {
@@ -493,7 +662,34 @@ impl Solver<'_> {
                 dropped.fill(false);
             }
         }
+        // Literals of one class beside other members are related as a run
+        // (see [`Self::literal_run`]), which a union of only them already is
+        let mut runs: [Vec<usize>; 3] = Default::default();
+        for (index, &member) in members.iter().enumerate() {
+            if let UnionMember::Type(ty) = member
+                && !dropped[index]
+                && let Type::Literal(literal) = self.db.ty(ty)
+            {
+                match literal.intrinsic() {
+                    Intrinsic::Int => runs[0].push(index),
+                    Intrinsic::Str => runs[1].push(index),
+                    Intrinsic::Sym => runs[2].push(index),
+                    _ => {}
+                }
+            }
+        }
         let mut derived = Vec::new();
+        for run in runs {
+            if run.len() < 2 || run.len() == members.len() {
+                continue;
+            }
+            let step = Step::UnionMember(run[0]);
+            let literals = run.iter().map(|&index| members[index]).collect();
+            for index in run {
+                dropped[index] = true;
+            }
+            derived.push((view.child(self.db.intern(Type::Union(literals))), step));
+        }
         for (index, &member) in members.iter().enumerate() {
             let (term, step) = match member {
                 _ if dropped[index] => continue,
