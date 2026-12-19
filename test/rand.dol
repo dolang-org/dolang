@@ -1,3 +1,5 @@
+@check strict
+
 import
   rand:
     - @Algorithm
@@ -25,7 +27,7 @@ class Letters
   pub def (index) _self i@Int -> Str
     ["a", "b", "c"][i]
 
-def throws_value msg block
+def throws_value msg@Str block@(() -> Value)
   assert_throws $ValueError str: "value error: $msg" $block
 
 #[test]
@@ -72,7 +74,7 @@ def int_invalid_args()
 
   assert_throws $TypeError str: "type error: expected `Range`" do rand.int (3 !@ std.Unknown)
 
-  assert_throws $TypeError str: "type error: expected `Int`" do rand.int (0.5..2)
+  assert_throws $TypeError str: "type error: expected `Int`" do rand.int ((0.5..2.0) !@ std.Unknown)
 
 #[test]
 def float_range()
@@ -155,14 +157,15 @@ def pick_func()
 
 #[test]
 def pick_invalid_args()
-  throws_value "expected a non-empty sequence" do rand.pick []
+  throws_value "expected a non-empty sequence" do rand.pick ([] @ Array[Int])
   throws_value "expected a non-empty sequence" do rand.pick (() !@ std.Unknown)
   assert_throws $FieldError do rand.pick (123 !@ std.Unknown)
 
 #[test]
 def sample_func()
-  assert_eq (rand.sample [1, 2, 3] 0) []
-  assert_eq (rand.sample [] 0) []
+  let none @ Array[Int] = []
+  assert_eq (rand.sample [1, 2, 3] 0) $none
+  assert_eq (rand.sample none 0) $none
 
   for _ = Range 50
     let picked = rand.sample [1, 2, 3, 4, 5] 3
@@ -184,9 +187,9 @@ def sample_invalid_args()
 
 #[test]
 def shuffle_handles_empty_and_singleton_arrays()
-  let empty = []
+  let empty @ Array[Int] = []
   assert_eq (rand.shuffle empty) nil
-  assert_eq $empty []
+  assert_eq $empty.len 0
 
   let one = [42]
   assert_eq (rand.shuffle one) nil
@@ -219,7 +222,7 @@ def shuffle_rejects_non_arrays()
   assert_throws $TypeError str: "type error: expected `Array`" do rand.shuffle (123 !@ std.Unknown)
   assert_throws $TypeError do rand.shuffle ((1, 2) !@ std.Unknown)
 
-def draws rng
+def draws rng@Rng -> Array[Value]
   $
     - (rng.int (0..1000000))
     - (rng.float())
@@ -277,8 +280,8 @@ def rng_methods_validate()
   let rng = Rng seed: 1
   throws_value "expected a non-empty range" do rng.int (1..1)
   throws_value "expected p to be between 0 and 1" do rng.bool 2
-  throws_value "expected a non-empty sequence" do rng.pick []
-  throws_value "expected k to be at most the sequence length" do rng.sample [] 1
+  throws_value "expected a non-empty sequence" do rng.pick ([] @ Array[Int])
+  throws_value "expected k to be at most the sequence length" do rng.sample ([] @ Array[Int]) 1
   throws_value "expected len to be non-negative" do rng.bin -1
 
 #[test]

@@ -1,3 +1,5 @@
+@check strict
+
 import shlex
   test:
     - assert_eq
@@ -99,7 +101,7 @@ def expand_is_lazy()
   assert_eq [...low] ["-9223372036854775808", "-9223372036854775807"]
   let words = shlex.expand "{1..2}"
   assert_eq [...words] ["1", "2"]
-  assert_eq [...words] []
+  assert_eq [...words] ([] @ Array[Str])
 
 #[test]
 def expand_rejects_non_strings()

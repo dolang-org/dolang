@@ -1,3 +1,5 @@
+@check strict
+
 import
   json:
     - DecodeError
@@ -52,7 +54,7 @@ def decode_error_kind_and_position()
 
 #[test]
 def encode_error_paths()
-  let inner = {}
+  let inner @ Dict[Str, EncodeValue] = {}
   inner["name"] = inner
   let prefix = "it"
   let key = "$(prefix)ems"
@@ -91,25 +93,23 @@ def round_trip_primitives()
 
 #[test]
 def parse_arrays()
-  assert_eq (decode "[]") []
+  assert_eq (decode "[]") ([] @ Array[Value])
   assert_eq (decode "[true, false, null]") [true, false, nil]
   assert_eq (decode "[1, [2, 3], 4]") [1, [2, 3], 4]
 
 #[test]
 def parse_objects()
-  assert_eq (decode "{}") {}
+  assert_eq (decode "{}") ({} @ Dict[Str, Value])
 
   let nested = decode "{\"x\": {\"y\": {\"z\": 42}}}"
-  assert_eq $nested["x"]["y"]["z"] 42
+  assert_eq $nested {"x": {"y": {"z": 42}}}
 
 #[test]
 def round_trip_objects()
   let orig = {"foo": 42, "bar": "hello", "baz": true}
   let serialized = encode $orig
   let deserialized = decode $serialized
-  assert_eq $deserialized["foo"] 42
-  assert_eq $deserialized["bar"] "hello"
-  assert_eq $deserialized["baz"] true
+  assert_eq $deserialized $orig
 
 #[test]
 def round_trip_mixed()
@@ -123,15 +123,20 @@ def round_trip_mixed()
 
   let json_str = encode $complex
   let parsed = decode $json_str
-  assert_eq $parsed["total"] 2
-  let users = parsed["users"]
-  assert_eq (type users) $Array
+  let expected = $
+    "users":
+      - "name": alice
+        "age": 30
+      - "name": bob
+        "age": 25
+    "total": 2
+  assert_eq $parsed $expected
 
 #[test]
 def structs_as_objects()
   assert_eq (encode $ struct name: "alice" port: 22) "{\"name\":\"alice\",\"port\":22}"
   let parsed = decode $ encode $ struct inner: (struct a: 1)
-  assert_eq $parsed["inner"]["a"] 1
+  assert_eq $parsed {"inner": {"a": 1}}
 
   let cyclic @ Struct[**EncodeValue] = struct()
   cyclic.self = cyclic
@@ -145,7 +150,7 @@ def symbols_as_strings()
   let map_with_sym = {"key": :test:}
   let json_str = encode $map_with_sym
   let parsed = decode $json_str
-  assert_eq $parsed["key"] "test"
+  assert_eq $parsed {"key": "test"}
 
 #[test]
 def numbers()
@@ -216,13 +221,13 @@ def unsupported_values()
     encode ((record 1 a: 2) !@ std.Unknown)
   assert ((str err).contains "Record")
 
-  let array = []
+  let array @ Array[EncodeValue] = []
   array.push $array
   let err = assert_catch $EncodeError do
     encode $array
   assert_eq $err.kind :CYCLE:
   assert_eq $err.path (0,)
-  let dict = {}
+  let dict @ Dict[Str, EncodeValue] = {}
   dict["self"] = dict
   let err = assert_catch $EncodeError do
     encode $dict

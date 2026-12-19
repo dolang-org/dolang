@@ -1,3 +1,5 @@
+@check strict
+
 import
   uuid
   std:
@@ -74,7 +76,7 @@ def eq_ord_hash()
   assert_ne $id1 $id3
   assert_eq (hash id1) (hash id2)
 
-  let d = {}
+  let d @ Dict[uuid.Uuid, Str] = {}
   d[id1] = "value"
   assert_eq $d[id2] "value"
 
@@ -133,7 +135,7 @@ def guid_eq_ord_hash()
   assert_ne $id1 $id3
   assert_eq (hash id1) (hash id2)
 
-  let d = {}
+  let d @ Dict[uuid.Guid, Str] = {}
   d[id1] = "value"
   assert_eq $d[id2] "value"
 

@@ -1,8 +1,11 @@
+@check strict
+
 import
   base64:
     - encode
     - decode
     - DecodeError
+    - @DecodeErrorKind
   test:
     - assert
     - assert_catch
@@ -37,12 +40,12 @@ def decode_type_error()
   assert_throws $TypeError str: "type error: expected Str or Bin" do
     decode (123 !@ std.Unknown)
 
-def assert_decode_error err kind offset
+def assert_decode_error err@DecodeError kind@DecodeErrorKind offset@(Int | nil)
   assert_eq (err.kind, err.offset) (kind, offset)
 
 #[test]
 def decode_invalid()
-  let err = assert_catch $DataError do
+  let DecodeError(err) = assert_catch $DataError do
     decode "%%%not base64%%%"
   assert ((type err) == DecodeError)
   assert_decode_error $err :BYTE: 0
@@ -105,7 +108,7 @@ def decode_strict_pad()
 
 #[test]
 def decode_error_kinds()
-  let cases = $
+  let cases @ Array[Tuple[Str | Bin, DecodeErrorKind, Int | nil]] = $
     - ("a", :LENGTH:, nil)
     - ("aGVsbG9=", :LAST_SYMBOL:, 6)
     - ("aG=Vs", :BYTE:, 2)

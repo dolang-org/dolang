@@ -1,3 +1,5 @@
+@check strict
+
 import strand
   test:
     - assert
@@ -228,15 +230,15 @@ def canceled_resource_acquisition_retains_outer_resource()
   held_recv.next()
 
   let inside = false
-  let contender = nil
-  outer.with do
+  let contender = outer.with do
     try
       timeout 0 do blocked.with do nil
     catch TimedOutError: _
       nil
     inside = true
-    contender = strand.spawn do outer.with do assert $!inside
+    let contender = strand.spawn do outer.with do assert $!inside
     inside = false
+    contender
 
   release_send.put ok
   holder.join()
@@ -280,10 +282,12 @@ def zoned_decomposition_follows_dst()
   assert_eq (summer.rfc()) "2024-07-01T08:00:00-04:00"
   assert_eq $ny.offset_at(summer.datetime).secs -14400.0
 
+@let Disambiguate = (:COMPATIBLE: | :EARLIER: | :LATER: | :REJECT:)
+
 #[test]
 def wall_time_disambiguation()
   let ny = TimeZone.get America/New_York
-  let at = do |month day disambiguate|
+  let at = do |month@Int day@Int disambiguate@Disambiguate|
     let dt = ny.datetime 2024 $month $day hour: 1 minute: 30 :disambiguate
     dt.rfc()
 
@@ -294,7 +298,7 @@ def wall_time_disambiguation()
   assert_throws $ValueError do at 11 3 :REJECT:
 
   # 02:30 is skipped on 2024-03-10.
-  let gap = do |disambiguate|
+  let gap = do |disambiguate @ Disambiguate|
     let dt = ny.datetime 2024 3 10 hour: 2 minute: 30 :disambiguate
     dt.rfc()
   assert_eq (gap :COMPATIBLE:) "2024-03-10T07:30:00Z"

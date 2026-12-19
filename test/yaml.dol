@@ -1,3 +1,5 @@
+@check strict
+
 import
   yaml:
     - DecodeError
@@ -29,20 +31,19 @@ def parse_scalars()
 
 #[test]
 def parse_sequences()
-  assert_eq (decode "[]") []
+  assert_eq (decode "[]") ([] @ Array[Value])
   assert_eq (decode "- 1\n- 2\n- 3\n") [1, 2, 3]
   assert_eq (decode "[1, [2, 3], 4]") [1, [2, 3], 4]
 
 #[test]
 def parse_mappings()
-  let mixed = decode "items:\n  - name: alice\n  - name: bob\ncount: 2\n"
+  let Dict(mixed) = decode "items:\n  - name: alice\n  - name: bob\ncount: 2\n"
   assert_eq $mixed["count"] 2
-  assert_eq $mixed["items"][0]["name"] "alice"
-  assert_eq $mixed["items"][1]["name"] "bob"
+  assert_eq $mixed["items"] [{"name": "alice"}, {"name": "bob"}]
 
 #[test]
 def parse_arbitrary_keys()
-  let seq_key = decode "? [1, 2]\n: sequence key\n"
+  let Dict(seq_key) = decode "? [1, 2]\n: sequence key\n"
   let seq_pair = seq_key.iter().next()
   assert_eq $seq_pair[0] [1, 2]
   assert_eq $seq_pair[1] "sequence key"
@@ -109,12 +110,12 @@ def round_trip_special_strings()
 
 #[test]
 def round_trip_structures()
-  assert_eq (decode $ encode []) []
+  assert_eq (decode $ encode []) ([] @ Array[Value])
 
   let nested = {"items": [1, 2], "meta": {"key": "val"}}
-  let rt = decode $ encode $nested
+  let Dict(rt) = decode $ encode $nested
   assert_eq $rt["items"] [1, 2]
-  assert_eq $rt["meta"]["key"] "val"
+  assert_eq $rt["meta"] {"key": "val"}
 
 #[test]
 def encode_layout()
@@ -127,8 +128,8 @@ def encode_layout()
 #[test]
 def structs_as_mappings()
   assert_eq (encode $ struct name: "alice" port: 22) "name: alice\nport: 22"
-  let rt = decode $ encode $ struct inner: (struct a: 1)
-  assert_eq $rt["inner"]["a"] 1
+  let Dict(rt) = decode $ encode $ struct inner: (struct a: 1)
+  assert_eq $rt["inner"] {"a": 1}
 
   let cyclic @ Struct[**EncodeValue] = struct()
   cyclic.self = cyclic
@@ -157,7 +158,7 @@ def serialize_error_cases()
 #[test]
 def encode_error_paths()
   let big = 9223372036854775808
-  let items = []
+  let items @ Array[EncodeValue] = []
   items.push 0 {name: items}
   let cycle = assert_catch $EncodeError do
     encode {"items": items}

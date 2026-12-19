@@ -1,6 +1,9 @@
+@check strict
+
 import xml
   test:
     - assert
+    - assert_cast
     - assert_eq
     - assert_throws
     - test
@@ -38,7 +41,8 @@ def document_roundtrip()
   assert_eq $doc.root.tag root
   assert_eq $doc.root.children.len 5
   assert_eq $doc.root.children[0] "a&b"
-  assert_eq $doc.root.children[1].text "&amp;"
+  let comment = assert_cast $xml.Comment $doc.root.children[1]
+  assert_eq $comment.text "&amp;"
   assert_eq $doc.root.children[2] cd
   let traversal = [...doc.root.traverse()]
   assert_eq $traversal.len 6
@@ -79,13 +83,16 @@ def document_mutations()
   children[-1] = (xml.Comment "replaced")
   children.insert 1 "\t" (xml.Comment "inserted")
   children.push "\n" (xml.Comment "appended")
-  assert_eq $children.pop(-1).text appended
+  let popped = assert_cast $xml.Comment $children.pop(-1)
+  assert_eq $popped.text appended
   children.delete -1
   children.delete 1
-  assert_eq $children.pop(1).text inserted
+  let popped = assert_cast $xml.Comment $children.pop(1)
+  assert_eq $popped.text inserted
   assert_eq [...children] [first, root, children[2]]
   assert_eq $doc.root $root
-  assert_eq $children.pop().text replaced
+  let popped = assert_cast $xml.Comment $children.pop()
+  assert_eq $popped.text replaced
   children.delete 0
   assert_eq [...children] [root]
   assert_throws $StateError do children.pop()

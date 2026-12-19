@@ -1,3 +1,5 @@
+@check strict
+
 import compile fs io load strand
   testlib.vfs:
     - vfs
@@ -17,11 +19,12 @@ import compile fs io load strand
 import load:
   import: global_import
 
+
 # A module stand-in for import handlers to return.
 class Answer
-  pub field answer
+  pub field answer @ Int
 
-  def (init) self answer
+  def (init) self answer @ Int
     self.answer = answer
 
 #[test]
@@ -41,7 +44,7 @@ def synthetic_module()
 
 #[test]
 def fallback_after_import_error()
-  let seen = []
+  let seen @ Array[Str] = []
 
   let first = load.import_handler do |name|
     if (name == "synthetic_fallback")
@@ -99,11 +102,11 @@ def unregister()
     import synthetic_unregister: _
 
 #[test]
-def execute()
+def execute <strand.ScriptInput >strand.ScriptOutput
   assert_eq 2 $ load.run $ (compile.compile "test.dol" "(1 + 1)").emit()
 
 #[test]
-def load_rejects_invalid_bytecode()
+def load_rejects_invalid_bytecode <strand.ScriptInput >strand.ScriptOutput
   let err = assert_catch $load.BytecodeError do load.load b"not bytecode"
   assert_type $DataError $err
   assert_throws $load.BytecodeError do load.run b"not bytecode"
@@ -113,17 +116,17 @@ def emit_sum() -> Bin
 
 # A readable stream over `data` that returns at most 7 bytes per read.
 class Chunks: io.Io
-  pub field data pos
+  pub field data @ Bin
+  pub field pos @ Int = 0
 
-  def (init) self data
+  def (init) self data @ Bin
     self.data = data
-    self.pos = 0
 
   #[getter]
-  pub def readable _self
+  pub def readable _self -> Bool
     true
 
-  pub def read_some self size
+  pub def read_some self size @ Int -> Bin
     let end = (self.pos + size.min(7)).min(self.data.len)
     let chunk = (self.data[self.pos..end])
     self.pos = end
@@ -132,23 +135,23 @@ class Chunks: io.Io
 # A readable stream whose reads fail.
 class Broken: io.Io
   #[getter]
-  pub def readable _self
+  pub def readable _self -> Bool
     true
 
-  pub def read_some _self _size
+  pub def read_some _self _size @ Int -> Bin
     throw ValueError "broken stream"
 
 # A stream that only writes.
 class Drain: io.Io
   #[getter]
-  pub def writable _self
+  pub def writable _self -> Bool
     true
 
-  pub def write_some _self _data
+  pub def write_some _self _data @ (Str | Bin) -> Int
     0
 
 #[test, vfs]
-def load_from_file()
+def load_from_file <strand.ScriptInput >strand.ScriptOutput
   fs.Path("sum.dolc").write $ emit_sum()
   fs.open sum.dolc buffer: false do |file|
     let program = load.load $file
@@ -157,7 +160,7 @@ def load_from_file()
     assert_eq 2 $ load.run $file
 
 #[test]
-def load_from_pipe()
+def load_from_pipe <strand.ScriptInput >strand.ScriptOutput
   let bytecode = emit_sum()
   let program = strand.pipeline
     do put $bytecode
@@ -165,20 +168,20 @@ def load_from_pipe()
   assert_eq $program.run() 2
 
 #[test]
-def load_from_io_subclass()
+def load_from_io_subclass <strand.ScriptInput >strand.ScriptOutput
   let program = load.load $ Chunks(emit_sum())
   assert_eq $program.run() 2
   assert_eq 2 $ load.run $ Chunks(emit_sum())
 
 #[test]
-def load_rejects_truncated_io()
+def load_rejects_truncated_io <strand.ScriptInput >strand.ScriptOutput
   let bytecode = emit_sum()
   let half = (bytecode[..(bytecode.len // 2)])
   assert_throws $load.BytecodeError do load.load $ Chunks(half)
   assert_throws $load.BytecodeError do load.run $ Chunks(half)
 
 #[test]
-def load_raises_read_errors()
+def load_raises_read_errors <strand.ScriptInput >strand.ScriptOutput
   assert_throws $ValueError str: "value error: broken stream" do load.load $ Broken()
   assert_throws $ValueError do load.run $ Broken()
 
@@ -188,20 +191,20 @@ def load_rejects_unreadable()
   assert_throws $TypeError do load.load (42 !@ std.Unknown)
 
 #[test]
-def loaded_bytecode_runs_once()
+def loaded_bytecode_runs_once <strand.ScriptInput >strand.ScriptOutput
   let program = load.load $ (compile.compile "test.dol" "(1 + 1)").emit()
   assert_type $load.Bytecode $program
   assert_eq $program.run() 2
   assert_throws $StateError str: "state error: bytecode already run" do program.run()
 
 #[test]
-def run_consumes_loaded_bytecode()
+def run_consumes_loaded_bytecode <strand.ScriptInput >strand.ScriptOutput
   let program = load.load $ (compile.compile "test.dol" "(1 + 1)").emit()
   assert_eq 2 $ load.run $program
   assert_throws $StateError do load.run $program
 
 #[test]
-def loaded_bytecode_program_importer()
+def loaded_bytecode_program_importer <strand.ScriptInput >strand.ScriptOutput
   let importer = do |_name| Answer 5
   let source = |
     import virtual
@@ -210,7 +213,7 @@ def loaded_bytecode_program_importer()
   assert_eq $program.run(importer: importer) 5
 
 #[test]
-def nested_bytecode_error_propagates_from_run()
+def nested_bytecode_error_propagates_from_run <strand.ScriptInput >strand.ScriptOutput
   let source = |
     import load
     load.run b"not bytecode"
@@ -218,9 +221,9 @@ def nested_bytecode_error_propagates_from_run()
   assert_throws $load.BytecodeError do program.run()
 
 #[test]
-def program_importer()
-  let seen = []
-  let importer = do |name|
+def program_importer <strand.ScriptInput >strand.ScriptOutput
+  let seen @ Array[Str] = []
+  let importer = do |name @ Str|
     seen.push $name
     Answer $seen.len
   let source = |
@@ -234,9 +237,9 @@ def program_importer()
   assert_eq $seen ["std", "std"]
 
 #[test]
-def retained_function_uses_program_importer()
-  let seen = []
-  let importer = do |name|
+def retained_function_uses_program_importer <strand.ScriptInput >strand.ScriptOutput
+  let seen @ Array[Str] = []
+  let importer = do |name @ Str|
     seen.push $name
     Answer 42
   let source = |
@@ -251,8 +254,8 @@ def retained_function_uses_program_importer()
   assert_eq $seen ["retained_dependency"]
 
 #[test]
-def program_importer_explicit_fallback()
-  let importer = do |name| global_import $name
+def program_importer_explicit_fallback <strand.ScriptInput >strand.ScriptOutput
+  let importer = do |name @ Str| global_import $name
   let source = |
     import std
     (type(std) == std.Module)
@@ -261,7 +264,7 @@ def program_importer_explicit_fallback()
   assert_eq true $ load.run $bytecode importer: $importer
 
 # Compile without type checking so the VM must enforce channel isolation.
-def channel_module name fail = false
+def channel_module name@Str fail@Bool = false -> Bin
   let source = r|
     import strand std
     pub let seen = [...strand.input()]
@@ -270,12 +273,12 @@ def channel_module name fail = false
     source = "$(source)throw std.TypeError(\"module failed\")\n"
   (compile.compile "channels.dol" source module: name).emit()
 
-def check_import_channels program_specific fail
+def check_import_channels program_specific@Bool fail@Bool
   let name = "isolated_$(program_specific)_$(fail)"
   let module_code = channel_module $name $fail
-  let importer = do |requested|
+  let importer = do |requested @ Str|
     if (requested == name)
-      load.run $module_code
+      (load.run !@ std.Unknown) $module_code
     else if program_specific
       global_import $requested
     else
@@ -283,7 +286,7 @@ def check_import_channels program_specific fail
   let handle = if !program_specific
     load.import_handler $importer
   let script = (compile.compile "caller.dol" "import $name: m\nm.seen\n").emit()
-  let output = []
+  let output @ Array[Value] = []
   try
     strand.pipeline input: [11, 12] output: $output
       do
@@ -291,22 +294,23 @@ def check_import_channels program_specific fail
         let sink = strand.output()
         let run = do
           if program_specific
-            load.run $script importer: $importer
+            (load.run !@ std.Unknown) $script importer: $importer
           else
-            load.run $script
+            (load.run !@ std.Unknown) $script
         if fail
           assert_throws $TypeError $run
         else
-          assert_eq $run() []
+          let none @ Array[Value] = []
+          assert_eq $run() $none
           # Repeat to exercise the global cache or repeated program importer.
-          assert_eq $run() []
+          assert_eq $run() $none
         assert_eq (strand.input()) $input
         assert_eq (strand.output()) $sink
         strand.put $input.next()
         strand.put $input.next()
     assert_eq $output [11, 12]
   finally
-    if !program_specific
+    if handle
       handle.unregister()
 
 #[test]
@@ -327,7 +331,7 @@ def program_import_error_restores_channels()
 
 #[test]
 def fallback_and_nested_import_channels()
-  let seen = []
+  let seen @ Array[Array[Value]] = []
   let first = load.import_handler do |name|
     if (name == "isolated_outer" || name == "isolated_inner")
       # Probes the channels a handler runs with
@@ -342,12 +346,13 @@ def fallback_and_nested_import_channels()
       (load.run !@ std.Unknown) $ channel_module $name
     else
       throw ImportError(name)
-  let output = []
+  let output @ Array[Value] = []
   try
     strand.redirect input: [42] output: $output do
       let std.Module(module) = global_import isolated_outer
-      assert_eq $module.seen []
-      assert_eq $seen [[], []]
+      let none @ Array[Value] = []
+      assert_eq $module.seen $none
+      assert_eq $seen [none, none]
       # Exhausted fallback also restores the caller's channels.
       assert_throws $ImportError do global_import isolated_missing
       strand.put $strand.input().next()
@@ -364,7 +369,7 @@ def script_channels_survive_import()
     import std
     strand.put $strand.input().next()
   let code = (compile.compile "script.dol" source).emit()
-  let output = []
+  let output @ Array[Value] = []
   # A script reads and writes the script channels; feeding it plain values
   # shows that its imports leave the caller's channels in place.
   let run = (load.run !@ std.Unknown)
@@ -374,7 +379,7 @@ def script_channels_survive_import()
 
 #[test]
 def registration_during_import_applies_to_the_next_resolution()
-  let added = []
+  let added @ Array[load.ImportHandler] = []
   let first = load.import_handler do |name|
     if (name == "synthetic_append" && added.len == 0)
       let handle = load.import_handler do |requested|
@@ -394,7 +399,7 @@ def registration_during_import_applies_to_the_next_resolution()
       handle.unregister()
 
 #[test, parametrize fail: [false, true]]
-def unregistering_a_running_callback_discards_its_result :fail
+def unregistering_a_running_callback_discards_its_result :fail @ Bool
   let entered_send entered = strand.channel()
   let release_send release = strand.channel()
   let handle = load.import_handler do |name|
@@ -422,7 +427,7 @@ def unregistering_a_running_callback_discards_its_result :fail
 
 #[test]
 def callback_can_unregister_itself_and_fall_back()
-  let own = []
+  let own @ Array[load.ImportHandler] = []
   let first = load.import_handler do |name|
     if (name == "synthetic_self_removed")
       own[0].unregister()
@@ -446,7 +451,7 @@ def callback_can_unregister_itself_and_fall_back()
 
 #[test]
 def removing_a_pending_handler_preserves_following_handlers()
-  let own = []
+  let own @ Array[load.ImportHandler] = []
   let first = load.import_handler do |name|
     if (name == "synthetic_gravestones")
       own[0].unregister()
@@ -522,7 +527,7 @@ def compaction_waits_for_the_last_executor()
   entered.next()
   entered.next()
   earlier.unregister()
-  let added = []
+  let added @ Array[load.ImportHandler] = []
   try
     left_send.put true
     let Answer(left_answer) = left.join()

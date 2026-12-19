@@ -1,3 +1,5 @@
+@check strict
+
 import
   std:
     - hash
@@ -89,7 +91,7 @@ def with_query_fragment()
   assert_eq $empty.query_raw ""
 
   assert_throws $UnexpectedPosError do
-    (parsed.with_query !@ std.Unknown) [] []
+    (parsed.with_query !@ std.Unknown) [("q", "a")] [("q", "b")]
   assert_throws $UnexpectedKeyError do
     parsed.with_query first: 1 {q: "a b"}
   assert_throws $UnexpectedKeyError do
@@ -150,7 +152,7 @@ def eq_ord_hash()
   assert (eq1 < eq3)
   assert (eq3 > eq1)
 
-  let d = {}
+  let d @ Dict[Url, Str] = {}
   d[eq1] = "value"
   assert_eq $d[eq2] "value"
 
