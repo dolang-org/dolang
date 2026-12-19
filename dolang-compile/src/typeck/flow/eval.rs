@@ -56,7 +56,7 @@ impl Flow<'_, '_> {
                 self.intrinsic(Intrinsic::Str)
             }
             ExprKind::BinConcat { parts, .. } => self.bin_concat(at, state, operands, parts),
-            ExprKind::Fmt(parts) => self.fmt_seq(at, state, operands, parts, expected),
+            ExprKind::Fmt(parts) => self.fmt_seq(at, state, operands, parts, expr.span, expected),
             ExprKind::FmtValue { .. } | ExprKind::FmtParam { .. } => {
                 self.fmt(at, state, operands, expr)
             }
