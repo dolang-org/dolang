@@ -413,6 +413,88 @@ fn schema_contents_can_skip_optional_atoms() {
 
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn actual_items_that_can_only_be_absent_drop_out() {
+    use Multiplicity::{Optional as Opt, Repeated as Rep, Required as Req};
+    let mut db = Database::new();
+    let int = int(&mut db);
+    let sym = nominal(&mut db, "Sym", vec![], vec![]);
+    let tuple = nominal(
+        &mut db,
+        "Tuple",
+        vec![Binder {
+            variance: Variance::Covariant,
+            ..bounded(Kind::Schema, Binding::Rest(Rest::All), None)
+        }],
+        vec![],
+    );
+    let never = db.bottom();
+    let of = |db: &Database, items_: Vec<SchemaItem>| apply(db, tuple, &[items(db, items_)]);
+    let empty = of(&db, vec![]);
+    let maybe_int = of(&db, vec![positional(Opt, int)]);
+    let one_int = of(&db, vec![positional(Req, int)]);
+    let vacuous = [
+        of(&db, vec![positional(Rep, never)]),
+        of(&db, vec![positional(Opt, never)]),
+        of(&db, vec![keyed(Rep, sym, never)]),
+        of(&db, vec![keyed(Rep, never, int)]),
+        of(
+            &db,
+            vec![include(Opt, items(&db, vec![positional(Rep, never)]))],
+        ),
+    ];
+    let beside = of(&db, vec![positional(Rep, never), positional(Req, int)]);
+    let required = of(&db, vec![positional(Req, never)]);
+    db.seal();
+    for actual in vacuous {
+        for expected in [empty, maybe_int] {
+            let outcome = check(&db, actual, expected);
+            assert_eq!(outcome.status, Status::Proven, "{outcome:?}");
+        }
+    }
+    assert_eq!(check(&db, beside, one_int).status, Status::Proven);
+    // A required item of the bottom type is still an item
+    assert_eq!(check(&db, required, empty).status, Status::Contradicted);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn an_item_of_a_variable_is_not_dropped_as_absent() {
+    let mut db = Database::new();
+    let tuple = nominal(
+        &mut db,
+        "Tuple",
+        vec![Binder {
+            variance: Variance::Covariant,
+            ..bounded(Kind::Schema, Binding::Rest(Rest::All), None)
+        }],
+        vec![],
+    );
+    let t = db.intern(Type::Bound {
+        reference: BoundRef::new(0, 0),
+        kind: Kind::Type,
+    });
+    let actual = apply(
+        &db,
+        tuple,
+        &[items(&db, vec![positional(Multiplicity::Repeated, t)])],
+    );
+    let expected = apply(&db, tuple, &[items(&db, vec![])]);
+    db.seal();
+    let gas = Gas::default();
+    let mut s = Solver::new(&db, &gas);
+    let t = s.infer();
+    let env = s.intern_environment(s.empty_environment(), vec![t]);
+    s.constrain(
+        s.view(actual, env),
+        s.view(expected, env),
+        Provenance::default(),
+    );
+    let outcomes = s.solve();
+    assert_ne!(outcomes[0].status, Status::Proven, "{outcomes:?}");
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn positional_items_are_distributed_by_count() {
     use Multiplicity::{Optional as Opt, Repeated as Rep, Required as Req};
     let mut db = Database::new();

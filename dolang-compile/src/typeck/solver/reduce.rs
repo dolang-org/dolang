@@ -1892,6 +1892,7 @@ impl Solver<'_> {
     ) -> Result<ControlFlow<()>, Issue> {
         let mut shape = Shape::default();
         self.flatten(view, items, None, None, &mut shape, 0)?;
+        self.drop_vacuous(&mut shape)?;
         if !shape.keyed.is_empty() {
             return Ok(Continue(()));
         }

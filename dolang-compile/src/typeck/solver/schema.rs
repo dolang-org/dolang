@@ -383,6 +383,7 @@ impl Solver<'_> {
         }
         let mut a = Shape::default();
         self.flatten(av, xs, None, None, &mut a, 0)?;
+        self.drop_vacuous(&mut a)?;
         // Nothing is known of what a family's application holds but that it
         // fits a case, so it only goes whole to a rest that ends the expected
         // side, after required items that take as many
@@ -528,6 +529,7 @@ impl Solver<'_> {
         {
             a = Shape::default();
             self.flatten(av, xs, None, Some(&paired), &mut a, 0)?;
+            self.drop_vacuous(&mut a)?;
             derive_all(peel(&mut a, &mut b)?);
         } else {
             (a, b) = (peeled_a, peeled_b);
@@ -1331,7 +1333,20 @@ impl Solver<'_> {
         expected: Term,
         obligation: ObligationId,
     ) -> Result<(), Issue> {
+        let mut items = Vec::with_capacity(xs.len());
         for (index, item) in xs.iter().enumerate() {
+            let vacuous = match item.element {
+                Element::Positional(ty) => self.vacuous(item.multiplicity, &[av.child(ty)])?,
+                Element::Keyed { key, value } => {
+                    self.vacuous(item.multiplicity, &[av.child(key), av.child(value)])?
+                }
+                Element::Include(_) | Element::Map(_) => false,
+            };
+            if !vacuous {
+                items.push((index, item));
+            }
+        }
+        for &(index, item) in &items {
             let admitted = match item.element {
                 Element::Positional(_) => positional.is_some(),
                 Element::Keyed { .. } => keyed.is_some(),
@@ -1341,7 +1356,7 @@ impl Solver<'_> {
                 return Err(Issue::Contradiction(Contradiction::Excess(index)));
             }
         }
-        for (index, item) in xs.iter().enumerate() {
+        for (index, item) in items {
             match (&item.element, positional, keyed) {
                 (&Element::Positional(ty), Some(p), _) => {
                     self.derive(obligation, av.child(ty), bv.child(p), Step::Item(index));
@@ -1594,6 +1609,44 @@ impl Solver<'_> {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Whether an item with `multiplicity` and these types can only be absent:
+    /// it admits a count of zero, and one of its types is the bottom type
+    /// itself. A variable that may yet be solved to it doesn't count.
+    fn vacuous(&self, multiplicity: Multiplicity, types: &[Term]) -> Result<bool, Issue> {
+        if multiplicity == Multiplicity::Required {
+            return Ok(false);
+        }
+        for &ty in types {
+            if matches!(self.head(ty)?, Head::Structural(view) if view.ty == self.db.bottom()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Drop the items of an actual side that can only be absent
+    /// ([`Self::vacuous`]): no list of actual items provides one. A required
+    /// item of the bottom type stays, as the schema it makes uninhabited.
+    pub(super) fn drop_vacuous(&self, shape: &mut Shape) -> Result<(), Issue> {
+        let mut positional = Vec::with_capacity(shape.positional.len());
+        for &slot in &shape.positional {
+            if let Slot::Atom(atom) = slot
+                && self.vacuous(atom.multiplicity, &[atom.ty])?
+            {
+                continue;
+            }
+            positional.push(slot);
+        }
+        let mut keyed = Vec::with_capacity(shape.keyed.len());
+        for &atom in &shape.keyed {
+            if !self.vacuous(atom.multiplicity, &[atom.key, atom.value])? {
+                keyed.push(atom);
+            }
+        }
+        (shape.positional, shape.keyed) = (positional, keyed);
         Ok(())
     }
 
