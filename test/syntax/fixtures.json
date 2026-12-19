@@ -2311,5 +2311,37 @@
         "vim": ["dolConditional"]
       }
     ]
+  },
+  {
+    "name": "braced import items",
+    "lines": [
+      "import geometry: {Point, @Vector,",
+      "  Shape: S} json: j",
+      "echo true"
+    ],
+    "checks": [
+      {
+        "line": 1,
+        "text": "Vector",
+        "scopes": ["storage.type.dol"],
+        "vim": ["dolTypeName"]
+      },
+      {
+        "line": 1,
+        "text": "{",
+        "vim": ["dolDelimiter"]
+      },
+      {
+        "line": 2,
+        "text": "}",
+        "vim": ["dolDelimiter"]
+      },
+      {
+        "line": 3,
+        "text": "true",
+        "scopes": ["constant.language.dol"],
+        "vim": ["dolConstant"]
+      }
+    ]
   }
 ]

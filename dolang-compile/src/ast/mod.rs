@@ -2484,16 +2484,23 @@ pub(crate) enum ImportElement {
         bind: Ident,
         insert: bool,
         type_only: Option<TypeOnly>,
+        /// The `.` naming the module in a braced item list, whose
+        /// [`ImportElement::Items`] gives the module name its token
+        dot_span: Option<Span>,
     },
     ModuleRenamed {
         module: Span,
         bind: Ident,
         delim_span: Span,
         type_only: Option<TypeOnly>,
+        /// As for [`ImportElement::ModuleAsIs`]
+        dot_span: Option<Span>,
     },
     Items {
         module: Span,
         items: Vec<ImportItem>,
+        /// The braces and commas of a braced item list
+        delims: Vec<Span>,
     },
 }
 
@@ -2504,12 +2511,16 @@ impl Node for ImportElement {
                 module,
                 bind,
                 type_only,
+                dot_span,
                 ..
             } => {
                 if let Some(span) = type_only.as_ref().and_then(|ty| ty.at_span) {
                     visit.token(Token::Annotation, span, None)?;
                 }
-                visit.token(Token::ModuleName, *module, None)?;
+                match dot_span {
+                    Some(span) => visit.token(Token::ModuleItem, *span, None)?,
+                    None => visit.token(Token::ModuleName, *module, None)?,
+                }
                 accept_import_bind(bind, type_only, visit)
             }
             ImportElement::ModuleRenamed {
@@ -2517,16 +2528,27 @@ impl Node for ImportElement {
                 bind,
                 delim_span,
                 type_only,
+                dot_span,
             } => {
                 if let Some(span) = type_only.as_ref().and_then(|ty| ty.at_span) {
                     visit.token(Token::Annotation, span, None)?;
                 }
-                visit.token(Token::ModuleName, *module, None)?;
+                match dot_span {
+                    Some(span) => visit.token(Token::ModuleItem, *span, None)?,
+                    None => visit.token(Token::ModuleName, *module, None)?,
+                }
                 visit.token(Token::Delim, *delim_span, None)?;
                 accept_import_bind(bind, type_only, visit)
             }
-            ImportElement::Items { module, items } => {
+            ImportElement::Items {
+                module,
+                items,
+                delims,
+            } => {
                 visit.token(Token::ModuleName, *module, None)?;
+                for span in delims {
+                    visit.token(Token::Delim, *span, None)?;
+                }
                 items.accept(visit)
             }
         }
@@ -3300,7 +3322,7 @@ impl Stmt {
                             type_only,
                             is_pub,
                         }),
-                        ImportElement::Items { module, items } => {
+                        ImportElement::Items { module, items, .. } => {
                             let module = *module;
                             for item in items {
                                 match item {

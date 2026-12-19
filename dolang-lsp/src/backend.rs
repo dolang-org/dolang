@@ -5219,6 +5219,9 @@ import a:
 a.f 1
 re.f 1
 f 1
+import re: {f: g, .: r}
+g 1
+r.f 1
 ";
         let mut harness = Harness::checking(Duration::from_millis(10));
         harness.initialize(vec![PositionEncodingKind::UTF16]).await;
@@ -5234,8 +5237,9 @@ f 1
             )))
         };
         // A path through the module, through a re-export, an imported item's
-        // use, and the import itself
-        for (line, character) in [(4, 2), (5, 3), (6, 0), (3, 4)] {
+        // use, and the import itself, written in a block or in braces
+        let found = [(4, 2), (5, 3), (6, 0), (3, 4), (7, 12), (8, 0), (9, 2)];
+        for (line, character) in found {
             let found = definition(&mut harness, &main, line, character).await;
             assert_eq!(found, at(3), "at {line}:{character}");
         }
@@ -5247,6 +5251,16 @@ f 1
             Some(GotoDefinitionResponse::Scalar(Location::new(
                 main.clone(),
                 import
+            )))
+        );
+        // A module named by `.` is its import's binding
+        let renamed = definition(&mut harness, &main, 9, 0).await;
+        let dot = Range::new(Position::new(7, 21), Position::new(7, 22));
+        assert_eq!(
+            renamed,
+            Some(GotoDefinitionResponse::Scalar(Location::new(
+                main.clone(),
+                dot
             )))
         );
         let hover = hover_text(&mut harness, main.clone(), 4, 2).await.unwrap();

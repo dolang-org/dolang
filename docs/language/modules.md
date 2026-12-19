@@ -118,6 +118,33 @@ vertical continuation line. Renamed imports and imports with item lists use
 one vertical continuation line each. The first `import` line may contain
 multiple renamed imports.
 
+### Braced Item Lists
+
+Braces give an item list on one line, in place of a rename:
+
+```playground
+import math: {sqrt, cbrt, cbrt: cube_root}
+
+echo (sqrt 16) (cbrt 27) (cube_root 8)
+```
+
+Items are separated by commas and take the forms of the block: `name`,
+`name: alias`, `@Item` and `@Item: alias`. A trailing comma is allowed, and the
+list may continue onto later lines before its closing `}`. A braced list can
+share the first `import` line with other modules, or take a vertical
+continuation line of its own:
+
+```
+import fs: {Path} json: j
+import
+  build.tools math
+  build.deploy: {push, status: deploy_status}
+```
+
+The item `.` names the module itself. `import build.tools: {., compile}` binds
+`build` as `import build.tools` does, along with `compile`. `.: tools` binds the
+module as `tools`, and `@.` is checker-only.
+
 ## Exporting with `pub`
 
 Mark definitions as public with `pub`:
