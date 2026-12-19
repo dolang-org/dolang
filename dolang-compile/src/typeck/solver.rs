@@ -5824,6 +5824,7 @@ pub(crate) use nest::{Gas, Verdicts};
 use nest::{Nesting, Parent, Revisit};
 pub(crate) use overlap::{Hint, Unadmitted, Vacancy};
 use projection::{Approximation, Evaluation};
+pub(crate) use schema::ItemPlace;
 pub(crate) use unpack::{Bound, PatternShape, Presence, Reason, Unpacked};
 
 #[cfg(test)]

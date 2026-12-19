@@ -75,9 +75,9 @@ use crate::{
         elab::Designated,
         solver::{
             Call as SolverCall, CallArgument, ConstraintId, Contradicted, Contradiction, Gas,
-            InferVarId, Issue, Node, ObligationId, Origin, OriginKind, Outcome, PatternShape,
-            Provenance, Reason, Relation, Residual, Site, Solver, Status, Step as Derivation, Term,
-            Unpacked,
+            InferVarId, Issue, ItemPlace, Node, ObligationId, Origin, OriginKind, Outcome,
+            PatternShape, Provenance, Reason, Relation, Residual, Site, Solver, Status,
+            Step as Derivation, Term, Unpacked,
         },
         r#type::{
             Argument, BoundRef, Database, DeclId, Element, Function, Intrinsic, Kind, Literal,
@@ -4725,26 +4725,21 @@ impl<'a> Flow<'a, '_> {
         let mut position = 0;
         let mut refined = Vec::new();
         for source in items.iter() {
-            let key = match source.element {
-                Element::Positional(_) => {
-                    let key = self.db.intern(Type::Literal(Literal::Int(position)));
+            let (place, value) = match source.element {
+                Element::Positional(value) => {
                     position += 1;
-                    key
+                    (ItemPlace::Position(position - 1), value)
                 }
-                Element::Keyed { key, .. } => key,
+                Element::Keyed { key, value } => (ItemPlace::Key(key), value),
                 Element::Include(_) | Element::Map(_) => return preview,
-            };
-            let value = match source.element {
-                Element::Positional(value) | Element::Keyed { value, .. } => value,
-                Element::Include(_) | Element::Map(_) => unreachable!("not an item"),
             };
             let value = self
                 .solver(&Gas::default())
-                .schema_item(expected, key)
+                .landing_item(expected, place)
                 .unwrap_or(value);
-            let element = match source.element {
-                Element::Positional(_) => Element::Positional(value),
-                _ => Element::Keyed { key, value },
+            let element = match place {
+                ItemPlace::Position(_) => Element::Positional(value),
+                ItemPlace::Key(key) => Element::Keyed { key, value },
             };
             refined.push(item(source.multiplicity, element));
         }
