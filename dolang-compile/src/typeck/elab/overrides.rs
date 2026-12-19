@@ -216,7 +216,7 @@ impl Check<'_, '_> {
                 .into_iter()
                 .enumerate()
                 .map(|(index, (actual, expected, reversed))| {
-                    let constraint = fork.constrain(actual, expected, Provenance::default());
+                    let constraint = fork.constrain(actual, expected, Provenance::probe());
                     (constraint, (reversed, index))
                 })
                 .collect();

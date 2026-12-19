@@ -911,7 +911,7 @@ impl<'db> Solver<'db> {
         let constraint = ConstraintId::new(fork.roots.len());
         fork.roots.push(Root {
             obligation,
-            provenance: Provenance::default(),
+            provenance: Provenance::probe(),
             expectation: false,
             seed: false,
         });

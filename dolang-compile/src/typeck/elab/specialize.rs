@@ -298,11 +298,11 @@ fn solve_receiver(
         .collect();
     let environment = solver.environment(solver.empty_environment(), group.clone());
     let expected = solver.view(receiver, environment);
-    solver.constrain(actual, expected, Provenance::default());
+    solver.constrain(actual, expected, Provenance::probe());
     for (binder, &term) in binders.iter().zip(&group) {
         if let (Some(bound), Term::Infer(_)) = (binder.bound, term) {
             let bound = solver.view(bound, environment);
-            solver.constrain(term, bound, Provenance::default());
+            solver.constrain(term, bound, Provenance::probe());
         }
     }
     let mut outcomes = solver.solve();

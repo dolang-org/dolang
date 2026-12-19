@@ -293,11 +293,41 @@ pub(crate) enum CallArgument {
 }
 
 /// Where a constraint's actual and expected sides come from in source, each
-/// `None` where nothing a reader wrote is to blame for it
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// `None` where nothing a reader wrote is to blame for it. One with neither
+/// is made by saying why nothing is (see [`Self::infallible`],
+/// [`Self::probe`] and [`Self::relayed`]), since a constraint that fails with
+/// none is reported nowhere.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Provenance {
     pub(crate) actual: Option<Origin>,
     pub(crate) expected: Option<Origin>,
+}
+
+impl Provenance {
+    const NONE: Provenance = Provenance {
+        actual: None,
+        expected: None,
+    };
+
+    /// A constraint that can't fail, as bottom's below anything, the dynamic
+    /// type's on either side, or a default its variable's bounds admit
+    pub(crate) const fn infallible() -> Self {
+        Self::NONE
+    }
+
+    /// A constraint of a solver whose outcome is only read as a verdict, as a
+    /// probe's or a discarded fork's, which reports nothing
+    pub(crate) const fn probe() -> Self {
+        Self::NONE
+    }
+
+    /// A constraint whose term is checked where it goes, as an item's is when
+    /// it joins into a variable that stands for what it's in: what doesn't fit
+    /// is reported by the constraint that checks that
+    pub(crate) const fn relayed() -> Self {
+        Self::NONE
+    }
 }
 
 /// A side of a constraint as source gives it: what it is, and where
@@ -2497,7 +2527,7 @@ impl<'db> Solver<'db> {
         proof.constrain(
             proof.closed(actual),
             proof.closed(expected),
-            Provenance::default(),
+            Provenance::probe(),
         );
         if proof.quiesce_until(true).is_some() && !self.gas.is_exhausted() {
             return Ok((Status::Contradicted, false));
@@ -3674,7 +3704,7 @@ impl<'db> Solver<'db> {
             .unwrap_or(true);
         if admitted {
             self.state_mut(id).mark(VariableFlags::FELL_BACK);
-            self.constrain(default, Term::Infer(id), Provenance::default());
+            self.constrain(default, Term::Infer(id), Provenance::infallible());
         }
         admitted
     }
@@ -5625,7 +5655,7 @@ impl Solver<'_> {
             .into_iter()
             .find(|root| root.obligation == obligation)
             .map(|root| root.provenance.clone())
-            .unwrap_or_default()
+            .unwrap_or(Provenance::NONE)
     }
 
     /// The origins of an obligation's sides, as carried along the path a
@@ -5638,7 +5668,7 @@ impl Solver<'_> {
         found: &mut FxHashMap<ObligationId, Option<Provenance>>,
     ) -> Provenance {
         if let Some(origins) = found.get(&obligation) {
-            return origins.clone().unwrap_or_default();
+            return origins.clone().unwrap_or(Provenance::NONE);
         }
         found.insert(obligation, None);
         let origins = match self.path_to(obligation) {
@@ -5646,7 +5676,7 @@ impl Solver<'_> {
                 .carry(provenance, &path, found)
                 .pop()
                 .expect("a path has its root"),
-            None => Provenance::default(),
+            None => Provenance::NONE,
         };
         found.insert(obligation, Some(origins.clone()));
         origins

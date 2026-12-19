@@ -403,7 +403,7 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
                 })
                 .collect();
             for (expected, sink) in related {
-                self.constrain(expected, sink, Provenance::default());
+                self.constrain(expected, sink, Provenance::relayed());
             }
         }
         self.solver.quiesce();
@@ -440,7 +440,7 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
                 let var = self.solver.infer();
                 for alternative in alternatives {
                     let term = self.positional(values, alternative, repeated);
-                    self.constrain(term, var, Provenance::default());
+                    self.constrain(term, var, Provenance::relayed());
                 }
                 var
             }
@@ -1034,7 +1034,7 @@ impl Slot {
         }
         let var = rule.solver.infer();
         for &term in closed.iter().chain(&self.terms) {
-            rule.constrain(term, var, Provenance::default());
+            rule.constrain(term, var, Provenance::relayed());
         }
         Some(var)
     }
@@ -1388,7 +1388,7 @@ impl<'a> Flow<'a, '_> {
             for &(var, term) in &pending {
                 if free.contains(&var) {
                     let bottom = solver.closed(self.db.bottom());
-                    solver.constrain(bottom, term, Provenance::default());
+                    solver.constrain(bottom, term, Provenance::infallible());
                 }
             }
             pending.retain(|(var, _)| !free.contains(var));
@@ -1397,7 +1397,7 @@ impl<'a> Flow<'a, '_> {
                 // result that isn't known yet is one that never completes
                 for &(_, term) in &pending {
                     let bottom = solver.closed(self.db.bottom());
-                    solver.constrain(bottom, term, Provenance::default());
+                    solver.constrain(bottom, term, Provenance::infallible());
                 }
                 // A sink a block is passed whose items nothing is below
                 // wasn't inferred from the block's writes, which are checked
@@ -1432,7 +1432,7 @@ impl<'a> Flow<'a, '_> {
                         false => self.db.unknown_of(kind),
                     };
                     let most = solver.closed(most);
-                    solver.constrain(most, Term::Infer(id), Provenance::default());
+                    solver.constrain(most, Term::Infer(id), Provenance::infallible());
                 }
                 // An item nothing writes is bottom. Until then, one that's
                 // left open may be what a block passed on writes, as the
@@ -1445,7 +1445,7 @@ impl<'a> Flow<'a, '_> {
                     .filter(|(_, kind)| **kind == Kind::Type)
                 {
                     let bottom = solver.closed(self.db.bottom());
-                    solver.constrain(bottom, item, Provenance::default());
+                    solver.constrain(bottom, item, Provenance::infallible());
                 }
                 // An iteratee's results have no alias a later write
                 // could widen, so they lock nothing in. What the blocks
@@ -3199,7 +3199,7 @@ impl<'a> Flow<'a, '_> {
             let ty = holes.apply(*class, vec![hole]);
             let environment = fork.environment(fork.empty_environment(), holes.group);
             let shape = fork.view(ty, environment);
-            fork.constrain(shape, term, Provenance::default());
+            fork.constrain(shape, term, Provenance::probe());
         }
         let reached = |id| reached.as_ref().is_none_or(|reached| reached.contains(&id));
         default_where(&mut fork, |id| reached(id) && !raised.contains(&id), None);
@@ -3269,7 +3269,7 @@ impl<'a> Flow<'a, '_> {
             if sub.defaulting {
                 for index in pending..sub.pending.len() {
                     let (_, term) = sub.pending[index];
-                    sub.constrain(sub.closed(db.bottom()), term, Provenance::default());
+                    sub.constrain(sub.closed(db.bottom()), term, Provenance::infallible());
                 }
                 let roots = outputs(&[given], &[]);
                 default_own(sub.solver, Some(&roots));
@@ -4052,7 +4052,7 @@ impl<'a> Flow<'a, '_> {
                             .candidate_schema(rule, class, candidate)
                             .expect("a shaped candidate's schema");
                         let schema = rule.solver.infer_kind(Kind::Schema, Rest::All);
-                        rule.constrain(schema, rule.closed(bound), Provenance::default());
+                        rule.constrain(schema, rule.closed(bound), Provenance::relayed());
                         let ty = rule.term(|holes| {
                             let schema = holes.hole(schema, Kind::Schema);
                             holes.apply(class, vec![schema])
@@ -4180,7 +4180,7 @@ impl<'a> Flow<'a, '_> {
         let mut fork = rule.solver.fork(&gas);
         let kind = self.argument_kind(class);
         let (argument, ty) = applied_term(&mut fork, rule.db, class, kind);
-        fork.constrain(ty, alternative, Provenance::default());
+        fork.constrain(ty, alternative, Provenance::probe());
         if fork
             .solve()
             .iter()
@@ -4288,7 +4288,7 @@ impl<'a> Flow<'a, '_> {
             }
         }
         let exact = probe.solver.arguments_schema(&arguments);
-        probe.constrain(exact, schema, Provenance::default());
+        probe.constrain(exact, schema, Provenance::probe());
         let solver = probe.solver;
         if solver
             .solve()
@@ -4327,7 +4327,7 @@ impl<'a> Flow<'a, '_> {
             Candidate::Open(alternative, bounds) => {
                 let kind = self.argument_kind(class);
                 let (argument, ty) = applied_term(rule.solver, rule.db, class, kind);
-                rule.constrain(ty, alternative, Provenance::default());
+                rule.constrain(ty, alternative, Provenance::relayed());
                 rule.solver.quiesce();
                 let below = |actual, expected| self.below(actual, expected);
                 let schema = expectation(rule.solver, argument, below, bounds).unwrap_or(argument);
@@ -4349,7 +4349,7 @@ impl<'a> Flow<'a, '_> {
         let gas = Gas::default();
         let mut fork = rule.solver.fork(&gas);
         let (argument, ty) = applied_term(&mut fork, rule.db, class, Kind::Type);
-        fork.constrain(ty, alternative, Provenance::default());
+        fork.constrain(ty, alternative, Provenance::probe());
         fork.quiesce();
         let Term::Infer(id) = argument else {
             unreachable!("a class's argument is a variable")
@@ -4421,7 +4421,7 @@ impl<'a> Flow<'a, '_> {
         let target = holes.apply(spread, vec![hole]);
         let environment = solver.environment(solver.empty_environment(), holes.group);
         let target = solver.view(target, environment);
-        solver.constrain(solver.closed(ty), target, Provenance::default());
+        solver.constrain(solver.closed(ty), target, Provenance::probe());
         default_where(&mut solver, |_| true, None);
         match solver.reify(schema) {
             Ok(schema) => self.db.schema_lanes(schema),
@@ -4457,7 +4457,7 @@ impl<'a> Flow<'a, '_> {
             let gas = Gas::default();
             let mut solver = self.solver(&gas);
             let (argument, term) = applied_term(&mut solver, self.db, class, kind);
-            solver.constrain(term, solver.closed(expected), Provenance::default());
+            solver.constrain(term, solver.closed(expected), Provenance::probe());
             let outcomes = solver.solve();
             if outcomes
                 .iter()
@@ -4479,7 +4479,7 @@ impl<'a> Flow<'a, '_> {
                 let gas = Gas::default();
                 let mut solver = self.solver(&gas);
                 let applied = solver.closed(apply(argument));
-                solver.constrain(applied, solver.closed(expected), Provenance::default());
+                solver.constrain(applied, solver.closed(expected), Provenance::probe());
                 if solver
                     .solve()
                     .iter()
@@ -4598,7 +4598,7 @@ impl<'a> Flow<'a, '_> {
         };
         self.conclude(at, span, None, |_, rule| {
             let term = rule.lambda(&lambda, span);
-            rule.constrain(term, rule.closed(expected), Provenance::default());
+            rule.constrain(term, rule.closed(expected), Provenance::relayed());
             vec![term]
         })[0]
     }
@@ -4644,8 +4644,8 @@ impl<'a> Flow<'a, '_> {
                 unreachable!("one positional argument");
             };
             let joined = rule.solver.infer();
-            rule.constrain(found, joined, Provenance::default());
-            rule.constrain(rule.closed(present), joined, Provenance::default());
+            rule.constrain(found, joined, Provenance::relayed());
+            rule.constrain(rule.closed(present), joined, Provenance::relayed());
             vec![joined, found]
         })[1]
     }
@@ -5277,7 +5277,7 @@ fn spread_into(
 ) {
     let Some(spread) = spread else {
         let unknown = rule.db.unknown_of(Kind::Schema);
-        rule.constrain(rule.closed(unknown), schema, Provenance::default());
+        rule.constrain(rule.closed(unknown), schema, Provenance::infallible());
         return;
     };
     let target = rule.term(|holes| {
@@ -5467,7 +5467,7 @@ fn passed(
         return concluded;
     }
     for &(_, term) in pending {
-        solver.constrain(solver.closed(db.bottom()), term, Provenance::default());
+        solver.constrain(solver.closed(db.bottom()), term, Provenance::infallible());
     }
     let parameters: Vec<Term> = passed.iter().map(|&(_, term)| term).collect();
     let mut roots = outputs(results, &parameters);
@@ -5642,10 +5642,10 @@ fn default_all(
                     let kind = solver.variable_kind(id);
                     if solver.dynamic(id) {
                         let unknown = solver.closed(db.unknown_of(kind));
-                        solver.constrain(unknown, Term::Infer(id), Provenance::default());
+                        solver.constrain(unknown, Term::Infer(id), Provenance::infallible());
                         any = true;
                     } else if kind == Kind::Type && solver.unconstrained(id) {
-                        solver.constrain(top, Term::Infer(id), Provenance::default());
+                        solver.constrain(top, Term::Infer(id), Provenance::infallible());
                         any = true;
                     }
                 }
@@ -5655,7 +5655,7 @@ fn default_all(
             } else {
                 for id in deferred {
                     let unknown = solver.closed(db.unknown_of(solver.variable_kind(id)));
-                    solver.constrain(unknown, Term::Infer(id), Provenance::default());
+                    solver.constrain(unknown, Term::Infer(id), Provenance::infallible());
                 }
             }
         }
@@ -5859,7 +5859,7 @@ fn fmt_constraint<'p>(
         };
         let provenance = match expected {
             Some(_) => checked_item(span),
-            None => Provenance::default(),
+            None => Provenance::relayed(),
         };
         rule.constrain(term, value, provenance);
     }
@@ -5891,7 +5891,7 @@ fn collection_constraint<'p>(
             };
             let checked = |span| match expected {
                 Some(_) => checked_item(span),
-                None => Provenance::default(),
+                None => Provenance::relayed(),
             };
             for placed in &values.values {
                 match placed.value {
@@ -5915,11 +5915,11 @@ fn collection_constraint<'p>(
                         spread_into(rule, spread, ty, schema, span);
                     }
                     Value::Key(..) | Value::Pair(..) => {
-                        rule.constrain(rule.closed(unknown), element, Provenance::default());
+                        rule.constrain(rule.closed(unknown), element, Provenance::infallible());
                     }
-                    Value::Alike(..) => {
+                    Value::Alike(_, span) => {
                         let term = rule.positional(values, &placed.value, placed.group.is_some());
-                        rule.constrain(term, element, Provenance::default());
+                        rule.constrain(term, element, checked(span));
                     }
                     Value::Held(at, index, span) => {
                         let term = rule.hold(&values.held[index], placed.group.is_some());
@@ -5979,8 +5979,8 @@ fn collection_constraint<'p>(
             let keys = rule.solver.infer();
             let entries = rule.solver.infer();
             let entry = |rule: &mut Rule<'_, '_, '_>, key: TypeId, value: Term| {
-                rule.constrain(rule.closed(key), keys, Provenance::default());
-                rule.constrain(value, entries, Provenance::default());
+                rule.constrain(rule.closed(key), keys, Provenance::relayed());
+                rule.constrain(value, entries, Provenance::relayed());
             };
             let lanes = |holes: &mut Holes<'_>, has_positional: bool, has_keyed: bool| {
                 let mut items = Vec::new();
@@ -6000,19 +6000,19 @@ fn collection_constraint<'p>(
             for placed in &values.values {
                 match placed.value {
                     Value::Pos(ty, _) => {
-                        rule.constrain(rule.closed(ty), positional, Provenance::default())
+                        rule.constrain(rule.closed(ty), positional, Provenance::relayed())
                     }
                     Value::Key(name, ty, _) => entry(rule, symbol(name), rule.closed(ty)),
                     Value::Alike(..) => {
                         let term = rule.positional(values, &placed.value, placed.group.is_some());
-                        rule.constrain(term, positional, Provenance::default());
+                        rule.constrain(term, positional, Provenance::relayed());
                     }
                     Value::Pair(key_type, ty) => entry(rule, key_type, rule.closed(ty)),
                     Value::Lambda(at, ref lambda, span) => {
                         let term = rule.lambda(lambda, span);
                         match at {
                             ItemAt::Positional => {
-                                rule.constrain(term, positional, Provenance::default())
+                                rule.constrain(term, positional, Provenance::relayed())
                             }
                             ItemAt::Keyword(key) => entry(rule, symbol(key), term),
                             ItemAt::Pair(key) => entry(rule, key, term),
@@ -6028,7 +6028,7 @@ fn collection_constraint<'p>(
                         let term = rule.hold(&values.held[index], placed.group.is_some());
                         match at {
                             ItemAt::Positional => {
-                                rule.constrain(term, positional, Provenance::default())
+                                rule.constrain(term, positional, Provenance::relayed())
                             }
                             ItemAt::Keyword(key) => entry(rule, symbol(key), term),
                             ItemAt::Pair(key) => entry(rule, key, term),
@@ -6055,12 +6055,12 @@ fn collection_constraint<'p>(
                     }
                     Value::Pos(ty, _) => {
                         let var = rule.solver.infer();
-                        rule.constrain(rule.closed(ty), var, Provenance::default());
+                        rule.constrain(rule.closed(ty), var, Provenance::relayed());
                         elements.push((None, var, Kind::Type));
                     }
                     Value::Key(key, ty, _) => {
                         let var = rule.solver.infer();
-                        rule.constrain(rule.closed(ty), var, Provenance::default());
+                        rule.constrain(rule.closed(ty), var, Provenance::relayed());
                         elements.push((Some(key), var, Kind::Type));
                     }
                     Value::Spread(ty, span) => {
@@ -6071,7 +6071,7 @@ fn collection_constraint<'p>(
                     Value::Held(at, index, _) => {
                         let term = rule.hold(&values.held[index], placed.group.is_some());
                         let var = rule.solver.infer();
-                        rule.constrain(term, var, Provenance::default());
+                        rule.constrain(term, var, Provenance::relayed());
                         let key = match at {
                             ItemAt::Positional => None,
                             ItemAt::Keyword(key) => Some(key),
