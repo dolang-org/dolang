@@ -1,3 +1,5 @@
+@check strict
+
 import compress
   fs
   sys
@@ -10,6 +12,8 @@ import compress
     - Io
     - Window
   strand:
+    - @Receiver
+    - @Sender
     - channel
     - spawn
   testlib.memio:
@@ -18,7 +22,9 @@ import compress
     - vfs
   test:
     - assert
+    - assert_catch
     - assert_eq
+    - assert_some
     - assert_throws
     - test
   std:
@@ -291,7 +297,7 @@ class FailingRead: MemIo
 # `RuntimeError` with its message, and a buffer unchanged
 #[test]
 def do_stream_exception_fails_consumer()
-  let err = assert_throws $RuntimeError str: "state error: read failed" do
+  let err = assert_catch $RuntimeError str: "state error: read failed" do
     compress.decompress (FailingRead()) do |stream| stream.read()
   assert (!type(err, StateError))
   let buf = Buffered (FailingRead())
@@ -310,8 +316,8 @@ def do_stream_system_error_keeps_identity()
     - do compress.decompress (MissingRead()) do |stream| stream.read()
     - do zip.open (MissingRead b"0123456789012345678901234567890123456789") do |_| nil
   for consume = consumers
-    let err = assert_throws $sys.NotFoundError str: "gone.txt: gone (ENOENT)" do consume()
-    assert_eq $err.code.value $sys.linux.Errno[:ENOENT:].value
+    let err = assert_catch $sys.NotFoundError str: "gone.txt: gone (ENOENT)" do consume()
+    assert_eq $assert_some(err.code).value $sys.linux.Errno[:ENOENT:].value
     assert_eq $err.paths.len 1
 
 class InvalidRead: MemIo
@@ -321,20 +327,22 @@ class InvalidRead: MemIo
 # A `ValueError` keeps its class and message, even with system errors loaded
 #[test]
 def do_stream_value_error_keeps_class()
-  let err = assert_throws $ValueError str: "value error: bad" do
+  let err = assert_catch $ValueError str: "value error: bad" do
     Buffered(InvalidRead()).read()
   assert (!type(err, sys.Error))
 
 # A stream whose reads wait until told to go on, and which reports when a read
 # ends.
 class Waiting: MemIo
-  field started go ends
+  field started @ Sender[Bool]
+  field go @ Receiver[Bin]
+  field ends @ Sender[Bool]
 
-  def (init) self started go ends
-    impl(MemIo).(init) $self write: false seek: false
+  def (init) self started@Sender[Bool] go@Receiver[Bin] ends@Sender[Bool]
     self.#started = started
     self.#go = go
     self.#ends = ends
+    impl(MemIo).(init) $self write: false seek: false
 
   pub def read_some self _size @ Int -> Bin
     self.#started.put true
@@ -346,7 +354,8 @@ class Waiting: MemIo
 #[test]
 def cancelling_consumer_cancels_do_stream()
   let started_send started = channel()
-  let _go_send go = channel()
+  # FIXME(#1287): annotate `go` in the pattern instead.
+  let _go_send go = (channel() @ Tuple[Sender[Bin], Receiver[Bin]])
   let ends_send ends = channel()
   let stream = Waiting $started_send $go $ends_send
   let consumer = spawn do
@@ -360,12 +369,13 @@ def cancelling_consumer_cancels_do_stream()
 # A stream whose reads report that they started, then take a chunk from a
 # channel.
 class Fed: MemIo
-  field started chunks
+  field started @ Sender[Bool]
+  field chunks @ Receiver[Bin]
 
-  def (init) self started chunks
-    impl(MemIo).(init) $self write: false seek: false
+  def (init) self started@Sender[Bool] chunks@Receiver[Bin]
     self.#started = started
     self.#chunks = chunks
+    impl(MemIo).(init) $self write: false seek: false
 
   pub def read_some self _size @ Int -> Bin
     self.#started.put true
@@ -374,7 +384,8 @@ class Fed: MemIo
 #[test]
 def interrupted_buffered_read_keeps_bytes()
   let started_send started = channel()
-  let feed chunks = channel()
+  # FIXME(#1287): annotate `chunks` in the pattern instead.
+  let feed chunks = (channel() @ Tuple[Sender[Bin], Receiver[Bin]])
   let buf = Buffered (Fed started_send chunks)
   let reader = spawn do buf.read 6
   started.next()
@@ -399,14 +410,14 @@ def concat_appends_end()
   assert_eq (Concat([]).read_all()) b""
   assert_throws $TypeError do Concat [] end: (1 !@ std.Unknown)
 
-def recording pulled items
+def recording pulled@Array[Str] items@Array[Str] -> std.Iterable[Str]
   items.map do |item|
     pulled.push $item
     item
 
 #[test]
 def concat_reads_split_and_span_items()
-  let pulled = []
+  let pulled @ Array[Str] = []
   let stream = Concat (recording(pulled, ["abc", "defg"]))
   assert_eq $pulled.len 0
   assert_eq (stream.read(2)) b"ab"
@@ -415,7 +426,7 @@ def concat_reads_split_and_span_items()
   assert_eq (stream.read(10)) b"fg"
   assert_eq (stream.read(1)) b""
 
-def failing_item item
+def failing_item item@Str -> Str
   if (item == "boom")
     throw ValueError bad
   item

@@ -34,6 +34,32 @@ import
   url:
     - @Url
 
+# A way a mock response breaks the connection, under its `fault:` key.
+pub @let Fault = (:RESET: | :CLOSE: | :GARBAGE: | :TRUNCATE: | :BAD_CHUNK:)
+
+# A response a mock item gives, under its `respond:` key.
+pub @let Reply = Dict $
+  ?status: Int
+  ?headers: Dict[Str | Sym, Str | DateTime]
+  ?body: (Str | Bin)
+  ?json: Value
+  ?fault: Fault
+
+# A mock item, as [`Server.mock`](http.mock.Server.mock) describes.
+pub @let Item = Dict $
+  ?method: Str
+  ?path: Str
+  ?path_regex: Str
+  ?headers: Dict[Str | Sym, Str | DateTime]
+  ?query: Dict[Str | Sym, Str]
+  ?body_json: Value
+  ?match: ((Request) -> Value)
+  respond:
+    | Reply
+    | ((Request) -> Reply)
+  ?expect: (Int | Range[Int])
+  ?name: Str
+
 # A request the mock server received.
 #
 # Returned by [`Mock.received`](http.mock.Mock.received) and
@@ -270,7 +296,7 @@ pub class Server: Func
   @def mock
     self
     # Mock items, as described above.
-    ...items @ Dict[{respond: Value, **}]
+    ...items @ Item
   do -> Mock
 
   # Registers mocks for the duration of a block, which is called with the
@@ -293,7 +319,7 @@ pub class Server: Func
   @def mock[R]
     self
     # Mock items followed by the block.
-    ...args @ {*Dict[{respond: Value, **}], (Mock -> R)}
+    ...args @ {*Item, (Mock -> R)}
   do -> R
 
   pub def mock self ...args

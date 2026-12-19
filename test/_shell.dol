@@ -1,3 +1,5 @@
+@check strict
+
 import _shell fs io load
   testlib.vfs:
     - vfs
@@ -20,10 +22,10 @@ class Chunks: io.Io
     self.#data = data
 
   #[getter]
-  pub def readable _self
+  pub def readable _self -> Bool
     true
 
-  pub def read_some self size@Int
+  pub def read_some self size@Int -> Bin
     let end = (self.#pos + size.min(7)).min(self.#data.len)
     let chunk = (self.#data[self.#pos..end])
     self.#pos = end
@@ -34,11 +36,11 @@ class Collect: io.Io
   field chunks @ Array[Bin] = []
 
   #[getter]
-  pub def writable _self
+  pub def writable _self -> Bool
     true
 
-  pub def write_some self data
-    self.#chunks.push $data
+  pub def write_some self data@(Str | Bin) -> Int
+    self.#chunks.push $ Bin $data
     data.len
 
   #[getter]
@@ -46,24 +48,24 @@ class Collect: io.Io
     b"".join $self.#chunks
 
 #[test]
-def compile_returns_bin()
+def compile_returns_bin <strand.ScriptInput >strand.ScriptOutput
   let bytecode = _shell.compile "sum.dol" "(1 + 1)"
   assert_type $Bin $bytecode
   assert_eq 2 $ load.run $bytecode
 
 #[test, vfs]
-def compile_from_file_source()
+def compile_from_file_source <strand.ScriptInput >strand.ScriptOutput
   fs.Path("sum.dol").write "(1 + 1)"
   let bytecode = fs.open sum.dol do |file| _shell.compile sum.dol $file
   assert_eq 2 $ load.run $bytecode
 
 #[test]
-def compile_from_io_subclass_source()
+def compile_from_io_subclass_source <strand.ScriptInput >strand.ScriptOutput
   let bytecode = _shell.compile "sum.dol" $ Chunks(b"(1 + 1)")
   assert_eq 2 $ load.run $bytecode
 
 #[test]
-def compile_to_output()
+def compile_to_output <strand.ScriptInput >strand.ScriptOutput
   let sink = Collect()
   assert_eq (_shell.compile("sum.dol", "(1 + 1)", output: sink)) nil
   assert_eq $sink.data $ _shell.compile("sum.dol", "(1 + 1)")

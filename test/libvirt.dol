@@ -1,8 +1,11 @@
-import digest http libvirt progress rand regex std sys transfer
+@check strict
+
+import digest http libvirt progress rand regex std sys transfer @url
   fs:
     - Path
     - with_temp_dir
   test:
+    - @TestFn
     - ignore
     - skip
     - fixture
@@ -30,7 +33,7 @@ let APP = "dolang-libvirt-test"
 if (sys.os_info().os != :LINUX:)
   ignore "libvirt provisioning requires Linux"
 
-def require_programs programs
+def require_programs programs@Array[Str]
   for program = programs
     if !run[program].which()
       skip "$program is not installed"
@@ -43,7 +46,9 @@ def require_guest_host()
   require_programs ["virsh", "libvirtd", "qemu-img", "cloud-localds", "genisoimage", "ssh", "scp", "ssh-keygen"]
 
 #[fixture]
-def cached block ...rest
+def cached[R @ {*(Sym): Value}]
+  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+do
   CACHE_DIR.create_dir all: true
   env XDG_CACHE_HOME: $CACHE_DIR XDG_DATA_HOME: (CACHE_DIR / "local") do block(...rest)
 
@@ -59,18 +64,14 @@ def add_spec_is_checked_up_front()
       image: /var/empty/image.qcow2
       os: :LINUX:
       app: $APP
-      add:
-        target: /tmp/dolang-libvirt-both
-        content: literal
-        source: /var/empty/source
+      add: ({target: "/tmp/dolang-libvirt-both", content: "literal", source: "/var/empty/source"} !@ std.Unknown)
 
   assert_throws $std.ValueError do
     libvirt.create
       image: /var/empty/image.qcow2
       os: :LINUX:
       app: $APP
-      add:
-        content: no target
+      add: ({content: "no target"} !@ std.Unknown)
 
 # `create` resolves every artifact a run needs before it defines anything, so
 # one that cannot be fetched is reported with no domain and no work directory
@@ -127,7 +128,7 @@ def artifacts_are_fetched_before_anything_is_created()
       assert (!workdir.exists())
 
 #[test tags: ["slow", "release"], cached]
-def freebsd()
+def freebsd <strand.ScriptInput >strand.ScriptOutput
   require_guest_host()
   with_temp_dir do |dir|
     let source = (dir / "upload.bin")
@@ -183,7 +184,7 @@ def freebsd()
       export_and_restore $domain
         sentinel: /var/tmp/dolang-libvirt-gold
         bundle_name: freebsd-gold.dolvm
-        command: ["printf", "hello world"]
+        command: ("printf", "hello world")
         expect: hello world
         memory: 4096
         vcpus: 2
@@ -193,7 +194,7 @@ def freebsd()
       domain.undefine()
 
 #[test tags: ["slow", "release"], cached]
-def windows()
+def windows <strand.ScriptInput >strand.ScriptOutput
   require_guest_host()
   # Neither is needed by the cloud-init path, so they are checked here rather
   # than alongside the programs every guest needs.
@@ -266,7 +267,7 @@ def windows()
       export_and_restore $domain
         sentinel: r"C:\Windows\Temp\dolang-libvirt-gold"
         bundle_name: windows-gold.dolvm
-        command: ["cmd", "/c", "echo hello world"]
+        command: ("cmd", "/c", "echo hello world")
         expect: hello world
     finally
       if (domain.state() != :SHUTOFF:)
@@ -277,7 +278,7 @@ def windows()
 # the Evaluation Center changes its fwlink with each media refresh and the
 # virtio "stable" URL redirects to each new driver release. Resolve both
 # redirectors so the transfer cache keys each ISO by its actual version.
-def windows_media()
+def windows_media -> Tuple[url.Url, url.Url]
   let page_url = "https://www.microsoft.com/en-us/evalcenter/download-windows-11-enterprise"
   # The anchor's `aria-label` is the link's visible text, and the only durable
   # handle on the page. This excludes the LTSC link, whose label puts `LTSC`
@@ -288,13 +289,13 @@ def windows_media()
   if !found
     throw std.ValueError "no Windows 11 Enterprise en-US 64-bit ISO link on $page_url"
 
-  def resolve url
-    http.head $url do |resp| resp.url
+  def resolve address@Str -> url.Url
+    http.head $address do |resp| resp.url
 
   let installer = resolve $ str $found[1]
   let drivers = resolve
     "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso"
-  [installer, drivers]
+  (installer, drivers)
 
 # Mints a bundle from the provisioned domain and brings a second domain up from
 # it, which is the whole point of the format: no seed, no cloud-init, no payload
@@ -307,7 +308,16 @@ def windows_media()
 #
 # The bundle goes under `CACHE_DIR` rather than a temp directory: it is
 # gigabytes, and `/tmp` is commonly a tmpfs.
-def export_and_restore domain :sentinel :bundle_name :command :expect :memory = nil :vcpus = nil
+def export_and_restore
+  domain @ libvirt.Domain
+  :sentinel @ Str
+  :bundle_name @ Str
+  :command @ Tuple[Str, *Str]
+  :expect @ Str
+  ...sizes @ {?memory: Int, ?vcpus: Int}
+  <strand.ScriptInput
+  >strand.ScriptOutput
+do
   let token = (rand.str 16)
   domain.with do
     Path(sentinel).write $token
@@ -322,8 +332,7 @@ def export_and_restore domain :sentinel :bundle_name :command :expect :memory = 
     let restored = libvirt.create
       bundle: $bundle
       app: dolang-libvirt-test
-      memory: $memory
-      vcpus: $vcpus
+      ...sizes
       cache: :UNSAFE:
     try
       # The guest is the one that was exported: its VFS command path came back

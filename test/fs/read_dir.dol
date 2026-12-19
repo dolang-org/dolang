@@ -1,9 +1,12 @@
+@check strict
+
 import std
   testlib.vfs:
     - vfs
   test:
     - assert
     - assert_eq
+    - assert_some
     - assert_throws
     - assert_type
     - test
@@ -13,12 +16,12 @@ import std
     - remove
     - Path
 
-def populate_read_dir_tree root
+def populate_read_dir_tree root@Path
   let nested = (root / "read_dir_case/src/nested")
   nested.create_dir all: true
   (root / "read_dir_case/src/lib.rs").write "pub fn lib() {}\n"
   (root / "read_dir_case/src/mod.rs").write "pub fn mod_() {}\n"
-  (nested / "skip.rs").write "pub fn skip() {}\n"
+  let _ = (nested / "skip.rs").write "pub fn skip() {}\n"
 
 #[test, vfs]
 def basic_entries()
@@ -46,7 +49,7 @@ def path_entries()
 
   assert $found_lib
 
-def names found
+def names found@std.Iterable[DirEntry] -> Array[Str]
   let sorted = [...found.map(do |entry| entry.name)]
   sorted.sort()
   sorted
@@ -107,5 +110,6 @@ def scoped_entries_closed_on_error()
     entries (root / "read_dir_case/src") do |iter|
       saved = iter
       throw std.ValueError "stop"
+  let closed = assert_some $saved
   assert_throws $std.StateError do
-    saved.next()
+    closed.next()

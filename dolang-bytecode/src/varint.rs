@@ -37,18 +37,34 @@ fn encoded_len(x: UVar) -> usize {
     }
 }
 
+/// Encodes `x` in `len` bytes, which must be at least its minimal length.
+/// Decoders read the length from the header, so a longer encoding decodes to
+/// the same value.
+fn encode_len(x: UVar, len: usize, w: &mut impl io::Write) -> EncResult<()> {
+    assert!(
+        (encoded_len(x)..=MAX_LEN).contains(&len),
+        "invalid varint length"
+    );
+    if len == MAX_LEN {
+        let mut res = [0u8; MAX_LEN];
+        res[1..].copy_from_slice(&x.to_le_bytes());
+        w.write_all(&res)?;
+    } else {
+        let res = ((x << 1 | 1) << (len - 1)).to_le_bytes();
+        w.write_all(&res[..len])?;
+    }
+    Ok(())
+}
+
+/// Encodes `x` in at least `len` bytes.
+pub(crate) fn encode_ivar_padded(x: IVar, len: usize, w: &mut impl io::Write) -> EncResult<()> {
+    let x = zag(x);
+    encode_len(x, len.clamp(encoded_len(x), MAX_LEN), w)
+}
+
 impl Encode for UVar {
     fn encode(&self, w: &mut impl io::Write) -> EncResult<()> {
-        let len = encoded_len(*self);
-        if len == 9 {
-            let mut res = [0u8; MAX_LEN];
-            res[1..].copy_from_slice(&self.to_le_bytes());
-            w.write_all(&res)?;
-        } else {
-            let res = ((*self << 1 | 1) << (len - 1)).to_le_bytes();
-            w.write_all(&res[..len])?;
-        }
-        Ok(())
+        encode_len(*self, encoded_len(*self), w)
     }
 }
 
@@ -193,6 +209,24 @@ mod test {
             assert_eq!(value, unsafe {
                 UnsafeDecode::decode(&mut NonNull::from_ref(&buf[..]).cast())
             });
+        }
+    }
+
+    #[test]
+    fn padded_ivar_decodes_to_same_value() {
+        for value in spread_ivars() {
+            for len in 0..=MAX_LEN + 1 {
+                let mut buf = Vec::new();
+                encode_ivar_padded(value, len, &mut buf).unwrap();
+                assert_eq!(buf.len(), len.clamp(encoded_len(zag(value)), MAX_LEN));
+                assert_eq!(
+                    value,
+                    Decode::decode(&mut io::Cursor::new(&buf[..])).unwrap()
+                );
+                assert_eq!(value, unsafe {
+                    UnsafeDecode::decode(&mut NonNull::from_ref(&buf[..]).cast())
+                });
+            }
         }
     }
 

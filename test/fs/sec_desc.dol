@@ -1,8 +1,11 @@
+@check strict
+
 import sys std
   testlib.vfs:
     - vfs
   test:
     - assert_eq
+    - assert_some
     - assert_throws
     - assert_type
     - test
@@ -45,16 +48,18 @@ def query_security_descriptors()
     # returns early — so the call above proves nothing about writing one.
     # Replaying the file's own DACL is the smallest write that does, and it
     # needs READ_CONTROL as well as WRITE_DAC on the handle.
-    update_sec_desc $path (SecDesc dacl: descriptor.dacl)
-    let replayed = path.sec_desc()
-    assert_eq $replayed.dacl.aces.len $descriptor.dacl.aces.len
+    let dacl = assert_some $descriptor.dacl
+    update_sec_desc $path (SecDesc dacl: dacl)
+    let replayed = assert_some $path.sec_desc().dacl
+    assert_eq $replayed.aces.len $dacl.aces.len
     # The same write in declarative form, straight through the method's own
     # component options.
     path.update_sec_desc
       dacl:
-        for entry = descriptor.dacl.aces
+        for entry = dacl.aces
           - $entry
-    assert_eq (path.sec_desc().dacl.aces.len) $descriptor.dacl.aces.len
+    let updated = assert_some $path.sec_desc().dacl
+    assert_eq $updated.aces.len $dacl.aces.len
     open $path r do |file|
       assert_type $SecDesc $file.sec_desc()
   else

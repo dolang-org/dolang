@@ -1,3 +1,5 @@
+@check strict
+
 import fs: {open, with_temp_dir}
 import http
 import http.mock
@@ -5,11 +7,12 @@ import io: {Buffered}
 import std: {ValueError}
 import test: {assert_eq, assert_throws, test}
 import testlib.memio: {MemIo}
+@import url: {Url}
 
 class RequestBody
-  pub field value = "custom body"
+  pub field value @ Str = "custom body"
 
-  def (str) self
+  def (str) self -> Str
     self.value
 
 #[test]
@@ -72,7 +75,7 @@ def lines_parameter_adds_newlines_between_items()
           assert_eq $res.text() "hello\nworld\n"
 
 # Mounts an echoing POST endpoint for the duration of `block`.
-def echoing block
+def echoing block@((Url) -> nil)
   http.mock.Server do |server|
     server.mock
       - method: POST
@@ -82,13 +85,13 @@ def echoing block
           body: $req.body
       do |_handle| block (server.url / "/post")
 
-def failing_item item
+def failing_item item@Str -> Str
   if (item == "boom")
     throw ValueError bad
   item
 
 class FailingIo: MemIo
-  pub def read_some _self _size
+  pub def read_some _self _size@Int -> Bin
     throw ValueError "read failed"
 
 #[test]

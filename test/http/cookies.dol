@@ -1,19 +1,11 @@
+@check strict
+
 import
   http
   http.mock
   std:
     - TypeError
-import test: {assert, assert_eq, test}
-
-def assert_err func type: ty :msg ...rest
-  let res = try
-    func ...rest
-    false
-  catch e
-    assert (type e ty)
-    assert_eq (str e) $msg
-    true
-  assert $res
+import test: {assert, assert_catch, assert_eq, assert_throws, test}
 
 #[test]
 def cookie_jar_session()
@@ -50,40 +42,26 @@ def cookie_jar_session()
 
         let plain = http.Client()
         plain.get (server.url / "/login")
-        let plain_missing_session = try
+        let plain_missing_session = assert_catch $http.StatusError do
           plain.get (server.url / "/session")
-          false
-        catch e
-          assert (type e http.StatusError)
-          assert_eq $e.status 401
-          true
-        assert $plain_missing_session
+        assert_eq $plain_missing_session.status 401
 
         let first = http.Client cookies: true
         let second = http.Client cookies: true
         first.get (server.url / "/login")
-        let isolated_clients = try
+        let isolated_clients = assert_catch $http.StatusError do
           second.get (server.url / "/session")
-          false
-        catch e
-          assert (type e http.StatusError)
-          assert_eq $e.status 401
-          true
-        assert $isolated_clients
+        assert_eq $isolated_clients.status 401
         second.get (server.url / "/login")
         second.get (server.url / "/session") do |res|
           assert_eq $res.status 200
 
         http.get (server.url / "/login")
-        let top_level_stateless = try
+        let top_level_stateless = assert_catch $http.StatusError do
           http.get (server.url / "/session")
-          false
-        catch e
-          assert (type e http.StatusError)
-          assert_eq $e.status 401
-          true
-        assert $top_level_stateless
+        assert_eq $top_level_stateless.status 401
 
 #[test]
 def cookies_kwarg_type_error()
-  assert_err $http.Client cookies: 1 type: $TypeError msg: "type error: cookies: expected Bool"
+  assert_throws $TypeError str: "type error: cookies: expected Bool" do
+    http.Client cookies: (1 !@ std.Unknown)

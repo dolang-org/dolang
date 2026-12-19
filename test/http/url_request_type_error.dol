@@ -1,19 +1,12 @@
+@check strict
+
 import
   std:
     - TypeError
   http
-import test: {assert, assert_eq, test}
-
-def assert_err func type: ty :msg ...rest
-  let res = try
-    func ...rest
-    false
-  catch e
-    assert (type e ty)
-    assert_eq (str e) $msg
-    true
-  assert $res
+import test: {assert_throws, test}
 
 #[test]
 def get_rejects_non_url()
-  assert_err $http.get 1 type: $TypeError msg: "type error: expected Url or Str"
+  assert_throws $TypeError str: "type error: expected Url or Str" do
+    http.get (1 !@ std.Unknown)

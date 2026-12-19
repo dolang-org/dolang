@@ -1,9 +1,12 @@
+@check strict
+
 import
   testlib.vfs:
     - vfs
   test:
     - assert
     - assert_eq
+    - assert_some
     - assert_throws
     - test
   std:
@@ -35,7 +38,8 @@ def with_temp_dir_creates_temp_directory()
     assert $test_file.exists()
 
   # After block, directory should be cleaned up
-  assert $!temp_path.exists()
+  let removed = assert_some $temp_path
+  assert $!removed.exists()
 
 #[test, vfs]
 def with_temp_dir_cleans_up_files()
@@ -56,7 +60,8 @@ def with_temp_dir_cleans_up_files()
     assert $(dir / "file2.txt").exists()
 
   # Everything should be cleaned up
-  assert $!temp_path.exists()
+  let removed = assert_some $temp_path
+  assert $!removed.exists()
 
 #[test, vfs]
 def with_temp_dir_cleans_up_nested_directories()
@@ -75,7 +80,8 @@ def with_temp_dir_cleans_up_nested_directories()
     assert $nested.exists()
 
   # All cleaned up including nested dirs
-  assert $!temp_path.exists()
+  let removed = assert_some $temp_path
+  assert $!removed.exists()
 
 #[test, vfs]
 def with_temp_dir_returns_block_result()
@@ -88,28 +94,28 @@ def with_temp_dir_returns_block_result()
 def with_temp_dir_cleans_up_on_error()
   let temp_path = nil
 
-  let err = assert_throws $RuntimeError do
+  assert_throws $RuntimeError str: "intentional error" do
     with_temp_dir do |dir|
       temp_path = dir
       open (dir / "file.txt") w do |f|
         f.write "content"
       # Throw an error
       throw RuntimeError "intentional error"
-  assert_eq (str err) "intentional error"
 
   # Directory should still be cleaned up despite error
-  assert $!temp_path.exists()
+  let removed = assert_some $temp_path
+  assert $!removed.exists()
 
 #[test, vfs]
 def each_with_temp_dir_gets_unique_directory()
-  let paths = []
+  let paths @ Array[Str] = []
 
   for _ = Range 5
     with_temp_dir do |dir|
       paths.push (str dir)
 
   # All paths should be unique
-  let unique = {}
+  let unique @ Dict[Str, nil] = {}
   for p = paths
     unique[p] = nil
   assert_eq $unique.len 5
@@ -129,7 +135,8 @@ def with_temp_dir_with_parent_creates_temp_in_custom_location()
     assert $dir.exists()
 
     # Verify the temp dir is inside the custom parent
-    assert_eq $dir.parent.canonical() $parent.canonical()
+    let dir_parent = assert_some $dir.parent
+    assert_eq $dir_parent.canonical() $parent.canonical()
 
     # Should be able to write files
     let test_file = (dir / "test.txt")
@@ -139,7 +146,8 @@ def with_temp_dir_with_parent_creates_temp_in_custom_location()
     assert $test_file.exists()
 
   # After block, temp directory should be cleaned up
-  assert $!temp_path.exists()
+  let removed = assert_some $temp_path
+  assert $!removed.exists()
 
   # But the parent should remain
   assert $parent.exists()
@@ -154,16 +162,16 @@ def with_temp_dir_parent_cleans_up_on_error()
 
   create_dir $custom_parent all: true
 
-  let err = assert_throws $RuntimeError do
+  assert_throws $RuntimeError str: "intentional error" do
     with_temp_dir parent: $custom_parent do |dir|
       temp_path = dir
       open (dir / "file.txt") w do |f|
         f.write "content"
       throw RuntimeError "intentional error"
-  assert_eq (str err) "intentional error"
 
   # Directory should still be cleaned up despite error
-  assert $!temp_path.exists()
+  let removed = assert_some $temp_path
+  assert $!removed.exists()
 
   # Clean up
   remove_dir $custom_parent
@@ -189,21 +197,22 @@ def create_temp_dir_with_parent_creates_temp_in_custom_location()
   let dir = create_temp_dir :parent
   try
     assert $dir.exists()
-    assert_eq $dir.parent.canonical() $parent.canonical()
+    let dir_parent = assert_some $dir.parent
+    assert_eq $dir_parent.canonical() $parent.canonical()
   finally
     remove_dir $dir
     parent.remove_dir()
 
 #[test, vfs]
 def each_create_temp_dir_gets_unique_directory()
-  let paths = []
+  let paths @ Array[Str] = []
 
   for _ = Range 5
     let dir = create_temp_dir()
     paths.push (str dir)
 
   try
-    let unique = {}
+    let unique @ Dict[Str, nil] = {}
     for p = paths
       unique[p] = nil
     assert_eq $unique.len 5
@@ -214,11 +223,15 @@ def each_create_temp_dir_gets_unique_directory()
 #[test, vfs]
 def temp_dir_prefix_and_suffix()
   with_temp_dir parent: . prefix: build- suffix: .d do |dir|
-    assert $dir.name.starts_with("build-")
-    assert $dir.name.ends_with(".d")
-  with_temp_dir parent: . do |dir| assert $dir.name.starts_with("tmp_")
+    let name = assert_some $dir.name
+    assert $name.starts_with("build-")
+    assert $name.ends_with(".d")
+  with_temp_dir parent: . do |dir|
+    let name = assert_some $dir.name
+    assert $name.starts_with("tmp_")
   let dir = create_temp_dir parent: . prefix: cache- suffix: .d
-  assert $dir.name.starts_with("cache-")
-  assert $dir.name.ends_with(".d")
+  let name = assert_some $dir.name
+  assert $name.starts_with("cache-")
+  assert $name.ends_with(".d")
   remove_dir $dir
   assert_throws $ValueError do create_temp_dir prefix: a/b

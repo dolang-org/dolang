@@ -1,5 +1,8 @@
+@check strict
+
 import sys shell
   fs:
+    - @Path
     - with_temp_dir
   test:
     - assert
@@ -7,7 +10,7 @@ import sys shell
     - test
 
 #[test]
-def startup_uses_cache_directory()
+def startup_uses_cache_directory <strand.ScriptInput >strand.ScriptOutput
   if !(sys.os_info().family == :UNIX: && sys.os_info().os != :MACOS:)
     ignore "requires XDG directories"
   with_temp_dir do |dir|
@@ -25,12 +28,12 @@ def startup_uses_cache_directory()
       run $shell.exe --module-path $lib $script
     assert_eq_count $cache 2
 
-def assert_eq_count cache count
+def assert_eq_count cache@Path count@Int
   import test: {assert_eq}
   assert_eq $[...cache.glob("dolang/bytecode/*.dolc")].len $count
 
 #[test]
-def boot_options_deliver_history_and_prelude()
+def boot_options_deliver_history_and_prelude <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let script = (dir / "options.dol")
     script.write r|
@@ -48,16 +51,16 @@ def boot_options_deliver_history_and_prelude()
         run $shell.exe --no-history --fail warning --import shell=s $script false
 
 #[test]
-def repl_directory_errors_are_sys_errors()
+def repl_directory_errors_are_sys_errors <strand.ScriptInput >strand.ScriptOutput
   if !(sys.os_info().family == :UNIX: && sys.os_info().os != :MACOS:)
     ignore "requires XDG directories"
   let error = BinBuf()
   import proc
     test:
+      - assert_catch
       - assert_eq
-      - assert_throws
   env XDG_STATE_HOME: relative do
-    let failure = assert_throws $proc.Error do
+    let failure = assert_catch $proc.Error do
       run $shell.exe --no-cache stdin: [] stderr: $error mode: :CHUNK:
     assert_eq $failure.rc 1
   assert (Str(error.freeze()).contains("XDG_STATE_HOME must be an absolute path"))

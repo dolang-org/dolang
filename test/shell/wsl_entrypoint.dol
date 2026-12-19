@@ -1,3 +1,5 @@
+@check strict
+
 import _vfs proc sys
   fs:
     - with_temp_dir
@@ -17,7 +19,7 @@ if (sys.os_info().os != :LINUX:)
   ignore "requires a Linux target"
 
 #[test]
-def runs_script_through_windows_direction()
+def runs_script_through_windows_direction <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let script = (dir / "script.dol")
     let marker = (dir / "marker")
@@ -44,7 +46,7 @@ def runs_script_through_windows_direction()
     assert_eq $(destination / "cwd-marker").read_str() crossed
 
 #[test]
-def rejects_linux_options_off_windows()
+def rejects_linux_options_off_windows <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let err = (dir / "err.txt")
     for option = ["--distro", "--user"]

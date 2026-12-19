@@ -1,12 +1,16 @@
+@check strict
+
 import _vfs compile exec fs load shell strand std time vfs zip
   std:
     - TypeError
     - CompileError
   test:
     - assert
+    - assert_catch
     - assert_eq
     - assert_throws
     - assert_type
+    - fail
     - test
 
 #[test]
@@ -21,7 +25,7 @@ def module_takes_its_name_from_the_file_stem()
     assert_eq $get() 42
 
 #[test]
-def run_injects_globals()
+def run_injects_globals <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let script = (dir / "script.dol")
     script.write "answer\n"
@@ -36,7 +40,7 @@ def module_injects_globals_during_init()
     assert_eq $m.answer 42
 
 #[test]
-def run_injects_imports()
+def run_injects_imports <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let script = (dir / "script.dol")
     script.write |
@@ -45,7 +49,7 @@ def run_injects_imports()
     assert_eq (exec.run script import: {"config": {answer: 42}}) 42
 
 #[test]
-def run_injects_import_items()
+def run_injects_import_items <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let script = (dir / "script.dol")
     script.write |
@@ -54,7 +58,7 @@ def run_injects_import_items()
     assert_eq (exec.run script import: {config: {answer: 42}}) 42
 
 #[test]
-def run_merges_dict_prelude_with_inject()
+def run_merges_dict_prelude_with_inject <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let script = (dir / "script.dol")
     script.write r|
@@ -67,7 +71,7 @@ def run_merges_dict_prelude_with_inject()
     ) 41
 
 #[test]
-def run_fails_at_its_fail_level()
+def run_fails_at_its_fail_level <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let script = (dir / "script.dol")
     script.write "let unused = 1\n2\n"
@@ -76,38 +80,30 @@ def run_fails_at_its_fail_level()
     assert_throws $CompileError do exec.run $script fail: :WARNING:
     assert_eq (exec.run script) 2
 
-# The message of the error that `block` raises.
-def type_error block
-  let err = assert_throws $TypeError $block
-  str $err
-
 #[test]
-def run_rejects_non_dict_inject()
+def run_rejects_non_dict_inject <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let script = (dir / "script.dol")
     script.write "0\n"
-    let message = type_error do exec.run $script inject: (1 !@ std.Unknown)
-    assert_eq $message "type error: inject: expected `Dict`"
+    assert_throws $TypeError str: "type error: inject: expected `Dict`" do exec.run $script inject: (1 !@ std.Unknown)
 
 #[test]
-def run_rejects_non_dict_import()
+def run_rejects_non_dict_import <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let script = (dir / "script.dol")
     script.write "0\n"
-    let message = type_error do exec.run $script import: (1 !@ std.Unknown)
-    assert_eq $message "type error: import: expected `Dict`"
+    assert_throws $TypeError str: "type error: import: expected `Dict`" do exec.run $script import: (1 !@ std.Unknown)
 
 #[test]
-def run_rejects_non_symbol_inject_key()
+def run_rejects_non_symbol_inject_key <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let script = (dir / "script.dol")
     script.write "0\n"
-    let message = type_error do
+    assert_throws $TypeError str: "type error: inject key: expected `Sym`" do
       exec.run $script inject: ({"answer": 1} !@ std.Unknown)
-    assert_eq $message "type error: inject key: expected `Sym`"
 
 #[test]
-def run_overrides_invocation()
+def run_overrides_invocation <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let script = (dir / "script.dol")
     script.write |
@@ -115,7 +111,7 @@ def run_overrides_invocation()
       [[...shell.args], shell.program]
     let caller_args = [...shell.args]
     assert_eq (exec.run script "-v" "x" program: "tool") [["-v", "x"], "tool"]
-    assert_eq (exec.run script) [[], script]
+    assert_eq (exec.run script) [([] @ Array[Str]), script]
     assert_eq [...shell.args] $caller_args
 
 #[test]
@@ -131,12 +127,11 @@ def module_sees_caller_invocation()
     assert_eq $m.args ["a"]
     assert_eq $m.program demo
     let run = (exec.run !@ std.Unknown)
-    let err = assert_throws $TypeError do run $mod_path module: true a
-    assert_eq (str err) "type error: run: a module takes no arguments or `program:`"
+    assert_throws $TypeError str: "type error: run: a module takes no arguments or `program:`" do run $mod_path module: true a
     assert_throws $TypeError do run $mod_path module: true program: demo
 
 #[test]
-def loaded_programs_run_later()
+def loaded_programs_run_later <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let script = (dir / "script.dol")
     script.write |
@@ -151,13 +146,13 @@ def loaded_programs_run_later()
     assert_throws $CompileError do exec.load $script
 
 #[test]
-def bytecode_runs_with_supplied_imports()
+def bytecode_runs_with_supplied_imports <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let path = (dir / "tool.dolc")
     let unit = compile.compile tool.dol "import config\nconfig.answer\n"
     path.write $unit.emit()
     assert_eq (exec.run path import: {config: {answer: 7}}) 7
-    let err = assert_throws $std.ValueError do
+    let err = assert_catch $std.ValueError do
       exec.run $path inject: {answer: 1}
     assert $str(err).contains("inject")
 
@@ -171,14 +166,15 @@ def bytecode_loads_as_a_module()
     assert_eq $module.answer 3
 
 # Writes a bundle of `members`, a dict of member names to contents.
-def make_bundle path members
+def make_bundle path@fs.Path members@Dict[Str, Str]
   fs.open $path w+ do |file|
     zip.open $file w do |archive|
       for name data = members
-        archive.open $name do |member| member.write $data
+        archive.open $name do |member|
+          let _ = member.write $data
 
 #[test]
-def bundles_find_their_own_modules_first()
+def bundles_find_their_own_modules_first <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let app = (dir / "app")
     make_bundle $app $
@@ -197,7 +193,7 @@ def bundles_reject_injected_globals()
     assert_throws $std.ValueError do exec.load $app inject: {answer: 1}
 
 #[test]
-def bundles_elsewhere_are_copied_to_the_host()
+def bundles_elsewhere_are_copied_to_the_host <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let app = (dir / "app")
     make_bundle $app $
@@ -215,6 +211,7 @@ def bundles_elsewhere_are_copied_to_the_host()
 #[test]
 def find_resolves_bundled_entrypoints()
   let program = exec.find repl
+  else fail()
   assert_eq $program.identity repl
   assert_eq (exec.find "boot") nil
   assert_eq (exec.find "no-such-program-anywhere") nil
@@ -234,8 +231,9 @@ def find_resolves_modules_under_paths()
     let unit = compile.compile b.dol "pub let value = 4\n" module: pkg.b
     (second / "pkg/b.dolc").write $unit.emit()
     let paths = [first, second]
-    let value = do |name|
+    let value = do |name @ Str|
       let program = exec.find $name module: true :paths
+      else fail()
       program.run().value
     assert_eq (value "pkg.a") 1
     assert_eq (value "pkg.sub") 3
@@ -262,7 +260,7 @@ def find_chains_import_handlers()
     finally
       handler.unregister()
 
-def check_module_channels fail
+def check_module_channels fail@Bool
   fs.with_temp_dir do |dir|
     let path = (dir / "module.dol")
     let source = r|
@@ -276,7 +274,7 @@ def check_module_channels fail
     path.write $source
     # The first run compiles, the second loads the cache entry.
     for _ = (0..2)
-      let output = []
+      let output @ Array[Int] = []
       strand.pipeline input: [11, 12] output: $output
         do
           let input = strand.input()
@@ -285,7 +283,7 @@ def check_module_channels fail
             assert_throws $TypeError do exec.run $path module: true
           else
             let module = exec.run $path module: true
-            assert_eq $module.seen []
+            assert_eq $module.seen ([] @ Array[Never])
             let forward = (module.forward !@ (() -> nil))
             forward()
           assert_eq (strand.input()) $input
@@ -313,7 +311,7 @@ def run_passes_channels_through()
       import std
       strand.put $strand.input().next()
     for _ = (0..2)
-      let output = []
+      let output @ Array[Int] = []
       # A script reads and writes the script channels; feeding it plain values
       # shows that the run passes the caller's channels through unchanged.
       let run = (exec.run !@ std.Unknown)
@@ -334,13 +332,13 @@ def run_does_not_retry_runtime_bytecode_errors()
     # Redirected to a plain sink, which a script's channels don't fit.
     let run = (exec.run !@ std.Unknown)
     for _ = (0..2)
-      let output = []
+      let output @ Array[Str] = []
       strand.redirect output: $output do
         assert_throws $load.BytecodeError do run $path
       assert_eq $output ["ran"]
 
 #[test]
-def module_rejects_top_level_return()
+def module_rejects_top_level_return <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let path = (dir / "module.dol")
     path.write "return 42\n"
@@ -358,14 +356,13 @@ def module_checks_its_result()
       strand.put discarded
       return 42
     path.write $compile.compile("script.dol", source).emit()
-    let output = []
+    let output @ Array[Int] = []
     strand.pipeline input: [11, 12] output: $output
       do
         let input = strand.input()
         let sink = strand.output()
-        let err = assert_throws $TypeError do
+        assert_throws $TypeError str: "type error: module result: expected `Module`" do
           exec.run $path module: true
-        assert_eq (str err) "type error: module result: expected `Module`"
         assert_eq (strand.input()) $input
         assert_eq (strand.output()) $sink
         strand.put $input.next()

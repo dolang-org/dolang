@@ -1,14 +1,18 @@
+@check strict
+
 import
   toml:
     - decode
     - encode
     - DecodeError
     - EncodeError
+    - @DecodeErrorKind
+    - @EncodeErrorKind
     - @EncodeValue
   test:
     - assert
+    - assert_catch
     - assert_eq
-    - assert_throws
     - test
   std:
     - @BaseArray
@@ -28,16 +32,16 @@ def parse_bare_values()
 
 #[test]
 def parse_doc()
-  let doc = decode "title = \"TOML\"\n[server]\nport = 8080\nenabled = true\n"
+  let Dict(doc) = decode "title = \"TOML\"\n[server]\nport = 8080\nenabled = true\n"
   assert_eq $doc["title"] "TOML"
-  assert_eq $doc["server"]["port"] 8080
-  assert_eq $doc["server"]["enabled"] true
+  let Dict(server) = doc["server"]
+  assert_eq $server["port"] 8080
+  assert_eq $server["enabled"] true
 
 #[test]
 def parse_arrays_of_tables()
   let users = decode "[[users]]\nname = \"alice\"\n[[users]]\nname = \"bob\"\n"
-  assert_eq $users["users"][0]["name"] "alice"
-  assert_eq $users["users"][1]["name"] "bob"
+  assert_eq $users {"users": [{"name": "alice"}, {"name": "bob"}]}
 
 #[test]
 def round_trip_scalar_values()
@@ -54,30 +58,27 @@ def round_trip_arrays_and_tuples()
 #[test]
 def round_trip_dicts()
   let obj = {"name": "alice", "age": 30}
-  let rt_obj = decode $ encode $obj
+  let Dict(rt_obj) = decode $ encode $obj
   assert_eq $rt_obj["name"] "alice"
   assert_eq $rt_obj["age"] 30
 
 #[test]
 def round_trip_structs()
   let s = struct enabled: true server: (struct port: 8080)
-  let rt = decode $ encode $s
+  let Dict(rt) = decode $ encode $s
   assert_eq $rt["enabled"] true
-  assert_eq $rt["server"]["port"] 8080
+  assert_eq $rt["server"] {"port": 8080}
 
   let cyclic @ Struct[**EncodeValue] = struct()
   cyclic.self = cyclic
-  let err = assert_throws $EncodeError do
+  let err = assert_catch $EncodeError do
     encode $cyclic
   assert_eq $err.kind :CYCLE:
   assert_eq $err.path (:self:,)
 
 #[test]
 def symbol_keys_stringify()
-  let sym_dict = {}
-  sym_dict[:name:] = "alice"
-  let rt_sym = decode $ encode $sym_dict
-  assert_eq $rt_sym["name"] "alice"
+  assert_eq (decode $ encode {name: "alice"}) {"name": "alice"}
 
 #[test]
 def round_trip_nested_structures()
@@ -88,60 +89,61 @@ def round_trip_nested_structures()
         - 80
         - 443
 
-  let rt_nested = decode $ encode $nested
-  assert_eq $rt_nested["service"]["host"] "localhost"
-  assert_eq $rt_nested["service"]["ports"] [80, 443]
+  let Dict(rt_nested) = decode $ encode $nested
+  let Dict(service) = rt_nested["service"]
+  assert_eq $service["host"] "localhost"
+  assert_eq $service["ports"] [80, 443]
 
 #[test]
 def encode_unsupported()
-  let nil_err = assert_throws $TypeError do
+  let nil_err = assert_catch $TypeError do
     encode (nil !@ std.Unknown)
   assert ((str nil_err).contains "nil values are not TOML-representable")
 
-  let nested_nil_err = assert_throws $TypeError do
+  let nested_nil_err = assert_catch $TypeError do
     encode ({a: nil} !@ std.Unknown)
   assert ((str nested_nil_err).contains "nil values are not TOML-representable")
 
-  let key_err = assert_throws $TypeError do
+  let key_err = assert_catch $TypeError do
     encode ({1: "bad"} !@ std.Unknown)
   assert ((str key_err).contains "TOML table keys must be Str or Sym values")
 
-  let record_err = assert_throws $TypeError do
+  let record_err = assert_catch $TypeError do
     encode ({a: (record 1 b: 2)} !@ std.Unknown)
   assert ((str record_err).contains "Record")
 
-  let bin_err = assert_throws $TypeError do
+  let bin_err = assert_catch $TypeError do
     encode (b"\x01\x02" !@ std.Unknown)
   assert ((str bin_err).contains "binary values are not TOML-representable")
 
-  let type_err = assert_throws $TypeError do
+  let type_err = assert_catch $TypeError do
     encode (Range(10) !@ std.Unknown)
   assert ((str type_err).contains "unsupported TOML type")
 
-  let int_err = assert_throws $EncodeError do
+  let int_err = assert_catch $EncodeError do
     encode {a: 99999999999999999999}
   assert_eq $int_err.kind :RANGE:
   assert_eq $int_err.path (:a:,)
 
 #[test]
 def decode_and_encode_errors()
-  let arr = []
+  let arr @ Array[EncodeValue] = []
   arr.push $arr
-  let caught = assert_throws $ValueError do
+  let caught = assert_catch $ValueError do
     encode $arr
   assert ((type caught) == EncodeError)
   let EncodeError(cycle_err) = caught
   assert_eq $cycle_err.kind :CYCLE:
   assert_eq $cycle_err.path (0,)
 
-  let table = {}
+  let table @ Dict[Str, EncodeValue] = {}
   table["self"] = table
-  let table_err = assert_throws $EncodeError do
+  let table_err = assert_catch $EncodeError do
     encode $table
   assert_eq $table_err.kind :CYCLE:
   assert_eq $table_err.path ("self",)
 
-  let caught_parse = assert_throws $DataError do
+  let caught_parse = assert_catch $DataError do
     decode "{ a = "
   assert ((type caught_parse) == DecodeError)
   let DecodeError(parse_err) = caught_parse
@@ -149,8 +151,8 @@ def decode_and_encode_errors()
 
 #[test]
 def decode_error_kind_and_position()
-  def check src kind line column
-    let err = assert_throws $DecodeError do
+  def check src@Str kind@DecodeErrorKind line@Int column@Int
+    let err = assert_catch $DecodeError do
       decode $src
     assert_eq (err.kind, err.line, err.column) (kind, line, column)
 
@@ -172,8 +174,8 @@ def decode_large_ints()
 
 #[test]
 def encode_error_paths()
-  def check value kind path
-    let err = assert_throws $EncodeError do
+  def check value@EncodeValue kind@EncodeErrorKind path@Tuple[*(Str | Sym | Int)]
+    let err = assert_catch $EncodeError do
       encode $value
     assert_eq (err.kind, err.path) (kind, path)
 

@@ -1,9 +1,13 @@
+@check strict
+
 import fs.unix fs.windows sys sys.freebsd sys.linux sys.macos sys.unix sys.windows
   test:
     - assert
     - assert_eq
+    - assert_some
     - assert_type
     - assert_throws
+    - fail
     - test
   fs:
     - Path
@@ -54,7 +58,7 @@ import fs.unix fs.windows sys sys.freebsd sys.linux sys.macos sys.unix sys.windo
     - OutOfMemoryError
 
 class LibraryError: Error
-  def (init) self message code
+  def (init) self message@Str code@sys.ErrorCode
     impl(Error).(init) $self $message code: $code
 
 #[test]
@@ -116,7 +120,7 @@ def system_errors_are_constructible_and_subclassable()
   let missing = NotFoundError "library lookup failed" code: $sys.linux.Errno[:ENOENT:]
   assert_type $NotFoundError $missing
   assert_type $Error $missing
-  assert_eq $missing.code.value $sys.linux.Errno[:ENOENT:].value
+  assert_eq $assert_some(missing.code).value $sys.linux.Errno[:ENOENT:].value
   assert_eq (str missing) "library lookup failed (ENOENT)"
 
   let invalid = InvalidInputError "invalid argument"
@@ -171,7 +175,7 @@ def system_errors_are_constructible_and_subclassable()
   let custom = LibraryError "library failed" $sys.windows.WinError[:ERROR_ACCESS_DENIED:]
   assert_type $LibraryError $custom
   assert_type $Error $custom
-  assert_eq $custom.code.value $sys.windows.WinError[:ERROR_ACCESS_DENIED:].value
+  assert_eq $assert_some(custom.code).value $sys.windows.WinError[:ERROR_ACCESS_DENIED:].value
   assert_eq (str custom) "library failed (ERROR_ACCESS_DENIED)"
   assert_throws $LibraryError do
     throw custom
@@ -185,6 +189,7 @@ def system_errors_carry_paths()
   let windows = fs.windows.Path r"C:\dst"
   let both = NotFoundError "copy failed" code: $sys.linux.Errno[:ENOENT:] paths: (unix, windows)
   let src dst = both.paths
+  else fail()
   assert_type $fs.unix.Path $src
   assert_type $fs.windows.Path $dst
   assert_eq $src $unix

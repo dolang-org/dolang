@@ -3,7 +3,7 @@
 
 @check strict
 
-import std proc shell term fs:
+import std proc shell strand term fs:
   - @Path
 
 # Unredirected output is written as lines, which a def without `>` lacks
@@ -61,9 +61,13 @@ pub def proxy <Iter[Value] >Sink[Str] -> nil
   git status
   nil
 
-# `shell.sub` gives its block an output of its own
-pub def captures <Iter[Value] -> Str
+# `shell.sub` gives its block an input and output of its own
+pub def captures() -> Str
   shell.sub do proc.run echo x
+
+# With `input:`, the block reads that input
+pub def captures_input <Iter[Value] -> Str
+  shell.sub input: $strand.input() do proc.run cat
 
 # `term.with` gives its block the terminal's input and output
 pub def effect() -> nil

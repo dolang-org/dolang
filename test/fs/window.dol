@@ -1,3 +1,5 @@
+@check strict
+
 import test: {assert_eq, assert_throws, test}
 
 import fs:
@@ -15,7 +17,7 @@ import testlib.vfs: {vfs}
 import std: {StateError, UnsupportedError}
 
 # Distinct bytes at every offset, longer than a file buffer.
-def numbered()
+def numbered() -> Str
   "".join ((0..20000).map(do |i| "$i\n"))
 
 #[test, vfs]
@@ -25,7 +27,7 @@ def forked_windows_read_concurrently()
   let data = open $path do |file| file.read_all()
   let chunk = (data.len // 4)
   def check file @ (File | RawFile)
-    let strands = []
+    let strands @ Array[strand.Task[Bin]] = []
     for i = (0..4)
       let start = (i * chunk)
       let w = Window $file.fork() (start..(start + chunk))

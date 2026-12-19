@@ -1,3 +1,5 @@
+@check strict
+
 import base64
   fs
   compress
@@ -11,7 +13,10 @@ import base64
     - vfs
   test:
     - assert
+    - assert_cast
+    - assert_catch
     - assert_eq
+    - assert_some
     - assert_throws
     - assert_type
     - test
@@ -26,7 +31,7 @@ import base64
 
 import fs.unix: unix_fs
 
-def write_archive path compression
+def write_archive path@(Str | fs.Path | io.Io) compression@tar.Compression
   tar.write $path compression: $compression do |archive|
     assert_type $tar.Writer $archive
     assert_eq $archive.compression $compression
@@ -40,7 +45,7 @@ def write_archive path compression
     archive.symlink (unix_fs.Path "hello.txt") link
     archive.hard_link (unix_fs.Path "hello.txt") hardlink
 
-def check_archive path compression
+def check_archive path@(Str | fs.Path | io.Io) compression@tar.Compression
   tar.read $path do |archive|
     assert_type $tar.Reader $archive
     assert_eq $archive.compression $compression
@@ -59,7 +64,7 @@ def check_archive path compression
 
     let empty = archive.next()
     assert_eq $empty.path (unix_fs.Path "empty")
-    assert_eq ([...empty]) []
+    assert_eq ([...empty]) ([] @ Array[Bin])
 
     let folder = archive.next()
     assert_eq $folder.type :DIR:
@@ -67,21 +72,21 @@ def check_archive path compression
 
     let link = archive.next()
     assert_eq $link.type :SYMLINK:
-    assert_type $unix_fs.Path $link.link_name
-    assert_eq [...link.link_name.components] ["hello.txt"]
+    let link_name = assert_cast $unix_fs.Path $link.link_name
+    assert_eq [...link_name.components] ["hello.txt"]
 
     let hardlink = archive.next()
     assert_eq $hardlink.type :HARDLINK:
-    assert_type $unix_fs.Path $hardlink.link_name
-    assert_eq [...hardlink.link_name.components] ["hello.txt"]
+    let hardlink_name = assert_cast $unix_fs.Path $hardlink.link_name
+    assert_eq [...hardlink_name.components] ["hello.txt"]
 
 #[test, vfs]
 def round_trip_compression_formats()
-  let formats = $
-    - [:NONE:, "tar"]
-    - [:GZIP:, "tar.gz"]
-    - [:ZSTD:, "tar.zst"]
-    - [:XZ:, "tar.xz"]
+  let formats @ Array[Tuple[tar.Compression, Str]] = $
+    - (:NONE:, "tar")
+    - (:GZIP:, "tar.gz")
+    - (:ZSTD:, "tar.zst")
+    - (:XZ:, "tar.xz")
   for compression suffix = formats
     let path = "archive.$suffix"
     write_archive $path $compression
@@ -89,17 +94,17 @@ def round_trip_compression_formats()
 
 #[test, vfs]
 def compression_is_inferred_from_extension()
-  let formats = $
-    - [:NONE:, "tar"]
-    - [:GZIP:, "tar.gz"]
-    - [:GZIP:, "tgz"]
-    - [:GZIP:, "TAR.GZ"]
-    - [:ZSTD:, "tar.zst"]
-    - [:ZSTD:, "tzst"]
-    - [:ZSTD:, "TAR.ZST"]
-    - [:XZ:, "tar.xz"]
-    - [:XZ:, "txz"]
-    - [:XZ:, "TAR.XZ"]
+  let formats @ Array[Tuple[tar.Compression, Str]] = $
+    - (:NONE:, "tar")
+    - (:GZIP:, "tar.gz")
+    - (:GZIP:, "tgz")
+    - (:GZIP:, "TAR.GZ")
+    - (:ZSTD:, "tar.zst")
+    - (:ZSTD:, "tzst")
+    - (:ZSTD:, "TAR.ZST")
+    - (:XZ:, "tar.xz")
+    - (:XZ:, "txz")
+    - (:XZ:, "TAR.XZ")
   for compression suffix = formats
     let path = "inferred.$suffix"
     tar.write $path do |archive|
@@ -131,12 +136,12 @@ def advancing_invalidates_entry_and_skips_payload()
 
 #[test, vfs]
 def entry_size_is_enforced()
-  let overflow = assert_throws $ValueError do
+  let overflow = assert_catch $ValueError do
     tar.write too-large.tar do |archive|
       archive.entry item size: 2 do |entry| entry.write abc
   assert (((str overflow).contains "declared size") || ((str overflow).contains "exceeds"))
 
-  let underflow = assert_throws $ValueError do
+  let underflow = assert_catch $ValueError do
     tar.write too-small.tar do |archive|
       archive.entry item size: 3 do |entry| entry.write ab
   assert ((str underflow).contains "declared 3 bytes")
@@ -154,12 +159,14 @@ def scoped_handles_are_invalid_after_return()
   tar.write scoped.tar do |archive|
     archive.entry item size: 0 do |entry|
       escaped_writer = entry
-  assert_throws $StateError do escaped_writer.write x
+  let writer = assert_some $escaped_writer
+  assert_throws $StateError do writer.write x
 
   let escaped_entry = nil
   tar.read scoped.tar do |archive|
     escaped_entry = archive.next()
-  assert_throws $StateError do escaped_entry.read 1
+  let entry = assert_some $escaped_entry
+  assert_throws $StateError do entry.read 1
 
 #[test, vfs]
 def errors_still_close_entry_and_archive_scopes()
@@ -280,9 +287,10 @@ def native_consumers_use_entries()
     archive.entry empty size: 0 do |entry|
       escaped = compress.compress $entry :GZIP:
   # The handle the compressor holds was closed with the entry's scope.
+  let compressor = assert_some $escaped
   assert_throws $Error do
-    escaped.write "late"
-    escaped.close()
+    compressor.write "late"
+    compressor.close()
 
   tar.read nested.tar do |archive|
     let entry = archive.next()

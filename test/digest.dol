@@ -1,3 +1,5 @@
+@check strict
+
 import digest
   fs
   io
@@ -8,6 +10,7 @@ import digest
     - vfs
   test:
     - assert
+    - assert_catch
     - assert_eq
     - assert_type
     - assert_throws
@@ -17,30 +20,34 @@ import digest
     - TypeError
     - ValueError
 
-let ALGORITHMS = $
-  - [digest.blake3, digest.Blake3]
-  - [digest.md5, digest.Md5]
-  - [digest.sha1, digest.Sha1]
-  - [digest.sha256, digest.Sha256]
-  - [digest.sha512, digest.Sha512]
+@let Hash = ((Str | Bin | io.Io) -> Bin)
+
+# Each algorithm's function, and its state's class as a constructor.
+let ALGORITHMS @ Array[Tuple[Hash, () -> digest.State]] = $
+  - (digest.blake3, digest.Blake3)
+  - (digest.md5, digest.Md5)
+  - (digest.sha1, digest.Sha1)
+  - (digest.sha256, digest.Sha256)
+  - (digest.sha512, digest.Sha512)
 
 # A readable stream over `data` that returns at most 1000 bytes per read, and
 # calls `on_read` first when set.
 class Pieces: io.Io
-  pub field data pos
-  pub field on_read = nil
+  pub field data @ Bin
+  pub field pos @ Int = 0
+  pub field on_read @ ((() -> Value) | nil) = nil
 
-  def (init) self data
+  def (init) self data @ Bin
     self.data = data
-    self.pos = 0
 
   #[getter]
-  pub def readable _self
+  pub def readable _self -> Bool
     true
 
-  pub def read_some self size
-    if self.on_read
-      self.on_read()
+  pub def read_some self size @ Int -> Bin
+    let on_read = self.on_read
+    if on_read
+      on_read()
     let end = (self.pos + size.min(1000))
     if (end > self.data.len)
       end = self.data.len
@@ -51,10 +58,10 @@ class Pieces: io.Io
 # A stream that only writes.
 class Drain: io.Io
   #[getter]
-  pub def writable _self
+  pub def writable _self -> Bool
     true
 
-  pub def write_some _self _data
+  pub def write_some _self _data @ (Str | Bin) -> Int
     0
 
 # Lines that together span more than two hash chunks.
@@ -69,9 +76,9 @@ def join items @ Array[Str] -> Bin
     out.extend $item
   out.freeze()
 
-def test_state func ty expected_abc
+def test_state func@Hash ty@(() -> digest.State) expected_abc@Str
   let state = ty()
-  assert_type $ty $state
+  assert_eq (type state) $ty
   assert_type $digest.State $state
 
   let same = state.update "a"
@@ -126,22 +133,19 @@ def sha512_hashes_expected_values()
 
 #[test]
 def state_type_is_not_instantiable()
-  let err = assert_throws $TypeError do
+  assert_throws $TypeError str: "type error: not instantiable" do
     digest.State()
-  assert_eq (str err) "type error: not instantiable"
 
 #[test]
 def update_rejects_non_string_non_binary()
   let bad = digest.Blake3()
-  let err = assert_throws $TypeError do
+  assert_throws $TypeError str: "type error: expected `Str`, `Bin`, or a byte I/O provider" do
     bad.update (123 !@ std.Unknown)
-  assert_eq (str err) "type error: expected `Str`, `Bin`, or a byte I/O provider"
 
 #[test]
 def digest_functions_reject_non_string_non_binary()
-  let md5_err = assert_throws $TypeError do
+  assert_throws $TypeError str: "type error: expected `Str`, `Bin`, or a byte I/O provider" do
     digest.md5 (123 !@ std.Unknown)
-  assert_eq (str md5_err) "type error: expected `Str`, `Bin`, or a byte I/O provider"
 
 #[test, vfs]
 def hashes_open_files()
@@ -187,19 +191,18 @@ def hashes_do_streams()
 def concurrent_update_is_rejected()
   let state = digest.Sha256()
   let stream = Pieces b"abc"
-  let errors = []
+  let errors @ Array[ConflictError] = []
   stream.on_read = do
     if (errors.len == 0)
-      errors.push $ assert_throws $ConflictError do state.update "x"
+      errors.push $ assert_catch $ConflictError do state.update "x"
   state.update $stream
   assert_eq $errors.len 1
   assert_eq (state.digest()) (digest.sha256 "abc")
 
 #[test]
 def unreadable_stream_is_rejected()
-  let err = assert_throws $ValueError do
+  assert_throws $ValueError str: "value error: data must be readable" do
     digest.blake3 (Drain())
-  assert_eq (str err) "value error: data must be readable"
   assert_throws $ValueError do digest.Md5().update (Drain())
 
 #[test]
@@ -220,4 +223,4 @@ def canceled_update_keeps_state()
   go_send.close()
   # The chunks hashed before the cancel stay in the state, which is usable.
   assert (state.digest() != digest.blake3(b""))
-  state.update "more"
+  let _ = state.update "more"

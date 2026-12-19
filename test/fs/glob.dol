@@ -1,3 +1,5 @@
+@check strict
+
 import fs std
   testlib.vfs:
     - vfs
@@ -7,16 +9,21 @@ import fs std
     - assert
     - assert_throws
     - assert_type
+    - assert_some
+    - fail
     - assert_eq
     - fixture
     - test
+    - @TestFn
   fs:
     - glob
     - symlink_dir
     - Path
 
 #[fixture]
-def populate block ...rest
+def populate[R @ {*(Sym): Value}]
+  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+do
   Path("src").create_dir all: true
   Path("src/lib.rs").write ""
   Path("src/foo.rs").write ""
@@ -69,26 +76,26 @@ def literal_dir()
 
 #[test, vfs, populate]
 def literal_missing()
-  assert_eq [...glob "nonexistent.rs"] []
+  assert_eq [...glob "nonexistent.rs"] ([] @ Array[Path])
 
 # A literal prefix that doesn't lead to a directory has nothing below it to
 # match.
 #[test, vfs, populate]
 def missing_prefix()
-  assert_eq [...glob "missing/*.rs"] []
-  assert_eq [...glob "missing/deeper/**/*.rs"] []
+  assert_eq [...glob "missing/*.rs"] ([] @ Array[Path])
+  assert_eq [...glob "missing/deeper/**/*.rs"] ([] @ Array[Path])
 
 #[test, vfs, populate]
 def prefix_through_file()
-  assert_eq [...glob "build.rs/*.rs"] []
-  assert_eq [...glob "build.rs/sub/*.rs"] []
+  assert_eq [...glob "build.rs/*.rs"] ([] @ Array[Path])
+  assert_eq [...glob "build.rs/sub/*.rs"] ([] @ Array[Path])
 
 # The same holds for the path searched from.
 #[test, vfs, populate]
 def path_missing_root()
-  assert_eq [...Path("missing").glob("*.rs")] []
-  assert_eq [...Path("build.rs").glob("*.rs")] []
-  assert_eq [...Path("build.rs/sub").glob("*.rs")] []
+  assert_eq [...Path("missing").glob("*.rs")] ([] @ Array[Path])
+  assert_eq [...Path("build.rs").glob("*.rs")] ([] @ Array[Path])
+  assert_eq [...Path("build.rs/sub").glob("*.rs")] ([] @ Array[Path])
 
 #[test, vfs, populate]
 def result_is_seq()
@@ -97,6 +104,7 @@ def result_is_seq()
   assert_eq $paths[0] (Path "src/foo.rs")
   assert_eq [...paths[1..]] [Path "src/lib.rs"]
   let first ...rest = paths
+  else fail()
   assert_eq $first (Path "src/foo.rs")
   assert_eq [...rest] [Path "src/lib.rs"]
   # Not consumed by iteration
@@ -106,7 +114,9 @@ def result_is_seq()
 
 # `src` holds a link back out to `outside`.
 #[fixture]
-def with_link block ...rest
+def with_link[R @ {*(Sym): Value}]
+  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+do
   Path("outside").create_dir()
   Path("outside/out.rs").write ""
   symlink_dir $Path("outside").canonical() (Path "src/link")
@@ -166,7 +176,7 @@ def scoped()
     assert_eq $paths.next() $Path("src/foo.rs")
     (1 + paths.count())
   assert_eq $count 2
-  assert_eq (glob "*.none" do |paths| [...paths]) []
+  assert_eq (glob "*.none" do |paths| [...paths]) ([] @ Array[Path])
   assert_throws $std.TypeError do
     glob "*" sorted: (1 !@ std.Unknown) do |paths| paths.next()
 
@@ -185,8 +195,9 @@ def scoped_closed_on_error()
     glob "**/*.rs" do |paths|
       saved = paths
       throw ValueError "stop"
+  let closed = assert_some $saved
   assert_throws $std.StateError do
-    saved.next()
+    closed.next()
 
 #[test, vfs, populate]
 def scoped_rejects_pattern_before_block()
@@ -202,7 +213,7 @@ def limit()
   assert_eq [...glob "**/*.rs" limit: 1] [Path "build.rs"]
   assert_eq [...glob "**/*.rs" limit: 2] [Path "build.rs", Path "src/foo.rs"]
   assert_eq $(glob "**/*.rs" limit: 9).len 3
-  assert_eq [...glob "**/*.rs" limit: 0] []
+  assert_eq [...glob "**/*.rs" limit: 0] ([] @ Array[Path])
   assert_eq [...Path("src").glob("*.rs", limit: 1)] [Path "src/foo.rs"]
   let found = glob "**/*.rs" limit: 2 sorted: true do |paths|
     [...paths]
@@ -236,12 +247,12 @@ def several_patterns()
     - $Path("src/lib.rs")
   let patterns = ["src/f*", "build.*"]
   assert_eq [...glob ...patterns] [Path "build.rs", Path "src/foo.rs"]
-  assert_eq [...glob ...[]] []
+  assert_eq [...glob ...([] @ Array[Str])] ([] @ Array[Path])
   assert_eq [...Path("src").glob("f*", "l*")] [Path "src/foo.rs", Path "src/lib.rs"]
   let found = glob "src/l*" "build.*" sorted: true do |paths|
     [...paths]
   assert_eq $found [Path "build.rs", Path "src/lib.rs"]
-  assert_eq (glob ...[] do |paths| [...paths]) []
+  assert_eq (glob ...([] @ Array[Str]) do |paths| [...paths]) ([] @ Array[Path])
   assert_throws $std.Error do [...glob "*.rs" "src/**x"]
   assert_throws $std.TypeError do [...glob((1 !@ std.Unknown), "*.rs")]
 

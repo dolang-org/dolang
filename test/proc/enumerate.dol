@@ -1,3 +1,5 @@
+@check strict
+
 import proc shell sys uuid
   testlib.vfs:
     - vfs
@@ -9,6 +11,7 @@ import proc shell sys uuid
   test:
     - assert
     - assert_eq
+    - assert_some
     - assert_type
     - assert_throws
     - test
@@ -31,11 +34,11 @@ let is_windows = (sys.os_info().family == :WINDOWS:)
 let absent_pid = 2147483640
 
 # Returns the PIDs of every process whose command line carries `nonce`.
-def pids_carrying nonce
-  let pids = []
+def pids_carrying nonce@Str -> Array[Int]
+  let pids @ Array[Int] = []
   for info = proc.enumerate()
     let cmdline = info.cmdline
-    if (cmdline != nil && cmdline.contains(nonce))
+    if (cmdline && cmdline.contains(nonce))
       pids.push $info.pid
   pids
 
@@ -53,7 +56,7 @@ def pids_carrying nonce
 # and the shell tricks that work around that (`echo $$`) have no cmd.exe
 # equivalent that behaves the same under Wine. Every later test starts from a
 # record this API produced.
-def start_marked_process()
+def start_marked_process -> Tuple[strand.Task[Value], Int, Str]
   let nonce = "dolang-proc-marker-$(uuid.Uuid.generate().hex)"
 
   # The first stage writes nothing and does not return, so the pipe stays open
@@ -63,7 +66,7 @@ def start_marked_process()
     do grep $nonce
     do collect()
 
-  let pid = nil
+  let pid @ (Int | nil) = nil
   let attempts = 0
   while (pid == nil && attempts < 500)
     let running = pids_carrying $nonce
@@ -77,11 +80,11 @@ def start_marked_process()
     else
       sleep 0.02
       attempts = (attempts + 1)
-  assert (pid != nil) "marked process never appeared: no process carries $nonce"
-  [worker, pid, nonce]
+  let found = assert_some $pid "marked process never appeared: no process carries $nonce"
+  (worker, found, nonce)
 
 # Stops the strand running a marked process, whatever state it ended in.
-def stop_marked_process worker
+def stop_marked_process worker@strand.Task[Value]
   worker.cancel()
   # `wait` rather than `join`: the marked process is meant to die, so the
   # strand's result is either a cancellation or a signal report, and neither is
@@ -119,22 +122,19 @@ def open_a_process_by_pid_and_terminate_it()
 
     # The split command line is portable, including on Windows, where it is
     # reconstructed from the one string the kernel keeps.
-    assert (info.cmdline != nil)
-    assert (info.cmdline.contains(nonce))
+    assert (assert_some(info.cmdline).contains(nonce))
 
     assert (info.cwd != nil)
 
     # Platform-specific process fields are nil on the other platform.
     if is_windows
       assert_eq $info.unix_id nil
-      assert (info.token_info != nil)
-      assert (info.token_info.user_sid != nil)
-      assert (info.cmdline_win.contains(nonce))
+      assert (assert_some(info.token_info).user_sid != nil)
+      assert (assert_some(info.cmdline_win).contains(nonce))
     else
       assert_eq $info.token_info nil
       assert_eq $info.cmdline_win nil
-      assert (info.unix_id != nil)
-      assert (info.unix_id.uid >= 0)
+      assert (assert_some(info.unix_id).uid >= 0)
 
     # Still running, so there is no status yet.
     assert_eq $info.status nil
@@ -154,7 +154,7 @@ def open_a_process_by_pid_and_terminate_it()
       # described — as gone, with everything read out of its address space
       # now absent.
       let after = p.info()
-      assert_eq $after.status.code 1
+      assert_eq $assert_some(after.status).code 1
       # A zombie is not reliably still there on Unix, since the strand
       # running the process reaps it, so there is no peer assertion.
 
@@ -173,7 +173,7 @@ def describe_a_process_by_pid_without_opening_it()
     assert_type $proc.Info $info
     assert_eq $info.pid $pid
     assert (info.parent_pid != nil)
-    assert (info.cmdline.contains(nonce))
+    assert (assert_some(info.cmdline).contains(nonce))
     assert_eq $info.status nil
 
     # The record is the one enumeration would have produced for the same
@@ -183,19 +183,18 @@ def describe_a_process_by_pid_without_opening_it()
       if (entry.pid == pid)
         listed = entry
         break
-    assert (listed != nil)
-    assert_eq $info.name $listed.name
-    assert_eq (str info.exe) (str listed.exe)
-    assert_eq $info.cmdline $listed.cmdline
+    let record = assert_some $listed
+    assert_eq $info.name $record.name
+    assert_eq (str info.exe) (str record.exe)
+    assert_eq $info.cmdline $record.cmdline
 
     # Same record, whichever route produced it — an enumerated record is not
     # a reduced one. The credentials are the field that would show it up,
     # being the one a listing might have been tempted to leave out.
     if is_windows
-      assert (listed.token_info != nil)
-      assert_eq $listed.token_info.user_sid $info.token_info.user_sid
+      assert_eq $assert_some(record.token_info).user_sid $assert_some(info.token_info).user_sid
     else
-      assert_eq $listed.unix_id.uid $info.unix_id.uid
+      assert_eq $assert_some(record.unix_id).uid $assert_some(info.unix_id).uid
   finally
     stop_marked_process $worker
 
@@ -211,7 +210,7 @@ def describe_the_target_process_without_a_pid()
   # was launched as need not be spelled the same way.
   let host = with_host do
     let info = proc.info()
-    assert_eq (str(info.exe.canonical())) (str(shell.exe.canonical()))
+    assert_eq (str(assert_some(info.exe).canonical())) (str(shell.exe.canonical()))
     info
 
   let target_exe = vfs_exe()
@@ -224,7 +223,7 @@ def describe_the_target_process_without_a_pid()
     if !is_windows
       # Reading the executable path of a process running as another user needs
       # rights the Windows service does not hand back.
-      assert_eq (str(target.exe.canonical())) (str(target_exe.canonical()))
+      assert_eq (str(assert_some(target.exe).canonical())) (str(target_exe.canonical()))
 
   # The same record `info` produces for that PID explicitly.
   let again = proc.info $target.pid
@@ -250,7 +249,7 @@ def open_with_a_block_scopes_the_handle()
       assert_eq $p.pid $pid
       "block result"
     assert_eq $result "block result"
-    assert_throws $StateError do escaped.info()
+    assert_throws $StateError do assert_some(escaped).info()
 
     # An unwinding block closes the handle too, and the error is what
     # propagates — not anything the close ran into.
@@ -259,7 +258,7 @@ def open_with_a_block_scopes_the_handle()
       proc.open $pid do |p|
         escaped = p
         throw ValueError "from the block"
-    assert_throws $StateError do escaped.info()
+    assert_throws $StateError do assert_some(escaped).info()
   finally
     stop_marked_process $worker
 
@@ -287,10 +286,10 @@ def open_an_enumerated_record()
       if (info.pid == pid)
         found = info
         break
-    assert (found != nil) "marked process was not listed by enumerate"
-    assert_eq $found.pid $pid
+    let record = assert_some $found "marked process was not listed by enumerate"
+    assert_eq $record.pid $pid
 
-    let p = proc.open $found
+    let p = proc.open $record
     assert_eq $p.pid $pid
     p.close()
   finally

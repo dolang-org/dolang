@@ -1,3 +1,5 @@
+@check strict
+
 import xml
   _vm.unattend:
     - unattend_xml

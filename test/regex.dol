@@ -1,10 +1,15 @@
+@check strict
+
 import regex
 import regex: {Regex}
 import std
 import std: {Iter}
 import test:
   - assert
+  - assert_catch
   - assert_eq
+  - assert_some
+  - fail
   - assert_throws
   - assert_type
   - test
@@ -12,7 +17,7 @@ import test:
 #[test]
 def compile_match_and_find()
   let date_pattern = Regex r"(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})"
-  let caps = date_pattern.match "2024-03-15"
+  let caps = assert_some $date_pattern.match("2024-03-15")
 
   assert_type $regex.Captures $caps
   assert_type $regex.Match $caps[0]
@@ -28,7 +33,7 @@ def compile_match_and_find()
   assert_eq $no_match nil
 
   let optional = Regex r"(a)?(?<rest>b)(?<tail>c)?"
-  let caps = optional.match "b"
+  let caps = assert_some $optional.match("b")
   assert_throws $std.MissingPosError do caps[1]
   assert_throws $std.MissingKeyError do caps["tail"]
   assert_eq $caps.get(1) nil
@@ -55,7 +60,7 @@ def compile_match_and_find()
 #[test]
 def named_groups_take_no_number()
   let date = Regex r"(?<y>\d{4})-(\d{2})-(\d{2})"
-  let caps = date.match "2024-03-15"
+  let caps = assert_some $date.match("2024-03-15")
   assert_eq (str caps[0]) "2024-03-15"
   assert_eq (str caps[1]) "03"
   assert_eq (str caps[2]) "15"
@@ -66,8 +71,9 @@ def named_groups_take_no_number()
 #[test]
 def unpack_captures()
   let date = Regex r"(?<y>\d{4})-(\d{2})-(\d{2})"
-  let caps = date.match "2024-03-15"
+  let caps = assert_some $date.match("2024-03-15")
   let whole m d :y = caps
+  else fail()
   assert_type $regex.Match $whole
   assert_eq (str whole) "2024-03-15"
   assert_eq (str m) "03"
@@ -79,42 +85,44 @@ def unpack_captures()
   assert_eq (str again) "2024-03-15"
 
   assert_throws $std.UnexpectedPosError do
-    let _ _ y: _ = caps
+    let _ _ y: _ = (caps !@ std.Unknown)
   assert_throws $std.UnexpectedKeyError do
-    let _ _ _ = caps
+    let _ _ _ = (caps !@ std.Unknown)
   assert_throws $std.MissingPosError do
-    let _ _ _ _ y: _ = caps
+    let _ _ _ _ y: _ = (caps !@ std.Unknown)
   assert_throws $std.MissingKeyError do
-    let _ _ _ y: _ z: _ = caps
+    let _ _ _ y: _ z: _ = (caps !@ std.Unknown)
 
 #[test]
 def unpack_captures_holes()
   let optional = Regex r"(a)?(b)(?<c>c)?(d)?"
 
   # A missing group takes its default without shifting later items
-  bind optional.match("b")
+  bind assert_some $optional.match("b")
     - _
     - a = "none"
     - b = nil
     :c = "none"
+  else fail()
   assert_eq $a "none"
   assert_eq (str b) "b"
   assert_eq $c "none"
 
   # A trailing hole is not a leftover item
-  let _ a b = optional.match "ab"
+  let _ a b = assert_some $optional.match("ab")
+  else fail()
   assert_eq (str a) "a"
   assert_eq (str b) "b"
 
   assert_throws $std.MissingPosError do
-    let _ _a _b = optional.match "b"
+    let _ _a _b = (optional.match("b") !@ std.Unknown)
   assert_throws $std.MissingKeyError do
-    let _ _ _ c: _ = optional.match "ab"
+    let _ _ _ c: _ = (optional.match("ab") !@ std.Unknown)
 
 #[test]
 def unpack_captures_rests()
   let pattern = Regex r"(a)?(b)(?<c>c)?(?<e>e)(d)"
-  let caps = pattern.match "bed"
+  let caps = assert_some $pattern.match("bed")
 
   # A mixed rest keeps holes and fixed indices
   let whole ...rest = caps
@@ -125,6 +133,7 @@ def unpack_captures_rests()
     - d = nil
     :c = "none"
     :e
+  else fail()
   assert_eq $a "none"
   assert_eq (str b) "b"
   assert_eq (str d) "d"
@@ -132,34 +141,40 @@ def unpack_captures_rests()
   assert_eq (str e) "e"
 
   # A rest of a rest
-  let _ ...outer = pattern.match "abed"
+  let _ ...outer = assert_some $pattern.match("abed")
   let _ ...inner = outer
+  else fail()
   let b2 d2 :e = inner
+  else fail()
   assert_eq (str b2) "b"
   assert_eq (str d2) "d"
   assert_eq (str e) "e"
 
   # Unpacking a rest again gives the same items
   let _ b3 ..._ = outer
+  else fail()
   assert_eq (str b3) "b"
 
   # A positional rest has no keys; a keyed rest has no positional items
-  let full = pattern.match "abed"
+  let full = assert_some $pattern.match("abed")
   let _ *pos **keys = full
   let _ b4 d4 = pos
+  else fail()
   assert_eq (str b4) "b"
   assert_eq (str d4) "d"
   assert_throws $std.MissingKeyError do
     let _ _ _ e: _ = (pos !@ std.Unknown)
   let :e = keys
+  else fail()
   assert_eq (str e) "e"
   assert_throws $std.MissingPosError do
     let _x ..._ = (keys !@ std.Unknown)
 
   # Taken keys are left out of the rest
   let _ _ _ _ e: _ ...others = full
+  else fail()
   assert_throws $std.MissingKeyError do
-    let e: _ = others
+    let e: _ = (others !@ std.Unknown)
 
   # A rest only unpacks
   assert_throws $std.UnsupportedError do
@@ -198,6 +213,7 @@ def split_iter_unpack()
   assert_eq $collected ["hello", "world", "foo"]
 
   let first ...rest = re.split "a b c d"
+  else fail()
   assert_eq $first "a"
   assert_eq ([...rest]) ["b", "c", "d"]
 
@@ -205,23 +221,27 @@ def split_iter_unpack()
   assert ((parts.buffer()) == parts)
 
   let a b c = re.split "x y z"
+  else fail()
   assert_eq $a "x"
   assert_eq $b "y"
   assert_eq $c "z"
 
   let head *tail = re.split "p q r"
+  else fail()
   assert_eq $head "p"
   assert_eq ([...tail]) ["q", "r"]
 
   let _h *_t **keys = re.split "p q r"
-  assert_eq ({...keys}) {}
+  else fail()
+  let keyed @ Dict[Sym, Str] = {...keys}
+  assert_eq $keyed.len 0
 
 #[test]
 def split_unpack_atomic()
   let re = Regex r"\s+"
 
   let failed = try
-    let _a _b = re.split "x y z"
+    let _a _b = (re.split "x y z" !@ std.Unknown)
     false
   catch _
     true
@@ -229,7 +249,7 @@ def split_unpack_atomic()
 
   let iter = re.split "a b c d"
   failed = try
-    let _x _y = iter
+    let _x _y = (iter !@ std.Unknown)
     false
   catch _
     true
@@ -237,7 +257,7 @@ def split_unpack_atomic()
   assert_eq ([...iter]) ["a", "b", "c", "d"]
 
   failed = try
-    let _a _b _c = re.split "x y"
+    let _a _b _c = (re.split "x y" !@ std.Unknown)
     false
   catch _
     true
@@ -261,14 +281,18 @@ def split_unpack_readonly()
   for i = std.Range $cases.len
     let parts = cases[i]
     let e0 e1 ...tail_items = expected[i]
+    else fail()
     let e_tail = [...tail_items]
     let head ...rest = parts
+    else fail()
     assert_eq $head $e0
     let again ...other = parts
+    else fail()
     assert_eq $again $head
     assert_throws $std.MissingPosError do
-      let _a _b _c _d _e = parts
+      let _a _b _c _d _e = (parts !@ std.Unknown)
     let second ...child = rest
+    else fail()
     assert_eq $second $e1
     assert_eq [...child] [...e_tail]
     assert_eq [...rest] [e1, ...e_tail]
@@ -278,6 +302,7 @@ def split_unpack_readonly()
   let parts = re.split "a b c"
   assert_eq $parts.next() "a"
   let second ...tail = parts
+  else fail()
   assert_eq $second "b"
   assert_eq $parts.next() "b"
   assert_eq [...tail] ["c"]
@@ -348,9 +373,9 @@ def replace()
 
 #[test]
 def invalid_patterns_raise_pattern_errors()
-  let caught = assert_throws $std.ValueError do Regex "("
+  let caught = assert_catch $std.ValueError do Regex "("
   let regex.PatternError(syntax) = caught
   assert_eq $syntax.kind :SYNTAX:
 
-  let too_big = assert_throws $regex.PatternError do Regex r"\w{1000}{1000}"
+  let too_big = assert_catch $regex.PatternError do Regex r"\w{1000}{1000}"
   assert_eq $too_big.kind :TOO_BIG:

@@ -1,3 +1,5 @@
+@check strict
+
 import sys _vfs time
   testlib.vfs:
     - vfs
@@ -26,9 +28,9 @@ import sys _vfs time
 
 let launch_cwd = cd()
 let vfs_bin = _vfs.bin()
-let stdio_launchers = [[vfs_bin, "--stdio"]]
+let stdio_launchers @ Array[Tuple[Path, *Str]] = [(vfs_bin, "--stdio")]
 if (sys.os_info().family == :WINDOWS:)
-  stdio_launchers.push [exe, "--vfs", "--stdio"]
+  stdio_launchers.push (exe, "--vfs", "--stdio")
 
 #[test, vfs]
 def resets_context_to_defaults()
@@ -87,7 +89,7 @@ def stdio_vfs_runs_over_strand_stream()
     open $marker r do |file| assert_eq $file.read_str() "remote"
 
 #[test, parametrize command: stdio_launchers]
-def stopping_stdio_vfs_joins_launcher :command
+def stopping_stdio_vfs_joins_launcher :command@Tuple[Path, *Str]
   with_temp_dir do |dir|
     let marker = (dir / "stopped")
     let vfs = Vfs do
@@ -98,12 +100,11 @@ def stopping_stdio_vfs_joins_launcher :command
 
 #[test]
 def stdio_vfs_reports_launcher_error()
-  let err = assert_throws $RuntimeError do
+  assert_throws $RuntimeError str: "launcher failed" do
     Vfs do throw RuntimeError "launcher failed"
-  assert_eq $str(err) "launcher failed"
 
 #[test]
-def filesystem_imports_load_on_host_and_execute_in_active_vfs()
+def filesystem_imports_load_on_host_and_execute_in_active_vfs <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let remote = (dir / "remote")
     (dir / "lib").create_dir()

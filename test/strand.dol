@@ -1,3 +1,5 @@
+@check strict
+
 import strand
 import test: {assert_eq, assert_throws, test}
 
@@ -6,7 +8,7 @@ import test: {assert_eq, assert_throws, test}
 
 #[test]
 def scope_closes_streams_left_running()
-  let ends = []
+  let ends @ Array[Str] = []
   strand.scope do |s|
     s.stream do strand.each do |x| x
     s.stream do
@@ -25,3 +27,4 @@ def scope_raises_a_stream_error_unless_it_was_read()
   strand.scope do |s|
     let bad = s.stream do throw std.ValueError "read"
     assert_throws $std.ValueError do bad.iter().next()
+

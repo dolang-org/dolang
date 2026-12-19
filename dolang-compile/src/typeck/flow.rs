@@ -655,6 +655,18 @@ struct Given {
     replaced: u32,
 }
 
+/// What the rules a `do` block is passed to expect of its result (see
+/// [`Flow::expect_result`])
+#[derive(Default)]
+struct Expected {
+    /// What each source last expected, with the run of a block that expected it
+    sources: Vec<(Source, u64, Option<TypeId>)>,
+    /// What all of them expect alike, if they do
+    ty: Option<TypeId>,
+    /// How often that has changed
+    changed: u32,
+}
+
 /// A block's state in a context
 struct Entry {
     state: State,
@@ -725,6 +737,11 @@ struct Flow<'a, 'u> {
     given: FxHashMap<VarId, Given>,
     /// The `do` block each signature variable is a parameter or channel of
     signatures: FxHashMap<VarId, FuncId>,
+    /// The `do` block each signature variable is the result of
+    result_funcs: FxHashMap<VarId, FuncId>,
+    /// What's expected of each `do` block's result, by its result's signature
+    /// variable
+    expected: FxHashMap<VarId, Expected>,
     /// The block a rule last ran in that was passed each `do` block, which
     /// types it
     typed: FxHashMap<FuncId, (BlockId, CtxId)>,
@@ -734,6 +751,9 @@ struct Flow<'a, 'u> {
     /// results of the `do` blocks it was passed: defaulting it can give those
     /// blocks more than it has
     gaps: FxHashSet<(BlockId, CtxId)>,
+    /// The rules, by block and span, that have passed the `do` blocks they're
+    /// given what they pass them: those blocks have since run with it
+    offered: FxHashSet<(BlockId, CtxId, Span)>,
     /// The `do` blocks whose values have waited for their parameters and
     /// channels outside a rule that types them: no rule types such a block, so
     /// nothing else gives them anything
@@ -813,6 +833,11 @@ impl<'a, 'u> Flow<'a, 'u> {
                 vars.chain(channels).flatten().map(move |var| (var, id))
             })
             .collect();
+        let result_funcs = run
+            .funcs
+            .iter()
+            .filter_map(|&id| Some((ir.func(id).signature.as_ref()?.result?, id)))
+            .collect();
         Self {
             ir,
             layout,
@@ -835,9 +860,12 @@ impl<'a, 'u> Flow<'a, 'u> {
             marked: FxHashSet::default(),
             given: FxHashMap::default(),
             signatures,
+            result_funcs,
+            expected: FxHashMap::default(),
             typed: FxHashMap::default(),
             passes: FxHashMap::default(),
             gaps: FxHashSet::default(),
+            offered: FxHashSet::default(),
             awaited: FxHashSet::default(),
             epoch: 0,
             exhausted: FxHashSet::default(),
@@ -1221,6 +1249,21 @@ impl<'a, 'u> Flow<'a, 'u> {
         }
         let result = self.declared_at(data.owner, at)?.result;
         (result != self.db.unknown()).then_some(result)
+    }
+
+    /// What a function's result variable is expected to be: its declared result,
+    /// or for a `do` block whose result is inferred, what the rules it's passed
+    /// to expect alike (see [`Flow::expect_result`])
+    fn result_expectation(&mut self, var: VarId, at: At) -> Option<TypeId> {
+        if let Some(result) = self.result_annotation(var, at) {
+            return Some(result);
+        }
+        let data = self.ir.var(var);
+        if data.origin != Origin::Result {
+            return None;
+        }
+        let signature = self.ir.func(data.owner).signature.as_ref()?;
+        self.expected.get(&signature.result?)?.ty
     }
 
     /// A function's declared type, a `do` block's with its omitted channels as
@@ -1776,6 +1819,74 @@ impl<'a, 'u> Flow<'a, 'u> {
         }
     }
 
+    /// Have a `do` block's result, by its signature variable, be checked against
+    /// what `source` expects of it, in place of what it expected before. The
+    /// result is checked against what every source expects alike, or nothing if
+    /// they differ. When that changes, what the block found is forgotten, its
+    /// result included, and it runs again from its entry. One that changes too
+    /// often is checked against nothing from then on.
+    fn expect_result(&mut self, var: VarId, source: Source, ty: Option<TypeId>) {
+        /// How often what's expected of a result changes
+        const CHANGED: u32 = 16;
+        if self.observing() {
+            return;
+        }
+        let epoch = self.epoch;
+        let expected = self.expected.entry(var).or_default();
+        if expected.changed >= CHANGED {
+            return;
+        }
+        // What one run of a block expects more than once is expected only if
+        // it's expected alike
+        match expected
+            .sources
+            .iter_mut()
+            .find(|(from, ..)| *from == source)
+        {
+            Some((_, at, old)) => {
+                let new = match *at == epoch && *old != ty {
+                    true => None,
+                    false => ty,
+                };
+                *at = epoch;
+                if *old == new {
+                    return;
+                }
+                *old = new;
+            }
+            None => expected.sources.push((source, epoch, ty)),
+        }
+        let mut sources = expected.sources.iter().map(|&(.., ty)| ty);
+        let first = sources.next().flatten();
+        let new = first.filter(|&first| sources.all(|ty| ty == Some(first)));
+        if new == expected.ty {
+            return;
+        }
+        expected.changed += 1;
+        let new = match expected.changed >= CHANGED {
+            true => None,
+            false => new,
+        };
+        expected.ty = new;
+        trace!(
+            "expect {}: {}",
+            self.var_name(var),
+            new.map_or("nothing".into(), |ty| self.show(ty))
+        );
+        let Some(&func) = self.result_funcs.get(&var) else {
+            return;
+        };
+        let bottom = self.db.bottom();
+        let accumulator = self.accumulator(var);
+        accumulator.ty = bottom;
+        accumulator.widening = Widening::default();
+        let readers = accumulator.readers.clone();
+        self.restart(func);
+        for (block, ctx) in readers {
+            self.enqueue(block, ctx);
+        }
+    }
+
     /// Forget what a function's blocks, and those of the functions in it, have
     /// found, and run it again from its entry
     fn restart(&mut self, func: FuncId) {
@@ -2129,7 +2240,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                     Target::Var { var, .. } => {
                         let expected = match self.annotation(var) {
                             Some(annotation) => Some(annotation),
-                            None => self.result_annotation(var, at),
+                            None => self.result_expectation(var, at),
                         };
                         let ty = self.expect(at, state, &mut operands, value, expected);
                         if self.diverged.is_some() {
@@ -3053,7 +3164,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                     self.raise(at.ctx, data.handler, &state);
                 }
                 let result = self.ir.func(*func).result;
-                let expected = self.result_annotation(result, at);
+                let expected = self.result_expectation(result, at);
                 let mut operands = Self::operands(&mut state, holes(value));
                 let ty = self.expect(at, &mut state, &mut operands, value, expected);
                 if self.diverged.is_some() {

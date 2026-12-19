@@ -1,3 +1,5 @@
+@check strict
+
 import
   testlib.vfs:
     - vfs

@@ -1,3 +1,5 @@
+@check strict
+
 import _shell compile io load
   fs:
     - Path
@@ -44,7 +46,7 @@ def resources_are_seekable_streams()
   assert_eq $all (contents "dolang.module" "test")
 
 #[test]
-def loads_bytecode_from_the_stream_position()
+def loads_bytecode_from_the_stream_position <strand.ScriptInput >strand.ScriptOutput
   let io.Io(stream) = _shell.resource dolang.module test
   else throw std.RuntimeError "missing resource"
   stream.read 16

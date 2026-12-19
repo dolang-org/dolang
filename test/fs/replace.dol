@@ -1,3 +1,5 @@
+@check strict
+
 import
   fs.unix: unix_fs
   testlib.vfs:
@@ -27,14 +29,14 @@ import
     - os_info
     - UnsupportedError
 
-def mode path
+def mode path@(Str | Path) -> Int
   let unix_fs.Metadata(meta) = metadata $path
   (meta.mode.int & 0o7777)
 
-def unix()
+def unix() -> Bool
   (os_info().family == :UNIX:)
 
-def wine()
+def wine() -> Bool
   (os_info().os == :WINDOWS: && os_info().is_wine)
 
 #[test, vfs]
@@ -98,11 +100,10 @@ def replace_keeps_the_mode()
 def replace_discards_on_error()
   create_dir dir
   write dir/target.txt old
-  let err = assert_throws $RuntimeError do
+  assert_throws $RuntimeError str: "intentional error" do
     replace dir/target.txt do |file|
       file.write "new"
       throw RuntimeError "intentional error"
-  assert_eq (str err) "intentional error"
   assert_eq (read_str "dir/target.txt") "old"
   assert_eq $entries("dir").len 1
 

@@ -1,3 +1,5 @@
+@check strict
+
 import
   fs.unix: unix_fs
   testlib.vfs:
@@ -5,6 +7,7 @@ import
   test:
     - assert
     - assert_eq
+    - assert_some
     - assert_throws
     - test
   fs:
@@ -35,7 +38,8 @@ def with_temp_file_removes_the_file()
   let path = with_temp_file parent: scratch do |tmp|
     assert (type tmp.file File)
     assert $tmp.path.exists()
-    assert_eq $tmp.path.parent.canonical() $Path("scratch").canonical()
+    let parent = assert_some $tmp.path.parent
+    assert_eq $parent.canonical() $Path("scratch").canonical()
     tmp.file.write "data"
     tmp.file.seek start: 0
     assert_eq (tmp.file.read_str()) "data"
@@ -46,26 +50,27 @@ def with_temp_file_removes_the_file()
 #[test, vfs]
 def with_temp_file_removes_the_file_on_error()
   create_dir scratch
-  let err = assert_throws $RuntimeError do
+  assert_throws $RuntimeError str: "intentional error" do
     with_temp_file parent: scratch do |tmp|
       tmp.file.write "data"
       throw RuntimeError "intentional error"
-  assert_eq (str err) "intentional error"
   assert_eq $entries("scratch").len 0
 
 #[test, vfs]
 def with_temp_file_names()
   create_dir scratch
-  let names = {}
+  let names @ Dict[Str, nil] = {}
   for _ = Range 5
     with_temp_file parent: scratch prefix: pre- suffix: .json do |tmp|
-      let name = tmp.path.name
+      let name = assert_some $tmp.path.name
       assert $name.starts_with("pre-")
       assert $name.ends_with(".json")
       names[name] = nil
   assert_eq $names.len 5
   # The default prefix
-  with_temp_file parent: scratch do |tmp| assert $tmp.path.name.starts_with("tmp_")
+  with_temp_file parent: scratch do |tmp|
+    let name = assert_some $tmp.path.name
+    assert $name.starts_with("tmp_")
   assert_throws $ValueError do with_temp_file prefix: a/b do |_| nil
   assert_throws $ValueError do create_temp_file suffix: "a\\b"
   assert_throws $TypeError do create_temp_file prefix: (1 !@ Str)
@@ -74,7 +79,7 @@ def with_temp_file_names()
 def with_temp_file_unbuffered()
   with_temp_file parent: . buffer: false do |tmp|
     assert (type tmp.file RawFile)
-    tmp.file.write b"\x00\x01"
+    let _ = tmp.file.write b"\x00\x01"
 
 #[test, vfs]
 def persist_moves_the_file()
@@ -140,7 +145,8 @@ def create_temp_file_leaves_a_closed_file()
   create_dir scratch
   let path = create_temp_file parent: scratch suffix: .txt
   assert $path.exists()
-  assert $path.name.ends_with(".txt")
+  let name = assert_some $path.name
+  assert $name.ends_with(".txt")
   assert_eq (read_str path) ""
   # Closed, so it can be removed even on Windows
   path.remove()

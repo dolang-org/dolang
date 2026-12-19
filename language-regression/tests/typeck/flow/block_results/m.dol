@@ -16,6 +16,17 @@ def both[R] _check @ (() -> Int) make @ (() -> R) -> R
 def then[R] make @ (() -> R) _use @ (R -> nil) -> R
   make()
 
+@let Opts = Dict[{?a: Int, ?b: Str}]
+
+def opts _f @ ((Int) -> Opts)
+  nil
+
+def mixed_array _f @ ((Int) -> Array[Int | Str])
+  nil
+
+def reply _f @ (Opts | ((Int) -> Opts))
+  nil
+
 # The call's result is the block's
 pub def generic()
   let r = apply do
@@ -74,4 +85,36 @@ pub def misfit()
   #    | |_____^
   #    |
   #    = note: `"a"` does not fit `std.Int`
+  nil
+
+# A literal a block returns is checked against the result expected of the
+# block, as an annotated binding's value is
+pub def expected_literals()
+  opts (do |x| {a: x, b: "s"})
+  mixed_array (do |x| [x])
+  let f @ ((Int) -> Opts) = (do |x| {a: x})
+  let _ = f
+  reply (do |x| {b: "$x"})
+  nil
+
+# So is each branch's
+pub def expected_branches()
+  opts do |x|
+    if (x > 0)
+      {a: x}
+    else
+      $
+        b: s
+  nil
+
+# A literal that doesn't fit is reported where it's written
+pub def expected_misfit()
+  opts (do |_x| {a: "s"})
+  # error: expected `{?a: std.Int, ?b: std.Str}`, found `{a: "s"}`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   opts (do |_x| {a: "s"})
+  #    |                 ^^^^^^^^
+  #    |
+  #    = note: `"s"` does not fit `std.Int`
   nil

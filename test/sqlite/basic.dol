@@ -1,3 +1,5 @@
+@check strict
+
 import sqlite
   sys
   time:
@@ -5,9 +7,12 @@ import sqlite
   testlib.vfs:
     - vfs
   test:
+    - assert_catch
     - assert_eq
+    - assert_some
     - assert_type
     - assert_throws
+    - fail
     - test
   fs:
     - Path
@@ -60,6 +65,7 @@ def transaction()
       assert_eq $rows.len 1
       assert_eq $rows[0]["name"] "Alice"
       let :name = rows[0]
+      else fail()
       assert_eq $name "Alice"
 
 #[test]
@@ -110,6 +116,7 @@ def unpack_by_name()
     conn.prepare t"SELECT name, active FROM t ORDER BY name" do |stmt|
       for row = stmt.query()
         let :name :active = row
+        else fail()
         assert_type $Bool $active
         if (name == "Alice")
           assert_eq $active true
@@ -125,7 +132,7 @@ def exhaustive_unpack()
     conn.prepare t"SELECT * FROM test" do |stmt|
       for row = stmt.query()
         assert_throws $UnexpectedKeyError do
-          let id: _ = row
+          let id: _ = (row !@ std.Unknown)
 
 #[test]
 def partial_unpack()
@@ -136,9 +143,11 @@ def partial_unpack()
     conn.prepare t"SELECT * FROM test" do |stmt|
       for row = stmt.query()
         let :a ...rest = row
+        else fail()
         assert_eq $a 1
 
         let :b :c :d = rest
+        else fail()
         assert_eq $b "two"
         assert_eq $c 3.0
         assert_eq $d 4
@@ -156,7 +165,8 @@ def query_star_unpack()
       bind [...rows]
         - first = nil
         *others
-      assert_eq $first["n"] 1
+      let first_row = assert_some $first
+      assert_eq $first_row["n"] 1
       let rest = [...others]
       assert_eq $rest.len 2
       assert_eq $rest[1]["n"] 3
@@ -171,6 +181,7 @@ def split_rest_unpack()
       for row = stmt.query()
         # Both rests hold the unmatched columns
         let :a *rest **keys = row
+        else fail()
         assert_eq $a 1
         assert_eq ([...rest]) ["two", 3.0]
         assert_eq $rest.iter().count() 2
@@ -179,11 +190,13 @@ def split_rest_unpack()
       for row = stmt.query()
         # `**` alone takes them by name
         let first **others = row
+        else fail()
         assert_eq $first 1
         assert_eq ({...others}) {b: "two", c: 3.0}
 
       for row = stmt.query()
         let **named = row
+        else fail()
         assert_throws $UnexpectedKeyError do [...(named !@ std.Unknown)]
         let pairs = $
           for k v = [...named.iter()]
@@ -199,9 +212,11 @@ def split_rest_unpack()
       for row = stmt.query()
         # A keyed rest has no positional items
         let **named = row
+        else fail()
         assert_throws $MissingPosError do
           let _x ** = (named !@ std.Unknown)
         let :b *none **more = named
+        else fail()
         assert_eq $b "two"
         assert_eq $none ()
         assert_eq ({...more}) {a: 1, c: 3.0}
@@ -215,18 +230,21 @@ def column_unpack()
     conn.prepare t"SELECT * FROM users" do |stmt|
       for row = stmt.query()
         let id :name *rest = row
+        else fail()
         assert_eq $id 7
         assert_eq $name "Alice"
         assert_eq ([...rest]) ["alice@example.com"]
 
         # A keyed item doesn't shift positions
         let first second :id ... = row
+        else fail()
         assert_eq $first 7
         assert_eq $second "Alice"
         assert_eq $id 7
 
         # One column matched both ways leaves the rest once
         let first :id ...rest = row
+        else fail()
         assert_eq $first 7
         assert_eq $id 7
         assert_eq ([...(rest !@ std.Unknown)]) ["Alice", "alice@example.com"]
@@ -237,22 +255,27 @@ def column_unpack()
 
         # A `...` rest unpacks by its own positions and by name
         let name :email = rest
+        else fail()
         assert_eq $name "Alice"
         assert_eq $email "alice@example.com"
 
         # A `*` rest has no names
         let _ *values = row
+        else fail()
         assert_throws $MissingKeyError do
           let name: _ ... = (values !@ std.Unknown)
         let name email = values
+        else fail()
         assert_eq $name "Alice"
         assert_eq $email "alice@example.com"
 
         # A row doesn't spread; a `**` rest spreads its columns by name
         assert_throws $UnsupportedError do [...(row !@ std.Unknown)]
         let **columns = row
+        else fail()
         assert_eq ({...columns}) {id: 7, name: "Alice", email: "alice@example.com"}
         let _ **others = row
+        else fail()
         assert_eq ({...others}) {name: "Alice", email: "alice@example.com"}
 
         # Surplus counts columns
@@ -261,6 +284,7 @@ def column_unpack()
         assert_throws $UnexpectedKeyError do
           let _a name: _ = (row !@ std.Unknown)
         let _a _b email: _ = row
+        else fail()
 
 #[test]
 def column_name_keys()
@@ -277,17 +301,20 @@ def column_name_keys()
 
         # So does unpacking
         let "id": id "name": name "email": email = row
+        else fail()
         assert_eq $id 7
         assert_eq $name "Alice"
         assert_eq $email "alice@example.com"
 
         # A `...` rest finds only the columns it holds
         let id: _ ...rest = row
+        else fail()
         let "name": name "email": email = rest
+        else fail()
         assert_eq $name "Alice"
         assert_eq $email "alice@example.com"
         assert_throws $MissingKeyError do
-          let "id": _ ... = rest
+          let "id": _ ... = (rest !@ std.Unknown)
         bind rest
           "id": missing = 0
           ...
@@ -295,7 +322,9 @@ def column_name_keys()
 
         # A `**` rest too
         let _ **others = row
+        else fail()
         let "email": email ... = others
+        else fail()
         assert_eq $email "alice@example.com"
 
 #[test]
@@ -307,14 +336,18 @@ def repeat_unpack_readonly()
     conn.prepare t"SELECT * FROM test" do |stmt|
       for row = stmt.query()
         let :x ...rest = row
+        else fail()
         assert_eq $x 10
 
         let :y ...tail = rest
+        else fail()
         assert_eq $y "twenty"
         let :z = tail
+        else fail()
         assert_eq $z 30.0
 
         let y: y_again z: z_again = rest
+        else fail()
         assert_eq $y_again "twenty"
         assert_eq $z_again 30.0
 
@@ -386,7 +419,7 @@ def repeated_parameter()
 def prebound_parameter()
   # A function that builds the template fixes some values ahead of time; what
   # it interpolates becomes the statement's own and is no longer asked for.
-  let insert = (do |a| t"INSERT INTO t VALUES ($a, ${#b})")
+  let insert = (do |a @ sqlite.SqlValue| t"INSERT INTO t VALUES ($a, ${#b})")
   sqlite.open ":memory:" do |conn|
     conn.execute t"CREATE TABLE t (a INTEGER, b TEXT)"
 
@@ -498,8 +531,8 @@ def constraint_violations()
       parent INTEGER REFERENCES parent (id))
     conn.execute t"INSERT INTO child (name) VALUES ('a')"
 
-    def check kind code block
-      let err = assert_throws $sqlite.ConstraintError $block
+    def check kind@sqlite.ConstraintKind code@Int block@(() -> Value)
+      let err = assert_catch $sqlite.ConstraintError $block
       assert_type $sqlite.Error $err
       assert_type $RuntimeError $err
       assert_eq (err.kind, err.code) (kind, code)
@@ -511,14 +544,14 @@ def constraint_violations()
 #[test]
 def sql_errors_have_sql_kind()
   sqlite.open ":memory:" do |conn|
-    let err = assert_throws $sqlite.Error do conn.execute t"SELECT * FROM missing"
+    let err = assert_catch $sqlite.Error do conn.execute t"SELECT * FROM missing"
     assert_eq (err.kind, err.code) (:SQL:, 1)
 
 #[test, vfs windows: false remote: false]
 def non_database_raises_corrupt_error()
   Path("junk.db").write ("x".repeat 4096)
   sqlite.open "junk.db" do |conn|
-    let err = assert_throws $sqlite.CorruptError do conn.execute t"SELECT * FROM sqlite_master"
+    let err = assert_catch $sqlite.CorruptError do conn.execute t"SELECT * FROM sqlite_master"
     assert_type $DataError $err
     assert_eq (err.kind, err.code) (:NOTADB:, 26)
 

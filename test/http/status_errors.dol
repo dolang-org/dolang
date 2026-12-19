@@ -1,7 +1,9 @@
+@check strict
+
 import http
 import http.mock
 import std: {RuntimeError}
-import test: {assert, assert_eq, test}
+import test: {assert, assert_catch, assert_eq, test}
 
 #[test]
 def not_found_error()
@@ -15,19 +17,14 @@ def not_found_error()
             "x-error": missing
           body: missing
       do |_handle|
-        let caught = try
+        let err = assert_catch $http.StatusError do
           http.get (server.url / "/not-found")
-          false
-        catch err
-          assert (type err http.StatusError)
-          assert (type err http.Error)
-          assert (type err RuntimeError)
-          assert_eq $err.status 404
-          assert_eq $err.headers["x-error"] "missing"
-          assert_eq (err.text()) "missing"
-          assert_eq $err.truncated false
-          true
-        assert $caught
+        assert (type err http.Error)
+        assert (type err RuntimeError)
+        assert_eq $err.status 404
+        assert_eq $err.headers["x-error"] "missing"
+        assert_eq (err.text()) "missing"
+        assert_eq $err.truncated false
 
 #[test]
 def server_error_json()
@@ -41,18 +38,12 @@ def server_error_json()
             "x-error": boom
           json: {error: "boom"}
       do |_handle|
-        let caught = try
+        let err = assert_catch $http.StatusError do
           http.get (server.url / "/error")
-          false
-        catch err
-          assert (type err http.StatusError)
-          assert_eq $err.status 500
-          assert_eq $err.headers["x-error"] "boom"
-          let data = err.json()
-          assert_eq $data["error"] "boom"
-          assert_eq $err.truncated false
-          true
-        assert $caught
+        assert_eq $err.status 500
+        assert_eq $err.headers["x-error"] "boom"
+        assert_eq $err.json() {"error": "boom"}
+        assert_eq $err.truncated false
 
 #[test]
 def not_modified()
@@ -63,15 +54,10 @@ def not_modified()
         respond:
           status: 304
       do |_handle|
-        let caught = try
+        let err = assert_catch $http.StatusError do
           http.get (server.url / "/not-modified")
-          false
-        catch err
-          assert (type err http.StatusError)
-          assert_eq $err.status 304
-          assert_eq $err.truncated false
-          true
-        assert $caught
+        assert_eq $err.status 304
+        assert_eq $err.truncated false
 
 #[test]
 def truncated_body()
@@ -83,17 +69,12 @@ def truncated_body()
           status: 500
           body: $ "x".repeat(70000)
       do |_handle|
-        let caught = try
+        let err = assert_catch $http.StatusError do
           http.get (server.url / "/large-error")
-          false
-        catch err
-          assert (type err http.StatusError)
-          assert_eq $err.status 500
-          assert_eq $err.truncated true
-          assert_eq (err.body().len) 65536
-          assert_eq (err.text().len) 65536
-          true
-        assert $caught
+        assert_eq $err.status 500
+        assert_eq $err.truncated true
+        assert_eq (err.body().len) 65536
+        assert_eq (err.text().len) 65536
 
 #[test]
 def status_ignore_policy()
@@ -116,15 +97,10 @@ def status_ignore_policy()
       do |_handle|
         http.get (server.url / "/not-found") status: :IGNORE: do |res|
           assert_eq $res.status 404
-          let caught = try
+          let err = assert_catch $http.StatusError do
             res.throw_for_status()
-            false
-          catch err
-            assert (type err http.StatusError)
-            assert_eq $err.status 404
-            assert_eq (err.text()) "missing"
-            true
-          assert $caught
+          assert_eq $err.status 404
+          assert_eq (err.text()) "missing"
 
         http.get (server.url / "/get") status: :IGNORE: do |res|
           assert_eq (res.throw_for_status()) nil

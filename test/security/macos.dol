@@ -1,3 +1,5 @@
+@check strict
+
 import sys
   security.macos: macos_security
   security.unix: unix_security
@@ -75,8 +77,8 @@ def constructs_declarative_macos_aces_and_acls()
   assert_throws $TypeError do macos_security.acl ([allow, deny] !@ std.Unknown)
   assert_throws $ValueError do macos_security.ace allow: $principal deny: $principal mask: []
   assert_throws $MissingKeyError do (macos_security.ace !@ std.Unknown) allow: $principal
-  assert_throws $UnexpectedPosError do (macos_security.ace !@ std.Unknown) $principal mask: []
-  assert_throws $UnexpectedKeyError do (macos_security.ace !@ std.Unknown) allow: $principal mask: [] bogus: true
+  assert_throws $UnexpectedPosError do (macos_security.ace !@ std.Unknown) $principal mask: ([] @ Array[macos_security.MaskBit])
+  assert_throws $UnexpectedKeyError do (macos_security.ace !@ std.Unknown) allow: $principal mask: ([] @ Array[macos_security.MaskBit]) bogus: true
   assert_throws $TypeError do macos_security.Ace.allow (text !@ std.Unknown) mask: (macos_security.Mask())
   assert_throws $TypeError do macos_security.Ace.allow $principal mask: ([:READ_DATA:] !@ std.Unknown)
 

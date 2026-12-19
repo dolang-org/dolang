@@ -1,3 +1,5 @@
+@check strict
+
 import _shell
   test:
     - assert

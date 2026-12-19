@@ -1,3 +1,5 @@
+@check strict
+
 import fs
   testlib.vfs:
     - vfs
@@ -23,7 +25,7 @@ let CHUNK = "abcdefgh".repeat 393217
 
 # Writes `content` to `path` and hands the path back, so a test can set up its
 # source in one line.
-def seeded path content
+def seeded path@Str content@(Str | Bin) -> Str
   open $path w do |f|
     f.write $content
   path

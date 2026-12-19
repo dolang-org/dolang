@@ -26,8 +26,10 @@
 //! queue empties, the earliest block of each function whose latest run left a rule
 //! undecided runs again, once, defaulting the unsolved variables of each rule it
 //! leaves undecided, upstream first; a variable with no lower bounds becomes
-//! dynamic, and a `do` block's result that isn't known yet is bottom. The final
-//! pass defaults every rule it leaves undecided. A rule's results are its latest
+//! dynamic, and a `do` block's result that isn't known yet is bottom. A rule
+//! that such a run is the first to pass its `do` blocks anything from is left
+//! once more, for those blocks to run with it. The final pass defaults every
+//! rule it leaves undecided. A rule's results are its latest
 //! run's: the analysis converges because the joins at block entries and
 //! accumulators widen.
 //!
@@ -150,6 +152,9 @@ struct Rule<'s, 'a, 'p> {
     /// The variables standing for the results of `do` blocks not yet known, by
     /// each block's result variable
     pending: Vec<(VarId, Term)>,
+    /// The variables standing for the results of `do` blocks, by each block's
+    /// result variable, whose upper bounds are what's expected of them
+    expecting: Vec<(VarId, Term)>,
     /// The arguments held back, to be released once what's made so far is
     /// solved (see [`Flow::release`])
     held: Vec<Held<'p>>,
@@ -248,6 +253,7 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
             gas,
             passed: Vec::new(),
             pending: Vec::new(),
+            expecting: Vec::new(),
             held: Vec::new(),
             calls: Vec::new(),
             logging: false,
@@ -292,6 +298,7 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
                 Hole::Result(var) => {
                     let term = self.solver.infer();
                     self.pending.push((*var, term));
+                    self.expecting.push((*var, term));
                     term
                 }
                 Hole::Written(template, written) => self.written(template, written),
@@ -647,6 +654,9 @@ struct Run<'g> {
     passed: Vec<(VarId, Term)>,
     /// The results not yet known that it waits on (see [`Flow::decide`])
     pending: Vec<(VarId, Term)>,
+    /// The results whose upper bounds it expects of them (see
+    /// [`expected_results`])
+    expecting: Vec<(VarId, Term)>,
     calls: Vec<(Term, Span, bool)>,
     logged: Vec<Pending>,
     outcomes: Vec<Outcome>,
@@ -654,6 +664,10 @@ struct Run<'g> {
     expectation: Option<ConstraintId>,
     isolated: FxHashMap<ObligationId, Vec<ObligationId>>,
     output: Option<Shared>,
+    /// The results waited on that are expected something mentioning what only
+    /// they would give, which is taken to be bottom until they're known, and
+    /// so isn't expected of them
+    starved: FxHashSet<VarId>,
 }
 
 impl Run<'_> {
@@ -1344,6 +1358,7 @@ impl<'a> Flow<'a, '_> {
             let Rule {
                 passed,
                 mut pending,
+                expecting,
                 calls,
                 logged,
                 isolated,
@@ -1368,8 +1383,20 @@ impl<'a> Flow<'a, '_> {
                     .copied()
                     .collect();
                 if let Ok(reached) = solver.reached(&concluded) {
+                    // What's expected of a result may mention what the rule
+                    // concludes, as `Iterable[U]` does a result `Iter[U]`: the
+                    // result then decides it, though nothing bounds it by the
+                    // result yet
+                    let expects = |id| {
+                        let upper: Vec<Term> = solver.bounds(id).upper().collect();
+                        solver
+                            .mentioned(&upper)
+                            .is_ok_and(|mentioned| !mentioned.is_disjoint(&reached))
+                    };
                     let waited = |term| match term {
-                        Term::Infer(id) => reached.contains(&id) || solver.solution(id).is_some(),
+                        Term::Infer(id) => {
+                            reached.contains(&id) || solver.solution(id).is_some() || expects(id)
+                        }
                         _ => true,
                     };
                     free = pending
@@ -1392,10 +1419,32 @@ impl<'a> Flow<'a, '_> {
                 }
             }
             pending.retain(|(var, _)| !free.contains(var));
+            let mut starved = FxHashSet::default();
             let outcomes = if default {
                 // The blocks it passes values to have run with them, so a
                 // result that isn't known yet is one that never completes
-                for &(_, term) in &pending {
+                // What's expected of such a result mentions only what the
+                // result would give: nothing, until it's known
+                let mut given: Vec<InferVarId> = Vec::new();
+                for &(var, term) in &pending {
+                    let Term::Infer(id) = term else {
+                        continue;
+                    };
+                    let upper: Vec<Term> = solver.bounds(id).upper().collect();
+                    let Ok(mentioned) = solver.mentioned(&upper) else {
+                        continue;
+                    };
+                    let before = given.len();
+                    given.extend(mentioned.into_iter().filter(|&id| solver.ungrounded(id)));
+                    if given.len() > before {
+                        starved.insert(var);
+                    }
+                }
+                for term in pending
+                    .iter()
+                    .map(|&(_, term)| term)
+                    .chain(given.into_iter().map(Term::Infer))
+                {
                     let bottom = solver.closed(self.db.bottom());
                     solver.constrain(bottom, term, Provenance::infallible());
                 }
@@ -1478,12 +1527,14 @@ impl<'a> Flow<'a, '_> {
                 results,
                 passed,
                 pending,
+                expecting,
                 calls,
                 logged,
                 outcomes,
                 expectation,
                 isolated,
                 output,
+                starved,
             }
         };
         // What derives from what's expected of a contradicted run's result,
@@ -1500,8 +1551,22 @@ impl<'a> Flow<'a, '_> {
             .collect();
         // Whether it's left for a defaulting round
         let mut left = false;
+        // A defaulting run that's the first to pass its blocks anything waits
+        // for them to run with it: until then a result that isn't known isn't
+        // one that never completes, and what the rule would conclude from it
+        // could stay in a join. It's left for the next round as a plain run
+        // leaves it.
+        let early = self.defaulting
+            && !self.observing()
+            && !run.pending.is_empty()
+            && !self.offered.contains(&(at.block, at.ctx, span));
         let (mut values, decided): (Vec<TypeId>, bool) = match reified {
             Some(values) if !default && !contradicted && !unresolved => (values, true),
+            _ if early => {
+                self.unsettled.insert((at.block, at.ctx));
+                left = true;
+                (vec![self.db.bottom(); run.results.len()], false)
+            }
             _ if default => {
                 apart = match run.expectation {
                     Some(id) if run.any(run.outcomes.len(), Status::Contradicted) => {
@@ -1615,11 +1680,13 @@ impl<'a> Flow<'a, '_> {
             results,
             passed,
             pending,
+            expecting,
             calls,
             logged,
             outcomes,
             isolated,
             output,
+            starved,
             ..
         } = run;
         let bottom = self.db.bottom();
@@ -1651,6 +1718,9 @@ impl<'a> Flow<'a, '_> {
             for &(var, _) in &pending {
                 self.joined(var, at);
             }
+            if !passed.is_empty() || !pending.is_empty() {
+                self.offered.insert((at.block, at.ctx, span));
+            }
             let concluded = self::passed(
                 &mut solver,
                 self.db,
@@ -1674,6 +1744,10 @@ impl<'a> Flow<'a, '_> {
             let source = super::Source::Rule(at.block, at.ctx, span);
             for (var, ty) in given {
                 self.give(var, source, ty);
+            }
+            for (var, ty) in expected_results(&solver, &expecting) {
+                let ty = ty.filter(|_| !starved.contains(&var));
+                self.expect_result(var, source, ty);
             }
             for (var, template) in concluded.open {
                 if self.block_output(var) {
@@ -3241,6 +3315,7 @@ impl<'a> Flow<'a, '_> {
             let mut sub = Rule {
                 passed: std::mem::take(&mut rule.passed),
                 pending: std::mem::take(&mut rule.pending),
+                expecting: std::mem::take(&mut rule.expecting),
                 calls: std::mem::take(&mut rule.calls),
                 logging: rule.logging,
                 logged: std::mem::take(&mut rule.logged),
@@ -3306,6 +3381,7 @@ impl<'a> Flow<'a, '_> {
             let Rule {
                 passed,
                 pending,
+                expecting,
                 calls,
                 logged,
                 mut isolated,
@@ -3323,10 +3399,11 @@ impl<'a> Flow<'a, '_> {
             (
                 rule.passed,
                 rule.pending,
+                rule.expecting,
                 rule.calls,
                 rule.logged,
                 rule.isolated,
-            ) = (passed, pending, calls, logged, isolated);
+            ) = (passed, pending, expecting, calls, logged, isolated);
             fork.commit()
         };
         trace!(
@@ -5442,6 +5519,34 @@ struct Concluded {
     /// unresolved: it's undecided only for those results. Found only for a
     /// rule left undecided.
     complete: bool,
+}
+
+/// What a rule expects of the results of the `do` blocks it's given, by each
+/// block's result variable: the type its result's variable is bounded by above,
+/// if that's one closed type. A block passed twice in one rule is expected only
+/// what both expect alike.
+fn expected_results(
+    solver: &Solver<'_>,
+    expecting: &[(VarId, Term)],
+) -> Vec<(VarId, Option<TypeId>)> {
+    let mut expected: Vec<(VarId, Option<TypeId>)> = Vec::new();
+    for &(var, term) in expecting {
+        let ty = match term {
+            Term::Infer(id) => {
+                let bounds = solver.bounds(id);
+                let mut uppers = bounds.upper().map(|upper| solver.reify(upper).ok());
+                let first = uppers.next().flatten();
+                first.filter(|&first| uppers.all(|upper| upper == Some(first)))
+            }
+            _ => None,
+        };
+        match expected.iter_mut().find(|(other, _)| *other == var) {
+            Some((_, other)) if *other != ty => *other = None,
+            Some(_) => {}
+            None => expected.push((var, ty)),
+        }
+    }
+    expected
 }
 
 /// What a rule passes the `do` blocks it's given: each variable's solution, once

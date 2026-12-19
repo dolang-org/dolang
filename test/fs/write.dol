@@ -1,3 +1,5 @@
+@check strict
+
 import test:
   - assert
   - assert_eq

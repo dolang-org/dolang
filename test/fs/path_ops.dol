@@ -1,9 +1,12 @@
+@check strict
+
 import sys
   testlib.vfs:
     - vfs
   test:
     - assert
     - assert_eq
+    - assert_some
     - assert_throws
     - assert_type
     - ignore
@@ -23,7 +26,7 @@ import fs.windows: windows_fs
 #[test]
 def parent_field()
   let child = (Path "subdir" / "file.txt")
-  let parent = child.parent
+  let parent = assert_some $child.parent
 
   assert_eq $parent (Path "subdir")
 
@@ -180,8 +183,9 @@ def directory_alternate_data_stream_enumeration()
   let stream = Path "adsdir:zone"
   base.create_dir()
 
-  assert_eq [...(streams base)] []
-  assert_eq [...base.streams()] []
+  let none = ([] @ Array[windows_fs.StreamEntry])
+  assert_eq [...(streams base)] $none
+  assert_eq [...base.streams()] $none
 
   stream.write "stream"
 

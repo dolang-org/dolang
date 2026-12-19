@@ -15,7 +15,7 @@ use dolang::{
         io::{ByteHandle, ByteIo, IntoByteIo, IoCaps, Shared},
         object::{Request, TypeBuilder},
         unpack,
-        value::TypeObject,
+        value::{Singleton, TypeObject},
         vm::Register,
     },
 };
@@ -546,16 +546,16 @@ impl<'v> Object<'v> for Stderr {
     }
 }
 
-/// Capture output from a subprocess.
-pub(crate) struct Capture(String);
+/// The output `sub` captures: the bytes written to it, checked as UTF-8 once
+/// the block is done.
+///
+/// The buffer is [`Shared`], so a program's stdout can write to it directly
+/// through the [`ByteIo`] it provides.
+pub(crate) struct Capture(Shared<Vec<u8>>);
 
 impl Capture {
     pub(crate) fn new() -> Self {
-        Self(String::new())
-    }
-
-    pub(crate) fn append(&mut self, value: &str) {
-        self.0.push_str(value);
+        Self(Shared::new(Vec::new()))
     }
 }
 
@@ -572,8 +572,46 @@ impl<'v> Object<'v> for Capture {
     type Type = ();
     type TypeAnnex = ();
 
+    fn provide<'a, 's>(
+        this: Instance<'v, 'a, Self>,
+        request: &mut Request<'v, 's, '_>,
+    ) -> Result<'v, 's, ()> {
+        if request.wants::<ByteIo>() {
+            let stream = this.borrow(request)?.0.clone();
+            request.provide::<ByteIo>(&mut StdIo {
+                stream: &stream,
+                caps: IoCaps::WRITE,
+                handle: |stream| ByteHandle::write(stream),
+            })?;
+        }
+        Ok(())
+    }
+
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
-        builder.supertype(TypeObject::Sink)
+        builder
+            .supertype(TypeObject::Io)
+            .get("writable", |_this, strand, out| {
+                strand.store(out, true);
+                Ok(())
+            })
+            .method("write", async move |this, strand, args, out| {
+                let stream = this.borrow(strand)?.0.clone();
+                write_pieces(&stream, args, strand, out).await
+            })
+            // A write takes all of it, so `write_some` is `write`.
+            .method("write_some", async move |this, strand, args, out| {
+                let stream = this.borrow(strand)?.0.clone();
+                write_pieces(&stream, args, strand, out).await
+            })
+            .method("flush", async move |_this, strand, args, _out| {
+                unpack!(strand, args =>);
+                Ok(())
+            })
+            // `sub` reads the capture when its block is done.
+            .method("close", async move |_this, strand, args, _out| {
+                unpack!(strand, args =>);
+                Ok(())
+            })
     }
 
     fn debug<'a, 's>(
@@ -599,11 +637,9 @@ impl<'v> Object<'v> for Capture {
         value: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
         let bytes = encode_value(strand, &value)?;
-        let value = std::str::from_utf8(&bytes)
-            .map_err(|_| Error::data(strand, "captured invalid UTF-8"))?;
-        let mut capture = this.borrow_mut(strand)?;
-        capture.append(value);
-        Ok(())
+        let mut stream = this.borrow(strand)?.0.clone();
+        let mut writer = stream.lock().await.into_sys(strand)?;
+        writer.write_all(&bytes).await.into_sys(strand)
     }
 }
 
@@ -657,6 +693,7 @@ pub(crate) fn configure_vm<'v>(
     let program_sym = builder.sym("program");
     let capture_ty = core.types.capture;
     let chomp = builder.sym("chomp");
+    let input = builder.sym("input");
     let backtrace_sym = builder.sym("backtrace");
     let code_sym = builder.sym("code");
 
@@ -855,28 +892,38 @@ pub(crate) fn configure_vm<'v>(
             let fs = strand.force_state::<FsTag>();
             create_path(strand, fs, exe, out)
         })
-        .function_with_slots("sub", async move |strand, args, out, [mut cap, tmp]| {
-            unpack!(strand, args => func, ?:chomp);
-            let chomp = chomp
-                .map(|v| v.to_bool(strand))
-                .transpose()?
-                .unwrap_or(true);
-            capture_ty.create(strand, Capture::new(), &mut cap);
-            redirect!(
-                strand,
-                output: &cap,
-                call!(strand, func, tmp)
-            )?;
-            with_instance!(strand, capture_ty.cast(&cap).unwrap(), |inst| {
-                let capture = inst.borrow(strand)?;
-                let mut value = capture.0.as_str();
+        .function_with_slots(
+            "sub",
+            async move |strand, args, out, [mut cap, mut redirected, tmp]| {
+                unpack!(strand, args => func, ?:chomp, ?:input);
+                let chomp = chomp
+                    .map(|v| v.to_bool(strand))
+                    .transpose()?
+                    .unwrap_or(true);
+                match input {
+                    Some(input) => strand.store(&mut redirected, &*input),
+                    None => strand.store(&mut redirected, Singleton::Null),
+                }
+                capture_ty.create(strand, Capture::new(), &mut cap);
+                redirect!(
+                    strand,
+                    input: &redirected,
+                    output: &cap,
+                    call!(strand, func, tmp)
+                )?;
+                let mut stream = with_instance!(strand, capture_ty.cast(&cap).unwrap(), |inst| {
+                    Ok(inst.borrow(strand)?.0.clone())
+                })?;
+                let bytes = std::mem::take(&mut *stream.lock().await.into_sys(strand)?);
+                let mut value = std::str::from_utf8(&bytes)
+                    .map_err(|_| Error::data(strand, "captured invalid UTF-8"))?;
                 if chomp {
                     value = strip_line_ending(value)
                 }
                 strand.store(out, value);
                 Ok(())
-            })
-        })
+            },
+        )
         .function("cd", async move |strand, mut args, out| {
             let dir = match args.next() {
                 None => {

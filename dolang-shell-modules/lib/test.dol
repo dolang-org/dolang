@@ -19,9 +19,10 @@ let name_style = term.Style dim: true
 let note_style = term.Style bold: true
 
 # The type of a test function under any layer of decorators: it takes the
-# arguments that no layer below it supplies. A test reads no input, since tests
-# run concurrently, and writes to its captured output.
-pub @let TestFn[S @ {*(Sym): Value}] = ((...S, <Iter[Never], >Sink[Value]) -> nil)
+# arguments that no layer below it supplies. A test runs with the script's
+# input and output, so it can run scripts. Its input is empty, since tests run
+# concurrently, and its output is captured.
+pub @let TestFn[S @ {*(Sym): Value}] = ((...S, <strand.ScriptInput, >strand.ScriptOutput) -> nil)
 
 # A registered test case: its metadata and the function that runs it.
 #[final]
@@ -95,7 +96,7 @@ class TestDef[S @ {*(Sym): Value}]: Func
 
   # Runs every case, so a decorated test stays callable as the function it
   # decorates.
-  def (call) self ...args @ S <Iter[Never] >Sink[Value] -> nil
+  def (call) self ...args @ S <strand.ScriptInput >strand.ScriptOutput -> nil
     for case = self.cases
       case.func(...args)
 
@@ -444,7 +445,7 @@ class Harness
       term.capture $console $func
 
   # Runs a test with its input empty, since tests run concurrently.
-  def run_test self case @ TestCase >Sink[Value]
+  def run_test self case @ TestCase >strand.ScriptOutput
     self.#emit test-start $(test_record case)
     let output = BinBuf()
     let start = DateTime.now()
@@ -455,7 +456,7 @@ class Harness
     try
       self.#with_capture $output do
         self.#with_timeout do
-          strand.redirect input: $std.null $func
+          strand.with_io input: $std.null $func
     catch std.RuntimeError: e
       error = e
       backtrace = strand.error_backtrace()
@@ -470,7 +471,7 @@ class Harness
       self.#record_error $error $backtrace $case.info.module $case.info.name $captured
     self.#emit test-end $(test_end_record case outcome error backtrace captured duration)
 
-  def run_module self path@Path cases@Array[TestCase] >Sink[Value]
+  def run_module self path@Path cases@Array[TestCase] >strand.ScriptOutput
     progress.show message: (module_name path) icon: ▶ total: $cases.len do |w|
       strand.fork
         for case = cases
@@ -762,12 +763,12 @@ def test_files paths @ Iterable[Str | Path] -> Array[Path]
 pub def fixture[In @ {*(Sym): Value}, Out @ {*(Sym): Value}]
   # The fixture, which calls the test function with the keys it injects and
   # the arguments it was given, less those it consumes.
-  wrap @ (@[R @ {*(Sym): Value}] (TestFn[{...Out, ...R}], ...In, ...R, <Iter[Never], >Sink[Value]) -> nil)
+  wrap @ (@[R @ {*(Sym): Value}] (TestFn[{...Out, ...R}], ...In, ...R, <strand.ScriptInput, >strand.ScriptOutput) -> nil)
 do -> (@[R @ {*(Sym): Value}] TestFn[{...Out, ...R}] -> TestFn[{...In, ...R}])
   def wrapped[R @ {*(Sym): Value}] func @ TestFn[{...Out, ...R}] -> TestFn[{...In, ...R}]
     let test_def = to_test_def $func
     test_def.map do |f @ TestFn[{...Out, ...R}]| -> TestFn[{...In, ...R}]
-      do |...args @ {...In, ...R} <Iter[Never] >Sink[Value]| wrap $f ...args
+      do |...args @ {...In, ...R} <strand.ScriptInput >strand.ScriptOutput| wrap $f ...args
   wrapped
 
 # Returns a decorator that registers a test function taking no arguments.
@@ -908,7 +909,7 @@ do -> TestDef[{*(Sym): Value}]
       cases.push $ Pending $
         params: (Tuple [...case.params, ...params])
         tags: (Tuple [...case.tags, ...tags])
-        func: (do |**rest <Iter[Never] >Sink[Value]| inner(...kwargs, ...rest))
+        func: (do |**rest <strand.ScriptInput >strand.ScriptOutput| inner(...kwargs, ...rest))
   TestDef $test_def.base $test_def.location $cases
 
 # Adds tags to tests subsequently registered in the current module.
@@ -974,7 +975,7 @@ pub class Skip: std.RuntimeError
 pub def skip
   # Reason to report.
   msg @ Str = nil
-do
+do -> Never
   throw Skip $msg
 
 # Raised to omit a test case from the report.
@@ -996,8 +997,19 @@ pub class Ignore: std.RuntimeError
 pub def ignore
   # Reason to record.
   msg @ Str = nil
-do
+do -> Never
   throw Ignore $msg
+
+# Fails the current test by raising [`Assert`](test.Assert).
+#
+# ## Errors
+#
+# [`Assert`](test.Assert) always.
+pub def fail
+  # Message for the failure.
+  msg @ Str = nil
+do -> Never
+  throw Assert $msg
 
 # Asserts that `cond` is truthy.
 #
@@ -1065,21 +1077,7 @@ do
     let text = "$actual != $expected"
     throw Assert (msg && "$text: $msg" || text) :actual :expected
 
-# Asserts that `block` raises an error of `type`, and returns the error.
-#
-# ## Errors
-#
-# [`Assert`](test.Assert) if the assertion fails.
-pub def assert_throws[E]
-  # Error type expected, or a supertype of it.
-  type @ Type[E]
-  # Expected string form of the error.
-  :str @ Str = nil
-  # Message to add to the failure.
-  :msg @ Str = nil
-  # Block to run.
-  block @ (() -> Value)
-do -> E
+def catch_error[E] type@Type[E] str@(Str | nil) msg@(Str | nil) block@(() -> Value) -> E
   try
     block()
   catch type: e
@@ -1093,6 +1091,58 @@ do -> E
     throw Assert "$msg ($type thrown)"
   else
     throw Assert "$type thrown"
+
+# Asserts that `block` raises an error of `type`.
+#
+# [`assert_catch`](test.assert_catch) also returns the error.
+#
+# ## Errors
+#
+# [`Assert`](test.Assert) if the assertion fails.
+pub def assert_throws[E]
+  # Error type expected, or a supertype of it.
+  type @ Type[E]
+  # Expected string form of the error.
+  :str @ Str = nil
+  # Message to add to the failure.
+  :msg @ Str = nil
+  # Block to run.
+  block @ (() -> Value)
+do
+  catch_error $type $str $msg $block
+  nil
+
+# Asserts that `block` raises an error of `type`, and returns the error.
+#
+# ## Errors
+#
+# [`Assert`](test.Assert) if the assertion fails.
+pub def assert_catch[E]
+  # Error type expected, or a supertype of it.
+  type @ Type[E]
+  # Expected string form of the error.
+  :str @ Str = nil
+  # Message to add to the failure.
+  :msg @ Str = nil
+  # Block to run.
+  block @ (() -> Value)
+do -> E
+  catch_error $type $str $msg $block
+
+# Asserts that `value` is not `nil`, and returns it.
+#
+# ## Errors
+#
+# [`Assert`](test.Assert) if the assertion fails.
+pub def assert_some[T]
+  # Value to test.
+  value @ (T | nil)
+  # Message to add to the failure.
+  msg @ Str = nil
+do -> T
+  if (type value std.Nil)
+    throw Assert (msg && "$msg (nil)" || "nil")
+  value
 
 # Asserts that `value` is an instance of `expected` or a subtype of it.
 #
@@ -1112,6 +1162,27 @@ do
       throw Assert "$msg (${value:?} @ $(type value) <: $expected)"
     else
       throw Assert "${value:?} @ $(type value) <: $expected"
+
+# Asserts that `value` is an instance of `expected` or a subtype of it, and
+# returns it as an instance of `expected`.
+#
+# ## Errors
+#
+# [`Assert`](test.Assert) if the assertion fails.
+pub def assert_cast[T]
+  # Expected type.
+  expected @ Type[T]
+  # Value to test.
+  value @ Value
+  # Message to add to the failure.
+  msg @ Str = nil
+do -> T
+  if !(type value expected)
+    if msg
+      throw Assert "$msg (${value:?} @ $(type value) <: $expected)"
+    else
+      throw Assert "${value:?} @ $(type value) <: $expected"
+  value
 
 # Discovers and runs tests under the given files and directories.
 #

@@ -1,29 +1,33 @@
+@check strict
+
 import shell sys
   fs:
+    - @Path
     - with_temp_dir
   test:
+    - assert_catch
     - assert_eq
     - assert_throws
     - ignore
     - test
 
 # XDG isolates the child's cache without touching the user's existing entries.
-def isolated block
+def isolated block@((Path) -> nil)
   if !(sys.os_info().family == :UNIX: && sys.os_info().os != :MACOS:)
     ignore "requires XDG directories"
   with_temp_dir do |dir|
     env XDG_CACHE_HOME: (dir / "cache") do block $dir
 
-def run_script script *options
+def run_script script@Path *options@Str <strand.ScriptInput -> Str
   let out = BinBuf()
   run $shell.exe ...options $script stdout: $out stderr: :STDOUT: mode: :CHUNK:
   Str $out.freeze()
 
-def entries dir
+def entries dir@Path -> Array[Path]
   [...(dir / "cache").glob("dolang/bytecode/*.dolc")]
 
 #[test]
-def cache_reuse_invalidation_recovery_and_disable()
+def cache_reuse_invalidation_recovery_and_disable <strand.ScriptInput >strand.ScriptOutput
   isolated do |dir|
     let script = (dir / "main.dol")
     script.write "echo first\n"
@@ -46,7 +50,7 @@ def cache_reuse_invalidation_recovery_and_disable()
     assert_eq $cached[0].read() $before
 
 #[test]
-def cache_settings_and_execution_errors()
+def cache_settings_and_execution_errors <strand.ScriptInput >strand.ScriptOutput
   isolated do |dir|
     let script = (dir / "main.dol")
     script.write "echo \$value\n"
@@ -65,7 +69,7 @@ def cache_settings_and_execution_errors()
 # A bytecode error raised while a cached script runs is the script's own, so
 # it must not recompile and rerun the script.
 #[test]
-def cached_scripts_do_not_retry_runtime_bytecode_errors()
+def cached_scripts_do_not_retry_runtime_bytecode_errors <strand.ScriptInput >strand.ScriptOutput
   isolated do |dir|
     let script = (dir / "nested.dol")
     let marker = (dir / "marker")
@@ -81,7 +85,7 @@ def cached_scripts_do_not_retry_runtime_bytecode_errors()
     assert_eq $marker.read_str() "xx"
 
 #[test]
-def diagnostic_levels_and_compilation_mode_have_separate_cache_entries()
+def diagnostic_levels_and_compilation_mode_have_separate_cache_entries <strand.ScriptInput >strand.ScriptOutput
   isolated do |dir|
     let module = (dir / "shared.dol")
     module.write "pub let value = 42\n"
@@ -96,7 +100,7 @@ def diagnostic_levels_and_compilation_mode_have_separate_cache_entries()
     warnings.write "return nil\necho unreachable\n"
     let _ = run_script $warnings
     import proc
-    let error = assert_throws $proc.Error do
+    let error = assert_catch $proc.Error do
       run_script $warnings --fail warning
     assert_eq $error.rc 1
     assert_eq $(entries dir).len 5
@@ -105,7 +109,7 @@ def diagnostic_levels_and_compilation_mode_have_separate_cache_entries()
 # that keeps either, or leaves the source older than the entry, still
 # recompiles.
 #[test]
-def changes_recompile_whatever_the_timestamp()
+def changes_recompile_whatever_the_timestamp <strand.ScriptInput >strand.ScriptOutput
   isolated do |dir|
     import time
     let old = time.DateTime.from_unix(1)
@@ -121,7 +125,7 @@ def changes_recompile_whatever_the_timestamp()
     assert_eq (run_script script) "thirds\n"
 
 #[test]
-def exec_shares_the_cache()
+def exec_shares_the_cache <strand.ScriptInput >strand.ScriptOutput
   isolated do |dir|
     let script = (dir / "main.dol")
     script.write "echo \$answer\n"
@@ -145,7 +149,7 @@ def exec_shares_the_cache()
     assert_eq $(entries dir).len 5
 
 #[test]
-def no_cache_applies_to_exec()
+def no_cache_applies_to_exec <strand.ScriptInput >strand.ScriptOutput
   isolated do |dir|
     let script = (dir / "main.dol")
     script.write "echo inner\n"

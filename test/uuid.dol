@@ -1,3 +1,5 @@
+@check strict
+
 import
   uuid
   std:
@@ -49,9 +51,8 @@ def bytes_round_trip()
 
 #[test]
 def bad_bytes_length()
-  let err = assert_throws $DataError do
+  assert_throws $DataError str: "data error: uuid binary form must be exactly 16 bytes" do
     uuid.Uuid b"\x01\x02\x03"
-  assert_eq (str err) "data error: uuid binary form must be exactly 16 bytes"
 
 #[test]
 def bad_text()
@@ -75,15 +76,14 @@ def eq_ord_hash()
   assert_ne $id1 $id3
   assert_eq (hash id1) (hash id2)
 
-  let d = {}
+  let d @ Dict[uuid.Uuid, Str] = {}
   d[id1] = "value"
   assert_eq $d[id2] "value"
 
 #[test]
 def constructor_bad_type()
-  let err = assert_throws $TypeError do
+  assert_throws $TypeError str: "type error: expected Uuid, Str, or Bin" do
     uuid.Uuid (1 !@ std.Unknown)
-  assert_eq (str err) "type error: expected Uuid, Str, or Bin"
 
 #[test]
 def guid_generate_round_trip()
@@ -113,9 +113,8 @@ def guid_bytes_round_trip()
 
 #[test]
 def guid_bad_bytes_length()
-  let err = assert_throws $DataError do
+  assert_throws $DataError str: "data error: guid binary form must be exactly 16 bytes" do
     uuid.Guid b"\x01\x02\x03"
-  assert_eq (str err) "data error: guid binary form must be exactly 16 bytes"
 
 #[test]
 def guid_bad_text()
@@ -136,12 +135,11 @@ def guid_eq_ord_hash()
   assert_ne $id1 $id3
   assert_eq (hash id1) (hash id2)
 
-  let d = {}
+  let d @ Dict[uuid.Guid, Str] = {}
   d[id1] = "value"
   assert_eq $d[id2] "value"
 
 #[test]
 def guid_constructor_bad_type()
-  let err = assert_throws $TypeError do
+  assert_throws $TypeError str: "type error: expected Guid, Str, or Bin" do
     uuid.Guid (1 !@ std.Unknown)
-  assert_eq (str err) "type error: expected Guid, Str, or Bin"

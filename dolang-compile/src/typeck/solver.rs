@@ -2823,6 +2823,19 @@ impl<'db> Solver<'db> {
         Ok(reached)
     }
 
+    /// The unsolved variables the given terms mention, at any position, without
+    /// those their bounds do
+    pub(crate) fn mentioned(&self, terms: &[Term]) -> Result<FxHashSet<InferVarId>, Residual> {
+        let mut mentioned = FxHashSet::default();
+        let mut visit = |id: InferVarId, _| {
+            mentioned.insert(id);
+            Vec::new()
+        };
+        let roots = terms.iter().map(|&term| (term, Variance::Covariant));
+        self.variances(roots, Walk::Locked, &mut visit)?;
+        Ok(mentioned)
+    }
+
     /// The unsolved variables a default would lock in by choosing a literal: those
     /// that the given terms, at the given variances, reach at a position that
     /// isn't covariant, where a later value can't widen them. A variable's bounds

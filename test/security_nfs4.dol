@@ -1,3 +1,5 @@
+@check strict
+
 import security.nfs4: nfs4_security
   std:
     - ImmutableError
@@ -81,6 +83,6 @@ def constructs_declarative_nfs4_aces_and_acls()
   assert_throws $TypeError do nfs4_security.acl ([owner, user] !@ std.Unknown)
   assert_throws $ValueError do nfs4_security.ace allow: :OWNER: deny: :EVERYONE: mask: []
   assert_throws $MissingKeyError do (nfs4_security.ace !@ std.Unknown) allow: :OWNER:
-  assert_throws $UnexpectedPosError do (nfs4_security.ace !@ std.Unknown) :OWNER: mask: []
-  assert_throws $UnexpectedKeyError do (nfs4_security.ace !@ std.Unknown) allow: :OWNER: mask: [] bogus: true
+  assert_throws $UnexpectedPosError do (nfs4_security.ace !@ std.Unknown) :OWNER: mask: ([] @ Array[nfs4_security.MaskBit])
+  assert_throws $UnexpectedKeyError do (nfs4_security.ace !@ std.Unknown) allow: :OWNER: mask: ([] @ Array[nfs4_security.MaskBit]) bogus: true
   assert_throws $TypeError do nfs4_security.Ace.owner type: :ALLOW: mask: ([:READ_DATA:] !@ std.Unknown)

@@ -112,6 +112,13 @@ capture both:
 let transcript = sub do run tool stderr: :STDOUT:
 ```
 
+The block reads from [`null`](std.null), so a program it runs sees no input.
+Pass `input:` when it should read the script's input:
+
+```
+let first = sub input: $strand.input() do run head -n 1
+```
+
 Redirect stdout or stderr to a sink when the caller needs individual values,
 binary chunks, or a streaming consumer:
 

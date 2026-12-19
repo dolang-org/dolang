@@ -2,21 +2,21 @@
 
 @check strict
 
-pub @let TestFn[S @ {*(Sym): Value}] = ((...S, <Iter[Never], >Sink[Value]) -> nil)
+pub @let TestFn[S @ {*(Sym): Value}] = ((...S, <strand.ScriptInput, >strand.ScriptOutput) -> nil)
 
 # Today's fixture, whose body must still check
 pub def fixture[K @ {*(Sym): Value}]
-  wrap @ (@[R @ {*(Sym): Value}] (TestFn[{...K, ...R}], ...R, <Iter[Never], >Sink[Value]) -> nil)
+  wrap @ (@[R @ {*(Sym): Value}] (TestFn[{...K, ...R}], ...R, <strand.ScriptInput, >strand.ScriptOutput) -> nil)
 do -> (@[R @ {*(Sym): Value}] TestFn[{...K, ...R}] -> TestFn[R])
   def wrapped[R @ {*(Sym): Value}] func @ TestFn[{...K, ...R}] -> TestFn[R]
-    do |...args @ R <Iter[Never] >Sink[Value]| wrap $func ...args
+    do |...args @ R <strand.ScriptInput >strand.ScriptOutput| wrap $func ...args
   wrapped
 
 pub def fixture2[In @ {*(Sym): Value}, Out @ {*(Sym): Value}]
-  wrap @ (@[R @ {*(Sym): Value}] (TestFn[{...Out, ...R}], ...In, ...R, <Iter[Never], >Sink[Value]) -> nil)
+  wrap @ (@[R @ {*(Sym): Value}] (TestFn[{...Out, ...R}], ...In, ...R, <strand.ScriptInput, >strand.ScriptOutput) -> nil)
 do -> (@[R @ {*(Sym): Value}] TestFn[{...Out, ...R}] -> TestFn[{...In, ...R}])
   def wrapped[R @ {*(Sym): Value}] func @ TestFn[{...Out, ...R}] -> TestFn[{...In, ...R}]
-    do |...args @ {...In, ...R} <Iter[Never] >Sink[Value]| wrap $func ...args
+    do |...args @ {...In, ...R} <strand.ScriptInput >strand.ScriptOutput| wrap $func ...args
   wrapped
 
 pub def run_test _func @ TestFn[{}]
@@ -26,7 +26,7 @@ pub def run_test _func @ TestFn[{}]
 pub def inject[R @ {*(Sym): Value}]
   func @ TestFn[{extra: Str, ...R}]
   ...args @ R
-  <Iter[Never] >Sink[Value]
+  <strand.ScriptInput >strand.ScriptOutput
 do
   func extra: injected ...args
 
@@ -35,7 +35,7 @@ pub def consume[R @ {*(Sym): Value}]
   func @ TestFn[R]
   :kind @ Str
   ...args @ R
-  <Iter[Never] >Sink[Value]
+  <strand.ScriptInput >strand.ScriptOutput
 do
   let _ @ Str = kind
   func ...args

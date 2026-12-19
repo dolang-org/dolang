@@ -1,8 +1,10 @@
+@check strict
+
 import http
 import http.mock
 import time: {DateTime}
 import test:
-  - assert
+  - assert_cast
   - assert_eq
   - assert_throws
   - test
@@ -30,9 +32,9 @@ def date_header_roundtrip()
         http.get (server.url / "/date-headers") headers: {"if-modified-since": sent} do |res|
           assert_eq $res.status 200
           let headers = res.headers
-          assert (type headers["last-modified"] DateTime)
-          assert_eq $headers["last-modified"].unix_secs 1000.0
-          assert_eq $headers["last-modified"].unix_nanos 1000000000000
+          let modified = assert_cast $DateTime $headers["last-modified"]
+          assert_eq $modified.unix_secs 1000.0
+          assert_eq $modified.unix_nanos 1000000000000
           assert_eq $headers["x-test"] "ok"
           assert_throws $std.ImmutableError do (headers !@ std.Unknown).delete "x-test"
           assert_throws $std.ImmutableError do (headers !@ std.Unknown).pop "x-test"
@@ -42,4 +44,6 @@ def date_header_roundtrip()
         assert_throws $std.ImmutableError do (request_headers !@ std.Unknown).delete "if-modified-since"
         assert_throws $std.ImmutableError do (request_headers !@ std.Unknown).pop "if-modified-since"
         assert_throws $std.ImmutableError do (request_headers !@ std.Unknown).clear()
-        assert_eq $request_headers["if-modified-since"].unix_secs 1000.0
+        let since = assert_cast $DateTime $request_headers["if-modified-since"]
+        assert_eq $since.unix_secs 1000.0
+

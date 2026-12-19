@@ -1,9 +1,14 @@
+@check strict
+
 import sys
   testlib.vfs:
     - vfs
   test:
+    - assert_catch
     - assert_eq
+    - assert_some
     - assert_throws
+    - fail
     - test
   std:
     - RuntimeError
@@ -207,13 +212,16 @@ def copy_merge_kind_mismatch_raises()
   create_dir (Path "src" / "sub") all: true
   create_dir dst
   (Path "dst" / "sub").write "file"
-  let err = assert_throws $sys.NotADirectoryError do
+  let err = assert_catch $sys.NotADirectoryError do
     copy src dst all: true merge: true
   assert_eq ((Path "dst" / "sub").read_str()) "file"
   # The error names the entries, not the arguments
   let from to = err.paths
-  assert_eq $from.parent.name src
-  assert_eq $to.parent.name dst
+  else fail()
+  let from_parent = assert_some $from.parent
+  let to_parent = assert_some $to.parent
+  assert_eq $from_parent.name src
+  assert_eq $to_parent.name dst
 
   create_dir other
   (Path "other" / "file").write "file"

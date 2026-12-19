@@ -1021,6 +1021,46 @@ impl Inst {
             }
         }
     }
+
+    /// Writes a branch instruction in at least `len` bytes by encoding its
+    /// displacement with a longer varint than it needs.  This lets an emitter
+    /// keep a branch from shrinking while it lays out code.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `self` is not `Branch`, `BranchTrue`, `BranchFalse` or
+    /// `UnpackBranch`.
+    pub fn write_padded<W: io::Write>(&self, w: &mut InstEncoder<W>, len: usize) -> EncResult<()> {
+        use Inst::*;
+
+        let mut prefix = InstEncoder::new(Vec::new());
+        let target = match self {
+            Branch(target) => {
+                prefix.opcode(Opcode::Branch)?;
+                target
+            }
+            BranchTrue(target) => {
+                prefix.opcode(Opcode::BranchTrue)?;
+                target
+            }
+            BranchFalse(target) => {
+                prefix.opcode(Opcode::BranchFalse)?;
+                target
+            }
+            UnpackBranch(id, target) => {
+                prefix.opcode(Opcode::UnpackBranch)?;
+                prefix.usize(*id)?;
+                target
+            }
+            _ => panic!("instruction has no displacement to pad"),
+        };
+        let prefix = prefix.0;
+        w.0.write_all(&prefix)?;
+        let target = (*target)
+            .try_into()
+            .expect("ivar not large enough for isize?!");
+        varint::encode_ivar_padded(target, len.saturating_sub(prefix.len()), &mut w.0)
+    }
 }
 
 impl Encode for Inst {
@@ -1385,4 +1425,40 @@ pub(crate) struct BlockState {
 pub struct Certificate {
     pub max_operand_depth: usize,
     pub(crate) blocks: Vec<(usize, BlockState)>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn padded_branches_decode_to_same_inst() {
+        // Each instruction with the length of everything before its displacement
+        for (inst, prefix) in [
+            (Inst::Branch(-3), 1),
+            (Inst::BranchTrue(100), 1),
+            (Inst::BranchFalse(0), 1),
+            (Inst::UnpackBranch(200, -70), 3),
+        ] {
+            let mut minimal = Vec::new();
+            inst.encode(&mut minimal).unwrap();
+            for len in 0..20 {
+                let mut buf = Vec::new();
+                inst.write_padded(&mut InstEncoder::new(&mut buf), len)
+                    .unwrap();
+                assert_eq!(buf.len(), len.clamp(minimal.len(), prefix + 9));
+                // The decoded instruction encodes back to the minimal form
+                let mut decoder = InstDecoder::new(io::Cursor::new(&buf[..]));
+                let mut decoded = Vec::new();
+                decoder
+                    .next()
+                    .unwrap()
+                    .unwrap()
+                    .encode(&mut decoded)
+                    .unwrap();
+                assert_eq!(decoded, minimal);
+                assert!(decoder.next().is_none());
+            }
+        }
+    }
 }

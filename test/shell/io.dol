@@ -1,9 +1,12 @@
+@check strict
+
 import compress
 import io
 import shell
 import strand
 import term
 import fs:
+  - @Path
   - open
   - with_temp_dir
   - @File
@@ -19,7 +22,7 @@ import std: {Error, TypeError}
 # Writes `source` into the temp dir and returns the script path, so tests can
 # name it in a `run` invocation without the here string swallowing the
 # arguments that follow it.
-def script dir name source
+def script dir@Path name@Str source@Str -> Path
   let path = (dir / name)
   path.write $source
   path
@@ -46,7 +49,7 @@ def write_rejects_non_byte_values()
   assert_throws $TypeError do term.console.write (nil !@ std.Unknown)
 
 #[test]
-def stdin_handle_shares_the_buffered_reader()
+def stdin_handle_shares_the_buffered_reader <strand.ScriptInput >strand.ScriptOutput
   # The load-bearing property: `shell.stdin` and the strand's implicit input
   # read through one buffered reader. Two readers would let the first swallow
   # everything the second was supposed to see.
@@ -71,7 +74,7 @@ def stdin_handle_shares_the_buffered_reader()
 # Neither `put` nor `write` invents bytes: the value edge and the byte edge
 # agree, so what reaches the stream is exactly what the script supplied.
 #[test]
-def put_and_write_are_both_verbatim()
+def put_and_write_are_both_verbatim <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let src = r|
       import shell
@@ -100,7 +103,7 @@ def standard_streams_are_io()
 # A write takes its data in pieces, and closing the process's stream only
 # flushes it.
 #[test]
-def write_takes_pieces()
+def write_takes_pieces <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let src = r|
       import shell
@@ -132,7 +135,7 @@ def stdin_chunks_take_a_size()
 
 # Functions that accept an `Io` read and write the standard streams directly.
 #[test]
-def native_consumers_use_the_standard_streams()
+def native_consumers_use_the_standard_streams <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let gzip = script $dir gzip.dol r|
       import compress
@@ -159,7 +162,7 @@ def native_consumers_use_the_standard_streams()
 # A terminator is something the script asks for by name, and `crimp` puts the
 # same bytes on every platform unless told to use the target's ending.
 #[test]
-def put_terminates_only_through_crimp()
+def put_terminates_only_through_crimp <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let src = r|
       import shell
@@ -247,7 +250,7 @@ def a_child_starts_where_buffered_reads_and_writes_leave_off()
     assert_eq $out.read_str() "first\nbody\n"
 
 #[test]
-def write_reports_bytes_not_characters()
+def write_reports_bytes_not_characters <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let src = r|
       import shell
@@ -267,7 +270,7 @@ def write_reports_bytes_not_characters()
       assert_eq (f.read()) b"h\xc3\xa9llo"
 
 #[test]
-def write_passes_binary_through_verbatim()
+def write_passes_binary_through_verbatim <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let src = r|
       import shell
@@ -281,7 +284,7 @@ def write_passes_binary_through_verbatim()
       assert_eq (f.read()) b"\x01\x02\xff"
 
 #[test]
-def stdout_and_stderr_handles_do_not_cross()
+def stdout_and_stderr_handles_do_not_cross <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let src = r|
       import shell
@@ -297,7 +300,7 @@ def stdout_and_stderr_handles_do_not_cross()
     assert_eq $err.read_str() "on-stderr\n"
 
 #[test]
-def stderr_can_merge_into_stdout()
+def stderr_can_merge_into_stdout <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let src = r|
       import shell
@@ -313,7 +316,7 @@ def stderr_can_merge_into_stdout()
     assert $merged.contains("on-stderr\n")
 
 #[test]
-def console_write_is_verbatim_but_echo_sanitizes()
+def console_write_is_verbatim_but_echo_sanitizes <strand.ScriptInput >strand.ScriptOutput
   # Sanitization belongs to `echo`, not to the console. Run in a child so the
   # escape lands in a captured file rather than on the test runner's terminal.
   with_temp_dir do |dir|
@@ -331,7 +334,7 @@ def console_write_is_verbatim_but_echo_sanitizes()
     assert_eq $err.read_str() "a$ESC[31mb\nab\n"
 
 #[test]
-def console_write_takes_pieces()
+def console_write_takes_pieces <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let src = r|
       import term
@@ -349,7 +352,7 @@ def console_write_takes_pieces()
     assert_eq $err.read_str() "héllo\n"
 
 #[test]
-def naming_shell_stderr_inherits_the_stream()
+def naming_shell_stderr_inherits_the_stream <strand.ScriptInput >strand.ScriptOutput
   # A grandchild given `stderr: $shell.stderr` writes to the inherited stream
   # rather than being pumped through a sink.
   with_temp_dir do |dir|
@@ -372,19 +375,19 @@ def naming_shell_stderr_inherits_the_stream()
 
 # Writing after a child continues after its output, on either stream.
 #[test, vfs]
-def output_continues_after_a_child()
+def output_continues_after_a_child <strand.ScriptInput >strand.ScriptOutput
   let path = script $cd() output.dol $ r|
     import shell
     let stream = (shell.args[0] == "err" && shell.stderr || shell.stdout)
     stream.put "$(shell.args[0])\n"
 
   let log = (cd() / "log.txt")
-  def check file @ (File | RawFile)
+  def check file @ (File | RawFile) <strand.ScriptInput >strand.ScriptOutput
     file.write "a\n"
     run $shell.exe --no-cache $path out stdout: $file
     file.write "b\n"
     run $shell.exe --no-cache $path err stderr: $file
-    file.write "c\n"
+    let _ = file.write "c\n"
   open $log w buffer: true $check
   assert_eq $log.read_str() "a\nout\nb\nerr\nc\n"
   open $log w buffer: false $check
@@ -394,3 +397,21 @@ def output_continues_after_a_child()
 def sub_captures_the_output_stream()
   assert_eq (shell.sub do strand.put "a\n") "a"
   assert_eq (shell.sub chomp: false do strand.put "a\n") "a\n"
+
+#[test]
+def sub_checks_utf8_over_the_whole_capture()
+  let split = shell.sub do
+    strand.put b"\xc3"
+    strand.put b"\xa9"
+  assert_eq $split "é"
+  assert_throws $std.DataError do shell.sub do strand.put b"\xff"
+
+#[test]
+def sub_output_is_an_io()
+  assert_eq (shell.sub do strand.output().io().write "a" "b") "ab"
+
+#[test]
+def sub_reads_null_unless_given_input()
+  strand.redirect input: ["outer"] do
+    assert_eq (shell.sub do strand.put [...strand.input()].len) "0"
+    assert_eq (shell.sub input: ["inner"].iter() do strand.put strand.next()) "inner"

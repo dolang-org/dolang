@@ -1,9 +1,11 @@
+@check strict
+
 import patch
 import
   test:
     - assert
+    - assert_catch
     - assert_eq
-    - assert_throws
     - test
   std:
     - RuntimeError
@@ -40,7 +42,7 @@ let MOVE_PATCH = |
 
 #[test]
 def parse_errors_are_typed()
-  let err = assert_throws $patch.ParseError do
+  let err = assert_catch $patch.ParseError do
     patch.decode(BAD_PATCH).next()
   assert (type err patch.ParseError)
   assert (type err DataError)
@@ -49,7 +51,7 @@ def parse_errors_are_typed()
 #[test]
 def apply_errors_are_typed()
   let p = patch.diff "alpha\n" "beta\n"
-  let err = assert_throws $patch.ApplyError do
+  let err = assert_catch $patch.ApplyError do
     let _ = p.apply "gamma\n"
   assert (type err patch.ApplyError)
   assert (type err RuntimeError)

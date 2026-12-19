@@ -106,7 +106,8 @@ Build steps are applied in order:
 - `run:` enters the build container's VFS and runs a block.
 - `add:` copies a host path, URL, or inline content into the image.
 - `patch:` applies a patch supplied by host path or inline content.
-- `commit:` commits the changes so far as a layer, with the given message.
+- `commit:` commits the changes so far as a layer, with the given message, or
+  none for `nil`.
 - `tag:` names the final image and may be repeated.
 
 Top-level `mounts:` are available throughout the build. Cache mounts retain

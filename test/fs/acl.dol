@@ -1,7 +1,10 @@
+@check strict
+
 import sys admin
   testlib.vfs:
     - vfs
   fs:
+    - @AclKind
     - Path
     - acl
     - create_dir
@@ -22,14 +25,16 @@ import sys admin
     - UnsupportedError
     - ValueError
   test:
+    - assert_cast
     - assert_eq
     - assert_throws
     - assert_type
     - fixture
     - ignore
     - test
+    - @TestFn
 
-def extended_posix_acl id
+def extended_posix_acl id@Int -> unix.Acl
   let rw = unix.Permission :READ: :WRITE:
   let r = unix.Permission :READ:
   unix.Acl $
@@ -39,20 +44,20 @@ def extended_posix_acl id
     $ unix.Ace.mask $r
     $ unix.Ace.other()
 
-def extended_nfs4_acl id
+def extended_nfs4_acl id@Int -> nfs4.Acl
   let read = nfs4.Mask :READ_DATA: :READ_ATTRIBUTES: :READ_ACL:
   nfs4.Acl $
     $ nfs4.Ace.owner type: :ALLOW: mask: $nfs4.Mask() flags: $nfs4.Flags()
     $ nfs4.Ace.user $id type: :ALLOW: mask: $read
     $ nfs4.Ace.everyone type: :DENY: mask: $read
 
-def extended_macos_acl principal
+def extended_macos_acl principal@Uuid -> macos.Acl
   let read = macos.Mask :READ_DATA: :READ_ATTRIBUTES: :READ_SECURITY:
   macos.Acl $
     $ macos.Ace.allow $principal mask: $read
     $ macos.Ace.deny (Uuid.generate()) mask: $read flags: $macos.Flags()
 
-def declarative_posix_acl id
+def declarative_posix_acl id@Int -> unix.AclSpec
   [
     {user_obj: [:READ:, :WRITE:]},
     {user: id, permissions: [:READ:]},
@@ -64,7 +69,7 @@ def declarative_posix_acl id
 # Whether `kind` ACLs are expected to work on this platform. POSIX ACLs work
 # on Linux and FreeBSD; NFSv4 and macOS ACLs are FreeBSD-only and macOS-only,
 # respectively, here.
-def acl_kind_supported kind
+def acl_kind_supported kind@AclKind -> Bool
   if (kind == :POSIX:)
     (sys.os_info().os == :FREEBSD: || sys.os_info().os == :LINUX:)
   else if (kind == :NFS4:)
@@ -89,7 +94,9 @@ def acl_kind_supported kind
 # requesting a fixed one: `#[vfs]` runs this same code concurrently
 # for its `local`, `remote`, and `direct` variants, and a fixed unit
 # collides across them.
-def scratch_ufs_wrap kind block ...rest
+def scratch_ufs_wrap[R @ {*(Sym): Value}]
+  kind@AclKind block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+do
   if !(acl_kind_supported kind)
     ignore "$kind ACLs are not supported on this platform"
   if (sys.os_info().os != :FREEBSD:)
@@ -111,7 +118,7 @@ def scratch_ufs_wrap kind block ...rest
     mnt.create_dir all: true
     run mount $dev $mnt
     run chown $owner $mnt
-    [device, mnt]
+    (device, mnt)
   try
     cd $mnt do block(...rest)
   finally
@@ -123,33 +130,47 @@ def scratch_ufs_wrap kind block ...rest
 # not-supported-here path: runs `block` unmodified (no scratch filesystem
 # needed to observe an `UnsupportedError`), but skips the test on a platform
 # where `kind` ACLs actually are supported.
-def unsupported_wrap kind block ...rest
+def unsupported_wrap[R @ {*(Sym): Value}]
+  kind@AclKind block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+do
   if (acl_kind_supported kind)
     ignore "$kind ACLs are supported on this platform"
   block(...rest)
 
 #[fixture]
-def posix_supp block ...rest
+def posix_supp[R @ {*(Sym): Value}]
+  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+do
   scratch_ufs_wrap :POSIX: $block ...rest
 
 #[fixture]
-def nfs4_supp block ...rest
+def nfs4_supp[R @ {*(Sym): Value}]
+  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+do
   scratch_ufs_wrap :NFS4: $block ...rest
 
 #[fixture]
-def posix_fail block ...rest
+def posix_fail[R @ {*(Sym): Value}]
+  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+do
   unsupported_wrap :POSIX: $block ...rest
 
 #[fixture]
-def nfs4_fail block ...rest
+def nfs4_fail[R @ {*(Sym): Value}]
+  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+do
   unsupported_wrap :NFS4: $block ...rest
 
 #[fixture]
-def macos_supp block ...rest
+def macos_supp[R @ {*(Sym): Value}]
+  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+do
   scratch_ufs_wrap :MACOS: $block ...rest
 
 #[fixture]
-def macos_fail block ...rest
+def macos_fail[R @ {*(Sym): Value}]
+  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+do
   unsupported_wrap :MACOS: $block ...rest
 
 #[test, vfs, posix_supp]
@@ -164,21 +185,23 @@ def accesses_posix_acl_metadata()
   let id = unix_info().euid
   let value = extended_posix_acl $id
   set_acl $path $value kind: :POSIX:
-  let loaded = acl $path
-  assert_type $unix.Acl $loaded
+  let loaded = assert_cast $unix.Acl (acl path)
   assert_eq $loaded.aces.len 5
   assert_eq $loaded.aces[1].id $id
   let spec = declarative_posix_acl $id
   set_acl $path $spec kind: :POSIX:
-  assert_eq $(acl path).aces[1].id $id
+  let from_spec = assert_cast $unix.Acl (acl path)
+  assert_eq $from_spec.aces[1].id $id
   path.set_acl $value kind: :POSIX:
   path.set_acl $spec kind: :POSIX:
-  assert_eq $path.acl().aces[1].id $id
+  let from_method = assert_cast $unix.Acl $path.acl()
+  assert_eq $from_method.aces[1].id $id
   open $path r do |file|
     assert_type $unix.Acl $file.acl()
     file.set_acl $value kind: :POSIX:
     file.set_acl $spec kind: :POSIX:
-    assert_eq $file.acl().aces[1].id $id
+    let from_file = assert_cast $unix.Acl $file.acl()
+    assert_eq $from_file.aces[1].id $id
     file.set_acl nil
     assert_eq $file.acl() nil
 
@@ -214,8 +237,7 @@ def accesses_nfs4_acl_metadata()
   let id = unix_info().euid
   let value = extended_nfs4_acl $id
   set_acl $path $value
-  let loaded = acl $path kind: :NFS4:
-  assert_type $nfs4.Acl $loaded
+  let loaded = assert_cast $nfs4.Acl (acl path kind: :NFS4:)
   assert_eq $loaded.aces.len 3
   assert_eq $loaded.aces[1].id $id
   assert_eq $loaded.aces[1].principal :USER:
@@ -269,8 +291,7 @@ def accesses_macos_acl_metadata()
   let principal = Uuid.generate()
   let value = extended_macos_acl $principal
   set_acl $path $value
-  let loaded = acl $path kind: :MACOS:
-  assert_type $macos.Acl $loaded
+  let loaded = assert_cast $macos.Acl (acl path kind: :MACOS:)
   assert_eq $loaded.aces.len 2
   assert_eq $loaded.aces[0].principal $principal
   open $path r do |file|

@@ -1,3 +1,5 @@
+@check strict
+
 import compress
   fs
   sys
@@ -84,7 +86,7 @@ def auto_detects_format()
 #[test, vfs]
 def invalid_format()
   fs.Path("data").write ""
-  assert_throws $ValueError do compress.decompress data (:BZIP2: !@ std.Unknown)
+  assert_throws $ValueError do compress.decompress data (:BZIP2: !@ compress.Format)
   assert_throws $ValueError do compress.compress out (:AUTO: !@ std.Unknown)
 
 #[test, vfs]
@@ -115,7 +117,7 @@ def files_stay_open()
   fs.open data.xz buffer: false do |file|
     compress.decompress $file do |stream|
       assert_eq $stream.read() b"from a file"
-    file.read()
+    let _ = file.read()
 
 #[test, vfs]
 def a_lent_compressor_stays_open()

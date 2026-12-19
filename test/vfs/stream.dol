@@ -1,3 +1,5 @@
+@check strict
+
 import sys vfs testlib.polyfill: polyfill
   test:
     - test
@@ -6,5 +8,6 @@ import sys vfs testlib.polyfill: polyfill
 #[test]
 def prompt_connection_close()
   assert_throws $sys.ConnectionResetError do vfs.Vfs do
+
     strand.output().close()
     polyfill.cat stdout: $std.null

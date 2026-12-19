@@ -1,3 +1,5 @@
+@check strict
+
 import
   yaml:
     - DecodeError
@@ -7,6 +9,7 @@ import
     - @EncodeValue
   test:
     - assert
+    - assert_catch
     - assert_eq
     - assert_throws
     - test
@@ -28,33 +31,32 @@ def parse_scalars()
 
 #[test]
 def parse_sequences()
-  assert_eq (decode "[]") []
+  assert_eq (decode "[]") ([] @ Array[Value])
   assert_eq (decode "- 1\n- 2\n- 3\n") [1, 2, 3]
   assert_eq (decode "[1, [2, 3], 4]") [1, [2, 3], 4]
 
 #[test]
 def parse_mappings()
-  let mixed = decode "items:\n  - name: alice\n  - name: bob\ncount: 2\n"
+  let Dict(mixed) = decode "items:\n  - name: alice\n  - name: bob\ncount: 2\n"
   assert_eq $mixed["count"] 2
-  assert_eq $mixed["items"][0]["name"] "alice"
-  assert_eq $mixed["items"][1]["name"] "bob"
+  assert_eq $mixed["items"] [{"name": "alice"}, {"name": "bob"}]
 
 #[test]
 def parse_arbitrary_keys()
-  let seq_key = decode "? [1, 2]\n: sequence key\n"
+  let Dict(seq_key) = decode "? [1, 2]\n: sequence key\n"
   let seq_pair = seq_key.iter().next()
   assert_eq $seq_pair[0] [1, 2]
   assert_eq $seq_pair[1] "sequence key"
 
 #[test]
 def decode_error_kind_and_position()
-  let empty = assert_throws $DecodeError do
+  let empty = assert_catch $DecodeError do
     decode ""
   assert_eq $empty.kind :DOCUMENTS:
   assert_throws $DataError do
     decode ""
 
-  let multi = assert_throws $DecodeError do
+  let multi = assert_catch $DecodeError do
     decode |
       ---
       1
@@ -63,27 +65,27 @@ def decode_error_kind_and_position()
   assert_eq $multi.kind :DOCUMENTS:
   assert_eq (multi.line, multi.column) (3, 1)
 
-  let syntax = assert_throws $DecodeError do
+  let syntax = assert_catch $DecodeError do
     decode |
       a: 1
        b: 2
   assert_eq $syntax.kind :SYNTAX:
   assert_eq (syntax.line, syntax.column) (2, 3)
 
-  let truncated = assert_throws $DecodeError do
+  let truncated = assert_catch $DecodeError do
     decode "[1,"
   assert_eq $truncated.kind :SYNTAX:
 
-  let tag = assert_throws $DecodeError do
+  let tag = assert_catch $DecodeError do
     decode r"!!str x"
   assert_eq $tag.kind :UNSUPPORTED:
 
-  let alias = assert_throws $DecodeError do
+  let alias = assert_catch $DecodeError do
     decode "[&a 1, *a]"
   assert_eq $alias.kind :UNSUPPORTED:
   assert_eq (alias.line, alias.column) (1, 8)
 
-  let range = assert_throws $DecodeError do
+  let range = assert_catch $DecodeError do
     decode |
       a:
         - 999999999999999999999999999999999999999999
@@ -108,12 +110,12 @@ def round_trip_special_strings()
 
 #[test]
 def round_trip_structures()
-  assert_eq (decode $ encode []) []
+  assert_eq (decode $ encode []) ([] @ Array[Value])
 
   let nested = {"items": [1, 2], "meta": {"key": "val"}}
-  let rt = decode $ encode $nested
+  let Dict(rt) = decode $ encode $nested
   assert_eq $rt["items"] [1, 2]
-  assert_eq $rt["meta"]["key"] "val"
+  assert_eq $rt["meta"] {"key": "val"}
 
 #[test]
 def encode_layout()
@@ -126,19 +128,19 @@ def encode_layout()
 #[test]
 def structs_as_mappings()
   assert_eq (encode $ struct name: "alice" port: 22) "name: alice\nport: 22"
-  let rt = decode $ encode $ struct inner: (struct a: 1)
-  assert_eq $rt["inner"]["a"] 1
+  let Dict(rt) = decode $ encode $ struct inner: (struct a: 1)
+  assert_eq $rt["inner"] {"a": 1}
 
   let cyclic @ Struct[**EncodeValue] = struct()
   cyclic.self = cyclic
-  let err = assert_throws $EncodeError do
+  let err = assert_catch $EncodeError do
     encode $cyclic
   assert_eq $err.kind :CYCLE:
   assert_eq $err.path (:self:,)
 
 #[test]
 def serialize_error_cases()
-  let overflow_err = assert_throws $EncodeError do
+  let overflow_err = assert_catch $EncodeError do
     encode 9223372036854775808
   assert_eq $overflow_err.kind :RANGE:
   assert_eq $overflow_err.path ()
@@ -149,41 +151,41 @@ def serialize_error_cases()
   assert_throws $TypeError do
     encode (Range(10) !@ Unknown)
 
-  let record_err = assert_throws $TypeError do
+  let record_err = assert_catch $TypeError do
     encode (record(1, a: 2) !@ Unknown)
   assert ((str record_err).contains "Record")
 
 #[test]
 def encode_error_paths()
   let big = 9223372036854775808
-  let items = []
+  let items @ Array[EncodeValue] = []
   items.push 0 {name: items}
-  let cycle = assert_throws $EncodeError do
+  let cycle = assert_catch $EncodeError do
     encode {"items": items}
   assert_eq $cycle.kind :CYCLE:
   assert_eq $cycle.path ("items", 1, :name:)
   assert_throws $ValueError do
     encode $items
 
-  let index = assert_throws $EncodeError do
+  let index = assert_catch $EncodeError do
     encode [1, big]
   assert_eq $index.kind :RANGE:
   assert_eq $index.path (1,)
 
-  let key = assert_throws $EncodeError do
+  let key = assert_catch $EncodeError do
     encode {a: {(big): 1}}
   assert_eq $key.kind :RANGE:
   assert_eq $key.path (:a:,)
 
   let composite_key = (1, :a:)
-  let composite = assert_throws $EncodeError do
+  let composite = assert_catch $EncodeError do
     encode {(composite_key): [0, big]}
   assert_eq $composite.path ((1, :a:), 1)
   # The path holds the caller's own key, not an equal copy.
   assert (impl(Value).(eq) composite.path[0] composite_key)
   assert (!impl(Value).(eq)(composite.path[0], (1, :a:)))
 
-  let scalars = assert_throws $EncodeError do
+  let scalars = assert_catch $EncodeError do
     encode {(nil): {(true): {(1.5): [big]}}}
   assert_eq $scalars.path (nil, true, 1.5, 0)
 

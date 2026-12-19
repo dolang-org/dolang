@@ -1,3 +1,5 @@
+@check strict
+
 import dodo fs shell strand sys
   fs:
     - with_temp_dir
@@ -6,7 +8,9 @@ import dodo fs shell strand sys
     - ValueError
   test:
     - assert
+    - assert_catch
     - assert_eq
+    - assert_some
     - assert_throws
     - test
   time:
@@ -14,7 +18,7 @@ import dodo fs shell strand sys
     - sleep
 
 #[test]
-def run_reuses_loaded_rules_when_reentered()
+def run_reuses_loaded_rules_when_reentered <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let marker = (dir / "loads")
     (dir / "dodo.dol").write r|
@@ -32,7 +36,7 @@ def run_reuses_loaded_rules_when_reentered()
     assert_eq $marker.read_str() x
 
 #[test]
-def rules_registers_verbatim_task_names()
+def rules_registers_verbatim_task_names <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     (dir / "dodo.dol").write r|
       import dodo fs
@@ -47,7 +51,7 @@ def rules_registers_verbatim_task_names()
     assert_eq $ran.read_str() x
 
 #[test]
-def rules_calls_accumulate()
+def rules_calls_accumulate <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     (dir / "dodo.dol").write r|
       import dodo fs
@@ -66,7 +70,7 @@ def rules_calls_accumulate()
     assert_eq $ran.read_str() ab
 
 #[test]
-def rules_rejects_a_task_registered_twice()
+def rules_rejects_a_task_registered_twice <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     (dir / "dodo.dol").write r|
       import dodo
@@ -82,7 +86,7 @@ def rules_rejects_a_task_registered_twice()
       assert_throws $ValueError do dodo.run build
 
 #[test]
-def task_file_returning_tasks_is_an_error()
+def task_file_returning_tasks_is_an_error <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     (dir / "dodo.dol").write r|
       return $
@@ -90,15 +94,15 @@ def task_file_returning_tasks_is_an_error()
           do |_args| nil
 
     cd $dir do
-      let err = assert_throws $std.TypeError do dodo.run build
+      let err = assert_catch $std.TypeError do dodo.run build
       assert (str(err).contains("dodo.rules"))
 
 #[test]
-def task_file_registering_nothing_is_an_error()
+def task_file_registering_nothing_is_an_error <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     (dir / "dodo.dol").write "nil\n"
     cd $dir do
-      let err = assert_throws $RuntimeError do dodo.run build
+      let err = assert_catch $RuntimeError do dodo.run build
       assert (str(err).contains("dodo.rules"))
 
 #[test]
@@ -108,7 +112,7 @@ def rules_outside_a_load_throws()
 
 # Builds `out` from `in`, counting runs in `runs`; returns the context, or nil
 # when the block didn't run.
-def build_out *inputs
+def build_out *inputs@dodo.InputSpec -> (dodo.MakeContext | nil)
   dodo.make
     inputs: ["in", ...inputs]
     outputs: ["out"]
@@ -117,7 +121,7 @@ def build_out *inputs
       fs.write out $ fs.read_str in
       ctx
 
-def runs()
+def runs() -> Int
   (fs.exists("runs") && fs.read_str("runs") || "").len
 
 #[test]
@@ -125,7 +129,7 @@ def make_skips_until_input_content_changes()
   with_temp_dir do |dir|
     cd $dir do
       fs.write in one
-      let ctx = build_out()
+      let ctx = assert_some $build_out()
       assert_eq $ctx.reason :NO_STAMP:
       assert_eq $ctx.outputs (Tuple([(dir / "out").absolute().normalize()]))
       assert_eq $ctx.changed $ctx.inputs
@@ -133,7 +137,7 @@ def make_skips_until_input_content_changes()
       fs.update_metadata in modified: $DateTime.from_unix(1)
       assert_eq (build_out()) nil
       fs.write in two
-      let ctx = build_out()
+      let ctx = assert_some $build_out()
       assert_eq $ctx.reason :CHANGED:
       assert_eq $ctx.changed.len 1
       assert_eq (fs.read_str "out") two
@@ -144,7 +148,7 @@ def make_context_paths_are_tuples()
   with_temp_dir do |dir|
     cd $dir do
       fs.write in one
-      let ctx = build_out()
+      let ctx = assert_some $build_out()
       assert (type ctx.outputs Tuple)
       assert (type ctx.inputs Tuple)
       assert (type ctx.changed Tuple)
@@ -173,7 +177,7 @@ def make_reruns_for_missing_output()
       fs.write in one
       build_out()
       fs.remove out
-      let ctx = build_out()
+      let ctx = assert_some $build_out()
       assert_eq $ctx.reason :MISSING_OUTPUT:
       assert_eq $ctx.changed.len 0
 
@@ -187,7 +191,7 @@ def make_tracks_globbed_inputs()
       assert (build_out({glob: "src/*.txt"}))
       assert_eq (build_out({glob: "src/*.txt"})) nil
       fs.write src/b.txt b
-      let ctx = build_out {glob: "src/*.txt"}
+      let ctx = assert_some $build_out({glob: "src/*.txt"})
       assert_eq $ctx.inputs.len 3
       assert_eq $ctx.changed (Tuple([(dir / "src/b.txt").absolute().normalize()]))
 
@@ -196,7 +200,7 @@ def make_digests_data_inputs()
   with_temp_dir do |dir|
     cd $dir do
       fs.write in one
-      let value = {flags: ["-O", 2], sym: :X:, none: nil, bin: b"\x00"}
+      let value @ dodo.Digestible = {flags: ["-O", 2], sym: :X:, none: nil, bin: b"\x00"}
       assert (build_out({data: value}))
       assert_eq (build_out({data: {flags: ["-O", 2], sym: :X:, none: nil, bin: b"\x00"}})) nil
       assert (build_out({data: {flags: ["-O", 3], sym: :X:, none: nil, bin: b"\x00"}}))
@@ -218,7 +222,7 @@ def make_reruns_after_failed_block()
           do |_ctx|
             throw RuntimeError failed
       fs.write in one
-      let ctx = build_out()
+      let ctx = assert_some $build_out()
       assert_eq $ctx.reason :NO_STAMP:
 
 #[test]
@@ -234,7 +238,7 @@ def make_reports_overlapping_rules()
           fs.write out x
           fs.write other x
           assert_eq $ctx.reason :OWNER:
-      let ctx = build_out()
+      let ctx = assert_some $build_out()
       assert_eq $ctx.reason :OWNER:
 
 #[test]
@@ -254,7 +258,7 @@ def make_rejects_reentry_on_held_output()
   with_temp_dir do |dir|
     cd $dir do
       fs.write in one
-      let err = assert_throws $RuntimeError do
+      let err = assert_catch $RuntimeError do
         dodo.make
           inputs: ["in"]
           outputs: ["out"]

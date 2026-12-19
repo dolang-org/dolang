@@ -1,3 +1,5 @@
+@check strict
+
 import sys
   fs.unix: unix_fs
   testlib.vfs:

@@ -35,12 +35,21 @@ A test fails when it raises an error. The assertion functions raise
 | [`assert_eq`](test.assert_eq)            | Two values are equal                  |
 | [`assert_ne`](test.assert_ne)            | Two values are not equal              |
 | [`assert_throws`](test.assert_throws)    | A block raises an error of a type     |
+| [`assert_catch`](test.assert_catch)      | The same, and returns the error       |
 | [`assert_type`](test.assert_type)        | A value has a type                    |
+| [`assert_some`](test.assert_some)        | A value is not `nil`                  |
+| [`assert_cast`](test.assert_cast)        | A value has a type                    |
 
-`assert_throws` returns the error, for further checks.
+[`fail`](test.fail) raises `Assert` unconditionally, as in a `let` pattern's
+`else`.
 
-Modules load concurrently, and so do tests. A test or module reads no input,
-and its output is captured and shown when it fails. By default, a module that
+`assert_some` returns the value without `nil` in its type, and `assert_cast`
+returns it as the type it asserts.
+
+Modules load concurrently, and so do tests. A test or module runs with the
+script's input and output, so it can run scripts with
+[`load.run`](load.run) or [`exec.run`](exec.run). Its input is empty, and its
+output is captured and shown when it fails. By default, a module that
 compiles with warnings fails like one with errors; `--fail error` lets it load.
 
 ### Skipping Tests

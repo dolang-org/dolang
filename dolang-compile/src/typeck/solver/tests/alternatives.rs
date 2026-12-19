@@ -350,3 +350,140 @@ fn an_invariant_position_in_a_possible_member_locks_its_variable() {
             .all(|outcome| outcome.status == Status::Proven)
     );
 }
+
+/// Each member of a union that's below a union with a member to infer through
+/// chooses its own, and every choice bounds the same variable. Choosing among
+/// them takes work in proportion to their number.
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn choices_that_bound_one_variable_take_linear_work() {
+    let mut db = Database::new();
+    int(&mut db);
+    let boxed = nominal(&mut db, "Box", vec![binder(Variance::Covariant)], vec![]);
+    let expected = union(&db, &[var(&db), apply(&db, boxed, &[var(&db)])]);
+    // Literals as terms give them, which aren't related as a run
+    let literals: Vec<TypeId> = (0..64).map(|n| fresh(&db, n)).collect();
+    let (narrow, wide) = (union(&db, &literals[..32]), union(&db, &literals));
+    db.seal();
+    let work = |actual: TypeId, members: usize| {
+        let gas = Gas::default();
+        let mut s = Solver::new(&db, &gas);
+        let t = s.infer();
+        let e = s.environment(s.empty_environment(), vec![t]);
+        s.constrain(s.closed(actual), s.view(expected, e), Provenance::default());
+        // Trials choose before a default can be found
+        s.solve();
+        assert_eq!(lower(&s, t).len(), members);
+        let outcome = default_all(&mut s).remove(0);
+        assert_eq!(outcome.status, Status::Proven);
+        gas.used()
+    };
+    let (narrow, wide) = (work(narrow, 32), work(wide, 64));
+    assert!(wide < narrow * 5 / 2, "{narrow} for 32, {wide} for 64");
+}
+
+/// A union of literals of one class below a union with a member to infer
+/// through chooses once for them all: the variable takes the union as one
+/// bound, whatever its width
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_run_of_literals_chooses_a_member_once() {
+    let mut db = Database::new();
+    int(&mut db);
+    let boxed = nominal(&mut db, "Box", vec![binder(Variance::Covariant)], vec![]);
+    let expected = union(&db, &[var(&db), apply(&db, boxed, &[var(&db)])]);
+    let literals: Vec<TypeId> = (0..64).map(|n| literal(&db, n)).collect();
+    let run = union(&db, &literals);
+    db.seal();
+    let gas = Gas::default();
+    let mut s = Solver::new(&db, &gas);
+    let t = s.infer();
+    let e = s.environment(s.empty_environment(), vec![t]);
+    s.constrain(s.closed(run), s.view(expected, e), Provenance::default());
+    s.solve();
+    assert_eq!(lower(&s, t), [s.closed(run)]);
+    assert_eq!(gas.counts().trials, 2);
+    let outcome = default_all(&mut s).remove(0);
+    assert_eq!(outcome.status, Status::Proven);
+    assert_eq!(s.reify(t), Ok(run));
+}
+
+/// The literals a union lists are below it, so only the rest of a run are
+/// below its other members
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_run_leaves_a_variable_the_literals_a_union_does_not_list() {
+    let mut db = Database::new();
+    int(&mut db);
+    let [one, two, three] = [1, 2, 3].map(|n| literal(&db, n));
+    let run = union(&db, &[one, two, three]);
+    let expected = union(&db, &[one, var(&db)]);
+    db.seal();
+    let gas = Gas::default();
+    let mut s = Solver::new(&db, &gas);
+    let t = s.infer();
+    let e = s.environment(s.empty_environment(), vec![t]);
+    s.constrain(s.closed(run), s.view(expected, e), Provenance::default());
+    s.solve();
+    assert_eq!(lower(&s, t), [s.closed(union(&db, &[two, three]))]);
+    assert_eq!(gas.counts().trials, 0);
+}
+
+/// A closed member that isn't a literal takes every literal of a run or none
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_run_is_below_closed_members_as_one_of_its_literals_is() {
+    let mut db = Database::new();
+    let int = int(&mut db);
+    let str_class = nominal(&mut db, "Str", vec![], vec![]);
+    db.set_intrinsic(Intrinsic::Str, str_class);
+    let boxed = nominal(&mut db, "Box", vec![binder(Variance::Covariant)], vec![]);
+    let boxed_str = apply(&db, boxed, &[str_class]);
+    let [one, two, three, four] = [1, 2, 3, 4].map(|n| literal(&db, n));
+    let run = union(&db, &[one, two]);
+    db.seal();
+    let fits = |actual, expected| check(&db, actual, expected).status;
+    assert_eq!(fits(run, int), Status::Proven);
+    assert_eq!(fits(run, str_class), Status::Contradicted);
+    assert_eq!(fits(run, union(&db, &[one, two, three])), Status::Proven);
+    assert_eq!(fits(run, union(&db, &[str_class, int])), Status::Proven);
+    assert_eq!(fits(run, union(&db, &[one, int])), Status::Proven);
+    assert_eq!(fits(run, union(&db, &[one, three])), Status::Contradicted);
+    assert_eq!(
+        fits(run, union(&db, &[one, str_class, boxed_str])),
+        Status::Contradicted
+    );
+    // Beside members that aren't literals of its class, a run is still one
+    let mixed = union(&db, &[one, str_class, four]);
+    assert_eq!(
+        fits(mixed, union(&db, &[one, four, str_class])),
+        Status::Proven
+    );
+    assert_eq!(
+        fits(mixed, union(&db, &[one, str_class])),
+        Status::Contradicted
+    );
+}
+
+/// Variables could each take some of a run's literals, by their bounds, so two
+/// of them leave it undecided rather than contradicted
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_run_two_variables_reject_is_residual() {
+    let mut db = Database::new();
+    int(&mut db);
+    let [one, two] = [1, 2].map(|n| literal(&db, n));
+    let run = union(&db, &[one, two]);
+    let expected = union(&db, &[reference(&db, 0, 0), reference(&db, 0, 1)]);
+    db.seal();
+    let gas = Gas::default();
+    let mut s = Solver::new(&db, &gas);
+    let (t, u) = (s.infer(), s.infer());
+    let e = s.environment(s.empty_environment(), vec![t, u]);
+    s.constrain(s.closed(run), s.view(expected, e), Provenance::default());
+    // Each variable takes one of the literals, and neither both
+    s.constrain(t, s.closed(one), Provenance::default());
+    s.constrain(u, s.closed(two), Provenance::default());
+    let outcome = s.solve().remove(0);
+    assert_eq!(outcome.status, Status::Unresolved);
+}
