@@ -1,8 +1,11 @@
+@check strict
+
 import strand sys sys.unix sys.freebsd sys.linux sys.macos sys.windows
   testlib.vfs:
     - vfs
   test:
     - assert
+    - assert_cast
     - assert_catch
     - assert_eq
     - assert_type
@@ -135,7 +138,7 @@ def concurrent_offset_reads_share_the_handle()
   write $path $data
 
   open $path "r" do |file|
-    let workers = []
+    let workers @ Array[strand.Task[Bin]] = []
     for i = (0..4)
       let worker = strand.spawn do
         file.read 1000 offset: (i * 1000)
@@ -205,8 +208,8 @@ def missing_file_yields_sys_error()
   let code = err.code
   assert_type $sys.ErrorCode $code
   if is_windows
-    assert_type $sys.windows.WinError $code
-    assert_eq $code.value 2
+    let win_code = assert_cast $sys.windows.WinError $code
+    assert_eq $win_code.value 2
     assert_eq (str code) ERROR_FILE_NOT_FOUND
     assert (str(err).ends_with("(ERROR_FILE_NOT_FOUND)"))
   else

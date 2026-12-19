@@ -1,9 +1,12 @@
+@check strict
+
 import winreg rand sys
   testlib.vfs:
     - vfs
   test:
     - assert
     - assert_eq
+    - assert_some
     - assert_throws
     - assert_type
     - ignore
@@ -54,9 +57,9 @@ def registry_crud_round_trips()
 
   # Enumerate on an empty key.
   assert_eq $scratch.subkeys().len 0
-  assert_eq [...scratch.subkeys()] []
+  assert_eq [...scratch.subkeys()] ([] @ Array[Str])
   assert_eq $scratch.values().len 0
-  assert_eq [...scratch.values()] []
+  assert_eq [...scratch.values()] ([] @ Array[winreg.Value])
   let absent = scratch.get_value missing
   assert_eq $absent nil
 
@@ -119,7 +122,8 @@ def registry_crud_round_trips()
   # existing integral value keeps its kind.
   scratch.set enabled true
   assert_eq $scratch.get("enabled") 1
-  assert_eq $scratch.get_value("enabled").kind :DWORD:
+  let flag = assert_some $scratch.get_value("enabled")
+  assert_eq $flag.kind :DWORD:
   scratch.set enabled false
   assert_eq $scratch.get("enabled") 0
 
@@ -127,7 +131,8 @@ def registry_crud_round_trips()
   assert_eq $scratch.get("qword") 18446744073709551615
   scratch.set qword true
   assert_eq $scratch.get("qword") 1
-  assert_eq $scratch.get_value("qword").kind :QWORD:
+  let qword = assert_some $scratch.get_value("qword")
+  assert_eq $qword.kind :QWORD:
 
   scratch.set binary b"\x01\x02\x03" kind: :BINARY:
   assert_eq $scratch.get("binary") b"\x01\x02\x03"
@@ -142,7 +147,7 @@ def registry_crud_round_trips()
   assert_eq $scratch.get("") default
 
   # get_value returns a Value with name/kind/value fields.
-  let entry = scratch.get_value dword
+  let entry = assert_some $scratch.get_value("dword")
   assert_eq $entry.name dword
   assert_eq $entry.kind :DWORD:
   assert_eq $entry.value 42
@@ -173,18 +178,21 @@ def registry_crud_round_trips()
     let link_target = scratch.read_link link
     assert_type $winreg.LinkTarget $link_target
     assert_eq $link_target.root :CURRENT_USER:
-    assert_eq $link_target.subpath.lower() $target_path.lower()
+    let subpath = assert_some $link_target.subpath
+    assert_eq $subpath.lower() $target_path.lower()
     assert $link_target.native.lower().starts_with(r"\registry\user\")
     let followed = scratch.open link resolve: :TARGET:
     assert_eq $followed.get("marker") 7
     followed.close()
     let raw_link = scratch.open link resolve: :LINK: access: :READ_WRITE:
-    assert_eq $raw_link.get_value("SymbolicLinkValue").kind 6
+    let link_value = assert_some $raw_link.get_value("SymbolicLinkValue")
+    assert_eq $link_value.kind 6
     # REG_LINK is an opaque kind: writing its bytes back preserves the kind.
     let link_bytes = raw_link.get SymbolicLinkValue
     raw_link.set SymbolicLinkValue $link_bytes
     assert_eq $raw_link.get("SymbolicLinkValue") $link_bytes
-    assert_eq $raw_link.get_value("SymbolicLinkValue").kind 6
+    let rewritten = assert_some $raw_link.get_value("SymbolicLinkValue")
+    assert_eq $rewritten.kind 6
     raw_link.close()
     assert_throws $sys.InvalidInputError do
       scratch.read_link link-target

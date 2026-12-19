@@ -1,3 +1,5 @@
+@check strict
+
 import sys
   testlib.vfs:
     - vfs
@@ -9,6 +11,8 @@ import sys
     - test
   fs:
     - Path
+    - @FileType
+    - @Resolve
     - create_dir
     - metadata
     - open
@@ -18,10 +22,10 @@ import sys
     - create_junction
     - read_junction
 
-def is_windows()
+def is_windows() -> Bool
   (sys.os_info().family == :WINDOWS:)
 
-def file_type path resolve
+def file_type path@(Str | Path) resolve@Resolve -> FileType
   let meta = metadata $path :resolve
   meta.type
 

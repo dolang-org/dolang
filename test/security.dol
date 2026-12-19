@@ -1,3 +1,5 @@
+@check strict
+
 import sys
   security.unix: unix_security
   uuid:
@@ -22,9 +24,12 @@ import sys
     - Tuple
   test:
     - assert
+    - assert_cast
     - assert_eq
+    - assert_some
     - assert_throws
     - assert_type
+    - fail
     - test
   security:
     - user_name
@@ -62,13 +67,14 @@ import sys
     - SidName
     - TokenGroup
     - TokenGroupAttributes
+    - @TokenGroupAttribute
     - TokenInfo
   fs.windows:
     AccessMask: FileAccessMask
 
 #[test]
 def sid_converts_between_structural_forms()
-  assert_eq [...TokenGroupAttributes()] []
+  assert_eq [...TokenGroupAttributes()] ([] @ Array[TokenGroupAttribute])
   let sid = Sid S-1-5-32-544
   assert_type $Sid $sid
   assert_eq $sid.revision 1
@@ -89,7 +95,7 @@ def sid_converts_between_structural_forms()
   assert_eq $sid (Sid(bytes))
   assert_eq (sid == unknown) false
   assert_eq (hash sid) (hash(Sid(bytes)))
-  let seen = {}
+  let seen @ Dict[Sid, Str] = {}
   seen[sid] = "first"
   seen[Sid(bytes)] = "second"
   assert_eq $seen.len 1
@@ -141,8 +147,7 @@ def guid_converts_between_windows_structural_forms()
 def security_descriptor_exposes_acl_and_ace_views()
   let packet = b"\x01\x00\x04\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x14\x00\x00\x00\x02\x00\x58\x00\x03\x00\x00\x00\x00\x13\x1c\x00\x78\x56\x34\x12\x01\x02\x00\x00\x00\x00\x00\x05\x20\x00\x00\x00\x20\x02\x00\x00\xde\xad\xbe\xef\x0b\x00\x2c\x00\xef\xcd\xab\x90\x01\x00\x00\x00\x33\x22\x11\x00\x55\x44\x77\x66\x88\x99\xaa\xbb\xcc\xdd\xee\xff\x01\x01\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x01\x02\x03\x04\x7f\xa0\x08\x00\x11\x22\x33\x44"
   let descriptor = SecDesc $packet
-  let acl = descriptor.dacl
-  assert_type $Acl $acl
+  let acl = assert_cast $Acl $descriptor.dacl
   assert_eq $acl.revision :BASIC:
   assert_eq $acl.size 88
   assert_eq $acl.to_bin() $packet[20..]
@@ -277,7 +282,8 @@ def functionally_updates_security_descriptors()
   assert_eq $updated.owner_defaulted true
   assert_eq $updated.dacl_present true
   assert_eq $updated.dacl_protected true
-  assert_eq $updated.dacl.to_bin() $acl.to_bin()
+  let updated_dacl = assert_some $updated.dacl
+  assert_eq $updated_dacl.to_bin() $acl.to_bin()
   assert_eq $updated.rm_control 90
   assert_eq $empty.owner nil
   bind fields(updated)
@@ -397,8 +403,9 @@ def coerces_declarative_security_descriptors()
   assert_type $SecDesc $descriptor
   assert_eq (str descriptor.owner) S-1-5-32-544
   assert_eq $descriptor.dacl_protected true
-  assert_eq $descriptor.dacl.aces.len 2
-  let CommonAce(first) = descriptor.dacl.aces[0]
+  let dacl = assert_some $descriptor.dacl
+  assert_eq $dacl.aces.len 2
+  let CommonAce(first) = dacl.aces[0]
   assert_eq (str first.sid) S-1-5-18
 
   # Options amend a descriptor given positionally.
@@ -530,6 +537,7 @@ def reports_security_information_for_target()
     let snapshot = [...groups]
     assert_eq $snapshot.len $groups.len
     let first ...rest = groups
+    else fail()
     assert_type $TokenGroup $first
     assert_eq (snapshot[1..].len) (Array(rest).len)
     let unchecked_groups = (groups !@ std.Unknown)
@@ -579,7 +587,7 @@ def ace_runtime_classes()
     - (AccessFilterAce, 21, b"\x01\x00\x04\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x14\x00\x00\x00\x04\x00\x1c\x00\x01\x00\x00\x00\x15\x00\x14\x00\x01\x00\x00\x00\x01\x01\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00")
     - (CustomAce, 127, b"\x01\x00\x04\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x14\x00\x00\x00\x04\x00\x10\x00\x01\x00\x00\x00\x7f\x00\x08\x00\x11\x22\x33\x44")
   for cls code packet = fixtures
-    let acl = SecDesc(packet).dacl
+    let acl = assert_some $SecDesc(packet).dacl
     let entry = acl.aces[0]
     assert_type $cls $entry
     assert_type $Ace $entry
@@ -632,10 +640,12 @@ def qualified_ace_constructors()
   let mask = AccessMask :GENERIC_READ:
   for qualifier = [:ALLOW:, :DENY:, :AUDIT:, :ALARM:]
     for callback = [false, true]
-      let outcomes = if (qualifier == :AUDIT: || qualifier == :ALARM:)
-        {successful: true, failed: false}
+      # FIXME(#1286): the annotation should reach the branches, without the
+      # casts.
+      let outcomes @ Dict[{?successful: Bool, ?failed: Bool}] = if (qualifier == :AUDIT: || qualifier == :ALARM:)
+        ({successful: true, failed: false} @ Dict[{?successful: Bool, ?failed: Bool}])
       else
-        {}
+        ({} @ Dict[{?successful: Bool, ?failed: Bool}])
       let common = CommonAce :qualifier :sid :mask :callback ...outcomes
       let object = ObjectAce :qualifier :sid :mask :callback ...outcomes
       assert_type $CommonAce $common
@@ -688,7 +698,7 @@ def security_descriptor_component_absence()
   assert_eq $null.dacl nil
   assert_eq $null.sacl nil
   let empty = absent.with(dacl: Acl([]), sacl: Acl([]))
-  assert_type $Acl $empty.dacl
-  assert_type $Acl $empty.sacl
-  assert_eq $empty.dacl.aces.len 0
-  assert_eq $empty.sacl.aces.len 0
+  let empty_dacl = assert_cast $Acl $empty.dacl
+  let empty_sacl = assert_cast $Acl $empty.sacl
+  assert_eq $empty_dacl.aces.len 0
+  assert_eq $empty_sacl.aces.len 0

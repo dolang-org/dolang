@@ -1,3 +1,5 @@
+@check strict
+
 import
   fs.unix: unix_fs
   fs.windows: windows_fs
@@ -10,6 +12,7 @@ import
     - assert_catch
     - assert_throws
     - assert_eq
+    - assert_some
     - test
   fs:
     - metadata
@@ -22,6 +25,8 @@ import
     - File
     - RawFile
     - @OpenHow
+    - @OpenMode
+    - @OpenOptions
   security.windows:
     - @SecDescSpec
   std:
@@ -96,13 +101,13 @@ def buffer_chooses_types()
 def b_modes_are_rejected()
   open modes.txt w do |file| file.write "hello"
   for mode = ["rb", "wb", "r+b", "a+b"]
-    let err = assert_catch $ValueError do open modes.txt (mode !@ std.Unknown)
+    let err = assert_catch $ValueError do open modes.txt (mode !@ OpenHow)
     assert ((str err).contains "buffer: false")
-    assert_throws $ValueError do (Path "modes.txt").open (mode !@ std.Unknown)
-  let err = assert_catch $ValueError do open modes.txt ("q" !@ std.Unknown)
+    assert_throws $ValueError do (Path "modes.txt").open (mode !@ OpenHow)
+  let err = assert_catch $ValueError do open modes.txt ("q" !@ OpenHow)
   assert $!((str err).contains "buffer")
-  assert_throws $TypeError do open modes.txt buffer: (1 !@ std.Unknown)
-  assert_throws $TypeError do open modes.txt buffer: (nil !@ std.Unknown)
+  assert_throws $TypeError do open modes.txt buffer: (1 !@ true)
+  assert_throws $TypeError do open modes.txt buffer: (nil !@ true)
 
 #[test, vfs]
 def exclusive_modes_create_new_files()
@@ -169,7 +174,7 @@ def reads_and_iteration_depend_on_buffering()
 #[test, vfs]
 def kinds_can_be_matched()
   open match.txt w do |file| file.write "hello"
-  def label file @ (File | RawFile)
+  def label file @ (File | RawFile) -> Str
     match file
       File(_) => "buffered"
       RawFile(_) => "raw"
@@ -193,7 +198,7 @@ def capabilities_follow_the_mode()
     - ("w", [false, true, true])
     - ("r+", [true, true, true])
     - ("a", [false, true, false])
-  def check file@(File | RawFile) caps
+  def check file@(File | RawFile) caps@Array[Bool]
     assert_eq [file.readable, file.writable, file.seekable] $caps
     file.close()
     assert_eq [file.readable, file.writable, file.seekable] [false, false, false]
@@ -250,8 +255,8 @@ def granular_conflicts()
   assert_throws $ValueError do open conflicts.txt exists: (:OVERWRITE: !@ std.Unknown)
   # A mode string combines with none of the granular keywords
   for options = [(read: true), (exists: :OPEN:), (mode: 0o600), (backup: false)]
-    assert_throws $ValueError do open conflicts.txt r ...(options !@ std.Unknown)
-    assert_throws $ValueError do (Path "conflicts.txt").open r ...(options !@ std.Unknown)
+    assert_throws $ValueError do (open !@ std.Unknown) conflicts.txt r ...options
+    assert_throws $ValueError do ((Path "conflicts.txt") !@ std.Unknown).open r ...options
 
 #[test, vfs]
 def creation_mode()
@@ -271,14 +276,14 @@ def windows_only_options()
   if (os_info().family == :WINDOWS:)
     return nil
   open windows.txt w do |file| file.write "x"
-  let cases = $
+  let cases @ Array[Pack[...OpenMode, ...OpenOptions]] = $
     - (share: :READ:)
     - (access: :READ_DATA:)
     - (backup: true)
     - (hidden: true)
     - (sec_desc: {})
   for options = cases
-    assert_throws $UnsupportedError do open windows.txt ...(options !@ std.Unknown)
+    assert_throws $UnsupportedError do open windows.txt ...options
   # Sharing everything is the default everywhere
   open windows.txt share: [:READ:, :WRITE:, :DELETE:] do |file|
     assert_eq (file.read_str()) "x"
@@ -325,7 +330,8 @@ def windows_options()
   if !os_info().is_wine
     let created = sd_path.sec_desc()
     assert_eq $created.dacl_protected true
-    assert_eq $created.dacl.aces.len 1
+    let dacl = assert_some $created.dacl
+    assert_eq $dacl.aces.len 1
 
   # Backup semantics open a directory
   create_dir dir_handle

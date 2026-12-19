@@ -1,3 +1,5 @@
+@check strict
+
 import sys
   testlib.vfs:
     - vfs
@@ -101,7 +103,7 @@ def rejects_invalid_namespace_argument()
   let entry = xattrs(path)[0]
   assert_throws $UnexpectedKeyError do xattr $path $entry namespace: "user"
 
-def names found
+def names found@std.Iterable[XattrEntry] -> Array[Str]
   let sorted = [...found.map(do |e| e.name.lower())]
   sorted.sort()
   sorted

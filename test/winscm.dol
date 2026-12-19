@@ -1,3 +1,5 @@
+@check strict
+
 import winscm rand sys shell strand time
   testlib.vfs:
     - vfs
@@ -10,6 +12,7 @@ import winscm rand sys shell strand time
     - ignore
     - skip
     - test
+    - @TestFn
   sys:
     - NotFoundError
     - PermissionDeniedError
@@ -21,7 +24,9 @@ let scm_resource = strand.Resource 1
 
 # Wine's SCM cannot reliably handle concurrent test operations.
 #[fixture]
-def serialized_scm block ...rest
+def serialized_scm[R @ {*(Sym): Value}]
+  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+do
   if (sys.os_info().family == :WINDOWS: && sys.os_info().is_wine)
     scm_resource.with do block(...rest)
   else
@@ -120,7 +125,10 @@ def scm_crud_round_trips()
       manager.open_service $name
 
 #[fixture]
-def scratch_service block ...rest
+def scratch_service[R @ {*(Sym): Value}]
+  block@TestFn[{service: winscm.Service, ...R}] ...rest@R
+  <strand.ScriptInput >strand.ScriptOutput
+do
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires a real Windows SCM"
   winscm.open access: [:SC_MANAGER_CREATE_SERVICE:, :SC_MANAGER_CONNECT:] do |manager|
@@ -141,7 +149,7 @@ def scratch_service block ...rest
         service.close()
 
 #[test, vfs, serialized_scm, scratch_service]
-def status_change_notification :service
+def status_change_notification :service@winscm.Service
   # A matching current state delivers a notification immediately. Starting
   # cmd.exe only produces a fleeting transition, and a worker reaching the
   # wait call does not mean the backend has registered its notification yet.
@@ -151,7 +159,7 @@ def status_change_notification :service
   assert_eq $status.current_state :STOPPED:
 
 #[test, vfs, serialized_scm, scratch_service]
-def canceled_notification_leaves_service_usable :service
+def canceled_notification_leaves_service_usable :service@winscm.Service
   assert_throws $std.TimedOutError do
     time.timeout 0.2 do
       service.wait_for_status_change [:START_PENDING:, :RUNNING:]

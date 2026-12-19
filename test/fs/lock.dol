@@ -1,3 +1,5 @@
+@check strict
+
 import strand sys
   testlib.vfs:
     - vfs

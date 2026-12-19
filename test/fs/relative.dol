@@ -1,3 +1,5 @@
+@check strict
+
 import sys
   test:
     - assert_eq
@@ -18,7 +20,7 @@ import sys
 import fs.unix: unix_fs
 import fs.windows: windows_fs
 
-def check path base expected
+def check path@Path base@Path expected@Path
   let result = relative $path $base
   assert_eq $result $expected
   assert_eq $path.relative(base) $expected

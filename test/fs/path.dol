@@ -1,3 +1,5 @@
+@check strict
+
 import sys
   test:
     - assert
@@ -5,6 +7,7 @@ import sys
     - assert_ne
     - assert_throws
     - assert_type
+    - fail
     - ignore
     - test
   std:
@@ -67,6 +70,7 @@ def path_api()
 
   let unpacked = (Path "alpha/beta/gamma").components
   let first ...rest = unpacked
+  else fail()
   assert_eq $first "alpha"
   assert_eq [...rest] ["beta", "gamma"]
   assert_eq $unpacked[0] "alpha"
@@ -138,7 +142,7 @@ def path_api()
   assert_eq (hash lt1) (hash eq2)
   assert_ne (hash lt1) (hash lt2)
 
-  let d = {}
+  let d @ Dict[Path, Str] = {}
   d[lt1] = "first"
   assert_eq $d[eq2] "first"
 
@@ -295,7 +299,7 @@ def windows_path_fields()
 
 #[test]
 def windows_path_verbatim()
-  def verbatim_str path => str((windows_fs.Path path).verbatim())
+  def verbatim_str path@Str -> Str => str((windows_fs.Path path).verbatim())
 
   assert_eq (verbatim_str "C:/work/../file.txt") r"\\?\C:\file.txt"
   assert_eq (verbatim_str r"\\server\share\dir") r"\\?\UNC\server\share\dir"
@@ -322,8 +326,8 @@ def windows_path_verbatim()
 def windows_drive_relative_paths()
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires Windows"
-  def absolute_str path => str(absolute(path))
-  def verbatim_str path => str((windows_fs.Path path).verbatim())
+  def absolute_str path@Str -> Str => str(absolute(path))
+  def verbatim_str path@Str -> Str => str((windows_fs.Path path).verbatim())
 
   cd r"C:\work" do
     env {"=D:": nil} do

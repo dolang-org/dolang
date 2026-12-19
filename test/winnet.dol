@@ -1,3 +1,5 @@
+@check strict
+
 import winnet rand shell strand sys
   fs:
     - with_temp_dir
@@ -22,13 +24,16 @@ import winnet rand shell strand sys
     - UnsupportedError
   test:
     - assert
+    - assert_cast
     - assert_eq
+    - assert_some
     - assert_throws
     - assert_type
     - fixture
     - ignore
     - skip
     - test
+    - @TestFn
   time:
     - DateTime
     - Duration
@@ -41,16 +46,21 @@ let account_policy_resource = strand.Resource 1
 # All transports share the machine's account policy. Keep user creation and
 # password changes outside the policy mutation test's temporary changes.
 #[fixture]
-def serialized_accounts block ...rest
+def serialized_accounts[R @ {*(Sym): Value}]
+  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+do
   account_policy_resource.with do block(...rest)
 
 # Guarantee all four character categories without randomly including words
 # from the account's name or full name, which Windows complexity checks reject.
-def scratch_password()
+def scratch_password() -> Str
   "Aa!$(rand.str 16 alphabet: "0123456789")z"
 
 #[fixture]
-def scratch_user block ...rest
+def scratch_user[R @ {*(Sym): Value}]
+  block@TestFn[{user: winnet.User, ...R}] ...rest@R
+  <strand.ScriptInput >strand.ScriptOutput
+do
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires Windows NetAPI"
   if sys.os_info().is_wine
@@ -185,22 +195,27 @@ def domain_membership_is_readable()
 # require a reboot to take effect, so they cannot run unattended. Opt in with
 # a domain that exists and a machine that can be thrown away afterwards.
 #[fixture]
-def domain_mutation block ...rest
+def domain_mutation[R @ {*(Sym): Value}]
+  block@TestFn[{domain: Str, account: Str, password: Str, ...R}] ...rest@R
+  <strand.ScriptInput >strand.ScriptOutput
+do
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires Windows NetAPI"
   if sys.os_info().is_wine
     ignore "Wine does not implement NetJoinDomain"
   if (shell.env.get("DOLANG_WINNET_JOIN_MUTATION_TEST") != "1")
     skip "set DOLANG_WINNET_JOIN_MUTATION_TEST=1 to re-identify this machine"
+  let unset = "set DOLANG_WINNET_TEST_DOMAIN, _ACCOUNT and _PASSWORD"
   let domain = shell.env.get "DOLANG_WINNET_TEST_DOMAIN"
+  else skip $unset
   let account = shell.env.get "DOLANG_WINNET_TEST_ACCOUNT"
+  else skip $unset
   let password = shell.env.get "DOLANG_WINNET_TEST_PASSWORD"
-  if (domain == nil || account == nil || password == nil)
-    skip "set DOLANG_WINNET_TEST_DOMAIN, _ACCOUNT and _PASSWORD"
+  else skip $unset
   block domain: $domain account: $account password: $password ...rest
 
 #[test, vfs, domain_mutation]
-def domain_join_lifecycle :domain :account :password
+def domain_join_lifecycle :domain@Str :account@Str :password@Str
   let before = winnet.join_status()
   if (before.kind == :DOMAIN:)
     skip "machine is already domain-joined; unjoin it first"
@@ -213,14 +228,15 @@ def domain_join_lifecycle :domain :account :password
     skip "requires permission to join the machine to a domain"
   let after = winnet.join_status()
   assert_eq $after.kind :DOMAIN:
-  assert_eq (after.name.lower()) (domain.lower())
+  let joined = assert_some $after.name
+  assert_eq (joined.lower()) (domain.lower())
   winnet.unjoin_domain account: $account password: $password delete_account: true
   # The join is recorded immediately even though it needs a reboot to work,
   # so the unjoin must be observable the same way.
   assert (winnet.join_status().kind != :DOMAIN:)
 
 #[test, vfs, domain_mutation]
-def offline_join_provisioning :domain ..._credentials
+def offline_join_provisioning :domain@Str ..._credentials@{account: Str, password: Str}
   # NetProvisionComputerAccount runs as the calling user, so the fixture's
   # credentials do not apply here.
   let machine = "DO-$(rand.str(8).upper())"
@@ -232,7 +248,10 @@ def offline_join_provisioning :domain ..._credentials
   assert (blob.len > 0)
 
 #[fixture]
-def scratch_share block ...rest
+def scratch_share[R @ {*(Sym): Value}]
+  block@TestFn[{share: winnet.Share, ...R}] ...rest@R
+  <strand.ScriptInput >strand.ScriptOutput
+do
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires Windows SMB server management"
   if sys.os_info().is_wine
@@ -256,7 +275,10 @@ def scratch_share block ...rest
       share.delete()
 
 #[fixture]
-def scratch_connection block :share ...rest
+def scratch_connection[R @ {*(Sym): Value}]
+  block@TestFn[{connection: winnet.Connection, share: winnet.Share, ...R}]
+  :share@winnet.Share ...rest@R <strand.ScriptInput >strand.ScriptOutput
+do
   # Connecting to a share this machine publishes is a real SMB client
   # connection and needs no second machine.
   let connection = try
@@ -269,7 +291,7 @@ def scratch_connection block :share ...rest
     connection.disconnect()
 
 #[test, vfs, scratch_share, scratch_connection]
-def smb_connection_lifecycle :connection :share
+def smb_connection_lifecycle :connection@winnet.Connection :share@winnet.Share
   let initial = connection.info()
   assert_type $winnet.Connection $connection
   assert_type $winnet.ConnectionInfo $initial
@@ -286,7 +308,7 @@ def smb_connection_lifecycle :connection :share
   assert $winnet.connections().any(do |entry| entry.remote == initial.remote)
 
 #[test, vfs, scratch_share]
-def smb_connection_disconnect :share
+def smb_connection_disconnect :share@winnet.Share
   # Connects on its own behalf rather than disconnecting the fixture's.
   let connection = try
     winnet.connect \\localhost\$share.name
@@ -304,7 +326,7 @@ def smb_connection_disconnect :share
     connection.disconnect()
 
 #[test, vfs, scratch_share]
-def smb_connection_scope :share
+def smb_connection_scope :share@winnet.Share
   # The block's value is the result of the scoped form.
   let seen = try
     winnet.connect \\localhost\$share.name do |conn|
@@ -330,14 +352,14 @@ def smb_connection_scope :share
     winnet.connection \\localhost\$share.name
 
 #[test, vfs, scratch_share]
-def smb_connection_persistence_requires_device :share
+def smb_connection_persistence_requires_device :share@winnet.Share
   # Windows only remembers connections that redirect a device, so this is
   # rejected rather than silently producing a mapping that vanishes at logon.
   assert_throws $ValueError do
     winnet.connect \\localhost\$share.name persistent: true
 
 #[test, vfs, scratch_share]
-def local_share_lifecycle :share
+def local_share_lifecycle :share@winnet.Share
   let initial = share.info()
   let name = initial.name
   assert_type $winnet.Share $share
@@ -349,7 +371,7 @@ def local_share_lifecycle :share
   assert_eq $initial.comment "created by test/winnet.dol"
   assert_eq $initial.max_uses 3
   assert_type $Int $initial.current_uses
-  assert_type $SecDesc $initial.sec_desc
+  let initial_sec_desc = assert_cast $SecDesc $initial.sec_desc
   assert_eq $share.name $name
   assert_eq $winnet.share(name).info().name $name
   assert_eq $winnet.share(initial).info().name $name
@@ -357,7 +379,7 @@ def local_share_lifecycle :share
   let updated = share.update
     comment: nil
     max_uses: nil
-    sec_desc: $initial.sec_desc.to_bin()
+    sec_desc: $initial_sec_desc.to_bin()
   assert_eq $updated.comment nil
   assert_eq $updated.max_uses nil
   assert_type $SecDesc $updated.sec_desc
@@ -382,7 +404,7 @@ def local_share_delete()
       winnet.share $name
 
 #[test, vfs, serialized_accounts, scratch_user]
-def local_user_lifecycle :user
+def local_user_lifecycle :user@winnet.User
   let initial = user.info()
   let name = initial.name
   let replacement_password = scratch_password()
@@ -505,7 +527,7 @@ def local_user_delete()
     winnet.user $name
 
 #[test, vfs, serialized_accounts, scratch_user]
-def local_user_account_rights :user
+def local_user_account_rights :user@winnet.User
   let right = "SeServiceLogonRight"
   try
     user.revoke_right $right
@@ -555,7 +577,10 @@ def update_local_account_policy()
       winnet.update_account_policy min_password_length: $original.min_password_length
 
 #[fixture]
-def scratch_group block ...rest
+def scratch_group[R @ {*(Sym): Value}]
+  block@TestFn[{group: winnet.Group, ...R}] ...rest@R
+  <strand.ScriptInput >strand.ScriptOutput
+do
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires Windows NetAPI"
   if sys.os_info().is_wine
@@ -571,7 +596,7 @@ def scratch_group block ...rest
     group.delete()
 
 #[test, vfs, serialized_accounts, scratch_user, scratch_group]
-def local_group_lifecycle :user :group
+def local_group_lifecycle :user@winnet.User :group@winnet.Group
   let name = group.info().name
   let user_name = user.info().name
   assert_type $winnet.Group $group

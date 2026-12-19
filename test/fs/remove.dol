@@ -1,3 +1,5 @@
+@check strict
+
 import
   testlib.vfs:
     - vfs
@@ -22,10 +24,11 @@ import
     - remove
     - symlink_dir
     - Path
+    - @Stop
 
 # Builds `tree`, holding a file in a nested directory and a link to the
 # directory `outside`, whose contents must survive whatever happens to `tree`.
-def make_tree()
+def make_tree() -> (Path, Path)
   let tree = Path "tree"
   let outside = Path "outside"
   create_dir (tree / "nested") all: true
@@ -38,7 +41,7 @@ def make_tree()
   (tree, outside)
 
 # Asserts that `dest` is a copy of the tree `make_tree` builds.
-def assert_tree_copy dest
+def assert_tree_copy dest@Path
   let link = metadata (dest / "link") resolve: :LINK:
   assert_eq $link.type :SYMLINK:
   assert_eq (read_str(dest / "nested" / "file.txt")) nested
@@ -74,7 +77,7 @@ def recursion_rejects_bad_stop()
   assert_throws $ValueError do remove $tree all: true stop: (:LINK: !@ std.Unknown)
   assert_throws $ValueError do copy $tree copy all: true stop: (:LINK: !@ std.Unknown)
   assert_throws $ValueError do move $tree moved all: true stop: (:NEVER: !@ std.Unknown)
-  assert_throws $ValueError do tree.remove all: true stop: :BOGUS:
+  assert_throws $ValueError do tree.remove all: true stop: (:BOGUS: !@ std.Unknown)
   # Only `glob` and `copy` can stop at nothing
   assert_throws $TypeError do remove $tree all: true stop: (false !@ std.Unknown)
   assert_throws $TypeError do move $tree moved all: true stop: (false !@ std.Unknown)
@@ -97,7 +100,8 @@ def copy_follow_follows_links()
 #[test, vfs]
 def copy_all_keeps_links_as_links()
   let tree _ = make_tree()
-  for i stop = [false, :MOUNT:, :CROSS:].enumerate()
+  let stops @ Array[false | Stop] = [false, :MOUNT:, :CROSS:]
+  for i stop = stops.enumerate()
     let dest = Path "copy$i"
     tree.copy $dest all: true stop: $stop
     assert_tree_copy $dest

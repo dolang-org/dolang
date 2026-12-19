@@ -975,7 +975,7 @@ pub class Skip: std.RuntimeError
 pub def skip
   # Reason to report.
   msg @ Str = nil
-do
+do -> Never
   throw Skip $msg
 
 # Raised to omit a test case from the report.
@@ -997,7 +997,7 @@ pub class Ignore: std.RuntimeError
 pub def ignore
   # Reason to record.
   msg @ Str = nil
-do
+do -> Never
   throw Ignore $msg
 
 # Fails the current test by raising [`Assert`](test.Assert).
