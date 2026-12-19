@@ -26,8 +26,10 @@
 //! queue empties, the earliest block of each function whose latest run left a rule
 //! undecided runs again, once, defaulting the unsolved variables of each rule it
 //! leaves undecided, upstream first; a variable with no lower bounds becomes
-//! dynamic, and a `do` block's result that isn't known yet is bottom. The final
-//! pass defaults every rule it leaves undecided. A rule's results are its latest
+//! dynamic, and a `do` block's result that isn't known yet is bottom. A rule
+//! that such a run is the first to pass its `do` blocks anything from is left
+//! once more, for those blocks to run with it. The final pass defaults every
+//! rule it leaves undecided. A rule's results are its latest
 //! run's: the analysis converges because the joins at block entries and
 //! accumulators widen.
 //!
@@ -662,6 +664,10 @@ struct Run<'g> {
     expectation: Option<ConstraintId>,
     isolated: FxHashMap<ObligationId, Vec<ObligationId>>,
     output: Option<Shared>,
+    /// The results waited on that are expected something mentioning what only
+    /// they would give, which is taken to be bottom until they're known, and
+    /// so isn't expected of them
+    starved: FxHashSet<VarId>,
 }
 
 impl Run<'_> {
@@ -1377,8 +1383,20 @@ impl<'a> Flow<'a, '_> {
                     .copied()
                     .collect();
                 if let Ok(reached) = solver.reached(&concluded) {
+                    // What's expected of a result may mention what the rule
+                    // concludes, as `Iterable[U]` does a result `Iter[U]`: the
+                    // result then decides it, though nothing bounds it by the
+                    // result yet
+                    let expects = |id| {
+                        let upper: Vec<Term> = solver.bounds(id).upper().collect();
+                        solver
+                            .mentioned(&upper)
+                            .is_ok_and(|mentioned| !mentioned.is_disjoint(&reached))
+                    };
                     let waited = |term| match term {
-                        Term::Infer(id) => reached.contains(&id) || solver.solution(id).is_some(),
+                        Term::Infer(id) => {
+                            reached.contains(&id) || solver.solution(id).is_some() || expects(id)
+                        }
                         _ => true,
                     };
                     free = pending
@@ -1401,10 +1419,32 @@ impl<'a> Flow<'a, '_> {
                 }
             }
             pending.retain(|(var, _)| !free.contains(var));
+            let mut starved = FxHashSet::default();
             let outcomes = if default {
                 // The blocks it passes values to have run with them, so a
                 // result that isn't known yet is one that never completes
-                for &(_, term) in &pending {
+                // What's expected of such a result mentions only what the
+                // result would give: nothing, until it's known
+                let mut given: Vec<InferVarId> = Vec::new();
+                for &(var, term) in &pending {
+                    let Term::Infer(id) = term else {
+                        continue;
+                    };
+                    let upper: Vec<Term> = solver.bounds(id).upper().collect();
+                    let Ok(mentioned) = solver.mentioned(&upper) else {
+                        continue;
+                    };
+                    let before = given.len();
+                    given.extend(mentioned.into_iter().filter(|&id| solver.ungrounded(id)));
+                    if given.len() > before {
+                        starved.insert(var);
+                    }
+                }
+                for term in pending
+                    .iter()
+                    .map(|&(_, term)| term)
+                    .chain(given.into_iter().map(Term::Infer))
+                {
                     let bottom = solver.closed(self.db.bottom());
                     solver.constrain(bottom, term, Provenance::infallible());
                 }
@@ -1494,6 +1534,7 @@ impl<'a> Flow<'a, '_> {
                 expectation,
                 isolated,
                 output,
+                starved,
             }
         };
         // What derives from what's expected of a contradicted run's result,
@@ -1510,8 +1551,22 @@ impl<'a> Flow<'a, '_> {
             .collect();
         // Whether it's left for a defaulting round
         let mut left = false;
+        // A defaulting run that's the first to pass its blocks anything waits
+        // for them to run with it: until then a result that isn't known isn't
+        // one that never completes, and what the rule would conclude from it
+        // could stay in a join. It's left for the next round as a plain run
+        // leaves it.
+        let early = self.defaulting
+            && !self.observing()
+            && !run.pending.is_empty()
+            && !self.offered.contains(&(at.block, at.ctx, span));
         let (mut values, decided): (Vec<TypeId>, bool) = match reified {
             Some(values) if !default && !contradicted && !unresolved => (values, true),
+            _ if early => {
+                self.unsettled.insert((at.block, at.ctx));
+                left = true;
+                (vec![self.db.bottom(); run.results.len()], false)
+            }
             _ if default => {
                 apart = match run.expectation {
                     Some(id) if run.any(run.outcomes.len(), Status::Contradicted) => {
@@ -1631,6 +1686,7 @@ impl<'a> Flow<'a, '_> {
             outcomes,
             isolated,
             output,
+            starved,
             ..
         } = run;
         let bottom = self.db.bottom();
@@ -1662,6 +1718,9 @@ impl<'a> Flow<'a, '_> {
             for &(var, _) in &pending {
                 self.joined(var, at);
             }
+            if !passed.is_empty() || !pending.is_empty() {
+                self.offered.insert((at.block, at.ctx, span));
+            }
             let concluded = self::passed(
                 &mut solver,
                 self.db,
@@ -1687,6 +1746,7 @@ impl<'a> Flow<'a, '_> {
                 self.give(var, source, ty);
             }
             for (var, ty) in expected_results(&solver, &expecting) {
+                let ty = ty.filter(|_| !starved.contains(&var));
                 self.expect_result(var, source, ty);
             }
             for (var, template) in concluded.open {

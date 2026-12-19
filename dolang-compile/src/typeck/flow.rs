@@ -751,6 +751,9 @@ struct Flow<'a, 'u> {
     /// results of the `do` blocks it was passed: defaulting it can give those
     /// blocks more than it has
     gaps: FxHashSet<(BlockId, CtxId)>,
+    /// The rules, by block and span, that have passed the `do` blocks they're
+    /// given what they pass them: those blocks have since run with it
+    offered: FxHashSet<(BlockId, CtxId, Span)>,
     /// The `do` blocks whose values have waited for their parameters and
     /// channels outside a rule that types them: no rule types such a block, so
     /// nothing else gives them anything
@@ -862,6 +865,7 @@ impl<'a, 'u> Flow<'a, 'u> {
             typed: FxHashMap::default(),
             passes: FxHashMap::default(),
             gaps: FxHashSet::default(),
+            offered: FxHashSet::default(),
             awaited: FxHashSet::default(),
             epoch: 0,
             exhausted: FxHashSet::default(),

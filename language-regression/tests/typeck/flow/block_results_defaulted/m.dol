@@ -1,0 +1,55 @@
+# A call that a defaulting run reaches first, after a call left for defaulting
+# ends its block's plain run, waits for the result of a `do` block that hasn't
+# run with what the call passes it. What's expected of that result may mention
+# what only the result gives, as `Array[U]` does `U`.
+
+@check strict
+
+def take[O] _x@O
+  nil
+
+def ident[T] x@T -> T
+  x
+
+def flat[T, U] xs@Array[T] f@(T -> Array[U]) -> Array[U]
+  f(xs[0])
+
+def pick[T, U] x@T f@(T -> Array[U]) -> U
+  f(x)[0]
+
+# The call's result is used past the end of its block
+pub def later_block c@Bool
+  let xs @ Array[Array[Str]] = []
+  take 1
+  let ys = flat $xs do |x| x
+  if c
+    let _ = ys
+    #       ^~: flow std.Array[std.Str]
+  nil
+
+pub def iterated()
+  let xs @ Array[Array[Str]] = []
+  take $xs
+  for y = flat $xs do |x| x
+    let _ = y
+    #       ^: flow std.Str
+  nil
+
+# What the call is passed comes from the call left for defaulting
+pub def chained c@Bool
+  let xs @ Array[Array[Str]] = []
+  let ys = ident $xs
+  let zs = flat $ys do |x| x
+  if c
+    let _ = zs
+    #       ^~: flow std.Array[std.Str]
+  nil
+
+# The block's literal isn't checked against a result nothing gives yet
+pub def literal c@Bool
+  take 1
+  let y = pick "a" do |x| [x]
+  if c
+    let _ = y
+    #       ^: flow std.Str
+  nil
