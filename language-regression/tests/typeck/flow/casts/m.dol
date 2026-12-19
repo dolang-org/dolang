@@ -60,11 +60,11 @@ pub def misfits()
   # LL |   let _ = ("x" @ Int)
   #    |            ^^^
   let _ = ([1, "a"] @ Array[Int])
-  # error: `std.Array["a" | 1]` does not fit the cast's type `std.Array[std.Int]`
+  # error: expected `std.Int`, found `"a"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = ([1, "a"] @ Array[Int])
-  #    |            ^^^^^^^^
+  #    |                ^^^
   let _ = (do |y| y @ ((Int) -> Str))
   #            ^: flow std.Int
   # error: `std.Int -> std.Int` does not fit the cast's type `std.Int -> std.Str`

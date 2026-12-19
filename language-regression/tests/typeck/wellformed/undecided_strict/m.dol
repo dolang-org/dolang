@@ -109,6 +109,6 @@ pub def elements -> Array[(Unknown) -> Int]
   #   --> m.dol:LL:LL
   #    |
   # LL |   [o]
-  #    |   ^^^
+  #    |    ^
   #    |
   #    = note: several alternatives remain possible; an annotation may pick one

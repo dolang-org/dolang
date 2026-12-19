@@ -599,13 +599,11 @@ do
   r[:a:] = [1]
   r.insert :a: [1]
   d["k"] = [nil]
-# error: expected `std.Array[std.Int | std.Str]`, found `std.Array[nil]`
+# error: expected `std.Int | std.Str`, found `nil`
 #   --> m.dol:LL:LL
 #    |
 # LL |   d["k"] = [nil]
-#    |            ^^^^^
-#    |
-#    = note: `nil` does not fit `std.Int | std.Str`
+#    |             ^^^
 
 pub class Shadow: Func
   pub def tag self -> Int

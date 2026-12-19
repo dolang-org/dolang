@@ -88,7 +88,7 @@ pub def constructed()
   let _a @ Int = r[:a:]
   let _s @ Str = r[0]
   let _r @ Record[Str, a: Int] = Record((name: 1))
-# error: expected `std.Spread[{std.Str, a: std.Int}]`, found `(name: 1)`
+# error: expected `(std.Str, a: std.Int)`, found `(name: 1)`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _r @ Record[Str, a: Int] = Record((name: 1))

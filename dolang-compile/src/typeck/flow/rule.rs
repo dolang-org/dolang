@@ -836,7 +836,7 @@ struct Fresh {
     expected: Option<TypeId>,
     /// An array's type and element type (see [`Flow::fresh_expected`])
     array: Option<(TypeId, TypeId)>,
-    /// A dict's candidates (see [`Flow::fresh_candidates`])
+    /// A dict's, tuple's or `Pack`'s candidates (see [`Flow::fresh_candidates`])
     candidates: Vec<(TypeId, TypeId)>,
 }
 
@@ -854,10 +854,13 @@ enum Candidate {
 /// What a collection's rule builds
 #[derive(Clone, Copy)]
 enum Shape {
-    /// An array, with the element type expected of it, if one is
-    Array(Option<TypeId>),
+    /// An array, with the element type expected of it, if one is, which may be
+    /// open in the rule's variables
+    Array(Option<Term>),
     /// A dict whose schema is chosen: its type, and the schema
     Chosen(Term, Term),
+    /// A tuple or `Pack` whose schema is chosen: its type
+    Fitted(Term),
     /// A dict with the lanes its items can fill, positional then keyed
     Dict(bool, bool),
     /// An empty dict, whose schema is left to what it's in, so long as it admits
@@ -2961,8 +2964,8 @@ impl<'a> Flow<'a, '_> {
 
     /// Release the arguments a rule holds back, in order, and then those held
     /// back in them, level by level, solving between levels so that each takes
-    /// what's expected of it. A dict whose expectation is solved and chooses
-    /// its schema is released directly (see [`Flow::direct`]). Any other is a
+    /// what's expected of it. A collection whose expectation is solved and gives
+    /// it one type is released directly (see [`Flow::direct`]). Any other is a
     /// sub-rule, made in a fork of the rule's solver that the rule then takes
     /// over: its checks and `do` blocks are the rule's, and what's solved so far
     /// gives its expectation, which leaves the binders it names open (see
@@ -2985,7 +2988,7 @@ impl<'a> Flow<'a, '_> {
                     }
                     continue;
                 }
-                if let Some((collection, class, ty, schema)) = self.direct(rule, held, expected) {
+                if let Some((collection, class, ty, shape)) = self.direct(rule, held, expected) {
                     // What a sub-rule would spend of a budget of its own
                     rule.gas.grant();
                     let given = rule.closed(ty);
@@ -2993,7 +2996,6 @@ impl<'a> Flow<'a, '_> {
                         .seed(given, held.term, held.prepared.provenance());
                     rule.constrain(held.term, given, held.prepared.provenance());
                     let repeated = std::mem::replace(&mut rule.repeated, held.repeated);
-                    let shape = Shape::Chosen(given, rule.closed(schema));
                     let values = &collection.values;
                     collection_constraint(rule, values, class, shape, spread, collection.span);
                     rule.repeated = repeated;
@@ -3015,32 +3017,44 @@ impl<'a> Flow<'a, '_> {
         }
     }
 
-    /// The type and schema of an argument held back that's released without a
-    /// sub-rule, with its collection and class: a dict or record whose
-    /// expectation is solved and chooses its schema (see [`Flow::choose`]). It's
-    /// that type whatever its items are, so its variable is bounded by it both
-    /// ways and its items are checked against the schema in the rule's own
-    /// solver, where those held back in it are released in turn.
+    /// The type and shape of an argument held back that's released without a
+    /// sub-rule, with its collection and class: a collection whose expectation
+    /// is solved and gives it one type, an array's the one application of its
+    /// class (see [`Flow::fresh_expected`]) and any other's the schema it
+    /// chooses (see [`Flow::choose`]). It's that type whatever its items are, so
+    /// its variable is bounded by it both ways and its items are checked against
+    /// it in the rule's own solver, where those held back in it are released in
+    /// turn.
     fn direct<'p>(
         &self,
         rule: &mut Rule<'_, '_, 'p>,
         held: Held<'p>,
         expected: Option<Term>,
-    ) -> Option<(&'p PreparedCollection, DeclId, TypeId, TypeId)> {
+    ) -> Option<(&'p PreparedCollection, DeclId, TypeId, Shape)> {
         let Prepared::Collection(collection) = held.prepared else {
             return None;
         };
-        if !matches!(collection.kind, Collection::Dict | Collection::Record) {
-            return None;
-        }
         let class = collection.class?;
         let expected = rule.solver.reify(expected?).ok()?;
+        if collection.kind == Collection::Array {
+            let (ty, element) = self.fresh_expected(class, Kind::Type, expected)?;
+            let element = rule.closed(element);
+            return Some((collection, class, ty, Shape::Array(Some(element))));
+        }
         let candidates = self.candidates(rule, class, rule.closed(expected), false);
         let values = &collection.values;
-        match self.choose(rule, class, &candidates, values, collection.span)? {
-            Candidate::Closed(ty, schema) => Some((collection, class, ty, schema)),
-            Candidate::Open(..) => None,
-        }
+        let Candidate::Closed(ty, schema) =
+            self.choose(rule, class, &candidates, values, collection.span)?
+        else {
+            return None;
+        };
+        let shape = match collection.kind {
+            Collection::Dict | Collection::Record => {
+                Shape::Chosen(rule.closed(ty), rule.closed(schema))
+            }
+            _ => Shape::Fitted(rule.closed(ty)),
+        };
+        Some((collection, class, ty, shape))
     }
 
     /// What an argument held back is expected to be: what's solved so far gives
@@ -3797,16 +3811,16 @@ impl<'a> Flow<'a, '_> {
         }
     }
 
-    /// A collection literal of a designated class. An array joins its items into
-    /// its element type, whether a comprehension repeats them or not, unless
-    /// they all fit an element type expected of it: then they decay to that. So
-    /// does a dict, unless something is expected of it: then its schema is its
-    /// items'. A union expects several schemas of a dict; it takes the one its
-    /// items fit, or else the one its keys do, and its items held back take
-    /// what that schema expects of them. A tuple or `Pack` takes its items'
-    /// schema; neither has a vertical form, so neither holds a comprehension.
-    /// With an expected type, the collection types the `do` blocks among its
-    /// items.
+    /// A collection literal of a designated class. An array expected to have an
+    /// element type has it, and each item, whether a comprehension repeats it or
+    /// not, is checked against it; otherwise its items join into its element
+    /// type. A dict, tuple or `Pack` whose expectation chooses a schema has it,
+    /// and its items are checked against it; otherwise its schema is its items'.
+    /// A union expects several schemas of one; it takes the one its items fit,
+    /// or else the one its keys do, and its items held back take what that
+    /// schema expects of them. Neither a tuple nor a `Pack` has a vertical form,
+    /// so neither holds a comprehension. With an expected type, the collection
+    /// types the `do` blocks among its items.
     pub(super) fn collection(
         &mut self,
         at: At,
@@ -3837,13 +3851,14 @@ impl<'a> Flow<'a, '_> {
     /// array can widen its invariant element type to an expected supertype, such
     /// as `BaseArray[E]` or `Iterable[E]`: it types its items with `E`, and
     /// solves as `Array[E]`. A dict expected to be a supertype of `Dict[S]`,
-    /// such as `BaseDict[S]`, is a `Dict[S]`, which only a fresh dict can be.
+    /// such as `BaseDict[S]`, is a `Dict[S]`, which only a fresh dict can be. A
+    /// tuple's or `Pack`'s candidates are found as a dict's are.
     fn fresh(&self, kind: Collection, class: Option<DeclId>, expected: Option<TypeId>) -> Fresh {
         let (array, candidates) = match (kind, class, expected) {
             (Collection::Array, Some(class), Some(expected)) => {
                 (self.fresh_expected(class, Kind::Type, expected), Vec::new())
             }
-            (Collection::Dict | Collection::Record, Some(class), Some(expected)) => {
+            (_, Some(class), Some(expected)) => {
                 (None, self.fresh_candidates(class, Kind::Schema, expected))
             }
             _ => (None, Vec::new()),
@@ -3856,8 +3871,9 @@ impl<'a> Flow<'a, '_> {
     }
 
     /// A collection's items, evaluated against what `fresh` says is expected of
-    /// them. A dict with candidates holds back the items that take an
-    /// expectation until its schema is chosen, then gives them the schema's.
+    /// them. A dict, tuple or `Pack` with candidates holds back the items that
+    /// take an expectation until its schema is chosen, then gives them the
+    /// schema's.
     /// Without `fresh`, the collection is itself held back: its items that take
     /// an expectation are held back too, and it types its `do` blocks.
     fn prepare_collection(
@@ -3930,9 +3946,10 @@ impl<'a> Flow<'a, '_> {
 
     /// The term of a collection with its items evaluated, toward `expected`, and
     /// what it must be besides when it's held back: the type a fresh array
-    /// solves as (see [`Flow::fresh`]). A dict with candidates takes the one
-    /// [`Flow::choose`] does, and its items held back are released toward what
-    /// that schema expects of them. Without one from `expected`, a nonempty dict
+    /// solves as (see [`Flow::fresh`]). A dict, tuple or `Pack` with candidates
+    /// takes the one [`Flow::choose`] does, and its items held back are released
+    /// toward what that schema expects of them. Without one from `expected`, a
+    /// nonempty dict
     /// takes its shape from a binder's bound that `shape` or `expected` reaches,
     /// with its own schema below the bound's, so its items still decay as far as
     /// the bound admits (#1680). Otherwise it's built from the lanes its items
@@ -3954,12 +3971,31 @@ impl<'a> Flow<'a, '_> {
         let spread = self.designated(Designated::Spread);
         let mut seed = None;
         let shape = match kind {
+            // An expectation that isn't solved may still give the element, open
+            // in the binders it names, as an alternative it has gives a dict's
+            // schema
             Collection::Array => {
                 let fresh = expected
                     .and_then(|expected| rule.solver.reify(expected).ok())
                     .and_then(|expected| self.fresh_expected(class, Kind::Type, expected));
                 seed = fresh.map(|(ty, _)| rule.closed(ty));
-                Shape::Array(fresh.map(|(_, element)| element))
+                let element = match fresh {
+                    Some((_, element)) => Some(rule.closed(element)),
+                    None => {
+                        let candidates = expected
+                            .map(|expected| self.candidates(rule, class, expected, false))
+                            .unwrap_or_default();
+                        match candidates[..] {
+                            [candidate @ Candidate::Open(alternative, _)]
+                                if self.structured(rule, class, alternative) =>
+                            {
+                                Some(self.candidate(rule, class, candidate).1)
+                            }
+                            _ => None,
+                        }
+                    }
+                };
+                Shape::Array(element)
             }
             Collection::Dict | Collection::Record => {
                 let mut candidates = expected
@@ -4026,17 +4062,36 @@ impl<'a> Flow<'a, '_> {
                     }
                 }
             }
-            Collection::Tuple => Shape::Items(Rest::Positional),
-            Collection::Pack => Shape::Items(Rest::All),
+            // A tuple or `Pack` whose expectation chooses its schema is checked
+            // against it, as a dict is
+            Collection::Tuple | Collection::Pack => {
+                let candidates = expected
+                    .map(|expected| self.candidates(rule, class, expected, false))
+                    .unwrap_or_default();
+                match self.choose(rule, class, &candidates, values, span) {
+                    Some(candidate) => Shape::Fitted(self.candidate(rule, class, candidate).0),
+                    None if kind == Collection::Tuple => Shape::Items(Rest::Positional),
+                    None => Shape::Items(Rest::All),
+                }
+            }
         };
         let term = collection_constraint(rule, values, class, shape, spread, span);
         (term, seed)
     }
 
-    /// The candidates of a fresh dict of `class` expected to be `expected`: those
-    /// of [`Flow::fresh_candidates`] if it's solved, and otherwise one for each
-    /// alternative of it the class reaches with an argument that's expected of
-    /// it, open in the binders the alternative names
+    /// The kind of the one argument of a collection's class: an array's element
+    /// type, or any other's schema
+    fn argument_kind(&self, class: DeclId) -> Kind {
+        match self.designated(Designated::Array) == Some(class) {
+            true => Kind::Type,
+            false => Kind::Schema,
+        }
+    }
+
+    /// The candidates of a fresh collection of `class` expected to be
+    /// `expected`: those of [`Flow::fresh_candidates`] if it's solved, and
+    /// otherwise one for each alternative of it the class reaches with an
+    /// argument that's expected of it, open in the binders the alternative names
     fn candidates(
         &self,
         rule: &mut Rule<'_, '_, '_>,
@@ -4044,8 +4099,9 @@ impl<'a> Flow<'a, '_> {
         expected: Term,
         bounds: bool,
     ) -> Vec<Candidate> {
+        let kind = self.argument_kind(class);
         let closed = |ty: TypeId| {
-            self.fresh_candidates(class, Kind::Schema, ty)
+            self.fresh_candidates(class, kind, ty)
                 .into_iter()
                 .map(|(ty, schema)| Candidate::Closed(ty, schema))
         };
@@ -4079,7 +4135,7 @@ impl<'a> Flow<'a, '_> {
         candidates
     }
 
-    /// Whether a fresh dict of `class` can be an open alternative, with an
+    /// Whether a fresh collection of `class` can be an open alternative, with an
     /// argument that's expected of it. One that's only a variable, as a binder
     /// bounded only by its bound is (see [`expectation`]), says nothing of it.
     fn reaches(
@@ -4091,7 +4147,8 @@ impl<'a> Flow<'a, '_> {
     ) -> bool {
         let gas = Gas::default();
         let mut fork = rule.solver.fork(&gas);
-        let (argument, ty) = applied_term(&mut fork, rule.db, class, Kind::Schema);
+        let kind = self.argument_kind(class);
+        let (argument, ty) = applied_term(&mut fork, rule.db, class, kind);
         fork.constrain(ty, alternative, Provenance::default());
         if fork
             .solve()
@@ -4225,8 +4282,9 @@ impl<'a> Flow<'a, '_> {
         })
     }
 
-    /// A chosen candidate's type and schema. An open one's schema is what its
-    /// alternative expects of the class's argument.
+    /// A chosen candidate's type and its class's argument: an array's element
+    /// type, or any other's schema. An open one's argument is what its
+    /// alternative expects of it.
     fn candidate(
         &self,
         rule: &mut Rule<'_, '_, '_>,
@@ -4236,18 +4294,43 @@ impl<'a> Flow<'a, '_> {
         match candidate {
             Candidate::Closed(ty, schema) => (rule.closed(ty), rule.closed(schema)),
             Candidate::Open(alternative, bounds) => {
-                let (argument, ty) = applied_term(rule.solver, rule.db, class, Kind::Schema);
+                let kind = self.argument_kind(class);
+                let (argument, ty) = applied_term(rule.solver, rule.db, class, kind);
                 rule.constrain(ty, alternative, Provenance::default());
                 rule.solver.quiesce();
                 let below = |actual, expected| self.below(actual, expected);
                 let schema = expectation(rule.solver, argument, below, bounds).unwrap_or(argument);
                 let ty = rule.term(|holes| {
-                    let schema = holes.hole(schema, Kind::Schema);
+                    let schema = holes.hole(schema, kind);
                     holes.apply(class, vec![schema])
                 });
                 (ty, schema)
             }
         }
+    }
+
+    /// Whether the element type an open alternative expects of a fresh array of
+    /// `class` is more than a variable, as a binder is, found in a fork of the
+    /// rule's solver that's discarded. Items checked against only a variable
+    /// would be checked against what bounds it so far, so they join into the
+    /// element instead, which raises the variable.
+    fn structured(&self, rule: &mut Rule<'_, '_, '_>, class: DeclId, alternative: Term) -> bool {
+        let gas = Gas::default();
+        let mut fork = rule.solver.fork(&gas);
+        let (argument, ty) = applied_term(&mut fork, rule.db, class, Kind::Type);
+        fork.constrain(ty, alternative, Provenance::default());
+        fork.quiesce();
+        let Term::Infer(id) = argument else {
+            unreachable!("a class's argument is a variable")
+        };
+        let bounds = fork.bounds(id);
+        let mut uppers = bounds
+            .upper()
+            .map(|upper| fork.resolve(upper).unwrap_or(upper));
+        let Some(element) = uppers.next() else {
+            return false;
+        };
+        !matches!(element, Term::Infer(_)) && uppers.all(|other| other == element)
     }
 
     /// A candidate's schema, if it's solved. An open one's is found in a fork
@@ -5624,32 +5707,25 @@ fn collection_constraint<'p>(
     let unknown = rule.db.unknown();
     match shape {
         Shape::Array(expected) => {
-            // An empty array's element is the least that what it's in allows
-            let element = match values.values.is_empty() {
-                true => rule.solver.infer_fresh(Kind::Type, Rest::All),
-                false => rule.solver.infer(),
+            // An array expected to have an element type has it, and each item is
+            // checked against it where it is. Otherwise its items join into its
+            // element, and an empty array's element is the least that what it's
+            // in allows.
+            let element = match (expected, values.values.is_empty()) {
+                (Some(expected), _) => expected,
+                (None, true) => rule.solver.infer_fresh(Kind::Type, Rest::All),
+                (None, false) => rule.solver.infer(),
             };
-            // Items that all fit the expected element type decay to it, rather
-            // than leaving their own types for the element to join. If any
-            // doesn't, each keeps its own, which is what's reported against
-            // what's expected.
-            let decay = expected.filter(|&expected| {
-                values.values.iter().all(|placed| match placed.value {
-                    Value::Pos(ty, _) => rule.solver.holds(ty, expected) == Status::Proven,
-                    _ => true,
-                })
-            });
-            let mut decayed = false;
+            let checked = |span| match expected {
+                Some(_) => Provenance {
+                    expected: Some(Origin::local(OriginKind::ExpectedResult, span)),
+                    ..actual(OriginKind::Expression, span)
+                },
+                None => Provenance::default(),
+            };
             for placed in &values.values {
                 match placed.value {
-                    Value::Pos(ty, _) => match decay {
-                        Some(_) if decayed => {}
-                        Some(ty) => {
-                            decayed = true;
-                            rule.constrain(rule.closed(ty), element, Provenance::default());
-                        }
-                        None => rule.constrain(rule.closed(ty), element, Provenance::default()),
-                    },
+                    Value::Pos(ty, span) => rule.constrain(rule.closed(ty), element, checked(span)),
                     Value::Lambda(at, ref lambda, span) => {
                         let term = rule.lambda(lambda, span);
                         let element = match at {
@@ -5700,6 +5776,22 @@ fn collection_constraint<'p>(
                 ..actual(OriginKind::Expression, span)
             };
             rule.constrain(exact, schema, provenance);
+            ty
+        }
+        // A tuple's or `Pack`'s items are its schema's, which is reported as
+        // the collection it is
+        Shape::Fitted(ty) => {
+            let (arguments, _) = rule.arguments(values, spread, span);
+            let exact = rule.solver.arguments_schema(&arguments);
+            let found = rule.term(|holes| {
+                let schema = holes.hole(exact, Kind::Schema);
+                holes.apply(class, vec![schema])
+            });
+            let provenance = Provenance {
+                expected: Some(Origin::local(OriginKind::ExpectedResult, span)),
+                ..actual(OriginKind::Expression, span)
+            };
+            rule.constrain(found, ty, provenance);
             ty
         }
         Shape::Empty => {

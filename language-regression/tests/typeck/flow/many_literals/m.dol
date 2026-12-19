@@ -215,15 +215,14 @@ pub def covariant()
   let _ = cases
   #       ^~~~~: flow std.Array[(std.Str, std.Array[std.Str])]
 
-# An item that doesn't fit the expected element type is reported with the
-# items' own types
+# An item that doesn't fit the expected element type is reported where it is
 pub def misfit()
   let _xs @ Array[Str] = ["a", "b", 1]
-# error: `std.Array["a" | "b" | 1]` does not fit the annotation `std.Array[std.Str]`
+# error: expected `std.Str`, found `1`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _xs @ Array[Str] = ["a", "b", 1]
-#    |                          ^^^^^^^^^^^^^
+#    |                                     ^
 
 pub def inferred()
   let names = [
