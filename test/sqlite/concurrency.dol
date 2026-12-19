@@ -1,3 +1,5 @@
+@check strict
+
 import sqlite
   testlib.vfs:
     - vfs
@@ -90,7 +92,7 @@ def stale_row()
     conn.prepare t"SELECT v FROM t ORDER BY v" do |stmt|
       let rows = stmt.query()
       let first = rows.next()
-      rows.next()
+      let _ = rows.next()
       assert_throws $StateError do first["v"]
 
 #[test]
