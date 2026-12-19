@@ -159,6 +159,21 @@ fn all_literal_backing_types_and_their_supertypes() {
 
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_literals_class_is_below_it_only_for_nil() {
+    let mut db = Database::new();
+    let nil_class = nominal(&mut db, "Nil", vec![], vec![]);
+    db.set_intrinsic(Intrinsic::Nil, nil_class);
+    let str_class = nominal(&mut db, "Str", vec![], vec![]);
+    db.set_intrinsic(Intrinsic::Str, str_class);
+    let nil = db.intern(Type::Literal(Literal::Nil));
+    let value = db.intern(Type::Literal(Literal::Str("a".into())));
+    db.seal();
+    assert_eq!(check(&db, nil_class, nil).status, Status::Proven);
+    assert_eq!(check(&db, str_class, value).status, Status::Contradicted);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn missing_literal_backing_is_not_a_contradiction() {
     let mut db = Database::new();
     let base = nominal(&mut db, "Base", vec![], vec![]);

@@ -66,7 +66,7 @@ fn schema_keyword_and_rest_binders_are_instantiated() {
     assert_eq!(check(&db, tuple_ones, tuple_ints).status, Status::Proven);
     assert_eq!(
         check(&db, tuple_ints, tuple_ones).status,
-        Status::Unresolved
+        Status::Contradicted
     );
     assert_eq!(check(&db, packed, ints).status, Status::Proven);
     assert_eq!(check(&db, named_one, named_one).status, Status::Proven);

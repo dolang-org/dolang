@@ -66,8 +66,7 @@ def takes_both :kind@Str :n@Int
   let _ @ (Str, Int) = (kind, n)
 
 pub def overloaded_axes()
-  # `"a" @ Str` works around #2360
-  let bound = axes $takes_both kind: [("a" @ Str), Marked("b")] n: [1, 2]
+  let bound = axes $takes_both kind: ["a", Marked("b")] n: [1, 2]
   #   ^~~~~: flow (<Value, >Value) -> nil
   bound()
 

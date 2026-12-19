@@ -2829,6 +2829,11 @@ impl<'db> Solver<'db> {
     /// variable that isn't this solver's own (see [`Self::owns`]) aren't walked:
     /// what locks it is for the solver it belongs to, which knows where it ends
     /// up, so a variable here that only it reaches isn't locked by it.
+    ///
+    /// The sides of the alternatives an ambiguous judgment leaves possible are
+    /// walked too, as bounds are: a literal that one of them holds where it
+    /// can't widen, as `A` in `Marked[Str] <: Marked[A]` with `Marked`
+    /// invariant, would rule that alternative out.
     pub(crate) fn locked(
         &self,
         roots: &[(Term, Variance)],
@@ -2849,7 +2854,13 @@ impl<'db> Solver<'db> {
             let bounds = self.bounds(id);
             bounds.lower().chain(bounds.upper()).collect()
         };
-        self.variances(roots.iter().copied(), Walk::Locked, &mut visit)?;
+        let undecided = self.undecided_sides();
+        let roots = roots.iter().copied().chain(
+            undecided
+                .into_iter()
+                .map(|term| (term, Variance::Covariant)),
+        );
+        self.variances(roots, Walk::Locked, &mut visit)?;
         Ok(locked)
     }
 

@@ -722,6 +722,7 @@ impl Solver<'_> {
     /// and so is a rigid without a bound, which may be top.
     /// For a class with infinitely many literals, a finite set of literals
     /// cannot cover it either, nor a protocol, which any class may implement.
+    /// `Bool`'s two literals may cover it together.
     /// A class reaching several generic members may be
     /// covered by them together, though not a class object, which is one value,
     /// and not `Type[C]` where its value `Meta[C]` is outside. A protocol a class doesn't conform to excludes
@@ -742,6 +743,7 @@ impl Solver<'_> {
         let infinite = [Intrinsic::Int, Intrinsic::Str, Intrinsic::Sym]
             .into_iter()
             .any(|intrinsic| self.db.intrinsic(intrinsic) == Some(actual));
+        let boolean = self.db.intrinsic(Intrinsic::Bool) == Some(actual);
         // An alias of a function is one
         let head = self.widened_head(self.closed(actual));
         let function = matches!(&head, Ok(Head::Structural(view))
@@ -789,6 +791,10 @@ impl Solver<'_> {
                 continue;
             };
             if infinite && self.db.literal(expected).is_some() {
+                continue;
+            }
+            if boolean && matches!(self.db.literal(expected), Some(Literal::Bool(_))) {
+                outside = false;
                 continue;
             }
             // Only literals leave a protocol's other implementations out
@@ -1052,7 +1058,9 @@ impl Solver<'_> {
 
     /// A class is below one of its literals only if it's `nil`'s class, and
     /// outside it if it's outside the literal's class. A class that doesn't
-    /// reach the literal's class is outside it whatever its arguments are.
+    /// reach the literal's class is outside it whatever its arguments are. The
+    /// literal's own class is outside any literal but `nil`, since it has other
+    /// values; what else is below the class is left undecided.
     fn class_below_literal(
         &self,
         nominal: Nominal,
@@ -1074,8 +1082,12 @@ impl Solver<'_> {
         if self.probe(self.reify(actual)?, backing)? == Status::Contradicted {
             return Err(Issue::Contradiction(Contradiction::Outside));
         }
-        if *literal == Literal::Nil && self.same(actual, self.closed(backing))? {
-            return Ok(());
+        if self.same(actual, self.closed(backing))? {
+            return if *literal == Literal::Nil {
+                Ok(())
+            } else {
+                Err(Issue::Contradiction(Contradiction::Outside))
+            };
         }
         Err(Residual::Unsupported("a class below one of its literals").into())
     }
