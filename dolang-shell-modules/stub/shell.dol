@@ -304,6 +304,9 @@ pub def cd ...args
 # captures `echo` and `print` instead, use
 # [`term.sub`](term.sub).
 #
+# The block reads from [`null`](std.null), so a program it runs doesn't read
+# the script's input. Pass `input:` to give it another.
+#
 # ## Errors
 #
 # [`DataError`](std.DataError) if the output is not valid UTF-8.
@@ -314,14 +317,32 @@ pub def cd ...args
 # let output = sub do run echo hello
 # assert_eq $output "hello"
 # ```
-pub def sub[R]
+@def sub[R]
   # Block whose output to capture.
-  block @ ((>std.Sink[std.Value]) -> R)
+  block @ ((<Input, >Output) -> R)
   # Remove one trailing LF or CRLF. True by
   # default. This is a whole-capture strip, not a per-value one: it removes at
   # most one line ending, from the end of the finished string.
   :chomp @ Bool = ...
 do -> Str
+
+# Captures the output of a block that reads the given input as it is.
+#
+# Pass [`input`](strand.input) to let the block read the strand's input:
+#
+# ```
+# let first = sub input: $strand.input() do run head -n 1
+# ```
+@def sub[R, I]
+  # Input for the block.
+  :input @ I
+  # Block whose output to capture.
+  block @ ((<I, >Output) -> R)
+  # Remove one trailing LF or CRLF. True by default.
+  :chomp @ Bool = ...
+do -> Str
+
+pub def sub ...args
   ...
 
 # Replaces the interpreter with an external program, after shell cleanup.

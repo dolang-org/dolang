@@ -169,6 +169,12 @@ def grep_file()
     - "[dependencies.dolang-vfs]"
 
 #[test, vfs]
+def sub_runs_programs_without_the_strand_input()
+  strand.redirect input: ["outer\n"] do
+    assert_eq (sub do cat()) ""
+    assert_eq (sub input: strand.input() do cat()) "outer"
+
+#[test, vfs]
 def pipeline_grep()
   let path = Path "fixture.toml"
   path.write |

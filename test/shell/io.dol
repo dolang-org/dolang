@@ -394,3 +394,21 @@ def output_continues_after_a_child()
 def sub_captures_the_output_stream()
   assert_eq (shell.sub do strand.put "a\n") "a"
   assert_eq (shell.sub chomp: false do strand.put "a\n") "a\n"
+
+#[test]
+def sub_checks_utf8_over_the_whole_capture()
+  let split = shell.sub do
+    strand.put b"\xc3"
+    strand.put b"\xa9"
+  assert_eq $split "é"
+  assert_throws $std.DataError do shell.sub do strand.put b"\xff"
+
+#[test]
+def sub_output_is_an_io()
+  assert_eq (shell.sub do strand.output().io().write "a" "b") "ab"
+
+#[test]
+def sub_reads_null_unless_given_input()
+  strand.redirect input: ["outer"] do
+    assert_eq (shell.sub do strand.put [...strand.input()].len) "0"
+    assert_eq (shell.sub input: ["inner"].iter() do strand.put strand.next()) "inner"

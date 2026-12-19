@@ -6,10 +6,7 @@ use dolang_vfs::{
 };
 use futures::{
     future::MaybeDone,
-    io::{
-        AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _,
-        BufReader,
-    },
+    io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader},
 };
 
 use dolang::runtime::object::fmt;
@@ -23,7 +20,7 @@ use dolang::runtime::{
     unpack,
     value::{Nil, Singleton, TypeObject},
     vm::Register,
-    with_instance, with_interrupt_mask, with_slots,
+    with_interrupt_mask, with_slots,
 };
 use dolang_vfs::path as vfs_path;
 use dolang_vfs::{process::ProcessControl, target::OperatingSystem};
@@ -624,16 +621,6 @@ async fn output_pump<'v, 's, R>(
 where
     R: AsyncRead + Unpin,
 {
-    let global = strand.vm().state::<Tag>();
-    if let Some(capture) = global.types.capture.cast(output) {
-        let mut reader = reader;
-        let mut value = String::new();
-        reader.read_to_string(&mut value).await.into_sys(strand)?;
-        return with_instance!(strand, capture, |capture| {
-            capture.borrow_mut(strand)?.append(&value);
-            Ok(())
-        });
-    }
     with_slots!(strand, |mut outval| {
         let mut reader = BufReader::new(reader);
         while read_value(&mut reader, io_mode, strand, &mut outval)
