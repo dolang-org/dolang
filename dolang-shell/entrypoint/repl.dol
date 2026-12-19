@@ -1,4 +1,5 @@
-import _shell _boot_options load term fs shell vfs
+import _shell load term fs shell vfs
+import _boot_options: options
 
 # A separate call gives every retained importer its own binding snapshot.
 def run_turn bytecode bindings
@@ -10,7 +11,6 @@ def run_turn bytecode bindings
       load.import $name
   load.run $bytecode importer: $importer
 
-let options = _boot_options
 let history_path = nil
 if options.history
   # The native editor reads and writes history on the interpreter's host.

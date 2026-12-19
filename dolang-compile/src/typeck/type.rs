@@ -1126,10 +1126,12 @@ pub(crate) enum Intrinsic {
     /// The class whose members every value has, which top's members are
     /// looked up on and every class's lookup falls back to
     Value,
+    /// The class of a module's value, which an import read as a value is
+    Module,
 }
 
 impl Intrinsic {
-    const ALL: [Self; 25] = [
+    const ALL: [Self; 26] = [
         Self::Union,
         Self::Keys,
         Self::IndexKeys,
@@ -1155,6 +1157,7 @@ impl Intrinsic {
         Self::Meta,
         Self::Impl,
         Self::Value,
+        Self::Module,
     ];
 }
 
@@ -1186,6 +1189,7 @@ struct Intrinsics {
     meta: Option<TypeId>,
     implementation: Option<TypeId>,
     value: Option<TypeId>,
+    module: Option<TypeId>,
 }
 
 impl Intrinsics {
@@ -1216,6 +1220,7 @@ impl Intrinsics {
             Intrinsic::Meta => self.meta,
             Intrinsic::Impl => self.implementation,
             Intrinsic::Value => self.value,
+            Intrinsic::Module => self.module,
         }
     }
 
@@ -1246,6 +1251,7 @@ impl Intrinsics {
             Intrinsic::Meta => &mut self.meta,
             Intrinsic::Impl => &mut self.implementation,
             Intrinsic::Value => &mut self.value,
+            Intrinsic::Module => &mut self.module,
         }
     }
 }

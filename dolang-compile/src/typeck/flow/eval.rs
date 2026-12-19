@@ -109,7 +109,8 @@ impl Flow<'_, '_> {
             ExprKind::Collection { .. } => self.collection(at, state, operands, expr, expected),
             ExprKind::Operand => operands.pop_front().expect("an operand for each hole"),
             ExprKind::Never => self.db.bottom(),
-            ExprKind::Namespace | ExprKind::Error => unknown,
+            ExprKind::Namespace => self.module(),
+            ExprKind::Error => unknown,
         };
         if !expr.synthetic
             && !matches!(
@@ -370,18 +371,27 @@ impl Flow<'_, '_> {
     }
 
     /// The value of an imported item: a def's type, a class object, or a variable's
-    /// annotation. A module, an unannotated variable, and any other item are
-    /// dynamic. An item the module doesn't export is reported at `span`.
+    /// annotation. A module is a `Module`, whichever it is. An unannotated
+    /// variable and any other item are dynamic. An item the module doesn't
+    /// export is reported at `span`.
     fn import(&mut self, module: UnitId, item: Option<SymbolId>, span: Span) -> TypeId {
         let Some(item) = item else {
-            return self.db.unknown();
+            return self.module();
         };
         self.check_export(module, item, span);
         match self.export(module, item) {
             Some(Target::Local(Referent::Decl(decl))) => self.decl_value(*decl),
             Some(Target::Local(Referent::Value(value))) => self.variable(value),
+            Some(Target::Module(_)) => self.module(),
             _ => self.db.unknown(),
         }
+    }
+
+    /// The type of a module read as a value, or of a namespace of modules,
+    /// which is a module at run time too. Without `Module`, it's dynamic.
+    fn module(&self) -> TypeId {
+        let module = self.db.intrinsic(Intrinsic::Module);
+        module.unwrap_or_else(|| self.db.unknown())
     }
 
     /// What writing a module's member must give: what reading it gives. A module

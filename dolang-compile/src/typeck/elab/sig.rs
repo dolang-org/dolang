@@ -669,6 +669,7 @@ pub(super) fn designation(tables: &Tables<'_>, decl: DeclId) -> Option<(Designat
             DeclKind::OpaqueAlias,
         ),
         ("std", "Impl") => (Designated::Intrinsic(Intrinsic::Impl), DeclKind::Class),
+        ("std", "Module") => (Designated::Intrinsic(Intrinsic::Module), DeclKind::Class),
         ("std", "Fmt") => (Designated::Fmt, DeclKind::Class),
         ("std", "FmtValue") => (Designated::FmtValue, DeclKind::Class),
         ("std", "FmtParam") => (Designated::FmtParam, DeclKind::Class),
