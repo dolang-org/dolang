@@ -54,10 +54,10 @@ let history = true
 let trailing = []
 let stop_options = false
 # The snapshot of the options entrypoints import as `_boot_options`, once the
-# arguments are parsed, and the program loader that searches `module_paths`,
+# arguments are parsed, and the program loader's search of `module_paths`,
 # once it is loaded.
 let options = nil
-let finder = nil
+let find = nil
 
 # The only import handler: the options, then modules under the module paths,
 # then bundled modules. Until the loader is loaded, modules are only bundled,
@@ -69,9 +69,9 @@ def import_module name
     if (options == nil)
       throw std.ImportError $name
     return options
-  if (finder != nil)
+  if find
     let program = vfs.with_host do
-      finder.find $name module: true paths: $module_paths :diagnose :fail
+      find $name module: true paths: $module_paths :diagnose :fail
     if (program != nil)
       return program.run()
   if let io.Io(bytecode) = _shell.resource $MODULE $name
@@ -175,7 +175,7 @@ options = Struct {:prelude, :diagnose, :fail, :history}
 import _script exec
 if !cache
   _script.disable_cache()
-finder = exec
+find = exec.find
 
 # `--check` checks a script and its imports without loading it.
 if (check && target != nil)

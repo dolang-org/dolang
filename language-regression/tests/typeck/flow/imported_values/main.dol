@@ -25,6 +25,26 @@ let _ = count
 let _ = renamed
 #       ^~~~~~~: flow lib.Box
 
+# A module read as a value is a `Module`, whichever module it is. So is one a
+# module re-exports, and the namespace a dotted import binds.
+import ns.inner
+let _ = lib
+#   ^: flow std.Module
+let _ = re.whole
+#   ^: flow std.Module
+let _ = ns
+#   ^: flow std.Module
+let _ = ns.inner
+#   ^: flow std.Module
+let _ = ns.inner.depth
+#   ^: flow std.Int
+let _not_int @ Int = lib
+# error: `std.Module` does not fit the annotation `std.Int`
+#   --> main.dol:LL:LL
+#    |
+# LL | let _not_int @ Int = lib
+#    |                      ^^^
+
 let _wrong @ Str = lib.count
 # error: `std.Int` does not fit the annotation `std.Str`
 #   --> main.dol:LL:LL
