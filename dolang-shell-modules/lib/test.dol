@@ -1000,6 +1000,17 @@ pub def ignore
 do
   throw Ignore $msg
 
+# Fails the current test by raising [`Assert`](test.Assert).
+#
+# ## Errors
+#
+# [`Assert`](test.Assert) always.
+pub def fail
+  # Message for the failure.
+  msg @ Str = nil
+do -> Never
+  throw Assert $msg
+
 # Asserts that `cond` is truthy.
 #
 # ## Errors
@@ -1118,6 +1129,21 @@ pub def assert_catch[E]
 do -> E
   catch_error $type $str $msg $block
 
+# Asserts that `value` is not `nil`, and returns it.
+#
+# ## Errors
+#
+# [`Assert`](test.Assert) if the assertion fails.
+pub def assert_some[T]
+  # Value to test.
+  value @ (T | nil)
+  # Message to add to the failure.
+  msg @ Str = nil
+do -> T
+  if (type value std.Nil)
+    throw Assert (msg && "$msg (nil)" || "nil")
+  value
+
 # Asserts that `value` is an instance of `expected` or a subtype of it.
 #
 # ## Errors
@@ -1136,6 +1162,27 @@ do
       throw Assert "$msg (${value:?} @ $(type value) <: $expected)"
     else
       throw Assert "${value:?} @ $(type value) <: $expected"
+
+# Asserts that `value` is an instance of `expected` or a subtype of it, and
+# returns it as an instance of `expected`.
+#
+# ## Errors
+#
+# [`Assert`](test.Assert) if the assertion fails.
+pub def assert_cast[T]
+  # Expected type.
+  expected @ Type[T]
+  # Value to test.
+  value @ Value
+  # Message to add to the failure.
+  msg @ Str = nil
+do -> T
+  if !(type value expected)
+    if msg
+      throw Assert "$msg (${value:?} @ $(type value) <: $expected)"
+    else
+      throw Assert "${value:?} @ $(type value) <: $expected"
+  value
 
 # Discovers and runs tests under the given files and directories.
 #

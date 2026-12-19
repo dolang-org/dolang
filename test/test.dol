@@ -2,10 +2,13 @@ import json proc shell term
   fs:
     - with_temp_dir
   test:
+    - Assert
     - TestInfo
     - assert
+    - assert_cast
     - assert_eq
     - assert_not
+    - assert_some
     - assert_throws
     - assert_type
     - parametrize
@@ -223,6 +226,19 @@ def a_decorated_test_runs_each_case_when_called()
   let decorated = parametrize (do |:n| calls.push n) n: [1, 2]
   decorated()
   assert_eq $calls [1, 2]
+
+#[test]
+def assert_some_returns_a_value_that_is_not_nil()
+  let found = {a: 1}
+  assert_eq (assert_some found.get(:a:)) 1
+  assert_throws $Assert do assert_some $found.get(:b:)
+
+#[test]
+def assert_cast_returns_the_value_as_its_type()
+  let values @ Array[Int | Str] = [1, "a"]
+  let n = assert_cast $Int $values[0]
+  assert_eq (n + 1) 2
+  assert_throws $Assert do assert_cast $Int $values[1]
 
 #[test]
 def a_tagged_value_cannot_be_tagged_again()
