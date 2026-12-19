@@ -1,5 +1,8 @@
+@check strict
+
 import proc
   fs:
+    - @Path
     - with_temp_dir
   shell:
     - exe
@@ -11,14 +14,14 @@ import proc
 
 # Run `dolang --check` on a script in `dir`, with `dir/lib` on the module path,
 # returning what it printed. Throws `proc.Error` when the check fails.
-def check dir script
+def check dir@Path script@(Str | Path) <strand.ScriptInput -> Str
   let out = BinBuf()
   cd $dir do
     run $exe --module-path lib --check $script stdout: $out stderr: :STDOUT: mode: :CHUNK:
   Str $out.freeze()
 
 # Run a failing check, returning what it printed.
-def check_fails dir script
+def check_fails dir@Path script@(Str | Path) <strand.ScriptInput -> Str
   let out = BinBuf()
   let err = assert_catch $proc.Error do
     cd $dir do
@@ -27,7 +30,7 @@ def check_fails dir script
   Str $out.freeze()
 
 #[test]
-def a_sound_script_passes()
+def a_sound_script_passes <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     (dir / "main.dol").write r|
       import json
@@ -36,7 +39,7 @@ def a_sound_script_passes()
     assert_eq (check dir "main.dol") ""
 
 #[test]
-def a_type_error_fails_where_it_is()
+def a_type_error_fails_where_it_is <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     (dir / "main.dol").write r|
       import json
@@ -47,7 +50,7 @@ def a_type_error_fails_where_it_is()
     assert (text.contains "main.dol:2:19")
 
 #[test]
-def modules_on_the_module_path_are_checked()
+def modules_on_the_module_path_are_checked <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     (dir / "lib").create_dir()
     (dir / "lib/m.dol").write r|
@@ -61,7 +64,7 @@ def modules_on_the_module_path_are_checked()
     assert (text.contains "m.dol:2:17")
 
 #[test]
-def a_module_on_the_module_path_overrides_its_typelib()
+def a_module_on_the_module_path_overrides_its_typelib <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     (dir / "lib").create_dir()
     (dir / "lib/json.dol").write r|
@@ -74,7 +77,7 @@ def a_module_on_the_module_path_overrides_its_typelib()
     assert_eq (check dir "main.dol") ""
 
 #[test]
-def bundled_modules_are_checked_against()
+def bundled_modules_are_checked_against <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     (dir / "main.dol").write r|
       import args
@@ -84,7 +87,7 @@ def bundled_modules_are_checked_against()
     assert (text.contains "`args.Error` does not fit the annotation `std.Int`")
 
 #[test]
-def args_types_parameters_from_their_specs()
+def args_types_parameters_from_their_specs <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     (dir / "main.dol").write r|
       @check strict
@@ -130,7 +133,7 @@ def args_types_parameters_from_their_specs()
     assert_eq (check dir "main.dol") ""
 
 #[test]
-def args_types_handlers_from_the_parameters_beside_them()
+def args_types_handlers_from_the_parameters_beside_them <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     (dir / "main.dol").write r|
       @check strict
@@ -156,7 +159,7 @@ def args_types_handlers_from_the_parameters_beside_them()
     assert_eq (check dir "main.dol") ""
 
 #[test]
-def args_types_subcommands_and_their_parents_at_every_level()
+def args_types_subcommands_and_their_parents_at_every_level <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     (dir / "main.dol").write r|
       @check strict
@@ -214,7 +217,7 @@ def args_types_subcommands_and_their_parents_at_every_level()
     assert (text.contains "has no member `missing`")
 
 #[test]
-def args_rejects_what_its_specs_dont_give()
+def args_rejects_what_its_specs_dont_give <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     (dir / "main.dol").write r|
       @check strict
@@ -261,7 +264,7 @@ def args_rejects_what_its_specs_dont_give()
     assert (text.contains "fits no case of `args.SpecSchema`")
 
 #[test]
-def dodo_types_task_handlers_from_their_specs()
+def dodo_types_task_handlers_from_their_specs <strand.ScriptInput >strand.ScriptOutput
   # A task with subcommands beside one without checks both: the first is
   # judged again once the other's are solved
   with_temp_dir do |dir|
@@ -304,7 +307,7 @@ def dodo_types_task_handlers_from_their_specs()
     assert_eq (check dir "main.dol") ""
 
 #[test]
-def dodo_types_subcommands_without_common_parameters()
+def dodo_types_subcommands_without_common_parameters <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     (dir / "main.dol").write r|
       @check strict
@@ -320,7 +323,7 @@ def dodo_types_subcommands_without_common_parameters()
     assert_eq (check dir "main.dol") ""
 
 #[test]
-def dodo_rejects_what_a_tasks_spec_doesnt_give()
+def dodo_rejects_what_a_tasks_spec_doesnt_give <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     (dir / "main.dol").write r|
       @check strict
@@ -343,7 +346,7 @@ def dodo_rejects_what_a_tasks_spec_doesnt_give()
     assert (text.contains "has no member `missing`")
 
 #[test]
-def a_strict_script_is_warned_where_it_is_unverified()
+def a_strict_script_is_warned_where_it_is_unverified <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     (dir / "main.dol").write r|
       @check strict undecided: warning
@@ -358,14 +361,14 @@ def a_strict_script_is_warned_where_it_is_unverified()
     assert (text.contains "a method bound to a receiver it's generic in")
 
 #[test]
-def checking_does_not_execute()
+def checking_does_not_execute <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let script = (dir / "main.dol")
     script.write "throw std.RuntimeError must-not-execute\n"
     assert_eq (check dir "main.dol") ""
 
 #[test]
-def checker_wrappers_keep_distinct_output()
+def checker_wrappers_keep_distinct_output <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let script = (dir / "main.dol")
     script.write r|
@@ -383,7 +386,7 @@ def checker_wrappers_keep_distinct_output()
     assert (Str(out.freeze()).contains("passed: 1 units, 1 diagnostics"))
 
 #[test]
-def fail_warning_rejects_warnings_and_cli_prelude_is_checked()
+def fail_warning_rejects_warnings_and_cli_prelude_is_checked <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let script = (dir / "main.dol")
     script.write "let _x @ Int = stringify(1)\n"
@@ -398,11 +401,11 @@ def fail_warning_rejects_warnings_and_cli_prelude_is_checked()
     assert_eq $error.rc 1
 
 #[test]
-def diagnose_level_hides_less_severe_diagnostics()
+def diagnose_level_hides_less_severe_diagnostics <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let script = (dir / "main.dol")
     script.write "return nil\necho unreachable\n"
-    def run_check *options
+    def run_check *options@Str <strand.ScriptInput -> Str
       let out = BinBuf()
       run $exe ...options --check $script stdout: $out stderr: :STDOUT: mode: :CHUNK:
       Str $out.freeze()
@@ -416,11 +419,11 @@ def diagnose_level_hides_less_severe_diagnostics()
     assert (Str(out.freeze()) != "")
 
 #[test]
-def diagnose_level_applies_when_running()
+def diagnose_level_applies_when_running <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let script = (dir / "main.dol")
     script.write "return nil\necho unreachable\n"
-    def run_script *options
+    def run_script *options@Str <strand.ScriptInput -> Str
       let out = BinBuf()
       run $exe --no-cache ...options $script stdout: $out stderr: :STDOUT: mode: :CHUNK:
       Str $out.freeze()
@@ -428,7 +431,7 @@ def diagnose_level_applies_when_running()
     assert_eq (run_script("--diagnose", "error")) ""
 
 #[test]
-def invalid_level_is_a_usage_error()
+def invalid_level_is_a_usage_error <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let script = (dir / "main.dol")
     script.write "nil\n"

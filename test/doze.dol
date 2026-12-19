@@ -1,4 +1,8 @@
+@check strict
+
 import compile fs json proc sys zip
+  fs:
+    - @Path
   fs.unix: unix_fs
   shell:
     - cd
@@ -7,11 +11,13 @@ import compile fs json proc sys zip
   test:
     - assert
     - assert_eq
+    - assert_some
+    - fail
     - ignore
     - test
 
 # Runs the `doze` entrypoint, returning its combined output and exit code.
-def doze *args
+def doze *args@(Str | Path) <strand.ScriptInput -> Tuple[Str, Int | nil]
   let out = BinBuf()
   let rc = try
     run $exe -m doze ...args stdout: $out stderr: :STDOUT: mode: :CHUNK:
@@ -21,7 +27,7 @@ def doze *args
   (Str(out.freeze()), rc)
 
 # The standard output of running a bundle.
-def run_bundle *args
+def run_bundle *args@(Str | Path) <strand.ScriptInput -> Str
   let out = BinBuf()
   run $exe ...args stdout: $out mode: :CHUNK:
   Str $out.freeze()
@@ -33,28 +39,28 @@ def install_needs_unix()
 
 # Installs the project in `dir` into the install root `prefix`, returning the
 # output and exit code.
-def install dir prefix *args
+def install dir@Path prefix@Path *args@Str <strand.ScriptInput -> Tuple[Str, Int | nil]
   doze --project $dir install --prefix $prefix ...args
 
 # The standard output of running an installed program's shim, which finds the
 # `dolang` under test on `PATH`.
-def run_program program *args
+def run_program program@Path *args@Str <strand.ScriptInput -> Str
   let out = BinBuf()
   env PATH: "$(exe.parent):$(env["PATH"])" do
     run $program ...args stdout: $out mode: :CHUNK:
   Str $out.freeze()
 
 # The bundle of the package `name` installed into the root `prefix`.
-def installed_bundle prefix name
+def installed_bundle prefix@Path name@Str -> Path
   (prefix / "share/dolang/site/pkg/$name.dolz")
 
 # Writes a project into `dir`: a program whose main module imports `c`, which
 # imports `a.b`.
-def write_project dir
+def write_project dir@Path
   (dir / "lib/a").create_dir all: true
   (dir / "main.dol").write "import c\nput \"\$(c.value) \$(shell.args[0])\\n\"\n"
   (dir / "lib/a/b.dol").write "pub let value = 40\n"
-  (dir / "lib/c.dol").write "import a.b: ab\npub let value = (ab.value + 2)\n"
+  let _ = (dir / "lib/c.dol").write "import a.b: ab\npub let value = (ab.value + 2)\n"
 
 # A source that compiles, but fails the type check.
 let TYPE_ERROR = "pub def f() -> Int\n  \"x\"\n"
@@ -71,21 +77,20 @@ let PASSING_TEST = r|
     assert_eq $c.value 42
 
 # Writes `source` as the project's test in `dir`.
-def write_test dir source
+def write_test dir@Path source@Str
   (dir / "test").create_dir all: true
-  (dir / "test/t.dol").write $source
+  let _ = (dir / "test/t.dol").write $source
 
 # The JSON report in `file`.
-def read_report file
-  let Dict(report) = json.decode $file.read_str()
-  report
+def read_report file@Path -> json.DecodeValue
+  json.decode $file.read_str()
 
 # A span as a report gives it.
-def span line column len
+def span line@Int column@Int len@Int -> Dict[Str, Dict[Str, Int] | Int]
   {"start": {"line": line, "column": column}, "len": len}
 
 #[test]
-def checks_a_project()
+def checks_a_project <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     let output rc = doze --project $dir check
@@ -97,7 +102,7 @@ def checks_a_project()
       assert_eq $rc 0
 
 #[test]
-def check_failures_fail()
+def check_failures_fail <strand.ScriptInput >strand.ScriptOutput
   for file = [["lib", "c.dol"], ["main.dol"]]
     fs.with_temp_dir do |dir|
       write_project $dir
@@ -108,7 +113,7 @@ def check_failures_fail()
       assert $output.contains("$path") $output
 
 #[test]
-def warnings_fail_only_at_fail_warning()
+def warnings_fail_only_at_fail_warning <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     (dir / "lib/w.dol").write "pub def f()\n  let unused = 1\n  nil\n"
@@ -119,7 +124,7 @@ def warnings_fail_only_at_fail_warning()
     assert_eq $rc 1
 
 #[test]
-def checks_a_library_without_main()
+def checks_a_library_without_main <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     (dir / "main.dol").remove()
@@ -128,7 +133,7 @@ def checks_a_library_without_main()
     assert $output.contains("checked 2 sources")
 
 #[test]
-def checks_modules_importing_strand()
+def checks_modules_importing_strand <strand.ScriptInput >strand.ScriptOutput
   # `strand`'s pipes are `proc`'s, which the check needs too
   fs.with_temp_dir do |dir|
     write_project $dir
@@ -137,7 +142,7 @@ def checks_modules_importing_strand()
     assert_eq $rc 0 $output
 
 #[test]
-def other_sources_are_ignored()
+def other_sources_are_ignored <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     (dir / "build").create_dir()
@@ -147,7 +152,7 @@ def other_sources_are_ignored()
     assert $output.contains("checked 3 sources")
 
 #[test]
-def checks_tests()
+def checks_tests <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     write_test $dir $PASSING_TEST
@@ -155,15 +160,16 @@ def checks_tests()
     assert_eq $rc 0 $output
     assert $output.contains("checked 4 sources: 0 errors, 0 warnings") $output
     # Tests are found at any depth
-    let nested = (dir / "test/sub/x.dol")
-    nested.parent.create_dir()
+    let sub = (dir / "test/sub")
+    sub.create_dir()
+    let nested = (sub / "x.dol")
     nested.write $TYPE_ERROR
     let output rc = doze --project $dir check
     assert_eq $rc 1
     assert $output.contains("$nested") $output
 
 #[test]
-def bundling_leaves_tests_out()
+def bundling_leaves_tests_out <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     write_test $dir "let = 1\n"
@@ -172,7 +178,7 @@ def bundling_leaves_tests_out()
     assert $output.contains("checked 3 sources") $output
 
 #[test]
-def runs_tests()
+def runs_tests <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     write_test $dir $PASSING_TEST
@@ -183,22 +189,27 @@ def runs_tests()
     assert_eq $rc 1 $output
 
 #[test]
-def passes_arguments_to_tests()
+def passes_arguments_to_tests <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     write_test $dir $PASSING_TEST
     let file = (dir / "tests.json")
     let output rc = doze --project $dir test --list --format json --output $file
     assert_eq $rc 0 $output
-    let Dict(listing) = json.decode $file.read_str()
-    let ids = $
-      for module = listing["modules"]
-        for record = module["tests"]
-          - $record["id"]
-    assert_eq $ids ["test/t/value"]
+    bind json.decode(file.read_str()) => Dict $
+      "version": _
+      "modules": Array $
+        - Dict $
+            "path": _ "module": _ "status": _
+            "tests": Array $
+              - Dict $
+                  "id": id
+                  ...
+    else fail()
+    assert_eq $id "test/t/value"
 
 #[test]
-def testing_needs_a_test_dir()
+def testing_needs_a_test_dir <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     let output rc = doze --project $dir test
@@ -206,7 +217,7 @@ def testing_needs_a_test_dir()
     assert $output.contains("no test directory") $output
 
 #[test]
-def runs_the_program()
+def runs_the_program <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     let output rc = doze --project $dir run x
@@ -214,7 +225,7 @@ def runs_the_program()
     assert $output.contains("42 x") $output
 
 #[test]
-def passes_options_to_the_program()
+def passes_options_to_the_program <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     let output rc = doze --project $dir run --flag
@@ -222,7 +233,7 @@ def passes_options_to_the_program()
     assert $output.contains("42 --flag") $output
 
 #[test]
-def running_keeps_the_directory()
+def running_keeps_the_directory <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     (dir / "main.dol").write "put \"\$(shell.cd())\\n\"\n"
     fs.with_temp_dir do |other|
@@ -234,14 +245,14 @@ def running_keeps_the_directory()
         assert_eq $fs.Path(output.trim_end()).canonical() $cd().canonical()
 
 #[test]
-def exit_status_is_the_programs()
+def exit_status_is_the_programs <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     (dir / "main.dol").write "shell.exit 3\n"
     let output rc = doze --project $dir run
     assert_eq $rc 3 $output
 
 #[test]
-def running_needs_main()
+def running_needs_main <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     (dir / "lib").create_dir all: true
     (dir / "lib/a.dol").write "pub let value = 1\n"
@@ -250,7 +261,7 @@ def running_needs_main()
     assert $output.contains("no main.dol") $output
 
 #[test]
-def bad_module_paths_fail()
+def bad_module_paths_fail <strand.ScriptInput >strand.ScriptOutput
   let cases = $
     - (["lib", "x-y.dol"], "invalid module path")
     - (["lib", "_.dol"], "invalid module path")
@@ -263,7 +274,8 @@ def bad_module_paths_fail()
     fs.with_temp_dir do |dir|
       write_project $dir
       let path = fs.Path.join(dir, ...file)
-      path.parent.create_dir all: true
+      let parent = assert_some $path.parent
+      parent.create_dir all: true
       path.write "nil\n"
       let output rc = doze --project $dir check
       assert_eq $rc 1
@@ -271,7 +283,7 @@ def bad_module_paths_fail()
       assert $output.contains("$path") $output
 
 #[test]
-def bundles_a_project()
+def bundles_a_project <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
     write_project $dir
@@ -293,12 +305,12 @@ def bundles_a_project()
     assert_eq $names (Set(expected))
 
 # The manifest of the bundle at `path`.
-def manifest path
+def manifest path@Path -> json.DecodeValue
   json.decode $ zip.open $path do |archive|
     archive.open manifest.json do |member| Str $member.read(65536)
 
 #[test]
-def bundles_record_a_manifest()
+def bundles_record_a_manifest <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
     write_project $dir
@@ -338,7 +350,7 @@ def bundles_record_a_manifest()
 let HOST_STUB = "pub def greet name @ Str -> Str\n  ...\n"
 
 #[test]
-def checks_stub_modules()
+def checks_stub_modules <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     (dir / "stub").create_dir()
@@ -352,8 +364,12 @@ def checks_stub_modules()
     let output rc = doze --project $dir check --json $file
     assert_eq $rc 0 $output
     let report = read_report $file
-    assert_eq $report["sources"] 5
-    assert_eq $report["diagnostics"] []
+    bind report => Dict $
+      "sources": sources
+      "checked": _ "errors": _ "warnings": _ "passed": _
+      "diagnostics": Array()
+    else fail "$report"
+    assert_eq $sources 5
     # The stub's types are used
     h.write r|
       import host
@@ -362,14 +378,19 @@ def checks_stub_modules()
     let output rc = doze --project $dir check --json $file
     assert_eq $rc 1 $output
     let report = read_report $file
-    let diagnostics = report["diagnostics"]
-    assert_eq $diagnostics.len 1 $report
-    let diag = diagnostics[0]
-    assert_eq $diag["path"] "$h"
-    assert_eq $diag["severity"] "error"
+    bind report => Dict $
+      "sources": _ "checked": _ "errors": _ "warnings": _ "passed": _
+      "diagnostics": Array $
+        - Dict $
+            "path": path
+            "severity": severity
+            "message": _ "span": _ "annotations": _ "notes": _ "patches": _
+    else fail "$report"
+    assert_eq $path "$h"
+    assert_eq $severity "error"
 
 #[test]
-def bundles_record_exports()
+def bundles_record_exports <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
     write_project $dir
@@ -379,7 +400,11 @@ def bundles_record_exports()
     let output rc = doze --project $dir bundle
     assert_eq $rc 0 $output
     let app = (dir / "build/app.dolz")
-    assert_eq $manifest(app)["exports"] ["a.b", "host"]
+    bind manifest(app) => Dict $
+      "format": _ "main": _ "module_path": _ "stub_path": _ "name": _
+      "exports": exports
+    else fail()
+    assert_eq $exports ["a.b", "host"]
     # Each export's typelib is beside its source, and only an export's
     zip.open $app do |archive|
       let names = Set $ archive.entries.map do |entry| str $entry.name
@@ -395,7 +420,7 @@ def bundles_record_exports()
     assert (!names.contains("lib/a/b.dolt") && !names.contains("stub/host.dolt"))
 
 #[test]
-def exports_import_only_exports()
+def exports_import_only_exports <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
     write_project $dir
@@ -417,7 +442,7 @@ def exports_import_only_exports()
     assert_eq $rc 0 $output
 
 #[test]
-def bundles_stub_sources()
+def bundles_stub_sources <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
     write_project $dir
@@ -443,7 +468,7 @@ def bundles_stub_sources()
     assert $failed Str(out.freeze())
 
 #[test]
-def bundles_with_output_and_shebang()
+def bundles_with_output_and_shebang <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     let app = (dir / "app")
@@ -454,7 +479,7 @@ def bundles_with_output_and_shebang()
     assert (!(dir / "build").exists())
 
 #[test]
-def bundling_needs_main()
+def bundling_needs_main <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     (dir / "main.dol").remove()
@@ -464,7 +489,7 @@ def bundling_needs_main()
     assert (!(dir / "build").exists())
 
 #[test]
-def bundling_checks_unless_told_not_to()
+def bundling_checks_unless_told_not_to <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     (dir / "lib/e.dol").write $TYPE_ERROR
@@ -477,7 +502,7 @@ def bundling_checks_unless_told_not_to()
     assert $app.exists()
 
 #[test]
-def compile_errors_fail_the_bundle()
+def compile_errors_fail_the_bundle <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     let path = (dir / "lib" / "c.dol")
@@ -488,7 +513,7 @@ def compile_errors_fail_the_bundle()
     assert (!(dir / "build").exists())
 
 #[test]
-def reports_diagnostics_as_json()
+def reports_diagnostics_as_json <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     let main = (dir / "main.dol")
@@ -505,29 +530,48 @@ def reports_diagnostics_as_json()
     let output rc = doze --project $dir check --json $file
     assert_eq $rc 1 $output
     let report = read_report $file
-    assert_eq $report["sources"] 4
-    assert_eq $report["checked"] true
-    assert_eq $report["errors"] 1
-    assert_eq $report["warnings"] 1
-    assert_eq $report["passed"] false
-    let error warning = report["diagnostics"]
-    assert_eq $error["path"] "$main"
-    assert_eq $error["severity"] "error"
-    assert_eq $error["span"] $span(1, 2, 3)
-    assert_eq $warning["path"] "$warned"
-    assert_eq $warning["severity"] "warning"
-    assert_eq $warning["span"] $span(4, 2, 1)
+    bind report => Dict $
+      "sources": sources
+      "checked": checked
+      "errors": errors
+      "warnings": warnings
+      "passed": passed
+      "diagnostics": Array $
+        - Dict $
+            "path": error_path
+            "severity": error_severity
+            "message": _
+            "span": error_span
+            "annotations": _ "notes": _ "patches": _
+        - Dict $
+            "path": warning_path
+            "severity": warning_severity
+            "message": _
+            "span": warning_span
+            "annotations": annotations
+            "notes": Array()
+            "patches": Array()
+    else fail "$report"
+    assert_eq $sources 4
+    assert_eq $checked true
+    assert_eq $errors 1
+    assert_eq $warnings 1
+    assert_eq $passed false
+    assert_eq $error_path "$main"
+    assert_eq $error_severity "error"
+    assert_eq $error_span $span(1, 2, 3)
+    assert_eq $warning_path "$warned"
+    assert_eq $warning_severity "warning"
+    assert_eq $warning_span $span(4, 2, 1)
     let annotation = $
       "kind": context
       "message": any code after this call is unreachable
       "path": "$warned"
       "span": $span(3, 2, 6)
-    assert_eq $warning["annotations"] [annotation]
-    assert_eq $warning["notes"] []
-    assert_eq $warning["patches"] []
+    assert_eq $annotations [annotation]
 
 #[test]
-def reports_compile_errors_as_json()
+def reports_compile_errors_as_json <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     let path = (dir / "lib/c.dol")
@@ -536,23 +580,33 @@ def reports_compile_errors_as_json()
     let _output rc = doze --project $dir bundle --no-check --json $file
     assert_eq $rc 1
     let report = read_report $file
-    assert_eq $report["checked"] false
-    assert_eq $report["passed"] false
-    let diagnostics = report["diagnostics"]
+    bind report => Dict $
+      "sources": _ "errors": _ "warnings": _
+      "checked": checked
+      "passed": passed
+      "diagnostics": Array(diagnostics)
+    else fail "$report"
+    assert_eq $checked false
+    assert_eq $passed false
     assert (diagnostics.len > 0)
     for diag = diagnostics
-      assert_eq $diag["path"] "$path"
-      assert_eq $diag["severity"] "error"
+      bind diag => Dict $
+        "path": diag_path
+        "severity": severity
+        "message": _ "span": _ "annotations": _ "notes": _ "patches": _
+      else fail "$diag"
+      assert_eq $diag_path "$path"
+      assert_eq $severity "error"
 
 #[test]
-def reports_a_pass_as_json()
+def reports_a_pass_as_json <strand.ScriptInput >strand.ScriptOutput
   for command = ["check", "bundle"]
     fs.with_temp_dir do |dir|
       write_project $dir
       let file = (dir / "report.json")
       let output rc = doze --project $dir $command --json $file
       assert_eq $rc 0 $output
-      let expected = $
+      let expected @ Dict[Str, json.DecodeValue] = $
         "sources": 3
         "checked": true
         "errors": 0
@@ -562,7 +616,7 @@ def reports_a_pass_as_json()
       assert_eq (read_report(file)) $expected
 
 #[test]
-def project_errors_write_no_report()
+def project_errors_write_no_report <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     (dir / "lib/x-y.dol").write "nil\n"
@@ -579,7 +633,7 @@ def project_errors_write_no_report()
     assert (!file.exists())
 
 #[test]
-def reads_the_configuration()
+def reads_the_configuration <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     # An empty configuration is the convention
@@ -601,7 +655,7 @@ def reads_the_configuration()
     assert_eq (run_bundle(dir / "build/app.dolz", "x")) "42 x\n"
 
 #[test]
-def bad_configurations_fail()
+def bad_configurations_fail <strand.ScriptInput >strand.ScriptOutput
   let cases = $
     - ("[project\n", "invalid TOML")
     - ("[tests]\n", "unknown keys: `tests`")
@@ -628,7 +682,7 @@ def bad_configurations_fail()
       assert $output.contains(expected) $output
 
 #[test]
-def example_project_passes()
+def example_project_passes <strand.ScriptInput >strand.ScriptOutput
   let project = "example/eol"
   let output rc = doze --project $project check --fail warning
   assert_eq $rc 0 $output
@@ -641,7 +695,7 @@ def example_project_passes()
     let _ = run_bundle $bundle --help
 
 #[test]
-def installs_a_project()
+def installs_a_project <strand.ScriptInput >strand.ScriptOutput
   install_needs_unix()
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
@@ -659,7 +713,7 @@ def installs_a_project()
     assert (!(dir / "build").exists())
 
 #[test]
-def installs_under_the_configured_name()
+def installs_under_the_configured_name <strand.ScriptInput >strand.ScriptOutput
   install_needs_unix()
   fs.with_temp_dir do |dir|
     write_project $dir
@@ -671,7 +725,7 @@ def installs_under_the_configured_name()
     assert_eq (run_program(prefix / "bin/tool", "x")) "42 x\n"
 
 #[test]
-def failed_checks_install_nothing()
+def failed_checks_install_nothing <strand.ScriptInput >strand.ScriptOutput
   install_needs_unix()
   fs.with_temp_dir do |dir|
     write_project $dir
@@ -681,7 +735,7 @@ def failed_checks_install_nothing()
     assert (!(dir / "prefix").exists())
 
 #[test]
-def installing_refuses_clashing_exports()
+def installing_refuses_clashing_exports <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |parent|
     let prefix = (parent / "prefix")
     let app = (parent / "app")
@@ -704,7 +758,7 @@ def installing_refuses_clashing_exports()
     assert_eq $rc 0 $output
 
 #[test]
-def reinstalling_replaces_the_program()
+def reinstalling_replaces_the_program <strand.ScriptInput >strand.ScriptOutput
   install_needs_unix()
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
@@ -723,7 +777,7 @@ def reinstalling_replaces_the_program()
     assert_eq (run_program(prefix / "bin/app", "x")) "52 x\n"
 
 #[test]
-def installing_refuses_a_link_without_force()
+def installing_refuses_a_link_without_force <strand.ScriptInput >strand.ScriptOutput
   install_needs_unix()
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
@@ -742,7 +796,7 @@ def installing_refuses_a_link_without_force()
     assert_eq ((prefix / "bin/app").metadata(resolve: :LINK:).type) :FILE:
 
 #[test]
-def installing_refuses_another_program_without_force()
+def installing_refuses_another_program_without_force <strand.ScriptInput >strand.ScriptOutput
   install_needs_unix()
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
@@ -759,7 +813,7 @@ def installing_refuses_another_program_without_force()
     assert_eq (run_program(program, "x")) "42 x\n"
 
 #[test]
-def shims_quote_the_bundle_path()
+def shims_quote_the_bundle_path <strand.ScriptInput >strand.ScriptOutput
   install_needs_unix()
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
@@ -770,7 +824,7 @@ def shims_quote_the_bundle_path()
     assert_eq (run_program(prefix / "bin/app", "x")) "42 x\n"
 
 #[test]
-def installs_into_the_default_root()
+def installs_into_the_default_root <strand.ScriptInput >strand.ScriptOutput
   install_needs_unix()
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
@@ -784,7 +838,7 @@ def installs_into_the_default_root()
 # `XDG_DATA_HOME` in `parent`, then calls `func` with the site directory in
 # that environment. The site directory is the platform's data directory, which
 # on macOS ignores `XDG_DATA_HOME`.
-def with_default_root dir parent func
+def with_default_root dir@Path parent@Path func@((Path) -> nil) <strand.ScriptInput
   let home = (parent / "home")
   home.create_dir()
   let data = (parent / "data")
@@ -794,7 +848,7 @@ def with_default_root dir parent func
     func (fs.data_dir(app: "dolang") / "site")
 
 # Runs `dolang -m` with `args`, returning its standard output and exit code.
-def run_main *args
+def run_main *args@Str <strand.ScriptInput -> Tuple[Str, Int | nil]
   let out = BinBuf()
   let rc = try
     run $exe -m ...args stdout: $out mode: :CHUNK:
@@ -804,7 +858,7 @@ def run_main *args
   (Str(out.freeze()), rc)
 
 #[test]
-def main_runs_installed_programs()
+def main_runs_installed_programs <strand.ScriptInput >strand.ScriptOutput
   install_needs_unix()
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
@@ -813,7 +867,7 @@ def main_runs_installed_programs()
       assert_eq (run_main("app", "x")) ("42 x\n", 0)
 
 #[test]
-def main_prefers_built_ins()
+def main_prefers_built_ins <strand.ScriptInput >strand.ScriptOutput
   install_needs_unix()
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
@@ -823,7 +877,7 @@ def main_prefers_built_ins()
       assert_eq (run_main("fs", "metadata", str(dir / "main.dol"))) ("", 0)
 
 #[test]
-def main_names_stay_in_the_site_directory()
+def main_names_stay_in_the_site_directory <strand.ScriptInput >strand.ScriptOutput
   install_needs_unix()
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
@@ -834,7 +888,7 @@ def main_names_stay_in_the_site_directory()
       assert_eq $rc 1
 
 #[test]
-def installing_refuses_built_in_names()
+def installing_refuses_built_in_names <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     write_project $dir
     for name = ["test", "boot"]

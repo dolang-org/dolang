@@ -1,9 +1,12 @@
+@check strict
+
 import args
   test:
     - test
     - assert
     - assert_catch
     - assert_eq
+    - assert_some
     - assert_throws
 
 #[test]
@@ -135,8 +138,8 @@ def parse_help_sets_flag()
 
 #[test]
 def run_help_skips_validation()
-  let message = try
-    let _ = args.with
+  let help = assert_catch $args.Help do
+    args.with
       args: ["deploy", "--help"]
       exit: false
       program: prog
@@ -145,24 +148,20 @@ def run_help_skips_validation()
       - cmd: deploy
         service:
           kind: :ARG:
-    nil
-  catch args.Help: e
-    e.message
+  let message = help.message
   assert $message.contains("Usage: prog deploy SERVICE")
 
 #[test]
 def run_help_throws_when_exit_false()
-  let message = try
-    let _ = args.with
+  let help = assert_catch $args.Help do
+    args.with
       args: ["--help"]
       exit: false
       program: prog
       help: Show deployment help.
       service:
         kind: :ARG:
-    nil
-  catch args.Help: e
-    e.message
+  let message = help.message
   let expected = |-
     Usage: prog SERVICE
 
@@ -174,8 +173,8 @@ def run_help_throws_when_exit_false()
 
 #[test]
 def run_subcommand_help_throws_selected_help_when_exit_false()
-  let message = try
-    let _ = args.with
+  let help = assert_catch $args.Help do
+    args.with
       args: ["deploy", "--help"]
       exit: false
       program: prog
@@ -188,9 +187,7 @@ def run_subcommand_help_throws_selected_help_when_exit_false()
         help: Roll back a service.
         service:
           kind: :ARG:
-    nil
-  catch args.Help: e
-    e.message
+  let message = help.message
   let expected = |-
     Usage: prog deploy SERVICE
 
@@ -308,8 +305,8 @@ def run_calls_top_level_handler()
 
 #[test]
 def nested_subcommand_help()
-  let message = try
-    let _ = args.with
+  let help = assert_catch $args.Help do
+    args.with
       args: ["cloud-tools", "deploy-app", "--help"]
       exit: false
       program: prog
@@ -317,9 +314,7 @@ def nested_subcommand_help()
         - cmd: deploy-app
           service:
             kind: :ARG:
-    nil
-  catch args.Help: e
-    e.message
+  let message = help.message
   assert $message.contains("Usage: prog cloud-tools deploy-app SERVICE")
 
 #[test]
@@ -391,7 +386,8 @@ def meta_names_a_positional_argument()
       kind: :ARG:
       collect: true
       meta: ARGS
-  assert $p.help.contains("Usage: prog ARGS...")
+  let help = assert_some $p.help
+  assert $help.contains("Usage: prog ARGS...")
 
 #[test]
 def a_parameter_needs_a_kind()
@@ -457,7 +453,7 @@ def env_value_is_read_as_one_given_on_the_command_line()
 
 #[test]
 def env_value_sets_or_clears_a_flag()
-  def flag value
+  def flag value@Str -> Bool
     env TEST_ARGS_FLAG: $value do
       let p = args.parse
         args: []

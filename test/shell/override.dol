@@ -1,3 +1,5 @@
+@check strict
+
 import shell
   fs:
     - Path
@@ -8,6 +10,7 @@ import shell
   test:
     - assert_eq
     - assert_throws
+    - fail
     - test
   std:
     - ImmutableError
@@ -25,6 +28,7 @@ def args_is_an_immutable_sequence()
     assert_eq (!shell.args) false
 
     let first ...rest = shell.args
+    else fail()
     assert_eq $first "0"
     assert_eq [...rest] ["1", "2"]
 

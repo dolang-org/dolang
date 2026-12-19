@@ -1,10 +1,15 @@
-import compile fs io load std strand time
+@check strict
+
+import compile fs io load @proc std strand time
   testlib.vfs:
     - vfs
   test:
     - assert
+    - assert_cast
     - assert_eq
     - assert_ne
+    - assert_some
+    - fail
     - assert_throws
     - assert_type
     - test
@@ -13,17 +18,20 @@ import compile fs io load std strand time
   strand:
     - channel
 
-def span_text unit span
-  unit.text $span
+# The text of `span`, which must be given.
+def span_text unit@compile.Unit span@(compile.Span | nil) -> Str
+  unit.text $assert_some(span)
 
-def declared_name unit node
-  let name = node.name
+def declared_name unit@compile.Unit node@compile.Node -> (Str | nil)
+  let name = match node
+    compile.Declaration(decl) => decl.name
+    compile.Param(param) => param.name
   if (type(name, compile.Span))
     span_text $unit $name
   else
     name
 
-def assert_no_errors unit
+def assert_no_errors unit@compile.Unit
   let errors = [...unit.diagnostics.filter(do |d| (d.severity == :ERROR:))]
   assert_eq $errors.len 0
 
@@ -34,7 +42,7 @@ def nodes_of[N @ compile.Node]
 do -> Array[(compile.NodeId, N)]
   [for id node = nodes => if type(node, kind) => (id, node)]
 
-def assert_span_contract left right
+def assert_span_contract left@compile.Span right@compile.Span
   assert_type $compile.Span $left
   assert_type $compile.Span $right
   assert_eq $left $right
@@ -101,7 +109,7 @@ def error()
   let span = diag.span.span
   let equal_span = diag.span.span
   assert_span_contract $span $equal_span
-  assert_eq [...diag.annotations, ...diag.notes, ...diag.patches] []
+  assert_eq [...diag.annotations, ...diag.notes, ...diag.patches] ([] @ Array[Value])
 
 #[test]
 def diagnostic_lists()
@@ -136,8 +144,8 @@ def nodes()
   let unit = compile.compile "nodes.dol" $source document: true
   let seen = 0
   let preludes = 0
-  let first_id = nil
-  let first_node = nil
+  let first_id @ (compile.NodeId | nil) = nil
+  let first_node @ (compile.Node | nil) = nil
   for pair = unit.nodes()
     assert_type $Tuple $pair
     let id node = pair
@@ -155,16 +163,16 @@ def nodes()
     seen = (seen + 1)
   assert (seen > 0)
   assert_eq $preludes 1
-  assert_type $compile.Root $first_node
-  assert_eq $first_node.parent nil
-  assert_eq $first_node.doc nil
-  assert_eq $unit.text(first_node.span) $source
-  assert_type (type first_node) $unit.node(first_id)
+  let root = assert_cast $compile.Root $first_node
+  assert_eq $root.parent nil
+  assert_eq $root.doc nil
+  assert_eq $span_text(unit, root.span) $source
+  assert_type (type root) $unit.node(assert_some(first_id))
 
   let bytecode = unit.emit()
   assert_type $Bin $bytecode
   let err = try
-    first_node.span
+    root.span
   catch e
     e
   assert_type $std.StateError $err
@@ -197,9 +205,7 @@ def node_doc_comments()
   let seen = 0
   for _id node = unit.nodes()
     if (type(node, compile.Function))
-      let doc = node.doc
-      assert_type $compile.Span $doc
-      assert_eq $unit.text(doc) |-
+      assert_eq $span_text(unit, node.doc) |-
         # A greeting.
         #
         # Spans several lines.
@@ -221,9 +227,8 @@ def root_doc_comments()
   let unit = compile.compile "module-doc.dol" $source document: true
   let root = unit.nodes().find(do |pair| type(pair[1], compile.Root))[1]
   assert_eq $root.parent nil
-  assert_eq $unit.text(root.span) $source
-  let doc = root.doc
-  assert_eq $unit.text(doc) |-
+  assert_eq $span_text(unit, root.span) $source
+  assert_eq $span_text(unit, root.doc) |-
     # Module summary.
     #
     # ## Details
@@ -235,7 +240,8 @@ def spans_count_characters()
   let unit = compile.compile "chars.dol" $source document: true
   assert_no_errors $unit
   let nodes = [...unit.nodes()]
-  let name = (named_node unit nodes compile.PositionalParam "b")[1].name
+  let b = (named_node unit nodes compile.PositionalParam "b")
+  let name = assert_some $b[1].name
   assert_eq [name.start.line, name.start.column, name.len] [0, 15, 1]
   assert_eq $unit.text(name) "b"
   assert_eq $source[unit.byte_range(name)] "b"
@@ -441,8 +447,8 @@ def children_are_the_nodes_naming_their_parent()
   let unit = compile.compile "children.dol" $source document: true
   assert_no_errors $unit
   let nodes = [...unit.nodes()]
-  assert_type $compile.Root $unit.root
-  assert_eq $unit.root.id $nodes[0][0]
+  let root = assert_cast $compile.Root $unit.root
+  assert_eq $root.id $nodes[0][0]
   for id node = nodes
     assert_eq $node.id $id
     let child_ids = [...node.children.map(do |child| child.id)]
@@ -458,17 +464,20 @@ def nodes_compare_by_unit_and_id()
       a
   let unit = compile.compile "equality.dol" $source document: true
   let other = compile.compile "equality.dol" $source document: true
-  let f = unit.root.children.find(do |child| type(child, compile.Function))
+  let root = assert_some $unit.root
+  let f = root.children.find(do |child| type(child, compile.Function))
   let again = unit.node $f.id
   assert_eq $f $again
   assert_eq (hash f) (hash again)
-  let seen = {}
+  let seen @ Dict[compile.Node, Bool] = {}
   seen[f] = true
   assert (seen.contains again)
   let a b = f.children
+  else fail()
   assert_ne $a $b
   assert_ne $f $f.id
-  let f2 = other.root.children.find(do |child| type(child, compile.Function))
+  let other_root = assert_some $other.root
+  let f2 = other_root.children.find(do |child| type(child, compile.Function))
   assert_ne $f $f2
 
 #[test]
@@ -501,13 +510,10 @@ def doc_comments_attach_only_to_the_declaration_directly_below_them()
   assert_no_errors $unit
   let nodes = [...unit.nodes()]
 
-  let doc_of = do |name ty|
+  let doc_of = do |name@Str ty@Type[compile.Node]| -> (Str | nil)
     let found = nodes.find(do |pair|
       (type(pair[1], ty) && (declared_name(unit, pair[1]) == name)))
-    let doc = found[1].doc
-    if (doc == nil)
-      nil
-    else
+    if let compile.Span(doc) = found[1].doc
       span_text(unit, doc)
 
   # The interpreter line addresses the shell, not the reader.
@@ -705,9 +711,20 @@ def named_node[N @ compile.Node]
 do -> (compile.NodeId, N)
   nodes_of(nodes, kind).find(do |pair| declared_name(unit, pair[1]) == name)
 
+# The target of a type expression that must be a name.
+def name_target expr@(compile.TypeExpr | nil) -> (compile.NodeId | nil)
+  assert_cast(compile.NameType, expr).target
+
+# The quantifier of a type item that has one.
+def quant_of item@compile.TypeItem -> (Sym | nil)
+  match item
+    compile.PosTypeItem(pos) => pos.quant
+    compile.KeyTypeItem(key) => key.quant
+    _ => fail "$(type item) has no quantifier"
+
 # The `[id, node]` pairs of the types describing the node `id`.
-def types_of nodes id
-  [...nodes.filter(do |pair| (type(pair[1], compile.Type) && (pair[1].parent == id)))]
+def types_of nodes@Iterable[(compile.NodeId, compile.Node)] id@compile.NodeId -> Array[(compile.NodeId, compile.Type)]
+  [...nodes_of(nodes, compile.Type).filter(do |pair| pair[1].parent == id)]
 
 #[test]
 def type_only_declarations_are_exposed()
@@ -734,11 +751,11 @@ def type_only_declarations_are_exposed()
   assert $grows[0][1].is_pub
   let square = (named_node unit nodes compile.Class "Square")
   assert (!(square[1].type_only))
-  assert_eq (types_of(nodes, square[0])[0][1].expr.target) $shape[0]
+  assert_eq $name_target(types_of(nodes, square[0])[0][1].expr) $shape[0]
   let inits = nodes_of(nodes, compile.SpecialMethod)
   assert_eq [...inits.map(do |pair| pair[1].type_only)] [true, false]
   # Type-only declarations have nothing to emit
-  unit.emit()
+  let _ = unit.emit()
 
 #[test]
 def types_describe_what_they_annotate()
@@ -771,21 +788,21 @@ def types_describe_what_they_annotate()
   # A return type describes its function
   let returns = (types_of nodes lookup[0])
   assert_eq $returns.len 1
-  let union = returns[0][1].expr
-  assert_type $compile.UnionType $union
+  let union = assert_cast $compile.UnionType $returns[0][1].expr
   assert_eq (span_text(unit, union.span)) "(T | nil)"
-  assert_eq $union.members[0].target $binder[0]
+  assert_eq $name_target(union.members[0]) $binder[0]
   assert_type $compile.ConstType $union.members[1]
 
   # A dotted name resolves its head
   let table = (named_node unit nodes compile.PositionalParam "table")
-  let app = (types_of(nodes, table[0])[0][1].expr)
-  assert_type $compile.AppType $app
-  assert_eq (span_text(unit, app.base.span)) "std.Dict"
-  assert_eq (span_text(unit, app.base.head)) "std"
+  let app = assert_cast $compile.AppType $types_of(nodes, table[0])[0][1].expr
+  let base = assert_cast $compile.NameType $app.base
+  assert_eq (span_text(unit, base.span)) "std.Dict"
+  assert_eq (span_text(unit, base.head)) "std"
   let std_module = nodes_of(nodes, compile.PreludeModule).find(do |pair| pair[1].name == "std")
-  assert_eq $app.base.target $std_module[0]
-  assert_eq $app.args[1].ty.target $binder[0]
+  assert_eq $base.target $std_module[0]
+  let value_item = assert_cast $compile.PosTypeItem $app.args[1]
+  assert_eq $name_target(value_item.ty) $binder[0]
 
   # Each field a declaration names is described by its annotation
   let box = (named_node unit nodes compile.Class "Box")
@@ -794,35 +811,38 @@ def types_describe_what_they_annotate()
     let field = (named_node unit nodes compile.Field name)
     let described = (types_of nodes field[0])
     assert_eq $described.len 1
-    assert_eq $described[0][1].expr.target $box_binder[0]
+    assert_eq $name_target(described[0][1].expr) $box_binder[0]
 
   # A type-only import is a target like any other
   let item = nodes.find(do |pair| type(pair[1], compile.ImportItem))
   let record = (named_node unit nodes compile.Bind "record")
-  assert_eq (types_of(nodes, record[0])[0][1].expr.target) $item[0]
+  assert_eq $name_target(types_of(nodes, record[0])[0][1].expr) $item[0]
 
   let consts = (named_node unit nodes compile.Bind "consts")
-  let members = (types_of(nodes, consts[0])[0][1].expr.members)
+  let consts_type = assert_cast $compile.UnionType $types_of(nodes, consts[0])[0][1].expr
+  let members = [...consts_type.members.map(do |m| assert_cast(compile.ConstType, m))]
   assert_eq [...members.map(do |m| m.value)] [:a:, "b", 1, true, nil]
 
   let schema = (named_node unit nodes compile.Bind "schema")
-  let schema_items = (types_of(nodes, schema[0])[0][1].expr.items)
+  let schema_type = assert_cast $compile.SchemaType $types_of(nodes, schema[0])[0][1].expr
+  let schema_items = schema_type.items
   assert_eq [...schema_items.map(do |p| type p)] $
     - $compile.KeyTypeItem
     - $compile.KeyTypeItem
     - $compile.PosTypeItem
   assert_eq [...schema_items.map(do |p| type(p, compile.TypeItem))] [true, true, true]
-  assert_eq [...schema_items.map(do |p| p.quant)] [nil, :OPT:, :STAR:]
-  assert_eq (span_text(unit, schema_items[0].key)) "name"
+  assert_eq [...schema_items.map(quant_of)] [nil, :OPT:, :STAR:]
+  let name_item = assert_cast $compile.KeyTypeItem $schema_items[0]
+  assert_eq (span_text(unit, name_item.key)) "name"
   assert_eq (span_text(unit, schema_items[1].span)) "?port: Int"
-  assert_type $compile.AppType $schema_items[2].ty
+  let rest_item = assert_cast $compile.PosTypeItem $schema_items[2]
+  assert_type $compile.AppType $rest_item.ty
 
   let func = (named_node unit nodes compile.Bind "func")
-  let func_type = (types_of(nodes, func[0])[0][1].expr)
-  assert_type $compile.FuncType $func_type
+  let func_type = assert_cast $compile.FuncType $types_of(nodes, func[0])[0][1].expr
   let items = func_type.items
   assert_eq [...items.map(do |a| type a)] [compile.PosTypeItem, compile.PosTypeItem]
-  assert_eq [...items.map(do |a| a.quant)] [nil, :OPT:]
+  assert_eq [...items.map(quant_of)] [nil, :OPT:]
   assert_type $compile.NameType $func_type.ret
 
 # A quantified function type's binders are its children, and the names in its
@@ -836,16 +856,16 @@ def quantified_types_own_their_binders()
   assert_no_errors $unit
   let nodes = [...unit.nodes()]
   let f = (named_node unit nodes compile.PositionalParam "f")
-  let quant = (types_of(nodes, f[0])[0][1].expr)
-  assert_type $compile.QuantType $quant
+  let quant = assert_cast $compile.QuantType $types_of(nodes, f[0])[0][1].expr
   assert_eq (span_text(unit, quant.span)) "(@[T @ Int] (T) -> T)"
   let binder = (named_node unit nodes compile.PosBinder "T")
   assert_eq [...quant.binders.map(do |b| b.parent)] [binder[1].parent]
   assert_type $compile.NameType $binder[1].bound
   let func = quant.func
   assert_type $compile.FuncType $func
-  assert_eq $func.items[0].ty.target $binder[0]
-  assert_eq $func.ret.target $binder[0]
+  let param = assert_cast $compile.PosTypeItem $func.items[0]
+  assert_eq $name_target(param.ty) $binder[0]
+  assert_eq $name_target(func.ret) $binder[0]
   # The function's binders are its own, not its quantified type's
   let apply = (named_node unit nodes compile.Function "apply")
   assert (!(nodes.any(do |pair| (type(pair[1], compile.Binder) && (pair[1].parent == apply[0])))))
@@ -875,27 +895,25 @@ def superclasses_are_types_of_their_class()
   let named_supers = (types_of nodes named[0])
   assert_eq $named_supers.len 1
   assert_eq (span_text(unit, named_supers[0][1].span)) "Pack"
-  assert_eq $named_supers[0][1].expr.target $record[0]
+  assert_eq $name_target(named_supers[0][1].expr) $record[0]
 
   # A dotted name resolves by its head
   let tagged = (named_node unit nodes compile.Class "Tagged")
   let tagged_supers = (types_of nodes tagged[0])
   assert_eq $tagged_supers.len 1
   assert_eq (span_text(unit, tagged_supers[0][1].span)) "std.Pack"
-  assert_eq $tagged_supers[0][1].expr.target $module[0]
+  assert_eq $name_target(tagged_supers[0][1].expr) $module[0]
 
   # Type arguments may name the class's binders
   let keyed = (named_node unit nodes compile.Class "Keyed")
   let binder = nodes.find(do |pair| (type(pair[1], compile.Binder) && (pair[1].parent == keyed[0])))
-  let app = (types_of(nodes, keyed[0])[0][1].expr)
-  assert_type $compile.AppType $app
+  let app = assert_cast $compile.AppType $types_of(nodes, keyed[0])[0][1].expr
   assert_eq (span_text(unit, app.span)) "Pack[*(K): Int]"
-  assert_eq $app.base.target $record[0]
-  let arg = app.args[0]
-  assert_type $compile.KeyTypeItem $arg
+  assert_eq $name_target(app.base) $record[0]
+  let arg = assert_cast $compile.KeyTypeItem $app.args[0]
   assert_eq (span_text(unit, arg.span)) "*(K): Int"
   assert_eq $arg.quant :STAR:
-  assert_eq $arg.key_ty.target $binder[0]
+  assert_eq $name_target(arg.key_ty) $binder[0]
 
   assert (!(record[1].type_only))
 
@@ -914,25 +932,29 @@ def type_followups_are_exposed()
   let alias = (named_node unit nodes compile.Alias "Entries")
   assert $alias[1].is_pub
   let binder = nodes_of(nodes, compile.Binder).find(do |pair| pair[1].parent == alias[0])
-  assert_eq (span_text(unit, binder[1].bound.span)) "Str"
-  assert_eq (span_text(unit, binder[1].default.span)) "Sym"
-  let schema = (types_of(nodes, alias[0])[0][1].expr.args[0].ty)
-  assert_type $compile.SchemaType $schema
+  let compile.NameType(bound) = binder[1].bound
+  let compile.NameType(default) = binder[1].default
+  assert_eq (span_text(unit, bound.span)) "Str"
+  assert_eq (span_text(unit, default.span)) "Sym"
+  let entries = assert_cast $compile.AppType $types_of(nodes, alias[0])[0][1].expr
+  let compile.PosTypeItem(entries_arg) = entries.args[0]
+  let schema = assert_cast $compile.SchemaType $entries_arg.ty
   assert_eq [...schema.items.map(do |param| type param)] $
     - $compile.OpenTypeItem
     - $compile.KeyTypeItem
     - $compile.KeyTypeItem
     - $compile.KeyTypeItem
     - $compile.KeyTypeItem
-  assert_eq [...[1, 2, 3, 4].map(do |i| schema.items[i].quant)] [:STAR:, :STAR:, nil, nil]
+  let keys = [for i = (1..5) => assert_cast(compile.KeyTypeItem, schema.items[i])]
+  assert_eq [...keys.map(do |key| key.quant)] [:STAR:, :STAR:, nil, nil]
   assert_eq (span_text(unit, schema.items[0].span)) "..."
-  assert_eq (span_text(unit, schema.items[1].key_ty.span)) "(K)"
-  assert_eq (span_text(unit, schema.items[2].key_ty.span)) "(Tuple[Int, Int])"
+  assert_eq (span_text(unit, assert_some(keys[0].key_ty).span)) "(K)"
+  assert_eq (span_text(unit, assert_some(keys[1].key_ty).span)) "(Tuple[Int, Int])"
   # A key other than a bareword is a type, and a name in it resolves
-  assert_eq (span_text(unit, schema.items[3].key)) "(K)"
-  assert_eq $schema.items[3].key_ty.target $binder[0]
-  assert_type $compile.ConstType $schema.items[4].key_ty
-  assert_eq $schema.items[4].key_ty.value "k"
+  assert_eq (span_text(unit, keys[2].key)) "(K)"
+  assert_eq $name_target(keys[2].key_ty) $binder[0]
+  let key_const = assert_cast $compile.ConstType $keys[3].key_ty
+  assert_eq $key_const.value "k"
   # A binder's bound may name a later binder
   let later = (named_node unit nodes compile.Alias "Later")
   let later_binders = [...nodes_of(nodes, compile.Binder).filter(do |pair| pair[1].parent == later[0])]
@@ -941,16 +963,14 @@ def type_followups_are_exposed()
   let compile.NameType(later_arg) = later_item.ty
   assert_eq $later_arg.target $later_binders[1][0]
   # Names in a binder's bound and default, and in the aliased type, resolve
-  let prelude_item = do |item|
+  let prelude_item = do |item@Str|
     nodes_of(nodes, compile.PreludeItem).find(do |pair| pair[1].item == item)[0]
-  let compile.NameType(bound) = binder[1].bound
-  let compile.NameType(default) = binder[1].default
   assert_eq $bound.target (prelude_item "Str")
   assert_eq $default.target (prelude_item "Sym")
-  assert_eq (types_of(nodes, alias[0])[0][1].expr.base.target) (prelude_item "Dict")
-  assert_eq $schema.items[1].key_ty.target $binder[0]
+  assert_eq $name_target(entries.base) (prelude_item "Dict")
+  assert_eq $name_target(keys[0].key_ty) $binder[0]
   # Type-only declarations have no runtime imports or bindings to emit.
-  unit.emit()
+  let _ = unit.emit()
 
 #[test]
 def parenthesized_types_are_exposed()
@@ -960,8 +980,8 @@ def parenthesized_types_are_exposed()
   let unit = compile.compile "parens.dol" $source document: true
   assert_no_errors $unit
   let nodes = [...unit.nodes()]
-  let pair = (types_of(nodes, (named_node unit nodes compile.Alias "Pair")[0])[0][1].expr)
-  assert_type $compile.ParensType $pair
+  let pair_alias = (named_node unit nodes compile.Alias "Pair")
+  let pair = assert_cast $compile.ParensType $types_of(nodes, pair_alias[0])[0][1].expr
   assert_eq (span_text(unit, pair.span)) "(Int, name: Str)"
   assert_eq [...pair.items.map(do |param| type param)] $
     - $compile.PosTypeItem
@@ -992,8 +1012,8 @@ def sibling_module_type_imports_resolve_separately()
     assert $pair[1].type_only
   let first = (named_node unit nodes compile.Alias "First")
   let second = (named_node unit nodes compile.Alias "Second")
-  assert_eq (types_of(nodes, first[0])[0][1].expr.target) $imports[0][0]
-  assert_eq (types_of(nodes, second[0])[0][1].expr.target) $imports[1][0]
+  assert_eq $name_target(types_of(nodes, first[0])[0][1].expr) $imports[0][0]
+  assert_eq $name_target(types_of(nodes, second[0])[0][1].expr) $imports[1][0]
 
 #[test]
 def unused_module_type_import_names_its_whole_path()
@@ -1030,7 +1050,8 @@ def rest_annotation_expansion_is_indexed()
   assert_no_errors $unit
   let rest = nodes_of(unit.nodes(), compile.RestParam)[0][1]
   assert_eq (span_text unit rest.type_ellipsis) "..."
-  assert_eq $rest.type_ellipsis.start.column 23
+  let ellipsis = assert_some $rest.type_ellipsis
+  assert_eq $ellipsis.start.column 23
   bind fields(rest)
     :type_ellipsis
     ...
@@ -1043,16 +1064,19 @@ def type_arguments_are_schema_items()
   assert_no_errors $unit
   let nodes = [...unit.nodes()]
   let bind_node = (named_node unit nodes compile.Bind "r")
-  let args = (types_of(nodes, bind_node[0])[0][1].expr.args)
+  let pack = assert_cast $compile.AppType $types_of(nodes, bind_node[0])[0][1].expr
+  let args = pack.args
   let kinds = [compile.PosTypeItem, compile.KeyTypeItem, compile.PosTypeItem, compile.PosTypeItem]
   assert_eq [...args.map(do |a| type a)] $kinds
   assert $args.all(do |a| type(a, compile.TypeItem))
-  assert_eq [...args.map(do |a| a.quant)] [nil, nil, :STAR:, :INCLUDE:]
-  assert_eq (span_text(unit, args[1].key)) "name"
+  assert_eq [...args.map(quant_of)] [nil, nil, :STAR:, :INCLUDE:]
+  let name_arg = assert_cast $compile.KeyTypeItem $args[1]
+  assert_eq (span_text(unit, name_arg.key)) "name"
   assert_eq (span_text(unit, args[1].span)) "name: Str"
   assert_eq (span_text(unit, args[2].span)) "*Bool"
   assert_eq (span_text(unit, args[3].span)) "...{?Int}"
-  assert_type $compile.SchemaType $args[3].ty
+  let included = assert_cast $compile.PosTypeItem $args[3]
+  assert_type $compile.SchemaType $included.ty
 
 #[test]
 def shorthand_type_argument_is_keyword()
@@ -1061,8 +1085,8 @@ def shorthand_type_argument_is_keyword()
   assert_no_errors $unit
   let nodes = [...unit.nodes()]
   let bind_node = (named_node unit nodes compile.Bind "r")
-  let arg = (types_of(nodes, bind_node[0])[0][1].expr.args[1])
-  assert_type $compile.KeyTypeItem $arg
+  let pack = assert_cast $compile.AppType $types_of(nodes, bind_node[0])[0][1].expr
+  let arg = assert_cast $compile.KeyTypeItem $pack.args[1]
   assert_eq $arg.quant nil
   assert_eq (span_text(unit, arg.key)) "Str"
   assert_eq (span_text(unit, arg.span)) ":Str"
@@ -1113,11 +1137,11 @@ def statement_type_imports_keep_document_targets()
         assert $item.is_pub
   for i name = ["First", "Second", "Third", "Fourth", "Fifth"].enumerate()
     let alias = (named_node unit nodes compile.Alias name)
-    assert_eq (types_of(nodes, alias[0])[0][1].expr.target) $imports[i][0]
+    assert_eq $name_target(types_of(nodes, alias[0])[0][1].expr) $imports[i][0]
   let compile.ImportModule(first_import) = imports[0][1]
-  assert_eq (span_text unit first_import.module) "missing.module"
-  assert_eq (span_text unit first_import.name) "renamed"
-  unit.emit()
+  assert_eq (span_text unit assert_cast(compile.Span, first_import.module)) "missing.module"
+  assert_eq (span_text unit assert_cast(compile.Span, first_import.name)) "renamed"
+  let _ = unit.emit()
 
 #[test]
 def rest_kinds_are_exposed()
@@ -1132,7 +1156,7 @@ def rest_kinds_are_exposed()
   let nodes = [...unit.nodes()]
 
   # A rest binder's type says which items it takes
-  let kinds = do |name|
+  let kinds = do |name@Str|
     let func = (named_node unit nodes compile.Function name)
     let binders = nodes.filter(do |pair| (type(pair[1], compile.RestBinder) && (pair[1].parent == func[0])))
     [...binders.map(do |pair| type pair[1])]
@@ -1140,7 +1164,7 @@ def rest_kinds_are_exposed()
   assert_eq (kinds "mixed") [compile.MixedRestBinder]
 
   # So does a rest parameter's
-  let params = do |name|
+  let params = do |name@Str|
     let func = (named_node unit nodes compile.Function name)
     let rests = nodes.filter(do |pair| (type(pair[1], compile.RestParam) && (pair[1].parent == func[0])))
     [...rests.map(do |pair| type pair[1])]
@@ -1149,17 +1173,19 @@ def rest_kinds_are_exposed()
 
   # And a rest item's
   let schema = (named_node unit nodes compile.Bind "schema")
-  let schema_items = (types_of(nodes, schema[0])[0][1].expr.items)
+  let schema_type = assert_cast $compile.SchemaType $types_of(nodes, schema[0])[0][1].expr
+  let schema_items = schema_type.items
   assert_eq [...schema_items.map(do |p| type p)] $
     - $compile.PosTypeItem
     - $compile.AnyKeyTypeItem
     - $compile.PosTypeItem
     - $compile.AnyPosTypeItem
-  assert_eq [schema_items[0].quant, schema_items[2].quant] [:STAR:, :INCLUDE:]
+  assert_eq [quant_of(schema_items[0]), quant_of(schema_items[2])] [:STAR:, :INCLUDE:]
   assert $schema_items.all(do |p| type(p, compile.TypeItem))
   assert_eq (span_text(unit, schema_items[1].span)) "**Str"
-  assert_eq (span_text(unit, schema_items[1].ty.span)) "Str"
-  unit.emit()
+  let any_key = assert_cast $compile.AnyKeyTypeItem $schema_items[1]
+  assert_eq (span_text(unit, assert_some(any_key.ty).span)) "Str"
+  let _ = unit.emit()
 
 #[test]
 def implicit_params_are_exposed()
@@ -1174,12 +1200,12 @@ def implicit_params_are_exposed()
   let nodes = [...unit.nodes()]
 
   # A declaration's implicits are parameter nodes that bind no name
-  let implicits = do |name|
+  let implicits = do |name@Str|
     let func = (named_node unit nodes compile.Function name)
     let found = nodes.filter(do |pair| (type(pair[1], compile.ImplicitParam) && (pair[1].parent == func[0])))
     [...found.map(do |pair| type pair[1])]
   assert_eq (implicits "reads") [compile.InputParam, compile.OutputParam]
-  assert_eq (implicits "plain") []
+  assert_eq (implicits "plain") ([] @ Array[Type[compile.Node]])
 
   let input = nodes_of(nodes, compile.InputParam)[0][1]
   assert $type(input, compile.Param)
@@ -1188,14 +1214,13 @@ def implicit_params_are_exposed()
 
   # A function type carries them beside its parameters
   let func = (named_node unit nodes compile.Bind "func")
-  let func_type = (types_of(nodes, func[0])[0][1].expr)
-  assert_type $compile.FuncType $func_type
+  let func_type = assert_cast $compile.FuncType $types_of(nodes, func[0])[0][1].expr
   assert_eq [...func_type.items.map(do |p| type p)] [compile.PosTypeItem]
-  assert_type $compile.AppType $func_type.input
+  let input_type = assert_cast $compile.AppType $func_type.input
   assert_type $compile.AppType $func_type.output
-  assert_eq (span_text unit func_type.input.span) "Iter[Int]"
+  assert_eq (span_text unit input_type.span) "Iter[Int]"
 
-  unit.emit()
+  let _ = unit.emit()
 
 #[test]
 def type_forms_are_nodes_of_what_refers_to_them()
@@ -1220,18 +1245,18 @@ def type_forms_are_nodes_of_what_refers_to_them()
   # their types are children of what lists them
   let value = (named_node unit nodes compile.PositionalParam "value")
   let ty = (types_of(nodes, value[0])[0][1])
-  let schema = ty.expr
+  let schema = assert_cast $compile.SchemaType $ty.expr
   assert_eq $schema.parent $ty.id
   assert_eq [...ty.children] [schema]
   for item = schema.items
-    assert_eq $item.parent $schema.id
-    assert_eq $item.ty.parent $item.id
+    let key = assert_cast $compile.KeyTypeItem $item
+    assert_eq $key.parent $schema.id
+    assert_eq $key.ty.parent $key.id
 
   # So are a function type's items, implicits, and return type
-  let func = (types_of(nodes, pick[0])[0][1].expr)
-  assert_type $compile.FuncType $func
+  let func = assert_cast $compile.FuncType $types_of(nodes, pick[0])[0][1].expr
   assert_eq $func.items.len 1
-  for part = [...func.items, func.input, func.ret]
+  for part = [...func.items, assert_some(func.input), func.ret]
     assert_eq $part.parent $func.id
   assert_type $compile.TypeItem $func.items[0]
 
@@ -1309,7 +1334,7 @@ def a_family_exposes_its_cases()
   assert_type $compile.PosBinder $children[0]
   let cases = [for child = children[1..] => if type(child, compile.Case) => child]
   assert_eq $cases.len 3
-  let alternatives = []
+  let alternatives @ Array[Array[compile.Alternative]] = []
   for case = cases
     assert_eq $case.parent $family[0]
     assert_eq $case.doc nil
@@ -1327,7 +1352,7 @@ def a_family_exposes_its_cases()
   assert_eq (span_text(unit, alternatives[0][0].doc)) "# A flag."
   let help = alternatives[0][0].body.items[1]
   assert_eq (span_text(unit, help.doc)) "# Shown in help."
-  assert_eq (span_text(unit, cases[0].result.span)) "Spec[Bool]"
+  assert_eq (span_text(unit, assert_some(cases[0].result).span)) "Spec[Bool]"
   let parsed = "| @[P]\n    parse: (Str -> P)\n  | @[P]\n    convert: (Str -> P)\n  => Spec[P]"
   assert_eq (span_text(unit, cases[1].span)) $parsed
   assert_eq (span_text(unit, alternatives[1][0].doc)) "# Parsed."
@@ -1337,12 +1362,12 @@ def a_family_exposes_its_cases()
   assert_eq (span_text(unit, alternatives[2][0].doc)) "# A name."
   assert_eq $cases[2].result nil
   # An alternative's binder is its child, and the result names the first's
-  let binders_of = do |alt| [for child = alt.children => if type(child, compile.Binder) => child]
+  let binders_of = do |alt@compile.Alternative| [for child = alt.children => if type(child, compile.Binder) => child]
   let first_binders = binders_of $alternatives[1][0]
   let second_binders = binders_of $alternatives[1][1]
   assert_eq $first_binders.len 1
   assert_eq $second_binders.len 1
-  assert_eq (span_text(unit, first_binders[0].name)) "P"
+  assert_eq (span_text(unit, assert_cast(compile.Span, first_binders[0].name))) "P"
   let compile.AppType(result) = cases[1].result
   let compile.PosTypeItem(result_item) = result.args[0]
   let compile.NameType(result_arg) = result_item.ty
@@ -1369,15 +1394,15 @@ def an_unreadable_type_leaves_no_nodes()
   let unit = compile.compile "unreadable.dol" $source document: true recover: true
   let nodes = [...unit.nodes()]
   let x = (named_node unit nodes compile.Bind "x")
-  assert_eq [...x[1].children] []
+  assert_eq [...x[1].children] ([] @ Array[compile.Node])
   let forms = nodes.filter(do |pair| (type(pair[1], compile.Type) || type(pair[1], compile.TypeExpr)))
   assert_eq ([...forms].len) 0
 
 # A module and a script importing it, prepared for checking.
-def checked_units main_source
+def checked_units main_source@Str -> Tuple[compile.Unit, compile.Unit]
   let lib = compile.compile "a.dol" "pub class Present\n" module: a typecheck: true
   let main = compile.compile "user.dol" $main_source typecheck: true
-  [lib, main]
+  (lib, main)
 
 #[test]
 def check_accepts_well_typed_units()
@@ -1446,7 +1471,7 @@ def canceled_check_returns_its_units()
   let lib main = checked_units $source
   let typelib = compile.Typelib $compile.check([lib, main], typelibs: true).typelib(lib)
   let started_send started = channel()
-  let checked_send checked = channel()
+  let checked_send checked = (channel() @ Tuple[strand.Sender[compile.Checked], strand.Receiver[compile.Checked]])
   let worker = spawn do
     started_send.put true
     checked_send.put $compile.check([typelib, main])
@@ -1544,7 +1569,7 @@ def units_list_their_imports()
       import i
       i.j
     let k @ T = (v + 1)
-  let prelude = {"unused": true, typed: {T: "T"}, valued: {v: "v"}}
+  let prelude @ compile.Prelude = {"unused": true, typed: {T: "T"}, valued: {v: "v"}}
   let unit = compile.compile "user.dol" $source :prelude typecheck: true
   assert_eq [...unit.imports] ["a.b", "c", "g", "i", "typed", "valued"]
   let documented = compile.compile "user.dol" $source :prelude document: true
@@ -1592,7 +1617,7 @@ def prelude_array_read_view()
     compile.compile "m.dol" "nil" prelude: ({std: ("Int",)} !@ std.Unknown)
 
 #[test]
-def prelude_unaliased_module_and_items()
+def prelude_unaliased_module_and_items <strand.ScriptInput >strand.ScriptOutput
   import load
   let unit = compile.compile "m.dol" "[std.Int, Integer]"
     prelude: {"std", std: {Int: "Integer"}}
@@ -1602,7 +1627,7 @@ def prelude_unaliased_module_and_items()
     compile.compile "m.dol" "nil" prelude: ({42} !@ std.Unknown)
 
 #[test]
-def prelude_dict_imports_module_as_is()
+def prelude_dict_imports_module_as_is <strand.ScriptInput >strand.ScriptOutput
   import load
   let unit = compile.compile "m.dol" "std.Int" prelude: {"std": true}
   assert_no_errors $unit
@@ -1612,7 +1637,7 @@ def prelude_dict_imports_module_as_is()
     compile.compile "m.dol" "nil" prelude: ({0: "std"} !@ std.Unknown)
 
 #[test]
-def type_only_prelude_configuration()
+def type_only_prelude_configuration <strand.ScriptInput >strand.ScriptOutput
   import load
   for binding = [["@Custom"], [sym("@Custom")], {"@Export": "Custom"}]
     let unit = compile.compile "m.dol" "let value @Custom = 1\nvalue\n"
@@ -1644,11 +1669,11 @@ class Collect: io.Io
   field chunks @ Array[Bin] = []
 
   #[getter]
-  pub def writable _self
+  pub def writable _self -> Bool
     true
 
-  pub def write_some self data
-    self.#chunks.push $data
+  pub def write_some self data@(Str | Bin) -> Int
+    self.#chunks.push $ Bin $data
     data.len
 
   #[getter]
@@ -1658,23 +1683,23 @@ class Collect: io.Io
 # A stream whose writes fail.
 class BrokenSink: io.Io
   #[getter]
-  pub def writable _self
+  pub def writable _self -> Bool
     true
 
-  pub def write_some _self _data
+  pub def write_some _self _data@(Str | Bin) -> Int
     throw std.ValueError "broken stream"
 
 # A stream that only reads.
 class Source: io.Io
   #[getter]
-  pub def readable _self
+  pub def readable _self -> Bool
     true
 
-  pub def read_some _self _size
+  pub def read_some _self _size@Int -> Bin
     b""
 
 #[test, vfs]
-def emit_to_file()
+def emit_to_file <strand.ScriptInput >strand.ScriptOutput
   let expected = sum_unit().emit()
   let unit = sum_unit()
   fs.open sum.dolc w do |file|
@@ -1685,11 +1710,11 @@ def emit_to_file()
   assert_eq $fs.Path("raw.dolc").read() $expected
   assert_eq 2 $ load.run $expected
 
-def emit_to_output unit@compile.Unit
+def emit_to_output unit@compile.Unit >proc.PipeSender[Bin | Str]
   strand.output().io do |sink| unit.emit $sink
 
 #[test]
-def emit_to_pipe()
+def emit_to_pipe <strand.ScriptInput >strand.ScriptOutput
   let unit = big_unit()
   let program = strand.pipeline
     do emit_to_output $unit
@@ -1697,7 +1722,7 @@ def emit_to_pipe()
   assert_eq $program.run() 2
 
 #[test]
-def emit_to_io_subclass()
+def emit_to_io_subclass <strand.ScriptInput >strand.ScriptOutput
   let expected = big_unit().emit()
   assert (expected.len > 16384)
   let sink = Collect()
@@ -1715,7 +1740,7 @@ def emit_raises_write_errors()
     assert_throws $std.ValueError str: "value error: broken stream" do unit.emit $BrokenSink()
 
 #[test]
-def emit_rejects_bad_output()
+def emit_rejects_bad_output <strand.ScriptInput >strand.ScriptOutput
   let unit = sum_unit()
   assert_throws $std.ValueError do unit.emit $Source()
   assert_throws $std.TypeError do unit.emit (42 !@ std.Unknown)
@@ -1737,17 +1762,17 @@ class Chunks: io.Io
     self.#data = data
 
   #[getter]
-  pub def readable _self
+  pub def readable _self -> Bool
     true
 
-  pub def read_some self size
+  pub def read_some self size@Int -> Bin
     let end = (self.#pos + size.min(7)).min(self.#data.len)
     let chunk = (self.#data[self.#pos..end])
     self.#pos = end
     chunk
 
 #[test, vfs]
-def compile_reads_source_from_io()
+def compile_reads_source_from_io <strand.ScriptInput >strand.ScriptOutput
   assert_eq 2 $ load.run $compile.compile("sum.dol", Chunks(b"(1 + 1)")).emit()
   # A stream is read from where it is
   fs.write sum.dol b"junk\n(1 + 1)"

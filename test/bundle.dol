@@ -1,4 +1,8 @@
+@check strict
+
 import _bundle fs io proc sys zip
+  fs:
+    - @Path
   _shell:
     - compile
   shell:
@@ -13,7 +17,7 @@ import _bundle fs io proc sys zip
 
 # Writes a bundle of `members`, a dict of member names to contents, after
 # `prefix`. Members named in `stored` are not compressed.
-def make_bundle path members :prefix = b"" :stored = []
+def make_bundle path@Path members@BaseDict[Str, Str | Bin] :prefix@Bin = b"" :stored@Array[Str] = []
   fs.open $path w+ do |file|
     file.write $prefix
     zip.open (io.Window(file, (prefix.len..))) w do |archive|
@@ -22,26 +26,26 @@ def make_bundle path members :prefix = b"" :stored = []
         archive.open $name :compression do |member| member.write $data
 
 # The standard output and standard error of a run.
-def capture program *args
+def capture program@(Str | Path) *args@(Str | Path) <strand.ScriptInput -> Tuple[Str, Str]
   let out = BinBuf()
   let err = BinBuf()
   run $program ...args stdout: $out stderr: $err mode: :CHUNK:
   (Str(out.freeze()), Str(err.freeze()))
 
 # The standard output of running the shell.
-def run_bundle *args
+def run_bundle *args@(Str | Path) <strand.ScriptInput -> Str
   let out _err = capture $exe ...args
   out
 
 # The combined output of a run expected to fail, and its exit code.
-def fail_bundle *args
+def fail_bundle *args@(Str | Path) <strand.ScriptInput -> Tuple[Str, Int | nil]
   let out = BinBuf()
   let error = assert_catch $proc.Error do
     run $exe ...args stdout: $out stderr: :STDOUT: mode: :CHUNK:
   (Str(out.freeze()), error.rc)
 
 #[test]
-def runs_main_with_or_without_a_shebang()
+def runs_main_with_or_without_a_shebang <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let members = {"main.dol": "put \"hello \$(shell.args[0])\\n\"\n"}
     let plain = (dir / "plain")
@@ -52,7 +56,7 @@ def runs_main_with_or_without_a_shebang()
     assert_eq (run_bundle(shebang, "world")) "hello world\n"
 
 #[test]
-def runs_directly_through_its_shebang()
+def runs_directly_through_its_shebang <strand.ScriptInput >strand.ScriptOutput
   if (sys.os_info().family != :UNIX:)
     ignore "requires shebang execution"
   fs.with_temp_dir do |dir|
@@ -63,7 +67,7 @@ def runs_directly_through_its_shebang()
     assert_eq $out "direct\n"
 
 #[test]
-def resolves_modules_inside_the_bundle_once()
+def resolves_modules_inside_the_bundle_once <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let app = (dir / "app")
     make_bundle $app $
@@ -76,7 +80,7 @@ def resolves_modules_inside_the_bundle_once()
     assert_eq $err "loading b\n"
 
 #[test]
-def underscore_names_no_bundled_module()
+def underscore_names_no_bundled_module <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let app = (dir / "app")
     make_bundle $app $
@@ -88,7 +92,7 @@ def underscore_names_no_bundled_module()
     assert $output.contains("b._") $output
 
 #[test]
-def bundled_modules_precede_global_ones()
+def bundled_modules_precede_global_ones <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let modules = (dir / "modules")
     modules.create_dir()
@@ -101,7 +105,7 @@ def bundled_modules_precede_global_ones()
     assert_eq (run_bundle("--module-path", str(modules), app)) "bundled other\n"
 
 #[test]
-def import_cycles_are_errors()
+def import_cycles_are_errors <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let app = (dir / "app")
     make_bundle $app $
@@ -112,7 +116,7 @@ def import_cycles_are_errors()
     assert $output.contains("cycle detected importing module: a")
 
 #[test]
-def bytecode_precedes_source()
+def bytecode_precedes_source <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let app = (dir / "app")
     make_bundle $app $
@@ -123,7 +127,7 @@ def bytecode_precedes_source()
     assert_eq (run_bundle app) "bytecode main bytecode\n"
 
 #[test]
-def invalid_bytecode_falls_back_to_source()
+def invalid_bytecode_falls_back_to_source <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let app = (dir / "app")
     make_bundle $app $
@@ -140,7 +144,7 @@ def invalid_bytecode_falls_back_to_source()
     assert $output.contains("invalid file header")
 
 #[test]
-def runtime_bytecode_errors_do_not_fall_back()
+def runtime_bytecode_errors_do_not_fall_back <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let app = (dir / "app")
     let main = r|
@@ -156,7 +160,7 @@ def runtime_bytecode_errors_do_not_fall_back()
     assert (!output.contains("from-source"))
 
 #[test]
-def missing_main_is_an_error()
+def missing_main_is_an_error <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let app = (dir / "app")
     make_bundle $app {"lib/a.dol": "pub let value = 1\n"}
@@ -164,7 +168,7 @@ def missing_main_is_an_error()
     assert $output.contains("main.dol")
 
 #[test]
-def manifests_are_checked()
+def manifests_are_checked <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let app = (dir / "app")
     let main = "put \"ran\\n\"\n"
@@ -184,7 +188,7 @@ def manifests_are_checked()
       assert (!output.contains("ran")) $output
 
 #[test]
-def manifests_place_the_entry_and_modules()
+def manifests_place_the_entry_and_modules <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let app = (dir / "app")
     let manifest = r#"{"format": 1, "main": "bin/start.dol", "module_path": ["mods", "more/lib"]}"#
@@ -227,7 +231,7 @@ def manifests_place_the_entry_and_modules()
       assert (!output.contains("ran")) $output
 
 #[test]
-def typelibs_are_beside_their_sources()
+def typelibs_are_beside_their_sources <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let app = (dir / "app")
     let main = (source: "put \"ran\\n\"\n", bytecode: compile("main.dol", "put \"ran\\n\"\n"))
@@ -242,7 +246,7 @@ def typelibs_are_beside_their_sources()
       _bundle.write $app $main $modules :stubs typelibs: {"c": b""}
 
 #[test]
-def unimported_members_are_never_read()
+def unimported_members_are_never_read <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let app = (dir / "app")
     let main = "if (shell.args.len > 0)\n  import unused\n  put \$unused.value\nput \"ran\\n\"\n"
@@ -257,12 +261,12 @@ def unimported_members_are_never_read()
     assert $output.contains("CRC32 checksum mismatch")
 
 #[test]
-def concurrent_imports_share_the_archive()
+def concurrent_imports_share_the_archive <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let app = (dir / "app")
     let padding = "# $("x".repeat(100))\n".repeat 2000
     let names = ["a", "b", "c", "d"]
-    let members = {}
+    let members @ Dict[Str, Str | Bin] = {}
     let main = BinBuf()
     for name = names
       members["lib/$name.dol"] = "$(padding)pub let value = \"$name\"\n"
@@ -275,7 +279,7 @@ def concurrent_imports_share_the_archive()
     assert_eq (run_bundle app) "a b c d\n"
 
 #[test]
-def late_imports_fail_after_main_returns()
+def late_imports_fail_after_main_returns <strand.ScriptInput >strand.ScriptOutput
   import exec
   fs.with_temp_dir do |dir|
     let app = (dir / "app")
@@ -289,7 +293,7 @@ def late_imports_fail_after_main_returns()
 
 # Builds a bundle with the `compile bundle` entrypoint, returning its output
 # and exit code.
-def build *args
+def build *args@(Str | Path) <strand.ScriptInput -> Tuple[Str, Int | nil]
   let out = BinBuf()
   let rc = try
     run $exe -m compile bundle ...args stdout: $out stderr: :STDOUT: mode: :CHUNK:
@@ -300,7 +304,7 @@ def build *args
 
 # Writes the sources of a program whose main module imports `c`, which
 # imports `a.b`, and returns the `--module` arguments naming the modules.
-def write_sources dir
+def write_sources dir@Path -> Array[Str]
   (dir / "src/a").create_dir all: true
   (dir / "src/main.dol").write "import c\nput \"\$(c.value) \$(shell.args[0])\\n\"\n"
   (dir / "src/a/b.dol").write "pub let value = 40\n"
@@ -308,7 +312,7 @@ def write_sources dir
   ["--module", "a.b=$(dir / "src/a/b.dol")", "--module", "c=$(dir / "src/c.dol")"]
 
 #[test]
-def builds_a_bundle_that_runs()
+def builds_a_bundle_that_runs <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let modules = write_sources $dir
     let plain = (dir / "plain")
@@ -328,7 +332,7 @@ def builds_a_bundle_that_runs()
       assert_eq $out "42 world\n"
 
 #[test]
-def compile_errors_fail_the_build()
+def compile_errors_fail_the_build <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let modules = write_sources $dir
     (dir / "src/c.dol").write "let = 1\n"
@@ -338,7 +342,7 @@ def compile_errors_fail_the_build()
     assert (!app.exists())
 
 #[test]
-def bad_module_mappings_fail_the_build()
+def bad_module_mappings_fail_the_build <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let main = (dir / "main.dol")
     main.write "nil\n"
@@ -357,7 +361,7 @@ def bad_module_mappings_fail_the_build()
     assert (!app.exists())
 
 #[test]
-def cli_options_do_not_affect_recompiled_bundles()
+def cli_options_do_not_affect_recompiled_bundles <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     # A source that runs only with the CLI prelude, and one with a warning.
     let prelude_source = "put \"\$(stringify(42))\\n\"\n"

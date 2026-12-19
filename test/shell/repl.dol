@@ -1,5 +1,8 @@
+@check strict
+
 import proc shell strand time
   fs:
+    - @Path
     - with_temp_dir
   test:
     - assert
@@ -7,7 +10,7 @@ import proc shell strand time
     - assert_eq
     - test
 
-def repl source *options
+def repl source@Str *options@(Str | Path) -> Str
   let out = BinBuf()
   run $shell.exe --no-history ...options
     stdin: [source]
@@ -127,7 +130,7 @@ def readline_allows_other_strands_to_progress()
     assert_eq (Str(out.freeze())) "hello\n"
 
 #[test]
-def editor_saves_history_explicitly()
+def editor_saves_history_explicitly <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let script = (dir / "history.dol")
     let history = (dir / "nested/history")

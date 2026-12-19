@@ -5,6 +5,8 @@
 # and runs it in-process. Collection walks the sources and reads them in a
 # strand pool while the suite loads.
 
+@check strict
+
 import compile load
   fs:
     - glob
@@ -39,7 +41,7 @@ class Fence: Struct[file: Str, line: Int, source: Str]
   # Blank lines pad the source so diagnostics give lines of the file. It runs
   # in a fresh directory, which is also its temporary directory, so files it
   # writes are removed with it.
-  pub def run self
+  pub def run self <strand.ScriptInput >strand.ScriptOutput
     let padded = "$("\n".repeat(self.line))$(self.source)"
     let unit = compile.compile $self.file $padded
     let error = false
@@ -50,7 +52,7 @@ class Fence: Struct[file: Str, line: Int, source: Str]
       throw CompileError "compile error in fence"
     with_temp_dir do |dir| cd $dir do
       env TMPDIR: $dir TMP: $dir TEMP: $dir do
-        load.run $unit.emit()
+        let _ = load.run $unit.emit()
 
 # Scans Markdown lines, enumerated from 0, for `playground` fences.
 #
@@ -118,7 +120,7 @@ def collect() -> Array[Fence]
   let paths = MARKDOWN.chain(DO_SOURCES).flat_map(glob)
   let batches @ Array[Array[Fence]] = []
   strand.map 8 $scan_file input: $paths output: $batches
-  let fences = [...batches.flat_map(do |batch| batch)]
+  let fences = [...batches.flatten()]
   fences.sort key: do |f| (f.file, f.line)
   fences
 

@@ -1,5 +1,8 @@
+@check strict
+
 import _vfs sys
   fs:
+    - @Path
     - with_temp_dir
   security.unix: unix
   shell:
@@ -15,7 +18,7 @@ if (sys.os_info().family == :WINDOWS:)
 # Writes `sudo` and `ssh` stand-ins into `dir`. `sudo` drops its options, notes
 # that it ran, and runs the rest unprivileged; `ssh` drops the SSH options and
 # runs the remote command locally.
-def write_shims dir
+def write_shims dir@Path
   let sudo = (dir / "sudo")
   sudo.write |
     #!/bin/sh
@@ -42,8 +45,8 @@ def write_shims dir
 
 # Writes a script recording its invocation into the marker file named by its
 # first argument.
-def write_script script
-  script.write r|
+def write_script script@Path
+  let _ = script.write r|
     import shell
       fs:
         - Path
@@ -58,7 +61,7 @@ def write_script script
     (Path "cwd-marker").write elevated
 
 #[test]
-def runs_script_elevated()
+def runs_script_elevated <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let script = (dir / "script.dol")
     let marker = (dir / "marker")
@@ -89,7 +92,7 @@ def runs_script_elevated()
     assert_eq $sudo_ran.exists() (unix.id().euid != 0)
 
 #[test]
-def chains_after_ssh()
+def chains_after_ssh <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let script = (dir / "script.dol")
     let marker = (dir / "marker")

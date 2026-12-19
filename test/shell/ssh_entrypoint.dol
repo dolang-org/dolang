@@ -1,5 +1,8 @@
+@check strict
+
 import _vfs proc sys
   fs:
+    - @Path
     - with_temp_dir
   shell:
     - exe
@@ -15,7 +18,7 @@ if (sys.os_info().family == :WINDOWS:)
 
 # Writes an `ssh` stand-in into `dir` that drops the SSH options and runs the
 # remote command locally, so the tests exercise the entrypoint without a server.
-def write_ssh_shim dir
+def write_ssh_shim dir@Path
   let ssh = (dir / "ssh")
   ssh.write r|
     #!/bin/sh
@@ -30,7 +33,7 @@ def write_ssh_shim dir
   ssh.update_metadata mode: 0o755
 
 #[test]
-def runs_script_in_remote_vfs()
+def runs_script_in_remote_vfs <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let script = (dir / "script.dol")
     let marker = (dir / "marker")
@@ -93,7 +96,7 @@ def runs_script_in_remote_vfs()
     assert_eq $(remote_dir / "cwd-marker").read_str() remote
 
 #[test]
-def runs_bundled_entrypoint_in_remote_vfs()
+def runs_bundled_entrypoint_in_remote_vfs <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let module = (dir / "check.dol")
     let marker = (dir / "marker")
@@ -127,7 +130,7 @@ def runs_bundled_entrypoint_in_remote_vfs()
     assert_eq $marker.read_str() ran
 
 #[test]
-def rejects_unknown_bundled_entrypoint()
+def rejects_unknown_bundled_entrypoint <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let err = (dir / "err.txt")
 
@@ -142,7 +145,7 @@ def rejects_unknown_bundled_entrypoint()
       assert (err.read_str().contains "unknown program: $name")
 
 #[test]
-def remote_scripts_keep_cli_prelude_and_precompiled_support()
+def remote_scripts_keep_cli_prelude_and_precompiled_support <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     write_ssh_shim $dir
     let script = (dir / "script.dol")
@@ -166,7 +169,7 @@ def remote_scripts_keep_cli_prelude_and_precompiled_support()
       assert_eq $marker.read_str() "42"
 
 #[test]
-def runs_bundle_in_remote_vfs()
+def runs_bundle_in_remote_vfs <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     write_ssh_shim $dir
     let main = (dir / "main.dol")

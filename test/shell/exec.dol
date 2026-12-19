@@ -1,18 +1,20 @@
+@check strict
+
 import _vfs
 import proc
 import time
 import vfs: {Vfs}
-import fs: {with_temp_dir}
+import fs: {@Path, with_temp_dir}
 import sys: {NotFoundError, UnsupportedError}
 import test: {assert_catch, assert_eq, assert_throws, test}
 
-def script dir name source
+def script dir@Path name@Str source@Str -> Path
   let path = (dir / name)
   path.write $source
   path
 
 #[test]
-def replaces_process_with_snapshotted_context()
+def replaces_process_with_snapshotted_context <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let child = script $dir child.dol r|
       import fs

@@ -1,3 +1,5 @@
+@check strict
+
 import
   fs:
     - with_temp_dir
@@ -5,10 +7,11 @@ import
     - exe
   test:
     - assert_eq
+    - assert_some
     - test
 
 #[test]
-def custom_prelude_imports_and_no_cache()
+def custom_prelude_imports_and_no_cache <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let script = (dir / "snippet.dol")
     let output = (dir / "output.txt")
@@ -26,7 +29,7 @@ def custom_prelude_imports_and_no_cache()
     assert_eq $output.read_str() "first second"
 
 # Capture each stream separately so shell usage errors and help stay distinct.
-def invoke arguments
+def invoke arguments@BaseArray[Str | Int] -> Tuple[Int | nil, Str, Str]
   import proc
   let out = BinBuf()
   let err = BinBuf(b"x")
@@ -166,7 +169,7 @@ def fs_metadata_entrypoint()
   with_temp_dir do |dir|
     let path = (dir / "metadata.txt")
     path.write "metadata regression"
-    for flags = [[], ["--all", "--bytes"], ["--resolve", "cross"], ["-L"]]
+    for flags = ([[], ["--all", "--bytes"], ["--resolve", "cross"], ["-L"]] @ Array[Array[Str]])
       let code out err = invoke ["-m", "fs", "metadata", ...flags, str(path)]
       assert_eq $code 0
       assert_eq $out ""
@@ -176,7 +179,7 @@ def fs_metadata_entrypoint()
       assert (err.contains "capacity:")
 
 # Runs `dolang -m fs` and checks its exit status and stdout.
-def fs_entrypoint :code = 0 :out = "" *arguments
+def fs_entrypoint :code@Int = 0 :out@Str = "" *arguments@Str
   let actual_code actual_out _err = invoke ["-m", "fs", ...arguments]
   assert_eq (actual_code, actual_out) (code, out)
 
@@ -187,8 +190,8 @@ def fs_change_entrypoint()
   import fs sys
   import test: {assert}
   with_temp_dir do |dir|
-    let at = do |name| str(dir / name)
-    let file_type = do |name| fs.metadata(at(name), resolve: :MOUNT:).type
+    let at = do |name @ Str| str(dir / name)
+    let file_type = do |name @ Str| fs.metadata(at(name), resolve: :MOUNT:).type
 
     fs_entrypoint create-dir -a $at("src/sub")
     fs.write $at("src/file") data
@@ -203,7 +206,7 @@ def fs_change_entrypoint()
     assert_eq $fs.read_str(at("hard")) data
     fs_entrypoint symlink $at("src/file") $at("link")
     assert_eq $file_type("link") :SYMLINK:
-    fs_entrypoint symlink --kind dir $at("src") $at("dir_link")
+    fs_entrypoint symlink --kind "dir" $at("src") $at("dir_link")
     assert_eq $file_type("dir_link") :SYMLINK:
     fs_entrypoint remove-dir $at("src/sub")
     assert $!fs.exists(at("src/sub"))
@@ -233,15 +236,15 @@ def fs_change_entrypoint()
 
     if (sys.os_info().family == :WINDOWS:)
       let junction = at "junction"
-      fs_entrypoint junction create $at("src") $junction
+      fs_entrypoint "junction" create $at("src") $junction
       assert_eq $file_type("junction") :JUNCTION:
-      fs_entrypoint junction remove $junction
+      fs_entrypoint "junction" remove $junction
       assert_eq $file_type("junction") :DIR:
-      fs_entrypoint junction set $junction $at("src")
+      fs_entrypoint "junction" set $junction $at("src")
       assert_eq $file_type("junction") :JUNCTION:
 
 # Runs `dolang -m transfer` and checks its exit status, answering its stdout.
-def transfer_entrypoint :code = 0 *arguments
+def transfer_entrypoint :code@Int = 0 *arguments@(Str | Int) -> Str
   let actual_code out _err = invoke ["-m", "transfer", ...arguments]
   assert_eq $actual_code $code
   if (code != 0)
@@ -255,7 +258,7 @@ def transfer_pack_unpack_entrypoint()
   import fs tar
   import test: {assert}
   with_temp_dir do |dir|
-    let at = do |name| str(dir / name)
+    let at = do |name @ Str| str(dir / name)
     fs.create_dir $at("src/sub") all: true
     fs.write $at("src/sub/file.txt") data
 
@@ -288,7 +291,7 @@ def transfer_get_put_entrypoint()
   import fs http.mock
   import fs: {Path}
   with_temp_dir do |dir|
-    let at = do |name| str(dir / name)
+    let at = do |name @ Str| str(dir / name)
     fs.write $at("local.txt") hello
     let good = "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
     let bad = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
@@ -331,11 +334,11 @@ def transfer_get_put_entrypoint()
               # Printed in the order given, whichever finishes first
               assert_eq [...cached.map(do |path| path.name)] ["file.bin", "other.bin"]
               assert_eq $cached[0].read_str() payload
-              assert_eq $cached[1].read_str() other
+              assert_eq $cached[1].read_str() "other"
               fs.create_dir $at("many")
               let many = transfer_entrypoint get $url $other -o $at("many")
               assert_eq $many "$(at("many/file.bin"))\n$(at("many/other.bin"))\n"
-              assert_eq $fs.read_str(at("many/other.bin")) other
+              assert_eq $fs.read_str(at("many/other.bin")) "other"
               # Several sources need a directory, and distinct names in it
               transfer_entrypoint get $url $other -o $at("one.bin") code: 1
               transfer_entrypoint get $url $url -o $at("many") code: 1
@@ -352,10 +355,11 @@ def transfer_get_put_entrypoint()
               assert_eq $fs.read_str(at("named.bin")) payload
             finally
               for path = cached
-                path.parent.remove all: true ignore: true
+                let parent = assert_some $path.parent
+                parent.remove all: true ignore: true
 
           transfer_entrypoint put -H "x-token: secret" $at("local.txt") $(str(server.url / "/upload"))
           let uploads = [...handle.received().filter(do |r| r.method == "PUT")]
           assert_eq $uploads.len 1
           assert_eq (str uploads[0].body) hello
-          transfer_entrypoint put $at("local.txt") $(str(server.url / "/fail")) code: 1
+          let _ = transfer_entrypoint put $at("local.txt") $(str(server.url / "/fail")) code: 1

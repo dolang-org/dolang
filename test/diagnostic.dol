@@ -1,3 +1,5 @@
+@check strict
+
 import
   fs
   shell
@@ -75,7 +77,7 @@ def error_bad_type()
   assert_eq (str type_err) "type error: expected inspect.Backtrace"
 
 #[test]
-def backtrace_source_is_relative_and_unique()
+def backtrace_source_is_relative_and_unique <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     # Match the physical cwd the child reports, including macOS temp aliases.
     let dir = dir.canonical()
@@ -91,7 +93,7 @@ def backtrace_source_is_relative_and_unique()
         fail 2
       catch err
         shell.stdout.write $(shell.render_error(err, backtrace: strand.error_backtrace()).encode())
-    let output = []
+    let output @ Array[Str] = []
     cd $dir do run $shell.exe --no-cache $path stdout: $output
     let encoded = "".join(output)
     let plain = str $term.preformat(encoded)
@@ -103,7 +105,7 @@ def backtrace_source_is_relative_and_unique()
     assert_eq (str(term.text(encoded))) $plain
 
 #[test]
-def backtrace_shows_whole_span()
+def backtrace_shows_whole_span <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let path = (dir / "multiline.dol")
     path.write r|
@@ -116,7 +118,7 @@ def backtrace_shows_whole_span()
           - second
       catch err
         shell.stdout.write $(shell.render_error(err).encode())
-    let output = []
+    let output @ Array[Str] = []
     run $shell.exe --no-cache $path stdout: $output
     let plain = str $term.preformat("".join(output))
     assert (plain.contains "- first")
@@ -148,7 +150,7 @@ def backtrace_bad_type()
   assert_eq (str type_err) "type error: expected inspect.Backtrace"
 
 #[test]
-def backtrace_code_is_unique()
+def backtrace_code_is_unique <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let path = (dir / "backtrace.dol")
     path.write r|
@@ -159,7 +161,7 @@ def backtrace_code_is_unique()
         else
           strand.backtrace()
       shell.stdout.write $(shell.render_backtrace(rec(2)).encode())
-    let output = []
+    let output @ Array[Str] = []
     run $shell.exe --no-cache $path stdout: $output
     let plain = str $term.preformat("".join(output))
     assert (plain.contains "backtrace.dol:4")
@@ -183,7 +185,7 @@ def frame()
 def frame_of_snapshot()
   let send recv = strand.channel()
   def waiter()
-    recv.next()
+    let _ = recv.next()
   let task = spawn do waiter()
   # Let the task start and block
   let kick = spawn do nil
