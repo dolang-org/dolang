@@ -150,6 +150,9 @@ struct Rule<'s, 'a, 'p> {
     /// The variables standing for the results of `do` blocks not yet known, by
     /// each block's result variable
     pending: Vec<(VarId, Term)>,
+    /// The variables standing for the results of `do` blocks, by each block's
+    /// result variable, whose upper bounds are what's expected of them
+    expecting: Vec<(VarId, Term)>,
     /// The arguments held back, to be released once what's made so far is
     /// solved (see [`Flow::release`])
     held: Vec<Held<'p>>,
@@ -248,6 +251,7 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
             gas,
             passed: Vec::new(),
             pending: Vec::new(),
+            expecting: Vec::new(),
             held: Vec::new(),
             calls: Vec::new(),
             logging: false,
@@ -292,6 +296,7 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
                 Hole::Result(var) => {
                     let term = self.solver.infer();
                     self.pending.push((*var, term));
+                    self.expecting.push((*var, term));
                     term
                 }
                 Hole::Written(template, written) => self.written(template, written),
@@ -647,6 +652,9 @@ struct Run<'g> {
     passed: Vec<(VarId, Term)>,
     /// The results not yet known that it waits on (see [`Flow::decide`])
     pending: Vec<(VarId, Term)>,
+    /// The results whose upper bounds it expects of them (see
+    /// [`expected_results`])
+    expecting: Vec<(VarId, Term)>,
     calls: Vec<(Term, Span, bool)>,
     logged: Vec<Pending>,
     outcomes: Vec<Outcome>,
@@ -1344,6 +1352,7 @@ impl<'a> Flow<'a, '_> {
             let Rule {
                 passed,
                 mut pending,
+                expecting,
                 calls,
                 logged,
                 isolated,
@@ -1478,6 +1487,7 @@ impl<'a> Flow<'a, '_> {
                 results,
                 passed,
                 pending,
+                expecting,
                 calls,
                 logged,
                 outcomes,
@@ -1615,6 +1625,7 @@ impl<'a> Flow<'a, '_> {
             results,
             passed,
             pending,
+            expecting,
             calls,
             logged,
             outcomes,
@@ -1674,6 +1685,9 @@ impl<'a> Flow<'a, '_> {
             let source = super::Source::Rule(at.block, at.ctx, span);
             for (var, ty) in given {
                 self.give(var, source, ty);
+            }
+            for (var, ty) in expected_results(&solver, &expecting) {
+                self.expect_result(var, source, ty);
             }
             for (var, template) in concluded.open {
                 if self.block_output(var) {
@@ -3241,6 +3255,7 @@ impl<'a> Flow<'a, '_> {
             let mut sub = Rule {
                 passed: std::mem::take(&mut rule.passed),
                 pending: std::mem::take(&mut rule.pending),
+                expecting: std::mem::take(&mut rule.expecting),
                 calls: std::mem::take(&mut rule.calls),
                 logging: rule.logging,
                 logged: std::mem::take(&mut rule.logged),
@@ -3306,6 +3321,7 @@ impl<'a> Flow<'a, '_> {
             let Rule {
                 passed,
                 pending,
+                expecting,
                 calls,
                 logged,
                 mut isolated,
@@ -3323,10 +3339,11 @@ impl<'a> Flow<'a, '_> {
             (
                 rule.passed,
                 rule.pending,
+                rule.expecting,
                 rule.calls,
                 rule.logged,
                 rule.isolated,
-            ) = (passed, pending, calls, logged, isolated);
+            ) = (passed, pending, expecting, calls, logged, isolated);
             fork.commit()
         };
         trace!(
@@ -5442,6 +5459,34 @@ struct Concluded {
     /// unresolved: it's undecided only for those results. Found only for a
     /// rule left undecided.
     complete: bool,
+}
+
+/// What a rule expects of the results of the `do` blocks it's given, by each
+/// block's result variable: the type its result's variable is bounded by above,
+/// if that's one closed type. A block passed twice in one rule is expected only
+/// what both expect alike.
+fn expected_results(
+    solver: &Solver<'_>,
+    expecting: &[(VarId, Term)],
+) -> Vec<(VarId, Option<TypeId>)> {
+    let mut expected: Vec<(VarId, Option<TypeId>)> = Vec::new();
+    for &(var, term) in expecting {
+        let ty = match term {
+            Term::Infer(id) => {
+                let bounds = solver.bounds(id);
+                let mut uppers = bounds.upper().map(|upper| solver.reify(upper).ok());
+                let first = uppers.next().flatten();
+                first.filter(|&first| uppers.all(|upper| upper == Some(first)))
+            }
+            _ => None,
+        };
+        match expected.iter_mut().find(|(other, _)| *other == var) {
+            Some((_, other)) if *other != ty => *other = None,
+            Some(_) => {}
+            None => expected.push((var, ty)),
+        }
+    }
+    expected
 }
 
 /// What a rule passes the `do` blocks it's given: each variable's solution, once
