@@ -755,7 +755,7 @@ pub @class Spread[S @ {...}]
 
 # An [`Unpack`](std.Unpack) whose rests destructure the same way, all the way
 # down. The default rest of an `Unpack`.
-pub @let UnpackRest[S @ {...}] = Unpack[S, Rest: UnpackRest[S], Pos: UnpackRest[S]]
+pub @let UnpackRest[S @ {...}] = Unpack[S, Rest: UnpackRest[S], Pos: UnpackRest[S], Key: UnpackRest[S]]
 
 
 # A value that implements the
@@ -764,15 +764,16 @@ pub @let UnpackRest[S @ {...}] = Unpack[S, Rest: UnpackRest[S], Pos: UnpackRest[
 #
 # A pattern's rest captures the remaining items as a `Rest`, with the schema of
 # those items in place of `S`. By default, the rest destructures like its
-# parent. A `*name` rest is a `Pos` instead, which defaults to `Rest`. Neither
-# the value nor its rests need spread.
-pub @class Unpack[S @ {...}, :Rest @ UnpackRest[S] = UnpackRest[S], :Pos @ UnpackRest[S] = Rest]
+# parent. A `*name` rest is a `Pos` instead, and a `**name` rest a `Key`, each
+# defaulting to `Rest`. Neither the value nor its rests need spread.
+pub @class Unpack[S @ {...}, :Rest @ UnpackRest[S] = UnpackRest[S], :Pos @ UnpackRest[S] = Rest, :Key @ UnpackRest[S] = Rest]
   field schema @Phantom[...S]
   field rest @Phantom[Rest]
   field pos @Phantom[Pos]
+  field key @Phantom[Key]
 
   # Returns a value to destructure in place of this one.
-  pub def (unpack) self -> Unpack[S, :Rest, :Pos]
+  pub def (unpack) self -> Unpack[S, :Rest, :Pos, :Key]
 
 
 # The rest of a pattern that iterates as values: what an array's rest, or a
@@ -4573,8 +4574,8 @@ pub @class UnpackIterable[T]: Iterable[T]
 
 # An iterator whose remaining elements can be unpacked without advancing it.
 # Spreading and `next` still consume it. Captured rests are separate iterators
-# over what is left.
-pub @class UnpackIter[T]: Iter[T] Unpack[T, Rest: UnpackIter[T]]
+# over what is left, except that a `**name` rest is empty.
+pub @class UnpackIter[T]: Iter[T] Unpack[T, Rest: UnpackIter[T], Key: SeqRest[T]]
   # Returns this iterator.
   pub def iter self -> UnpackIter[T]
 

@@ -5,8 +5,8 @@ use crate::{
 };
 
 /// A world with `Spread[S]`,
-/// `Unpack[S, :Rest @ Spread[S] = Spread[S], :Pos @ Spread[S] = Rest]`, and a few classes to
-/// put in schemas
+/// `Unpack[S, :Rest @ Spread[S] = Spread[S], :Pos @ Spread[S] = Rest,
+/// :Key @ Spread[S] = Rest]`, and a few classes to put in schemas
 struct World {
     db: Database,
     spread: TypeId,
@@ -46,7 +46,11 @@ impl World {
             default: Some(bound(&db, 1, Kind::Type)),
             ..rest.clone()
         };
-        let body = quantified(&db, vec![schema, rest, pos], unpack);
+        let key = Binder {
+            binding: Binding::Keyword(db.intern_symbol("Key")),
+            ..pos.clone()
+        };
+        let body = quantified(&db, vec![schema, rest, pos, key], unpack);
         let supertype = apply(&db, spread, &[s]);
         populate(&mut db, id, source, body, vec![supertype]);
         let int = int(&mut db);
@@ -91,7 +95,7 @@ impl World {
     }
 
     /// A class with `binders` whose only supertype is
-    /// `Unpack[{items}, Rest: rest, Pos: rest]`, where `rest` is given the class itself
+    /// `Unpack[{items}, Rest: rest, Pos: rest, Key: rest]`, where `rest` is given the class itself
     fn rest_class(
         &mut self,
         binders: Vec<Binder>,
@@ -101,7 +105,7 @@ impl World {
         let (id, class, source) = reserve(&mut self.db, DeclKind::Class, "R");
         let schema = self::items(&self.db, items);
         let rest = rest(&self.db, class);
-        let supertype = apply(&self.db, self.unpack, &[schema, rest, rest]);
+        let supertype = apply(&self.db, self.unpack, &[schema, rest, rest, rest]);
         let body = quantified(&self.db, binders, class);
         populate(&mut self.db, id, source, body, vec![supertype]);
         class
@@ -431,7 +435,7 @@ fn an_unpack_types_rest_must_fit_its_tail() {
     let ints = vec![positional(Multiplicity::Repeated, int)];
     let rest = w.class(ints.clone());
     let schema = items(&w.db, ints.clone());
-    let homogeneous = apply(&w.db, w.unpack, &[schema, rest, rest]);
+    let homogeneous = apply(&w.db, w.unpack, &[schema, rest, rest, rest]);
     let walked = w.walk(homogeneous, &pattern(&[false], &[], true)).unwrap();
     assert_eq!(walked.rests, vec![rest]);
     let pair = vec![
@@ -439,7 +443,7 @@ fn an_unpack_types_rest_must_fit_its_tail() {
         positional(Multiplicity::Required, str),
     ];
     let schema = items(&w.db, pair);
-    let fixed = apply(&w.db, w.unpack, &[schema, rest, rest]);
+    let fixed = apply(&w.db, w.unpack, &[schema, rest, rest, rest]);
     let walked = w.walk(fixed, &pattern(&[false], &[], true)).unwrap();
     let left = w.spread_of(vec![positional(Multiplicity::Required, str)]);
     assert_eq!(walked.rests, vec![left]);
@@ -457,7 +461,7 @@ fn an_unpack_types_rest_has_the_tail_in_place_of_its_schema() {
     // `Unpack[{Int, Str}, Rest: Unpack[{Int, Str}]]`
     let schema = items(&w.db, pair.clone());
     let rest = w.unpack_of(pair);
-    let applied = apply(&w.db, w.unpack, &[schema, rest, rest]);
+    let applied = apply(&w.db, w.unpack, &[schema, rest, rest, rest]);
     let walked = w.walk(applied, &pattern(&[false], &[], true)).unwrap();
     let left = w.unpack_of(vec![positional(Multiplicity::Required, str)]);
     assert_eq!(walked.rests, vec![left]);
@@ -472,7 +476,7 @@ fn a_positional_rest_takes_pos() {
     let rest = w.class(ints.clone());
     let pos = w.class(ints.clone());
     let schema = items(&w.db, ints.clone());
-    let applied = apply(&w.db, w.unpack, &[schema, rest, pos]);
+    let applied = apply(&w.db, w.unpack, &[schema, rest, pos, rest]);
     let declared = nominal(&mut w.db, "P", vec![], vec![applied]);
     let star = PatternShape {
         positional: vec![],
@@ -489,6 +493,63 @@ fn a_positional_rest_takes_pos() {
         w.db.apply_defaults(w.unpack_decl(), &[schema, rest])
             .unwrap();
     assert_eq!(w.walk(defaulted, &star).unwrap().rests, vec![rest]);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_keyed_rest_takes_key() {
+    let mut w = World::new();
+    let (int, str) = (w.int, w.str);
+    let a = w.key("a");
+    let mixed = vec![
+        positional(Multiplicity::Repeated, int),
+        keyed(Multiplicity::Repeated, a, str),
+    ];
+    let rest = w.class(mixed.clone());
+    // Within `Key`'s bound for the keyed tail
+    let key = w.class(vec![keyed(Multiplicity::Repeated, a, str)]);
+    let schema = items(&w.db, mixed);
+    let applied = apply(&w.db, w.unpack, &[schema, rest, rest, key]);
+    let declared = nominal(&mut w.db, "K", vec![], vec![applied]);
+    let star_star = PatternShape {
+        positional: vec![],
+        keyed: vec![],
+        rests: vec![RestKind::Key],
+    };
+    for ty in [applied, declared] {
+        assert_eq!(w.walk(ty, &star_star).unwrap().rests, vec![key]);
+        let walked = w.walk(ty, &pattern(&[], &[], true)).unwrap();
+        assert_eq!(walked.rests, vec![rest]);
+    }
+    // `Key` defaults to `Rest`
+    let keyed = items(&w.db, vec![keyed(Multiplicity::Repeated, a, str)]);
+    let defaulted = w.db.apply_defaults(w.unpack_decl(), &[keyed, key]).unwrap();
+    assert_eq!(w.walk(defaulted, &star_star).unwrap().rests, vec![key]);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_keyed_rest_reinstantiates_key_with_its_tail() {
+    let mut w = World::new();
+    let (int, str) = (w.int, w.str);
+    let (a, b) = (w.key("a"), w.key("b"));
+    let schema = items(
+        &w.db,
+        vec![
+            keyed(Multiplicity::Required, a, str),
+            keyed(Multiplicity::Required, b, int),
+        ],
+    );
+    let key = apply(&w.db, w.spread, &[schema]);
+    let applied = apply(&w.db, w.unpack, &[schema, key, key, key]);
+    let pattern = PatternShape {
+        positional: vec![],
+        keyed: vec![(a, false)],
+        rests: vec![RestKind::Key],
+    };
+    let walked = w.walk(applied, &pattern).unwrap();
+    let left = w.spread_of(vec![keyed(Multiplicity::Required, b, int)]);
+    assert_eq!(walked.rests, vec![left]);
 }
 
 #[test]

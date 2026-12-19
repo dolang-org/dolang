@@ -161,6 +161,18 @@ pub def cols c @ Cols[Int]
   let _ = r
   #       ^: flow m.Cols[std.Int]
 
+# A `**name` rest is the edge's `Key`, solved again from the keyed tail
+pub @class Lines[T]: Unpack[T, Rest: Lines[T], Key: SeqRest[T]]
+  pub def first self -> T
+
+pub def lines l @ Lines[Int]
+  let _ **k = l
+  let _ = k
+  #       ^: flow std.SeqRest[{}]
+  let _ ...r = l
+  let _ = r
+  #       ^: flow m.Lines[std.Int]
+
 # A `Rest` the tail can't solve again falls back to the default
 pub @class Pairs[A, B]: Unpack[{A, B}, Rest: Pairs[A, B]]
   pub def first self -> A

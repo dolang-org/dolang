@@ -4861,7 +4861,7 @@ impl<'a> Flow<'a, '_> {
                             },
                         ),
                     ]);
-                    holes.apply(unpack, vec![schema, unknown, unknown])
+                    holes.apply(unpack, vec![schema, unknown, unknown, unknown])
                 });
                 rule.constrain(rule.closed(value), target, check.clone());
                 Vec::new()
@@ -4952,7 +4952,7 @@ impl<'a> Flow<'a, '_> {
                     },
                 ));
                 let schema = holes.schema(schema);
-                holes.apply(unpack, vec![schema, unknown, unknown])
+                holes.apply(unpack, vec![schema, unknown, unknown, unknown])
             });
             rule.constrain(rule.closed(value), target, check.clone());
             vars.into_iter()
