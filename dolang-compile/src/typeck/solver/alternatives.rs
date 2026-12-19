@@ -430,8 +430,12 @@ impl<'db> Solver<'db> {
     }
 
     /// Judge the alternatives of each judgment whose trials haven't seen the
-    /// current generation, in creation order, stopping at the first choice. Each
-    /// judgment whose verdict changes is reduced again. Whether any did.
+    /// current generation, in creation order. Each judgment whose verdict
+    /// changes is reduced again, once all are judged: every trial then starts
+    /// from the same bounds, so judging many judgments that bound one variable
+    /// doesn't relate what each adds to what those before it did. A rejection
+    /// is final, since bounds only grow, so a choice made without the others'
+    /// bounds is the one made with them, if one is. Whether any verdict changed.
     pub(super) fn try_alternatives(&self) -> bool {
         if self.trial_depth() >= TRIAL_DEPTH {
             return false;
@@ -449,10 +453,12 @@ impl<'db> Solver<'db> {
             .collect();
         pending.sort_by_key_dyn(&mut |id| id.0);
         let mut changed = false;
+        // A trial processes what's queued, so nothing is until every one is made
+        let mut judged = Vec::new();
         for id in pending {
             let (verdict, possible, rejections) = match self.judge(id) {
                 Ok(judged) => judged,
-                Err(_) if self.gas.is_exhausted() => return changed,
+                Err(_) if self.gas.is_exhausted() => break,
                 Err(residual) => (Verdict::Failed(residual.into()), Vec::new(), Vec::new()),
             };
             let mut record = self.alternative_record_mut(id);
@@ -462,11 +468,11 @@ impl<'db> Solver<'db> {
             if record.verdict != verdict {
                 record.verdict = verdict;
                 changed = true;
-                self.schedule(id);
+                judged.push(id);
             }
-            if matches!(verdict, Verdict::Chosen(_)) {
-                return true;
-            }
+        }
+        for id in judged {
+            self.schedule(id);
         }
         changed
     }

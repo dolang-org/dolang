@@ -350,3 +350,35 @@ fn an_invariant_position_in_a_possible_member_locks_its_variable() {
             .all(|outcome| outcome.status == Status::Proven)
     );
 }
+
+/// Each member of a union that's below a union with a member to infer through
+/// chooses its own, and every choice bounds the same variable. Choosing among
+/// them takes work in proportion to their number.
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn choices_that_bound_one_variable_take_linear_work() {
+    let mut db = Database::new();
+    int(&mut db);
+    let boxed = nominal(&mut db, "Box", vec![binder(Variance::Covariant)], vec![]);
+    let expected = union(&db, &[var(&db), apply(&db, boxed, &[var(&db)])]);
+    let wide = |db: &Database, members: i128| {
+        let literals: Vec<TypeId> = (0..members).map(|n| literal(db, n)).collect();
+        union(db, &literals)
+    };
+    let (narrow, wide) = (wide(&db, 32), wide(&db, 64));
+    db.seal();
+    let work = |actual: TypeId| {
+        let gas = Gas::default();
+        let mut s = Solver::new(&db, &gas);
+        let t = s.infer();
+        let e = s.environment(s.empty_environment(), vec![t]);
+        s.constrain(s.closed(actual), s.view(expected, e), Provenance::default());
+        // Trials choose before a default can be found
+        s.solve();
+        let outcome = default_all(&mut s).remove(0);
+        assert_eq!(outcome.status, Status::Proven);
+        gas.used()
+    };
+    let (narrow, wide) = (work(narrow), work(wide));
+    assert!(wide < narrow * 5 / 2, "{narrow} for 32, {wide} for 64");
+}
