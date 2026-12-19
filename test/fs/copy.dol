@@ -2,6 +2,7 @@ import sys
   testlib.vfs:
     - vfs
   test:
+    - assert_catch
     - assert_eq
     - assert_throws
     - test
@@ -207,7 +208,7 @@ def copy_merge_kind_mismatch_raises()
   create_dir (Path "src" / "sub") all: true
   create_dir dst
   (Path "dst" / "sub").write "file"
-  let err = assert_throws $sys.NotADirectoryError do
+  let err = assert_catch $sys.NotADirectoryError do
     copy src dst all: true merge: true
   assert_eq ((Path "dst" / "sub").read_str()) "file"
   # The error names the entries, not the arguments

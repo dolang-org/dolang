@@ -146,7 +146,7 @@ def block_exit_unlinks_socket()
 def launcher_exit_without_connecting_cancels_accept()
   require_unix()
   with_socket do |socket|
-    let err = assert_throws $RuntimeError do
+    assert_throws $RuntimeError str: "agent exited without connecting" do
       listen_unix $socket :key do |listener|
         let connected = false
         fork
@@ -155,7 +155,6 @@ def launcher_exit_without_connecting_cancels_accept()
           do
             listener.accept()
             connected = true
-    assert_eq $str(err) "agent exited without connecting"
 
 #[test]
 def close_unlinks_and_ends_accepting()

@@ -1712,8 +1712,7 @@ def emit_to_io_subclass()
 #[test]
 def emit_raises_write_errors()
   for unit = [sum_unit(), big_unit()]
-    let err = assert_throws $std.ValueError do unit.emit $BrokenSink()
-    assert_eq $str(err) "value error: broken stream"
+    assert_throws $std.ValueError str: "value error: broken stream" do unit.emit $BrokenSink()
 
 #[test]
 def emit_rejects_bad_output()
@@ -1806,7 +1805,6 @@ def checked_typelib_writes_to_output()
   let empty = Collect()
   assert_throws $std.CompileError do result.typelib $main $empty
   assert_eq $empty.data b""
-  let err = assert_throws $std.ValueError do result.typelib $lib $BrokenSink()
-  assert_eq $str(err) "value error: broken stream"
+  assert_throws $std.ValueError str: "value error: broken stream" do result.typelib $lib $BrokenSink()
   assert_throws $std.ValueError do result.typelib $lib $Source()
   assert_throws $std.TypeError do result.typelib $lib (42 !@ std.Unknown)

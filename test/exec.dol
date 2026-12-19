@@ -4,6 +4,7 @@ import _vfs compile exec fs load shell strand std time vfs zip
     - CompileError
   test:
     - assert
+    - assert_catch
     - assert_eq
     - assert_throws
     - assert_type
@@ -78,7 +79,7 @@ def run_fails_at_its_fail_level()
 
 # The message of the error that `block` raises.
 def type_error block
-  let err = assert_throws $TypeError $block
+  let err = assert_catch $TypeError $block
   str $err
 
 #[test]
@@ -131,8 +132,7 @@ def module_sees_caller_invocation()
     assert_eq $m.args ["a"]
     assert_eq $m.program demo
     let run = (exec.run !@ std.Unknown)
-    let err = assert_throws $TypeError do run $mod_path module: true a
-    assert_eq (str err) "type error: run: a module takes no arguments or `program:`"
+    assert_throws $TypeError str: "type error: run: a module takes no arguments or `program:`" do run $mod_path module: true a
     assert_throws $TypeError do run $mod_path module: true program: demo
 
 #[test]
@@ -157,7 +157,7 @@ def bytecode_runs_with_supplied_imports()
     let unit = compile.compile tool.dol "import config\nconfig.answer\n"
     path.write $unit.emit()
     assert_eq (exec.run path import: {config: {answer: 7}}) 7
-    let err = assert_throws $std.ValueError do
+    let err = assert_catch $std.ValueError do
       exec.run $path inject: {answer: 1}
     assert $str(err).contains("inject")
 
@@ -363,9 +363,8 @@ def module_checks_its_result()
       do
         let input = strand.input()
         let sink = strand.output()
-        let err = assert_throws $TypeError do
+        assert_throws $TypeError str: "type error: module result: expected `Module`" do
           exec.run $path module: true
-        assert_eq (str err) "type error: module result: expected `Module`"
         assert_eq (strand.input()) $input
         assert_eq (strand.output()) $sink
         strand.put $input.next()

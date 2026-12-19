@@ -2,6 +2,7 @@ import shell sys
   fs:
     - with_temp_dir
   test:
+    - assert_catch
     - assert_eq
     - assert_throws
     - ignore
@@ -96,7 +97,7 @@ def diagnostic_levels_and_compilation_mode_have_separate_cache_entries()
     warnings.write "return nil\necho unreachable\n"
     let _ = run_script $warnings
     import proc
-    let error = assert_throws $proc.Error do
+    let error = assert_catch $proc.Error do
       run_script $warnings --fail warning
     assert_eq $error.rc 1
     assert_eq $(entries dir).len 5

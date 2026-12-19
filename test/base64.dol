@@ -5,6 +5,7 @@ import
     - DecodeError
   test:
     - assert
+    - assert_catch
     - assert_eq
     - assert_throws
     - test
@@ -28,22 +29,20 @@ def round_trip()
 
 #[test]
 def encode_type_error()
-  let err = assert_throws $TypeError do
+  assert_throws $TypeError str: "type error: expected Str or Bin" do
     encode (123 !@ std.Unknown)
-  assert_eq (str err) "type error: expected Str or Bin"
 
 #[test]
 def decode_type_error()
-  let err = assert_throws $TypeError do
+  assert_throws $TypeError str: "type error: expected Str or Bin" do
     decode (123 !@ std.Unknown)
-  assert_eq (str err) "type error: expected Str or Bin"
 
 def assert_decode_error err kind offset
   assert_eq (err.kind, err.offset) (kind, offset)
 
 #[test]
 def decode_invalid()
-  let err = assert_throws $DataError do
+  let err = assert_catch $DataError do
     decode "%%%not base64%%%"
   assert ((type err) == DecodeError)
   assert_decode_error $err :BYTE: 0
@@ -76,20 +75,20 @@ def decode_auto_alphabet()
 def decode_strict_alphabet()
   assert_eq (decode "-_8" alphabet: :URL:) b"\xfb\xff"
   assert_eq (decode "+/8" alphabet: :STANDARD:) b"\xfb\xff"
-  let err = assert_throws $DecodeError do
+  let err = assert_catch $DecodeError do
     decode "-_8" alphabet: :STANDARD:
   assert_decode_error $err :BYTE: 0
-  let err = assert_throws $DecodeError do
+  let err = assert_catch $DecodeError do
     decode "+/8" alphabet: :URL:
   assert_decode_error $err :BYTE: 0
 
 #[test]
 def decode_ambiguous_alphabet()
   # The first alphabet-specific character decides
-  let err = assert_throws $DecodeError do
+  let err = assert_catch $DecodeError do
     decode "-/8"
   assert_decode_error $err :BYTE: 1
-  let err = assert_throws $DecodeError do
+  let err = assert_catch $DecodeError do
     decode "a+b_"
   assert_decode_error $err :BYTE: 3
 
@@ -97,10 +96,10 @@ def decode_ambiguous_alphabet()
 def decode_strict_pad()
   assert_eq (decode "aGVsbG8=" pad: true) b"hello"
   assert_eq (decode "aGVsbG8" pad: false) b"hello"
-  let err = assert_throws $DecodeError do
+  let err = assert_catch $DecodeError do
     decode "aGVsbG8" pad: true
   assert_decode_error $err :PADDING: nil
-  let err = assert_throws $DecodeError do
+  let err = assert_catch $DecodeError do
     decode "aGVsbG8=" pad: false
   assert_decode_error $err :PADDING: nil
 
@@ -113,12 +112,11 @@ def decode_error_kinds()
     - ("aGVs bG8=", :BYTE:, 4)
     - (b"\xff", :BYTE:, 0)
   for input kind offset = cases
-    let err = assert_throws $DecodeError do
+    let err = assert_catch $DecodeError do
       decode $input
     assert_decode_error $err $kind $offset
-  let err = assert_throws $DecodeError do
+  assert_throws $DecodeError str: "invalid base64 character 0xff at offset 0" do
     decode b"\xff"
-  assert_eq (str err) "invalid base64 character 0xff at offset 0"
 
 #[test]
 def decode_bin_input()
@@ -126,15 +124,11 @@ def decode_bin_input()
 
 #[test]
 def option_errors()
-  let err = assert_throws $ValueError do
+  assert_throws $ValueError str: "value error: alphabet: expected :STANDARD: or :URL:" do
     encode "hello" alphabet: (:AUTO: !@ std.Unknown)
-  assert_eq (str err) "value error: alphabet: expected :STANDARD: or :URL:"
-  let err = assert_throws $ValueError do
+  assert_throws $ValueError str: "value error: alphabet: expected :STANDARD:, :URL:, or :AUTO:" do
     decode "aGVsbG8=" alphabet: (:NOPE: !@ std.Unknown)
-  assert_eq (str err) "value error: alphabet: expected :STANDARD:, :URL:, or :AUTO:"
-  let err = assert_throws $TypeError do
+  assert_throws $TypeError str: "type error: alphabet: expected Sym" do
     encode "hello" alphabet: ("STANDARD" !@ std.Unknown)
-  assert_eq (str err) "type error: alphabet: expected Sym"
-  let err = assert_throws $TypeError do
+  assert_throws $TypeError str: "type error: pad: expected Bool" do
     encode "hello" pad: (1 !@ std.Unknown)
-  assert_eq (str err) "type error: pad: expected Bool"

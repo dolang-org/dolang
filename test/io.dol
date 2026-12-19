@@ -18,6 +18,7 @@ import compress
     - vfs
   test:
     - assert
+    - assert_catch
     - assert_eq
     - assert_throws
     - test
@@ -291,7 +292,7 @@ class FailingRead: MemIo
 # `RuntimeError` with its message, and a buffer unchanged
 #[test]
 def do_stream_exception_fails_consumer()
-  let err = assert_throws $RuntimeError str: "state error: read failed" do
+  let err = assert_catch $RuntimeError str: "state error: read failed" do
     compress.decompress (FailingRead()) do |stream| stream.read()
   assert (!type(err, StateError))
   let buf = Buffered (FailingRead())
@@ -310,7 +311,7 @@ def do_stream_system_error_keeps_identity()
     - do compress.decompress (MissingRead()) do |stream| stream.read()
     - do zip.open (MissingRead b"0123456789012345678901234567890123456789") do |_| nil
   for consume = consumers
-    let err = assert_throws $sys.NotFoundError str: "gone.txt: gone (ENOENT)" do consume()
+    let err = assert_catch $sys.NotFoundError str: "gone.txt: gone (ENOENT)" do consume()
     assert_eq $err.code.value $sys.linux.Errno[:ENOENT:].value
     assert_eq $err.paths.len 1
 
@@ -321,7 +322,7 @@ class InvalidRead: MemIo
 # A `ValueError` keeps its class and message, even with system errors loaded
 #[test]
 def do_stream_value_error_keeps_class()
-  let err = assert_throws $ValueError str: "value error: bad" do
+  let err = assert_catch $ValueError str: "value error: bad" do
     Buffered(InvalidRead()).read()
   assert (!type(err, sys.Error))
 

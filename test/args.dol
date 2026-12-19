@@ -2,6 +2,7 @@ import args
   test:
     - test
     - assert
+    - assert_catch
     - assert_eq
     - assert_throws
 
@@ -472,7 +473,7 @@ def env_value_sets_or_clears_a_flag()
 
 #[test]
 def error_is_a_runtime_error()
-  let caught = assert_throws $std.RuntimeError do
+  let caught = assert_catch $std.RuntimeError do
     args.parse args: ["--nope"]
   let args.Error(error) = caught
   assert_eq $error.message "unknown option: --nope"

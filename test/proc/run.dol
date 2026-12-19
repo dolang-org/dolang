@@ -4,6 +4,7 @@ import proc sys sys.unix sys.windows _vfs
     - vfs
   test:
     - assert
+    - assert_catch
     - assert_eq
     - assert_type
     - assert_throws
@@ -502,10 +503,8 @@ def stderr_merges_only_into_the_same_destination()
 
 #[test, vfs]
 def failing_stream_fails_successful_child()
-  let err = assert_throws $ValueError do cat stdin: $Memory(fail: "source broke")
-  assert_eq (str err) "value error: source broke"
-  err = assert_throws $ValueError do echo hi stdout: $Memory(fail: "sink broke")
-  assert_eq (str err) "value error: sink broke"
+  assert_throws $ValueError str: "value error: source broke" do cat stdin: $Memory(fail: "source broke")
+  assert_throws $ValueError str: "value error: sink broke" do echo hi stdout: $Memory(fail: "sink broke")
 
 #[test, vfs]
 def child_may_leave_forwarded_stdin_unread()
@@ -513,7 +512,7 @@ def child_may_leave_forwarded_stdin_unread()
 
 #[test, vfs]
 def missing_program_yields_sys_error()
-  let err = assert_throws $sys.NotFoundError do
+  let err = assert_catch $sys.NotFoundError do
     run __dolang_missing_program__
   assert_type $sys.Error $err
   let code = err.code
@@ -530,10 +529,10 @@ def missing_program_yields_sys_error()
 #[test, vfs]
 def non_zero_exit_yields_proc_error()
   let err = if is_windows
-    assert_throws $proc.Error do
+    assert_catch $proc.Error do
       run cmd /c exit 42
   else
-    assert_throws $proc.Error do
+    assert_catch $proc.Error do
       run sh -c "exit 42"
   assert_eq $err.rc 42
   if is_windows
@@ -550,7 +549,7 @@ def non_zero_exit_yields_proc_error()
 def signaled_process_yields_proc_error()
   if is_windows
     ignore "requires Unix"
-  let err = assert_throws $proc.Error do
+  let err = assert_catch $proc.Error do
     run sh -c r"kill -TERM $$"
   assert_eq $err.rc nil
   assert_eq $err.signal 15
@@ -624,7 +623,7 @@ def cross_domain_pipeline_reader_exits_before_endless_writer()
     ignore "requires Unix"
   # The reader's session stops while the writer is still running. Closing the
   # pipe then reaches the writer as a broken pipe, as it does locally.
-  let err = assert_throws $proc.Error do
+  let err = assert_catch $proc.Error do
     pipeline
       do with_remote_vfs do
         sleep 0.5

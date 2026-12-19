@@ -11,6 +11,7 @@ import base64
     - vfs
   test:
     - assert
+    - assert_catch
     - assert_eq
     - assert_throws
     - assert_type
@@ -131,12 +132,12 @@ def advancing_invalidates_entry_and_skips_payload()
 
 #[test, vfs]
 def entry_size_is_enforced()
-  let overflow = assert_throws $ValueError do
+  let overflow = assert_catch $ValueError do
     tar.write too-large.tar do |archive|
       archive.entry item size: 2 do |entry| entry.write abc
   assert (((str overflow).contains "declared size") || ((str overflow).contains "exceeds"))
 
-  let underflow = assert_throws $ValueError do
+  let underflow = assert_catch $ValueError do
     tar.write too-small.tar do |archive|
       archive.entry item size: 3 do |entry| entry.write ab
   assert ((str underflow).contains "declared 3 bytes")

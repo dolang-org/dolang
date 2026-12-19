@@ -3,6 +3,7 @@ import strand sys sys.unix sys.freebsd sys.linux sys.macos sys.windows
     - vfs
   test:
     - assert
+    - assert_catch
     - assert_eq
     - assert_type
     - assert_throws
@@ -188,15 +189,14 @@ def fs_read_grows_for_large_full_reads()
 def fs_read_rejects_invalid_utf_8_data()
   let test_path = "test_fs_read_invalid.bin"
   write $test_path b"\xff\xfe"
-  let err = assert_throws $DataError do
+  assert_throws $DataError str: "data error: invalid UTF-8 data" do
     read_str $test_path
-  assert_eq (str err) "data error: invalid UTF-8 data"
   remove $test_path
 
 #[test, vfs]
 def missing_file_yields_sys_error()
   let missing = Path "missing.txt"
-  let err = assert_throws $sys.NotFoundError do
+  let err = assert_catch $sys.NotFoundError do
     missing.read_str()
   assert_type $sys.Error $err
   assert_eq $err.paths.len 1

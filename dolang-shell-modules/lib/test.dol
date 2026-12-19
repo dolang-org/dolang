@@ -1065,21 +1065,7 @@ do
     let text = "$actual != $expected"
     throw Assert (msg && "$text: $msg" || text) :actual :expected
 
-# Asserts that `block` raises an error of `type`, and returns the error.
-#
-# ## Errors
-#
-# [`Assert`](test.Assert) if the assertion fails.
-pub def assert_throws[E]
-  # Error type expected, or a supertype of it.
-  type @ Type[E]
-  # Expected string form of the error.
-  :str @ Str = nil
-  # Message to add to the failure.
-  :msg @ Str = nil
-  # Block to run.
-  block @ (() -> Value)
-do -> E
+def catch_error[E] type@Type[E] str@(Str | nil) msg@(Str | nil) block@(() -> Value) -> E
   try
     block()
   catch type: e
@@ -1093,6 +1079,43 @@ do -> E
     throw Assert "$msg ($type thrown)"
   else
     throw Assert "$type thrown"
+
+# Asserts that `block` raises an error of `type`.
+#
+# [`assert_catch`](test.assert_catch) also returns the error.
+#
+# ## Errors
+#
+# [`Assert`](test.Assert) if the assertion fails.
+pub def assert_throws[E]
+  # Error type expected, or a supertype of it.
+  type @ Type[E]
+  # Expected string form of the error.
+  :str @ Str = nil
+  # Message to add to the failure.
+  :msg @ Str = nil
+  # Block to run.
+  block @ (() -> Value)
+do
+  catch_error $type $str $msg $block
+  nil
+
+# Asserts that `block` raises an error of `type`, and returns the error.
+#
+# ## Errors
+#
+# [`Assert`](test.Assert) if the assertion fails.
+pub def assert_catch[E]
+  # Error type expected, or a supertype of it.
+  type @ Type[E]
+  # Expected string form of the error.
+  :str @ Str = nil
+  # Message to add to the failure.
+  :msg @ Str = nil
+  # Block to run.
+  block @ (() -> Value)
+do -> E
+  catch_error $type $str $msg $block
 
 # Asserts that `value` is an instance of `expected` or a subtype of it.
 #

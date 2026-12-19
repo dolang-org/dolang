@@ -2,6 +2,7 @@ import compile fs io load strand
   testlib.vfs:
     - vfs
   test:
+    - assert_catch
     - assert_eq
     - assert_type
     - assert_throws
@@ -77,10 +78,9 @@ def non_import_error_aborts()
     else
       throw ImportError(name)
 
-  let err = assert_throws $TypeError do
+  assert_throws $TypeError str: "type error: boom" do
     import existing_module: {answer}
     answer
-  assert_eq (str err) "type error: boom"
 
   second.unregister()
   first.unregister()
@@ -95,9 +95,8 @@ def unregister()
 
   handle.unregister()
 
-  let err = assert_throws $ImportError do
+  assert_throws $ImportError str: "module not found: synthetic_unregister" do
     import synthetic_unregister: _
-  assert_eq (str err) "module not found: synthetic_unregister"
 
 #[test]
 def execute()
@@ -105,7 +104,7 @@ def execute()
 
 #[test]
 def load_rejects_invalid_bytecode()
-  let err = assert_throws $load.BytecodeError do load.load b"not bytecode"
+  let err = assert_catch $load.BytecodeError do load.load b"not bytecode"
   assert_type $DataError $err
   assert_throws $load.BytecodeError do load.run b"not bytecode"
 
@@ -180,8 +179,7 @@ def load_rejects_truncated_io()
 
 #[test]
 def load_raises_read_errors()
-  let err = assert_throws $ValueError do load.load $ Broken()
-  assert_eq (str err) "value error: broken stream"
+  assert_throws $ValueError str: "value error: broken stream" do load.load $ Broken()
   assert_throws $ValueError do load.run $ Broken()
 
 #[test]
@@ -194,8 +192,7 @@ def loaded_bytecode_runs_once()
   let program = load.load $ (compile.compile "test.dol" "(1 + 1)").emit()
   assert_type $load.Bytecode $program
   assert_eq $program.run() 2
-  let err = assert_throws $StateError do program.run()
-  assert_eq (str err) "state error: bytecode already run"
+  assert_throws $StateError str: "state error: bytecode already run" do program.run()
 
 #[test]
 def run_consumes_loaded_bytecode()

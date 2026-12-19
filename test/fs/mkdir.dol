@@ -3,6 +3,7 @@ import sys
     - vfs
   test:
     - assert
+    - assert_catch
     - assert_eq
     - assert_type
     - assert_throws
@@ -77,6 +78,6 @@ def create_dir_all_is_idempotent()
 def existing_path_yields_already_exists_error()
   let path = Path "existing"
   path.create_dir()
-  let err = assert_throws $sys.AlreadyExistsError do
+  let err = assert_catch $sys.AlreadyExistsError do
     path.create_dir()
   assert_type $sys.Error $err

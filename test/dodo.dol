@@ -6,6 +6,7 @@ import dodo fs shell strand sys
     - ValueError
   test:
     - assert
+    - assert_catch
     - assert_eq
     - assert_throws
     - test
@@ -90,7 +91,7 @@ def task_file_returning_tasks_is_an_error()
           do |_args| nil
 
     cd $dir do
-      let err = assert_throws $std.TypeError do dodo.run build
+      let err = assert_catch $std.TypeError do dodo.run build
       assert (str(err).contains("dodo.rules"))
 
 #[test]
@@ -98,7 +99,7 @@ def task_file_registering_nothing_is_an_error()
   with_temp_dir do |dir|
     (dir / "dodo.dol").write "nil\n"
     cd $dir do
-      let err = assert_throws $RuntimeError do dodo.run build
+      let err = assert_catch $RuntimeError do dodo.run build
       assert (str(err).contains("dodo.rules"))
 
 #[test]
@@ -254,7 +255,7 @@ def make_rejects_reentry_on_held_output()
   with_temp_dir do |dir|
     cd $dir do
       fs.write in one
-      let err = assert_throws $RuntimeError do
+      let err = assert_catch $RuntimeError do
         dodo.make
           inputs: ["in"]
           outputs: ["out"]

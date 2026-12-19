@@ -5,8 +5,8 @@ import proc
     - exe
   test:
     - assert
+    - assert_catch
     - assert_eq
-    - assert_throws
     - test
 
 # Run `dolang --check` on a script in `dir`, with `dir/lib` on the module path,
@@ -20,7 +20,7 @@ def check dir script
 # Run a failing check, returning what it printed.
 def check_fails dir script
   let out = BinBuf()
-  let err = assert_throws $proc.Error do
+  let err = assert_catch $proc.Error do
     cd $dir do
       run $exe --module-path lib --check $script stdout: $out stderr: :STDOUT: mode: :CHUNK:
   assert_eq $err.rc 1
@@ -388,12 +388,12 @@ def fail_warning_rejects_warnings_and_cli_prelude_is_checked()
     let script = (dir / "main.dol")
     script.write "let _x @ Int = stringify(1)\n"
     let out = BinBuf()
-    let error = assert_throws $proc.Error do
+    let error = assert_catch $proc.Error do
       run $exe --import-item std.str=stringify --check $script stdout: $out stderr: :STDOUT: mode: :CHUNK:
     assert_eq $error.rc 1
     assert (Str(out.freeze()).contains("does not fit the annotation"))
     script.write "return nil\necho unreachable\n"
-    let error = assert_throws $proc.Error do
+    let error = assert_catch $proc.Error do
       run $exe --fail warning --check $script stdout: (BinBuf()) stderr: :STDOUT: mode: :CHUNK:
     assert_eq $error.rc 1
 
@@ -410,7 +410,7 @@ def diagnose_level_hides_less_severe_diagnostics()
     assert_eq (run_check("--diagnose", "error")) ""
     # A diagnostic that fails the run is shown whatever `--diagnose` says.
     let out = BinBuf()
-    let error = assert_throws $proc.Error do
+    let error = assert_catch $proc.Error do
       run $exe --diagnose error --fail warning --check $script stdout: $out stderr: :STDOUT: mode: :CHUNK:
     assert_eq $error.rc 1
     assert (Str(out.freeze()) != "")
@@ -432,6 +432,6 @@ def invalid_level_is_a_usage_error()
   with_temp_dir do |dir|
     let script = (dir / "main.dol")
     script.write "nil\n"
-    let error = assert_throws $proc.Error do
+    let error = assert_catch $proc.Error do
       run $exe --fail severe $script stdout: (BinBuf()) stderr: :STDOUT: mode: :CHUNK:
     assert_eq $error.rc 2

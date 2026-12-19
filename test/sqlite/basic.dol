@@ -5,6 +5,7 @@ import sqlite
   testlib.vfs:
     - vfs
   test:
+    - assert_catch
     - assert_eq
     - assert_type
     - assert_throws
@@ -499,7 +500,7 @@ def constraint_violations()
     conn.execute t"INSERT INTO child (name) VALUES ('a')"
 
     def check kind code block
-      let err = assert_throws $sqlite.ConstraintError $block
+      let err = assert_catch $sqlite.ConstraintError $block
       assert_type $sqlite.Error $err
       assert_type $RuntimeError $err
       assert_eq (err.kind, err.code) (kind, code)
@@ -511,14 +512,14 @@ def constraint_violations()
 #[test]
 def sql_errors_have_sql_kind()
   sqlite.open ":memory:" do |conn|
-    let err = assert_throws $sqlite.Error do conn.execute t"SELECT * FROM missing"
+    let err = assert_catch $sqlite.Error do conn.execute t"SELECT * FROM missing"
     assert_eq (err.kind, err.code) (:SQL:, 1)
 
 #[test, vfs windows: false remote: false]
 def non_database_raises_corrupt_error()
   Path("junk.db").write ("x".repeat 4096)
   sqlite.open "junk.db" do |conn|
-    let err = assert_throws $sqlite.CorruptError do conn.execute t"SELECT * FROM sqlite_master"
+    let err = assert_catch $sqlite.CorruptError do conn.execute t"SELECT * FROM sqlite_master"
     assert_type $DataError $err
     assert_eq (err.kind, err.code) (:NOTADB:, 26)
 

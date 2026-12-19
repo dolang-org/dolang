@@ -3,8 +3,8 @@ import proc shell strand time
     - with_temp_dir
   test:
     - assert
+    - assert_catch
     - assert_eq
-    - assert_throws
     - test
 
 def repl source *options
@@ -58,7 +58,7 @@ def errors_do_not_end_the_loop()
 
 #[test]
 def cancellation_ends_the_session()
-  let error = assert_throws $proc.Error do
+  let error = assert_catch $proc.Error do
     repl "throw std.CanceledError()\necho should-not-run\n"
   assert_eq $error.rc 1
 

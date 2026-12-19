@@ -5,6 +5,7 @@ import _bundle fs io proc sys zip
     - exe
   test:
     - assert
+    - assert_catch
     - assert_eq
     - assert_throws
     - ignore
@@ -35,7 +36,7 @@ def run_bundle *args
 # The combined output of a run expected to fail, and its exit code.
 def fail_bundle *args
   let out = BinBuf()
-  let error = assert_throws $proc.Error do
+  let error = assert_catch $proc.Error do
     run $exe ...args stdout: $out stderr: :STDOUT: mode: :CHUNK:
   (Str(out.freeze()), error.rc)
 
@@ -283,7 +284,7 @@ def late_imports_fail_after_main_returns()
       "lib/a.dol": "pub let value = 1\n"
     let program = exec.load $app
     let late = (program.run() !@ (() -> Value))
-    let error = assert_throws $std.RuntimeError do late()
+    let error = assert_catch $std.RuntimeError do late()
     assert $str(error).contains("is closed")
 
 # Builds a bundle with the `compile bundle` entrypoint, returning its output

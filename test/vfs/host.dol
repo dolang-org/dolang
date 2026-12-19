@@ -98,9 +98,8 @@ def stopping_stdio_vfs_joins_launcher :command
 
 #[test]
 def stdio_vfs_reports_launcher_error()
-  let err = assert_throws $RuntimeError do
+  assert_throws $RuntimeError str: "launcher failed" do
     Vfs do throw RuntimeError "launcher failed"
-  assert_eq $str(err) "launcher failed"
 
 #[test]
 def filesystem_imports_load_on_host_and_execute_in_active_vfs()

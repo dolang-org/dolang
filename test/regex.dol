@@ -4,6 +4,7 @@ import std
 import std: {Iter}
 import test:
   - assert
+  - assert_catch
   - assert_eq
   - assert_throws
   - assert_type
@@ -348,9 +349,9 @@ def replace()
 
 #[test]
 def invalid_patterns_raise_pattern_errors()
-  let caught = assert_throws $std.ValueError do Regex "("
+  let caught = assert_catch $std.ValueError do Regex "("
   let regex.PatternError(syntax) = caught
   assert_eq $syntax.kind :SYNTAX:
 
-  let too_big = assert_throws $regex.PatternError do Regex r"\w{1000}{1000}"
+  let too_big = assert_catch $regex.PatternError do Regex r"\w{1000}{1000}"
   assert_eq $too_big.kind :TOO_BIG:

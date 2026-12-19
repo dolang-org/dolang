@@ -156,9 +156,8 @@ def eq_ord_hash()
 
 #[test]
 def constructor_bad_type()
-  let err = assert_throws $TypeError do
+  assert_throws $TypeError str: "type error: expected Url or Str" do
     Url (1 !@ std.Unknown)
-  assert_eq (str err) "type error: expected Url or Str"
 
 #[test]
 def parse_and_join_errors()

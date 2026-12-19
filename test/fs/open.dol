@@ -7,6 +7,7 @@ import
     - vfs
   test:
     - assert
+    - assert_catch
     - assert_throws
     - assert_eq
     - test
@@ -95,10 +96,10 @@ def buffer_chooses_types()
 def b_modes_are_rejected()
   open modes.txt w do |file| file.write "hello"
   for mode = ["rb", "wb", "r+b", "a+b"]
-    let err = assert_throws $ValueError do open modes.txt (mode !@ std.Unknown)
+    let err = assert_catch $ValueError do open modes.txt (mode !@ std.Unknown)
     assert ((str err).contains "buffer: false")
     assert_throws $ValueError do (Path "modes.txt").open (mode !@ std.Unknown)
-  let err = assert_throws $ValueError do open modes.txt ("q" !@ std.Unknown)
+  let err = assert_catch $ValueError do open modes.txt ("q" !@ std.Unknown)
   assert $!((str err).contains "buffer")
   assert_throws $TypeError do open modes.txt buffer: (1 !@ std.Unknown)
   assert_throws $TypeError do open modes.txt buffer: (nil !@ std.Unknown)

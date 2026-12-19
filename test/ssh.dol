@@ -1,5 +1,6 @@
 import _ssh base64 proc ssh sys
   test:
+    - assert_catch
     - assert_eq
     - assert_throws
     - ignore
@@ -142,13 +143,12 @@ def open_program_uses_stdio_vfs()
       s.with do marker.write remote
       assert_eq $marker.read_str() remote
 
-      let err = assert_throws $RuntimeError do
+      assert_throws $RuntimeError str: "block failed" do
         s.with do throw RuntimeError "block failed"
-      assert_eq $str(err) "block failed"
     finally
       s.stop()
 
-    let err = assert_throws $proc.Error do
+    let err = assert_catch $proc.Error do
       _ssh.open_program $shim fail command: [_vfs.bin()]
     assert_eq $err.rc 42
 
@@ -182,12 +182,11 @@ def session_block_stops()
         s.with do sys.os_info().family
       assert_eq $result $sys.os_info().family
 
-      let err = assert_throws $RuntimeError do
+      assert_throws $RuntimeError str: "block failed" do
         ssh.session example command: [_vfs.bin()] do |_|
           throw RuntimeError "block failed"
-      assert_eq $str(err) "block failed"
 
-      let err = assert_throws $proc.Error do
+      let err = assert_catch $proc.Error do
         ssh.session fail command: [_vfs.bin()]
       assert_eq $err.rc 42
 
@@ -204,6 +203,6 @@ def with_runs_once()
       assert_eq $marker.read_str() remote
       assert_eq $launches(dir) 1
 
-      let err = assert_throws $proc.Error do
+      let err = assert_catch $proc.Error do
         ssh.with fail command: [_vfs.bin()] do nil
       assert_eq $err.rc 42

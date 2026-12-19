@@ -1,6 +1,7 @@
 import
   test:
     - assert
+    - assert_catch
     - assert_eq
     - assert_throws
     - test
@@ -140,7 +141,7 @@ def entity_references_are_expanded()
   assert_eq $node[0] "a&bABcd"
   assert_eq $encode(node) "<root>a&amp;bABcd</root>"
 
-  let err = assert_throws $DecodeError do
+  let err = assert_catch $DecodeError do
     decode "<!DOCTYPE root [<!ENTITY custom \"value\">]><root>&custom;</root>"
   assert_eq $err.kind :REFERENCE:
 
@@ -282,7 +283,7 @@ def namespaced_attributes()
   assert_throws $ValueError do el[("", "id")] = "1"
   assert_throws $ValueError do el[("urn:x", "a:b")] = "1"
 
-  let err = assert_throws $DecodeError do
+  let err = assert_catch $DecodeError do
     decode r#"<root xmlns:a="urn:x" xmlns:b="urn:x" a:id="1" b:id="2"/>"#
   assert_eq $err.kind :ILL_FORMED:
 
@@ -376,13 +377,13 @@ def mutations_reject_malformed_trees()
   assert_eq $node.children.len 0
   node.push "ok"
   assert_throws $TypeError do node.children[0] = (42 !@ std.Unknown)
-  let ref_err = assert_throws $DecodeError do decode "<root>&#1;</root>"
+  let ref_err = assert_catch $DecodeError do decode "<root>&#1;</root>"
   assert_eq $ref_err.kind :REFERENCE:
   assert_throws $ValueError do encode "\u{1}"
 
   let cyclic = Element "root"
   cyclic.children.push $cyclic
-  let err = assert_throws $EncodeError do encode $cyclic
+  let err = assert_catch $EncodeError do encode $cyclic
   assert_eq (err.kind, err.path) (:CYCLE:, (0, 0))
   assert_throws $ValueError do encode $cyclic
 
@@ -646,7 +647,7 @@ def attribute_identity_is_independent_of_prefixes()
 def decode_error_kinds()
   def check kind inputs
     for src = inputs
-      let err = assert_throws $DecodeError do
+      let err = assert_catch $DecodeError do
         decode_document $src
       assert_eq (src, err.kind) (src, kind)
       assert_throws $DataError do decode_document $src
@@ -684,7 +685,7 @@ def decode_error_kinds()
 #[test]
 def decode_error_positions()
   def check src line column
-    let err = assert_throws $DecodeError do
+    let err = assert_catch $DecodeError do
       decode_document $src
     assert_eq (src, err.line, err.column) (src, line, column)
 
@@ -708,6 +709,6 @@ def encode_cycle_path()
   root.push "text"
   root.push $item
   item.children[1].push $root
-  let err = assert_throws $EncodeError do
+  let err = assert_catch $EncodeError do
     encode_document (Document (Comment "c") root)
   assert_eq (err.kind, err.path) (:CYCLE:, (1, 1, 1, 0))

@@ -46,11 +46,10 @@ def with_temp_file_removes_the_file()
 #[test, vfs]
 def with_temp_file_removes_the_file_on_error()
   create_dir scratch
-  let err = assert_throws $RuntimeError do
+  assert_throws $RuntimeError str: "intentional error" do
     with_temp_file parent: scratch do |tmp|
       tmp.file.write "data"
       throw RuntimeError "intentional error"
-  assert_eq (str err) "intentional error"
   assert_eq $entries("scratch").len 0
 
 #[test, vfs]

@@ -88,14 +88,13 @@ def with_temp_dir_returns_block_result()
 def with_temp_dir_cleans_up_on_error()
   let temp_path = nil
 
-  let err = assert_throws $RuntimeError do
+  assert_throws $RuntimeError str: "intentional error" do
     with_temp_dir do |dir|
       temp_path = dir
       open (dir / "file.txt") w do |f|
         f.write "content"
       # Throw an error
       throw RuntimeError "intentional error"
-  assert_eq (str err) "intentional error"
 
   # Directory should still be cleaned up despite error
   assert $!temp_path.exists()
@@ -154,13 +153,12 @@ def with_temp_dir_parent_cleans_up_on_error()
 
   create_dir $custom_parent all: true
 
-  let err = assert_throws $RuntimeError do
+  assert_throws $RuntimeError str: "intentional error" do
     with_temp_dir parent: $custom_parent do |dir|
       temp_path = dir
       open (dir / "file.txt") w do |f|
         f.write "content"
       throw RuntimeError "intentional error"
-  assert_eq (str err) "intentional error"
 
   # Directory should still be cleaned up despite error
   assert $!temp_path.exists()

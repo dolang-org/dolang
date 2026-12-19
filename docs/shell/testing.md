@@ -35,9 +35,8 @@ A test fails when it raises an error. The assertion functions raise
 | [`assert_eq`](test.assert_eq)            | Two values are equal                  |
 | [`assert_ne`](test.assert_ne)            | Two values are not equal              |
 | [`assert_throws`](test.assert_throws)    | A block raises an error of a type     |
+| [`assert_catch`](test.assert_catch)      | The same, and returns the error       |
 | [`assert_type`](test.assert_type)        | A value has a type                    |
-
-`assert_throws` returns the error, for further checks.
 
 Modules load concurrently, and so do tests. A test or module reads no input,
 and its output is captured and shown when it fails. By default, a module that

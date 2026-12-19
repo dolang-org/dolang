@@ -54,10 +54,10 @@ def repl_directory_errors_are_sys_errors()
   let error = BinBuf()
   import proc
     test:
+      - assert_catch
       - assert_eq
-      - assert_throws
   env XDG_STATE_HOME: relative do
-    let failure = assert_throws $proc.Error do
+    let failure = assert_catch $proc.Error do
       run $shell.exe --no-cache stdin: [] stderr: $error mode: :CHUNK:
     assert_eq $failure.rc 1
   assert (Str(error.freeze()).contains("XDG_STATE_HOME must be an absolute path"))

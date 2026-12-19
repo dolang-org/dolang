@@ -4,6 +4,7 @@ import proc shell
     - with_temp_dir
   test:
     - assert
+    - assert_catch
     - assert_eq
     - assert_throws
     - test
@@ -31,7 +32,7 @@ def imports_are_found_on_the_search_path()
 #[test]
 def errors_fail_the_check()
   let out = BinBuf()
-  let err = assert_throws $proc.Error do check bad.dol $out
+  let err = assert_catch $proc.Error do check bad.dol $out
   assert_eq $err.rc 1
   let text = printed $out
   assert (text.contains "module `m` has no export `Absent`")
@@ -46,7 +47,7 @@ def test_decorators_check_as_layers()
 #[test]
 def test_decorators_reject_what_no_layer_takes()
   let out = BinBuf()
-  let err = assert_throws $proc.Error do check test_decorators_bad.dol $out
+  let err = assert_catch $proc.Error do check test_decorators_bad.dol $out
   assert_eq $err.rc 1
   let text = printed $out
   # A mistyped axis, a mistyped tagged value, an unsupplied parameter, a
@@ -109,7 +110,7 @@ def typelib_exports_are_checked()
   with_temp_dir do |dir|
     write_typelib lib lib/m.dol $dir
     let out = BinBuf()
-    let err = assert_throws $proc.Error do
+    let err = assert_catch $proc.Error do
       cd $FIXTURE do
         run $shell.exe -m compile check bad.dol --path $dir stdout: $out stderr: :STDOUT: mode: :CHUNK:
     assert_eq $err.rc 1
@@ -132,7 +133,7 @@ def typelibs_are_written_together()
 def a_typelib_needs_its_imports()
   with_temp_dir do |dir|
     let out = BinBuf()
-    let err = assert_throws $proc.Error do
+    let err = assert_catch $proc.Error do
       cd $FIXTURE do
         run $shell.exe -m compile typelib lib/n.dol --module n --no-bundled -o "$dir/n.dolt" stdout: $out stderr: :STDOUT: mode: :CHUNK:
     assert_eq $err.rc 1
@@ -150,7 +151,7 @@ def a_typelib_fails_at_its_fail_level()
       run $shell.exe -m compile typelib m.dol --module m -o m.dolt stdout: (BinBuf()) stderr: (BinBuf())
     assert ((dir / "m.dolt").exists())
     let out = BinBuf()
-    let err = assert_throws $proc.Error do
+    let err = assert_catch $proc.Error do
       cd $dir do
         run $shell.exe -m compile typelib m.dol --module m --fail warning -o n.dolt stdout: $out stderr: :STDOUT: mode: :CHUNK:
     assert_eq $err.rc 1
@@ -219,7 +220,7 @@ def a_modules_top_level_has_no_output()
     lib.create_dir()
     (lib / "writes.dol").write "put 1\n"
     let out = BinBuf()
-    let err = assert_throws $proc.Error do
+    let err = assert_catch $proc.Error do
       cd $dir do
         run $shell.exe -m compile check lib/writes.dol --path lib stdout: $out stderr: :STDOUT: mode: :CHUNK:
     assert_eq $err.rc 1
@@ -234,7 +235,7 @@ def strict_check_rejects_compiler_warnings()
     run $shell.exe -m compile check $source stdout: $out stderr: :STDOUT: mode: :CHUNK:
     assert ((printed out).contains "1 diagnostics")
     out = BinBuf()
-    let err = assert_throws $proc.Error do
+    let err = assert_catch $proc.Error do
       run $shell.exe -m compile check --fail warning $source stdout: $out stderr: :STDOUT: mode: :CHUNK:
     assert_eq $err.rc 1
     assert ((printed out).contains "failed:")
@@ -251,7 +252,7 @@ def strict_check_rejects_unverified_code()
       let pick = Picker().pick
       echo $pick()
     let out = BinBuf()
-    let err = assert_throws $proc.Error do
+    let err = assert_catch $proc.Error do
       run $shell.exe -m compile check $source stdout: $out stderr: :STDOUT: mode: :CHUNK:
     assert_eq $err.rc 1
     let text = printed $out
@@ -279,7 +280,7 @@ def no_bundled_check_rejects_missing_imports()
     let source = (dir / "main.dol")
     source.write "import json\njson.encode [1]\n"
     let out = BinBuf()
-    let err = assert_throws $proc.Error do
+    let err = assert_catch $proc.Error do
       run $shell.exe -m compile check --no-bundled $source stdout: $out stderr: :STDOUT: mode: :CHUNK:
     assert_eq $err.rc 1
     let text = printed $out
