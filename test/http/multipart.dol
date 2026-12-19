@@ -1,54 +1,61 @@
+@check strict
+
 import fs: {open, with_temp_dir}
 import http
 import http.mock
 import std: {ValueError}
-import test: {assert, assert_eq, test}
+import test: {assert, assert_cast, assert_eq, assert_some, fail, test}
 
 # Minimal multipart/form-data parser, just enough to verify what
 # dolang-ext-http's client actually put on the wire — not a general-purpose
 # parser. Operates on the raw request body/headers captured by
 # `Mock.received()`.
 
-def trim_quotes value
+# A parsed part: its `name`, `filename` and `content_type` headers, and its
+# `body`.
+@let Part = Dict[Str, (Str | Bin | nil)]
+
+def trim_quotes value@Str -> Str
   if ((value.starts_with "\"") && (value.ends_with "\""))
     value[1..-1]
   else
     value
 
-def parse_content_disposition value
-  let name = nil
-  let filename = nil
+def parse_content_disposition value@Str -> Tuple[Str | nil, Str | nil]
+  let name @ (Str | nil) = nil
+  let filename @ (Str | nil) = nil
   for piece = [...(value.split ";")][1..]
     let trimmed = piece.trim()
     if (trimmed.starts_with "name=")
       name = (trim_quotes (trimmed.without_prefix "name="))
     else if (trimmed.starts_with "filename=")
       filename = (trim_quotes (trimmed.without_prefix "filename="))
-  return $
-    - $name
-    - $filename
+  (name, filename)
 
-def parse_boundary content_type
+def parse_boundary content_type@Str -> (Str | nil)
   for segment = (content_type.split ";")
     let trimmed = segment.trim()
     if (trimmed.starts_with "boundary=")
       return (trim_quotes (trimmed.without_prefix "boundary="))
   nil
 
-def parse_multipart body boundary
+def parse_multipart body@Bin boundary@Str -> Array[Part]
   let marker = (Bin "--$boundary")
   let _preamble rest = (body.split marker limit: 1)
-  let parts = []
+  else fail()
+  let parts @ Array[Part] = []
   while (!(rest.starts_with b"--"))
     rest = (rest.without_prefix b"\r\n")
     let headers_raw after_headers = (rest.split b"\r\n\r\n" limit: 1)
+    else fail()
     let part_body_raw rest_after = (after_headers.split marker limit: 1)
+    else fail()
     let part_body = (part_body_raw.without_suffix b"\r\n")
     rest = rest_after
 
-    let name = nil
-    let filename = nil
-    let content_type = nil
+    let name @ (Str | nil) = nil
+    let filename @ (Str | nil) = nil
+    let content_type @ (Str | nil) = nil
     for line = (str headers_raw).split "\r\n"
       if (line.starts_with "Content-Disposition: ")
         let parsed = (parse_content_disposition (line.without_prefix "Content-Disposition: "))
@@ -62,11 +69,11 @@ def parse_multipart body boundary
 
   parts
 
-def parts_of handle
+def parts_of handle@http.mock.Mock -> Array[Part]
   let requests = handle.received()
   let last = requests[-1]
-  let content_type = last.headers["content-type"]
-  let boundary = (parse_boundary content_type)
+  let content_type = assert_cast $Str $last.headers["content-type"]
+  let boundary = assert_some $parse_boundary(content_type)
   (parse_multipart last.body boundary)
 
 #[test]

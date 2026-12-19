@@ -1,3 +1,5 @@
+@check strict
+
 import _ssh base64 proc ssh sys
   test:
     - assert_catch
@@ -6,6 +8,7 @@ import _ssh base64 proc ssh sys
     - ignore
     - test
   fs:
+    - @Path
     - read_str
     - with_temp_dir
   std:
@@ -104,7 +107,7 @@ def command_encodes_remote_args()
 # Writes an `ssh` stand-in to `dir` that drops the options, fails for host
 # `fail`, and otherwise runs the remote command locally. Each launch appends a
 # line to `dir/launches`.
-def write_shim dir
+def write_shim dir@Path -> Path
   let shim = (dir / "ssh")
   shim.write r|
     #!/bin/sh
@@ -124,7 +127,7 @@ def write_shim dir
   shim.update_metadata mode: 0o755
   shim
 
-def launches dir
+def launches dir@Path -> Int
   let log = (dir / "launches")
   if !log.exists() => return 0
   let text = log.read_str()

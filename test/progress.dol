@@ -1,3 +1,5 @@
+@check strict
+
 import progress fs shell
   test:
     - assert
@@ -15,7 +17,7 @@ import progress fs shell
 
 #[test]
 def plain_steps()
-  let order = []
+  let order @ Array[Str] = []
   let results = progress.steps
     do
       order.push first
@@ -29,7 +31,7 @@ def plain_steps()
 
 #[test]
 def annotated_steps()
-  let order = []
+  let order @ Array[Str] = []
   let results = progress.steps message: building icon: "•"
     - name: compile
       icon: "C"
@@ -49,11 +51,11 @@ def annotated_steps()
 
 #[test]
 def empty_steps()
-  assert_eq (progress.steps()) []
+  assert_eq (progress.steps()) ([] @ Array[Never])
 
 #[test]
 def step_error_stops_sequence()
-  let order = []
+  let order @ Array[Str] = []
   assert_throws $ValueError do progress.steps
     do order.push first
     do
@@ -136,7 +138,7 @@ def style_array_read_view()
       progress.with style: {message: {attrs: (non_array !@ std.Unknown)}} do nil
 
 #[test]
-def percent_status_uses_total()
+def percent_status_uses_total <strand.ScriptInput >strand.ScriptOutput
   fs.with_temp_dir do |dir|
     let path = (dir / "percent.dol")
     path.write r|
@@ -145,7 +147,7 @@ def percent_status_uses_total()
         progress.show message: percent total: 10 units: :PERCENT: do |indicator|
           indicator.update position: 4
           indicator.update message: percent
-    let output = []
+    let output @ Array[Str] = []
     env DOLANG_CONSOLE: "tty=false,style=false" do
       run $shell.exe --no-cache $path stderr: $output
     assert (("".join output).contains "40%")

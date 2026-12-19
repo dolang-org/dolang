@@ -1,9 +1,11 @@
+@check strict
+
 import http
 import http.mock
 import std: {DataError, hash}
 import test: {assert_eq, assert_throws, test}
 
-def assert_err msg block
+def assert_err msg@Str block@(() -> Value)
   let actual = try
     block()
     nil
@@ -31,7 +33,7 @@ def events_identity_and_hash()
 
         assert_eq $first $same_first
         assert_eq (hash first) (hash same_first)
-        let first_dict = {}
+        let first_dict @ Dict[http.Event, Str] = {}
         first_dict[first] = "seen"
         assert_eq $first_dict[same_first] "seen"
 

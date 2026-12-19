@@ -1,17 +1,21 @@
+@check strict
+
 import http
 import http.mock
 import sys
+@import url: {Url}
 import std: {DataError, RuntimeError, ValueError}
 import test:
   - assert
   - assert_catch
   - assert_eq
+  - assert_some
   - assert_throws
   - test
 
 # Mocks one response that breaks the connection with `fault`, and calls `block`
 # with its URL.
-def with_fault fault block
+def with_fault fault@http.mock.Fault block@((Url) -> nil)
   http.mock.Server do |server|
     server.mock
       - method: GET
@@ -37,7 +41,7 @@ def redirect_loop_error()
         assert (type err http.Error)
         assert (type err RuntimeError)
         assert_eq $err.kind :REDIRECT:
-        assert_eq ((err.url).path) "/redirect-loop"
+        assert_eq $assert_some(err.url).path "/redirect-loop"
 
 #[test]
 def refused_connection_is_a_connect_failure()

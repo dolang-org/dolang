@@ -1,5 +1,8 @@
+@check strict
+
 import compress shell term strand json
   fs:
+    - @Path
     - with_temp_dir
   io:
     - Buffered
@@ -9,6 +12,7 @@ import compress shell term strand json
     - assert
     - assert_eq
     - assert_throws
+    - fail
     - skip
     - test
   std:
@@ -20,13 +24,12 @@ import compress shell term strand json
 let ESC = str b"\x1b"
 
 class Recorder: term.Console
-  pub field lines
+  pub field lines @ Array[Array[Str | Bin]] = []
 
   def (init) self
     impl(term.Console).(init) $self
-    self.lines = []
 
-  pub def write self *data
+  pub def write self *data@(Str | Bin) -> Int
     let pieces = [...data]
     self.lines.push $pieces
     let written = 0
@@ -35,7 +38,7 @@ class Recorder: term.Console
     written
 
   # Native consumers write through this.
-  pub def write_some self data
+  pub def write_some self data@(Str | Bin) -> Int
     self.write $data
 
   pub def flush _self
@@ -43,17 +46,17 @@ class Recorder: term.Console
 
 # Collects each write's pieces as one string.
 class Collect: term.Console
-  pub field out
+  field out @ Array[Str]
 
-  def (init) self out
+  def (init) self out@Array[Str]
+    self.#out = out
     impl(term.Console).(init) $self
-    self.out = out
 
-  pub def write self *data
+  pub def write self *data@(Str | Bin) -> Int
     let line = ""
     for piece = data
       line = "$line$(Str piece)"
-    self.out.push $line
+    self.#out.push $line
     line.len
 
   pub def flush _self
@@ -61,17 +64,17 @@ class Collect: term.Console
 
 # A stream that records each write's pieces as one string.
 class WriteLog: Io
-  pub field writes
-  pub field closed = false
+  pub field writes @ Array[Str]
+  pub field closed @ Bool = false
 
   def (init) self
     self.writes = []
 
   #[getter]
-  pub def writable _self
+  pub def writable _self -> Bool
     true
 
-  pub def write self *data
+  pub def write self *data@(Str | Bin) -> Int
     let line = ""
     for piece = data
       line = "$line$(Str piece)"
@@ -79,21 +82,20 @@ class WriteLog: Io
     line.len
 
   # Native consumers write through this.
-  pub def write_some self data
+  pub def write_some self data@(Str | Bin) -> Int
     self.write $data
 
   pub def close self
     self.closed = true
 
 class Fancy: term.Console
-  pub field lines
-  pub field can_style = true
+  pub field lines @ Array[Str] = []
+  pub field can_style @ Bool = true
 
   def (init) self
     impl(term.Console).(init) $self
-    self.lines = []
 
-  pub def write self *data
+  pub def write self *data@(Str | Bin) -> Int
     let line = ""
     for piece = data
       line = "$line$piece"
@@ -103,18 +105,17 @@ class Fancy: term.Console
   pub def flush _self
     nil
 
-  pub def geometry _self
+  pub def geometry _self -> term.Geometry
     term.Geometry rows: 24 cols: 80
 
 class Crlf: term.Console
-  pub field lines
-  pub field line_ending = "\r\n"
+  pub field lines @ Array[Str] = []
+  pub field line_ending @ Str = "\r\n"
 
   def (init) self
     impl(term.Console).(init) $self
-    self.lines = []
 
-  pub def write self *data
+  pub def write self *data@(Str | Bin) -> Int
     let line = ""
     for piece = data
       line = "$line$piece"
@@ -125,22 +126,25 @@ class Crlf: term.Console
     nil
 
 class Shifty: term.Console
-  pub field lines
-  pub field line_ending = "\n"
+  pub field lines @ Array[Array[Str | Bin]] = []
+  pub field line_ending @ Str = "\n"
 
   def (init) self
     impl(term.Console).(init) $self
-    self.lines = []
 
-  pub def write self *data
-    self.lines.push [...data]
-    nil
+  pub def write self *data@(Str | Bin) -> Int
+    let pieces = [...data]
+    self.lines.push $pieces
+    let written = 0
+    for piece = pieces
+      written = (written + piece.len)
+    written
 
   pub def flush _self
     nil
 
 class Bad: term.Console
-  pub field line_ending = 42
+  pub field line_ending @ (Str | Bin) = (42 !@ std.Unknown)
 
   def (init) self
     impl(term.Console).(init) $self
@@ -155,8 +159,8 @@ def console_geometry()
   # Each dimension is independently nil when it cannot be determined.
   let g = term.console.geometry()
   assert (type g term.Geometry)
-  assert (g.rows == nil || type g.rows == Int)
-  assert (g.cols == nil || type g.cols == Int)
+  assert (g.rows == nil || type(g.rows, Int))
+  assert (g.cols == nil || type(g.cols, Int))
 
 #[test]
 def console_is_abstract()
@@ -442,14 +446,14 @@ def console_refuses_unbound_parameters()
 # Writes `source` into the temp dir and returns the script path, so tests can
 # name it in a `run` invocation without the here string swallowing the
 # arguments that follow it.
-def script dir name source
+def script dir@Path name@Str source@Str -> Path
   let path = (dir / name)
   path.write $source
   path
 
 #[test]
 def capture_collects_echo_lines()
-  let out = []
+  let out @ Array[Str] = []
   term.capture (Collect out) do
     echo hello world
     echo second
@@ -518,12 +522,12 @@ def io_console_flushes_its_stream()
   let console = term.IoConsole $buffer can_style: true
   assert_eq $console.can_style true
   console.write "held"
-  assert_eq $log.writes []
+  assert_eq $log.writes ([] @ Array[Str])
   console.flush()
   assert_eq $log.writes ["held"]
 
 #[test]
-def io_console_takes_program_output()
+def io_console_takes_program_output <strand.ScriptInput >strand.ScriptOutput
   # A native consumer writes to it through `Io`'s bridge, as it would to any
   # other `Io`, including when it is the captured `term.output()`.
   with_temp_dir do |dir|
@@ -544,7 +548,7 @@ def io_console_takes_program_output()
 def capture_flushes_partial_line()
   # An unterminated `print` is only visible once the scope ends and flushes,
   # and it has no terminator to carry.
-  let out = []
+  let out @ Array[Str] = []
   term.capture (Collect out) do print hi
   assert_eq $out ["hi"]
 
@@ -554,7 +558,7 @@ def capture_is_unstyled_by_default()
   # would pass piped and fail on a developer's terminal.
   assert_eq (term.sub do echo (term.text "warn" fg: :YELLOW:)) warn
   # And the console says so, which is what `echo` consulted to decide.
-  let out = []
+  let out @ Array[Str] = []
   term.capture (Collect out) do
     assert_eq (term.output().can_style) false
 
@@ -578,7 +582,7 @@ def capture_reports_no_geometry()
   # A capture is never a terminal and has no layout, and the pin still answers
   # for the real terminal — unaffected by the capture in progress.
   let host = term.console.geometry()
-  let out = []
+  let out @ Array[Str] = []
   term.capture (Collect out) do
     assert_eq (term.output().is_tty) false
     let captured = term.output().geometry()
@@ -590,8 +594,8 @@ def capture_reports_no_geometry()
 
 #[test]
 def nesting_composes()
-  let outer = []
-  let inner = []
+  let outer @ Array[Str] = []
+  let inner @ Array[Str] = []
   term.capture (Collect outer) do
     echo o1
     term.capture (Collect inner) do echo i1
@@ -602,14 +606,14 @@ def nesting_composes()
 
 #[test]
 def spawn_inherits_capture()
-  let out = []
+  let out @ Array[Str] = []
   term.capture (Collect out) do
     let s = strand.spawn do echo from-spawn
     s.join()
   assert_eq $out ["from-spawn\n"]
 
 #[test]
-def console_pins_past_capture()
+def console_pins_past_capture <strand.ScriptInput >strand.ScriptOutput
   # `term.console` is a name, so it pins to the host for `write` and `put`
   # alike; only the anonymous `term.output()` follows the capture. Run in a
   # child so the pinned bytes land in a file rather than on the test runner's
@@ -638,7 +642,7 @@ def console_pins_past_capture()
     assert_eq $err.read_str() "pinned-write\npinned-put"
 
 #[test]
-def concurrent_lines_do_not_interleave()
+def concurrent_lines_do_not_interleave <strand.ScriptInput >strand.ScriptOutput
   # `echo` writes its payload and its terminator to the host console under one
   # lock. Two locks would let another strand slip a line in between, which
   # surfaces as run-together output — most visibly plain-mode progress lines.
@@ -668,7 +672,7 @@ def concurrent_lines_do_not_interleave()
       assert ((line == "aaaaaaaaaa") || (line == "bbbbbbbbbb"))
 
 #[test]
-def child_stderr_is_captured()
+def child_stderr_is_captured <strand.ScriptInput >strand.ScriptOutput
   # An undirected child stderr is console-bound, so a capture takes it. Child
   # stdout is the data stream and still goes to the implicit sink.
   with_temp_dir do |dir|
@@ -678,14 +682,14 @@ def child_stderr_is_captured()
       shell.stdout.write "child-out\n"
 
     let path = script $dir noisy.dol $src
-    let out = []
+    let out @ Array[Str] = []
     let human = term.sub do run $shell.exe --no-cache $path stdout: $out
 
     assert_eq $human child-err
     assert_eq $out ["child-out\n"]
 
 #[test]
-def child_stdout_is_captured()
+def child_stdout_is_captured <strand.ScriptInput >strand.ScriptOutput
   # An undirected child stdout is console-bound too, so a capture takes it —
   # regardless of whether the real stdout backing the process is a terminal.
   # `dodo shell-test` itself runs with stdout redirected to a file, so this
@@ -697,18 +701,18 @@ def child_stdout_is_captured()
       shell.stderr.write "child-err\n"
 
     let path = script $dir noisy.dol $src
-    let err = []
+    let err @ Array[Str] = []
     let human = term.sub do run $shell.exe --no-cache $path stderr: $err
 
     assert_eq $human child-out
     assert_eq $err ["child-err\n"]
 
 #[test]
-def mute_silences_echo_and_child_stderr()
+def mute_silences_echo_and_child_stderr <strand.ScriptInput >strand.ScriptOutput
   # Same mechanism as `capture`, just wired to a sink that throws writes away
   # — so it composes with an enclosing capture rather than fighting it, and
   # a named `stdout:` is untouched.
-  let out = []
+  let out @ Array[Str] = []
   term.capture (Collect out) do
     term.mute do
       echo hidden
@@ -723,7 +727,7 @@ def mute_silences_echo_and_child_stderr()
       shell.stdout.write "child-out\n"
 
     let path = script $dir noisy.dol $src
-    let child_out = []
+    let child_out @ Array[Str] = []
     let human = term.sub do
       term.mute do run $shell.exe --no-cache $path stdout: $child_out
 
@@ -731,7 +735,7 @@ def mute_silences_echo_and_child_stderr()
     assert_eq $child_out ["child-out\n"]
 
 #[test]
-def mute_leaves_named_strand_output_alone()
+def mute_leaves_named_strand_output_alone <strand.ScriptInput >strand.ScriptOutput
   # Redirecting via `stdout: $out` pins the inner process's own implicit
   # output to `shell.stdout`, not `term.default` — `mute` only swaps that when
   # it is still the startup default, so an unnamed grandchild here still
@@ -744,12 +748,12 @@ def mute_leaves_named_strand_output_alone()
         echo hidden
 
     let path = script $dir quiet.dol $src
-    let out = []
+    let out @ Array[Str] = []
     run $shell.exe --no-cache $path stdout: $out
     assert_eq $out ["visible"]
 
 #[test]
-def progress_lines_use_context_capture()
+def progress_lines_use_context_capture <strand.ScriptInput >strand.ScriptOutput
   # The output active when `progress.with` starts remains the destination for
   # nested indicators, even when work installs another capture underneath it.
   if term.console.is_tty
@@ -848,7 +852,7 @@ def native_consumers_write_to_a_console()
   let recorder = Recorder()
   compress.compress $recorder :GZIP: do |stream|
     stream.write "hello" "\n"
-  let pieces = []
+  let pieces @ Array[Str | Bin] = []
   for line = recorder.lines
     for piece = line
       pieces.push $piece
@@ -870,7 +874,7 @@ def geometry_dimensions()
   assert_throws $ValueError do term.Geometry rows: -1
 
 #[test]
-def reentrant_console_does_not_recurse()
+def reentrant_console_does_not_recurse <strand.ScriptInput >strand.ScriptOutput
   # A console whose own `write` echoes falls through to the host rather than
   # routing back into itself until the call-depth limit. Run in a child so the
   # fallen-through line lands in a file — where it can be asserted on — rather
@@ -939,19 +943,21 @@ def sub_strips_exactly_one_line_ending()
     assert_eq (term.sub do term.output().write input) $expected
 
 # Console policy is fixed at startup, so each probe needs a fresh interpreter.
-def console_snapshot override force no_color
+def console_snapshot override@(Str | nil) force@(Str | nil) no_color@(Str | nil) <strand.ScriptInput -> Array[json.DecodeValue]
   with_temp_dir do |dir|
     let path = script $dir console.dol r|
       import json term strand
       let g = term.console.geometry()
       strand.put $json.encode([term.console.is_tty, term.console.can_style, g.rows, g.cols])
-    let out = []
+    let out @ Array[Str] = []
     env DOLANG_CONSOLE: $override FORCE_COLOR: $force NO_COLOR: $no_color do
       run $shell.exe --no-cache $path stdout: $out
-    json.decode $out[0]
+    let Array(values) = json.decode $out[0]
+    else fail()
+    values
 
 #[test]
-def console_color_policy()
+def console_color_policy <strand.ScriptInput >strand.ScriptOutput
   for tty force no_color expected = [
     (true, nil, nil, true),
     (false, nil, nil, false),
@@ -966,7 +972,7 @@ def console_color_policy()
     assert_eq $result[1] $expected
 
 #[test]
-def console_override_parsing()
+def console_override_parsing <strand.ScriptInput >strand.ScriptOutput
   assert_eq (console_snapshot "tty=false,cols=120,rows=40,style=true" nil nil) [false, true, 40, 120]
   assert_eq (console_snapshot " tty = false , , cols=80,rows=24 " nil nil) [false, false, 24, 80]
   let baseline = console_snapshot nil nil nil

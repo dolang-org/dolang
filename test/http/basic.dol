@@ -1,3 +1,5 @@
+@check strict
+
 import http
 import http.mock
 import test:
@@ -94,8 +96,4 @@ def json_body()
       do |_handle|
         http.get (server.url / "/api/users") do |res|
           assert_eq $res.status 200
-          let data = res.json()
-          let user0 = data[0]
-          let user1 = data[1]
-          assert_eq $user0["name"] "alice"
-          assert_eq $user1["name"] "bob"
+          assert_eq $res.json() [{"name": "alice"}, {"name": "bob"}]

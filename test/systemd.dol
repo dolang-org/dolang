@@ -1,8 +1,11 @@
+@check strict
+
 import systemd
   fs:
     - with_temp_dir
   test:
     - assert_eq
+    - assert_some
     - test
 
 let ESC = str b"\x1b"
@@ -44,14 +47,14 @@ def os_release_projections()
     assert_eq $rel.portable_scope :USER:
     assert_eq [...rel.sysext_scope] [:SYSTEM:, "future", :PORTABLE:]
     assert_eq [...rel.portable_prefixes] ["app-", "app2-"]
-    assert_eq $rel.support_end.rfc() "2030-01-02"
+    assert_eq $assert_some(rel.support_end).rfc() "2030-01-02"
     assert_eq (str rel.home_url) "https://example.com/"
     assert_eq $rel.vendor_url nil
-    let color = rel.ansi_color
-    let reverse = rel.ansi_color_reverse
+    let color = assert_some $rel.ansi_color
+    let reverse = assert_some $rel.ansi_color_reverse
     assert_eq (color("x").encode()) "$ESC[1;38;2;1;2;3mx$ESC[0m"
     assert_eq (reverse("x").encode()) "$ESC[97;44mx$ESC[0m"
-    assert_eq (rel.fancy_name.encode()) "Fancy $ESC[31mOS$ESC[0m"
+    assert_eq (assert_some(rel.fancy_name).encode()) "Fancy $ESC[31mOS$ESC[0m"
     assert_eq (rel.display_name.encode()) "Fancy $ESC[31mOS$ESC[0m"
     # `str` is the content, styling dropped.
     assert_eq (str rel.display_name) "Fancy OS"
@@ -65,7 +68,7 @@ def os_release_defaults()
     assert_eq $rel.name Linux
     assert_eq $rel.id linux
     assert_eq $rel.pretty_name Linux
-    assert_eq [...rel.id_like] []
+    assert_eq [...rel.id_like] ([] @ Array[Str])
     assert_eq $rel.release_type :STABLE:
     assert_eq $rel.portable_scope :SYSTEM:
     assert_eq [...rel.sysext_scope] [:SYSTEM:, :PORTABLE:]

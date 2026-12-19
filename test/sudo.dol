@@ -1,3 +1,5 @@
+@check strict
+
 import admin sys strand progress docker podman proc sudo
   fs:
     - read_str
@@ -9,8 +11,10 @@ import admin sys strand progress docker podman proc sudo
     - skip
     - assert
     - assert_eq
+    - assert_throws
     - fixture
     - parametrize
+    - @TestFn
     - test
     - tags
 
@@ -20,46 +24,43 @@ if (sys.os_info().os != :LINUX:)
 tags
   - slow
 
-let runtime_key = strand.Key()
+# The container backend the running test uses.
+let backend_key @ strand.Key[Str | nil] = strand.Key()
 
-def runtime()
-  runtime_key.value
-
-def backend_dispatch block :backend ...remainder
+# Runs the decorated test with the backend its `backend:` axis names, skipping
+# a backend that isn't installed. Stack below `parametrize backend: backends`.
+#[fixture]
+def backend[R @ {*(Sym): Value}]
+  block@TestFn[R] :backend@Str ...rest@R
+  <strand.ScriptInput >strand.ScriptOutput
+do
   if !run[backend].which()
     skip "$backend is not installed"
-  runtime_key.value = if (backend == "docker")
-    docker
-  else
-    podman
-  block(...remainder)
+  backend_key.with $backend do block(...rest)
 
-# Runs the decorated test once per container backend (`docker`, `podman`),
-# skipping a backend that isn't installed. Stack above `#[test]`.
-def backend func = nil
-  if (func == nil)
-    return do |func| backend $func
-  let with_backend_fixture = fixture $backend_dispatch
-  let wrapped = with_backend_fixture $func
-  parametrize $wrapped backend: ["docker", "podman"]
+# Container backends to run each test with.
+let backends = ["docker", "podman"]
 
 # Installs `sudo`, adds the `tester` and `other` accounts, and lets `tester`
 # run anything as anyone without a password. A PAM session module writes to
 # sudo's stdout on every launch, standing in for chatty PAM configurations.
 # (`pam_echo` stays quiet here, because sudo opens the session silently.)
-def prepare_image()
+def prepare_image <strand.ScriptInput >strand.ScriptOutput
   run apt-get update -q
   run apt-get install -q -y --no-install-recommends sudo procps
   run useradd -m tester
   run useradd -m other
   write /etc/sudoers.d/dolang-test "tester ALL=(ALL:ALL) NOPASSWD: ALL\n"
   unix.Path("/etc/sudoers.d/dolang-test").update_metadata mode: 0o440
-  append /etc/pam.d/sudo "session optional pam_exec.so stdout /bin/echo dolang-test-stray-output\n"
+  let _ = append /etc/pam.d/sudo "session optional pam_exec.so stdout /bin/echo dolang-test-stray-output\n"
 
 # Builds a sudo test image tagged `tag`, runs `block` with it as root, and
 # removes the image afterwards.
-def with_sudo_image tag block
-  let runtime = runtime()
+def with_sudo_image tag@Str block@(() -> nil) <strand.ScriptInput >strand.ScriptOutput
+  let runtime = if (backend_key.value == "docker")
+    docker
+  else
+    podman
   try
     runtime.build
       from: ubuntu:24.04
@@ -76,14 +77,14 @@ def with_sudo_image tag block
       catch runtime.NoImageError: _
         nil
 
-def euid()
+def euid -> Str
   sub do run id -u
 
-def uid_of name
+def uid_of name@Str -> Str
   sub do run id -u $name
 
 # Lists running `sudo` processes.
-def sudo_pids() -> Array[Str]
+def sudo_pids <strand.ScriptInput >strand.ScriptOutput -> Array[Str]
   let pids @ Array[Str] = []
   try
     run pgrep -x sudo stdout: $pids.prechomp()
@@ -92,8 +93,8 @@ def sudo_pids() -> Array[Str]
     if (err.rc != 1) => throw err
   pids
 
-#[test, backend]
-def with_elevates()
+#[test, parametrize backend: backends, backend]
+def with_elevates <strand.ScriptInput >strand.ScriptOutput
   with_sudo_image dolang-test-sudo-with-elevates:latest do
     let tester_uid = uid_of tester
     sudo.with user: tester do
@@ -106,16 +107,16 @@ def with_elevates()
         let shadow = read_str /etc/shadow
         assert $ shadow.contains "tester:"
 
-#[test, backend]
-def with_non_root_user()
+#[test, parametrize backend: backends, backend]
+def with_non_root_user <strand.ScriptInput >strand.ScriptOutput
   with_sudo_image dolang-test-sudo-with-non-root:latest do
     let other_uid = uid_of other
     sudo.with user: tester do
       sudo.with user: other do
         assert_eq $euid() $other_uid
 
-#[test, backend]
-def run_elevates()
+#[test, parametrize backend: backends, backend]
+def run_elevates <strand.ScriptInput >strand.ScriptOutput
   with_sudo_image dolang-test-sudo-run-elevates:latest do
     sudo.with user: tester do
       # sudo's stdout carries the PAM chatter after the command's own line
@@ -123,8 +124,8 @@ def run_elevates()
       sudo.run id -u stdout: $lines.prechomp()
       assert_eq $lines[0] "0"
 
-#[test, backend]
-def run_redirects()
+#[test, parametrize backend: backends, backend]
+def run_redirects <strand.ScriptInput >strand.ScriptOutput
   with_sudo_image dolang-test-sudo-run-redirects:latest do
     sudo.with user: tester do
       sudo.run tee /root/dolang-test stdin: (["elevated"].crimp()) stdout: /dev/null
@@ -135,8 +136,8 @@ def run_redirects()
       sudo.run sh -c "echo oops >&2" stderr: :STDOUT: stdout: $merged.prechomp()
       assert $ merged.contains oops
 
-#[test, backend]
-def session_reuses_agent()
+#[test, parametrize backend: backends, backend]
+def session_reuses_agent <strand.ScriptInput >strand.ScriptOutput
   with_sudo_image dolang-test-sudo-session-reuses:latest do
     sudo.with user: tester do
       let before = sudo_pids()
@@ -152,45 +153,33 @@ def session_reuses_agent()
       assert_eq $sudo_pids() $before
       s.stop()
 
-#[test, backend]
-def session_block_stops()
+#[test, parametrize backend: backends, backend]
+def session_block_stops <strand.ScriptInput >strand.ScriptOutput
   with_sudo_image dolang-test-sudo-session-block:latest do
     sudo.with user: tester do
       let before = sudo_pids()
       let uid = sudo.session do |s| s.with $euid
       assert_eq $uid "0"
       assert_eq $sudo_pids() $before
-      let failed = try
+      assert_throws $std.RuntimeError do
         sudo.session do |_| throw std.RuntimeError "block failed"
-        false
-      catch std.RuntimeError: _
-        true
-      assert $failed
       assert_eq $sudo_pids() $before
 
-#[test, backend]
-def session_unknown_user_fails()
+#[test, parametrize backend: backends, backend]
+def session_unknown_user_fails <strand.ScriptInput >strand.ScriptOutput
   with_sudo_image dolang-test-sudo-session-unknown-user:latest do
     sudo.with user: tester do
-      let failed = try
+      assert_throws $proc.Error do
         sudo.session user: dolang-no-such-user
-        false
-      catch proc.Error: _
-        true
-      assert $failed
 
-#[test, backend]
-def with_unknown_user_fails()
+#[test, parametrize backend: backends, backend]
+def with_unknown_user_fails <strand.ScriptInput >strand.ScriptOutput
   with_sudo_image dolang-test-sudo-unknown-user:latest do
-    let failed = try
+    assert_throws $proc.Error do
       sudo.with user: dolang-no-such-user do nil
-      false
-    catch proc.Error: _
-      true
-    assert $failed
 
-#[test, backend]
-def admin_session_reuses_sudo()
+#[test, parametrize backend: backends, backend]
+def admin_session_reuses_sudo <strand.ScriptInput >strand.ScriptOutput
   with_sudo_image dolang-test-admin-session-reuses:latest do
     sudo.with user: tester do
       let before = sudo_pids()
@@ -208,8 +197,8 @@ def admin_session_reuses_sudo()
       assert_eq $sudo_pids() $before
       s.stop()
 
-#[test, backend]
-def admin_session_elevates_from_root()
+#[test, parametrize backend: backends, backend]
+def admin_session_elevates_from_root <strand.ScriptInput >strand.ScriptOutput
   with_sudo_image dolang-test-admin-session-root:latest do
     let before = sudo_pids()
     let launched = admin.session do |s|

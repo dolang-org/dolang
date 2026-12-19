@@ -1,5 +1,8 @@
+@check strict
+
 import sys _vfs
   fs:
+    - @Path
     - symlink_file
     - with_temp_dir
   test:
@@ -11,11 +14,11 @@ import sys _vfs
 if (sys.os_info().family == :WINDOWS:)
   ignore "requires Unix metadata"
 
-def make_file path mode
+def make_file path@Path mode@Int
   path.open w do |file| file.write "fixture"
   path.update_metadata mode: $mode
 
-def fails block
+def fails block@(() -> Value) -> Bool
   try
     block()
     false

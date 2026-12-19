@@ -1,5 +1,8 @@
+@check strict
+
 import proc shell strand sys time
   fs:
+    - @Path
     - with_temp_dir
   test:
     - assert
@@ -16,12 +19,12 @@ def signals_need_unix()
     ignore "signaling a process needs Unix"
 
 # Waits for `path` to appear. Looping works because the loop yields.
-def await_file path
+def await_file path@Path
   while (!path.exists()) => nil
 
 # Runs `script` with `args` in the background, returning the strand. Its
 # result is the child's exit code.
-def launch dir script *args
+def launch dir@Path script@Str *args@Path <strand.ScriptInput >strand.ScriptOutput -> strand.Task[Int | nil]
   let path = (dir / "script.dol")
   path.write $script
   strand.spawn do
@@ -32,14 +35,14 @@ def launch dir script *args
       err.rc
 
 # Opens the process whose pid `path` holds, once it has been written.
-def child_at path
+def child_at path@Path -> proc.Proc
   await_file $path
   # The file can exist before the pid is in it
   while (path.read_str().trim() == "") => nil
   proc.open $int(path.read_str().trim())
 
 #[test]
-def termination_signal_interrupts_loop_that_never_suspends()
+def termination_signal_interrupts_loop_that_never_suspends <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let marker = (dir / "looping")
     let cleaned = (dir / "cleaned")
@@ -60,7 +63,7 @@ def termination_signal_interrupts_loop_that_never_suspends()
     assert $cleaned.exists()
 
 #[test]
-def second_interrupt_aborts_a_finally_that_never_ends()
+def second_interrupt_aborts_a_finally_that_never_ends <strand.ScriptInput >strand.ScriptOutput
   signals_need_unix()
   with_temp_dir do |dir|
     let pid = (dir / "pid")
@@ -82,7 +85,7 @@ def second_interrupt_aborts_a_finally_that_never_ends()
     assert_eq $child.join() 130
 
 #[test]
-def quit_aborts_a_finally_that_never_ends()
+def quit_aborts_a_finally_that_never_ends <strand.ScriptInput >strand.ScriptOutput
   signals_need_unix()
   with_temp_dir do |dir|
     let pid = (dir / "pid")
@@ -103,7 +106,7 @@ def quit_aborts_a_finally_that_never_ends()
 
 # Sends `signal`, which should only dump strands, to a script that then has to
 # finish by itself.
-def check_dump_leaves_script_running signal
+def check_dump_leaves_script_running signal@proc.Signal <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let pid = (dir / "pid")
     let dumped = (dir / "dumped")
@@ -123,19 +126,19 @@ def check_dump_leaves_script_running signal
     assert_eq $child.join() 0
 
 #[test]
-def strand_dump_leaves_the_script_running()
+def strand_dump_leaves_the_script_running <strand.ScriptInput >strand.ScriptOutput
   signals_need_unix()
   check_dump_leaves_script_running :USR1:
 
 #[test]
-def status_request_leaves_the_script_running()
+def status_request_leaves_the_script_running <strand.ScriptInput >strand.ScriptOutput
   let os = sys.os_info().os
   if (os != :MACOS: && os != :FREEBSD:)
     ignore "only macOS and FreeBSD have SIGINFO"
   check_dump_leaves_script_running :INFO:
 
 #[test]
-def first_exit_request_wins()
+def first_exit_request_wins <strand.ScriptInput >strand.ScriptOutput
   with_temp_dir do |dir|
     let script = r|
       try
@@ -146,7 +149,7 @@ def first_exit_request_wins()
     assert_eq $child.join() 3
 
 #[test]
-def interrupt_aborts_background_strands_left_running()
+def interrupt_aborts_background_strands_left_running <strand.ScriptInput >strand.ScriptOutput
   signals_need_unix()
   with_temp_dir do |dir|
     let pid = (dir / "pid")
@@ -172,7 +175,7 @@ def interrupt_aborts_background_strands_left_running()
     assert_eq $child.join() 0
 
 #[test]
-def abort_kills_a_child_still_in_its_grace_period()
+def abort_kills_a_child_still_in_its_grace_period <strand.ScriptInput >strand.ScriptOutput
   signals_need_unix()
   with_temp_dir do |dir|
     let pid = (dir / "pid")
@@ -193,4 +196,4 @@ def abort_kills_a_child_still_in_its_grace_period()
     p.signal :INT:
     assert_eq $child.join() 130
     # Killed rather than left running out its grace period
-    stubborn.wait()
+    let _ = stubborn.wait()

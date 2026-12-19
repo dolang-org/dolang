@@ -1,3 +1,5 @@
+@check strict
+
 import http
 import http.mock
 import std: {MissingPosError, ValueError}
@@ -6,6 +8,7 @@ import test:
   - assert
   - assert_catch
   - assert_eq
+  - assert_some
   - assert_throws
   - test
 
@@ -19,8 +22,8 @@ def expect_satisfied()
         respond:
           status: 200
       do |_handle|
-        http.get (server.url / "/counted")
-        http.get (server.url / "/counted")
+        let _ = http.get (server.url / "/counted")
+        let _ = http.get (server.url / "/counted")
 
 #[test]
 def expect_satisfied_range()
@@ -32,8 +35,8 @@ def expect_satisfied_range()
         respond:
           status: 200
       do |_handle|
-        http.get (server.url / "/counted")
-        http.get (server.url / "/counted")
+        let _ = http.get (server.url / "/counted")
+        let _ = http.get (server.url / "/counted")
 
 #[test]
 def expect_violated()
@@ -235,9 +238,15 @@ def url_composes_absolute_and_relative_paths()
 #[test]
 def invalid_matchers_raise()
   http.mock.Server do |server|
-    for item = [{method: "G T"}, {path: "/a?b=1"}, {path: "http://host/x"}]
-      assert_throws $ValueError do
-        server.mock {...item, respond: {status: 200}}
+    let items @ Array[http.mock.Item] = $
+      - method: "G T"
+        respond: {status: 200}
+      - path: "/a?b=1"
+        respond: {status: 200}
+      - path: "http://host/x"
+        respond: {status: 200}
+    for item = items
+      assert_throws $ValueError do server.mock $item
 
 #[test]
 def reset_unmounts_persistent_mocks()
@@ -255,7 +264,7 @@ def reset_unmounts_persistent_mocks()
     assert_eq $handle.received() ()
     let err = assert_catch $Assert do
       handle.verify()
-    assert ((err.message.contains "mock: unmounted"))
+    assert (assert_some(err.message).contains "mock: unmounted")
     handle.unmount()
 
 #[test]
@@ -278,7 +287,7 @@ def reset_inside_scoped_mock()
             status: 200
         do |_handle|
           server.reset()
-    assert ((err.message.contains "counted: unmounted"))
+    assert (assert_some(err.message).contains "counted: unmounted")
 
 #[test]
 def unmount_inside_scoped_mock()
@@ -394,4 +403,4 @@ def fault_responses_count_as_matches()
     assert_throws $ValueError do
       server.mock
         - respond:
-            fault: :BOGUS:
+            fault: (:BOGUS: !@ std.Unknown)

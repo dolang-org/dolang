@@ -1,3 +1,5 @@
+@check strict
+
 import compress digest http http.mock json tar transfer zip
   testlib.vfs:
     - vfs
@@ -12,11 +14,14 @@ import compress digest http http.mock json tar transfer zip
     - assert
     - assert_catch
     - assert_eq
+    - assert_some
     - assert_throws
+    - fail
     - test
 
 import fs.unix: unix_fs
 import time: {DateTime}
+@import url: {Url}
 
 #[test, vfs]
 def local_get_returns_path()
@@ -52,7 +57,7 @@ def http_get_downloads_and_caches()
         # that silently falls back to a default root fails here.
         let result = transfer.get (server.url / "/file.bin") cache: (Path "artifacts")
         assert_eq $result.read_str() hello
-        assert_eq $result.parent.parent (Path "artifacts")
+        assert_eq $assert_some(result.parent).parent (Path "artifacts")
 
 #[test, vfs]
 def http_get_revalidates_with_etag()
@@ -106,18 +111,21 @@ let HELLO_SHA256 = "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043
 # The cache lays an entry out under the BLAKE3 of the normalized URL, so tests
 # can plant one directly. That is the only way to produce a partial download:
 # the mock server cannot cut a response short mid-body.
-def cache_entry cache url
+def cache_entry cache@Path url@Url -> Path
   let entry = (cache / "${digest.blake3(str url):x}")
   entry.create_dir all: true
   entry
 
-def write_cache_metadata entry metadata
-  (entry / "metadata.json").write $ json.encode $metadata
+def write_cache_metadata entry@Path metadata@json.EncodeValue
+  let _ = (entry / "metadata.json").write $ json.encode $metadata
 
-def read_cache_metadata entry
-  json.decode((entry / "metadata.json").read_str())
+def read_cache_metadata entry@Path -> Dict[Str, json.DecodeValue]
+  let text = (entry / "metadata.json").read_str()
+  let Dict(metadata) = json.decode(text)
+  else fail()
+  metadata
 
-def seed_partial cache url name bytes :etag = nil :total = nil
+def seed_partial cache@Path url@Url name@Str bytes@Bin :etag@(Str | nil) = nil :total@(Int | nil) = nil -> Path
   let entry = (cache_entry cache url)
   (entry / "$name.part").write $bytes
   let identity = (str url)
@@ -548,18 +556,18 @@ def pack_applies_overrides()
     - {path: "hello.txt", mode: 0o600, ...common}
     - {path: "nested", mode: 0o700, ...common}
 
-def compress_raw source destination format
+def compress_raw source@Path destination@Path format@compress.Format
   compress.compress $destination $format do |stream|
-    stream.write $source.read()
+    let _ = stream.write $source.read()
 
 #[test, vfs]
 def raw_compression_round_trips()
   let source = Path "payload.bin"
   source.write b"\x00hello\xffworld\n"
-  let formats = $
-    - [:GZIP:, "payload.GZ"]
-    - [:ZSTD:, "payload.zst"]
-    - [:XZ:, "payload.xz"]
+  let formats @ Array[Tuple[compress.Format, Str]] = $
+    - (:GZIP:, "payload.GZ")
+    - (:ZSTD:, "payload.zst")
+    - (:XZ:, "payload.xz")
   for format name = formats
     let compressed = Path $name
     compress_raw $source $compressed $format
