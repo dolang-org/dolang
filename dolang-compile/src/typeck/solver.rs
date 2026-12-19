@@ -374,7 +374,7 @@ pub(crate) enum OriginKind {
 }
 
 /// Where an origin is
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Site {
     /// A site in the unit being checked
     Local(diag::Span),
@@ -683,7 +683,7 @@ pub(crate) enum Reach {
     Dynamic,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Dependency {
     pub(crate) obligation: ObligationId,
     pub(crate) step: Step,
@@ -695,7 +695,7 @@ pub(crate) struct Dependency {
 /// The other parent of a bound propagation `L <: U`, which imposed the bound
 /// on the variable `L <: V <: U` pairs with its parent's. Of several that
 /// imposed it, it's the earliest recorded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Partner {
     pub(crate) obligation: ObligationId,
     /// Whether it imposed the upper bound, and so gives the child's expected
@@ -847,6 +847,9 @@ pub(crate) struct Diagnostic {
     pub(crate) issue: Issue,
     /// Root-to-leaf path; each node retains its relation and reduction metadata.
     pub(crate) path: Vec<ObligationId>,
+    /// The edge the path takes into each node after the root, as one parent
+    /// can reach a child by several
+    pub(crate) edges: Vec<Dependency>,
 }
 
 /// A contradiction and the derivation path to it, resolved where it was found
@@ -3807,38 +3810,40 @@ impl<'db> Solver<'db> {
     /// union's misfit when there are several, which is all the union's relation
     /// says.
     pub(crate) fn explain(&self, outcome: &Outcome) -> alias::Box<[Contradicted]> {
-        let step = |parent: ObligationId, child: ObligationId| {
-            self.dependencies(parent)
-                .into_iter()
-                .find(|dependency| dependency.obligation == child)
-                .map(|dependency| dependency.step)
-        };
-        let member = |path: &[ObligationId]| match path {
-            &[.., parent, child] => matches!(step(parent, child), Some(Step::UnionMember(_)))
-                .then(|| path[..path.len() - 1].to_vec()),
+        // The path to the union a member's path steps into its member from
+        let member = |path: &[ObligationId], edges: &[Dependency]| match edges.last() {
+            Some(Dependency {
+                step: Step::UnionMember(_),
+                ..
+            }) => Some((
+                path[..path.len() - 1].to_vec(),
+                edges[..edges.len() - 1].to_vec(),
+            )),
             _ => None,
         };
         let contradictions: Vec<_> = outcome
             .diagnostics
             .iter()
             .filter_map(|diagnostic| match diagnostic.issue {
-                Issue::Contradiction(contradiction) => {
-                    Some((diagnostic.path.clone(), contradiction))
-                }
+                Issue::Contradiction(contradiction) => Some((
+                    (diagnostic.path.clone(), diagnostic.edges.clone()),
+                    contradiction,
+                )),
                 Issue::Residual(_) => None,
             })
             .collect();
-        let mut members: FxHashMap<Vec<ObligationId>, usize> = FxHashMap::default();
-        for (path, _) in &contradictions {
-            if let Some(union) = member(path) {
+        let mut members: FxHashMap<(Vec<ObligationId>, Vec<Dependency>), usize> =
+            FxHashMap::default();
+        for ((path, edges), _) in &contradictions {
+            if let Some(union) = member(path, edges) {
                 *members.entry(union).or_default() += 1;
             }
         }
         let mut causes = Vec::new();
-        for (path, contradiction) in contradictions {
-            let cause = match member(&path) {
+        for ((path, edges), contradiction) in contradictions {
+            let cause = match member(&path, &edges) {
                 Some(union) if members[&union] > 1 => (union, Contradiction::Outside),
-                _ => (path, contradiction),
+                _ => ((path, edges), contradiction),
             };
             if !causes.contains(&cause) {
                 causes.push(cause);
@@ -3847,28 +3852,26 @@ impl<'db> Solver<'db> {
         let mut found = FxHashMap::default();
         causes
             .into_iter()
-            .map(|(path, contradiction)| Contradicted {
+            .map(|((path, edges), contradiction)| Contradicted {
                 contradiction,
-                path: self.trace(outcome, &path, &mut found),
+                path: self.trace(outcome, &path, &edges, &mut found),
             })
             .collect()
     }
 
-    /// A path of an outcome's diagnostic from its root, resolved as diagnostics
-    /// read it, carrying what's found of each node's sides in `found`. An
-    /// assignment's hub is left out: the node after it is reached by the
-    /// assignment.
+    /// A path of an outcome's diagnostic from its root, by the edges it takes
+    /// into each node after the root, resolved as diagnostics read it,
+    /// carrying what's found of each node's sides in `found`. An assignment's
+    /// hub is left out: the node after it is reached by the assignment.
     pub(crate) fn trace(
         &self,
         outcome: &Outcome,
         path: &[ObligationId],
+        edges: &[Dependency],
         found: &mut FxHashMap<ObligationId, Option<Provenance>>,
     ) -> alias::Box<[Node]> {
-        let edge = |parent: ObligationId, child: ObligationId| {
-            self.dependencies(parent)
-                .into_iter()
-                .find(|dependency| dependency.obligation == child)
-        };
+        // The edge into the node after `index`
+        let edge = |index: usize| edges.get(index);
         // A value is shown apart from the bounds an argument held back takes
         // from what's expected of it
         let seeded = self.seeded();
@@ -3891,7 +3894,7 @@ impl<'db> Solver<'db> {
             let bound = || {
                 let (actual_side, expected_side) = self.relation(path[index]).sides()?;
                 let next = *path.get(index + 1)?;
-                let dependency = edge(path[index], next)?;
+                let dependency = edge(index)?;
                 if let Step::Selected(_) = dependency.step {
                     let (_, item) = self.relation(next).sides()?;
                     return Some((self.reify(item).ok()?, true));
@@ -3918,7 +3921,7 @@ impl<'db> Solver<'db> {
             }
         };
         path.iter()
-            .zip(self.carry(outcome.provenance.clone(), path, found))
+            .zip(self.carry(outcome.provenance.clone(), edges, found))
             .enumerate()
             .filter(|&(_, (&obligation, _))| {
                 !matches!(self.relation(obligation), Relation::Assigned(_))
@@ -3927,8 +3930,8 @@ impl<'db> Solver<'db> {
                 obligation,
                 step: index
                     .checked_sub(1)
-                    .and_then(|parent| edge(path[parent], obligation))
-                    .map(|dependency| dependency.step),
+                    .and_then(edge)
+                    .map(|dependency| dependency.step.clone()),
                 sides: self
                     .relation(obligation)
                     .sides()
@@ -5349,7 +5352,7 @@ impl<'db> Solver<'db> {
     /// judged in the same state
     fn outcome_among(&self, constraint: ConstraintId, culprits: &Culprits) -> Outcome {
         let root = &self.roots[constraint.index()];
-        let (status, diagnostics) = self.trace_root(root.obligation, culprits);
+        let (status, diagnostics) = self.trace_root(root, culprits);
         Outcome {
             constraint,
             status,
@@ -5359,22 +5362,39 @@ impl<'db> Solver<'db> {
     }
 
     /// The status of a root obligation, and the issues that decide it
-    fn trace_root(&self, root: ObligationId, culprits: &Culprits) -> (Status, Vec<Diagnostic>) {
+    fn trace_root(&self, root: &Root, culprits: &Culprits) -> (Status, Vec<Diagnostic>) {
+        let Root {
+            obligation: root,
+            ref provenance,
+            ..
+        } = *root;
         let mut diagnostics = vec![];
         // Iterative DFS keeps reporting safe even when the obligation graph is
-        // deep. Each entry carries the step that reached it.
-        let mut stack = vec![(root, false, None)];
+        // deep. Each entry carries the edge that reached it, and the origins
+        // carried along it. An obligation is interned by its terms, so one may
+        // be a premise for several places in source, as arguments that don't
+        // fit alike are: it's visited once for each place its actual side
+        // comes from.
+        let mut found = FxHashMap::default();
+        let site = |origins: &Provenance| origins.actual.as_ref().map(|origin| origin.site);
+        let mut stack: Vec<(ObligationId, bool, Option<Dependency>, Provenance)> =
+            vec![(root, false, None, provenance.clone())];
         let mut active = FxHashSet::default();
         let mut visited = FxHashSet::default();
         let mut path = vec![];
+        // The step into each obligation on the path, and the edge into each
+        // after the root
         let mut steps = vec![];
-        while let Some((id, exit, step)) = stack.pop() {
+        let mut edges = vec![];
+        while let Some((id, exit, edge, origins)) = stack.pop() {
             if exit {
                 active.remove(&id);
                 path.pop();
                 steps.pop();
+                edges.truncate(path.len().saturating_sub(1));
                 continue;
             }
+            let step = edge.as_ref().map(|edge| edge.step.clone());
             if active.contains(&id) {
                 let start = path.iter().rposition(|&on| on == id).unwrap();
                 if !self.coinductive(&path[start..], &steps[start + 1..], step.as_ref()) {
@@ -5389,6 +5409,7 @@ impl<'db> Solver<'db> {
                         diagnostics.push(Diagnostic {
                             issue: Issue::Contradiction(Contradiction::Rigid),
                             path: path[..=start + from].to_vec(),
+                            edges: edges[..start + from].to_vec(),
                         });
                         continue;
                     }
@@ -5400,38 +5421,45 @@ impl<'db> Solver<'db> {
                     };
                     let mut cycle = path.clone();
                     cycle.push(id);
+                    let mut back = edges.clone();
+                    back.extend(edge);
                     diagnostics.push(Diagnostic {
                         issue: residual.into(),
                         path: cycle,
+                        edges: back,
                     });
                 }
                 continue;
             }
-            if !visited.insert(id) {
+            if !visited.insert((id, site(&origins))) {
                 continue;
             }
             active.insert(id);
             path.push(id);
             steps.push(step);
+            edges.extend(edge);
             match self.progress(id).state.get() {
                 State::Pending => diagnostics.push(Diagnostic {
                     issue: Residual::Exhausted.into(),
                     path: path.clone(),
+                    edges: edges.clone(),
                 }),
                 State::Issue(issue) => diagnostics.push(Diagnostic {
                     issue,
                     path: path.clone(),
+                    edges: edges.clone(),
                 }),
                 State::Reduced => {}
             }
-            stack.push((id, true, None));
+            stack.push((id, true, None, Provenance::NONE));
             let premises = self.progress(id).active.borrow();
             for dependency in self
                 .dependencies(id)
                 .into_iter()
                 .filter(|d| premises.contains(&(d.obligation, d.step.clone())))
             {
-                stack.push((dependency.obligation, false, Some(dependency.step)));
+                let carried = self.carry_edge(origins.clone(), &dependency, &mut found);
+                stack.push((dependency.obligation, false, Some(dependency), carried));
             }
         }
         // A judgment that waits on a variable whose solution would refer to
@@ -5471,6 +5499,7 @@ impl<'db> Solver<'db> {
                     diagnostics.push(Diagnostic {
                         issue,
                         path: path.to_vec(),
+                        edges: path.edges(),
                     });
                 }
                 Continue(())
@@ -5495,6 +5524,7 @@ impl<'db> Solver<'db> {
                     found.push(Diagnostic {
                         issue: ambiguous,
                         path: path.to_vec(),
+                        edges: path.edges(),
                     });
                 }
                 Continue(())
@@ -5510,6 +5540,7 @@ impl<'db> Solver<'db> {
                 Diagnostic {
                     issue: Residual::Exhausted.into(),
                     path: vec![root],
+                    edges: vec![],
                 },
             );
         }
@@ -5542,7 +5573,9 @@ struct Culprits {
 /// The path [`Solver::history`] reached an obligation by
 #[derive(Clone, Copy)]
 struct Trail<'a> {
-    steps: &'a [(ObligationId, Option<usize>)],
+    /// Each obligation reached, with the index of the one it was reached from
+    /// and the edge from it
+    steps: &'a [(ObligationId, Option<(usize, Dependency)>)],
     at: usize,
 }
 
@@ -5552,12 +5585,24 @@ impl Trail<'_> {
         let mut path = Vec::new();
         let mut at = Some(self.at);
         while let Some(index) = at {
-            let (id, parent) = self.steps[index];
+            let (id, ref parent) = self.steps[index];
             path.push(id);
-            at = parent;
+            at = parent.as_ref().map(|&(parent, _)| parent);
         }
         path.reverse();
         path
+    }
+
+    /// The edges the path takes, from the root
+    fn edges(self) -> Vec<Dependency> {
+        let mut edges = Vec::new();
+        let mut at = self.at;
+        while let (_, Some((parent, edge))) = &self.steps[at] {
+            edges.push(edge.clone());
+            at = *parent;
+        }
+        edges.reverse();
+        edges
     }
 }
 
@@ -5580,7 +5625,6 @@ impl Solver<'_> {
         if !inside(root) {
             return Continue(());
         }
-        // Each step reached, with the index of the one it was reached from
         let mut steps = vec![(root, None)];
         let mut history = vec![0];
         let mut seen = FxHashSet::from_iter([root]);
@@ -5595,7 +5639,7 @@ impl Solver<'_> {
                     continue;
                 }
                 history.push(steps.len());
-                steps.push((dependency.obligation, Some(at)));
+                steps.push((dependency.obligation, Some((at, dependency))));
             }
         }
         Continue(())
@@ -5624,12 +5668,12 @@ impl Solver<'_> {
         reaching
     }
 
-    /// The path a diagnostic would read from a root to `target`, with the
-    /// root's provenance: from the first root, in the order they're
+    /// The edges of the path a diagnostic would read from a root to `target`,
+    /// with the root's provenance: from the first root, in the order they're
     /// registered, that reaches it as [`Self::history`] walks, preferring one
     /// that doesn't take an assignment. The roots of solvers this one is
     /// nested in come first, as a fork's follow its parent's once absorbed.
-    fn path_to(&self, target: ObligationId) -> Option<(Provenance, Vec<ObligationId>)> {
+    fn path_to(&self, target: ObligationId) -> Option<(Provenance, Vec<Dependency>)> {
         let roots = self.every_root();
         for assignments in [false, true] {
             for root in &roots {
@@ -5638,11 +5682,11 @@ impl Solver<'_> {
                     if id != target {
                         return Continue(());
                     }
-                    found = Some(path.to_vec());
+                    found = Some(path.edges());
                     Break(())
                 });
-                if let Some(path) = found {
-                    return Some((root.provenance.clone(), path));
+                if let Some(edges) = found {
+                    return Some((root.provenance.clone(), edges));
                 }
             }
         }
@@ -5686,8 +5730,8 @@ impl Solver<'_> {
         }
         found.insert(obligation, None);
         let origins = match self.path_to(obligation) {
-            Some((provenance, path)) => self
-                .carry(provenance, &path, found)
+            Some((provenance, edges)) => self
+                .carry(provenance, &edges, found)
                 .pop()
                 .expect("a path has its root"),
             None => Provenance::NONE,
@@ -5697,7 +5741,7 @@ impl Solver<'_> {
     }
 
     /// The origins of each obligation on a path from a root with
-    /// `provenance`. Each child keeps its parent's, except where a step says
+    /// `provenance`, by the edges it takes. Each child keeps its parent's, except where a step says
     /// otherwise:
     ///
     /// - A call's arguments are the call's, and an item or key of them is
@@ -5715,121 +5759,124 @@ impl Solver<'_> {
     fn carry(
         &self,
         provenance: Provenance,
-        path: &[ObligationId],
+        edges: &[Dependency],
         found: &mut FxHashMap<ObligationId, Option<Provenance>>,
     ) -> Vec<Provenance> {
         let mut origins = vec![provenance];
-        for pair in path.windows(2) {
-            let &[parent, child] = pair else {
-                unreachable!("a pair")
-            };
+        for dependency in edges {
             let carried = origins.last().expect("a path has its root").clone();
-            let dependency = self
-                .dependencies(parent)
-                .into_iter()
-                .find(|dependency| dependency.obligation == child);
-            let next = match (&dependency, &carried.actual) {
-                (
-                    Some(Dependency {
-                        step: Step::Arguments,
-                        ..
-                    }),
-                    Some(Origin {
-                        kind: OriginKind::Call { arguments, .. },
-                        site,
-                    }),
-                ) => Provenance {
-                    actual: Some(Origin {
-                        kind: OriginKind::Arguments(arguments.clone()),
-                        site: *site,
-                    }),
-                    expected: carried.expected,
-                },
-                (
-                    Some(Dependency {
-                        step: Step::Item(index) | Step::Key(index),
-                        ..
-                    }),
-                    Some(Origin {
-                        kind: OriginKind::Arguments(arguments),
-                        ..
-                    }),
-                ) => Provenance {
-                    actual: arguments
-                        .get(*index)
-                        .map(|&span| Origin::local(OriginKind::Expression, span)),
-                    expected: None,
-                },
-                // A rest's items are the arguments it takes
-                (
-                    Some(Dependency {
-                        step: Step::Rest(items) | Step::Repeat(items),
-                        ..
-                    }),
-                    Some(Origin {
-                        kind: OriginKind::Arguments(arguments),
-                        site,
-                    }),
-                ) => Provenance {
-                    actual: Some(Origin {
-                        kind: OriginKind::Arguments(
-                            items
-                                .iter()
-                                .filter_map(|&index| arguments.get(index).copied())
-                                .collect(),
-                        ),
-                        site: *site,
-                    }),
-                    expected: carried.expected,
-                },
-                (
-                    Some(Dependency {
-                        step: Step::BoundPropagation,
-                        partner: Some(partner),
-                        ..
-                    }),
-                    _,
-                ) => {
-                    let other = self.origins(partner.obligation, found);
-                    match partner.upper {
-                        true => Provenance {
-                            actual: carried.actual,
-                            expected: other.expected,
-                        },
-                        false => Provenance {
-                            actual: other.actual,
-                            expected: carried.expected,
-                        },
-                    }
-                }
-                // An assignment's hub passes its source's on
-                (
-                    Some(Dependency {
-                        step: Step::Assignment,
-                        ..
-                    }),
-                    _,
-                ) if matches!(self.relation(child), Relation::Assigned(_)) => carried,
-                (
-                    Some(Dependency {
-                        step: Step::Assignment,
-                        ..
-                    }),
-                    _,
-                ) => Provenance {
-                    actual: carried.actual,
-                    expected: self.origins(child, found).expected,
-                },
-                // The child's sides are its parent's, swapped
-                (Some(dependency), _) if dependency.step.reverses() => Provenance {
-                    actual: carried.expected,
-                    expected: carried.actual,
-                },
-                _ => carried,
-            };
-            origins.push(next);
+            origins.push(self.carry_edge(carried, dependency, found));
         }
         origins
+    }
+
+    /// The origins of the obligation `dependency` reaches from one with
+    /// `carried` (see [`Self::carry`])
+    fn carry_edge(
+        &self,
+        carried: Provenance,
+        dependency: &Dependency,
+        found: &mut FxHashMap<ObligationId, Option<Provenance>>,
+    ) -> Provenance {
+        match (dependency, &carried.actual) {
+            (
+                Dependency {
+                    step: Step::Arguments,
+                    ..
+                },
+                Some(Origin {
+                    kind: OriginKind::Call { arguments, .. },
+                    site,
+                }),
+            ) => Provenance {
+                actual: Some(Origin {
+                    kind: OriginKind::Arguments(arguments.clone()),
+                    site: *site,
+                }),
+                expected: carried.expected,
+            },
+            (
+                Dependency {
+                    step: Step::Item(index) | Step::Key(index),
+                    ..
+                },
+                Some(Origin {
+                    kind: OriginKind::Arguments(arguments),
+                    ..
+                }),
+            ) => Provenance {
+                actual: arguments
+                    .get(*index)
+                    .map(|&span| Origin::local(OriginKind::Expression, span)),
+                expected: None,
+            },
+            // A rest's items are the arguments it takes
+            (
+                Dependency {
+                    step: Step::Rest(items) | Step::Repeat(items),
+                    ..
+                },
+                Some(Origin {
+                    kind: OriginKind::Arguments(arguments),
+                    site,
+                }),
+            ) => Provenance {
+                actual: Some(Origin {
+                    kind: OriginKind::Arguments(
+                        items
+                            .iter()
+                            .filter_map(|&index| arguments.get(index).copied())
+                            .collect(),
+                    ),
+                    site: *site,
+                }),
+                expected: carried.expected,
+            },
+            (
+                Dependency {
+                    step: Step::BoundPropagation,
+                    partner: Some(partner),
+                    ..
+                },
+                _,
+            ) => {
+                let other = self.origins(partner.obligation, found);
+                match partner.upper {
+                    true => Provenance {
+                        actual: carried.actual,
+                        expected: other.expected,
+                    },
+                    false => Provenance {
+                        actual: other.actual,
+                        expected: carried.expected,
+                    },
+                }
+            }
+            // An assignment's hub passes its source's on
+            (
+                Dependency {
+                    step: Step::Assignment,
+                    ..
+                },
+                _,
+            ) if matches!(self.relation(dependency.obligation), Relation::Assigned(_)) => carried,
+            (
+                Dependency {
+                    step: Step::Assignment,
+                    ..
+                },
+                _,
+            ) => Provenance {
+                actual: carried.actual,
+                expected: self.origins(dependency.obligation, found).expected,
+            },
+            // The child's sides are its parent's, swapped
+            (dependency, _) if dependency.step.reverses() => Provenance {
+                actual: carried.expected,
+                expected: carried.actual,
+            },
+            _ => carried,
+        }
     }
 }
 

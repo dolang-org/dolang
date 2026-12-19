@@ -1,0 +1,76 @@
+@check strict
+
+# Each argument that doesn't fit is reported where it is, though several fail
+# against the same type.
+
+def f :a@Str = "" :b@Str = "" :c@Int = 0 :d@Int = 0
+  let _ = [a, b, c, d]
+  nil
+
+def g x@Str y@Str
+  let _ = [x, y]
+  nil
+
+def h xs @ Array[Str]
+  let _ = xs
+  nil
+
+pub def keys()
+  f a: nil b: nil c: nil d: nil
+  # error: expected `std.Str`, found `nil`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   f a: nil b: nil c: nil d: nil
+  #    |        ^^^
+  # error: expected `std.Str`, found `nil`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   f a: nil b: nil c: nil d: nil
+  #    |               ^^^
+  # error: expected `std.Int`, found `nil`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   f a: nil b: nil c: nil d: nil
+  #    |                      ^^^
+  # error: expected `std.Int`, found `nil`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   f a: nil b: nil c: nil d: nil
+  #    |                             ^^^
+  f a: 1 b: 2
+  # error: expected `std.Str`, found `1`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   f a: 1 b: 2
+  #    |        ^
+  # error: expected `std.Str`, found `2`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   f a: 1 b: 2
+  #    |             ^
+
+pub def positions()
+  g nil nil
+  # error: expected `std.Str`, found `nil`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   g nil nil
+  #    |     ^^^
+  # error: expected `std.Str`, found `nil`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   g nil nil
+  #    |         ^^^
+
+pub def items()
+  h [nil, nil]
+  # error: expected `std.Str`, found `nil`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   h [nil, nil]
+  #    |      ^^^
+  # error: expected `std.Str`, found `nil`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   h [nil, nil]
+  #    |           ^^^

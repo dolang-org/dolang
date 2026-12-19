@@ -675,17 +675,12 @@ impl<'db> Solver<'db> {
             Some(&self.db.declaration(family.declaration).cases[index].discriminants)
         });
         let mut item = false;
-        for pair in diagnostic.path.windows(2) {
-            let step = self
-                .dependencies(pair[0])
-                .into_iter()
-                .find(|dependency| dependency.obligation == pair[1])
-                .map(|dependency| dependency.step);
-            match step {
-                Some(Step::CaseResult) => return false,
-                Some(Step::Key(_)) if !item => return true,
-                Some(Step::Item(_)) if !item => {
-                    let Relation::Subtype { expected, .. } = self.relation(pair[1]) else {
+        for edge in &diagnostic.edges {
+            match edge.step {
+                Step::CaseResult => return false,
+                Step::Key(_) if !item => return true,
+                Step::Item(_) if !item => {
+                    let Relation::Subtype { expected, .. } = self.relation(edge.obligation) else {
                         return true;
                     };
                     // An included schema is still the case's own
@@ -703,13 +698,15 @@ impl<'db> Solver<'db> {
                         item = true;
                     }
                 }
-                Some(
-                    Step::Argument { .. }
-                    | Step::Parameters
-                    | Step::Return
-                    | Step::Input
-                    | Step::Output,
-                ) if item => return false,
+                Step::Argument { .. }
+                | Step::Parameters
+                | Step::Return
+                | Step::Input
+                | Step::Output
+                    if item =>
+                {
+                    return false;
+                }
                 _ => {}
             }
         }
