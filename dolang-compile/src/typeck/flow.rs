@@ -1109,7 +1109,7 @@ impl<'a, 'u> Flow<'a, 'u> {
         solver.constrain(
             solver.closed(actual),
             solver.closed(expected),
-            Provenance::default(),
+            Provenance::probe(),
         );
         let outcome = solver.solve().remove(0);
         read(&solver, outcome)

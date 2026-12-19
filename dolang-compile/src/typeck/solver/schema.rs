@@ -147,6 +147,13 @@ pub(super) fn range(multiplicity: Multiplicity) -> (usize, Option<usize>) {
     }
 }
 
+/// Where an item sits in a schema: at a position, or under a key
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ItemPlace {
+    Position(usize),
+    Key(TypeId),
+}
+
 impl Solver<'_> {
     /// Choose a closed shape from schema upper bounds. This is deliberately
     /// limited to required literal items; it does not invent schema intersections.
@@ -172,35 +179,33 @@ impl Solver<'_> {
         let mut position = 0;
         let mut items = Vec::new();
         for source in shape.iter() {
-            let (key, mut value) = match source.element {
+            let (place, mut value) = match source.element {
                 Element::Positional(value) => {
-                    let key = self.db.intern(Type::Literal(Literal::Int(position)));
                     position += 1;
-                    (key, value)
+                    (ItemPlace::Position(position - 1), value)
                 }
-                Element::Keyed { key, value } => (key, value),
+                Element::Keyed { key, value } => (ItemPlace::Key(key), value),
                 Element::Include(_) | Element::Map(_) => unreachable!("a closed literal shape"),
             };
             for &bound in upper {
                 if matches!(self.db.ty(bound), Type::Unknown(_)) {
                     continue;
                 }
-                let projected = self
-                    .schema_item(bound, key)
+                let landed = self
+                    .landing_item(bound, place)
                     .map_err(|_| Residual::Inference)?;
-                if projected == self.db.unknown() {
+                if landed == self.db.unknown() {
                     continue;
                 }
                 value = if value == self.db.unknown() {
-                    projected
+                    landed
                 } else {
-                    self.meet(value, projected)
-                        .map_err(|_| Residual::Inference)?
+                    self.meet(value, landed).map_err(|_| Residual::Inference)?
                 };
             }
-            let element = match source.element {
-                Element::Positional(_) => Element::Positional(value),
-                _ => Element::Keyed { key, value },
+            let element = match place {
+                ItemPlace::Position(_) => Element::Positional(value),
+                ItemPlace::Key(key) => Element::Keyed { key, value },
             };
             items.push(SchemaItem {
                 multiplicity: Multiplicity::Required,
@@ -218,6 +223,101 @@ impl Solver<'_> {
             }
         }
         Ok(candidate)
+    }
+
+    /// The meet of the values of a closed schema's items that an item at a place
+    /// lands on (see [`Self::landing_values`])
+    pub(crate) fn landing_item(&self, schema: TypeId, place: ItemPlace) -> Result<TypeId, Issue> {
+        let mut met = self.db.top();
+        for value in self.landing_values(schema, place)? {
+            met = self.meet(met, value)?;
+        }
+        Ok(met)
+    }
+
+    /// The values of a closed schema's items that an item at a place may land
+    /// on, as relating schemas matches them: a position lands on the positional
+    /// items that may sit at its index, and a key on the items of that literal
+    /// key, or without any, on the domains that own it. Unlike a projection's selection, a
+    /// position is no `Int` key. A schema family's item lands in whichever case
+    /// it is, as a read of it does.
+    fn landing_values(&self, schema: TypeId, place: ItemPlace) -> Result<Vec<TypeId>, Issue> {
+        if let Some(cases) = self.family_cases(schema, Variance::Invariant) {
+            let mut values = Vec::new();
+            let mut refused = None;
+            for case in cases {
+                match self.landing_values(case, place) {
+                    Ok(landed) => values.extend(landed),
+                    Err(issue @ Issue::Contradiction(_)) => {
+                        refused.get_or_insert(issue);
+                    }
+                    Err(issue) => return Err(issue),
+                }
+            }
+            return match refused {
+                Some(issue) if values.is_empty() => Err(issue),
+                _ => Ok(values),
+            };
+        }
+        let mut shape = Shape::default();
+        let term = self.closed(schema);
+        self.include(term, Multiplicity::Required, 0, None, &mut shape, 0)?;
+        // An included schema not yet known may hold any item in its lanes
+        let lanes = |opaque: &&Opaque| match place {
+            ItemPlace::Position(_) => opaque.positional(),
+            ItemPlace::Key(_) => opaque.keyed(),
+        };
+        if let Some(opaque) = shape.opaque.iter().find(lanes) {
+            return match opaque.opacity {
+                Opacity::Unknown => Ok(vec![self.db.unknown()]),
+                _ => Err(Residual::Unsupported("a schema including a schema not yet known").into()),
+            };
+        }
+        let mut values = Vec::new();
+        let key = match place {
+            ItemPlace::Position(index) => {
+                // The indexes an item may sit at run from the fewest items
+                // before it to the most
+                let (mut fewest, mut most) = (0, Some(0));
+                for slot in &shape.positional {
+                    let Slot::Atom(atom) = slot else {
+                        continue;
+                    };
+                    if fewest <= index && most.is_none_or(|most| index <= most) {
+                        values.push(self.reify(atom.ty)?);
+                    }
+                    let (min, max) = range(atom.multiplicity);
+                    fewest += min;
+                    most = most.zip(max).map(|(most, max)| most + max);
+                }
+                let index = i128::try_from(index).map_err(|_| Residual::Inference)?;
+                self.db.intern(Type::Literal(Literal::Int(index)))
+            }
+            ItemPlace::Key(key) => {
+                let key = self.db.regular(key);
+                let mut domains = Vec::new();
+                for atom in &shape.keyed {
+                    let (ty, value) = (self.reify(atom.key)?, atom.value);
+                    match self.db.literal(ty) {
+                        Some(_) if self.db.regular(ty) == key => values.push(self.reify(value)?),
+                        Some(_) => {}
+                        None => domains.push((ty, value)),
+                    }
+                }
+                // A literal key owns its items
+                if values.is_empty() {
+                    let keys: Vec<TypeId> = domains.iter().map(|&(key, _)| key).collect();
+                    for (d, _) in self.owning(key, &keys)? {
+                        values.push(self.reify(domains[d].1)?);
+                    }
+                }
+                key
+            }
+        };
+        if values.is_empty() {
+            return Err(Issue::Contradiction(Contradiction::Unadmitted(key)));
+        }
+        Ok(values)
     }
 
     /// Relate two exposed schemas: their forced items one by one, then what is

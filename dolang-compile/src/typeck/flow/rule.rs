@@ -69,15 +69,15 @@ use crate::{
     diag::Span,
     typeck::{
         cfg::{
-            Collection, Expr, ExprKind, FuncId, Item, Member, Pattern, PatternItem, PatternKey,
-            VarId,
+            Collection, Expr, ExprKind, FmtSpec, FuncId, Item, Member, Pattern, PatternItem,
+            PatternKey, VarId,
         },
         elab::Designated,
         solver::{
             Call as SolverCall, CallArgument, ConstraintId, Contradicted, Contradiction, Gas,
-            InferVarId, Issue, Node, ObligationId, Origin, OriginKind, Outcome, PatternShape,
-            Provenance, Reason, Relation, Residual, Site, Solver, Status, Step as Derivation, Term,
-            Unpacked,
+            InferVarId, Issue, ItemPlace, Node, ObligationId, Origin, OriginKind, Outcome,
+            PatternShape, Provenance, Reason, Relation, Residual, Site, Solver, Status,
+            Step as Derivation, Term, Unpacked,
         },
         r#type::{
             Argument, BoundRef, Database, DeclId, Element, Function, Intrinsic, Kind, Literal,
@@ -403,7 +403,7 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
                 })
                 .collect();
             for (expected, sink) in related {
-                self.constrain(expected, sink, Provenance::default());
+                self.constrain(expected, sink, Provenance::relayed());
             }
         }
         self.solver.quiesce();
@@ -440,7 +440,7 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
                 let var = self.solver.infer();
                 for alternative in alternatives {
                     let term = self.positional(values, alternative, repeated);
-                    self.constrain(term, var, Provenance::default());
+                    self.constrain(term, var, Provenance::relayed());
                 }
                 var
             }
@@ -758,18 +758,16 @@ enum Prepared {
         instance: Option<TypeId>,
     },
     Collection(PreparedCollection),
-    /// A template, with its values and hole shape known, at its span
-    Fmt(TypeId, Span),
+    Fmt(PreparedFmt),
 }
 
 impl Prepared {
-    /// Its span, if its value is left to the rule it's held back in; a template's
-    /// is known when it's evaluated
+    /// Its span, if its value is left to the rule it's held back in
     fn span(&self) -> Option<Span> {
         match self {
             Prepared::Call { call, .. } => Some(call.span),
             Prepared::Collection(collection) => Some(collection.span),
-            Prepared::Fmt(..) => None,
+            Prepared::Fmt(template) => Some(template.span),
         }
     }
 
@@ -779,7 +777,7 @@ impl Prepared {
         let span = match self {
             Prepared::Call { call, .. } => call.span,
             Prepared::Collection(collection) => collection.span,
-            &Prepared::Fmt(_, span) => span,
+            Prepared::Fmt(template) => template.span,
         };
         Provenance {
             actual: Some(Origin::local(OriginKind::Held, span)),
@@ -789,11 +787,22 @@ impl Prepared {
 
     /// Its type, if it's known before its expectation is
     fn preview(&self) -> Option<TypeId> {
-        match *self {
-            Prepared::Fmt(ty, _) => Some(ty),
+        match self {
+            Prepared::Fmt(template) => Some(template.preview),
             Prepared::Call { .. } | Prepared::Collection(_) => None,
         }
     }
+}
+
+/// A template held back: its interpolated values, and the schema its holes
+/// give, unrefined. Its holes are known before its expectation is, so it's
+/// previewed as `Fmt[Never, S]`, with no values yet.
+struct PreparedFmt {
+    class: DeclId,
+    values: Values,
+    schema: TypeId,
+    preview: TypeId,
+    span: Span,
 }
 
 /// A call of `callee`, its arguments evaluated
@@ -1025,7 +1034,7 @@ impl Slot {
         }
         let var = rule.solver.infer();
         for &term in closed.iter().chain(&self.terms) {
-            rule.constrain(term, var, Provenance::default());
+            rule.constrain(term, var, Provenance::relayed());
         }
         Some(var)
     }
@@ -1193,14 +1202,19 @@ pub(super) fn passed_signature(
 /// call that can't use its context is finished once it's prepared (see
 /// [`Flow::held_call`]).
 fn hold(gathering: &Gathering<'_>, expected: Option<TypeId>, value: &Expr) -> bool {
-    let takes = matches!(
+    gathering.hold && expected.is_none() && takes_expectation(value)
+}
+
+/// Whether an item takes an expectation, as a collection literal, range, call
+/// or template does
+fn takes_expectation(value: &Expr) -> bool {
+    matches!(
         value.kind,
         ExprKind::Collection { .. }
             | ExprKind::Range { .. }
             | ExprKind::Call { .. }
             | ExprKind::Fmt(_)
-    );
-    gathering.hold && expected.is_none() && takes
+    )
 }
 
 /// A call's own arguments, what its result is expected to be, and where it is,
@@ -1374,7 +1388,7 @@ impl<'a> Flow<'a, '_> {
             for &(var, term) in &pending {
                 if free.contains(&var) {
                     let bottom = solver.closed(self.db.bottom());
-                    solver.constrain(bottom, term, Provenance::default());
+                    solver.constrain(bottom, term, Provenance::infallible());
                 }
             }
             pending.retain(|(var, _)| !free.contains(var));
@@ -1383,7 +1397,7 @@ impl<'a> Flow<'a, '_> {
                 // result that isn't known yet is one that never completes
                 for &(_, term) in &pending {
                     let bottom = solver.closed(self.db.bottom());
-                    solver.constrain(bottom, term, Provenance::default());
+                    solver.constrain(bottom, term, Provenance::infallible());
                 }
                 // A sink a block is passed whose items nothing is below
                 // wasn't inferred from the block's writes, which are checked
@@ -1418,7 +1432,7 @@ impl<'a> Flow<'a, '_> {
                         false => self.db.unknown_of(kind),
                     };
                     let most = solver.closed(most);
-                    solver.constrain(most, Term::Infer(id), Provenance::default());
+                    solver.constrain(most, Term::Infer(id), Provenance::infallible());
                 }
                 // An item nothing writes is bottom. Until then, one that's
                 // left open may be what a block passed on writes, as the
@@ -1431,7 +1445,7 @@ impl<'a> Flow<'a, '_> {
                     .filter(|(_, kind)| **kind == Kind::Type)
                 {
                     let bottom = solver.closed(self.db.bottom());
-                    solver.constrain(bottom, item, Provenance::default());
+                    solver.constrain(bottom, item, Provenance::infallible());
                 }
                 // An iteratee's results have no alias a later write
                 // could widen, so they lock nothing in. What the blocks
@@ -1750,6 +1764,7 @@ impl<'a> Flow<'a, '_> {
                         .reify_apart(checked, &found)
                         .or_else(|_| solver.reify(checked))
                         .or_else(|_| solver.reify_found(checked))
+                        .or_else(|_| solver.reify_open(checked, &found))
                         .ok();
                     let problems: Vec<Problem> = match *kind {
                         // An argument is reported once, with a note for each of
@@ -2918,10 +2933,24 @@ impl<'a> Flow<'a, '_> {
                     None => Ok(Prepared::Collection(collection)),
                 }
             }
-            ExprKind::Fmt(_) => match self.eval(at, state, operands, expr) {
-                ty if ty == self.db.bottom() => Err(ty),
-                ty => Ok(Prepared::Fmt(ty, expr.span)),
-            },
+            ExprKind::Fmt(parts) => {
+                let Some(class) = self.designated(Designated::Fmt) else {
+                    return Err(self.eval(at, state, operands, expr));
+                };
+                let values = self.fmt_parts(at, state, operands, parts, None);
+                if values.never {
+                    return Err(self.db.bottom());
+                }
+                let schema = self.fmt_holes(parts);
+                let preview = self.fmt_application(Designated::Fmt, vec![self.db.bottom(), schema]);
+                Ok(Prepared::Fmt(PreparedFmt {
+                    class,
+                    values,
+                    schema,
+                    preview,
+                    span: expr.span,
+                }))
+            }
             _ => unreachable!("an item that takes an expectation"),
         }
     }
@@ -2964,8 +2993,10 @@ impl<'a> Flow<'a, '_> {
 
     /// Release the arguments a rule holds back, in order, and then those held
     /// back in them, level by level, solving between levels so that each takes
-    /// what's expected of it. A collection whose expectation is solved and gives
-    /// it one type is released directly (see [`Flow::direct`]). Any other is a
+    /// what's expected of it. A template is released directly, its values
+    /// checked against what its expectation gives them (see [`fmt_constraint`]),
+    /// and so is a collection whose expectation is solved and gives it one type
+    /// (see [`Flow::direct`]). Any other is a
     /// sub-rule, made in a fork of the rule's solver that the rule then takes
     /// over: its checks and `do` blocks are the rule's, and what's solved so far
     /// gives its expectation, which leaves the binders it names open (see
@@ -2979,13 +3010,13 @@ impl<'a> Flow<'a, '_> {
             let least = self.least_expectations(rule, &held);
             for (held, least) in held.into_iter().zip(least) {
                 let expected = self.held_expectation(rule, held.term, least);
-                if let Prepared::Fmt(preview, _) = *held.prepared {
+                if let Prepared::Fmt(template) = held.prepared {
                     let expected = expected.and_then(|expected| rule.solver.reify(expected).ok());
-                    let refined = self.contextual_fmt(preview, expected);
-                    if refined != preview {
-                        let provenance = held.prepared.provenance();
-                        rule.constrain(rule.closed(refined), held.term, provenance);
-                    }
+                    let value = self.fmt_value(expected).map(|value| rule.closed(value));
+                    let schema = self.contextual_schema(template.schema, expected);
+                    let (class, values) = (template.class, &template.values);
+                    let term = fmt_constraint(rule, values, class, value, schema);
+                    rule.constrain(term, held.term, held.prepared.provenance());
                     continue;
                 }
                 if let Some((collection, class, ty, shape)) = self.direct(rule, held, expected) {
@@ -3168,7 +3199,7 @@ impl<'a> Flow<'a, '_> {
             let ty = holes.apply(*class, vec![hole]);
             let environment = fork.environment(fork.empty_environment(), holes.group);
             let shape = fork.view(ty, environment);
-            fork.constrain(shape, term, Provenance::default());
+            fork.constrain(shape, term, Provenance::probe());
         }
         let reached = |id| reached.as_ref().is_none_or(|reached| reached.contains(&id));
         default_where(&mut fork, |id| reached(id) && !raised.contains(&id), None);
@@ -3238,7 +3269,7 @@ impl<'a> Flow<'a, '_> {
             if sub.defaulting {
                 for index in pending..sub.pending.len() {
                     let (_, term) = sub.pending[index];
-                    sub.constrain(sub.closed(db.bottom()), term, Provenance::default());
+                    sub.constrain(sub.closed(db.bottom()), term, Provenance::infallible());
                 }
                 let roots = outputs(&[given], &[]);
                 default_own(sub.solver, Some(&roots));
@@ -3340,7 +3371,7 @@ impl<'a> Flow<'a, '_> {
             Prepared::Collection(collection) => {
                 self.collection_term(rule, collection, expected, shape)
             }
-            Prepared::Fmt(..) => unreachable!("a template is refined, not made"),
+            Prepared::Fmt(..) => unreachable!("a template is released directly"),
         }
     }
 
@@ -4021,7 +4052,7 @@ impl<'a> Flow<'a, '_> {
                             .candidate_schema(rule, class, candidate)
                             .expect("a shaped candidate's schema");
                         let schema = rule.solver.infer_kind(Kind::Schema, Rest::All);
-                        rule.constrain(schema, rule.closed(bound), Provenance::default());
+                        rule.constrain(schema, rule.closed(bound), Provenance::relayed());
                         let ty = rule.term(|holes| {
                             let schema = holes.hole(schema, Kind::Schema);
                             holes.apply(class, vec![schema])
@@ -4149,7 +4180,7 @@ impl<'a> Flow<'a, '_> {
         let mut fork = rule.solver.fork(&gas);
         let kind = self.argument_kind(class);
         let (argument, ty) = applied_term(&mut fork, rule.db, class, kind);
-        fork.constrain(ty, alternative, Provenance::default());
+        fork.constrain(ty, alternative, Provenance::probe());
         if fork
             .solve()
             .iter()
@@ -4257,7 +4288,7 @@ impl<'a> Flow<'a, '_> {
             }
         }
         let exact = probe.solver.arguments_schema(&arguments);
-        probe.constrain(exact, schema, Provenance::default());
+        probe.constrain(exact, schema, Provenance::probe());
         let solver = probe.solver;
         if solver
             .solve()
@@ -4296,7 +4327,7 @@ impl<'a> Flow<'a, '_> {
             Candidate::Open(alternative, bounds) => {
                 let kind = self.argument_kind(class);
                 let (argument, ty) = applied_term(rule.solver, rule.db, class, kind);
-                rule.constrain(ty, alternative, Provenance::default());
+                rule.constrain(ty, alternative, Provenance::relayed());
                 rule.solver.quiesce();
                 let below = |actual, expected| self.below(actual, expected);
                 let schema = expectation(rule.solver, argument, below, bounds).unwrap_or(argument);
@@ -4318,7 +4349,7 @@ impl<'a> Flow<'a, '_> {
         let gas = Gas::default();
         let mut fork = rule.solver.fork(&gas);
         let (argument, ty) = applied_term(&mut fork, rule.db, class, Kind::Type);
-        fork.constrain(ty, alternative, Provenance::default());
+        fork.constrain(ty, alternative, Provenance::probe());
         fork.quiesce();
         let Term::Infer(id) = argument else {
             unreachable!("a class's argument is a variable")
@@ -4390,7 +4421,7 @@ impl<'a> Flow<'a, '_> {
         let target = holes.apply(spread, vec![hole]);
         let environment = solver.environment(solver.empty_environment(), holes.group);
         let target = solver.view(target, environment);
-        solver.constrain(solver.closed(ty), target, Provenance::default());
+        solver.constrain(solver.closed(ty), target, Provenance::probe());
         default_where(&mut solver, |_| true, None);
         match solver.reify(schema) {
             Ok(schema) => self.db.schema_lanes(schema),
@@ -4426,7 +4457,7 @@ impl<'a> Flow<'a, '_> {
             let gas = Gas::default();
             let mut solver = self.solver(&gas);
             let (argument, term) = applied_term(&mut solver, self.db, class, kind);
-            solver.constrain(term, solver.closed(expected), Provenance::default());
+            solver.constrain(term, solver.closed(expected), Provenance::probe());
             let outcomes = solver.solve();
             if outcomes
                 .iter()
@@ -4448,7 +4479,7 @@ impl<'a> Flow<'a, '_> {
                 let gas = Gas::default();
                 let mut solver = self.solver(&gas);
                 let applied = solver.closed(apply(argument));
-                solver.constrain(applied, solver.closed(expected), Provenance::default());
+                solver.constrain(applied, solver.closed(expected), Provenance::probe());
                 if solver
                     .solve()
                     .iter()
@@ -4567,7 +4598,7 @@ impl<'a> Flow<'a, '_> {
         };
         self.conclude(at, span, None, |_, rule| {
             let term = rule.lambda(&lambda, span);
-            rule.constrain(term, rule.closed(expected), Provenance::default());
+            rule.constrain(term, rule.closed(expected), Provenance::relayed());
             vec![term]
         })[0]
     }
@@ -4585,13 +4616,7 @@ impl<'a> Flow<'a, '_> {
         present: TypeId,
     ) -> TypeId {
         let span = value.span;
-        let held = matches!(
-            value.kind,
-            ExprKind::Collection { .. }
-                | ExprKind::Range { .. }
-                | ExprKind::Call { .. }
-                | ExprKind::Fmt(_)
-        );
+        let held = takes_expectation(value);
         let mut values = Values::default();
         let placed = |value| Placed {
             value,
@@ -4619,8 +4644,8 @@ impl<'a> Flow<'a, '_> {
                 unreachable!("one positional argument");
             };
             let joined = rule.solver.infer();
-            rule.constrain(found, joined, Provenance::default());
-            rule.constrain(rule.closed(present), joined, Provenance::default());
+            rule.constrain(found, joined, Provenance::relayed());
+            rule.constrain(rule.closed(present), joined, Provenance::relayed());
             vec![joined, found]
         })[1]
     }
@@ -4702,77 +4727,70 @@ impl<'a> Flow<'a, '_> {
         })
     }
 
-    /// The unique expected template schema, including in a union.
-    fn fmt_schema(&self, expected: Option<TypeId>) -> Option<TypeId> {
+    /// The arguments of the unique expected template, including in a union
+    fn fmt_arguments(&self, expected: Option<TypeId>) -> Option<(TypeId, TypeId)> {
         let class = self.designated(Designated::Fmt)?;
         match self.application(class, expected?)?.1[..] {
-            [_, schema] => Some(schema),
+            [value, schema] => Some((value, schema)),
             _ => None,
         }
     }
 
+    /// The values' type of the unique expected template, including in a union
+    fn fmt_value(&self, expected: Option<TypeId>) -> Option<TypeId> {
+        self.fmt_arguments(expected).map(|(value, _)| value)
+    }
+
     /// Refine only holes of a cached template, preserving its actual key set.
     fn contextual_fmt(&self, preview: TypeId, expected: Option<TypeId>) -> TypeId {
-        let Some(expected) = self.fmt_schema(expected) else {
+        let Some((values, schema)) = self.fmt_arguments(Some(preview)) else {
             return preview;
         };
-        let Some(schema) = self.fmt_schema(Some(preview)) else {
+        let refined = self.contextual_schema(schema, expected);
+        if refined == schema {
             return preview;
+        }
+        self.fmt_application(Designated::Fmt, vec![values, refined])
+    }
+
+    /// A template's hole schema with each hole's type refined from the expected
+    /// template's schema, keeping its key set; unchanged without one
+    fn contextual_schema(&self, schema: TypeId, expected: Option<TypeId>) -> TypeId {
+        let Some((_, expected)) = self.fmt_arguments(expected) else {
+            return schema;
         };
         let Type::Schema(items) = self.db.ty(schema) else {
-            return preview;
+            return schema;
         };
         let mut position = 0;
         let mut refined = Vec::new();
         for source in items.iter() {
-            let key = match source.element {
-                Element::Positional(_) => {
-                    let key = self.db.intern(Type::Literal(Literal::Int(position)));
+            let (place, value) = match source.element {
+                Element::Positional(value) => {
                     position += 1;
-                    key
+                    (ItemPlace::Position(position - 1), value)
                 }
-                Element::Keyed { key, .. } => key,
-                Element::Include(_) | Element::Map(_) => return preview,
-            };
-            let value = match source.element {
-                Element::Positional(value) | Element::Keyed { value, .. } => value,
-                Element::Include(_) | Element::Map(_) => unreachable!("not an item"),
+                Element::Keyed { key, value } => (ItemPlace::Key(key), value),
+                Element::Include(_) | Element::Map(_) => return schema,
             };
             let value = self
                 .solver(&Gas::default())
-                .schema_item(expected, key)
+                .landing_item(expected, place)
                 .unwrap_or(value);
-            let element = match source.element {
-                Element::Positional(_) => Element::Positional(value),
-                _ => Element::Keyed { key, value },
+            let element = match place {
+                ItemPlace::Position(_) => Element::Positional(value),
+                ItemPlace::Key(key) => Element::Keyed { key, value },
             };
             refined.push(item(source.multiplicity, element));
         }
-        let schema = self.db.intern(Type::Schema(refined.into()));
-        let Type::Apply { args, .. } = self.db.ty(preview) else {
-            return preview;
-        };
-        let Argument::Positional(values) = args[0] else {
-            return preview;
-        };
-        self.fmt_application(Designated::Fmt, vec![values, schema])
+        self.db.intern(Type::Schema(refined.into()))
     }
 
-    /// A template retains its values and the distinct names its consumer binds:
-    /// it is `Fmt[V, S]`, where `V` joins the interpolated values' types and `S`
-    /// holds one required item for each distinct hole. Numeric names are
-    /// positions only for the contiguous prefix from zero; names after a gap stay
-    /// integer keys. An expected template schema gives the holes their types.
-    /// Otherwise a hole takes any value, dynamically outside a sound body. A
-    /// nested template contributes its type to `V`, not its holes to `S`.
-    pub(super) fn fmt_seq(
-        &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        parts: &[Expr],
-        expected: Option<TypeId>,
-    ) -> TypeId {
+    /// The schema of a template's holes, before an expectation refines them:
+    /// one required item for each distinct hole. Numeric names are positions
+    /// only for the contiguous prefix from zero; names after a gap stay integer
+    /// keys. A hole takes any value, dynamically outside a sound body.
+    fn fmt_holes(&self, parts: &[Expr]) -> TypeId {
         let mut holes = FxHashMap::default();
         let mut positional = FxHashSet::default();
         for part in parts {
@@ -4787,7 +4805,6 @@ impl<'a> Flow<'a, '_> {
         let prefix = (0..).take_while(|index| positional.contains(index)).count();
         let mut items = Vec::new();
         let mut keyed = Vec::new();
-        // Any value fills a hole, dynamically outside a sound body
         let value = match self.settings().sound_bodies() {
             true => self.db.top(),
             false => self.db.unknown(),
@@ -4812,8 +4829,115 @@ impl<'a> Flow<'a, '_> {
         items.sort_by_key_dyn(&mut |(index, _)| *index);
         let mut schema: Vec<_> = items.into_iter().map(|(_, item)| item).collect();
         schema.extend(keyed);
-        let schema = self.db.intern(Type::Schema(schema.into()));
+        self.db.intern(Type::Schema(schema.into()))
+    }
+
+    /// A template's parts evaluated in order, for a rule to check its
+    /// interpolated values (see [`fmt_constraint`]): each toward `value`, the
+    /// type an expectation gives them, or without it, held back if it takes an
+    /// expectation. A `do` block is typed by the rule. A specification's width
+    /// and precision must be `Int`s.
+    fn fmt_parts(
+        &mut self,
+        at: At,
+        state: &mut State,
+        operands: &mut VecDeque<TypeId>,
+        parts: &[Expr],
+        value: Option<TypeId>,
+    ) -> Values {
         let bottom = self.db.bottom();
+        let mut values = Values::default();
+        for part in parts {
+            let (interpolated, spec) = match &part.kind {
+                ExprKind::FmtValue { value, spec, .. } => (Some(&**value), spec),
+                ExprKind::FmtParam { spec, .. } => (None, spec),
+                _ => {
+                    values.never |= self.eval(at, state, operands, part) == bottom;
+                    continue;
+                }
+            };
+            if let Some(interpolated) = interpolated {
+                let span = interpolated.span;
+                let lambda = match interpolated.kind {
+                    ExprKind::Lambda(func) => self.contextual(at, func),
+                    _ => None,
+                };
+                let ty = match lambda {
+                    Some(lambda) => Ok(Value::Lambda(ItemAt::Positional, lambda, span)),
+                    None if value.is_none() && takes_expectation(interpolated) => self
+                        .prepare(at, state, operands, interpolated)
+                        .map(|prepared| {
+                            values.held.push(prepared);
+                            Value::Held(ItemAt::Positional, values.held.len() - 1, span)
+                        }),
+                    None => Err(self.expect(at, state, operands, interpolated, value)),
+                };
+                let value = match ty {
+                    Ok(value) => value,
+                    Err(ty) if ty == bottom => {
+                        values.never = true;
+                        continue;
+                    }
+                    Err(ty) => Value::Pos(ty, span),
+                };
+                values.values.push(Placed {
+                    value,
+                    multiplicity: Multiplicity::Required,
+                    group: None,
+                });
+            }
+            values.never |= self.fmt_spec(at, state, operands, spec);
+        }
+        values
+    }
+
+    /// Check that a format specification's width and precision are `Int`s:
+    /// whether one isn't produced
+    fn fmt_spec(
+        &mut self,
+        at: At,
+        state: &mut State,
+        operands: &mut VecDeque<TypeId>,
+        spec: &FmtSpec,
+    ) -> bool {
+        let values: Vec<_> = ([&spec.width, &spec.precision].into_iter().flatten())
+            .map(|part| (self.eval(at, state, operands, part), part.span))
+            .collect();
+        let int = self.db.intrinsic(Intrinsic::Int);
+        let unit = self.db.unknown();
+        self.fits(at, &values, int, Misfit::Int, unit) == self.db.bottom()
+    }
+
+    /// A template retains its values and the distinct names its consumer binds:
+    /// it is `Fmt[V, S]`, where `S` holds one required item for each distinct
+    /// hole (see [`Flow::fmt_holes`]). An expected template gives the holes
+    /// their types, and its values' type is `V`: each interpolated value is
+    /// checked against it where it's written. Otherwise `V` joins the
+    /// interpolated values' types. A nested template contributes its type to
+    /// `V`, not its holes to `S`.
+    pub(super) fn fmt_seq(
+        &mut self,
+        at: At,
+        state: &mut State,
+        operands: &mut VecDeque<TypeId>,
+        parts: &[Expr],
+        span: Span,
+        expected: Option<TypeId>,
+    ) -> TypeId {
+        let schema = self.fmt_holes(parts);
+        let bottom = self.db.bottom();
+        let class = self.designated(Designated::Fmt);
+        if let (Some(class), Some(value)) = (class, self.fmt_value(expected)) {
+            let values = self.fmt_parts(at, state, operands, parts, Some(value));
+            if values.never {
+                return bottom;
+            }
+            let schema = self.contextual_schema(schema, expected);
+            return self.conclude(at, span, None, |_, rule| {
+                let value = rule.closed(value);
+                vec![fmt_constraint(rule, &values, class, Some(value), schema)]
+            })[0];
+        }
         let mut values = bottom;
         let mut never = false;
         for part in parts {
@@ -5153,7 +5277,7 @@ fn spread_into(
 ) {
     let Some(spread) = spread else {
         let unknown = rule.db.unknown_of(Kind::Schema);
-        rule.constrain(rule.closed(unknown), schema, Provenance::default());
+        rule.constrain(rule.closed(unknown), schema, Provenance::infallible());
         return;
     };
     let target = rule.term(|holes| {
@@ -5343,7 +5467,7 @@ fn passed(
         return concluded;
     }
     for &(_, term) in pending {
-        solver.constrain(solver.closed(db.bottom()), term, Provenance::default());
+        solver.constrain(solver.closed(db.bottom()), term, Provenance::infallible());
     }
     let parameters: Vec<Term> = passed.iter().map(|&(_, term)| term).collect();
     let mut roots = outputs(results, &parameters);
@@ -5518,10 +5642,10 @@ fn default_all(
                     let kind = solver.variable_kind(id);
                     if solver.dynamic(id) {
                         let unknown = solver.closed(db.unknown_of(kind));
-                        solver.constrain(unknown, Term::Infer(id), Provenance::default());
+                        solver.constrain(unknown, Term::Infer(id), Provenance::infallible());
                         any = true;
                     } else if kind == Kind::Type && solver.unconstrained(id) {
-                        solver.constrain(top, Term::Infer(id), Provenance::default());
+                        solver.constrain(top, Term::Infer(id), Provenance::infallible());
                         any = true;
                     }
                 }
@@ -5531,7 +5655,7 @@ fn default_all(
             } else {
                 for id in deferred {
                     let unknown = solver.closed(db.unknown_of(solver.variable_kind(id)));
-                    solver.constrain(unknown, Term::Infer(id), Provenance::default());
+                    solver.constrain(unknown, Term::Infer(id), Provenance::infallible());
                 }
             }
         }
@@ -5696,6 +5820,55 @@ fn collection_role(kind: Collection) -> Designated {
 
 /// The constraints of a collection of `class` with `values`, as `shape` says to
 /// build it. Returns the term standing for its type.
+/// Where a constraint checking an item against what's expected of it comes
+/// from: the item, where it's written
+fn checked_item(span: Span) -> Provenance {
+    Provenance {
+        expected: Some(Origin::local(OriginKind::ExpectedResult, span)),
+        ..actual(OriginKind::Expression, span)
+    }
+}
+
+/// A template's term, `Fmt[V, S]`. Where its values' type `V` is expected,
+/// each interpolated value is checked against it where it's written, as an
+/// array's items are against an expected element type. Otherwise they decay
+/// and join into `V`, which with none is `Never`.
+fn fmt_constraint<'p>(
+    rule: &mut Rule<'_, '_, 'p>,
+    values: &'p Values,
+    class: DeclId,
+    expected: Option<Term>,
+    schema: TypeId,
+) -> Term {
+    let value = match (expected, values.values.is_empty()) {
+        (Some(expected), _) => expected,
+        (None, true) => rule.closed(rule.db.bottom()),
+        (None, false) => rule.solver.infer(),
+    };
+    for placed in &values.values {
+        let (term, span) = match placed.value {
+            // A value checked against `V` keeps its literal type, to show it
+            // where it doesn't fit; one joined decays
+            Value::Pos(ty, span) => match expected {
+                Some(_) => (rule.closed(ty), span),
+                None => (rule.closed(rule.db.decay(ty)), span),
+            },
+            Value::Lambda(_, ref lambda, span) => (rule.lambda(lambda, span), span),
+            Value::Held(_, index, span) => (rule.hold(&values.held[index], false), span),
+            _ => unreachable!("an interpolated value"),
+        };
+        let provenance = match expected {
+            Some(_) => checked_item(span),
+            None => Provenance::relayed(),
+        };
+        rule.constrain(term, value, provenance);
+    }
+    rule.term(|holes| {
+        let value = holes.hole(value, Kind::Type);
+        holes.apply(class, vec![value, schema])
+    })
+}
+
 fn collection_constraint<'p>(
     rule: &mut Rule<'_, '_, 'p>,
     values: &'p Values,
@@ -5717,11 +5890,8 @@ fn collection_constraint<'p>(
                 (None, false) => rule.solver.infer(),
             };
             let checked = |span| match expected {
-                Some(_) => Provenance {
-                    expected: Some(Origin::local(OriginKind::ExpectedResult, span)),
-                    ..actual(OriginKind::Expression, span)
-                },
-                None => Provenance::default(),
+                Some(_) => checked_item(span),
+                None => Provenance::relayed(),
             };
             for placed in &values.values {
                 match placed.value {
@@ -5732,7 +5902,7 @@ fn collection_constraint<'p>(
                             ItemAt::Positional => element,
                             ItemAt::Keyword(_) | ItemAt::Pair(_) => rule.closed(unknown),
                         };
-                        rule.constrain(term, element, Provenance::default());
+                        rule.constrain(term, element, checked(span));
                     }
                     Value::Spread(ty, span) => {
                         let schema = rule.term(|holes| {
@@ -5745,19 +5915,19 @@ fn collection_constraint<'p>(
                         spread_into(rule, spread, ty, schema, span);
                     }
                     Value::Key(..) | Value::Pair(..) => {
-                        rule.constrain(rule.closed(unknown), element, Provenance::default());
+                        rule.constrain(rule.closed(unknown), element, Provenance::infallible());
                     }
-                    Value::Alike(..) => {
+                    Value::Alike(_, span) => {
                         let term = rule.positional(values, &placed.value, placed.group.is_some());
-                        rule.constrain(term, element, Provenance::default());
+                        rule.constrain(term, element, checked(span));
                     }
-                    Value::Held(at, index, _) => {
+                    Value::Held(at, index, span) => {
                         let term = rule.hold(&values.held[index], placed.group.is_some());
                         let element = match at {
                             ItemAt::Positional => element,
                             ItemAt::Keyword(_) | ItemAt::Pair(_) => rule.closed(unknown),
                         };
-                        rule.constrain(term, element, Provenance::default());
+                        rule.constrain(term, element, checked(span));
                     }
                 }
             }
@@ -5809,8 +5979,8 @@ fn collection_constraint<'p>(
             let keys = rule.solver.infer();
             let entries = rule.solver.infer();
             let entry = |rule: &mut Rule<'_, '_, '_>, key: TypeId, value: Term| {
-                rule.constrain(rule.closed(key), keys, Provenance::default());
-                rule.constrain(value, entries, Provenance::default());
+                rule.constrain(rule.closed(key), keys, Provenance::relayed());
+                rule.constrain(value, entries, Provenance::relayed());
             };
             let lanes = |holes: &mut Holes<'_>, has_positional: bool, has_keyed: bool| {
                 let mut items = Vec::new();
@@ -5830,19 +6000,19 @@ fn collection_constraint<'p>(
             for placed in &values.values {
                 match placed.value {
                     Value::Pos(ty, _) => {
-                        rule.constrain(rule.closed(ty), positional, Provenance::default())
+                        rule.constrain(rule.closed(ty), positional, Provenance::relayed())
                     }
                     Value::Key(name, ty, _) => entry(rule, symbol(name), rule.closed(ty)),
                     Value::Alike(..) => {
                         let term = rule.positional(values, &placed.value, placed.group.is_some());
-                        rule.constrain(term, positional, Provenance::default());
+                        rule.constrain(term, positional, Provenance::relayed());
                     }
                     Value::Pair(key_type, ty) => entry(rule, key_type, rule.closed(ty)),
                     Value::Lambda(at, ref lambda, span) => {
                         let term = rule.lambda(lambda, span);
                         match at {
                             ItemAt::Positional => {
-                                rule.constrain(term, positional, Provenance::default())
+                                rule.constrain(term, positional, Provenance::relayed())
                             }
                             ItemAt::Keyword(key) => entry(rule, symbol(key), term),
                             ItemAt::Pair(key) => entry(rule, key, term),
@@ -5858,7 +6028,7 @@ fn collection_constraint<'p>(
                         let term = rule.hold(&values.held[index], placed.group.is_some());
                         match at {
                             ItemAt::Positional => {
-                                rule.constrain(term, positional, Provenance::default())
+                                rule.constrain(term, positional, Provenance::relayed())
                             }
                             ItemAt::Keyword(key) => entry(rule, symbol(key), term),
                             ItemAt::Pair(key) => entry(rule, key, term),
@@ -5885,12 +6055,12 @@ fn collection_constraint<'p>(
                     }
                     Value::Pos(ty, _) => {
                         let var = rule.solver.infer();
-                        rule.constrain(rule.closed(ty), var, Provenance::default());
+                        rule.constrain(rule.closed(ty), var, Provenance::relayed());
                         elements.push((None, var, Kind::Type));
                     }
                     Value::Key(key, ty, _) => {
                         let var = rule.solver.infer();
-                        rule.constrain(rule.closed(ty), var, Provenance::default());
+                        rule.constrain(rule.closed(ty), var, Provenance::relayed());
                         elements.push((Some(key), var, Kind::Type));
                     }
                     Value::Spread(ty, span) => {
@@ -5901,7 +6071,7 @@ fn collection_constraint<'p>(
                     Value::Held(at, index, _) => {
                         let term = rule.hold(&values.held[index], placed.group.is_some());
                         let var = rule.solver.infer();
-                        rule.constrain(term, var, Provenance::default());
+                        rule.constrain(term, var, Provenance::relayed());
                         let key = match at {
                             ItemAt::Positional => None,
                             ItemAt::Keyword(key) => Some(key),

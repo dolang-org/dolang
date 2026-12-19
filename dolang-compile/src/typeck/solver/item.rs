@@ -382,12 +382,7 @@ impl Solver<'_> {
     }
 
     /// The join, or with `meet` the meet, of the values of a schema's items a key
-    /// selects
-    pub(crate) fn schema_item(&self, schema: TypeId, key: TypeId) -> Result<TypeId, Issue> {
-        self.item(schema, key, true, Variance::Invariant)
-    }
-
-    /// `variance` is how the projection takes the schema, as in
+    /// selects. `variance` is how the projection takes the schema, as in
     /// [`Self::keyed_view`]
     fn item(
         &self,

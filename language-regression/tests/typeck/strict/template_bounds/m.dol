@@ -1,0 +1,33 @@
+# A template passed to a generic callee takes its holes' types from the
+# binder's bound: a position from the bound's positions, a key from its items
+# of that key or the domains that own it. Positions are no `Int` keys here, so
+# a bound may have both.
+
+@check strict
+
+import std: {@Fmt}
+import regex: {@Regex}
+
+def positions[S @ {*Str, *(Int): Str}] _t @ Fmt[Value, S] -> Str
+  ...
+
+def both[S @ {*Str, *(Int): Str, *(Sym): Str}] _t @ Fmt[Value, S] -> Str
+  ...
+
+def keys[S @ {*(Int): Str, *(Sym): Str}] _t @ Fmt[Value, S] -> Str
+  ...
+
+pub def holes()
+  let _ = positions t"$#0"
+  let _ = positions t"$#1"
+  let _ = both t"$#0 $#name"
+  let _ = both t"$#1/$#2/$#y"
+  let _ = keys t"$#1 $#name"
+  nil
+
+
+# A replacement's bound has positions alongside `Int` and `Sym` key domains
+pub def replace date @ Regex
+  let _ = date.replace "2024-03-15" t"$#1/$#2/$#y"
+  let _ = date.replace "2024-03-15" t"$#0"
+  nil

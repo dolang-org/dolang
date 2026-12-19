@@ -1369,9 +1369,9 @@ impl Checked {
                 .collect();
             let environment = solver.environment(solver.empty_environment(), group);
             let view = solver.view(ty, environment);
-            solver.constrain(view, view, Provenance::default());
+            solver.constrain(view, view, Provenance::probe());
             if db.kind(ty) == r#type::Kind::Type {
-                solver.constrain(view, solver.closed(db.top()), Provenance::default());
+                solver.constrain(view, solver.closed(db.top()), Provenance::probe());
             }
         };
         for (_, declaration) in db.declarations() {

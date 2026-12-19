@@ -746,11 +746,11 @@ impl Solver<'_> {
         else {
             return Ok(None);
         };
-        nested.constrain(nested.closed(tail), schema, Provenance::default());
+        nested.constrain(nested.closed(tail), schema, Provenance::probe());
         for (binder, &term) in binders.iter().zip(&group) {
             if let (Some(bound), Term::Infer(_)) = (binder.bound, term) {
                 let bound = nested.view(bound, environment);
-                nested.constrain(term, bound, Provenance::default());
+                nested.constrain(term, bound, Provenance::probe());
             }
         }
         let mut outcomes = nested.solve();

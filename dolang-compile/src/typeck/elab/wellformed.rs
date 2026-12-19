@@ -288,7 +288,7 @@ impl Check<'_, '_> {
         solver.constrain(
             solver.view(actual, environment),
             solver.view(expected, environment),
-            Provenance::default(),
+            Provenance::probe(),
         );
         let outcome = solver.solve().remove(0);
         match outcome.status {

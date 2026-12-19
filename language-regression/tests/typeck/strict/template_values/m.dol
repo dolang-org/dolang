@@ -1,0 +1,68 @@
+# A template expected to hold values of a type checks each interpolated value
+# against it where it's written, whether the template is checked at once or
+# held back until a generic callee's binders give its expectation. A value
+# that takes an expectation, such as a `do` block or an empty collection, takes
+# it from the values' type, and a generic function is instantiated against it.
+# Without an expectation, the values' types join.
+
+@check strict
+
+import std: {@Fmt}
+
+def ints _t @ Fmt[Int, {}]
+  ...
+
+def funcs _t @ Fmt[Int -> Int, {}]
+  ...
+
+def arrays _t @ Fmt[Array[Int], {}]
+  ...
+
+# A binder in the parameter holds the template back
+def held_ints[S @ {*Int}] _t @ Fmt[Int, S] ...args @ S
+  ...
+
+def held_funcs[S @ {*Int}] _t @ Fmt[Int -> Int, S] ...args @ S
+  ...
+
+def held_arrays[S @ {*Int}] _t @ Fmt[Array[Int], S] ...args @ S
+  ...
+
+def values[V] _t @ Fmt[V, {}] -> V
+  ...
+
+def id[T] x@T -> T => x
+
+pub def fitting()
+  ints t"$(1) and $(2)"
+  funcs t"$(do |x| x + 1)"
+  funcs t"$id"
+  arrays t"$([])"
+  held_ints t"$(1) and $#0" 2
+  held_funcs t"$(do |x| x + 1)"
+  held_funcs t"$id"
+  held_arrays t"$([])"
+  nil
+
+pub def joined() -> (Int | Str)
+  let template = t"$(1) $("a")"
+  #   ^~~~~~~~: flow std.Fmt[std.Int | std.Str, {}]
+  let both = values $template
+  let held = values t"$(1) $("a")"
+  #   ^~~~: flow std.Int | std.Str
+  (both == 1 && both || held)
+
+pub def misfits()
+  ints t"a $("x") b"
+  # error: expected `std.Int`, found `"x"`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   ints t"a $("x") b"
+  #    |              ^^^
+  held_ints t"a $([1]) b"
+  # error: expected `std.Int`, found `std.Array[std.Int]`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   held_ints t"a $([1]) b"
+  #    |                   ^^^
+  nil
