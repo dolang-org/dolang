@@ -154,10 +154,25 @@ pub(crate) enum ItemPlace {
     Key(TypeId),
 }
 
+/// A schema chosen from a variable's upper bounds
+#[derive(Clone, Copy, Debug)]
+pub(super) enum UpperSchema {
+    /// Below every bound
+    Solved(TypeId),
+    /// The schema any solution would have to be, where none exists
+    Refuted(TypeId),
+}
+
 impl Solver<'_> {
     /// Choose a closed shape from schema upper bounds. This is deliberately
-    /// limited to required literal items; it does not invent schema intersections.
-    pub(super) fn upper_schema(&self, upper: &[TypeId]) -> Result<TypeId, Residual> {
+    /// limited to required literal items; it does not invent schema
+    /// intersections. The shape comes from a bound whose items are all
+    /// required, positional or literal-keyed: every solution is below it, so it
+    /// has exactly those items, and its values are their meets with what they
+    /// land on in the other bounds. Where no solution exists, the candidate is
+    /// [`UpperSchema::Refuted`]: when an item lands nowhere, or the candidate
+    /// fails a bound and no meet that built it fell back to the dynamic type.
+    pub(super) fn upper_schema(&self, upper: &[TypeId]) -> Result<UpperSchema, Residual> {
         let shape = upper
             .iter()
             .find_map(|&ty| match self.db.ty(ty) {
@@ -176,6 +191,8 @@ impl Solver<'_> {
                 _ => None,
             })
             .ok_or(Residual::Inference)?;
+        let unknown = self.db.unknown();
+        let (mut exact, mut unadmitted) = (true, false);
         let mut position = 0;
         let mut items = Vec::new();
         for source in shape.iter() {
@@ -189,19 +206,29 @@ impl Solver<'_> {
             };
             for &bound in upper {
                 if matches!(self.db.ty(bound), Type::Unknown(_)) {
+                    exact = false;
                     continue;
                 }
-                let landed = self
-                    .landing_item(bound, place)
-                    .map_err(|_| Residual::Inference)?;
-                if landed == self.db.unknown() {
-                    continue;
-                }
-                value = if value == self.db.unknown() {
-                    landed
-                } else {
-                    self.meet(value, landed).map_err(|_| Residual::Inference)?
+                let landed = match self.landing_values(bound, place) {
+                    Ok(landed) => landed,
+                    Err(Issue::Contradiction(_)) => {
+                        unadmitted = true;
+                        continue;
+                    }
+                    Err(Issue::Residual(_)) => return Err(Residual::Inference),
                 };
+                for landed in landed {
+                    if landed == unknown {
+                        exact = false;
+                        continue;
+                    }
+                    value = if value == unknown {
+                        landed
+                    } else {
+                        self.meet_tracked(value, landed, &mut exact)
+                            .map_err(|_| Residual::Inference)?
+                    };
+                }
             }
             let element = match place {
                 ItemPlace::Position(_) => Element::Positional(value),
@@ -213,16 +240,25 @@ impl Solver<'_> {
             });
         }
         let candidate = self.db.intern(Type::Schema(items.into()));
+        if unadmitted {
+            return Ok(UpperSchema::Refuted(candidate));
+        }
+        let mut refuted = false;
         for &bound in upper {
-            if self
+            match self
                 .probe(candidate, bound)
                 .map_err(|_| Residual::Inference)?
-                != Status::Proven
             {
-                return Err(Residual::Inference);
+                Status::Proven => {}
+                Status::Contradicted if exact => refuted = true,
+                Status::Contradicted | Status::Unresolved => return Err(Residual::Inference),
             }
         }
-        Ok(candidate)
+        Ok(if refuted {
+            UpperSchema::Refuted(candidate)
+        } else {
+            UpperSchema::Solved(candidate)
+        })
     }
 
     /// The meet of the values of a closed schema's items that an item at a place
@@ -276,19 +312,20 @@ impl Solver<'_> {
         let mut values = Vec::new();
         let key = match place {
             ItemPlace::Position(index) => {
-                // The indexes an item may sit at run from the fewest items
-                // before it to the most
+                // The indexes an item may cover run from the fewest items
+                // before it to one short of the most items through it
                 let (mut fewest, mut most) = (0, Some(0));
                 for slot in &shape.positional {
                     let Slot::Atom(atom) = slot else {
                         continue;
                     };
-                    if fewest <= index && most.is_none_or(|most| index <= most) {
+                    let (min, max) = range(atom.multiplicity);
+                    let through = most.zip(max).map(|(most, max)| most + max);
+                    if fewest <= index && through.is_none_or(|through| index < through) {
                         values.push(self.reify(atom.ty)?);
                     }
-                    let (min, max) = range(atom.multiplicity);
                     fewest += min;
-                    most = most.zip(max).map(|(most, max)| most + max);
+                    most = through;
                 }
                 let index = i128::try_from(index).map_err(|_| Residual::Inference)?;
                 self.db.intern(Type::Literal(Literal::Int(index)))
@@ -346,6 +383,7 @@ impl Solver<'_> {
         }
         let mut a = Shape::default();
         self.flatten(av, xs, None, None, &mut a, 0)?;
+        self.drop_vacuous(&mut a)?;
         // Nothing is known of what a family's application holds but that it
         // fits a case, so it only goes whole to a rest that ends the expected
         // side, after required items that take as many
@@ -491,6 +529,7 @@ impl Solver<'_> {
         {
             a = Shape::default();
             self.flatten(av, xs, None, Some(&paired), &mut a, 0)?;
+            self.drop_vacuous(&mut a)?;
             derive_all(peel(&mut a, &mut b)?);
         } else {
             (a, b) = (peeled_a, peeled_b);
@@ -1294,7 +1333,20 @@ impl Solver<'_> {
         expected: Term,
         obligation: ObligationId,
     ) -> Result<(), Issue> {
+        let mut items = Vec::with_capacity(xs.len());
         for (index, item) in xs.iter().enumerate() {
+            let vacuous = match item.element {
+                Element::Positional(ty) => self.vacuous(item.multiplicity, &[av.child(ty)])?,
+                Element::Keyed { key, value } => {
+                    self.vacuous(item.multiplicity, &[av.child(key), av.child(value)])?
+                }
+                Element::Include(_) | Element::Map(_) => false,
+            };
+            if !vacuous {
+                items.push((index, item));
+            }
+        }
+        for &(index, item) in &items {
             let admitted = match item.element {
                 Element::Positional(_) => positional.is_some(),
                 Element::Keyed { .. } => keyed.is_some(),
@@ -1304,7 +1356,7 @@ impl Solver<'_> {
                 return Err(Issue::Contradiction(Contradiction::Excess(index)));
             }
         }
-        for (index, item) in xs.iter().enumerate() {
+        for (index, item) in items {
             match (&item.element, positional, keyed) {
                 (&Element::Positional(ty), Some(p), _) => {
                     self.derive(obligation, av.child(ty), bv.child(p), Step::Item(index));
@@ -1557,6 +1609,44 @@ impl Solver<'_> {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Whether an item with `multiplicity` and these types can only be absent:
+    /// it admits a count of zero, and one of its types is the bottom type
+    /// itself. A variable that may yet be solved to it doesn't count.
+    fn vacuous(&self, multiplicity: Multiplicity, types: &[Term]) -> Result<bool, Issue> {
+        if multiplicity == Multiplicity::Required {
+            return Ok(false);
+        }
+        for &ty in types {
+            if matches!(self.head(ty)?, Head::Structural(view) if view.ty == self.db.bottom()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Drop the items of an actual side that can only be absent
+    /// ([`Self::vacuous`]): no list of actual items provides one. A required
+    /// item of the bottom type stays, as the schema it makes uninhabited.
+    pub(super) fn drop_vacuous(&self, shape: &mut Shape) -> Result<(), Issue> {
+        let mut positional = Vec::with_capacity(shape.positional.len());
+        for &slot in &shape.positional {
+            if let Slot::Atom(atom) = slot
+                && self.vacuous(atom.multiplicity, &[atom.ty])?
+            {
+                continue;
+            }
+            positional.push(slot);
+        }
+        let mut keyed = Vec::with_capacity(shape.keyed.len());
+        for &atom in &shape.keyed {
+            if !self.vacuous(atom.multiplicity, &[atom.key, atom.value])? {
+                keyed.push(atom);
+            }
+        }
+        (shape.positional, shape.keyed) = (positional, keyed);
         Ok(())
     }
 

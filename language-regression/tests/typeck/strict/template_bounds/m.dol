@@ -17,12 +17,22 @@ def both[S @ {*Str, *(Int): Str, *(Sym): Str}] _t @ Fmt[Value, S] -> Str
 def keys[S @ {*(Int): Str, *(Sym): Str}] _t @ Fmt[Value, S] -> Str
   ...
 
+def repeated[S @ {*Int}] _t @ Fmt[Int, S] -> Str
+  ...
+
+def after_fixed[S @ {Str, *Str}] _t @ Fmt[Value, S] -> Str
+  ...
+
 pub def holes()
   let _ = positions t"$#0"
   let _ = positions t"$#1"
   let _ = both t"$#0 $#name"
   let _ = both t"$#1/$#2/$#y"
   let _ = keys t"$#1 $#name"
+  # A repeated position covers every index from its first on
+  let _ = repeated t"$#0 $#1"
+  let _ = repeated t"$#0 $#1 $#2"
+  let _ = after_fixed t"$#0 $#1 $#2"
   nil
 
 

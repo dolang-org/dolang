@@ -315,3 +315,38 @@ fn exhaustion_in_a_trial_is_residual() {
     }
     assert!(exhausted);
 }
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn an_invariant_position_in_a_possible_member_locks_its_variable() {
+    let mut db = Database::new();
+    let marked = nominal(&mut db, "Marked", vec![binder(Variance::Invariant)], vec![]);
+    let str_class = nominal(&mut db, "Str", vec![], vec![]);
+    db.set_intrinsic(Intrinsic::Str, str_class);
+    // As a term gives it, so a default may decay it
+    let value = db.intern(Type::Fresh(Literal::Str("a".into())));
+    let marked_str = apply(&db, marked, &[str_class]);
+    let expected = union(&db, &[var(&db), apply(&db, marked, &[var(&db)])]);
+    db.seal();
+    let gas = Gas::default();
+    let mut s = Solver::new(&db, &gas);
+    let t = s.infer();
+    let e = s.environment(s.empty_environment(), vec![t]);
+    s.constrain(s.closed(value), s.view(expected, e), Provenance::default());
+    s.constrain(
+        s.closed(marked_str),
+        s.view(expected, e),
+        Provenance::default(),
+    );
+    let outcomes = s.solve();
+    assert!(has(&outcomes[1], Residual::Ambiguous.into()));
+    // `"a"` would rule out `Marked[?0]` for `Marked[Str]`, so `?0` decays
+    let locked = s.locked(&[], false).unwrap();
+    assert!(locked.contains(&variable_id(t)));
+    assert_eq!(s.default_with(variable_id(t), true), Ok(str_class));
+    assert!(
+        s.solve()
+            .iter()
+            .all(|outcome| outcome.status == Status::Proven)
+    );
+}

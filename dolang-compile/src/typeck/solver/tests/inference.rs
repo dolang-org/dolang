@@ -1062,9 +1062,11 @@ fn schema_upper_bounds_keep_shape_and_constrain_values() {
     let int = int(&mut db);
     let key = db.intern(Type::Literal(Literal::Sym(db.intern_symbol("name"))));
     let unknown = db.unknown();
+    // Each position past the first lands on the bound's repeated one too
     let shape = items(
         &db,
         vec![
+            item(Multiplicity::Required, Element::Positional(unknown)),
             item(Multiplicity::Required, Element::Positional(unknown)),
             item(
                 Multiplicity::Required,
@@ -1094,6 +1096,7 @@ fn schema_upper_bounds_keep_shape_and_constrain_values() {
         &db,
         vec![
             item(Multiplicity::Required, Element::Positional(int)),
+            item(Multiplicity::Required, Element::Positional(int)),
             item(Multiplicity::Required, Element::Keyed { key, value: int }),
         ],
     );
@@ -1113,26 +1116,15 @@ fn schema_upper_bounds_keep_shape_and_constrain_values() {
 
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
-fn schema_upper_bounds_do_not_invent_opaque_or_incompatible_shapes() {
+fn schema_upper_bounds_do_not_invent_opaque_shapes() {
     let mut db = Database::new();
     let int = int(&mut db);
-    let a = db.intern(Type::Literal(Literal::Sym(db.intern_symbol("a"))));
-    let b = db.intern(Type::Literal(Literal::Sym(db.intern_symbol("b"))));
-    let shapes = [a, b].map(|key| {
-        items(
-            &db,
-            vec![item(
-                Multiplicity::Required,
-                Element::Keyed { key, value: int },
-            )],
-        )
-    });
     let repeated = items(
         &db,
         vec![item(Multiplicity::Repeated, Element::Positional(int))],
     );
     db.seal();
-    for upper in [shapes.to_vec(), vec![repeated], vec![db.unknown_schema()]] {
+    for upper in [vec![repeated], vec![db.unknown_schema()]] {
         let gas = Gas::default();
         let mut solver = Solver::new(&db, &gas);
         let variable = solver.infer_kind(Kind::Schema, Rest::All);
@@ -1143,6 +1135,89 @@ fn schema_upper_bounds_do_not_invent_opaque_or_incompatible_shapes() {
         assert!(solver.default(variable_id(variable)).is_err());
         assert!(solver.reify(variable).is_err());
     }
+}
+
+/// Upper bounds that no schema is below take the schema a solution would have
+/// to be, which their obligations then reject
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn refuted_schema_upper_bounds_fail_their_obligations() {
+    let mut db = Database::new();
+    let int = int(&mut db);
+    let str = nominal(&mut db, "Str", vec![], vec![]);
+    let a = db.intern(Type::Literal(Literal::Sym(db.intern_symbol("a"))));
+    let b = db.intern(Type::Literal(Literal::Sym(db.intern_symbol("b"))));
+    let [keyed_a, keyed_b] = [a, b].map(|key| {
+        items(
+            &db,
+            vec![item(
+                Multiplicity::Required,
+                Element::Keyed { key, value: int },
+            )],
+        )
+    });
+    let one = items(&db, vec![positional(Multiplicity::Required, int)]);
+    let two = items(
+        &db,
+        vec![
+            positional(Multiplicity::Required, int),
+            positional(Multiplicity::Required, str),
+        ],
+    );
+    db.seal();
+    // `{a: Int}`'s key lands nowhere on `{b: Int}`, and `{Int}` lacks `{Int,
+    // Str}`'s second position
+    for (upper, expected) in [
+        ([keyed_a, keyed_b], keyed_a),
+        ([keyed_b, keyed_a], keyed_b),
+        ([one, two], one),
+    ] {
+        let gas = Gas::default();
+        let mut solver = Solver::new(&db, &gas);
+        let variable = solver.infer_kind(Kind::Schema, Rest::All);
+        for ty in upper {
+            solver.constrain(variable, solver.closed(ty), Provenance::default());
+        }
+        solver.solve();
+        assert_eq!(solver.default(variable_id(variable)), Ok(expected));
+        assert!(
+            solver
+                .solve()
+                .iter()
+                .any(|o| o.status == Status::Contradicted)
+        );
+    }
+}
+
+/// A candidate whose meet fell back to the dynamic type is an approximation,
+/// and its failure proves nothing
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn approximated_schema_upper_bounds_stay_undetermined() {
+    let mut db = Database::new();
+    let int = int(&mut db);
+    let a = nominal(&mut db, "A", vec![], vec![]);
+    let b = nominal(&mut db, "B", vec![], vec![]);
+    let one = items(&db, vec![positional(Multiplicity::Required, a)]);
+    let two = items(
+        &db,
+        vec![
+            positional(Multiplicity::Required, b),
+            positional(Multiplicity::Required, int),
+        ],
+    );
+    db.seal();
+    let gas = Gas::default();
+    let mut solver = Solver::new(&db, &gas);
+    let variable = solver.infer_kind(Kind::Schema, Rest::All);
+    for ty in [one, two] {
+        solver.constrain(variable, solver.closed(ty), Provenance::default());
+    }
+    solver.solve();
+    assert_eq!(
+        solver.default(variable_id(variable)),
+        Err(Residual::Inference)
+    );
 }
 
 #[test]

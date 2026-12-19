@@ -1,0 +1,21 @@
+# An actual item that admits no occurrences and has the bottom type can only be
+# absent, so it fits a schema without it. A required one still counts.
+
+pub def repeated x @ std.Spread[{*Never}]
+  let _a = (x @ std.Spread[{}])
+  let _b = (x @ std.Spread[{?Int}])
+
+pub def beside x @ std.Spread[{*Never, Int, **Never}]
+  let _ = (x @ std.Spread[{Int}])
+
+# `std.null` iterates nothing, so it spreads as no items
+pub def null()
+  let _ = (std.null @ std.Spread[{}])
+
+pub def required x @ std.Spread[{Never}]
+  let _ = (x @ std.Spread[{}])
+  # error: `std.Spread[{Never}]` does not fit the cast's type `std.Spread[{}]`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = (x @ std.Spread[{}])
+  #    |            ^

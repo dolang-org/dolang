@@ -255,6 +255,29 @@ impl<'db> Solver<'db> {
         .unwrap_or_default()
     }
 
+    /// The sides of each alternative left possible of every judgment that's
+    /// ambiguous, where the alternative relates types: what a choice among them
+    /// still waits on
+    pub(crate) fn undecided_sides(&self) -> Vec<Term> {
+        let mut sides = Vec::new();
+        for id in self.alternative_ids(0) {
+            self.alternative_record(id, |record| {
+                if record.verdict != Verdict::Ambiguous {
+                    return;
+                }
+                for &index in &record.possible {
+                    if let Relation::Subtype {
+                        actual, expected, ..
+                    } = record.judgments[index]
+                    {
+                        sides.extend([actual, expected]);
+                    }
+                }
+            });
+        }
+        sides
+    }
+
     /// The checked side of each alternative left possible of a judgment that's
     /// ambiguous, by its index, where the alternatives relate values: an
     /// overloaded function's overloads, or a callable's signatures
@@ -323,7 +346,8 @@ impl<'db> Solver<'db> {
     /// applications together without fitting any one, and anything beside a
     /// member that is a projection. A class has values outside a member it
     /// doesn't reach or conform to, and one reaching a sole generic member has
-    /// none another member collects. A literal's or function's class is fixed,
+    /// none another member collects. `Bool` has only its two literals, so they
+    /// may cover it together. A literal's or function's class is fixed,
     /// so its rejections are final, and so are top's, which no member but top
     /// covers.
     pub(super) fn refuted(
@@ -356,6 +380,11 @@ impl<'db> Solver<'db> {
             Err(Issue::Residual(_)) => return Ok(residual),
             Err(issue) => return Err(issue),
         };
+        let boolean = class.as_ref().is_some_and(|class| {
+            self.db
+                .intrinsic(Intrinsic::Bool)
+                .is_some_and(|backing| *self.db.ty(backing) == Type::Decl(class.declaration))
+        });
         let mut reached = 0;
         for member in members {
             let UnionMember::Type(ty) = *member else {
@@ -363,6 +392,12 @@ impl<'db> Solver<'db> {
             };
             if fixed {
                 continue;
+            }
+            if boolean
+                && let Ok(Head::Structural(literal)) = self.widened_head(view.child(ty))
+                && let Type::Literal(Literal::Bool(_)) = self.db.ty(literal.ty)
+            {
+                return Ok(residual);
             }
             if protocol {
                 if !self.literals_only(view.child(ty)) {
@@ -640,17 +675,12 @@ impl<'db> Solver<'db> {
             Some(&self.db.declaration(family.declaration).cases[index].discriminants)
         });
         let mut item = false;
-        for pair in diagnostic.path.windows(2) {
-            let step = self
-                .dependencies(pair[0])
-                .into_iter()
-                .find(|dependency| dependency.obligation == pair[1])
-                .map(|dependency| dependency.step);
-            match step {
-                Some(Step::CaseResult) => return false,
-                Some(Step::Key(_)) if !item => return true,
-                Some(Step::Item(_)) if !item => {
-                    let Relation::Subtype { expected, .. } = self.relation(pair[1]) else {
+        for edge in &diagnostic.edges {
+            match edge.step {
+                Step::CaseResult => return false,
+                Step::Key(_) if !item => return true,
+                Step::Item(_) if !item => {
+                    let Relation::Subtype { expected, .. } = self.relation(edge.obligation) else {
                         return true;
                     };
                     // An included schema is still the case's own
@@ -668,13 +698,15 @@ impl<'db> Solver<'db> {
                         item = true;
                     }
                 }
-                Some(
-                    Step::Argument { .. }
-                    | Step::Parameters
-                    | Step::Return
-                    | Step::Input
-                    | Step::Output,
-                ) if item => return false,
+                Step::Argument { .. }
+                | Step::Parameters
+                | Step::Return
+                | Step::Input
+                | Step::Output
+                    if item =>
+                {
+                    return false;
+                }
                 _ => {}
             }
         }

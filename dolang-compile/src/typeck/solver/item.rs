@@ -683,6 +683,16 @@ impl Solver<'_> {
     /// one is a literal, or final and doesn't reach the other, or when their
     /// nearest disjoint ancestors are unrelated.
     pub(super) fn meet(&self, a: TypeId, b: TypeId) -> Result<TypeId, Issue> {
+        self.meet_tracked(a, b, &mut true)
+    }
+
+    /// [`Self::meet`], clearing `exact` where it falls back to the dynamic type
+    pub(super) fn meet_tracked(
+        &self,
+        a: TypeId,
+        b: TypeId,
+        exact: &mut bool,
+    ) -> Result<TypeId, Issue> {
         if a == b {
             return Ok(a);
         }
@@ -701,7 +711,7 @@ impl Solver<'_> {
             let mut met = bottom;
             for &x in &left {
                 for &y in &right {
-                    let pair = self.meet(x, y)?;
+                    let pair = self.meet_tracked(x, y, exact)?;
                     met = match (met == bottom, pair == bottom) {
                         (_, true) => met,
                         (true, false) => pair,
@@ -723,7 +733,10 @@ impl Solver<'_> {
                 || self.disjoint_apart(a, b));
         match (disjoint, self.settings.sound_bodies()) {
             (true, _) => Ok(self.db.bottom()),
-            (false, false) => Ok(self.db.unknown()),
+            (false, false) => {
+                *exact = false;
+                Ok(self.db.unknown())
+            }
             (false, true) => {
                 Err(Residual::Unsupported("a meet of types neither ordered nor disjoint").into())
             }

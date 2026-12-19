@@ -1976,7 +1976,12 @@ impl<'a> Flow<'a, '_> {
                     self.ambiguous_value(solver, ambiguous)
                         .map(|(value, expected, survivors)| {
                             // A value passed is placed at its argument
-                            let path = solver.trace(outcome, &diagnostic.path, &mut found);
+                            let path = solver.trace(
+                                outcome,
+                                &diagnostic.path,
+                                &diagnostic.edges,
+                                &mut found,
+                            );
                             let span = call_argument(&found_origins(&path))
                                 .map_or(span, |(_, argument)| argument);
                             Problem::AmbiguousValue {

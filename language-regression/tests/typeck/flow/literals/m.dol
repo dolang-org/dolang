@@ -80,3 +80,21 @@ pub def dicts t @ (Int, Str)
   #    |                          ^
   #    |
   #    = help: a dict holds only keyed items; for positional ones, make a record, as in `Record source`
+
+# A binder decays where a union member it's chosen through would hold it
+# invariantly, though another item gives it only a literal
+pub class Marked[T]
+  pub field value @ T
+
+  pub def (init) self value @ T
+    self.value = value
+
+def first[A] _xs @ Iterable[A | Marked[A]] -> A
+  ...
+
+pub def marked()
+  let m = Marked("a")
+  let _ = first ["a", m]
+  #       ^~~~~~~~~~~~~~: value std.Str
+  let _ = first ["a", Marked("a")]
+  #       ^~~~~~~~~~~~~~~~~~~~~~~~: value std.Str

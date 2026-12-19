@@ -133,8 +133,8 @@ pub def decayed()
   #    |                     ^^^^
   #    |
   #    = note: `{*(std.Sym): std.Sym}` fits no case of `m.SpecSchema`
-  #    = note: case 1: `{*(std.Sym): std.Sym}` may be missing `kind: :FLAG:`
-  #    = note: cases 2 to 5: `{*(std.Sym): std.Sym}` may be missing `kind: :OPT:`
+  #    = note: case 1: `{*(std.Sym): std.Sym}` may be missing `kind: :FLAG:`; `std.Sym` does not fit `:FLAG:`
+  #    = note: cases 2 to 5: `{*(std.Sym): std.Sym}` may be missing `kind: :OPT:`; `std.Sym` does not fit `:OPT:`
   let _ = r
   nil
 
@@ -143,14 +143,19 @@ pub def computed flag@Bool
     v:
       kind: :OPT:
       collect: $flag
-  # error: the checker can't verify this
+  # error: expected `m.SpecSchema`, found `{kind: :OPT:, collect: std.Bool}`
   #   --> m.dol:LL:LL
   #    |
   # LL | /       kind: :OPT:
   # LL | |       collect: $flag
   #    | |____________________^
   #    |
-  #    = note: several alternatives remain possible; an annotation may pick one
+  #    = note: `{kind: :OPT:, collect: std.Bool}` fits no case of `m.SpecSchema`
+  #    = note: case 1: `{kind: :FLAG:, ?default: std.Bool}` doesn't admit `collect: std.Bool`; `:OPT:` does not fit `:FLAG:`
+  #    = note: case 2: `{kind: :OPT:, collect: std.Bool}` may be missing `parse: std.Str -> #0.1`; `std.Bool` does not fit `true`
+  #    = note: case 3: `std.Bool` does not fit `true`
+  #    = note: case 4: `{kind: :OPT:, collect: std.Bool}` may be missing `parse: std.Str -> #0.1`; `std.Bool` does not fit `false`
+  #    = note: case 5: `std.Bool` does not fit `false`
   let _ = r
   nil
 
