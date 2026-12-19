@@ -167,7 +167,7 @@ pub @let ContainerStatus = $
 # | `run`    | `() -> nil`                                   | Run a block inside the container     |
 # | `add`    | [`AddSpec`](_container.dockman.AddSpec)       | Add a file to the image              |
 # | `patch`  | [`PatchSpec`](_container.dockman.PatchSpec)   | Apply a patch inside the image       |
-# | `commit` | `Str`                                         | Commit a layer with a message        |
+# | `commit` | `Str \| nil`                                  | Commit a layer, message optional     |
 #
 # A `run` block has the strand input and output of the build's caller.
 pub @let BuildSteps[I, O] = $
@@ -175,7 +175,7 @@ pub @let BuildSteps[I, O] = $
   *run: ((<I, >O) -> nil)
   *add: AddSpec
   *patch: PatchSpec
-  *commit: Str
+  *commit: (Str | nil)
 
 # A published port of a container, as reported by
 # [`Container.state`](_container.dockman.Container.state).
@@ -1641,7 +1641,7 @@ pub class Builder
         if (kind == :MOVE: && p.source != p.target)
           p.source.remove()
 
-  def step_commit self msg @ Str
+  def step_commit self msg @ (Str | nil)
     progress.show message: commit do |_|
       let img_id = sub do self.#runtime.cli commit
         if msg => --message $msg

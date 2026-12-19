@@ -1,17 +1,23 @@
-import sys sqlite systemd strand progress docker podman
+@check strict
+
+import sys sqlite systemd strand progress docker
   fs:
     - with_temp_dir
     - Path
   fs.unix: unix
   shell:
     - exe
+  testlib.container: {@Runtime, runtime_for}
   test:
+    - fail
     - ignore
     - skip
     - assert
     - assert_eq
+    - assert_some
     - fixture
     - parametrize
+    - @TestFn
     - test
     - tags
 
@@ -21,58 +27,59 @@ if (sys.os_info().os != :LINUX:)
 tags
   - slow
 
-let runtime_key = strand.Key()
+# The container backend the running test uses.
+let backend_key @ strand.Key[Str | nil] = strand.Key()
 
-def runtime()
-  runtime_key.value
+# The running test's backend, which is also the name of its entrypoint.
+def backend_name -> Str
+  assert_some $backend_key.value
 
-def backend_dispatch block :backend ...remainder
+def runtime -> Runtime
+  runtime_for $backend_name()
+
+# Container backends to run each test with.
+let backends = ["docker", "podman"]
+
+# Runs the decorated test with the backend its `backend:` axis names, skipping
+# a backend that isn't installed. Stack below `parametrize backend: backends`.
+#[fixture]
+def backend[R @ {*(Sym): Value}]
+  block@TestFn[R] :backend@Str ...rest@R
+  <strand.ScriptInput >strand.ScriptOutput
+do
   if !run[backend].which()
     skip "$backend is not installed"
-  runtime_key.value = if (backend == "docker")
-    docker
-  else
-    podman
-  block(...remainder)
+  backend_key.with $backend do block(...rest)
 
-# Runs the decorated test once per container backend (`docker`, `podman`),
-# skipping a backend that isn't installed. Stack above `#[test]`.
-def backend func = nil
-  if (func == nil)
-    return do |func| backend $func
-  let with_backend_fixture = fixture $backend_dispatch
-  let wrapped = with_backend_fixture $func
-  parametrize $wrapped backend: ["docker", "podman"]
-
-def remove_image tag
+def remove_image tag@Str
   try
     let img = runtime().image $tag
     img.remove force: true
-  catch runtime().NoImageError: _
+  catch docker.NoImageError: _
     nil
 
-def remove_container name
+def remove_container name@Str
   try
     let ctr = runtime().container $name
     ctr.remove force: true
-  catch runtime().NoContainerError: _
+  catch docker.NoContainerError: _
     nil
 
-def clean_image tag block
+def clean_image tag@Str block@(() -> Value)
   try
-    block()
+    let _ = block()
   finally
     progress.show message: "removing image" icon: 🧹 do |_|
       remove_image $tag
 
-def clean_container name block
+def clean_container name@Str block@(() -> Value)
   try
-    block()
+    let _ = block()
   finally
     progress.show message: "removing container" icon: 🧹 do |_|
       remove_container $name
 
-#[test, backend]
+#[test, parametrize backend: backends, backend]
 def read_ubuntu_release()
   let runtime = runtime()
   let overrides = $
@@ -87,14 +94,15 @@ def read_ubuntu_release()
     "NAME": name
     "VERSION_ID": ver
     ...
+  else fail "$release"
   assert_eq $name Ubuntu
   assert_eq $ver "24.04"
 
 # The entrypoint reads the script on the host and runs it against the
 # container, so the stock image needs no dolang.
-#[test, backend]
+#[test, parametrize backend: backends, backend]
 def entrypoint_runs_local_script()
-  let entrypoint = (runtime() == docker && "docker" || "podman")
+  let entrypoint = backend_name()
   with_temp_dir do |dir|
     let script = (dir / "script.dol")
     script.write r|
@@ -106,10 +114,10 @@ def entrypoint_runs_local_script()
         ubuntu:24.04 $script arg
     assert_eq $output "Ubuntu value /tmp arg"
 
-#[test, backend]
+#[test, parametrize backend: backends, backend]
 def entrypoint_execs_in_running_container()
   let runtime = runtime()
-  let entrypoint = (runtime == docker && "docker" || "podman")
+  let entrypoint = backend_name()
   let name = "dolang-test-entrypoint-exec"
   remove_container $name
 
@@ -127,7 +135,7 @@ def entrypoint_execs_in_running_container()
           --env TEST_DOLANG_CONTAINER_SET=value $name $script arg
       assert_eq $output "65534 value /tmp arg"
 
-#[test, backend]
+#[test, parametrize backend: backends, backend]
 def read_fedora_packages()
   let runtime = runtime()
   let pkgs = runtime.with fedora:43 do
@@ -137,7 +145,7 @@ def read_fedora_packages()
   assert $ pkgs.contains bash
   assert $ pkgs.contains sudo
 
-#[test, backend]
+#[test, parametrize backend: backends, backend]
 def run_direct_command()
   let runtime = runtime()
   let overrides = $
@@ -149,7 +157,7 @@ def run_direct_command()
   assert $ release.contains "NAME=\"Ubuntu\""
   assert $ release.contains "VERSION_ID=\"24.04\""
 
-#[test, backend]
+#[test, parametrize backend: backends, backend]
 def run_structured_options()
   let runtime = runtime()
   let name = "dolang-test-run-structured-options"
@@ -176,15 +184,11 @@ def run_structured_options()
     user: "65534:65534"
   assert_eq $output "/tmp\nvalue\n65534"
 
-#[test, backend]
-def image_build_inspect_remove()
+#[test, parametrize backend: backends, backend]
+def image_build_inspect_remove <strand.ScriptInput >strand.ScriptOutput
   let runtime = runtime()
   let image_tag = "dolang-test-image-inspect-remove:latest"
   let overrides = {TEST_DOLANG_CONTAINER_BUILD: "value"}
-  let build_step = do
-    assert_eq $cd() (unix.Path "/tmp")
-    assert_eq $env["TEST_DOLANG_CONTAINER_BUILD"] value
-    run touch /test-marker
   # Build a minimal image
   let built = runtime.build
     from: ubuntu:24.04
@@ -193,7 +197,10 @@ def image_build_inspect_remove()
     mounts:
       - type: :CACHE:
         target: /var/cache/apt
-    run: $build_step
+    run: do
+      assert_eq $cd() (unix.Path "/tmp")
+      assert_eq $env["TEST_DOLANG_CONTAINER_BUILD"] value
+      run touch /test-marker
     tag: $image_tag
 
   # Inspect via image()
@@ -207,7 +214,7 @@ def image_build_inspect_remove()
   assert (img.layers.len > 0)
 
   # Verify it shows up in images()
-  let found = [...runtime.images filter: "reference=$image_tag"]
+  let found = [...runtime.images(filter: "reference=$image_tag").iter()]
   assert_eq $found.len 1
   assert_eq $found[0].id $img.id
 
@@ -218,12 +225,12 @@ def image_build_inspect_remove()
   let gone = try
     runtime.image $image_tag
     false
-  catch runtime.NoImageError: _
+  catch docker.NoImageError: _
     true
   assert $gone
 
-#[test, backend]
-def image_build_multi_tag()
+#[test, parametrize backend: backends, backend]
+def image_build_multi_tag <strand.ScriptInput >strand.ScriptOutput
   let runtime = runtime()
   let image_tag = "dolang-test-image-multi-tag:latest"
   let image_tag_alt = "dolang-test-image-multi-tag:alt"
@@ -240,7 +247,7 @@ def image_build_multi_tag()
 
   latest.remove force: true
 
-#[test, backend]
+#[test, parametrize backend: backends, backend]
 def image_build_patch_step()
   let runtime = runtime()
   let tag = "dolang-test-image-patch-step:latest"
@@ -265,8 +272,8 @@ def image_build_patch_step()
     let contents = runtime.with $tag do path.read_str()
     assert_eq $contents "beta\n"
 
-#[test, backend]
-def image_build_untagged()
+#[test, parametrize backend: backends, backend]
+def image_build_untagged <strand.ScriptInput >strand.ScriptOutput
   let runtime = runtime()
   let img = runtime.build
     from: ubuntu:24.04
@@ -279,8 +286,8 @@ def image_build_untagged()
   assert_eq $img.tags().len 0
   img.remove()
 
-#[test, backend]
-def image_save_load()
+#[test, parametrize backend: backends, backend]
+def image_save_load <strand.ScriptInput >strand.ScriptOutput
   let runtime = runtime()
   let image_archive_tag = "dolang-test-image-save-load:latest"
   runtime.build
@@ -311,46 +318,50 @@ def image_save_load()
   let restored = runtime.image $image_archive_tag
   restored.remove()
 
-#[test, backend]
+#[test, parametrize backend: backends, backend]
 def push_missing_image()
   let runtime = runtime()
   let missing = try
     runtime.push "dolang-definitely-missing-image:latest"
     false
-  catch runtime.NoImageError: _
+  catch docker.NoImageError: _
     true
   assert $missing
 
-#[test, backend]
+#[test, parametrize backend: backends, backend]
 def container_inspect_lifecycle()
   let runtime = runtime()
   let name = "dolang-test-container-inspect-lifecycle"
   remove_container $name
 
   clean_container $name do
-    let ctr = nil
+    let created @ (docker.Container | nil) = nil
     progress.steps
       - name: create and inspect
         do
-          ctr = runtime.create ubuntu:24.04 sleep infinity init: true name: $name
+          let ctr = runtime.create ubuntu:24.04 sleep infinity init: true name: $name
+          created = ctr
           ctr.start()
           let state = ctr.state()
           assert_eq $state.name $name
           # Podman fully qualifies the reference (`docker.io/library/ubuntu:24.04`)
           # when recording what a container was created from; Docker records it
           # exactly as given. Both are correct, so match on the suffix.
-          assert $ctr.image.ends_with "ubuntu:24.04"
+          let image = assert_some $ctr.image
+          assert $image.ends_with "ubuntu:24.04"
           assert_eq $state.state :RUNNING:
           assert_eq $state.status running
           assert $ctr.created
           assert_eq $state.ports ()
       - name: list containers
         do
-          let listed = [...runtime.containers filter: "name=$name"]
+          let ctr = assert_some $created
+          let listed = [...runtime.containers(filter: "name=$name").iter()]
           assert_eq $listed.len 1
           assert_eq $listed[0].id $ctr.id
       - name: connect via vfs
         do
+          let ctr = assert_some $created
           let overrides = $
             TEST_DOLANG_CONTAINER_WITH_SET: value
             TEST_DOLANG_CONTAINER_WITH_UNSET: nil
@@ -366,6 +377,7 @@ def container_inspect_lifecycle()
           assert_eq $ctr.state().state :RUNNING:
       - name: unwind and reenter vfs session
         do
+          let ctr = assert_some $created
           let unwound = try
             ctr.with do throw "container with unwind"
             false
@@ -377,39 +389,42 @@ def container_inspect_lifecycle()
           assert_eq $reentered "reentered"
       - name: stop and list stopped
         do
+          let ctr = assert_some $created
           ctr.stop()
           assert_eq $ctr.state().state :EXITED:
-          let listed_all = [...runtime.containers all: true filter: "name=$name"]
+          let listed_all = [...runtime.containers(all: true, filter: "name=$name").iter()]
           assert_eq $listed_all.len 1
           assert_eq $listed_all[0].id $ctr.id
       - name: start and restart
         do
+          let ctr = assert_some $created
           ctr.start()
           assert_eq $ctr.state().state :RUNNING:
           ctr.restart()
           assert_eq $ctr.state().state :RUNNING:
       - name: remove and verify gone
         do
+          let ctr = assert_some $created
           ctr.remove force: true
           let gone = try
             runtime.container $name
             false
-          catch runtime.NoContainerError: _
+          catch docker.NoContainerError: _
             true
           assert $gone
 
-#[test, backend]
+#[test, parametrize backend: backends, backend]
 def container_create_structured_lifecycle()
   let runtime = runtime()
   let name = "dolang-test-container-create-structured"
   remove_container $name
 
   clean_container $name do
-    let ctr = nil
+    let created @ (docker.Container | nil) = nil
     progress.steps
       - name: create with structured options
         do
-          ctr = runtime.create ubuntu:24.04 -c "exec sleep infinity"
+          let ctr = runtime.create ubuntu:24.04 -c "exec sleep infinity"
             :name
             init: true
             entrypoint: /bin/sh
@@ -431,13 +446,16 @@ def container_create_structured_lifecycle()
             restart:
               policy: :ON_FAILURE:
               max_retries: 3
+          created = ctr
 
           assert_eq $ctr.state().state :CREATED:
-          assert_eq $ctr.labels["dolang_test"] structured-create
+          let labels = assert_some $ctr.labels
+          assert_eq $labels["dolang_test"] structured-create
           assert_eq $ctr.entrypoint ["/bin/sh"]
           assert_eq $ctr.cmd ["-c", "exec sleep infinity"]
       - name: start and verify config via vfs
         do
+          let ctr = assert_some $created
           ctr.start()
           let configured = ctr.with do
             let uid = sub do run id -u
@@ -452,13 +470,14 @@ def container_create_structured_lifecycle()
           assert $configured[:mounted:]
       - name: inspect running state
         do
+          let ctr = assert_some $created
           let state = ctr.state()
           assert_eq $state.state :RUNNING:
           assert_eq $state.ports.len 1
           assert_eq $state.ports[0].container_port 8080
           assert_eq $state.ports[0].protocol :TCP:
 
-#[test, backend]
+#[test, parametrize backend: backends, backend]
 def container_wait_status()
   let runtime = runtime()
   let success_name = "dolang-test-container-wait-success"
@@ -477,12 +496,12 @@ def container_wait_status()
     let failed = try
       ctr.wait()
       false
-    catch runtime.ContainerExitError: e
+    catch docker.ContainerExitError: e
       assert_eq $e.rc 42
       true
     assert $failed
 
-#[test, backend]
+#[test, parametrize backend: backends, backend]
 def container_with_non_root_user()
   let runtime = runtime()
   let name = "dolang-test-container-with-non-root"
@@ -495,7 +514,7 @@ def container_with_non_root_user()
     assert_eq $uid "65534"
     assert_eq $ctr.state().state :RUNNING:
 
-#[test, backend]
+#[test, parametrize backend: backends, backend]
 def container_with_user_override()
   let runtime = runtime()
   let name = "dolang-test-container-with-user"

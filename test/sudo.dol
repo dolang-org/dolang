@@ -1,16 +1,18 @@
 @check strict
 
-import admin sys strand progress docker podman proc sudo
+import admin sys strand progress docker proc sudo
   fs:
     - read_str
     - append
     - write
   fs.unix: unix
+  testlib.container: {runtime_for}
   test:
     - ignore
     - skip
     - assert
     - assert_eq
+    - assert_some
     - assert_throws
     - fixture
     - parametrize
@@ -57,12 +59,9 @@ def prepare_image <strand.ScriptInput >strand.ScriptOutput
 # Builds a sudo test image tagged `tag`, runs `block` with it as root, and
 # removes the image afterwards.
 def with_sudo_image tag@Str block@(() -> nil) <strand.ScriptInput >strand.ScriptOutput
-  let runtime = if (backend_key.value == "docker")
-    docker
-  else
-    podman
+  let runtime = runtime_for $assert_some(backend_key.value)
   try
-    runtime.build
+    let _ = runtime.build
       from: ubuntu:24.04
       env:
         DEBIAN_FRONTEND: noninteractive
@@ -74,7 +73,7 @@ def with_sudo_image tag@Str block@(() -> nil) <strand.ScriptInput >strand.Script
       try
         let img = runtime.image $tag
         img.remove force: true
-      catch runtime.NoImageError: _
+      catch docker.NoImageError: _
         nil
 
 def euid -> Str
