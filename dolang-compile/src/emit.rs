@@ -234,40 +234,32 @@ impl<'a, 'b> FuncEmitter<'a, 'b> {
             });
         }
 
+        // A branch's displacement counts from the end of the term.  The first
+        // pass writes every displacement as 0, the shortest encoding, since
+        // later blocks have no offsets yet.  Later passes compute it from the
+        // previous layout, which is exact once relaxation reaches a fixed point.
+        let src = output.offset.get().checked_add(len).unwrap();
+        let disp = |id: &BlockId| {
+            if initial {
+                0
+            } else {
+                let dest = self.blocks[self.map[id]].offset.get();
+                checked_signed_diff(dest, src).unwrap()
+            }
+        };
         let inst = match &input.term.0 {
             Ret => BcInst::Ret,
             ElseFallthrough(kind) => BcInst::ElseFallthrough(*kind),
-            Branch(id) if Some(*id) != next => {
-                let i = self.map[id];
-                let dest = self.blocks[i].offset.get();
-                let mut src = output.offset.get().checked_add(len).unwrap();
-                if initial {
-                    // Guess a 1-byte offset
-                    src = src.checked_add(1).unwrap();
-                }
-                BcInst::Branch(checked_signed_diff(dest, src).unwrap())
-            }
+            Branch(id) if Some(*id) != next => BcInst::Branch(disp(id)),
             Branch(_) => {
                 spans.pop();
                 return;
             }
             If(tid, fid) => {
                 if Some(*tid) == next {
-                    let i = self.map[fid];
-                    let dest = self.blocks[i].offset.get();
-                    let mut src = output.offset.get().checked_add(len).unwrap();
-                    if initial {
-                        src = src.checked_add(1).unwrap();
-                    }
-                    BcInst::BranchFalse(checked_signed_diff(dest, src).unwrap())
+                    BcInst::BranchFalse(disp(fid))
                 } else if Some(*fid) == next {
-                    let i = self.map[tid];
-                    let dest = self.blocks[i].offset.get();
-                    let mut src = output.offset.get().checked_add(len).unwrap();
-                    if initial {
-                        src = src.checked_add(1).unwrap();
-                    }
-                    BcInst::BranchTrue(checked_signed_diff(dest, src).unwrap())
+                    BcInst::BranchTrue(disp(tid))
                 } else {
                     panic!("neither successor is next in block order");
                 }
@@ -278,20 +270,24 @@ impl<'a, 'b> FuncEmitter<'a, 'b> {
                 // next.  The topological sort guarantees it, since it visits the success
                 // successor first and a branch body has no other predecessor.
                 assert_eq!(Some(*tid), next, "success block is not next in block order");
-                let i = self.map[fid];
-                let dest = self.blocks[i].offset.get();
-                let mut src = output.offset.get().checked_add(len).unwrap();
-                if initial {
-                    src = src.checked_add(1).unwrap();
-                }
-                BcInst::UnpackBranch(sig.index(), checked_signed_diff(dest, src).unwrap())
+                BcInst::UnpackBranch(sig.index(), disp(fid))
             }
             NlBranch(depth, indicator) => BcInst::NlBranch(*depth, *indicator as usize),
         };
         if initial && !inst.raises() {
             spans.last_mut().unwrap().span = Span::INVALID;
         }
-        inst.write(&mut write).unwrap()
+        match inst {
+            // A branch never gets shorter than its previous encoding.  If it
+            // could, two branches near a varint length boundary could keep
+            // trading sizes, and relaxation would never settle.
+            BcInst::Branch(_)
+            | BcInst::BranchTrue(_)
+            | BcInst::BranchFalse(_)
+            | BcInst::UnpackBranch(..) => inst.write_padded(&mut write, len - trunc),
+            _ => inst.write(&mut write),
+        }
+        .unwrap()
     }
 
     fn debug_table(&self) -> file::FuncDebug {
@@ -340,11 +336,19 @@ impl<'a, 'b> FuncEmitter<'a, 'b> {
             block.offset.set(offset);
             let source = self.emitter.graph.block(*id);
             self.visit_insts(block, &source);
-            offset = offset.checked_add(block.bytecode.borrow().len()).unwrap();
             self.visit_term(block, &source, self.order.get(i + 1).copied(), true);
+            offset = offset.checked_add(block.bytecode.borrow().len()).unwrap();
         }
+        // Terms only grow, each by at most `MAX_GROWTH` bytes in all, every
+        // pass but the last grows one, and a pass that changes nothing ends
+        // the loop
+        const MAX_GROWTH: usize = 8;
+        let max_passes = self.blocks.len() * MAX_GROWTH + 1;
+        let mut passes = 0usize;
         let mut changing = true;
         while changing {
+            passes += 1;
+            assert!(passes <= max_passes, "branch relaxation did not converge");
             offset = 0usize;
             changing = false;
             for (i, (id, block)) in self.order.iter().zip(self.blocks.iter()).enumerate() {
@@ -352,13 +356,18 @@ impl<'a, 'b> FuncEmitter<'a, 'b> {
                     block.offset.set(offset);
                     changing = true;
                 }
+                let len = block.bytecode.borrow().len();
                 self.visit_term(
                     block,
                     &self.emitter.graph.block(*id),
                     self.order.get(i + 1).copied(),
                     false,
                 );
-                offset = offset.checked_add(block.bytecode.borrow().len()).unwrap();
+                // A term that grew computed its displacement from its old
+                // length, so it needs another pass even if no block follows it
+                let new_len = block.bytecode.borrow().len();
+                changing |= new_len != len;
+                offset = offset.checked_add(new_len).unwrap();
             }
         }
         let mut bytecode = Vec::new();
