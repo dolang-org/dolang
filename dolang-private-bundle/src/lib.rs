@@ -115,9 +115,7 @@ fn derive_name(path: &Path, source_root: &Path, name_mode: NameMode) -> String {
     }
     if matches!(name_mode, NameMode::Module)
         && components.len() > 1
-        && components
-            .last()
-            .is_some_and(|component| component == "mod")
+        && components.last().is_some_and(|component| component == "_")
     {
         components.pop();
     }

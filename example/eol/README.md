@@ -28,7 +28,7 @@ postgresql = "16.4"
 ## Layout
 
 - `main.dol`: the program.
-- `lib/eol/mod.dol`: module `eol`, a client for the API.
+- `lib/eol/_.dol`: module `eol`, a client for the API.
 - `lib/eol/status.dol`: module `eol.status`, which classifies releases by date.
 - `test/`: tests, which run against a mock of the API. `test/live.dol` calls the
   real API; it's tagged `network` and skipped unless `EOL_LIVE` is set.

@@ -115,14 +115,14 @@ impl ModulePath {
             .map(|component| component.as_os_str().to_str())
             .collect::<Option<_>>()?;
         let last = parts.pop()?;
-        if last != "mod.dol" {
+        if last != "_.dol" {
             parts.push(last.strip_suffix(".dol")?);
         }
         (!parts.is_empty() && parts.iter().all(|part| is_name(part))).then(|| parts.join("."))
     }
 
     /// The path, stamp and text of a module's source, from the first root
-    /// that has it as `a/b.dol` or `a/b/mod.dol`.  A candidate that escapes
+    /// that has it as `a/b.dol` or `a/b/_.dol`.  A candidate that escapes
     /// its root, isn't a regular file or is too large is logged and passed
     /// over.
     pub(crate) fn open(&self, module: &str) -> Option<(PathBuf, Stamp, String)> {
@@ -150,7 +150,7 @@ impl ModulePath {
         for root in self.resolved() {
             let candidates = [
                 root.join(&relative).with_extension("dol"),
-                root.join(&relative).join("mod.dol"),
+                root.join(&relative).join("_.dol"),
             ];
             for candidate in candidates {
                 match found(&root, &candidate) {
@@ -239,8 +239,8 @@ fn list_dir(
                 }
                 continue;
             }
-            Some("mod") if parts.is_empty() => continue,
-            Some("mod") => parts.join("."),
+            Some("_") if parts.is_empty() => continue,
+            Some("_") => parts.join("."),
             Some(stem) if is_name(stem) => {
                 let mut module = parts.join(".");
                 if !module.is_empty() {
@@ -389,9 +389,10 @@ fn open_nonblocking(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-/// Whether a module path segment is a plain name.
+/// Whether a module path segment is a plain name. `_` isn't one: `a/_.dol` is
+/// module `a`.
 fn is_name(part: &str) -> bool {
-    !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_')
+    !part.is_empty() && part != "_" && part.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
 /// Whether `name` matches `pattern`, where `*` matches any run of characters
@@ -508,18 +509,26 @@ pub(crate) mod tests {
         let path = load(&tree.0, &["lib"]);
         let flat = tree.write("lib/a.dol", "");
         let nested = tree.write("lib/a/b.dol", "");
-        let package = tree.write("lib/c/mod.dol", "");
+        let package = tree.write("lib/c/_.dol", "");
+        let ordinary = tree.write("lib/c/mod.dol", "");
         let outside = tree.write("x.dol", "");
         let odd = tree.write("lib/a-b.dol", "");
+        let root = tree.write("lib/_.dol", "");
+        let hidden = tree.write("lib/_/d.dol", "");
         assert_eq!(path.module_of(&flat).as_deref(), Some("a"));
         assert_eq!(path.module_of(&nested).as_deref(), Some("a.b"));
         assert_eq!(path.module_of(&package).as_deref(), Some("c"));
         assert_eq!(path.module_of(&outside), None);
         assert_eq!(path.module_of(&odd), None);
+        assert_eq!(path.module_of(&ordinary).as_deref(), Some("c.mod"));
+        assert_eq!(path.module_of(&root), None);
+        assert_eq!(path.module_of(&hidden), None);
 
         assert_eq!(opened(&path, "a.b"), Some((nested, String::new())));
         assert_eq!(opened(&path, "c"), Some((package, String::new())));
+        assert_eq!(opened(&path, "c.mod"), Some((ordinary, String::new())));
         assert_eq!(path.open("missing"), None);
+        assert_eq!(path.open("c._"), None);
     }
 
     #[test]
@@ -538,7 +547,7 @@ pub(crate) mod tests {
     fn the_convention_checks_stubs_after_lib_but_never_runs_them() {
         let tree = Directory::new();
         let path = ModulePath::convention(&tree.0).unwrap();
-        let stub = tree.write("stub/s/mod.dol", "");
+        let stub = tree.write("stub/s/_.dol", "");
         let shadowed = tree.write("stub/a.dol", "stub");
         let a = tree.write("lib/a.dol", "lib");
         assert_eq!(path.module_of(&stub).as_deref(), Some("s"));
@@ -564,13 +573,14 @@ pub(crate) mod tests {
         let tree = Directory::new();
         tree.write("one/b.dol", "");
         tree.write("one/a/x.dol", "");
-        tree.write("one/a/mod.dol", "");
-        tree.write("one/mod.dol", "");
+        tree.write("one/a/_.dol", "");
+        tree.write("one/_.dol", "");
+        tree.write("one/_/z.dol", "");
         tree.write("one/odd-name.dol", "");
         tree.write("one/odd-dir/y.dol", "");
         tree.write("one/notes.txt", "");
         tree.write("two/b.dol", "");
-        tree.write("two/c/mod.dol", "");
+        tree.write("two/c/_.dol", "");
         tree.write("two/a.dol", "");
         let path = load(&tree.0, &["one", "two"]);
         assert_eq!(path.list(100), ["a", "a.x", "b", "c"]);

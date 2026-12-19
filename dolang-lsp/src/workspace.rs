@@ -1507,11 +1507,11 @@ mod tests {
         assert_eq!(module.root, tree.0.join("sub/module"));
         // So does a project's `doze.toml`, with the convention's module path
         tree.write(&format!("sub/app/{PROJECT_FILE_NAME}"), "");
-        tree.write("sub/app/lib/x/mod.dol", "");
-        let app = workspaces.open(&tree.0.join("sub/app/lib/x/mod.dol"));
+        tree.write("sub/app/lib/x/_.dol", "");
+        let app = workspaces.open(&tree.0.join("sub/app/lib/x/_.dol"));
         assert_eq!(app.root, tree.0.join("sub/app"));
         assert_eq!(
-            app.module_of(&tree.0.join("sub/app/lib/x/mod.dol"))
+            app.module_of(&tree.0.join("sub/app/lib/x/_.dol"))
                 .as_deref(),
             Some("x")
         );

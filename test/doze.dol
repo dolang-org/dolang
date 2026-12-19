@@ -253,8 +253,9 @@ def running_needs_main()
 def bad_module_paths_fail()
   let cases = $
     - (["lib", "x-y.dol"], "invalid module path")
-    - (["lib", "mod.dol"], "invalid module path")
-    - (["lib", "c", "mod.dol"], "module c given by both")
+    - (["lib", "_.dol"], "invalid module path")
+    - (["lib", "_", "x.dol"], "invalid module path")
+    - (["lib", "c", "_.dol"], "module c given by both")
     - (["stub", "x-y.dol"], "invalid module path")
     - (["stub", "c.dol"], "module c given by both")
   for case = cases
@@ -274,10 +275,10 @@ def bundles_a_project()
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
     write_project $dir
-    # Unimported modules and `mod.dol` modules are bundled too, laid out by
+    # Unimported modules and `_.dol` modules are bundled too, laid out by
     # module name
     (dir / "lib/d").create_dir()
-    (dir / "lib/d/mod.dol").write "pub let value = 1\n"
+    (dir / "lib/d/_.dol").write "pub let value = 1\n"
     let _output rc = doze --project $dir bundle
     assert_eq $rc 0
     let app = (dir / "build/app.dolz")

@@ -283,9 +283,10 @@ class Bundle
 
   # The member stem holding a module, or `nil` when the bundle lacks it.
   def find_module self name @ Str -> (Str | nil)
+    if name.split(".").any(do |part| part == "_") => return nil
     let relative = name.replace "." "/"
     for dir = self.#module_path
-      for stem = ["$dir/$relative", "$dir/$relative/mod"]
+      for stem = ["$dir/$relative", "$dir/$relative/_"]
         if (self.#members.contains("$stem.dol") || self.#members.contains("$stem.dolc"))
           return stem
     nil
@@ -447,13 +448,14 @@ pub def find_program name @ Str -> ((Program, Str | fs.Path) | nil)
   (vfs.with_host(do load(bundle)), bundle)
 
 # The source or bytecode of the module `name` under the first of `paths` that
-# holds it: `a.b` is `a/b.dol` or `a/b/mod.dol`, or the same with `.dolc`.
-# Return `nil` when none does.
+# holds it: `a.b` is `a/b.dol` or `a/b/_.dol`, or the same with `.dolc`. A
+# name with a `_` component names no module. Return `nil` when none does.
 pub def find_module name@Str paths@Iterable[Str | fs.Path] -> (fs.Path | nil)
+  if name.split(".").any(do |part| part == "_") => return nil
   let relative = name.replace "." "/"
   for dir = paths
     let dir = fs.Path $dir
-    for stem = [relative, "$relative/mod"]
+    for stem = [relative, "$relative/_"]
       for ext = [".dol", ".dolc"]
         let path = (dir / "$stem$ext")
         if path.exists()

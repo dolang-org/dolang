@@ -18,7 +18,7 @@ app/
     util/
       net.dol    # module util.net
     store/
-      mod.dol    # module store
+      _.dol      # module store
   stub/
     host.dol     # stub module host
   test/
@@ -26,7 +26,7 @@ app/
 ```
 
 Each `.dol` file under `lib/` is a module, named by its path: `lib/a/b.dol` or
-`lib/a/b/mod.dol` is `a.b`. A path that isn't a module name, such as
+`lib/a/b/_.dol` is `a.b`. A path that isn't a module name, such as
 `lib/my-thing.dol`, is an error, and so are two files naming the same module.
 
 Each `.dol` file under `stub/` is a stub module, named the same way. A stub
