@@ -215,6 +215,9 @@ def split_iter_unpack()
   assert_eq $head "p"
   assert_eq ([...tail]) ["q", "r"]
 
+  let _h *_t **keys = re.split "p q r"
+  assert_eq ({...keys}) {}
+
 #[test]
 def split_unpack_atomic()
   let re = Regex r"\s+"

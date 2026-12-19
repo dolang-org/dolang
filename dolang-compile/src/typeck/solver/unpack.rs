@@ -14,8 +14,8 @@
 //! with no possibility is impossible. A possible pattern may still fail to
 //! match a value, as `S` may admit other fillings too.
 //!
-//! A rest is `Unpack`'s `Pos` for a `*name` rest and its `Rest` otherwise, with
-//! the tail in place of `S`. The supertype edge that reaches `Unpack` is open
+//! A rest is `Unpack`'s `Pos` for a `*name` rest, its `Key` for a `**name` rest
+//! and its `Rest` otherwise, with the tail in place of `S`. The supertype edge that reaches `Unpack` is open
 //! over its declaring class's binders: matching its `S` against the tail solves
 //! them again, and the rest's argument is instantiated with the solution; a
 //! binder `S` doesn't mention keeps its argument. A rest that this doesn't give,
@@ -131,11 +131,13 @@ struct Atoms {
 enum Source {
     /// A supertype edge, with the class declaring it as reached
     Edge { owner: Nominal, supertype: TypeId },
-    /// The member's own `Unpack[S, Rest: R, Pos: P]`, by `S`, `R` and `P`
+    /// The member's own `Unpack[S, Rest: R, Pos: P, Key: K]`, by `S`, `R`, `P`
+    /// and `K`
     Applied {
         schema: TypeId,
         rest: TypeId,
         pos: TypeId,
+        key: TypeId,
     },
 }
 
@@ -159,11 +161,15 @@ const REST_SLOT: usize = 1;
 /// `Unpack`'s `Pos` binder slot
 const POS_SLOT: usize = 2;
 
+/// `Unpack`'s `Key` binder slot
+const KEY_SLOT: usize = 3;
+
 /// The `Unpack` binder slot typing a rest of `kind`
 fn rest_slot(kind: RestKind) -> usize {
     match kind {
         RestKind::Pos => POS_SLOT,
-        RestKind::Mixed | RestKind::Key => REST_SLOT,
+        RestKind::Key => KEY_SLOT,
+        RestKind::Mixed => REST_SLOT,
     }
 }
 
@@ -523,13 +529,14 @@ impl Solver<'_> {
             return Ok(None);
         };
         let (found, source) = if start.declaration == unpack {
-            let [schema, rest, pos] = start.arguments[..] else {
+            let [schema, rest, pos, key] = start.arguments[..] else {
                 return Ok(None);
             };
             let source = Source::Applied {
                 schema: self.reify(schema)?,
                 rest: self.reify(rest)?,
                 pos: self.reify(pos)?,
+                key: self.reify(key)?,
             };
             (start, source)
         } else {
@@ -615,8 +622,17 @@ impl Solver<'_> {
         let slot = rest_slot(kind);
         let rest = match *source {
             // The rest has the tail's schema in place of `S`
-            Source::Applied { schema, rest, pos } => {
-                let rest = if slot == POS_SLOT { pos } else { rest };
+            Source::Applied {
+                schema,
+                rest,
+                pos,
+                key,
+            } => {
+                let rest = match slot {
+                    POS_SLOT => pos,
+                    KEY_SLOT => key,
+                    _ => rest,
+                };
                 let closed = |ty| self.db.open_groups(ty) == 0;
                 match schema == tail {
                     true => rest,
@@ -633,7 +649,9 @@ impl Solver<'_> {
         };
         let binder = self.unpack_binders(unpack)?.get(slot)?;
         let unknown = self.db.unknown();
-        let expected = self.db.binder_bound(binder, &[tail, unknown, unknown])?;
+        let expected = self
+            .db
+            .binder_bound(binder, &[tail, unknown, unknown, unknown])?;
         (self.probe(rest, expected) == Ok(Status::Proven)).then_some(rest)
     }
 
@@ -651,7 +669,7 @@ impl Solver<'_> {
         let binders = self.unpack_binders(unpack)?;
         let slot = rest_slot(kind);
         let unknown = self.db.unknown();
-        let mut args = vec![tail, unknown, unknown];
+        let mut args = vec![tail, unknown, unknown, unknown];
         for slot in REST_SLOT..=slot {
             args[slot] = self.db.substitute(binders.get(slot)?.default?, &args);
         }
