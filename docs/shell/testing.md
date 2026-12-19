@@ -38,8 +38,10 @@ A test fails when it raises an error. The assertion functions raise
 | [`assert_catch`](test.assert_catch)      | The same, and returns the error       |
 | [`assert_type`](test.assert_type)        | A value has a type                    |
 
-Modules load concurrently, and so do tests. A test or module reads no input,
-and its output is captured and shown when it fails. By default, a module that
+Modules load concurrently, and so do tests. A test or module runs with the
+script's input and output, so it can run scripts with
+[`load.run`](load.run) or [`exec.run`](exec.run). Its input is empty, and its
+output is captured and shown when it fails. By default, a module that
 compiles with warnings fails like one with errors; `--fail error` lets it load.
 
 ### Skipping Tests

@@ -3,6 +3,7 @@
 
 @check strict
 
+import load
 import test:
   # error: module `test` not found
   #   --> m.dol:LL:LL
@@ -20,7 +21,7 @@ import test:
 def inject[R @ {*(Sym): Value}]
   func @ TestFn[{extra: Str, ...R}]
   ...args @ R
-  <Iter[Never] >Sink[Value]
+  <strand.ScriptInput >strand.ScriptOutput
 do
   func extra: injected ...args
 
@@ -30,7 +31,7 @@ def consume[R @ {*(Sym): Value}]
   func @ TestFn[R]
   :kind @ Str
   ...args @ R
-  <Iter[Never] >Sink[Value]
+  <strand.ScriptInput >strand.ScriptOutput
 do
   let _ @ Str = kind
   func ...args
@@ -74,4 +75,12 @@ test $bound
 #[parametrize kind: ["a", "b"]]
 #[consume]
 def consumed()
+  nil
+
+# A test may take the script's channels, so it can run a script
+#[test]
+#[parametrize kind: ["a"]]
+#[consume]
+def runs_script <strand.ScriptInput >strand.ScriptOutput
+  load.run b""
   nil

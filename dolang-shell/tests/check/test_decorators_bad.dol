@@ -19,7 +19,7 @@ import test:
 def mistyped[R @ {*(Sym): Value}]
   func @ TestFn[{extra: Int, ...R}]
   ...args @ R
-  <Iter[Never] >Sink[Value]
+  <strand.ScriptInput >strand.ScriptOutput
 do
   func extra: 1 ...args
 
@@ -29,7 +29,7 @@ def consume[R @ {*(Sym): Value}]
   func @ TestFn[R]
   :kind @ Str
   ...args @ R
-  <Iter[Never] >Sink[Value]
+  <strand.ScriptInput >strand.ScriptOutput
 do
   let _ @ Str = kind
   func ...args

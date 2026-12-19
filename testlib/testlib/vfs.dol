@@ -20,7 +20,7 @@ let vfs_bin = _vfs.bin()
 # Exported so a test can nest a *second* connection inside the one `vfs`
 # parametrized it with, which is the only way to get two handles from two
 # different sessions.
-pub def with_vfs[R] remote@Bool block@(() -> R) >Sink[Value] -> R
+pub def with_vfs[R] remote@Bool block@(() -> R) -> R
   if remote
     let vfs = Vfs do run $vfs_bin --stdio
     try
@@ -41,7 +41,7 @@ pub def with_vfs[R] remote@Bool block@(() -> R) >Sink[Value] -> R
         let connected = false
         let results = fork
           do
-            run $vfs_bin --connect $socket stdin: $std.null
+            run $vfs_bin --connect $socket stdin: $std.null stdout: $std.null
             if !connected => throw RuntimeError "agent exited without connecting"
           do
             let vfs = listener.accept()
@@ -57,7 +57,7 @@ pub def with_vfs[R] remote@Bool block@(() -> R) >Sink[Value] -> R
 def in_temp_dir[R @ {*(Sym): Value}]
   block @ unittest.TestFn[R]
   ...rest @ R
-  <Iter[Never] >Sink[Value]
+  <strand.ScriptInput >strand.ScriptOutput
 do
   fs.with_temp_dir do |dir|
     cd $dir do block(...rest)
@@ -105,7 +105,7 @@ do
     block @ unittest.TestFn[R]
     :vfs @ Str
     ...remainder @ R
-    <Iter[Never] >Sink[Value]
+    <strand.ScriptInput >strand.ScriptOutput
   do
     if (sys.os_info().family == :WINDOWS: && !windows && vfs != "direct")
       unittest.skip "Windows functionality not ready"
