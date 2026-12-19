@@ -1,7 +1,5 @@
 # Test special methods for classes
-import strand:
-  - put
-  - redirect
+import strand: {redirect}
 
 # Test (unpack) special method - forwards to a dict
 class Point

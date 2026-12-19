@@ -27,8 +27,7 @@ assert_throws $std.TypeError str: $message do inspect.Frame()
 
 # A final class's binding is the class, so its methods reach its private
 # static fields through it
-import class_final_bases:
-  - Leaf
+import class_final_bases: {Leaf}
 
 let leaf = Leaf 3
 assert_eq $leaf.bump() 3

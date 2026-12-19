@@ -26,8 +26,7 @@ def startup_uses_cache_directory()
     assert_eq_count $cache 2
 
 def assert_eq_count cache count
-  import test:
-    - assert_eq
+  import test: {assert_eq}
   assert_eq $[...cache.glob("dolang/bytecode/*.dolc")].len $count
 
 #[test]

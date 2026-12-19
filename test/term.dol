@@ -645,8 +645,6 @@ def concurrent_lines_do_not_interleave()
   # Run in a child so the concurrent writes land in a file.
   with_temp_dir do |dir|
     let src = r|
-      import strand:
-        - fork
       fork
         do
           for _ = (0..200)

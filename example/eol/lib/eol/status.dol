@@ -5,10 +5,8 @@
 
 @check strict
 
-import eol:
-  - @Release
-import time:
-  - @Date
+import eol: {@Release}
+import time: {@Date}
 
 # A release cycle's support status:
 #

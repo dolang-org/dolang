@@ -1,10 +1,6 @@
 import std: error
-import io:
-  - Io
-  - Buffered
-  - Window
-import strand:
-  - channel
+import io: {Io, Buffered, Window}
+import strand: {channel}
 import regression2:
   - byte_duplex
   - byte_fork

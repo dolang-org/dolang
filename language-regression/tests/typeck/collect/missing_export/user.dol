@@ -1,7 +1,4 @@
-import a:
-  - @Present
-  - @Hidden
-  - @Absent
+import a: {@Present, @Hidden, @Absent}
 
 pub let present @ Present = ...
 #                 ^~~~~~~: ref a.Present

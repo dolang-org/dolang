@@ -1,7 +1,6 @@
 # Mutually recursive aliases across units.
 
-import forest:
-  - @Forest
+import forest: {@Forest}
 
 pub class Node[T, C]
   pub def value _self -> T

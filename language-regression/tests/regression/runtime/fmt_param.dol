@@ -1,7 +1,4 @@
-import std:
-  - Fmt
-  - FmtValue
-  - FmtParam
+import std: {Fmt, FmtValue, FmtParam}
 
 # A parameter names a hole whose meaning is up to the consumer. The name is an
 # Int or a Sym, and nothing else: those are the two kinds of key an argument

@@ -171,8 +171,7 @@ show top
 #    |
 
 # Classes, `def`s, imports and prelude items don't
-import std:
-  - verbatim
+import std: {verbatim}
 class Point
   pub field x = 0
 def items()

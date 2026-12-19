@@ -39,8 +39,7 @@ def invoke arguments
 
 #[test]
 def shell_help_and_usage_errors()
-  import test:
-    - assert
+  import test: {assert}
   let code out err = invoke ["--help"]
   assert_eq $code 0
   assert_eq $out ""
@@ -153,8 +152,7 @@ def checking_is_loaded_only_when_requested()
 
 #[test]
 def rejects_unknown_programs()
-  import test:
-    - assert
+  import test: {assert}
   # `boot` is reserved for startup, so `-m` never finds it.
   for name = ["no-such-program-anywhere", "boot"]
     let code out err = invoke ["-m", name]
@@ -164,8 +162,7 @@ def rejects_unknown_programs()
 
 #[test]
 def fs_metadata_entrypoint()
-  import test:
-    - assert
+  import test: {assert}
   with_temp_dir do |dir|
     let path = (dir / "metadata.txt")
     path.write "metadata regression"
@@ -188,8 +185,7 @@ def fs_entrypoint :code = 0 :out = "" *arguments
 #[test]
 def fs_change_entrypoint()
   import fs sys
-  import test:
-    - assert
+  import test: {assert}
   with_temp_dir do |dir|
     let at = do |name| str(dir / name)
     let file_type = do |name| fs.metadata(at(name), resolve: :MOUNT:).type
@@ -257,8 +253,7 @@ def transfer_entrypoint :code = 0 *arguments
 #[test]
 def transfer_pack_unpack_entrypoint()
   import fs tar
-  import test:
-    - assert
+  import test: {assert}
   with_temp_dir do |dir|
     let at = do |name| str(dir / name)
     fs.create_dir $at("src/sub") all: true
@@ -291,8 +286,7 @@ def transfer_pack_unpack_entrypoint()
 #[test]
 def transfer_get_put_entrypoint()
   import fs http.mock
-  import fs:
-    - Path
+  import fs: {Path}
   with_temp_dir do |dir|
     let at = do |name| str(dir / name)
     fs.write $at("local.txt") hello

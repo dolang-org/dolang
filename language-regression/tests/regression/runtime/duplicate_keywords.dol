@@ -1,8 +1,5 @@
-import std:
-  - UnexpectedKeyError
-import regression2:
-  - keyword_rest
-  - mixed_rest
+import std: {UnexpectedKeyError}
+import regression2: {keyword_rest, mixed_rest}
 
 def required :msg
   msg

@@ -1,6 +1,5 @@
 # The read view uses the existing runtime array type.
-import std:
-  - BaseArray
+import std: {BaseArray}
 
 assert_eq $BaseArray $Array
 assert (type [1, 2] BaseArray)

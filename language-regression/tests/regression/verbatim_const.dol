@@ -1,5 +1,4 @@
-import std:
-  - verbatim
+import std: {verbatim}
 
 def assert_eq_ext value as_value as_str
   assert_eq $value $as_value

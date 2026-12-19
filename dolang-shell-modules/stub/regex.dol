@@ -27,8 +27,7 @@
 
 @check strict
 
-import std:
-  - @Fmt
+import std: {@Fmt}
 
 # Why a pattern was rejected; see
 # [`PatternError.kind`](regex.PatternError.kind).

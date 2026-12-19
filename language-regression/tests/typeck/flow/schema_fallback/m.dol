@@ -3,11 +3,8 @@
 # that key, so a field's type is projected from the class's schema. A name the
 # fallback refuses is a missing member, with the fallback's reasons as notes.
 
-import lib:
-  - @Named
-  - @Plain
-import typed:
-  - @Typed
+import lib: {@Named, @Plain}
+import typed: {@Typed}
 
 pub def reads
   p @ Named[{format: Str, count: Int, ?port: Int, cb: ((Int) -> Str), items: Array[Int]}]

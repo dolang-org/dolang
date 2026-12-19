@@ -4,15 +4,11 @@
 
 @check strict
 
-import fs:
-  - @FileType
-  - @Path
-import io:
-  - Io
+import fs: {@FileType, @Path}
+import io: {Io}
 import fs.unix:
   @Path: UnixPath
-import time:
-  - @DateTime
+import time: {@DateTime}
 
 # A ZIP compression method.
 pub @let Compression = $

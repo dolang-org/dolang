@@ -1,5 +1,4 @@
-import std:
-  - Iter
+import std: {Iter}
 
 # A class that subclasses `Iter` and implements only `(next)` inherits an
 # `(iter)` that returns the iterator itself.

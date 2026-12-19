@@ -1,7 +1,4 @@
-import std:
-  - TypeError
-  - UnexpectedKeyError
-  - UnexpectedPosError
+import std: {TypeError, UnexpectedKeyError, UnexpectedPosError}
 
 let original = (10, a: 1, 20, b: 2, a: 3, c: 4, 30)
 let saved = (10, a: 1, 20, b: 2, a: 3, c: 4, 30)

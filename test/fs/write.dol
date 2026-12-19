@@ -15,8 +15,7 @@ import fs:
   - @File
   - @RawFile
 
-import testlib.vfs:
-  - vfs
+import testlib.vfs: {vfs}
 import sys
 import shell
 import std:

@@ -5,9 +5,7 @@
 
 @check strict
 
-import strand:
-  - collect
-  - each
+import strand: {collect, each}
 
 pub @match Stages[I, O, R]
   ((<I, >O) -> R)

@@ -4,8 +4,7 @@
 
 @check strict
 
-import std:
-  - @Unknown
+import std: {@Unknown}
 
 @def vague x @ Int -> Int
 @def vague x @ (Int | Str) -> Str

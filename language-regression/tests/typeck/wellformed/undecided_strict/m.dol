@@ -3,8 +3,7 @@
 
 @check strict
 
-import std:
-  - @Unknown
+import std: {@Unknown}
 
 pub class Num
 

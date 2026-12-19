@@ -5,13 +5,12 @@ import strand: alias
 # LL | import strand: alias
 #    |                ^^^^^
 
-import strand:
-  - fork
+import strand: {fork}
 # warning: unused variable
 #   --> unused.dol:LL:LL
 #    |
-# LL |   - fork
-#    |     ^^^^
+# LL | import strand: {fork}
+#    |                 ^^^^
 
 pub def foo unused
   # warning: unused variable

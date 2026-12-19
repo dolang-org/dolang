@@ -30,10 +30,8 @@
 
 @check strict
 
-import io:
-  - @Io
-import term:
-  - @Text
+import io: {@Io}
+import term: {@Text}
 
 # What a prelude binds a module to: `true` to import it as is, an alias, an
 # array of items, or a dictionary of items to their aliases. Prefix an item

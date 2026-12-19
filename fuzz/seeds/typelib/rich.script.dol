@@ -1,6 +1,4 @@
-import lib:
-  - Config
-  - named
+import lib: {Config, named}
 let c = Config()
 c.port = 1
 let _p @ Int = c.port

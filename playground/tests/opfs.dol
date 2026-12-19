@@ -1,9 +1,6 @@
 import fs std sys
 import fs.unix: unix
-import test:
-  - assert
-  - assert_eq
-  - assert_throws
+import test: {assert, assert_eq, assert_throws}
 
 let root = "/opfs-test"
 let notes = "$root/a/notes.txt"

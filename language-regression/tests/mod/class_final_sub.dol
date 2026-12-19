@@ -1,5 +1,4 @@
-import class_final_bases:
-  - Leaf
+import class_final_bases: {Leaf}
 
 class _Sub: Leaf
 

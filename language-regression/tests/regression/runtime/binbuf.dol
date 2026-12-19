@@ -1,11 +1,6 @@
-import std:
-  - FmtValue
-import io:
-  - Buffered
-  - Concat
-  - Io
-import regression2:
-  - byte_write
+import std: {FmtValue}
+import io: {Buffered, Concat, Io}
+import regression2: {byte_write}
 
 # BinBuf: mutable byte buffer
 

@@ -27,11 +27,6 @@
 # switch `save`/`restore` below back to `fetch`/`send`.
 
 import fs proc progress sys toml
-# `pipeline` puts the pipe ends on the VFS and spawns both processes onto them,
-# so `tar | zstd` stays entirely inside the guest rather than routing gigabytes
-# back through the host
-import strand:
-  - pipeline
 
 # Guest home-relative paths worth carrying between runs. Together these are a
 # working toolchain plus every dependency download, so a restored cache needs no
@@ -184,6 +179,9 @@ pub def save vm
   # `.cargo`'s `.crate` files are already compressed.
   progress.show icon: 🗜️ message: "pack build cache" do |_|
     vm.with do
+      # `pipeline` puts the pipe ends on the VFS and spawns both processes onto
+      # them, so `tar | zstd` stays entirely inside the guest rather than
+      # routing gigabytes back through the host
       pipeline
         do run tar -cf - ...(exclude_args()) ...paths
         do run zstd -6 -T0 -q -o $GUEST_TARBALL

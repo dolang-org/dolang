@@ -1,8 +1,7 @@
 # A union expanding an item and a pack keeps the item beside the pack, so a
 # class inheriting a supertype at two arguments conforms to both.
 
-import std:
-  - @Union
+import std: {@Union}
 
 pub class Num
 pub class Int: Num

@@ -8,10 +8,8 @@
 import args fs json shell toml
 import eol
 import eol.status: status
-import std:
-  - FmtSpec
-import time:
-  - Date
+import std: {FmtSpec}
+import time: {Date}
 
 def print_table headers rows
   let all = [headers, ...rows]

@@ -34,8 +34,7 @@
 
 @check strict
 
-import io:
-  - Io
+import io: {Io}
 
 # A color [style option](term.style-options).
 pub @let Color = (:BLACK: | :RED: | :GREEN: | :YELLOW: | :BLUE: | :MAGENTA: | :CYAN: | :WHITE: | :BRIGHT_BLACK: | :BRIGHT_RED: | :BRIGHT_GREEN: | :BRIGHT_YELLOW: | :BRIGHT_BLUE: | :BRIGHT_MAGENTA: | :BRIGHT_CYAN: | :BRIGHT_WHITE: | :INHERIT: | Int | (Int, Int, Int) | Array[Int])

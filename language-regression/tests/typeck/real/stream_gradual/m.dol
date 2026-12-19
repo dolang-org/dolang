@@ -1,9 +1,7 @@
 # A `stream` input or output that nothing determines is `Unknown` in a gradual
 # unit, so the block may read its input as anything.
 
-import strand:
-  - stream
-  - each
+import strand: {each}
 
 pub def produces_unexpected()
   let s = stream do

@@ -1,6 +1,5 @@
 import std: error
-import io:
-  - Buffered
+import io: {Buffered}
 import regression2:
   - ByteBuf
   - byte_overwrite

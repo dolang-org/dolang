@@ -2,9 +2,7 @@
 # the call's binder takes its schema open in the binder, which handlers nested in
 # it raise with the others
 
-import std:
-  - @BaseDict
-  - @BaseRecord
+import std: {@BaseDict, @BaseRecord}
 
 pub @let Flag = BaseDict[{flag: Str}]
 pub @let Cmd[R] = BaseRecord[cmd: Str, *(Item[R] | (Int -> R))]

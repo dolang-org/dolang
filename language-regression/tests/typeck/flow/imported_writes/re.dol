@@ -1,3 +1,2 @@
 pub import lib
-pub import lib:
-  - count
+pub import lib: {count}

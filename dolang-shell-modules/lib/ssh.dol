@@ -4,10 +4,7 @@
 
 import _ssh
 
-pub import _ssh:
-  - Session
-  - @HostKeyPolicy
-  - @Options
+pub import _ssh: {Session, @HostKeyPolicy, @Options}
 
 # Runs `block` on `host` through SSH and a remote VFS. Filesystem access,
 # spawned programs, environment, working directory, system information, and

@@ -1,3 +1,2 @@
-import m:
-  - @Absent
+import m: {@Absent}
 pub let absent @ Absent = nil

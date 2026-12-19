@@ -59,8 +59,7 @@ pub @let UnpackFormat = $
   # Raw XZ stream
   | :XZ:
 import security.unix: security_unix
-import security.windows:
-  - @Sid
+import security.windows: {@Sid}
 
 let DIGESTS @ Dict[Str, (() -> digest.State)] = $
   "blake3": $digest.Blake3

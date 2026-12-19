@@ -1,9 +1,5 @@
-import std:
-  - Fmt
-  - FmtValue
-  - FmtSpec
-import sqlite:
-  - @Connection
+import std: {Fmt, FmtValue, FmtSpec}
+import sqlite: {@Connection}
 
 pub def inferred n @ Int text @ Str
   let mixed = t"n=$n text=$text ${#name} ${#0} ${#name}"

@@ -1,5 +1,4 @@
-import strand:
-  - redirect
+import strand: {redirect}
 
 redirect input: ["foo", "bar", "baz"] do
   for i

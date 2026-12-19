@@ -1,9 +1,6 @@
 import std: error
-import io:
-  - Io
-  - Buffered
-import regression2:
-  - ByteBuf
+import io: {Io, Buffered}
+import regression2: {ByteBuf}
 
 # A Do class can inherit `Io` and is an instance of it
 class Empty: Io

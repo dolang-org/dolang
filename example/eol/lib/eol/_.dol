@@ -10,14 +10,9 @@
 
 import http
 @import json
-import std:
-  - RuntimeError
-  - Nil
-import time:
-  - Date
-  - timeout
-import url:
-  - Url
+import std: {RuntimeError, Nil}
+import time: {Date, timeout}
+import url: {Url}
 
 # The API's address when none is given to [`Client`](eol.Client).
 pub let DEFAULT_URL @ Str = "https://endoflife.date"

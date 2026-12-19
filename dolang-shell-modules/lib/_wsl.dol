@@ -1,10 +1,8 @@
 @check strict
 
 import _vfs time
-import vfs:
-  - Vfs
-import fs:
-  - @Path
+import vfs: {Vfs}
+import fs: {@Path}
 pub def build_linux_command
   command @ Iterable[Value]
   :distro @ Str = nil

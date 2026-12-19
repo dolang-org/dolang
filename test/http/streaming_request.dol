@@ -1,18 +1,10 @@
-import fs:
-  - open
-  - with_temp_dir
+import fs: {open, with_temp_dir}
 import http
 import http.mock
-import io:
-  - Buffered
-import std:
-  - ValueError
-import test:
-  - assert_eq
-  - assert_throws
-  - test
-import testlib.memio:
-  - MemIo
+import io: {Buffered}
+import std: {ValueError}
+import test: {assert_eq, assert_throws, test}
+import testlib.memio: {MemIo}
 
 class RequestBody
   pub field value = "custom body"

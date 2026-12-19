@@ -1,5 +1,3 @@
-import strand:
-  - fork
 let foo = nil
 let bar = nil
 let res = fork

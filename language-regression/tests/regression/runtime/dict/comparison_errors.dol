@@ -1,5 +1,4 @@
-import std:
-  - Set
+import std: {Set}
 
 let failure = std.ValueError "key operation failed"
 class BrokenBool

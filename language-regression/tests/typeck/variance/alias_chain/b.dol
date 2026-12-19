@@ -1,5 +1,4 @@
-import c:
-  - @Box
+import c: {@Box}
 
 pub @let Wrap[U] = Box[U]
 #        ^~~~: decl [U +] c.Box[U]

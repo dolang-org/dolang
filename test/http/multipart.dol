@@ -1,14 +1,8 @@
-import fs:
-  - open
-  - with_temp_dir
+import fs: {open, with_temp_dir}
 import http
 import http.mock
-import std:
-  - ValueError
-import test:
-  - assert
-  - assert_eq
-  - test
+import std: {ValueError}
+import test: {assert, assert_eq, test}
 
 # Minimal multipart/form-data parser, just enough to verify what
 # dolang-ext-http's client actually put on the wire — not a general-purpose

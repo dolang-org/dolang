@@ -71,13 +71,11 @@ def adder x @Early -> Total.Part
   (add x 1)
 assert_eq (adder 1) 2
 
-import no_such_module:
-  - @Thing
+import no_such_module: {@Thing}
 let _thing @Thing = nil
 
 # An exported type-only import is not reported as unused
-pub import import_fixture:
-  - @Exported
+pub import import_fixture: {@Exported}
 
 # An alias is visible throughout its block, so it may name itself or a later alias
 let _tree @_Tree = nil

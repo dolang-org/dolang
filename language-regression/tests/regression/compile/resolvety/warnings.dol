@@ -73,13 +73,12 @@ def _import_hidden x @Local
   #    |
   # LL | def _import_hidden x @Local
   #    |                       ^^^^^
-  import import_fixture:
-    - @Local
+  import import_fixture: {@Local}
   # warning: unused type import
   #   --> warnings.dol:LL:LL
   #    |
-  # LL |     - @Local
-  #    |        ^^^^^
+  # LL |   import import_fixture: {@Local}
+  #    |                            ^^^^^
   x
 
 # A use before or within an alias that shadows an outer type means the alias. A

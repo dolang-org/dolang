@@ -1,5 +1,4 @@
-import regression2:
-  - key_view
+import regression2: {key_view}
 
 # A dict view's keys and the values of one key are iterators.
 let view = key_view().view

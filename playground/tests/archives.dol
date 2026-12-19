@@ -1,6 +1,4 @@
-import test:
-  - assert
-  - assert_eq
+import test: {assert, assert_eq}
 
 import compress io patch progress sys tar zip
 

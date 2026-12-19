@@ -1,9 +1,7 @@
 # A dict or record literal holds back the items that take an expectation until
 # its schema is known, then gives each what the schema expects of it
 
-import std:
-  - @BaseDict
-  - @BaseRecord
+import std: {@BaseDict, @BaseRecord}
 
 pub def keyed _d @ Dict[{inner: Dict[{a: Str}]}]
   ...

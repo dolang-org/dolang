@@ -1,6 +1,4 @@
-import geo:
-  - Box
-  - @Boxes
+import geo: {Box, @Boxes}
 
 pub class Crate[T]: Box[T]
   #       ^~~~~: decl [T] nominal <: geo.Box[T]

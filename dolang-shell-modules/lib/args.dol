@@ -38,11 +38,8 @@
 @check strict
 
 import shell
-import fs:
-  - Path
-import std:
-  - BaseDict
-  - BaseRecord
+import fs: {Path}
+import std: {BaseDict, BaseRecord}
 
 # The keys of a flag besides `kind:` and `default:`.
 pub @let FlagKeys = $

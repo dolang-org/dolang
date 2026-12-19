@@ -1,7 +1,6 @@
 import http
 import http.mock
-import time:
-  - DateTime
+import time: {DateTime}
 import test:
   - assert
   - assert_eq

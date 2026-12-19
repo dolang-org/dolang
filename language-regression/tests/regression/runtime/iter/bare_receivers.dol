@@ -1,6 +1,4 @@
-import std:
-  - Iterable
-  - Sinkable
+import std: {Iterable, Sinkable}
 
 # `Iter` and `Iterable` methods called through the class take any value with
 # `(next)` or `(iter)`, and wrap the iterator they get without looking the

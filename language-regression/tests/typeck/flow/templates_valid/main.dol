@@ -3,10 +3,7 @@ import std:
   - FmtValue
   - @Seq
   - @FmtParam
-import sqlite:
-  - @Connection
-  - @Statement
-  - @SqlValue
+import sqlite: {@Connection, @Statement, @SqlValue}
 
 pub def template n @ Int
   let source = t"$n ${#name} ${#0}"

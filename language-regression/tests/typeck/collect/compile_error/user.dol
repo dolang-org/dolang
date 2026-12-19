@@ -8,8 +8,7 @@ import broken:
   # LL | import broken:
   #    |        ^^^^^^
   - @Lost
-import good:
-  - @Found
+import good: {@Found}
 
 pub let lost @ Lost = nil
 pub let found @ Found = ...

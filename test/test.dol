@@ -25,9 +25,7 @@ def ignored_tests_are_omitted_from_report()
   with_temp_dir do |dir|
     let path = (dir / "ignored.dol")
     path.write r|
-      import test:
-        - ignore
-        - test
+      import test: {ignore, test}
 
       #[test]
       def ignored()
@@ -50,8 +48,7 @@ def metadata_and_predicate_filtering()
   with_temp_dir do |dir|
     let path = (dir / "metadata.dol")
     path.write r|
-      import test:
-        - test
+      import test: {test}
 
       #[test name: "raw/custom" tags: ["fast", "linux", "fast"]]
       def selected()
@@ -109,8 +106,7 @@ def rejects_non_string_tags()
   with_temp_dir do |dir|
     let path = (dir / "bad-tags.dol")
     path.write r|
-      import test:
-        - test
+      import test: {test}
 
       #[test tags: ["ok", 42]]
       def bad()
@@ -129,10 +125,7 @@ def parametrize_expands_cartesian_product()
   with_temp_dir do |dir|
     let path = (dir / "parametrize.dol")
     path.write r|
-      import test:
-        - assert
-        - parametrize
-        - test
+      import test: {assert, parametrize, test}
 
       #[test, parametrize color: ["red", "blue"] size: [1, 2]]
       def combo :color :size
@@ -160,10 +153,7 @@ def parametrize_sanitizes_slashes_in_case_names()
   with_temp_dir do |dir|
     let path = (dir / "parametrize_slash.dol")
     path.write r|
-      import test:
-        - assert_eq
-        - parametrize
-        - test
+      import test: {assert_eq, parametrize, test}
 
       #[test, parametrize path: ["a/b/c"]]
       def combo :path
@@ -244,9 +234,7 @@ def tests_and_modules_read_no_input()
     let path = (dir / "reads.dol")
     path.write r|
       import strand
-      import test:
-        - assert_eq
-        - test
+      import test: {assert_eq, test}
 
       let at_load = [...strand.input()]
 
@@ -286,10 +274,8 @@ def parametrize_per_value_tags_are_honored()
 def tagged_module dir
   let path = (dir / "tagged.dol")
   path.write r|
-    import fs:
-      - Path
-    import test:
-      - test
+    import fs: {Path}
+    import test: {test}
 
     let marker_dir = Path $env["DOLANG_TEST_MARKER_DIR"]
 
@@ -368,9 +354,7 @@ def info_reports_id_base_and_params()
   with_temp_dir do |dir|
     let path = (dir / "ids.dol")
     path.write r|
-      import test:
-        - parametrize
-        - test
+      import test: {parametrize, test}
 
       #[test, parametrize color: ["red", "a/b"] size: [1]]
       def combo :color :size
@@ -410,10 +394,7 @@ def info_reports_definition_locations()
     let path = (dir / "located.dol")
     let source = r|
       import helpers
-      import test:
-        - fixture
-        - parametrize
-        - test
+      import test: {fixture, parametrize, test}
 
       #[fixture]
       def inject block ...rest
@@ -595,8 +576,7 @@ def cli_fail_level_decides_whether_warnings_fail()
   with_temp_dir do |dir|
     let path = (dir / "warns.dol")
     path.write r|
-      import test:
-        - test
+      import test: {test}
       let unused = 1
       #[test]
       def passes()
@@ -810,8 +790,7 @@ def cli_jsonl_writes_to_output_file()
   with_temp_dir do |dir|
     let path = (dir / "passing.dol")
     path.write r|
-      import test:
-        - test
+      import test: {test}
 
       #[test]
       def passes()

@@ -4,9 +4,7 @@
 
 @check strict
 
-import std:
-  - @BaseIter
-  - @BaseIterable
+import std: {@BaseIter, @BaseIterable}
 
 pub def through_iter it @ BaseIter[Int]
   let _ = impl(Iter).map $it (do |x| x + 1)

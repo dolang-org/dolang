@@ -743,8 +743,7 @@ def type_only_declarations_are_exposed()
 #[test]
 def types_describe_what_they_annotate()
   let source = r|-
-    import std:
-      - @Pack
+    import std: {@Pack}
     def lookup[T] key @Str table @std.Dict[Str, T] -> (T | nil)
       table.get $key default: nil
     class Box[T]
@@ -855,8 +854,7 @@ def quantified_types_own_their_binders()
 def superclasses_are_types_of_their_class()
   let source = |-
     import std
-    import std:
-      - Pack
+    import std: {Pack}
 
     class Named: Pack
       pub field name = nil
@@ -1384,8 +1382,7 @@ def checked_units main_source
 #[test]
 def check_accepts_well_typed_units()
   let source = |-
-    import a:
-      - Present
+    import a: {Present}
     pub let present @ Present = Present()
   # Any iterable of units will do
   let lib main = checked_units $source
@@ -1396,8 +1393,7 @@ def check_accepts_well_typed_units()
 #[test]
 def check_writes_typelibs()
   let source = |-
-    import a:
-      - Present
+    import a: {Present}
     pub let present @ Present = Present()
   let lib main = checked_units $source
   let result = compile.check [lib, main] typelibs: true
@@ -1445,8 +1441,7 @@ def typelib_locations_count_characters()
 #[test]
 def canceled_check_returns_its_units()
   let source = |-
-    import a:
-      - Present
+    import a: {Present}
     pub let present @ Present = Present()
   let lib main = checked_units $source
   let typelib = compile.Typelib $compile.check([lib, main], typelibs: true).typelib(lib)
@@ -1476,8 +1471,7 @@ def check_inputs_are_given_once()
 #[test]
 def check_reports_diagnostics_across_units()
   let source = |-
-    import a:
-      - @Absent
+    import a: {@Absent}
     pub let absent @ Absent = nil
   let result = compile.check (checked_units source)
   assert_eq $result.diagnostics.len 1
@@ -1490,8 +1484,7 @@ def check_reports_diagnostics_across_units()
 #[test]
 def checked_diagnostics_are_a_read_only_view()
   let source = |-
-    import a:
-      - @Absent
+    import a: {@Absent}
     pub let absent @ Absent = nil
   let result = compile.check (checked_units source)
   let diagnostics = result.diagnostics

@@ -1,5 +1,4 @@
-import class_final_bases:
-  - Twice
+import class_final_bases: {Twice}
 
 class _SubTwice: Twice
 

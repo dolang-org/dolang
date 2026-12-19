@@ -4,9 +4,7 @@
 # through an overloaded method takes one of its overloads. A union receiver is in
 # `union_members`.
 
-import std:
-  - @AssignItem
-  - @Index
+import std: {@AssignItem, @Index}
 
 pub def drop x
   ...

@@ -2,10 +2,8 @@
 # related: through class arguments, function types and schema items, and
 # across units.
 
-import forest:
-  - @Forest
-import std:
-  - @BaseArray
+import forest: {@Forest}
+import std: {@BaseArray}
 
 pub class Num
 pub class Int: Num

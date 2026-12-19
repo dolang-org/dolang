@@ -1,9 +1,8 @@
-pub import a:
-  - X
+pub import a: {X}
 # error: import cycle
 #   --> b.dol:LL:LL
 #    |
-# LL |   - X
-#    |     ^
+# LL | pub import a: {X}
+#    |                ^
 #    |
 #    = note: `a.X`, `b.X` re-export each other

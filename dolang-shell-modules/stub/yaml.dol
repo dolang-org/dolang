@@ -2,8 +2,7 @@
 
 @check strict
 
-import std:
-  - @BaseStruct
+import std: {@BaseStruct}
 
 # What is wrong with a YAML document; see
 # [`DecodeError.kind`](yaml.DecodeError.kind).

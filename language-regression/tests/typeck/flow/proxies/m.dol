@@ -1,8 +1,7 @@
 # Spreading and destructuring send `(spread)` and `(unpack)` and walk what they
 # return, as the runtime spreads or unpacks the proxy in place of the value.
 
-import std:
-  - @Unpack
+import std: {@Unpack}
 
 # Without a declared protocol, a value unpacks as its proxy
 pub class Point

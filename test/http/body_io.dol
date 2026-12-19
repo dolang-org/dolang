@@ -1,16 +1,10 @@
 import compress
 import http
 import http.mock
-import io:
-  - Buffered
-import std:
-  - StateError
-import test:
-  - assert_eq
-  - assert_throws
-  - test
-import testlib.memio:
-  - MemIo
+import io: {Buffered}
+import std: {StateError}
+import test: {assert_eq, assert_throws, test}
+import testlib.memio: {MemIo}
 
 # Serves `body` at a GET endpoint for the duration of `block`.
 def serving body block

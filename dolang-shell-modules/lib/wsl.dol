@@ -6,8 +6,7 @@
 import _wsl sys
   fs:
     - @Path
-import std:
-  - RuntimeError
+import std: {RuntimeError}
 
 def require_windows() -> nil
   if (sys.os_info().family != :WINDOWS:)

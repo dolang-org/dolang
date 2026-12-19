@@ -3,8 +3,7 @@
 # class has no subclasses but those it is declared with, so a test for a class
 # it doesn't reach drops it.
 
-import std:
-  - @BaseArray
+import std: {@BaseArray}
 
 #[final]
 pub class Leaf

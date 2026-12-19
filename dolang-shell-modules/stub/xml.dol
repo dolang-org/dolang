@@ -2,8 +2,7 @@
 
 @check strict
 
-import std:
-  - @IndexItem
+import std: {@IndexItem}
 
 # A child of an XML element.
 pub @let Node = (Element | Comment | Str)

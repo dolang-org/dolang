@@ -2,12 +2,8 @@
 # don't contradict. None is an error with a note for each overload, and several
 # are too, unless the arguments are partly dynamic: then the call is.
 
-import std:
-  - @Fmt
-  - @Index
-  - @Seq
-import lib:
-  - double
+import std: {@Fmt, @Index, @Seq}
+import lib: {double}
 
 pub class Picker
   @def pick self x @ Int -> Int

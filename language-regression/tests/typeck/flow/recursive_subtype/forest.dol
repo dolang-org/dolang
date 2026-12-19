@@ -1,5 +1,3 @@
-import m:
-  - @Node
-  - @Tree
+import m: {@Node, @Tree}
 
 pub @let Forest[T] = (nil | Node[Tree[T], Forest[T]])
