@@ -1,15 +1,15 @@
-// FIXME: Replace with `core::hint::{likely, unlikely}` once they are stable.
-// #[cfg(feature = "nightly")]
-// pub(crate) use core::intrinsics::{likely, unlikely};
+// Generated from hashbrown 0.17.1 by tools/sync_hashbrown.dol. Do not edit.
 
-// #[cfg(not(feature = "nightly"))]
+// FIXME: Replace with `core::hint::{likely, unlikely}` once they are stable.
+#[cfg(any())]
+pub use core::intrinsics::{likely, unlikely};
+
 #[inline(always)]
 #[cold]
 fn cold_path() {}
 
-// #[cfg(not(feature = "nightly"))]
 #[inline(always)]
-pub(crate) fn likely(b: bool) -> bool {
+pub fn likely(b: bool) -> bool {
     if b {
         true
     } else {
@@ -18,9 +18,8 @@ pub(crate) fn likely(b: bool) -> bool {
     }
 }
 
-// #[cfg(not(feature = "nightly"))]
 #[inline(always)]
-pub(crate) fn unlikely(b: bool) -> bool {
+pub fn unlikely(b: bool) -> bool {
     if b {
         cold_path();
         true
@@ -32,7 +31,6 @@ pub(crate) fn unlikely(b: bool) -> bool {
 // FIXME: use strict provenance functions once they are stable.
 // Implement it with a transmute for now.
 #[inline(always)]
-#[allow(clippy::useless_transmute)] // clippy is wrong, cast and transmute are different here
-pub(crate) fn invalid_mut<T>(addr: usize) -> *mut T {
+pub fn invalid_mut<T>(addr: usize) -> *mut T {
     unsafe { core::mem::transmute(addr) }
 }

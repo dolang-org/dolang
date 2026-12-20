@@ -1,0 +1,98 @@
+#!/usr/bin/env dolang
+# Regenerates the raw hash table vendored in `dolang-private-util` from a
+# pinned hashbrown release. Run from the workspace root.
+#
+# Upstream files keep their layout under the module, transformed mechanically:
+# `crate::` paths gain the module prefix, `stdalloc::` becomes `std::`, the
+# features in `FEATURES` are on and every other feature off, upstream's tests
+# (which need its dev-dependencies) are dropped, and `pub(crate)` items become
+# `pub`. `mod.rs` stands in for upstream's `lib.rs` and is
+# maintained by hand. To sync, update `VERSION` and `SHA256` (the `cksum` in
+# the crates.io index) and rerun.
+
+import args fs transfer
+import regex: {Regex}
+
+let VERSION = "0.17.1"
+let SHA256 = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
+let OUTPUT = fs.Path "dolang-private-util/src/hashbrown"
+
+# Sources under the crate's `src/`, written at the same relative paths.
+let SOURCES = $
+  raw.rs alloc.rs util.rs scopeguard.rs macros.rs
+  control/mod.rs control/bitmask.rs control/tag.rs
+  control/group/mod.rs control/group/generic.rs control/group/sse2.rs
+  control/group/neon.rs control/group/lsx.rs
+
+# Copied verbatim from the crate root.
+let LICENSES = ["LICENSE-APACHE", "LICENSE-MIT"]
+
+# `rustc-internal-api` provides `RawTable::insert_no_grow`.
+let FEATURES = Set ["inline-more", "rustc-internal-api"]
+
+let FEATURE = Regex r#"\bfeature = "([a-z0-9-]+)"|\b(cfg(?:_attr)?\()test\b"#
+# Attributes that resolved to always or never apply.
+let DEAD_ATTR = Regex r"(?m)^[ \t]*#\[(cfg_attr\((any\(\)|not\(all\(\)\)), .*\)|cfg\((all\(\)|not\(any\(\)\))\))\]\n"
+let LIVE_ATTR = Regex r"(?m)^([ \t]*)#\[cfg_attr\((?:all\(\)|not\(any\(\)\)), (.*)\)\]$"
+let CRATE_PATH = Regex r"\bcrate::"
+let STDALLOC_PATH = Regex r"\bstdalloc::"
+let CRATE_VISIBILITY = Regex r"\bpub\(crate\)"
+
+def transform text@Str -> Str
+  let enabled = FEATURE.replace $text do |caps|
+    if let cfg = caps.get 2
+      "$(cfg)any()"
+    else if FEATURES.contains(str caps[1])
+      "all()"
+    else
+      "any()"
+  let pruned = DEAD_ATTR.replace $enabled ""
+  let resolved = LIVE_ATTR.replace $pruned do |caps|
+    "$(caps[1])#[$(caps[2])]"
+  let rooted = CRATE_PATH.replace $resolved "crate::hashbrown::"
+  let std_paths = STDALLOC_PATH.replace $rooted "std::"
+  let public = CRATE_VISIBILITY.replace $std_paths "pub"
+  let header = "// Generated from hashbrown $VERSION by tools/sync_hashbrown.dol. Do not edit.\n\n"
+  "$header$public"
+
+# Writes every vendored file under `output`, formatted as `dodo fmt` would.
+def generate crate@fs.Path output@fs.Path
+  let files = $
+    for name = SOURCES
+      - (name, transform(str((crate / "src" / name).read())))
+    for name = LICENSES
+      - (name, str((crate / name).read()))
+  for name contents = files
+    let path = (output / name)
+    path.parent.create_dir all: true
+    path.write $contents
+  run rustfmt --edition 2024 ...[for name = SOURCES => output / name]
+
+def current vendored@fs.Path generated@fs.Path -> Bool
+  (vendored.exists() && vendored.read() == generated.read())
+
+args.with
+  help: Regenerate the vendored hashbrown raw table from a pinned release.
+  source:
+    help: Local `.crate` file to use instead of downloading it.
+    kind: :OPT:
+    parse: $fs.Path
+    default: nil
+  check:
+    help: Fail if the vendored files differ from what would be generated.
+    kind: :FLAG:
+  do |options|
+    let source = (options.source || "https://static.crates.io/crates/hashbrown/hashbrown-$VERSION.crate")
+    fs.with_temp_dir do |directory|
+      let crate = (directory / "crate")
+      let output = (directory / "output")
+      transfer.unpack $source $crate format: :TAR_GZIP: strip: :ROOT: digest: "sha256:$SHA256"
+      generate $crate $output
+      let names = [...SOURCES, ...LICENSES]
+      if options.check
+        let stale = [for name = names => if !current(OUTPUT / name, output / name) => name]
+        if stale.len
+          throw std.ValueError "vendored hashbrown is stale: $(", ".join(stale))"
+      else
+        for name = names
+          (output / name).copy (OUTPUT / name)
