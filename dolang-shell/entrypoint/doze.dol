@@ -445,11 +445,14 @@ class Project
       return report
     if check
       self.#check_export_imports $compiler
+    # Only the directories the project has
     let root = self.#root.absolute()
+    let lib = (root / "lib")
+    let stub = (root / "stub")
     let manifest = _bundle.Manifest
       main: $str(main.absolute())
-      module_path: [str((root / "lib"))]
-      stub_path: [str((root / "stub"))]
+      module_path: [if lib.exists() => str(lib)]
+      stub_path: [if stub.exists() => str(stub)]
       name: $self.#name
       version: $self.#version
       description: $self.#description
@@ -497,6 +500,8 @@ class Project
       for name path = self.#stubs
         $name: $compiler.source(path)
     let manifest = _bundle.Manifest
+      module_path: [if (self.#modules.len > 0) => "lib"]
+      stub_path: [if (self.#stubs.len > 0) => "stub"]
       name: $self.#name
       version: $self.#version
       description: $self.#description

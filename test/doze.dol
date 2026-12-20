@@ -308,6 +308,9 @@ def bundles_a_project <ScriptIn >ScriptOut
       - manifest.json
     assert_eq $names (Set(expected))
 
+# A stub module `host`, for a module the host provides at run time.
+let HOST_STUB = "pub def greet name @ Str -> Str\n  ...\n"
+
 # The manifest of the bundle at `path`.
 def manifest path@Path -> json.DecodeValue
   json.decode $ zip.open $path do |archive|
@@ -324,7 +327,7 @@ def bundles_record_a_manifest <ScriptIn >ScriptOut
       "format": 1
       "main": main.dol
       "module_path": ["lib"]
-      "stub_path": ["stub"]
+      "stub_path": ([] @ Array[Str])
       "name": app
     assert_eq $manifest(dir / "build/app.dolz") $expected
     # Metadata from `doze.toml` is recorded too
@@ -342,16 +345,29 @@ def bundles_record_a_manifest <ScriptIn >ScriptOut
       "format": 1
       "main": main.dol
       "module_path": ["lib"]
-      "stub_path": ["stub"]
+      "stub_path": ([] @ Array[Str])
       "name": tool
       "version": 1.2.0
       "description": A tool
       "authors": ["A", "B"]
       "license": MIT
     assert_eq $manifest(dir / "build/tool.dolz") $expected
-
-# A stub module `host`, for a module the host provides at run time.
-let HOST_STUB = "pub def greet name @ Str -> Str\n  ...\n"
+    # Only the directories with members are recorded
+    (dir / "stub").create_dir()
+    (dir / "stub/host.dol").write $HOST_STUB
+    (dir / "lib").remove all: true
+    (dir / "main.dol").write "put \"ran\\n\"\n"
+    let _output rc = doze --project $dir bundle
+    assert_eq $rc 0
+    let app = (dir / "build/tool.dolz")
+    bind manifest(app) => Dict $
+      "module_path": module_path
+      "stub_path": stub_path
+      ...
+    else fail()
+    assert_eq $module_path ([] @ Array[Str])
+    assert_eq $stub_path ["stub"]
+    assert_eq (run_bundle(app)) "ran\n"
 
 #[test]
 def checks_stub_modules <ScriptIn >ScriptOut
@@ -952,7 +968,8 @@ def editable_installs_run_the_sources <ScriptIn >ScriptOut
     assert_eq $fields["name"] app
     assert_eq $fields["main"] $str(root / "main.dol")
     assert_eq $fields["module_path"] [str(root / "lib")]
-    assert_eq $fields["stub_path"] [str(root / "stub")]
+    # Only the directories the project has are recorded
+    assert_eq $fields["stub_path"] ([] @ Array[Str])
     let program = (prefix / "bin/app")
     assert_eq (run_program(program, "x")) "42 x\n"
     # Edits take effect without a reinstall
@@ -960,6 +977,16 @@ def editable_installs_run_the_sources <ScriptIn >ScriptOut
     assert_eq (run_program(program, "x")) "52 x\n"
     (dir / "main.dol").write "import c\nput \"\$(c.value)!\\n\"\n"
     assert_eq (run_program(program)) "52!\n"
+    # A project with only `main.dol` runs too
+    (dir / "lib").remove all: true
+    (dir / "main.dol").write "put \"ran\\n\"\n"
+    let output rc = install $dir $prefix --editable
+    assert_eq $rc 0 $output
+    let Dict(fields) = json.decode $link.read_str()
+    else fail "link file isn't an object"
+    assert_eq $fields["module_path"] ([] @ Array[Str])
+    assert_eq $fields["stub_path"] ([] @ Array[Str])
+    assert_eq (run_program(program)) "ran\n"
 
 #[test]
 def editable_installs_check_first <ScriptIn >ScriptOut

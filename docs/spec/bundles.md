@@ -46,13 +46,15 @@ so a bundle runs the same however it is invoked.
 | `license`     | The program's license                                                |
 | `exports`     | An array of the names of the modules the program exports             |
 
-Bundles built with `dolang` record `format`, `main`, `module_path` and
-`stub_path`; [`doze`](../tooling/doze.md#bundling) fills in the rest from the
-project's configuration. Paths use `/` and can't leave the archive. `dolang`
-refuses to run a bundle whose `format` is newer than it reads, or whose manifest
-isn't an object with an integer `format` and values of these types. Keys it
-doesn't know are ignored, so `format` changes only when an older reader would
-misread a bundle.
+An empty `module_path` or `stub_path` means the bundle has no modules or no stub
+modules. Bundles built with `dolang` record `format` and `main`, and list in
+`module_path` and `stub_path` only the directories that hold members;
+[`doze`](../tooling/doze.md#bundling) fills in the rest from the project's
+configuration. Paths use `/` and can't leave the archive. `dolang` refuses to
+run a bundle whose `format` is newer than it reads, or whose manifest isn't an
+object with an integer `format` and values of these types. Keys it doesn't know
+are ignored, so `format` changes only when an older reader would misread a
+bundle.
 
 ## Building
 

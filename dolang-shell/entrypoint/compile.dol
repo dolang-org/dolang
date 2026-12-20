@@ -1100,7 +1100,8 @@ def build_bundle p
   else shell.exit 1
   if failed
     shell.exit 1
-  _bundle.write (Path(output)) (source: main_text, bytecode: bytecode) $modules :shebang
+  let manifest = _bundle.Manifest module_path: [if (modules.len > 0) => "lib"] stub_path: []
+  _bundle.write (Path(output)) (source: main_text, bytecode: bytecode) $modules :shebang :manifest
 
 args.with
   help: Describe a Do source file's compiler output as JSON.

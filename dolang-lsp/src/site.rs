@@ -212,13 +212,14 @@ impl Site {
         let mut sources = Vec::new();
         for name in &manifest.exports {
             let relative = name.replace('.', "/");
-            let in_lib =
-                |ext: &str| member(&archive, &format!("{}/{relative}.{ext}", manifest.lib));
-            let dir = match in_lib("dol").or_else(|| in_lib("dolt")) {
-                Some(_) => &manifest.lib,
-                None => &manifest.stub,
+            let has = |stem: &str, ext: &str| member(&archive, &format!("{stem}.{ext}")).is_some();
+            let stem = (manifest.dirs())
+                .map(|dir| format!("{dir}/{relative}"))
+                .find(|stem| has(stem, "dol") || has(stem, "dolt"));
+            let Some(stem) = stem else {
+                log::error!("{}: export {name} has no source", path.display());
+                continue;
             };
-            let stem = format!("{dir}/{relative}");
             // The source's path in the bundle is under the bundle's own
             let source = |text| {
                 let path = path.join(format!("{stem}.dol"));
@@ -269,7 +270,7 @@ impl Site {
         for name in &manifest.exports {
             let relative = format!("{}.dol", name.replace('.', "/"));
             let mut found = None;
-            for dir in [&manifest.lib, &manifest.stub] {
+            for dir in manifest.dirs() {
                 let file = Path::new(dir).join(&relative);
                 let stamp = file_stamp(&file);
                 seen.push((file.clone(), stamp));
@@ -477,11 +478,11 @@ fn read(archive: &ZipFileReader, name: &str, limit: u64) -> Result<Option<Vec<u8
 
 /// What the server reads of a bundle's manifest or a link file.
 struct Manifest {
-    /// The directory modules are in, absolute in a link file
-    lib: String,
-    /// The directory checker-only stub modules are in, absolute in a link
+    /// The directories modules are in, absolute in a link file
+    lib: Vec<String>,
+    /// The directories checker-only stub modules are in, absolute in a link
     /// file
-    stub: String,
+    stub: Vec<String>,
     exports: Vec<String>,
 }
 
@@ -509,18 +510,10 @@ impl Manifest {
                 Some(_) => Err(format!("the manifest's {key} isn't an array")),
             }
         };
-        let first = |key: &str, default: &str| -> Result<String, String> {
-            strings(key, &[default])?
-                .into_iter()
-                .next()
-                .ok_or_else(|| format!("the manifest's {key} is empty"))
-        };
-        let lib = first("module_path", "lib")?;
-        let stub = first("stub_path", "stub")?;
+        let lib = strings("module_path", &["lib"])?;
+        let stub = strings("stub_path", &["stub"])?;
         if linked
-            && let Some(dir) = [&lib, &stub]
-                .into_iter()
-                .find(|dir| !Path::new(dir).is_absolute())
+            && let Some(dir) = (lib.iter().chain(&stub)).find(|dir| !Path::new(dir).is_absolute())
         {
             return Err(format!("the link file holds a relative path: {dir}"));
         }
@@ -531,6 +524,12 @@ impl Manifest {
             ));
         }
         Ok(Self { lib, stub, exports })
+    }
+
+    /// The module directories, then the stub directories, in the order an
+    /// export's source is looked for.
+    fn dirs(&self) -> impl Iterator<Item = &String> {
+        self.lib.iter().chain(&self.stub)
     }
 }
 
@@ -827,5 +826,36 @@ pub(crate) mod tests {
         fs::remove_file(dir.0.join("pkg/host.json")).unwrap();
         assert!(site.refresh());
         assert!(site.get("host").is_none());
+    }
+
+    #[test]
+    fn exports_are_found_in_each_listed_directory() {
+        if !bundled() {
+            return;
+        }
+        let dir = Directory::new();
+        write_bundle(
+            &dir.0.join("pkg/bundled.dolz"),
+            r#"{"format": 1, "module_path": ["mods", "more"], "stub_path": [], "exports": ["b"]}"#,
+            &[("main.dol", b""), ("more/b.dol", b"pub let B = 1\n")],
+        );
+        // A link file may list no module directories
+        let root = dir.0.join("host");
+        dir.write("host/main.dol", "");
+        dir.write("host/stub/api.dol", "pub def h() -> Int\n  ...\n");
+        let manifest = serde_json::json!({
+            "format": 1,
+            "main": root.join("main.dol"),
+            "module_path": [],
+            "stub_path": [root.join("stub")],
+            "exports": ["api", "missing"],
+        });
+        dir.write("pkg/host.json", &manifest.to_string());
+        let site = site(&dir);
+        assert!(site.refresh());
+        for name in ["b", "api"] {
+            assert_eq!(site.get(name).unwrap().module(), name);
+        }
+        assert!(site.get("missing").is_none());
     }
 }

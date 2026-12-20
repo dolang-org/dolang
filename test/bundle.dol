@@ -204,6 +204,10 @@ def manifests_place_the_entry_and_modules <ScriptIn >ScriptOut
     make_bundle $app {"manifest.json": r#"{"format": 1, "main": "start.dol"}"#, "main.dol": ""}
     let output _rc = fail_bundle $app
     assert $output.contains("bundle has no start.dol") $output
+    # A bundle may have no module or stub directories
+    let empty = r#"{"format": 1, "module_path": [], "stub_path": []}"#
+    make_bundle $app {"manifest.json": empty, "main.dol": "put \"ran\\n\"\n"}
+    assert_eq (run_bundle app) "ran\n"
     let bad = $
       - r#"{"format": 1, "main": 1}"#
       - r#"{"format": 1, "main": "main.txt"}"#
@@ -213,9 +217,7 @@ def manifests_place_the_entry_and_modules <ScriptIn >ScriptOut
       - r#"{"format": 1, "module_path": [1]}"#
       - r#"{"format": 1, "module_path": ["a/../lib"]}"#
       - r#"{"format": 1, "module_path": ["lib/"]}"#
-      - r#"{"format": 1, "module_path": []}"#
       - r#"{"format": 1, "stub_path": "stub"}"#
-      - r#"{"format": 1, "stub_path": []}"#
       - r#"{"format": 1, "stub_path": ["../x"]}"#
       - r#"{"format": 1, "exports": "x"}"#
       - r#"{"format": 1, "exports": ["a-b"]}"#
@@ -244,6 +246,10 @@ def typelibs_are_beside_their_sources <ScriptIn >ScriptOut
     assert_eq (run_bundle app) "ran\n"
     assert_throws $std.ValueError do
       _bundle.write $app $main $modules :stubs typelibs: {"c": b""}
+    # Members need a directory to go in
+    let manifest = _bundle.Manifest stub_path: []
+    assert_throws $std.ValueError do
+      _bundle.write $app $main $modules :stubs :manifest
 
 #[test]
 def unimported_members_are_never_read <ScriptIn >ScriptOut
@@ -330,6 +336,24 @@ def builds_a_bundle_that_runs <ScriptIn >ScriptOut
     if (sys.os_info().family == :UNIX:)
       let out _err = capture $shebang world
       assert_eq $out "42 world\n"
+
+#[test]
+def manifests_list_only_the_directories_bundled <ScriptIn >ScriptOut
+  fs.with_temp_dir do |dir|
+    let modules = write_sources $dir
+    let main = (dir / "src/main.dol")
+    let app = (dir / "app")
+    assert_eq (build(main, ...modules, "-o", app)) ("", 0)
+    let manifest = zip.open $app do |archive| _bundle.read_manifest $archive $app
+    assert_eq $manifest.module_path ["lib"]
+    assert_eq $manifest.stub_path ([] @ Array[Str])
+    let alone = (dir / "alone.dol")
+    alone.write "put \"ran\\n\"\n"
+    assert_eq (build(alone, "-o", app)) ("", 0)
+    let manifest = zip.open $app do |archive| _bundle.read_manifest $archive $app
+    assert_eq $manifest.module_path ([] @ Array[Str])
+    assert_eq $manifest.stub_path ([] @ Array[Str])
+    assert_eq (run_bundle app) "ran\n"
 
 #[test]
 def compile_errors_fail_the_build <ScriptIn >ScriptOut

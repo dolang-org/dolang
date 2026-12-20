@@ -107,18 +107,18 @@ pub class Site
       self.#load_bundle $path $manifest
 
   # The typelibs of the exports of the link file at `path`, each written by a
-  # check of its source in the program's module or stub directory. An export
-  # with no source is a problem and is left out.
+  # check of its source in the first of the program's module and stub
+  # directories that holds it. An export with no source is a problem and is
+  # left out.
   def load_link self path@Path manifest@_bundle.Manifest -> Dict[Str, compile.Typelib]
-    let lib = Path $manifest.module_path[0]
-    let stub = Path $manifest.stub_path[0]
+    let dirs = [...manifest.module_path, ...manifest.stub_path]
     let units @ Dict[Str, compile.Unit] = {}
     for export = manifest.exports
       let relative = "$(export.replace(".", "/")).dol"
-      let source = [(lib / relative), (stub / relative)].filter(do |file| file.exists()).next(default: nil)
+      let source = dirs.map(do |dir| Path(dir) / relative).filter(do |file| file.exists()).next(default: nil)
       let Path(source) = source
       else
-        self.problems.push "$path: export $export has no source in $lib or $stub; reinstall the program"
+        self.problems.push "$path: export $export has no source; reinstall the program"
         continue
       if (source.metadata().size > MAX_MEMBER_BYTES)
         self.problems.push "$path: export $export: $source is larger than $MAX_MEMBER_BYTES bytes"
@@ -131,12 +131,12 @@ pub class Site
     self.#check_units $path $units {} {}
 
   # The typelibs of the exports of the bundle at `path`, each read from the
-  # bundle, else written by a check of its source. An export neither yields is
-  # a problem and is left out.
+  # first of its module and stub directories that holds the export, else
+  # written by a check of its source there. An export neither yields is a
+  # problem and is left out.
   def load_bundle self path@Path manifest@_bundle.Manifest -> Dict[Str, compile.Typelib]
     import _bundle
-    let lib = manifest.module_path[0]
-    let stub = manifest.stub_path[0]
+    let dirs = [...manifest.module_path, ...manifest.stub_path]
     let typelibs @ Dict[Str, compile.Typelib] = {}
     # The bytes of each typelib read, which a check of the sources reads again
     let read @ Dict[Str, Bin] = {}
@@ -154,8 +154,12 @@ pub class Site
         true
       for export = manifest.exports
         let relative = export.replace "." "/"
-        let in_lib = (sizes.contains("$lib/$relative.dol") || sizes.contains("$lib/$relative.dolt"))
-        let stem = "$(in_lib && lib || stub)/$relative"
+        let stems = dirs.map(do |dir| "$dir/$relative")
+        let stem = stems.filter(do |stem| sizes.contains("$stem.dol") || sizes.contains("$stem.dolt")).next(default: nil)
+        let Str(stem) = stem
+        else
+          self.problems.push "$path: export $export has no source"
+          continue
         if member("$stem.dolt")
           let bytes = archive.open "$stem.dolt" do |file| file.read()
           let typelib = try
