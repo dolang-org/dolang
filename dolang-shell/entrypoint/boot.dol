@@ -35,7 +35,7 @@ def help()
           --import <MODULE[=NAME]>            Add a module to the prelude
           --import-item <MODULE.ITEM[=NAME]>  Add a module item to the prelude
           --no-cache                          Disable the bytecode cache
-          --site-dir <DIR>                    Find installed programs in DIR
+          --site-dir <DIR>                    Find installed programs in DIR first
           --no-history                        Disable REPL history loading and saving
           --diagnose <LEVEL>                  Show diagnostics at or above LEVEL [default: warning]
           --fail <LEVEL>                      Fail on diagnostics at or above LEVEL [default: error]
@@ -51,7 +51,7 @@ let prelude = {}
 let diagnose = :WARNING:
 let fail = :ERROR:
 let cache = true
-let site_dir = nil
+let site_dirs = []
 let history = true
 let trailing = []
 let stop_options = false
@@ -158,7 +158,7 @@ loop
         cache = false
         continue
       "--site-dir"
-        site_dir = fs.Path(value "--site-dir <DIR>")
+        site_dirs.push (fs.Path(value "--site-dir <DIR>"))
         continue
       "--diagnose"
         diagnose = level(arg)
@@ -180,8 +180,8 @@ options = Struct {:prelude, :diagnose, :fail, :history}
 import _script exec
 if !cache
   _script.disable_cache()
-if (site_dir != nil)
-  _script.set_site_dir $site_dir
+for dir = site_dirs
+  _script.add_site_dir $dir
 find = exec.find
 
 # `--check` checks a script and its imports without loading it.

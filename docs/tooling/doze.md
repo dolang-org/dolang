@@ -73,14 +73,15 @@ doze install --prefix /opt/app
 ```
 
 `dolang -m NAME` also runs the program `NAME` in the default site directory, and
-`dolang --site-dir DIR -m NAME` runs the one in `DIR`.
+`dolang --site-dir DIR -m NAME` runs the one in `DIR`, else the default one. A
+program run from a shim finds other programs installed in the default site
+directory too.
 
 `doze install --editable` installs a link to the project instead of a bundle,
 so edits to its sources take effect without a reinstall. It checks the project
-first, as `install` does. Installing either kind replaces the other. The link
-records where the program's `main.dol` is, and its `lib/` and `stub/` if it
-has them; after moving the project, or adding or removing either directory,
-install it again.
+first, as `install` does. Installing either kind replaces the other. After
+moving the project, or adding a `lib/` or `stub/` directory to it, install it
+again.
 
 ```bash
 doze install --editable

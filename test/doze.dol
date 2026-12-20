@@ -914,10 +914,28 @@ def shims_run_the_program_from_their_site_directory <ScriptIn >ScriptOut
       assert_eq (run_main("--site-dir", str(site), "app", "x")) ("42 x\n", 0)
 
 #[test]
+def given_site_directories_come_before_the_default_one <ScriptIn >ScriptOut
+  install_needs_unix()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    with_default_root $dir $parent do |_site|
+      let prefix = (parent / "prefix")
+      let site = str(prefix / "share/dolang/site")
+      # The default site directory's program is found
+      assert_eq (run_main("--site-dir", site, "app", "x")) ("42 x\n", 0)
+      # A given directory's program shadows it
+      (dir / "lib/a/b.dol").write "pub let value = 50\n"
+      let output rc = install $dir $prefix
+      assert_eq $rc 0 $output
+      assert_eq (run_main("--site-dir", site, "app", "x")) ("52 x\n", 0)
+
+#[test]
 def missing_site_directories_hold_no_programs <ScriptIn >ScriptOut
   fs.with_temp_dir do |parent|
-    let _out rc = run_main "--site-dir" $str(parent / "missing") app
-    assert_eq $rc 1
+    env HOME: "$parent" XDG_DATA_HOME: "$(parent / "data")" do
+      let _out rc = run_main "--site-dir" $str(parent / "missing") app
+      assert_eq $rc 1
 
 #[test]
 def main_prefers_built_ins <ScriptIn >ScriptOut
@@ -1040,26 +1058,3 @@ def editable_installs_take_part_in_export_clashes <ScriptIn >ScriptOut
     # Replacing the program that exports them is allowed, as either kind
     let output rc = install $app $prefix --force
     assert_eq $rc 0 $output
-
-#[test]
-def stale_links_ask_for_a_reinstall <ScriptIn >ScriptOut
-  install_needs_unix()
-  fs.with_temp_dir do |parent|
-    let dir = (parent / "app")
-    write_project $dir
-    let prefix = (parent / "prefix")
-    let output rc = install $dir $prefix --editable
-    assert_eq $rc 0 $output
-    (dir / "lib").remove all: true
-    let link = installed_link $prefix app
-    let out = BinBuf()
-    let rc = try
-      env PATH: "$(exe.parent):$(env["PATH"])" do
-        run (prefix / "bin/app") stdout: $out stderr: :STDOUT: mode: :CHUNK:
-      0
-    catch proc.Error: error
-      error.rc
-    let output = Str $out.freeze()
-    assert_eq $rc 1 $output
-    assert $output.contains(str(link)) $output
-    assert $output.contains("reinstall") $output

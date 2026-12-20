@@ -36,18 +36,26 @@ let INJECT = r"$inject$"
 # Whether compiled source goes through the bytecode cache.
 let caching = true
 
-# The site directory `--site-dir` gives, which `site_dir` returns instead of
-# the default root's.
-let site_override @ (Str | nil) = nil
+# The site directory of the default install root, which holds installed
+# programs' bundles and link files under `pkg/`.
+pub def site_dir() -> fs.Path
+  (fs.data_dir(app: "dolang") / "site")
+
+# The site directories searched for installed programs, in order: those
+# `--site-dir` gives, then the default install root's.
+let sites @ Array[fs.Path] = [site_dir().absolute()]
 
 # Compile source without the bytecode cache from now on, for `--no-cache`.
 pub def disable_cache()
   caching = false
 
-# Use the site directory `dir` on the host from now on, for `--site-dir`. A
-# directory that doesn't exist holds no programs.
-pub def set_site_dir dir @ fs.Path
-  site_override = str(dir.absolute())
+# Search the site directory `dir` on the host from now on, after those added
+# before it and before the default root's, for `--site-dir`. A directory that
+# doesn't exist holds no programs.
+pub def add_site_dir dir @ fs.Path
+  let dir = dir.absolute()
+  if !sites.contains(dir)
+    sites.insert -1 $dir
 
 # Values a program reads as the fields of an imported module.
 class Namespace
@@ -505,17 +513,14 @@ do -> Program
     prelude = {...prelude, $INJECT: [...inject.keys()]}
   Loaded $compile_source(path, mode, prelude, diagnose, fail) $supplied
 
-# The site directory, which holds installed programs' bundles and link files
-# under `pkg/`: the one `--site-dir` gives, else the default install root's.
-pub def site_dir() -> fs.Path
-  let dir = site_override
-  if (dir != nil)
-    return fs.Path(dir)
-  (fs.data_dir(app: "dolang") / "site")
+# The site directories searched for installed programs, in order: those
+# `--site-dir` gives, then the default install root's.
+pub def site_dirs() -> Array[fs.Path]
+  [...sites]
 
 # Load the link file of an editable install at `path` on the host, ready to run
-# in the caller's context. Its program's entry and module directories must
-# still exist. Its sources compile with default options, as a bundle's do.
+# in the caller's context. Its sources compile with default options, as a
+# bundle's do.
 def load_link path @ fs.Path -> Program
   import _bundle
   let manifest = try
@@ -524,25 +529,22 @@ def load_link path @ fs.Path -> Program
     throw std.RuntimeError "invalid link file: $e"
   let main = fs.Path $manifest.main
   let module_path = [...manifest.module_path.map(do |dir| fs.Path(dir))]
-  for needed = [main, ...module_path]
-    if !needed.exists()
-      throw std.RuntimeError "$path: $needed no longer exists; reinstall the program with `doze install --editable`"
   Linked $path $main $module_path $(Supplied({}, {}))
 
-# The bundle or link file of the program `name` installed in the site
-# directory, or `nil` when there is none. A name that couldn't be installed, such as
-# one holding a path separator, is never looked up.
+# The bundle or link file of the program `name` installed in the first of the
+# site directories that has one, or `nil` when none does. A name that couldn't
+# be installed, such as one holding a path separator, is never looked up.
 def installed name @ Str -> (fs.Path | nil)
   let bad = ["", ".", ".."].contains(name)
   if (bad || name.contains("/") || name.contains("\\") || name.contains("\0"))
     return nil
   vfs.with_host do
-    let pkg = (site_dir() / "pkg")
-    let found = ["$name.dolz", "$name.json"].map(do |file| pkg / file).filter(do |path| path.exists())
-    found.next(default: nil)
+    let candidates = site_dirs().flat_map do |dir|
+      ["$name.dolz", "$name.json"].map(do |file| dir / "pkg" / file)
+    candidates.filter(do |path| path.exists()).next(default: nil)
 
-# Resolve the name of a bundled entrypoint or of a program installed in the
-# site directory, which a bundled entrypoint shadows. Return the loaded program
+# Resolve the name of a bundled entrypoint or of a program installed in a site
+# directory, which a bundled entrypoint shadows. Return the loaded program
 # and the identity it should see as `shell.program`: the entrypoint's name or
 # the installed program's bundle or link file, or `nil` when there is no such
 # program. The `boot` entrypoint is reserved for startup and never found.
