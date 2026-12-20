@@ -141,7 +141,7 @@ pub def annotated()
   let _ = a
   #       ^: flow nil | std.Int
   let ?k: (b @ Int = "wrong") = ()
-  # error: default `"wrong"` does not fit the annotation `std.Int`, and isn't a `nil` or symbol sentinel
+  # error: default `"wrong"` does not fit the annotation `Int`, and isn't a `nil` or symbol sentinel
   #   --> m.dol:LL:LL
   #    |
   # LL |   let ?k: (b @ Int = "wrong") = ()

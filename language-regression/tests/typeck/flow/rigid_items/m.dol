@@ -17,7 +17,7 @@ pub class Typed[S @ {format: Str, count: Int}]
 
   pub def single[K @ Keys[S]] self name @ K -> Str
     self.#values[name]
-  # error: `std.IndexItem[S, K]` does not fit the declared result `std.Str`
+  # error: `std.IndexItem[S, K]` does not fit the declared result `Str`
   #   --> m.dol:LL:LL
   #    |
   # LL |     self.#values[name]
@@ -28,7 +28,7 @@ pub class Typed[S @ {format: Str, count: Int}]
     let value = self.#values[name]
     let _ = (value @ (Str | Int))
     let _ = (value @ Str)
-    # error: `std.IndexItem[S, K]` does not fit the cast's type `std.Str`
+    # error: `std.IndexItem[S, K]` does not fit the cast's type `Str`
     #   --> m.dol:LL:LL
     #    |
     # LL |     let _ = (value @ Str)

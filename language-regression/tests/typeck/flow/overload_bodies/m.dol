@@ -19,7 +19,7 @@ pub def size x
   if type(x, Str)
     return x.len
   x
-# error: `std.Int` does not fit the declared result `std.Str`
+# error: `Int` does not fit the declared result `Str`
 #   --> m.dol:LL:LL
 #    |
 # LL | @def size x@Int -> Str
@@ -33,7 +33,7 @@ pub def size x
 @def twice x@Float -> Float
 pub def twice x
   let _ @ Str = x
-  # error: `std.Int` does not fit the annotation `std.Str`
+  # error: `Int` does not fit the annotation `Str`
   #   --> m.dol:LL:LL
   #    |
   # LL | @def twice x@Int -> Int
@@ -41,7 +41,7 @@ pub def twice x
   # ...
   # LL |   let _ @ Str = x
   #    |                 ^
-  # error: `std.Float` does not fit the annotation `std.Str`
+  # error: `Float` does not fit the annotation `Str`
   #   --> m.dol:LL:LL
   #    |
   # LL | @def twice x@Float -> Float
@@ -56,7 +56,7 @@ pub def twice x
 @def same _x@Str -> Int
 pub def same _x
   "s"
-# error: `"s"` does not fit the declared result `std.Int`
+# error: `"s"` does not fit the declared result `Int`
 #   --> m.dol:LL:LL
 #    |
 # LL |   "s"
@@ -88,7 +88,7 @@ pub def uncovered a b = 0
 pub def label :name = nil
   if type(name, std.Nil)
     return 0
-  # error: `0` does not fit the declared result `std.Str`
+  # error: `0` does not fit the declared result `Str`
   #   --> m.dol:LL:LL
   #    |
   # LL | @def label -> Str
@@ -104,7 +104,7 @@ pub def label :name = nil
 pub def by_equality :v = nil
   if (v == nil)
     return "absent"
-  # error: `"absent"` does not fit the declared result `std.Int`
+  # error: `"absent"` does not fit the declared result `Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |     return "absent"
@@ -115,7 +115,7 @@ pub def by_equality :v = nil
 pub def by_truthiness :v = nil
   if !v
     return "absent"
-  # error: `"absent"` does not fit the declared result `std.Int`
+  # error: `"absent"` does not fit the declared result `Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |     return "absent"
@@ -154,7 +154,7 @@ pub def direct[*Ts] *xs@...Ts -> Tuple[...Ts]
 @def misspliced[*Ts] *xs@Ts y@Int -> Tuple[Int, ...Ts]
 pub def misspliced *xs
   xs
-# error: `(...m.misspliced#0.Ts, std.Int)` does not fit the declared result `(std.Int, ...m.misspliced#0.Ts)`
+# error: `(...m.misspliced#0.Ts, Int)` does not fit the declared result `(Int, ...m.misspliced#0.Ts)`
 #   --> m.dol:LL:LL
 #    |
 # LL |   xs
@@ -166,7 +166,7 @@ pub def misspliced *xs
 pub def late x
   def inner()
     x.missing
-  # error: `std.Str` has no member `missing`
+  # error: `Str` has no member `missing`
   #   --> m.dol:LL:LL
   #    |
   # LL |     x.missing
@@ -180,7 +180,7 @@ pub class Picker
   @def pick self x@Str -> Int
   pub def pick _self x
     x
-# error: `std.Str` does not fit the declared result `std.Int`
+# error: `Str` does not fit the declared result `Int`
 #   --> m.dol:LL:LL
 #    |
 # LL |   @def pick self x@Str -> Int

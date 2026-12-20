@@ -74,10 +74,10 @@ pub class Same: Base
     # LL |   @def pick _self x @ Other -> Other
     #    |                       -----    -----
     #    |                       |        |
-    #    |                       |        return type: `m.Other` here, but `m.Int` in overload 1 of `Base.pick`
-    #    |                       |        return type: `m.Other` here, but `m.Num` in overload 2 of `Base.pick`
-    #    |                       parameter `x`: `m.Other` here, but `m.Int` in overload 1 of `Base.pick`
-    #    |                       parameter `x`: `m.Other` here, but `m.Num` in overload 2 of `Base.pick`
+    #    |                       |        return type: `Other` here, but `Int` in overload 1 of `Base.pick`
+    #    |                       |        return type: `Other` here, but `Num` in overload 2 of `Base.pick`
+    #    |                       parameter `x`: `Other` here, but `Int` in overload 1 of `Base.pick`
+    #    |                       parameter `x`: `Other` here, but `Num` in overload 2 of `Base.pick`
     # LL |   pub def pick _self x
     #    |           ^^^^
     ...
@@ -93,9 +93,9 @@ pub class Narrow: Base
     #    |                       --- as overload 2 of `Base.pick` declares it
     # ...
     # LL |   pub def pick _self x @ Int -> Num
-    #    |           ^^^^           ---    --- return type: `m.Num` here, but `m.Int` in overload 1 of `Base.pick`
+    #    |           ^^^^           ---    --- return type: `Num` here, but `Int` in overload 1 of `Base.pick`
     #    |                          |
-    #    |                          parameter `x`: `m.Int` here, but `m.Num` in overload 2 of `Base.pick`
+    #    |                          parameter `x`: `Int` here, but `Num` in overload 2 of `Base.pick`
     ...
 
 pub @class Picks
@@ -118,9 +118,9 @@ pub class Unasserted: @Picks
     #    |                         as `Picks.pick` declares it
     # ...
     # LL |   @def pick _self x @ Other -> Other
-    #    |                       -----    ----- return type: `m.Other` here, but `m.Int` in `Picks.pick`
+    #    |                       -----    ----- return type: `Other` here, but `Int` in `Picks.pick`
     #    |                       |
-    #    |                       parameter `x`: `m.Other` here, but `m.Int` in `Picks.pick`
+    #    |                       parameter `x`: `Other` here, but `Int` in `Picks.pick`
     # LL |   pub def pick _self x
     #    |           ^^^^
     ...
@@ -148,9 +148,9 @@ pub class HalfConverter: @Converts
     #    |                         as overload 2 of `Converts.convert` declares it
     # ...
     # LL |   pub def convert _self x @ Int -> Int
-    #    |           ^^^^^^^           ---    --- return type: `m.Int` here, but `m.Other` in overload 2 of `Converts.convert`
+    #    |           ^^^^^^^           ---    --- return type: `Int` here, but `Other` in overload 2 of `Converts.convert`
     #    |                             |
-    #    |                             parameter `x`: `m.Int` here, but `m.Other` in overload 2 of `Converts.convert`
+    #    |                             parameter `x`: `Int` here, but `Other` in overload 2 of `Converts.convert`
     ...
 
 # A requirement met only by several overloads together isn't met

@@ -75,7 +75,7 @@ pub def misfit()
   run do
     let s = "a"
     s
-  # error: expected `() -> std.Int`, found `() -> "a"`
+  # error: expected `() -> Int`, found `() -> "a"`
   #   --> m.dol:LL:LL
   #    |
   # LL |     run do
@@ -84,7 +84,7 @@ pub def misfit()
   # LL | |     s
   #    | |_____^
   #    |
-  #    = note: `"a"` does not fit `std.Int`
+  #    = note: `"a"` does not fit `Int`
   nil
 
 # A literal a block returns is checked against the result expected of the
@@ -110,11 +110,11 @@ pub def expected_branches()
 # A literal that doesn't fit is reported where it's written
 pub def expected_misfit()
   opts (do |_x| {a: "s"})
-  # error: expected `{?a: std.Int, ?b: std.Str}`, found `{a: "s"}`
+  # error: expected `{?a: Int, ?b: Str}`, found `{a: "s"}`
   #   --> m.dol:LL:LL
   #    |
   # LL |   opts (do |_x| {a: "s"})
   #    |                 ^^^^^^^^
   #    |
-  #    = note: `"s"` does not fit `std.Int`
+  #    = note: `"s"` does not fit `Int`
   nil

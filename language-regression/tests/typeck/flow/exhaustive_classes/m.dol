@@ -40,7 +40,7 @@ pub def nested s @ Shape -> Int
 
 pub def uncovered s @ Shape -> Int
   match s
-    # error: `nil` does not fit the declared result `std.Int`
+    # error: `nil` does not fit the declared result `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |   match s

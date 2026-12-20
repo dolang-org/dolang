@@ -209,16 +209,43 @@ impl Names for Tables<'_> {
     }
 }
 
-/// The tables' names, with the binders of the declarations in `scope` named bare,
-/// as a diagnostic within them shows them
+/// The tables' names as a diagnostic in `unit` shows them: the unit's own
+/// top-level declarations and its prelude items bare, as the unit writes them,
+/// and the binders of the declarations in `scope` bare, as a diagnostic within
+/// them sees them. A name that would read as something else stays qualified.
 pub(crate) struct Scoped<'a, 'u> {
+    pub(crate) db: &'a Database,
     pub(crate) tables: &'a Tables<'u>,
+    pub(crate) unit: UnitId,
     pub(crate) scope: Vec<DeclId>,
+}
+
+impl Scoped<'_, '_> {
+    fn bare(&self, id: DeclId) -> Option<&str> {
+        let (db, tables) = (self.db, self.tables);
+        let decl = tables.try_decl(id).filter(|decl| decl.outer.is_none())?;
+        let name = db.symbol(db.declaration(id).source.name?);
+        let source = tables.info(self.unit).source;
+        if decl.unit == self.unit {
+            // A binder in scope takes the name
+            let binder = (self.scope.iter())
+                .flat_map(|&owner| db.declaration(owner).binders.iter())
+                .any(|binder| db.symbol(binder.name) == name);
+            return (!binder).then_some(name);
+        }
+        let module = tables.info(decl.unit).module?;
+        let source = source?;
+        let bound = source.prelude_name(module, name)?;
+        (!source.binds(bound)).then_some(bound)
+    }
 }
 
 impl Names for Scoped<'_, '_> {
     fn declaration(&self, id: DeclId) -> Cow<'_, str> {
-        self.tables.declaration(id)
+        match self.bare(id) {
+            Some(name) => Cow::Borrowed(name),
+            None => self.tables.declaration(id),
+        }
     }
 
     fn collection(&self, id: DeclId) -> Option<Collection> {

@@ -5,7 +5,7 @@ import lib re
 
 lib.count = 2
 lib.count = "y"
-# error: expected `std.Int`, found `"y"`
+# error: expected `Int`, found `"y"`
 #   --> main.dol:LL:LL
 #    |
 # LL | lib.count = "y"
@@ -13,17 +13,15 @@ lib.count = "y"
 lib.loose = "anything"
 lib.twice = (do |x @ Int| -> Int x)
 lib.twice = (do |x @ Str| -> Str x)
-# error: expected `std.Int -> std.Int`, found `std.Str -> std.Str`
+# error: expected `Int -> Int`, found `Str -> Str`
 #   --> main.dol:LL:LL
 #    |
 # LL | lib.twice = (do |x @ Str| -> Str x)
 #    |              ^^^^^^^^^^^^^^^^^^^^^
 #    |
-#    = note: `std.Str` does not fit `std.Int`
-#    = note: `std.Str` doesn't accept `std.Int`
-#    = note: in `{std.Str}`
+#    = note: `Str` does not fit `Int`
 re.count = "z"
-# error: expected `std.Int`, found `"z"`
+# error: expected `Int`, found `"z"`
 #   --> main.dol:LL:LL
 #    |
 # LL | re.count = "z"

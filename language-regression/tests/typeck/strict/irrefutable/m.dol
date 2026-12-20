@@ -15,21 +15,21 @@ pub def impossible() -> nil
 
 pub def split s @ Str -> nil
   let _k _v = s.split "="
-  # error: `std.UnpackIter[std.Str]` may lack an item this pattern requires
+  # error: `UnpackIter[Str]` may lack an item this pattern requires
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _k _v = s.split "="
   #    |               ^^^^^^^^^^^
   #    |
-  #    = note: it unpacks as `{*std.Str}`, which may have 1 item
+  #    = note: it unpacks as `{*Str}`, which may have 1 item
   let _k2 _v2 ... = s.split "="
-  # error: `std.UnpackIter[std.Str]` may lack an item this pattern requires
+  # error: `UnpackIter[Str]` may lack an item this pattern requires
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _k2 _v2 ... = s.split "="
   #    |                     ^^^^^^^^^^^
   #    |
-  #    = note: it unpacks as `{*std.Str}`, which may have 1 item
+  #    = note: it unpacks as `{*Str}`, which may have 1 item
   nil
 
 pub def pair p @ (Str, Str) -> Str
@@ -38,13 +38,13 @@ pub def pair p @ (Str, Str) -> Str
 
 pub def first xs @ Array[Int] -> nil
   let _first ..._rest = xs
-  # error: `std.Array[std.Int]` may lack an item this pattern requires
+  # error: `Array[Int]` may lack an item this pattern requires
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _first ..._rest = xs
   #    |                         ^^
   #    |
-  #    = note: it unpacks as `{*std.Int}`, which may have no items
+  #    = note: it unpacks as `{*Int}`, which may have no items
   nil
 
 pub def defaults value @ ((Int,) | (Int, Int)) -> Int
@@ -54,13 +54,13 @@ pub def defaults value @ ((Int,) | (Int, Int)) -> Int
 # Every member must be guaranteed
 pub def member value @ ((Int, Int) | (Int,)) -> Int
   let a _b = value
-  # error: `(std.Int, std.Int) | (std.Int,)` may lack an item this pattern requires
+  # error: `(Int, Int) | (Int,)` may lack an item this pattern requires
   #   --> m.dol:LL:LL
   #    |
   # LL |   let a _b = value
   #    |              ^^^^^
   #    |
-  #    = note: a member unpacks as `{std.Int}`, which may have 1 item
+  #    = note: a member unpacks as `{Int}`, which may have 1 item
   a
 
 pub def keyed d @ Dict[{foo: Int}] -> Int
@@ -69,47 +69,47 @@ pub def keyed d @ Dict[{foo: Int}] -> Int
 
 pub def optional_key d @ Dict[{?foo: Int}] -> nil
   let foo: _foo = d
-  # error: `std.Dict[{?foo: std.Int}]` may lack an item this pattern requires
+  # error: `Dict[{?foo: Int}]` may lack an item this pattern requires
   #   --> m.dol:LL:LL
   #    |
   # LL |   let foo: _foo = d
   #    |                   ^
   #    |
-  #    = note: it unpacks as `{?foo: std.Int}`, which may have no item keyed `:foo:`
+  #    = note: it unpacks as `{?foo: Int}`, which may have no item keyed `:foo:`
   nil
 
 pub def extra_key d @ Dict[{foo: Int, ?bar: Int}] -> nil
   let foo: _foo = d
-  # error: `std.Dict[{foo: std.Int, ?bar: std.Int}]` may have an item this pattern doesn't take
+  # error: `Dict[{foo: Int, ?bar: Int}]` may have an item this pattern doesn't take
   #   --> m.dol:LL:LL
   #    |
   # LL |   let foo: _foo = d
   #    |                   ^
   #    |
-  #    = note: it unpacks as `{foo: std.Int, ?bar: std.Int}`, which may have an item keyed `:bar:`
+  #    = note: it unpacks as `{foo: Int, ?bar: Int}`, which may have an item keyed `:bar:`
   let foo: _foo2 ** = d
   nil
 
 pub def domain d @ Dict[Sym, Int] -> nil
   let foo: _foo ... = d
-  # error: `std.Dict[std.Sym, std.Int]` may lack an item this pattern requires
+  # error: `Dict[Sym, Int]` may lack an item this pattern requires
   #   --> m.dol:LL:LL
   #    |
   # LL |   let foo: _foo ... = d
   #    |                       ^
   #    |
-  #    = note: it unpacks as `{*(std.Sym): std.Int}`, which may have no item keyed `:foo:`
+  #    = note: it unpacks as `{*(Sym): Int}`, which may have no item keyed `:foo:`
   nil
 
 pub def loops pairs @ Array[Array[Str]] tuples @ Array[(Str, Str)] -> nil
   for _k _v = pairs
-    # error: `std.Array[std.Str]` may lack an item this pattern requires
+    # error: `Array[Str]` may lack an item this pattern requires
     #   --> m.dol:LL:LL
     #    |
     # LL |   for _k _v = pairs
     #    |               ^^^^^
     #    |
-    #    = note: it unpacks as `{*std.Str}`, which may have 1 item
+    #    = note: it unpacks as `{*Str}`, which may have 1 item
     nil
   for _k _v = tuples
     nil
@@ -119,26 +119,26 @@ pub def loops pairs @ Array[Array[Str]] tuples @ Array[(Str, Str)] -> nil
 
 pub def lambdas() -> nil
   let _f @ (Array[Int] -> Int) = (do |(a _b)| a)
-  # error: `std.Array[std.Int]` may lack an item this pattern requires
+  # error: `Array[Int]` may lack an item this pattern requires
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _f @ (Array[Int] -> Int) = (do |(a _b)| a)
   #    |                                       ^^^^^^
   #    |
-  #    = note: it unpacks as `{*std.Int}`, which may have 1 item
+  #    = note: it unpacks as `{*Int}`, which may have 1 item
   let _g @ (Pair -> Int) = (do |(a _b)| a)
   nil
 
 # Each level is checked against its own scrutinee
 pub def nested value @ (Int, Array[Int]) -> Int
   let a (_b _c) = value
-  # error: `std.Array[std.Int]` may lack an item this pattern requires
+  # error: `Array[Int]` may lack an item this pattern requires
   #   --> m.dol:LL:LL
   #    |
   # LL |   let a (_b _c) = value
   #    |         ^^^^^^^
   #    |
-  #    = note: it unpacks as `{*std.Int}`, which may have 1 item
+  #    = note: it unpacks as `{*Int}`, which may have 1 item
   a
 
 # The last alternative sees what the earlier ones leave
@@ -149,13 +149,13 @@ pub def alternatives value @ ((Str, Str) | (Str,)) -> Str
 # Narrowing drops only whole members
 pub def split_schema value @ (Str, ?Str) -> Str
   let (a _) | (a) = value
-  # error: `(std.Str, ?std.Str)` may have an item this pattern doesn't take
+  # error: `(Str, ?Str)` may have an item this pattern doesn't take
   #   --> m.dol:LL:LL
   #    |
   # LL |   let (a _) | (a) = value
   #    |        ^^^^^^^^^
   #    |
-  #    = note: it unpacks as `{std.Str, ?std.Str}`, which may have 2 items
+  #    = note: it unpacks as `{Str, ?Str}`, which may have 2 items
   a
 
 # A schema that can't be exposed would make up `Unknown`

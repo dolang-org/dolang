@@ -17,13 +17,13 @@ pub def fill[N @ Int] n@N -> Tuple[...Repeat[Int, N]]
 pub def expected k @ Int
   need 2 (1, 2)
   need $k (1, 2)
-  # error: expected `std.Tuple[...std.Repeat[std.Int, std.Int]]`, found `(1, 2)`
+  # error: expected `Tuple[...std.Repeat[Int, Int]]`, found `(1, 2)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   need $k (1, 2)
   #    |           ^^^^^^
   #    |
-  #    = note: `{1, 2}` does not fit `std.Repeat[std.Int, std.Int]`
+  #    = note: `{1, 2}` does not fit `std.Repeat[Int, Int]`
   need $k $ fill $k
   nil
 

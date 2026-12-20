@@ -33,7 +33,7 @@ pub def solved xs @ Seq[Str] -> Str
 
 pub def wrong xs @ Seq[Str] -> Index[{*(Range[Int]): Str}]
   xs
-# error: `std.Seq[std.Str]` does not fit the declared result `std.Index[std.Range[std.Int], std.Str]`
+# error: `Seq[Str]` does not fit the declared result `std.Index[Range[Int], Str]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   xs

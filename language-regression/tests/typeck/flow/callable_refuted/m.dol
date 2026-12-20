@@ -22,28 +22,28 @@ def map_each[T, U] xs @ Array[T] f @ (T -> U) -> Array[U]
 
 pub def refuted plain @ Plain a @ Adder
   apply $plain
-  # error: expected `std.Int -> std.Str`, found `m.Plain`
+  # error: expected `Int -> Str`, found `Plain`
   #   --> m.dol:LL:LL
   #    |
   # LL |   apply $plain
   #    |          ^^^^^
   map_each ["s"] $a
-  # error: `m.Adder` does not fit this parameter
+  # error: `Adder` does not fit this parameter
   #   --> m.dol:LL:LL
   #    |
   # LL |   map_each ["s"] $a
   #    |                   ^
   #    |
-  #    = note: `std.Int` doesn't accept `"s"`
-  #    = note: in `{std.Int}`
+  #    = note: `Int` doesn't accept `"s"`
+  #    = note: in `{Int}`
   apply "s"
-  # error: expected `std.Int -> std.Str`, found `"s"`
+  # error: expected `Int -> Str`, found `"s"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   apply "s"
   #    |         ^^^
   apply nil
-# error: expected `std.Int -> std.Str`, found `nil`
+# error: expected `Int -> Str`, found `nil`
 #   --> m.dol:LL:LL
 #    |
 # LL |   apply nil

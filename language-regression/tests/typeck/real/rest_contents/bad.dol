@@ -11,19 +11,19 @@ def h _first@Int _second@Int = 0 *_xs @ {?Int, *Str}
 
 pub def calls ints @ (*Int) strs @ (*Str)
   f 1 2
-  # error: expected `std.Str`, found `2`
+  # error: expected `Str`, found `2`
   #   --> bad.dol:LL:LL
   #    |
   # LL |   f 1 2
   #    |       ^
   h 1 ...ints
-  # error: expected `std.Str`, found `std.Int`
+  # error: expected `Str`, found `Int`
   #   --> bad.dol:LL:LL
   #    |
   # LL |   h 1 ...ints
   #    |          ^^^^
   h 1 ...strs
-# error: expected `std.Int`, found `std.Str`
+# error: expected `Int`, found `Str`
 #   --> bad.dol:LL:LL
 #    |
 # LL |   h 1 ...strs

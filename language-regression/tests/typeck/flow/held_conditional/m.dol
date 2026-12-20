@@ -19,10 +19,10 @@ pub def items enabled @ Bool
         link: true
     k: 1
   let _ @ Record[*(Entry | Int)] = {if enabled => {name: 1, link: true}}
-# error: expected `{name: std.Str, link: std.Bool}`, found `{name: 1, link: true}`
+# error: expected `{name: Str, link: Bool}`, found `{name: 1, link: true}`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ @ Record[*(Entry | Int)] = {if enabled => {name: 1, link: true}}
 #    |                                                   ^^^^^^^^^^^^^^^^^^^^^
 #    |
-#    = note: `1` does not fit `std.Str`
+#    = note: `1` does not fit `Str`

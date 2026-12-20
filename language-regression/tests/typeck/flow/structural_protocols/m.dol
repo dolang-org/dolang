@@ -23,21 +23,21 @@ pub def measure shape @ Shape -> Int
 pub def shapes()
   measure (Square())
   measure (Blob())
-  # error: expected `m.Shape`, found `m.Blob`
+  # error: expected `Shape`, found `Blob`
   #   --> m.dol:LL:LL
   #    |
   # LL |   measure (Blob())
   #    |            ^^^^^^
   #    |
-  #    = note: `m.Blob` has no `area`, which `m.Shape` requires
+  #    = note: `Blob` has no `area`, which `Shape` requires
   measure (Wordy())
-# error: expected `m.Shape`, found `m.Wordy`
+# error: expected `Shape`, found `Wordy`
 #   --> m.dol:LL:LL
 #    |
 # LL |   measure (Wordy())
 #    |            ^^^^^^^
 #    |
-#    = note: `std.Str` does not fit `std.Int`
+#    = note: `Str` does not fit `Int`
 #    = note: in member `area`
 
 # A generic protocol's arguments are solved through the members
@@ -54,7 +54,7 @@ pub def take[T] source @ Source[T] -> T
 pub def sources()
   let n @ Int = take (Numbers())
   let s @ Str = take (Numbers())
-  # error: `std.Int` does not fit the annotation `std.Str`
+  # error: `Int` does not fit the annotation `Str`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let s @ Str = take (Numbers())
@@ -77,13 +77,13 @@ pub def grounded _g @ Grounded
 pub def bases()
   grounded (Grounding())
   grounded (Square())
-# error: expected `m.Grounded`, found `m.Square`
+# error: expected `Grounded`, found `Square`
 #   --> m.dol:LL:LL
 #    |
 # LL |   grounded (Square())
 #    |             ^^^^^^^^
 #    |
-#    = note: `m.Square` does not fit `m.Base`
+#    = note: `Square` does not fit `Base`
 
 # A field is related both ways
 pub @class Named
@@ -105,22 +105,22 @@ pub def named _n @ Named
 pub def names()
   named (Person())
   named (Tagged())
-  # error: expected `m.Named`, found `m.Tagged`
+  # error: expected `Named`, found `Tagged`
   #   --> m.dol:LL:LL
   #    |
   # LL |   named (Tagged())
   #    |          ^^^^^^^^
   #    |
-  #    = note: `nil` does not fit `std.Str`
+  #    = note: `nil` does not fit `Str`
   #    = note: in member `name`
   named (Method())
-# error: expected `m.Named`, found `m.Method`
+# error: expected `Named`, found `Method`
 #   --> m.dol:LL:LL
 #    |
 # LL |   named (Method())
 #    |          ^^^^^^^^
 #    |
-#    = note: `m.Named` requires `name` to be a field, but `m.Method`'s is a method
+#    = note: `Named` requires `name` to be a field, but `Method`'s is a method
 
 # A trivial protocol is nominal
 pub @class Shown
@@ -143,19 +143,19 @@ pub def shown _s @ Shown
 
 pub def trivial()
   shown (Plain())
-  # error: expected `m.Shown`, found `m.Plain`
+  # error: expected `Shown`, found `Plain`
   #   --> m.dol:LL:LL
   #    |
   # LL |   shown (Plain())
   #    |          ^^^^^^^
   #    |
-  #    = note: `m.Shown` is nominal: every value has its members, so a class is below it only by naming it
+  #    = note: `Shown` is nominal: every value has its members, so a class is below it only by naming it
   shown (Claims())
 
 # Top has no members but every value's
 pub def top value @ Value
   measure $value
-# error: expected `m.Shape`, found `Value`
+# error: expected `Shape`, found `Value`
 #   --> m.dol:LL:LL
 #    |
 # LL |   measure $value
@@ -201,7 +201,7 @@ pub def hold[T] holder @ Holder[T] -> T
 
 pub def holders()
   let v @ Str = hold (Computed())
-  # error: `std.Int` does not fit the annotation `std.Str`
+  # error: `Int` does not fit the annotation `Str`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let v @ Str = hold (Computed())
@@ -217,14 +217,11 @@ pub def strs _h @ StrHolder
 
 pub def misfit()
   strs (Computed())
-# error: expected `m.StrHolder`, found `m.Computed`
+# error: expected `StrHolder`, found `Computed`
 #   --> m.dol:LL:LL
 #    |
 # LL |   strs (Computed())
 #    |         ^^^^^^^^^^
 #    |
-#    = note: `std.Int` doesn't accept `std.Str`
-#    = note: in `{m.Computed, std.Int}`
-#    = note: in member `value`
-#    = note: `std.Int` does not fit `std.Str`
+#    = note: `Int` does not fit `Str`
 #    = note: in member `value`

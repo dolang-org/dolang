@@ -21,7 +21,7 @@ pub def forward_values[*K @ Sym, *T] **params @ {...(K): Box[T]} -> Tuple[...T]
 # The packs stay apart
 pub def mismatched[*K @ Sym, *T] **params @ {...(K): Box[T]} -> Tuple[...K]
   values ...params
-  # error: `std.Tuple[...T]` does not fit the declared result `std.Tuple[...K]`
+  # error: `Tuple[...T]` does not fit the declared result `Tuple[...K]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   values ...params

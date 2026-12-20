@@ -13,7 +13,7 @@ pub @let Id = (@[T] (T) -> T)
 
 pub def narrow()
   let _ @ Int = (apply(inc, 1))
-# error: expected `@[T1] T1 -> T1`, found `std.Int -> std.Int`
+# error: expected `@[T1] T1 -> T1`, found `Int -> Int`
 #   --> bad.dol:LL:LL
 #    |
 # LL |   let _ @ Int = (apply(inc, 1))
@@ -57,7 +57,7 @@ pub def fixed[U] _u@U -> (@[T] (T, Int) -> T)
   def inner[T] x@T _u@U -> T
     x
   inner
-# error: `@[T1] (T1, U) -> T1` does not fit the declared result `@[T1] (T1, std.Int) -> T1`
+# error: `@[T1] (T1, U) -> T1` does not fit the declared result `@[T1] (T1, Int) -> T1`
 #   --> bad.dol:LL:LL
 #    |
 # LL |   inner

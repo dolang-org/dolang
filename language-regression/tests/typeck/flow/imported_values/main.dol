@@ -39,14 +39,14 @@ let _ = ns.inner
 let _ = ns.inner.depth
 #   ^: flow std.Int
 let _not_int @ Int = lib
-# error: `std.Module` does not fit the annotation `std.Int`
+# error: `std.Module` does not fit the annotation `Int`
 #   --> main.dol:LL:LL
 #    |
 # LL | let _not_int @ Int = lib
 #    |                      ^^^
 
 let _wrong @ Str = lib.count
-# error: `std.Int` does not fit the annotation `std.Str`
+# error: `Int` does not fit the annotation `Str`
 #   --> main.dol:LL:LL
 #    |
 # LL | let _wrong @ Str = lib.count

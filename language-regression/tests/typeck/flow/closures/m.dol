@@ -329,7 +329,7 @@ pub def early xs @ Array[Int] -> Int
 pub def wrong xs @ Array[Int] -> Int
   map $xs do |_x|
     return "a"
-  # error: `"a"` does not fit the declared result `std.Int`
+  # error: `"a"` does not fit the declared result `Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |     return "a"

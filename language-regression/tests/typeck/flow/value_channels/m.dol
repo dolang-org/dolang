@@ -26,7 +26,7 @@ pub def local()
 # to where a function takes `Value`
 pub def keep f @ ((Int) -> nil)
   let _g @ ((Int) -> nil) = f
-# error: `(std.Int, <(input of m.keep), >(output of m.keep)) -> nil` does not fit the annotation `(std.Int, <Value, >Value) -> nil`
+# error: `(Int, <(input of keep), >(output of keep)) -> nil` does not fit the annotation `(Int, <Value, >Value) -> nil`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _g @ ((Int) -> nil) = f
@@ -34,14 +34,14 @@ pub def keep f @ ((Int) -> nil)
 
 pub def store h @ Holder f @ ((Int) -> nil)
   h.cb = f
-# error: expected `(std.Int, <Value, >Value) -> nil`, found `(std.Int, <(input of m.store), >(output of m.store)) -> nil`
+# error: expected `(Int, <Value, >Value) -> nil`, found `(Int, <(input of store), >(output of store)) -> nil`
 #   --> m.dol:LL:LL
 #    |
 # LL |   h.cb = f
 #    |          ^
 #    |
-#    = note: the output of `m.store` doesn't accept `Value`
-#    = note: the input of `m.store` doesn't accept `Value`
+#    = note: the output of `store` doesn't accept `Value`
+#    = note: the input of `store` doesn't accept `Value`
 
 # One marked as taking `Value` can
 pub def store_marked h @ Holder f @ ((Int, <Value, >Value) -> nil)
@@ -50,7 +50,7 @@ pub def store_marked h @ Holder f @ ((Int, <Value, >Value) -> nil)
 # A block taking `Value` channels can't write
 pub def writer()
   let _w @ Callback = do |x| put $x
-# error: expected output `std.BaseSink[std.Int]`, found `Value`
+# error: expected output `BaseSink[Int]`, found `Value`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _w @ Callback = do |x| put $x
@@ -59,7 +59,7 @@ pub def writer()
 # Nor can one assigned to a field, which takes the field's type
 pub def field_writer h @ Holder
   h.cb = do |x| put $x
-# error: expected output `std.BaseSink[std.Int]`, found `Value`
+# error: expected output `BaseSink[Int]`, found `Value`
 #   --> m.dol:LL:LL
 #    |
 # LL |   h.cb = do |x| put $x
@@ -67,13 +67,13 @@ pub def field_writer h @ Holder
 
 pub def field_result h @ Holder
   h.cb = do |z| z
-# error: expected `std.Int -> nil`, found `std.Int -> std.Int`
+# error: expected `Int -> nil`, found `Int -> Int`
 #   --> m.dol:LL:LL
 #    |
 # LL |   h.cb = do |z| z
 #    |          ^^^^^^^^
 #    |
-#    = note: `std.Int` does not fit `nil`
+#    = note: `Int` does not fit `nil`
 
 # An alias passes channels through its binders
 pub @let Handler[I, O] = ((Int, <I, >O) -> nil)

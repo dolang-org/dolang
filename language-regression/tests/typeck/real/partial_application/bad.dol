@@ -13,20 +13,20 @@ def example _foo@Int _bar@Str
 
 pub def mismatched()
   let bound = bind $example x
-  # error: expected `("x", std.Str) -> nil`, found `(std.Int, std.Str) -> nil`
+  # error: expected `("x", Str) -> nil`, found `(Int, Str) -> nil`
   #   --> bad.dol:LL:LL
   #    |
   # LL |   let bound = bind $example x
   #    |                     ^^^^^^^
   #    |
-  #    = note: `std.Int` doesn't accept `"x"`
-  #    = note: in `{std.Int, std.Str}`
+  #    = note: `Int` doesn't accept `"x"`
+  #    = note: in `{Int, Str}`
   bound hello
 
 pub def leftover()
   let bound = bind $example 42
   bound 1
-# error: expected `std.Str`, found `1`
+# error: expected `Str`, found `1`
 #   --> bad.dol:LL:LL
 #    |
 # LL |   bound 1

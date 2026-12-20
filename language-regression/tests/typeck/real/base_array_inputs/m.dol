@@ -28,7 +28,7 @@ pub def read_view items @ BaseArray[Int]
   let _ = rand.pick $items
   #   ^: flow std.Int
   rand.shuffle $items
-# error: expected `std.Array[Unknown]`, found `std.BaseArray[std.Int]`
+# error: expected `Array[Unknown]`, found `std.BaseArray[Int]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   rand.shuffle $items
@@ -36,7 +36,7 @@ pub def read_view items @ BaseArray[Int]
 
 pub def not_array()
   rand.shuffle (1, 2)
-  # error: expected `std.Array[Unknown]`, found `(1, 2)`
+  # error: expected `Array[Unknown]`, found `(1, 2)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   rand.shuffle (1, 2)

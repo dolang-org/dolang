@@ -19,7 +19,7 @@ pub def entries[*K @ Sym, *T] **specs @ {...(K): Box[T]}
     let _name @ Sym = name
     let _spec @ Box[Value] = spec
     let _wrong @ Int = [name, spec]
-    # error: `std.Array[m.Box[Value] | std.Sym]` does not fit the annotation `std.Int`
+    # error: `Array[Box[Value] | Sym]` does not fit the annotation `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |     let _wrong @ Int = [name, spec]
@@ -34,7 +34,7 @@ pub def family[*K @ Sym, *T] **specs @ {...(K): BaseDict[Setting[T]]}
   for _ spec = specs
     let _kind @ (:FLAG: | :VAR:) = spec[:kind:]
     let _wrong @ Int = spec[:kind:]
-    # error: `:FLAG: | :VAR:` does not fit the annotation `std.Int`
+    # error: `:FLAG: | :VAR:` does not fit the annotation `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |     let _wrong @ Int = spec[:kind:]
@@ -44,7 +44,7 @@ pub def family[*K @ Sym, *T] **specs @ {...(K): BaseDict[Setting[T]]}
 pub def taken[*K @ Sym, *T] **specs @ {...(K): (T -> Int)}
   for _ spec = specs
     let _wrong @ Int = spec
-    # error: `Never -> std.Int` does not fit the annotation `std.Int`
+    # error: `Never -> Int` does not fit the annotation `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |     let _wrong @ Int = spec
@@ -54,7 +54,7 @@ pub def taken[*K @ Sym, *T] **specs @ {...(K): (T -> Int)}
 pub def taken_fits[*T] *fs @ {...(T -> Int)}
   let _fits = (fs @ Tuple[*((Never, <Never, >Never) -> Int)])
   let _unfit = (fs @ Tuple[*((Int, <Never, >Never) -> Int)])
-  # error: `std.Tuple[...T -> std.Int]` does not fit the cast's type `(*(std.Int, <Never, >Never) -> std.Int)`
+  # error: `Tuple[...T -> Int]` does not fit the cast's type `(*(Int, <Never, >Never) -> Int)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _unfit = (fs @ Tuple[*((Int, <Never, >Never) -> Int)])
@@ -65,7 +65,7 @@ pub def positions[*T] i@Int *xs @ {...Box[T]}
   for x = xs
     let _x @ Box[Value] = x
     let _wrong @ Int = x[:value:]
-  # error: `Value` does not fit the annotation `std.Int`
+  # error: `Value` does not fit the annotation `Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |     let _wrong @ Int = x[:value:]
@@ -73,7 +73,7 @@ pub def positions[*T] i@Int *xs @ {...Box[T]}
   let _first @ Box[Value] = xs[0]
   let _any @ Box[Value] = xs[i]
   let _wrong @ Int = xs[i][:value:]
-  # error: `Value` does not fit the annotation `std.Int`
+  # error: `Value` does not fit the annotation `Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _wrong @ Int = xs[i][:value:]

@@ -20,7 +20,7 @@ pub def rest r @ Record[Str, *Int]
   # LL |   r.pop 0
   #    |   ^^^^^^^
   r.push "x"
-# error: expected `std.Int`, found `"x"`
+# error: expected `Int`, found `"x"`
 #   --> m.dol:LL:LL
 #    |
 # LL |   r.push "x"
@@ -34,7 +34,7 @@ pub def optional r @ Record[Str, ...{?Int, *Bool}]
   # LL |   r.pop 1
   #    |   ^^^^^^^
   r.push 1
-# error: expected `std.Bool`, found `1`
+# error: expected `Bool`, found `1`
 #   --> m.dol:LL:LL
 #    |
 # LL |   r.push 1
@@ -75,7 +75,7 @@ pub def items r @ Record[Str, a: Int] -> Int
   r[0] = "x"
   r[:a:] = 1
   r[:a:] = "x"
-  # error: expected `std.Int`, found `"x"`
+  # error: expected `Int`, found `"x"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   r[:a:] = "x"
@@ -88,13 +88,13 @@ pub def constructed()
   let _a @ Int = r[:a:]
   let _s @ Str = r[0]
   let _r @ Record[Str, a: Int] = Record((name: 1))
-# error: expected `(std.Str, a: std.Int)`, found `(name: 1)`
+# error: expected `(Str, a: Int)`, found `(name: 1)`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _r @ Record[Str, a: Int] = Record((name: 1))
 #    |                                         ^^^^^^^^^
 #    |
-#    = note: `{name: 1}` may be missing positional `std.Str`
+#    = note: `{name: 1}` may be missing positional `Str`
 
 # Keys are symbols
 pub def bound _r @ Record[...{*(Str): Int}]
@@ -116,19 +116,19 @@ def writes _r @ Record[Int, a: (Int | Str)]
 pub def widened r @ Record[Int, a: Int]
   reads $r
   writes $r
-# error: expected `std.Record[std.Int, a: std.Int | std.Str]`, found `std.Record[std.Int, a: std.Int]`
+# error: expected `Record[Int, a: Int | Str]`, found `Record[Int, a: Int]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   writes $r
 #    |           ^
 #    |
-#    = note: `std.Int` doesn't accept `std.Str`
-#    = note: in `{std.Int, a: std.Int}`
+#    = note: `Int` doesn't accept `Str`
+#    = note: in `{Int, a: Int}`
 
 # A `BaseRecord` has no mutators
 pub def read_only r @ BaseRecord[Int, *Int]
   r.push 1
-# error: `std.BaseRecord[std.Int, *std.Int]` has no member `push`
+# error: `BaseRecord[Int, *Int]` has no member `push`
 #   --> m.dol:LL:LL
 #    |
 # LL |   r.push 1

@@ -1702,6 +1702,21 @@ impl Unit<'_> {
         std::ptr::eq(first, found).then_some(found.bind.as_str())
     }
 
+    /// Whether the unit's own top level binds `name`, as a variable or a type,
+    /// shadowing any prelude item of that name
+    pub(crate) fn binds(&self, name: &str) -> bool {
+        let body = &self.ast.0.body;
+        let file = &self.file;
+        let var = (body.vars.iter())
+            .filter_map(|var| var.origin.name())
+            .any(|span| file.str(span) == name);
+        let mut ty = false;
+        for stmt in &body.stmts {
+            stmt.type_decls(&mut |decl| ty |= file.str(decl.name()) == name);
+        }
+        var || ty
+    }
+
     /// The text of a span of this unit.
     pub fn text(&self, span: diag::Span) -> &str {
         &self.file.content()[self.file.byte_range(span)]

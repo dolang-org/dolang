@@ -38,7 +38,7 @@ pub def too_many()
 
 pub def wrong_type()
   let _ @ Tuple[Str, Str] = fill 1 2
-  # error: `(1, 1)` does not fit the annotation `(std.Str, std.Str)`
+  # error: `(1, 1)` does not fit the annotation `(Str, Str)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ @ Tuple[Str, Str] = fill 1 2
@@ -59,7 +59,7 @@ pub def dynamic k @ Int
   #        ^: flow 1
   let _ @ Tuple[*Int] = fill 1 $k
   let _ @ Tuple[Int, Int] = fill 1 $k
-  # error: `std.Tuple[...std.Repeat[1, std.Int]]` does not fit the annotation `(std.Int, std.Int)`
+  # error: `Tuple[...std.Repeat[1, Int]]` does not fit the annotation `(Int, Int)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ @ Tuple[Int, Int] = fill 1 $k
@@ -89,13 +89,13 @@ pub def written t @ Tuple[...Repeat[Int, 2]]
 pub def pass()
   written (1, 2)
   written (1,)
-  # error: expected `(std.Int, std.Int)`, found `(1,)`
+  # error: expected `(Int, Int)`, found `(1,)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   written (1,)
   #    |           ^^^^
   #    |
-  #    = note: `{1}` may be missing positional `std.Int`
+  #    = note: `{1}` may be missing positional `Int`
   nil
 
 pub def rigid[N @ Int] n@N t@Tuple[...Repeat[Int, N]] -> Tuple[...Repeat[Int, N]]
@@ -114,7 +114,7 @@ pub def iterated it @ Iter[Int]
     let _ = (k, v)
     #        ^: flow std.Int
   for k v c = tuples $it 2
-    # error: `(std.Int, std.Int)` can never unpack as this pattern
+    # error: `(Int, Int)` can never unpack as this pattern
     #   --> m.dol:LL:LL
     #    |
     # LL |   for k v c = tuples $it 2

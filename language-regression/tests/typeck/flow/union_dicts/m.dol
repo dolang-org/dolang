@@ -20,13 +20,13 @@ pub def nested()
     name: n
     - a: x
   positional {name: "n", {a: 1}}
-# error: expected `{a: std.Str}`, found `{a: 1}`
+# error: expected `{a: Str}`, found `{a: 1}`
 #   --> m.dol:LL:LL
 #    |
 # LL |   positional {name: "n", {a: 1}}
 #    |                          ^^^^^^
 #    |
-#    = note: `1` does not fit `std.Str`
+#    = note: `1` does not fit `Str`
 
 # A union expects several schemas of a dict. It takes the one its keys fit,
 # along with the constants that tell members apart, and is checked against that
@@ -68,13 +68,13 @@ pub def chosen()
 
 pub def by_keys()
   spec {opt: "n", default: "two"}
-# error: expected `{opt: std.Str, ?default: std.Int, ?help: std.Str}`, found `{opt: "n", default: "two"}`
+# error: expected `{opt: Str, ?default: Int, ?help: Str}`, found `{opt: "n", default: "two"}`
 #   --> m.dol:LL:LL
 #    |
 # LL |   spec {opt: "n", default: "two"}
 #    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^
 #    |
-#    = note: `"two"` does not fit `std.Int`
+#    = note: `"two"` does not fit `Int`
 
 # Members with the same keys are told apart by a constant
 pub @let Small = BaseDict[{kind: :SMALL:, size: Int}]
@@ -89,13 +89,13 @@ pub def discriminated()
   let _ = s
   #       ^: flow std.Dict[{kind: :NAMED:, size: std.Str}]
   sized {kind: :SMALL:, size: "big"}
-# error: expected `{kind: :SMALL:, size: std.Int}`, found `{kind: :SMALL:, size: "big"}`
+# error: expected `{kind: :SMALL:, size: Int}`, found `{kind: :SMALL:, size: "big"}`
 #   --> m.dol:LL:LL
 #    |
 # LL |   sized {kind: :SMALL:, size: "big"}
 #    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 #    |
-#    = note: `"big"` does not fit `std.Int`
+#    = note: `"big"` does not fit `Int`
 
 # Members told apart only by what a value's type would be aren't chosen between
 pub @let Count = BaseDict[{x: Int}]

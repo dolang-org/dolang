@@ -51,21 +51,21 @@ pub def exact()
   measure $Box
   walk $Classy
   measure $Owned
-  # error: expected `m.Sized`, found `std.Meta[m.Owned]`
+  # error: expected `Sized`, found `Meta[Owned]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   measure $Owned
   #    |            ^^^^^
   #    |
-  #    = note: `std.Meta[m.Owned]` has no `size`, which `m.Sized` requires
+  #    = note: `Meta[Owned]` has no `size`, which `Sized` requires
   measure $Wordy
-  # error: expected `m.Sized`, found `std.Meta[m.Wordy]`
+  # error: expected `Sized`, found `Meta[Wordy]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   measure $Wordy
   #    |            ^^^^^
   #    |
-  #    = note: `std.Str` does not fit `std.Int`
+  #    = note: `Str` does not fit `Int`
   #    = note: in member `size`
   nil
 
@@ -73,11 +73,11 @@ pub def exact()
 pub def inexact classy@Type[Classy] fixed@Type[Fixed]
   measure $classy
   measure $fixed
-  # error: expected `m.Sized`, found `std.Type[m.Fixed]`
+  # error: expected `Sized`, found `Type[Fixed]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   measure $fixed
   #    |            ^^^^^
   #    |
-  #    = note: `std.Type[m.Fixed]` has no `size`, which `m.Sized` requires
+  #    = note: `Type[Fixed]` has no `size`, which `Sized` requires
   nil

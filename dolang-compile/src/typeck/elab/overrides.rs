@@ -659,7 +659,9 @@ impl Check<'_, '_> {
             return;
         };
         let names = Scoped {
+            db: self.db,
             tables: self.tables,
+            unit: self.unit,
             scope: vec![self.id],
         };
         let render = |ty: TypeId, direct: bool, through: &str| {
@@ -801,7 +803,9 @@ impl Check<'_, '_> {
         reversed: bool,
     ) -> Option<Explained> {
         let names = Scoped {
+            db: self.db,
             tables: self.tables,
+            unit: self.unit,
             scope: vec![self.id],
         };
         let path = &cause.path;
@@ -1026,7 +1030,9 @@ impl Check<'_, '_> {
         flipped: bool,
     ) -> Option<Explained> {
         let names = &Scoped {
+            db: self.db,
             tables: self.tables,
+            unit: self.unit,
             scope: vec![self.id],
         };
         let (actual, expected) = match node.sides? {

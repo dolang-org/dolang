@@ -96,7 +96,7 @@ pub def fields p @ Point
   #       ^: flow std.Int
   p.x = 1
   p.x = "a"
-  # error: expected `std.Int`, found `"a"`
+  # error: expected `Int`, found `"a"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   p.x = "a"
@@ -109,7 +109,7 @@ pub def fields p @ Point
   #       ^: flow std.Int
   p.label = "a"
   let _ = p.missing
-  # error: `m.Point` has no member `missing`
+  # error: `Point` has no member `missing`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = p.missing
@@ -132,7 +132,7 @@ pub def methods p @ Point
   let _ = q
   #       ^: flow m.Point
   p.moved "a"
-  # error: expected `std.Int`, found `"a"`
+  # error: expected `Int`, found `"a"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   p.moved "a"
@@ -162,7 +162,7 @@ pub def generic b @ Box[Int]
   #       ^: flow std.Int
   b[0] = 1
   b[0] = "a"
-  # error: expected `std.Int`, found `"a"`
+  # error: expected `Int`, found `"a"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   b[0] = "a"
@@ -211,7 +211,7 @@ pub def generic_objects b @ Box[Int] items @ Array[Str] cls @ Type[Box[Int]]
   let _ = d
   #       ^: flow m.Box[std.Int]
   impl(Box).map 1 do |y| y
-# error: expected `m.Box[Unknown]`, found `1`
+# error: expected `Box[Unknown]`, found `1`
 #   --> m.dol:LL:LL
 #    |
 # LL |   impl(Box).map 1 do |y| y
@@ -232,7 +232,7 @@ pub def fallback g @ Bag
   #       ^: flow std.Int
   g.anything = 1
   g.anything = "a"
-# error: expected `std.Int`, found `"a"`
+# error: expected `Int`, found `"a"`
 #   --> m.dol:LL:LL
 #    |
 # LL |   g.anything = "a"
@@ -243,7 +243,7 @@ pub def constructed()
   let _ = p
   #       ^: flow m.Point
   Point "a"
-  # error: expected `std.Int`, found `"a"`
+  # error: expected `Int`, found `"a"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   Point "a"
@@ -282,7 +282,7 @@ pub def looked d @ Dict[{a: Int, b: Str}] k @ Sym i @ Index[{a: Int}] o @ Dict[V
   # LL |   let _ = d[:c:]
   #    |             ^^^
   let _ = d[k]
-  # error: expected `:a: | :b:`, found `std.Sym`
+  # error: expected `:a: | :b:`, found `Sym`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = d[k]
@@ -316,13 +316,13 @@ pub def iterated d @ Dict[{a: Int, b: Str}] s @ Dict[{*(Str): Int}]
   # The keys are the schema's
   keyed $d.keys()
   keyed $s.keys()
-# error: expected `std.Iter[:a: | :b:]`, found `std.UnpackIter[std.Str]`
+# error: expected `Iter[:a: | :b:]`, found `UnpackIter[Str]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   keyed $s.keys()
 #    |          ^^^^^^^^
 #    |
-#    = note: `std.Str` does not fit `:a: | :b:`
+#    = note: `Str` does not fit `:a: | :b:`
 
 pub def keyed ks @ Iter[(:a: | :b:)]
   ...
@@ -381,7 +381,7 @@ do
   # LL |   let _ = r[5]
   #    |           ^^^^
   let _ = r[y]
-  # error: expected `:a: | std.Int`, found `std.Sym`
+  # error: expected `:a: | Int`, found `Sym`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = r[y]
@@ -391,7 +391,7 @@ do
   let _ = d[k]
   #   ^: flow std.Int | std.Str
   d[:a:] = "x"
-  # error: expected `std.Int`, found `"x"`
+  # error: expected `Int`, found `"x"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   d[:a:] = "x"
@@ -404,14 +404,14 @@ do
   #    |     ^^^
   s[:c:] = 1
   p[0] = "x"
-  # error: expected `std.Int`, found `"x"`
+  # error: expected `Int`, found `"x"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   p[0] = "x"
   #    |          ^^^
   p[1] = "x"
   d[k] = "x"
-  # error: expected `std.Int`, found `"x"`
+  # error: expected `Int`, found `"x"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   d[k] = "x"
@@ -446,7 +446,7 @@ pub def dict_methods d @ Dict[{*a: Int, ?b: Str}] k @ (:a: | :b:)
   #   ^: flow std.UnpackIter[std.Int | std.Str]
   d.insert :a: 1
   d.insert :a: "x"
-# error: expected `std.Int`, found `"x"`
+# error: expected `Int`, found `"x"`
 #   --> m.dol:LL:LL
 #    |
 # LL |   d.insert :a: "x"
@@ -517,70 +517,70 @@ pub def assigned
 do
   h.cb = do |z| "$z"
   h.cb = do |z| z
-  # error: expected `std.Int -> std.Str`, found `std.Int -> std.Int`
+  # error: expected `Int -> Str`, found `Int -> Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   h.cb = do |z| z
   #    |          ^^^^^^^^
   #    |
-  #    = note: `std.Int` does not fit `std.Str`
+  #    = note: `Int` does not fit `Str`
   h.cb2 = do |z| "$z"
   h.cb2 = do |z| z
-  # error: expected `std.Int -> std.Str`, found `std.Int -> std.Int`
+  # error: expected `Int -> Str`, found `Int -> Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   h.cb2 = do |z| z
   #    |           ^^^^^^^^
   #    |
-  #    = note: `std.Int` does not fit `std.Str`
+  #    = note: `Int` does not fit `Str`
   u.cb2 = do |z| "$z"
   u.cb2 = do |z| z
-  # error: expected `std.Int -> std.Str`, found `std.Int -> std.Int`
+  # error: expected `Int -> Str`, found `Int -> Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   u.cb2 = do |z| z
   #    |           ^^^^^^^^
   #    |
-  #    = note: `std.Int` does not fit `std.Str`
+  #    = note: `Int` does not fit `Str`
   k.anything = do |z| "$z"
   k.anything = do |z| z
-  # error: expected `std.Int -> std.Str`, found `std.Int -> std.Int`
+  # error: expected `Int -> Str`, found `Int -> Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   k.anything = do |z| z
   #    |                ^^^^^^^^
   #    |
-  #    = note: `std.Int` does not fit `std.Str`
+  #    = note: `Int` does not fit `Str`
   d["k"] = do |z| "$z"
   d["k"] = do |z| z
-  # error: expected `std.Int -> std.Str`, found `std.Int -> std.Int`
+  # error: expected `Int -> Str`, found `Int -> Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   d["k"] = do |z| z
   #    |            ^^^^^^^^
   #    |
-  #    = note: `std.Int` does not fit `std.Str`
+  #    = note: `Int` does not fit `Str`
   a[0] = do |z| "$z"
   a[0] = do |z| z
-  # error: expected `std.Int -> std.Str`, found `std.Int -> std.Int`
+  # error: expected `Int -> Str`, found `Int -> Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   a[0] = do |z| z
   #    |          ^^^^^^^^
   #    |
-  #    = note: `std.Int` does not fit `std.Str`
+  #    = note: `Int` does not fit `Str`
 
   # A fresh array takes the element type it's expected to have
   h.items = [1]
   let items = [1]
   h.items = items
-# error: expected `std.Array[std.Int | std.Str]`, found `std.Array[std.Int]`
+# error: expected `Array[Int | Str]`, found `Array[Int]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   h.items = items
 #    |             ^^^^^
 #    |
-#    = note: `std.Int` doesn't accept `std.Str`
+#    = note: `Int` doesn't accept `Str`
 
 pub class Slots[S @ {...}]
   pub def put[K] self key@K value@AssignItem[S, K]
@@ -599,7 +599,7 @@ do
   r[:a:] = [1]
   r.insert :a: [1]
   d["k"] = [nil]
-# error: expected `std.Int | std.Str`, found `nil`
+# error: expected `Int | Str`, found `nil`
 #   --> m.dol:LL:LL
 #    |
 # LL |   d["k"] = [nil]
@@ -670,7 +670,7 @@ pub def shadowed()
   Shadow.level = "b"
   Shadow.mode = "b"
   Shadow.mode = 1
-  # error: expected `std.Str`, found `1`
+  # error: expected `Str`, found `1`
   #   --> m.dol:LL:LL
   #    |
   # LL |   Shadow.mode = 1
@@ -714,7 +714,7 @@ pub def tallied()
   #       ^: flow std.Int
   Tally.current = 2
   Tally.current = "a"
-# error: expected `std.Int`, found `"a"`
+# error: expected `Int`, found `"a"`
 #   --> m.dol:LL:LL
 #    |
 # LL |   Tally.current = "a"

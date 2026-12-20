@@ -27,7 +27,7 @@ pub class Complete: Base
     let _ = self.#a
     self.#b = "b"
     use $self
-    # error: `self` escapes before superclass `m.Base` is initialized
+    # error: `self` escapes before superclass `Base` is initialized
     #   --> m.dol:LL:LL
     #    |
     # LL |     use $self
@@ -40,7 +40,7 @@ pub class Partial
   field a @ Int = nil
 
   def (init) self flag @ Bool
-    # error: `(init)` returns while field `#a` is `nil | std.Int`, which doesn't fit `std.Int`
+    # error: `(init)` returns while field `#a` is `Int | nil`, which doesn't fit `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |   def (init) self flag @ Bool
@@ -53,7 +53,7 @@ pub class Method
 
   def (init) self
     self.go()
-    # error: `self` escapes while field `#a` is `nil | std.Int`, which doesn't fit `std.Int`
+    # error: `self` escapes while field `#a` is `Int | nil`, which doesn't fit `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |     self.go()
@@ -68,7 +68,7 @@ pub class Operator
 
   def (init) self
     let _ = (self == nil)
-    # error: `self` escapes while field `#a` is `nil | std.Int`, which doesn't fit `std.Int`
+    # error: `self` escapes while field `#a` is `Int | nil`, which doesn't fit `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |     let _ = (self == nil)
@@ -81,7 +81,7 @@ pub class Passed
   def (init) self
     # Reported once: after an escape, the field has its annotation
     use $self
-    # error: `self` escapes while field `#a` is `nil | std.Int`, which doesn't fit `std.Int`
+    # error: `self` escapes while field `#a` is `Int | nil`, which doesn't fit `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |     use $self
@@ -95,7 +95,7 @@ pub class Super: Base
 
   def (init) self
     impl(Base).(init) $self
-    # error: `self` escapes while field `#a` is `nil | std.Int`, which doesn't fit `std.Int`
+    # error: `self` escapes while field `#a` is `Int | nil`, which doesn't fit `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |     impl(Base).(init) $self
@@ -110,12 +110,12 @@ pub class Captured
     # `f` doesn't capture `self`
     let f = do 1
     let g = do self.#a
-    # error: a function capturing `self` is created while field `#a` is `nil | std.Int`, which doesn't fit `std.Int`
+    # error: a function capturing `self` is created while field `#a` is `Int | nil`, which doesn't fit `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |     let g = do self.#a
     #    |             ^^^^^^^^^^
-    # error: a function capturing `self` is created while field `#b` is `nil | std.Int`, which doesn't fit `std.Int`
+    # error: a function capturing `self` is created while field `#b` is `Int | nil`, which doesn't fit `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |     let g = do self.#a
@@ -129,7 +129,7 @@ pub class Public
 
   def (init) self
     let _ = self.b
-    # error: `self` escapes while field `#a` is `nil | std.Int`, which doesn't fit `std.Int`
+    # error: `self` escapes while field `#a` is `Int | nil`, which doesn't fit `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |     let _ = self.b
@@ -141,7 +141,7 @@ pub class NonLocal
   field a @ Int = nil
 
   def (init) self items @ Array[Int]
-    # error: `(init)` returns while field `#a` is `nil | std.Int`, which doesn't fit `std.Int`
+    # error: `(init)` returns while field `#a` is `Int | nil`, which doesn't fit `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |   def (init) self items @ Array[Int]
@@ -155,7 +155,7 @@ pub class Caught
   field a @ Int = nil
 
   def (init) self
-    # error: `(init)` returns while field `#a` is `nil | std.Int`, which doesn't fit `std.Int`
+    # error: `(init)` returns while field `#a` is `Int | nil`, which doesn't fit `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |   def (init) self

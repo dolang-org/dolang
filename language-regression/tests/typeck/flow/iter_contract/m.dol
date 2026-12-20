@@ -3,7 +3,7 @@ import std: {@Unpack, @UnpackIter, @Spread}
 # Iterable promises iteration, but does not promise spreading.
 pub def iterable_source source @ Iterable[Int]
   let _x = [...source]
-# error: `std.Iterable[std.Int]` is not spreadable
+# error: `Iterable[Int]` is not spreadable
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _x = [...source]
@@ -15,7 +15,7 @@ pub def general it @ Iter[Int]
   let _ = xs
   #       ^~: flow std.Array[std.Int]
   let _ _ = it
-# error: `std.Iter[std.Int]` is not unpackable
+# error: `Iter[Int]` is not unpackable
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ _ = it
@@ -31,7 +31,7 @@ pub def unpackable it @ UnpackIter[Int]
   let _ = mapped
   #       ^~~~~~: flow std.Iter[std.Int]
   let _ _ = mapped
-# error: `std.Iter[std.Int]` is not unpackable
+# error: `Iter[Int]` is not unpackable
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ _ = mapped
@@ -49,7 +49,7 @@ pub def buffered it @ Iter[Int]
 # Unpacking doesn't promise spreading
 pub def unpack_only source @ Unpack[Int]
   let _xs = [...source]
-  # error: `std.Unpack[std.Int]` is not spreadable
+  # error: `std.Unpack[Int]` is not spreadable
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _xs = [...source]
@@ -97,13 +97,13 @@ pub def spread_surface entries @ Spread[Str, Int]
   let _ = d
   #       ^: flow std.Dict[std.Str, std.Int]
   let _ = entries.next
-  # error: `std.Spread[std.Str, std.Int]` has no member `next`
+  # error: `std.Spread[Str, Int]` has no member `next`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = entries.next
   #    |           ^^^^^^^^^^^^
   let _ _ = entries
-# error: `std.Spread[std.Str, std.Int]` is not unpackable
+# error: `std.Spread[Str, Int]` is not unpackable
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ _ = entries

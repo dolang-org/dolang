@@ -63,7 +63,7 @@ pub def instance foo @ Foo[Int]
 
 pub def receiver()
   Bar.make 1
-  # error: expected `std.Str`, found `1`
+  # error: expected `Str`, found `1`
   #   --> m.dol:LL:LL
   #    |
   # LL |   Bar.make 1

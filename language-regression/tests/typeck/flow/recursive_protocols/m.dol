@@ -27,13 +27,13 @@ pub class Node
 
 pub def node n @ Node
   linked $n
-# error: expected `m.Linked`, found `m.Node`
+# error: expected `Linked`, found `Node`
 #   --> m.dol:LL:LL
 #    |
 # LL |   linked $n
 #    |           ^
 #    |
-#    = note: `m.Node` doesn't accept `m.Linked`
+#    = note: `Node` doesn't accept `Linked`
 #    = note: in member `next`
 
 # Through fields of two protocols that refer to each other
@@ -75,7 +75,7 @@ pub def ints i @ Ints -> Int
 
 pub def misread i @ Ints -> Str
   take $i
-# error: `std.Int` does not fit the declared result `std.Str`
+# error: `Int` does not fit the declared result `Str`
 #   --> m.dol:LL:LL
 #    |
 # LL |   take $i

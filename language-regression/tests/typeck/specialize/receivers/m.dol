@@ -102,7 +102,7 @@ pub class Square: @Shape
 
   pub def side_of self @ Shape -> Int
     self.side
-# error: `m.Shape` has no member `side`
+# error: `Shape` has no member `side`
 #   --> m.dol:LL:LL
 #    |
 # LL |     self.side

@@ -27,7 +27,7 @@ pub def show[T] s@BaseDict[Setting[T]] -> (Never -> Str)
 # What the family is applied to doesn't choose a case
 pub def applied s@BaseDict[Setting[Bool]] -> Int
   s[:kind:]
-# error: `:FLAG: | :VAR:` does not fit the declared result `std.Int`
+# error: `:FLAG: | :VAR:` does not fit the declared result `Int`
 #   --> m.dol:LL:LL
 #    |
 # LL |   s[:kind:]
@@ -36,7 +36,7 @@ pub def applied s@BaseDict[Setting[Bool]] -> Int
 # A key no case has
 pub def absent[T] s@BaseDict[Setting[T]] -> Value
   s[:nope:]
-# error: expected `std.IndexKeys[...m.Setting[T]]`, found `:nope:`
+# error: expected `std.IndexKeys[...Setting[T]]`, found `:nope:`
 #   --> m.dol:LL:LL
 #    |
 # LL |   s[:nope:]
@@ -45,13 +45,13 @@ pub def absent[T] s@BaseDict[Setting[T]] -> Value
 pub def entries[T] s@BaseDict[Setting[T]] -> Int
   for k v = s
     let _ @ Int = k
-    # error: `:kind: | :parse: | :show:` does not fit the annotation `std.Int`
+    # error: `:kind: | :parse: | :show:` does not fit the annotation `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |     let _ @ Int = k
     #    |                   ^
     let _ @ Int = v
-    # error: `(Never -> std.Str) | (std.Str -> Value) | :FLAG: | :VAR:` does not fit the annotation `std.Int`
+    # error: `(Never -> Str) | (Str -> Value) | :FLAG: | :VAR:` does not fit the annotation `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |     let _ @ Int = v
@@ -64,13 +64,13 @@ pub @match Pair[T]
 
 pub def position[T] p@Tuple[...Pair[T]] -> Int
   let _ @ Int = p[0]
-  # error: `Value` does not fit the annotation `std.Int`
+  # error: `Value` does not fit the annotation `Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ @ Int = p[0]
   #    |                 ^^^^
   p[1]
-# error: `std.Bool | std.Str` does not fit the declared result `std.Int`
+# error: `Bool | Str` does not fit the declared result `Int`
 #   --> m.dol:LL:LL
 #    |
 # LL |   p[1]
@@ -81,7 +81,7 @@ pub def iterated[T] p@Tuple[...Pair[T]]
   for x = p
     let _ @ (Int | Str | Value) = x
     let _ @ (Int | Str) = x
-    # error: `...m.Pair[T]` does not fit the annotation `std.Int | std.Str`
+    # error: `...Pair[T]` does not fit the annotation `Int | Str`
     #   --> m.dol:LL:LL
     #    |
     # LL |     let _ @ (Int | Str) = x
@@ -93,7 +93,7 @@ pub @match Tag[T]
 pub def tag[T] t@Tuple[...Tag[T]]
   for x = t
     let _ @ (:B: | :C:) = x
-    # error: `...m.Tag[T]` does not fit the annotation `:B: | :C:`
+    # error: `...Tag[T]` does not fit the annotation `:B: | :C:`
     #   --> m.dol:LL:LL
     #    |
     # LL |     let _ @ (:B: | :C:) = x
@@ -111,7 +111,7 @@ pub def invariant[T] c@BaseDict[Cell[T]] -> Value
 # LL |   c[:held:]
 #    |   -^^^^^^^^
 #    |   |
-#    |   typed by the schema family `m.Cell`
+#    |   typed by the schema family `Cell`
 #    |
 #    = note: nothing determines a type here
-#    = help: the checker can't follow a value typed by the schema family `m.Cell` here; cast the value with `!@`
+#    = help: the checker can't follow a value typed by the schema family `Cell` here; cast the value with `!@`

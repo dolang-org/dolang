@@ -12,14 +12,14 @@ pub def writes _d @ Dict[{a: (Int | Str)}]
 pub def passed d @ Dict[{a: Int}]
   reads $d
   writes $d
-# error: expected `std.Dict[{a: std.Int | std.Str}]`, found `std.Dict[{a: std.Int}]`
+# error: expected `Dict[{a: Int | Str}]`, found `Dict[{a: Int}]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   writes $d
 #    |           ^
 #    |
-#    = note: `std.Int` doesn't accept `std.Str`
-#    = note: in `{a: std.Int}`
+#    = note: `Int` doesn't accept `Str`
+#    = note: in `{a: Int}`
 
 # It reads as a dict does, but a copy is only as writable as the original
 pub def read b @ BaseDict[{a: Int}]
@@ -30,7 +30,7 @@ pub def read b @ BaseDict[{a: Int}]
   let _ = b.copy()
   #   ^: flow std.BaseDict[{a: std.Int}]
   b[:a:] = 1
-# error: `std.BaseDict[{a: std.Int}]` has no member `(assign)`
+# error: `std.BaseDict[{a: Int}]` has no member `(assign)`
 #   --> m.dol:LL:LL
 #    |
 # LL |   b[:a:] = 1
@@ -43,13 +43,13 @@ pub def options _o @ BaseDict[{?port: Int, ?host: Str}]
 pub def literal()
   options {port: 1}
   options {port: "x"}
-  # error: expected `{?port: std.Int, ?host: std.Str}`, found `{port: "x"}`
+  # error: expected `{?port: Int, ?host: Str}`, found `{port: "x"}`
   #   --> m.dol:LL:LL
   #    |
   # LL |   options {port: "x"}
   #    |           ^^^^^^^^^^^
   #    |
-  #    = note: `"x"` does not fit `std.Int`
+  #    = note: `"x"` does not fit `Int`
   let d @ BaseDict[{?port: Int}] = {port: 1}
   let _ = d
   #       ^: flow std.Dict[{?port: std.Int}]

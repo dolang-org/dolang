@@ -82,7 +82,7 @@ pub def shared()
 pub def apart_meet()
   let run = (both takes_square takes_grid)
   run $Square()
-# error: expected `Never`, found `m.Square`
+# error: expected `Never`, found `Square`
 #   --> m.dol:LL:LL
 #    |
 # LL |   run $Square()

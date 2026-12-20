@@ -17,33 +17,33 @@ def h xs @ Array[Str]
 
 pub def keys()
   f a: nil b: nil c: nil d: nil
-  # error: expected `std.Str`, found `nil`
+  # error: expected `Str`, found `nil`
   #   --> m.dol:LL:LL
   #    |
   # LL |   f a: nil b: nil c: nil d: nil
   #    |        ^^^
-  # error: expected `std.Str`, found `nil`
+  # error: expected `Str`, found `nil`
   #   --> m.dol:LL:LL
   #    |
   # LL |   f a: nil b: nil c: nil d: nil
   #    |               ^^^
-  # error: expected `std.Int`, found `nil`
+  # error: expected `Int`, found `nil`
   #   --> m.dol:LL:LL
   #    |
   # LL |   f a: nil b: nil c: nil d: nil
   #    |                      ^^^
-  # error: expected `std.Int`, found `nil`
+  # error: expected `Int`, found `nil`
   #   --> m.dol:LL:LL
   #    |
   # LL |   f a: nil b: nil c: nil d: nil
   #    |                             ^^^
   f a: 1 b: 2
-  # error: expected `std.Str`, found `1`
+  # error: expected `Str`, found `1`
   #   --> m.dol:LL:LL
   #    |
   # LL |   f a: 1 b: 2
   #    |        ^
-  # error: expected `std.Str`, found `2`
+  # error: expected `Str`, found `2`
   #   --> m.dol:LL:LL
   #    |
   # LL |   f a: 1 b: 2
@@ -51,12 +51,12 @@ pub def keys()
 
 pub def positions()
   g nil nil
-  # error: expected `std.Str`, found `nil`
+  # error: expected `Str`, found `nil`
   #   --> m.dol:LL:LL
   #    |
   # LL |   g nil nil
   #    |     ^^^
-  # error: expected `std.Str`, found `nil`
+  # error: expected `Str`, found `nil`
   #   --> m.dol:LL:LL
   #    |
   # LL |   g nil nil
@@ -64,12 +64,12 @@ pub def positions()
 
 pub def items()
   h [nil, nil]
-  # error: expected `std.Str`, found `nil`
+  # error: expected `Str`, found `nil`
   #   --> m.dol:LL:LL
   #    |
   # LL |   h [nil, nil]
   #    |      ^^^
-  # error: expected `std.Str`, found `nil`
+  # error: expected `Str`, found `nil`
   #   --> m.dol:LL:LL
   #    |
   # LL |   h [nil, nil]

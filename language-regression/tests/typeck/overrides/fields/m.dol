@@ -58,7 +58,7 @@ pub class PickySetter: Base
     #    |           ^^^^
     # ...
     # LL |   pub def name _self value @ Int
-    #    |                              --- setter's parameter `value`: `m.Int` here, but `m.Num` in `Base.name`
+    #    |                              --- setter's parameter `value`: `Int` here, but `Num` in `Base.name`
     ...
 
   #[setter]
@@ -83,7 +83,7 @@ pub class NarrowHeld: Sized
 #   --> m.dol:LL:LL
 #    |
 # LL |   pub def size _self value @ Num
-#    |                              --- setter's parameter `value`: `m.Int` here, but `m.Num` in `Sized.size`
+#    |                              --- setter's parameter `value`: `Int` here, but `Num` in `Sized.size`
 # ...
 # LL |   pub field size @ Int = ...
 #    |             ^^^^
@@ -94,7 +94,7 @@ pub class WideHeld: Sized
 #   --> m.dol:LL:LL
 #    |
 # LL |   pub def size _self -> Num
-#    |                         --- getter's return type: `Value` here, but `m.Num` in `Sized.size`
+#    |                         --- getter's return type: `Value` here, but `Num` in `Sized.size`
 # ...
 # LL |   pub field size @ Value = ...
 #    |             ^^^^

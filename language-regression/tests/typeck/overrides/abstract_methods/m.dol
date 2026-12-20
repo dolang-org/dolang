@@ -93,7 +93,7 @@ pub class Wrong: Shape
     #    |                        --- as `Shape.area` declares it
     # ...
     # LL |   pub def area _self -> Str
-    #    |           ^^^^          --- return type: `std.Str` here, but `std.Int` in `Shape.area`
+    #    |           ^^^^          --- return type: `Str` here, but `Int` in `Shape.area`
     "four"
 
 pub def uses shape @ Shape -> (Int, Str)

@@ -36,7 +36,7 @@ pub def tuple t @ Tuple[Int, Str] -> (Int | Str)
 
 pub def narrowed t @ Tuple[Int, Str] -> Int
   at $t
-# error: `std.Int | std.Str` does not fit the declared result `std.Int`
+# error: `Int | Str` does not fit the declared result `Int`
 #   --> m.dol:LL:LL
 #    |
 # LL |   at $t
@@ -55,7 +55,7 @@ pub def inferred_tuple t @ Tuple[Int, Str] -> (Int | Str)
 pub def inferred_narrowed t @ Tuple[Int, Str] -> Int
   let item = at $t
   item
-# error: `std.Int | std.Str` does not fit the declared result `std.Int`
+# error: `Int | Str` does not fit the declared result `Int`
 #   --> m.dol:LL:LL
 #    |
 # LL |   item

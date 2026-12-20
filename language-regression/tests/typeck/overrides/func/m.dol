@@ -18,5 +18,5 @@ pub class Narrower: Base
     #    |                            --- as `Base.(call)` declares it
     # ...
     # LL |   pub def (call) _self n @ Str -> Str
-    #    |            ^^^^            --- parameter `n`: `std.Str` here, but `std.Int` in `Base.(call)`
+    #    |            ^^^^            --- parameter `n`: `Str` here, but `Int` in `Base.(call)`
     ...

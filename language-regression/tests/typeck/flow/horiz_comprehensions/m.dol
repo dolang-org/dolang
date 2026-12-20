@@ -16,7 +16,7 @@ pub def collected xs @ Array[Int] vs @ Array[Int | Str]
 
 pub def wrong xs @ Array[Int]
   ints(for _x = xs => "a")
-# error: expected `std.Int`, found `"a"`
+# error: expected `Int`, found `"a"`
 #   --> m.dol:LL:LL
 #    |
 # LL |   ints(for _x = xs => "a")

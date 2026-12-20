@@ -32,7 +32,7 @@ pub class Wrong: @Shape
     #    |                        --- as `Shape.area` declares it
     # ...
     # LL |   pub def area _self -> Other
-    #    |           ^^^^          ----- return type: `m.Other` here, but `m.Num` in `Shape.area`
+    #    |           ^^^^          ----- return type: `Other` here, but `Num` in `Shape.area`
     ...
 
 # A protocol's field is upheld by a property that reads and writes it
@@ -58,7 +58,7 @@ pub class Strict: @Shape
     #    |           ^^^^
     # ...
     # LL |   pub def name _self value @ Int
-    #    |                              --- setter's parameter `value`: `m.Int` here, but `m.Num` in `Shape.name`
+    #    |                              --- setter's parameter `value`: `Int` here, but `Num` in `Shape.name`
     ...
 
   #[setter]
@@ -85,7 +85,7 @@ pub class NarrowLabel: @Labeled
 #   --> m.dol:LL:LL
 #    |
 # LL |   pub def label self value @ Num
-#    |                              --- setter's parameter `value`: `m.Int` here, but `m.Num` in `Labeled.label`
+#    |                              --- setter's parameter `value`: `Int` here, but `Num` in `Labeled.label`
 # ...
 # LL |   pub field label @ Int = ...
 #    |             ^^^^^

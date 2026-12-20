@@ -6,7 +6,7 @@
 @def double x@Str -> Str
 pub def double x
   let _ @ Bool = x
-  # error: `std.Int` does not fit the annotation `std.Bool`
+  # error: `Int` does not fit the annotation `Bool`
   #   --> m.dol:LL:LL
   #    |
   # LL | @def double x@Int -> Int
@@ -14,7 +14,7 @@ pub def double x
   # ...
   # LL |   let _ @ Bool = x
   #    |                  ^
-  # error: `std.Str` does not fit the annotation `std.Bool`
+  # error: `Str` does not fit the annotation `Bool`
   #   --> m.dol:LL:LL
   #    |
   # LL | @def double x@Str -> Str
@@ -49,7 +49,7 @@ pub def narrow x @ Int -> (Int | Str)
 @def once x@Str -> Str
 pub def once x
   let _ @ Int = "s"
-  # error: `"s"` does not fit the annotation `std.Int`
+  # error: `"s"` does not fit the annotation `Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ @ Int = "s"
@@ -85,7 +85,7 @@ pub class Picker
 # An overloaded value is a `Func` where no function type is expected
 let _ @ Func = double
 let _ @ Int = double
-# error: `m.double` does not fit the annotation `std.Int`
+# error: `double` does not fit the annotation `Int`
 #   --> m.dol:LL:LL
 #    |
 # LL | let _ @ Int = double

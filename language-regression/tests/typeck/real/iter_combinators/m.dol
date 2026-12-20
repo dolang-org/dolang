@@ -8,7 +8,7 @@ pub def counted xs @ Array[Int]
   for a b = xs.tuples 2
     let _sum @ Int = (a + b)
   for a b c = xs.tuples 2
-    # error: `(std.Int, std.Int)` can never unpack as this pattern
+    # error: `(Int, Int)` can never unpack as this pattern
     #   --> m.dol:LL:LL
     #    |
     # LL |   for a b c = xs.tuples 2
@@ -20,7 +20,7 @@ pub def counted xs @ Array[Int]
 pub def dynamic xs @ Array[Int] n @ Int
   let _any @ Tuple[*Int] = xs.tuples(n).next()
   let _exact @ Tuple[Int, Int] = xs.windows(n).next()
-  # error: `(std.Int, std.Int) | std.Tuple[...std.Repeat[std.Int, std.Int]]` does not fit the annotation `(std.Int, std.Int)`
+  # error: `(Int, Int) | Tuple[...std.Repeat[Int, Int]]` does not fit the annotation `(Int, Int)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _exact @ Tuple[Int, Int] = xs.windows(n).next()

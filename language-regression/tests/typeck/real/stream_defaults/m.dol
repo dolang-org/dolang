@@ -36,7 +36,7 @@ pub def consumes()
 pub def consumes_unannotated -> Iterable[Int]
   stream do
     each do |s @ Str| s.len
-    # error: expected `std.Str`, found `Value`
+    # error: expected `Str`, found `Value`
     #   --> m.dol:LL:LL
     #    |
     # LL |     each do |s @ Str| s.len
@@ -45,7 +45,7 @@ pub def consumes_unannotated -> Iterable[Int]
 pub def produces_wrong -> Iterable[Int]
   stream do
     put foo
-    # error: expected `std.Int`, found `"foo"`
+    # error: expected `Int`, found `"foo"`
     #   --> m.dol:LL:LL
     #    |
     # LL |     put foo

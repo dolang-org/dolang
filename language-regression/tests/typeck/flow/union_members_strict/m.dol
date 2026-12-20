@@ -49,7 +49,7 @@ pub class Dir
 # Without narrowing, `nil` has none of `Int`'s members
 pub def optional v @ (Int | nil)
   let _ = v.abs()
-  # error: `nil` in `nil | std.Int` has no member `abs`
+  # error: `nil` in `Int | nil` has no member `abs`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = v.abs()
@@ -87,7 +87,7 @@ pub def reads p @ (Cat | Dog)
 pub def writes p @ (Cat | Dog)
   p.name = "Tom"
   p.lives = 3
-# error: expected `std.Str`, found `3`
+# error: expected `Str`, found `3`
 #   --> m.dol:LL:LL
 #    |
 # LL |   p.lives = 3
@@ -96,13 +96,13 @@ pub def writes p @ (Cat | Dog)
 # A missing member is reported for the alternative without it
 pub def missing p @ (Cat | Rock)
   let _ = p.speak()
-  # error: `m.Rock` in `m.Cat | m.Rock` has no member `speak`
+  # error: `Rock` in `Cat | Rock` has no member `speak`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = p.speak()
   #    |           ^^^^^^^^^
   let _ = p.name
-# error: `m.Rock` in `m.Cat | m.Rock` has no member `name`
+# error: `Rock` in `Cat | Rock` has no member `name`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = p.name
@@ -114,7 +114,7 @@ pub def operators p @ (Cat | Dog) n @ (Int | Float)
   let _ = q
   #       ^: flow m.Cat | m.Dog
   let _ = (p + "a")
-  # error: expected `std.Int`, found `"a"`
+  # error: expected `Int`, found `"a"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = (p + "a")
@@ -132,7 +132,7 @@ pub def reflected x @ (Dir | Str) d @ Dir
 # Indexing calls each alternative's `(index)`
 pub def indexed p @ (Cat | Dog) a @ (Array[Int] | Array[Str])
   let _ = p[0]
-  # error: `m.Cat` in `m.Cat | m.Dog` has no member `(index)`
+  # error: `Cat` in `Cat | Dog` has no member `(index)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = p[0]
@@ -144,7 +144,7 @@ pub def indexed p @ (Cat | Dog) a @ (Array[Int] | Array[Str])
 # A union alias's alternatives are its union's
 pub def decoded d @ DecodeValue
   let _ = d["key"]
-  # error: `nil`, `std.Bool`, `std.Float` and `std.Int` in `json.DecodeValue` have no member `(index)`
+  # error: `Bool`, `Float`, `Int` and `nil` in `json.DecodeValue` have no member `(index)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = d["key"]
@@ -155,9 +155,9 @@ pub def decoded d @ DecodeValue
   # LL |   let _ = d["key"]
   #    |           ^^^^^^^^
   #    |
-  #    = note: `@[K] (std.Array[json.DecodeValue], K) -> std.IndexItem[{*json.DecodeValue}, K]`: expected `std.Int`, found `"key"`
-  #    = note: `(std.Array[json.DecodeValue], std.Range[std.Int]) -> std.Array[json.DecodeValue]`: expected `std.Range[std.Int]`, found `"key"`
-  # error: expected `std.Range[std.Int]`, found `"key"`
+  #    = note: `@[K] (Array[json.DecodeValue], K) -> std.IndexItem[{*json.DecodeValue}, K]`: expected `Int`, found `"key"`
+  #    = note: `(Array[json.DecodeValue], Range[Int]) -> Array[json.DecodeValue]`: expected `Range[Int]`, found `"key"`
+  # error: expected `Range[Int]`, found `"key"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = d["key"]
@@ -185,15 +185,15 @@ def bounded[T @ Str] x@T -> T
 # argument, an annotation, a declared result or a field
 pub def passed d @ DecodeValue h @ Holder -> Str
   takes_str $d
-  # error: expected `std.Str`, found `json.DecodeValue`
+  # error: expected `Str`, found `json.DecodeValue`
   #   --> m.dol:LL:LL
   #    |
   # LL |   takes_str $d
   #    |              ^
   #    |
-  #    = note: `nil` does not fit `std.Str`
+  #    = note: `nil` does not fit `Str`
   let s @ Str = d
-  # error: `json.DecodeValue` does not fit the annotation `std.Str`
+  # error: `json.DecodeValue` does not fit the annotation `Str`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let s @ Str = d
@@ -201,15 +201,15 @@ pub def passed d @ DecodeValue h @ Holder -> Str
   let _ = s
   #       ^: flow json.DecodeValue
   h.name = d
-  # error: expected `std.Str`, found `json.DecodeValue`
+  # error: expected `Str`, found `json.DecodeValue`
   #   --> m.dol:LL:LL
   #    |
   # LL |   h.name = d
   #    |            ^
   #    |
-  #    = note: `nil` does not fit `std.Str`
+  #    = note: `nil` does not fit `Str`
   d
-# error: `json.DecodeValue` does not fit the declared result `std.Str`
+# error: `json.DecodeValue` does not fit the declared result `Str`
 #   --> m.dol:LL:LL
 #    |
 # LL |   d
@@ -218,7 +218,7 @@ pub def passed d @ DecodeValue h @ Holder -> Str
 # A union none of whose members fits is reported
 pub def unfit u @ (Bool | Float)
   takes_str $u
-# error: expected `std.Str`, found `std.Bool | std.Float`
+# error: expected `Str`, found `Bool | Float`
 #   --> m.dol:LL:LL
 #    |
 # LL |   takes_str $u
@@ -227,22 +227,22 @@ pub def unfit u @ (Bool | Float)
 # No overload takes a union only one member of which fits it
 pub def overloaded u @ (Int | Bool)
   let _ = pick $u
-# error: no overload of `m.pick` accepts these arguments
+# error: no overload of `pick` accepts these arguments
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = pick $u
 #    |           ^^^^^^^
 #    |
-#    = note: `std.Int -> std.Int`: expected `std.Int`, found `std.Bool | std.Int`
-#    = note: `std.Str -> std.Str`: expected `std.Str`, found `std.Bool | std.Int`
+#    = note: `Int -> Int`: expected `Int`, found `Bool | Int`
+#    = note: `Str -> Str`: expected `Str`, found `Bool | Int`
 
 # A union a variable's bound must take is judged against it wholly
 pub def inferred u @ (Int | Str)
   let _ = bounded $u
-# error: expected `std.Str`, found `std.Int | std.Str`
+# error: expected `Str`, found `Int | Str`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = bounded $u
 #    |                    ^
 #    |
-#    = note: `std.Int` does not fit `std.Str`
+#    = note: `Int` does not fit `Str`

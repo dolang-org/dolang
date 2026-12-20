@@ -85,12 +85,12 @@ pub def writes p @ (Cat | Dog)
   p.name = "Tom"
   p.lives = 3
   p.lives = :many:
-# error: expected `std.Int`, found `:many:`
+# error: expected `Int`, found `:many:`
 #   --> m.dol:LL:LL
 #    |
 # LL |   p.lives = :many:
 #    |             ^^^^^^
-# error: expected `std.Str`, found `:many:`
+# error: expected `Str`, found `:many:`
 #   --> m.dol:LL:LL
 #    |
 # LL |   p.lives = :many:
@@ -103,7 +103,7 @@ pub def missing p @ (Cat | Rock)
   #       ^: flow std.Str
   let _ = p.name
   let _ = p.absent
-# error: `m.Cat` and `m.Rock` in `m.Cat | m.Rock` have no member `absent`
+# error: `Cat` and `Rock` in `Cat | Rock` have no member `absent`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = p.absent
@@ -115,7 +115,7 @@ pub def operators p @ (Cat | Dog) n @ (Int | Float)
   let _ = q
   #       ^: flow m.Cat | m.Dog
   let _ = (p + "a")
-  # error: expected `std.Int`, found `"a"`
+  # error: expected `Int`, found `"a"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = (p + "a")
@@ -178,7 +178,7 @@ pub def passed d @ DecodeValue h @ Holder -> Str
 # A union none of whose members fits is reported
 pub def unfit u @ (Bool | Float)
   takes_str $u
-# error: expected `std.Str`, found `std.Bool | std.Float`
+# error: expected `Str`, found `Bool | Float`
 #   --> m.dol:LL:LL
 #    |
 # LL |   takes_str $u
@@ -193,10 +193,10 @@ pub def overloaded u @ (Int | Bool)
 # A union a variable's bound must take is judged against it wholly
 pub def inferred u @ (Int | Str)
   let _ = bounded $u
-# error: expected `std.Str`, found `std.Int | std.Str`
+# error: expected `Str`, found `Int | Str`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = bounded $u
 #    |                    ^
 #    |
-#    = note: `std.Int` does not fit `std.Str`
+#    = note: `Int` does not fit `Str`

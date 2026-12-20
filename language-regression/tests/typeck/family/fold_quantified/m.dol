@@ -111,7 +111,7 @@ pub def several a@Bool b@Bool xs@Array[Int]
 pub def unsettled xs@Array[Int]
   let _ = chain 1
     for _ = xs
-      # error: expected `std.Int`, found `std.Str`
+      # error: expected `Int`, found `Str`
       #   --> m.dol:LL:LL
       #    |
       # LL |     for _ = xs
@@ -127,7 +127,7 @@ pub def empty xs@Array[Int]
   let _ = chain 1
     for _ = xs
       - $inc
-  # error: this call does not fit `@[T1, T2] (T1, ...m.Chain[T1, T2]) -> T2`
+  # error: this call does not fit `@[T1, T2] (T1, ...Chain[T1, T2]) -> T2`
   #   --> m.dol:LL:LL
   #    |
   # LL |     let _ = chain 1
@@ -136,9 +136,9 @@ pub def empty xs@Array[Int]
   # LL | |       - $inc
   #    | |____________^
   #    |
-  #    = note: `{*std.Int -> std.Int}` fits no case of `m.Chain`
-  #    = note: case 1: `{*std.Int -> std.Int}` may be missing positional `#0.0 -> #0.1`
-  #    = note: case 2: `{*std.Int -> std.Int}` may be missing positional `#0.0 -> #0.2`
+  #    = note: `{*Int -> Int}` fits no case of `Chain`
+  #    = note: case 1: `{*Int -> Int}` may be missing positional `#0.0 -> #0.1`
+  #    = note: case 2: `{*Int -> Int}` may be missing positional `#0.0 -> #0.2`
   nil
 
 # A family whose binders are all passed on has no state to join

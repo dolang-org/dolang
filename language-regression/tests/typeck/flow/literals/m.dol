@@ -15,7 +15,7 @@ pub def called y @ Sym
   # LL |   plain :c:
   #    |         ^^^
   plain $y
-  # error: expected `:a: | :b:`, found `std.Sym`
+  # error: expected `:a: | :b:`, found `Sym`
   #   --> m.dol:LL:LL
   #    |
   # LL |   plain $y
@@ -58,7 +58,7 @@ pub def dicts t @ (Int, Str)
   let _ = keyed
   #       ^~~~~: flow std.Dict[std.Int, std.Str]
   let _spread = {...t, a: 1}
-  # error: a dict can't take positional `std.Int`, which `std.Spread[{std.Int, std.Str}]` spreads
+  # error: a dict can't take positional `Int`, which `Spread[{Int, Str}]` spreads
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _spread = {...t, a: 1}
@@ -73,7 +73,7 @@ pub def dicts t @ (Int, Str)
   let _ = (foo, bar)
   #             ^~~: flow std.Bool | std.Nil
   let _spread_only = {...t}
-  # error: a dict can't take positional `std.Int`, which `std.Spread[{std.Int, std.Str}]` spreads
+  # error: a dict can't take positional `Int`, which `Spread[{Int, Str}]` spreads
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _spread_only = {...t}

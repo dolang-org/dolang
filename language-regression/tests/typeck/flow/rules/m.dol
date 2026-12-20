@@ -76,7 +76,7 @@ class Hollow
 
 pub def hollow()
   for _ = Hollow()
-    # error: `std.Int` has no member `(next)`
+    # error: `Int` has no member `(next)`
     #   --> m.dol:LL:LL
     #    |
     # LL |   for _ = Hollow()
@@ -98,7 +98,7 @@ pub def unpacked()
 
 pub def wrong()
   length 1
-  # error: expected `std.Str`, found `1`
+  # error: expected `Str`, found `1`
   #   --> m.dol:LL:LL
   #    |
   # LL |   length 1
@@ -116,7 +116,7 @@ pub def wrong()
   # LL |   length()
   #    |   ^^^^^^^^
   let _ @ Str = 1
-  # error: `1` does not fit the annotation `std.Str`
+  # error: `1` does not fit the annotation `Str`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ @ Str = 1
@@ -137,7 +137,7 @@ pub def wrong()
 
 pub def declared() -> Int
   "a"
-# error: `"a"` does not fit the declared result `std.Int`
+# error: `"a"` does not fit the declared result `Int`
 #   --> m.dol:LL:LL
 #    |
 # LL |   "a"
@@ -163,7 +163,7 @@ pub def finished()
     length "a"
   finally
     length 2
-    # error: expected `std.Str`, found `2`
+    # error: expected `Str`, found `2`
     #   --> m.dol:LL:LL
     #    |
     # LL |     length 2
@@ -176,10 +176,10 @@ def bounded[U @ {a: Int}] _d @ Dict[U]
 # doesn't fit
 pub def outside_bound d @ Dict[{b: Int}]
   bounded $d
-# error: `std.Dict[{b: std.Int}]` does not fit this parameter
+# error: `Dict[{b: Int}]` does not fit this parameter
 #   --> m.dol:LL:LL
 #    |
 # LL |   bounded $d
 #    |            ^
 #    |
-#    = note: `{b: std.Int}` may be missing `a: std.Int`
+#    = note: `{b: Int}` may be missing `a: Int`

@@ -17,7 +17,7 @@ pub class Two
 
   def (init) self
     self.a = 1
-    # error: `self` escapes while field `b` is `nil | std.Str`, which doesn't fit `std.Str`
+    # error: `self` escapes while field `b` is `Str | nil`, which doesn't fit `Str`
     #   --> m.dol:LL:LL
     #    |
     # LL |     self.a = 1
@@ -30,7 +30,7 @@ pub class Read
   def (init) self
     # A read may run a getter
     let _ = self.a
-    # error: `self` escapes while field `a` is `nil | std.Int`, which doesn't fit `std.Int`
+    # error: `self` escapes while field `a` is `Int | nil`, which doesn't fit `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |     let _ = self.a
@@ -41,7 +41,7 @@ pub class Missing
   pub field a @ Int = nil
 
   def (init) _self
-    # error: `(init)` returns while field `a` is `nil | std.Int`, which doesn't fit `std.Int`
+    # error: `(init)` returns while field `a` is `Int | nil`, which doesn't fit `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |   def (init) _self
@@ -53,7 +53,7 @@ pub class Misfit
 
   def (init) self
     self.a = "a"
-# error: `"a"` does not fit the annotation `std.Int`
+# error: `"a"` does not fit the annotation `Int`
 #   --> m.dol:LL:LL
 #    |
 # LL |     self.a = "a"
@@ -92,7 +92,7 @@ pub class Inherited: One
   def (init) self
     self.#c = 3
     self.a = 2
-    # error: `self` escapes before superclass `m.One` is initialized
+    # error: `self` escapes before superclass `One` is initialized
     #   --> m.dol:LL:LL
     #    |
     # LL |     self.a = 2
@@ -100,7 +100,7 @@ pub class Inherited: One
 
 # The default `(init)` is responsible for public fields too
 pub class Default
-  # error: `self` escapes from the default `(init)` while field `a` is `nil | std.Int`, which doesn't fit `std.Int`
+  # error: `self` escapes from the default `(init)` while field `a` is `Int | nil`, which doesn't fit `Int`
   #   --> m.dol:LL:LL
   #    |
   # LL | pub class Default

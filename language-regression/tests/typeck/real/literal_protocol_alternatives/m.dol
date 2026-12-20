@@ -32,7 +32,7 @@ pub def narrow _right @ WideRight
 
 pub def passes rights @ BaseIterable[Right]
   narrow $rights
-  # error: expected `m.WideRight`, found `std.BaseIterable[m.Right]`
+  # error: expected `WideRight`, found `BaseIterable[Right]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   narrow $rights

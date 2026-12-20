@@ -24,15 +24,15 @@ pub def expected xs @ Array[Int]
     tag: t
   reads {1, "b"}
   takes {1}
-  # error: expected `{std.Str, *std.Int, ?tag: std.Str}`, found `{1}`
+  # error: expected `{Str, *Int, ?tag: Str}`, found `{1}`
   #   --> m.dol:LL:LL
   #    |
   # LL |   takes {1}
   #    |         ^^^
   #    |
-  #    = note: `1` does not fit `std.Str`
+  #    = note: `1` does not fit `Str`
   wants_dict {1}
-# error: expected `std.Dict[std.Int, std.Int]`, found `std.Record[*std.Int]`
+# error: expected `Dict[Int, Int]`, found `Record[*Int]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   wants_dict {1}
@@ -57,10 +57,10 @@ pub def item_arguments()
   aliased {"a"}
   aliased {"a", tag: "t"}
   fixed {1, tag: 2}
-# error: expected `{std.Int, tag: std.Str}`, found `{1, tag: 2}`
+# error: expected `{Int, tag: Str}`, found `{1, tag: 2}`
 #   --> m.dol:LL:LL
 #    |
 # LL |   fixed {1, tag: 2}
 #    |         ^^^^^^^^^^^
 #    |
-#    = note: `2` does not fit `std.Str`
+#    = note: `2` does not fit `Str`

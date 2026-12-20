@@ -23,10 +23,10 @@ pub let callback @ ((...) -> nil) = ...
 pub def string_keys()
   let _any @ Dict[{**Int}] = {"a": 1}
   let _sym @ Dict[{*(Sym): Int}] = {"a": 1}
-  # error: expected `{*(std.Sym): std.Int}`, found `{"a": 1}`
+  # error: expected `{*(Sym): Int}`, found `{"a": 1}`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _sym @ Dict[{*(Sym): Int}] = {"a": 1}
   #    |                                    ^^^^^^^^
   #    |
-  #    = note: `"a"` does not fit `std.Sym`
+  #    = note: `"a"` does not fit `Sym`

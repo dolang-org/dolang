@@ -21,7 +21,7 @@ do
   json.encode $mixed
   yaml.encode $mixed
   toml.encode $mixed
-# error: expected `toml.EncodeValue`, found `std.Struct[std.Int, x: std.Str]`
+# error: expected `toml.EncodeValue`, found `Struct[Int, x: Str]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   toml.encode $mixed
@@ -29,19 +29,19 @@ do
 
 pub def unsupported value @ Struct[x: Bin]
   json.encode $value
-  # error: expected `json.EncodeValue`, found `std.Struct[x: std.Bin]`
+  # error: expected `json.EncodeValue`, found `Struct[x: Bin]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   json.encode $value
   #    |                ^^^^^
   yaml.encode $value
-  # error: expected `yaml.EncodeValue`, found `std.Struct[x: std.Bin]`
+  # error: expected `yaml.EncodeValue`, found `Struct[x: Bin]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   yaml.encode $value
   #    |                ^^^^^
   toml.encode $value
-  # error: expected `toml.EncodeValue`, found `std.Struct[x: std.Bin]`
+  # error: expected `toml.EncodeValue`, found `Struct[x: Bin]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   toml.encode $value

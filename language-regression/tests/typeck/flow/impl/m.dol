@@ -48,7 +48,7 @@ pub def members d @ Derived b @ Box[Int]
   let _ = h
   #       ^: flow @[T1] m.Box[T1] -> T1
   impl(Base).describe 1
-# error: expected `m.Base`, found `1`
+# error: expected `Base`, found `1`
 #   --> m.dol:LL:LL
 #    |
 # LL |   impl(Base).describe 1
@@ -58,7 +58,7 @@ pub def members d @ Derived b @ Box[Int]
 # `Base`
 pub def inexact cls @ Type[Base]
   let _ = impl(cls)
-# error: expected `std.Meta[Unknown]`, found `std.Type[m.Base]`
+# error: expected `Meta[Unknown]`, found `Type[Base]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = impl(cls)

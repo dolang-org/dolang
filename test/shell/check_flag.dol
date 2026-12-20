@@ -46,7 +46,7 @@ def a_type_error_fails_where_it_is <ScriptIn >ScriptOut
       let count @ Int = json.encode [1]
       echo $count
     let text = check_fails $dir main.dol
-    assert (text.contains "does not fit the annotation `std.Int`")
+    assert (text.contains "does not fit the annotation `Int`")
     assert (text.contains "main.dol:2:19")
 
 #[test]
@@ -84,7 +84,7 @@ def bundled_modules_are_checked_against <ScriptIn >ScriptOut
       let error @ Int = args.Error boom
       echo $error
     let text = check_fails $dir main.dol
-    assert (text.contains "`args.Error` does not fit the annotation `std.Int`")
+    assert (text.contains "`args.Error` does not fit the annotation `Int`")
 
 #[test]
 def args_types_parameters_from_their_specs <ScriptIn >ScriptOut
@@ -212,8 +212,8 @@ def args_types_subcommands_and_their_parents_at_every_level <ScriptIn >ScriptOut
               let region @ Bool = p.parent.region
               echo $service $region $p.parent.missing
     let text = check_fails $dir main.dol
-    assert (text.contains "`std.Str` does not fit the annotation `std.Int`")
-    assert (text.contains "`std.Str` does not fit the annotation `std.Bool`")
+    assert (text.contains "`Str` does not fit the annotation `Int`")
+    assert (text.contains "`Str` does not fit the annotation `Bool`")
     assert (text.contains "has no member `missing`")
 
 #[test]
@@ -228,7 +228,7 @@ def args_rejects_what_its_specs_dont_give <ScriptIn >ScriptOut
       let count @ Int = p.verbose
       echo $count $p.missing
     let text = check_fails $dir main.dol
-    assert (text.contains "`std.Bool` does not fit the annotation `std.Int`")
+    assert (text.contains "`Bool` does not fit the annotation `Int`")
     assert (text.contains "has no member `missing`")
   # `parse` takes one level: no subcommands, and nothing to reach one by
   with_temp_dir do |dir|
@@ -341,8 +341,8 @@ def dodo_rejects_what_a_tasks_spec_doesnt_give <ScriptIn >ScriptOut
             let debug @ Str = p.debug
             echo $rest $debug $p.missing
     let text = check_fails $dir main.dol
-    assert (text.contains "`std.Array[std.Str]` does not fit the annotation `std.Int`")
-    assert (text.contains "`std.Bool` does not fit the annotation `std.Str`")
+    assert (text.contains "`Array[Str]` does not fit the annotation `Int`")
+    assert (text.contains "`Bool` does not fit the annotation `Str`")
     assert (text.contains "has no member `missing`")
 
 #[test]

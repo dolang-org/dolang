@@ -9,7 +9,7 @@ pub class Tool
 
 pub def casts()
   let _ = ((do 1) @ Tool)
-  # error: `(<Unknown, >Unknown) -> 1` does not fit the cast's type `m.Tool`
+  # error: `(<Unknown, >Unknown) -> 1` does not fit the cast's type `Tool`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = ((do 1) @ Tool)
@@ -18,7 +18,7 @@ pub def casts()
   # Nor does one to the dynamic type, which nothing shows the block to fit
   let _ = ((do 1) !@ std.Unknown)
   let _ @ Int = do 1
-  # error: `(<Unknown, >Unknown) -> 1` does not fit the annotation `std.Int`
+  # error: `(<Unknown, >Unknown) -> 1` does not fit the annotation `Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ @ Int = do 1

@@ -11,12 +11,12 @@ pub class Fits
 
 # A sentinel default is left in place
 pub class Sentinel
-  # error: `self` escapes from the default `(init)` while field `b` is `nil | std.Int`, which doesn't fit `std.Int`
+  # error: `self` escapes from the default `(init)` while field `#a` is `Int | nil`, which doesn't fit `Int`
   #   --> m.dol:LL:LL
   #    |
   # LL | pub class Sentinel
   #    |           ^^^^^^^^
-  # error: `self` escapes from the default `(init)` while field `#a` is `nil | std.Int`, which doesn't fit `std.Int`
+  # error: `self` escapes from the default `(init)` while field `b` is `Int | nil`, which doesn't fit `Int`
   #   --> m.dol:LL:LL
   #    |
   # LL | pub class Sentinel
@@ -27,7 +27,7 @@ pub class Sentinel
 # A misfit public default is reported where it's written
 pub class Misfit
   pub field b @ Int = "b"
-# error: default `"b"` does not fit the annotation `std.Int`, and isn't a `nil` or symbol sentinel
+# error: default `"b"` does not fit the annotation `Int`, and isn't a `nil` or symbol sentinel
 #   --> m.dol:LL:LL
 #    |
 # LL |   pub field b @ Int = "b"
@@ -41,7 +41,7 @@ pub class Base
 
 # An inherited `(init)` doesn't initialize the subclass's own fields
 pub class Child: Base
-  # error: `self` escapes from the default `(init)` while field `#d` is `nil | std.Int`, which doesn't fit `std.Int`
+  # error: `self` escapes from the default `(init)` while field `#d` is `Int | nil`, which doesn't fit `Int`
   #   --> m.dol:LL:LL
   #    |
   # LL | pub class Child: Base
@@ -57,7 +57,7 @@ pub class Other
     nil
 
 pub class Two: Base Other
-# error: `self` escapes from the default `(init)` before superclass `m.Other` is initialized
+# error: `self` escapes from the default `(init)` before superclass `Other` is initialized
 #   --> m.dol:LL:LL
 #    |
 # LL | pub class Two: Base Other

@@ -8,7 +8,7 @@ pub def environment mapping @ shell.Env
   mapping["FOO"] = "bar"
   mapping.delete "FOO"
   mapping["FOO"] = nil
-# error: expected `std.Str`, found `nil`
+# error: expected `Str`, found `nil`
 #   --> m.dol:LL:LL
 #    |
 # LL |   mapping["FOO"] = nil
@@ -18,7 +18,7 @@ pub def headers response @ http.Response status @ http.StatusError
   let _headers @ Map[Str, Str | time.DateTime] = response.headers
   let _status @ Map[Str, Str | time.DateTime] = status.headers
   response.headers.delete "x-test"
-# error: `std.Map[std.Str, std.Str | time.DateTime]` has no member `delete`
+# error: `Map[Str, Str | time.DateTime]` has no member `delete`
 #   --> m.dol:LL:LL
 #    |
 # LL |   response.headers.delete "x-test"
@@ -29,7 +29,7 @@ pub def query value @ url.Url
   let _last @ (Str | nil) = value.query.get "x"
   let _len @ Int = value.query.len
   value.query["x"] = "changed"
-# error: `std.Map[std.Str, std.Str]` has no member `(assign)`
+# error: `Map[Str, Str]` has no member `(assign)`
 #   --> m.dol:LL:LL
 #    |
 # LL |   value.query["x"] = "changed"

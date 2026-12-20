@@ -403,7 +403,7 @@ def measure s @ Sized -> Int
   s.size()
 
 measure $Fixed
-measure $Owned   # error: expected `Sized`, found `std.Meta[Owned]`
+measure $Owned   # error: expected `Sized`, found `Meta[Owned]`
 ```
 
 [`impl`](std.impl) takes a class's own object, a `Meta[C]`, and gives an
@@ -419,5 +419,5 @@ class Square
 let area @ (Square -> Int) = impl(Square).area
 
 def areas cls @ Type[Square]
-  impl(cls)   # error: expected `std.Meta[Unknown]`, found `std.Type[Square]`
+  impl(cls)   # error: expected `Meta[Unknown]`, found `Type[Square]`
 ```

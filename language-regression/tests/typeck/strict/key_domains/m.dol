@@ -8,23 +8,23 @@ pub def one -> Dict[{(Str): Int}]
 
 pub def two -> Dict[{(Str): Int}]
   {"a": 1, "b": 2}
-# error: expected `{(std.Str): std.Int}`, found `{"a": 1, "b": 2}`
+# error: expected `{(Str): Int}`, found `{"a": 1, "b": 2}`
 #   --> m.dol:LL:LL
 #    |
 # LL |   {"a": 1, "b": 2}
 #    |   ^^^^^^^^^^^^^^^^
 #    |
-#    = note: `{(std.Str): std.Int}` doesn't admit `"b": 2`
+#    = note: `{(Str): Int}` doesn't admit `"b": 2`
 
 pub def none -> Dict[{(Str): Int}]
   {}
-# error: expected `{(std.Str): std.Int}`, found `{}`
+# error: expected `{(Str): Int}`, found `{}`
 #   --> m.dol:LL:LL
 #    |
 # LL |   {}
 #    |   ^^
 #    |
-#    = note: `{}` may be missing `(std.Str): std.Int`
+#    = note: `{}` may be missing `(Str): Int`
 
 pub def maybe -> Dict[{?(Str): Int}]
   {}
@@ -32,7 +32,7 @@ pub def maybe -> Dict[{?(Str): Int}]
 # `Dict` is invariant, and neither form admits the other's items
 pub def widened d @ Dict[{*(Str): Int}] -> Dict[{(Str): Int}]
   d
-# error: `std.Dict[std.Str, std.Int]` does not fit the declared result `std.Dict[{(std.Str): std.Int}]`
+# error: `Dict[Str, Int]` does not fit the declared result `Dict[{(Str): Int}]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   d
@@ -40,7 +40,7 @@ pub def widened d @ Dict[{*(Str): Int}] -> Dict[{(Str): Int}]
 
 pub def narrowed d @ Dict[{(Str): Int}] -> Dict[{*(Str): Int}]
   d
-# error: `std.Dict[{(std.Str): std.Int}]` does not fit the declared result `std.Dict[std.Str, std.Int]`
+# error: `Dict[{(Str): Int}]` does not fit the declared result `Dict[Str, Int]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   d

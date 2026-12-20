@@ -86,12 +86,12 @@ pub def contextual n @ Int
   let explicit @ Fmt[Int, {Int, name: Str}] = t"$n ${#0} ${#name}"
   explicit.format 1 name: "ok"
   explicit.format "bad" name: 1
-  # error: expected `std.Int`, found `"bad"`
+  # error: expected `Int`, found `"bad"`
   #   --> main.dol:LL:LL
   #    |
   # LL |   explicit.format "bad" name: 1
   #    |                   ^^^^^
-  # error: expected `std.Str`, found `1`
+  # error: expected `Str`, found `1`
   #   --> main.dol:LL:LL
   #    |
   # LL |   explicit.format "bad" name: 1
@@ -100,13 +100,13 @@ pub def contextual n @ Int
   let _ = result
   #       ^~~~~~: flow std.Fmt[std.Int, {std.Int, name: std.Str}]
   typed t"$n ${#wrong}"
-# error: expected `std.Fmt[std.Int, {std.Int, name: std.Str}]`, found `std.Fmt[std.Int, {wrong: Unknown}]`
+# error: expected `std.Fmt[Int, {Int, name: Str}]`, found `std.Fmt[Int, {wrong: Unknown}]`
 #   --> main.dol:LL:LL
 #    |
 # LL |   typed t"$n ${#wrong}"
 #    |         ^^^^^^^^^^^^^^^
 #    |
-#    = note: `{wrong: Unknown}` doesn't admit positional `std.Int`
+#    = note: `{wrong: Unknown}` doesn't admit positional `Int`
 
 pub def database conn @ Connection
   let stmt = conn.prepare t"SELECT ${#id}, ${#0}, ${#id}"
@@ -127,7 +127,7 @@ pub def database conn @ Connection
   # LL |   stmt.execute 1 typo: 2
   #    |   ^^^^^^^^^^^^^^^^^^^^^^
   stmt.execute 1 id: [1]
-  # error: expected `sqlite.SqlValue`, found `std.Array[std.Int]`
+  # error: expected `sqlite.SqlValue`, found `Array[Int]`
   #   --> main.dol:LL:LL
   #    |
   # LL |   stmt.execute 1 id: [1]
@@ -140,7 +140,7 @@ pub def database conn @ Connection
   # LL |   conn.execute t"SELECT ${#id}" typo: 2
   #    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   conn.execute t"SELECT ${#id}" id: [1]
-  # error: expected `sqlite.SqlValue`, found `std.Array[std.Int]`
+  # error: expected `sqlite.SqlValue`, found `Array[Int]`
   #   --> main.dol:LL:LL
   #    |
   # LL |   conn.execute t"SELECT ${#id}" id: [1]
@@ -163,7 +163,7 @@ pub def database conn @ Connection
   # LL |   stored.execute wrong: "bad"
   #    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
   conn.prepare t"SELECT $([1, 2])"
-# error: expected `sqlite.SqlValue`, found `std.Array[std.Int]`
+# error: expected `sqlite.SqlValue`, found `Array[Int]`
 #   --> main.dol:LL:LL
 #    |
 # LL |   conn.prepare t"SELECT $([1, 2])"
@@ -173,13 +173,13 @@ pub def variance narrow @ Fmt[Int, {x: Int}] wide @ Fmt[Value, {x: Value}]
   let _ @ Fmt[Value, {x: Int}] = narrow
   let _ @ Fmt[Value, {x: Int}] = wide
   let _ @ Fmt[Int, {x: Str}] = narrow
-  # error: `std.Fmt[std.Int, {x: std.Int}]` does not fit the annotation `std.Fmt[std.Int, {x: std.Str}]`
+  # error: `std.Fmt[Int, {x: Int}]` does not fit the annotation `std.Fmt[Int, {x: Str}]`
   #   --> main.dol:LL:LL
   #    |
   # LL |   let _ @ Fmt[Int, {x: Str}] = narrow
   #    |                                ^^^^^^
   let _ @ Fmt[Int, {}] = narrow
-  # error: `std.Fmt[std.Int, {x: std.Int}]` does not fit the annotation `std.Fmt[std.Int, {}]`
+  # error: `std.Fmt[Int, {x: Int}]` does not fit the annotation `std.Fmt[Int, {}]`
   #   --> main.dol:LL:LL
   #    |
   # LL |   let _ @ Fmt[Int, {}] = narrow

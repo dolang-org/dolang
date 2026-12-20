@@ -20,13 +20,13 @@ do
   let _s = t.format
   #   ^~: flow std.Str
   let _n @ Int = p.format
-  # error: `std.Str` does not fit the annotation `std.Int`
+  # error: `Str` does not fit the annotation `Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _n @ Int = p.format
   #    |                  ^^^^^^^^
   let _m @ Int = q.format
-  # error: `std.Str` does not fit the annotation `std.Int`
+  # error: `Str` does not fit the annotation `Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _m @ Int = q.format
@@ -36,7 +36,7 @@ do
   let _l = p.items.len
   #   ^~: flow std.Int
   let _ = p.missing
-  # error: `lib.Named[{format: std.Str, count: std.Int, ?port: std.Int, cb: std.Int -> std.Str, items: std.Array[std.Int]}]` has no member `missing`
+  # error: `lib.Named[{format: Str, count: Int, ?port: Int, cb: Int -> Str, items: Array[Int]}]` has no member `missing`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = p.missing
@@ -44,7 +44,7 @@ do
   #    |
   #    = note: `(get)`: expected `:cb: | :count: | :format: | :items: | :port:`, found `:missing:`
   let _ = q.missing
-  # error: `lib.Plain[{format: std.Str, count: nil | std.Int}]` has no member `missing`
+  # error: `lib.Plain[{format: Str, count: Int | nil}]` has no member `missing`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = q.missing
@@ -52,7 +52,7 @@ do
   #    |
   #    = note: `(get)`: expected `:count: | :format:`, found `:missing:`
   let _ = t.missing
-  # error: `typed.Typed[{format: std.Str}]` has no member `missing`
+  # error: `typed.Typed[{format: Str}]` has no member `missing`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = t.missing
@@ -60,7 +60,7 @@ do
   #    |
   #    = note: `(get)`: expected `:format:`, found `:missing:`
   let _ = p.missing 1
-# error: `lib.Named[{format: std.Str, count: std.Int, ?port: std.Int, cb: std.Int -> std.Str, items: std.Array[std.Int]}]` has no member `missing`
+# error: `lib.Named[{format: Str, count: Int, ?port: Int, cb: Int -> Str, items: Array[Int]}]` has no member `missing`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = p.missing 1
@@ -74,14 +74,14 @@ pub def writes
 do
   p.count = 1
   p.count = "x"
-  # error: expected `std.Int`, found `"x"`
+  # error: expected `Int`, found `"x"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   p.count = "x"
   #    |             ^^^
   q.count = 1
   q.count = "x"
-  # error: expected `std.Int`, found `"x"`
+  # error: expected `Int`, found `"x"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   q.count = "x"
@@ -90,24 +90,24 @@ do
   q.items = [1]
   p.cb = do |z| "$z"
   p.cb = do |z| z
-  # error: expected `std.Int -> std.Str`, found `std.Int -> std.Int`
+  # error: expected `Int -> Str`, found `Int -> Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   p.cb = do |z| z
   #    |          ^^^^^^^^
   #    |
-  #    = note: `std.Int` does not fit `std.Str`
+  #    = note: `Int` does not fit `Str`
   q.cb = do |z| "$z"
   q.cb = do |z| z
-  # error: expected `std.Int -> std.Str`, found `std.Int -> std.Int`
+  # error: expected `Int -> Str`, found `Int -> Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   q.cb = do |z| z
   #    |          ^^^^^^^^
   #    |
-  #    = note: `std.Int` does not fit `std.Str`
+  #    = note: `Int` does not fit `Str`
   p.missing = 1
-  # error: `lib.Named[{format: std.Str, count: std.Int, cb: std.Int -> std.Str, items: std.Array[std.Int | std.Str]}]` has no member `missing`
+  # error: `lib.Named[{format: Str, count: Int, cb: Int -> Str, items: Array[Int | Str]}]` has no member `missing`
   #   --> m.dol:LL:LL
   #    |
   # LL |   p.missing = 1
@@ -115,7 +115,7 @@ do
   #    |
   #    = note: `(set)`: expected `:cb: | :count: | :format: | :items:`, found `:missing:`
   q.missing = 1
-# error: `lib.Plain[{count: std.Int, cb: std.Int -> std.Str, items: std.Array[std.Int | std.Str]}]` has no member `missing`
+# error: `lib.Plain[{count: Int, cb: Int -> Str, items: Array[Int | Str]}]` has no member `missing`
 #   --> m.dol:LL:LL
 #    |
 # LL |   q.missing = 1

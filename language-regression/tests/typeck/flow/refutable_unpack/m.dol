@@ -3,7 +3,7 @@
 # the rest stay in the leftover.
 pub def arms value @ (Int | Array[Int])
   let result = match value
-    # lint: `std.Int` is not unpackable, so this pattern never matches it
+    # lint: `Int` is not unpackable, so this pattern never matches it
     #   --> m.dol:LL:LL
     #    |
     # LL |   let result = match value
@@ -30,7 +30,7 @@ pub def ordered value @ (Int | Array[Int])
 # A non-exhaustive `match` still gives `nil` for what no arm matched.
 pub def unmatched value @ (Int | Array[Int]) -> Int
   match value
-    # error: `nil` does not fit the declared result `std.Int`
+    # error: `nil` does not fit the declared result `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |   match value
@@ -39,7 +39,7 @@ pub def unmatched value @ (Int | Array[Int]) -> Int
 
 pub def binding_else value @ (Int | (Int, Int)) -> Int
   let a _b = value
-  # lint: `std.Int` is not unpackable, so this pattern never matches it
+  # lint: `Int` is not unpackable, so this pattern never matches it
   #   --> m.dol:LL:LL
   #    |
   # LL |   let a _b = value

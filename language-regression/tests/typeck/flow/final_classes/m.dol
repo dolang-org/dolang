@@ -19,7 +19,7 @@ pub class Open
 
 pub def bools b @ Bool
   let _ = (b @ (Int | BaseArray[Int]))
-  # error: `std.Bool` does not fit the cast's type `std.BaseArray[std.Int] | std.Int`
+  # error: `Bool` does not fit the cast's type `Int | std.BaseArray[Int]`
   #   --> m.dol:LL:LL
   #    |
 # LL |   let _ = (b @ (Int | BaseArray[Int]))
@@ -27,7 +27,7 @@ pub def bools b @ Bool
 
 pub def syms s @ Sym
   let _ = (s @ (Int | BaseArray[Int]))
-  # error: `std.Sym` does not fit the cast's type `std.BaseArray[std.Int] | std.Int`
+  # error: `Sym` does not fit the cast's type `Int | std.BaseArray[Int]`
   #   --> m.dol:LL:LL
   #    |
 # LL |   let _ = (s @ (Int | BaseArray[Int]))
@@ -35,7 +35,7 @@ pub def syms s @ Sym
 
 pub def leaves l @ Leaf
   let _ = (l @ (Int | BaseArray[Int]))
-  # error: `m.Leaf` does not fit the cast's type `std.BaseArray[std.Int] | std.Int`
+  # error: `Leaf` does not fit the cast's type `Int | std.BaseArray[Int]`
   #   --> m.dol:LL:LL
   #    |
 # LL |   let _ = (l @ (Int | BaseArray[Int]))
@@ -45,7 +45,7 @@ pub def leaves l @ Leaf
 # own isn't
 pub def opens o @ Open
   let _ = (o @ (Int | BaseArray[Int]))
-# error: `m.Open` does not fit the cast's type `std.BaseArray[std.Int] | std.Int`
+# error: `Open` does not fit the cast's type `Int | std.BaseArray[Int]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = (o @ (Int | BaseArray[Int]))
@@ -54,7 +54,7 @@ pub def opens o @ Open
 # Nor does `Int` need to be final
 pub def ints i @ Int
   let _ = (i @ (Str | BaseArray[Int]))
-# error: `std.Int` does not fit the cast's type `std.BaseArray[std.Int] | std.Str`
+# error: `Int` does not fit the cast's type `Str | std.BaseArray[Int]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = (i @ (Str | BaseArray[Int]))

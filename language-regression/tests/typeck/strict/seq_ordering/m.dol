@@ -37,7 +37,7 @@ pub def bounded a @ Array[Int] b @ Tuple[Int, Str] -> nil
 
 pub def mismatched a @ Str b @ Bin -> Bool
   (a < b)
-# error: expected `std.Str`, found `std.Bin`
+# error: expected `Str`, found `Bin`
 #   --> m.dol:LL:LL
 #    |
 # LL |   (a < b)
@@ -45,85 +45,55 @@ pub def mismatched a @ Str b @ Bin -> Bool
 
 pub def mismatched_arrays a @ Array[Int] b @ BaseArray[Str] -> Bool
   (a < b)
-# error: `std.BaseArray[std.Str]` does not fit this parameter
+# error: `BaseArray[Str]` does not fit this parameter
 #   --> m.dol:LL:LL
 #    |
 # LL |   (a < b)
 #    |        ^
 #    |
-#    = note: `std.Str` does not fit `std.Float | std.Int`
-#    = note: `std.Str` doesn't accept `std.Int`
-#    = note: in `{std.Str, std.Str}`
-#    = note: in member `(lt)`
-#    = note: in `std.Str`
+#    = note: `Str` does not fit `Float | Int`
 
 pub def mismatched_tuples a @ Tuple[Int, Str] b @ Tuple[*Int] -> Bool
   (a < b)
-# error: `(*std.Int)` does not fit this parameter
+# error: `(*Int)` does not fit this parameter
 #   --> m.dol:LL:LL
 #    |
 # LL |   (a < b)
 #    |        ^
 #    |
-#    = note: `std.Int` does not fit `std.Str`
-#    = note: in `{*std.Int}`
-#    = note: `std.Float | std.Int` doesn't accept `std.Str`
-#    = note: in `{std.Int, std.Float | std.Int}`
-#    = note: in member `(lt)`
-#    = note: in `std.Int`
-#    = note: in `{*std.Int}`
+#    = note: `Int` does not fit `Str`
+#    = note: in `{*Int}`
 
 pub def opaque_array a @ Array[Opaque] b @ Array[Opaque] -> Bool
   (a < b)
-# error: this call does not fit `@[U @ std.Lt[U]] (std.BaseArray[U], std.BaseArray[U]) -> std.Bool`
-#   --> m.dol:LL:LL
-#    |
-# LL |   (a < b)
-#    |    ^^^^^
-# error: expected `std.BaseArray[m.Opaque]`, found `std.Array[m.Opaque]`
+# error: `Array[Opaque]` does not fit this parameter
 #   --> m.dol:LL:LL
 #    |
 # LL |   (a < b)
 #    |        ^
 #    |
-#    = note: `m.Opaque` has no `(lt)`, which `std.Lt[m.Opaque]` requires
+#    = note: `Opaque` has no `(lt)`, which `std.Lt[Opaque]` requires
 
 pub def opaque_tuple a @ Tuple[Int, Opaque] b @ Tuple[Int, Opaque] -> Bool
   (a < b)
-# error: this call does not fit `@[*Us @ {...std.Lt[Us]}] (std.Tuple[...Us], std.Tuple[...Us]) -> std.Bool`
-#   --> m.dol:LL:LL
-#    |
-# LL |   (a < b)
-#    |    ^^^^^
-# error: `(std.Int, m.Opaque)` does not fit this parameter
+# error: `(Int, Opaque)` does not fit this parameter
 #   --> m.dol:LL:LL
 #    |
 # LL |   (a < b)
 #    |        ^
 #    |
-#    = note: `m.Opaque` has no `(lt)`, which `std.Lt[m.Opaque]` requires
-#    = note: in `{std.Int, m.Opaque}`
+#    = note: `Opaque` has no `(lt)`, which `std.Lt[Opaque]` requires
+#    = note: in `{Int, Opaque}`
 
 pub def opaque_bounded a @ Array[Opaque] -> nil
   least $a $a
-  # error: this call does not fit `@[T1 @ std.Lt[T1]] (T1, T1) -> T1`
-  #   --> m.dol:LL:LL
-  #    |
-  # LL |   least $a $a
-  #    |   ^^^^^^^^^^^
-  # error: `std.Array[m.Opaque]` does not fit this parameter
+  # error: `Array[Opaque]` does not fit this parameter
   #   --> m.dol:LL:LL
   #    |
   # LL |   least $a $a
   #    |             ^
   #    |
-  #    = note: `m.Opaque` has no `(lt)`, which `std.Lt[m.Opaque]` requires
-  #    = note: in `m.Opaque`
-  #    = note: in `std.BaseArray[m.Opaque]`
-  #    = note: in `{std.BaseArray[m.Opaque], std.BaseArray[m.Opaque]}`
-  #    = note: in member `(lt)`
-  #    = note: `m.Opaque` has no `(lt)`, which `std.Lt[m.Opaque]` requires
-  #    = note: in member `(lt)`
+  #    = note: `Opaque` has no `(lt)`, which `std.Lt[Opaque]` requires
   nil
 
 pub def bufs a @ StrBuf b @ StrBuf c @ BinBuf d @ BinBuf -> Bool

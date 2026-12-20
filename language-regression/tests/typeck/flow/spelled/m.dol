@@ -1,0 +1,48 @@
+# Diagnostics name the unit's own declarations and its prelude items bare, but
+# keep a prelude item qualified where the unit binds its name, and a
+# declaration where a binder in scope has its name
+
+import a:
+  - Int
+
+class T
+
+pub def imported n @ std.Int b @ Bool
+  let _ @ Str = n
+  # error: `std.Int` does not fit the annotation `Str`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ Str = n
+  #    |                 ^
+  let _ @ Str = Int()
+  # error: `a.Int` does not fit the annotation `Str`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ Str = Int()
+  #    |                 ^^^^^
+  let _ @ Str = b
+  # error: `Bool` does not fit the annotation `Str`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ Str = b
+  #    |                 ^
+  let _ @ Str = T()
+  # error: `T` does not fit the annotation `Str`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ Str = T()
+  #    |                 ^^^
+
+pub def bound[T] x @ T
+  let _ @ Str = x
+  # error: `T` does not fit the annotation `Str`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ Str = x
+  #    |                 ^
+  let _ @ Str = T()
+  # error: `m.T` does not fit the annotation `Str`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ @ Str = T()
+  #    |                 ^^^

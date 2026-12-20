@@ -29,10 +29,10 @@ pub def bounds()
   # A schema the call's result solves
   let _ @ Pack[a: Int] = Pack {a: 1}
   let _ @ Dict[{a: Int}] = same {b: 1}
-# error: expected `{a: std.Int}`, found `{b: 1}`
+# error: expected `{a: Int}`, found `{b: 1}`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ @ Dict[{a: Int}] = same {b: 1}
 #    |                                 ^^^^^^
 #    |
-#    = note: `{b: 1}` may be missing `a: std.Int`
+#    = note: `{b: 1}` may be missing `a: Int`

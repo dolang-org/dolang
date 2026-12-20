@@ -30,7 +30,7 @@ pub def fallback b @ Bag
   #   ^: flow std.Str
   b.(set) :other: "s"
   b.(set) :x: "s"
-# error: expected `std.Int`, found `"s"`
+# error: expected `Int`, found `"s"`
 #   --> m.dol:LL:LL
 #    |
 # LL |   b.(set) :x: "s"
@@ -42,14 +42,14 @@ pub def plain p @ Plain
   let _ = p.(get) :m:
   #   ^: flow () -> std.Str
   let _ = p.(get) :missing:
-  # error: `m.Plain` has no member `missing`
+  # error: `Plain` has no member `missing`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = p.(get) :missing:
   #    |           ^^^^^^^^^^^^^^^^^
   p.(set) :x: 1
   p.(set) :x: "s"
-# error: expected `std.Int`, found `"s"`
+# error: expected `Int`, found `"s"`
 #   --> m.dol:LL:LL
 #    |
 # LL |   p.(set) :x: "s"
@@ -60,7 +60,7 @@ pub def names p @ Plain name @ (:x: | :m:) any @ Sym
   #   ^: flow (() -> std.Str) | std.Int
   let _ = p.(get) $any
   let _ = p.(get) 1
-# error: expected `std.Sym`, found `1`
+# error: expected `Sym`, found `1`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = p.(get) 1
@@ -69,7 +69,7 @@ pub def names p @ Plain name @ (:x: | :m:) any @ Sym
 # A value written to several names is checked against each
 pub def several b @ Bag name @ (:x: | :other:)
   b.(set) $name "s"
-# error: expected `std.Int`, found `"s"`
+# error: expected `Int`, found `"s"`
 #   --> m.dol:LL:LL
 #    |
 # LL |   b.(set) $name "s"
@@ -80,13 +80,13 @@ pub def unbound p @ Plain
   #   ^: flow std.Int
   impl(Plain).(set) $p :x: 2
   let _ = impl(Plain).(get) 1 :x:
-  # error: expected `m.Plain`, found `1`
+  # error: expected `Plain`, found `1`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = impl(Plain).(get) 1 :x:
   #    |                             ^
   let _ = Plain.(get) :m:
-# error: `std.Meta[m.Plain]` has no member `m`
+# error: `Meta[Plain]` has no member `m`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = Plain.(get) :m:
@@ -111,7 +111,7 @@ pub def read f @ Final
   let set = f.(set)
   set :x: 1
   set :x: "s"
-  # error: expected `std.Int`, found `"s"`
+  # error: expected `Int`, found `"s"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   set :x: "s"
