@@ -20,8 +20,8 @@ pub def past t @ Tuple[Int, Str]
 # LL |   t[-3]
 #    |   ^^^^^
 #    |
-#    = note: `@[K] ((std.Int, std.Str), K) -> std.IndexItem[{std.Int, std.Str}, K]`: this call selects by `-3`, which isn't one of the schema's keys
-#    = note: `((std.Int, std.Str), std.Range[std.Int]) -> (*std.Int | std.Str)`: expected `std.Range[std.Int]`, found `-3`
+#    = note: `@[K] ((Int, Str), K) -> std.IndexItem[{Int, Str}, K]`: this call selects by `-3`, which isn't one of the schema's keys
+#    = note: `((Int, Str), Range[Int]) -> (*Int | Str)`: expected `Range[Int]`, found `-3`
 
 pub def varying t @ Tuple[Int, ...{*Str}]
   let last = t[-1]
@@ -31,7 +31,7 @@ pub def varying t @ Tuple[Int, ...{*Str}]
 pub def record r @ Record[Int, Str, a: Bool] -> Str
   r[-1] = "x"
   r[-1] = 1
-  # error: expected `std.Str`, found `1`
+  # error: expected `Str`, found `1`
   #   --> m.dol:LL:LL
   #    |
   # LL |   r[-1] = 1

@@ -1250,7 +1250,7 @@ test('a label in a bundled module links to its docs', async ({ page }) => {
     '  pub def (next) _self -> Str => "a"',
     '           ━━━━           ───',
     '                          │',
-    '                          ╰╴return type: std.Str here, but std.Int in BaseIter.(next)',
+    '                          ╰╴return type: Str here, but Int in BaseIter.(next)',
   ], { useInnerText: true });
 });
 

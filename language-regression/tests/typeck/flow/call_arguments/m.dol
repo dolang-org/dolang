@@ -19,7 +19,7 @@ pub def spread items @ (?Int, *Str)
   # LL |   required ...items
   #    |   ^^^^^^^^^^^^^^^^^
   optional ...items
-  # error: expected `std.Int`, found `std.Str`
+  # error: expected `Int`, found `Str`
   #   --> m.dol:LL:LL
   #    |
   # LL |   optional ...items

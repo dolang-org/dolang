@@ -28,5 +28,5 @@ pub def nums a @ (Int | Float) b @ (Int | Float) -> (Int | Float)
 # LL |   (a + b)
 #    |    ^^^^^
 #    |
-#    = note: `(std.Int, std.Int) -> std.Int`: expected `std.Int`, found `std.Float | std.Int`
-#    = note: `(std.Int, std.Float) -> std.Float`: expected `std.Float`, found `std.Float | std.Int`
+#    = note: `(Int, Int) -> Int`: expected `Int`, found `Float | Int`
+#    = note: `(Int, Float) -> Float`: expected `Float`, found `Float | Int`

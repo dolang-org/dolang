@@ -45,7 +45,7 @@ pub def called e@Bool <Iter[Value] >Sink[Value]
 pub def misfit e@Bool >Sink[Str]
   pipe
     do put 1
-    # error: expected `std.Str`, found `1`
+    # error: expected `Str`, found `1`
     #   --> m.dol:LL:LL
     #    |
     # LL |     do put 1

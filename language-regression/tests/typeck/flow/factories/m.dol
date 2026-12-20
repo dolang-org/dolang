@@ -51,7 +51,7 @@ pub class Leaf: Node
   #[class]
   pub def (call) cls n @ Int -> Leaf
     let _ = impl(Type).(call) $cls $n
-    # error: `std.Type[m.Leaf]` is not a class's own object
+    # error: `Type[Leaf]` is not a class's own object
     #   --> m.dol:LL:LL
     #    |
     # LL |     let _ = impl(Type).(call) $cls $n
@@ -75,19 +75,19 @@ do
   let _ = Leaf 1
   #   ^: flow m.Leaf
   let _ = shape "x"
-  # error: `std.Type[m.Shape]` has no member `(call)`
+  # error: `Type[Shape]` has no member `(call)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = shape "x"
   #    |           ^^^^^^^^^
   Shape 1
-  # error: expected `std.Str`, found `1`
+  # error: expected `Str`, found `1`
   #   --> m.dol:LL:LL
   #    |
   # LL |   Shape 1
   #    |         ^
   let _ = Circle 1
-# error: expected `std.Str`, found `1`
+# error: expected `Str`, found `1`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = Circle 1
@@ -101,19 +101,19 @@ do
   let _ = impl(Type).(call) $Box 1
   #   ^: flow m.Box[std.Int]
   let _ = impl(Type).(call) $Shape "round"
-  # error: `impl(Type).(call)` bypasses `m.Shape`'s `(call)`, which only `m.Shape` itself may do
+  # error: `impl(Type).(call)` bypasses `Shape`'s `(call)`, which only `Shape` itself may do
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = impl(Type).(call) $Shape "round"
   #    |                              ^^^^^
   let _ = impl(Type).(call) $shape "round"
-  # error: `std.Type[m.Shape]` is not a class's own object
+  # error: `Type[Shape]` is not a class's own object
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = impl(Type).(call) $shape "round"
   #    |                              ^^^^^
   let _ = impl(Type).(call) $Circle 1
-  # error: expected `std.Str`, found `1`
+  # error: expected `Str`, found `1`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = impl(Type).(call) $Circle 1
@@ -135,7 +135,7 @@ pub def relations()
   # Relations see the static `(call)` too
   let _f @ (Str -> Shape) = Shape
   let _g @ (Int -> Shape) = Shape
-# error: `std.Meta[m.Shape]` does not fit the annotation `std.Int -> m.Shape`
+# error: `Meta[Shape]` does not fit the annotation `Int -> Shape`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _g @ (Int -> Shape) = Shape

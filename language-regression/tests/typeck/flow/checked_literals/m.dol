@@ -46,19 +46,19 @@ pub def open()
 # An item that doesn't fit is reported where it is
 pub def misfit()
   take ["s"]
-  # error: expected `std.Int -> std.Int`, found `"s"`
+  # error: expected `Int -> Int`, found `"s"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   take ["s"]
   #    |         ^^^
   pair ("s", 1)
-  # error: expected `(std.Int -> std.Int, std.Int)`, found `("s", 1)`
+  # error: expected `(Int -> Int, Int)`, found `("s", 1)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   pair ("s", 1)
   #    |        ^^^^^^^^
   #    |
-  #    = note: `"s"` does not fit `std.Int -> std.Int`
+  #    = note: `"s"` does not fit `Int -> Int`
   #    = note: in `{"s", 1}`
 
 # A dict that several candidates fit is ambiguous, and one that none fits is

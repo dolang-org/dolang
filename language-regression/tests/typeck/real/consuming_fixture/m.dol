@@ -59,7 +59,7 @@ pub def wants_kind :kind@Str
   let _ @ Str = kind
 let w = consume $wants_kind
 let _ @ TestFn[{kind: Str}] = w
-# error: `m.TestFn[{kind: std.Str, kind: std.Str}]` does not fit the annotation `m.TestFn[{kind: std.Str}]`
+# error: `TestFn[{kind: Str, kind: Str}]` does not fit the annotation `TestFn[{kind: Str}]`
 #   --> m.dol:LL:LL
 #    |
 # LL | let _ @ TestFn[{kind: Str}] = w

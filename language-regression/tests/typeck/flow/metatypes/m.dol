@@ -107,13 +107,13 @@ pub def made cls @ Type[Shape] -> Int
   let _ = u
   #       ^: flow std.Int
   let _ = cls.registry
-  # error: `std.Type[m.Shape]` has no member `registry`
+  # error: `Type[Shape]` has no member `registry`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = cls.registry
   #    |           ^^^^^^^^^^^^
   cls "a"
-  # error: `std.Type[m.Shape]` has no member `(call)`
+  # error: `Type[Shape]` has no member `(call)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   cls "a"
@@ -145,7 +145,7 @@ pub def stored()
 
 pub def unstored cls @ Type[Shape]
   let maker @ ((Str) -> Shape) = cls
-  # error: `std.Type[m.Shape]` does not fit the annotation `std.Str -> m.Shape`
+  # error: `Type[Shape]` does not fit the annotation `Str -> Shape`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let maker @ ((Str) -> Shape) = cls
@@ -166,14 +166,14 @@ let SHAPES = $
 
 pub def keyed shape @ Shape
   let held @ (Str | nil) = SHAPES.get (type shape)
-  # error: expected `std.Meta[m.Circle] | std.Meta[m.Square]`, found `std.Type[m.Shape]`
+  # error: expected `Meta[Circle] | Meta[Square]`, found `Type[Shape]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let held @ (Str | nil) = SHAPES.get (type shape)
   #    |                                        ^^^^^^^^^^
   let key = type $shape
   let passed @ (Str | nil) = SHAPES.get $key
-  # error: expected `std.Meta[m.Circle] | std.Meta[m.Square]`, found `std.Type[m.Shape]`
+  # error: expected `Meta[Circle] | Meta[Square]`, found `Type[Shape]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let passed @ (Str | nil) = SHAPES.get $key
@@ -214,7 +214,7 @@ pub def compared cls @ Type[Shape] -> Bool
   let _ = (Sum != Shape)
   let _ = (1 == Sum)
   let _ = (Sum + Sum)
-  # error: `std.Meta[m.Sum]` has no member `(add)`
+  # error: `Meta[Sum]` has no member `(add)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = (Sum + Sum)
@@ -223,31 +223,31 @@ pub def compared cls @ Type[Shape] -> Bool
 
 pub def dispatched()
   let _ = Sum[0]
-  # error: `std.Meta[m.Sum]` has no member `(index)`
+  # error: `Meta[Sum]` has no member `(index)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = Sum[0]
   #    |           ^^^^^^
   Sum[0] = 1
-  # error: `std.Meta[m.Sum]` has no member `(assign)`
+  # error: `Meta[Sum]` has no member `(assign)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   Sum[0] = 1
   #    |   ^^^^^^^^^^
   let _ = [for x = Sum => x]
-  # error: `std.Meta[m.Sum]` has no member `(iter)`
+  # error: `Meta[Sum]` has no member `(iter)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = [for x = Sum => x]
   #    |                    ^^^
   let _ = [...Sum]
-  # error: `std.Meta[m.Sum]` is not spreadable
+  # error: `Meta[Sum]` is not spreadable
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = [...Sum]
   #    |               ^^^
   let a b = Sum
-  # error: `std.Meta[m.Sum]` is not unpackable
+  # error: `Meta[Sum]` is not unpackable
   #   --> m.dol:LL:LL
   #    |
   # LL |   let a b = Sum

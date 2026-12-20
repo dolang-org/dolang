@@ -51,13 +51,13 @@ pub def required mapping @ MutMap[{name: Str}]
 
 pub def readonly mapping @ Map[Str, Int]
   mapping["x"] = 2
-  # error: `std.Map[std.Str, std.Int]` has no member `(assign)`
+  # error: `Map[Str, Int]` has no member `(assign)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   mapping["x"] = 2
   #    |   ^^^^^^^^^^^^^^^^
   mapping.delete "x"
-# error: `std.Map[std.Str, std.Int]` has no member `delete`
+# error: `Map[Str, Int]` has no member `delete`
 #   --> m.dol:LL:LL
 #    |
 # LL |   mapping.delete "x"
@@ -65,7 +65,7 @@ pub def readonly mapping @ Map[Str, Int]
 
 pub def wrong_value mapping @ MutMap[Str, Int]
   mapping["x"] = "wrong"
-# error: expected `std.Int`, found `"wrong"`
+# error: expected `Int`, found `"wrong"`
 #   --> m.dol:LL:LL
 #    |
 # LL |   mapping["x"] = "wrong"
@@ -115,7 +115,7 @@ pub def optional mapping @ MutMap[{?name: Str}]
 
 pub def cannot_widen mapping @ MutMap[Str, Int]
   let _wide @ MutMap[Str, Value] = mapping
-# error: `std.MutMap[std.Str, std.Int]` does not fit the annotation `std.MutMap[std.Str, Value]`
+# error: `MutMap[Str, Int]` does not fit the annotation `MutMap[Str, Value]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _wide @ MutMap[Str, Value] = mapping
@@ -124,19 +124,19 @@ pub def cannot_widen mapping @ MutMap[Str, Int]
 # The assign protocols only write
 pub def write_only mapping@AssignMap[Str, Int] items@AssignSeq[Int] mixed@AssignMixed[{Int, name: Str}]
   let _ = mapping.len
-  # error: `std.AssignMap[std.Str, std.Int]` has no member `len`
+  # error: `AssignMap[Str, Int]` has no member `len`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = mapping.len
   #    |           ^^^^^^^^^^^
   let _ = items[0]
-  # error: `std.AssignSeq[std.Int]` has no member `(index)`
+  # error: `AssignSeq[Int]` has no member `(index)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = items[0]
   #    |           ^^^^^^^^
   let _ = mixed[:name:]
-# error: `std.AssignMixed[{std.Int, name: std.Str}]` has no member `(index)`
+# error: `AssignMixed[{Int, name: Str}]` has no member `(index)`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = mixed[:name:]

@@ -47,13 +47,13 @@ pub def constructions()
 
 pub def misfits()
   let _p @ Str = Pack()
-  # error: `m.Pack[*]` does not fit the annotation `std.Str`
+  # error: `Pack[*]` does not fit the annotation `Str`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _p @ Str = Pack()
   #    |                  ^^^^^^
   let _m @ Many[Int, Int] = Many [1, 2]
-# error: `m.Many[*1 | 2]` does not fit the annotation `m.Many[std.Int, std.Int]`
+# error: `Many[*1 | 2]` does not fit the annotation `Many[Int, Int]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _m @ Many[Int, Int] = Many [1, 2]

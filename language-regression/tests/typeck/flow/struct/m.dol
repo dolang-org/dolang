@@ -16,13 +16,13 @@ pub def fields s @ Struct[host: Str, port: Int, cb: ((Int) -> Str), ...{?user: S
   s.port = 2
   s[:host:] = "h"
   s.port = "x"
-  # error: expected `std.Int`, found `"x"`
+  # error: expected `Int`, found `"x"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   s.port = "x"
   #    |            ^^^
   let _ = s.missing
-  # error: `std.Struct[host: std.Str, port: std.Int, cb: std.Int -> std.Str, ?user: std.Str]` has no member `missing`
+  # error: `Struct[host: Str, port: Int, cb: Int -> Str, ?user: Str]` has no member `missing`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = s.missing
@@ -30,7 +30,7 @@ pub def fields s @ Struct[host: Str, port: Int, cb: ((Int) -> Str), ...{?user: S
   #    |
   #    = note: `(get)`: expected `:cb: | :host: | :port: | :user:`, found `:missing:`
   s.missing = 1
-# error: `std.Struct[host: std.Str, port: std.Int, cb: std.Int -> std.Str, ?user: std.Str]` has no member `missing`
+# error: `Struct[host: Str, port: Int, cb: Int -> Str, ?user: Str]` has no member `missing`
 #   --> m.dol:LL:LL
 #    |
 # LL |   s.missing = 1
@@ -52,26 +52,26 @@ pub def writes _s @ Struct[a: (Int | Str)]
 pub def passed s @ Struct[a: Int]
   reads $s
   writes $s
-# error: expected `std.Struct[a: std.Int | std.Str]`, found `std.Struct[a: std.Int]`
+# error: expected `Struct[a: Int | Str]`, found `Struct[a: Int]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   writes $s
 #    |           ^
 #    |
-#    = note: `std.Int` doesn't accept `std.Str`
-#    = note: in `{a: std.Int}`
+#    = note: `Int` doesn't accept `Str`
+#    = note: in `{a: Int}`
 
 pub def read b @ BaseStruct[a: Int]
   let _ = b.a
   #   ^: flow std.Int
   b.a = 1
-  # error: `std.BaseStruct[a: std.Int]` has no member `a`
+  # error: `std.BaseStruct[a: Int]` has no member `a`
   #   --> m.dol:LL:LL
   #    |
   # LL |   b.a = 1
   #    |   ^^^^^^^
   b[:a:] = 1
-# error: `std.BaseStruct[a: std.Int]` has no member `(assign)`
+# error: `std.BaseStruct[a: Int]` has no member `(assign)`
 #   --> m.dol:LL:LL
 #    |
 # LL |   b[:a:] = 1
@@ -139,13 +139,13 @@ pub def subclass p @ Partial t @ Tracked
   #   ^: flow std.Str
   t.total = 1
   t.total = "x"
-  # error: expected `nil | std.Int`, found `"x"`
+  # error: expected `Int | nil`, found `"x"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   t.total = "x"
   #    |             ^^^
   let _ = t.missing
-# error: `m.Tracked` has no member `missing`
+# error: `Tracked` has no member `missing`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = t.missing

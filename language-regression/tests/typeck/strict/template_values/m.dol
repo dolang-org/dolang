@@ -54,13 +54,13 @@ pub def joined() -> (Int | Str)
 
 pub def misfits()
   ints t"a $("x") b"
-  # error: expected `std.Int`, found `"x"`
+  # error: expected `Int`, found `"x"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   ints t"a $("x") b"
   #    |              ^^^
   held_ints t"a $([1]) b"
-  # error: expected `std.Int`, found `std.Array[std.Int]`
+  # error: expected `Int`, found `Array[Int]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   held_ints t"a $([1]) b"

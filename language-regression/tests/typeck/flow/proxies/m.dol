@@ -58,7 +58,7 @@ pub def spreads o @ Options i @ Items
   let _ = xs
   #       ^~: flow std.Array[std.Int]
   let _mixed = {...i}
-  # error: a dict can't take positional `*std.Int`, which `std.Array[std.Int]` spreads
+  # error: a dict can't take positional `*Int`, which `Array[Int]` spreads
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _mixed = {...i}

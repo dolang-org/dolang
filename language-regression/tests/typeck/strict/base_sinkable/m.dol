@@ -44,8 +44,8 @@ pub def rejects()
   # LL |   strand.redirect output: 1 do nil
   #    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   #    |
-  #    = note: `@[R, I, O] (input: std.BaseIterable[I], output: std.BaseSinkable[O], (<std.Iter[I], >std.Sink[O]) -> R) -> R`: this call is missing an argument; expected `std.BaseSinkable[Never]`, found `1`
-  #    = note: `@[R, I] (input: std.BaseIterable[I], (<std.Iter[I]) -> R) -> R`: this call is missing an argument
-  #    = note: `@[R, O] (output: std.BaseSinkable[O], (>std.Sink[O]) -> R) -> R`: expected `std.BaseSinkable[Never]`, found `1`
+  #    = note: `@[R, I, O] (input: BaseIterable[I], output: BaseSinkable[O], (<Iter[I], >Sink[O]) -> R) -> R`: this call is missing an argument; expected `BaseSinkable[Never]`, found `1`
+  #    = note: `@[R, I] (input: BaseIterable[I], (<Iter[I]) -> R) -> R`: this call is missing an argument
+  #    = note: `@[R, O] (output: BaseSinkable[O], (>Sink[O]) -> R) -> R`: expected `BaseSinkable[Never]`, found `1`
   #    = note: `@[R] (() -> R) -> R`: the callee takes no such argument
   nil

@@ -45,7 +45,7 @@ pub def stubbed :limit @ Int = ...
   #       ^~~~~: flow std.Int
 
 pub def wrong :n @ Int = "a"
-  # error: default `"a"` does not fit the annotation `std.Int`, and isn't a `nil` or symbol sentinel
+  # error: default `"a"` does not fit the annotation `Int`, and isn't a `nil` or symbol sentinel
   #   --> m.dol:LL:LL
   #    |
   # LL | pub def wrong :n @ Int = "a"

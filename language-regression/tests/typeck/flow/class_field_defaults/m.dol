@@ -16,7 +16,7 @@ pub class Foo[T]
 
   #[class]
   pub field count @ Int = "none"
-  # error: `"none"` does not fit the annotation `std.Int`
+  # error: `"none"` does not fit the annotation `Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   pub field count @ Int = "none"
@@ -24,7 +24,7 @@ pub class Foo[T]
 
   #[class]
   pub field label @ Str = (1 + 1)
-  # error: `std.Int` does not fit the annotation `std.Str`
+  # error: `Int` does not fit the annotation `Str`
   #   --> m.dol:LL:LL
   #    |
   # LL |   pub field label @ Str = (1 + 1)
@@ -32,7 +32,7 @@ pub class Foo[T]
 
   #[class]
   pub field limit @ Int = nil
-  # error: `nil` does not fit the annotation `std.Int`
+  # error: `nil` does not fit the annotation `Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   pub field limit @ Int = nil
@@ -53,7 +53,7 @@ pub class Foo[T]
 
   #[static]
   pub field total @ Int = "none"
-# error: `"none"` does not fit the annotation `std.Int`
+# error: `"none"` does not fit the annotation `Int`
 #   --> m.dol:LL:LL
 #    |
 # LL |   pub field total @ Int = "none"

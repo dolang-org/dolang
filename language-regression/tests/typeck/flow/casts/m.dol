@@ -54,27 +54,27 @@ pub def joined flag @ Bool
 
 pub def misfits()
   let _ = ("x" @ Int)
-  # error: `"x"` does not fit the cast's type `std.Int`
+  # error: `"x"` does not fit the cast's type `Int`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = ("x" @ Int)
   #    |            ^^^
   let _ = ([1, "a"] @ Array[Int])
-  # error: expected `std.Int`, found `"a"`
+  # error: expected `Int`, found `"a"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = ([1, "a"] @ Array[Int])
   #    |                ^^^
   let _ = (do |y| y @ ((Int) -> Str))
   #            ^: flow std.Int
-  # error: `std.Int -> std.Int` does not fit the cast's type `std.Int -> std.Str`
+  # error: `Int -> Int` does not fit the cast's type `Int -> Str`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = (do |y| y @ ((Int) -> Str))
   #    |            ^^^^^^^^
   let _h @ ((Int) -> Str) = do |z| z
   #                             ^: flow std.Int
-  # error: `std.Int -> std.Int` does not fit the annotation `std.Int -> std.Str`
+  # error: `Int -> Int` does not fit the annotation `Int -> Str`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _h @ ((Int) -> Str) = do |z| z
@@ -89,7 +89,7 @@ pub class Node
 # check behind
 pub def assertions node @ Node untyped
   let r = (:STABLE: !@ Release)
-  # warning: this value fits `m.Release`, so `@` suffices
+  # warning: this value fits `Release`, so `@` suffices
   #   --> m.dol:LL:LL
   #    |
   # LL |   let r = (:STABLE: !@ Release)

@@ -18,13 +18,13 @@ pub def run()
   mixed {kind: :A:}
   dict {kind: :B:, size: 1}
   dict {kind: :C:}
-  # error: expected `m.Shape`, found `{kind: :C:}`
+  # error: expected `Shape`, found `{kind: :C:}`
   #   --> m.dol:LL:LL
   #    |
   # LL |   dict {kind: :C:}
   #    |        ^^^^^^^^^^^
   #    |
-  #    = note: `{kind: :C:}` fits no case of `m.Shape`
+  #    = note: `{kind: :C:}` fits no case of `Shape`
   #    = note: case 1: `:C:` does not fit `:A:`
-  #    = note: case 2: `{kind: :C:}` may be missing `size: std.Int`; `:C:` does not fit `:B:`
+  #    = note: case 2: `{kind: :C:}` may be missing `size: Int`; `:C:` does not fit `:B:`
   nil

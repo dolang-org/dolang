@@ -10,7 +10,7 @@ import lax
 pub def writes()
   #     ^~~~~~: decl [in -, out -] (<in, >out) -> nil
   put 1
-  # error: expected output `std.BaseSink[1]`, found the output of `m.writes`
+  # error: expected output `BaseSink[1]`, found the output of `writes`
   #   --> m.dol:LL:LL
   #    |
   # LL |   put 1
@@ -23,7 +23,7 @@ pub def writes_declared >Sink[Int]
 
 pub def reads()
   let _xs = strand.collect()
-  # error: expected input `std.BaseIter[Value]`, found the input of `m.reads`
+  # error: expected input `BaseIter[Value]`, found the input of `reads`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _xs = strand.collect()
@@ -39,7 +39,7 @@ pub def reads_declared <Iter[Int]
 # A `for` without an iteratee takes its input's `(next)`
 pub def loops()
   for _x
-    # error: the input of `m.loops` has no member `(next)`
+    # error: the input of `loops` has no member `(next)`
     #   --> m.dol:LL:LL
     #    |
     # LL |   for _x
@@ -55,7 +55,7 @@ pub def loops_declared <Iter[Int]
 
 pub def loops_array <Array[Int]
   for _x
-    # error: `std.Array[std.Int]` has no member `(next)`
+    # error: `Array[Int]` has no member `(next)`
     #   --> m.dol:LL:LL
     #    |
     # LL |   for _x
@@ -76,7 +76,7 @@ pub def each f @ ((Int) -> nil)
 # needs it annotated; a non-strict callee's omitted channels fit anything
 pub def calls()
   writes_declared()
-  # error: expected output `std.Sink[std.Int]`, found the output of `m.calls`
+  # error: expected output `Sink[Int]`, found the output of `calls`
   #   --> m.dol:LL:LL
   #    |
   # LL |   writes_declared()
@@ -90,26 +90,26 @@ def emit x @ Int >Sink[Str] -> nil
 
 pub def emits_to_bin >Sink[Bin] -> nil
   emit 1
-  # error: expected output `std.Sink[std.Str]`, found `std.Sink[std.Bin]`
+  # error: expected output `Sink[Str]`, found `Sink[Bin]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   emit 1
   #    |   ^^^^^^
   #    |
-  #    = note: `std.Bin` doesn't accept `std.Str`
+  #    = note: `Bin` doesn't accept `Str`
 
 def takes <Iter[Str] -> nil
   nil
 
 pub def takes_from_int <Iter[Int] -> nil
   takes()
-  # error: expected input `std.Iter[std.Str]`, found `std.Iter[std.Int]`
+  # error: expected input `Iter[Str]`, found `Iter[Int]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   takes()
   #    |   ^^^^^^^
   #    |
-  #    = note: `std.Int` does not fit `std.Str`
+  #    = note: `Int` does not fit `Str`
 
 pub def calls_strict()
   each do |_x| nil
@@ -125,7 +125,7 @@ def feed[I] f @ ((<I) -> nil) <I -> nil
 pub def passes_quiet()
   run do
     put "x"
-    # error: expected output `std.BaseSink["x"]`, found the output of `m.passes_quiet`
+    # error: expected output `BaseSink["x"]`, found the output of `passes_quiet`
     #   --> m.dol:LL:LL
     #    |
     # LL |     put "x"
@@ -137,7 +137,7 @@ pub def passes_declared >Sink[Int]
   run do
     put 1
     put "x"
-    # error: expected `std.Int`, found `"x"`
+    # error: expected `Int`, found `"x"`
     #   --> m.dol:LL:LL
     #    |
     # LL |     put "x"
@@ -160,13 +160,13 @@ pub def maps_ambient <Iter[Int] >Sink[Int]
 pub def map_disconnected <Iter[Int] >Sink[Int]
   strand.map 1 do |x|
     let _ = strand.collect()
-    # error: expected input `std.BaseIter[Value]`, found `Value`
+    # error: expected input `BaseIter[Value]`, found `Value`
     #   --> m.dol:LL:LL
     #    |
     # LL |     let _ = strand.collect()
     #    |             ^^^^^^^^^^^^^^^^
     strand.put 1
-    # error: expected output `std.BaseSink[1]`, found `Value`
+    # error: expected output `BaseSink[1]`, found `Value`
     #   --> m.dol:LL:LL
     #    |
     # LL |     strand.put 1
@@ -202,7 +202,7 @@ pub def each_where_channels <Iter[Int] >Sink[Int]
   strand.each do |x| (x + 1)
   strand.where do |x|
     strand.put $x
-    # error: expected output `std.BaseSink[std.Int]`, found `Value`
+    # error: expected output `BaseSink[Int]`, found `Value`
     #   --> m.dol:LL:LL
     #    |
     # LL |     strand.put $x
@@ -215,7 +215,7 @@ def run_int f @ ((>Sink[Int]) -> nil) >Sink[Int] -> nil
 pub def passes_fixed >Sink[Int]
   run_int do
     put "x"
-    # error: expected `std.Int`, found `"x"`
+    # error: expected `Int`, found `"x"`
     #   --> m.dol:LL:LL
     #    |
     # LL |     put "x"
@@ -226,7 +226,7 @@ pub def passes_fixed >Sink[Int]
 pub def spawns()
   let s = strand.spawn do
     put "x"
-    # error: expected output `std.BaseSink["x"]`, found the output of `m.spawns`
+    # error: expected output `BaseSink["x"]`, found the output of `spawns`
     #   --> m.dol:LL:LL
     #    |
     # LL |     put "x"
@@ -239,7 +239,7 @@ pub def spawns()
 pub def named()
   let f = do
     put "x"
-    # error: expected output `std.BaseSink["x"]`, found `Value`
+    # error: expected output `BaseSink["x"]`, found `Value`
     #   --> m.dol:LL:LL
     #    |
     # LL |     put "x"
@@ -260,7 +260,7 @@ pub def annotated >Sink[Int]
   let f @ ((>Sink[Int]) -> nil) = do
     put 1
     put "x"
-    # error: expected `std.Int`, found `"x"`
+    # error: expected `Int`, found `"x"`
     #   --> m.dol:LL:LL
     #    |
     # LL |     put "x"
@@ -271,7 +271,7 @@ pub def annotated >Sink[Int]
 
 pub def cast >Sink[Int]
   let f = ((do put "x") @ ((>Sink[Int]) -> nil))
-  # error: expected `std.Int`, found `"x"`
+  # error: expected `Int`, found `"x"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let f = ((do put "x") @ ((>Sink[Int]) -> nil))
@@ -290,7 +290,7 @@ pub def callback d @ Dict[Str, Int] >Sink[Str]
 pub def deferred xs @ Array[Int] >Sink[Str]
   let _ = xs.iter().map do |x|
     put "x"
-    # error: expected output `std.BaseSink["x"]`, found `Value`
+    # error: expected output `BaseSink["x"]`, found `Value`
     #   --> m.dol:LL:LL
     #    |
     # LL |     put "x"
@@ -311,7 +311,7 @@ pub def redirects_output()
   let out @ Array[Int] = []
   strand.redirect output: $out do
     for _x
-      # error: the input of `m.redirects_output` has no member `(next)`
+      # error: the input of `redirects_output` has no member `(next)`
       #   --> m.dol:LL:LL
       #    |
       # LL |     for _x
@@ -356,7 +356,7 @@ pub def restored_unreadable()
   let input = strand.input()
   strand.with_io :input do
     for _x
-      # error: the input of `m.restored_unreadable` has no member `(next)`
+      # error: the input of `restored_unreadable` has no member `(next)`
       #   --> m.dol:LL:LL
       #    |
       # LL |     for _x
@@ -367,19 +367,19 @@ pub def restored_unreadable()
 pub def exact_unwritable()
   strand.with_io output: "opaque" do
     put 1
-    # error: expected output `std.BaseSink[1]`, found `"opaque"`
+    # error: expected output `BaseSink[1]`, found `"opaque"`
     #   --> m.dol:LL:LL
     #    |
     # LL |     put 1
     #    |     ^^^^^
     #    |
-    #    = note: `"opaque"` has no `(put)`, which `std.BaseSink[1]` requires
+    #    = note: `"opaque"` has no `(put)`, which `BaseSink[1]` requires
     nil
 
 pub def preserves_unreplaced_input()
   strand.with_io output: "opaque" do
     for _x
-      # error: the input of `m.preserves_unreplaced_input` has no member `(next)`
+      # error: the input of `preserves_unreplaced_input` has no member `(next)`
       #   --> m.dol:LL:LL
       #    |
       # LL |     for _x

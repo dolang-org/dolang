@@ -2,7 +2,7 @@
 # may import it.
 
 put 1
-# error: expected output `std.BaseSink[1]`, found `Value`
+# error: expected output `BaseSink[1]`, found `Value`
 #   --> m.dol:LL:LL
 #    |
 # LL | put 1

@@ -8,7 +8,7 @@ import time load @sqlite @term
 pub def scoped_silent() -> nil
   time.timeout 1 do
     put "x"
-  # error: expected output `std.BaseSink["x"]`, found the output of `m.scoped_silent`
+  # error: expected output `BaseSink["x"]`, found the output of `scoped_silent`
   #   --> m.dol:LL:LL
   #    |
   # LL |     put "x"
@@ -19,12 +19,12 @@ pub def scoped_silent() -> nil
 # script's input and output
 pub def loads_silent code @ Bin -> Value
   load.run $code
-# error: expected output `strand.ScriptOut`, found the output of `m.loads_silent`
+# error: expected output `ScriptOut`, found the output of `loads_silent`
 #   --> m.dol:LL:LL
 #    |
 # LL |   load.run $code
 #    |   ^^^^^^^^^^^^^^
-# error: expected input `strand.ScriptIn`, found the input of `m.loads_silent`
+# error: expected input `ScriptIn`, found the input of `loads_silent`
 #   --> m.dol:LL:LL
 #    |
 # LL |   load.run $code
@@ -34,7 +34,7 @@ pub def loads_silent code @ Bin -> Value
 pub def transaction_silent conn @ sqlite.Connection -> nil
   conn.transaction do |_tx|
     put "x"
-  # error: expected output `std.BaseSink["x"]`, found the output of `m.transaction_silent`
+  # error: expected output `BaseSink["x"]`, found the output of `transaction_silent`
   #   --> m.dol:LL:LL
   #    |
   # LL |     put "x"
@@ -45,7 +45,7 @@ pub def transaction_silent conn @ sqlite.Connection -> nil
 # lacks
 pub def join_silent sep @ term.Text -> term.Text
   sep.join()
-# error: expected input `std.Iter[Value]`, found the input of `m.join_silent`
+# error: expected input `Iter[Value]`, found the input of `join_silent`
 #   --> m.dol:LL:LL
 #    |
 # LL |   sep.join()

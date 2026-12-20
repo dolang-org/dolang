@@ -18,11 +18,6 @@ pub class Inherited[T]: Box[T]
 # An override callable on fewer of the instances
 pub class Pinned[T]: Box[T]
   pub def only self @ Pinned[Int] -> T
-    # error: only an `@def` overload may narrow `self` below a `Pinned`
-    #   --> m.dol:LL:LL
-    #    |
-    # LL |   pub def only self @ Pinned[Int] -> T
-    #    |                       ^^^^^^^^^^^
     # error: `only` does not match `Box.only`
     #   --> m.dol:LL:LL
     #    |
@@ -30,7 +25,12 @@ pub class Pinned[T]: Box[T]
     #    |                       ------ as `Box.only` declares it
     # ...
     # LL |   pub def only self @ Pinned[Int] -> T
-    #    |           ^^^^        ----------- parameter `self`: `m.Pinned[m.Int]` here, but `m.Pinned[T]` in `Box.only`
+    #    |           ^^^^        ----------- parameter `self`: `Pinned[Int]` here, but `Pinned[T]` in `Box.only`
+    # error: only an `@def` overload may narrow `self` below a `Pinned`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   pub def only self @ Pinned[Int] -> T
+    #    |                       ^^^^^^^^^^^
     ...
 
 # A receiver wider than its class is still narrowed to the subclass, so an

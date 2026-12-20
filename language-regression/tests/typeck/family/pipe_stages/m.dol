@@ -61,16 +61,16 @@ pub def optional_output flag@Bool
 pub def optional_misfit flag@Bool
   let out = ([] @ Array[Int])
   pipe output: $out (do put "a")
-    # error: `std.Array[std.Int]` does not fit this parameter
+    # error: `Array[Int]` does not fit this parameter
     #   --> m.dol:LL:LL
     #    |
     # LL |   pipe output: $out (do put "a")
     #    |                 ^^^     ------- written here
     #    |
-    #    = note: `std.Int` doesn't accept `std.Str`
+    #    = note: `Int` doesn't accept `Str`
     if flag
       - do collect()
-  # error: expected input `std.BaseIter[Value]`, found `Value`
+  # error: expected input `BaseIter[Value]`, found `Value`
   #   --> m.dol:LL:LL
   #    |
   # LL |       - do collect()
@@ -95,7 +95,7 @@ pub def named_reader()
 
 pub def named_misfit()
   pipe (do put 1) $strs
-  # error: expected `std.Str`, found `1`
+  # error: expected `Str`, found `1`
   #   --> m.dol:LL:LL
   #    |
   # LL |   pipe (do put 1) $strs

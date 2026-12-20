@@ -10,7 +10,7 @@ pub def forward[:K] x @ Keyed[Str, :K] -> K
 
 pub def mismatch[:K] x @ Keyed[Str, :K] -> Str
   x.key
-# error: `K` does not fit the declared result `std.Str`
+# error: `K` does not fit the declared result `Str`
 #   --> m.dol:LL:LL
 #    |
 # LL |   x.key

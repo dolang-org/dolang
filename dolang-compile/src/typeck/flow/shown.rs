@@ -27,7 +27,12 @@ impl<'u> Flow<'_, 'u> {
             }
             func = data.parent;
         }
-        Scoped { tables, scope }
+        Scoped {
+            db: self.db,
+            tables,
+            unit: self.unit,
+            scope,
+        }
     }
 
     /// The schema family or mapped schema that types a value of type `ty`, as a

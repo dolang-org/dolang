@@ -9,13 +9,13 @@ pub def keys n @ Int
   let _ @ Dict[Int, Dict[{?a: Bool}]] = {(n * 2): {a: (n > 0)}}
   let _ @ Dict[Int, Array[(Int | Str)]] = {(n + 1): [n]}
   let _ @ Dict[Int, Dict[{?a: Bool}]] = {1: {b: 1}}
-# error: expected `{?a: std.Bool}`, found `{b: 1}`
+# error: expected `{?a: Bool}`, found `{b: 1}`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ @ Dict[Int, Dict[{?a: Bool}]] = {1: {b: 1}}
 #    |                                             ^^^^^^
 #    |
-#    = note: `{?a: std.Bool}` doesn't admit `b: 1`
+#    = note: `{?a: Bool}` doesn't admit `b: 1`
 
 # A `do` block under such a key takes the schema's value type, as one under a
 # keyword does
@@ -26,7 +26,7 @@ pub def lambdas n @ Int
   let _ @ Dict[Str, ((Str) -> Bool)] = $
     "x": (do |s| s == s.lower())
   let _ @ Dict[Str, ((Int) -> Bool)] = {"x": (do |s| s == s.lower())}
-# error: `std.Int` has no member `lower`
+# error: `Int` has no member `lower`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ @ Dict[Str, ((Int) -> Bool)] = {"x": (do |s| s == s.lower())}

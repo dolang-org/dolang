@@ -192,7 +192,7 @@ pub def wrong c @ Bool xs @ Array[Int]
   #    | |_________^
   ints
     for _x = xs
-      # error: expected `std.Int`, found `"a"`
+      # error: expected `Int`, found `"a"`
       #   --> m.dol:LL:LL
       #    |
       # LL |     for _x = xs
@@ -201,11 +201,11 @@ pub def wrong c @ Bool xs @ Array[Int]
   spec $
     - (do |y| y)
     name: 1
-# error: expected `{std.Int -> std.Int, ?name: std.Str, ?icon: std.Str}`, found `{std.Int -> std.Int, name: 1}`
+# error: expected `{Int -> Int, ?name: Str, ?icon: Str}`, found `{Int -> Int, name: 1}`
 #   --> m.dol:LL:LL
 #    |
 # LL | /     - (do |y| y)
 # LL | |     name: 1
 #    | |___________^
 #    |
-#    = note: `1` does not fit `std.Str`
+#    = note: `1` does not fit `Str`

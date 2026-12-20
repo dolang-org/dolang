@@ -14,7 +14,7 @@ pub def null()
 
 pub def required x @ std.Spread[{Never}]
   let _ = (x @ std.Spread[{}])
-  # error: `std.Spread[{Never}]` does not fit the cast's type `std.Spread[{}]`
+  # error: `Spread[{Never}]` does not fit the cast's type `Spread[{}]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = (x @ std.Spread[{}])

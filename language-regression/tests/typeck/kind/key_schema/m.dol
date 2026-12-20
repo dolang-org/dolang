@@ -16,7 +16,7 @@ pub def written t @ Table[Int, Schema: {a: Int}] -> Dict[{a: Int}]
 
 pub def mismatch t @ Table[Int, Schema: {a: Int}] -> Dict[{a: Str}]
   t.rows
-# error: `std.Dict[{a: std.Int}]` does not fit the declared result `std.Dict[{a: std.Str}]`
+# error: `Dict[{a: Int}]` does not fit the declared result `Dict[{a: Str}]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   t.rows
@@ -24,7 +24,7 @@ pub def mismatch t @ Table[Int, Schema: {a: Int}] -> Dict[{a: Str}]
 
 pub def through t @ Table[Int, Schema: {a: Int}] -> Dict[{a: Str}]
   forward $t
-# error: `std.Dict[{a: std.Int}]` does not fit the declared result `std.Dict[{a: std.Str}]`
+# error: `Dict[{a: Int}]` does not fit the declared result `Dict[{a: Str}]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   forward $t

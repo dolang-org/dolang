@@ -37,7 +37,7 @@ pub def fresh it @ BaseIter[Int] xs @ Array[Int]
 
 pub def member it @ BaseIter[Int]
   it.map(do |x| x)
-# error: `std.BaseIter[std.Int]` has no member `map`
+# error: `std.BaseIter[Int]` has no member `map`
 #   --> m.dol:LL:LL
 #    |
 # LL |   it.map(do |x| x)

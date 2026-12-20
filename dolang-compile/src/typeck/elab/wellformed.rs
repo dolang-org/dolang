@@ -21,8 +21,6 @@
 //! lanes, which leaves no other way for a signature to admit a key that isn't a
 //! symbol. Recursion among transparent aliases must be contractive and regular.
 
-use std::borrow::Cow;
-
 use dolang_util::sort::SortDyn;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -30,8 +28,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::{
     AccessorChannel, BadRecursion, BinderRef, BoundLanes, BoundViolation, DeclNode, Designated,
     Diag, DynamicCast, Fill, Head, KeyedPatternPacks, NegativeCount, NotAClass, ParameterKeys,
-    QuantifiedArgument, Referent, RestLanes, Role, SettledCycle, SettledValue, Tables, UnitDiag,
-    UnquotableResult, interface,
+    QuantifiedArgument, Referent, RestLanes, Role, Scoped, SettledCycle, SettledValue, Tables,
+    UnitDiag, UnquotableResult, interface,
     quote::Unquotable,
     sig::{self, Form},
     surface::{
@@ -46,9 +44,9 @@ use crate::{
         settings::Level,
         solver::{EnvironmentId, Gas, Issue, Provenance, Residual, Solver, Status},
         r#type::{
-            Argument, Binder, Binding, BoundRef, Collection, Database, DeclId, DeclKind, Element,
-            Function, Intrinsic, Kind, Literal, Multiplicity, Names, Rest, SchemaItem,
-            SettledMember, Style, Type, TypeId, UnionMember, UnitId, UnitSpan,
+            Argument, Binder, Binding, BoundRef, Database, DeclId, DeclKind, Element, Function,
+            Intrinsic, Kind, Literal, Multiplicity, Rest, SchemaItem, SettledMember, Style, Type,
+            TypeId, UnionMember, UnitId, UnitSpan,
         },
     },
 };
@@ -699,10 +697,11 @@ impl Check<'_, '_> {
                 let names: Vec<String> = (declared.iter())
                     .map(|binder| db.symbol(binder.name).to_owned())
                     .collect();
-                let spelled = Spelled {
+                let spelled = Scoped {
                     db,
                     tables: self.tables,
                     unit,
+                    scope: Vec::new(),
                 };
                 db.render_in(bound, &names, &spelled, Style::Reader)
             }
@@ -1371,38 +1370,4 @@ fn each_item(db: &Database, rest: Rest, bound: TypeId) -> Option<TypeId> {
         _ => None,
     }?;
     (item != db.top()).then_some(item)
-}
-
-/// The tables' names, with a unit's own top-level declarations and its prelude
-/// items named bare, as the unit writes them
-struct Spelled<'a, 'u> {
-    db: &'a Database,
-    tables: &'a Tables<'u>,
-    unit: UnitId,
-}
-
-impl Spelled<'_, '_> {
-    fn bare(&self, id: DeclId) -> Option<&str> {
-        let tables = self.tables;
-        let decl = tables.try_decl(id).filter(|decl| decl.outer.is_none())?;
-        let name = self.db.symbol(self.db.declaration(id).source.name?);
-        if decl.unit == self.unit {
-            return Some(name);
-        }
-        let module = tables.info(decl.unit).module?;
-        tables.info(self.unit).source?.prelude_name(module, name)
-    }
-}
-
-impl Names for Spelled<'_, '_> {
-    fn declaration(&self, id: DeclId) -> Cow<'_, str> {
-        match self.bare(id) {
-            Some(name) => Cow::Borrowed(name),
-            None => self.tables.declaration(id),
-        }
-    }
-
-    fn collection(&self, id: DeclId) -> Option<Collection> {
-        self.tables.collection(id)
-    }
 }

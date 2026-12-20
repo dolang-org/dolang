@@ -21,7 +21,7 @@ pub def keyed **xs
 
 pub def member ...xs
   xs.bogus
-# error: `std.Pack[...Unknown{}]` has no member `bogus`
+# error: `Pack[...Unknown{}]` has no member `bogus`
 #   --> m.dol:LL:LL
 #    |
 # LL |   xs.bogus
@@ -40,7 +40,7 @@ def led a @ Int ...xs
 pub def leading()
   led 1 "x" k: 2
   led "x"
-  # error: expected `std.Int`, found `"x"`
+  # error: expected `Int`, found `"x"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   led "x"

@@ -19,7 +19,7 @@ f $
       parse: do |s| s.len
     do |a|
       let x @ Str = a[:n:]
-      # error: `std.Int` does not fit the annotation `std.Str`
+      # error: `Int` does not fit the annotation `Str`
       #   --> main.dol:LL:LL
       #    |
       # LL |       let x @ Str = a[:n:]

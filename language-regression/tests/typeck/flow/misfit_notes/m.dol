@@ -8,28 +8,28 @@ pub def kinds _d @ Dict[{kind: (:a: | :b:), name: Str}]
 pub def decayed()
   let d = {kind: :a:, name: "x"}
   kinds $d
-# error: expected `std.Dict[{kind: :a: | :b:, name: std.Str}]`, found `std.Dict[std.Sym, std.Str | std.Sym]`
+# error: expected `Dict[{kind: :a: | :b:, name: Str}]`, found `Dict[Sym, Str | Sym]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   kinds $d
 #    |          ^
 #    |
-#    = note: `{*(std.Sym): std.Str | std.Sym}` may be missing `kind: :a: | :b:`
-#    = note: `std.Str | std.Sym` does not fit `:a: | :b:`
-#    = note: in `{*(std.Sym): std.Str | std.Sym}`
+#    = note: `{*(Sym): Str | Sym}` may be missing `kind: :a: | :b:`
+#    = note: `Str | Sym` does not fit `:a: | :b:`
+#    = note: in `{*(Sym): Str | Sym}`
 
 pub def items()
   kinds {kind: :c:, name: 1}
-  # error: expected `{kind: :a: | :b:, name: std.Str}`, found `{kind: :c:, name: 1}`
+  # error: expected `{kind: :a: | :b:, name: Str}`, found `{kind: :c:, name: 1}`
   #   --> m.dol:LL:LL
   #    |
   # LL |   kinds {kind: :c:, name: 1}
   #    |         ^^^^^^^^^^^^^^^^^^^^
   #    |
-  #    = note: `1` does not fit `std.Str`
+  #    = note: `1` does not fit `Str`
   #    = note: `:c:` does not fit `:a: | :b:`
   kinds {name: "x"}
-  # error: expected `{kind: :a: | :b:, name: std.Str}`, found `{name: "x"}`
+  # error: expected `{kind: :a: | :b:, name: Str}`, found `{name: "x"}`
   #   --> m.dol:LL:LL
   #    |
   # LL |   kinds {name: "x"}
@@ -37,13 +37,13 @@ pub def items()
   #    |
   #    = note: `{name: "x"}` may be missing `kind: :a: | :b:`
   kinds {kind: :a:, name: "x", extra: 1}
-# error: expected `{kind: :a: | :b:, name: std.Str}`, found `{kind: :a:, name: "x", extra: 1}`
+# error: expected `{kind: :a: | :b:, name: Str}`, found `{kind: :a:, name: "x", extra: 1}`
 #   --> m.dol:LL:LL
 #    |
 # LL |   kinds {kind: :a:, name: "x", extra: 1}
 #    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 #    |
-#    = note: `{kind: :a: | :b:, name: std.Str}` doesn't admit `extra: 1`
+#    = note: `{kind: :a: | :b:, name: Str}` doesn't admit `extra: 1`
 
 # A contravariant position swaps which side is found
 pub def takes _f @ ((Dict[{a: Int}]) -> nil)
@@ -54,18 +54,18 @@ pub def needs_b _d @ Dict[{a: Int, b: Int}] -> nil
 
 pub def reversed()
   takes $needs_b
-# error: expected `std.Dict[{a: std.Int}] -> nil`, found `std.Dict[{a: std.Int, b: std.Int}] -> nil`
+# error: expected `Dict[{a: Int}] -> nil`, found `Dict[{a: Int, b: Int}] -> nil`
 #   --> m.dol:LL:LL
 #    |
 # LL |   takes $needs_b
 #    |          ^^^^^^^
 #    |
-#    = note: `{a: std.Int}` doesn't admit `b: std.Int`
-#    = note: in `std.Dict[{a: std.Int, b: std.Int}]`
-#    = note: in `{std.Dict[{a: std.Int, b: std.Int}]}`
-#    = note: `{a: std.Int, b: std.Int}` requires `b: std.Int`, which `{a: std.Int}` may be missing
-#    = note: in `std.Dict[{a: std.Int, b: std.Int}]`
-#    = note: in `{std.Dict[{a: std.Int, b: std.Int}]}`
+#    = note: `{a: Int}` doesn't admit `b: Int`
+#    = note: in `Dict[{a: Int, b: Int}]`
+#    = note: in `{Dict[{a: Int, b: Int}]}`
+#    = note: `{a: Int, b: Int}` requires `b: Int`, which `{a: Int}` may be missing
+#    = note: in `Dict[{a: Int, b: Int}]`
+#    = note: in `{Dict[{a: Int, b: Int}]}`
 
 # Rigid positional packs in another order can't line up
 pub def swapped[*Xs, *Ys] t @ Tuple[...Xs, ...Ys]

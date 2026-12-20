@@ -9,7 +9,7 @@ pub def ends_nil()
 # A procedure ending in an incidental value needs a trailing `nil`
 pub def ends_value a @ Array[Int]
   a.pop()
-# error: `std.Int` does not fit the declared result `nil`
+# error: `Int` does not fit the declared result `nil`
 #   --> m.dol:LL:LL
 #    |
 # LL |   a.pop()

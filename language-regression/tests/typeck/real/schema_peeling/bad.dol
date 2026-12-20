@@ -10,7 +10,7 @@ def combo :kind@Str :extra@Str
 pub def mismatched()
   let f = apply_fixture $inject $combo
   f kind: 1
-# error: expected `std.Str`, found `1`
+# error: expected `Str`, found `1`
 #   --> bad.dol:LL:LL
 #    |
 # LL |   f kind: 1
@@ -29,7 +29,7 @@ pub def curried_mismatched()
   let injecting = curry $inject
   let f = injecting $combo
   f kind: 1
-# error: expected `std.Str`, found `1`
+# error: expected `Str`, found `1`
 #   --> bad.dol:LL:LL
 #    |
 # LL |   f kind: 1

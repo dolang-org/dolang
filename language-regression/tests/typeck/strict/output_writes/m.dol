@@ -51,7 +51,7 @@ pub def replaced()
 pub def bound_first()
   let block = do
     put 1
-  # error: expected output `std.BaseSink[1]`, found `Value`
+  # error: expected output `BaseSink[1]`, found `Value`
   #   --> m.dol:LL:LL
   #    |
   # LL |     put 1
@@ -96,7 +96,7 @@ pub def read_annotated()
 pub def bounded()
   ints do
     put foo
-  # error: `(>strand.PipeSender[std.Str]) -> nil` does not fit this parameter
+  # error: `(>strand.PipeSender[Str]) -> nil` does not fit this parameter
   #   --> m.dol:LL:LL
   #    |
   # LL |     ints do
@@ -106,7 +106,7 @@ pub def bounded()
   #    |       |
   #    |       written here
   #    |
-  #    = note: `std.Str` does not fit `std.Int`
+  #    = note: `Str` does not fit `Int`
   nil
 
 # A block that writes nothing leaves its output to defaulting

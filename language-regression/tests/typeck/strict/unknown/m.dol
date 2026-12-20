@@ -63,7 +63,7 @@ pub def uncalled() -> Int
   let _ = f
   #       ^: flow (Value, <Value, >Value) -> Value
   f 1
-# error: `Value` does not fit the declared result `std.Int`
+# error: `Value` does not fit the declared result `Int`
 #   --> m.dol:LL:LL
 #    |
 # LL |   f 1

@@ -42,5 +42,5 @@ do
     #    |                       - as `Read.get` declares it
     # ...
     # LL |   pub def get _self -> Other
-    #    |           ^^^          ----- return type: `m.Other` here, but `m.Num` in `Read.get`
+    #    |           ^^^          ----- return type: `Other` here, but `Num` in `Read.get`
     ...

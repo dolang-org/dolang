@@ -8,29 +8,29 @@ pub def valid() -> Int
 
 pub def invalid() -> Int
   int 42 base: 16
-  # error: no overload of `std.int` accepts these arguments
+  # error: no overload of `int` accepts these arguments
   #   --> m.dol:LL:LL
   #    |
   # LL |   int 42 base: 16
   #    |   ^^^^^^^^^^^^^^^
   #    |
-  #    = note: `(std.Bool | std.Float | std.Int | std.Str) -> std.Int`: the callee takes no such argument
-  #    = note: `(std.Str, base: std.Int) -> std.Int`: expected `std.Str`, found `42`
+  #    = note: `(Bool | Float | Int | Str) -> Int`: the callee takes no such argument
+  #    = note: `(Str, base: Int) -> Int`: expected `Str`, found `42`
   int "42" base: "10"
-  # error: no overload of `std.int` accepts these arguments
+  # error: no overload of `int` accepts these arguments
   #   --> m.dol:LL:LL
   #    |
   # LL |   int "42" base: "10"
   #    |   ^^^^^^^^^^^^^^^^^^^
   #    |
-  #    = note: `(std.Bool | std.Float | std.Int | std.Str) -> std.Int`: the callee takes no such argument
-  #    = note: `(std.Str, base: std.Int) -> std.Int`: expected `std.Int`, found `"10"`
+  #    = note: `(Bool | Float | Int | Str) -> Int`: the callee takes no such argument
+  #    = note: `(Str, base: Int) -> Int`: expected `Int`, found `"10"`
   int "42" base: nil
-# error: no overload of `std.int` accepts these arguments
+# error: no overload of `int` accepts these arguments
 #   --> m.dol:LL:LL
 #    |
 # LL |   int "42" base: nil
 #    |   ^^^^^^^^^^^^^^^^^^
 #    |
-#    = note: `(std.Bool | std.Float | std.Int | std.Str) -> std.Int`: the callee takes no such argument
-#    = note: `(std.Str, base: std.Int) -> std.Int`: expected `std.Int`, found `nil`
+#    = note: `(Bool | Float | Int | Str) -> Int`: the callee takes no such argument
+#    = note: `(Str, base: Int) -> Int`: expected `Int`, found `nil`

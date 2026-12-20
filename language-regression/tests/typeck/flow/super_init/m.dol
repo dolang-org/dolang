@@ -22,7 +22,7 @@ pub class All: Base
 
 pub class Some: Base
   def (init) self flag @ Bool
-    # error: `(init)` returns before superclass `m.Base` is initialized
+    # error: `(init)` returns before superclass `Base` is initialized
     #   --> m.dol:LL:LL
     #    |
     # LL |   def (init) self flag @ Bool
@@ -33,7 +33,7 @@ pub class Some: Base
 pub class Early: Base
   def (init) self
     self.method()
-    # error: `self` escapes before superclass `m.Base` is initialized
+    # error: `self` escapes before superclass `Base` is initialized
     #   --> m.dol:LL:LL
     #    |
     # LL |     self.method()
@@ -43,7 +43,7 @@ pub class Early: Base
 pub class Captured: Base
   def (init) self
     let _ = (do self.method())
-    # error: a function capturing `self` is created before superclass `m.Base` is initialized
+    # error: a function capturing `self` is created before superclass `Base` is initialized
     #   --> m.dol:LL:LL
     #    |
     # LL |     let _ = (do self.method())
@@ -65,7 +65,7 @@ pub class Public: Base
 
   def (init) self
     self.b = 2
-    # error: `self` escapes before superclass `m.Base` is initialized
+    # error: `self` escapes before superclass `Base` is initialized
     #   --> m.dol:LL:LL
     #    |
     # LL |     self.b = 2
@@ -87,7 +87,7 @@ pub class Other
 
 pub class Both: Base Other
   def (init) self
-    # error: `(init)` returns before superclass `m.Other` is initialized
+    # error: `(init)` returns before superclass `Other` is initialized
     #   --> m.dol:LL:LL
     #    |
     # LL |   def (init) self
@@ -112,7 +112,7 @@ pub class Middle: Base
 
 pub class Inheriting: Middle
   def (init) _self
-    # error: `(init)` returns before superclass `m.Middle` is initialized
+    # error: `(init)` returns before superclass `Middle` is initialized
     #   --> m.dol:LL:LL
     #    |
     # LL |   def (init) _self
@@ -124,7 +124,7 @@ pub class Indirect: Base
   def (init) self
     let base = impl(Base)
     base.(init) $self
-# error: `self` escapes before superclass `m.Base` is initialized
+# error: `self` escapes before superclass `Base` is initialized
 #   --> m.dol:LL:LL
 #    |
 # LL |     base.(init) $self
@@ -146,7 +146,7 @@ pub class DottedMissing: std.RuntimeError
 # A default `(init)` passes `self` on to the first superclass's `(init)`, but no
 # other
 pub class DefaultBoth: Base Other
-# error: `self` escapes from the default `(init)` before superclass `m.Other` is initialized
+# error: `self` escapes from the default `(init)` before superclass `Other` is initialized
 #   --> m.dol:LL:LL
 #    |
 # LL | pub class DefaultBoth: Base Other

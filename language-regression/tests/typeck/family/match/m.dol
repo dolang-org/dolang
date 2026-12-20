@@ -101,24 +101,24 @@ pub def flags()
   # LL |   bounded {kind: :OPT:}
   #    |           ^^^^^^^^^^^^^
   #    |
-  #    = note: `std.Str` does not fit `std.Bool`
-  #    = note: the case it fits gives `m.SpecSchema[std.Str]`
+  #    = note: `Str` does not fit `Bool`
+  #    = note: the case it fits gives `SpecSchema[Str]`
   nil
 
 pub def none()
   let r = parse
     what:
       kind: :BOGUS:
-  # error: expected `m.SpecSchema`, found `{kind: :BOGUS:}`
+  # error: expected `SpecSchema`, found `{kind: :BOGUS:}`
   #   --> m.dol:LL:LL
   #    |
   # LL |       kind: :BOGUS:
   #    |       ^^^^^^^^^^^^^
   #    |
-  #    = note: `{kind: :BOGUS:}` fits no case of `m.SpecSchema`
+  #    = note: `{kind: :BOGUS:}` fits no case of `SpecSchema`
   #    = note: case 1: `:BOGUS:` does not fit `:FLAG:`
   #    = note: cases 2, 3: `{kind: :BOGUS:}` may be missing `collect: true`; `:BOGUS:` does not fit `:OPT:`
-  #    = note: case 4: `{kind: :BOGUS:}` may be missing `parse: std.Str -> #0.1`; `:BOGUS:` does not fit `:OPT:`
+  #    = note: case 4: `{kind: :BOGUS:}` may be missing `parse: Str -> #0.1`; `:BOGUS:` does not fit `:OPT:`
   #    = note: case 5: `:BOGUS:` does not fit `:OPT:`
   let _ = r
   nil
@@ -126,15 +126,15 @@ pub def none()
 pub def decayed()
   let spec = {kind: :FLAG:}
   let r = parse v: $spec
-  # error: expected `m.Spec[Value]`, found `std.Dict[std.Sym, std.Sym]`
+  # error: expected `Spec[Value]`, found `Dict[Sym, Sym]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let r = parse v: $spec
   #    |                     ^^^^
   #    |
-  #    = note: `{*(std.Sym): std.Sym}` fits no case of `m.SpecSchema`
-  #    = note: case 1: `{*(std.Sym): std.Sym}` may be missing `kind: :FLAG:`; `std.Sym` does not fit `:FLAG:`
-  #    = note: cases 2 to 5: `{*(std.Sym): std.Sym}` may be missing `kind: :OPT:`; `std.Sym` does not fit `:OPT:`
+  #    = note: `{*(Sym): Sym}` fits no case of `SpecSchema`
+  #    = note: case 1: `{*(Sym): Sym}` may be missing `kind: :FLAG:`; `Sym` does not fit `:FLAG:`
+  #    = note: cases 2 to 5: `{*(Sym): Sym}` may be missing `kind: :OPT:`; `Sym` does not fit `:OPT:`
   let _ = r
   nil
 
@@ -143,19 +143,19 @@ pub def computed flag@Bool
     v:
       kind: :OPT:
       collect: $flag
-  # error: expected `m.SpecSchema`, found `{kind: :OPT:, collect: std.Bool}`
+  # error: expected `SpecSchema`, found `{kind: :OPT:, collect: Bool}`
   #   --> m.dol:LL:LL
   #    |
   # LL | /       kind: :OPT:
   # LL | |       collect: $flag
   #    | |____________________^
   #    |
-  #    = note: `{kind: :OPT:, collect: std.Bool}` fits no case of `m.SpecSchema`
-  #    = note: case 1: `{kind: :FLAG:, ?default: std.Bool}` doesn't admit `collect: std.Bool`; `:OPT:` does not fit `:FLAG:`
-  #    = note: case 2: `{kind: :OPT:, collect: std.Bool}` may be missing `parse: std.Str -> #0.1`; `std.Bool` does not fit `true`
-  #    = note: case 3: `std.Bool` does not fit `true`
-  #    = note: case 4: `{kind: :OPT:, collect: std.Bool}` may be missing `parse: std.Str -> #0.1`; `std.Bool` does not fit `false`
-  #    = note: case 5: `std.Bool` does not fit `false`
+  #    = note: `{kind: :OPT:, collect: Bool}` fits no case of `SpecSchema`
+  #    = note: case 1: `{kind: :FLAG:, ?default: Bool}` doesn't admit `collect: Bool`; `:OPT:` does not fit `:FLAG:`
+  #    = note: case 2: `{kind: :OPT:, collect: Bool}` may be missing `parse: Str -> #0.1`; `Bool` does not fit `true`
+  #    = note: case 3: `Bool` does not fit `true`
+  #    = note: case 4: `{kind: :OPT:, collect: Bool}` may be missing `parse: Str -> #0.1`; `Bool` does not fit `false`
+  #    = note: case 5: `Bool` does not fit `false`
   let _ = r
   nil
 
@@ -166,42 +166,42 @@ pub def wrong_value()
     v:
       kind: :FLAG:
       default: 3
-  # error: expected `m.SpecSchema[std.Bool]`, found `{kind: :FLAG:, default: 3}`
+  # error: expected `SpecSchema[Bool]`, found `{kind: :FLAG:, default: 3}`
   #   --> m.dol:LL:LL
   #    |
   # LL | /       kind: :FLAG:
   # LL | |       default: 3
   #    | |________________^
   #    |
-  #    = note: `3` does not fit `std.Bool`
+  #    = note: `3` does not fit `Bool`
   let _ = r
   nil
 
 pub def wrong_parse()
   let r = inner {kind: :OPT:, parse: 3}
-  # error: expected `m.SpecSchema[Never]`, found `{kind: :OPT:, parse: 3}`
+  # error: expected `SpecSchema[Never]`, found `{kind: :OPT:, parse: 3}`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let r = inner {kind: :OPT:, parse: 3}
   #    |                 ^^^^^^^^^^^^^^^^^^^^^^^
   #    |
-  #    = note: `3` does not fit `std.Str -> Never`
+  #    = note: `3` does not fit `Str -> Never`
   let _ = r
   nil
 
 # A key no case has rejects each, by the key or by another item
 pub def extra_key()
   let x @ Spec[Bool] = {kind: :FLAG:, extra: 3}
-  # error: expected `m.SpecSchema`, found `{kind: :FLAG:, extra: 3}`
+  # error: expected `SpecSchema`, found `{kind: :FLAG:, extra: 3}`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let x @ Spec[Bool] = {kind: :FLAG:, extra: 3}
   #    |                        ^^^^^^^^^^^^^^^^^^^^^^^^
   #    |
-  #    = note: `{kind: :FLAG:, extra: 3}` fits no case of `m.SpecSchema`
-  #    = note: case 1: `{kind: :FLAG:, ?default: std.Bool}` doesn't admit `extra: 3`
+  #    = note: `{kind: :FLAG:, extra: 3}` fits no case of `SpecSchema`
+  #    = note: case 1: `{kind: :FLAG:, ?default: Bool}` doesn't admit `extra: 3`
   #    = note: cases 2, 3: `{kind: :FLAG:, extra: 3}` may be missing `collect: true`; `:FLAG:` does not fit `:OPT:`
-  #    = note: case 4: `{kind: :FLAG:, extra: 3}` may be missing `parse: std.Str -> #0.1`; `:FLAG:` does not fit `:OPT:`
+  #    = note: case 4: `{kind: :FLAG:, extra: 3}` may be missing `parse: Str -> #0.1`; `:FLAG:` does not fit `:OPT:`
   #    = note: case 5: `{kind: :OPT:, ?collect: false, ?default: #0.1}` doesn't admit `extra: 3`; `:FLAG:` does not fit `:OPT:`
   let _ = x
   nil
@@ -209,30 +209,30 @@ pub def extra_key()
 # What the chosen case builds is checked against the family's arguments
 pub def result()
   let x @ Spec[Int] = {kind: :FLAG:}
-  # error: expected `m.SpecSchema[std.Int]`, found `{kind: :FLAG:}`
+  # error: expected `SpecSchema[Int]`, found `{kind: :FLAG:}`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let x @ Spec[Int] = {kind: :FLAG:}
   #    |                       ^^^^^^^^^^^^^^
   #    |
-  #    = note: `std.Bool` does not fit `std.Int`
-  #    = note: the case it fits gives `m.SpecSchema[std.Bool]`
+  #    = note: `Bool` does not fit `Int`
+  #    = note: the case it fits gives `SpecSchema[Bool]`
   let _ = x
   nil
 
 # A schema passed where the family's arguments aren't solved names its cases
 pub def direct()
   let x @ Int = inner {kind: :BOGUS:}
-  # error: expected `m.SpecSchema`, found `{kind: :BOGUS:}`
+  # error: expected `SpecSchema`, found `{kind: :BOGUS:}`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let x @ Int = inner {kind: :BOGUS:}
   #    |                       ^^^^^^^^^^^^^^^
   #    |
-  #    = note: `{kind: :BOGUS:}` fits no case of `m.SpecSchema`
+  #    = note: `{kind: :BOGUS:}` fits no case of `SpecSchema`
   #    = note: case 1: `:BOGUS:` does not fit `:FLAG:`
   #    = note: cases 2, 3: `{kind: :BOGUS:}` may be missing `collect: true`; `:BOGUS:` does not fit `:OPT:`
-  #    = note: case 4: `{kind: :BOGUS:}` may be missing `parse: std.Str -> #0.1`; `:BOGUS:` does not fit `:OPT:`
+  #    = note: case 4: `{kind: :BOGUS:}` may be missing `parse: Str -> #0.1`; `:BOGUS:` does not fit `:OPT:`
   #    = note: case 5: `:BOGUS:` does not fit `:OPT:`
   let _ = x
   nil
@@ -256,15 +256,15 @@ pub def classes()
   let _ = b
   #       ^: flow std.Str
   let _ = told {v: 3.5}
-  # error: expected `m.Told`, found `{v: std.Float}`
+  # error: expected `Told`, found `{v: Float}`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = told {v: 3.5}
   #    |                ^^^^^^^^
   #    |
-  #    = note: `{v: std.Float}` fits no case of `m.Told`
-  #    = note: case 1: `std.Float` does not fit `std.Int`
-  #    = note: case 2: `std.Float` does not fit `std.Str`
+  #    = note: `{v: Float}` fits no case of `Told`
+  #    = note: case 1: `Float` does not fit `Int`
+  #    = note: case 2: `Float` does not fit `Str`
   nil
 
 # A type argument tells no cases apart, so one that doesn't fit is an error in
@@ -280,16 +280,16 @@ pub def elems[T] _d @ Dict[Elems[T]] -> T
 
 pub def argument xs@Array[Str]
   let _ = elems {v: xs}
-  # error: expected `m.Elems[std.Int]`, found `{v: std.Array[std.Str]}`
+  # error: expected `Elems[Int]`, found `{v: Array[Str]}`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = elems {v: xs}
   #    |                 ^^^^^^^
   #    |
-  #    = note: `std.Str` doesn't accept `std.Int`
-  #    = note: in `std.Array[std.Str]`
-  #    = note: `std.Str` does not fit `std.Int`
-  #    = note: in `std.Array[std.Str]`
+  #    = note: `Str` doesn't accept `Int`
+  #    = note: in `Array[Str]`
+  #    = note: `Str` does not fit `Int`
+  #    = note: in `Array[Str]`
   nil
 
 # An item that tells its case from no other is checked once the case is chosen
@@ -303,7 +303,7 @@ pub def single[T] _d @ Dict[Single[T]] -> T
 
 pub def literal()
   let _ = single {kind: :B:, v: 1}
-  # error: expected `m.Single[1]`, found `{kind: :B:, v: 1}`
+  # error: expected `Single[1]`, found `{kind: :B:, v: 1}`
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = single {kind: :B:, v: 1}
@@ -337,9 +337,9 @@ pub def counted()
   # LL |   let _ = lengths((1, 2, 3))
   #    |                   ^^^^^^^^^
   #    |
-  #    = note: `{1, 2, 3}` fits no case of `m.Lengths`
-  #    = note: case 1: `{std.Int}` doesn't admit positional `2`
-  #    = note: case 2: `{std.Int, #0.0}` doesn't admit positional `3`
+  #    = note: `{1, 2, 3}` fits no case of `Lengths`
+  #    = note: case 1: `{Int}` doesn't admit positional `2`
+  #    = note: case 2: `{Int, #0.0}` doesn't admit positional `3`
   nil
 
 # A binder a case passes through is the family's argument, so one that nothing

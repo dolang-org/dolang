@@ -70,7 +70,7 @@ pub def members h @ Holder
   let _ = h.mixed 1
   #   ^: flow std.Int | std.Str
   h.callee "bad"
-# error: expected `std.Int`, found `"bad"`
+# error: expected `Int`, found `"bad"`
 #   --> m.dol:LL:LL
 #    |
 # LL |   h.callee "bad"
@@ -102,13 +102,13 @@ pub def instances f @ Callable c @ Child g @ Generic[Int] n @ Int
   let _ = callback
   #   ^: flow "s"
   f "bad"
-  # error: expected `std.Int`, found `"bad"`
+  # error: expected `Int`, found `"bad"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   f "bad"
   #    |     ^^^^^
   f 1 label: 2
-  # error: expected `std.Str`, found `2`
+  # error: expected `Str`, found `2`
   #   --> m.dol:LL:LL
   #    |
   # LL |   f 1 label: 2
@@ -126,13 +126,13 @@ pub def instances f @ Callable c @ Child g @ Generic[Int] n @ Int
   # LL |   f 1 2
   #    |       ^
   g "bad" do |x| x
-  # error: expected `std.Int`, found `"bad"`
+  # error: expected `Int`, found `"bad"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   g "bad" do |x| x
   #    |     ^^^^^
   let _wrong @ Int = f 1
-# error: `std.Str` does not fit the annotation `std.Int`
+# error: `Str` does not fit the annotation `Int`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _wrong @ Int = f 1
@@ -154,10 +154,10 @@ pub def overloads p @ Picker s @ Strict x
   # LL |   s true
   #    |   ^^^^^^
   #    |
-  #    = note: `(m.Strict, std.Int) -> std.Int`: expected `std.Int`, found `true`
-  #    = note: `(m.Strict, std.Str) -> std.Str`: expected `std.Str`, found `true`
+  #    = note: `(Strict, Int) -> Int`: expected `Int`, found `true`
+  #    = note: `(Strict, Str) -> Str`: expected `Str`, found `true`
   let _wrong @ Str = p 1
-# error: `std.Int` does not fit the annotation `std.Str`
+# error: `Int` does not fit the annotation `Str`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _wrong @ Str = p 1
@@ -179,7 +179,7 @@ do
   let _ = f ...((1 + 2),)
   #   ^: flow std.Int | std.Str
   f "bad"
-  # error: expected `std.Int`, found `"bad"`
+  # error: expected `Int`, found `"bad"`
   #   --> m.dol:LL:LL
   #    |
   # LL |   f "bad"
@@ -214,7 +214,7 @@ pub def dynamic x e @ Empty
     #   ^: flow Unknown
     v
   e()
-# error: `m.Empty` has no member `(call)`
+# error: `Empty` has no member `(call)`
 #   --> m.dol:LL:LL
 #    |
 # LL |   e()
@@ -226,7 +226,7 @@ pub def funcs f @ Func g @ (Func | Callable)
   # Gradually, a union is called through the member that has one
   let _ = g 1
   #   ^: flow std.Str
-# error: `std.Func` has no member `(call)`
+# error: `Func` has no member `(call)`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = f 1 key: 2

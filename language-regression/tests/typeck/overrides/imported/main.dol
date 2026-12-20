@@ -9,7 +9,7 @@ pub class Positional: Base
     #   --> main.dol:LL:LL
     #    |
     # LL |   pub def pos _self b @ Str -> Whole
-    #    |           ^^^           --- parameter `b`: `std.Str` here, but `base.Whole` in `Base.pos`
+    #    |           ^^^           --- parameter `b`: `Str` here, but `base.Whole` in `Base.pos`
     #    |
     #   ::: base.dol:LL:LL
     #    |

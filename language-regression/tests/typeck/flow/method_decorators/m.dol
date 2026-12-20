@@ -79,7 +79,7 @@ pub class Box
 
   #[strs]
   #[getter]
-  # error: expected `m.Box -> std.Int`, found `std.Getter[m.Box, std.Int]`
+  # error: expected `Box -> Int`, found `std.Getter[Box, Int]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   #[getter]
@@ -135,13 +135,13 @@ pub class Box
   #[same]
   #[strs]
   pub def wrong _self -> Str
-    # error: expected `m.Box -> std.Int`, found `m.Box -> std.Str`
+    # error: expected `Box -> Int`, found `Box -> Str`
     #   --> m.dol:LL:LL
     #    |
     # LL |   pub def wrong _self -> Str
     #    |           ^^^^^
     #    |
-    #    = note: `std.Str` does not fit `std.Int`
+    #    = note: `Str` does not fit `Int`
     "w"
 
 pub class Cell[T]
@@ -159,7 +159,7 @@ pub def use b @ Box c @ Cell[Int]
   #   ^~~~: flow std.Str
   b.label = "l"
   b.label = 1
-  # error: expected `std.Str`, found `1`
+  # error: expected `Str`, found `1`
   #   --> m.dol:LL:LL
   #    |
   # LL |   b.label = 1

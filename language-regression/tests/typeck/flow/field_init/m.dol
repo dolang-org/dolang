@@ -37,7 +37,7 @@ pub class Counter
 
 pub class Misfit
   field count @ Int = "zero"
-  # error: default `"zero"` does not fit the annotation `std.Int`, and isn't a `nil` or symbol sentinel
+  # error: default `"zero"` does not fit the annotation `Int`, and isn't a `nil` or symbol sentinel
   #   --> m.dol:LL:LL
   #    |
   # LL |   field count @ Int = "zero"
@@ -45,7 +45,7 @@ pub class Misfit
 
   def (init) self
     self.#count = "one"
-    # error: `"one"` does not fit the annotation `std.Int`
+    # error: `"one"` does not fit the annotation `Int`
     #   --> m.dol:LL:LL
     #    |
     # LL |     self.#count = "one"

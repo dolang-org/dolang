@@ -129,7 +129,7 @@ pub class Labeled: Str
 
 pub def workarounds t @ Tagged l @ Labeled
   apply $l
-  # error: expected `std.Int -> std.Str`, found `m.Labeled`
+  # error: expected `Int -> Str`, found `Labeled`
   #   --> m.dol:LL:LL
   #    |
   # LL |   apply $l

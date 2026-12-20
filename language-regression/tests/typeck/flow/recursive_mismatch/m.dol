@@ -19,7 +19,7 @@ pub @let Grid = Array[Dict[{id: Num, children: Grid}]]
 # An `Array`'s items are invariant
 pub def cells c @ Cells
   let _ @ Grid = c
-# error: `m.Cells` does not fit the annotation `m.Grid`
+# error: `Cells` does not fit the annotation `Grid`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ @ Grid = c
@@ -28,7 +28,7 @@ pub def cells c @ Cells
 # A `Node[Num, ...]` reaches only the `Node` member, whose argument rejects it
 pub def wrong xs @ List[Num]
   let _ @ List[Int] = xs
-# error: `m.List[m.Num]` does not fit the annotation `m.List[m.Int]`
+# error: `List[Num]` does not fit the annotation `List[Int]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ @ List[Int] = xs

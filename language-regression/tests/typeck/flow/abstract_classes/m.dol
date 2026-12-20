@@ -32,7 +32,7 @@ pub class IntBox: Box[Int]
 pub def calls()
   # The arguments aren't checked, but the result is still an instance
   let base = Base "x"
-  # error: `m.Base` is abstract
+  # error: `Base` is abstract
   #   --> m.dol:LL:LL
   #    |
   # LL |   let base = Base "x"
@@ -41,14 +41,14 @@ pub def calls()
   #       ^~~~: flow m.Base
   let _ = Sub()
   let _ = Box 1
-  # error: `m.Box` is abstract
+  # error: `Box` is abstract
   #   --> m.dol:LL:LL
   #    |
   # LL |   let _ = Box 1
   #    |           ^^^^^
   let _ = IntBox 1
   let _ = (impl(Type).(call) Base 1)
-# error: `m.Base` is abstract
+# error: `Base` is abstract
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ = (impl(Type).(call) Base 1)
@@ -90,7 +90,7 @@ pub class Factory
   #[static]
   pub def bypass()
     impl(Type).(call) $Factory
-# error: `m.Factory` is abstract
+# error: `Factory` is abstract
 #   --> m.dol:LL:LL
 #    |
 # LL |     impl(Type).(call) $Factory

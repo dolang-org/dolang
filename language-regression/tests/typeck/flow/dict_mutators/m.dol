@@ -119,7 +119,7 @@ pub def generic_open[K, V] b @ Dict[K, V] k @ K v @ V
 # An arbitrary schema may have required items
 pub def generic_schema[S @ {*(Value): Value}, K @ std.Keys[S]] b @ Dict[S] k @ K
   b.delete $k
-  # error: expected `std.Dict[std.Deletable[S, K]]`, found `std.Dict[S]`
+  # error: expected `Dict[std.Deletable[S, K]]`, found `Dict[S]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   b.delete $k
@@ -127,7 +127,7 @@ pub def generic_schema[S @ {*(Value): Value}, K @ std.Keys[S]] b @ Dict[S] k @ K
   #    |
   #    = note: `S` doesn't accept `std.Deletable[S, K]`
   b.clear()
-# error: expected `std.Dict[std.Clearable[S]]`, found `std.Dict[S]`
+# error: expected `Dict[std.Clearable[S]]`, found `Dict[S]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   b.clear()

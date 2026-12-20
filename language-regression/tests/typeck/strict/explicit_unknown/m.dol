@@ -36,7 +36,7 @@ pub def spread x @ Unknown
 # `Value` is top: it admits every value, but a use needs narrowing
 pub def top v @ Value -> (Int | Float)
   (v * 2)
-# error: expected `std.Float | std.Int`, found `Value`
+# error: expected `Float | Int`, found `Value`
 #   --> m.dol:LL:LL
 #    |
 # LL |   (v * 2)

@@ -218,7 +218,7 @@ pub def covariant()
 # An item that doesn't fit the expected element type is reported where it is
 pub def misfit()
   let _xs @ Array[Str] = ["a", "b", 1]
-# error: expected `std.Str`, found `1`
+# error: expected `Str`, found `1`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _xs @ Array[Str] = ["a", "b", 1]

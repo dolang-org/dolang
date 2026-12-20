@@ -6,19 +6,19 @@ pub def twice x @ Int -> Int
 
 twice = (do |x @ Int| -> Int x)
 twice = (do |x @ Str| -> Str x)
-# error: `std.Str -> std.Str` does not fit the annotation `std.Int -> std.Int`
+# error: `Str -> Str` does not fit the annotation `Int -> Int`
 #   --> own.dol:LL:LL
 #    |
 # LL | twice = (do |x @ Str| -> Str x)
 #    |          ^^^^^^^^^^^^^^^^^^^^^
 twice = "nope"
-# error: `"nope"` does not fit the annotation `std.Int -> std.Int`
+# error: `"nope"` does not fit the annotation `Int -> Int`
 #   --> own.dol:LL:LL
 #    |
 # LL | twice = "nope"
 #    |         ^^^^^^
 twice = nil
-# error: `nil` does not fit the annotation `std.Int -> std.Int`
+# error: `nil` does not fit the annotation `Int -> Int`
 #   --> own.dol:LL:LL
 #    |
 # LL | twice = nil
@@ -26,7 +26,7 @@ twice = nil
 
 pub def rebind()
   twice = (do |x @ Str| -> Str x)
-# error: `std.Str -> std.Str` does not fit the annotation `std.Int -> std.Int`
+# error: `Str -> Str` does not fit the annotation `Int -> Int`
 #   --> own.dol:LL:LL
 #    |
 # LL |   twice = (do |x @ Str| -> Str x)

@@ -7,13 +7,13 @@
 
 pub def first xs @ Array[Int] -> Int
   let first ..._rest = xs
-  # error: `std.Array[std.Int]` may lack an item this pattern requires
+  # error: `Array[Int]` may lack an item this pattern requires
   #   --> irrefutable.dol:LL:LL
   #    |
   # LL |   let first ..._rest = xs
   #    |                        ^^
   #    |
-  #    = note: it unpacks as `{*std.Int}`, which may have no items
+  #    = note: it unpacks as `{*Int}`, which may have no items
   first
 
 # A value no member of which unpacks still goes unreported

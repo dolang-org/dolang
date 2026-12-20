@@ -35,7 +35,7 @@ pub class Picky: Base
     #    |           ^^^^
     # ...
     # LL |   pub def size _self value @ Int
-    #    |                              --- setter's parameter `value`: `m.Int` here, but `m.Num` in `Base.size`
+    #    |                              --- setter's parameter `value`: `Int` here, but `Num` in `Base.size`
     ...
 
   #[setter]

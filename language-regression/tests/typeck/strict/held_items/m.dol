@@ -15,19 +15,19 @@ def bound[S @ {*Int}] _x @ Tuple[Int, ...S] ..._args @ S
 
 pub def held_items()
   held [[1]]
-  # error: expected `std.Int`, found `std.Array[std.Int]`
+  # error: expected `Int`, found `Array[Int]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   held [[1]]
   #    |         ^^^
   held [(1..2)]
-  # error: expected `std.Int`, found `std.Range[std.Int]`
+  # error: expected `Int`, found `Range[Int]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   held [(1..2)]
   #    |          ^^^^
   held [do |x| x]
-  # error: expected `std.Int`, found `(Unknown, <Unknown, >Unknown) -> Value`
+  # error: expected `Int`, found `(Unknown, <Unknown, >Unknown) -> Value`
   #   --> m.dol:LL:LL
   #    |
   # LL |   held [do |x| x]
@@ -37,7 +37,7 @@ pub def held_items()
 pub def branch_items c@Bool
   held $
     if c
-      # error: expected `std.Int`, found `std.Array[std.Int] | std.Range[std.Int]`
+      # error: expected `Int`, found `Array[Int] | Range[Int]`
       #   --> m.dol:LL:LL
       #    |
       # LL |     if c
@@ -49,19 +49,19 @@ pub def branch_items c@Bool
 
 pub def plain_items()
   plain [[1]]
-  # error: expected `std.Int`, found `std.Array[std.Int]`
+  # error: expected `Int`, found `Array[Int]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   plain [[1]]
   #    |          ^^^
   plain [(1..2)]
-  # error: expected `std.Int`, found `std.Range[std.Int]`
+  # error: expected `Int`, found `Range[Int]`
   #   --> m.dol:LL:LL
   #    |
   # LL |   plain [(1..2)]
   #    |           ^^^^
   plain [do |x| x]
-  # error: expected `std.Int`, found `(Unknown, <Unknown, >Unknown) -> Value`
+  # error: expected `Int`, found `(Unknown, <Unknown, >Unknown) -> Value`
   #   --> m.dol:LL:LL
   #    |
   # LL |   plain [do |x| x]
@@ -70,13 +70,13 @@ pub def plain_items()
 
 pub def bound_items()
   bound ([],)
-  # error: expected `(std.Int,)`, found `(Unknown,)`
+  # error: expected `(Int,)`, found `(Unknown,)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   bound ([],)
   #    |         ^^^^^
   bound ((do |x| x),)
-  # error: expected `(std.Int,)`, found `((Unknown, <Unknown, >Unknown) -> Value,)`
+  # error: expected `(Int,)`, found `((Unknown, <Unknown, >Unknown) -> Value,)`
   #   --> m.dol:LL:LL
   #    |
   # LL |   bound ((do |x| x),)

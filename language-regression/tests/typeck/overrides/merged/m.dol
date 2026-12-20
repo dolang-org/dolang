@@ -24,7 +24,7 @@ pub class Crossed: Right Left
 #    |                       --- as `Left.id` declares it
 # ...
 # LL |   pub def id _self -> Num
-#    |                       --- return type: `m.Num` here, but `m.Int` in `Left.id`
+#    |                       --- return type: `Num` here, but `Int` in `Left.id`
 # ...
 # LL | pub class Crossed: Right Left
 #    |                          ^^^^

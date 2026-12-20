@@ -14,7 +14,7 @@ pub def optional a @ Int b @ Str = "" *c @ Bool -> nil
 pub def keys()
   keyword key: 1 key: "a"
   keyword key: 1 key: 2
-# error: expected `std.Str`, found `2`
+# error: expected `Str`, found `2`
 #   --> m.dol:LL:LL
 #    |
 # LL |   keyword key: 1 key: 2
@@ -23,14 +23,14 @@ pub def keys()
 pub def counted()
   optional 1 "a" true
   optional 1 true
-  # error: expected `std.Str`, found `true`
+  # error: expected `Str`, found `true`
   #   --> m.dol:LL:LL
   #    |
   # LL |   optional 1 true
   #    |              ^^^^
   let _ @ ((Int, ?Str, *Bool) -> nil) = optional
   let _ @ ((Int, *Bool) -> nil) = optional
-# error: `(std.Int, ?std.Str, *std.Bool) -> nil` does not fit the annotation `(std.Int, *std.Bool) -> nil`
+# error: `(Int, ?Str, *Bool) -> nil` does not fit the annotation `(Int, *Bool) -> nil`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ @ ((Int, *Bool) -> nil) = optional
@@ -40,7 +40,7 @@ pub def held()
   let _ @ Unpack[{Int, ?Str, *Bool}] = (1, true)
   let _ @ Unpack[{Int, ?Str, *Bool}] = (1, "a", true, false)
   let _ @ Unpack[{Int, ?Str, *Bool}] = (1, 2)
-# error: `(1, 2)` does not fit the annotation `std.Unpack[{std.Int, ?std.Str, *std.Bool}]`
+# error: `(1, 2)` does not fit the annotation `std.Unpack[{Int, ?Str, *Bool}]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   let _ @ Unpack[{Int, ?Str, *Bool}] = (1, 2)

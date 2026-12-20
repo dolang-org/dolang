@@ -28,12 +28,12 @@ pub def literals()
 pub def decayed()
   let d = {type: :CACHE:, target: "/var/cache"}
   one $d
-# error: expected `m.Mount`, found `std.Dict[std.Sym, std.Str | std.Sym]`
+# error: expected `Mount`, found `Dict[Sym, Str | Sym]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   one $d
 #    |        ^
 #    |
-#    = note: `{*(std.Sym): std.Str | std.Sym}` may be missing `type: :BIND: | :CACHE:`
-#    = note: `std.Str | std.Sym` does not fit `:BIND: | :CACHE:`
-#    = note: in `{*(std.Sym): std.Str | std.Sym}`
+#    = note: `{*(Sym): Str | Sym}` may be missing `type: :BIND: | :CACHE:`
+#    = note: `Str | Sym` does not fit `:BIND: | :CACHE:`
+#    = note: in `{*(Sym): Str | Sym}`
