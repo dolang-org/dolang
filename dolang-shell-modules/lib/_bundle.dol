@@ -34,10 +34,11 @@ pub class Manifest
   # file.
   pub field main @ Str = "main.dol"
   # The directories modules are found in, relative to the archive root, or
-  # absolute in a link file.
+  # absolute in a link file. Empty when the program has no modules.
   pub field module_path @ Array[Str] = []
   # The directories of checker-only stub modules, relative to the archive root,
-  # or absolute in a link file. They are never loaded.
+  # or absolute in a link file. They are never loaded. Empty when the program
+  # has no stub modules.
   pub field stub_path @ Array[Str] = []
   pub field name @ (Str | nil) = nil
   pub field version @ (Str | nil) = nil
@@ -50,7 +51,7 @@ pub class Manifest
   # ## Errors
   #
   # `std.ValueError` if `main` isn't a path to a `.dol` file inside the
-  # archive, `module_path` or `stub_path` is empty or holds a path outside it,
+  # archive, `module_path` or `stub_path` holds a path outside it,
   # or `exports` holds a name twice or one that isn't a module name. In a link
   # file, the paths must be absolute instead.
   def (init)
@@ -72,8 +73,6 @@ pub class Manifest
     if !(main.ends_with(".dol") && valid(main))
       throw std.ValueError "main isn't a .dol file at $where: $main"
     for key dirs = [("module_path", module_path), ("stub_path", stub_path)]
-      if (dirs.len == 0)
-        throw std.ValueError "$key is empty"
       for dir = dirs
         if !valid(dir)
           throw std.ValueError "$key holds a path that isn't $where: $dir"
@@ -143,7 +142,7 @@ pub class Manifest
 #
 # | Exception        | Condition                         |
 # | ---------------- | --------------------------------- |
-# | `std.ValueError` | `shebang` is more than one line, or `typelibs` names a module that is neither in `modules` nor in `stubs` |
+# | `std.ValueError` | `shebang` is more than one line, `typelibs` names a module that is neither in `modules` nor in `stubs`, or `modules` or `stubs` is non-empty while the manifest's `module_path` or `stub_path` is empty |
 pub def write
   path @ Path
   # The main program.
@@ -172,8 +171,15 @@ do
     throw std.ValueError "shebang must be a single line"
   else
     Bin "#!$shebang\n"
-  let lib = manifest.module_path[0]
-  let stub = manifest.stub_path[0]
+  # Members go under the first directory, which only a kind with members needs
+  def first dirs@Array[Str] key@Str members@Int -> Str
+    if (members == 0)
+      return ""
+    if (dirs.len == 0)
+      throw std.ValueError "the manifest's $key is empty"
+    dirs[0]
+  let lib = first $manifest.module_path module_path $modules.len
+  let stub = first $manifest.stub_path stub_path $stubs.len
   # Each program by the stem of its members
   let programs = $
     - (manifest.main_stem, main)
