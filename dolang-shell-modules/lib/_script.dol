@@ -5,6 +5,10 @@
 # checker-only `stub/` modules are never loaded). A path is read in the caller's
 # VFS, a bundle's members from the host as they run, and compiled source is
 # cached on the host. The program runs in the context of whoever runs it.
+#
+# An editable install's link file is no such path: only `find_program` loads
+# one, from the site directory on the host, as it does an installed bundle. Its
+# program's sources are read on the host.
 
 @check strict
 
@@ -32,9 +36,18 @@ let INJECT = r"$inject$"
 # Whether compiled source goes through the bytecode cache.
 let caching = true
 
+# The site directory `--site-dir` gives, which `site_dir` returns instead of
+# the default root's.
+let site_override @ (Str | nil) = nil
+
 # Compile source without the bytecode cache from now on, for `--no-cache`.
 pub def disable_cache()
   caching = false
+
+# Use the site directory `dir` on the host from now on, for `--site-dir`. A
+# directory that doesn't exist holds no programs.
+pub def set_site_dir dir @ fs.Path
+  site_override = str(dir.absolute())
 
 # Values a program reads as the fields of an imported module.
 class Namespace
@@ -198,9 +211,87 @@ do -> loader.Bytecode
 def is_program name @ Str -> Bool
   (name.ends_with(".dol") || name.ends_with(".dolc"))
 
+# A program of several members: its entry and the modules it holds, which its
+# imports find before what the caller supplies. Each module runs once, and the
+# program runs once, as bytecode does. A subclass finds and loads members.
+#[abstract]
+class Package
+  field path @ fs.Path
+  # Imported modules and the reservation that serializes loading each one.
+  field modules @ Dict[Str, Value]
+  field guards @ Dict[Str, strand.Resource]
+  # Modules this strand is loading, to detect a cycle within the guard.
+  field pending @ Dict[Str, Bool]
+  # The modules the caller supplies, found after the program's own.
+  field supplied @ Supplied
+  # Whether the program has run.
+  field spent @ Bool
+
+  def (init) self path@fs.Path supplied@Supplied
+    self.#path = path
+    self.#modules = {}
+    self.#guards = {}
+    self.#pending = {}
+    self.#supplied = supplied
+    self.#spent = false
+
+  # The member holding the module `name`, as `load_member` takes it, or `nil`
+  # when the program lacks it.
+  #[abstract]
+  pub def member self name @ Str -> (Str | nil)
+    ...
+
+  # Run the member `member` as `mode`, resolving its imports with
+  # `import_module`.
+  #[abstract]
+  pub def load_member
+    self
+    member @ Str
+    mode @ (:SCRIPT: | Str)
+    <ScriptIn
+    >ScriptOut
+  do -> Value
+    ...
+
+  # Run the entry.
+  #[abstract]
+  pub def start self <ScriptIn >ScriptOut -> Value
+    ...
+
+  # Resolve an import inside the program first, then globally. Each module runs
+  # once, without strand I/O; other strands wait while one loads it.
+  pub def import_module self name @ Str -> Value
+    let Str(member) = self.member(name)
+    else return self.#supplied.import(name)
+    let guard = self.#guards.get $name else: do
+      let guard = strand.Resource 1
+      self.#guards[name] = guard
+      guard
+    guard.with do
+      let modules = self.#modules
+      if modules.contains(name)
+        modules[name]
+      else if self.#pending.contains(name)
+        throw std.CyclicImportError $name
+      else
+        self.#pending[name] = true
+        try
+          let module = strand.with_io input: $std.null output: $std.null do
+            self.load_member $member $name
+          modules[name] = module
+          module
+        finally
+          self.#pending.delete $name
+
+  pub def run self <ScriptIn >ScriptOut -> Value
+    if self.#spent
+      throw std.RuntimeError "program already run: $(self.#path)"
+    self.#spent = true
+    self.start()
+
 # A bundle's archive, open while its program runs, with each member read when
 # it is first loaded.
-class Bundle
+class Bundle: Package
   field path @ fs.Path
   field offset @ Int
   field members @ Set[Str]
@@ -211,17 +302,9 @@ class Bundle
   # one member at a time, since an archive opens one entry at a time.
   field archive @ (zip.Archive | nil)
   field lock @ strand.Resource
-  # Imported modules and the reservation that serializes loading each one.
-  field modules @ Dict[Str, Value]
-  field guards @ Dict[Str, strand.Resource]
-  # Modules this strand is loading, to detect a cycle within the guard.
-  field pending @ Dict[Str, Bool]
-  # The modules the caller supplies, found after the bundle's own.
-  field supplied @ Supplied
   # Whether `path` is a host copy of a bundle read elsewhere, removed after the
-  # run, and whether the bundle has run, which it does once, as bytecode does.
+  # run.
   field copy @ Bool
-  field spent @ Bool
 
   def (init)
     self
@@ -240,24 +323,21 @@ class Bundle
     self.#module_path = module_path
     self.#archive = nil
     self.#lock = strand.Resource 1
-    self.#modules = {}
-    self.#guards = {}
-    self.#pending = {}
-    self.#supplied = supplied
     self.#copy = copy
-    self.#spent = false
+    impl(Package).(init) $self $path $supplied
 
   # Run a member's bytecode, else compile its source, streaming either from the
   # open archive. Stale bytecode is recompiled from its source when there is
   # one. Sources compile with default options, whatever the CLI's prelude and
   # diagnostic levels, so a bundle means the same thing however it is invoked.
-  def load_member
+  pub def load_member
     self
-    stem @ Str
+    member @ Str
     mode @ (:SCRIPT: | Str)
     <ScriptIn
     >ScriptOut
   do -> Value
+    let stem = member
     let label = "$(self.#path)/$stem.dol"
     import zip
     let zip.Archive(archive) = self.#archive
@@ -279,10 +359,10 @@ class Bundle
         compile_source()
       else
         throw std.RuntimeError "missing bundle member: $label"
-    program.run importer: (do |name| self.#import_module(name))
+    program.run importer: (do |name| self.import_module(name))
 
   # The member stem holding a module, or `nil` when the bundle lacks it.
-  def find_module self name @ Str -> (Str | nil)
+  pub def member self name @ Str -> (Str | nil)
     if name.split(".").any(do |part| part == "_") => return nil
     let relative = name.replace "." "/"
     for dir = self.#module_path
@@ -291,50 +371,61 @@ class Bundle
           return stem
     nil
 
-  # Resolve an import inside the bundle first, then globally. Each module runs
-  # once, without strand I/O; other strands wait while one loads it.
-  def import_module self name @ Str -> Value
-    let Str(stem) = self.#find_module(name)
-    else return self.#supplied.import(name)
-    let guard = self.#guards.get $name else: do
-      let guard = strand.Resource 1
-      self.#guards[name] = guard
-      guard
-    guard.with do
-      let modules = self.#modules
-      if modules.contains(name)
-        modules[name]
-      else if self.#pending.contains(name)
-        throw std.CyclicImportError $name
-      else
-        self.#pending[name] = true
-        try
-          let module = strand.with_io input: $std.null output: $std.null do
-            self.#load_member $stem $name
-          modules[name] = module
-          module
-        finally
-          self.#pending.delete $name
-
   # Run `main` with the archive open, reopening the file from the host, and
   # close it when `main` returns. A module imported later, as by a strand that
   # outlives `main`, fails to load. A host copy is removed afterward.
-  pub def run self <ScriptIn >ScriptOut -> Value
+  pub def start self <ScriptIn >ScriptOut -> Value
     let path = self.#path
-    if self.#spent
-      throw std.RuntimeError "bundle already run: $path"
-    self.#spent = true
     let file = vfs.with_host do fs.open $path buffer: false
     import zip
     try
       zip.open (io.Window(file, (self.#offset..))) r do |archive|
         self.#archive = archive
-        self.#load_member $self.#main :SCRIPT:
+        self.load_member $self.#main :SCRIPT:
     finally
       self.#archive = nil
       file.close()
       if self.#copy
         vfs.with_host do path.remove()
+
+# The program of a link file, an editable install's unpacked bundle: its entry
+# and modules are files on the host, each compiled through the cache when it
+# is first loaded, so edits take effect at the next run. The module path
+# serves only this program's imports. Sources compile with default options, as
+# a bundle's do.
+class Linked: Package
+  field main @ fs.Path
+  field module_path @ Array[fs.Path]
+
+  def (init) self path@fs.Path main@fs.Path module_path@Array[fs.Path] supplied@Supplied
+    self.#main = main
+    self.#module_path = module_path
+    impl(Package).(init) $self $path $supplied
+
+  # The file holding a module, or `nil` when the module path lacks it.
+  pub def member self name @ Str -> (Str | nil)
+    let module_path = self.#module_path
+    let fs.Path(path) = vfs.with_host(do find_module(name, module_path))
+    else return nil
+    str $path
+
+  pub def load_member
+    self
+    member @ Str
+    mode @ (:SCRIPT: | Str)
+    <ScriptIn
+    >ScriptOut
+  do -> Value
+    let program = vfs.with_host do
+      let path = fs.Path $member
+      if (path.ext == "dolc")
+        fs.open $path buffer: false do |file| loader.load $file
+      else
+        compile_source $path $mode {} :WARNING: :ERROR:
+    program.run importer: (do |name| self.import_module(name))
+
+  pub def start self <ScriptIn >ScriptOut -> Value
+    self.load_member $str(self.#main) :SCRIPT:
 
 # Read the names of a bundle's program members, which run from the archive
 # later, and where its manifest, if it has one, puts the entry and modules. The
@@ -414,27 +505,47 @@ do -> Program
     prelude = {...prelude, $INJECT: [...inject.keys()]}
   Loaded $compile_source(path, mode, prelude, diagnose, fail) $supplied
 
-# The site directory of the default install root, which holds installed
-# programs' bundles under `pkg/`.
+# The site directory, which holds installed programs' bundles and link files
+# under `pkg/`: the one `--site-dir` gives, else the default install root's.
 pub def site_dir() -> fs.Path
+  let dir = site_override
+  if (dir != nil)
+    return fs.Path(dir)
   (fs.data_dir(app: "dolang") / "site")
 
-# The bundle of the program `name` installed into the default root, or `nil`
-# when there is none. A name that couldn't be installed, such as one holding a
-# path separator, is never looked up.
+# Load the link file of an editable install at `path` on the host, ready to run
+# in the caller's context. Its program's entry and module directories must
+# still exist. Its sources compile with default options, as a bundle's do.
+def load_link path @ fs.Path -> Program
+  import _bundle
+  let manifest = try
+    _bundle.read_link $path
+  catch std.ValueError: e
+    throw std.RuntimeError "invalid link file: $e"
+  let main = fs.Path $manifest.main
+  let module_path = [...manifest.module_path.map(do |dir| fs.Path(dir))]
+  for needed = [main, ...module_path]
+    if !needed.exists()
+      throw std.RuntimeError "$path: $needed no longer exists; reinstall the program with `doze install --editable`"
+  Linked $path $main $module_path $(Supplied({}, {}))
+
+# The bundle or link file of the program `name` installed in the site
+# directory, or `nil` when there is none. A name that couldn't be installed, such as
+# one holding a path separator, is never looked up.
 def installed name @ Str -> (fs.Path | nil)
   let bad = ["", ".", ".."].contains(name)
   if (bad || name.contains("/") || name.contains("\\") || name.contains("\0"))
     return nil
   vfs.with_host do
-    let bundle = (site_dir() / "pkg/$name.dolz")
-    (bundle.exists() && bundle || nil)
+    let pkg = (site_dir() / "pkg")
+    let found = ["$name.dolz", "$name.json"].map(do |file| pkg / file).filter(do |path| path.exists())
+    found.next(default: nil)
 
-# Resolve the name of a bundled entrypoint or of a program installed into the
-# default root, which a bundled entrypoint shadows. Return the loaded program
+# Resolve the name of a bundled entrypoint or of a program installed in the
+# site directory, which a bundled entrypoint shadows. Return the loaded program
 # and the identity it should see as `shell.program`: the entrypoint's name or
-# the installed program's bundle, or `nil` when there is no such program. The
-# `boot` entrypoint is reserved for startup and never found.
+# the installed program's bundle or link file, or `nil` when there is no such
+# program. The `boot` entrypoint is reserved for startup and never found.
 pub def find_program name @ Str -> ((Program, Str | fs.Path) | nil)
   if (name == "boot")
     return nil
@@ -445,7 +556,12 @@ pub def find_program name @ Str -> ((Program, Str | fs.Path) | nil)
     return (loader.load(bytecode), name)
   let fs.Path(bundle) = bundle
   else return nil
-  (vfs.with_host(do load(bundle)), bundle)
+  let program = vfs.with_host do
+    if (bundle.ext == "json")
+      load_link $bundle
+    else
+      load $bundle
+  (program, bundle)
 
 # The source or bytecode of the module `name` under the first of `paths` that
 # holds it: `a.b` is `a/b.dol` or `a/b/_.dol`, or the same with `.dolc`. A

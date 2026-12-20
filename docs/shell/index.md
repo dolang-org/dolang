@@ -33,6 +33,8 @@ Other options:
 - `--import-item MODULE.ITEM[=NAME]` -- add a module item to the prelude
     (repeatable)
 - `--no-cache` -- disable reading and writing the bytecode cache
+- `--site-dir DIR` -- find installed programs in the site directory `DIR`
+    instead of the default install root's
 - `--no-history` -- disable loading and saving REPL history
 - `--diagnose LEVEL` -- show diagnostics at or above `LEVEL`: `lint`,
     `warning` (default), or `error`
@@ -115,10 +117,11 @@ dolang -m dodo --list
 dolang -m test -- test
 ```
 
-When no entrypoint has the name, `-m` runs the program of that name installed
-by [`doze install`](../tooling/doze.md#installing) into the default install
-root. An entrypoint shadows an installed program of the same name, with a note
-on stderr.
+When no entrypoint has the name, `-m` runs the program of that name installed by
+[`doze install`](../tooling/doze.md#installing) into the default install root,
+or into the site directory `--site-dir` gives. A missing site directory holds no
+programs. An entrypoint shadows an installed program of the same name, with a
+note on stderr.
 
 Symlink aliases such as `dodo` and `dolang-test` select the corresponding
 entrypoint implicitly when available.

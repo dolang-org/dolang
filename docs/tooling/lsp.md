@@ -82,7 +82,9 @@ a `doze.toml`, they aren't in scope.
 An import looks on the module path first, then among the bundled modules, then
 among the installed exports. The server reads each export's typelib from the
 installed bundle, or checks its source when the bundle has no typelib that
-this version reads. A reinstall takes effect at the next check. Programs
+this version reads. A reinstall takes effect at the next check, and so does an
+edit to the exports of a program installed with
+[`doze install --editable`](./doze.md#installing). Programs
 installed with `doze install --prefix` aren't seen.
 [`dolang --check`](../shell/index.md#checking-scripts) resolves the same
 exports.

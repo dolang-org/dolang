@@ -2226,15 +2226,18 @@ impl LanguageServer for Backend {
         let mut watchers: Vec<_> = ["**/*.dol", "**/.dolang-lsp.toml", "**/doze.toml"]
             .map(|pattern| GlobPattern::String(pattern.to_owned()))
             .into();
-        // A reinstall replaces a bundle in the site directory, whose exports
-        // a check reads again; without a watcher, the next check does
+        // A reinstall replaces a bundle or link file in the site directory,
+        // whose exports a check reads again; without a watcher, the next
+        // check does
         let site = (self.site.as_ref())
             .filter(|_| config.watch_relative)
             .and_then(|site| Uri::from_file_path(site.join("pkg")));
         if let Some(base_uri) = site {
-            watchers.push(GlobPattern::Relative(RelativePattern {
-                base_uri: OneOf::Right(base_uri),
-                pattern: "*.dolz".to_owned(),
+            watchers.extend(["*.dolz", "*.json"].map(|pattern| {
+                GlobPattern::Relative(RelativePattern {
+                    base_uri: OneOf::Right(base_uri.clone()),
+                    pattern: pattern.to_owned(),
+                })
             }));
         }
         drop(config);
@@ -5759,7 +5762,8 @@ pub def area d @ a.D
             .map(|pattern| GlobPattern::String(pattern.into()));
         assert_eq!(registered(Harness::new(), watched).await, sources);
 
-        // With relative patterns, the site directory's bundles too
+        // With relative patterns, the site directory's bundles and link files
+        // too
         let site = Directory::new();
         let relative = DidChangeWatchedFilesClientCapabilities {
             relative_pattern_support: Some(true),
@@ -5768,11 +5772,13 @@ pub def area d @ a.D
         let harness = Harness::with_site(None, Some(site.0.clone()));
         let patterns = registered(harness, relative).await;
         let base_uri = Uri::from_file_path(site.0.join("pkg")).unwrap();
-        let bundles = GlobPattern::Relative(RelativePattern {
-            base_uri: OneOf::Right(base_uri),
-            pattern: "*.dolz".to_owned(),
+        let installed = ["*.dolz", "*.json"].map(|pattern| {
+            GlobPattern::Relative(RelativePattern {
+                base_uri: OneOf::Right(base_uri.clone()),
+                pattern: pattern.to_owned(),
+            })
         });
-        assert_eq!(patterns, [&sources[..], &[bundles]].concat());
+        assert_eq!(patterns, [&sources[..], &installed[..]].concat());
         // Not without them
         let harness = Harness::with_site(None, Some(site.0.clone()));
         assert_eq!(registered(harness, watched).await, sources);

@@ -8,6 +8,12 @@
 //! check of the package's exports from source, against the bundled typelibs
 //! and the package's other exports.
 //!
+//! `doze install --editable` writes a link file `pkg/<name>.json` instead:
+//! the manifest of an unpacked bundle, with the absolute paths of the
+//! program's module directories.  Its exports are checked from their sources
+//! there, which a refresh stamps, so an edit to a host's API reaches the checks
+//! of its plugins at the next refresh.
+//!
 //! Each export's source is kept too, and parsed when first asked for, so that
 //! hover can find its declarations and their docs.  The unit serves lookups
 //! alone: checks read the export's typelib.
@@ -17,7 +23,7 @@
 //!
 //! The site directory belongs to the user, unlike configuration, which comes
 //! from whatever tree the editor opens, so the server reads it although it
-//! lies outside every root.  Reading a bundle runs nothing in it.
+//! lies outside every root.  Reading a bundle or link file runs nothing in it.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -41,11 +47,11 @@ use crate::{
     workspace::Bundled,
 };
 
-/// The most bundles a listing of the site directory reads
+/// The most bundles and link files a listing of the site directory reads
 const MAX_PACKAGES: usize = 1024;
 /// The largest bundle read
 const MAX_BUNDLE_BYTES: u64 = 64 << 20;
-/// The largest manifest read
+/// The largest manifest or link file read
 const MAX_MANIFEST_BYTES: u64 = 64 << 10;
 /// The largest source or typelib read from a bundle
 const MAX_MEMBER_BYTES: u64 = 16 << 20;
@@ -74,18 +80,28 @@ pub(crate) struct Site {
 
 #[derive(Default)]
 struct State {
-    /// Each bundle read, by its file name
+    /// Each bundle or link file read, by its file name
     packages: BTreeMap<OsString, Package>,
     /// Each export, from the first package by file name that exports it
     exports: HashMap<String, Arc<Interface>>,
 }
 
-/// A bundle's exports: each one's typelib, which checks read, with its source,
-/// which lookups read, unless the bundle holds none the server can read.
+/// A bundle's or link file's exports: each one's typelib, which checks read,
+/// with its source, which lookups read, unless the bundle holds none the
+/// server can read.
 struct Package {
     stamp: Stamp,
+    /// The files a link file's exports were read from or looked for, with
+    /// their stamps then, `None` for one that was absent
+    sources: Sources,
     exports: Vec<(String, Arc<Interface>)>,
 }
+
+type Sources = Vec<(PathBuf, Option<Stamp>)>;
+
+/// What reading a bundle or link file yields: its exports, and for a link
+/// file the sources they depend on.
+type Loaded = (Vec<(String, Arc<Interface>)>, Sources);
 
 impl Site {
     pub(crate) fn new(dir: Option<PathBuf>, bundled: Arc<Bundled>) -> Self {
@@ -111,9 +127,10 @@ impl Site {
             .cloned()
     }
 
-    /// Brings the exports up to the bundles in the site directory, reading
-    /// those added or changed since the last refresh and dropping those
-    /// removed.  Returns whether any export changed.
+    /// Brings the exports up to the bundles and link files in the site
+    /// directory, reading those added or changed since the last refresh, or
+    /// whose exports' sources changed, and dropping those removed.  Returns
+    /// whether any export changed.
     ///
     /// A reinstalled program's exports are new, so checks against the old
     /// ones are no longer valid.
@@ -126,10 +143,10 @@ impl Site {
             let state = self.state();
             (listed.iter())
                 .filter(|(name, (_, stamp))| {
-                    state
-                        .packages
-                        .get(*name)
-                        .is_none_or(|old| old.stamp != *stamp)
+                    state.packages.get(*name).is_none_or(|old| {
+                        old.stamp != *stamp
+                            || (old.sources.iter()).any(|(path, then)| file_stamp(path) != *then)
+                    })
                 })
                 .map(|(name, (path, stamp))| (name.clone(), path.clone(), *stamp))
                 .collect()
@@ -137,11 +154,20 @@ impl Site {
         // Read outside the lock
         let read: Vec<_> = (stale.into_iter())
             .map(|(name, path, stamp)| {
-                let exports = self.load(&path).unwrap_or_else(|err| {
-                    log::error!("installed bundle {} is unreadable: {err}", path.display());
-                    Vec::new()
+                let loaded = match is_link(&path) {
+                    true => self.load_link(&path),
+                    false => self.load(&path).map(|exports| (exports, Vec::new())),
+                };
+                let (exports, sources) = loaded.unwrap_or_else(|err| {
+                    log::error!("installed program {} is unreadable: {err}", path.display());
+                    Default::default()
                 });
-                (name, Package { stamp, exports })
+                let package = Package {
+                    stamp,
+                    sources,
+                    exports,
+                };
+                (name, package)
             })
             .collect();
         let mut state = self.state();
@@ -157,7 +183,7 @@ impl Site {
             for (name, export) in &package.exports {
                 match exports.contains_key(name) {
                     true => log::error!(
-                        "installed bundle {} exports {name}, which another exports",
+                        "installed program {} exports {name}, which another exports",
                         file.display()
                     ),
                     false => {
@@ -181,7 +207,7 @@ impl Site {
         let archive = block_on(ZipFileReader::new(data)).map_err(|err| err.to_string())?;
         let manifest = read(&archive, MANIFEST, MAX_MANIFEST_BYTES)?
             .ok_or_else(|| "it has no manifest".to_owned())?;
-        let manifest = Manifest::parse(&manifest)?;
+        let manifest = Manifest::parse(&manifest, false)?;
         let mut typed = Vec::new();
         let mut sources = Vec::new();
         for name in &manifest.exports {
@@ -231,6 +257,47 @@ impl Site {
         };
         typed.extend(checked);
         Ok(typed)
+    }
+
+    /// The exports of the link file at `path`, each checked from its source in
+    /// the program's module or stub directory, with the files read or looked
+    /// for.  An export with no readable source is logged and left out.
+    fn load_link(&self, path: &Path) -> Result<Loaded, String> {
+        let manifest = Manifest::parse(&read_capped(path, MAX_MANIFEST_BYTES)?, true)?;
+        let mut sources = Vec::new();
+        let mut seen = Vec::new();
+        for name in &manifest.exports {
+            let relative = format!("{}.dol", name.replace('.', "/"));
+            let mut found = None;
+            for dir in [&manifest.lib, &manifest.stub] {
+                let file = Path::new(dir).join(&relative);
+                let stamp = file_stamp(&file);
+                seen.push((file.clone(), stamp));
+                if stamp.is_some() {
+                    found = Some(file);
+                    break;
+                }
+            }
+            let Some(file) = found else {
+                log::error!("{}: export {name} has no source", path.display());
+                continue;
+            };
+            let text = read_capped(&file, MAX_MEMBER_BYTES)
+                .and_then(|bytes| String::from_utf8(bytes).map_err(|_| "it isn't UTF-8".into()));
+            match text {
+                Ok(text) => sources.push(Arc::new(Parsed::new(file, Some(name.clone()), text))),
+                Err(err) => log::error!(
+                    "{}: export {name}: {}: {err}",
+                    path.display(),
+                    file.display()
+                ),
+            }
+        }
+        let exports = match sources.is_empty() {
+            true => Vec::new(),
+            false => self.check_sources(path, sources, &[]),
+        };
+        Ok((exports, seen))
     }
 
     /// The exports `sources`, with the typelibs of a check of them together
@@ -306,7 +373,11 @@ impl Site {
                     })
                     .ok()?;
                 let written = Interface::written(typelib, depends?);
-                let export = written.with_source(source.clone(), source_uri(bundle, source));
+                let uri = match is_link(bundle) {
+                    true => Uri::from_file_path(source.path()),
+                    false => source_uri(bundle, source),
+                };
+                let export = written.with_source(source.clone(), uri);
                 Some((name(source), Arc::new(export)))
             })
             .collect()
@@ -322,7 +393,20 @@ fn source_uri(bundle: &Path, source: &Parsed) -> Option<Uri> {
     format!("{SOURCE_SCHEME}:/pkg/{file}/{member}").parse().ok()
 }
 
-/// The bundles in `dir`, by file name, with their paths and stamps.
+/// Whether the installed program at `path` is a link file rather than a
+/// bundle.
+fn is_link(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "json")
+}
+
+/// The stamp of the file at `path`, or `None` if there is no such file.
+fn file_stamp(path: &Path) -> Option<Stamp> {
+    let meta = fs::metadata(path).ok()?;
+    meta.is_file().then(|| Stamp::of(&meta))
+}
+
+/// The bundles and link files in `dir`, by file name, with their paths and
+/// stamps.
 fn list(dir: &Path) -> BTreeMap<OsString, (PathBuf, Stamp)> {
     let mut found = BTreeMap::new();
     let Ok(entries) = fs::read_dir(dir) else {
@@ -330,7 +414,10 @@ fn list(dir: &Path) -> BTreeMap<OsString, (PathBuf, Stamp)> {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().is_none_or(|ext| ext != "dolz") {
+        if path
+            .extension()
+            .is_none_or(|ext| ext != "dolz" && ext != "json")
+        {
             continue;
         }
         let Ok(meta) = fs::metadata(&path) else {
@@ -341,7 +428,7 @@ fn list(dir: &Path) -> BTreeMap<OsString, (PathBuf, Stamp)> {
         }
         if found.len() == MAX_PACKAGES {
             log::error!(
-                "more than {MAX_PACKAGES} installed bundles in {}",
+                "more than {MAX_PACKAGES} installed programs in {}",
                 dir.display()
             );
             break;
@@ -388,19 +475,20 @@ fn read(archive: &ZipFileReader, name: &str, limit: u64) -> Result<Option<Vec<u8
     Ok(Some(data))
 }
 
-/// What the server reads of a bundle's manifest.
+/// What the server reads of a bundle's manifest or a link file.
 struct Manifest {
-    /// The directory modules are in
+    /// The directory modules are in, absolute in a link file
     lib: String,
-    /// The directory checker-only stub modules are in
+    /// The directory checker-only stub modules are in, absolute in a link
+    /// file
     stub: String,
     exports: Vec<String>,
 }
 
 impl Manifest {
-    /// Reads a manifest as `_bundle.read_manifest` does, ignoring the keys
-    /// the server doesn't need.
-    fn parse(data: &[u8]) -> Result<Self, String> {
+    /// Reads a manifest as `_bundle.read_manifest` does, or a link file's if
+    /// `linked`, ignoring the keys the server doesn't need.
+    fn parse(data: &[u8], linked: bool) -> Result<Self, String> {
         let value: Value =
             serde_json::from_slice(data).map_err(|err| format!("manifest: {err}"))?;
         let Value::Object(fields) = value else {
@@ -429,6 +517,13 @@ impl Manifest {
         };
         let lib = first("module_path", "lib")?;
         let stub = first("stub_path", "stub")?;
+        if linked
+            && let Some(dir) = [&lib, &stub]
+                .into_iter()
+                .find(|dir| !Path::new(dir).is_absolute())
+        {
+            return Err(format!("the link file holds a relative path: {dir}"));
+        }
         let exports = strings("exports", &[])?;
         if let Some(bad) = exports.iter().find(|name| !module_name(name)) {
             return Err(format!(
@@ -610,6 +705,12 @@ pub(crate) mod tests {
         );
         write_bundle(&dir.0.join("pkg/array.dolz"), "[]", source);
         dir.write("pkg/text.dolz", "not a bundle");
+        // A link file's paths are absolute
+        dir.write("lib/a.dol", "");
+        dir.write(
+            "pkg/relative.json",
+            r#"{"format": 1, "module_path": ["lib"], "stub_path": ["stub"], "exports": ["a"]}"#,
+        );
         // Only bundles are read
         write_bundle(
             &dir.0.join("pkg/other.zip"),
@@ -660,6 +761,70 @@ pub(crate) mod tests {
         assert!(site.refresh());
         assert!(Arc::ptr_eq(&second, &site.get("host").unwrap()));
         fs::remove_file(dir.0.join("pkg/b.dolz")).unwrap();
+        assert!(site.refresh());
+        assert!(site.get("host").is_none());
+    }
+
+    /// Writes the link file `pkg/<name>.json` for a program in `root`
+    /// exporting `exports`.
+    fn write_link(dir: &Directory, name: &str, root: &Path, exports: &[&str]) {
+        let manifest = serde_json::json!({
+            "format": 1,
+            "main": root.join("main.dol"),
+            "module_path": [root.join("lib")],
+            "stub_path": [root.join("stub")],
+            "exports": exports,
+        });
+        dir.write(&format!("pkg/{name}.json"), &manifest.to_string());
+    }
+
+    #[test]
+    fn link_files_follow_their_sources() {
+        if !bundled() {
+            return;
+        }
+        let dir = Directory::new();
+        let root = dir.0.join("host");
+        dir.write("host/main.dol", "");
+        dir.write(
+            "host/lib/host.dol",
+            "import util\npub def f x@Int\n  util.g $x\n",
+        );
+        dir.write("host/lib/util.dol", "pub def g x@Int\n  x\n");
+        dir.write("host/stub/api.dol", "pub def h() -> Int\n  ...\n");
+        write_link(&dir, "host", &root, &["host", "util", "api"]);
+        let site = site(&dir);
+        assert!(site.refresh());
+        for name in ["host", "util", "api"] {
+            assert_eq!(site.get(name).unwrap().module(), name);
+        }
+        // An export is found where it is on disk
+        let first = site.get("host").unwrap();
+        let uri = first.uri().unwrap();
+        assert_eq!(
+            *uri,
+            Uri::from_file_path(root.join("lib/host.dol")).unwrap()
+        );
+        assert!(!site.refresh());
+
+        // An edit to an export's source reads the link file again
+        dir.write("host/lib/host.dol", "pub def f x@Str\n  x # changed\n");
+        assert!(site.refresh());
+        let second = site.get("host").unwrap();
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert!(!second.depends().contains(&"util".to_owned()));
+
+        // As does a source appearing where one was looked for
+        dir.write("host/lib/later.dol", "pub let X = 1\n");
+        write_link(&dir, "host", &root, &["host", "later", "missing"]);
+        assert!(site.refresh());
+        assert!(site.get("later").is_some());
+        assert!(site.get("missing").is_none());
+        dir.write("host/stub/missing.dol", "pub let Y @ Int = ...\n");
+        assert!(site.refresh());
+        assert!(site.get("missing").is_some());
+
+        fs::remove_file(dir.0.join("pkg/host.json")).unwrap();
         assert!(site.refresh());
         assert!(site.get("host").is_none());
     }

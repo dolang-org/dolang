@@ -41,8 +41,9 @@ def write_host dir@Path
 
 # Calls `func` with a directory holding the plugins and with the bundle of the
 # host, installed into a default install root of its own, unchecked if `check`
-# is false. The root is the default while `func` runs.
-def with_host func@((Path, Path) -> nil) :check@Bool = true <ScriptIn
+# is false, and as a link file if `editable` is true. The root is the default
+# while `func` runs.
+def with_host func@((Path, Path) -> nil) :check@Bool = true :editable@Bool = false <ScriptIn
   if (sys.os_info().family != :UNIX:)
     ignore "installing needs Unix"
   fs.with_temp_dir do |parent|
@@ -56,8 +57,11 @@ def with_host func@((Path, Path) -> nil) :check@Bool = true <ScriptIn
       let output rc = dolang -m doze --project $dir install
         if !check
           - --no-check
+        if editable
+          - --editable
       assert_eq $rc 0 $output
-      func $parent (fs.data_dir(app: "dolang") / "site/pkg/host.dolz")
+      let file = (editable && "host.json" || "host.dolz")
+      func $parent (fs.data_dir(app: "dolang") / "site/pkg/$file")
 
 # The names of the members of the bundle at `path`.
 def members path@Path -> Array[Str]
@@ -129,4 +133,18 @@ def the_module_path_shadows_installed_exports <ScriptIn >ScriptOut
 def only_script_checks_read_installed_exports <ScriptIn >ScriptOut
   with_host do |dir _bundle|
     let output rc = dolang -m compile check (dir / "plugin.dol")
+    assert_eq $rc 1 $output
+
+#[test]
+def checks_follow_editable_installs <ScriptIn >ScriptOut
+  with_host editable: true do |dir _link|
+    let output rc = dolang --check (dir / "plugin.dol")
+    assert_eq $rc 0 $output
+    let output rc = dolang --check (dir / "bad.dol")
+    assert_eq $rc 1 $output
+    # An edit to the export takes effect without a reinstall
+    (dir / "host/lib/hostapi.dol").write "pub def greet count@Int -> Str\n  \"\$count\"\n"
+    let output rc = dolang --check (dir / "bad.dol")
+    assert_eq $rc 0 $output
+    let output rc = dolang --check (dir / "plugin.dol")
     assert_eq $rc 1 $output

@@ -343,11 +343,17 @@ class Project
 
   # Bundles the program as `bundle` does, and installs it into an install root:
   # the bundle as `pkg/<name>.dolz` in its site directory, and on Unix a shim
-  # `bin/<name>` that runs the bundle with `dolang` from `PATH`. Links at either
-  # path are replaced themselves. Nothing is written unless the report passes.
+  # `bin/<name>` that runs `dolang --site-dir <site> -m -- <name>` with
+  # `dolang` from `PATH`. Links at either path are replaced themselves. Nothing
+  # is written unless the report passes.
   # A program can't export a module that another installed program exports.
   # A program can't take the name of an entrypoint bundled with `dolang`, which
   # `dolang -m` would run instead.
+  #
+  # An editable install writes a link file `pkg/<name>.json` in place of the
+  # bundle: the manifest a bundle would hold, with the absolute paths of the
+  # program's sources, which run from where they are. Installing either kind
+  # removes the other.
   pub def install
     self
     # The install root's prefix: shims in `<prefix>/bin`, packages in
@@ -360,6 +366,8 @@ class Project
     :fail @ compile.Severity = :ERROR:
     # Whether to replace a file at the shim's path that isn't a shim.
     :force @ Bool = false
+    # Whether to install a link to the sources instead of a bundle.
+    :editable @ Bool = false
   do -> Report
     let name = self.#name
     if (name == "boot" || _shell.resource("dolang.entrypoint", name) != nil)
@@ -375,46 +383,85 @@ class Project
     if let Path(shim) = shim
       if (!force && !replaceable(shim))
         throw ProjectError "$shim exists and wasn't installed by doze; pass --force to replace it"
-    let bundle = (site / "pkg/$name.dolz")
-    self.#check_clashes $bundle
-    let report = self.#pack :check :fail shebang: nil resolve: :LINK: do
-      let Path(dir) = bundle.parent
-      else throw std.RuntimeError "no parent: $bundle"
-      dir.create_dir all: true
-      bundle
+    let pkg = (site / "pkg")
+    let bundle = (pkg / "$name.$(editable && "json" || "dolz")")
+    let other = (pkg / "$name.$(editable && "dolz" || "json")")
+    self.#check_clashes $pkg
+    let report = if editable
+      self.#link $bundle :check :fail
+    else
+      self.#pack :check :fail shebang: nil resolve: :LINK: do
+        pkg.create_dir all: true
+        bundle
     if !report.passed
       return report
+    try
+      other.remove()
+    catch sys.NotFoundError: _
+      nil
     if let Path(shim) = shim
       bin.create_dir all: true
-      let command = shlex.join ["exec", "dolang", bundle.absolute()]
+      let command = shlex.join ["exec", "dolang", "--site-dir", site.absolute(), "-m", "--", name]
       fs.replace $shim resolve: :LINK: mode: 0o755 do |file|
         file.write "#!/bin/sh\n$SHIM_MARKER\n$command \"\$@\"\n"
       echo "installed $shim"
     else if (prefix == nil)
       echo "installed $bundle; run it with `dolang -m $name`"
     else
-      echo "installed $bundle; run it with `dolang $bundle`"
+      echo "installed $bundle; run it with `dolang --site-dir $site -m $name`"
     report
 
-  # Rejects an export that a program installed beside `bundle` exports too,
-  # unless that program is the one `bundle` replaces.
-  def check_clashes self bundle @ Path
-    let Path(dir) = bundle.parent
-    else throw std.RuntimeError "no parent: $bundle"
+  # Rejects an export that a program installed in `dir` exports too, unless
+  # that program is the one this install replaces, of either kind.
+  def check_clashes self dir @ Path
     if (self.#exports.len == 0 || !dir.exists())
       return
-    for other = dir.glob "*.dolz"
-      if (other.name == bundle.name)
+    let installed = [...dir.glob("*.dolz"), ...dir.glob("*.json")]
+    for other = installed
+      if (other.stem == self.#name)
         continue
       let manifest = try
-        _bundle.read_file $other
+        if (other.ext == "json")
+          _bundle.read_link $other
+        else
+          _bundle.read_file $other
       catch std.ValueError: e
-        throw ProjectError "can't read installed bundle $other: $e"
+        throw ProjectError "can't read installed program $other: $e"
       let _bundle.Manifest(manifest) = manifest
       else continue
       for export = self.#exports
         if manifest.exports.contains(export)
           throw ProjectError "$(self.#name) exports $export, which $(other.stem) already exports"
+
+  # Checks the program and every module unless `check` is false, as `pack`
+  # does, then writes the link file `path`, which runs them from the project.
+  # Nothing is written unless the report passes.
+  def link self path@Path :check@Bool :fail@compile.Severity -> Report
+    let Path(main) = self.#main
+    else throw ProjectError "no main.dol in $(self.#root)"
+    let compiler = self.#compile :check :fail tests: false typelibs: false
+    let report = compiler.check()
+    if !report.passed
+      return report
+    if check
+      self.#check_export_imports $compiler
+    let root = self.#root.absolute()
+    let manifest = _bundle.Manifest
+      main: $str(main.absolute())
+      module_path: [str((root / "lib"))]
+      stub_path: [str((root / "stub"))]
+      name: $self.#name
+      version: $self.#version
+      description: $self.#description
+      authors: $self.#authors
+      license: $self.#license
+      exports: $self.#exports
+      linked: true
+    let Path(dir) = path.parent
+    else throw std.RuntimeError "no parent: $path"
+    dir.create_dir all: true
+    _bundle.write_link $path $manifest
+    report
 
   # Checks the program and every module unless `check` is false, then packs
   # them into a bundle at the path `dest` gives. `dest` is called only once the
@@ -791,11 +838,15 @@ args.with
     force:
       kind: :FLAG:
       help: Replace a file at the shim's path that isn't a shim
+    editable:
+      kind: :FLAG:
+      help: Install a link file that runs the project's sources where they are,
+        instead of a bundle; edits take effect without reinstalling
     do |p|
-      let :diagnose :fail :no_check :prefix :force :json ... = p
+      let :diagnose :fail :no_check :prefix :force :editable :json ... = p
       let dir = if (prefix != nil)
         Path $prefix
       else
         nil
       with_project $p.parent.project $json $diagnose $fail do |it|
-        it.install(prefix: dir, check: !no_check, :fail, :force)
+        it.install(prefix: dir, check: !no_check, :fail, :force, :editable)
