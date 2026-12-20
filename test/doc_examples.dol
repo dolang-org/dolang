@@ -41,7 +41,7 @@ class Fence: Struct[file: Str, line: Int, source: Str]
   # Blank lines pad the source so diagnostics give lines of the file. It runs
   # in a fresh directory, which is also its temporary directory, so files it
   # writes are removed with it.
-  pub def run self <strand.ScriptInput >strand.ScriptOutput
+  pub def run self <ScriptIn >ScriptOut
     let padded = "$("\n".repeat(self.line))$(self.source)"
     let unit = compile.compile $self.file $padded
     let error = false

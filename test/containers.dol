@@ -45,7 +45,7 @@ let backends = ["docker", "podman"]
 #[fixture]
 def backend[R @ {*(Sym): Value}]
   block@TestFn[R] :backend@Str ...rest@R
-  <strand.ScriptInput >strand.ScriptOutput
+  <ScriptIn >ScriptOut
 do
   if !run[backend].which()
     skip "$backend is not installed"
@@ -185,7 +185,7 @@ def run_structured_options()
   assert_eq $output "/tmp\nvalue\n65534"
 
 #[test, parametrize backend: backends, backend]
-def image_build_inspect_remove <strand.ScriptInput >strand.ScriptOutput
+def image_build_inspect_remove <ScriptIn >ScriptOut
   let runtime = runtime()
   let image_tag = "dolang-test-image-inspect-remove:latest"
   let overrides = {TEST_DOLANG_CONTAINER_BUILD: "value"}
@@ -230,7 +230,7 @@ def image_build_inspect_remove <strand.ScriptInput >strand.ScriptOutput
   assert $gone
 
 #[test, parametrize backend: backends, backend]
-def image_build_multi_tag <strand.ScriptInput >strand.ScriptOutput
+def image_build_multi_tag <ScriptIn >ScriptOut
   let runtime = runtime()
   let image_tag = "dolang-test-image-multi-tag:latest"
   let image_tag_alt = "dolang-test-image-multi-tag:alt"
@@ -273,7 +273,7 @@ def image_build_patch_step()
     assert_eq $contents "beta\n"
 
 #[test, parametrize backend: backends, backend]
-def image_build_untagged <strand.ScriptInput >strand.ScriptOutput
+def image_build_untagged <ScriptIn >ScriptOut
   let runtime = runtime()
   let img = runtime.build
     from: ubuntu:24.04
@@ -287,7 +287,7 @@ def image_build_untagged <strand.ScriptInput >strand.ScriptOutput
   img.remove()
 
 #[test, parametrize backend: backends, backend]
-def image_save_load <strand.ScriptInput >strand.ScriptOutput
+def image_save_load <ScriptIn >ScriptOut
   let runtime = runtime()
   let image_archive_tag = "dolang-test-image-save-load:latest"
   runtime.build

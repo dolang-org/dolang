@@ -83,7 +83,7 @@ def windows_process_arguments()
   assert_eq [...(shlex.split "'two words'")] ["two words"]
 
 #[test, vfs]
-def termination_policy_options <strand.ScriptInput >strand.ScriptOutput
+def termination_policy_options <ScriptIn >ScriptOut
   with_policy signal: :INT: grace: 0.01 force: false do
     assert true
 
@@ -114,7 +114,7 @@ def termination_policy_options <strand.ScriptInput >strand.ScriptOutput
       run sh -c "exit 0" policy: {signal: :PWR:}
 
 #[test, vfs]
-def background_strand_process_groups <strand.ScriptInput >strand.ScriptOutput
+def background_strand_process_groups <ScriptIn >ScriptOut
   if is_windows
     ignore "Unix process-group assertion"
 
@@ -179,7 +179,7 @@ def sub_runs_programs_without_the_strand_input()
     assert_eq (sub input: strand.input() do cat()) "outer"
 
 #[test, vfs]
-def pipeline_grep <strand.ScriptInput >strand.ScriptOutput
+def pipeline_grep <ScriptIn >ScriptOut
   let path = Path "fixture.toml"
   path.write |
     [package]
@@ -201,7 +201,7 @@ def pipeline_grep <strand.ScriptInput >strand.ScriptOutput
     - "[dependencies.dolang-vfs]"
 
 #[test, vfs]
-def path_selector <strand.ScriptInput >strand.ScriptOutput
+def path_selector <ScriptIn >ScriptOut
   let name = if is_windows
     "cmd.exe"
   else
@@ -296,7 +296,7 @@ def stdout_takes_any_sinkable_value()
   assert_eq $lines.items ["foo\n", "bar\n"]
 
 #[test, vfs]
-def redirect_framing_is_lossless_in_both_modes <strand.ScriptInput >strand.ScriptOutput
+def redirect_framing_is_lossless_in_both_modes <ScriptIn >ScriptOut
   # Values are written verbatim, so unterminated ones run together and the
   # single line that results is what comes back.
   let out @ Array[Str] = []
@@ -349,7 +349,7 @@ def redirect_framing_is_lossless_in_both_modes <strand.ScriptInput >strand.Scrip
 # Framing across a process boundary is decided independently on each side and
 # neither side's choice is visible in the bytes.
 #[test, vfs]
-def stdio_adapters_frame_without_transforming <strand.ScriptInput >strand.ScriptOutput
+def stdio_adapters_frame_without_transforming <ScriptIn >ScriptOut
   let script = Path "stdio-child.dol"
   script.write r|
     import shell
@@ -469,7 +469,7 @@ def stream_stdin_is_forwarded()
   assert_eq $out.bytes() b"\xff\x00raw\n"
 
 #[test, vfs]
-def stream_output_is_forwarded <strand.ScriptInput >strand.ScriptOutput
+def stream_output_is_forwarded <ScriptIn >ScriptOut
   let script = stream_child()
   # The bytes arrive as is, whatever the `mode:`.
   let out = Memory()
@@ -489,7 +489,7 @@ def stream_output_is_forwarded <strand.ScriptInput >strand.ScriptOutput
   assert_eq $buf.freeze() b"\xffraw\r\n"
 
 #[test, vfs]
-def stderr_merges_only_into_the_same_destination <strand.ScriptInput >strand.ScriptOutput
+def stderr_merges_only_into_the_same_destination <ScriptIn >ScriptOut
   let script = Path "both-child.dol"
   script.write r|
     import shell
@@ -508,16 +508,16 @@ def stderr_merges_only_into_the_same_destination <strand.ScriptInput >strand.Scr
   assert_eq $both.freeze() b"out\nerr\n"
 
 #[test, vfs]
-def failing_stream_fails_successful_child <strand.ScriptInput >strand.ScriptOutput
+def failing_stream_fails_successful_child <ScriptIn >ScriptOut
   assert_throws $ValueError str: "value error: source broke" do cat stdin: $Memory(fail: "source broke")
   assert_throws $ValueError str: "value error: sink broke" do echo hi stdout: $Memory(fail: "sink broke")
 
 #[test, vfs]
-def child_may_leave_forwarded_stdin_unread <strand.ScriptInput >strand.ScriptOutput
+def child_may_leave_forwarded_stdin_unread <ScriptIn >ScriptOut
   run $exe $stream_child() one stdin: $Endless()
 
 #[test, vfs]
-def missing_program_yields_sys_error <strand.ScriptInput >strand.ScriptOutput
+def missing_program_yields_sys_error <ScriptIn >ScriptOut
   let err = assert_catch $sys.NotFoundError do
     run __dolang_missing_program__
   assert_type $sys.Error $err
@@ -533,7 +533,7 @@ def missing_program_yields_sys_error <strand.ScriptInput >strand.ScriptOutput
     assert_eq (str errno) ENOENT
 
 #[test, vfs]
-def non_zero_exit_yields_proc_error <strand.ScriptInput >strand.ScriptOutput
+def non_zero_exit_yields_proc_error <ScriptIn >ScriptOut
   let err = if is_windows
     assert_catch $proc.Error do
       run cmd /c exit 42
@@ -552,7 +552,7 @@ def non_zero_exit_yields_proc_error <strand.ScriptInput >strand.ScriptOutput
   assert_eq (str err) $expected
 
 #[test, vfs]
-def signaled_process_yields_proc_error <strand.ScriptInput >strand.ScriptOutput
+def signaled_process_yields_proc_error <ScriptIn >ScriptOut
   if is_windows
     ignore "requires Unix"
   let err = assert_catch $proc.Error do
@@ -562,7 +562,7 @@ def signaled_process_yields_proc_error <strand.ScriptInput >strand.ScriptOutput
   assert_eq (str err) "sh terminated by signal: 15"
 
 #[test, vfs]
-def proc_error_is_caught_by_runtime_error <strand.ScriptInput >strand.ScriptOutput
+def proc_error_is_caught_by_runtime_error <ScriptIn >ScriptOut
   if is_windows
     assert_throws $RuntimeError do
       run cmd /c exit 7
@@ -583,7 +583,7 @@ def with_remote_vfs[R] block@(() -> R) -> R
     timeout 30 do vfs.stop()
 
 #[test]
-def numeric_signal_crosses_vfs_boundary <strand.ScriptInput >strand.ScriptOutput
+def numeric_signal_crosses_vfs_boundary <ScriptIn >ScriptOut
   if is_windows
     ignore "Windows does not accept per-launch signals"
   run sh -c "exit 0" policy: {signal: 15}
@@ -624,7 +624,7 @@ def cross_domain_pipeline_reader_negotiates_first()
   assert_eq $res foo
 
 #[test]
-def cross_domain_pipeline_reader_exits_before_endless_writer <strand.ScriptInput >strand.ScriptOutput
+def cross_domain_pipeline_reader_exits_before_endless_writer <ScriptIn >ScriptOut
   if is_windows
     ignore "requires Unix"
   # The reader's session stops while the writer is still running. Closing the
@@ -661,7 +661,7 @@ def cross_domain_pipeline_inside_remote_vfs_with_nested_stage()
     assert_eq $res foo
 
 #[test]
-def stopping_remote_vfs_after_abandoned_pipeline <strand.ScriptInput >strand.ScriptOutput
+def stopping_remote_vfs_after_abandoned_pipeline <ScriptIn >ScriptOut
   # Throwing from a later stage cancels the pipe request that set the pipeline
   # up, so its response comes back with nobody left to claim the stdio
   # endpoints it carries. The `stop` in `with_remote_vfs` still completes.
@@ -681,7 +681,7 @@ def cross_domain_redirects_host_file_into_remote_process_stdin()
     assert_eq $res "remote-input"
 
 #[test]
-def cross_domain_redirects_remote_process_stdout_into_host_file <strand.ScriptInput >strand.ScriptOutput
+def cross_domain_redirects_remote_process_stdout_into_host_file <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "output.txt")
     open $path w do |output|
@@ -699,7 +699,7 @@ def cross_domain_redirects_remote_file_into_host_process_stdin()
         assert_eq $res "remote-input"
 
 #[test]
-def cross_domain_redirects_host_process_stdout_into_remote_file <strand.ScriptInput >strand.ScriptOutput
+def cross_domain_redirects_host_process_stdout_into_remote_file <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "output.txt")
     with_remote_vfs do open $path w do |output|

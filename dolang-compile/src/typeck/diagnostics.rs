@@ -282,7 +282,7 @@ fn repl_reassigns_only_prelude_items() {
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn repl_turns_have_script_channels() {
     let std = "pub class Sink[T]\npub class Int\npub class Str\n";
-    let strand = "pub @let ScriptInput = ...\npub @let ScriptOutput = ...\n\
+    let strand = "pub @let ScriptIn = ...\npub @let ScriptOut = ...\n\
                   pub def put[T] _value@T >std.Sink[T]\n  nil\n";
     let shell =
         "import std\npub class Ints: std.Sink[std.Int]\npub class Strs: std.Sink[std.Str]\n";

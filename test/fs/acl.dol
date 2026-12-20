@@ -95,7 +95,7 @@ def acl_kind_supported kind@AclKind -> Bool
 # for its `local`, `remote`, and `direct` variants, and a fixed unit
 # collides across them.
 def scratch_ufs_wrap[R @ {*(Sym): Value}]
-  kind@AclKind block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+  kind@AclKind block@TestFn[R] ...rest@R <ScriptIn >ScriptOut
 do
   if !(acl_kind_supported kind)
     ignore "$kind ACLs are not supported on this platform"
@@ -131,7 +131,7 @@ do
 # needed to observe an `UnsupportedError`), but skips the test on a platform
 # where `kind` ACLs actually are supported.
 def unsupported_wrap[R @ {*(Sym): Value}]
-  kind@AclKind block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+  kind@AclKind block@TestFn[R] ...rest@R <ScriptIn >ScriptOut
 do
   if (acl_kind_supported kind)
     ignore "$kind ACLs are supported on this platform"
@@ -139,37 +139,37 @@ do
 
 #[fixture]
 def posix_supp[R @ {*(Sym): Value}]
-  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+  block@TestFn[R] ...rest@R <ScriptIn >ScriptOut
 do
   scratch_ufs_wrap :POSIX: $block ...rest
 
 #[fixture]
 def nfs4_supp[R @ {*(Sym): Value}]
-  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+  block@TestFn[R] ...rest@R <ScriptIn >ScriptOut
 do
   scratch_ufs_wrap :NFS4: $block ...rest
 
 #[fixture]
 def posix_fail[R @ {*(Sym): Value}]
-  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+  block@TestFn[R] ...rest@R <ScriptIn >ScriptOut
 do
   unsupported_wrap :POSIX: $block ...rest
 
 #[fixture]
 def nfs4_fail[R @ {*(Sym): Value}]
-  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+  block@TestFn[R] ...rest@R <ScriptIn >ScriptOut
 do
   unsupported_wrap :NFS4: $block ...rest
 
 #[fixture]
 def macos_supp[R @ {*(Sym): Value}]
-  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+  block@TestFn[R] ...rest@R <ScriptIn >ScriptOut
 do
   scratch_ufs_wrap :MACOS: $block ...rest
 
 #[fixture]
 def macos_fail[R @ {*(Sym): Value}]
-  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+  block@TestFn[R] ...rest@R <ScriptIn >ScriptOut
 do
   unsupported_wrap :MACOS: $block ...rest
 

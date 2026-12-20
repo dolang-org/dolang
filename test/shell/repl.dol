@@ -130,7 +130,7 @@ def readline_allows_other_strands_to_progress()
     assert_eq (Str(out.freeze())) "hello\n"
 
 #[test]
-def editor_saves_history_explicitly <strand.ScriptInput >strand.ScriptOutput
+def editor_saves_history_explicitly <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let script = (dir / "history.dol")
     let history = (dir / "nested/history")

@@ -25,7 +25,7 @@ let scm_resource = strand.Resource 1
 # Wine's SCM cannot reliably handle concurrent test operations.
 #[fixture]
 def serialized_scm[R @ {*(Sym): Value}]
-  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+  block@TestFn[R] ...rest@R <ScriptIn >ScriptOut
 do
   if (sys.os_info().family == :WINDOWS: && sys.os_info().is_wine)
     scm_resource.with do block(...rest)
@@ -127,7 +127,7 @@ def scm_crud_round_trips()
 #[fixture]
 def scratch_service[R @ {*(Sym): Value}]
   block@TestFn[{service: winscm.Service, ...R}] ...rest@R
-  <strand.ScriptInput >strand.ScriptOutput
+  <ScriptIn >ScriptOut
 do
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires a real Windows SCM"

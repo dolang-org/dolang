@@ -96,8 +96,8 @@ pub class Program
     :program @ (Str | fs.Path) = ...
     # Arguments the program sees as [`shell.args`](shell.args).
     *args @ Value
-    <strand.ScriptInput
-    >strand.ScriptOutput
+    <ScriptIn
+    >ScriptOut
   do -> Value
 
   pub def run self :program = nil *args
@@ -195,8 +195,8 @@ pub def load path :module = nil **options
   *args @ Value
   # Compile options.
   **options @ {...Compile}
-  <strand.ScriptInput
-  >strand.ScriptOutput
+  <ScriptIn
+  >ScriptOut
 do -> Value
 
 # Loads and initializes a module, from source or bytecode.

@@ -101,8 +101,8 @@ pub(crate) fn signatures(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
         .filter_map(|(&decl, designated)| match designated {
             Designated::PipeSender => Some((decl, PLACEHOLDERS[0])),
             Designated::PipeReceiver => Some((decl, PLACEHOLDERS[1])),
-            Designated::ScriptInput => Some((decl, PLACEHOLDERS[2])),
-            Designated::ScriptOutput => Some((decl, PLACEHOLDERS[3])),
+            Designated::ScriptIn => Some((decl, PLACEHOLDERS[2])),
+            Designated::ScriptOut => Some((decl, PLACEHOLDERS[3])),
             _ => None,
         })
         .collect();
@@ -595,8 +595,8 @@ pub(super) fn designation(tables: &Tables<'_>, decl: DeclId) -> Option<(Designat
     Some(match (module, tables.name(owner.unit, name)) {
         ("strand", "PipeSender") => (Designated::PipeSender, DeclKind::OpaqueAlias),
         ("strand", "PipeReceiver") => (Designated::PipeReceiver, DeclKind::OpaqueAlias),
-        ("strand", "ScriptInput") => (Designated::ScriptInput, DeclKind::OpaqueAlias),
-        ("strand", "ScriptOutput") => (Designated::ScriptOutput, DeclKind::OpaqueAlias),
+        ("strand", "ScriptIn") => (Designated::ScriptIn, DeclKind::OpaqueAlias),
+        ("strand", "ScriptOut") => (Designated::ScriptOut, DeclKind::OpaqueAlias),
         ("std", "Value") => (Designated::Value, DeclKind::Class),
         ("std", "Never") => (Designated::Never, DeclKind::Alias),
         ("std", "Unknown") => (Designated::Unknown, DeclKind::OpaqueAlias),

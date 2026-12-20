@@ -1,0 +1,15 @@
+# A module's own `ScriptIn` shadows the prelude's.
+
+import load
+
+pub @let ScriptIn = Iter[Int]
+
+pub def shadowed code @ Bin <ScriptIn >ScriptOut -> Value
+  load.run $code
+# error: expected input `strand.ScriptIn`, found `shadow.ScriptIn`
+#   --> shadow.dol:LL:LL
+#    |
+# LL |   load.run $code
+#    |   ^^^^^^^^^^^^^^
+#    |
+#    = note: `shadow.ScriptIn` has no `io`, which `strand.ScriptIn` requires

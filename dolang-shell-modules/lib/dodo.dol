@@ -8,13 +8,13 @@ import args exec strand term proc fs digest json
 
 # A task's handler, which runs with the script's input and output and takes
 # arguments of schema `S`
-pub @let Handler[S @ {...}] = args.Handler[Value, strand.ScriptInput, strand.ScriptOutput, args.Args[S, Parent: nil]]
+pub @let Handler[S @ {...}] = args.Handler[Value, ScriptIn, ScriptOut, args.Args[S, Parent: nil]]
 
 # A subcommand of a task whose arguments are of schema `S`
-pub @let Command[S @ {...}] = args.CmdSpec[Value, strand.ScriptInput, strand.ScriptOutput, args.Args[S, Parent: nil]]
+pub @let Command[S @ {...}] = args.CmdSpec[Value, ScriptIn, ScriptOut, args.Args[S, Parent: nil]]
 
 # A subcommand of a task, or its handler, whose arguments are of schema `S`
-pub @let Item[S @ {...}] = args.Item[Value, strand.ScriptInput, strand.ScriptOutput, args.Args[S, Parent: nil]]
+pub @let Item[S @ {...}] = args.Item[Value, ScriptIn, ScriptOut, args.Args[S, Parent: nil]]
 
 # The items of a task's spec, as [`args.with`](args.with) takes them. Its
 # handler's arguments are those of the [`common`](dodo.rules) parameters, of
@@ -87,8 +87,8 @@ def dispatch
   rules @ Rules
   task @ Str
   argv @ Iterable[Str]
-  <strand.ScriptInput
-  >strand.ScriptOutput
+  <ScriptIn
+  >ScriptOut
 do -> Value
   let rule = lookup $rules $task
   while (type rule Str)
@@ -100,7 +100,7 @@ do -> Value
   # The registry forgets the types `rules` gave each task's parameters, which
   # nothing recovers from a task, and their keys could name `with`'s own
   # options, so the call isn't checked
-  let with = (args.with !@ ((*Value, **Value, <strand.ScriptInput, >strand.ScriptOutput) -> Value))
+  let with = (args.with !@ ((*Value, **Value, <ScriptIn, >ScriptOut) -> Value))
   let items = (spec !@ BaseRecord[...])
   with args: $argv ...common ...items
 
@@ -158,7 +158,7 @@ do
     registry[k] = v
   nil
 
-def load_rules path@Str <strand.ScriptInput >strand.ScriptOutput -> Rules
+def load_rules path@Str <ScriptIn >ScriptOut -> Rules
   let registry @ Dict[Str | Sym, Value] = {}
   let result = registry_key.with $registry do exec.run $path
   if (type result Dict)
@@ -170,8 +170,8 @@ def load_rules path@Str <strand.ScriptInput >strand.ScriptOutput -> Rules
 def with_rules[R]
   path @ Str
   block @ (Rules -> R)
-  <strand.ScriptInput
-  >strand.ScriptOutput
+  <ScriptIn
+  >ScriptOut
 do -> R
   let previous = rules_key.value
   if (previous != nil)
@@ -234,7 +234,7 @@ do -> nil
 # Runs a dodo task from `dodo.dol` in the current directory,
 # equivalent to running `dolang -m dodo ...argv`, but correctly
 # handles re-entrancy.
-pub def run *argv@Str <strand.ScriptInput >strand.ScriptOutput -> nil
+pub def run *argv@Str <ScriptIn >ScriptOut -> nil
   args.with args: $argv
     help: run tasks
     list:

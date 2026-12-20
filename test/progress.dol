@@ -138,7 +138,7 @@ def style_array_read_view()
       progress.with style: {message: {attrs: (non_array !@ std.Unknown)}} do nil
 
 #[test]
-def percent_status_uses_total <strand.ScriptInput >strand.ScriptOutput
+def percent_status_uses_total <ScriptIn >ScriptOut
   fs.with_temp_dir do |dir|
     let path = (dir / "percent.dol")
     path.write r|

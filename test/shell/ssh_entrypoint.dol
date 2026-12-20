@@ -33,7 +33,7 @@ def write_ssh_shim dir@Path
   ssh.update_metadata mode: 0o755
 
 #[test]
-def runs_script_in_remote_vfs <strand.ScriptInput >strand.ScriptOutput
+def runs_script_in_remote_vfs <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let script = (dir / "script.dol")
     let marker = (dir / "marker")
@@ -96,7 +96,7 @@ def runs_script_in_remote_vfs <strand.ScriptInput >strand.ScriptOutput
     assert_eq $(remote_dir / "cwd-marker").read_str() remote
 
 #[test]
-def runs_bundled_entrypoint_in_remote_vfs <strand.ScriptInput >strand.ScriptOutput
+def runs_bundled_entrypoint_in_remote_vfs <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let module = (dir / "check.dol")
     let marker = (dir / "marker")
@@ -130,7 +130,7 @@ def runs_bundled_entrypoint_in_remote_vfs <strand.ScriptInput >strand.ScriptOutp
     assert_eq $marker.read_str() ran
 
 #[test]
-def rejects_unknown_bundled_entrypoint <strand.ScriptInput >strand.ScriptOutput
+def rejects_unknown_bundled_entrypoint <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let err = (dir / "err.txt")
 
@@ -145,7 +145,7 @@ def rejects_unknown_bundled_entrypoint <strand.ScriptInput >strand.ScriptOutput
       assert (err.read_str().contains "unknown program: $name")
 
 #[test]
-def remote_scripts_keep_cli_prelude_and_precompiled_support <strand.ScriptInput >strand.ScriptOutput
+def remote_scripts_keep_cli_prelude_and_precompiled_support <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     write_ssh_shim $dir
     let script = (dir / "script.dol")
@@ -169,7 +169,7 @@ def remote_scripts_keep_cli_prelude_and_precompiled_support <strand.ScriptInput 
       assert_eq $marker.read_str() "42"
 
 #[test]
-def runs_bundle_in_remote_vfs <strand.ScriptInput >strand.ScriptOutput
+def runs_bundle_in_remote_vfs <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     write_ssh_shim $dir
     let main = (dir / "main.dol")

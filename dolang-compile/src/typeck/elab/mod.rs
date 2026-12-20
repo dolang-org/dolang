@@ -71,8 +71,7 @@ pub(crate) use wellformed::{Unresolved, recursion, settled_members, wellformed};
 
 /// The names of `strand`'s nominated placeholders: its pipes, sender first, then a
 /// script's input and output
-pub(crate) const PLACEHOLDERS: [&str; 4] =
-    ["PipeSender", "PipeReceiver", "ScriptInput", "ScriptOutput"];
+pub(crate) const PLACEHOLDERS: [&str; 4] = ["PipeSender", "PipeReceiver", "ScriptIn", "ScriptOut"];
 
 /// What each of `strand`'s [`PLACEHOLDERS`] stands for, in their order, as its
 /// module and item; `None` leaves a placeholder dynamic
@@ -1033,10 +1032,10 @@ pub(crate) enum Designated {
     PipeSender,
     /// `strand.PipeReceiver`, which stands for the embedding's pipe receiver
     PipeReceiver,
-    /// `strand.ScriptInput`, which stands for the embedding's script input
-    ScriptInput,
-    /// `strand.ScriptOutput`, which stands for the embedding's script output
-    ScriptOutput,
+    /// `strand.ScriptIn`, which stands for the embedding's script input
+    ScriptIn,
+    /// `strand.ScriptOut`, which stands for the embedding's script output
+    ScriptOut,
     Intrinsic(Intrinsic),
 }
 

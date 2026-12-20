@@ -61,7 +61,7 @@ def write_script script@Path
     (Path "cwd-marker").write elevated
 
 #[test]
-def runs_script_elevated <strand.ScriptInput >strand.ScriptOutput
+def runs_script_elevated <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let script = (dir / "script.dol")
     let marker = (dir / "marker")
@@ -92,7 +92,7 @@ def runs_script_elevated <strand.ScriptInput >strand.ScriptOutput
     assert_eq $sudo_ran.exists() (unix.id().euid != 0)
 
 #[test]
-def chains_after_ssh <strand.ScriptInput >strand.ScriptOutput
+def chains_after_ssh <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let script = (dir / "script.dol")
     let marker = (dir / "marker")

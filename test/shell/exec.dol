@@ -14,7 +14,7 @@ def script dir@Path name@Str source@Str -> Path
   path
 
 #[test]
-def replaces_process_with_snapshotted_context <strand.ScriptInput >strand.ScriptOutput
+def replaces_process_with_snapshotted_context <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let child = script $dir child.dol r|
       import fs

@@ -527,7 +527,7 @@ def io_console_flushes_its_stream()
   assert_eq $log.writes ["held"]
 
 #[test]
-def io_console_takes_program_output <strand.ScriptInput >strand.ScriptOutput
+def io_console_takes_program_output <ScriptIn >ScriptOut
   # A native consumer writes to it through `Io`'s bridge, as it would to any
   # other `Io`, including when it is the captured `term.output()`.
   with_temp_dir do |dir|
@@ -613,7 +613,7 @@ def spawn_inherits_capture()
   assert_eq $out ["from-spawn\n"]
 
 #[test]
-def console_pins_past_capture <strand.ScriptInput >strand.ScriptOutput
+def console_pins_past_capture <ScriptIn >ScriptOut
   # `term.console` is a name, so it pins to the host for `write` and `put`
   # alike; only the anonymous `term.output()` follows the capture. Run in a
   # child so the pinned bytes land in a file rather than on the test runner's
@@ -642,7 +642,7 @@ def console_pins_past_capture <strand.ScriptInput >strand.ScriptOutput
     assert_eq $err.read_str() "pinned-write\npinned-put"
 
 #[test]
-def concurrent_lines_do_not_interleave <strand.ScriptInput >strand.ScriptOutput
+def concurrent_lines_do_not_interleave <ScriptIn >ScriptOut
   # `echo` writes its payload and its terminator to the host console under one
   # lock. Two locks would let another strand slip a line in between, which
   # surfaces as run-together output — most visibly plain-mode progress lines.
@@ -672,7 +672,7 @@ def concurrent_lines_do_not_interleave <strand.ScriptInput >strand.ScriptOutput
       assert ((line == "aaaaaaaaaa") || (line == "bbbbbbbbbb"))
 
 #[test]
-def child_stderr_is_captured <strand.ScriptInput >strand.ScriptOutput
+def child_stderr_is_captured <ScriptIn >ScriptOut
   # An undirected child stderr is console-bound, so a capture takes it. Child
   # stdout is the data stream and still goes to the implicit sink.
   with_temp_dir do |dir|
@@ -689,7 +689,7 @@ def child_stderr_is_captured <strand.ScriptInput >strand.ScriptOutput
     assert_eq $out ["child-out\n"]
 
 #[test]
-def child_stdout_is_captured <strand.ScriptInput >strand.ScriptOutput
+def child_stdout_is_captured <ScriptIn >ScriptOut
   # An undirected child stdout is console-bound too, so a capture takes it —
   # regardless of whether the real stdout backing the process is a terminal.
   # `dodo shell-test` itself runs with stdout redirected to a file, so this
@@ -708,7 +708,7 @@ def child_stdout_is_captured <strand.ScriptInput >strand.ScriptOutput
     assert_eq $err ["child-err\n"]
 
 #[test]
-def mute_silences_echo_and_child_stderr <strand.ScriptInput >strand.ScriptOutput
+def mute_silences_echo_and_child_stderr <ScriptIn >ScriptOut
   # Same mechanism as `capture`, just wired to a sink that throws writes away
   # — so it composes with an enclosing capture rather than fighting it, and
   # a named `stdout:` is untouched.
@@ -735,7 +735,7 @@ def mute_silences_echo_and_child_stderr <strand.ScriptInput >strand.ScriptOutput
     assert_eq $child_out ["child-out\n"]
 
 #[test]
-def mute_leaves_named_strand_output_alone <strand.ScriptInput >strand.ScriptOutput
+def mute_leaves_named_strand_output_alone <ScriptIn >ScriptOut
   # Redirecting via `stdout: $out` pins the inner process's own implicit
   # output to `shell.stdout`, not `term.default` — `mute` only swaps that when
   # it is still the startup default, so an unnamed grandchild here still
@@ -753,7 +753,7 @@ def mute_leaves_named_strand_output_alone <strand.ScriptInput >strand.ScriptOutp
     assert_eq $out ["visible"]
 
 #[test]
-def progress_lines_use_context_capture <strand.ScriptInput >strand.ScriptOutput
+def progress_lines_use_context_capture <ScriptIn >ScriptOut
   # The output active when `progress.with` starts remains the destination for
   # nested indicators, even when work installs another capture underneath it.
   if term.console.is_tty
@@ -874,7 +874,7 @@ def geometry_dimensions()
   assert_throws $ValueError do term.Geometry rows: -1
 
 #[test]
-def reentrant_console_does_not_recurse <strand.ScriptInput >strand.ScriptOutput
+def reentrant_console_does_not_recurse <ScriptIn >ScriptOut
   # A console whose own `write` echoes falls through to the host rather than
   # routing back into itself until the call-depth limit. Run in a child so the
   # fallen-through line lands in a file — where it can be asserted on — rather
@@ -943,7 +943,7 @@ def sub_strips_exactly_one_line_ending()
     assert_eq (term.sub do term.output().write input) $expected
 
 # Console policy is fixed at startup, so each probe needs a fresh interpreter.
-def console_snapshot override@(Str | nil) force@(Str | nil) no_color@(Str | nil) <strand.ScriptInput -> Array[json.DecodeValue]
+def console_snapshot override@(Str | nil) force@(Str | nil) no_color@(Str | nil) <ScriptIn -> Array[json.DecodeValue]
   with_temp_dir do |dir|
     let path = script $dir console.dol r|
       import json term strand
@@ -957,7 +957,7 @@ def console_snapshot override@(Str | nil) force@(Str | nil) no_color@(Str | nil)
     values
 
 #[test]
-def console_color_policy <strand.ScriptInput >strand.ScriptOutput
+def console_color_policy <ScriptIn >ScriptOut
   for tty force no_color expected = [
     (true, nil, nil, true),
     (false, nil, nil, false),
@@ -972,7 +972,7 @@ def console_color_policy <strand.ScriptInput >strand.ScriptOutput
     assert_eq $result[1] $expected
 
 #[test]
-def console_override_parsing <strand.ScriptInput >strand.ScriptOutput
+def console_override_parsing <ScriptIn >ScriptOut
   assert_eq (console_snapshot "tty=false,cols=120,rows=40,style=true" nil nil) [false, true, 40, 120]
   assert_eq (console_snapshot " tty = false , , cols=80,rows=24 " nil nil) [false, false, 24, 80]
   let baseline = console_snapshot nil nil nil

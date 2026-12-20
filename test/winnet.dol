@@ -47,7 +47,7 @@ let account_policy_resource = strand.Resource 1
 # password changes outside the policy mutation test's temporary changes.
 #[fixture]
 def serialized_accounts[R @ {*(Sym): Value}]
-  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+  block@TestFn[R] ...rest@R <ScriptIn >ScriptOut
 do
   account_policy_resource.with do block(...rest)
 
@@ -59,7 +59,7 @@ def scratch_password() -> Str
 #[fixture]
 def scratch_user[R @ {*(Sym): Value}]
   block@TestFn[{user: winnet.User, ...R}] ...rest@R
-  <strand.ScriptInput >strand.ScriptOutput
+  <ScriptIn >ScriptOut
 do
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires Windows NetAPI"
@@ -197,7 +197,7 @@ def domain_membership_is_readable()
 #[fixture]
 def domain_mutation[R @ {*(Sym): Value}]
   block@TestFn[{domain: Str, account: Str, password: Str, ...R}] ...rest@R
-  <strand.ScriptInput >strand.ScriptOutput
+  <ScriptIn >ScriptOut
 do
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires Windows NetAPI"
@@ -250,7 +250,7 @@ def offline_join_provisioning :domain@Str ..._credentials@{account: Str, passwor
 #[fixture]
 def scratch_share[R @ {*(Sym): Value}]
   block@TestFn[{share: winnet.Share, ...R}] ...rest@R
-  <strand.ScriptInput >strand.ScriptOutput
+  <ScriptIn >ScriptOut
 do
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires Windows SMB server management"
@@ -277,7 +277,7 @@ do
 #[fixture]
 def scratch_connection[R @ {*(Sym): Value}]
   block@TestFn[{connection: winnet.Connection, share: winnet.Share, ...R}]
-  :share@winnet.Share ...rest@R <strand.ScriptInput >strand.ScriptOutput
+  :share@winnet.Share ...rest@R <ScriptIn >ScriptOut
 do
   # Connecting to a share this machine publishes is a real SMB client
   # connection and needs no second machine.
@@ -579,7 +579,7 @@ def update_local_account_policy()
 #[fixture]
 def scratch_group[R @ {*(Sym): Value}]
   block@TestFn[{group: winnet.Group, ...R}] ...rest@R
-  <strand.ScriptInput >strand.ScriptOutput
+  <ScriptIn >ScriptOut
 do
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires Windows NetAPI"

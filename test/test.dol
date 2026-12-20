@@ -28,7 +28,7 @@ def registration_requires_active_collection()
   assert_throws $std.StateError do test do nil
 
 #[test]
-def ignored_tests_are_omitted_from_report <strand.ScriptInput >strand.ScriptOutput
+def ignored_tests_are_omitted_from_report <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "ignored.dol")
     path.write r|
@@ -51,7 +51,7 @@ def ignored_tests_are_omitted_from_report <strand.ScriptInput >strand.ScriptOutp
     assert_not $report.contains("wrong platform")
 
 #[test]
-def metadata_and_predicate_filtering <strand.ScriptInput >strand.ScriptOutput
+def metadata_and_predicate_filtering <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "metadata.dol")
     path.write r|
@@ -80,7 +80,7 @@ def metadata_and_predicate_filtering <strand.ScriptInput >strand.ScriptOutput
     assert_eq $seen[1][2] ()
 
 #[test]
-def module_tags_are_prepended_to_test_tags <strand.ScriptInput >strand.ScriptOutput
+def module_tags_are_prepended_to_test_tags <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "module-tags.dol")
     path.write r|
@@ -108,7 +108,7 @@ def module_tags_are_prepended_to_test_tags <strand.ScriptInput >strand.ScriptOut
     assert_eq $seen[1] ("second", ("suite", "linux", "suite", "later"))
 
 #[test]
-def rejects_non_string_tags <strand.ScriptInput >strand.ScriptOutput
+def rejects_non_string_tags <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "bad-tags.dol")
     path.write r|
@@ -127,7 +127,7 @@ def rejects_non_string_tags <strand.ScriptInput >strand.ScriptOutput
     assert_eq (run_tests jobs: 1 module_jobs: 1 capture: true path) 1
 
 #[test]
-def parametrize_expands_cartesian_product <strand.ScriptInput >strand.ScriptOutput
+def parametrize_expands_cartesian_product <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "parametrize.dol")
     path.write r|
@@ -155,7 +155,7 @@ def parametrize_expands_cartesian_product <strand.ScriptInput >strand.ScriptOutp
       - "plain"
 
 #[test]
-def parametrize_sanitizes_slashes_in_case_names <strand.ScriptInput >strand.ScriptOutput
+def parametrize_sanitizes_slashes_in_case_names <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "parametrize_slash.dol")
     path.write r|
@@ -173,7 +173,7 @@ def parametrize_sanitizes_slashes_in_case_names <strand.ScriptInput >strand.Scri
     assert_eq $seen ["combo/path=a_b_c"]
 
 #[test]
-def parametrize_composes_with_fixture <strand.ScriptInput >strand.ScriptOutput
+def parametrize_composes_with_fixture <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "fixture_parametrize.dol")
     path.write r|
@@ -201,7 +201,7 @@ def parametrize_composes_with_fixture <strand.ScriptInput >strand.ScriptOutput
     assert_eq $seen ["combo/kind=a", "combo/kind=b"]
 
 #[test]
-def a_fixture_sees_no_axes_from_below <strand.ScriptInput >strand.ScriptOutput
+def a_fixture_sees_no_axes_from_below <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "fixture_below.dol")
     path.write r|
@@ -224,7 +224,7 @@ def a_fixture_sees_no_axes_from_below <strand.ScriptInput >strand.ScriptOutput
     assert_eq (run_tests jobs: 1 module_jobs: 1 capture: true path) 0
 
 #[test]
-def a_decorated_test_runs_each_case_when_called <strand.ScriptInput >strand.ScriptOutput
+def a_decorated_test_runs_each_case_when_called <ScriptIn >ScriptOut
   let calls @ Array[Int] = []
   let decorated = parametrize (do |:n| calls.push n) n: [1, 2]
   decorated()
@@ -248,7 +248,7 @@ def a_tagged_value_cannot_be_tagged_again()
   assert_throws $std.TypeError do tagged (tagged 1 "a") "b"
 
 #[test]
-def tests_and_modules_read_no_input <strand.ScriptInput >strand.ScriptOutput
+def tests_and_modules_read_no_input <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "reads.dol")
     path.write r|
@@ -267,7 +267,7 @@ def tests_and_modules_read_no_input <strand.ScriptInput >strand.ScriptOutput
     assert_eq $status 0
 
 #[test]
-def parametrize_per_value_tags_are_honored <strand.ScriptInput >strand.ScriptOutput
+def parametrize_per_value_tags_are_honored <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "tagged_params.dol")
     path.write r|
@@ -316,7 +316,7 @@ def tagged_module dir@Path -> Path
 
   path
 
-def run_cli dir@Path path@Path *args@Str <strand.ScriptInput >strand.ScriptOutput
+def run_cli dir@Path path@Path *args@Str <ScriptIn >ScriptOut
   for name = ["alpha", "beta", "gamma", "plain"]
     let marker = (dir / name)
     if marker.exists()
@@ -329,7 +329,7 @@ def assert_markers dir@Path expected@Array[Str]
     assert_eq $(dir / name).exists() $expected.contains(name) $name
 
 #[test]
-def cli_tag_selection <strand.ScriptInput >strand.ScriptOutput
+def cli_tag_selection <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = tagged_module $dir
 
@@ -355,7 +355,7 @@ def cli_tag_selection <strand.ScriptInput >strand.ScriptOutput
     assert_markers $dir ["alpha"]
 
 #[test]
-def cli_rejects_malformed_tag_expressions <strand.ScriptInput >strand.ScriptOutput
+def cli_rejects_malformed_tag_expressions <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = tagged_module $dir
     for expression = ["", "!", "fast,", ",fast", "fast,,slow"]
@@ -369,7 +369,7 @@ def module_of path@Path -> Str
   name.replace "\\" "/"
 
 #[test]
-def info_reports_id_base_and_params <strand.ScriptInput >strand.ScriptOutput
+def info_reports_id_base_and_params <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "ids.dol")
     path.write r|
@@ -402,7 +402,7 @@ def def_line source@Str name@Str -> Int
   throw std.ValueError "no def $name"
 
 #[test]
-def info_reports_definition_locations <strand.ScriptInput >strand.ScriptOutput
+def info_reports_definition_locations <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     (dir / "helpers.dol").write r|
       import test
@@ -475,7 +475,7 @@ def info_reports_definition_locations <strand.ScriptInput >strand.ScriptOutput
 # Lists tests through the CLI, giving the exit status, standard output and
 # standard error.
 # Runs `dolang -m test`, giving its exit status and stdout.
-def test_cli *args@(Str | Path) <strand.ScriptInput -> Tuple[Int | nil, Str]
+def test_cli *args@(Str | Path) <ScriptIn -> Tuple[Int | nil, Str]
   let out = BinBuf()
   let rc = try
     run $shell.exe --no-cache -m test ...args stdout: $out mode: :CHUNK:
@@ -484,11 +484,11 @@ def test_cli *args@(Str | Path) <strand.ScriptInput -> Tuple[Int | nil, Str]
     e.rc
   (rc, out.freeze_str())
 
-def list_cli *args@(Str | Path) <strand.ScriptInput -> Tuple[Int | nil, Str]
+def list_cli *args@(Str | Path) <ScriptIn -> Tuple[Int | nil, Str]
   test_cli --list ...args
 
 #[test]
-def cli_lists_without_running <strand.ScriptInput >strand.ScriptOutput
+def cli_lists_without_running <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = tagged_module $dir
     let module = module_of $path
@@ -532,7 +532,7 @@ def cli_lists_without_running <strand.ScriptInput >strand.ScriptOutput
       assert_eq [first, second] ["gamma", "plain"]
 
 #[test]
-def cli_json_records <strand.ScriptInput >strand.ScriptOutput
+def cli_json_records <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "records.dol")
     path.write r|
@@ -571,7 +571,7 @@ def cli_json_records <strand.ScriptInput >strand.ScriptOutput
     assert_eq $test["location"] {"file": str(path), "line": 9, "column": 0, "len": 12}
 
 #[test]
-def cli_list_keeps_module_output_off_stdout <strand.ScriptInput >strand.ScriptOutput
+def cli_list_keeps_module_output_off_stdout <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "noisy.dol")
     path.write r|
@@ -601,7 +601,7 @@ def cli_list_keeps_module_output_off_stdout <strand.ScriptInput >strand.ScriptOu
     assert_eq $status loaded
 
 #[test]
-def cli_list_reports_module_failures <strand.ScriptInput >strand.ScriptOutput
+def cli_list_reports_module_failures <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let broken = (dir / "a_broken.dol")
     broken.write "let x = (\n"
@@ -665,7 +665,7 @@ def cli_list_reports_module_failures <strand.ScriptInput >strand.ScriptOutput
     assert_eq $rc 0
 
 #[test]
-def cli_fail_level_decides_whether_warnings_fail <strand.ScriptInput >strand.ScriptOutput
+def cli_fail_level_decides_whether_warnings_fail <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "warns.dol")
     path.write r|
@@ -709,7 +709,7 @@ def cli_fail_level_decides_whether_warnings_fail <strand.ScriptInput >strand.Scr
     assert (rc != 0)
 
 #[test]
-def cli_list_writes_json_to_output_file <strand.ScriptInput >strand.ScriptOutput
+def cli_list_writes_json_to_output_file <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = tagged_module $dir
     let target = (dir / "tests.json")
@@ -727,7 +727,7 @@ def cli_list_writes_json_to_output_file <strand.ScriptInput >strand.ScriptOutput
     assert_eq $tests.len 4
 
 #[test]
-def cli_rejects_misplaced_list_options <strand.ScriptInput >strand.ScriptOutput
+def cli_rejects_misplaced_list_options <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = tagged_module $dir
     let invalid = $
@@ -805,7 +805,7 @@ let events_source = r|
     ignore()
 
 #[test]
-def cli_jsonl_reports_events <strand.ScriptInput >strand.ScriptOutput
+def cli_jsonl_reports_events <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "a_events.dol")
     path.write $events_source
@@ -959,7 +959,7 @@ def cli_jsonl_reports_events <strand.ScriptInput >strand.ScriptOutput
     assert_eq $ignored["message"] nil
 
 #[test]
-def cli_jsonl_writes_to_output_file <strand.ScriptInput >strand.ScriptOutput
+def cli_jsonl_writes_to_output_file <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "passing.dol")
     path.write r|
