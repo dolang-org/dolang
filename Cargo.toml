@@ -29,6 +29,7 @@ members = [
   "dolang-ext-term",
   "dolang-ext-http",
   "dolang-ext-http-mock",
+  "dolang-ext-http-server",
   "dolang-ext-url",
   "dolang-ext-zip",
   "dolang-ext-tar",
@@ -77,6 +78,7 @@ default-members = [
   "dolang-ext-term",
   "dolang-ext-http",
   "dolang-ext-http-mock",
+  "dolang-ext-http-server",
   "dolang-ext-url",
   "dolang-ext-zip",
   "dolang-ext-tar",
@@ -154,6 +156,11 @@ default-features = false
 path = "dolang-ext-http-mock"
 version = "0.1.1"
 default-features = false
+
+
+[workspace.dependencies.dolang-ext-http-server]
+path = "dolang-ext-http-server"
+version = "0.1.1"
 
 
 [workspace.dependencies.dolang-ext-json]

@@ -96,6 +96,14 @@ const TABLE: &[Row] = &[
         sources: &["stub/http/mock"],
     },
     Row {
+        when: &["http_server", "url"],
+        sources: &["stub/http/_server"],
+    },
+    Row {
+        when: &["!wasm", "http_server", "url"],
+        sources: &["lib/http/server"],
+    },
+    Row {
         when: &["json"],
         sources: &["stub/json"],
     },

@@ -869,6 +869,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "dolang-ext-http-server"
+version = "0.1.1"
+dependencies = [
+ "bytes",
+ "dolang",
+ "dolang-ext-time",
+ "dolang-ext-url",
+ "futures",
+ "http",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "dolang-ext-json"
 version = "0.1.1"
 dependencies = [
@@ -1240,6 +1257,7 @@ dependencies = [
  "dolang-ext-glob",
  "dolang-ext-http",
  "dolang-ext-http-mock",
+ "dolang-ext-http-server",
  "dolang-ext-json",
  "dolang-ext-load",
  "dolang-ext-patch",

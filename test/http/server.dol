@@ -1,0 +1,525 @@
+import compress fs http io sys time
+  http.server: {dispatch, listen}
+  std: {StateError, ValueError}
+  test: {assert, assert_catch, assert_eq, assert_throws, test}
+
+def fetch url
+  let res = http.get $url
+  res.text()
+
+# Runs `block` with a listener whose requests `handler` answers, and stops the
+# server gracefully afterward. Errors the handler raises are added to `errors`.
+def with_server handler block :errors = []
+  listen do |listener|
+    strand.scope do |s|
+      s.launch do dispatch $listener $handler on_error: (do |err| errors.push(err))
+      let res = block $listener
+      listener.shutdown()
+      res
+
+#[test]
+def whole_response()
+  let handler = do |req|
+    assert_eq $req.method GET
+    assert_eq $req.path "/hello"
+    assert_eq $req.query "a=1"
+    assert_eq $req.headers["x-ask"] "please"
+    req.respond status: 201 headers: {"x-answer": "yes"} "hello\n"
+  with_server $handler do |listener|
+    http.get (listener.url / "/hello?a=1") headers: {"x-ask": "please"} do |res|
+      assert_eq $res.status 201
+      assert_eq $res.headers["x-answer"] "yes"
+      assert_eq $res.text() "hello\n"
+
+#[test]
+def empty_response()
+  with_server (do |req| req.respond status: 204) do |listener|
+    http.get $listener.url do |res|
+      assert_eq $res.status 204
+      assert_eq $res.text() ""
+
+#[test]
+def streamed_response()
+  let handler = do |req|
+    req.respond headers: {"content-type": "text/plain"} do |out|
+      out.write "one,"
+      out.write b"two,"
+      out.write "three"
+  with_server $handler do |listener|
+    http.get $listener.url do |res|
+      assert_eq $res.status 200
+      assert_eq $res.text() "one,two,three"
+
+#[test]
+def response_is_a_write_stream()
+  let handler = do |req|
+    req.respond do |out|
+      assert $out.writable
+      assert $!out.readable
+      assert_eq (out.write "ab" b"cd") 4
+      out.close()
+      assert $!out.writable
+      assert_throws $StateError do out.write "late"
+  with_server $handler do |listener|
+    assert_eq (fetch listener.url) "abcd"
+
+#[test]
+def response_takes_native_writer()
+  let payload = "squeeze me ".repeat(5000)
+  let handler = do |req|
+    req.respond do |out|
+      compress.compress $out :GZIP: do |packed|
+        packed.write $payload
+  with_server $handler do |listener|
+    http.get $listener.url do |res|
+      compress.decompress $res.io() :GZIP: do |plain|
+        assert_eq (plain.read_all_str()) $payload
+
+#[test]
+def respond_drains_request_stream()
+  let payload = "stream me ".repeat(20000)
+  with_server (do |req| req.respond(req.io())) do |listener|
+    http.post $listener.url body: $payload do |res|
+      assert_eq $res.text() $payload
+
+#[test]
+def respond_drains_file()
+  let payload = "from a file\n".repeat(10000)
+  let path = (fs.create_temp_dir() / "body.txt")
+  path.write $payload
+  let handler = do |req|
+    fs.open $path do |file|
+      req.respond $file headers: {"content-type": "text/plain"}
+  with_server $handler do |listener|
+    assert_eq (fetch listener.url) $payload
+
+#[test]
+def respond_drains_script_stream()
+  let handler = do |req|
+    req.respond $ io.Concat ["one,", b"two,", "three"]
+  with_server $handler do |listener|
+    assert_eq (fetch listener.url) "one,two,three"
+
+# A stream that reads once and then fails.
+class Failing: io.Io
+  field read = false
+
+  #[getter]
+  pub def readable _self -> Bool
+    true
+
+  pub def read_some self _size@Int -> Bin
+    if self.#read => throw StateError "broken"
+    self.#read = true
+    b"partial"
+
+#[test]
+def failing_stream_breaks_response()
+  let errors = []
+  with_server (do |req| req.respond $ Failing()) :errors do |listener|
+    assert_throws $http.Error do
+      http.get $listener.url do |res|
+        assert_eq $res.status 200
+        res.text()
+  assert_eq $errors.len 1
+
+#[test]
+def respond_refuses_write_only_stream()
+  let path = (fs.create_temp_dir() / "sink")
+  let handler = do |req|
+    fs.open $path w do |file|
+      assert_throws $ValueError do req.respond $file
+    req.respond ok
+  with_server $handler do |listener|
+    assert_eq (fetch listener.url) ok
+
+#[test]
+def head_request_reads_no_stream()
+  with_server (do |req| req.respond $ io.Concat ["unsent"]) do |listener|
+    http.head $listener.url do |res|
+      assert_eq $res.status 200
+
+#[test]
+def request_body_buffered()
+  with_server (do |req| req.respond(req.body())) do |listener|
+    http.post $listener.url body: "payload" do |res|
+      assert_eq $res.text() "payload"
+
+#[test]
+def request_body_stream()
+  let handler = do |req|
+    let body = req.io()
+    req.respond do |out|
+      for chunk = body.chunks()
+        out.write $chunk
+  with_server $handler do |listener|
+    let payload = "0123456789".repeat(20000)
+    http.post $listener.url body: $payload do |res|
+      assert_eq $res.text() $payload
+
+#[test]
+def request_body_is_read_once()
+  let handler = do |req|
+    let _ = req.body()
+    assert_throws $StateError do req.body()
+    req.respond ok
+  with_server $handler do |listener|
+    http.post $listener.url body: "x" do |res|
+      assert_eq $res.text() ok
+
+#[test]
+def keep_alive_serves_many_requests()
+  let count = [0]
+  let handler = do |req|
+    count.push 1
+    req.respond "$(count.len)"
+  with_server $handler do |listener|
+    http.Client do |client|
+      let first = client.get $listener.url
+      assert_eq $first.text() "2"
+      let second = client.get $listener.url
+      assert_eq $second.text() "3"
+
+#[test]
+def handler_error_gives_500_and_server_continues()
+  let errors = []
+  let handler = do |req|
+    if (req.path == "/bad") => throw StateError "broken"
+    req.respond fine
+  with_server $handler :errors do |listener|
+    let err = assert_catch $http.StatusError do http.get (listener.url / "/bad")
+    assert_eq $err.status 500
+    assert_eq (fetch listener.url) fine
+  assert_eq $errors.len 1
+  assert (type errors[0] StateError)
+
+#[test]
+def no_response_gives_500()
+  with_server (do |_req| nil) do |listener|
+    let err = assert_catch $http.StatusError do http.get $listener.url
+    assert_eq $err.status 500
+
+#[test]
+def error_after_head_breaks_response()
+  let errors = []
+  let handler = do |req|
+    req.respond do |out|
+      out.write "partial"
+      throw StateError "broken"
+  with_server $handler :errors do |listener|
+    assert_throws $http.Error do
+      http.get $listener.url do |res|
+        assert_eq $res.status 200
+        res.text()
+  assert_eq $errors.len 1
+
+#[test]
+def second_respond_raises()
+  let handler = do |req|
+    req.respond first
+    assert_throws $StateError do req.respond second
+  let errors = []
+  with_server $handler :errors do |listener|
+    assert_eq (fetch listener.url) first
+  assert_eq $errors []
+
+#[test]
+def respond_after_handle_raises()
+  let kept = []
+  let handler = do |req|
+    kept.push $req
+    req.respond ok
+  with_server $handler do |listener|
+    assert_eq (fetch listener.url) ok
+  assert_throws $StateError do kept[0].respond late
+
+#[test]
+def route_on_admitted_head()
+  listen do |listener|
+    strand.scope do |s|
+      s.launch do
+        for accepted = listener
+          accepted.serve do |conn|
+            for admitted = conn
+              if (admitted.path == "/a")
+                admitted.handle do |req| req.respond a
+              else
+                admitted.handle do |req| req.respond status: 404
+      assert_eq (fetch (listener.url / "/a")) a
+      let err = assert_catch $http.StatusError do http.get (listener.url / "/b")
+      assert_eq $err.status 404
+      listener.shutdown()
+
+#[test]
+def claiming_twice_raises()
+  let seen = []
+  listen do |listener|
+    strand.scope do |s|
+      s.launch do
+        let accepted = listener.accept()
+        accepted.serve do |conn|
+          assert_throws $StateError do accepted.serve do |_conn| nil
+          for admitted = conn
+            admitted.handle do |req| req.respond ok
+            assert_throws $StateError do admitted.handle do |_req| nil
+            seen.push 1
+      assert_eq (fetch listener.url) ok
+      listener.shutdown()
+  assert_eq $seen.len 1
+
+#[test]
+def unserved_accepted_closes_with_listener()
+  strand.scope do |s|
+    let task = listen do |listener|
+      let url = listener.url
+      let task = s.spawn do http.get $url
+      let _accepted = listener.accept()
+      task
+    assert_throws $http.Error do task.join()
+
+#[test]
+def serve_after_listener_close_raises()
+  let ran = []
+  strand.scope do |s|
+    let accepted = listen do |listener|
+      let url = listener.url
+      s.launch do
+        try
+          http.get $url
+          nil
+        catch _
+          nil
+      listener.accept()
+    assert_throws $StateError do accepted.serve do |_conn| ran.push 1
+  assert_eq $ran []
+
+#[test]
+def shutdown_lets_request_in_flight_finish()
+  listen do |listener|
+    strand.scope do |s|
+      s.launch do
+        dispatch $listener do |req|
+          listener.shutdown()
+          time.sleep 0.1
+          req.respond done
+      assert_eq (fetch listener.url) done
+
+#[test]
+def requests_run_concurrently_across_connections()
+  let active = []
+  let peak = []
+  let handler = do |req|
+    active.push 1
+    peak.push $active.len
+    time.sleep 0.2
+    active.pop()
+    req.respond ok
+  with_server $handler do |listener|
+    let _ = fork
+      do http.get $listener.url
+      do http.get $listener.url
+      do http.get $listener.url
+  assert (peak.max() > 1)
+
+# A stream that never ends.
+class Endless: io.Io
+  #[getter]
+  pub def readable _self -> Bool
+    true
+
+  pub def read_some _self _size@Int -> Bin
+    time.sleep 0.01
+    b"more"
+
+#[test]
+def peer_leaving_ends_drain()
+  let events = []
+  let handler = do |req|
+    if (req.path == "/endless")
+      try
+        req.respond $ Endless()
+      finally
+        events.push unwound
+    else
+      req.respond ok
+  let errors = []
+  with_server $handler :errors do |listener|
+    http.get (listener.url / "/endless") do |res|
+      assert_eq $res.status 200
+    assert_eq (fetch listener.url) ok
+  assert_eq $events ["unwound"]
+  assert_eq $errors []
+
+#[test]
+def peer_leaving_cancels_handler()
+  let events = []
+  let handler = do |req|
+    if (req.path == "/slow")
+      try
+        events.push started
+        time.sleep 30
+        events.push finished
+      finally
+        events.push unwound
+    req.respond ok
+  let errors = []
+  with_server $handler :errors do |listener|
+    try
+      time.timeout 0.3 do http.get (listener.url / "/slow")
+    catch _
+      nil
+    # The strand that ran the canceled handler serves the next request.
+    assert_eq (fetch listener.url) ok
+  assert_eq $events ["started", "unwound"]
+  assert_eq $errors []
+
+#[test]
+def handle_raises_when_peer_leaves()
+  listen do |listener|
+    strand.scope do |s|
+      s.launch do
+        try
+          time.timeout 0.3 do http.get $listener.url
+          nil
+        catch _
+          nil
+      listener.accept().serve do |conn|
+        let admitted = conn.next()
+        assert_throws $sys.BrokenPipeError do
+          admitted.handle do |_req| time.sleep 30
+
+#[test]
+def leaving_serve_closes_connection()
+  listen do |listener|
+    strand.scope do |s|
+      s.launch do
+        let accepted = listener.accept()
+        accepted.serve do |conn|
+          let _admitted = conn.next()
+      assert_throws $http.Error do http.get $listener.url
+
+# Runs `block` with a server for a directory holding a small site.
+#[test]
+def drained_stream_ends_at_declared_length()
+  let after = []
+  let handler = do |req|
+    let headers = {"content-length": (req.path == "/long" && "9" || "3")}
+    req.respond (io.Concat ["abc", "def"]) :headers
+    after.push $req.path
+  let errors = []
+  with_server $handler :errors do |listener|
+    assert_eq (fetch "$(listener.url)short") "abc"
+    assert_throws $http.Error do fetch "$(listener.url)long"
+  assert_eq $after ["/short"]
+  assert_eq $errors.len 1
+
+#[test]
+def addresses_and_ports_are_separate()
+  listen do |listener|
+    assert_eq $listener.address "127.0.0.1"
+    assert_eq $str(listener.url) "http://127.0.0.1:$(listener.port)/"
+    strand.scope do |s|
+      s.launch do
+        try
+          http.get $listener.url
+          nil
+        catch http.Error: _
+          nil
+      let accepted = listener.accept()
+      assert_eq $accepted.peer "127.0.0.1"
+      assert (accepted.peer_port > 0)
+      accepted.close()
+
+#[test]
+def handler_error_ends_dispatch_by_default()
+  listen do |listener|
+    strand.scope do |s|
+      s.launch do
+        try
+          http.get $listener.url
+          nil
+        catch http.Error: _
+          nil
+      let handler = do |_req| throw StateError "broken"
+      assert_throws $StateError do dispatch $listener $handler
+
+#[test]
+def request_url_names_host_and_target()
+  let seen = []
+  let handler = do |req|
+    seen.push $req.url
+    req.respond ok
+  with_server $handler do |listener|
+    fetch "$(listener.url)a%20b/c?x=1"
+    http.get $listener.url headers: {host: "example.test:81"}
+    assert_eq $str(seen[0]) "$(listener.url)a%20b/c?x=1"
+  assert_eq [...seen[0].segments] ["a b", "c"]
+  assert_eq $seen[0].query_raw "x=1"
+  assert_eq $seen[1].host "example.test"
+  assert_eq $seen[1].port 81
+
+#[test]
+def admitted_has_url()
+  listen do |listener|
+    strand.scope do |s|
+      s.launch do
+        fetch "$(listener.url)where"
+        nil
+      listener.accept().serve do |conn|
+        for admitted = conn
+          assert_eq $admitted.url.path "/where"
+          admitted.handle do |req| req.respond ok
+          # Ends the iteration once the response is out.
+          listener.shutdown()
+
+#[test]
+def wildcard_listener_url_is_loopback()
+  listen host: "0.0.0.0" do |listener|
+    assert_eq $listener.address "0.0.0.0"
+    assert_eq $str(listener.url) "http://127.0.0.1:$(listener.port)/"
+
+#[test]
+def bodiless_response_drops_block_writes()
+  let handler = do |req|
+    req.respond headers: {"content-length": "6"} do |out|
+      assert_eq (out.write "unsent") 6
+  let errors = []
+  with_server $handler :errors do |listener|
+    http.head $listener.url do |res|
+      assert_eq $res.status 200
+      assert_eq $res.headers["content-length"] "6"
+      assert_eq $res.text() ""
+    assert_eq (fetch listener.url) unsent
+  assert_eq $errors []
+
+#[test]
+def whole_body_must_match_content_length()
+  let handler = do |req|
+    if (req.method == "GET")
+      assert_throws $ValueError do req.respond abc headers: {"content-length": "5"}
+      req.respond abc headers: {"content-length": "3"}
+    else
+      # A response without a body declares the length of the one it stands for.
+      req.respond headers: {"content-length": "5"}
+  with_server $handler do |listener|
+    assert_eq (fetch listener.url) abc
+    http.head $listener.url do |res|
+      assert_eq $res.headers["content-length"] "5"
+
+#[test]
+def interrupted_drain_leaves_server_running()
+  let events = []
+  let handler = do |req|
+    if (req.path == "/endless")
+      try
+        time.timeout 0.2 do req.respond $ Endless()
+      catch std.TimedOutError: _
+        events.push interrupted
+    else
+      req.respond ok
+  let errors = []
+  with_server $handler :errors do |listener|
+    assert_throws $http.Error do fetch "$(listener.url)endless"
+    assert_eq (fetch listener.url) ok
+  assert_eq $events ["interrupted"]
+  assert_eq $errors []

@@ -1,0 +1,98 @@
+# A small HTTP server for scripts, made of block-scoped building blocks.
+#
+# [`serve`](http.server.serve) runs a handler until the script is stopped:
+#
+# ```
+# serve port: 8080 do |req|
+#   req.respond "hello\n"
+# ```
+#
+# The building blocks hand out work at three levels, and the script decides
+# which strands do it. A [`Listener`](http.server.Listener) yields accepted
+# connections, a served [`Connection`](http.server.Connection) yields
+# requests, and a handled [`Request`](http.server.Request) is answered with
+# [`respond`](http.server.Request.respond):
+#
+# ```
+# listen port: 8080 do |listener|
+#   strand.scope do |s|
+#     for accepted = listener
+#       s.launch do
+#         accepted.serve do |conn|
+#           for admitted = conn
+#             admitted.handle do |req|
+#               req.respond status: 200 "hello\n"
+# ```
+#
+# What iteration yields still belongs to its parent, which closes it on exit.
+# `serve` and `handle` claim it for the duration of a block.
+
+@check strict
+
+import std: {RuntimeError} sys
+
+pub import http._server:
+  - listen
+  - Listener
+  - Accepted
+  - Connection
+  - Admitted
+  - Request
+  - Response
+
+def raise err @ RuntimeError
+  throw err
+
+# Serves a listener's connections until its iteration ends, handling each
+# request with `handler`.
+#
+# A [`BrokenPipeError`](sys.BrokenPipeError) from the handler is dropped,
+# since it means the peer left. Any other
+# [`RuntimeError`](std.RuntimeError) is passed to `on_error`, and the server
+# carries on if that returns. By default it raises the error again, which
+# ends `dispatch`, as any other error from the handler does.
+pub def dispatch
+  # Listener to serve.
+  listener @ Listener
+  # Called with each request.
+  handler @ (Request -> nil)
+  # Connections served at once. 64 by default.
+  :connections @ Int = 64
+  # Requests handled at once on one connection. 16 by default. Only HTTP/2
+  # connections carry more than one.
+  :requests @ Int = 16
+  # Called with a [`RuntimeError`](std.RuntimeError) the handler raised. By
+  # default it raises the error again.
+  :on_error @ (RuntimeError -> nil) = raise
+do
+  strand.pool $connections $listener do |accepted|
+    accepted.serve do |conn|
+      strand.pool $requests $conn do |admitted|
+        try
+          admitted.handle $handler
+        catch sys.BrokenPipeError: _
+          # The peer left.
+          nil
+        catch RuntimeError: err
+          on_error $err
+
+# Binds a listening socket and serves it with `handler` until the calling
+# strand is canceled.
+pub def serve
+  # Called with each request.
+  handler @ (Request -> nil)
+  # Address to bind. `127.0.0.1` by default.
+  :host @ Str = "127.0.0.1"
+  # Port to bind. 8080 by default.
+  :port @ Int = 8080
+  # Connections served at once. 64 by default.
+  :connections @ Int = 64
+  # Requests handled at once on one connection. 16 by default.
+  :requests @ Int = 16
+  # Called with a [`RuntimeError`](std.RuntimeError) the handler raised. By
+  # default it raises the error again.
+  :on_error @ (RuntimeError -> nil) = raise
+do
+  listen :host :port do |listener|
+    dispatch $listener $handler :connections :requests :on_error
+
