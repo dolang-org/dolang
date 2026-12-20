@@ -68,11 +68,6 @@ pub def rests[*Us @ {...Lt[Us]}] *_rest@...Us -> Bool
 pub def use_pos a@Row[Int, Str] b@Row[Int, Opaque] -> Bool
   pos $a $a
   pos $b $b
-# error: this call does not fit `@[*S1 @ {...Lt[S1]}] (Row[...S1], Row[...S1]) -> Bool`
-#   --> m.dol:LL:LL
-#    |
-# LL |   pos $b $b
-#    |   ^^^^^^^^^
 # error: `Row[Int, Opaque]` does not fit this parameter
 #   --> m.dol:LL:LL
 #    |
@@ -85,11 +80,6 @@ pub def use_pos a@Row[Int, Str] b@Row[Int, Opaque] -> Bool
 pub def use_key a@Opts[x: Int, y: Str] b@Opts[x: Opaque] -> Bool
   key $a $a
   key $b $b
-# error: this call does not fit `@[**S1 @ {...Lt[S1]}] (Opts[...S1], Opts[...S1]) -> Bool`
-#   --> m.dol:LL:LL
-#    |
-# LL |   key $b $b
-#    |   ^^^^^^^^^
 # error: `Opts[x: Opaque]` does not fit this parameter
 #   --> m.dol:LL:LL
 #    |
@@ -102,11 +92,6 @@ pub def use_key a@Opts[x: Int, y: Str] b@Opts[x: Opaque] -> Bool
 pub def use_all a@Bag[Int, y: Str] b@Bag[Int, y: Opaque] -> Bool
   all $a $a
   all $b $b
-# error: this call does not fit `@[...S1 @ {...Lt[S1]}] (Bag[...S1], Bag[...S1]) -> Bool`
-#   --> m.dol:LL:LL
-#    |
-# LL |   all $b $b
-#    |   ^^^^^^^^^
 # error: `Bag[Int, y: Opaque]` does not fit this parameter
 #   --> m.dol:LL:LL
 #    |
@@ -119,11 +104,6 @@ pub def use_all a@Bag[Int, y: Str] b@Bag[Int, y: Opaque] -> Bool
 pub def use_bare a@Table[{Int, y: Str}] b@Table[{Int, y: Opaque}] -> Bool
   bare $a $a
   bare $b $b
-# error: this call does not fit `@[S1 @ {...Lt[S1]}] (Table[S1], Table[S1]) -> Bool`
-#   --> m.dol:LL:LL
-#    |
-# LL |   bare $b $b
-#    |   ^^^^^^^^^^
 # error: `Table[{Int, y: Opaque}]` does not fit this parameter
 #   --> m.dol:LL:LL
 #    |
@@ -136,11 +116,6 @@ pub def use_bare a@Table[{Int, y: Str}] b@Table[{Int, y: Opaque}] -> Bool
 pub def use_rests -> Bool
   rests 1 "a"
   rests 1 $Opaque()
-# error: this call does not fit `@[*S1 @ {...Lt[S1]}] (...S1) -> Bool`
-#   --> m.dol:LL:LL
-#    |
-# LL |   rests 1 $Opaque()
-#    |   ^^^^^^^^^^^^^^^^^
 # error: `{1, Opaque}` does not fit this parameter
 #   --> m.dol:LL:LL
 #    |
@@ -179,7 +154,6 @@ pub def use_by_schema a@Table[{x: Int}] b@Table[{("x"): Int}] c@Table[{Int}] -> 
 #    |              ^
 #    |
 #    = note: `{**}` doesn't admit positional `Int`
-#    = note: `{*(Sym): Value}` doesn't admit positional `Int`
 
 # A function with the same bound passes its arguments on
 pub def fwd_pos[*Vs @ {...Lt[Vs]}] a@Row[...Vs] -> Bool
@@ -196,26 +170,13 @@ pub def fwd_bare[V @ {...Lt[V]}] a@Table[V] -> Bool
 
 pub def unbounded[*Vs] a@Row[...Vs] -> Bool
   pos $a $a
-# error: this call does not fit `@[*S1 @ {...Lt[S1]}] (Row[...S1], Row[...S1]) -> Bool`
-#   --> m.dol:LL:LL
-#    |
-# LL |   pos $a $a
-#    |   ^^^^^^^^^
 # error: `Row[...Vs]` does not fit this parameter
 #   --> m.dol:LL:LL
 #    |
 # LL |   pos $a $a
 #    |           ^
 #    |
-#    = note: `Vs` doesn't accept `{*}`
-#    = note: `Value` does not fit `Lt[Value]`
-#    = note: in `Vs`
 #    = note: `{*}` does not fit `Vs`
-#    = note: in `Vs`
-#    = note: `{*}` does not fit `{...Lt[Vs]}`
-#    = note: in `Vs`
-#    = note: `Value` does not fit `Lt[Value]`
-#    = note: in `{*}`
 #    = note: in `Vs`
 
 # Operators find the overload
@@ -227,11 +188,6 @@ pub def nested a@Row[Row[Int], Str] b@Row[Row[Int], Str] -> Bool
 
 pub def unordered a@Row[Int, Opaque] b@Row[Int, Opaque] -> Bool
   (a < b)
-# error: this call does not fit `@[*Us @ {...Lt[Us]}] (Row[...Us], Row[...Us]) -> Bool`
-#   --> m.dol:LL:LL
-#    |
-# LL |   (a < b)
-#    |    ^^^^^
 # error: `Row[Int, Opaque]` does not fit this parameter
 #   --> m.dol:LL:LL
 #    |
@@ -249,23 +205,7 @@ pub def mixed a@Row[Int, Str] b@Row[Str, Int] -> Bool
 # LL |   (a < b)
 #    |        ^
 #    |
-#    = note: `Int` doesn't accept `Str`
-#    = note: in `{Str, Int}`
-#    = note: `Str` doesn't accept `Int`
-#    = note: in `{Str, Int}`
 #    = note: `Int` does not fit `Str`
-#    = note: in `{Str, Int}`
-#    = note: `Float | Int` doesn't accept `Str`
-#    = note: in `{Int, Float | Int}`
-#    = note: in member `(lt)`
-#    = note: in `Int`
-#    = note: in `{Str, Int}`
-#    = note: `Str` does not fit `Float | Int`
-#    = note: in `{Str, Int}`
-#    = note: `Str` doesn't accept `Int`
-#    = note: in `{Str, Str}`
-#    = note: in member `(lt)`
-#    = note: in `Str`
 #    = note: in `{Str, Int}`
 
 pub def least[T @ Lt[T]] a@T b@T -> T
@@ -277,11 +217,6 @@ pub def through a@Row[Int, Str] b@Row[Int, Str] -> Row[Int, Str]
 
 pub def through_bad a@Row[Int, Opaque] b@Row[Int, Opaque] -> Row[Int, Opaque]
   least $a $b
-# error: this call does not fit `@[T1 @ Lt[T1]] (T1, T1) -> T1`
-#   --> m.dol:LL:LL
-#    |
-# LL |   least $a $b
-#    |   ^^^^^^^^^^^
 # error: `Row[Int, Opaque]` does not fit this parameter
 #   --> m.dol:LL:LL
 #    |
@@ -290,13 +225,6 @@ pub def through_bad a@Row[Int, Opaque] b@Row[Int, Opaque] -> Row[Int, Opaque]
 #    |
 #    = note: `Opaque` has no `(lt)`, which `Lt[Opaque]` requires
 #    = note: in `{Int, Opaque}`
-#    = note: in `{Row[Int, Opaque], Row[Int, Opaque]}`
-#    = note: in member `(lt)`
-#    = note: `Opaque` has no `(lt)`, which `Lt[Opaque]` requires
-#    = note: in `Opaque`
-#    = note: in `{Int, Opaque}`
-#    = note: in `{Row[Int, Opaque], Row[Int, Opaque]}`
-#    = note: in member `(lt)`
 
 # Quantified types
 pub let same @ (@[*Us @ {...Lt[Us]}] (Row[...Us], Row[...Us]) -> Bool) = pos

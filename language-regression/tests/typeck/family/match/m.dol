@@ -286,8 +286,6 @@ pub def argument xs@Array[Str]
   # LL |   let _ = elems {v: xs}
   #    |                 ^^^^^^^
   #    |
-  #    = note: `Str` doesn't accept `Int`
-  #    = note: in `Array[Str]`
   #    = note: `Str` does not fit `Int`
   #    = note: in `Array[Str]`
   nil

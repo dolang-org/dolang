@@ -63,9 +63,6 @@ pub def reversed()
 #    = note: `{a: Int}` doesn't admit `b: Int`
 #    = note: in `Dict[{a: Int, b: Int}]`
 #    = note: in `{Dict[{a: Int, b: Int}]}`
-#    = note: `{a: Int, b: Int}` requires `b: Int`, which `{a: Int}` may be missing
-#    = note: in `Dict[{a: Int, b: Int}]`
-#    = note: in `{Dict[{a: Int, b: Int}]}`
 
 # Rigid positional packs in another order can't line up
 pub def swapped[*Xs, *Ys] t @ Tuple[...Xs, ...Ys]

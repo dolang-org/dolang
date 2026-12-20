@@ -20,8 +20,6 @@ lib.twice = (do |x @ Str| -> Str x)
 #    |              ^^^^^^^^^^^^^^^^^^^^^
 #    |
 #    = note: `Str` does not fit `Int`
-#    = note: `Str` doesn't accept `Int`
-#    = note: in `{Str}`
 re.count = "z"
 # error: expected `Int`, found `"z"`
 #   --> main.dol:LL:LL

@@ -223,8 +223,5 @@ pub def misfit()
 # LL |   strs (Computed())
 #    |         ^^^^^^^^^^
 #    |
-#    = note: `Int` doesn't accept `Str`
-#    = note: in `{Computed, Int}`
-#    = note: in member `value`
 #    = note: `Int` does not fit `Str`
 #    = note: in member `value`

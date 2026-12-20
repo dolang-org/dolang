@@ -1840,6 +1840,20 @@ impl<'a> Flow<'a, '_> {
                         .or_else(|_| solver.reify_found(checked))
                         .or_else(|_| solver.reify_open(checked, &found))
                         .ok();
+                    // The leaves of a call's binders' bounds that fail
+                    let bounds: Vec<_> = (causes.iter())
+                        .filter(|cause| {
+                            call_argument(&found_origins(&cause.path)).is_none()
+                                && (cause.path.iter()).any(|node| {
+                                    matches!(node.step, Some(Derivation::InstantiationBound(_)))
+                                })
+                        })
+                        .map(leaf)
+                        .collect();
+                    let causes = match kind {
+                        OriginKind::Misfit(_) => causes,
+                        kind => distinct(causes, matches!(kind, OriginKind::Call { .. })),
+                    };
                     let problems: Vec<Problem> = match *kind {
                         // An argument is reported once, with a note for each of
                         // its parts that doesn't fit
@@ -1873,13 +1887,20 @@ impl<'a> Flow<'a, '_> {
                                     Some(self.overload(solver, root(outcome), index, overload))
                                 });
                                 let callee = chosen.or_else(|| actual.map(|ty| self.shown(ty)));
-                                let problem = self.call_problem(
+                                let mut problem = self.call_problem(
                                     solver,
                                     span,
                                     &cause.path,
                                     cause.contradiction,
                                     &callee,
                                 );
+                                // An argument that fits its parameter, but solves
+                                // a binder whose bound fails, is shown alone
+                                if bounds.contains(&leaf(cause))
+                                    && let Problem::Argument { expected, .. } = &mut problem
+                                {
+                                    *expected = None;
+                                }
                                 merge(&mut problems, problem);
                             }
                             problems
@@ -5371,6 +5392,83 @@ fn spread_into(
         target,
         actual(OriginKind::Misfit(Misfit::Spreadable), span),
     );
+}
+
+/// A cause's contradiction, with its leaf's sides
+fn leaf(cause: &Contradicted) -> (Contradiction, Option<TypeId>, Option<TypeId>) {
+    let (actual, expected) = (cause.path.last())
+        .and_then(|node| node.sides)
+        .unwrap_or_default();
+    (cause.contradiction, actual, expected)
+}
+
+/// One cause of each failure among a contradiction's causes. Causes that reach
+/// the same part of the same value, where it meets a variable's other bounds,
+/// are one failure the solver derived more than one way, as through each side
+/// of an invariant argument or through a binder's bound as well as the value
+/// that solves it. The most direct of them that shows both sides of its leaf
+/// is kept. A cause on no argument whose leaf is another's says nothing more.
+fn distinct(causes: Vec<Contradicted>, arguments: bool) -> Vec<Contradicted> {
+    let start = |path: &[Node]| match arguments {
+        false => Some(0),
+        true => call_argument(&found_origins(path))
+            .map(|(index, _)| index)
+            .or_else(|| call_io(path).map(|(index, _)| index)),
+    };
+    // The value's node, and the steps into its parts below it
+    let site = |path: &[Node]| {
+        let start = start(path)?;
+        let parts: Vec<Derivation> = path[start + 1..]
+            .iter()
+            .map_while(|node| match node.step {
+                Some(Derivation::Argument { index, .. }) => Some(Derivation::Argument {
+                    index,
+                    reversed: false,
+                }),
+                Some(
+                    ref step @ (Derivation::Parameters
+                    | Derivation::Arguments
+                    | Derivation::Return
+                    | Derivation::Input
+                    | Derivation::Output
+                    | Derivation::UnionMember(_)
+                    | Derivation::Item(_)
+                    | Derivation::Key(_)),
+                ) => Some(step.clone()),
+                _ => None,
+            })
+            .collect();
+        Some((path[start].obligation, parts))
+    };
+    // Preferred: a leaf with both sides, then one that says what doesn't fit
+    // rather than what doesn't accept it, then a shorter path
+    let rank = |cause: &Contradicted| {
+        let (_, actual, expected) = leaf(cause);
+        let shown = actual.is_some() && expected.is_some();
+        let flipped = (cause.path.iter())
+            .filter(|node| node.step.as_ref().is_some_and(Derivation::reverses))
+            .count()
+            % 2;
+        (!shown, flipped, cause.path.len())
+    };
+    let sites: Vec<_> = causes.iter().map(|cause| site(&cause.path)).collect();
+    let kept: Vec<bool> = (0..causes.len())
+        .map(|index| match &sites[index] {
+            Some(at) => (0..causes.len()).all(|other| {
+                other == index
+                    || sites[other].as_ref() != Some(at)
+                    || (rank(&causes[index]), index) < (rank(&causes[other]), other)
+            }),
+            None => !(0..causes.len()).any(|other| {
+                sites[other].is_some() && leaf(&causes[other]) == leaf(&causes[index])
+            }),
+        })
+        .collect();
+    causes
+        .into_iter()
+        .zip(kept)
+        .filter_map(|(cause, kept)| kept.then_some(cause))
+        .collect()
 }
 
 /// Each node's found-side origin: its actual side's, or its expected side's

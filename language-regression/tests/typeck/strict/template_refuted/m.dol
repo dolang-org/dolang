@@ -27,5 +27,4 @@ pub def holes()
   #    |                ^^^^^^
   #    |
   #    = note: `{Int}` doesn't admit positional `Str`
-  #    = note: `{Value}` doesn't admit positional `Str`
   nil
