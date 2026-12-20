@@ -77,6 +77,9 @@ def checks_resolve_installed_exports <ScriptIn >ScriptOut
     # The export's declarations are the check's
     let output rc = dolang --check (dir / "bad.dol")
     assert_eq $rc 1 $output
+    # A site directory given doesn't hide the default one
+    let output rc = dolang --site-dir (dir / "other") --check (dir / "plugin.dol")
+    assert_eq $rc 0 $output
     # Without the program, nothing exports the module
     bundle.remove()
     let output rc = dolang --check (dir / "plugin.dol")

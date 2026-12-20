@@ -1,7 +1,7 @@
-# The exports of the programs installed into the default install root, which a
+# The exports of the programs installed into the site directories, which a
 # check of a file outside a project resolves imports among.
 #
-# `doze install` writes each program's bundle as `pkg/<name>.dolz` in the site
+# `doze install` writes each program's bundle as `pkg/<name>.dolz` in a site
 # directory. A bundle's manifest lists the modules it exports, each with its
 # source and, if it was checked when bundled, its typelib beside it. The
 # typelib is a cache: one this version can't read is replaced by a check of the
@@ -23,18 +23,19 @@ import _script _shell compile io
     - Path
 @import _bundle
 
-# The most bundles and link files a listing of the site directory reads.
+# The most bundles and link files a listing of a site directory reads.
 let MAX_PACKAGES = 1024
 
 # The largest source or typelib read from a bundle.
 let MAX_MEMBER_BYTES = (16 * 1024 * 1024)
 
-# The installed exports, read from the site directory as they are asked for.
+# The installed exports, read from the site directories as they are asked for.
 #[final]
 pub class Site
-  field dir @ Path
-  # Each export's bundle or link file and its manifest, once the directory is
-  # listed. An export is of the first by file name that exports it.
+  field dirs @ Array[Path]
+  # Each export's bundle or link file and its manifest, once the directories
+  # are listed. An export is of the first directory that has a program
+  # exporting it, and of the first such program there by file name.
   field owners @ (Dict[Str, (Path, _bundle.Manifest)] | nil) = nil
   # The typelibs of each bundle or link file whose exports were asked for, by
   # export.
@@ -44,10 +45,11 @@ pub class Site
 
   def (init)
     self
-    # The site directory. By default, that of the default install root.
-    dir @ Path = _script.site_dir()
+    # The site directories, in order. By default, those `--site-dir` gives,
+    # then the default install root's.
+    dirs @ Array[Path] = _script.site_dirs()
   do
-    self.#dir = dir
+    self.#dirs = dirs
 
   # The typelib of the installed export `name`, or `nil` when no installed
   # program exports it or its bundle yields none.
@@ -64,15 +66,28 @@ pub class Site
         ({} @ Dict[Str, compile.Typelib])
     loaded[path].get $name
 
-  # Lists the bundles and link files in the site directory, once.
+  # Lists the bundles and link files in the site directories, once.
   def index self -> Dict[Str, (Path, _bundle.Manifest)]
     if let Dict(owners) = self.#owners
       return owners
     let owners @ Dict[Str, (Path, _bundle.Manifest)] = {}
     self.#owners = owners
-    let dir = (self.#dir / "pkg")
+    for dir = self.#dirs
+      # Exports of an earlier directory shadow this one's
+      let shadowed = Set $owners.keys()
+      self.#index_dir (dir / "pkg") $owners $shadowed
+    owners
+
+  # Adds the exports of the bundles and link files in `dir` to `owners`, except
+  # those in `shadowed`.
+  def index_dir
+    self
+    dir @ Path
+    owners @ Dict[Str, (Path, _bundle.Manifest)]
+    shadowed @ Set[Str]
+  do
     if !dir.exists()
-      return owners
+      return
     # Only a site with bundles loads the modules that read them
     import _bundle
     let installed = [...dir.glob("*.dolz"), ...dir.glob("*.json")]
@@ -93,11 +108,12 @@ pub class Site
       let _bundle.Manifest(manifest) = manifest
       else continue
       for export = manifest.exports
+        if shadowed.contains(export)
+          continue
         if owners.contains(export)
           self.problems.push "installed program $path exports $export, which another exports"
         else
           owners[export] = (path, manifest)
-    owners
 
   # The typelibs of the exports of the bundle or link file at `path`.
   def load self path@Path manifest@_bundle.Manifest -> Dict[Str, compile.Typelib]
