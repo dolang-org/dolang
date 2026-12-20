@@ -64,11 +64,23 @@ contents.
 ## Installing
 
 `doze install` installs the project into the site directory (or an alternate
-prefix). On Unix it also creates a shim script to run it.
+prefix). On Unix it also creates a shim script to run it, which runs
+`dolang --site-dir <site> -m -- <name>`.
 
 ```bash
 doze install
 doze install --prefix /opt/app
 ```
 
-`dolang -m NAME` also runs the program `NAME` in the default site directory.
+`dolang -m NAME` also runs the program `NAME` in the default site directory, and
+`dolang --site-dir DIR -m NAME` runs the one in `DIR`.
+
+`doze install --editable` installs a link to the project instead of a bundle,
+so edits to its sources take effect without a reinstall. It checks the project
+first, as `install` does. Installing either kind replaces the other. The link
+records where the program's `main.dol`, `lib/` and `stub/` are; after moving
+the project, install it again.
+
+```bash
+doze install --editable
+```

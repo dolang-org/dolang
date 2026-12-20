@@ -8,6 +8,11 @@
 # bundle's exports from source, against the bundled typelibs and the bundle's
 # other exports. Reading a bundle runs nothing in it.
 #
+# `doze install --editable` writes a link file `pkg/<name>.json` instead: the
+# manifest of an unpacked bundle, with the absolute paths of the program's
+# module directories. Its exports are checked from their sources there, so an
+# edit to them takes effect at the next check.
+#
 # The language server reads the same directory in `dolang-lsp/src/site.rs`.
 # Keep the two in step.
 
@@ -15,10 +20,10 @@
 
 import _script _shell compile io
   fs:
-    - @Path
+    - Path
 @import _bundle
 
-# The most bundles a listing of the site directory reads.
+# The most bundles and link files a listing of the site directory reads.
 let MAX_PACKAGES = 1024
 
 # The largest source or typelib read from a bundle.
@@ -28,10 +33,11 @@ let MAX_MEMBER_BYTES = (16 * 1024 * 1024)
 #[final]
 pub class Site
   field dir @ Path
-  # Each export's bundle and its manifest, once the directory is listed. An
-  # export is of the first bundle by file name that exports it.
+  # Each export's bundle or link file and its manifest, once the directory is
+  # listed. An export is of the first by file name that exports it.
   field owners @ (Dict[Str, (Path, _bundle.Manifest)] | nil) = nil
-  # The typelibs of each bundle whose exports were asked for, by export.
+  # The typelibs of each bundle or link file whose exports were asked for, by
+  # export.
   field loaded @ Dict[Path, Dict[Str, compile.Typelib]] = {}
   # What couldn't be read, for the caller to report.
   pub field problems @ Array[Str] = []
@@ -54,11 +60,11 @@ pub class Site
       loaded[path] = try
         self.#load $path $manifest
       catch std.RuntimeError: e
-        self.problems.push "installed bundle $path is unreadable: $e"
+        self.problems.push "installed program $path is unreadable: $e"
         ({} @ Dict[Str, compile.Typelib])
     loaded[path].get $name
 
-  # Lists the bundles in the site directory, once.
+  # Lists the bundles and link files in the site directory, once.
   def index self -> Dict[Str, (Path, _bundle.Manifest)]
     if let Dict(owners) = self.#owners
       return owners
@@ -69,30 +75,65 @@ pub class Site
       return owners
     # Only a site with bundles loads the modules that read them
     import _bundle
-    let bundles = [...dir.glob("*.dolz").filter(do |path| path.metadata().type == :FILE:)]
+    let installed = [...dir.glob("*.dolz"), ...dir.glob("*.json")]
+    let bundles = [...installed.filter(do |path| path.metadata().type == :FILE:)]
     bundles.sort key: do |path| path.name
     if (bundles.len > MAX_PACKAGES)
-      self.problems.push "more than $MAX_PACKAGES installed bundles in $dir"
+      self.problems.push "more than $MAX_PACKAGES installed programs in $dir"
       bundles = bundles[..MAX_PACKAGES]
     for path = bundles
       let manifest = try
-        _bundle.read_file $path
+        if (path.ext == "json")
+          _bundle.read_link $path
+        else
+          _bundle.read_file $path
       catch std.RuntimeError: e
-        self.problems.push "installed bundle $path is unreadable: $e"
+        self.problems.push "installed program $path is unreadable: $e"
         continue
       let _bundle.Manifest(manifest) = manifest
       else continue
       for export = manifest.exports
         if owners.contains(export)
-          self.problems.push "installed bundle $path exports $export, which another exports"
+          self.problems.push "installed program $path exports $export, which another exports"
         else
           owners[export] = (path, manifest)
     owners
 
+  # The typelibs of the exports of the bundle or link file at `path`.
+  def load self path@Path manifest@_bundle.Manifest -> Dict[Str, compile.Typelib]
+    if (path.ext == "json")
+      self.#load_link $path $manifest
+    else
+      self.#load_bundle $path $manifest
+
+  # The typelibs of the exports of the link file at `path`, each written by a
+  # check of its source in the program's module or stub directory. An export
+  # with no source is a problem and is left out.
+  def load_link self path@Path manifest@_bundle.Manifest -> Dict[Str, compile.Typelib]
+    let lib = Path $manifest.module_path[0]
+    let stub = Path $manifest.stub_path[0]
+    let units @ Dict[Str, compile.Unit] = {}
+    for export = manifest.exports
+      let relative = "$(export.replace(".", "/")).dol"
+      let source = [(lib / relative), (stub / relative)].filter(do |file| file.exists()).next(default: nil)
+      let Path(source) = source
+      else
+        self.problems.push "$path: export $export has no source in $lib or $stub; reinstall the program"
+        continue
+      if (source.metadata().size > MAX_MEMBER_BYTES)
+        self.problems.push "$path: export $export: $source is larger than $MAX_MEMBER_BYTES bytes"
+        continue
+      try
+        units[export] = source.open do |file|
+          compile.compile "$source" $file module: $export typecheck: true
+      catch std.ValueError: e
+        self.problems.push "$path: export $export: $e"
+    self.#check_units $path $units {} {}
+
   # The typelibs of the exports of the bundle at `path`, each read from the
   # bundle, else written by a check of its source. An export neither yields is
   # a problem and is left out.
-  def load self path@Path manifest@_bundle.Manifest -> Dict[Str, compile.Typelib]
+  def load_bundle self path@Path manifest@_bundle.Manifest -> Dict[Str, compile.Typelib]
     import _bundle
     let lib = manifest.module_path[0]
     let stub = manifest.stub_path[0]
@@ -134,6 +175,18 @@ pub class Site
             compile.compile "$path/$stem.dol" $source module: $export typecheck: true
         catch std.ValueError: e
           self.problems.push "$path: export $export: $e"
+    self.#check_units $path $units $typelibs $read
+
+  # `typelibs`, the exports read from typelibs, whose bytes are `read`, with
+  # those of a check of the exports `units` together against them and the
+  # bundled modules.
+  def check_units
+    self
+    path @ Path
+    units @ Dict[Str, compile.Unit]
+    typelibs @ Dict[Str, compile.Typelib]
+    read @ Dict[Str, Bin]
+  do -> Dict[Str, compile.Typelib]
     if (units.len == 0)
       return typelibs
     # The sources are checked together against the bundle's other exports and

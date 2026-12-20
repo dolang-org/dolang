@@ -1,5 +1,7 @@
 # Writing and reading script bundles: an optional `#!` line followed by a zip
-# archive whose offsets count from the start of the archive.
+# archive whose offsets count from the start of the archive. Also link files:
+# the manifest of an unpacked bundle, as an editable install writes it, with
+# absolute paths to the program's sources on disk.
 
 @check strict
 
@@ -24,16 +26,18 @@ let MANIFEST_LIMIT = (64 * 1024)
 # One part of a module name.
 let IDENTIFIER = regex.Regex r"^[A-Za-z_][A-Za-z0-9_]*$"
 
-# What a bundle's manifest records: where its program, modules and stub modules
-# are, what the program is, and which modules it exports.
+# What a bundle's manifest or a link file records: where its program, modules
+# and stub modules are, what the program is, and which modules it exports.
 #[final]
 pub class Manifest
-  # The program's source, relative to the archive root.
+  # The program's source, relative to the archive root, or absolute in a link
+  # file.
   pub field main @ Str = "main.dol"
-  # The directories modules are found in, relative to the archive root.
+  # The directories modules are found in, relative to the archive root, or
+  # absolute in a link file.
   pub field module_path @ Array[Str] = []
-  # The directories of checker-only stub modules, relative to the archive root.
-  # They are never loaded.
+  # The directories of checker-only stub modules, relative to the archive root,
+  # or absolute in a link file. They are never loaded.
   pub field stub_path @ Array[Str] = []
   pub field name @ (Str | nil) = nil
   pub field version @ (Str | nil) = nil
@@ -47,7 +51,8 @@ pub class Manifest
   #
   # `std.ValueError` if `main` isn't a path to a `.dol` file inside the
   # archive, `module_path` or `stub_path` is empty or holds a path outside it,
-  # or `exports` holds a name twice or one that isn't a module name.
+  # or `exports` holds a name twice or one that isn't a module name. In a link
+  # file, the paths must be absolute instead.
   def (init)
     self
     :main @ Str = "main.dol"
@@ -59,15 +64,19 @@ pub class Manifest
     :authors @ Array[Str] = []
     :license @ (Str | nil) = nil
     :exports @ Array[Str] = []
+    # Whether this is a link file's manifest, whose paths are absolute.
+    :linked @ Bool = false
   do
-    if !(main.ends_with(".dol") && member_path(main))
-      throw std.ValueError "main isn't a .dol file in the bundle: $main"
+    let valid = (linked && absolute_path || member_path)
+    let where = (linked && "an absolute path" || "a path in the bundle")
+    if !(main.ends_with(".dol") && valid(main))
+      throw std.ValueError "main isn't a .dol file at $where: $main"
     for key dirs = [("module_path", module_path), ("stub_path", stub_path)]
       if (dirs.len == 0)
         throw std.ValueError "$key is empty"
       for dir = dirs
-        if !member_path(dir)
-          throw std.ValueError "$key holds a path outside the bundle: $dir"
+        if !valid(dir)
+          throw std.ValueError "$key holds a path that isn't $where: $dir"
     let seen @ Set[Str] = Set()
     for export = exports
       if export.split(".").any(do |part| IDENTIFIER.match(part) == nil)
@@ -189,6 +198,24 @@ do
           let dir = (modules.contains(name) && lib || stub)
           archive.open "$dir/$(name.replace(".", "/")).dolt" do |member| member.write $typelib
 
+# Writes `manifest`, whose paths are absolute, as the link file at `path`,
+# replacing any file there atomically. Links at `path` are replaced themselves.
+pub def write_link path@Path manifest@Manifest
+  let text = manifest.encode()
+  fs.replace $path resolve: :LINK: do |file|
+    file.write "$text\n"
+    nil
+
+# Reads the link file at `path`, as [`read_manifest`](_bundle.read_manifest)
+# reads a bundle's manifest, with absolute paths.
+#
+# ## Errors
+#
+# `std.ValueError` as `read_manifest` throws.
+pub def read_link path @ Path -> Manifest
+  let data = path.open do |file| file.read (MANIFEST_LIMIT + 1)
+  decode $data $path linked: true
+
 # Reads the manifest of a bundle's open archive, which must have one. Keys this
 # version doesn't know are ignored, as are those of a missing or `null` value.
 #
@@ -204,6 +231,10 @@ pub def read_manifest
   path @ Path
 do -> Manifest
   let data = archive.open $MANIFEST do |member| member.read (MANIFEST_LIMIT + 1)
+  decode $data $path linked: false
+
+# Decodes the manifest `data` of the bundle or link file at `path`.
+def decode data@Bin path@Path :linked@Bool -> Manifest
   if (data.len > MANIFEST_LIMIT)
     throw std.ValueError "bundle manifest is too large: $path"
   let decoded = try
@@ -229,7 +260,7 @@ do -> Manifest
     ...
   else throw std.ValueError "bundle manifest has a key of the wrong type: $path"
   try
-    Manifest :main :name :version :description :license
+    Manifest :main :name :version :description :license :linked
       module_path: $strings(module_path)
       stub_path: $strings(stub_path)
       authors: $strings(authors)
@@ -289,3 +320,7 @@ def member_path value @ Str -> Bool
   if (value.contains("\\") || value.contains("\0"))
     return false
   !value.split("/").any(do |part| part == "" || part == "." || part == "..")
+
+# Whether `value` is an absolute path.
+def absolute_path value @ Str -> Bool
+  (!value.contains("\0") && fs.Path(value).is_absolute)

@@ -1,6 +1,6 @@
 @check strict
 
-import compile fs json proc sys zip
+import compile fs json proc shlex sys zip
   fs:
     - @Path
   fs.unix: unix_fs
@@ -53,6 +53,10 @@ def run_program program@Path *args@Str <ScriptIn -> Str
 # The bundle of the package `name` installed into the root `prefix`.
 def installed_bundle prefix@Path name@Str -> Path
   (prefix / "share/dolang/site/pkg/$name.dolz")
+
+# The link file of the package `name` installed into the root `prefix`.
+def installed_link prefix@Path name@Str -> Path
+  (prefix / "share/dolang/site/pkg/$name.json")
 
 # Writes a project into `dir`: a program whose main module imports `c`, which
 # imports `a.b`.
@@ -835,15 +839,17 @@ def installs_into_the_default_root <ScriptIn >ScriptOut
       assert_eq (run_program(parent / "home/.local/bin/app", "x")) "42 x\n"
 
 # Installs the project in `dir` into the default root, with `HOME` and
-# `XDG_DATA_HOME` in `parent`, then calls `func` with the site directory in
-# that environment. The site directory is the platform's data directory, which
-# on macOS ignores `XDG_DATA_HOME`.
-def with_default_root dir@Path parent@Path func@((Path) -> nil) <ScriptIn
+# `XDG_DATA_HOME` in `parent`, as a link file if `editable` is true, then calls
+# `func` with the site directory in that environment. The site directory is the
+# platform's data directory, which on macOS ignores `XDG_DATA_HOME`.
+def with_default_root dir@Path parent@Path func@((Path) -> nil) :editable@Bool = false <ScriptIn
   let home = (parent / "home")
   home.create_dir()
   let data = (parent / "data")
   env HOME: "$home" XDG_DATA_HOME: "$data" do
     let output rc = doze --project $dir install
+      if editable
+        - --editable
     assert_eq $rc 0 $output
     func (fs.data_dir(app: "dolang") / "site")
 
@@ -865,6 +871,37 @@ def main_runs_installed_programs <ScriptIn >ScriptOut
     write_project $dir
     with_default_root $dir $parent do |_site|
       assert_eq (run_main("app", "x")) ("42 x\n", 0)
+
+#[test]
+def main_runs_editable_installs <ScriptIn >ScriptOut
+  install_needs_unix()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    with_default_root $dir $parent editable: true do |site|
+      assert $(site / "pkg/app.json").exists()
+      assert_eq (run_main("app", "x")) ("42 x\n", 0)
+
+#[test]
+def shims_run_the_program_from_their_site_directory <ScriptIn >ScriptOut
+  install_needs_unix()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    let prefix = (parent / "prefix")
+    for args = ([[], ["--editable"]] @ Array[Array[Str]])
+      let output rc = install $dir $prefix ...args
+      assert_eq $rc 0 $output
+      let site = (prefix / "share/dolang/site").absolute()
+      let lines = [...(prefix / "bin/app").read_str().split("\n")]
+      assert_eq $lines[2] "exec dolang --site-dir $(shlex.quote(str(site))) -m -- app \"\$@\""
+      assert_eq (run_main("--site-dir", str(site), "app", "x")) ("42 x\n", 0)
+
+#[test]
+def missing_site_directories_hold_no_programs <ScriptIn >ScriptOut
+  fs.with_temp_dir do |parent|
+    let _out rc = run_main "--site-dir" $str(parent / "missing") app
+    assert_eq $rc 1
 
 #[test]
 def main_prefers_built_ins <ScriptIn >ScriptOut
@@ -896,3 +933,106 @@ def installing_refuses_built_in_names <ScriptIn >ScriptOut
       let output rc = install $dir (dir / "prefix")
       assert_eq $rc 1 $output
       assert (!(dir / "prefix").exists())
+
+#[test]
+def editable_installs_run_the_sources <ScriptIn >ScriptOut
+  install_needs_unix()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    let prefix = (parent / "prefix")
+    let output rc = install $dir $prefix --editable
+    assert_eq $rc 0 $output
+    assert (!installed_bundle(prefix, "app").exists())
+    let link = installed_link $prefix app
+    let root = dir.absolute()
+    let Dict(fields) = json.decode $link.read_str()
+    else fail "link file isn't an object"
+    assert_eq $fields["format"] 1
+    assert_eq $fields["name"] app
+    assert_eq $fields["main"] $str(root / "main.dol")
+    assert_eq $fields["module_path"] [str(root / "lib")]
+    assert_eq $fields["stub_path"] [str(root / "stub")]
+    let program = (prefix / "bin/app")
+    assert_eq (run_program(program, "x")) "42 x\n"
+    # Edits take effect without a reinstall
+    (dir / "lib/a/b.dol").write "pub let value = 50\n"
+    assert_eq (run_program(program, "x")) "52 x\n"
+    (dir / "main.dol").write "import c\nput \"\$(c.value)!\\n\"\n"
+    assert_eq (run_program(program)) "52!\n"
+
+#[test]
+def editable_installs_check_first <ScriptIn >ScriptOut
+  install_needs_unix()
+  fs.with_temp_dir do |dir|
+    write_project $dir
+    (dir / "lib/e.dol").write $TYPE_ERROR
+    let output rc = install $dir (dir / "prefix") --editable
+    assert_eq $rc 1 $output
+    assert (!(dir / "prefix").exists())
+    let output rc = install $dir (dir / "prefix") --editable --no-check
+    assert_eq $rc 0 $output
+
+#[test]
+def installing_either_kind_replaces_the_other <ScriptIn >ScriptOut
+  install_needs_unix()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    let prefix = (parent / "prefix")
+    let output rc = install $dir $prefix
+    assert_eq $rc 0 $output
+    let output rc = install $dir $prefix --editable
+    assert_eq $rc 0 $output
+    assert (!installed_bundle(prefix, "app").exists())
+    assert $installed_link(prefix, "app").exists()
+    let output rc = install $dir $prefix
+    assert_eq $rc 0 $output
+    assert $installed_bundle(prefix, "app").exists()
+    assert (!installed_link(prefix, "app").exists())
+    assert_eq (run_program(prefix / "bin/app", "x")) "42 x\n"
+
+#[test]
+def editable_installs_take_part_in_export_clashes <ScriptIn >ScriptOut
+  fs.with_temp_dir do |parent|
+    let prefix = (parent / "prefix")
+    let app = (parent / "app")
+    write_project $app
+    (app / "doze.toml").write "[project]\nexports = [\"a.b\"]\n"
+    let output rc = install $app $prefix --force --editable
+    assert_eq $rc 0 $output
+    let other = (parent / "other")
+    write_project $other
+    (other / "doze.toml").write "[project]\nexports = [\"a.b\"]\n"
+    let output rc = install $other $prefix --force
+    assert_eq $rc 1 $output
+    assert $output.contains("other exports a.b, which app already exports") $output
+    let output rc = install $other $prefix --force --editable
+    assert_eq $rc 1 $output
+    assert (!installed_link(prefix, "other").exists())
+    # Replacing the program that exports them is allowed, as either kind
+    let output rc = install $app $prefix --force
+    assert_eq $rc 0 $output
+
+#[test]
+def stale_links_ask_for_a_reinstall <ScriptIn >ScriptOut
+  install_needs_unix()
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "app")
+    write_project $dir
+    let prefix = (parent / "prefix")
+    let output rc = install $dir $prefix --editable
+    assert_eq $rc 0 $output
+    (dir / "lib").remove all: true
+    let link = installed_link $prefix app
+    let out = BinBuf()
+    let rc = try
+      env PATH: "$(exe.parent):$(env["PATH"])" do
+        run (prefix / "bin/app") stdout: $out stderr: :STDOUT: mode: :CHUNK:
+      0
+    catch proc.Error: error
+      error.rc
+    let output = Str $out.freeze()
+    assert_eq $rc 1 $output
+    assert $output.contains(str(link)) $output
+    assert $output.contains("reinstall") $output
