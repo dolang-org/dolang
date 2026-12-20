@@ -49,6 +49,14 @@ to represent input sanitization state in the type system.
 
 ## Hashing
 
-Vendored copy of most of `hashbrown` (the standard Rust hash table) for use in
-implementing the Do `dict` type, as only the low-level raw API is general enough
-for that purpose.
+`hashbrown` vendors the raw table of the `hashbrown` crate (the standard Rust
+hash table) for the Do `dict` and `set` types and `MonoHashMap`. Only the raw
+API is general enough for them: they keep bucket handles in side indexes and
+probe with fallible equality before inserting at the probed slot. Upstream
+doesn't export it.
+
+`tools/sync_hashbrown.dol` generates every file but `hashbrown/mod.rs` from a
+pinned release. It rewrites paths and visibility and resolves feature `cfg`s,
+then formats the result, so a sync means bumping the pinned version and
+rerunning it; `--check` reports hand edits. `mod.rs` replaces upstream's
+`lib.rs` and is maintained by hand.

@@ -201,7 +201,7 @@ impl<'v> Dict<'v> {
     fn rehash(&mut self, old_capacity: usize) -> usize {
         let capacity = 1.max(old_capacity * 2);
         let mut table = RawTable::with_capacity(capacity);
-        let mut remap = vec![None; self.table.buckets()];
+        let mut remap = vec![None; self.table.num_buckets()];
         let mut index = Vec::with_capacity(self.total_pairs);
         for (old_bucket, subindex) in self.index.drain(..).flatten() {
             // The old allocation remains live until all bucket pointers have been remapped.
@@ -236,7 +236,7 @@ impl<'v> Dict<'v> {
     /// payload with no allocation in between.
     unsafe fn cloned(&self) -> Self {
         let mut table = RawTable::with_capacity(self.table.len());
-        let mut remap: Vec<Option<Bucket<Entry<'v>>>> = vec![None; self.table.buckets()];
+        let mut remap: Vec<Option<Bucket<Entry<'v>>>> = vec![None; self.table.num_buckets()];
         let mut index = Vec::with_capacity(self.total_pairs);
         for (old_bucket, subindex) in self.index.iter().flatten() {
             let old_index = unsafe { self.table.bucket_index(old_bucket) };
@@ -1771,7 +1771,7 @@ impl<'v> Protocol<'v> for Dict<'v> {
                 let keys = Keys {
                     index: Cell::new(0),
                     epoch,
-                    visited: RefCell::new(bitbox![0; borrow.table.buckets()]),
+                    visited: RefCell::new(bitbox![0; borrow.table.num_buckets()]),
                     container: unsafe { this.to_strong() },
                 };
                 embryo.finish(strand, keys, out);

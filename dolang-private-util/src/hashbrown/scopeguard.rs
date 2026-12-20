@@ -1,3 +1,5 @@
+// Generated from hashbrown 0.17.1 by tools/sync_hashbrown.dol. Do not edit.
+
 // Extracted from the scopeguard crate
 use core::{
     mem::ManuallyDrop,
@@ -32,9 +34,9 @@ where
         // Don't use mem::forget as that might invalidate value
         let guard = ManuallyDrop::new(guard);
         unsafe {
-            let value = ptr::read(&guard.value);
+            let value = ptr::read(&raw const guard.value);
             // read the closure so that it is dropped
-            let _ = ptr::read(&guard.dropfn);
+            let _ = ptr::read(&raw const guard.dropfn);
             value
         }
     }

@@ -1,5 +1,7 @@
+// Generated from hashbrown 0.17.1 by tools/sync_hashbrown.dol. Do not edit.
+
 // See the cfg-if crate.
-#[allow(unused_macro_rules)]
+#[expect(unused_macro_rules)]
 macro_rules! cfg_if {
     // match if/else chains with a final `else`
     ($(
@@ -56,13 +58,12 @@ macro_rules! cfg_if {
 
 // Helper macro for specialization. This also helps avoid parse errors if the
 // default fn syntax for specialization changes in the future.
-// #[cfg(feature = "nightly")]
-// macro_rules! default_fn {
-// 	(#[$($a:tt)*] $($tt:tt)*) => {
-//         #[$($a)*] default $($tt)*
-//     }
-// }
-// #[cfg(not(feature = "nightly"))]
+#[cfg(any())]
+macro_rules! default_fn {
+	(#[$($a:tt)*] $($tt:tt)*) => {
+        #[$($a)*] default $($tt)*
+    }
+}
 macro_rules! default_fn {
 	($($tt:tt)*) => {
         $($tt)*

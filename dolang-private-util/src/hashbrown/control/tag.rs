@@ -1,39 +1,40 @@
+// Generated from hashbrown 0.17.1 by tools/sync_hashbrown.dol. Do not edit.
+
 use core::{fmt, mem};
 
 /// Single tag in a control group.
 #[derive(Copy, Clone, PartialEq, Eq)]
 #[repr(transparent)]
-pub(crate) struct Tag(pub(super) u8);
+pub struct Tag(pub(super) u8);
 impl Tag {
     /// Control tag value for an empty bucket.
-    pub(crate) const EMPTY: Tag = Tag(0b1111_1111);
+    pub const EMPTY: Tag = Tag(0b1111_1111);
 
     /// Control tag value for a deleted bucket.
-    pub(crate) const DELETED: Tag = Tag(0b1000_0000);
+    pub const DELETED: Tag = Tag(0b1000_0000);
 
     /// Checks whether a control tag represents a full bucket (top bit is clear).
     #[inline]
-    pub(crate) const fn is_full(self) -> bool {
+    pub const fn is_full(self) -> bool {
         self.0 & 0x80 == 0
     }
 
     /// Checks whether a control tag represents a special value (top bit is set).
     #[inline]
-    pub(crate) const fn is_special(self) -> bool {
+    pub const fn is_special(self) -> bool {
         self.0 & 0x80 != 0
     }
 
     /// Checks whether a special control value is EMPTY (just check 1 bit).
     #[inline]
-    pub(crate) const fn special_is_empty(self) -> bool {
+    pub const fn special_is_empty(self) -> bool {
         debug_assert!(self.is_special());
         self.0 & 0x01 != 0
     }
 
     /// Creates a control tag representing a full bucket with the given hash.
     #[inline]
-    #[allow(clippy::cast_possible_truncation)]
-    pub(crate) const fn full(hash: u64) -> Tag {
+    pub const fn full(hash: u64) -> Tag {
         // Constant for function that grabs the top 7 bits of the hash.
         const MIN_HASH_LEN: usize = if mem::size_of::<usize>() < mem::size_of::<u64>() {
             mem::size_of::<usize>()
@@ -64,17 +65,17 @@ impl fmt::Debug for Tag {
 }
 
 /// Extension trait for slices of tags.
-pub(crate) trait TagSliceExt {
+pub trait TagSliceExt {
     /// Fills the control with the given tag.
     fn fill_tag(&mut self, tag: Tag);
 
     /// Clears out the control.
     #[inline]
     fn fill_empty(&mut self) {
-        self.fill_tag(Tag::EMPTY)
+        self.fill_tag(Tag::EMPTY);
     }
 }
-impl TagSliceExt for [Tag] {
+impl TagSliceExt for [mem::MaybeUninit<Tag>] {
     #[inline]
     fn fill_tag(&mut self, tag: Tag) {
         // SAFETY: We have access to the entire slice, so, we can write to the entire slice.
