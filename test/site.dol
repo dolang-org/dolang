@@ -13,7 +13,7 @@ import fs proc sys zip
     - test
 
 # Runs `dolang` with `args`, returning its combined output and exit code.
-def dolang *args@(Str | Path) <strand.ScriptInput -> Tuple[Str, Int | nil]
+def dolang *args@(Str | Path) <ScriptIn -> Tuple[Str, Int | nil]
   let out = BinBuf()
   let rc = try
     run $exe ...args stdout: $out stderr: :STDOUT: mode: :CHUNK:
@@ -42,7 +42,7 @@ def write_host dir@Path
 # Calls `func` with a directory holding the plugins and with the bundle of the
 # host, installed into a default install root of its own, unchecked if `check`
 # is false. The root is the default while `func` runs.
-def with_host func@((Path, Path) -> nil) :check@Bool = true <strand.ScriptInput
+def with_host func@((Path, Path) -> nil) :check@Bool = true <ScriptIn
   if (sys.os_info().family != :UNIX:)
     ignore "installing needs Unix"
   fs.with_temp_dir do |parent|
@@ -65,7 +65,7 @@ def members path@Path -> Array[Str]
     [...archive.entries.map(do |entry| str(entry.name))]
 
 #[test]
-def checks_resolve_installed_exports <strand.ScriptInput >strand.ScriptOutput
+def checks_resolve_installed_exports <ScriptIn >ScriptOut
   with_host do |dir bundle|
     assert $members(bundle).contains("lib/hostapi.dolt")
     let output rc = dolang --check (dir / "plugin.dol")
@@ -79,7 +79,7 @@ def checks_resolve_installed_exports <strand.ScriptInput >strand.ScriptOutput
     assert_eq $rc 1 $output
 
 #[test]
-def exports_without_typelibs_are_checked_from_source <strand.ScriptInput >strand.ScriptOutput
+def exports_without_typelibs_are_checked_from_source <ScriptIn >ScriptOut
   with_host check: false do |dir bundle|
     assert (!members(bundle).contains("lib/hostapi.dolt"))
     let output rc = dolang --check (dir / "plugin.dol")
@@ -88,7 +88,7 @@ def exports_without_typelibs_are_checked_from_source <strand.ScriptInput >strand
     assert_eq $rc 1 $output
 
 #[test]
-def unreadable_typelibs_are_replaced_by_a_check_of_the_source <strand.ScriptInput >strand.ScriptOutput
+def unreadable_typelibs_are_replaced_by_a_check_of_the_source <ScriptIn >ScriptOut
   with_host do |dir bundle|
     # `hostutil` keeps its typelib, which the check of `hostapi` reads
     let contents = zip.open $bundle do |archive|
@@ -104,7 +104,7 @@ def unreadable_typelibs_are_replaced_by_a_check_of_the_source <strand.ScriptInpu
     assert_eq $rc 1 $output
 
 #[test]
-def unreadable_bundles_are_passed_over <strand.ScriptInput >strand.ScriptOutput
+def unreadable_bundles_are_passed_over <ScriptIn >ScriptOut
   with_host do |dir bundle|
     let Path(pkg) = bundle.parent
     else throw std.RuntimeError "no parent: $bundle"
@@ -115,7 +115,7 @@ def unreadable_bundles_are_passed_over <strand.ScriptInput >strand.ScriptOutput
     assert_eq $rc 0 $output
 
 #[test]
-def the_module_path_shadows_installed_exports <strand.ScriptInput >strand.ScriptOutput
+def the_module_path_shadows_installed_exports <ScriptIn >ScriptOut
   with_host do |dir _bundle|
     let mods = (dir / "mods")
     mods.create_dir()
@@ -126,7 +126,7 @@ def the_module_path_shadows_installed_exports <strand.ScriptInput >strand.Script
     assert_eq $rc 1 $output
 
 #[test]
-def only_script_checks_read_installed_exports <strand.ScriptInput >strand.ScriptOutput
+def only_script_checks_read_installed_exports <ScriptIn >ScriptOut
   with_host do |dir _bundle|
     let output rc = dolang -m compile check (dir / "plugin.dol")
     assert_eq $rc 1 $output

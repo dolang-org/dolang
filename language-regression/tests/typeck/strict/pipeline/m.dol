@@ -302,14 +302,14 @@ pub def match_without_catch_all n@Int <Iter[Value] >Sink[Str]
 # A stage that isn't the last fits a callee declared to write a protocol the
 # pipe's sender conforms to, and the stage after it reads what the protocol
 # takes. The script's output is dynamic here, so what's written to it is.
-def to_pipe <s.ScriptInput >s.PipeSender[Bin]
+def to_pipe <s.ScriptIn >s.PipeSender[Bin]
   put b"x"
-def to_output <s.PipeReceiver[Str | Bin] >s.ScriptOutput
+def to_output <s.PipeReceiver[Str | Bin] >s.ScriptOut
   put b"x"
-def script <s.ScriptInput >s.ScriptOutput
+def script <s.ScriptIn >s.ScriptOut
   put b"x"
 
-pub def protocol_input <s.ScriptInput
+pub def protocol_input <s.ScriptIn
   pipeline
     do put "x"
     do to_pipe()
@@ -318,7 +318,7 @@ pub def protocol_input <s.ScriptInput
       #       ^: flow std.Bin
   nil
 
-pub def protocol_output <s.ScriptInput
+pub def protocol_output <s.ScriptIn
   pipeline
     do put "x"
     do to_output()
@@ -327,7 +327,7 @@ pub def protocol_output <s.ScriptInput
       #       ^: flow Unknown
   nil
 
-pub def protocol_both <s.ScriptInput
+pub def protocol_both <s.ScriptIn
   pipeline
     do put "x"
     do script()

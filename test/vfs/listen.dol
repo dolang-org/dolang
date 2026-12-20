@@ -31,7 +31,7 @@ def require_unix()
     ignore "requires Unix sockets"
 
 # Runs an agent that connects to `socket`, until its session ends.
-def connect socket@Path >strand.ScriptOutput
+def connect socket@Path >ScriptOut
   run $agent --key-stdin --connect $socket stdin: (_vfs.key_input key)
 
 # Accepts one agent and reports the executable its context sees.
@@ -50,7 +50,7 @@ def with_socket block@((Path) -> nil)
 
 # Runs `block` with a session to a `--listen` agent, which can hand sockets back
 # to this process.
-def with_listening_agent[R] block@((Vfs) -> R) >strand.ScriptOutput -> R
+def with_listening_agent[R] block@((Vfs) -> R) >ScriptOut -> R
   fs.with_temp_dir do |dir|
     dir.update_metadata mode: 0o700
     let socket = (dir / "socket")
@@ -70,7 +70,7 @@ def with_listening_agent[R] block@((Vfs) -> R) >strand.ScriptOutput -> R
     results[1]
 
 #[test]
-def accepts_connecting_agent <strand.ScriptInput >strand.ScriptOutput
+def accepts_connecting_agent <ScriptIn >ScriptOut
   require_unix()
   let expected = (fs.Path agent).canonical()
   with_socket do |socket|
@@ -82,7 +82,7 @@ def accepts_connecting_agent <strand.ScriptInput >strand.ScriptOutput
       assert_eq $results[1] $expected
 
 #[test]
-def failed_handshake_keeps_listener <strand.ScriptInput >strand.ScriptOutput
+def failed_handshake_keeps_listener <ScriptIn >ScriptOut
   require_unix()
   let expected = (fs.Path agent).canonical()
   with_socket do |socket|
@@ -99,7 +99,7 @@ def failed_handshake_keeps_listener <strand.ScriptInput >strand.ScriptOutput
       assert_eq $results[1] $expected
 
 #[test]
-def silent_peer_keeps_listener <strand.ScriptInput >strand.ScriptOutput
+def silent_peer_keeps_listener <ScriptIn >ScriptOut
   require_unix()
   let expected = (fs.Path agent).canonical()
   with_socket do |socket|
@@ -117,7 +117,7 @@ def silent_peer_keeps_listener <strand.ScriptInput >strand.ScriptOutput
       assert_eq $results[1] $expected
 
 #[test]
-def cancelled_accept_keeps_listener <strand.ScriptInput >strand.ScriptOutput
+def cancelled_accept_keeps_listener <ScriptIn >ScriptOut
   require_unix()
   let expected = (fs.Path agent).canonical()
   with_socket do |socket|
@@ -183,7 +183,7 @@ def existing_path_is_refused()
     assert_eq $socket.read_str() taken
 
 #[test]
-def accepted_session_outlives_listener <strand.ScriptInput >strand.ScriptOutput
+def accepted_session_outlives_listener <ScriptIn >ScriptOut
   require_unix()
   let expected = (fs.Path agent).canonical()
   with_socket do |socket|
@@ -198,7 +198,7 @@ def accepted_session_outlives_listener <strand.ScriptInput >strand.ScriptOutput
     assert_some(launcher).join()
 
 #[test]
-def native_context_hands_over_socket <strand.ScriptInput >strand.ScriptOutput
+def native_context_hands_over_socket <ScriptIn >ScriptOut
   require_unix()
   let expected = (fs.Path agent).canonical()
   with_socket do |socket|
@@ -216,7 +216,7 @@ def native_context_hands_over_socket <strand.ScriptInput >strand.ScriptOutput
     assert_some(launcher).join()
 
 #[test]
-def opaque_context_accepts_remotely <strand.ScriptInput >strand.ScriptOutput
+def opaque_context_accepts_remotely <ScriptIn >ScriptOut
   require_unix()
   let expected = (fs.Path agent).canonical()
   with_socket do |socket|

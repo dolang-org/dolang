@@ -19,12 +19,12 @@ pub def scoped_silent() -> nil
 # script's input and output
 pub def loads_silent code @ Bin -> Value
   load.run $code
-# error: expected output `strand.ScriptOutput`, found the output of `m.loads_silent`
+# error: expected output `strand.ScriptOut`, found the output of `m.loads_silent`
 #   --> m.dol:LL:LL
 #    |
 # LL |   load.run $code
 #    |   ^^^^^^^^^^^^^^
-# error: expected input `strand.ScriptInput`, found the input of `m.loads_silent`
+# error: expected input `strand.ScriptIn`, found the input of `m.loads_silent`
 #   --> m.dol:LL:LL
 #    |
 # LL |   load.run $code

@@ -104,7 +104,7 @@ def stdio_vfs_reports_launcher_error()
     Vfs do throw RuntimeError "launcher failed"
 
 #[test]
-def filesystem_imports_load_on_host_and_execute_in_active_vfs <strand.ScriptInput >strand.ScriptOutput
+def filesystem_imports_load_on_host_and_execute_in_active_vfs <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let remote = (dir / "remote")
     (dir / "lib").create_dir()

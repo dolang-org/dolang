@@ -30,7 +30,7 @@ let windows = (sys.os_info().family == :WINDOWS:)
   cpu: sys.CpuInfo
 
 # Query the real helper's startup snapshot, without changing the host context.
-def snapshot args@Array[Str | fs.Path] = [] <strand.ScriptInput >strand.ScriptOutput -> Pack[...Snapshot]
+def snapshot args@Array[Str | fs.Path] = [] <ScriptIn >ScriptOut -> Pack[...Snapshot]
   let vfs = Vfs do run $agent ...args --stdio
   try
     return vfs.with do
@@ -38,14 +38,14 @@ def snapshot args@Array[Str | fs.Path] = [] <strand.ScriptInput >strand.ScriptOu
   finally
     time.timeout 10 do vfs.stop()
 
-def rejects args@Array[Str] text@Str <strand.ScriptInput >strand.ScriptOutput
+def rejects args@Array[Str] text@Str <ScriptIn >ScriptOut
   let diagnostics @ Array[Str] = []
   assert_throws $proc.Error do
     run $agent ...args --stdio stdout: $std.null stderr: $diagnostics
   assert ("".join(diagnostics).contains(text))
 
 #[test]
-def initial_snapshot <strand.ScriptInput >strand.ScriptOutput
+def initial_snapshot <ScriptIn >ScriptOut
   let current_os = sys.os_info()
   let current_cpu = sys.cpu_info()
   let got = snapshot()
@@ -76,7 +76,7 @@ def initial_snapshot <strand.ScriptInput >strand.ScriptOutput
     time.timeout 10 do vfs.stop()
 
 #[test, parametrize encoded: [false, true]]
-def startup_options :encoded@Bool <strand.ScriptInput >strand.ScriptOutput
+def startup_options :encoded@Bool <ScriptIn >ScriptOut
   fs.with_temp_dir do |dir|
     let cwd = (dir / "a dir with spaces and 'quotes'")
     cwd.create_dir()
@@ -93,11 +93,11 @@ def startup_options :encoded@Bool <strand.ScriptInput >strand.ScriptOutput
       assert_eq $got[:cwd:] $cwd.canonical()
 
 #[test, parametrize option: ["--set-base64", "--cd-base64", "--login-env-base64"]]
-def invalid_base64 :option@Str <strand.ScriptInput >strand.ScriptOutput
+def invalid_base64 :option@Str <ScriptIn >ScriptOut
   rejects [option, "not base64!"] $option
 
 #[test]
-def key_stdin_refused_with_stdio <strand.ScriptInput >strand.ScriptOutput
+def key_stdin_refused_with_stdio <ScriptIn >ScriptOut
   let message = if windows
     "--key-stdin is only supported on Unix"
   else
@@ -107,7 +107,7 @@ def key_stdin_refused_with_stdio <strand.ScriptInput >strand.ScriptOutput
 # The daemon renames its socket into place once it is listening, so the path
 # appearing is the signal that clients can connect. The wrapper records the PID
 # before exec, allowing cleanup and signal checks without process-name searches.
-def listening dir@fs.Path block@((fs.Path, proc.Proc) -> nil) :stale@Bool = false <strand.ScriptInput >strand.ScriptOutput
+def listening dir@fs.Path block@((fs.Path, proc.Proc) -> nil) :stale@Bool = false <ScriptIn >ScriptOut
   dir.update_metadata mode: 0o700
   let socket = (dir / "socket")
   let pidfile = (dir / "pid")
@@ -132,7 +132,7 @@ def listening dir@fs.Path block@((fs.Path, proc.Proc) -> nil) :stale@Bool = fals
             nil
 
 #[test, parametrize signal: ([:INT:, :TERM:] @ Array[:INT: | :TERM:])]
-def listener_signal_cleanup :signal@(:INT: | :TERM:) <strand.ScriptInput >strand.ScriptOutput
+def listener_signal_cleanup :signal@(:INT: | :TERM:) <ScriptIn >ScriptOut
   if windows
     ignore "requires Unix sockets and signals"
   fs.with_temp_dir do |dir|
@@ -150,7 +150,7 @@ def listener_signal_cleanup :signal@(:INT: | :TERM:) <strand.ScriptInput >strand
     assert_eq $(dir / "socket").exists() false
 
 #[test, parametrize stale: [false, true]]
-def listener_multiple_clients_and_shutdown :stale@Bool <strand.ScriptInput >strand.ScriptOutput
+def listener_multiple_clients_and_shutdown :stale@Bool <ScriptIn >ScriptOut
   if windows
     ignore "requires Unix sockets"
   fs.with_temp_dir do |dir|
@@ -172,7 +172,7 @@ def listener_multiple_clients_and_shutdown :stale@Bool <strand.ScriptInput >stra
     assert_throws $sys.Error do connect_unix (dir / "socket")
 
 #[test]
-def connect_to_missing_socket_fails <strand.ScriptInput >strand.ScriptOutput
+def connect_to_missing_socket_fails <ScriptIn >ScriptOut
   if windows
     ignore "requires Unix sockets"
   fs.with_temp_dir do |dir|
@@ -199,7 +199,7 @@ def login_script dir@fs.Path -> fs.Path
   script
 
 #[test]
-def login_environment_import_and_cleanup <strand.ScriptInput >strand.ScriptOutput
+def login_environment_import_and_cleanup <ScriptIn >ScriptOut
   if windows
     ignore "requires Unix login shells"
   fs.with_temp_dir do |dir|
@@ -233,7 +233,7 @@ def login_environment_import_and_cleanup <strand.ScriptInput >strand.ScriptOutpu
       assert_eq $overridden[:env:]["FROM_PROFILE"] override
 
 #[test]
-def login_environment_failure <strand.ScriptInput >strand.ScriptOutput
+def login_environment_failure <ScriptIn >ScriptOut
   if windows
     ignore "requires Unix login shells"
   fs.with_temp_dir do |dir|
@@ -244,7 +244,7 @@ def login_environment_failure <strand.ScriptInput >strand.ScriptOutput
     rejects ["--login-env=$script"] "--login-env"
 
 #[test]
-def windows_login_environment <strand.ScriptInput >strand.ScriptOutput
+def windows_login_environment <ScriptIn >ScriptOut
   if !windows
     ignore "requires Windows login environment"
   env TEMP: nil USERPROFILE: nil do
@@ -262,7 +262,7 @@ def windows_login_environment <strand.ScriptInput >strand.ScriptOutput
 # Inject a snapshot through the real import path, split across writes, with
 # malformed records, arbitrary bytes, and trailing data after completion.
 #[test, parametrize empty: [false, true]]
-def login_snapshot_framing :empty@Bool <strand.ScriptInput >strand.ScriptOutput
+def login_snapshot_framing :empty@Bool <ScriptIn >ScriptOut
   if windows
     ignore "requires Unix login probe"
   fs.with_temp_dir do |dir|
@@ -311,7 +311,7 @@ def login_probe_quotes_executable_path()
 # A script's interpreter may replace argv[0], and real shells can consult
 # system profiles. Use a native stand-in to observe the probe's invocation.
 #[test]
-def probe_marks_shell_as_login_shell <strand.ScriptInput >strand.ScriptOutput
+def probe_marks_shell_as_login_shell <ScriptIn >ScriptOut
   if windows
     ignore "requires Unix login probe"
   fs.with_temp_dir do |dir|
@@ -325,7 +325,7 @@ def probe_marks_shell_as_login_shell <strand.ScriptInput >strand.ScriptOutput
       assert_eq $got[:env:]["DO_LOGIN_ARG0"] "-login-shell"
 
 #[test]
-def truncated_login_snapshot <strand.ScriptInput >strand.ScriptOutput
+def truncated_login_snapshot <ScriptIn >ScriptOut
   if windows
     ignore "requires Unix login probe"
   fs.with_temp_dir do |dir|

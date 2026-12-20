@@ -57,7 +57,7 @@ pub def with_vfs[R] remote@Bool block@(() -> R) -> R
 def in_temp_dir[R @ {*(Sym): Value}]
   block @ unittest.TestFn[R]
   ...rest @ R
-  <strand.ScriptInput >strand.ScriptOutput
+  <ScriptIn >ScriptOut
 do
   fs.with_temp_dir do |dir|
     cd $dir do block(...rest)
@@ -105,7 +105,7 @@ do
     block @ unittest.TestFn[R]
     :vfs @ Str
     ...remainder @ R
-    <strand.ScriptInput >strand.ScriptOutput
+    <ScriptIn >ScriptOut
   do
     if (sys.os_info().family == :WINDOWS: && !windows && vfs != "direct")
       unittest.skip "Windows functionality not ready"

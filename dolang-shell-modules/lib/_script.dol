@@ -22,7 +22,7 @@ pub @let Prelude = BaseDict[Str | Sym, compile.PreludeBinding]
 # A loaded program, ready to run in the caller's context: decoded bytecode or a
 # bundle.
 pub @class Program
-  pub def run self <strand.ScriptInput >strand.ScriptOutput -> Value
+  pub def run self <ScriptIn >ScriptOut -> Value
 
 let ENTRYPOINT = "dolang.entrypoint"
 
@@ -96,7 +96,7 @@ class Loaded
     self.#bytecode = bytecode
     self.#supplied = supplied
 
-  pub def run self <strand.ScriptInput >strand.ScriptOutput -> Value
+  pub def run self <ScriptIn >ScriptOut -> Value
     let supplied = self.#supplied
     self.#bytecode.run importer: (do |name| supplied.import(name))
 
@@ -255,8 +255,8 @@ class Bundle
     self
     stem @ Str
     mode @ (:SCRIPT: | Str)
-    <strand.ScriptInput
-    >strand.ScriptOutput
+    <ScriptIn
+    >ScriptOut
   do -> Value
     let label = "$(self.#path)/$stem.dol"
     import zip
@@ -319,7 +319,7 @@ class Bundle
   # Run `main` with the archive open, reopening the file from the host, and
   # close it when `main` returns. A module imported later, as by a strand that
   # outlives `main`, fails to load. A host copy is removed afterward.
-  pub def run self <strand.ScriptInput >strand.ScriptOutput -> Value
+  pub def run self <ScriptIn >ScriptOut -> Value
     let path = self.#path
     if self.#spent
       throw std.RuntimeError "bundle already run: $path"

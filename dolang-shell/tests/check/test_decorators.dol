@@ -21,7 +21,7 @@ import test:
 def inject[R @ {*(Sym): Value}]
   func @ TestFn[{extra: Str, ...R}]
   ...args @ R
-  <strand.ScriptInput >strand.ScriptOutput
+  <ScriptIn >ScriptOut
 do
   func extra: injected ...args
 
@@ -31,7 +31,7 @@ def consume[R @ {*(Sym): Value}]
   func @ TestFn[R]
   :kind @ Str
   ...args @ R
-  <strand.ScriptInput >strand.ScriptOutput
+  <ScriptIn >ScriptOut
 do
   let _ @ Str = kind
   func ...args
@@ -81,6 +81,6 @@ def consumed()
 #[test]
 #[parametrize kind: ["a"]]
 #[consume]
-def runs_script <strand.ScriptInput >strand.ScriptOutput
+def runs_script <ScriptIn >ScriptOut
   load.run b""
   nil

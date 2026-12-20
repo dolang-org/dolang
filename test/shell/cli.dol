@@ -11,7 +11,7 @@ import
     - test
 
 #[test]
-def custom_prelude_imports_and_no_cache <strand.ScriptInput >strand.ScriptOutput
+def custom_prelude_imports_and_no_cache <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let script = (dir / "snippet.dol")
     let output = (dir / "output.txt")

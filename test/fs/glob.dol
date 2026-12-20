@@ -22,7 +22,7 @@ import fs std
 
 #[fixture]
 def populate[R @ {*(Sym): Value}]
-  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+  block@TestFn[R] ...rest@R <ScriptIn >ScriptOut
 do
   Path("src").create_dir all: true
   Path("src/lib.rs").write ""
@@ -115,7 +115,7 @@ def result_is_seq()
 # `src` holds a link back out to `outside`.
 #[fixture]
 def with_link[R @ {*(Sym): Value}]
-  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+  block@TestFn[R] ...rest@R <ScriptIn >ScriptOut
 do
   Path("outside").create_dir()
   Path("outside/out.rs").write ""

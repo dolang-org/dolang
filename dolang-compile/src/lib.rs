@@ -1467,6 +1467,7 @@ impl<'a> Config<'a> {
             .commit()
             .import_items("strand")
             .items(["fork", "pipeline", "stream", "put", "spawn"])
+            .type_items(["ScriptIn", "ScriptOut"])
             .commit();
         this
     }

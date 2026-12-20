@@ -102,11 +102,11 @@ def unregister()
     import synthetic_unregister: _
 
 #[test]
-def execute <strand.ScriptInput >strand.ScriptOutput
+def execute <ScriptIn >ScriptOut
   assert_eq 2 $ load.run $ (compile.compile "test.dol" "(1 + 1)").emit()
 
 #[test]
-def load_rejects_invalid_bytecode <strand.ScriptInput >strand.ScriptOutput
+def load_rejects_invalid_bytecode <ScriptIn >ScriptOut
   let err = assert_catch $load.BytecodeError do load.load b"not bytecode"
   assert_type $DataError $err
   assert_throws $load.BytecodeError do load.run b"not bytecode"
@@ -151,7 +151,7 @@ class Drain: io.Io
     0
 
 #[test, vfs]
-def load_from_file <strand.ScriptInput >strand.ScriptOutput
+def load_from_file <ScriptIn >ScriptOut
   fs.Path("sum.dolc").write $ emit_sum()
   fs.open sum.dolc buffer: false do |file|
     let program = load.load $file
@@ -160,7 +160,7 @@ def load_from_file <strand.ScriptInput >strand.ScriptOutput
     assert_eq 2 $ load.run $file
 
 #[test]
-def load_from_pipe <strand.ScriptInput >strand.ScriptOutput
+def load_from_pipe <ScriptIn >ScriptOut
   let bytecode = emit_sum()
   let program = strand.pipeline
     do put $bytecode
@@ -168,20 +168,20 @@ def load_from_pipe <strand.ScriptInput >strand.ScriptOutput
   assert_eq $program.run() 2
 
 #[test]
-def load_from_io_subclass <strand.ScriptInput >strand.ScriptOutput
+def load_from_io_subclass <ScriptIn >ScriptOut
   let program = load.load $ Chunks(emit_sum())
   assert_eq $program.run() 2
   assert_eq 2 $ load.run $ Chunks(emit_sum())
 
 #[test]
-def load_rejects_truncated_io <strand.ScriptInput >strand.ScriptOutput
+def load_rejects_truncated_io <ScriptIn >ScriptOut
   let bytecode = emit_sum()
   let half = (bytecode[..(bytecode.len // 2)])
   assert_throws $load.BytecodeError do load.load $ Chunks(half)
   assert_throws $load.BytecodeError do load.run $ Chunks(half)
 
 #[test]
-def load_raises_read_errors <strand.ScriptInput >strand.ScriptOutput
+def load_raises_read_errors <ScriptIn >ScriptOut
   assert_throws $ValueError str: "value error: broken stream" do load.load $ Broken()
   assert_throws $ValueError do load.run $ Broken()
 
@@ -191,20 +191,20 @@ def load_rejects_unreadable()
   assert_throws $TypeError do load.load (42 !@ std.Unknown)
 
 #[test]
-def loaded_bytecode_runs_once <strand.ScriptInput >strand.ScriptOutput
+def loaded_bytecode_runs_once <ScriptIn >ScriptOut
   let program = load.load $ (compile.compile "test.dol" "(1 + 1)").emit()
   assert_type $load.Bytecode $program
   assert_eq $program.run() 2
   assert_throws $StateError str: "state error: bytecode already run" do program.run()
 
 #[test]
-def run_consumes_loaded_bytecode <strand.ScriptInput >strand.ScriptOutput
+def run_consumes_loaded_bytecode <ScriptIn >ScriptOut
   let program = load.load $ (compile.compile "test.dol" "(1 + 1)").emit()
   assert_eq 2 $ load.run $program
   assert_throws $StateError do load.run $program
 
 #[test]
-def loaded_bytecode_program_importer <strand.ScriptInput >strand.ScriptOutput
+def loaded_bytecode_program_importer <ScriptIn >ScriptOut
   let importer = do |_name| Answer 5
   let source = |
     import virtual
@@ -213,7 +213,7 @@ def loaded_bytecode_program_importer <strand.ScriptInput >strand.ScriptOutput
   assert_eq $program.run(importer: importer) 5
 
 #[test]
-def nested_bytecode_error_propagates_from_run <strand.ScriptInput >strand.ScriptOutput
+def nested_bytecode_error_propagates_from_run <ScriptIn >ScriptOut
   let source = |
     import load
     load.run b"not bytecode"
@@ -221,7 +221,7 @@ def nested_bytecode_error_propagates_from_run <strand.ScriptInput >strand.Script
   assert_throws $load.BytecodeError do program.run()
 
 #[test]
-def program_importer <strand.ScriptInput >strand.ScriptOutput
+def program_importer <ScriptIn >ScriptOut
   let seen @ Array[Str] = []
   let importer = do |name @ Str|
     seen.push $name
@@ -237,7 +237,7 @@ def program_importer <strand.ScriptInput >strand.ScriptOutput
   assert_eq $seen ["std", "std"]
 
 #[test]
-def retained_function_uses_program_importer <strand.ScriptInput >strand.ScriptOutput
+def retained_function_uses_program_importer <ScriptIn >ScriptOut
   let seen @ Array[Str] = []
   let importer = do |name @ Str|
     seen.push $name
@@ -254,7 +254,7 @@ def retained_function_uses_program_importer <strand.ScriptInput >strand.ScriptOu
   assert_eq $seen ["retained_dependency"]
 
 #[test]
-def program_importer_explicit_fallback <strand.ScriptInput >strand.ScriptOutput
+def program_importer_explicit_fallback <ScriptIn >ScriptOut
   let importer = do |name @ Str| global_import $name
   let source = |
     import std

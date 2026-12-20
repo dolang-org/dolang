@@ -27,20 +27,20 @@ pub def null_output() -> shell.Output
 
 pub def narrow code @ Bin <Iter[Int] >Sink[Value] -> Value
   load.run $code
-# error: expected output `strand.ScriptOutput`, found `std.Sink[Value]`
+# error: expected output `strand.ScriptOut`, found `std.Sink[Value]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   load.run $code
 #    |   ^^^^^^^^^^^^^^
 #    |
-#    = note: `std.Sink[Value]` has no `io`, which `strand.ScriptOutput` requires
-# error: expected input `strand.ScriptInput`, found `std.Iter[std.Int]`
+#    = note: `std.Sink[Value]` has no `io`, which `strand.ScriptOut` requires
+# error: expected input `strand.ScriptIn`, found `std.Iter[std.Int]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   load.run $code
 #    |   ^^^^^^^^^^^^^^
 #    |
-#    = note: `std.Iter[std.Int]` has no `io`, which `strand.ScriptInput` requires
+#    = note: `std.Iter[std.Int]` has no `io`, which `strand.ScriptIn` requires
 
 pub def scripted code @ Bin <shell.Input >shell.Output -> Value
   load.run $code
@@ -53,20 +53,20 @@ pub def nulled code @ Bin -> Value
 # script's
 pub def redirected code @ Bin -> Value
   strand.redirect input: $std.null output: $std.null do load.run $code
-# error: expected output `strand.ScriptOutput`, found `std.Sink[Value]`
+# error: expected output `strand.ScriptOut`, found `std.Sink[Value]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   strand.redirect input: $std.null output: $std.null do load.run $code
 #    |                                                         ^^^^^^^^^^^^^^
 #    |
-#    = note: `std.Sink[Value]` has no `io`, which `strand.ScriptOutput` requires
-# error: expected input `strand.ScriptInput`, found `std.Iter[Never]`
+#    = note: `std.Sink[Value]` has no `io`, which `strand.ScriptOut` requires
+# error: expected input `strand.ScriptIn`, found `std.Iter[Never]`
 #   --> m.dol:LL:LL
 #    |
 # LL |   strand.redirect input: $std.null output: $std.null do load.run $code
 #    |                                                         ^^^^^^^^^^^^^^
 #    |
-#    = note: `std.Iter[Never]` has no `io`, which `strand.ScriptInput` requires
+#    = note: `std.Iter[Never]` has no `io`, which `strand.ScriptIn` requires
 
 # A `stream` strand piping strings in is a script's input and output
 pub def streamed code @ Bin -> Value
@@ -77,10 +77,18 @@ pub def streamed code @ Bin -> Value
 pub def streamed_ints code @ Bin -> Value
   strand.stream do |<PipeReceiver[Int] >PipeSender[Value]|
     load.run $code
-# error: expected input `strand.ScriptInput`, found `proc.PipeReceiver[std.Int]`
+# error: expected input `strand.ScriptIn`, found `proc.PipeReceiver[std.Int]`
 #   --> m.dol:LL:LL
 #    |
 # LL |     load.run $code
 #    |     ^^^^^^^^^^^^^^
 #    |
 #    = note: `std.Int` does not fit `std.Str`
+
+# The prelude names `strand`'s script channels, which also keep their qualified
+# names
+pub def prelude_named code @ Bin <ScriptIn >ScriptOut -> Value
+  load.run $code
+
+pub def qualified code @ Bin <strand.ScriptIn >strand.ScriptOut -> Value
+  load.run $code

@@ -1314,7 +1314,7 @@ impl<'a, 'u> Flow<'a, 'u> {
 
     /// A unit's top-level channels. A module has none, as `Value`: any strand may
     /// import it, and the runtime isolates its body. A script or REPL turn has the
-    /// embedding's script channels, `strand.ScriptInput` and `strand.ScriptOutput`,
+    /// embedding's script channels, `strand.ScriptIn` and `strand.ScriptOut`,
     /// which are dynamic when nothing is nominated or `strand` isn't checked.
     fn top_channels(&self, unit: UnitId) -> (Option<TypeId>, Option<TypeId>) {
         let module = (self.tables.info(unit).source)
@@ -1328,8 +1328,8 @@ impl<'a, 'u> Flow<'a, 'u> {
             Some(self.db.intern(Type::Decl(decl)))
         };
         (
-            channel(Designated::ScriptInput),
-            channel(Designated::ScriptOutput),
+            channel(Designated::ScriptIn),
+            channel(Designated::ScriptOut),
         )
     }
 

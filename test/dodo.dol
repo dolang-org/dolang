@@ -18,7 +18,7 @@ import dodo fs shell strand sys
     - sleep
 
 #[test]
-def run_reuses_loaded_rules_when_reentered <strand.ScriptInput >strand.ScriptOutput
+def run_reuses_loaded_rules_when_reentered <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let marker = (dir / "loads")
     (dir / "dodo.dol").write r|
@@ -36,7 +36,7 @@ def run_reuses_loaded_rules_when_reentered <strand.ScriptInput >strand.ScriptOut
     assert_eq $marker.read_str() x
 
 #[test]
-def rules_registers_verbatim_task_names <strand.ScriptInput >strand.ScriptOutput
+def rules_registers_verbatim_task_names <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     (dir / "dodo.dol").write r|
       import dodo fs
@@ -51,7 +51,7 @@ def rules_registers_verbatim_task_names <strand.ScriptInput >strand.ScriptOutput
     assert_eq $ran.read_str() x
 
 #[test]
-def rules_calls_accumulate <strand.ScriptInput >strand.ScriptOutput
+def rules_calls_accumulate <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     (dir / "dodo.dol").write r|
       import dodo fs
@@ -70,7 +70,7 @@ def rules_calls_accumulate <strand.ScriptInput >strand.ScriptOutput
     assert_eq $ran.read_str() ab
 
 #[test]
-def rules_rejects_a_task_registered_twice <strand.ScriptInput >strand.ScriptOutput
+def rules_rejects_a_task_registered_twice <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     (dir / "dodo.dol").write r|
       import dodo
@@ -86,7 +86,7 @@ def rules_rejects_a_task_registered_twice <strand.ScriptInput >strand.ScriptOutp
       assert_throws $ValueError do dodo.run build
 
 #[test]
-def task_file_returning_tasks_is_an_error <strand.ScriptInput >strand.ScriptOutput
+def task_file_returning_tasks_is_an_error <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     (dir / "dodo.dol").write r|
       return $
@@ -98,7 +98,7 @@ def task_file_returning_tasks_is_an_error <strand.ScriptInput >strand.ScriptOutp
       assert (str(err).contains("dodo.rules"))
 
 #[test]
-def task_file_registering_nothing_is_an_error <strand.ScriptInput >strand.ScriptOutput
+def task_file_registering_nothing_is_an_error <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     (dir / "dodo.dol").write "nil\n"
     cd $dir do

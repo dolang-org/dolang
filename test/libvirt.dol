@@ -47,7 +47,7 @@ def require_guest_host()
 
 #[fixture]
 def cached[R @ {*(Sym): Value}]
-  block@TestFn[R] ...rest@R <strand.ScriptInput >strand.ScriptOutput
+  block@TestFn[R] ...rest@R <ScriptIn >ScriptOut
 do
   CACHE_DIR.create_dir all: true
   env XDG_CACHE_HOME: $CACHE_DIR XDG_DATA_HOME: (CACHE_DIR / "local") do block(...rest)
@@ -128,7 +128,7 @@ def artifacts_are_fetched_before_anything_is_created()
       assert (!workdir.exists())
 
 #[test tags: ["slow", "release"], cached]
-def freebsd <strand.ScriptInput >strand.ScriptOutput
+def freebsd <ScriptIn >ScriptOut
   require_guest_host()
   with_temp_dir do |dir|
     let source = (dir / "upload.bin")
@@ -194,7 +194,7 @@ def freebsd <strand.ScriptInput >strand.ScriptOutput
       domain.undefine()
 
 #[test tags: ["slow", "release"], cached]
-def windows <strand.ScriptInput >strand.ScriptOutput
+def windows <ScriptIn >ScriptOut
   require_guest_host()
   # Neither is needed by the cloud-init path, so they are checked here rather
   # than alongside the programs every guest needs.
@@ -315,8 +315,8 @@ def export_and_restore
   :command @ Tuple[Str, *Str]
   :expect @ Str
   ...sizes @ {?memory: Int, ?vcpus: Int}
-  <strand.ScriptInput
-  >strand.ScriptOutput
+  <ScriptIn
+  >ScriptOut
 do
   let token = (rand.str 16)
   domain.with do

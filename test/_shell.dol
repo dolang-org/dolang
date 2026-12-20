@@ -48,24 +48,24 @@ class Collect: io.Io
     b"".join $self.#chunks
 
 #[test]
-def compile_returns_bin <strand.ScriptInput >strand.ScriptOutput
+def compile_returns_bin <ScriptIn >ScriptOut
   let bytecode = _shell.compile "sum.dol" "(1 + 1)"
   assert_type $Bin $bytecode
   assert_eq 2 $ load.run $bytecode
 
 #[test, vfs]
-def compile_from_file_source <strand.ScriptInput >strand.ScriptOutput
+def compile_from_file_source <ScriptIn >ScriptOut
   fs.Path("sum.dol").write "(1 + 1)"
   let bytecode = fs.open sum.dol do |file| _shell.compile sum.dol $file
   assert_eq 2 $ load.run $bytecode
 
 #[test]
-def compile_from_io_subclass_source <strand.ScriptInput >strand.ScriptOutput
+def compile_from_io_subclass_source <ScriptIn >ScriptOut
   let bytecode = _shell.compile "sum.dol" $ Chunks(b"(1 + 1)")
   assert_eq 2 $ load.run $bytecode
 
 #[test]
-def compile_to_output <strand.ScriptInput >strand.ScriptOutput
+def compile_to_output <ScriptIn >ScriptOut
   let sink = Collect()
   assert_eq (_shell.compile("sum.dol", "(1 + 1)", output: sink)) nil
   assert_eq $sink.data $ _shell.compile("sum.dol", "(1 + 1)")

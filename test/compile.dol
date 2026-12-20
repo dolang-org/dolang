@@ -1617,7 +1617,7 @@ def prelude_array_read_view()
     compile.compile "m.dol" "nil" prelude: ({std: ("Int",)} !@ std.Unknown)
 
 #[test]
-def prelude_unaliased_module_and_items <strand.ScriptInput >strand.ScriptOutput
+def prelude_unaliased_module_and_items <ScriptIn >ScriptOut
   import load
   let unit = compile.compile "m.dol" "[std.Int, Integer]"
     prelude: {"std", std: {Int: "Integer"}}
@@ -1627,7 +1627,7 @@ def prelude_unaliased_module_and_items <strand.ScriptInput >strand.ScriptOutput
     compile.compile "m.dol" "nil" prelude: ({42} !@ std.Unknown)
 
 #[test]
-def prelude_dict_imports_module_as_is <strand.ScriptInput >strand.ScriptOutput
+def prelude_dict_imports_module_as_is <ScriptIn >ScriptOut
   import load
   let unit = compile.compile "m.dol" "std.Int" prelude: {"std": true}
   assert_no_errors $unit
@@ -1637,7 +1637,7 @@ def prelude_dict_imports_module_as_is <strand.ScriptInput >strand.ScriptOutput
     compile.compile "m.dol" "nil" prelude: ({0: "std"} !@ std.Unknown)
 
 #[test]
-def type_only_prelude_configuration <strand.ScriptInput >strand.ScriptOutput
+def type_only_prelude_configuration <ScriptIn >ScriptOut
   import load
   for binding = [["@Custom"], [sym("@Custom")], {"@Export": "Custom"}]
     let unit = compile.compile "m.dol" "let value @Custom = 1\nvalue\n"
@@ -1699,7 +1699,7 @@ class Source: io.Io
     b""
 
 #[test, vfs]
-def emit_to_file <strand.ScriptInput >strand.ScriptOutput
+def emit_to_file <ScriptIn >ScriptOut
   let expected = sum_unit().emit()
   let unit = sum_unit()
   fs.open sum.dolc w do |file|
@@ -1714,7 +1714,7 @@ def emit_to_output unit@compile.Unit >proc.PipeSender[Bin | Str]
   strand.output().io do |sink| unit.emit $sink
 
 #[test]
-def emit_to_pipe <strand.ScriptInput >strand.ScriptOutput
+def emit_to_pipe <ScriptIn >ScriptOut
   let unit = big_unit()
   let program = strand.pipeline
     do emit_to_output $unit
@@ -1722,7 +1722,7 @@ def emit_to_pipe <strand.ScriptInput >strand.ScriptOutput
   assert_eq $program.run() 2
 
 #[test]
-def emit_to_io_subclass <strand.ScriptInput >strand.ScriptOutput
+def emit_to_io_subclass <ScriptIn >ScriptOut
   let expected = big_unit().emit()
   assert (expected.len > 16384)
   let sink = Collect()
@@ -1740,7 +1740,7 @@ def emit_raises_write_errors()
     assert_throws $std.ValueError str: "value error: broken stream" do unit.emit $BrokenSink()
 
 #[test]
-def emit_rejects_bad_output <strand.ScriptInput >strand.ScriptOutput
+def emit_rejects_bad_output <ScriptIn >ScriptOut
   let unit = sum_unit()
   assert_throws $std.ValueError do unit.emit $Source()
   assert_throws $std.TypeError do unit.emit (42 !@ std.Unknown)
@@ -1772,7 +1772,7 @@ class Chunks: io.Io
     chunk
 
 #[test, vfs]
-def compile_reads_source_from_io <strand.ScriptInput >strand.ScriptOutput
+def compile_reads_source_from_io <ScriptIn >ScriptOut
   assert_eq 2 $ load.run $compile.compile("sum.dol", Chunks(b"(1 + 1)")).emit()
   # A stream is read from where it is
   fs.write sum.dol b"junk\n(1 + 1)"

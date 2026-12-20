@@ -206,7 +206,7 @@ impl<'u> Check<'u> {
         self.nominate(0, [sender, receiver])
     }
 
-    /// Nominate the types `strand.ScriptInput` and `strand.ScriptOutput` stand for,
+    /// Nominate the types `strand.ScriptIn` and `strand.ScriptOut` stand for,
     /// each by module and item: the input and output the embedding runs scripts
     /// with, which a script's or REPL turn's top level reads and writes.
     ///

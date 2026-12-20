@@ -22,7 +22,7 @@ let note_style = term.Style bold: true
 # arguments that no layer below it supplies. A test runs with the script's
 # input and output, so it can run scripts. Its input is empty, since tests run
 # concurrently, and its output is captured.
-pub @let TestFn[S @ {*(Sym): Value}] = ((...S, <strand.ScriptInput, >strand.ScriptOutput) -> nil)
+pub @let TestFn[S @ {*(Sym): Value}] = ((...S, <ScriptIn, >ScriptOut) -> nil)
 
 # A registered test case: its metadata and the function that runs it.
 #[final]
@@ -96,7 +96,7 @@ class TestDef[S @ {*(Sym): Value}]: Func
 
   # Runs every case, so a decorated test stays callable as the function it
   # decorates.
-  def (call) self ...args @ S <strand.ScriptInput >strand.ScriptOutput -> nil
+  def (call) self ...args @ S <ScriptIn >ScriptOut -> nil
     for case = self.cases
       case.func(...args)
 
@@ -445,7 +445,7 @@ class Harness
       term.capture $console $func
 
   # Runs a test with its input empty, since tests run concurrently.
-  def run_test self case @ TestCase >strand.ScriptOutput
+  def run_test self case @ TestCase >ScriptOut
     self.#emit test-start $(test_record case)
     let output = BinBuf()
     let start = DateTime.now()
@@ -471,7 +471,7 @@ class Harness
       self.#record_error $error $backtrace $case.info.module $case.info.name $captured
     self.#emit test-end $(test_end_record case outcome error backtrace captured duration)
 
-  def run_module self path@Path cases@Array[TestCase] >strand.ScriptOutput
+  def run_module self path@Path cases@Array[TestCase] >ScriptOut
     progress.show message: (module_name path) icon: ▶ total: $cases.len do |w|
       strand.fork
         for case = cases
@@ -484,7 +484,7 @@ class Harness
 
   # Compiles and loads a module, collecting the tests it registers that pass
   # the filter. Loading reads no input, since modules load concurrently.
-  def load_file self path @ Path >strand.ScriptOutput -> ModuleResult
+  def load_file self path @ Path >ScriptOut -> ModuleResult
     let output = BinBuf()
     try
       let source = path.read_str()
@@ -515,7 +515,7 @@ class Harness
       result.output = (self.#capture && output.freeze_str() || nil)
       result
 
-  def run_file self path @ Path >strand.ScriptOutput
+  def run_file self path @ Path >ScriptOut
     self.#emit module-start {path: str(path), module: module_name(path)}
     let result = self.#load_file $path
     self.#emit module-end $(module_record result)
@@ -540,7 +540,7 @@ class Harness
       print " ($skipped " (info_style "skipped") ")"
     echo()
 
-  pub def run self files @ Array[Path] >strand.ScriptOutput -> Int
+  pub def run self files @ Array[Path] >ScriptOut -> Int
     self.#emit run-start {version: 1, modules: files.len}
     progress.show message: modules total: $files.len do |w|
       strand.fork
@@ -558,7 +558,7 @@ class Harness
 
   # Loads each module without running its tests, giving a `ModuleResult` for
   # each file in order.
-  pub def list self files @ Array[Path] >strand.ScriptOutput -> Array[ModuleResult]
+  pub def list self files @ Array[Path] >ScriptOut -> Array[ModuleResult]
     let results @ Array[ModuleResult | nil] = []
     for _ = files
       results.push nil
@@ -763,12 +763,12 @@ def test_files paths @ Iterable[Str | Path] -> Array[Path]
 pub def fixture[In @ {*(Sym): Value}, Out @ {*(Sym): Value}]
   # The fixture, which calls the test function with the keys it injects and
   # the arguments it was given, less those it consumes.
-  wrap @ (@[R @ {*(Sym): Value}] (TestFn[{...Out, ...R}], ...In, ...R, <strand.ScriptInput, >strand.ScriptOutput) -> nil)
+  wrap @ (@[R @ {*(Sym): Value}] (TestFn[{...Out, ...R}], ...In, ...R, <ScriptIn, >ScriptOut) -> nil)
 do -> (@[R @ {*(Sym): Value}] TestFn[{...Out, ...R}] -> TestFn[{...In, ...R}])
   def wrapped[R @ {*(Sym): Value}] func @ TestFn[{...Out, ...R}] -> TestFn[{...In, ...R}]
     let test_def = to_test_def $func
     test_def.map do |f @ TestFn[{...Out, ...R}]| -> TestFn[{...In, ...R}]
-      do |...args @ {...In, ...R} <strand.ScriptInput >strand.ScriptOutput| wrap $f ...args
+      do |...args @ {...In, ...R} <ScriptIn >ScriptOut| wrap $f ...args
   wrapped
 
 # Returns a decorator that registers a test function taking no arguments.
@@ -909,7 +909,7 @@ do -> TestDef[{*(Sym): Value}]
       cases.push $ Pending $
         params: (Tuple [...case.params, ...params])
         tags: (Tuple [...case.tags, ...tags])
-        func: (do |**rest <strand.ScriptInput >strand.ScriptOutput| inner(...kwargs, ...rest))
+        func: (do |**rest <ScriptIn >ScriptOut| inner(...kwargs, ...rest))
   TestDef $test_def.base $test_def.location $cases
 
 # Adds tags to tests subsequently registered in the current module.
@@ -1224,7 +1224,7 @@ pub def run
   :output @ (Str | Path) = nil
   # Test file or directory.
   *paths @ (Str | Path)
-  >strand.ScriptOutput
+  >ScriptOut
 do -> Int
   let files = test_files $paths
   if (format != :JSONL:)
@@ -1232,7 +1232,7 @@ do -> Int
     return harness.run $files
   if !capture
     throw std.ValueError "run: progress events require capture"
-  def run_with sink @ Sink[Str] >strand.ScriptOutput -> Int
+  def run_with sink @ Sink[Str] >ScriptOut -> Int
     let events = EventWriter $sink
     let harness = Harness capture: true redirect: true plain: true events: $events
       :jobs :module_jobs :filter :timeout :diagnose :fail
@@ -1278,7 +1278,7 @@ pub def list
   :output @ (Str | Path) = nil
   # Test file or directory.
   *paths @ (Str | Path)
-  >strand.ScriptOutput
+  >ScriptOut
 do -> Int
   let harness = Harness jobs: 1 capture: true redirect: true plain: (format == :JSON:)
     :module_jobs :filter :timeout :diagnose :fail

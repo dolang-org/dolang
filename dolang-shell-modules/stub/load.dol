@@ -3,9 +3,6 @@
 @check strict
 
 import io: {@Io}
-@import strand:
-  - @ScriptInput
-  - @ScriptOutput
 
 # Decoded and verified Do bytecode, produced by [`load`](load.load).
 #
@@ -37,8 +34,8 @@ pub class Bytecode
     # Program-specific module importer, called with the requested module name.
     # Input ends immediately and output is discarded while the importer runs.
     :importer @ ((Str, <Value, >Value) -> Value) = ...
-    <ScriptInput
-    >ScriptOutput
+    <ScriptIn
+    >ScriptOut
   do -> Value
     ...
 
@@ -212,7 +209,7 @@ pub def run
   # Program-specific module importer, called with the requested module name.
   # Input ends immediately and output is discarded while the importer runs.
   :importer @ ((Str, <Value, >Value) -> Value) = ...
-  <ScriptInput
-  >ScriptOutput
+  <ScriptIn
+  >ScriptOut
 do -> Value
   ...

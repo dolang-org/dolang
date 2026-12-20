@@ -15,7 +15,7 @@ import load
     - test
 
 #[test]
-def compiles_a_script_to_bytecode <strand.ScriptInput >strand.ScriptOutput
+def compiles_a_script_to_bytecode <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let script = (dir / "script.dol")
     script.write "(40 + 2)\n"
@@ -25,7 +25,7 @@ def compiles_a_script_to_bytecode <strand.ScriptInput >strand.ScriptOutput
     assert_eq (load.run bytecode) 42
 
 #[test]
-def compile_entrypoint_precompiles_scripts_and_modules <strand.ScriptInput >strand.ScriptOutput
+def compile_entrypoint_precompiles_scripts_and_modules <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let script = (dir / "script.dol")
     script.write "(40 + 2)\n"
@@ -39,7 +39,7 @@ def compile_entrypoint_precompiles_scripts_and_modules <strand.ScriptInput >stra
     assert_eq $result.answer 42
 
 #[test]
-def runs_a_precompiled_script <strand.ScriptInput >strand.ScriptOutput
+def runs_a_precompiled_script <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let script = (dir / "script.dol")
     let output = (dir / "output.txt")
@@ -57,7 +57,7 @@ def runs_a_precompiled_script <strand.ScriptInput >strand.ScriptOutput
     assert_eq $output.read_str() "ran"
 
 #[test]
-def explicit_source_and_modes <strand.ScriptInput >strand.ScriptOutput
+def explicit_source_and_modes <ScriptIn >ScriptOut
   let script = compile "<script>" "(40 + 2)"
   assert_eq (load.run script) 42
   let module = compile "<module>" "pub let answer = 42" mode: example
@@ -70,12 +70,12 @@ def explicit_source_and_modes <strand.ScriptInput >strand.ScriptOutput
   assert_throws $std.TypeError do compile "<script>" "nil" mode: (42 !@ std.Unknown)
 
 #[test]
-def supplied_source_is_compiled_each_time <strand.ScriptInput >strand.ScriptOutput
+def supplied_source_is_compiled_each_time <ScriptIn >ScriptOut
   assert_eq (load.run(compile("<same-path>", "41"))) 41
   assert_eq (load.run(compile("<same-path>", "42"))) 42
 
 #[test]
-def prelude_and_module_name_affect_compilation <strand.ScriptInput >strand.ScriptOutput
+def prelude_and_module_name_affect_compilation <ScriptIn >ScriptOut
   let first = compile "<same-prelude-path>" "value"
     prelude: {std: {Int: "value"}}
   let second = compile "<same-prelude-path>" "value"

@@ -91,12 +91,12 @@ A unit's top level has an input and output too, decided by how it is compiled.
 A module's top level has neither, as `Value`: any strand may import it, so it
 can't read or write without a downcast. Its `def`s declare their own as usual.
 
-A script's top level, and a REPL line's, has `strand.ScriptInput` and
-`strand.ScriptOutput`, which stand for whatever the embedding runs scripts
-with. In the shell they are [`shell.Input`](shell.Input) and
-[`shell.Output`](shell.Output): a script reads strings and writes any value,
-and each side gives its bytes through `io()`. With no embedding to say, they
-are unchecked.
+A script's top level, and a REPL line's, has `ScriptIn` and `ScriptOut`,
+`strand` types the prelude includes, which stand for whatever the embedding runs
+scripts with. In the shell they are [`shell.Input`](shell.Input) and
+[`shell.Output`](shell.Output): a script reads strings and writes any value, and
+each side gives its bytes through `io()`. With no embedding to say, they are
+unchecked.
 
 [`load.run`](load.run) and [`exec.run`](exec.run) run a script with their
 caller's input and output, so they require the script's. Inside
