@@ -1,0 +1,48 @@
+# Serves a directory over HTTP with the `http.server` module.
+#
+# Each request is logged to stderr with the status it was answered with, and
+# so is an error from answering one.
+
+@check strict
+
+import args http.server: {dispatch, files, listen}
+
+def parse_port value @ Str -> Int
+  let port = try
+    int $value
+  catch std.RuntimeError: _
+    throw args.Error "expected a port number: $value"
+  if (port < 0 || port > 65535)
+    throw args.Error "expected a port up to 65535: $value"
+  port
+
+args.with
+  help: Serve the files under a directory over HTTP.
+  directory:
+    kind: :OPT:
+    short: d
+    default: "."
+    meta: DIR
+    help: Directory to serve
+  bind:
+    kind: :OPT:
+    short: b
+    default: "127.0.0.1"
+    meta: ADDRESS
+    help: Address to bind
+  port:
+    kind: :ARG:
+    parse: $parse_port
+    default: 8080
+    help: Port to bind, or 0 for a free one
+  do |p|
+    let handler = files $p.directory on_response: do |req status|
+      echo "$(req.method) $(req.path) $status"
+    # Interrupting the server is the way to stop it, so it isn't an error.
+    try
+      listen host: $p.bind port: $p.port do |listener|
+        echo "Serving $(p.directory) at $(listener.url)"
+        dispatch $listener $handler on_error: do |err|
+          echo "http.server: $err"
+    catch std.CanceledError: _
+      shell.exit 130

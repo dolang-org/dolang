@@ -1,5 +1,5 @@
-import compress fs http io sys time
-  http.server: {dispatch, listen}
+import compress fs fs.windows http io sys time
+  http.server: {dispatch, files, listen}
   std: {StateError, ValueError}
   test: {assert, assert_catch, assert_eq, assert_throws, test}
 
@@ -399,6 +399,76 @@ def leaving_serve_closes_connection()
       assert_throws $http.Error do http.get $listener.url
 
 # Runs `block` with a server for a directory holding a small site.
+def with_site block
+  let dir = fs.create_temp_dir()
+  fs.write (dir / "secret.txt") "secret"
+  let root = (dir / "root")
+  fs.create_dir (root / "sub") all: true
+  fs.write (root / "index.html") "<p>home</p>"
+  fs.write (root / "app.wasm") b"\0asm"
+  fs.write (root / "a b.txt") "spaced"
+  fs.write (root / "sub" / "index.html") "<p>sub</p>"
+  fs.create_dir (root / "bare")
+  with_server (files root) do |listener|
+    block $listener $root
+
+# The error a request to `url` fails with.
+def refused url **options
+  assert_catch $http.StatusError do http.get $url ...options
+
+#[test]
+def files_serves_file_with_type_and_length()
+  with_site do |listener _root|
+    http.get "$(listener.url)app.wasm" do |res|
+      assert_eq $res.status 200
+      assert_eq $res.headers["content-type"] "application/wasm"
+      assert_eq $res.headers["content-length"] "4"
+      assert_eq $res.body() b"\0asm"
+    assert_eq (fetch "$(listener.url)a%20b.txt") "spaced"
+
+#[test]
+def files_serves_directory_index()
+  with_site do |listener _root|
+    http.get $listener.url do |res|
+      assert_eq $res.headers["content-type"] "text/html; charset=utf-8"
+      assert_eq $res.text() "<p>home</p>"
+    assert_eq (fetch "$(listener.url)sub/") "<p>sub</p>"
+    # A directory without its slash redirects to the one with it.
+    http.get "$(listener.url)sub?x=1" do |res|
+      assert_eq $str(res.url) "$(listener.url)sub/?x=1"
+      assert_eq $res.text() "<p>sub</p>"
+    assert_eq $refused("$(listener.url)bare/").status 404
+
+#[test]
+def files_refuses_paths_outside_root()
+  with_site do |listener root|
+    for path = ["missing.txt", "%2e%2e/secret.txt", "..%2fsecret.txt", "sub%2findex.html", "sub//index.html"]
+      assert_eq $refused("$(listener.url)$path").status 404 $path
+    fs.symlink (root.parent / "secret.txt") (root / "link.txt")
+    assert_eq $refused("$(listener.url)link.txt").status 404
+
+#[test]
+def files_answers_only_get_and_head()
+  with_site do |listener _root|
+    let err = assert_catch $http.StatusError do http.post "$(listener.url)index.html" body: x
+    assert_eq $err.status 405
+    assert_eq $err.headers["allow"] "GET, HEAD"
+    http.head "$(listener.url)index.html" do |res|
+      assert_eq $res.status 200
+      assert_eq $res.headers["content-length"] "11"
+      assert_eq $res.text() ""
+
+#[test]
+def files_reports_each_status()
+  let dir = fs.create_temp_dir()
+  fs.write (dir / "a.txt") "a"
+  let seen = []
+  let handler = files $dir on_response: (do |req status| seen.push((req.path, status)))
+  with_server $handler do |listener|
+    fetch "$(listener.url)a.txt"
+    refused "$(listener.url)b.txt"
+  assert_eq $seen [("/a.txt", 200), ("/b.txt", 404)]
+
 #[test]
 def drained_stream_ends_at_declared_length()
   let after = []
@@ -412,6 +482,28 @@ def drained_stream_ends_at_declared_length()
     assert_throws $http.Error do fetch "$(listener.url)long"
   assert_eq $after ["/short"]
   assert_eq $errors.len 1
+
+#[test]
+def entrypoint_serves_directory()
+  let dir = fs.create_temp_dir()
+  fs.write (dir / "index.html") "<p>home</p>"
+  # A port that was just free.
+  let port = listen do |listener| listener.port
+  let server = spawn do
+    run $shell.exe -m http.server $port -d $dir stdin: $std.null stdout: (BinBuf()) stderr: :STDOUT: mode: :CHUNK:
+  try
+    let url = "http://127.0.0.1:$port/"
+    # The server takes a moment to bind.
+    let body = nil
+    for _ = (0..200)
+      body = try fetch $url
+      catch http.TransportError: _ => nil
+      if (body != nil) => break
+      time.sleep 0.05
+    assert_eq $body "<p>home</p>"
+    assert_eq $refused("$(url)missing").status 404
+  finally
+    server.cancel()
 
 #[test]
 def addresses_and_ports_are_separate()
@@ -471,6 +563,29 @@ def admitted_has_url()
           admitted.handle do |req| req.respond ok
           # Ends the iteration once the response is out.
           listener.shutdown()
+
+#[test]
+def files_refuses_unreadable_file()
+  with_site do |listener root|
+    let path = (root / "private.txt")
+    fs.write $path "private"
+    if (sys.os_info().family == :WINDOWS:)
+      fs.windows.update_sec_desc $path
+        dacl:
+          - deny: :EVERYONE:
+            mask: $fs.windows.AccessMask(:READ_DATA:)
+          - allow: :EVERYONE:
+            mask: :GENERIC_ALL:
+    else
+      fs.update_metadata $path mode: 0
+    # An administrator reads it anyway.
+    let readable = try
+      fs.read $path
+      true
+    catch sys.PermissionDeniedError: _
+      false
+    if readable => return nil
+    assert_eq $refused("$(listener.url)private.txt").status 403
 
 #[test]
 def wildcard_listener_url_is_loopback()

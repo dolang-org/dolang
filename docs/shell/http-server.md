@@ -65,6 +65,27 @@ req.respond headers: {"content-encoding": "gzip"} do |out|
     packed.write $text
 ```
 
+## Serving Files
+
+[`files`](http.server.files) returns a handler that serves a directory. A path
+that names a directory serves its `index.html`, and a path that leads out of
+the directory gets a 404:
+
+```
+import http.server: {files, serve}
+
+serve port: 8080 (files "site")
+```
+
+The `http.server` [entrypoint](./index.md#bundled-entrypoints) does the same
+from the command line and logs each request to stderr:
+
+```bash
+dolang -m http.server 8080 -d site
+```
+
+It binds `127.0.0.1` unless `-b` names another address.
+
 ## Building Blocks
 
 `serve` is written with three levels that a script can use directly when it

@@ -26,10 +26,18 @@
 #
 # What iteration yields still belongs to its parent, which closes it on exit.
 # `serve` and `handle` claim it for the duration of a block.
+#
+# [`files`](http.server.files) makes a handler that serves a directory:
+#
+# ```
+# serve port: 8080 (files "site")
+# ```
 
 @check strict
 
-import std: {RuntimeError} sys
+import fs: {., Path} std: {RuntimeError} time: {@DateTime} sys
+
+@let Headers = Dict[Str | Sym, Str | DateTime]
 
 pub import http._server:
   - listen
@@ -96,3 +104,106 @@ do
   listen :host :port do |listener|
     dispatch $listener $handler :connections :requests :on_error
 
+# Media types by file extension. Text types are sent as UTF-8.
+let MEDIA_TYPES = $
+  "css": "text/css; charset=utf-8"
+  "gif": "image/gif"
+  "htm": "text/html; charset=utf-8"
+  "html": "text/html; charset=utf-8"
+  "ico": "image/x-icon"
+  "jpeg": "image/jpeg"
+  "jpg": "image/jpeg"
+  "js": "text/javascript; charset=utf-8"
+  "json": "application/json"
+  "map": "application/json"
+  "md": "text/markdown; charset=utf-8"
+  "mjs": "text/javascript; charset=utf-8"
+  "pdf": "application/pdf"
+  "png": "image/png"
+  "svg": "image/svg+xml"
+  "txt": "text/plain; charset=utf-8"
+  "wasm": "application/wasm"
+  "webp": "image/webp"
+  "woff": "font/woff"
+  "woff2": "font/woff2"
+  "xml": "application/xml"
+
+let REASONS = $
+  "301": "Moved Permanently"
+  "403": "Forbidden"
+  "404": "Not Found"
+  "405": "Method Not Allowed"
+
+# Answers with a status and a line of text naming it.
+def refuse req@Request status@Int headers@Headers = {} -> Int
+  let all @ Headers = {"content-type": "text/plain; charset=utf-8", ...headers}
+  req.respond status: $status headers: $all "$status $(REASONS[str(status)])\n"
+  status
+
+# Whether a decoded path segment may name an entry of a served directory.
+def plain_name segment @ Str -> Bool
+  let special = (segment == "" || segment == "." || segment == "..")
+  (!special && !["/", "\\", "\0"].any(segment.contains))
+
+# Whether `path` is `root` or lies under it. Both are canonical.
+def within root@Path path@Path -> Bool
+  let base = root.components
+  let parts = path.components
+  (parts.len >= base.len && parts[..base.len] == base[..])
+
+# Answers `req` with the file its path names under the canonical `root`,
+# returning the status.
+def send_file root@Path req@Request -> Int
+  if (req.method != "GET" && req.method != "HEAD")
+    return refuse $req 405 {allow: "GET, HEAD"}
+  let segments = [...req.url.segments]
+  # A trailing slash asks for a directory.
+  let slash = (segments.len > 0 && segments[segments.len - 1] == "")
+  if slash
+    segments.pop()
+  if !segments.all(plain_name)
+    return refuse $req 404
+  try
+    let target = Path.join(root, ...segments).canonical()
+    if (target.metadata().type == :DIR:)
+      if !slash
+        let query = (req.query == nil && "" || "?$(req.query)")
+        return refuse $req 301 {location: "$(req.path)/$query"}
+      target = (target / "index.html").canonical()
+    let meta = target.metadata()
+    # A symbolic link may lead out of the root.
+    if (!within(root, target) || meta.type != :FILE:)
+      return refuse $req 404
+    let media = MEDIA_TYPES.get ((target.ext || "").lower()) default: "application/octet-stream"
+    let headers @ Headers = {"content-type": media, "content-length": str(meta.size)}
+    fs.open $target buffer: false do |file|
+      req.respond $file :headers
+    200
+  catch sys.NotFoundError: _
+    refuse $req 404
+  catch sys.PermissionDeniedError: _
+    refuse $req 403
+
+def ignore _req@Request _status@Int => nil
+
+# Returns a handler that serves the files under a directory.
+#
+# A request path names a file relative to `root`, and a path naming a
+# directory serves its `index.html`. Only `GET` and `HEAD` are answered. A
+# path that names nothing, or that leads out of `root` (through `..` or a
+# symbolic link), gets a 404, and one the server may not read gets a 403. The
+# `content-type` header follows the file's extension.
+#
+# ```
+# serve port: 8080 (files "site")
+# ```
+pub def files
+  # Directory to serve.
+  root @ (Str | Path)
+  # Called with each request and the status it was answered with.
+  :on_response @ ((Request, Int, <Value, >Value) -> nil) = ignore
+do -> (Request -> nil)
+  let root = Path(root).canonical()
+  do |req|
+    let status = send_file $root $req
+    on_response $req $status
