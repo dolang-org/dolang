@@ -15,7 +15,7 @@ import _vfs base64 fs proc shell sys time strand
     - assert_some
     - assert_throws
     - ignore
-    - parametrize
+    - matrix
     - test
 
 let agent = _vfs.bin()
@@ -75,7 +75,7 @@ def initial_snapshot <ScriptIn >ScriptOut
   finally
     time.timeout 10 do vfs.stop()
 
-#[test, parametrize encoded: [false, true]]
+#[test, matrix encoded: [false, true]]
 def startup_options :encoded@Bool <ScriptIn >ScriptOut
   fs.with_temp_dir do |dir|
     let cwd = (dir / "a dir with spaces and 'quotes'")
@@ -92,7 +92,7 @@ def startup_options :encoded@Bool <ScriptIn >ScriptOut
       assert_eq $got[:env:].get("VFS_REMOVE") nil
       assert_eq $got[:cwd:] $cwd.canonical()
 
-#[test, parametrize option: ["--set-base64", "--cd-base64", "--login-env-base64"]]
+#[test, matrix option: ["--set-base64", "--cd-base64", "--login-env-base64"]]
 def invalid_base64 :option@Str <ScriptIn >ScriptOut
   rejects [option, "not base64!"] $option
 
@@ -131,7 +131,7 @@ def listening dir@fs.Path block@((fs.Path, proc.Proc) -> nil) :stale@Bool = fals
           catch sys.NotFoundError: _
             nil
 
-#[test, parametrize signal: ([:INT:, :TERM:] @ Array[:INT: | :TERM:])]
+#[test, matrix signal: ([:INT:, :TERM:] @ Array[:INT: | :TERM:])]
 def listener_signal_cleanup :signal@(:INT: | :TERM:) <ScriptIn >ScriptOut
   if windows
     ignore "requires Unix sockets and signals"
@@ -149,7 +149,7 @@ def listener_signal_cleanup :signal@(:INT: | :TERM:) <ScriptIn >ScriptOut
           nil
     assert_eq $(dir / "socket").exists() false
 
-#[test, parametrize stale: [false, true]]
+#[test, matrix stale: [false, true]]
 def listener_multiple_clients_and_shutdown :stale@Bool <ScriptIn >ScriptOut
   if windows
     ignore "requires Unix sockets"
@@ -261,7 +261,7 @@ def windows_login_environment <ScriptIn >ScriptOut
 
 # Inject a snapshot through the real import path, split across writes, with
 # malformed records, arbitrary bytes, and trailing data after completion.
-#[test, parametrize empty: [false, true]]
+#[test, matrix empty: [false, true]]
 def login_snapshot_framing :empty@Bool <ScriptIn >ScriptOut
   if windows
     ignore "requires Unix login probe"

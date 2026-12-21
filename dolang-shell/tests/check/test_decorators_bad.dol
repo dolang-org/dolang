@@ -11,7 +11,7 @@ import test:
   #    |        ^^^^
   - @TestFn
   - fixture
-  - parametrize
+  - matrix
   - tagged
   - test
 
@@ -35,17 +35,17 @@ do
   func ...args
 
 #[test]
-#[parametrize kind: [1]]
+#[matrix kind: [1]]
 def axis_type :kind@Str
   let _ @ Str = kind
 
 #[test]
-#[parametrize kind: ["a", tagged(1)]]
+#[matrix kind: ["a", tagged(1)]]
 def tagged_type :kind@Str
   let _ @ Str = kind
 
 #[test]
-#[parametrize kind: ["a"]]
+#[matrix kind: ["a"]]
 def unsupplied :kind@Str :other@Int
   let _ @ (Str, Int) = (kind, other)
 
@@ -55,7 +55,7 @@ def injected_type :extra@Str
   let _ @ Str = extra
 
 #[test]
-#[parametrize kind: ["a"]]
+#[matrix kind: ["a"]]
 #[consume]
 def consumed_kind :kind@Str
   let _ @ Str = kind

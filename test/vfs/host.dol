@@ -10,7 +10,7 @@ import sys _vfs time
     - assert_eq
     - assert_throws
     - ignore
-    - parametrize
+    - matrix
     - test
   shell:
     - exe
@@ -88,7 +88,7 @@ def stdio_vfs_runs_over_strand_stream()
 
     open $marker r do |file| assert_eq $file.read_str() "remote"
 
-#[test, parametrize command: stdio_launchers]
+#[test, matrix command: stdio_launchers]
 def stopping_stdio_vfs_joins_launcher :command@Tuple[Path, *Str]
   with_temp_dir do |dir|
     let marker = (dir / "stopped")

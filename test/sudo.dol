@@ -15,7 +15,7 @@ import admin sys strand progress docker proc sudo
     - assert_some
     - assert_throws
     - fixture
-    - parametrize
+    - matrix
     - @TestFn
     - test
     - tags
@@ -30,7 +30,7 @@ tags
 let backend_key @ strand.Key[Str | nil] = strand.Key()
 
 # Runs the decorated test with the backend its `backend:` axis names, skipping
-# a backend that isn't installed. Stack below `parametrize backend: backends`.
+# a backend that isn't installed. Stack below `matrix backend: backends`.
 #[fixture]
 def backend[R @ {*(Sym): Value}]
   block@TestFn[R] :backend@Str ...rest@R
@@ -92,7 +92,7 @@ def sudo_pids <ScriptIn >ScriptOut -> Array[Str]
     if (err.rc != 1) => throw err
   pids
 
-#[test, parametrize backend: backends, backend]
+#[test, matrix backend: backends, backend]
 def with_elevates <ScriptIn >ScriptOut
   with_sudo_image dolang-test-sudo-with-elevates:latest do
     let tester_uid = uid_of tester
@@ -106,7 +106,7 @@ def with_elevates <ScriptIn >ScriptOut
         let shadow = read_str /etc/shadow
         assert $ shadow.contains "tester:"
 
-#[test, parametrize backend: backends, backend]
+#[test, matrix backend: backends, backend]
 def with_non_root_user <ScriptIn >ScriptOut
   with_sudo_image dolang-test-sudo-with-non-root:latest do
     let other_uid = uid_of other
@@ -114,7 +114,7 @@ def with_non_root_user <ScriptIn >ScriptOut
       sudo.with user: other do
         assert_eq $euid() $other_uid
 
-#[test, parametrize backend: backends, backend]
+#[test, matrix backend: backends, backend]
 def run_elevates <ScriptIn >ScriptOut
   with_sudo_image dolang-test-sudo-run-elevates:latest do
     sudo.with user: tester do
@@ -123,7 +123,7 @@ def run_elevates <ScriptIn >ScriptOut
       sudo.run id -u stdout: $lines.prechomp()
       assert_eq $lines[0] "0"
 
-#[test, parametrize backend: backends, backend]
+#[test, matrix backend: backends, backend]
 def run_redirects <ScriptIn >ScriptOut
   with_sudo_image dolang-test-sudo-run-redirects:latest do
     sudo.with user: tester do
@@ -135,7 +135,7 @@ def run_redirects <ScriptIn >ScriptOut
       sudo.run sh -c "echo oops >&2" stderr: :STDOUT: stdout: $merged.prechomp()
       assert $ merged.contains oops
 
-#[test, parametrize backend: backends, backend]
+#[test, matrix backend: backends, backend]
 def session_reuses_agent <ScriptIn >ScriptOut
   with_sudo_image dolang-test-sudo-session-reuses:latest do
     sudo.with user: tester do
@@ -152,7 +152,7 @@ def session_reuses_agent <ScriptIn >ScriptOut
       assert_eq $sudo_pids() $before
       s.stop()
 
-#[test, parametrize backend: backends, backend]
+#[test, matrix backend: backends, backend]
 def session_block_stops <ScriptIn >ScriptOut
   with_sudo_image dolang-test-sudo-session-block:latest do
     sudo.with user: tester do
@@ -164,20 +164,20 @@ def session_block_stops <ScriptIn >ScriptOut
         sudo.session do |_| throw std.RuntimeError "block failed"
       assert_eq $sudo_pids() $before
 
-#[test, parametrize backend: backends, backend]
+#[test, matrix backend: backends, backend]
 def session_unknown_user_fails <ScriptIn >ScriptOut
   with_sudo_image dolang-test-sudo-session-unknown-user:latest do
     sudo.with user: tester do
       assert_throws $proc.Error do
         sudo.session user: dolang-no-such-user
 
-#[test, parametrize backend: backends, backend]
+#[test, matrix backend: backends, backend]
 def with_unknown_user_fails <ScriptIn >ScriptOut
   with_sudo_image dolang-test-sudo-unknown-user:latest do
     assert_throws $proc.Error do
       sudo.with user: dolang-no-such-user do nil
 
-#[test, parametrize backend: backends, backend]
+#[test, matrix backend: backends, backend]
 def admin_session_reuses_sudo <ScriptIn >ScriptOut
   with_sudo_image dolang-test-admin-session-reuses:latest do
     sudo.with user: tester do
@@ -196,7 +196,7 @@ def admin_session_reuses_sudo <ScriptIn >ScriptOut
       assert_eq $sudo_pids() $before
       s.stop()
 
-#[test, parametrize backend: backends, backend]
+#[test, matrix backend: backends, backend]
 def admin_session_elevates_from_root <ScriptIn >ScriptOut
   with_sudo_image dolang-test-admin-session-root:latest do
     let before = sudo_pids()

@@ -62,7 +62,7 @@ do
   fs.with_temp_dir do |dir|
     cd $dir do block(...rest)
 
-# Composes with `#[test]` to parametrize a test over three variants: run
+# Composes with `#[test]` to cover three variants: run
 # directly, through a local VFS connection, and through a remote (piped) VFS
 # connection, each in its own fresh temp directory. Stack `#[test]` above
 # `#[vfs]` — `vfs` only sets up parametrization and fixturing, it does not
@@ -121,4 +121,4 @@ do
   let in_temp_dir_fixture = unittest.fixture $in_temp_dir
   let dispatch_fixture = unittest.fixture $dispatch
   let dispatched = dispatch_fixture (in_temp_dir_fixture func)
-  unittest.parametrize $dispatched vfs: ["local", "remote", "direct"]
+  unittest.matrix $dispatched vfs: ["local", "remote", "direct"]

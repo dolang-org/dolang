@@ -12,7 +12,7 @@ import test:
   #    |        ^^^^
   - @TestFn
   - fixture
-  - parametrize
+  - matrix
   - tagged
   - test
 
@@ -41,25 +41,25 @@ def plain()
   nil
 
 #[test]
-#[parametrize kind: ["a", tagged("b", "slow")]]
+#[matrix kind: ["a", tagged("b", "slow")]]
 def axis :kind@Str
   let _ @ Str = kind
 
 #[test]
-#[parametrize kind: ["a"] n: [1, 2]]
+#[matrix kind: ["a"] n: [1, 2]]
 def axes :kind@Str :n@Int
   let _ @ (Str, Int) = (kind, n)
 
-# A fixture above `parametrize` supplies what the axes leave
+# A fixture above `matrix` supplies what the axes leave
 #[test]
 #[inject]
-#[parametrize kind: ["a", "b"]]
+#[matrix kind: ["a", "b"]]
 def injected_above :kind@Str :extra@Str
   let _ @ (Str, Str) = (kind, extra)
 
 # Below it, the fixture forwards the axes
 #[test]
-#[parametrize kind: ["a"]]
+#[matrix kind: ["a"]]
 #[inject]
 def injected_below :kind@Str :extra@Str
   let _ @ (Str, Str) = (kind, extra)
@@ -67,19 +67,19 @@ def injected_below :kind@Str :extra@Str
 def direct :kind@Str :n@Int
   let _ @ (Str, Int) = (kind, n)
 
-let bound = parametrize $direct kind: ["a"] n: [1]
+let bound = matrix $direct kind: ["a"] n: [1]
 test $bound
 
-# A fixture below `parametrize` may consume an axis the test doesn't take
+# A fixture below `matrix` may consume an axis the test doesn't take
 #[test]
-#[parametrize kind: ["a", "b"]]
+#[matrix kind: ["a", "b"]]
 #[consume]
 def consumed()
   nil
 
 # A test may take the script's channels, so it can run a script
 #[test]
-#[parametrize kind: ["a"]]
+#[matrix kind: ["a"]]
 #[consume]
 def runs_script <ScriptIn >ScriptOut
   load.run b""

@@ -106,16 +106,16 @@ Decorators apply from the bottom up, each wrapping the result of the one below,
 so `test` goes on top. A fixture can call `skip` or `ignore` before the test
 runs.
 
-## Parametrization
+## Test matrices
 
-[`parametrize`](test.parametrize) runs a test once for each value of an axis,
+[`matrix`](test.matrix) runs a test once for each value of an axis,
 passing the value as the key argument of the axis's name. Stacked
-`parametrize` decorators run every combination of their axes:
+`matrix` decorators run every combination of their axes:
 
 ```
 #[test]
-#[parametrize size: [1, tagged(1000, "slow")]]
-#[parametrize mode: ["text", "binary"]]
+#[matrix size: [1, tagged(1000, "slow")]]
+#[matrix mode: ["text", "binary"]]
 def round_trips :mode :size
   check_round_trip $mode $size
 ```
@@ -125,12 +125,12 @@ first: `round_trips/mode=text/size=1`, `round_trips/mode=text/size=1000`, and
 so on. [`tagged`](test.tagged) tags a single value, so only the cases with
 `size=1000` are tagged `slow`.
 
-A fixture below a `parametrize` receives its axes among the arguments it passes
+A fixture below a `matrix` receives its axes among the arguments it passes
 on:
 
 ```
 #[test]
-#[parametrize mode: ["text", "binary"]]
+#[matrix mode: ["text", "binary"]]
 #[temp_dir]
 def writes_in_mode :dir :mode
   write_file (dir / "out") $mode
@@ -145,7 +145,7 @@ def in_mode block :mode ...rest
   with_mode $mode do block(...rest)
 
 #[test]
-#[parametrize mode: ["text", "binary"]]
+#[matrix mode: ["text", "binary"]]
 #[in_mode]
 def round_trips()
   check_round_trip()
