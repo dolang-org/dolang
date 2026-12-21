@@ -793,7 +793,7 @@ impl<'v> Protocol<'v> for Set<'v> {
                     continue;
                 };
                 if (i + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                    strand.check_trap()?;
+                    strand.check_work()?;
                 }
                 strand.store(&mut slot, unsafe { &bucket.as_ref().value });
                 sink.positional(strand, Slot::reborrow(&mut slot))?;

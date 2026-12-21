@@ -455,7 +455,7 @@ impl<'v, 'a> Args<'v, 'a> {
 
     /// The arguments as positional ones, failing on the first key argument.
     ///
-    /// Checks for traps periodically along the way. Nothing is consumed before the check
+    /// Makes work checks periodically along the way. Nothing is consumed before the check
     /// passes, so a builder can allocate its object first and then take each slot.
     pub(crate) fn positional<'s>(
         mut self,
@@ -463,7 +463,7 @@ impl<'v, 'a> Args<'v, 'a> {
     ) -> Result<'v, 's, PosArgs<'v, 'a>> {
         for (index, arg) in self.reborrow().enumerate() {
             if (index + 1) % crate::INTERRUPT_INTERVAL == 0 {
-                strand.check_trap_gc()?;
+                strand.check_work_gc()?;
             }
             if let Arg::Key(key, _) = arg {
                 return Err(Error::unexpected_key(strand, key));

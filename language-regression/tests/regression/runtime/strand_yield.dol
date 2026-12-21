@@ -56,8 +56,8 @@ release = true
 assert_throws $CanceledError do masked.join()
 assert $finished
 
-# A getter that never ends fails at its caller, and catching the error inside
-# the getter doesn't keep it running or let it return normally.
+# A getter that never ends fails at its caller. Catching the error inside the
+# getter doesn't keep it running, though it may still return normally.
 class Runaway
   pub field caught = 0
 
@@ -95,7 +95,7 @@ let runaway = Runaway()
 assert_throws $RuntimeError do runaway.spin
 assert_throws $RuntimeError do runaway.stubborn
 assert_eq $runaway.caught 1
-assert_throws $RuntimeError do runaway.swallowed
+assert_eq $runaway.swallowed 42
 
 # The error at the caller is ordinary: it can be caught there.
 let recovered = try

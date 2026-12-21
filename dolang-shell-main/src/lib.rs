@@ -294,6 +294,8 @@ fn run() -> Outcome {
 
             // Unlike the default yield, this lets Tokio poll I/O and timers first
             builder.yield_with(|_| tokio::task::yield_now());
+            // High enough for large collection operations in code that can't suspend
+            builder.work_budget(10_000_000);
 
             let signals = Rc::new(Signals::default());
             let enter = builder.enter_with_slots({

@@ -919,13 +919,10 @@ pub(crate) struct StrandInner<'v> {
     interrupt_mask: Cell<InterruptMask>,
     // Nested synchronous calls depth
     pub(crate) sync_depth: Cell<u32>,
-    /// Trap checks left before the outermost [`Strand::sync`] span runs out of budget
-    pub(crate) sync_budget: Cell<u32>,
-    /// Set once the current sync span's budget is spent; every later trap check in
-    /// the span raises
-    pub(crate) sync_exhausted: Cell<bool>,
-    /// Yield checks left before [`Strand::check_yield`] next yields
-    yield_countdown: Cell<u32>,
+    /// Work left before [`Strand::check_yield`] next yields. Work that can't suspend
+    /// takes it below 0; once below the VM's work floor, every work check raises.
+    /// Reset whenever the strand suspends.
+    work: Cell<i32>,
     // Logical callable frame depth (Do + native frames only)
     call_depth: Cell<u32>,
     /// Whether the next native frame links into the backtrace: set while a logical
@@ -1019,10 +1016,8 @@ impl<'v> Drop for StrandInner<'v> {
 }
 
 const ARENA_DEFAULT_SIZE: usize = 1024 * 16;
-/// Yield checks between yields in [`Strand::check_yield`].
-const YIELD_INTERVAL: u32 = 1024;
-/// Trap checks a [`Strand::sync`] span, nested spans included, may make.
-pub(crate) const SYNC_BUDGET: u32 = 100_000;
+/// Work between yields in [`Strand::check_yield`].
+const YIELD_INTERVAL: i32 = 1024;
 #[cfg(debug_assertions)]
 const MAX_CALL_DEPTH: u32 = 128;
 #[cfg(not(debug_assertions))]
@@ -1076,9 +1071,7 @@ impl<'v> StrandInner<'v> {
             parent: Cell::new(null()),
             cell: OnceCell::new(),
             sync_depth: Cell::new(0),
-            sync_budget: Cell::new(0),
-            sync_exhausted: Cell::new(false),
-            yield_countdown: Cell::new(YIELD_INTERVAL),
+            work: Cell::new(YIELD_INTERVAL),
         }
     }
 
@@ -1150,9 +1143,7 @@ impl<'v> StrandInner<'v> {
             parent: Cell::new(null()),
             cell: OnceCell::new(),
             sync_depth: Cell::new(0),
-            sync_budget: Cell::new(0),
-            sync_exhausted: Cell::new(false),
-            yield_countdown: Cell::new(YIELD_INTERVAL),
+            work: Cell::new(YIELD_INTERVAL),
         }
     }
 
@@ -1576,6 +1567,8 @@ impl<'v, 's, 'a, R> Future for Pinned<'v, 's, 'a, R> {
                 "attempt to suspend in sync context",
             )));
         }
+        // The executor gets a turn, which is all the work budget bounds
+        self.strand.work.set(YIELD_INTERVAL);
         if self.strand.interrupt_registered.get() {
             // A nested `Pinned` registered this suspension
             return Poll::Pending;
@@ -1975,44 +1968,79 @@ impl<'v, 's> Strand<'v, 's> {
         self.pin_future_call(f).await
     }
 
-    /// Check trap without running garbage collection.
-    /// Safe to call while holding GC object borrows.  Host-provided functions that
-    /// perform CPU-bound work without significant allocation should use this.
-    pub fn check_trap(&mut self) -> Result<'v, 's, ()> {
-        self.vm().check_trap(self)
+    /// Charge one unit of work without running garbage collection.
+    ///
+    /// Raises once the strand has done more work since it last suspended than its yield
+    /// interval and the VM's [work budget](crate::vm::Builder::work_budget) allow, and on
+    /// every further check until it suspends. Safe to call while holding GC object
+    /// borrows. Host-provided functions that perform CPU-bound work without significant
+    /// allocation should use this.
+    #[inline]
+    pub fn check_work(&mut self) -> Result<'v, 's, ()> {
+        self.charge(1)
     }
 
-    /// Check trap and run GC if the collection threshold is exceeded.
+    /// Charge `n` units of work, as [`check_work`](Self::check_work) charges one.
+    ///
+    /// One unit is roughly one loop iteration. Bulk operations, such as copying or
+    /// searching a large string, charge in proportion to their size.
+    #[inline]
+    pub fn charge(&mut self, n: u32) -> Result<'v, 's, ()> {
+        let inner = self.inner;
+        let left = inner.work.get().saturating_sub_unsigned(n);
+        if left < inner.vm.work_floor.get() {
+            // Left unstored, so the count stays below the floor
+            return Err(self.work_exhausted());
+        }
+        inner.work.set(left);
+        Ok(())
+    }
+
+    /// Charge for bulk work over `n` bytes or elements: one unit per 1024, the interval
+    /// at which native loops make work checks.
+    #[inline]
+    pub fn charge_bulk(&mut self, n: usize) -> Result<'v, 's, ()> {
+        let units = n / crate::INTERRUPT_INTERVAL;
+        self.charge(u32::try_from(units).unwrap_or(u32::MAX))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn work_exhausted(&mut self) -> Error<'v, 's> {
+        Error::runtime(self, "work budget exceeded")
+    }
+
+    /// Charge one unit of work and run GC if the collection threshold is exceeded.
+    ///
     /// Must be called with all GC object borrows released, since GC may collect
     /// objects whose reference counts drop to zero during trial deletion.
     /// Host-provided functions that allocate or iterate over potentially large
     /// structures should use this.
-    pub fn check_trap_gc(&mut self) -> Result<'v, 's, ()> {
-        self.vm().check_trap_gc(self)
+    pub fn check_work_gc(&mut self) -> Result<'v, 's, ()> {
+        self.vm().check_work_gc(self)
     }
 
-    /// Check trap, run GC if needed, and periodically yield.
+    /// Charge one unit of work, run GC if needed, and periodically yield.
     ///
-    /// Does everything [`check_trap_gc`](Self::check_trap_gc) does, and every so many
-    /// calls suspends the strand once, so that its executor gets a turn and pending
-    /// interrupts are observed even in code that would otherwise never suspend, as
-    /// [`yield_now`](Self::yield_now) does. The yield is skipped inside
-    /// [`sync`](Self::sync), where suspending is an error.
+    /// Does everything [`check_work_gc`](Self::check_work_gc) does, and once the strand
+    /// has done a yield interval of work since it last suspended, suspends it once, so
+    /// that its executor gets a turn and pending interrupts are observed even in code
+    /// that would otherwise never suspend, as [`yield_now`](Self::yield_now) does. Inside
+    /// [`sync`](Self::sync), where suspending is an error, it only charges the work.
     ///
     /// Host-provided functions that loop without bound in an async context, without
-    /// calling Do code, should use this instead of `check_trap_gc`.
+    /// calling Do code, should use this instead of `check_work_gc`.
     #[inline]
     pub async fn check_yield(&mut self) -> Result<'v, 's, ()> {
-        self.check_trap_gc()?;
         let inner = self.inner;
-        let left = inner.yield_countdown.get() - 1;
-        if left != 0 {
-            inner.yield_countdown.set(left);
+        inner.vm.collect();
+        let left = inner.work.get() - 1;
+        if left > 0 || (inner.sync_depth.get() != 0 && left >= inner.vm.work_floor.get()) {
+            inner.work.set(left);
             return Ok(());
         }
-        inner.yield_countdown.set(YIELD_INTERVAL);
         if inner.sync_depth.get() != 0 {
-            return Ok(());
+            return Err(self.work_exhausted());
         }
         self.yield_now().await
     }
@@ -2041,7 +2069,10 @@ impl<'v, 's> Strand<'v, 's> {
                 Ok(())
             }),
         };
-        fut.await?;
+        let res = fut.await;
+        // A hook may complete without suspending, so reset here too
+        inner.work.set(YIELD_INTERVAL);
+        res?;
         // A cause set while suspended lets the yield finish, so observe it here
         if inner
             .interrupt
@@ -2408,11 +2439,10 @@ impl<'v, 's> Strand<'v, 's> {
     /// Run `f` to completion without suspending.
     ///
     /// The future must not suspend: if it tries, it fails with an error.
-    /// [`check_yield`](Self::check_yield) doesn't yield here. The span, including any
-    /// nested `sync` calls, may make a bounded number of trap checks. Once it has made
-    /// them, every further check in the span raises, and when the outermost `sync`
-    /// returns it gives its caller an error in place of the span's result, so code
-    /// in the span can't keep running by catching the error.
+    /// [`check_yield`](Self::check_yield) doesn't yield here. Work in the span counts
+    /// against the strand's [work budget](crate::vm::Builder::work_budget) like any
+    /// other work that can't suspend: once it is spent, every further work check
+    /// raises until the strand next suspends.
     pub fn sync<R>(
         &mut self,
         f: impl AsyncFnOnce(&mut Strand<'v, 's>) -> Result<'v, 's, R>,
@@ -2428,25 +2458,12 @@ impl<'v, 's> Strand<'v, 's> {
         let mut cx = Context::from_waker(&waker);
 
         let inner = self.inner;
-        let outermost = inner.sync_depth.get() == 0;
-        if outermost {
-            // Nested spans share the outermost span's budget
-            inner.sync_budget.set(SYNC_BUDGET);
-        }
         inner.sync_depth.update(|x| x.strict_add(1));
         // Scope `fut` so it's dropped before we update sync_depth below.
         let Poll::Ready(res) = Pin::new(&mut self.pin_future_call(f)).poll(&mut cx) else {
             unreachable!("future suspended inside sync context")
         };
         inner.sync_depth.update(|x| x - 1);
-        if outermost && inner.sync_exhausted.replace(false) {
-            // Whatever the span made of the budget error, its caller sees a fresh one
-            drop(res);
-            return Err(Error::runtime(
-                self,
-                "sync context exceeded its work budget",
-            ));
-        }
         res
     }
 
@@ -2735,8 +2752,136 @@ mod interrupt_tests {
 mod yield_tests {
     use std::{future::poll_fn, pin::pin, task::Poll};
 
-    use super::{InterruptMask, YIELD_INTERVAL};
-    use crate::{error::ErrorKind, test_support::with_vm};
+    use super::{InterruptMask, Strand, YIELD_INTERVAL};
+    use crate::{
+        error::ErrorKind,
+        test_support::{with_builder, with_vm},
+        value::Slot,
+    };
+
+    const BUDGET: u32 = 100;
+    /// Work checks that pass between two suspensions with [`BUDGET`]
+    const ALLOWED: u32 = YIELD_INTERVAL as u32 + BUDGET;
+
+    /// Run `body` in a VM with a work budget of [`BUDGET`].
+    fn with_budget<R: 'static>(
+        body: impl for<'v, 's, 'b> AsyncFnOnce(&mut Strand<'v, 's>, [Slot<'v, 'b>; 0]) -> R + 'static,
+    ) -> R {
+        with_builder(async move |vm| {
+            vm.work_budget(BUDGET);
+            vm.enter_with_slots::<0, _>(body).await
+        })
+    }
+
+    /// Await `fut`, and whether it suspended.
+    async fn suspends<T>(fut: impl Future<Output = T>) -> (T, bool) {
+        let mut fut = pin!(fut);
+        let mut pending = false;
+        let res = poll_fn(|cx| {
+            let res = fut.as_mut().poll(cx);
+            pending |= res.is_pending();
+            res
+        })
+        .await;
+        (res, pending)
+    }
+
+    /// Make work checks until one raises, and the number that passed.
+    fn exhaust(strand: &mut Strand<'_, '_>) -> u32 {
+        let mut passed = 0;
+        while strand.check_work().is_ok() {
+            passed += 1;
+        }
+        passed
+    }
+
+    #[test]
+    fn work_checks_bring_the_next_yield_forward() {
+        with_vm(async |strand, []| {
+            for _ in 1..YIELD_INTERVAL {
+                strand.check_work().unwrap();
+            }
+            let (res, pending) = suspends(strand.check_yield()).await;
+            assert!(res.is_ok());
+            assert!(pending);
+        })
+    }
+
+    #[test]
+    fn sync_span_raises_once_the_budget_is_spent() {
+        with_budget(async |strand, []| {
+            let res = strand.sync(async |strand| {
+                let mut passed = 0;
+                strand.sync(async |strand| {
+                    for _ in 0..YIELD_INTERVAL {
+                        strand.check_yield().await?;
+                        passed += 1;
+                    }
+                    Ok(())
+                })?;
+                while strand.check_yield().await.is_ok() {
+                    passed += 1;
+                }
+                // Catching the error doesn't buy more work
+                assert!(strand.check_work().is_err());
+                Ok(passed)
+            });
+            assert_eq!(res.ok(), Some(ALLOWED));
+        })
+    }
+
+    #[test]
+    fn deficit_outside_sync_lasts_until_a_yield() {
+        with_budget(async |strand, []| {
+            assert_eq!(exhaust(strand), ALLOWED);
+            assert!(strand.check_work().is_err());
+            let (res, pending) = suspends(strand.check_yield()).await;
+            assert!(res.is_ok());
+            assert!(pending);
+            assert_eq!(exhaust(strand), ALLOWED);
+        })
+    }
+
+    #[test]
+    fn any_suspension_resets_the_count() {
+        with_budget(async |strand, []| {
+            assert_eq!(exhaust(strand), ALLOWED);
+            let fut = strand.pin_future_call(async |_| {
+                super::yield_now().await;
+                Ok(())
+            });
+            let (res, pending) = suspends(fut).await;
+            assert!(res.is_ok());
+            assert!(pending);
+            assert_eq!(exhaust(strand), ALLOWED);
+        })
+    }
+
+    #[test]
+    fn yield_hook_that_returns_at_once_resets_the_count() {
+        with_builder(async |vm| {
+            vm.work_budget(BUDGET).yield_with(|_| async {});
+            vm.enter_with_slots::<0, _>(async |strand, []| {
+                assert_eq!(exhaust(strand), ALLOWED);
+                let (res, pending) = suspends(strand.check_yield()).await;
+                assert!(res.is_ok());
+                assert!(!pending);
+                assert_eq!(exhaust(strand), ALLOWED);
+            })
+            .await
+        })
+    }
+
+    #[test]
+    fn bulk_charge_counts_as_many_checks() {
+        with_budget(async |strand, []| {
+            assert!(strand.charge(ALLOWED + 1).is_err());
+            assert!(strand.charge(u32::MAX).is_err());
+            strand.charge(ALLOWED - 1).unwrap();
+            strand.check_work().unwrap();
+            assert!(strand.check_work().is_err());
+        })
+    }
 
     #[test]
     fn check_yield_suspends_once_per_interval_outside_sync() {

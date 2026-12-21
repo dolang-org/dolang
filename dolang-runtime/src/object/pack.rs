@@ -255,7 +255,7 @@ pub(crate) fn debug_items<'v, 's>(
     crate::fmt!(strand, w, "{}", if braces { "{" } else { "(" })?;
     for (index, (key, value)) in items.iter().enumerate() {
         if (index + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-            strand.check_trap()?;
+            strand.check_work()?;
         }
         if index > 0 {
             crate::fmt!(strand, w, ", ")?;
@@ -282,7 +282,7 @@ pub(crate) fn hash_items<'v, 's>(
 ) -> Result<'v, 's, ()> {
     for (index, (key, value)) in items.iter().enumerate() {
         if (index + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-            strand.check_trap()?;
+            strand.check_work()?;
         }
         key.as_ref().map(|key| key.tag()).hash(hasher);
         value.hash(strand, hasher)?;
@@ -300,7 +300,7 @@ pub(crate) fn eq_items<'v, 's>(
     }
     for (index, ((lkey, lvalue), (rkey, rvalue))) in left.iter().zip(right.iter()).enumerate() {
         if (index + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-            strand.check_trap()?;
+            strand.check_work()?;
         }
         // Positions line up when every key before them does
         if lkey.as_ref().map(|key| key.tag()) != rkey.as_ref().map(|key| key.tag())
@@ -1062,7 +1062,7 @@ impl<'v> Protocol<'v> for PackObj<'v> {
                         let mut found = false;
                         for (i, index) in key_indices(items, sym.tag()).enumerate() {
                             if (i + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                                strand.check_trap()?;
+                                strand.check_work()?;
                             }
                             if items[index].1.eq(strand, &expected)? {
                                 found = true;
@@ -1096,7 +1096,7 @@ impl<'v> Protocol<'v> for PackObj<'v> {
                 let mut indices = HashMap::new();
                 for (i, (key, value)) in updates.enumerate() {
                     if (i + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                        strand.check_trap()?;
+                        strand.check_work()?;
                     }
                     let index = *indices.entry(key.tag()).or_insert_with(|| {
                         replacements.push((key, None));
@@ -1108,7 +1108,7 @@ impl<'v> Protocol<'v> for PackObj<'v> {
                 let mut items = Vec::with_capacity(borrow.items.len());
                 for (i, (key, value)) in borrow.items.iter().enumerate() {
                     if (i + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                        strand.check_trap()?;
+                        strand.check_work()?;
                     }
                     if let Some(index) = key.as_ref().and_then(|key| indices.get(&key.tag())) {
                         if let Some(value) = replacements[*index].1.take() {
@@ -1120,7 +1120,7 @@ impl<'v> Protocol<'v> for PackObj<'v> {
                 }
                 for (i, (key, value)) in replacements.into_iter().enumerate() {
                     if (i + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                        strand.check_trap()?;
+                        strand.check_work()?;
                     }
                     if let Some(value) = value {
                         items.push((Some(ItemKey::New(key)), value));
@@ -1136,7 +1136,7 @@ impl<'v> Protocol<'v> for PackObj<'v> {
                 let mut removed = HashSet::new();
                 for (i, key) in keys.enumerate() {
                     if (i + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                        strand.check_trap()?;
+                        strand.check_work()?;
                     }
                     let key = key
                         .as_sym(strand)
@@ -1147,7 +1147,7 @@ impl<'v> Protocol<'v> for PackObj<'v> {
                 let mut items = Vec::with_capacity(borrow.items.len());
                 for (i, (key, value)) in borrow.items.iter().enumerate() {
                     if (i + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                        strand.check_trap()?;
+                        strand.check_work()?;
                     }
                     if !key.as_ref().is_some_and(|key| removed.contains(&key.tag())) {
                         items.push((key.as_ref().map(ItemKey::Held), value));

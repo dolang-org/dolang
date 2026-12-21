@@ -573,7 +573,7 @@ async fn map_workers<'v, 's>(
                                         while input.next(strand, &mut item).await? {
                                             call!(strand, block, &item, &mut mapped)?;
                                             output.put(strand, &mut mapped).await?;
-                                            strand.check_trap_gc()?;
+                                            strand.check_work_gc()?;
                                         }
                                         Ok(())
                                     })
@@ -980,7 +980,7 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
                             while input.next(strand, &mut value).await? {
                                 call!(strand, &func, &value, &mut tmp)?;
                                 output.put(strand, &mut tmp).await?;
-                                strand.check_trap_gc()?
+                                strand.check_work_gc()?
                             }
                             Ok(())
                         }
@@ -1003,7 +1003,7 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
                                 if tmp.to_bool(strand)? {
                                     output.put(strand, &mut value).await?;
                                 }
-                                strand.check_trap_gc()?
+                                strand.check_work_gc()?
                             }
                             Ok(())
                         }

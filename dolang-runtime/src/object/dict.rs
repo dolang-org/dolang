@@ -421,7 +421,7 @@ impl<'v> Dict<'v> {
         let mut sink = DictPairs { dict: &dict };
         for (index, arg) in args.enumerate() {
             if (index + 1) % crate::INTERRUPT_INTERVAL == 0 {
-                strand.check_trap_gc()?;
+                strand.check_work_gc()?;
             }
             match arg {
                 Arg::Pos(value) => sink.positional(strand, value)?,
@@ -448,7 +448,7 @@ impl<'v> Dict<'v> {
         with_slots!(strand, |mut key| {
             for (index, arg) in args.enumerate() {
                 if (index + 1) % crate::INTERRUPT_INTERVAL == 0 {
-                    strand.check_trap_gc()?;
+                    strand.check_work_gc()?;
                 }
                 let value = match arg {
                     Arg::Pos(value) => {
@@ -483,7 +483,7 @@ impl<'v> Dict<'v> {
         let mut counter = 1;
         loop {
             if counter % crate::INTERRUPT_INTERVAL == 0 {
-                strand.check_trap_gc()?
+                strand.check_work_gc()?
             }
             counter += 1;
             let key = match args.next() {
@@ -1390,7 +1390,7 @@ impl<'v> Protocol<'v> for Unpack<'v> {
             loop {
                 counter += 1;
                 if counter.is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                    strand.check_trap()?;
+                    strand.check_work()?;
                 }
                 let found = with_pin!(strand, container, |container| {
                     let dict = container.borrow().ok_or_else(|| Error::conflict(strand))?;
@@ -1593,7 +1593,7 @@ impl<'v> Protocol<'v> for Dict<'v> {
                     continue;
                 };
                 if (index + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                    strand.check_trap()?;
+                    strand.check_work()?;
                 }
                 if count > 0 {
                     crate::fmt!(strand, w, ", ")?;
@@ -1639,7 +1639,7 @@ impl<'v> Protocol<'v> for Dict<'v> {
                     continue;
                 };
                 if (i + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                    strand.check_trap()?;
+                    strand.check_work()?;
                 }
                 let elem = elem.as_ref();
                 elem.hash.hash(hasher);
@@ -1674,7 +1674,7 @@ impl<'v> Protocol<'v> for Dict<'v> {
                 .zip(right.index.iter().flatten());
             for (i, ((l, subl), (r, subr))) in pairs.enumerate() {
                 if (i + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                    strand.check_trap()?;
+                    strand.check_work()?;
                 }
                 let (l, r) = unsafe { (l.as_ref(), r.as_ref()) };
                 if l.hash != r.hash
@@ -1896,7 +1896,7 @@ impl<'v> Protocol<'v> for Dict<'v> {
                     continue;
                 };
                 if (i + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                    strand.check_trap()?;
+                    strand.check_work()?;
                 }
                 let bucket = bucket.as_ref();
                 Self::spread_key_value(strand, &bucket.key, bucket.value.at(*subindex), sink)?;
@@ -1972,7 +1972,7 @@ impl<'v> Dict<'v> {
                     continue;
                 };
                 if (index + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                    strand.check_trap()?;
+                    strand.check_work()?;
                 }
                 let bucket = bucket.as_ref();
                 let mut rendered = String::new();
@@ -2307,7 +2307,7 @@ impl<'v> Dict<'v> {
                             };
                             for (i, (v, _)) in items.iter().enumerate() {
                                 if (i + 1) % crate::INTERRUPT_INTERVAL == 0 {
-                                    strand.check_trap()?;
+                                    strand.check_work()?;
                                 }
                                 if v.eq(strand, &expected_value)? {
                                     found = true;

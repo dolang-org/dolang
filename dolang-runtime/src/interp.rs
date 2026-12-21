@@ -566,30 +566,9 @@ impl<'v> Vm<'v> {
         })
     }
 
-    pub(crate) fn check_trap<'s>(&self, strand: &mut Strand<'v, 's>) -> Result<'v, 's, ()> {
-        let inner = strand.inner;
-        if inner.sync_depth.get() != 0 {
-            // Once spent, the budget stays at 0 for the rest of the span, so every
-            // later check raises again
-            let left = inner.sync_budget.get();
-            if left == 0 {
-                inner.sync_exhausted.set(true);
-                return Err(Error::runtime(
-                    strand,
-                    "sync context exceeded its work budget",
-                ));
-            }
-            inner.sync_budget.set(left - 1);
-        }
-        if let Some(trap) = self.trap.borrow().as_ref() {
-            trap(strand)?
-        }
-        Ok(())
-    }
-
-    pub(crate) fn check_trap_gc<'s>(&self, strand: &mut Strand<'v, 's>) -> Result<'v, 's, ()> {
+    pub(crate) fn check_work_gc<'s>(&self, strand: &mut Strand<'v, 's>) -> Result<'v, 's, ()> {
         self.collect();
-        self.check_trap(strand)
+        strand.check_work()
     }
 
     async unsafe fn expand_args<'s>(
@@ -971,7 +950,7 @@ impl<'v> Vm<'v> {
                                 strand.store(Slot::reborrow(&mut res), value);
                                 Ok(())
                             }
-                            // No trap check or yield before entering the guard, as on
+                            // No work check or yield before entering the guard, as on
                             // a call's return: a resource returned by the preceding
                             // statement reaches the `try` that releases it without an
                             // interrupt in between

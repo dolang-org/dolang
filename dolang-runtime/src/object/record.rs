@@ -417,7 +417,7 @@ impl<'v> Protocol<'v> for Record<'v> {
         sym::RECORD.hash(hasher);
         for (index, (key, value)) in borrow.items().enumerate() {
             if (index + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                strand.check_trap()?;
+                strand.check_work()?;
             }
             key.as_ref().map(|key| key.tag()).hash(hasher);
             value.hash(strand, hasher)?;
@@ -445,7 +445,7 @@ impl<'v> Protocol<'v> for Record<'v> {
                 left.items().zip(right.items()).enumerate()
             {
                 if (index + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                    strand.check_trap()?;
+                    strand.check_work()?;
                 }
                 if lkey.as_ref().map(|key| key.tag()) != rkey.as_ref().map(|key| key.tag())
                     || !lvalue.eq(strand, rvalue)?
@@ -677,7 +677,7 @@ impl<'v> Protocol<'v> for Record<'v> {
                             .enumerate()
                         {
                             if (i + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                                strand.check_trap()?;
+                                strand.check_work()?;
                             }
                             let value = &borrow.order[slot].as_ref().expect("live slot").1;
                             if value.eq(strand, &expected)? {

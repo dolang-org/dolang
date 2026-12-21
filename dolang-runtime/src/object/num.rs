@@ -64,7 +64,7 @@ fn extrema<'v, 'a, 's>(
         if replace {
             strand.store(&mut out, &mut value);
         }
-        strand.check_trap_gc()?;
+        strand.check_work_gc()?;
     }
     Ok(())
 }

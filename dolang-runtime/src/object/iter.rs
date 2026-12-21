@@ -370,7 +370,7 @@ async fn iter_fold<'v, 'a, 's>(
         while obj.next(strand, &mut item).await? {
             call!(strand, &func_slot, &acc, &item, &mut next_acc)?;
             strand.swap(Slot::reborrow(&mut acc), &mut next_acc);
-            strand.check_trap_gc()?;
+            strand.check_work_gc()?;
         }
         strand.store(&mut out, &mut acc);
         Ok(())
@@ -409,7 +409,7 @@ async fn iter_find<'v, 'a, 's>(
                 strand.store(&mut out, &mut item);
                 return Ok(());
             }
-            strand.check_trap_gc()?;
+            strand.check_work_gc()?;
         }
         if let Some(mut default) = default {
             strand.store(&mut out, &mut default);

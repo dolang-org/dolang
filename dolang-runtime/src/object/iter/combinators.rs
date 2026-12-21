@@ -331,7 +331,7 @@ impl<'v> Protocol<'v> for SkipWhile<'v> {
                     this.borrow_mut(strand)?.skipping = false;
                     return Ok(true);
                 }
-                strand.check_trap_gc()?;
+                strand.check_work_gc()?;
             }
         })
     }

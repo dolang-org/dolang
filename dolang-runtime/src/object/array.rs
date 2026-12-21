@@ -478,7 +478,7 @@ impl<'v> Array<'v> {
         loop {
             counter += 1;
             if counter % crate::INTERRUPT_INTERVAL == 0 {
-                strand.check_trap_gc()?;
+                strand.check_work_gc()?;
             }
             match args.next() {
                 Some(Arg::Pos(item)) => sink.push(strand, item)?,
@@ -515,7 +515,7 @@ impl<'v> Array<'v> {
                 {
                     for (i, value) in borrow.inner.iter().enumerate() {
                         if (i + 1) % crate::INTERRUPT_INTERVAL == 0 {
-                            strand.check_trap_gc()?;
+                            strand.check_work_gc()?;
                         }
                         let out = slots.at(i);
                         call!(strand, &key_fn, value, out)?;
@@ -531,7 +531,7 @@ impl<'v> Array<'v> {
                 pairsort::sort_by(&mut order, borrow.inner.as_mut_slice(), |&lhs, &rhs| {
                     compare_count += 1;
                     if compare_count.is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                        strand.check_trap()?;
+                        strand.check_work()?;
                     }
                     let (lhs, rhs) = (&*keys[lhs], &*keys[rhs]);
                     if reverse {
@@ -551,7 +551,7 @@ impl<'v> Array<'v> {
                 |lhs, rhs| {
                     compare_count += 1;
                     if compare_count.is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                        strand.check_trap()?;
+                        strand.check_work()?;
                     }
                     if reverse {
                         rhs.lt(strand, lhs)
@@ -600,7 +600,7 @@ impl<'v> Protocol<'v> for Array<'v> {
             crate::fmt!(strand, &mut pad, "[\n")?;
             for (index, item) in borrow.inner.iter().enumerate() {
                 if (index + 1).is_multiple_of(crate::INTERRUPT_INTERVAL) {
-                    strand.check_trap()?;
+                    strand.check_work()?;
                 }
                 let child_spec = Spec {
                     alt: item.downcast_ref(strand.builtin_types().array).is_some()
@@ -632,7 +632,7 @@ impl<'v> Protocol<'v> for Array<'v> {
             first.debug(strand, w)?;
             for i in 1..inner.len() {
                 if (i + 1) % crate::INTERRUPT_INTERVAL == 0 {
-                    strand.check_trap()?;
+                    strand.check_work()?;
                 }
                 crate::fmt!(strand, w, ", ")?;
                 unsafe { inner.get_unchecked(i) }.debug(strand, w)?;
@@ -658,7 +658,7 @@ impl<'v> Protocol<'v> for Array<'v> {
         let inner = &borrow.inner;
         for i in 0..inner.len() {
             if (i + 1) % crate::INTERRUPT_INTERVAL == 0 {
-                strand.check_trap()?;
+                strand.check_work()?;
             }
             let elem = unsafe { inner.get_unchecked(i) };
             elem.hash(strand, hasher)?;
@@ -689,7 +689,7 @@ impl<'v> Protocol<'v> for Array<'v> {
             }
             for i in 0..left.len() {
                 if (i + 1) % crate::INTERRUPT_INTERVAL == 0 {
-                    strand.check_trap()?;
+                    strand.check_work()?;
                 }
                 let l = unsafe { left.get_unchecked(i) };
                 let r = unsafe { right.get_unchecked(i) };
@@ -719,7 +719,7 @@ impl<'v> Protocol<'v> for Array<'v> {
             let right = &other_borrow.inner;
             for i in 0..left.len().min(right.len()) {
                 if (i + 1) % crate::INTERRUPT_INTERVAL == 0 {
-                    strand.check_trap()?;
+                    strand.check_work()?;
                 }
                 let l = unsafe { left.get_unchecked(i) };
                 let r = unsafe { right.get_unchecked(i) };
@@ -1019,6 +1019,7 @@ impl<'v> Protocol<'v> for Array<'v> {
                     });
                 }
                 let borrow = this.borrow(strand)?;
+                strand.charge_bulk(borrow.inner.len())?;
                 let embryo = strand.builtin_types().array.embryo(strand);
                 // SAFETY: the array is allocated; the copies move straight into its payload
                 let array = Array {
@@ -1039,7 +1040,7 @@ impl<'v> Protocol<'v> for Array<'v> {
                 let mut found = false;
                 for i in 0..len {
                     if (i + 1) % crate::INTERRUPT_INTERVAL == 0 {
-                        strand.check_trap()?;
+                        strand.check_work()?;
                     }
                     if unsafe { borrow.inner.get_unchecked(i) }.eq(strand, &needle)? {
                         found = true;
