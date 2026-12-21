@@ -10,6 +10,7 @@ import sudo sys shell time
   vfs:
     - Vfs
     - windows_admin
+    - with_network
 
 # Reports whether the active target has effective administrator privileges.
 #
@@ -145,6 +146,8 @@ pub def with[R]
   :cd @ (Str | Path) = nil
   # Initial environment overrides.
   :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
+  # Network route for the block; see [`vfs.with_network`](vfs.with_network).
+  :network @ (:HOST: | :TARGET:) = :TARGET:
   <Iter[Value]
 do -> R
   if query()
@@ -156,5 +159,5 @@ do -> R
       else
         block()
   let s = open $cd $env
-  try s.with $block
+  try s.with do with_network $network $block
   finally s.stop()

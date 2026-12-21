@@ -9,6 +9,11 @@
 # Every URL argument accepts either a plain [`Str`](std.Str) or a
 # [`url.Url`](url.Url).
 #
+# Requests follow the [network route](vfs.with_network): outside the host VFS
+# context, a request function or `Client` construction raises
+# [`UnsupportedError`](std.UnsupportedError) unless split networking is
+# selected. A `Client` built on the host works in any context.
+#
 # ```
 # let data = get https://api.example.com/users
 #   query: {page: 1}
@@ -621,9 +626,8 @@ pub class Client: Func
     # through. Unix only; elsewhere it raises
     # [`UnsupportedError`](std.UnsupportedError).
     #
-    # This is **not** container-transparent: it connects to a socket on the
-    # host running the Do process, not through the shell agent's container
-    # filesystem and network translation.
+    # The path names a socket on the host running the Do process, not one in
+    # the VFS context's filesystem.
     :unix_socket @ Str = ...
     # Proxy for every
     # request made by this client.

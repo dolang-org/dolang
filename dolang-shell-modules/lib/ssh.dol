@@ -2,7 +2,7 @@
 
 @check strict
 
-import _ssh
+import _ssh vfs
 
 pub import _ssh: {Session, @HostKeyPolicy, @Options}
 
@@ -56,11 +56,13 @@ pub def with[R]
   host @ Str
   # Block to run under the remote VFS.
   block @ (() -> R)
+  # Network route for the block; see [`vfs.with_network`](vfs.with_network).
+  :network @ (:HOST: | :TARGET:) = :TARGET:
   # Connection options.
   ...options @ Options
 do -> R
   let s = _ssh.open_program ssh $host ...options
-  try s.with $block
+  try s.with do vfs.with_network $network $block
   finally s.stop()
 
 # Connects to `host` and runs a block with the open session.

@@ -142,8 +142,10 @@ pub def with[R]
   :env @ Env = {}
   # Image pull policy.
   :pull @ PullPolicy = :MISSING:
+  # Network route for the block; see [`vfs.with_network`](vfs.with_network).
+  :network @ (:HOST: | :TARGET:) = :TARGET:
 do -> R
-  podman.with $image $func :env :pull
+  podman.with $image $func :env :pull :network
     if (cd != nil)
       :cd
 

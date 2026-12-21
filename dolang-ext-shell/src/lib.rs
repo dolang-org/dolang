@@ -10,6 +10,7 @@ mod fs;
 mod global;
 mod io_mode;
 mod local;
+mod network;
 mod pipe_channel;
 mod platform;
 mod proc;
@@ -36,6 +37,7 @@ pub use crate::{
     error::{ErrorExt, ResultExt},
     extension::Shell,
     global::ProgramSource,
+    network::{Network, NetworkRoute, network, require_host_network},
     security::AccessMask as WindowsAccessMask,
 };
 use dolang::runtime::{Alloc, AllocExt, Error, Output, Result, Strand, Value, vm::Builder};

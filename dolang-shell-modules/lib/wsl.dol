@@ -45,6 +45,8 @@ pub def with_linux[R]
   :cd @ (Str | Path) = nil
   # Initial Linux environment overrides.
   :env @ BaseDict[Str | Sym, Value] = {}
+  # Network route for the block; see [`vfs.with_network`](vfs.with_network).
+  :network @ (:HOST: | :TARGET:) = :TARGET:
 do -> R
   require_windows()
   let executable = run["wsl.exe"].which()
@@ -58,7 +60,7 @@ do -> R
     if (cd != nil)
       :cd
   argv[0] = executable
-  _wsl.with_command $argv $block
+  _wsl.with_command $argv $block :network
 
 # Runs `block` on the Windows host through WSL interoperability and a stdio
 # VFS. The active VFS target must be Linux.
@@ -73,9 +75,11 @@ pub def with_windows[R]
   :cd @ (Str | Path) = nil
   # Initial Windows environment overrides.
   :env @ BaseDict[Str | Sym, Value] = {}
+  # Network route for the block; see [`vfs.with_network`](vfs.with_network).
+  :network @ (:HOST: | :TARGET:) = :TARGET:
 do -> R
   require_linux()
   let argv = _wsl.build_windows_command $command :env
     if (cd != nil)
       :cd
-  _wsl.with_command $argv $block
+  _wsl.with_command $argv $block :network

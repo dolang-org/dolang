@@ -92,7 +92,7 @@
 
 @check strict
 
-import _shell _vfs base64 digest io json proc progress rand shell shlex ssh std strand sys tar term time transfer xdg xml @yaml zip
+import _shell _vfs base64 digest io json proc progress rand shell shlex ssh std strand sys tar term time transfer vfs xdg xml @yaml zip
   fs:
     - Path
     - with_temp_dir
@@ -3571,6 +3571,8 @@ do -> Domain
 pub def with[R, I, O]
   # Block to run in the guest VFS.
   block @ (() -> R)
+  # Network route for the block; see [`vfs.with_network`](vfs.with_network).
+  :network @ (:HOST: | :TARGET:) = :TARGET:
   # [Domain options](libvirt.common-domain-options) and
   # [steps](libvirt.create-steps).
   ...options @ DomainOptions[I, O]
@@ -3579,7 +3581,7 @@ pub def with[R, I, O]
 do -> R
   let domain = create ...options
   try
-    domain.with $block
+    domain.with do vfs.with_network $network $block
   finally
     if (domain.state() != :SHUTOFF:)
       domain.destroy()

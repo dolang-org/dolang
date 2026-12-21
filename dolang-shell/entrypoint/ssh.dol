@@ -88,6 +88,12 @@ def parse_login_env disabled shell
     return shell
   true
 
+def parse_network value
+  match value
+    "target" => :TARGET:
+    "host" => :HOST:
+    _ => throw args.Error "--network expects target or host"
+
 args.with
   help: Run a local Do script or bundled entrypoint through an SSH VFS.
   main:
@@ -184,6 +190,12 @@ args.with
     default: nil
     meta: SHELL
     help: Remote login shell to import the environment from
+  network:
+    kind: :OPT:
+    parse: $parse_network
+    default: :TARGET:
+    meta: ROUTE
+    help: "Network route for the target: target (default) or host"
   host:
     kind: :ARG:
     help: SSH destination
@@ -219,5 +231,6 @@ args.with
         identity: $identity
       for jump = p.jump
         jump: $jump
+      network: $p.network
       do
         target.run ...p.script_args

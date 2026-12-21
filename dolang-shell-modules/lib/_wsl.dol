@@ -1,7 +1,7 @@
 @check strict
 
 import _vfs time
-import vfs: {Vfs}
+import vfs: {Vfs, with_network}
 import fs: {@Path}
 pub def build_linux_command
   command @ Iterable[Value]
@@ -27,12 +27,16 @@ do -> Array[Value]
   argv.push ...(_vfs.vfs_args cd env) --stdio
   argv
 
-pub def with_command[R] argv@Array[Value] block@(() -> R) -> R
+pub def with_command[R]
+  argv @ Array[Value]
+  block @ (() -> R)
+  :network @ (:HOST: | :TARGET:) = :TARGET:
+do -> R
   # `command` items are passed verbatim, the program included
   let program *args = argv
   else throw std.ValueError "command: expected a program"
   let vfs = Vfs do run (str program) ...args
   try
-    vfs.with $block
+    vfs.with do with_network $network $block
   finally
     time.timeout 30 do vfs.stop()

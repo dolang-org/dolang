@@ -22,6 +22,7 @@ import progress json patch rand shlex strand proc sys term transfer _vfs time
   vfs:
     - Vfs
     - listen_unix
+    - with_network
   _container.common:
     - runtime_dir
     - cache_dir
@@ -1036,6 +1037,7 @@ pub class Runtime
     :cd @ (Str | Path) = nil
     :env @ Env = {}
     :pull @ PullPolicy = :MISSING:
+    :network @ (:HOST: | :TARGET:) = :TARGET:
   do -> R
     ensure_image $self $ctr $pull
     let ctr_subdir = Path /tmp/dolang-vfs-dir
@@ -1077,7 +1079,7 @@ pub class Runtime
             let agent = listener.accept()
             connected = true
             try
-              agent.with $thunk
+              agent.with do with_network $network $thunk
             finally
               time.timeout 30 do agent.stop()
         results[1]

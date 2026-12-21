@@ -324,6 +324,7 @@ pub(crate) fn configure<'v, 'a>(
                     "http.server requires a tokio runtime",
                 ));
             }
+            dolang_ext_shell::require_host_network(strand)?;
             let listener = TcpListener::bind((host.as_str(), port))
                 .await
                 .into_do_io(strand)?;

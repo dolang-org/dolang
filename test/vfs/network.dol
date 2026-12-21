@@ -1,0 +1,81 @@
+@check strict
+
+import http http.mock
+  fs:
+    - with_temp_dir
+  http.server:
+    - listen
+  std:
+    - UnsupportedError
+  testlib.vfs:
+    - with_vfs
+  test:
+    - assert
+    - assert_eq
+    - assert_throws
+    - matrix
+    - test
+  vfs:
+    - network
+    - with_host
+    - with_network
+@import url: {Url}
+
+# Serves `hello` at a GET endpoint on the host for the duration of `block`.
+def serving block@((Url) -> nil)
+  http.mock.Server do |server|
+    server.mock
+      - method: GET
+        path: /hello
+        respond:
+          status: 200
+          body: hello
+      do |_handle| block (server.url / "/hello")
+
+#[test]
+def host_context_routes_to_host()
+  assert_eq $network() :HOST:
+  # The host's own network is the host's, whichever route is asked for.
+  with_network :TARGET: do assert_eq $network() :HOST:
+
+#[test, matrix remote: [false, true]]
+def target_is_the_default_route :remote@Bool
+  with_vfs $remote do
+    assert_eq $network() :TARGET:
+    with_network :HOST: do
+      assert_eq $network() :HOST:
+      assert_eq (spawn(do network()).join()) :HOST:
+      with_network :TARGET: do assert_eq $network() :TARGET:
+    assert_eq $network() :TARGET:
+    with_host do assert_eq $network() :HOST:
+
+#[test, matrix remote: [false, true]]
+def target_route_refuses_to_open :remote@Bool
+  serving do |url|
+    with_vfs $remote do
+      assert_throws $UnsupportedError do http.get $url
+      assert_throws $UnsupportedError do http.Client()
+      assert_throws $UnsupportedError do listen()
+      assert_throws $UnsupportedError do http.mock.Server do |_server| nil
+      with_host do assert_eq (http.get(url).text()) hello
+
+#[test, matrix remote: [false, true]]
+def host_route_opens_on_host :remote@Bool
+  serving do |url|
+    with_vfs $remote do with_network :HOST: do
+      assert_eq (http.get(url).text()) hello
+      http.Client do |client| assert_eq (client.get(url).text()) hello
+      listen do |listener| assert (listener.port > 0)
+
+#[test, matrix remote: [false, true]]
+def opened_objects_work_in_any_context :remote@Bool
+  serving do |url|
+    let client = http.Client()
+    with_temp_dir do |dir|
+      with_vfs $remote do
+        assert_eq (client.get(url).text()) hello
+        let response = with_network :HOST: do http.get $url
+        let body = (dir / "body.txt")
+        body.write $response.text()
+      let body = (dir / "body.txt")
+      assert_eq $body.read_str() hello

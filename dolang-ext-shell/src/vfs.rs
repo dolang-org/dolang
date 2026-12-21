@@ -25,6 +25,7 @@ use crate::{
     },
     global::{FsTag, Tag, VfsGlobal, VfsTag},
     local::Local,
+    network::{self, NetworkRoute},
     pipe_channel, util,
 };
 
@@ -72,6 +73,8 @@ pub(crate) struct Vfs;
 
 pub(crate) struct VfsAnnex<'v> {
     vfs: VfsVfs,
+    /// The network route entering the context establishes.
+    network: NetworkRoute,
     source: VfsSource,
     global: State<'v, VfsGlobal<'v>>,
 }
@@ -198,6 +201,7 @@ impl<'v> Object<'v> for Vfs {
                 Vfs,
                 VfsAnnex {
                     vfs,
+                    network: NetworkRoute::Target,
                     source: VfsSource::Stream,
                     global,
                 },
@@ -224,6 +228,7 @@ impl<'v> Object<'v> for Vfs {
                     strand,
                     borrow.global.local,
                     borrow.vfs.clone(),
+                    borrow.network,
                     async move |strand| call!(strand, func, out),
                 )
                 .await
@@ -296,6 +301,7 @@ impl<'v> Object<'v> for Listener {
                     Vfs,
                     VfsAnnex {
                         vfs,
+                        network: NetworkRoute::Target,
                         source: VfsSource::Accepted(annex.path.clone()),
                         global: annex.global,
                     },
@@ -356,6 +362,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
                 Vfs,
                 VfsAnnex {
                     vfs,
+                    network: NetworkRoute::Target,
                     source,
                     global,
                 },
@@ -474,6 +481,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
                 Vfs,
                 VfsAnnex {
                     vfs,
+                    network: NetworkRoute::Target,
                     source: VfsSource::WindowsAdmin,
                     global,
                 },
@@ -507,10 +515,48 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
 
             unpack!(strand, args =>);
             let host_vfs = strand.state::<Tag>().host().into_sys(strand)?;
-            Local::with_vfs(strand, global.local, host_vfs, async move |strand| {
-                call!(strand, func, out)
-            })
+            Local::with_vfs(
+                strand,
+                global.local,
+                host_vfs,
+                NetworkRoute::Target,
+                async move |strand| call!(strand, func, out),
+            )
             .await
+        })
+        .function("network", async move |strand, args, out| {
+            unpack!(strand, args =>);
+            let sym = match network::network(strand) {
+                network::Network::Host => global.syms.host,
+                network::Network::Target(_) => global.syms.target,
+            };
+            strand.store(out, sym);
+            Ok(())
+        })
+        .function("with_network", async move |strand, mut args, out| {
+            let route = match args.next() {
+                None => return Err(Error::missing_positional(strand, 0)),
+                Some(Arg::Pos(slot)) => slot,
+                Some(Arg::Key(sym, _)) => return Err(Error::unexpected_key(strand, sym)),
+            };
+            let route = match route.as_sym(strand) {
+                Some(sym) if sym == global.syms.host => NetworkRoute::Host,
+                Some(sym) if sym == global.syms.target => NetworkRoute::Target,
+                _ => {
+                    return Err(Error::value(strand, "expected :HOST: or :TARGET:"));
+                }
+            };
+            let func = match args.next() {
+                None => return Err(Error::missing_positional(strand, 1)),
+                Some(Arg::Pos(slot)) => slot,
+                Some(Arg::Key(sym, _)) => return Err(Error::unexpected_key(strand, sym)),
+            };
+            unpack!(strand, args =>);
+            let local = global.local.get(strand);
+            let orig = local.replace_network(route);
+            let result = call!(strand, func, out);
+            global.local.get(strand).replace_network(orig);
+            result
         })
         .value("Vfs", global.types.vfs)
         .value("Listener", global.types.listener)

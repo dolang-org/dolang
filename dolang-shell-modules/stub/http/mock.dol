@@ -5,6 +5,10 @@
 # makes one matcher/response pair live, and the request under test goes over a
 # real socket to it.
 #
+# Starting a server follows the [network route](vfs.with_network), so outside
+# the host VFS context it raises [`UnsupportedError`](std.UnsupportedError)
+# unless split networking is selected.
+#
 # ```
 # http.mock.Server do |server|
 #   server.mock
