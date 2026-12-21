@@ -1,4 +1,4 @@
-import _boot_options exec args libvirt
+import _boot_options exec args libvirt vfs
   fs:
     - Path
 
@@ -33,6 +33,12 @@ def parse_env sets unsets
     overrides[name] = nil
   overrides
 
+def parse_network value
+  match value
+    "target" => :TARGET:
+    "host" => :HOST:
+    _ => throw args.Error "--network expects target or host"
+
 args.with
   help: Run a local Do script or bundled entrypoint through a libvirt domain VFS.
   main:
@@ -60,6 +66,12 @@ args.with
     collect: true
     meta: NAME
     help: Unset a remote environment variable; may be repeated
+  network:
+    kind: :OPT:
+    parse: $parse_network
+    default: :TARGET:
+    meta: ROUTE
+    help: "Network route for the target: target (default) or host"
   domain:
     kind: :ARG:
     help: Libvirt domain name
@@ -80,5 +92,5 @@ args.with
     domain.with
       cd: $p.cd
       env: $remote_env
-      do
+      do vfs.with_network $p.network do
         target.run ...p.script_args

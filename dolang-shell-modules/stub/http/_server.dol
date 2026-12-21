@@ -282,6 +282,10 @@ pub class Response: Io
     ...
 
 # Binds a listening socket.
+#
+# Outside the host VFS context this raises
+# [`UnsupportedError`](std.UnsupportedError) unless
+# [split networking](vfs.with_network) is selected.
 @def listen
   # Address to bind. `127.0.0.1` by default.
   :host @ Str = ...
@@ -291,6 +295,10 @@ do -> Listener
 
 # Binds a listening socket and calls `block` with it. The listener is closed
 # when the block exits.
+#
+# Outside the host VFS context this raises
+# [`UnsupportedError`](std.UnsupportedError) unless
+# [split networking](vfs.with_network) is selected.
 @def listen[R]
   # Called with the listener.
   block @ (Listener -> R)

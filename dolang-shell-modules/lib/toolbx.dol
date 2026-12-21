@@ -210,7 +210,9 @@ pub def with[R]
   # Initial environment overrides. `nil` unsets a variable, and `:INHERIT:`
   # copies it from the calling context.
   :env @ BaseDict[Str | Sym, Value] = {}
+  # Network route for the block; see [`vfs.with_network`](vfs.with_network).
+  :network @ (:HOST: | :TARGET:) = :TARGET:
 do -> R
   let s = open $name $cd $env
-  try s.with $block
+  try s.with do vfs.with_network $network $block
   finally s.stop()

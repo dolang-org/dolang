@@ -229,6 +229,10 @@ def add_swap vm
 # truth for the same thing, only one of which survives into a cached run.
 def install_rust vm
   vm.with do
+    # FIXME: once .github/dolang-version moves past the release that routes
+    # network APIs through the VFS (#2397), wrap this in
+    # `vfs.with_network :HOST:`, which that release requires here and the
+    # current bootstrap lacks.
     http.get https://sh.rustup.rs do |resp|
       run sh -s -- -y --no-modify-path --profile default stdin: $resp.chunks()
 

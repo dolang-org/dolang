@@ -1,4 +1,4 @@
-import _boot_options exec args shlex sys wsl
+import _boot_options exec args shlex sys wsl vfs
 
 # Resolves the target, a local script or bundled entrypoint, before crossing.
 def load_target main target
@@ -40,6 +40,12 @@ def parse_env sets unsets
     overrides[name] = nil
   overrides
 
+def parse_network value
+  match value
+    "target" => :TARGET:
+    "host" => :HOST:
+    _ => throw args.Error "--network expects target or host"
+
 args.with
   help: Run a local Do script or bundled entrypoint across the WSL boundary.
   main:
@@ -79,6 +85,12 @@ args.with
     collect: true
     meta: NAME
     help: Unset a destination environment variable; may be repeated
+  network:
+    kind: :OPT:
+    parse: $parse_network
+    default: :TARGET:
+    meta: ROUTE
+    help: "Network route for the target: target (default) or host"
   script:
     kind: :ARG:
     default: nil
@@ -97,7 +109,7 @@ args.with
         throw args.Error "--user applies only when entering Linux from Windows"
     let destination_env = parse_env $p.env $p.unset_env
     let target = load_target $p.main $p.script
-    let block = do
+    let block = do vfs.with_network $p.network do
       target.run ...p.script_args
 
     if to_linux

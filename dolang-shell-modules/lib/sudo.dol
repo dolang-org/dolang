@@ -354,7 +354,9 @@ pub def with[R]
   :cd @ (Str | Path) = nil
   # Initial environment overrides.
   :env @ BaseDict[Str | Sym, Value] = {}
+  # Network route for the block; see [`vfs.with_network`](vfs.with_network).
+  :network @ (:HOST: | :TARGET:) = :TARGET:
 do -> R
   let s = open $user $cd $env
-  try s.with $func
+  try s.with do vfs.with_network $network $func
   finally s.stop()

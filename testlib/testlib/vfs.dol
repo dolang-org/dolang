@@ -5,6 +5,7 @@ import test: unittest _vfs
     - Vfs
     - listen_unix
     - windows_admin
+    - with_network
   std:
     - RuntimeError
   - sys
@@ -81,22 +82,26 @@ do
   :windows @ Bool = true
   # Whether to run the remote variant rather than skip it.
   :remote @ Bool = true
+  # Network route for the VFS variants' bodies.
+  :network @ (:HOST: | :TARGET:) = :TARGET:
 do -> (unittest.TestFn[{}] -> unittest.TestFn[{}])
 
 # Parametrizes `func` over the VFS variants, returning it for `#[test]`.
 @def vfs
   :windows @ Bool = true
   :remote @ Bool = true
+  :network @ (:HOST: | :TARGET:) = :TARGET:
   func @ unittest.TestFn[{}]
 do -> unittest.TestFn[{}]
 
 pub def vfs
   :windows = true
   :remote = true
+  :network = :TARGET:
   func = nil
 do
   if type(func, std.Nil)
-    return do |func @ unittest.TestFn[{}] <Value >Value| vfs :windows :remote $func
+    return do |func @ unittest.TestFn[{}] <Value >Value| vfs :windows :remote :network $func
 
   # Dispatches on the `vfs` axis: runs the test directly, or through a local
   # or remote VFS connection, skipping variants that aren't available on the
@@ -112,9 +117,9 @@ do
     else if (vfs == "remote" && !remote)
       unittest.skip "remote functionality not ready"
     else if (vfs == "local")
-      with_vfs false do block(...remainder)
+      with_vfs false do with_network $network do block(...remainder)
     else if (vfs == "remote")
-      with_vfs true do block(...remainder)
+      with_vfs true do with_network $network do block(...remainder)
     else
       block(...remainder)
 

@@ -783,6 +783,9 @@ impl<'v> Object<'v> for Client {
             ?(global.syms.password): password,
             ?(global.syms.invalid_certs): invalid_certs
         );
+        // A client holds a connection pool, so it opens on the host or not at
+        // all; once built it's usable from any context.
+        dolang_ext_shell::require_host_network(strand)?;
         // Fetch has no equivalent for these options.
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         let builder = {
@@ -1207,6 +1210,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
         let name = method.as_str().to_ascii_lowercase();
         let method = method.clone();
         http = http.function(&name, async move |strand, args, out| {
+            dolang_ext_shell::require_host_network(strand)?;
             request(
                 &reqwest::Client::new(),
                 global,

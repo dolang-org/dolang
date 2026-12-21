@@ -18,7 +18,7 @@ use dolang_vfs::{
     target::{OperatingSystem, OperatingSystemFamily, TargetInfo},
 };
 
-use crate::shell_args::ArgsData;
+use crate::{network::NetworkRoute, shell_args::ArgsData};
 use dolang_vfs::path as vfs_path;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -191,6 +191,7 @@ pub(crate) struct Local {
     cwd: RefCell<vfs_path::PathBuf>,
     env: RefCell<Rc<Env>>,
     vfs: RefCell<Vfs>,
+    network: Cell<NetworkRoute>,
     background: Cell<bool>,
     termination_policy: RefCell<TerminationPolicy>,
     invocation: RefCell<InvocationOverride>,
@@ -206,6 +207,7 @@ impl<'v> strand::Local<'v> for Local {
                 Default::default(),
             ))),
             vfs: RefCell::new(vfs),
+            network: Cell::new(NetworkRoute::Target),
             background: Cell::new(false),
             termination_policy: RefCell::new(TerminationPolicy::default()),
             invocation: RefCell::new(InvocationOverride::default()),
@@ -217,6 +219,7 @@ impl<'v> strand::Local<'v> for Local {
             cwd: self.cwd.clone(),
             env: self.env.clone(),
             vfs: self.vfs.clone(),
+            network: self.network.clone(),
             background: Cell::new(self.background.get() || kind == strand::InheritKind::Background),
             termination_policy: self.termination_policy.clone(),
             invocation: self.invocation.clone(),
@@ -249,6 +252,14 @@ impl Local {
         self.vfs.borrow().clone()
     }
 
+    pub(crate) fn network(&self) -> NetworkRoute {
+        self.network.get()
+    }
+
+    pub(crate) fn replace_network(&self, network: NetworkRoute) -> NetworkRoute {
+        self.network.replace(network)
+    }
+
     pub(crate) fn is_host(&self) -> bool {
         self.vfs.borrow().is_direct()
     }
@@ -270,17 +281,20 @@ impl Local {
         strand: &mut Strand<'v, 's>,
         key: LocalKey<'v, Local>,
         vfs: Vfs,
+        network: NetworkRoute,
         f: impl AsyncFnOnce(&mut Strand<'v, 's>) -> R,
     ) -> R {
         let cwd = vfs.cwd().to_path_buf();
         let env = Rc::new(Env::new(None, true, vfs.env(), vfs.target().os()));
         let local = key.get(strand);
         let orig_vfs = local.replace_vfs(vfs);
+        let orig_network = local.replace_network(network);
         let orig_cwd = local.replace_cwd(cwd);
         let orig_env = local.replace_env(Rc::new(Env::derived(env, HashMap::new())));
         let result = f(strand).await;
         let local = key.get(strand);
         local.replace_vfs(orig_vfs);
+        local.replace_network(orig_network);
         local.replace_cwd(orig_cwd);
         local.replace_env(orig_env);
         result

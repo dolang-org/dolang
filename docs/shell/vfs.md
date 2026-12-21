@@ -17,7 +17,7 @@ on the interpreter's behalf:
 | ------------------------------------------------------------ | ------------------------------------------------ |
 | `fs`, `proc.run`, `shell.env`, `shell.cd`, `sys`, `security` | Follow the active target                         |
 | VFS-aware extensions                                         | Follow the target as documented by the extension |
-| HTTP and ordinary network clients                            | Stay in the interpreter process                  |
+| `http` and other network APIs                                | Follow the network route                         |
 | `Path` values                                                | Carry a path style, but no target identity       |
 | Open files and other handles                                 | Remain bound to the target that created them     |
 
@@ -110,6 +110,25 @@ remote.with do
 `with_host` temporarily reverts the VFS context to the interpreter's startup
 context, including its original working directory and environment.
 
+## Network Route
+
+Network APIs follow the active context like files and programs do, but no VFS
+forwards networking yet. Outside the host context, connecting, binding or
+sending a request through [`http`](http) and its server and
+mock modules raises [`UnsupportedError`](std.UnsupportedError).
+[`vfs.with_network`](vfs.with_network) selects split networking, which sends
+network APIs to the host while files and programs go to the target:
+
+```
+ssh.with $host do
+  vfs.with_network :HOST: do
+    transfer.get $url $dest
+```
+
+Only opening consults the route. A client, listener or response created on
+the host stays usable inside any context, so a script can fetch on the host
+and write the body to a path on the target.
+
 ## Connections
 
 [`Vfs func`](vfs.Vfs.(init)) connects to any strand which
@@ -176,5 +195,5 @@ such as SSH if traversing a network.
 
 ## Limitations
 
-Only APIs documented as VFS-aware follow the target. For example, an HTTP
-client still opens network connections from the interpreter process.
+Only APIs documented as VFS-aware follow the target. Network APIs raise
+outside the host context unless split networking is selected.

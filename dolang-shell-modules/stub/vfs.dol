@@ -55,8 +55,11 @@ pub class Vfs
   # - [`sys`](../sys/index.md) reports that context's operating system and CPU
   # - [`security`](../security/index.md) reports that context's identity
   #
+  # - Network APIs such as [`http`](http) route to that context's
+  #   target; see [`with_network`](vfs.with_network)
+  #
   # Everything else stays in the interpreter process unless its documentation
-  # says otherwise -- network clients and native resources especially.
+  # says otherwise -- native resources especially.
   #
   # ## Example
   #
@@ -312,6 +315,42 @@ pub def is_host() -> Bool
 # Runs a function in the interpreter's original host context, whatever VFS
 # contexts are currently entered.
 pub def with_host[R]
+  # Function to run.
+  func @ (() -> R)
+do -> R
+  ...
+
+# Returns where network APIs open connections in the calling strand's context.
+#
+# `:HOST:` means the interpreter's own network: always in the host context,
+# and elsewhere under split networking. `:TARGET:` means the context's target,
+# which no VFS forwards yet, so network APIs raise there.
+pub def network() -> (:HOST: | :TARGET:)
+  ...
+
+# Runs a function with network APIs routed to the host or to the target.
+#
+# A context routes networking to its target by default, like files and
+# programs. No VFS forwards networking yet, so outside the host context,
+# connecting, binding or sending a request raises
+# [`UnsupportedError`](std.UnsupportedError). `:HOST:` selects split
+# networking: network APIs use the interpreter's own network while files and
+# programs still go to the target. The VFS, working directory and environment
+# are unchanged.
+#
+# Only opening consults the route. An [`http.Client`](http.Client), listener
+# or response created under one route stays usable under any other.
+#
+# ## Example
+#
+# ```
+# ssh.with $host do
+#   vfs.with_network :HOST: do
+#     transfer.get $url $dest
+# ```
+pub def with_network[R]
+  # Route for network APIs.
+  route @ (:HOST: | :TARGET:)
   # Function to run.
   func @ (() -> R)
 do -> R

@@ -185,3 +185,20 @@ def runs_bundle_in_remote_vfs <ScriptIn >ScriptOut
       run $exe -m ssh
         --command $(_vfs.bin()) --no-login-env example $app $marker
     assert_eq $marker.read_str() "bundled"
+
+#[test]
+def network_option_selects_route <ScriptIn >ScriptOut
+  with_temp_dir do |dir|
+    write_ssh_shim $dir
+    let script = (dir / "script.dol")
+    let marker = (dir / "marker")
+    script.write r|
+      import fs shell vfs
+      fs.write $shell.args[0] (str vfs.network())
+    env PATH: "$dir:$(shell.env["PATH"])" do
+      for route expected = [("target", "TARGET"), ("host", "HOST")]
+        run $exe -m ssh --command $(_vfs.bin()) --no-login-env --network $route
+          example $script $marker
+        assert_eq $marker.read_str() $expected
+      assert_throws $proc.Error do
+        run $exe -m ssh --command $(_vfs.bin()) --network nowhere example $script $marker

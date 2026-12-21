@@ -878,6 +878,7 @@ async fn start_server<'v, 's>(
     if tokio::runtime::Handle::try_current().is_err() {
         return Err(Error::runtime(strand, "http.mock requires a tokio runtime"));
     }
+    dolang_ext_shell::require_host_network(strand)?;
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
         .into_do_io(strand)?;

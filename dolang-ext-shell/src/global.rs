@@ -978,8 +978,10 @@ pub(crate) struct VfsTypes<'v> {
 
 pub(crate) struct VfsSyms<'v> {
     pub(crate) close: Sym<'v, 'v>,
+    pub(crate) host: Sym<'v, 'v>,
     pub(crate) inherit: Sym<'v, 'v>,
     pub(crate) join: Sym<'v, 'v>,
+    pub(crate) target: Sym<'v, 'v>,
 }
 
 pub(crate) struct VfsTag;
@@ -998,8 +1000,10 @@ impl<'v> VfsGlobal<'v> {
             },
             syms: VfsSyms {
                 close: builder.sym("close"),
+                host: builder.sym("HOST"),
                 inherit: builder.sym("INHERIT"),
                 join: builder.sym("join"),
+                target: builder.sym("TARGET"),
             },
         }
     }
