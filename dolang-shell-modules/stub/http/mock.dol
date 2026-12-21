@@ -33,6 +33,8 @@
 # ```
 
 import
+  net:
+    - @SockAddr
   time:
     - @DateTime
   url:
@@ -186,7 +188,7 @@ pub class Server: Func
   # The bound socket address, such as
   # `127.0.0.1:41823`.
   #[getter]
-  pub def address self -> Str
+  pub def address self -> SockAddr
     ...
 
   # Registers one or more mocks.

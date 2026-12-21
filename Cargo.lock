@@ -855,6 +855,7 @@ dependencies = [
  "bytes",
  "dolang",
  "dolang-ext-json",
+ "dolang-ext-net",
  "dolang-ext-shell",
  "dolang-ext-time",
  "dolang-ext-url",
@@ -876,6 +877,7 @@ version = "0.1.1"
 dependencies = [
  "bytes",
  "dolang",
+ "dolang-ext-net",
  "dolang-ext-shell",
  "dolang-ext-time",
  "dolang-ext-url",
@@ -1045,6 +1047,7 @@ name = "dolang-ext-url"
 version = "0.1.1"
 dependencies = [
  "dolang",
+ "dolang-ext-net",
  "percent-encoding",
  "url",
 ]

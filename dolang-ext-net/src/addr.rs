@@ -82,6 +82,12 @@ pub(crate) fn cast<'v>(
     }
 }
 
+/// Returns the address if `value` is a Do `net.Ip4Addr` or `net.Ip6Addr`.
+pub fn cast_ip_addr<'v>(strand: &mut Strand<'v, '_>, value: &Value<'v>) -> Option<net::IpAddr> {
+    let global = strand.force_state::<Tag>();
+    cast(global, strand, value)
+}
+
 /// Builds an address from its bytes in network byte order, the only form the
 /// constructors take. `N` is the family's length.
 fn from_bytes<'v, 's, const N: usize>(

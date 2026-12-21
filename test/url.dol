@@ -16,6 +16,11 @@ import
     - assert_ne
     - assert_throws
     - test
+  net:
+    - ip_addr
+    - Ip4Addr
+    - Ip6Addr
+    - SockAddr
   url:
     - Url
 
@@ -167,3 +172,51 @@ def parse_and_join_errors()
   assert_throws $DataError do Url "http://[::1"
   let mail = Url "mailto:a@example.com"
   assert_throws $ValueError do (mail / "x")
+
+#[test]
+def host_is_a_name_or_an_address()
+  assert_eq $Url("http://example.com/").host "example.com"
+  assert_eq $Url("http://127.0.0.1/").host $Ip4Addr.LOCALHOST
+  assert_eq $Url("http://[::1]:8080/").host $Ip6Addr.LOCALHOST
+  assert_eq $Url("mailto:a@example.com").host nil
+  for text = ["http://192.0.2.7/", "http://[2001:db8::1]/"]
+    let host = Url(text).host
+    assert_eq $ip_addr(str(host)) $host
+
+#[test]
+def with_host_replaces_the_host()
+  let base = Url "http://example.com:8080/status?x=1"
+  assert_eq $str(base.with_host("example.org")) "http://example.org:8080/status?x=1"
+  assert_eq $str(base.with_host(Ip4Addr.LOCALHOST)) "http://127.0.0.1:8080/status?x=1"
+  let v6 = base.with_host $Ip6Addr.LOCALHOST
+  assert_eq $str(v6) "http://[::1]:8080/status?x=1"
+  assert_eq $v6.host $Ip6Addr.LOCALHOST
+  assert_eq $base.host "example.com"
+  assert_eq $base.with_host("[::1]") $v6
+
+#[test]
+def with_host_rejects()
+  let base = Url "http://example.com/"
+  assert_throws $DataError do base.with_host "a b"
+  assert_throws $ValueError do Url("mailto:a@example.com").with_host $Ip4Addr.LOCALHOST
+  assert_throws $TypeError str: "type error: expected Str or IpAddr" do
+    base.with_host (1 !@ std.Unknown)
+
+#[test]
+def with_port_replaces_the_port()
+  let base = Url "http://example.com/status"
+  let with = base.with_port 8080
+  assert_eq $str(with) "http://example.com:8080/status"
+  assert_eq $with.with_port(nil) $base
+  assert_eq $base.with_port(80).port nil
+  let addr = SockAddr $Ip6Addr.LOCALHOST 8443
+  assert_eq $str(base.with_host(addr.addr).with_port(addr.port)) "http://[::1]:8443/status"
+
+#[test]
+def with_port_rejects()
+  let base = Url "http://example.com/"
+  assert_throws $ValueError do base.with_port 65536
+  assert_throws $ValueError do base.with_port -1
+  assert_throws $ValueError do Url("mailto:a@example.com").with_port 80
+  assert_throws $TypeError str: "type error: expected Int or nil" do
+    base.with_port ("80" !@ std.Unknown)

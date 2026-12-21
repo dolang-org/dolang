@@ -404,3 +404,10 @@ def fault_responses_count_as_matches()
       server.mock
         - respond:
             fault: (:BOGUS: !@ std.Unknown)
+
+#[test]
+def address_is_a_socket_address()
+  http.mock.Server do |server|
+    let address = server.address
+    assert (address.port > 0)
+    assert_eq $str(server.url) "http://$address/"

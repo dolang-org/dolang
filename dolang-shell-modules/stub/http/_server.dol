@@ -3,7 +3,7 @@
 
 @check strict
 
-import io: {Io} time: {@DateTime} url: {@Url}
+import io: {Io} net: {@IpAddr, @SockAddr} time: {@DateTime} url: {@Url}
 
 # A listening socket. Iterating it accepts connections.
 #
@@ -19,14 +19,10 @@ pub class Listener: std.Iter[Accepted]
   pub def url self -> Url
     ...
 
-  # The bound IP address, such as `127.0.0.1` or `::1`.
+  # The bound socket address. Its port is the one the system picked when
+  # none was given.
   #[getter]
-  pub def address self -> Str
-    ...
-
-  # The bound port.
-  #[getter]
-  pub def port self -> Int
+  pub def address self -> SockAddr
     ...
 
   # Accepts one connection.
@@ -60,14 +56,11 @@ pub class Listener: std.Iter[Accepted]
 # It belongs to the listener, which closes it on exit, until
 # [`serve`](http.server.Accepted.serve) claims it.
 pub class Accepted
-  # The peer's IP address.
+  # The peer's socket address, as the system reports it. A listener bound to
+  # `::` may report an IPv4 peer as an IPv4-mapped address, which
+  # [`unmap`](net.IpAddr.unmap) converts.
   #[getter]
-  pub def peer self -> Str
-    ...
-
-  # The peer's port.
-  #[getter]
-  pub def peer_port self -> Int
+  pub def peer self -> SockAddr
     ...
 
   # Serves the connection for the duration of `block`.
@@ -287,8 +280,8 @@ pub class Response: Io
 # [`UnsupportedError`](std.UnsupportedError) unless
 # [split networking](vfs.with_network) is selected.
 @def listen
-  # Address to bind. `127.0.0.1` by default.
-  :host @ Str = ...
+  # Address to bind, or a host name to resolve. `127.0.0.1` by default.
+  :host @ (Str | IpAddr) = ...
   # Port to bind. By default the system picks a free one.
   :port @ Int = ...
 do -> Listener
@@ -302,8 +295,8 @@ do -> Listener
 @def listen[R]
   # Called with the listener.
   block @ (Listener -> R)
-  # Address to bind. `127.0.0.1` by default.
-  :host @ Str = ...
+  # Address to bind, or a host name to resolve. `127.0.0.1` by default.
+  :host @ (Str | IpAddr) = ...
   # Port to bind. By default the system picks a free one.
   :port @ Int = ...
 do -> R
