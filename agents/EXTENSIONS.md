@@ -52,7 +52,7 @@ extension!(MyExt); // auto-registers via linkme distributed slice
 `sym`, `register_state`, `register_type`, `build_type`, `module`, and
 `module_object`. `TypeBuilder` dereferences to `Register` too. Setup helpers
 should take `&mut Register<'v>`; only VM-wide configuration (strand-local keys,
-importers, traps) needs `&mut Builder<'v>`. Functions exported for other crates
+importers) needs `&mut Builder<'v>`. Functions exported for other crates
 that only look up state should take `&Vm<'v>`, never a builder.
 
 ## Lazy Setup
@@ -76,7 +76,7 @@ fn apply_vm<'v>(&self, builder: &mut Builder<'v>) -> Result<(), Self::Error> {
 - The setup must register state under its tag and exactly the modules it
   declares; missing state or a module mismatch panics. A setup with no state
   of its own names `()` as its state type and registers `()` under its tag.
-- Strand-local keys, importers, and traps are `Builder`-only. Reserve them in
+- Strand-local keys and importers are `Builder`-only. Reserve them in
   `apply_vm` and move them into the setup.
 - `Vm::state` never runs a setup, and panics on state whose setup hasn't run.
   Public functions for other crates that create objects call

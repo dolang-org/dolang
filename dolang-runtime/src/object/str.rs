@@ -415,10 +415,12 @@ impl<'v> Protocol<'v> for StrObj {
                 Ok(())
             }
             sym::UPPER => {
+                strand.charge_bulk(me.len())?;
                 strand.store(out, me.to_uppercase().as_str());
                 Ok(())
             }
             sym::LOWER => {
+                strand.charge_bulk(me.len())?;
                 strand.store(out, me.to_lowercase().as_str());
                 Ok(())
             }
@@ -432,6 +434,7 @@ impl<'v> Protocol<'v> for StrObj {
                 let window = me
                     .get(start..end)
                     .ok_or_else(|| Error::runtime(strand, "invalid UTF-8 substring boundaries"))?;
+                strand.charge_bulk(window.len())?;
                 let found = with_str!(strand, needle, |needle| {
                     if method.tag() == sym::FIND {
                         window.find(needle)
@@ -458,6 +461,7 @@ impl<'v> Protocol<'v> for StrObj {
                 let window = me
                     .get(start..end)
                     .ok_or_else(|| Error::runtime(strand, "invalid UTF-8 substring boundaries"))?;
+                strand.charge_bulk(me.len())?;
                 with_str!(strand, from, |from| {
                     with_str!(strand, to, |to| {
                         let mut acc = StrEmbryo::new_with_capacity(strand, me.len());
@@ -485,6 +489,7 @@ impl<'v> Protocol<'v> for StrObj {
                 if len > isize::MAX as usize {
                     return Err(Error::overflow(strand));
                 }
+                strand.charge_bulk(len)?;
                 let mut acc = StrEmbryo::new_with_capacity(strand, len);
                 for _ in 0..count {
                     acc.extend(strand, me);
@@ -497,6 +502,7 @@ impl<'v> Protocol<'v> for StrObj {
                 let needle = needle
                     .as_str(strand)
                     .ok_or_else(|| Error::type_error(strand, "not a string"))?;
+                strand.charge_bulk(me.len())?;
                 let input = with_str!(strand, needle, |needle| this.str().contains(needle));
                 strand.store(out, input);
                 Ok(())

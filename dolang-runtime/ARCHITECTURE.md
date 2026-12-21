@@ -18,7 +18,7 @@ values from another VM.
 
 Registration goes through `Register`, a handle lent out only as
 `&mut Register` from a context that may allocate. `Builder` and
-`TypeBuilder` dereference to it. Strand-local keys, importers, traps, and lazy
+`TypeBuilder` dereference to it. Strand-local keys, importers, and lazy
 setups are declared on `Builder` alone, because strands and the import path
 depend on them being fixed before the VM is entered.
 

@@ -1019,6 +1019,7 @@ impl<'v> Protocol<'v> for Array<'v> {
                     });
                 }
                 let borrow = this.borrow(strand)?;
+                strand.charge_bulk(borrow.inner.len())?;
                 let embryo = strand.builtin_types().array.embryo(strand);
                 // SAFETY: the array is allocated; the copies move straight into its payload
                 let array = Array {

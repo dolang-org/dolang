@@ -415,7 +415,9 @@ pub(crate) fn force_lazy_unit<'v, A: Alloc<'v> + ?Sized>(alloc: &mut A, unit: us
     entry.phase = LazyPhase::Done;
 }
 
-type Trap<'v> = dyn for<'s> Fn(&mut Strand<'v, 's>) -> Result<'v, 's, ()> + 'v;
+/// The default for [`Builder::work_budget`]
+const DEFAULT_WORK_BUDGET: i32 = 100_000;
+
 type YieldHook<'v> = dyn for<'s, 'b> Fn(&'b mut Strand<'v, 's>) -> Pinned<'v, 's, 'b, ()> + 'v;
 type ChannelFactory<'v> = dyn for<'s> Fn(&mut Strand<'v, 's>, Slot<'v, '_>, Slot<'v, '_>) + 'v;
 type IoErrorHandler<'v> = dyn for<'s> Fn(&mut Strand<'v, 's>, io::Error) -> Error<'v, 's> + 'v;
@@ -434,7 +436,8 @@ pub struct Vm<'v> {
     pub(crate) native_modules: RefCell<HashMap<&'v str, Value<'v>>>,
     pub(crate) importers: MonoVec<ValueCell<'v>>,
     pub(crate) pipe_handler: RefCell<Option<Box<ChannelFactory<'v>>>>,
-    pub(crate) trap: RefCell<Option<Box<Trap<'v>>>>,
+    /// The negated work budget: a strand's work counter may not go below it
+    pub(crate) work_floor: Cell<i32>,
     pub(crate) yield_hook: RefCell<Option<Box<YieldHook<'v>>>>,
     pub(crate) io_error_handler: RefCell<Option<Box<IoErrorHandler<'v>>>>,
     // SAFETY: GC objects may point into state, so `arena` must be cleared first (but not dropped)
@@ -1278,7 +1281,7 @@ impl<'v> AsRef<Vm<'v>> for Register<'v> {
 /// Virtual machine builder.
 ///
 /// Dereferences to [`Register`] for registration. Configuration that affects every strand
-/// (strand-local keys, importers, traps) is only available here.
+/// (strand-local keys, importers, the work budget) is only available here.
 pub struct Builder<'v> {
     reg: Register<'v>,
 }
@@ -1342,7 +1345,7 @@ impl Builder<'static> {
             native_modules: Default::default(),
             importers: Default::default(),
             pipe_handler: Default::default(),
-            trap: Default::default(),
+            work_floor: Cell::new(-DEFAULT_WORK_BUDGET),
             yield_hook: Default::default(),
             io_error_handler: Default::default(),
             import_cache: Default::default(),
@@ -1555,7 +1558,7 @@ impl<'v> Builder<'v> {
     /// registers lets [`AllocExt::force_state`] run it and fetch that state in one step.
     ///
     /// `init` must register state under `K`, every module in `modules`, and no other modules.
-    /// Strand-local keys, importers, and traps are only available on `Builder`; reserve them
+    /// Strand-local keys and importers are only available on `Builder`; reserve them
     /// before declaring the setup and move them into `init`.
     ///
     /// # Panics
@@ -1670,28 +1673,30 @@ impl<'v> Builder<'v> {
         self
     }
 
-    /// Set trap function. The trap function will be called periodically during
-    /// execution of the VM and may return an error. In particular, [`Error::abort`]
-    /// creates an error that ordinary Do programs can't catch, forcing unwinding back
-    /// into host frames.  This may be used to enforce timeouts to prevent scripts from
-    /// looping infinitely, for example.
+    /// Set the work budget: how much work a strand may do beyond its yield interval
+    /// without returning to the executor.
     ///
-    /// When the trap function is called is not precisely specified, but there's guaranteed
-    /// to be a constant upper bound on Do program instructions executed between invocations.
-    /// Standard prelude functions will ensure this guarantee is respected by not performing
-    /// unbounded work on behalf of Do programs without periodic trap checks.
-    pub fn trap(
-        &mut self,
-        trap: impl for<'s> Fn(&mut Strand<'v, 's>) -> Result<'v, 's, ()> + 'v,
-    ) -> &mut Self {
-        *self.reg.inner.trap.borrow_mut() = Some(Box::new(trap));
+    /// Work is counted by work checks, roughly one per loop iteration or call, with bulk
+    /// operations charging more. A strand that can suspend yields every so many units, as
+    /// [`Strand::check_yield`] does, and each suspension resets its count. Work that can't
+    /// suspend, inside [`Strand::sync`] or in a native loop that only makes synchronous
+    /// checks, keeps counting, and once it has done `budget` units more than the yield
+    /// interval, every further check raises until the strand next suspends. This bounds
+    /// the work between two returns to the embedder's poll loop or
+    /// [yield hook](Self::yield_with), where it can check a clock or count yields and
+    /// drop the VM future to enforce a time limit.
+    ///
+    /// The default is 100,000. Budgets above `i32::MAX` count as `i32::MAX`.
+    pub fn work_budget(&mut self, budget: u32) -> &mut Self {
+        let budget = i32::try_from(budget).unwrap_or(i32::MAX);
+        self.reg.inner.work_floor.set(-budget);
         self
     }
 
     /// Set the yield hook, which replaces the default yield of
     /// [`Strand::yield_now`] and [`Strand::check_yield`].
     ///
-    /// The VM periodically suspends a running strand, after a bounded number of trap
+    /// The VM periodically suspends a running strand, after a bounded number of work
     /// checks, so that its executor gets a turn and interrupts reach code that would
     /// otherwise never suspend. Each time, it calls `hook` and awaits the future it
     /// returns; a pending interrupt raises when the future suspends or completes. The

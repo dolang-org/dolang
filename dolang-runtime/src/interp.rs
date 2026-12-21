@@ -566,30 +566,9 @@ impl<'v> Vm<'v> {
         })
     }
 
-    pub(crate) fn check_work<'s>(&self, strand: &mut Strand<'v, 's>) -> Result<'v, 's, ()> {
-        let inner = strand.inner;
-        if inner.sync_depth.get() != 0 {
-            // Once spent, the budget stays at 0 for the rest of the span, so every
-            // later check raises again
-            let left = inner.sync_budget.get();
-            if left == 0 {
-                inner.sync_exhausted.set(true);
-                return Err(Error::runtime(
-                    strand,
-                    "sync context exceeded its work budget",
-                ));
-            }
-            inner.sync_budget.set(left - 1);
-        }
-        if let Some(trap) = self.trap.borrow().as_ref() {
-            trap(strand)?
-        }
-        Ok(())
-    }
-
     pub(crate) fn check_work_gc<'s>(&self, strand: &mut Strand<'v, 's>) -> Result<'v, 's, ()> {
         self.collect();
-        self.check_work(strand)
+        strand.check_work()
     }
 
     async unsafe fn expand_args<'s>(

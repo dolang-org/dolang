@@ -467,6 +467,7 @@ impl<'v> Protocol<'v> for BinObj {
             }
             sym::CONTAINS => {
                 unpack!(strand, args => needle);
+                strand.charge_bulk(this.bytes().len())?;
                 let input =
                     with_u8_slice!(strand, needle, |needle| this.bytes().contains_str(needle))
                         .ok_or_else(|| {
@@ -482,6 +483,7 @@ impl<'v> Protocol<'v> for BinObj {
                 let me = this.bytes();
                 let (start, end) = range::window(strand, range.as_deref(), me.len())?;
                 let window = &me[start..end];
+                strand.charge_bulk(window.len())?;
                 let found = with_u8_slice!(strand, needle, |needle| {
                     if method.tag() == sym::FIND {
                         window.find(needle)
@@ -505,6 +507,7 @@ impl<'v> Protocol<'v> for BinObj {
                 let me = this.bytes();
                 let (start, end) = range::window(strand, range.as_deref(), me.len())?;
                 let window = &me[start..end];
+                strand.charge_bulk(me.len())?;
                 let mut acc = BinEmbryo::new_with_capacity(strand, me.len());
                 acc.extend(strand, &me[..start]);
                 let mut last = 0;
@@ -535,6 +538,7 @@ impl<'v> Protocol<'v> for BinObj {
                 if len > isize::MAX as usize {
                     return Err(Error::overflow(strand));
                 }
+                strand.charge_bulk(len)?;
                 let mut acc = BinEmbryo::new_with_capacity(strand, len);
                 for _ in 0..count {
                     acc.extend(strand, me);
