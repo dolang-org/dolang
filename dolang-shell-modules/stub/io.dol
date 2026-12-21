@@ -872,3 +872,48 @@ pub class Window: Io
   # Closing a closed window does nothing.
   pub def close self
     ...
+
+# Copies bytes from one stream to another.
+#
+# The copy runs until `src` ends, or until it has copied `size` bytes. It reads
+# `src` in chunks and writes each one in full before the next read, so a read
+# that returns less than a chunk doesn't end it. Neither stream is flushed or
+# closed.
+#
+# Appending to a [`BinBuf`](std.BinBuf) reads into the buffer's own storage
+# where `src` allows. Using the buffer from another strand before the copy
+# returns may raise [`ConflictError`](std.ConflictError).
+#
+# [`fs.copy_data`](fs.copy_data) copies between files, cloning data and keeping
+# holes where the filesystem can; `copy` moves the bytes `src` reads.
+#
+# ```playground
+# #> import io:
+# #>   - copy
+# #>   - Cursor
+# let out = BinBuf()
+# let copied = copy (Cursor "hello, world") $out size: 5
+# echo $copied $out
+# ```
+#
+# ## Returns
+#
+# The number of bytes copied. A bounded `dst`, such as a
+# [`Window`](io.Window), ends the copy when it fills: the count is what fit, and
+# bytes already read from `src` beyond that are lost.
+#
+# ## Errors
+#
+# | Exception | Condition |
+# | --- | --- |
+# | [`ValueError`](std.ValueError) | `src` doesn't read or `dst` doesn't write |
+# | [`RuntimeError`](std.RuntimeError) | A bounded `dst` has no room for any of the data |
+pub def copy
+  # Stream to read.
+  src @ Io
+  # Stream to write.
+  dst @ Io
+  # Most bytes to copy. Without it, or with `nil`, copies to the end of `src`.
+  :size @ (Int | nil) = ...
+do -> Int
+  ...

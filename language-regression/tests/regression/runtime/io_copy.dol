@@ -1,0 +1,181 @@
+import std: error
+import io: {Io, Cursor, Window, copy}
+
+# A stream served through its methods, which reads at most `step` bytes at a time
+class Source: Io
+  field data = nil
+  field step = 0
+  pub field reads = 0
+
+  def (init) self data step
+    self.#data = data
+    self.#step = step
+
+  #[getter]
+  pub def readable _self
+    true
+
+  pub def read_some self size
+    self.reads = (self.reads + 1)
+    let n = [size, self.#step, self.#data.len].min()
+    let out = self.#data[..n]
+    self.#data = self.#data[n..]
+    out
+
+# A stream served through its methods, which takes at most `step` bytes at a time
+# and `limit` in all
+class Sink: Io
+  pub field buf = nil
+  field step = 0
+  field limit = 0
+
+  def (init) self step limit
+    self.buf = BinBuf()
+    self.#step = step
+    self.#limit = limit
+
+  #[getter]
+  pub def writable _self
+    true
+
+  pub def write_some self data
+    let room = (self.#limit - self.buf.len)
+    let n = [self.#step, room, data.len].min()
+    self.buf.extend $data[..n]
+    n
+
+let text = b"the quick brown fox"
+
+# Between two native streams
+let out = BinBuf()
+assert_eq (copy (Cursor text) (Cursor out)) $text.len
+assert_eq $out.freeze() $text
+
+# From a native stream to a stream's methods, which may write short
+let sink = Sink 3 1000
+assert_eq (copy (Cursor text) sink) $text.len
+assert_eq $sink.buf.freeze() $text
+
+# From a stream's methods to a native stream: a short read is not the end
+let out = BinBuf()
+let source = Source $text 4
+assert_eq (copy source (Cursor out)) $text.len
+assert_eq $out.freeze() $text
+assert_eq $source.reads 6
+
+# Between two streams' methods
+let sink = Sink 3 1000
+assert_eq (copy (Source text 5) sink) $text.len
+assert_eq $sink.buf.freeze() $text
+
+# A `BinBuf` is appended to, from either kind of source
+let out = BinBuf b"> "
+assert_eq (copy (Cursor text) out) $text.len
+assert_eq (copy (Source b"!!" 1) out) 2
+assert_eq $out.freeze() b"> the quick brown fox!!"
+
+# More than one chunk
+let fill = BinBuf()
+for _ = (0..20000)
+  fill.extend b"0123456789abcdef"
+let big = fill.freeze()
+let out = BinBuf()
+assert_eq (copy (Cursor big) out) $big.len
+assert (out.freeze() == big)
+let sink = Sink 100000 1000000
+assert_eq (copy (Cursor big) sink) $big.len
+assert (sink.buf.freeze() == big)
+let out = BinBuf()
+assert_eq (copy (Cursor big) (Cursor out)) $big.len
+assert (out.freeze() == big)
+
+# `size:` limits the copy and leaves the rest unread
+for make = [do Cursor text, do Source text 2]
+  let src = make()
+  let out = BinBuf()
+  assert_eq (copy src out size: 9) 9
+  assert_eq $out.freeze() b"the quick"
+  assert_eq (src.read 6) b" brown"
+  assert_eq (copy src out size: 100) 4
+  assert_eq (copy src out size: 0) 0
+  assert_eq (copy src out size: nil) 0
+
+# An empty source copies nothing
+assert_eq (copy (Cursor b"") (Sink 1 0)) 0
+assert_eq (copy (Source b"" 1) (Cursor (BinBuf()))) 0
+
+# A bounded destination ends the copy when it fills
+let out = BinBuf b"----------"
+assert_eq (copy (Cursor text) (Window (Cursor out) (2..5))) 3
+assert_eq $out.freeze() b"--the-----"
+let sink = Sink 4 9
+assert_eq (copy (Source text 19) sink) 9
+assert_eq $sink.buf.freeze() b"the quick"
+
+# One that is already full raises
+for dst = [Window (Cursor (BinBuf b"--")) (1..1), Sink 4 0]
+  let full = try
+    copy (Cursor text) $dst
+    false
+  catch error.RuntimeError: _
+    true
+  assert $full
+
+# An exception from a stream's method arrives unchanged
+class Oops: error.RuntimeError
+
+class Broken: Io
+  #[getter]
+  pub def readable _self
+    true
+
+  #[getter]
+  pub def writable _self
+    true
+
+  pub def read_some _self _size
+    throw Oops "read"
+
+  pub def write_some _self _data
+    throw Oops "write"
+
+let calls = $
+  - do copy (Broken()) (Cursor (BinBuf()))
+  - do copy (Broken()) (BinBuf())
+  - do copy (Broken()) (Sink 1 1)
+  - do copy (Cursor text) (Broken())
+  - do copy (Source text 1) (Broken())
+for call = calls
+  let caught = try
+    call()
+    false
+  catch Oops: _
+    true
+  assert $caught
+
+# The source must read and the destination write
+let calls = $
+  - do copy (Sink 1 1) (BinBuf())
+  - do copy (BinBuf()) (BinBuf())
+  - do copy (Cursor text) (Source text 1)
+  - do copy (Cursor text) (Cursor text)
+for call = calls
+  let refused = try
+    call()
+    false
+  catch error.ValueError: _
+    true
+  assert $refused
+
+# Both must be streams
+let calls = $
+  - do copy "text" (BinBuf())
+  - do copy (Cursor text) 1
+  - do copy (Cursor text) (BinBuf()) size: -1
+for call = calls
+  let refused = try
+    call()
+    false
+  catch error.TypeError: _
+    true
+  assert $refused
