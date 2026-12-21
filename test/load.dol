@@ -8,7 +8,7 @@ import compile fs io load strand
     - assert_eq
     - assert_type
     - assert_throws
-    - parametrize
+    - matrix
     - test
   std:
     - DataError
@@ -398,7 +398,7 @@ def registration_during_import_applies_to_the_next_resolution()
     for handle = added
       handle.unregister()
 
-#[test, parametrize fail: [false, true]]
+#[test, matrix fail: [false, true]]
 def unregistering_a_running_callback_discards_its_result :fail @ Bool
   let entered_send entered = strand.channel()
   let release_send release = strand.channel()

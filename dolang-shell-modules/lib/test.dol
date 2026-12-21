@@ -68,12 +68,12 @@ class TestCollection
 
 let collect_key @ strand.Key[TestCollection] = strand.Key(TestCollection nil)
 
-# A pending test case: the `parametrize` axes chosen for it as name parts, the
+# A pending test case: the `matrix` axes chosen for it as name parts, the
 # tags they contribute, and the test function with those axes bound.
 class Pending[S @ {*(Sym): Value}]: Struct[params: Tuple[*Tuple[Str, Str]], tags: Tuple[*Str], func: TestFn[S]]
 
 # A test function under decorators, as the pending cases that `test` registers.
-# Each decorator applies as a layer over the one below: `parametrize` fans the
+# Each decorator applies as a layer over the one below: `matrix` fans the
 # cases out, binding its axes in each, and a fixture wraps each case's
 # function. A case's function takes what no layer has supplied yet.
 #
@@ -118,11 +118,11 @@ def to_test_def[S @ {*(Sym): Value}] func @ TestFn[S] -> TestDef[S]
   let case @ Pending[S] = Pending {params: (), tags: (), :func}
   TestDef $str(func) $inspect.definition(func) [case]
 
-# A [`parametrize`](test.parametrize) value carrying tags, made by
+# A [`matrix`](test.matrix) axis value carrying tags, made by
 # [`tagged`](test.tagged). A tagged value is never itself tagged.
 #[final]
 pub class Tagged[T]
-  # The parametrize value.
+  # The axis value.
   pub field value @ T
   # Tags contributed to the cases that select the value.
   pub field tags @ Tuple[*Str]
@@ -140,13 +140,13 @@ def normalize_param_value[A] value @ (A | Tagged[A]) -> Tagged[A]
     return (value !@ Tagged[A])
   Tagged $value ()
 
-# Attaches tags to a single `parametrize` value, honored only in cases that
+# Attaches tags to a single `matrix` axis value, honored only in cases that
 # select it.
 #
 # ## Example
 #
 # ```
-# #[parametrize backend: [sqlite_conn, tagged(postgres_conn, "slow")]]
+# #[matrix backend: [sqlite_conn, tagged(postgres_conn, "slow")]]
 # ```
 #
 # ## Errors
@@ -154,7 +154,7 @@ def normalize_param_value[A] value @ (A | Tagged[A]) -> Tagged[A]
 # [`TypeError`](std.TypeError) if `value` is already tagged or a tag isn't a
 # string.
 pub def tagged[T]
-  # The parametrize value.
+  # The axis value.
   value @ T
   # Tags to attach.
   *values @ Str
@@ -218,13 +218,13 @@ pub class TestInfo
     "$(module_name self.#module)/$(self.#name)"
 
   # The name the test was registered under, before any
-  # [`parametrize`](test.parametrize) axes are appended. Equal to
+  # [`matrix`](test.matrix) axes are appended. Equal to
   # [`name`](test.TestInfo.name) for a test without axes.
   #[getter]
   pub def base self -> Str
     self.#base
 
-  # The case's `parametrize` axes as `(axis, value)` pairs, in the order they
+  # The case's `matrix` axes as `(axis, value)` pairs, in the order they
   # appear in the name. Values are given as in the name. Empty for a test
   # without axes.
   #[getter]
@@ -741,7 +741,7 @@ def test_files paths @ Iterable[Str | Path] -> Array[Path]
 # for itself.
 #
 # Decorators apply from the bottom up, each over the result of the one below,
-# so a fixture receives the axes of any [`parametrize`](test.parametrize) above
+# so a fixture receives the axes of any [`matrix`](test.matrix) above
 # it and none from one below.
 #
 # ## Example
@@ -767,7 +767,7 @@ pub def fixture[In @ {*(Sym): Value}, Out @ {*(Sym): Value}]
 do -> (@[R @ {*(Sym): Value}] TestFn[{...Out, ...R}] -> TestFn[{...In, ...R}])
   def wrapped[R @ {*(Sym): Value}] func @ TestFn[{...Out, ...R}] -> TestFn[{...In, ...R}]
     let test_def = to_test_def $func
-    test_def.map do |f @ TestFn[{...Out, ...R}]| -> TestFn[{...In, ...R}]
+    test_def.map do |f|
       do |...args @ {...In, ...R} <ScriptIn >ScriptOut| wrap $f ...args
   wrapped
 
@@ -796,7 +796,7 @@ do -> (TestFn[{}] -> TestFn[{}])
   # preserved.
   :tags @ Iterable[Str] = []
   # Test function, or a test decorated with
-  # [`parametrize`](test.parametrize) or a fixture.
+  # [`matrix`](test.matrix) or a fixture.
   func @ TestFn[{}]
 do -> TestFn[{}]
 
@@ -818,8 +818,8 @@ def register name@(Str | nil) tags@Tuple[*Str] func@TestFn[{}] -> TestFn[{}]
     let case_name = if (case.params.len == 0)
       base
     else
-      let parts = [...case.params.map(do |p| "$(p[0])=$(p[1])")]
-      "$base/$("/".join(parts))"
+      let parts = case.params.map do |p| "$(p[0])=$(p[1])"
+      "$base/$("/".join parts)"
     let case_tags = [...tags, ...case.tags]
     collect_key.value.add $case_name $case_tags $case.func $base $case.params $test_def.location
   func
@@ -829,8 +829,8 @@ def register name@(Str | nil) tags@Tuple[*Str] func@TestFn[{}] -> TestFn[{}]
 # its values is passed to the test function in turn.
 #
 # Decorators apply from the bottom up, each over the result of the one below.
-# Stacked `parametrize` decorators take the product of their axes, and a
-# fixture receives the axes of any `parametrize` above it. Case names list the
+# Stacked `matrix` decorators take the product of their axes, and a
+# fixture receives the axes of any `matrix` above it. Case names list the
 # axes closest to the `def` first, those of one decorator as written:
 # `$base_name/$axis1=$v/$axis2=$v/...`.
 #
@@ -838,11 +838,11 @@ def register name@(Str | nil) tags@Tuple[*Str] func@TestFn[{}] -> TestFn[{}]
 #
 # ```
 # #[test]
-# #[parametrize backend: [sqlite_conn, tagged(postgres_conn, "slow")]]
+# #[matrix backend: [sqlite_conn, tagged(postgres_conn, "slow")]]
 # def connects :backend
 #   backend.ping()
 # ```
-@def parametrize[A @ {*(Sym): Value}]
+@def matrix[A @ {*(Sym): Value}]
   # Each axis, as the values to pass under its name, raw or wrapped by
   # `tagged(value, ...tags)`.
   **axes @ ...Iterable[A | Tagged[A]]
@@ -850,19 +850,16 @@ do -> (@[S @ {*(Sym): Value}] TestFn[{...A, ...S}] -> TestFn[S])
 
 # Runs a test function once for each combination of values of one or more
 # axes, returning the decorated test for [`test`](test.test).
-@def parametrize[A @ {*(Sym): Value}, S @ {*(Sym): Value}]
+@def matrix[A @ {*(Sym): Value}, S @ {*(Sym): Value}]
   # Test function, or a test already decorated with
-  # `parametrize` or a fixture.
+  # `matrix` or a fixture.
   func @ TestFn[{...A, ...S}]
   # Each axis, as the values to pass under its name, raw or wrapped by
   # `tagged(value, ...tags)`.
   **axes @ ...Iterable[A | Tagged[A]]
 do -> TestFn[S]
 
-pub def parametrize
-  func = nil
-  **axes
-do
+pub def matrix func = nil **axes
   let normalized @ Array[(Sym, Array[Tagged[Value]])] = []
   # An overload's axes are a mapped pack, which the checker can't iterate
   for name values = (axes !@ Pack[**Iterable[Value]])
@@ -870,7 +867,7 @@ do
     for value = values
       tagged_values.push $(normalize_param_value value)
     if (tagged_values.len == 0)
-      throw std.ValueError "parametrize: '$name' has no values"
+      throw std.ValueError "matrix: '$name' has no values"
     normalized.push (name, tagged_values)
   if type(func, std.Nil)
     let decorate = do |func @ TestFn[{*(Sym): Value}] <Value >Value| expand $func $normalized

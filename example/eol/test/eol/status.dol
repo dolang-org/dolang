@@ -3,7 +3,7 @@
 import eol: {Release}
 import eol.status: status
 import time: {Date}
-import test: {assert_eq, parametrize, test}
+import test: {assert_eq, matrix, test}
 
 let TODAY = Date.from_ymd 2026 1 1
 
@@ -21,7 +21,7 @@ let CLASSIFIED = $
   "2026-04-02": :SUPPORTED:
 
 #[test]
-#[parametrize eol: ["2025-06-30", "2026-01-01", "2026-01-02", "2026-04-01", "2026-04-02"]]
+#[matrix eol: ["2025-06-30", "2026-01-01", "2026-01-02", "2026-04-01", "2026-04-02"]]
 def classifies_by_date :eol
   let release = cycle "1.0" :eol
   assert_eq (status.classify release today: TODAY) $CLASSIFIED[eol]
@@ -56,7 +56,7 @@ let FOUND = $
   "3.90": "3"
 
 #[test]
-#[parametrize version: ["3.9", "3.9.18", "3.10.1", "3.11", "2.7.18", "2", "3.90"]]
+#[matrix version: ["3.9", "3.9.18", "3.10.1", "3.11", "2.7.18", "2", "3.90"]]
 def finds_release :version
   let found = status.find_release $RELEASES $version
   assert_eq (found && found.name) $FOUND[version]

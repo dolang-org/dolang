@@ -15,7 +15,7 @@ import json proc shell term
     - assert_throws
     - assert_type
     - fail
-    - parametrize
+    - matrix
     - tagged
     - test
     tags: register_tags
@@ -127,13 +127,13 @@ def rejects_non_string_tags <ScriptIn >ScriptOut
     assert_eq (run_tests jobs: 1 module_jobs: 1 capture: true path) 1
 
 #[test]
-def parametrize_expands_cartesian_product <ScriptIn >ScriptOut
+def matrix_expands_cartesian_product <ScriptIn >ScriptOut
   with_temp_dir do |dir|
-    let path = (dir / "parametrize.dol")
+    let path = (dir / "matrix.dol")
     path.write r|
-      import test: {assert, parametrize, test}
+      import test: {assert, matrix, test}
 
-      #[test, parametrize color: ["red", "blue"] size: [1, 2]]
+      #[test, matrix color: ["red", "blue"] size: [1, 2]]
       def combo :color :size
         assert (color == "red" || color == "blue")
         assert (size == 1 || size == 2)
@@ -155,13 +155,13 @@ def parametrize_expands_cartesian_product <ScriptIn >ScriptOut
       - "plain"
 
 #[test]
-def parametrize_sanitizes_slashes_in_case_names <ScriptIn >ScriptOut
+def matrix_sanitizes_slashes_in_case_names <ScriptIn >ScriptOut
   with_temp_dir do |dir|
-    let path = (dir / "parametrize_slash.dol")
+    let path = (dir / "matrix_slash.dol")
     path.write r|
-      import test: {assert_eq, parametrize, test}
+      import test: {assert_eq, matrix, test}
 
-      #[test, parametrize path: ["a/b/c"]]
+      #[test, matrix path: ["a/b/c"]]
       def combo :path
         assert_eq $path "a/b/c"
 
@@ -173,22 +173,22 @@ def parametrize_sanitizes_slashes_in_case_names <ScriptIn >ScriptOut
     assert_eq $seen ["combo/path=a_b_c"]
 
 #[test]
-def parametrize_composes_with_fixture <ScriptIn >ScriptOut
+def matrix_composes_with_fixture <ScriptIn >ScriptOut
   with_temp_dir do |dir|
-    let path = (dir / "fixture_parametrize.dol")
+    let path = (dir / "fixture_matrix.dol")
     path.write r|
       import test:
         - assert
         - assert_eq
         - fixture
-        - parametrize
+        - matrix
         - test
 
       #[fixture]
       def inject block ...rest
         block(...rest, extra: "injected")
 
-      #[test, inject, parametrize kind: ["a", "b"]]
+      #[test, inject, matrix kind: ["a", "b"]]
       def combo :kind :extra
         assert_eq $extra "injected"
         assert (kind == "a" || kind == "b")
@@ -208,7 +208,7 @@ def a_fixture_sees_no_axes_from_below <ScriptIn >ScriptOut
       import test:
         - assert_eq
         - fixture
-        - parametrize
+        - matrix
         - test
 
       #[fixture]
@@ -216,7 +216,7 @@ def a_fixture_sees_no_axes_from_below <ScriptIn >ScriptOut
         assert_eq $kind nil
         block(...rest, extra: "injected")
 
-      #[test, inject, parametrize kind: ["a"]]
+      #[test, inject, matrix kind: ["a"]]
       def combo :kind :extra
         assert_eq $kind "a"
         assert_eq $extra "injected"
@@ -226,7 +226,7 @@ def a_fixture_sees_no_axes_from_below <ScriptIn >ScriptOut
 #[test]
 def a_decorated_test_runs_each_case_when_called <ScriptIn >ScriptOut
   let calls @ Array[Int] = []
-  let decorated = parametrize (do |:n| calls.push n) n: [1, 2]
+  let decorated = matrix (do |:n| calls.push n) n: [1, 2]
   decorated()
   assert_eq $calls [1, 2]
 
@@ -267,17 +267,17 @@ def tests_and_modules_read_no_input <ScriptIn >ScriptOut
     assert_eq $status 0
 
 #[test]
-def parametrize_per_value_tags_are_honored <ScriptIn >ScriptOut
+def matrix_per_value_tags_are_honored <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "tagged_params.dol")
     path.write r|
       import test:
         - assert
-        - parametrize
+        - matrix
         - tagged
         - test
 
-      #[test tags: ["base"], parametrize backend: ["sqlite", tagged("postgres", "slow")]]
+      #[test tags: ["base"], matrix backend: ["sqlite", tagged("postgres", "slow")]]
       def connects :backend
         assert (backend == "sqlite" || backend == "postgres")
 
@@ -373,9 +373,9 @@ def info_reports_id_base_and_params <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let path = (dir / "ids.dol")
     path.write r|
-      import test: {parametrize, test}
+      import test: {matrix, test}
 
-      #[test, parametrize color: ["red", "a/b"] size: [1]]
+      #[test, matrix color: ["red", "a/b"] size: [1]]
       def combo :color :size
         [color, size]
 
@@ -413,7 +413,7 @@ def info_reports_definition_locations <ScriptIn >ScriptOut
     let path = (dir / "located.dol")
     let source = r|
       import helpers
-      import test: {fixture, parametrize, test}
+      import test: {fixture, matrix, test}
 
       #[fixture]
       def inject block ...rest
@@ -430,7 +430,7 @@ def info_reports_definition_locations <ScriptIn >ScriptOut
       def fixtured :extra
         extra
 
-      #[test, parametrize n: [1]]
+      #[test, matrix n: [1]]
       def param :n
         n
 
@@ -537,14 +537,14 @@ def cli_json_records <ScriptIn >ScriptOut
     let path = (dir / "records.dol")
     path.write r|
       import test:
-        - parametrize
+        - matrix
         - tagged
         - tags
         - test
 
       tags "suite"
 
-      #[test, parametrize backend: ["sqlite", tagged("pg", "slow")]]
+      #[test, matrix backend: ["sqlite", tagged("pg", "slow")]]
       def connects :backend
         backend
     let module = module_of $path
