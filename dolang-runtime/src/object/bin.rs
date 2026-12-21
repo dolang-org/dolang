@@ -69,7 +69,7 @@ async fn value_to_pattern<'v, 's>(
                 .as_bin(strand)
                 .ok_or_else(|| Error::type_error(strand, "invalid pattern: not binary data"))?;
             acc.extend_from_slice(&bin.to_vec());
-            strand.check_trap_gc()?;
+            strand.check_work_gc()?;
         }
         Ok(acc)
     })

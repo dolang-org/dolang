@@ -182,7 +182,7 @@ pub(crate) async fn from_builtin_args<'v, 's>(
         loop {
             counter += 1;
             if counter % crate::INTERRUPT_INTERVAL == 0 {
-                strand.check_trap_gc()?;
+                strand.check_work_gc()?;
             }
             match args.next() {
                 // SAFETY: the value moves straight into the borrowed sink
@@ -325,7 +325,7 @@ impl<'v> Protocol<'v> for TupleObj<'v> {
         let inner = this.items();
         for i in 0..inner.len() {
             if (i + 1) % crate::INTERRUPT_INTERVAL == 0 {
-                strand.check_trap()?;
+                strand.check_work()?;
             }
             let elem = unsafe { inner.get_unchecked(i) };
             elem.hash(strand, hasher)?;
@@ -349,7 +349,7 @@ impl<'v> Protocol<'v> for TupleObj<'v> {
                 }
                 for (i, (l, r)) in left.iter().zip(right.iter()).enumerate() {
                     if (i + 1) % crate::INTERRUPT_INTERVAL == 0 {
-                        strand.check_trap()?;
+                        strand.check_work()?;
                     }
                     if !l.eq(strand, r)? {
                         strand.store(&mut out, Value::from_bool(false));
@@ -376,7 +376,7 @@ impl<'v> Protocol<'v> for TupleObj<'v> {
                 let right = other.items();
                 for (i, (l, r)) in left.iter().zip(right.iter()).enumerate() {
                     if (i + 1) % crate::INTERRUPT_INTERVAL == 0 {
-                        strand.check_trap()?;
+                        strand.check_work()?;
                     }
                     if !l.eq(strand, r)? {
                         let flag = l.lt(strand, r)?;
@@ -526,7 +526,7 @@ impl<'v> Protocol<'v> for TupleObj<'v> {
                 let mut found = false;
                 for (i, elem) in inner.iter().enumerate() {
                     if (i + 1) % crate::INTERRUPT_INTERVAL == 0 {
-                        strand.check_trap()?;
+                        strand.check_work()?;
                     }
                     if elem.eq(strand, &needle)? {
                         found = true;

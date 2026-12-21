@@ -1978,8 +1978,8 @@ impl<'v, 's> Strand<'v, 's> {
     /// Check trap without running garbage collection.
     /// Safe to call while holding GC object borrows.  Host-provided functions that
     /// perform CPU-bound work without significant allocation should use this.
-    pub fn check_trap(&mut self) -> Result<'v, 's, ()> {
-        self.vm().check_trap(self)
+    pub fn check_work(&mut self) -> Result<'v, 's, ()> {
+        self.vm().check_work(self)
     }
 
     /// Check trap and run GC if the collection threshold is exceeded.
@@ -1987,23 +1987,23 @@ impl<'v, 's> Strand<'v, 's> {
     /// objects whose reference counts drop to zero during trial deletion.
     /// Host-provided functions that allocate or iterate over potentially large
     /// structures should use this.
-    pub fn check_trap_gc(&mut self) -> Result<'v, 's, ()> {
-        self.vm().check_trap_gc(self)
+    pub fn check_work_gc(&mut self) -> Result<'v, 's, ()> {
+        self.vm().check_work_gc(self)
     }
 
     /// Check trap, run GC if needed, and periodically yield.
     ///
-    /// Does everything [`check_trap_gc`](Self::check_trap_gc) does, and every so many
+    /// Does everything [`check_work_gc`](Self::check_work_gc) does, and every so many
     /// calls suspends the strand once, so that its executor gets a turn and pending
     /// interrupts are observed even in code that would otherwise never suspend, as
     /// [`yield_now`](Self::yield_now) does. The yield is skipped inside
     /// [`sync`](Self::sync), where suspending is an error.
     ///
     /// Host-provided functions that loop without bound in an async context, without
-    /// calling Do code, should use this instead of `check_trap_gc`.
+    /// calling Do code, should use this instead of `check_work_gc`.
     #[inline]
     pub async fn check_yield(&mut self) -> Result<'v, 's, ()> {
-        self.check_trap_gc()?;
+        self.check_work_gc()?;
         let inner = self.inner;
         let left = inner.yield_countdown.get() - 1;
         if left != 0 {

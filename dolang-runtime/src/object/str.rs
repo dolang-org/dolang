@@ -69,7 +69,7 @@ async fn value_to_pattern<'v, 's>(
                 .as_str(strand)
                 .ok_or_else(|| Error::type_error(strand, "invalid pattern: not a string"))?;
             acc.extend(String::from(str).chars());
-            strand.check_trap_gc()?;
+            strand.check_work_gc()?;
         }
         Ok(acc)
     })

@@ -401,7 +401,7 @@ impl<'v> Object<'v> for Text {
                             false,
                             &item,
                         )?;
-                        strand.check_trap_gc()?;
+                        strand.check_work_gc()?;
                     }
                     create_text(strand, global, joined, out);
                     Ok(())

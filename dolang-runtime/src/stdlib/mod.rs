@@ -346,7 +346,7 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
             let mut hasher = strand.vm().hasher();
             for (i, slot) in values.enumerate() {
                 if (i + 1) % crate::INTERRUPT_INTERVAL == 0 {
-                    strand.check_trap()?;
+                    strand.check_work()?;
                 }
                 slot.hash(strand, &mut hasher)?;
             }
