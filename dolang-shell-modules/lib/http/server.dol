@@ -1,0 +1,209 @@
+# A small HTTP server for scripts, made of block-scoped building blocks.
+#
+# [`serve`](http.server.serve) runs a handler until the script is stopped:
+#
+# ```
+# serve port: 8080 do |req|
+#   req.respond "hello\n"
+# ```
+#
+# The building blocks hand out work at three levels, and the script decides
+# which strands do it. A [`Listener`](http.server.Listener) yields accepted
+# connections, a served [`Connection`](http.server.Connection) yields
+# requests, and a handled [`Request`](http.server.Request) is answered with
+# [`respond`](http.server.Request.respond):
+#
+# ```
+# listen port: 8080 do |listener|
+#   strand.scope do |s|
+#     for accepted = listener
+#       s.launch do
+#         accepted.serve do |conn|
+#           for admitted = conn
+#             admitted.handle do |req|
+#               req.respond status: 200 "hello\n"
+# ```
+#
+# What iteration yields still belongs to its parent, which closes it on exit.
+# `serve` and `handle` claim it for the duration of a block.
+#
+# [`files`](http.server.files) makes a handler that serves a directory:
+#
+# ```
+# serve port: 8080 (files "site")
+# ```
+
+@check strict
+
+import fs: {., Path} std: {RuntimeError} time: {@DateTime} sys
+
+@let Headers = Dict[Str | Sym, Str | DateTime]
+
+pub import http._server:
+  - listen
+  - Listener
+  - Accepted
+  - Connection
+  - Admitted
+  - Request
+  - Response
+
+def raise err @ RuntimeError
+  throw err
+
+# Serves a listener's connections until its iteration ends, handling each
+# request with `handler`.
+#
+# A [`BrokenPipeError`](sys.BrokenPipeError) from the handler is dropped,
+# since it means the peer left. Any other
+# [`RuntimeError`](std.RuntimeError) is passed to `on_error`, and the server
+# carries on if that returns. By default it raises the error again, which
+# ends `dispatch`, as any other error from the handler does.
+pub def dispatch
+  # Listener to serve.
+  listener @ Listener
+  # Called with each request.
+  handler @ (Request -> nil)
+  # Connections served at once. 64 by default.
+  :connections @ Int = 64
+  # Requests handled at once on one connection. 16 by default. Only HTTP/2
+  # connections carry more than one.
+  :requests @ Int = 16
+  # Called with a [`RuntimeError`](std.RuntimeError) the handler raised. By
+  # default it raises the error again.
+  :on_error @ (RuntimeError -> nil) = raise
+do
+  strand.pool $connections $listener do |accepted|
+    accepted.serve do |conn|
+      strand.pool $requests $conn do |admitted|
+        try
+          admitted.handle $handler
+        catch sys.BrokenPipeError: _
+          # The peer left.
+          nil
+        catch RuntimeError: err
+          on_error $err
+
+# Binds a listening socket and serves it with `handler` until the calling
+# strand is canceled.
+pub def serve
+  # Called with each request.
+  handler @ (Request -> nil)
+  # Address to bind. `127.0.0.1` by default.
+  :host @ Str = "127.0.0.1"
+  # Port to bind. 8080 by default.
+  :port @ Int = 8080
+  # Connections served at once. 64 by default.
+  :connections @ Int = 64
+  # Requests handled at once on one connection. 16 by default.
+  :requests @ Int = 16
+  # Called with a [`RuntimeError`](std.RuntimeError) the handler raised. By
+  # default it raises the error again.
+  :on_error @ (RuntimeError -> nil) = raise
+do
+  listen :host :port do |listener|
+    dispatch $listener $handler :connections :requests :on_error
+
+# Media types by file extension. Text types are sent as UTF-8.
+let MEDIA_TYPES = $
+  "css": "text/css; charset=utf-8"
+  "gif": "image/gif"
+  "htm": "text/html; charset=utf-8"
+  "html": "text/html; charset=utf-8"
+  "ico": "image/x-icon"
+  "jpeg": "image/jpeg"
+  "jpg": "image/jpeg"
+  "js": "text/javascript; charset=utf-8"
+  "json": "application/json"
+  "map": "application/json"
+  "md": "text/markdown; charset=utf-8"
+  "mjs": "text/javascript; charset=utf-8"
+  "pdf": "application/pdf"
+  "png": "image/png"
+  "svg": "image/svg+xml"
+  "txt": "text/plain; charset=utf-8"
+  "wasm": "application/wasm"
+  "webp": "image/webp"
+  "woff": "font/woff"
+  "woff2": "font/woff2"
+  "xml": "application/xml"
+
+let REASONS = $
+  "301": "Moved Permanently"
+  "403": "Forbidden"
+  "404": "Not Found"
+  "405": "Method Not Allowed"
+
+# Answers with a status and a line of text naming it.
+def refuse req@Request status@Int headers@Headers = {} -> Int
+  let all @ Headers = {"content-type": "text/plain; charset=utf-8", ...headers}
+  req.respond status: $status headers: $all "$status $(REASONS[str(status)])\n"
+  status
+
+# Whether a decoded path segment may name an entry of a served directory.
+def plain_name segment @ Str -> Bool
+  let special = (segment == "" || segment == "." || segment == "..")
+  (!special && !["/", "\\", "\0"].any(segment.contains))
+
+# Whether `path` is `root` or lies under it. Both are canonical.
+def within root@Path path@Path -> Bool
+  let base = root.components
+  let parts = path.components
+  (parts.len >= base.len && parts[..base.len] == base[..])
+
+# Answers `req` with the file its path names under the canonical `root`,
+# returning the status.
+def send_file root@Path req@Request -> Int
+  if (req.method != "GET" && req.method != "HEAD")
+    return refuse $req 405 {allow: "GET, HEAD"}
+  let segments = [...req.url.segments]
+  # A trailing slash asks for a directory.
+  let slash = (segments.len > 0 && segments[segments.len - 1] == "")
+  if slash
+    segments.pop()
+  if !segments.all(plain_name)
+    return refuse $req 404
+  try
+    let target = Path.join(root, ...segments).canonical()
+    if (target.metadata().type == :DIR:)
+      if !slash
+        let query = (req.query == nil && "" || "?$(req.query)")
+        return refuse $req 301 {location: "$(req.path)/$query"}
+      target = (target / "index.html").canonical()
+    let meta = target.metadata()
+    # A symbolic link may lead out of the root.
+    if (!within(root, target) || meta.type != :FILE:)
+      return refuse $req 404
+    let media = MEDIA_TYPES.get ((target.ext || "").lower()) default: "application/octet-stream"
+    let headers @ Headers = {"content-type": media, "content-length": str(meta.size)}
+    fs.open $target buffer: false do |file|
+      req.respond $file :headers
+    200
+  catch sys.NotFoundError: _
+    refuse $req 404
+  catch sys.PermissionDeniedError: _
+    refuse $req 403
+
+def ignore _req@Request _status@Int => nil
+
+# Returns a handler that serves the files under a directory.
+#
+# A request path names a file relative to `root`, and a path naming a
+# directory serves its `index.html`. Only `GET` and `HEAD` are answered. A
+# path that names nothing, or that leads out of `root` (through `..` or a
+# symbolic link), gets a 404, and one the server may not read gets a 403. The
+# `content-type` header follows the file's extension.
+#
+# ```
+# serve port: 8080 (files "site")
+# ```
+pub def files
+  # Directory to serve.
+  root @ (Str | Path)
+  # Called with each request and the status it was answered with.
+  :on_response @ ((Request, Int, <Value, >Value) -> nil) = ignore
+do -> (Request -> nil)
+  let root = Path(root).canonical()
+  do |req|
+    let status = send_file $root $req
+    on_response $req $status

@@ -50,6 +50,7 @@ nav:
     - shell/modules.md
     - shell/cli-tools.md
     - shell/testing.md
+    - shell/http-server.md
     - shell/vfs.md
     - shell/containers.md
     - shell/ssh.md

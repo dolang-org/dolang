@@ -1,0 +1,303 @@
+# Native building blocks of the [`http.server`](http.server) module, which
+# exports them.
+
+@check strict
+
+import io: {Io} time: {@DateTime} url: {@Url}
+
+# A listening socket. Iterating it accepts connections.
+#
+# Iteration ends once the listener is shut down or closed. A failure to accept
+# raises from the iteration, except one that concerns only the connection
+# being accepted, which is skipped.
+pub class Listener: std.Iter[Accepted]
+  # The server's base URL. Use `/` to build request paths: the URL's string
+  # form ends in `/`. A listener bound to every address (`0.0.0.0` or `::`)
+  # gives the loopback address here.
+  #[getter]
+  pub def url self -> Url
+    ...
+
+  # The bound IP address, such as `127.0.0.1` or `::1`.
+  #[getter]
+  pub def address self -> Str
+    ...
+
+  # The bound port.
+  #[getter]
+  pub def port self -> Int
+    ...
+
+  # Accepts one connection.
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the listener was shut down or closed.
+  pub def accept self -> Accepted
+    ...
+
+  # Stops the server gracefully.
+  #
+  # The listener stops accepting, and its iteration ends. Each served
+  # connection finishes the requests in flight, and then its iteration ends.
+  # Connections accepted but not yet served stay open until the listener is
+  # closed.
+  pub def shutdown self
+    ...
+
+  # Stops accepting, and closes every accepted connection that nothing has
+  # served. Served connections are left to their `serve` blocks.
+  pub def close self
+    ...
+
+  pub def (next) self -> Accepted
+    ...
+
+# A connection a [`Listener`](http.server.Listener) accepted, which nothing
+# serves yet.
+#
+# It belongs to the listener, which closes it on exit, until
+# [`serve`](http.server.Accepted.serve) claims it.
+pub class Accepted
+  # The peer's IP address.
+  #[getter]
+  pub def peer self -> Str
+    ...
+
+  # The peer's port.
+  #[getter]
+  pub def peer_port self -> Int
+    ...
+
+  # Serves the connection for the duration of `block`.
+  #
+  # The connection is closed when the block exits, however it exits, and the
+  # blocks still [handling](http.server.Admitted.handle) its requests are
+  # canceled. A failure the peer causes, such as a reset or a malformed request,
+  # ends the connection's iteration and raises nothing.
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the connection was served before, or was
+  # closed, as it is once its listener exits.
+  pub def serve[R]
+    self
+    # Called with the connection.
+    block @ (Connection -> R)
+  do -> R
+    ...
+
+  # Closes the connection without serving it.
+  pub def close self
+    ...
+
+# A connection being served. Iterating it yields each request as it arrives.
+#
+# HTTP/1 requests arrive one at a time, each after the response to the one
+# before. HTTP/2 requests arrive concurrently. Iteration ends when the
+# connection does. Several strands may iterate one connection.
+pub class Connection: std.Iter[Admitted]
+  pub def (next) self -> Admitted
+    ...
+
+# A request that has arrived, which nothing handles yet.
+#
+# It belongs to its connection until
+# [`handle`](http.server.Admitted.handle) claims it. Its head is readable, so
+# a script can decide where to handle it.
+pub class Admitted
+  # The request method, such as `"GET"`.
+  #[getter]
+  pub def method self -> Str
+    ...
+
+  # The path of the request target.
+  #[getter]
+  pub def path self -> Str
+    ...
+
+  # The query of the request target, without its `?`, if it has one.
+  #[getter]
+  pub def query self -> (Str | nil)
+    ...
+
+  # The URL requested. Its host is the one the client named, in the `host`
+  # header or the request target, and otherwise the address the connection
+  # was accepted on.
+  #[getter]
+  pub def url self -> Url
+    ...
+
+  # The request headers. A value that parses as an HTTP-date is a
+  # [`DateTime`](time.DateTime).
+  #[getter]
+  pub def headers self -> Map[Str, Str | DateTime]
+    ...
+
+  # Handles the request for the duration of `block`.
+  #
+  # The block answers with [`Request.respond`](http.server.Request.respond).
+  # If it exits without responding, the client gets a 500. An error it raises
+  # is raised from `handle`, after the client gets a 500 or, if the response
+  # had begun, a broken response.
+  #
+  # If the peer goes away, the block is canceled wherever it is running.
+  #
+  # ## Errors
+  #
+  # | Exception                                | Condition                                    |
+  # | ---------------------------------------- | -------------------------------------------- |
+  # | [`StateError`](std.StateError)           | The request was handled before               |
+  # | [`BrokenPipeError`](sys.BrokenPipeError) | The block was canceled because the peer left |
+  pub def handle
+    self
+    # Called with the request.
+    block @ (Request -> nil)
+  do
+    ...
+
+# A request being handled.
+pub class Request
+  # The request method, such as `"GET"`.
+  #[getter]
+  pub def method self -> Str
+    ...
+
+  # The path of the request target.
+  #[getter]
+  pub def path self -> Str
+    ...
+
+  # The query of the request target, without its `?`, if it has one.
+  #[getter]
+  pub def query self -> (Str | nil)
+    ...
+
+  # The URL requested. Its host is the one the client named, in the `host`
+  # header or the request target, and otherwise the address the connection
+  # was accepted on.
+  #[getter]
+  pub def url self -> Url
+    ...
+
+  # The request headers. A value that parses as an HTTP-date is a
+  # [`DateTime`](time.DateTime).
+  #[getter]
+  pub def headers self -> Map[Str, Str | DateTime]
+    ...
+
+  # Reads the whole body.
+  #
+  # Reading the body consumes it: `body` and `io` each take it, and a second
+  # raises [`StateError`](std.StateError).
+  pub def body self -> Bin
+    ...
+
+  # Returns the body as a stream.
+  pub def io self -> Io
+    ...
+
+  # Sends a response with `body`.
+  #
+  # A readable [`Io`](io.Io) is drained as the body, and is the caller's to
+  # close once `respond` returns. If reading it fails, the client sees the
+  # response break off. With a `content-length` header, that many bytes are
+  # read, and a stream that ends sooner breaks the response off as well.
+  # Without one, the body is sent chunked.
+  #
+  # A response that has no body, such as one to a `HEAD` request or with
+  # status 204 or 304, sends none of `body`, and may declare any
+  # `content-length`.
+  @def respond
+    self
+    # The response body. Empty by default.
+    body @ (Str | Bin | Io | nil) = ...
+    # The status code. 200 by default.
+    :status @ Int = ...
+    # The response headers.
+    :headers @ Dict[Str | Sym, Str | DateTime] = ...
+  do -> nil
+
+  # Sends the head of a response and calls `block` to write its body, which
+  # ends when the block exits.
+  #
+  # If the block raises, the client sees the response break off. For a
+  # response that has no body, what the block writes is dropped.
+  @def respond
+    self
+    # Called with the response.
+    block @ (Response -> nil)
+    # The status code. 200 by default.
+    :status @ Int = ...
+    # The response headers.
+    :headers @ Dict[Str | Sym, Str | DateTime] = ...
+  do -> nil
+
+  # ## Errors
+  #
+  # | Exception                                | Condition                                                                               |
+  # | ---------------------------------------- | --------------------------------------------------------------------------------------- |
+  # | [`StateError`](std.StateError)           | A response was sent, or `handle` exited                                                 |
+  # | [`ValueError`](std.ValueError)           | `body` is an `Io` that does not read, or a `content-length` header differs from its size |
+  # | [`BrokenPipeError`](sys.BrokenPipeError) | The peer is gone                                                                        |
+  pub def respond self ...args
+    ...
+
+# The body of a response being written: a stream that only writes.
+#
+# Each write is sent as it is, so wrap the response in an
+# [`io.Buffered`](io.Buffered) to gather small writes. A native stream given
+# the response as its sink, such as a
+# [`compress.Compressor`](compress.Compressor), writes to the connection
+# directly.
+pub class Response: Io
+  # Whether the body is still being written.
+  #[getter]
+  pub def writable self -> Bool
+    ...
+
+  # Sends `data` as a chunk of the body, waiting while the connection is
+  # behind.
+  #
+  # ## Returns
+  #
+  # The number of bytes written, which is all of them.
+  #
+  # ## Errors
+  #
+  # | Exception                                | Condition          |
+  # | ---------------------------------------- | ------------------ |
+  # | [`StateError`](std.StateError)           | The body has ended |
+  # | [`BrokenPipeError`](sys.BrokenPipeError) | The peer is gone   |
+  pub def write
+    self
+    # Data to write.
+    *data @ (Str | Bin)
+  do -> Int
+    ...
+
+  # Ends the body. The `respond` block does this when it exits.
+  pub def close self
+    ...
+
+# Binds a listening socket.
+@def listen
+  # Address to bind. `127.0.0.1` by default.
+  :host @ Str = ...
+  # Port to bind. By default the system picks a free one.
+  :port @ Int = ...
+do -> Listener
+
+# Binds a listening socket and calls `block` with it. The listener is closed
+# when the block exits.
+@def listen[R]
+  # Called with the listener.
+  block @ (Listener -> R)
+  # Address to bind. `127.0.0.1` by default.
+  :host @ Str = ...
+  # Port to bind. By default the system picks a free one.
+  :port @ Int = ...
+do -> R
+
+pub def listen ...args
+  ...

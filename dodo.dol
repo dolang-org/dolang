@@ -391,8 +391,7 @@ def typecheck spec rest :all = false
   let sources = $
     if all
       - dolang-shell-modules/resource/provision.dol
-      for name = ["admin", "boot", "compile", "docker", "dodo", "doze", "fs", "libvirt", "podman", "proc", "repl", "ssh", "test", "transfer", "wsl"]
-        - "dolang-shell/entrypoint/$name.dol"
+      ...glob("dolang-shell/entrypoint/*.dol")
       ...glob("testlib/testlib/*.dol")
       ...glob("test/**/*.dol")
   with_build_env $spec do
@@ -780,7 +779,7 @@ dodo.rules $
       let spec = Spec $args
       let ignore = "($("|".join COV_IGNORE))"
       spec.cargo llvm-cov report --html --ignore-filename-regex $ignore
-      dodo.show python3 -m http.server 8080 -d target/llvm-cov/html/ -b localhost
+      dodo.show dolang -m http.server 8080 -d target/llvm-cov/html/ -b 127.0.0.1
 
   rustdoc:
     help: build selected rustdoc packages
@@ -790,7 +789,7 @@ dodo.rules $
     help: build and serve rustdoc locally
     do |_|
       rustdoc_build()
-      dodo.show python3 -m http.server 8080 -d target/doc -b localhost
+      dodo.show dolang -m http.server 8080 -d target/doc -b 127.0.0.1
 
   "serve-mkdocs":
     help: build and serve the MkDocs site
@@ -814,7 +813,7 @@ dodo.rules $
     help: build and serve the static browser playground
     do |args|
       playground_build (Spec args tuple: WASM_TUPLE profile: "wasm")
-      dodo.show python3 -m http.server 8080 -d target/playground/ -b localhost
+      dodo.show dolang -m http.server 8080 -d target/playground/ -b 127.0.0.1
 
   "playground-test":
     help: build and test the browser playground (requires Playwright Chromium)
@@ -864,7 +863,7 @@ dodo.rules $
     help: build and serve the complete GitHub Pages site
     do |args|
       build_pages (Spec args tuple: WASM_TUPLE profile: "wasm")
-      dodo.show python3 -m http.server 8080 -d site/ -b localhost
+      dodo.show dolang -m http.server 8080 -d site/ -b 127.0.0.1
 
   fmt:
     help: format Rust

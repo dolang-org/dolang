@@ -117,6 +117,13 @@ dolang -m dodo --list
 dolang -m test -- test
 ```
 
+`http.server` serves a directory over HTTP, logging each request
+([HTTP Server](http-server.md#serving-files)):
+
+```bash
+dolang -m http.server 8080 -d site
+```
+
 When no entrypoint has the name, `-m` runs the program of that name installed by
 [`doze install`](../tooling/doze.md#installing). It looks in the site
 directories `--site-dir` gives, in command-line order, then in the default
