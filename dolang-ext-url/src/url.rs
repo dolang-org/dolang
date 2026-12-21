@@ -15,6 +15,7 @@ use dolang::runtime::{
     vm::Register,
     with_instance,
 };
+use dolang_ext_net::{cast_ip_addr, create_ip_addr};
 use percent_encoding::percent_decode_str;
 
 use crate::global::Global;
@@ -261,10 +262,11 @@ impl<'v> Object<'v> for Url {
                 Ok(())
             })
             .get("host", |this, strand, out| {
-                if let Some(host) = this.annex().inner.host_str() {
-                    strand.store(out, host);
-                } else {
-                    strand.store(out, Nil);
+                match this.annex().inner.host() {
+                    Some(url::Host::Domain(name)) => strand.store(out, name),
+                    Some(url::Host::Ipv4(addr)) => create_ip_addr(strand, addr.into(), out),
+                    Some(url::Host::Ipv6(addr)) => create_ip_addr(strand, addr.into(), out),
+                    None => strand.store(out, Nil),
                 }
                 Ok(())
             })
@@ -323,6 +325,41 @@ impl<'v> Object<'v> for Url {
                         .ok_or_else(|| Error::type_error(strand, "expected Str or nil"))?;
                     strand.access(|x| url.set_query(Some(query.as_str(x))))
                 }
+                create_url_with_global(this.annex().global, strand, url, out);
+                Ok(())
+            })
+            .method("with_host", async move |this, strand, args, out| {
+                unpack!(strand, args => host);
+                let mut url = this.annex().inner.clone();
+                if let Some(addr) = cast_ip_addr(strand, &host) {
+                    url.set_ip_host(addr)
+                        .map_err(|()| Error::value(strand, "URL cannot have a host"))?;
+                } else {
+                    let host = host
+                        .as_str(strand)
+                        .ok_or_else(|| Error::type_error(strand, "expected Str or IpAddr"))?;
+                    strand
+                        .access(|x| url.set_host(Some(host.as_str(x))))
+                        .into_do_data(strand)?;
+                }
+                create_url_with_global(this.annex().global, strand, url, out);
+                Ok(())
+            })
+            .method("with_port", async move |this, strand, args, out| {
+                unpack!(strand, args => port);
+                let mut url = this.annex().inner.clone();
+                let port = if port.is_nil() {
+                    None
+                } else {
+                    let port = port
+                        .as_int(strand)
+                        .ok_or_else(|| Error::type_error(strand, "expected Int or nil"))?;
+                    let port = u16::try_from(port)
+                        .map_err(|_| Error::value(strand, "port out of range"))?;
+                    Some(port)
+                };
+                url.set_port(port)
+                    .map_err(|()| Error::value(strand, "URL cannot have a port"))?;
                 create_url_with_global(this.annex().global, strand, url, out);
                 Ok(())
             })

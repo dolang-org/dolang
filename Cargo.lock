@@ -855,6 +855,7 @@ dependencies = [
  "bytes",
  "dolang",
  "dolang-ext-json",
+ "dolang-ext-net",
  "dolang-ext-shell",
  "dolang-ext-time",
  "dolang-ext-url",
@@ -876,6 +877,7 @@ version = "0.1.1"
 dependencies = [
  "bytes",
  "dolang",
+ "dolang-ext-net",
  "dolang-ext-shell",
  "dolang-ext-time",
  "dolang-ext-url",
@@ -903,6 +905,13 @@ version = "0.1.1"
 dependencies = [
  "dolang",
  "futures",
+]
+
+[[package]]
+name = "dolang-ext-net"
+version = "0.1.1"
+dependencies = [
+ "dolang",
 ]
 
 [[package]]
@@ -1038,6 +1047,7 @@ name = "dolang-ext-url"
 version = "0.1.1"
 dependencies = [
  "dolang",
+ "dolang-ext-net",
  "percent-encoding",
  "url",
 ]
@@ -1263,6 +1273,7 @@ dependencies = [
  "dolang-ext-http-server",
  "dolang-ext-json",
  "dolang-ext-load",
+ "dolang-ext-net",
  "dolang-ext-patch",
  "dolang-ext-progress",
  "dolang-ext-rand",
@@ -1414,6 +1425,7 @@ dependencies = [
  "dolang-ext-http",
  "dolang-ext-json",
  "dolang-ext-load",
+ "dolang-ext-net",
  "dolang-ext-patch",
  "dolang-ext-progress",
  "dolang-ext-rand",

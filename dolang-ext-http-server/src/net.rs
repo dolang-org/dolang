@@ -17,6 +17,7 @@ use dolang::runtime::{
     vm::ModuleBuilder,
     with_slots,
 };
+use dolang_ext_net::{cast_ip_addr, create_sock_addr};
 use dolang_ext_url::create_url;
 use tokio::{
     net::{TcpListener, TcpStream},
@@ -28,6 +29,12 @@ use crate::{
     global::{Global, Tag},
     server,
 };
+
+/// What `listen` binds to.
+enum Host {
+    Addr(IpAddr),
+    Name(String),
+}
 
 /// An accepted stream's progress.
 enum Unserved {
@@ -203,11 +210,7 @@ impl<'v> Object<'v> for Listener {
                 Ok(())
             })
             .get("address", |this, strand, out| {
-                strand.store(out, this.annex().shared.address.ip().to_string().as_str());
-                Ok(())
-            })
-            .get("port", |this, strand, out| {
-                strand.store(out, i64::from(this.annex().shared.address.port()));
+                create_sock_addr(strand, this.annex().shared.address, out);
                 Ok(())
             })
             .method("accept", async move |this, strand, args, out| {
@@ -273,11 +276,7 @@ impl<'v> Object<'v> for Accepted {
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
         builder
             .get("peer", |this, strand, out| {
-                strand.store(out, this.annex().peer.ip().to_string().as_str());
-                Ok(())
-            })
-            .get("peer_port", |this, strand, out| {
-                strand.store(out, i64::from(this.annex().peer.port()));
+                create_sock_addr(strand, this.annex().peer, out);
                 Ok(())
             })
             .method("serve", async move |this, strand, args, out| {
@@ -307,9 +306,13 @@ pub(crate) fn configure<'v, 'a>(
         .function("listen", async move |strand, args, mut out| {
             unpack!(strand, args => ?block, ?:host, ?:port);
             let global = strand.state::<Tag>();
+            // An address binds as given; a string may be a name to resolve.
             let host = match host {
-                Some(host) => host.to_string(strand)?,
-                None => "127.0.0.1".to_owned(),
+                Some(host) => match cast_ip_addr(strand, &host) {
+                    Some(addr) => Host::Addr(addr),
+                    None => Host::Name(host.to_string(strand)?),
+                },
+                None => Host::Addr(Ipv4Addr::LOCALHOST.into()),
             };
             let port = match port {
                 Some(port) => port
@@ -325,9 +328,11 @@ pub(crate) fn configure<'v, 'a>(
                 ));
             }
             dolang_ext_shell::require_host_network(strand)?;
-            let listener = TcpListener::bind((host.as_str(), port))
-                .await
-                .into_do_io(strand)?;
+            let listener = match &host {
+                Host::Addr(addr) => TcpListener::bind((*addr, port)).await,
+                Host::Name(name) => TcpListener::bind((name.as_str(), port)).await,
+            }
+            .into_do_io(strand)?;
             let address = listener.local_addr().into_do_io(strand)?;
             let shared = Rc::new(Shared {
                 listener: RefCell::new(Some(Rc::new(listener))),

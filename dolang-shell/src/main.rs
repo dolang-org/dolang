@@ -28,6 +28,7 @@ extern crate dolang_ext_http_mock;
 extern crate dolang_ext_http_server;
 #[cfg(feature = "json")]
 extern crate dolang_ext_json;
+extern crate dolang_ext_net;
 #[cfg(feature = "patch")]
 extern crate dolang_ext_patch;
 #[cfg(feature = "progress")]

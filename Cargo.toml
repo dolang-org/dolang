@@ -49,6 +49,7 @@ members = [
   "dolang-ext-rand",
   "dolang-ext-patch",
   "dolang-ext-uuid",
+  "dolang-ext-net",
   "dolang-ext-time",
   "dolang-rpc",
   "fuzz",
@@ -98,6 +99,7 @@ default-members = [
   "dolang-ext-rand",
   "dolang-ext-patch",
   "dolang-ext-uuid",
+  "dolang-ext-net",
   "dolang-ext-time",
   "dolang-rpc",
   "language-regression",
@@ -235,6 +237,10 @@ version = "0.1.1"
 
 [workspace.dependencies.dolang-ext-uuid]
 path = "dolang-ext-uuid"
+version = "0.1.1"
+
+[workspace.dependencies.dolang-ext-net]
+path = "dolang-ext-net"
 version = "0.1.1"
 
 

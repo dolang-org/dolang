@@ -65,7 +65,7 @@ def host_route_opens_on_host :remote@Bool
     with_vfs $remote do with_network :HOST: do
       assert_eq (http.get(url).text()) hello
       http.Client do |client| assert_eq (client.get(url).text()) hello
-      listen do |listener| assert (listener.port > 0)
+      listen do |listener| assert (listener.address.port > 0)
 
 #[test, matrix remote: [false, true]]
 def opened_objects_work_in_any_context :remote@Bool

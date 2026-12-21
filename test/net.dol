@@ -1,0 +1,234 @@
+@check strict
+
+import
+  net:
+    - ip_addr
+    - sock_addr
+    - IpAddr
+    - Ip4Addr
+    - Ip6Addr
+    - SockAddr
+  std:
+    - hash
+    - DataError
+    - TypeError
+    - @Unknown
+    - ValueError
+  test:
+    - assert
+    - assert_eq
+    - assert_ne
+    - assert_throws
+    - assert_type
+    - test
+
+def family addr @ IpAddr -> Str
+  match addr
+    Ip4Addr(_) => "v4"
+    Ip6Addr(_) => "v6"
+
+#[test]
+def ip_addr_parses_text()
+  let v4 = ip_addr "192.0.2.7"
+  assert_type $Ip4Addr $v4
+  assert_eq (str v4) "192.0.2.7"
+  assert_eq (family v4) "v4"
+
+  let v6 = ip_addr "2001:0db8:0:0:0:0:0:1"
+  assert_type $Ip6Addr $v6
+  assert_eq (str v6) "2001:db8::1"
+  assert_eq (family v6) "v6"
+
+  assert_eq $ip_addr(str(v4)) $v4
+  assert_eq $ip_addr(str(v6)) $v6
+  assert_eq $ip_addr(v4) $v4
+
+#[test]
+def ip_addr_rejects_loose_text()
+  for text = ["", "127.1", "192.0.2.07", "192.0.2.256", "192.0.2.7:80", "[::1]", "fe80::1%eth0", " ::1", "example.com"]
+    assert_throws $DataError str: "data error: invalid IP address" do
+      ip_addr $text
+
+#[test]
+def ip_addr_from_bytes()
+  assert_eq $ip_addr(b"\x7f\x00\x00\x01") $Ip4Addr.LOCALHOST
+  assert_eq $ip_addr(Ip6Addr.LOCALHOST.bytes) $Ip6Addr.LOCALHOST
+  assert_throws $ValueError str: "value error: expected exactly 4 or 16 bytes" do
+    ip_addr b"\x7f\x00\x00"
+  assert_throws $TypeError str: "type error: expected IpAddr, Str, or Bin" do
+    ip_addr (1 !@ Unknown)
+
+#[test]
+def constructors_take_only_bytes()
+  let v4 = Ip4Addr b"\xc0\x00\x02\x07"
+  assert_eq (str v4) "192.0.2.7"
+  assert_eq $v4.bytes b"\xc0\x00\x02\x07"
+  assert_eq $v4.octets (192, 0, 2, 7)
+
+  let v6 = Ip6Addr b"\x20\x01\x0d\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01"
+  assert_eq (str v6) "2001:db8::1"
+  assert_eq $v6.bytes.len 16
+  assert_eq $v6.segments (0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)
+
+  assert_throws $ValueError str: "value error: expected exactly 4 bytes" do
+    Ip4Addr b"\x7f\x00\x00\x01\x00"
+  assert_throws $ValueError str: "value error: expected exactly 16 bytes" do
+    Ip6Addr b"\x7f\x00\x00\x01"
+  assert_throws $TypeError str: "type error: expected Bin" do
+    Ip4Addr ("127.0.0.1" !@ Unknown)
+  assert_throws $TypeError do
+    (IpAddr !@ Unknown)()
+
+#[test]
+def constants()
+  assert_eq (str Ip4Addr.LOCALHOST) "127.0.0.1"
+  assert_eq (str Ip4Addr.UNSPECIFIED) "0.0.0.0"
+  assert_eq (str Ip4Addr.BROADCAST) "255.255.255.255"
+  assert_eq (str Ip6Addr.LOCALHOST) "::1"
+  assert_eq (str Ip6Addr.UNSPECIFIED) "::"
+
+#[test]
+def families_are_never_equal()
+  let v4 = ip_addr "192.0.2.7"
+  let mapped = ip_addr "::ffff:192.0.2.7"
+  assert_ne $v4 $mapped
+  assert_ne $mapped $v4
+  assert_ne $v4 "192.0.2.7"
+
+  assert_eq $mapped.unmap() $v4
+  assert_type $Ip4Addr $mapped.unmap()
+  assert_eq $v4.unmap() $v4
+  let plain = ip_addr "2001:db8::1"
+  assert_eq $plain.unmap() $plain
+  assert_eq $Ip4Addr(v4.bytes).mapped() $mapped
+
+#[test]
+def eq_ord_hash()
+  let a = ip_addr "10.0.0.2"
+  let b = ip_addr "10.0.0.10"
+  assert_eq $a $ip_addr("10.0.0.2")
+  assert_eq (hash a) (hash ip_addr("10.0.0.2"))
+  assert ((a !@ Ip4Addr) < (b !@ Ip4Addr))
+  assert ((b !@ Ip4Addr) > (a !@ Ip4Addr))
+
+  let c = ip_addr "2001:db8::2"
+  let d = ip_addr "2001:db8::10"
+  assert ((c !@ Ip6Addr) < (d !@ Ip6Addr))
+  assert_eq (hash c) (hash ip_addr("2001:db8:0::2"))
+
+  let seen = {(a): 1, (c): 2}
+  assert_eq $seen[ip_addr("10.0.0.2")] 1
+  assert_eq $seen[ip_addr("2001:db8::2")] 2
+
+  assert_throws $TypeError do
+    ((a !@ Unknown) < (c !@ Unknown))
+
+#[test]
+def sock_addr_parses_text()
+  let v4 = sock_addr "192.0.2.7:8080"
+  assert_eq $v4.addr $ip_addr("192.0.2.7")
+  assert_eq $v4.port 8080
+  assert_eq $v4.scope nil
+  assert_eq (str v4) "192.0.2.7:8080"
+
+  let v6 = sock_addr "[2001:db8::1]:443"
+  assert_eq $v6.addr $ip_addr("2001:db8::1")
+  assert_eq $v6.port 443
+  assert_eq $v6.scope nil
+  assert_eq (str v6) "[2001:db8::1]:443"
+
+  let named = sock_addr "[fe80::1%eth0]:22"
+  assert_eq $named.addr $ip_addr("fe80::1")
+  assert_eq $named.scope "eth0"
+  assert_eq (str named) "[fe80::1%eth0]:22"
+
+  let indexed = sock_addr "[fe80::1%3]:22"
+  assert_eq $indexed.scope 3
+  assert_eq (str indexed) "[fe80::1%3]:22"
+
+  for addr = [v4, v6, named, indexed]
+    assert_eq $sock_addr(str(addr)) $addr
+    assert_eq $sock_addr(addr) $addr
+
+#[test]
+def sock_addr_rejects_bad_text()
+  let bad = $
+    - ""
+    - "192.0.2.7"
+    - "192.0.2.7:"
+    - "192.0.2.7:+80"
+    - "192.0.2.7:65536"
+    - "192.0.2.7%eth0:80"
+    - "[192.0.2.7]:80"
+    - "::1:80"
+    - "[::1]"
+    - "[::1]80"
+    - "[::1%]:80"
+    - "[fe80::1%eth0%1]:80"
+    - "[fe80::1%4294967296]:80"
+    - "example.com:80"
+  for text = bad
+    assert_throws $DataError str: "data error: invalid socket address" do
+      sock_addr $text
+  assert_throws $TypeError str: "type error: expected SockAddr or Str" do
+    sock_addr (80 !@ Unknown)
+
+#[test]
+def sock_addr_from_parts()
+  let addr = SockAddr $Ip6Addr.LOCALHOST 8080
+  assert_eq (str addr) "[::1]:8080"
+  assert_eq $addr $sock_addr("[::1]:8080")
+
+  let scoped = SockAddr $ip_addr("fe80::1") 22 scope: eth0
+  assert_eq $scoped $sock_addr("[fe80::1%eth0]:22")
+  assert_eq $SockAddr(ip_addr("fe80::1"), 22, scope: 3) $sock_addr("[fe80::1%3]:22")
+  assert_eq $SockAddr(ip_addr("fe80::1"), 22, scope: nil) $sock_addr("[fe80::1]:22")
+
+  assert_throws $TypeError str: "type error: expected IpAddr" do
+    SockAddr ("::1" !@ Unknown) 80
+  assert_throws $TypeError str: "type error: expected Int" do
+    SockAddr $Ip4Addr.LOCALHOST ("80" !@ Unknown)
+  for port = [-1, 65536]
+    assert_throws $ValueError str: "value error: port is outside 0 to 65535" do
+      SockAddr $Ip4Addr.LOCALHOST $port
+  assert_throws $ValueError str: "value error: an IPv4 address has no scope" do
+    SockAddr $Ip4Addr.LOCALHOST 80 scope: eth0
+  for scope = ["", "3", "a]b", "a%b"]
+    assert_throws $ValueError str: "value error: invalid interface name" do
+      SockAddr $Ip6Addr.LOCALHOST 80 :scope
+  for scope = [-1, 4294967296]
+    assert_throws $ValueError str: "value error: interface index is out of range" do
+      SockAddr $Ip6Addr.LOCALHOST 80 :scope
+
+#[test]
+def sock_addr_updates()
+  let base = sock_addr "[fe80::1%eth0]:22"
+
+  assert_eq (str base.with_port(2222)) "[fe80::1%eth0]:2222"
+  assert_eq (str base.with_addr(ip_addr("fe80::2"))) "[fe80::2%eth0]:22"
+  assert_eq (str base.with_scope(7)) "[fe80::1%7]:22"
+  assert_eq (str base.with_scope(nil)) "[fe80::1]:22"
+  # The original is unchanged
+  assert_eq (str base) "[fe80::1%eth0]:22"
+
+  assert_throws $ValueError str: "value error: an IPv4 address has no scope" do
+    base.with_addr $Ip4Addr.LOCALHOST
+  assert_eq (str base.with_scope(nil).with_addr(Ip4Addr.LOCALHOST)) "127.0.0.1:22"
+  assert_throws $ValueError str: "value error: an IPv4 address has no scope" do
+    sock_addr("127.0.0.1:22").with_scope eth0
+  assert_throws $ValueError str: "value error: port is outside 0 to 65535" do
+    base.with_port 65536
+
+#[test]
+def sock_addr_eq_hash()
+  let a = sock_addr "[fe80::1%eth0]:22"
+  assert_eq (hash a) (hash sock_addr("[fe80::1%eth0]:22"))
+  assert_ne $a $a.with_port(23)
+  assert_ne $a $a.with_scope(nil)
+  assert_ne $a $a.with_scope("eth1")
+  assert_ne $a $a.with_addr(ip_addr("fe80::2"))
+  assert_ne $sock_addr("192.0.2.7:80") $sock_addr("[::ffff:192.0.2.7]:80")
+  assert_ne $a "[fe80::1%eth0]:22"
+
+  let seen = {(a): 1}
+  assert_eq $seen[sock_addr("[fe80::1%eth0]:22")] 1

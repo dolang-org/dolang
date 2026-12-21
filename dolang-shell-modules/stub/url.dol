@@ -2,6 +2,8 @@
 
 @check strict
 
+import net: {@IpAddr}
+
 # Structured URL value with parsed access to components and decoded path/query
 # iteration.
 pub class Url
@@ -34,9 +36,26 @@ pub class Url
   pub def fragment self -> (Str | nil)
     ...
 
-  # The host string, or `nil` if the URL has no host.
+  # The host, or `nil` if the URL has no host.
+  #
+  # A host written as an IP address is an [`IpAddr`](net.IpAddr); any other
+  # is the name as a string. The string form of an IPv6 address has no
+  # brackets.
+  #
+  # ## Example
+  #
+  # ```playground
+  # #> import url:
+  # #>   - Url
+  # #> import net:
+  # #>   - Ip6Addr
+  # #> import test:
+  # #>   - assert_eq
+  # assert_eq $Url("https://example.com/").host "example.com"
+  # assert_eq $Url("http://[::1]:8080/").host $Ip6Addr.LOCALHOST
+  # ```
   #[getter]
-  pub def host self -> (Str | nil)
+  pub def host self -> (Str | IpAddr | nil)
     ...
 
   # The decoded last path component, or `nil` if there is no filename.
@@ -123,6 +142,51 @@ pub class Url
     self
     # Fragment string or `nil`.
     fragment @ (Str | nil)
+  do -> Url
+    ...
+
+  # Returns a new `Url` with its host replaced.
+  #
+  # ## Errors
+  #
+  # | Type                            | Condition                              |
+  # | ------------------------------- | -------------------------------------- |
+  # | [`DataError`](std.DataError)    | The string is not a valid host         |
+  # | [`ValueError`](std.ValueError)  | The URL cannot have a host, as `mailto:` URLs cannot |
+  #
+  # ## Example
+  #
+  # ```playground
+  # #> import url:
+  # #>   - Url
+  # #> import net:
+  # #>   - Ip6Addr
+  # #> import test:
+  # #>   - assert_eq
+  # let url = Url "http://example.com:8080/status"
+  # let local = url.with_host $Ip6Addr.LOCALHOST
+  # assert_eq $str(local) "http://[::1]:8080/status"
+  # ```
+  pub def with_host
+    self
+    # Host name or address.
+    host @ (Str | IpAddr)
+  do -> Url
+    ...
+
+  # Returns a new `Url` with its port replaced.
+  #
+  # Pass `nil` to remove the port. The scheme's default port is never
+  # written out.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if the port is out of range, or the URL
+  # cannot have a port, as `mailto:` and `file:` URLs cannot.
+  pub def with_port
+    self
+    # Port number or `nil`.
+    port @ (Int | nil)
   do -> Url
     ...
 

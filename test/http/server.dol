@@ -1,7 +1,8 @@
 import compress fs fs.windows http io sys time
   http.server: {dispatch, files, listen}
+  net: {Ip4Addr, SockAddr}
   std: {StateError, ValueError}
-  test: {assert, assert_catch, assert_eq, assert_throws, test}
+  test: {assert, assert_catch, assert_eq, assert_ne, assert_throws, test}
 
 def fetch url
   let res = http.get $url
@@ -520,7 +521,7 @@ def entrypoint_serves_directory()
   let dir = fs.create_temp_dir()
   fs.write (dir / "index.html") "<p>home</p>"
   # A port that was just free.
-  let port = listen do |listener| listener.port
+  let port = listen do |listener| listener.address.port
   let server = spawn do
     run $shell.exe -m http.server $port -d $dir stdin: $std.null stdout: (BinBuf()) stderr: :STDOUT: mode: :CHUNK:
   try
@@ -538,10 +539,12 @@ def entrypoint_serves_directory()
     server.cancel()
 
 #[test]
-def addresses_and_ports_are_separate()
+def addresses_are_socket_addresses()
   listen do |listener|
-    assert_eq $listener.address "127.0.0.1"
-    assert_eq $str(listener.url) "http://127.0.0.1:$(listener.port)/"
+    let address = listener.address
+    assert_eq $address.addr $Ip4Addr.LOCALHOST
+    assert (address.port > 0)
+    assert_eq $str(listener.url) "http://$address/"
     strand.scope do |s|
       s.launch do
         try
@@ -550,9 +553,19 @@ def addresses_and_ports_are_separate()
         catch http.Error: _
           nil
       let accepted = listener.accept()
-      assert_eq $accepted.peer "127.0.0.1"
-      assert (accepted.peer_port > 0)
+      let peer = accepted.peer
+      assert_eq $peer.addr $Ip4Addr.LOCALHOST
+      assert (peer.port > 0)
+      assert_ne $peer $listener.address
       accepted.close()
+
+#[test]
+def listen_host_is_an_address()
+  listen host: $Ip4Addr.LOCALHOST do |listener|
+    assert_eq $listener.address.addr $Ip4Addr.LOCALHOST
+  listen host: localhost do |listener|
+    assert (listener.address.port > 0)
+  assert_throws $ValueError do listen host: $Ip4Addr.LOCALHOST port: 65536 do |_| nil
 
 #[test]
 def handler_error_ends_dispatch_by_default()
@@ -622,8 +635,8 @@ def files_refuses_unreadable_file()
 #[test]
 def wildcard_listener_url_is_loopback()
   listen host: "0.0.0.0" do |listener|
-    assert_eq $listener.address "0.0.0.0"
-    assert_eq $str(listener.url) "http://127.0.0.1:$(listener.port)/"
+    assert_eq $listener.address $ SockAddr $Ip4Addr.UNSPECIFIED $listener.address.port
+    assert_eq $str(listener.url) "http://127.0.0.1:$(listener.address.port)/"
 
 #[test]
 def bodiless_response_drops_block_writes()

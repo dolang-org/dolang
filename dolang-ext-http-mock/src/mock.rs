@@ -1019,7 +1019,7 @@ impl<'v> Object<'v> for Server {
             .get("address", |this, strand, out| {
                 let borrow = this.borrow(strand)?;
                 borrow.check_open(strand)?;
-                strand.store(out, borrow.address.to_string().as_str());
+                dolang_ext_net::create_sock_addr(strand, borrow.address, out);
                 Ok(())
             })
             .get("url", |this, strand, out| {

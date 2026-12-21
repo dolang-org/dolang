@@ -1,0 +1,297 @@
+# IP addresses and socket addresses.
+#
+# These are immutable values. Nothing here opens a socket or looks anything up,
+# so the module works in every VFS context.
+#
+# The constructors take an address's parts and interpret nothing.
+# [`ip_addr`](net.ip_addr) and [`sock_addr`](net.sock_addr) parse text.
+#
+# ```playground
+# #> import net
+# #> import test:
+# #>   - assert_eq
+# let addr = net.sock_addr "192.0.2.7:8080"
+# assert_eq $addr.port 8080
+# assert_eq (str addr.with_port(443)) "192.0.2.7:443"
+# ```
+
+@check strict
+
+# An IPv4 or IPv6 address.
+#
+# [`Ip4Addr`](net.Ip4Addr) and [`Ip6Addr`](net.Ip6Addr) are the only subclasses,
+# so a `match` over both is complete. Addresses of different families are never
+# equal and don't order against each other; an address orders numerically
+# against another of its own family.
+#[abstract, exhaustive]
+pub class IpAddr
+  # The address in network byte order: 4 bytes for IPv4, 16 for IPv6.
+  #[abstract, getter]
+  pub def bytes self -> Bin
+    ...
+
+  # Returns the IPv4 address an IPv4-mapped IPv6 address stands for, and any
+  # other address unchanged.
+  #
+  # A listener that accepts both families reports an IPv4 peer as an
+  # IPv4-mapped address such as `::ffff:192.0.2.7`. Unmap it before comparing it
+  # with an `Ip4Addr`.
+  #
+  # ## Example
+  #
+  # ```playground
+  # #> import net:
+  # #>   - ip_addr
+  # #> import test:
+  # #>   - assert_eq
+  # #>   - assert_ne
+  # let peer = ip_addr "::ffff:192.0.2.7"
+  # assert_ne $peer $ip_addr("192.0.2.7")
+  # assert_eq $peer.unmap() $ip_addr("192.0.2.7")
+  # ```
+  #[abstract]
+  pub def unmap self -> IpAddr
+    ...
+
+# A 32-bit IPv4 address.
+#[final]
+pub class Ip4Addr: IpAddr
+  # The limited broadcast address, `255.255.255.255`.
+  #[class]
+  pub field BROADCAST @ Ip4Addr = ...
+
+  # The loopback address, `127.0.0.1`.
+  #[class]
+  pub field LOCALHOST @ Ip4Addr = ...
+
+  # The unspecified address, `0.0.0.0`.
+  #[class]
+  pub field UNSPECIFIED @ Ip4Addr = ...
+
+  # Builds an address from its 4 bytes. Use [`ip_addr`](net.ip_addr) to parse
+  # text.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if `bytes` isn't 4 bytes long.
+  pub def (init)
+    self
+    # The address in network byte order.
+    bytes @ Bin
+  do
+    ...
+
+  # The address as 4 bytes in network byte order.
+  #[getter]
+  pub def bytes self -> Bin
+    ...
+
+  # The address's four octets, first to last.
+  #[getter]
+  pub def octets self -> Tuple[Int, Int, Int, Int]
+    ...
+
+  # Returns the IPv4-mapped IPv6 address for this address: `::ffff:a.b.c.d`.
+  pub def mapped self -> Ip6Addr
+    ...
+
+  # Returns this address.
+  pub def unmap self -> Ip4Addr
+    ...
+
+  # Compares two addresses.
+  pub def (eq) self other @ Value -> Bool
+    ...
+
+  # Orders two addresses numerically.
+  pub def (lt) self other @ Ip4Addr -> Bool
+    ...
+
+  # Returns the dotted-decimal form, such as `192.0.2.7`.
+  pub def (str) self -> Str
+    ...
+
+# A 128-bit IPv6 address.
+#
+# It carries no zone. The interface a link-local address belongs to is the
+# [`scope`](net.SockAddr.scope) of a [`SockAddr`](net.SockAddr).
+#[final]
+pub class Ip6Addr: IpAddr
+  # The loopback address, `::1`.
+  #[class]
+  pub field LOCALHOST @ Ip6Addr = ...
+
+  # The unspecified address, `::`.
+  #[class]
+  pub field UNSPECIFIED @ Ip6Addr = ...
+
+  # Builds an address from its 16 bytes. Use [`ip_addr`](net.ip_addr) to parse
+  # text.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if `bytes` isn't 16 bytes long.
+  pub def (init)
+    self
+    # The address in network byte order.
+    bytes @ Bin
+  do
+    ...
+
+  # The address as 16 bytes in network byte order.
+  #[getter]
+  pub def bytes self -> Bin
+    ...
+
+  # The address's eight 16-bit groups, first to last.
+  #[getter]
+  pub def segments self -> Tuple[Int, Int, Int, Int, Int, Int, Int, Int]
+    ...
+
+  # Returns the [`Ip4Addr`](net.Ip4Addr) an IPv4-mapped address stands for, and
+  # any other address unchanged.
+  pub def unmap self -> IpAddr
+    ...
+
+  # Compares two addresses.
+  pub def (eq) self other @ Value -> Bool
+    ...
+
+  # Orders two addresses numerically.
+  pub def (lt) self other @ Ip6Addr -> Bool
+    ...
+
+  # Returns the compressed form RFC 5952 recommends, such as `2001:db8::1`.
+  pub def (str) self -> Str
+    ...
+
+# An IP address and a port.
+#
+# Two socket addresses are equal when their address, port and scope are.
+pub class SockAddr
+  # Builds a socket address from its parts. Use [`sock_addr`](net.sock_addr) to
+  # parse text.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if the port is outside 0 to 65535, the scope
+  # is invalid, or a scope is given with an IPv4 address.
+  #
+  # ## Example
+  #
+  # ```playground
+  # #> import net:
+  # #>   - Ip6Addr
+  # #>   - SockAddr
+  # #> import test:
+  # #>   - assert_eq
+  # let addr = SockAddr $Ip6Addr.LOCALHOST 8080
+  # assert_eq (str addr) "[::1]:8080"
+  # ```
+  pub def (init)
+    self
+    addr @ IpAddr
+    port @ Int
+    # The interface a link-local IPv6 address belongs to; see
+    # [`scope`](net.SockAddr.scope). None by default.
+    :scope @ (Str | Int | nil) = ...
+  do
+    ...
+
+  # The IP address.
+  #[getter]
+  pub def addr self -> IpAddr
+    ...
+
+  # The port.
+  #[getter]
+  pub def port self -> Int
+    ...
+
+  # The interface a link-local IPv6 address belongs to: its name, its index,
+  # or `nil` when there is none.
+  #
+  # A link-local address such as `fe80::1` exists on every link, so it only
+  # names a destination together with an interface. The scope is kept as it was
+  # given, and the interface is looked up only when the address is used. A name
+  # can't be empty, consist only of digits, or contain `%` or `]`.
+  #[getter]
+  pub def scope self -> (Str | Int | nil)
+    ...
+
+  # Returns a copy with another address.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if `addr` is an IPv4 address and this address
+  # has a scope.
+  pub def with_addr self addr @ IpAddr -> SockAddr
+    ...
+
+  # Returns a copy with another port.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if the port is outside 0 to 65535.
+  pub def with_port self port @ Int -> SockAddr
+    ...
+
+  # Returns a copy with another scope, or with none for `nil`.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if the scope is invalid, or the address is an
+  # IPv4 address and the scope isn't `nil`.
+  pub def with_scope self scope @ (Str | Int | nil) -> SockAddr
+    ...
+
+  # Compares two socket addresses.
+  pub def (eq) self other @ Value -> Bool
+    ...
+
+  # Returns the text form: `192.0.2.7:80`, `[2001:db8::1]:80` or, with a
+  # scope, `[fe80::1%eth0]:80`.
+  pub def (str) self -> Str
+    ...
+
+# Converts a value to an IP address.
+#
+# Text is an IPv4 address as four decimal octets without leading zeros, or an
+# IPv6 address without brackets or a zone. Bytes are in network byte order: 4
+# give an [`Ip4Addr`](net.Ip4Addr) and 16 an [`Ip6Addr`](net.Ip6Addr). An
+# address is returned as it is.
+#
+# ## Errors
+#
+# | Exception                      | Condition                    |
+# | ------------------------------ | ---------------------------- |
+# | [`DataError`](std.DataError)   | The text isn't an IP address |
+# | [`ValueError`](std.ValueError) | The bytes aren't 4 or 16     |
+#
+# ## Example
+#
+# ```playground
+# #> import net:
+# #>   - ip_addr
+# #>   - Ip4Addr
+# #> import test:
+# #>   - assert_eq
+# assert_eq $ip_addr("127.0.0.1") $Ip4Addr.LOCALHOST
+# assert_eq (str ip_addr("2001:0db8:0:0:0:0:0:1")) "2001:db8::1"
+# ```
+pub def ip_addr value @ (Str | Bin | IpAddr) -> IpAddr
+  ...
+
+# Converts a value to a socket address.
+#
+# Text holds the address and the port: `192.0.2.7:80` for IPv4, and for IPv6
+# the address in brackets, as in `[2001:db8::1]:80`. A `%` and a scope may
+# follow an IPv6 address inside the brackets, as in `[fe80::1%eth0]:80`; a scope
+# of digits is an interface index, and any other a name. A
+# [`SockAddr`](net.SockAddr) is returned as it is.
+#
+# ## Errors
+#
+# [`DataError`](std.DataError) if the text isn't a socket address.
+pub def sock_addr value @ (Str | SockAddr) -> SockAddr
+  ...
