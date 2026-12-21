@@ -33,7 +33,7 @@
 use std::{
     cell::{Cell, RefCell},
     num::NonZeroU32,
-    ops::ControlFlow,
+    ops::{ControlFlow, Range},
     sync::Arc,
 };
 
@@ -4032,6 +4032,98 @@ impl Database {
         };
         memo.insert((id, cutoff), result);
         Ok(result)
+    }
+
+    /// Quantify `body`, a type `decl` was checked with, over the `count` binders
+    /// of its group that follow the first `outer.len()`, which `outer` stands for
+    /// in their bounds and defaults. Its rigids for those binders become
+    /// references to the new group, and what `body` refers to outside itself is
+    /// one group further. Any other rigid stays.
+    pub(crate) fn quantify_rigids(
+        &self,
+        body: TypeId,
+        decl: DeclId,
+        outer: &[TypeId],
+        count: usize,
+    ) -> TypeId {
+        let Type::Quantified { binders, .. } = self.ty(self.declaration(decl).ty) else {
+            panic!("quantifying over a declaration without binders")
+        };
+        let first = outer.len();
+        let args: Vec<TypeId> = binders
+            .iter()
+            .enumerate()
+            .map(|(slot, binder)| match slot.checked_sub(first) {
+                None => outer[slot],
+                Some(own) if own < count => self.intern(Type::Bound {
+                    reference: BoundRef::new(0, own),
+                    kind: binder.kind,
+                }),
+                // A later binder isn't in scope of an earlier one
+                Some(_) => self.unknown_of(binder.kind),
+            })
+            .collect();
+        let binders = binders[first..first + count]
+            .iter()
+            .map(|binder| Binder {
+                bound: binder.bound.map(|bound| self.substitute(bound, &args)),
+                default: binder
+                    .default
+                    .map(|default| self.substitute(default, &args)),
+                ..binder.clone()
+            })
+            .collect();
+        let body = self
+            .shift(body, 0, 1)
+            .expect("inserting groups removes none");
+        let range = first..first + count;
+        let body = self.quantify_inner(body, 0, decl, &range, &mut FxHashMap::default());
+        self.intern(Type::Quantified { binders, body })
+    }
+
+    fn quantify_inner(
+        &self,
+        id: TypeId,
+        cutoff: u32,
+        decl: DeclId,
+        range: &Range<usize>,
+        memo: &mut FxHashMap<(TypeId, u32), TypeId>,
+    ) -> TypeId {
+        if let Some(result) = memo.get(&(id, cutoff)) {
+            return *result;
+        }
+        let ty = self.ty(id);
+        let result = match *ty {
+            Type::Rigid {
+                decl: owner,
+                slot,
+                kind,
+            } if owner == decl && range.contains(&usize::from(slot)) => self.intern(Type::Bound {
+                reference: BoundRef {
+                    depth: cutoff.try_into().expect("binder depth overflow"),
+                    slot: (usize::from(slot) - range.start)
+                        .try_into()
+                        .expect("binder slot overflow"),
+                },
+                kind,
+            }),
+            _ => {
+                let mapped = ty
+                    .map_children(|child, groups| {
+                        Ok::<_, std::convert::Infallible>(self.quantify_inner(
+                            child,
+                            cutoff.checked_add(groups).expect("binder cutoff overflow"),
+                            decl,
+                            range,
+                            memo,
+                        ))
+                    })
+                    .unwrap_or_else(|never| match never {});
+                self.intern(mapped)
+            }
+        };
+        memo.insert((id, cutoff), result);
+        result
     }
 }
 

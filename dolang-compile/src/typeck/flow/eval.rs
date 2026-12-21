@@ -259,7 +259,8 @@ impl Flow<'_, '_> {
             if let Some(var) = signature.result {
                 declared.result = self.joined(var, at);
             }
-            return self.db.intern(Type::Function(declared));
+            let ty = self.db.intern(Type::Function(declared));
+            return self.generic_block(func, ty);
         }
         let FuncKind::Decl(decl) = data.kind else {
             return unknown;
@@ -285,6 +286,23 @@ impl Flow<'_, '_> {
         let rigids = self.tables.group_rigids(self.db, key);
         let split = self.db.split(self.db.declaration(decl).ty, lifted);
         self.db.substitute(split, &rigids[..lifted])
+    }
+
+    /// A `do` block's function type `ty`, which holds its rigids, as its value:
+    /// generic over the binders it writes. What `ty` refers to outside itself,
+    /// a rule's holes, the result refers to outside its quantifier.
+    pub(super) fn generic_block(&self, func: FuncId, ty: TypeId) -> TypeId {
+        let FuncKind::Decl(decl) = self.ir.func(func).kind else {
+            return ty;
+        };
+        let written = self.tables.binder_count(decl, 0);
+        if written == 0 {
+            return ty;
+        }
+        let lifted = self.tables.lifted(decl).map_or(0, |lifted| lifted.len());
+        let rigids = self.tables.group_rigids(self.db, (decl, 0));
+        self.db
+            .quantify_rigids(ty, decl, &rigids[..lifted], written)
     }
 
     /// Whether a value is an overloaded function: an overloaded def, or a

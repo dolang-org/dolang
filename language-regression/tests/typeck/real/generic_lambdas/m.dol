@@ -1,0 +1,60 @@
+# A `do` block that writes binders is generic over them: each use of its value
+# chooses them, and it fits a quantified function type as a generic def does.
+
+@check strict
+
+pub def twice f@(@[T] (T) -> T) -> (Int, Str)
+  (f(1), f("a"))
+
+pub def stored()
+  let id = do @[T] |x @ T| -> T x
+  #   ^~: flow @[T1] (T1, <Value, >Value) -> T1
+  let _ @ Int = (id 1)
+  let _ @ Str = (id "a")
+  let _ @ (Int, Str) = (twice id)
+  let block = do @[T] |x @ T| -> T
+    x
+  let _ @ Str = (block "a")
+  let lambda = (do @[T] |x @ T| -> T x)
+  let _ @ Int = (lambda 1)
+
+# Passed where a quantified type is expected, it's judged against that type
+pub def passed()
+  let _ @ (Int, Str) = (twice (do @[T] |x @ T| -> T x))
+  let _ @ (Int, Str) = twice do @[T] |x @ T| -> T
+    x
+
+pub def returned() -> (@[T] (T) -> T)
+  do @[T] |x @ T| -> T x
+
+# An omitted result is the block's, as on any `do` block, and may hold a binder
+pub def inferred()
+  let id = do @[T] |x @ T| x
+  #   ^~: flow @[T1] (T1, <Value, >Value) -> T1
+  let _ @ Str = (id "a")
+  let pair = do @[A, B] |a@A b@B| (b, a)
+  let _ @ (Str, Int) = (pair 1 "a")
+
+# An omitted parameter is what the block is passed
+def with_str f@(@[T] (T, Str) -> T) -> Int
+  f 1 "s"
+
+pub def omitted() -> Int
+  with_str do @[T] |x@T s| -> T
+    let _ @ Str = s
+    x
+
+# In a generic def, the block holds that def's binders and is generic over its own
+pub def offset[U] u@U -> (@[T] (T) -> (T, U))
+  let kept = u
+  do @[T] |x @ T| (x, kept)
+
+pub def bounded()
+  let small = do @[T @ Int] |x @ T| -> T x
+  let _ @ Int = (small 1)
+
+pub def uses()
+  let id = returned()
+  let _ @ Int = (id 1)
+  let o = (offset "u")
+  let _ @ (Int, Str) = (o 1)

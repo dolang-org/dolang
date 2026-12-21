@@ -348,7 +348,10 @@ impl Visit for DeclNode {
                     }
                 }
             }
-            DeclNode::Closure(closure) => closure.sig.visit(ids),
+            DeclNode::Closure(closure) => {
+                closure.binders.visit(ids);
+                closure.sig.visit(ids);
+            }
             DeclNode::Quantifier(quantifier) => quantifier.binders.visit(ids),
         }
     }

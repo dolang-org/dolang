@@ -101,7 +101,7 @@ syn match dolPatternDollar "\$\s*$" contained
 syn region dolBinding matchgroup=dolKeyword start="\%([A-Za-z0-9_.#]\)\@<!\<\%(let\|for\)\>\s\+" end="\ze=\|$" contains=@dolPatterns
 syn match dolRest "^[ \t]*\zs\*\*\?\ze[A-Za-z_]"
 syn region dolVerticalImplicit matchgroup=dolTypeMarker start="^[ \t]*\zs[<>]\ze\S" end="\ze[ \t|]\|$" contains=@dolTypes
-syn region dolLambda matchgroup=dolDelimiter start="\%(\<do\s\+\)\@<=|" end="|" contains=@dolPatterns,dolImplicit
+syn region dolLambda matchgroup=dolDelimiter start="\%(\<do\s\+\%(@\[.\{-}\]\s\+\)\?\)\@<=|" end="|" contains=@dolPatterns,dolImplicit
 syn region dolVerticalPattern matchgroup=dolKeyword start="^\z([ \t]*\)bind\>\%(:\)\@!" end="^\%(\z1[ \t]\+\)\@![ \t]*\ze\S" contains=@dolPatterns,dolPatternScrutinee,dolArrowPattern
 syn region dolPatternScrutinee start="\%(\<bind\>\)\@<=[ \t]\+" end="\ze\s=>\%(\s\|$\)\|$" contains=@dolExprList contained
 " `bind SCRUTINEE => PATTERN` puts the pattern on the header line

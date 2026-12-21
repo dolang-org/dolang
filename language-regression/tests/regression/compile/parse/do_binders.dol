@@ -1,0 +1,29 @@
+# `@[...]` after `do` declares binders for the block, before its parameters.
+# They have no runtime effect.
+def apply arg func
+  func $arg
+
+let inline = do @[T] |x @ T| -> T x
+assert_eq (inline 1) 1
+
+let block = do @[T] |x @ T| -> T
+  x
+assert_eq (block "a") "a"
+
+let lambda = (do @[T] |x @ T| -> T x)
+assert_eq (lambda 2) 2
+
+let bare = do @[T] 3
+assert_eq (bare()) 3
+
+let bounded = do @[A @ Int = Int, B] |a@A b@B| (b, a)
+assert_eq (bounded 1 "a") ("a", 1)
+
+assert_eq (apply 4 (do @[T] |x @ T| x)) 4
+let passed = apply 5 do @[T] |x @ T|
+  x
+assert_eq $passed 5
+
+# Only `@` directly before `[` starts binders
+let declares = do @let _Alias = Int
+assert_eq (declares()) nil

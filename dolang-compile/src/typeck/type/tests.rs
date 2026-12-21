@@ -1906,6 +1906,25 @@ fn rigids_abstract_back_to_their_group() {
 
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn rigids_quantify_over_part_of_their_group() {
+    let mut db = Database::new();
+    let t = reference(&mut db, 0, 0, Kind::Type);
+    let f = generic(&mut db, "f", 3, t);
+    let g = generic(&mut db, "g", 1, t);
+    let (rigids, enclosing) = (db.rigids(f), db.rigids(g)[0]);
+    // What the type refers to outside itself, as a rule's hole is
+    let hole = reference(&mut db, 0, 0, Kind::Type);
+    let checked = function(&mut db, &[rigids[1], hole, enclosing, rigids[2]], rigids[1]);
+
+    let own = reference(&mut db, 0, 0, Kind::Type);
+    let outside = reference(&mut db, 1, 0, Kind::Type);
+    let body = function(&mut db, &[own, outside, enclosing, rigids[2]], own);
+    let expected = quantify(&mut db, vec![binder(Kind::Type)], body);
+    assert_eq!(db.quantify_rigids(checked, f, &[enclosing], 1), expected);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 #[should_panic(expected = "rigid in a declaration")]
 fn declarations_never_contain_rigids() {
     let mut db = Database::new();

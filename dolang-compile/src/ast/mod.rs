@@ -860,6 +860,8 @@ pub(crate) enum Expr {
     },
     Lambda {
         func: Box<Function>,
+        /// The binders a `do` block declares, after the span of their `@`
+        binders: Option<(Span, Box<Binders>)>,
         do_span: Option<Span>,
     },
     Get {
@@ -1506,9 +1508,17 @@ impl Node for Expr {
                 visit.node(&**arg0)?;
                 args.accept(visit)
             }
-            Expr::Lambda { func, do_span } => {
+            Expr::Lambda {
+                func,
+                binders,
+                do_span,
+            } => {
                 if let Some(do_span) = do_span {
                     visit.token(Token::Keyword, *do_span, None)?;
+                }
+                if let Some((at_span, binders)) = binders {
+                    visit.token(Token::Sigil, *at_span, None)?;
+                    visit.node(&**binders)?;
                 }
                 func.accept(visit)
             }

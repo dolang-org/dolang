@@ -107,6 +107,7 @@ use std::{
     cell::RefCell,
     collections::{BTreeSet, VecDeque},
     mem,
+    ops::ControlFlow,
     sync::{Arc, Mutex},
 };
 
@@ -2581,11 +2582,51 @@ impl<'a, 'u> Flow<'a, 'u> {
                 Some(annotation) if self.holds(ty, annotation) == Status::Contradicted => {
                     annotation
                 }
-                _ => ty,
+                _ => self.contained(at, var, ty, span),
             };
             self.join(var, joined);
         }
         ty
+    }
+
+    /// A value a function gives a variable of an enclosing one, if its type
+    /// holds only binders that function declares or is lifted over. Any other is
+    /// a binder of a function between them, which means nothing outside it: the
+    /// value is reported and is dynamic there. A `do` block's result is exempt,
+    /// since it's only read as the result of the block's type, which is generic
+    /// over the binders the block writes.
+    fn contained(&mut self, at: At, var: VarId, ty: TypeId, span: Span) -> TypeId {
+        let (db, ir, tables) = (self.db, self.ir, self.tables);
+        let owner = ir.var(var).owner;
+        let signature = ir.func(at.func).signature.as_ref();
+        if owner == at.func || signature.is_some_and(|signature| signature.result == Some(var)) {
+            return ty;
+        }
+        let mut scope = None;
+        let escaped = db.walk(ty, |id, _| {
+            if !matches!(db.ty(id), Type::Rigid { .. }) {
+                return ControlFlow::Continue(());
+            }
+            let scope = scope.get_or_insert_with(|| match ir.func(owner).kind.scope() {
+                Some(decl) => tables.group_rigids(db, (decl, tables.primary_sig(decl))),
+                None => Vec::new(),
+            });
+            match scope.contains(&id) {
+                true => ControlFlow::Continue(()),
+                false => ControlFlow::Break(id),
+            }
+        });
+        let ControlFlow::Break(binder) = escaped else {
+            return ty;
+        };
+        let found = self.subject(ty);
+        let binder = (binder != ty).then(|| self.subject(binder));
+        self.problem(Problem::Escaped {
+            span,
+            found,
+            binder,
+        });
+        db.unknown()
     }
 
     /// Bind a pattern to a value at `span`, recording each binding, and linking

@@ -765,11 +765,10 @@ pub def fixture[In @ {*(Sym): Value}, Out @ {*(Sym): Value}]
   # the arguments it was given, less those it consumes.
   wrap @ (@[R @ {*(Sym): Value}] (TestFn[{...Out, ...R}], ...In, ...R, <ScriptIn, >ScriptOut) -> nil)
 do -> (@[R @ {*(Sym): Value}] TestFn[{...Out, ...R}] -> TestFn[{...In, ...R}])
-  def wrapped[R @ {*(Sym): Value}] func @ TestFn[{...Out, ...R}] -> TestFn[{...In, ...R}]
+  do @[R @ {*(Sym): Value}] |func @ TestFn[{...Out, ...R}]|
     let test_def = to_test_def $func
     test_def.map do |f|
       do |...args @ {...In, ...R} <ScriptIn >ScriptOut| wrap $f ...args
-  wrapped
 
 # Returns a decorator that registers a test function taking no arguments.
 #

@@ -1620,11 +1620,22 @@ impl Index<'_> {
                     self.expr(scope, expr);
                 }
             }
-            Expr::Lambda { func, do_span, .. } => {
+            Expr::Lambda {
+                func,
+                binders,
+                do_span,
+            } => {
                 let span = func.span();
                 let span = do_span.map_or(span, |do_span| do_span | span);
                 let id = self.push(scope, Kind::Lambda, span);
-                self.function(scope, func, Some(id), false, false);
+                // Only written binders make a group, as type name resolution has it
+                match binders {
+                    Some((_, binders)) => {
+                        let group = self.binders(scope, Some(id), Some(binders));
+                        self.function(&group, func, Some(id), false, false);
+                    }
+                    None => self.function(scope, func, Some(id), false, false),
+                }
             }
             Expr::Call { arg0, args, .. } => {
                 self.expr(scope, arg0);

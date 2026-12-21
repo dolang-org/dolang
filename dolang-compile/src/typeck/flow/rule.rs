@@ -3539,7 +3539,8 @@ impl<'a> Flow<'a, '_> {
             }
             None => declared.result,
         };
-        let ty = function(result);
+        let ty = self.generic_block(func, function(result));
+        let blinded = blinded.map(|(ty, holes)| (self.generic_block(func, ty), holes));
         Some(Lambda {
             func,
             ty,

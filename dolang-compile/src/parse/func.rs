@@ -24,6 +24,14 @@ struct LambdaParams {
     bars: Option<Span>,
 }
 
+/// What precedes a `do` block's body
+#[derive(Default)]
+struct DoHead {
+    binders: Option<(Span, Box<Binders>)>,
+    params: LambdaParams,
+    ret: Option<Box<RetType>>,
+}
+
 impl Parser<'_> {
     fn parse_lambda_params(&mut self, scope: &mut Scope) -> Result<LambdaParams> {
         match self.peek()? {
@@ -43,7 +51,24 @@ impl Parser<'_> {
         }
     }
 
+    /// Parse a `do` block's `@[...]` binders if they are next. Only an `@` directly
+    /// before `[` starts them, since a block's one statement may begin with `@`.
+    fn parse_do_binders(&mut self, scope: &mut Scope) -> Result<Option<(Span, Box<Binders>)>> {
+        match self.peek()? {
+            Some(token!(TokenInfo::At, span))
+                if self.file.content().as_bytes().get(span.end as usize) == Some(&b'[') => {}
+            _ => return Ok(None),
+        }
+        let at_span = self.advance();
+        let Some(binders) = self.parse_binders(scope)? else {
+            let token = self.peek()?;
+            return Err(self.syntax_error(scope, token, "expected `[` after `@` in a `do` block"));
+        };
+        Ok(Some((at_span, binders)))
+    }
+
     pub(super) fn parse_lambda(&mut self, scope: &mut Scope, do_span: Span) -> Result<Expr> {
+        let binders = self.parse_do_binders(scope)?;
         let params = self.parse_lambda_params(scope)?;
         let ret = self.parse_ret_type(scope)?;
         let expr = self.parse_expr(scope, ExprMode::Full)?;
@@ -62,16 +87,14 @@ impl Parser<'_> {
                     repl: None,
                 },
             }),
+            binders,
             do_span: Some(do_span),
         })
     }
 
-    fn parse_do_params(
-        &mut self,
-        scope: &mut Scope,
-    ) -> Result<(LambdaParams, Option<Box<RetType>>)> {
+    fn parse_do_params(&mut self, scope: &mut Scope) -> Result<DoHead> {
         match self.peek()? {
-            Some(token!(TokenInfo::Indent)) => return Ok((LambdaParams::default(), None)),
+            Some(token!(TokenInfo::Indent)) => return Ok(DoHead::default()),
             Some(token!(TokenInfo::ArgSep)) => self.advance(),
             _ => {
                 let token = self.next()?;
@@ -82,6 +105,12 @@ impl Parser<'_> {
                 ));
             }
         };
+        let binders = self.parse_do_binders(scope)?;
+        if binders.is_some()
+            && let Some(token!(TokenInfo::ArgSep)) = self.peek()?
+        {
+            self.advance();
+        }
         let params = match self.peek()? {
             Some(token!(TokenInfo::Op(Op::Bar))) => {
                 let open = self.advance();
@@ -104,12 +133,20 @@ impl Parser<'_> {
         {
             self.advance();
         }
-        Ok((params, ret))
+        Ok(DoHead {
+            binders,
+            params,
+            ret,
+        })
     }
 
     pub(super) fn parse_do_block(&mut self, scope: &mut Scope, ctx: StmtContext) -> Result<Expr> {
         let do_span = self.expect(scope, &[ExpectKind::Keyword(Keyword::Do)])?;
-        let (params, ret) = self.parse_do_params(scope)?;
+        let DoHead {
+            binders,
+            params,
+            ret,
+        } = self.parse_do_params(scope)?;
         match self.peek()? {
             Some(token!(TokenInfo::Indent)) if ctx.allows_trailing() => {
                 self.advance();
@@ -124,6 +161,7 @@ impl Parser<'_> {
                 };
                 Ok(Expr::Lambda {
                     func: Box::new(function),
+                    binders,
                     do_span: Some(do_span),
                 })
             }
@@ -146,6 +184,7 @@ impl Parser<'_> {
                         repl: None,
                     },
                 }),
+                binders,
                 do_span: Some(do_span),
             }),
         }
