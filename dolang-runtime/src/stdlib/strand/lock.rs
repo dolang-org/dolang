@@ -179,15 +179,15 @@ impl LockInner {
 
 /// Waits in the queue for `hold`. Resolves to whether it was granted: `false`
 /// if its scope closed first.
-struct Acquire {
-    inner: Rc<LockInner>,
-    scope: Rc<Scope>,
+struct Acquire<'a> {
+    inner: &'a LockInner,
+    scope: &'a Scope,
     hold: Hold,
     id: Option<u64>,
 }
 
-impl Acquire {
-    fn new(inner: Rc<LockInner>, scope: Rc<Scope>, hold: Hold) -> Self {
+impl<'a> Acquire<'a> {
+    fn new(inner: &'a LockInner, scope: &'a Scope, hold: Hold) -> Self {
         Self {
             inner,
             scope,
@@ -212,7 +212,7 @@ impl Acquire {
     }
 }
 
-impl Future for Acquire {
+impl Future for Acquire<'_> {
     type Output = bool;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Self::Output> {
@@ -250,19 +250,19 @@ impl Future for Acquire {
     }
 }
 
-impl Drop for Acquire {
+impl Drop for Acquire<'_> {
     fn drop(&mut self) {
         self.dequeue();
     }
 }
 
 /// Waits for write access to the lock to end.
-struct Sleep {
-    inner: Rc<LockInner>,
+struct Sleep<'a> {
+    inner: &'a LockInner,
     id: Option<u64>,
 }
 
-impl Future for Sleep {
+impl Future for Sleep<'_> {
     type Output = ();
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Self::Output> {
@@ -290,7 +290,7 @@ impl Future for Sleep {
     }
 }
 
-impl Drop for Sleep {
+impl Drop for Sleep<'_> {
     fn drop(&mut self) {
         if let Some(id) = self.id {
             self.inner
@@ -303,13 +303,13 @@ impl Drop for Sleep {
 
 /// Closes a scope and releases its holds when its block exits, however it
 /// exits. Releasing them because the strand was aborted poisons the lock.
-struct ScopeExit<'v> {
-    inner: Rc<LockInner>,
-    scope: Rc<Scope>,
+struct ScopeExit<'v, 'a> {
+    inner: &'a LockInner,
+    scope: &'a Scope,
     interrupt: InterruptToken<'v>,
 }
 
-impl Drop for ScopeExit<'_> {
+impl Drop for ScopeExit<'_, '_> {
     fn drop(&mut self) {
         let scope = self.scope.id;
         if self.interrupt.is_aborted()
@@ -603,9 +603,10 @@ async fn enter<'v, 's, G: Grant<'v>>(
     block: Slot<'v, '_>,
     out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
-    let inner = Rc::clone(&this.annex());
+    let annex = this.annex();
+    let inner: &LockInner = &annex;
     if wait {
-        check_owner(strand, &inner)?;
+        check_owner(strand, inner)?;
     }
     let scope = Rc::new(Scope {
         id: inner.next_id(),
@@ -618,13 +619,13 @@ async fn enter<'v, 's, G: Grant<'v>>(
         mode: G::MODE,
     };
     let _exit = ScopeExit {
-        inner: inner.clone(),
-        scope: scope.clone(),
+        inner,
+        scope: &scope,
         interrupt: strand.interrupt_token(),
     };
-    check_poisoned(strand, &inner)?;
+    check_poisoned(strand, inner)?;
     let held = if wait {
-        let acquire = Acquire::new(inner.clone(), scope.clone(), hold);
+        let acquire = Acquire::new(inner, &scope, hold);
         strand
             .interrupt_guard(async move |_strand| Ok(acquire.await))
             .await?
@@ -632,10 +633,14 @@ async fn enter<'v, 's, G: Grant<'v>>(
         inner.try_acquire(hold)
     };
     // A waiter woken by the release that poisoned the lock
-    check_poisoned(strand, &inner)?;
+    check_poisoned(strand, inner)?;
     with_slots!(strand, |mut guard| {
         if held {
-            let annex = GuardAnnex { inner, scope, hold };
+            let annex = GuardAnnex {
+                inner: Rc::clone(&annex),
+                scope: scope.clone(),
+                hold,
+            };
             create_guard::<G>(strand, this, annex, Slot::reborrow(&mut guard));
         }
         strand
@@ -690,7 +695,7 @@ impl<'v, G: Grant<'v>> Object<'v> for Guard<G> {
                             return guard_owner(this, strand, &mut owner);
                         }
                         let sleep = Sleep {
-                            inner: annex.inner.clone(),
+                            inner: &annex.inner,
                             id: None,
                         };
                         let slept = strand
@@ -703,8 +708,7 @@ impl<'v, G: Grant<'v>> Object<'v> for Guard<G> {
                         // retaking it can't be interrupted
                         let retaken = {
                             let _mask = strand.interrupt_mask_guard(InterruptMask::all());
-                            let acquire =
-                                Acquire::new(annex.inner.clone(), annex.scope.clone(), annex.hold);
+                            let acquire = Acquire::new(&annex.inner, &annex.scope, annex.hold);
                             strand
                                 .interrupt_guard(async move |_strand| Ok(acquire.await))
                                 .await?
@@ -754,7 +758,6 @@ mod tests {
         cell::Cell,
         future::Future,
         pin::Pin,
-        rc::Rc,
         sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
@@ -775,21 +778,28 @@ mod tests {
         }
     }
 
-    fn request(inner: &Rc<LockInner>, mode: Mode) -> (Hold, Pin<Box<Acquire>>) {
-        let scope = Rc::new(Scope {
+    fn scopes<const N: usize>(inner: &LockInner) -> [Scope; N] {
+        std::array::from_fn(|_| Scope {
             id: inner.next_id(),
             closed: Cell::new(false),
-        });
+        })
+    }
+
+    fn request<'a>(
+        inner: &'a LockInner,
+        scope: &'a Scope,
+        mode: Mode,
+    ) -> (Hold, Pin<Box<Acquire<'a>>>) {
         let hold = Hold {
             token: inner.next_id(),
             scope: scope.id,
             owner: 0,
             mode,
         };
-        (hold, Box::pin(Acquire::new(inner.clone(), scope, hold)))
+        (hold, Box::pin(Acquire::new(inner, scope, hold)))
     }
 
-    fn poll(acquire: &mut Pin<Box<Acquire>>) -> Poll<bool> {
+    fn poll(acquire: &mut Pin<Box<Acquire<'_>>>) -> Poll<bool> {
         let waker = noop_waker();
         acquire.as_mut().poll(&mut Context::from_waker(&waker))
     }
@@ -797,9 +807,10 @@ mod tests {
     #[test]
     fn writers_are_admitted_in_arrival_order() {
         let inner = LockInner::new();
-        let (held, mut holder) = request(&inner, Mode::Write);
-        let (first_hold, mut first) = request(&inner, Mode::Write);
-        let (_, mut second) = request(&inner, Mode::Write);
+        let scopes: [Scope; 3] = scopes(&inner);
+        let (held, mut holder) = request(&inner, &scopes[0], Mode::Write);
+        let (first_hold, mut first) = request(&inner, &scopes[1], Mode::Write);
+        let (_, mut second) = request(&inner, &scopes[2], Mode::Write);
 
         assert_eq!(poll(&mut holder), Poll::Ready(true));
         assert!(poll(&mut first).is_pending());
@@ -819,9 +830,10 @@ mod tests {
     #[test]
     fn dropped_waiter_wakes_the_next() {
         let inner = LockInner::new();
-        let (held, mut holder) = request(&inner, Mode::Write);
-        let (_, mut first) = request(&inner, Mode::Write);
-        let (_, mut second) = request(&inner, Mode::Write);
+        let scopes: [Scope; 3] = scopes(&inner);
+        let (held, mut holder) = request(&inner, &scopes[0], Mode::Write);
+        let (_, mut first) = request(&inner, &scopes[1], Mode::Write);
+        let (_, mut second) = request(&inner, &scopes[2], Mode::Write);
         let count = Arc::new(Count(AtomicUsize::new(0)));
         let waker = Waker::from(count.clone());
 
@@ -842,11 +854,12 @@ mod tests {
     #[test]
     fn readers_share_and_queue_behind_a_writer() {
         let inner = LockInner::new();
-        let (first_hold, mut first) = request(&inner, Mode::Read);
-        let (second_hold, mut second) = request(&inner, Mode::Read);
-        let (writer_hold, mut writer) = request(&inner, Mode::Write);
-        let (_, mut third) = request(&inner, Mode::Read);
-        let (_, mut fourth) = request(&inner, Mode::Read);
+        let scopes: [Scope; 5] = scopes(&inner);
+        let (first_hold, mut first) = request(&inner, &scopes[0], Mode::Read);
+        let (second_hold, mut second) = request(&inner, &scopes[1], Mode::Read);
+        let (writer_hold, mut writer) = request(&inner, &scopes[2], Mode::Write);
+        let (_, mut third) = request(&inner, &scopes[3], Mode::Read);
+        let (_, mut fourth) = request(&inner, &scopes[4], Mode::Read);
 
         assert_eq!(poll(&mut first), Poll::Ready(true));
         assert_eq!(poll(&mut second), Poll::Ready(true));
@@ -869,9 +882,10 @@ mod tests {
     #[test]
     fn downgrade_admits_readers_and_keeps_writers_out() {
         let inner = LockInner::new();
-        let (held, mut holder) = request(&inner, Mode::Write);
-        let (_, mut reader) = request(&inner, Mode::Read);
-        let (_, mut writer) = request(&inner, Mode::Write);
+        let scopes: [Scope; 3] = scopes(&inner);
+        let (held, mut holder) = request(&inner, &scopes[0], Mode::Write);
+        let (_, mut reader) = request(&inner, &scopes[1], Mode::Read);
+        let (_, mut writer) = request(&inner, &scopes[2], Mode::Write);
 
         assert_eq!(poll(&mut holder), Poll::Ready(true));
         assert!(poll(&mut reader).is_pending());
@@ -891,9 +905,10 @@ mod tests {
     #[test]
     fn closed_scope_is_not_granted() {
         let inner = LockInner::new();
-        let (_, mut holder) = request(&inner, Mode::Write);
-        let (_, mut waiter) = request(&inner, Mode::Write);
-        let (_, mut next) = request(&inner, Mode::Write);
+        let scopes: [Scope; 3] = scopes(&inner);
+        let (_, mut holder) = request(&inner, &scopes[0], Mode::Write);
+        let (_, mut waiter) = request(&inner, &scopes[1], Mode::Write);
+        let (_, mut next) = request(&inner, &scopes[2], Mode::Write);
 
         assert_eq!(poll(&mut holder), Poll::Ready(true));
         assert!(poll(&mut waiter).is_pending());
@@ -906,26 +921,27 @@ mod tests {
     #[test]
     fn only_the_end_of_write_access_wakes_sleepers() {
         let inner = LockInner::new();
-        let (read_hold, mut reader) = request(&inner, Mode::Read);
+        let scopes: [Scope; 3] = scopes(&inner);
+        let (read_hold, mut reader) = request(&inner, &scopes[0], Mode::Read);
         assert_eq!(poll(&mut reader), Poll::Ready(true));
 
         let waker = noop_waker();
         let mut context = Context::from_waker(&waker);
         let mut sleep = Box::pin(Sleep {
-            inner: inner.clone(),
+            inner: &inner,
             id: None,
         });
         assert!(sleep.as_mut().poll(&mut context).is_pending());
         inner.release(read_hold.token);
         assert!(sleep.as_mut().poll(&mut context).is_pending());
 
-        let (write_hold, mut writer) = request(&inner, Mode::Write);
+        let (write_hold, mut writer) = request(&inner, &scopes[1], Mode::Write);
         assert_eq!(poll(&mut writer), Poll::Ready(true));
         // A `wait_until` caller going back to sleep changed nothing
         assert!(inner.release_to_sleep(write_hold.token));
         assert!(sleep.as_mut().poll(&mut context).is_pending());
 
-        let (write_hold, mut writer) = request(&inner, Mode::Write);
+        let (write_hold, mut writer) = request(&inner, &scopes[2], Mode::Write);
         assert_eq!(poll(&mut writer), Poll::Ready(true));
         inner.release(write_hold.token);
         assert!(sleep.as_mut().poll(&mut context).is_ready());
@@ -933,11 +949,11 @@ mod tests {
 
     /// Runs a scope that takes the lock and exits while `interrupt` is in the
     /// given state.
-    fn exit_holding(inner: &Rc<LockInner>, interrupt: InterruptToken<'_>) {
-        let scope = Rc::new(Scope {
+    fn exit_holding(inner: &LockInner, interrupt: InterruptToken<'_>) {
+        let scope = Scope {
             id: inner.next_id(),
             closed: Cell::new(false),
-        });
+        };
         let hold = Hold {
             token: inner.next_id(),
             scope: scope.id,
@@ -945,8 +961,8 @@ mod tests {
             mode: Mode::Write,
         };
         let exit = ScopeExit {
-            inner: inner.clone(),
-            scope,
+            inner,
+            scope: &scope,
             interrupt,
         };
         assert!(inner.try_acquire(hold));
@@ -971,13 +987,13 @@ mod tests {
         let inner = LockInner::new();
         let interrupt = InterruptToken::new();
         interrupt.abort();
-        let scope = Rc::new(Scope {
+        let scope = Scope {
             id: inner.next_id(),
             closed: Cell::new(false),
-        });
+        };
         drop(ScopeExit {
-            inner: inner.clone(),
-            scope,
+            inner: &inner,
+            scope: &scope,
             interrupt,
         });
         assert!(!inner.poisoned.get());

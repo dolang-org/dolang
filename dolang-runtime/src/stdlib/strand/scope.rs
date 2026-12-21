@@ -201,7 +201,7 @@ fn request<'v, 's>(
     mut task: Slot<'v, '_>,
     kind: Kind,
 ) -> Result<'v, 's, ()> {
-    let inner = Rc::clone(&this.annex());
+    let inner = this.annex();
     if inner.closed.get() {
         return Err(Error::state_error(strand, "scope has exited"));
     }
@@ -282,7 +282,7 @@ impl<'v> Object<'v> for Scope {
         strand: &'a mut Strand<'v, 's>,
         mut out: Slot<'v, 'a>,
     ) -> Result<'v, 's, bool> {
-        let inner = Rc::clone(&this.annex());
+        let inner = this.annex();
         with_slots!(strand, |mut ready| {
             load::<READY>(strand, this, &mut ready)?;
             future::poll_fn(
@@ -315,7 +315,7 @@ impl<'v> Object<'v> for Scope {
             })
             .method("wait", async |this, strand, args, _out| {
                 unpack!(strand, args =>);
-                let inner = Rc::clone(&this.annex());
+                let inner = this.annex();
                 // A member doesn't wait for itself
                 let me = strand.inner.cell().id();
                 let own = usize::from(inner.running.borrow().iter().any(|(id, _)| *id == me));
