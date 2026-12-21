@@ -85,6 +85,39 @@ def second_interrupt_aborts_a_finally_that_never_ends <ScriptIn >ScriptOut
     assert_eq $child.join() 130
 
 #[test]
+def termination_requests_never_abort <ScriptIn >ScriptOut
+  signals_need_unix()
+  with_temp_dir do |dir|
+    let pid = (dir / "pid")
+    let unwinding = (dir / "unwinding")
+    let release = (dir / "release")
+    let cleaned = (dir / "cleaned")
+    let script = r|
+      import fs proc shell
+      let pid unwinding release cleaned = [...shell.args]
+      try
+        fs.Path(pid).write "$(proc.info().pid)"
+        loop => nil
+      finally
+        fs.Path(unwinding).write ""
+        while (!fs.Path(release).exists()) => nil
+        fs.Path(cleaned).write ""
+    let child = launch $dir $script $pid $unwinding $release $cleaned
+    let p = child_at $pid
+    # As when a terminal interrupt reaches the whole process group, and the
+    # parent then asks its child to stop
+    p.signal :INT:
+    await_file $unwinding
+    p.signal :TERM:
+    # Signals that arrive together are delivered once, so wait out each
+    time.sleep 0.5
+    p.signal :TERM:
+    time.sleep 0.5
+    release.write ""
+    let _ = child.join()
+    assert $cleaned.exists()
+
+#[test]
 def quit_aborts_a_finally_that_never_ends <ScriptIn >ScriptOut
   signals_need_unix()
   with_temp_dir do |dir|

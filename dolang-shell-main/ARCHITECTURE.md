@@ -10,6 +10,12 @@ Reusable process lifecycle for `dolang`-style binaries.
   an exit status or replacing the process. Signals cancel the root strand;
   output is flushed before runtime shutdown. Unhandled errors are printed as
   a last resort.
+- **Escalation**: only a repeated interrupt (SIGINT, Ctrl-C) aborts. A
+  termination request (SIGTERM, Ctrl-Break) only cancels, as a child can get
+  two at once: a terminal interrupt or group-wide SIGTERM reaches it along with
+  its parent, whose cancel then sends its own. Whoever sends one escalates by
+  killing. Windows children never see console Ctrl-C, since they run in new
+  process groups.
 - **Strand dump**: on Unix, SIGUSR1 prints every strand's backtrace, as does
   SIGINFO where it exists. The handler is a future polled beside the VM, so it
   needs no strand and still works while the VM waits for background strands. It

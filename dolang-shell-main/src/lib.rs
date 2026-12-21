@@ -28,12 +28,14 @@ mod syntax;
 mod terminal_state;
 
 /// A signal asking the script to stop.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Signal {
+    /// SIGINT or Ctrl-C, from the user at a terminal.
     Interrupt,
     #[cfg_attr(windows, allow(dead_code))]
     Quit,
-    #[cfg_attr(windows, allow(dead_code))]
+    /// SIGTERM or Ctrl-Break, the request a parent process or supervisor
+    /// sends to stop gracefully.
     Terminate,
 }
 
@@ -44,7 +46,11 @@ impl Signal {
         match self {
             Signal::Interrupt => 130,
             Signal::Quit => 131,
+            #[cfg(unix)]
             Signal::Terminate => 143,
+            // Windows has no signal statuses; report Ctrl-Break like Ctrl-C
+            #[cfg(windows)]
+            Signal::Terminate => 130,
         }
     }
 }
@@ -68,7 +74,7 @@ async fn interrupt_signal() -> std::io::Result<Signal> {
     let mut ctrl_break = ctrl_break()?;
     tokio::select! {
         _ = ctrl_c.recv() => Ok(Signal::Interrupt),
-        _ = ctrl_break.recv() => Ok(Signal::Interrupt),
+        _ = ctrl_break.recv() => Ok(Signal::Terminate),
     }
 }
 
@@ -156,6 +162,8 @@ struct Signals<'v> {
     running: OnceCell<Running<'v>>,
     /// The last signal received.
     last: Cell<Option<Signal>>,
+    /// Set once an interrupt has been received.
+    interrupted: Cell<bool>,
     /// Set once the main strand has finished, when only background strands
     /// can still be running.
     finished: Cell<bool>,
@@ -173,17 +181,22 @@ impl Signals<'_> {
                 .is_none_or(|running| !running.interrupt.is_aborted())
     }
 
-    /// The first signal cancels the script. A later one, or one after the
-    /// script asked to exit or finished, aborts it.
+    /// A terminate request only ever cancels the script, as the process that
+    /// sent it escalates on its own, often after signaling every process in
+    /// the group. The first interrupt cancels the script. A second interrupt,
+    /// or one after the script asked to exit or finished, aborts it.
     fn receive(&self, signal: Signal) {
-        let first = self.last.replace(Some(signal)).is_none();
+        let repeated = signal == Signal::Interrupt && self.interrupted.replace(true);
+        self.last.set(Some(signal));
         let Some(running) = self.running.get() else {
             return;
         };
-        if first && !self.finished.get() && !running.exits.requested() {
-            running.interrupt.cancel();
-        } else {
+        if signal == Signal::Interrupt
+            && (repeated || self.finished.get() || running.exits.requested())
+        {
             running.interrupt.abort();
+        } else {
+            running.interrupt.cancel();
         }
     }
 
