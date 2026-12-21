@@ -9,7 +9,8 @@ import io: {Io} time: {@DateTime} url: {@Url}
 #
 # Iteration ends once the listener is shut down or closed. A failure to accept
 # raises from the iteration, except one that concerns only the connection
-# being accepted, which is skipped.
+# being accepted, which is skipped. Several strands may accept from one
+# listener.
 pub class Listener: std.Iter[Accepted]
   # The server's base URL. Use `/` to build request paths: the URL's string
   # form ends in `/`. A listener bound to every address (`0.0.0.0` or `::`)

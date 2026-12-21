@@ -81,7 +81,7 @@ pub(crate) async fn serve<'v, 's>(
             ConnectionAnnex {
                 global,
                 local,
-                admitted: Rc::new(Mutex::new(admitted)),
+                admitted: Mutex::new(admitted),
             },
             &mut connection,
         );
@@ -101,7 +101,7 @@ pub(crate) struct ConnectionAnnex<'v> {
     /// The address the connection was accepted on.
     local: SocketAddr,
     /// The requests hyper offers. A lock, so strands can share the iteration.
-    admitted: Rc<Mutex<mpsc::Receiver<Rc<Exchange>>>>,
+    admitted: Mutex<mpsc::Receiver<Rc<Exchange>>>,
 }
 
 impl<'v> Object<'v> for Connection {
@@ -112,7 +112,14 @@ impl<'v> Object<'v> for Connection {
     type TypeAnnex = ();
 
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
-        builder.supertype(TypeObject::Iter)
+        builder
+            .supertype(TypeObject::Iter)
+            // `next` holds the lock on the requests, so calls already take turns
+            .method("locked", async move |this, strand, args, out| {
+                unpack!(strand, args =>);
+                strand.store(out, this);
+                Ok(())
+            })
     }
 
     async fn iter<'a, 's>(
@@ -130,9 +137,8 @@ impl<'v> Object<'v> for Connection {
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, bool> {
         let annex = this.annex();
-        let admitted = annex.admitted.clone();
         loop {
-            let exchange = admitted.lock().await.recv().await;
+            let exchange = annex.admitted.lock().await.recv().await;
             let Some(exchange) = exchange else {
                 return Ok(false);
             };
