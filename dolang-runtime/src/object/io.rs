@@ -75,8 +75,8 @@ use crate::{
     with_slots,
 };
 
-/// Bytes `read_all` requests per call, and the default `chunks` size.
-const CHUNK: usize = 65536;
+/// Bytes `read_all` and `io.copy` request per call, and the default `chunks` size.
+pub(crate) const CHUNK: usize = 65536;
 
 pub(crate) struct Io;
 
@@ -501,36 +501,51 @@ async fn write_pieces<'v, 's>(
             Arg::Key(key, _) => return Err(Error::unexpected_key(strand, key)),
         }
     }
+    let mut total = 0;
+    for arg in args {
+        let Arg::Pos(piece) = arg else { continue };
+        let len = piece_len(strand, &piece)?;
+        let n = write_piece(strand, stream, &piece, len).await?;
+        total += n;
+        if n < len {
+            if total == 0 {
+                return Err(std_io::Error::from(std_io::ErrorKind::WriteZero).into_do_io(strand));
+            }
+            break;
+        }
+    }
+    Ok(total)
+}
+
+/// Writes `piece`, a `Str` or `Bin` of `len` bytes, with `stream`'s `write_some`, the whole
+/// piece and then the rest of it, and returns the count written.
+///
+/// A count short of `len` means a `write_some` wrote nothing: a bounded output is full.
+pub(crate) async fn write_piece<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    stream: &Value<'v>,
+    piece: &Value<'v>,
+    len: usize,
+) -> Result<'v, 's, usize> {
     let write_some = Sym::well_known(sym::WRITE_SOME);
     with_slots!(strand, |mut rest, mut count| {
-        let mut total = 0;
-        for arg in args {
-            let Arg::Pos(piece) = arg else { continue };
-            let len = piece_len(strand, &piece)?;
-            let mut offset = 0;
-            while offset < len {
-                if offset == 0 {
-                    method!(strand, stream, write_some, &piece, &mut count)?;
-                } else {
-                    with_u8_slice!(strand, piece, |bytes| {
-                        strand.store(&mut rest, &bytes[offset..])
-                    });
-                    method!(strand, stream, write_some, &rest, &mut count)?;
-                }
-                let n = written(strand, write_some, &count, len - offset)?;
-                if n == 0 {
-                    if total == 0 {
-                        return Err(
-                            std_io::Error::from(std_io::ErrorKind::WriteZero).into_do_io(strand)
-                        );
-                    }
-                    return Ok(total);
-                }
-                offset += n;
-                total += n;
+        let mut offset = 0;
+        while offset < len {
+            if offset == 0 {
+                method!(strand, stream, write_some, piece, &mut count)?;
+            } else {
+                with_u8_slice!(strand, piece, |bytes| {
+                    strand.store(&mut rest, &bytes[offset..])
+                });
+                method!(strand, stream, write_some, &rest, &mut count)?;
             }
+            let n = written(strand, write_some, &count, len - offset)?;
+            if n == 0 {
+                break;
+            }
+            offset += n;
         }
-        Ok(total)
+        Ok(offset)
     })
 }
 

@@ -101,6 +101,17 @@ impl<'v> BinBuf<'v> {
         }
     }
 
+    /// Makes room for `additional` more bytes and returns the storage, for a caller that
+    /// appends to it in place.
+    pub(crate) fn spare<'s>(
+        &mut self,
+        strand: &mut Strand<'v, 's>,
+        additional: usize,
+    ) -> &mut BinEmbryo<'v> {
+        self.reserve(strand, additional);
+        &mut self.embryo
+    }
+
     fn extend_raw<'s>(&mut self, strand: &mut Strand<'v, 's>, bytes: &[u8]) {
         self.reserve(strand, bytes.len());
         self.embryo.extend(strand, bytes);
@@ -108,7 +119,11 @@ impl<'v> BinBuf<'v> {
 
     /// Copies the raw bytes of `value` (a `Str` or `Bin`) directly into the buffer under a
     /// `Strand::access` pin. Returns `false` if `value` is neither.
-    fn copy_from_value<'s>(&mut self, strand: &mut Strand<'v, 's>, value: &Value<'v>) -> bool {
+    pub(crate) fn copy_from_value<'s>(
+        &mut self,
+        strand: &mut Strand<'v, 's>,
+        value: &Value<'v>,
+    ) -> bool {
         if let Some(bin) = value.as_bin(strand.vm()) {
             let len = bin.len();
             self.reserve(strand, len);

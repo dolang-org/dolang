@@ -23,6 +23,7 @@ use std::{
 
 use dolang_util::{shared::Locked, utf8};
 
+mod copy;
 mod methods;
 
 use futures::io::{
@@ -548,12 +549,20 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
         let cursor = reg.register_type::<Cursor>();
         let window = reg.register_type::<Window>();
         let io = &reg.singletons().io;
+        let size = reg.sym("size");
         reg.module("io")
             .value("Io", io)
             .value("Buffered", buffered)
             .value("Concat", concat)
             .value("Cursor", cursor)
             .value("Window", window)
+            .function("copy", async move |strand, args, out| {
+                unpack!(strand, args => src, dst, ?:size);
+                let size = size_arg(strand, size.filter(|size| !size.is_nil()))?;
+                let copied = copy::copy(strand, &src, &dst, size).await?;
+                strand.store(out, copied);
+                Ok(())
+            })
             .commit();
     });
 }
