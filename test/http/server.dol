@@ -294,6 +294,38 @@ def serve_after_listener_close_raises()
   assert_eq $ran []
 
 #[test]
+def strands_waiting_together_each_accept()
+  let served = []
+  listen do |listener|
+    strand.scope do |s|
+      for _ = (0..2)
+        s.launch do
+          let accepted = listener.accept()
+          accepted.serve do |conn|
+            for admitted = conn
+              admitted.handle do |req| req.respond ok
+              served.push 1
+      time.timeout 2 do
+        let _ = fork
+          do fetch $listener.url
+          do fetch $listener.url
+      listener.shutdown()
+  assert_eq $served.len 2
+
+#[test]
+def listener_and_connection_lock_as_themselves()
+  listen do |listener|
+    assert_eq (listener.locked()) $listener
+    strand.scope do |s|
+      s.launch do
+        listener.accept().serve do |conn|
+          assert_eq (conn.locked()) $conn
+          for admitted = conn
+            admitted.handle do |req| req.respond ok
+      assert_eq (fetch listener.url) ok
+      listener.shutdown()
+
+#[test]
 def shutdown_lets_request_in_flight_finish()
   listen do |listener|
     strand.scope do |s|

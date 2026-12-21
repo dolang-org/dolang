@@ -3,11 +3,9 @@
 
 use std::{
     cell::RefCell,
-    future::poll_fn,
-    io,
+    io, mem,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     rc::{Rc, Weak},
-    task::Poll,
 };
 
 use dolang::runtime::{
@@ -31,13 +29,48 @@ use crate::{
     server,
 };
 
+/// An accepted stream's progress.
+enum Unserved {
+    /// Nothing has served or closed it yet.
+    Open(TcpStream),
+    /// `serve` took it.
+    Served,
+    /// `close` or the listener closed it.
+    Closed,
+}
+
 /// An accepted stream, until something serves or closes it.
-type Pending = RefCell<Option<TcpStream>>;
+type Pending = RefCell<Unserved>;
+
+impl Unserved {
+    /// Takes the stream for `serve`, or says why there is none.
+    fn claim(&mut self) -> std::result::Result<TcpStream, &'static str> {
+        match self {
+            Unserved::Open(_) => {}
+            Unserved::Served => return Err("connection already served"),
+            // The listener closed it first, or `close` did.
+            Unserved::Closed => return Err("connection closed"),
+        }
+        let Unserved::Open(stream) = mem::replace(self, Unserved::Served) else {
+            unreachable!()
+        };
+        Ok(stream)
+    }
+}
+
+/// Closes an unserved stream; a served one stays served.
+fn close_pending(pending: &Pending) {
+    let mut pending = pending.borrow_mut();
+    if let Unserved::Open(_) = *pending {
+        *pending = Unserved::Closed;
+    }
+}
 
 /// A listener's state, shared with what it accepted.
 pub(crate) struct Shared {
-    /// The socket, while the listener accepts.
-    listener: RefCell<Option<TcpListener>>,
+    /// The socket, while the listener accepts. Accepts hold their own
+    /// reference, so none borrows the cell while it waits.
+    listener: RefCell<Option<Rc<TcpListener>>>,
     address: SocketAddr,
     phase: watch::Sender<Phase>,
     /// The accepted streams that may still be unserved.
@@ -66,7 +99,7 @@ impl Shared {
         self.phase.send_replace(Phase::Closed);
         for pending in self.pending.take() {
             if let Some(pending) = pending.upgrade() {
-                pending.take();
+                close_pending(&pending);
             }
         }
     }
@@ -79,19 +112,19 @@ impl Shared {
             if *phase.borrow_and_update() != Phase::Open {
                 return Ok(None);
             }
-            let accept = poll_fn(|cx| match self.listener.borrow().as_ref() {
-                Some(listener) => listener.poll_accept(cx).map(Some),
-                None => Poll::Ready(None),
-            });
+            let Some(listener) = self.listener.borrow().clone() else {
+                return Ok(None);
+            };
+            // Unlike `poll_accept`, which wakes only its latest caller, `accept`
+            // wakes every strand waiting on the listener.
             let accepted = tokio::select! {
                 biased;
                 _ = phase.changed() => continue,
-                accepted = accept => accepted,
+                accepted = listener.accept() => accepted,
             };
             match accepted {
-                None => return Ok(None),
-                Some(Ok(accepted)) => return Ok(Some(accepted)),
-                Some(Err(err)) => match err.kind() {
+                Ok(accepted) => return Ok(Some(accepted)),
+                Err(err) => match err.kind() {
                     io::ErrorKind::ConnectionAborted
                     | io::ErrorKind::ConnectionReset
                     | io::ErrorKind::Interrupted => {}
@@ -120,7 +153,7 @@ async fn accept<'v, 's>(
     let Some((stream, peer)) = shared.accept().await.into_do_io(strand)? else {
         return Ok(false);
     };
-    let pending = Rc::new(RefCell::new(Some(stream)));
+    let pending = Rc::new(RefCell::new(Unserved::Open(stream)));
     {
         let mut all = shared.pending.borrow_mut();
         // Prune before the vector grows, so it stays bounded by the number
@@ -132,7 +165,7 @@ async fn accept<'v, 's>(
     }
     annex.global.types.accepted.create_with_annex(
         strand,
-        Accepted { claimed: false },
+        Accepted,
         AcceptedAnnex {
             global: annex.global,
             shared,
@@ -184,6 +217,13 @@ impl<'v> Object<'v> for Listener {
                 }
                 Ok(())
             })
+            // `accept` and `next` wait on the socket together, so calls need
+            // not take turns
+            .method("locked", async move |this, strand, args, out| {
+                unpack!(strand, args =>);
+                strand.store(out, this);
+                Ok(())
+            })
             .method("shutdown", async move |this, strand, args, _out| {
                 unpack!(strand, args =>);
                 this.annex().shared.shutdown();
@@ -214,10 +254,7 @@ impl<'v> Object<'v> for Listener {
     }
 }
 
-pub(crate) struct Accepted {
-    /// `serve` was called.
-    claimed: bool,
-}
+pub(crate) struct Accepted;
 
 pub(crate) struct AcceptedAnnex<'v> {
     global: State<'v, Global<'v>>,
@@ -245,23 +282,14 @@ impl<'v> Object<'v> for Accepted {
             })
             .method("serve", async move |this, strand, args, out| {
                 unpack!(strand, args => block);
-                {
-                    let mut borrow = this.borrow_mut(strand)?;
-                    if borrow.claimed {
-                        return Err(Error::state_error(strand, "connection already served"));
-                    }
-                    borrow.claimed = true;
-                }
                 let annex = this.annex();
-                // The listener closed it first, or `close` did.
-                let Some(stream) = annex.pending.take() else {
-                    return Err(Error::state_error(strand, "connection closed"));
-                };
+                let claimed = annex.pending.borrow_mut().claim();
+                let stream = claimed.map_err(|reason| Error::state_error(strand, reason))?;
                 server::serve(strand, annex.global, stream, &annex.shared, &block, out).await
             })
             .method("close", async move |this, strand, args, _out| {
                 unpack!(strand, args =>);
-                this.annex().pending.take();
+                close_pending(&this.annex().pending);
                 Ok(())
             })
     }
@@ -301,7 +329,7 @@ pub(crate) fn configure<'v, 'a>(
                 .into_do_io(strand)?;
             let address = listener.local_addr().into_do_io(strand)?;
             let shared = Rc::new(Shared {
-                listener: RefCell::new(Some(listener)),
+                listener: RefCell::new(Some(Rc::new(listener))),
                 address,
                 phase: watch::Sender::new(Phase::Open),
                 pending: RefCell::default(),
