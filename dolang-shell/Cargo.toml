@@ -103,6 +103,10 @@ workspace = true
 workspace = true
 
 
+[dependencies.dolang-ext-net]
+workspace = true
+
+
 [dependencies.dolang-ext-base64]
 workspace = true
 optional = true

@@ -241,6 +241,7 @@ fn config() -> Config<'static> {
     dolang_ext_uuid::UuidExt
         .apply_compiler(&mut config)
         .unwrap();
+    dolang_ext_net::NetExt.apply_compiler(&mut config).unwrap();
     dolang_ext_xml::XmlExt.apply_compiler(&mut config).unwrap();
     dolang_ext_json::JsonExt
         .apply_compiler(&mut config)
@@ -293,6 +294,7 @@ async fn execute(
         dolang_ext_toml::TomlExt.apply_vm(builder).unwrap();
         dolang_ext_url::UrlExt.apply_vm(builder).unwrap();
         dolang_ext_uuid::UuidExt.apply_vm(builder).unwrap();
+        dolang_ext_net::NetExt.apply_vm(builder).unwrap();
         dolang_ext_xml::XmlExt.apply_vm(builder).unwrap();
         dolang_ext_json::JsonExt.apply_vm(builder).unwrap();
         dolang_ext_yaml::YamlExt.apply_vm(builder).unwrap();

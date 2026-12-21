@@ -906,6 +906,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dolang-ext-net"
+version = "0.1.1"
+dependencies = [
+ "dolang",
+]
+
+[[package]]
 name = "dolang-ext-patch"
 version = "0.1.1"
 dependencies = [
@@ -1263,6 +1270,7 @@ dependencies = [
  "dolang-ext-http-server",
  "dolang-ext-json",
  "dolang-ext-load",
+ "dolang-ext-net",
  "dolang-ext-patch",
  "dolang-ext-progress",
  "dolang-ext-rand",
@@ -1414,6 +1422,7 @@ dependencies = [
  "dolang-ext-http",
  "dolang-ext-json",
  "dolang-ext-load",
+ "dolang-ext-net",
  "dolang-ext-patch",
  "dolang-ext-progress",
  "dolang-ext-rand",

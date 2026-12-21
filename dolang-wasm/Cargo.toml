@@ -21,6 +21,7 @@ dolang-ext-glob.workspace = true
 dolang-ext-http = { workspace = true, features = ["json"] }
 dolang-ext-json.workspace = true
 dolang-ext-load.workspace = true
+dolang-ext-net.workspace = true
 dolang-ext-patch.workspace = true
 dolang-ext-progress.workspace = true
 dolang-ext-rand.workspace = true
