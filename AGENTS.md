@@ -810,6 +810,13 @@ class Registry[V]: Table[Sym, V]
 pub @let Pair[T] = Tuple[T, T]
 ```
 
+`@[]` declares binders for a function type, `@(@[T] (T) -> T)`, and directly
+after `do` for a block, before its parameters:
+
+```
+let id = do @[T] |x @ T| -> T x
+```
+
 Checker-only declarations: `@def name` declares a bodiless overload (never
 `pub`; it is exported with the implementation). `@class Name` declares a
 protocol. `@` before a supertype makes it checker-only. `@let Name = Type` is a

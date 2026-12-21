@@ -184,6 +184,14 @@ pub(crate) enum Problem {
         module: String,
         item: String,
     },
+    /// A value given to a variable, or returned from a function, outside the
+    /// function that declares a binder its type holds
+    Escaped {
+        span: Span,
+        found: Shown,
+        /// The binder, unless it is the whole type
+        binder: Option<Shown>,
+    },
     /// A variable read where it may not be assigned yet
     Unassigned {
         span: Span,
@@ -316,6 +324,7 @@ impl Report for Problem {
             | Problem::Abstract { span, .. }
             | Problem::BypassedFactory { span, .. }
             | Problem::MissingExport { span, .. }
+            | Problem::Escaped { span, .. }
             | Problem::Unassigned { span, .. }
             | Problem::Uninitialized { span, .. }
             | Problem::SuperUninitialized { span, .. }
@@ -613,6 +622,17 @@ impl Report for Problem {
             ),
             Problem::MissingExport { module, item, .. } => {
                 write!(w, "module `{module}` has no export `{item}`")
+            }
+            Problem::Escaped { found, binder, .. } => {
+                write!(w, "this value's type ")?;
+                match binder {
+                    Some(binder) => write!(w, "{found} holds {binder}")?,
+                    None => write!(w, "is {found}")?,
+                }
+                write!(
+                    w,
+                    ", which exists only inside the function that declares it"
+                )
             }
             Problem::Unassigned {
                 name,

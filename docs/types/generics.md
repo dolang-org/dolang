@@ -2,7 +2,7 @@
 
 `[]` directly after the name of a `def`, `class`, or `@let` declares binders:
 names that stand for types within the declaration. `@[]` declares them for a
-[generic function type](./functions.md#generic-function-types).
+[generic function type](./functions.md#generic-function-types) or a `do` block.
 
 ```
 def first[T] items @ Array[T] -> T

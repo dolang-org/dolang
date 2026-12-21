@@ -249,6 +249,13 @@ retreating edges.
   accumulator. Its owner narrows a cached copy unless the variable is
   volatile, meaning another function assigns it. Escape tracking decides when
   a capture's cached copy stays valid.
+- **Rigids stay in their function.** A value a function gives a variable of
+  an enclosing one may hold only the rigids in scope where the variable is
+  declared (`Flow::contained`). A `do` block that writes binders is checked
+  under their rigids, as a def is, and its value is quantified over them
+  (`Flow::generic_block`), while each use still fills its implicit channel
+  binders. Its result variable may hold those rigids, since it is only read
+  back into that quantified type.
 - **Runs.** A unit's functions are split into runs before flow
   (`cfg/split.rs`), by what each captures and assigns. Each run is a rayon task
   with its own database fork. A run's inputs from enclosing runs are fixed

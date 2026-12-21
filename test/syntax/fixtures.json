@@ -2211,6 +2211,65 @@
   }
 ,
   {
+    "name": "do block binders",
+    "lines": [
+      "let id = do @[T @ U] |x| -> V x",
+      "let bare = do @[T @ Array[Int]] true",
+      "echo true"
+    ],
+    "checks": [
+      {
+        "line": 1,
+        "text": "do",
+        "scopes": ["keyword.control.dol"],
+        "vim": ["dolKeyword"]
+      },
+      {
+        "line": 1,
+        "text": "T",
+        "scopes": ["storage.type.dol"],
+        "vim": ["dolTypeName"]
+      },
+      {
+        "line": 1,
+        "text": "U",
+        "scopes": ["storage.type.dol"],
+        "vim": ["dolTypeName"]
+      },
+      {
+        "line": 1,
+        "text": "|",
+        "scopes": ["punctuation.separator.dol"],
+        "vim": ["dolDelimiter"]
+      },
+      {
+        "line": 1,
+        "text": "V",
+        "scopes": ["storage.type.dol"],
+        "vim": ["dolTypeName"]
+      },
+      {
+        "line": 2,
+        "text": "Int",
+        "scopes": ["storage.type.dol"],
+        "vim": ["dolTypeName"]
+      },
+      {
+        "line": 2,
+        "text": "true",
+        "scopes": ["constant.language.dol"],
+        "vim": ["dolConstant"]
+      },
+      {
+        "line": 3,
+        "text": "true",
+        "scopes": ["constant.language.dol"],
+        "vim": ["dolConstant"]
+      }
+    ]
+  }
+,
+  {
     "name": "same-line bodies and bind patterns after =>",
     "lines": [
       "if ready => echo go",

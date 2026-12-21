@@ -1183,7 +1183,10 @@ impl<'u> Walk<'_, 'u> {
         (binders, signature)
     }
 
-    fn closure(&mut self, frame: &Frame<'_, 'u>, func: &'u Function) {
+    /// Walk a lambda or field initializer, under any binders it declares. Its
+    /// frames are those type name resolution gave it: one for binders only where
+    /// they're written.
+    fn closure(&mut self, frame: &Frame<'_, 'u>, binders: Option<&'u Binders>, func: &'u Function) {
         let span = self.at(func.span());
         let empty = surface::Signature {
             params: Vec::new(),
@@ -1194,16 +1197,32 @@ impl<'u> Walk<'_, 'u> {
         let id = self.allocate(
             DeclKind::Closure,
             None,
-            DeclNode::Closure(surface::Closure { span, sig: empty }),
+            DeclNode::Closure(surface::Closure {
+                span,
+                binders: Vec::new(),
+                sig: empty,
+            }),
             DeclAst::Closure(func),
         );
-        let owner = self.owner.replace((id, 0));
         // Function types written in its signature take its channels, as a def's do
         let outer = self.sig.replace((id, 0));
-        let sig = self.function(Some(frame), func);
+        let (binders, sig) = match binders {
+            Some(_) => {
+                let (group, binders) = self.binders(frame, id, 0, binders);
+                let owner = self.owner.replace((id, 0));
+                let sig = self.function(Some(&group), func);
+                self.owner = owner;
+                (binders, sig)
+            }
+            None => {
+                let owner = self.owner.replace((id, 0));
+                let sig = self.function(Some(frame), func);
+                self.owner = owner;
+                (Vec::new(), sig)
+            }
+        };
         self.sig = outer;
-        self.owner = owner;
-        *self.node(id) = DeclNode::Closure(surface::Closure { span, sig });
+        *self.node(id) = DeclNode::Closure(surface::Closure { span, binders, sig });
     }
 
     /// Walk a parameter's default, which like a body is outside its def's signature.
@@ -1692,7 +1711,7 @@ impl<'u> Walk<'_, 'u> {
                         FieldInit::Expr(expr) | FieldInit::Const(expr, _) => {
                             self.expr(&group, expr)
                         }
-                        FieldInit::Thunk(func) => self.closure(&group, func),
+                        FieldInit::Thunk(func) => self.closure(&group, None, func),
                     }
                     let annot = self.annot(&group, &field.ty, Role::Type);
                     members.push(surface::Member::Field(surface::Field {
@@ -1857,7 +1876,10 @@ impl<'u> Walk<'_, 'u> {
                     self.expr(frame, expr);
                 }
             }
-            Expr::Lambda { func, .. } => self.closure(frame, func),
+            Expr::Lambda { func, binders, .. } => {
+                let binders = binders.as_ref().map(|(_, binders)| &**binders);
+                self.closure(frame, binders, func)
+            }
             Expr::Call { arg0, args, .. } => {
                 self.expr(frame, arg0);
                 // The class whose `(init)` is called through `impl(C)`, which

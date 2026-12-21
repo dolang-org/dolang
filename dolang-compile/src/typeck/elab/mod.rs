@@ -578,7 +578,7 @@ impl<'u> Tables<'u> {
             DeclNode::Defs(defs) => &defs[sig].binders,
             DeclNode::Methods(methods) => &methods[sig].binders,
             DeclNode::Quantifier(quantifier) => &quantifier.binders,
-            DeclNode::Closure(_) => &[],
+            DeclNode::Closure(closure) => &closure.binders,
         }
     }
 
@@ -719,8 +719,8 @@ impl<'u> Tables<'u> {
     /// A declaration's signature `sig`'s type under its rigids, if it's a function
     /// type.
     ///
-    /// A `do` block's own binders stand for its omitted channels, which each use
-    /// gives types rather than the block being generic over them, so they stay
+    /// A `do` block's implicit binders stand for its omitted channels, which each
+    /// use gives types rather than the block being generic over them, so they stay
     /// references to a group of their own.
     pub(crate) fn declared_signature(
         &self,
@@ -735,7 +735,9 @@ impl<'u> Tables<'u> {
             if db.declaration(id).source.kind == DeclKind::Closure {
                 let group = self.group((decl, sig)).into_iter().flatten();
                 let own = group.enumerate().filter(|(_, binder)| binder.decl == decl);
-                for (slot, (index, _)) in own.enumerate() {
+                // The binders it writes are rigid, as a def's are
+                let implicit = own.skip(self.binder_count(decl, sig));
+                for (slot, (index, _)) in implicit.enumerate() {
                     rigids[index] = db.intern(Type::Bound {
                         reference: BoundRef::new(0, slot),
                         kind: Kind::Type,
@@ -1149,7 +1151,7 @@ impl Header {
             DeclNode::Alias(alias) => vec![plain(&alias.binders)],
             DeclNode::Family(family) => vec![plain(&family.binders)],
             DeclNode::Quantifier(quantifier) => vec![plain(&quantifier.binders)],
-            DeclNode::Closure(_) => vec![plain(&[])],
+            DeclNode::Closure(closure) => vec![plain(&closure.binders)],
             DeclNode::Defs(defs) => (defs.iter())
                 .map(|def| function(&def.binders, &def.sig))
                 .collect(),

@@ -4210,7 +4210,11 @@ def uses b @ Box n @ Int
         let mut harness = Harness::new();
         harness.initialize(vec![PositionEncodingKind::UTF16]).await;
         let uri: Uri = "file:///semantic-token-type-test.dol".parse().unwrap();
-        let source = "def first[T] value@T -> Array[T]\n  value\n";
+        let source = concat!(
+            "def first[T] value@T -> Array[T]\n",
+            "  value\n",
+            "let f = do @[U] |x @ U| x\n",
+        );
         harness.open(uri.clone(), source, 1).await;
 
         let tokens = harness
@@ -4236,6 +4240,12 @@ def uses b @ Box n @ Int
         assert_eq!(at(19), (TT_TYPE_PARAMETER, 0));
         assert_eq!(at(24), (TT_TYPE, 0));
         assert_eq!(at(30), (TT_TYPE_PARAMETER, 0));
+        // A `do` block's binder, where it's declared and where a parameter names it
+        assert_eq!(
+            token_at(&absolute, 2, 13),
+            (TT_TYPE_PARAMETER, MOD_DECLARATION | MOD_DEFINITION)
+        );
+        assert_eq!(token_at(&absolute, 2, 21), (TT_TYPE_PARAMETER, 0));
     }
 
     /// The outline follows the node table's parentage, not the source nesting.

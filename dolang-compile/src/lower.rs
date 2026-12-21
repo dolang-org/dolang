@@ -821,7 +821,7 @@ impl<'a, 'c> Scope<'a, 'c> {
                     expr.span(),
                 ));
             }
-            Expr::Lambda { func, do_span } => {
+            Expr::Lambda { func, do_span, .. } => {
                 let span = do_span.map_or_else(|| func.span(), |s| func.do_head_span(s));
                 self.lower_closure(func, span, false)?;
             }

@@ -190,3 +190,13 @@ let q @(@[T] (T) -> T) = nil
 let p @ Pack[:Str] = nil
 #            ^: delim
 #             ^~~: type_token
+
+# A `do` block's binders
+let g = (do @[T] |x @T| -> T x)
+#           ^: sigil
+#            ^: delim
+#             ^: binder_token, node=binder
+#              ^: delim
+#                   ^: annotation
+#                    ^: type_token, node=binder
+#                          ^: type_token, node=binder

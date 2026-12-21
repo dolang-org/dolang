@@ -126,6 +126,18 @@ both $id
 
 An omitted input or output is an implicit generic binder, as it is of a `def`.
 
+`@[]` after `do` declares binders for a block, before its parameters. The
+block is then a generic function:
+
+```
+let swap = do @[A, B] |a@A b@B| (b, a)
+let pair @ (Str, Int) = swap 1 "a"
+both do @[T] |x @ T| x
+```
+
+A value whose type names a binder can't be assigned to a variable declared
+outside the `do` block or `def` that declares the binder.
+
 A generic function type may be the type of a parameter, a variable, a field or
 an alias, a function's parameter or result, or a union member. It cannot be a
 type argument, which includes the element of an array or the item of a tuple,

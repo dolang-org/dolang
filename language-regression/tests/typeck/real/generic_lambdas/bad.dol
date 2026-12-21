@@ -1,0 +1,66 @@
+# A binder a `do` block or nested def writes exists only inside it, and a use
+# must respect its bound.
+
+@check strict
+
+pub def captured() -> Int
+  let acc = 0
+  let keep = do @[T] |x @ T| -> T
+    acc = x
+    # error: this value's type is `T`, which exists only inside the function that declares it
+    #   --> bad.dol:LL:LL
+    #    |
+    # LL |     acc = x
+    #    |           ^
+    x
+  keep "a"
+  acc
+
+pub def nested() -> Int
+  let acc = 0
+  def inner[T] x@T -> T
+    acc = x
+    # error: this value's type is `T`, which exists only inside the function that declares it
+    #   --> bad.dol:LL:LL
+    #    |
+    # LL |     acc = x
+    #    |           ^
+    x
+  inner "a"
+  acc
+
+# A binder of the function that owns the variable is in scope there
+pub def enclosing[U] u@U -> U
+  let acc = u
+  let keep = do @[T] |x @ T| -> T
+    acc = u
+    x
+  keep 1
+  acc
+
+pub def misused()
+  let id = do @[T] |x @ T| -> T x
+  let _ @ Int = (id "a")
+  # error: `"a"` does not fit the annotation `Int`
+  #   --> bad.dol:LL:LL
+  #    |
+  # LL |   let _ @ Int = (id "a")
+  #    |                  ^^^^^^
+  let small = do @[T @ Int] |x @ T| -> T x
+  small "a"
+# error: expected `Int`, found `"a"`
+#   --> bad.dol:LL:LL
+#    |
+# LL |   small "a"
+#    |         ^^^
+
+pub def not_generic f@(@[T] (T) -> T) -> Int
+  f 1
+
+pub def narrow() -> Int
+  not_generic do @[T @ Int] |x @ T| -> T x
+# error: expected `@[T1] T1 -> T1`, found `@[T1 @ Int] T1 -> T1`
+#   --> bad.dol:LL:LL
+#    |
+# LL |   not_generic do @[T @ Int] |x @ T| -> T x
+#    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

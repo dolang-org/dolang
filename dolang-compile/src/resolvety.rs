@@ -1236,7 +1236,11 @@ impl Check<'_> {
                     self.expr(frame, expr);
                 }
             }
-            Expr::Lambda { func, .. } => self.function(Some(frame), func),
+            // Only written binders make a frame, as type collection expects
+            Expr::Lambda { func, binders, .. } => match binders {
+                Some((_, binders)) => self.def(frame, Some(binders), func),
+                None => self.function(Some(frame), func),
+            },
             Expr::Call { arg0, args, .. } => {
                 self.expr(frame, arg0);
                 for arg in args {

@@ -1,0 +1,13 @@
+let f = do @[] |x| x
+# error: expected binder
+#   --> do_binders_errors.dol:LL:LL
+#    |
+# LL | let f = do @[] |x| x
+#    |              ^
+
+let g = do @ [T] |x @ T| x
+# error: expected checker-only declaration keyword after `@`
+#   --> do_binders_errors.dol:LL:LL
+#    |
+# LL | let g = do @ [T] |x @ T| x
+#    |             ^

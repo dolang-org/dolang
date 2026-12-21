@@ -561,6 +561,8 @@ pub(crate) struct Quantifier {
 pub(crate) struct Closure {
     /// Where the closure is written
     pub(crate) span: Span,
+    /// The binders a `do` block declares
+    pub(crate) binders: Vec<Binder>,
     pub(crate) sig: Signature,
 }
 

@@ -14,6 +14,7 @@
                 { "include": "#raw_string" },
                 { "include": "#vertical_implicit" },
                 { "include": "#vertical_rest" },
+                { "include": "#lambda_binders" },
                 { "include": "#lambda" },
                 { "include": "#import_statement" },
                 { "include": "#string" },
@@ -58,6 +59,7 @@
                 { "include": "#raw_string" },
                 { "include": "#vertical_implicit" },
                 { "include": "#vertical_rest" },
+                { "include": "#lambda_binders" },
                 { "include": "#lambda" },
                 { "include": "#import_statement" },
                 { "include": "#string" },
@@ -607,6 +609,28 @@
         "parameter_rest": {
             "match": "(?<!\\S)(?:\\*\\*|\\*)(?=[A-Za-z_])",
             "name": "keyword.other.rest.dol"
+        },
+        "lambda_binders": {
+            "patterns": [
+                {
+                    "begin": "(?<![\\w.#])(do)[ \\t]+(@(?<binders>\\[(?:[^\\[\\]]|\\g<binders>)*\\]))[ \\t]*(\\|)",
+                    "end": "\\|",
+                    "name": "meta.parameters.dol",
+                    "patterns": [{ "include": "#pattern" }, { "include": "#implicit" }],
+                    "beginCaptures": {
+                        "1": { "name": "keyword.control.dol" },
+                        "2": { "patterns": [{ "include": "#type_quantifier" }] },
+                        "4": { "name": "punctuation.separator.dol" }
+                    }
+                },
+                {
+                    "match": "(?<![\\w.#])(do)[ \\t]+(@(?<binders>\\[(?:[^\\[\\]]|\\g<binders>)*\\]))",
+                    "captures": {
+                        "1": { "name": "keyword.control.dol" },
+                        "2": { "patterns": [{ "include": "#type_quantifier" }] }
+                    }
+                }
+            ]
         },
         "lambda": {
             "begin": "(?<![\\w.#])(do)[ \\t]+(\\|)",
