@@ -105,7 +105,7 @@ def received_reports_request_details()
         assert_eq $req.method "POST"
         assert ((str req.url).contains "/echo")
         assert_eq $req.headers["x-trace"] "abc"
-        assert_eq (str req.body) hello
+        assert_eq (str req.body()) hello
 
 #[test]
 def path_regex_matches()
@@ -154,7 +154,7 @@ def respond_callback_builds_dynamic_response()
         path: /echo
         respond: do |req| $
           status: 200
-          body: "echo:$(str req.body)"
+          body: "echo:$(str req.body())"
       do |_handle|
         let resp = http.post (server.url / "/echo") body: hello
         assert_eq (resp.text()) "echo:hello"

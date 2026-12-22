@@ -21,7 +21,7 @@ def download client url
         message: $name
         total: (len && int len)
         units: :BYTES:
-        do |w| for chunk = resp.chunks()
+        do |w| for chunk = resp.io().chunks()
           file.write $chunk
           w.delta $chunk.len
       success = true

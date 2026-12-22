@@ -11,7 +11,7 @@ use dolang::runtime::{object::fmt, strand::InterruptMask};
 use dolang::runtime::value::View;
 use dolang::runtime::{
     Arg, Args, Error, Instance, Object, Result, Slot, State, Strand, Sym, Type, Value, call,
-    error::{ErrorKind, ResultExt as _},
+    error::ResultExt as _,
     method,
     object::{DictLike, DictViewSink, Mut, TypeBuilder},
     unpack,
@@ -35,7 +35,7 @@ use futures::stream::StreamExt as _;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use crate::error;
 use crate::{
-    body::{self, Bodies},
+    body::{Bodies, Content, send_block},
     body_io::{self, ByteStream},
     global::Global,
     sse::{EventIter, SseParser},
@@ -266,7 +266,7 @@ fn status_message(status: reqwest::StatusCode, url: Option<&url::Url>) -> String
 }
 
 fn invalid_status_policy<'v, 's>(strand: &mut Strand<'v, 's>) -> Error<'v, 's> {
-    Error::type_error(strand, r#"status: expected :IGNORE: or "IGNORE""#)
+    Error::type_error(strand, "status: expected :IGNORE:")
 }
 
 fn parse_status_policy<'v, 's>(
@@ -275,10 +275,6 @@ fn parse_status_policy<'v, 's>(
     value: &Value<'v>,
 ) -> Result<'v, 's, StatusPolicy> {
     if value.as_sym(strand) == Some(global.syms.ignore) {
-        Ok(StatusPolicy::Ignore)
-    } else if let Some(str) = value.as_str(strand)
-        && strand.access(|x| str.as_str(x) == "IGNORE")
-    {
         Ok(StatusPolicy::Ignore)
     } else {
         Err(invalid_status_policy(strand))
@@ -299,13 +295,12 @@ async fn status_error<'v, 's>(
         .unwrap_or_else(|| status_message(status, url.as_ref()));
 
     let mut body = Vec::new();
-    let mut truncated = false;
-    let Some(mut stream) = response.body.take() else {
-        unreachable!("a status error reads a fresh response");
-    };
-    loop {
+    // A script may have read the body before calling `throw_for_status`.
+    let mut stream = response.body.take();
+    let mut truncated = stream.is_none();
+    while let Some(stream) = &mut stream {
         if body.len() >= STATUS_BODY_LIMIT {
-            match chunk(&mut stream).await {
+            match chunk(stream).await {
                 Ok(Some(_)) => truncated = true,
                 Ok(None) => {}
                 Err(_) => truncated = true,
@@ -313,7 +308,7 @@ async fn status_error<'v, 's>(
             break;
         }
 
-        match chunk(&mut stream).await {
+        match chunk(stream).await {
             Ok(Some(chunk)) => {
                 let remaining = STATUS_BODY_LIMIT - body.len();
                 if chunk.len() > remaining {
@@ -468,6 +463,15 @@ fn multipart_text_field<'v, 's>(
         })
 }
 
+/// Parses the name of a request method.
+fn parse_method<'v, 's>(strand: &mut Strand<'v, 's>, value: &Value<'v>) -> Result<'v, 's, Method> {
+    let name = value
+        .as_str(strand)
+        .ok_or_else(|| Error::type_error(strand, "method: expected Str"))?
+        .to_string();
+    Method::from_bytes(name.as_bytes()).into_do_value(strand)
+}
+
 async fn multipart_part<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, Global<'v>>,
@@ -564,17 +568,16 @@ async fn multipart_part<'v, 's>(
             }
         }
 
-        let mut part = if let Some(slice) = body.as_bin(strand) {
-            multipart::Part::bytes(slice.to_vec())
-        } else if let Some(text) = body.as_str(strand) {
-            multipart::Part::text(text.to_string())
-        } else {
-            match body::reader(strand, &body).await {
-                Ok(reader) => multipart::Part::stream(bodies.add(strand, reader).await?),
-                Err(e) if e.kind() == ErrorKind::Type => {
-                    multipart::Part::text(body.to_string(strand)?)
-                }
-                Err(e) => return Err(e),
+        let mut part = match Content::new(strand, &body)? {
+            // In the browser, only a text part goes without a file name.
+            Content::Text(text) => multipart::Part::text(text),
+            Content::Bytes(bytes) => multipart::Part::bytes(bytes),
+            Content::Stream(reader) => multipart::Part::stream(bodies.add(strand, reader).await?),
+            Content::Block => {
+                return Err(Error::type_error(
+                    strand,
+                    "multipart part body: expected Str, Bin or Io",
+                ));
             }
         };
 
@@ -591,11 +594,12 @@ async fn multipart_part<'v, 's>(
     })
 }
 
+/// Makes a request. Without a `method`, the first positional argument names it.
 async fn request<'v, 's>(
     client: &reqwest::Client,
     global: State<'v, Global<'v>>,
     st: &mut Strand<'v, 's>,
-    method: Method,
+    mut method: Option<Method>,
     args: Args<'v, '_>,
     out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
@@ -603,26 +607,27 @@ async fn request<'v, 's>(
         let mut url = None;
         let mut thunk = None;
         let mut body = None;
-        let mut lines = None;
         let mut multipart = None;
         let mut status = StatusPolicy::Check;
         #[cfg(feature = "json")]
         let mut json = None;
         let mut headers = HeaderMap::new();
         let mut queries = Vec::new();
+        let max = if method.is_none() { 3 } else { 2 };
         for arg in args {
             match arg {
                 Arg::Pos(slot) => {
-                    if url.is_none() {
+                    if method.is_none() {
+                        method = Some(parse_method(st, &slot)?);
+                    } else if url.is_none() {
                         url = Some(slot)
                     } else if thunk.is_none() {
                         thunk = Some(slot)
                     } else {
-                        return Err(Error::unexpected_positional(st, 2));
+                        return Err(Error::unexpected_positional(st, max));
                     }
                 }
                 Arg::Key(sym, slot) if sym == global.syms.body => body = Some(slot),
-                Arg::Key(sym, slot) if sym == global.syms.lines => lines = Some(slot),
                 Arg::Key(sym, slot) if sym == global.syms.multipart => multipart = Some(slot),
                 #[cfg(feature = "json")]
                 Arg::Key(sym, slot) if sym == global.syms.json => json = Some(slot),
@@ -652,48 +657,33 @@ async fn request<'v, 's>(
             }
         }
         #[cfg(feature = "json")]
-        if body.is_some() as usize
-            + lines.is_some() as usize
-            + json.is_some() as usize
-            + multipart.is_some() as usize
-            > 1
-        {
+        if body.is_some() as usize + json.is_some() as usize + multipart.is_some() as usize > 1 {
             return Err(Error::value(
                 st,
-                "at most one of `body`, `lines`, `json`, or `multipart` arguments may be specified",
+                "at most one of `body`, `json`, or `multipart` arguments may be specified",
             ));
         }
         #[cfg(not(feature = "json"))]
-        if body.is_some() as usize + lines.is_some() as usize + multipart.is_some() as usize > 1 {
+        if body.is_some() as usize + multipart.is_some() as usize > 1 {
             return Err(Error::value(
                 st,
-                "at most one of `body`, `lines`, or `multipart` arguments may be specified",
+                "at most one of `body` or `multipart` arguments may be specified",
             ));
         }
-        let url = url.ok_or_else(|| Error::missing_positional(st, 0))?;
+        let method = method.ok_or_else(|| Error::missing_positional(st, 0))?;
+        let url = url.ok_or_else(|| Error::missing_positional(st, max - 2))?;
         let url = value_to_url(st, &url)?;
         let mut builder = client.request(method, url);
 
         let mut bodies = Bodies::new();
 
+        let mut block = None;
         if let Some(body) = body {
-            // Try direct conversions first (backward compatibility)
-            if let Some(slice) = body.as_bin(st) {
-                // Direct binary - no streaming needed
-                builder = builder.body(slice.to_vec());
-            } else if let Some(str) = body.as_str(st) {
-                // Direct string - no streaming needed
-                builder = builder.body(str.to_string());
-            } else {
-                // Stream the value's bytes, or its items
-                match body::reader(st, &body).await {
-                    Ok(reader) => builder = builder.body(bodies.add(st, reader).await?),
-                    Err(e) if e.kind() == ErrorKind::Type => {
-                        // Neither - convert to string
-                        builder = builder.body(body.to_string(st)?);
-                    }
-                    Err(e) => return Err(e),
-                }
+            match Content::new(st, &body)? {
+                Content::Text(text) => builder = builder.body(text),
+                Content::Bytes(bytes) => builder = builder.body(bytes),
+                Content::Stream(reader) => builder = builder.body(bodies.add(st, reader).await?),
+                Content::Block => block = Some(body),
             }
         }
 
@@ -705,11 +695,6 @@ async fn request<'v, 's>(
             builder = builder
                 .body(value.to_string(st)?)
                 .header("content-type", "application/json");
-        }
-
-        if let Some(lines) = lines {
-            let reader = body::items(st, &lines, b"\n").await?;
-            builder = builder.body(bodies.add(st, reader).await?);
         }
 
         if let Some(multipart) = multipart {
@@ -734,8 +719,11 @@ async fn request<'v, 's>(
         }
         builder = builder.headers(headers);
 
-        // Execute request, pumping any streamed bodies concurrently
-        let response = ResponseParts::new(bodies.send(st, builder).await?);
+        let response = match block {
+            Some(block) => send_block(st, global, builder, &block).await?,
+            None => bodies.send(st, builder).await?,
+        };
+        let response = ResponseParts::new(response);
         if status == StatusPolicy::Check && !response.status.is_success() {
             return Err(status_error(st, global, response).await);
         }
@@ -942,11 +930,14 @@ impl<'v> Object<'v> for Client {
             .inner
             .clone()
             .ok_or_else(|| Error::state_error(strand, "client closed"))?;
-        if let Some(method) = annex.global.http_methods.get(&method) {
-            request(&client, annex.global, strand, method.clone(), args, out).await
+        let method = if method == annex.global.syms.request {
+            None
+        } else if let Some(method) = annex.global.http_methods.get(&method) {
+            Some(method.clone())
         } else {
-            Err(Error::field(strand, method))
-        }
+            return Err(Error::field(strand, method));
+        };
+        request(&client, annex.global, strand, method, args, out).await
     }
 }
 
@@ -964,8 +955,10 @@ pub(crate) struct ResponseParts {
     headers: HeaderMap,
     /// reqwest's message for a failure status, captured before the body is taken.
     error_message: Option<String>,
-    /// The body, until it is read whole or handed out as an `Io`.
+    /// The body, until something takes it to read.
     body: Option<ByteStream>,
+    /// The body, once `events()` has taken it.
+    pub(crate) events: Option<ByteStream>,
 }
 
 impl ResponseParts {
@@ -980,17 +973,8 @@ impl ResponseParts {
             headers: mem::take(response.headers_mut()),
             error_message,
             body: Some(Box::pin(response.bytes_stream())),
+            events: None,
         }
-    }
-
-    /// Returns the unread body.
-    pub(crate) fn body<'v, 's>(
-        &mut self,
-        strand: &mut Strand<'v, 's>,
-    ) -> Result<'v, 's, &mut ByteStream> {
-        self.body
-            .as_mut()
-            .ok_or_else(|| Error::state_error(strand, "closed"))
     }
 }
 
@@ -1008,11 +992,10 @@ async fn bytes(mut body: ByteStream) -> reqwest::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Reads the rest of `body` as text, replacing invalid UTF-8.
-async fn text(body: ByteStream) -> reqwest::Result<String> {
-    let bytes = bytes(body).await?;
-    Ok(String::from_utf8(bytes)
-        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned()))
+/// Reads the rest of `body` as text.
+async fn text<'v, 's>(strand: &mut Strand<'v, 's>, body: ByteStream) -> Result<'v, 's, String> {
+    let bytes = bytes(body).await.into_http(strand)?;
+    String::from_utf8(bytes).map_err(|_| Error::data(strand, "invalid UTF-8"))
 }
 
 /// Takes the unread body of an open response.
@@ -1020,12 +1003,12 @@ fn take_body<'v, 's>(
     this: Instance<'v, '_, Response>,
     strand: &mut Strand<'v, 's>,
 ) -> Result<'v, 's, ByteStream> {
-    let body = this
-        .borrow_mut(strand)?
-        .inner
-        .as_mut()
-        .and_then(|inner| inner.body.take());
-    body.ok_or_else(|| Error::state_error(strand, "closed"))
+    let mut borrow = this.borrow_mut(strand)?;
+    let Some(inner) = borrow.inner.as_mut() else {
+        return Err(Error::state_error(strand, "closed"));
+    };
+    let body = inner.body.take();
+    body.ok_or_else(|| Error::state_error(strand, "body already read"))
 }
 
 /// Takes the unread body as an `Io`, which closing the response also closes.
@@ -1061,7 +1044,7 @@ impl<'v> Object<'v> for Response {
             builder.method_with_slots("json", async move |this, strand, args, out, [mut json]| {
                 unpack!(strand, args =>);
                 let body = take_body(this, strand)?;
-                let text = text(body).await.into_http(strand)?;
+                let text = text(strand, body).await?;
                 strand.import("json", &mut json).await?;
                 method!(strand, json, decode, text.as_str(), out)
             });
@@ -1098,7 +1081,7 @@ impl<'v> Object<'v> for Response {
             .method("text", async move |this, strand, args, out| {
                 unpack!(strand, args =>);
                 let body = take_body(this, strand)?;
-                let res = text(body).await.into_http(strand)?;
+                let res = text(strand, body).await?;
                 strand.store(out, res.as_str());
                 Ok(())
             })
@@ -1122,25 +1105,15 @@ impl<'v> Object<'v> for Response {
                 unpack!(strand, args =>);
                 take_io(this, strand, out)
             })
-            .method_with_slots("chunks", async move |this, strand, args, out, [mut io]| {
-                unpack!(strand, args =>);
-                let global = *this.annex();
-                take_io(this, strand, Slot::reborrow(&mut io))?;
-                method!(strand, io, global.syms.chunks, out)
-            })
             .method_with_slots(
                 "events",
                 async move |this, strand, args, out, [mut iter]| {
                     unpack!(strand, args =>);
                     let global = *this.annex();
-                    let mut borrow = this.borrow_mut(strand)?;
-                    match borrow.inner.as_mut() {
-                        Some(inner) => {
-                            inner.body(strand)?;
-                        }
-                        None => return Err(Error::state_error(strand, "closed")),
+                    let body = take_body(this, strand)?;
+                    if let Some(inner) = &mut this.borrow_mut(strand)?.inner {
+                        inner.events = Some(body);
                     }
-                    drop(borrow);
                     global.types.event_iter.create_with_annex(
                         strand,
                         EventIter {
@@ -1160,17 +1133,6 @@ impl<'v> Object<'v> for Response {
                     )?;
                     strand.store(out, iter);
                     Ok(())
-                },
-            )
-            .method_with_slots(
-                "lines",
-                async move |this, strand, args, out, [mut io, mut module, mut buffered]| {
-                    unpack!(strand, args =>);
-                    let global = *this.annex();
-                    take_io(this, strand, Slot::reborrow(&mut io))?;
-                    strand.import("io", &mut module).await?;
-                    method!(strand, module, global.syms.buffered, &io, &mut buffered)?;
-                    method!(strand, buffered, global.syms.chomp, out)
                 },
             )
             .method_with_slots(
@@ -1215,13 +1177,18 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
                 &reqwest::Client::new(),
                 global,
                 strand,
-                method.clone(),
+                Some(method.clone()),
                 args,
                 out,
             )
             .await
         })
     }
+
+    http = http.function("request", async move |strand, args, out| {
+        dolang_ext_shell::require_host_network(strand)?;
+        request(&reqwest::Client::new(), global, strand, None, args, out).await
+    });
 
     http.commit();
 }

@@ -83,10 +83,11 @@ impl<'v> Object<'v> for RequestObject {
                 Ok(())
             })
             .get("url", |this, strand, out| {
-                strand.store(out, this.annex().url.as_str());
+                create_url(strand, this.annex().url.clone(), out);
                 Ok(())
             })
-            .get("body", |this, strand, out| {
+            .method("body", async move |this, strand, args, out| {
+                unpack!(strand, args =>);
                 strand.store(out, &this.annex().body[..]);
                 Ok(())
             })

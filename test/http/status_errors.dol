@@ -107,5 +107,17 @@ def status_ignore_policy()
           assert_eq $res.status 200
           assert_eq (res.text()) "{\"status\":\"ok\"}"
 
-        let ignored = http.get (server.url / "/error") status: IGNORE
+        let ignored = http.get (server.url / "/error") status: :IGNORE:
         assert_eq $ignored.status 500
+
+#[test]
+def throw_for_status_after_reading_body()
+  http.mock.Server do |server|
+    server.mock
+      - respond: {status: 500, body: "oops"}
+      do |_handle|
+        http.get $server.url status: :IGNORE: do |res|
+          assert_eq $res.text() "oops"
+          let err = assert_catch $http.StatusError do res.throw_for_status()
+          assert_eq $err.body() b""
+          assert $err.truncated

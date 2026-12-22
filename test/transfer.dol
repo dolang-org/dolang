@@ -386,7 +386,7 @@ def http_put_uploads_local_file()
         let requests = handle.received()
         assert_eq $requests.len 1
         assert_eq $requests[0].method "PUT"
-        assert_eq (str requests[0].body) "payload-bytes"
+        assert_eq (str requests[0].body()) "payload-bytes"
 
 #[test, vfs network: :HOST:]
 def http_put_propagates_error_on_failure_status()

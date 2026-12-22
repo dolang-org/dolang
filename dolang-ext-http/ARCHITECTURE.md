@@ -2,25 +2,25 @@
 
 HTTP client for Do via `reqwest`. A `Global` singleton holds VM registrations.
 `Client` objects expose standard HTTP verbs; requests take a URL and optional
-callback plus key arguments (`body`, `lines`, `json`, `multipart`,
-`headers`, `query`, `status`). The extension registers an `http` module
-exporting `Client`, the response and error types, and a function for each verb
-that uses a fresh client. The `url` module and `Url` object live in
-`dolang-ext-url`; this crate depends on that helper surface for Do URL interop.
+callback plus key arguments (`body`, `json`, `multipart`, `headers`, `query`,
+`status`), and `request` takes a method name before them. The extension
+registers an `http` module exporting `Client`, the response and error types, and
+a function for each verb that uses a fresh client. The `url` module and `Url`
+object live in `dolang-ext-url`; this crate depends on that helper surface for
+Do URL interop.
 
 ## Response Bodies
 
 `Response` captures the status, URL, headers, and error-status message when it
 is created, then holds the body as `reqwest::Response::bytes_stream()`, the one
 body API that native and browser builds share. The metadata stays until the
-response is closed. Each consumer except `events()` takes the body:
+response is closed. Each consumer takes the body:
 
 - `body()`, `text()` and `json()` read it whole.
 - `io()` returns it as a Do `io.Io` (`body_io.rs`) and keeps that stream in the
-  response's slot, so closing the response closes it too. `chunks()` and
-  `lines()` are `chunks` and `io.Buffered` lines over it.
-- `events()` reads the body in place, and the body excerpt kept on
-    `StatusError` is read from it directly.
+  response's slot, so closing the response closes it too.
+- `events()` moves it to a field of its own, which the iterator reads through
+  the response, so closing the response ends the iterator.
 
 On native targets the `Io` is a `ByteHandle` over the stream, so native
 consumers such as `compress.decompress` read it without entering the VM. The
@@ -31,16 +31,34 @@ browser's stream holds JavaScript values, which aren't `Send`, so a
 
 ## Request Bodies
 
-A `Str` or `Bin` body is sent whole. Any other `body:` or multipart part body
-goes through `body::reader`: a `ByteIo` provider is read through its handle,
-and anything else through `io::concat` over its iterator. `lines:` always uses
-`io::concat`, with a newline after each item. On native targets each handle is
-streamed to reqwest while the request is sent; the first read error is kept
-aside and replaces the error reqwest reports, so the request fails with the
-stream's own error.
+`body::Content` classifies a `body:` or multipart part body. A `Str` or `Bin`
+is sent whole. A `ByteIo` provider is read through its handle, streamed to
+reqwest while the request is sent. The first read error is kept aside and
+replaces the error reqwest reports, so the request fails with the stream's own
+error. Any other value must be a function, the block that writes the body; a
+multipart part can't be one.
+
+`send_block` runs the block and reqwest's send future in one task, polling both.
+The block's `Io` wraps a `ByteHandle` over a `ChunkWriter`, which sends chunks
+through a bounded channel to the `BodyStream` that reqwest reads, so a native
+copy into it stays out of the VM. The two ends share a `Body`, which records how
+the body ended:
+
+- Closing the writer after the block completes it.
+- An error or interruption fails it. The stream then yields an error rather than
+  its end, since a chunked body that merely stopped would look whole to the
+  server. Failing drops the receiver, which also releases a write waiting on
+  another strand.
+- reqwest dropping the stream abandons it, which makes writes raise
+  `BrokenPipeError`. If that error leaves the block, the request's own result
+  replaces it.
+
+The response may arrive while the block runs. The connection's task goes on
+reading the body, so the block isn't stopped.
 
 On `wasm32-unknown-unknown`, reqwest uses the browser's fetch API, which cannot
-stream request bodies, so each handle is read to the end before sending. The
+stream request bodies, so each handle is read to the end, and a block run to its
+end, before sending. The
 browser build also rejects the `Client` options that fetch has no equivalent
 for: Unix sockets, proxies, cookie jars, and TLS configuration.
 

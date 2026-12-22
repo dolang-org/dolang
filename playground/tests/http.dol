@@ -4,7 +4,7 @@ def assert_eq actual expected
 def assert value
   assert_eq $value true
 
-import http
+import http io
 
 # The test harness prepends `let base = "<origin>"`.
 let api = "$base/api"
@@ -21,10 +21,16 @@ let text = http.post $api/echo body: "plain text" do |res| res.text()
 assert_eq $text "plain text"
 let binary = http.post $api/echo body: b"\x00\xff" do |res| res.body()
 assert_eq $binary b"\x00\xff"
-let joined = http.post $api/echo body: ["a", b"b", 3] do |res| res.text()
+let joined = http.post $api/echo body: (io.Concat ["a", b"b", 3]) do |res| res.text()
 assert_eq $joined ab3
-let lines = http.post $api/echo lines: ["one", "two"] do |res| res.text()
+let lines = http.post $api/echo body: (io.Concat ["one", "two"] end: "\n") do |res| res.text()
 assert_eq $lines "one\ntwo\n"
+let written = http.post $api/echo
+  body: do |out|
+    out.write "from "
+    io.copy (io.Concat ["a ", "block"]) $out
+  do |res| res.text()
+assert_eq $written "from a block"
 
 let json_type json_body = http.post $api/echo json: {answer: 42} do |res| $
   - $res.headers["x-request-content-type"]
@@ -40,7 +46,7 @@ let form_type form = http.post $api/echo
       filename: payload.bin
       body: b"\x01\x02"
     - name: chunks
-      body: ["chunk ", b"data"]
+      body: (io.Concat ["chunk ", b"data"])
   do |res| $
     - $res.headers["x-request-content-type"]
     - $res.text()
@@ -52,10 +58,10 @@ assert (form.contains "chunk data")
 
 let size = 0
 http.get $api/lines do |res|
-  for chunk = res.chunks()
+  for chunk = res.io().chunks()
     size = (size + chunk.len)
 assert_eq $size 19
-let received = http.get $api/lines do |res| ([...res.lines()])
+let received = http.get $api/lines do |res| ([...io.Buffered(res.io()).chomp()])
 assert_eq $received ["one", "two", "three", "four"]
 
 let events = http.get $api/events do |res| ([...res.events()])

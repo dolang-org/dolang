@@ -19,7 +19,7 @@
 
 @check strict
 
-import _vfs compress digest fs http json progress shell std sys tar zip
+import _vfs compress digest fs http io json progress shell std sys tar zip
   fs:
     - Path
     - with_temp_dir
@@ -429,7 +429,7 @@ class Cache
       else
         "w"
       part.open $mode do |file|
-        for chunk = response.chunks()
+        for chunk = response.io().chunks()
           file.write $chunk
           if state
             state.update $chunk
@@ -567,11 +567,13 @@ def put_url source@Path destination@Url headers@(BaseDict[Str | Sym, Str] | nil)
   let message = (destination.name || str destination)
   progress.show :message :total icon: ⬆️ units: :BYTES: do |indicator|
     source.open buffer: false do |file|
-      let track = do |chunk @ Bin| -> Bin
-        indicator.delta $chunk.len
-        chunk
-      let chunks = (file.map track)
-      let response = http.put(destination, headers: (headers || ({} @ Dict[Str, Str])), body: chunks)
+      let response = http.put $destination
+        headers: (headers || ({} @ Dict[Str, Str]))
+        body: do |out|
+          loop
+            let copied = io.copy $file $out size: 65536
+            if (copied == 0) => break
+            indicator.delta $copied
       response.close()
 
 # Uploads a local file to an HTTP(S) URL with a `PUT` request.
