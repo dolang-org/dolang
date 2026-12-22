@@ -121,7 +121,7 @@ pub class Archive
   # ## Example
   #
   # ```playground
-  # #> import fs
+  # #> import fs io
   # #> import zip
   # #> import zip:
   # #>   - open
@@ -145,8 +145,7 @@ pub class Archive
   #   let total = payload.metadata().size
   #   archive.open "disk.qcow2" compression: :STORED: size: $total do |file|
   #     payload.open buffer: false do |source|
-  #       for chunk = source
-  #         file.write $chunk
+  #       io.copy $source $file
   # ```
   @def open
     self

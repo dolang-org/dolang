@@ -2544,7 +2544,15 @@ let COMPRESSED_IMAGE_EXTS = Set ["gz", "xz", "zst"]
 def prepared_image source@Path root@Path -> Path
   let ext = source.ext
   let compressed = (ext != nil && COMPRESSED_IMAGE_EXTS.contains(ext.lower()))
-  let key = file_digest $source
+  let state = digest.Blake3()
+  progress.show
+    message: "hash $(source.name || str source)"
+    total: $source.metadata().size
+    icon: 🔍
+    units: :BYTES:
+    do |ind| source.open buffer: false do |file|
+      io.copy $ind.track(file) $state
+  let key = "${state.digest():x}"
   let entry = (root / "images" / key)
   entry.create_dir all: true
   let destination = (entry / "image")
@@ -2696,18 +2704,10 @@ def find_member archive@zip.Archive name@Str -> (zip.Entry | nil)
 # Reads a whole bundle member, refusing one that is implausibly large. Only the
 # manifest is read this way; the disk is streamed.
 def read_member entry @ zip.Entry -> Bin
-  let chunks @ Array[Bin] = []
-  let total = 0
-  entry.open do |file|
-    loop
-      let chunk = (file.read BUNDLE_CHUNK)
-      if (chunk.len == 0)
-        break
-      total = (total + chunk.len)
-      if (total > MANIFEST_LIMIT)
-        throw std.ValueError "bundle manifest is too large"
-      chunks.push $chunk
-  b"".join $chunks
+  let data = entry.open do |file| file.read (MANIFEST_LIMIT + 1)
+  if (data.len > MANIFEST_LIMIT)
+    throw std.ValueError "bundle manifest is too large"
+  data
 
 # The values a manifest may record for each of its symbolic fields, and the
 # symbols they stand for.
@@ -3058,8 +3058,7 @@ def unpack_payload root@Path archive@Path -> Path
             # one directory.
             let target = (staging / name)
             target.open w do |file|
-              for chunk = member
-                file.write $chunk
+              io.copy $member $file
         staging.rename $destination
   destination.absolute()
 

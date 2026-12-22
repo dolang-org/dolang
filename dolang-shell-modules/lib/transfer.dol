@@ -149,7 +149,13 @@ def digest_spec spec @ Str -> DigestSpec
 
 def digest_state path@Path constructor@(() -> digest.State) -> digest.State
   let state = constructor()
-  path.open buffer: false do |file| io.copy $file $state
+  progress.show
+    message: "verify $(path.name || str path)"
+    total: $path.metadata().size
+    icon: 🔍
+    units: :BYTES:
+    do |indicator| path.open buffer: false do |file|
+      io.copy $indicator.track(file) $state
   state
 
 def file_digest path@Path constructor@(() -> digest.State) -> Str
@@ -1224,13 +1230,15 @@ def decompress_raw
   format @ (:GZIP: | :ZSTD: | :XZ:)
 do -> nil
   try
-    destination.open w do |file|
-      compress.decompress $source $format do |stream|
-        loop
-          let chunk = stream.read 65536
-          if (chunk.len == 0)
-            break
-          file.write $chunk
+    progress.show
+      message: "decompress $(source.name || str source)"
+      total: $source.metadata().size
+      icon: 📤
+      units: :BYTES:
+      do |indicator| source.open buffer: false do |input|
+        destination.open w do |file|
+          compress.decompress $indicator.track(input) $format do |stream|
+            let _ = io.copy $stream $file
   catch sys.InvalidDataError: e
     throw ArchiveError $source (str e)
   catch sys.UnexpectedEofError: e

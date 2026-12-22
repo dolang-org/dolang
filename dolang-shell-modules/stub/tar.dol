@@ -55,8 +55,7 @@ pub @let EntryType = $
 # ## Example
 #
 # ```
-# for chunk = entry
-#   output.put $chunk
+# io.copy $entry $output
 # ```
 pub class Entry: Iter[Bin] Io
   # Whether the content can be read: whether the handle is still valid.
