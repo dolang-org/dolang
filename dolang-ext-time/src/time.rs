@@ -31,7 +31,7 @@ const NANOS_PER_SEC_F64: f64 = 1_000_000_000.0;
 
 /// Sleeps for at least `duration`.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-async fn sleep(duration: std::time::Duration) {
+pub async fn sleep(duration: std::time::Duration) {
     tokio::time::sleep(duration).await;
 }
 
@@ -41,7 +41,7 @@ async fn sleep(duration: std::time::Duration) {
 /// delays above `i32::MAX`, so the delay is rounded up and waited out in
 /// chunks. Dropping the future clears the pending timeout.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-async fn sleep(duration: std::time::Duration) {
+pub async fn sleep(duration: std::time::Duration) {
     const MAX_DELAY_MILLIS: u128 = i32::MAX as u128;
     let mut remaining = duration.as_nanos().div_ceil(1_000_000);
     loop {

@@ -938,6 +938,8 @@ dependencies = [
  "dolang",
  "dolang-ext-shell",
  "dolang-ext-term",
+ "dolang-ext-time",
+ "futures",
  "indicatif",
  "tokio",
  "unicode-width",

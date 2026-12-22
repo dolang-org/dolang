@@ -14,6 +14,10 @@
 
 @check strict
 
+import
+  io:
+    - @Io
+
 # A progress bar or spinner.
 #
 # Indicators are created by [`show`](progress.show). An indicator is a
@@ -58,6 +62,41 @@ pub class Indicator
     # and negative values decrement. Defaults to `1`.
     n @ Int = ...
   do
+    ...
+
+  # Wraps a stream in one that advances the indicator by the number of bytes
+  # each read or write moves.
+  #
+  # The result reads, writes and seeks as `stream` does, but doesn't
+  # [fork](io.Io.fork). Closing it leaves `stream` open. It keeps working after
+  # the indicator's block exits, but no longer counts.
+  #
+  # A Do subclass of [`Io`](io.Io) is served as it is for a native function:
+  # reads may run ahead, so don't use `stream` itself meanwhile. Its `flush` is
+  # called after each write.
+  #
+  # Seeking doesn't move the indicator, so bytes read again after a seek are
+  # counted again. For a stream that both reads and writes, both count.
+  #
+  # ## Errors
+  #
+  # `ValueError` if `stream` neither reads nor writes.
+  #
+  # ## Example
+  #
+  # ```playground
+  # #> import io progress
+  # #> let src = io.Cursor "hello, world"
+  # #> let dst = BinBuf()
+  # progress.with do
+  #   progress.show total: 12 units: :BYTES: message: "copying" do |w|
+  #     io.copy $w.track(src) $dst
+  # ```
+  pub def track
+    self
+    # Stream to wrap.
+    stream @ Io
+  do -> Io
     ...
 
   # Applies one or more changes atomically, in a single redraw.

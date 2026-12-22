@@ -1,6 +1,8 @@
 @check strict
 
-import progress fs shell
+import progress fs http http.mock io shell
+  testlib.memio:
+    - MemIo
   test:
     - assert
     - assert_eq
@@ -10,6 +12,7 @@ import progress fs shell
   std:
     - @BaseArray
     - MissingPosError
+    - StateError
     - TypeError
     - UnexpectedKeyError
     - UnexpectedPosError
@@ -151,3 +154,138 @@ def percent_status_uses_total <ScriptIn >ScriptOut
     env DOLANG_CONSOLE: "tty=false,style=false" do
       run $shell.exe --no-cache $path stderr: $output
     assert (("".join output).contains "40%")
+
+#[test]
+def track_counts_reads_and_writes()
+  progress.with do progress.show total: 100 units: :BYTES: do |indicator|
+    let source = io.Cursor "hello, world"
+    let reader = indicator.track $source
+    assert_eq (reader.readable, reader.writable, reader.seekable) (true, false, true)
+    assert_eq (reader.read 5) b"hello"
+    assert_eq $indicator.position 5
+    assert_eq (reader.read_some 100) b", world"
+    assert_eq $indicator.position 12
+    # Seeking counts nothing, and bytes read again count again
+    assert_eq (reader.seek start: 7) 7
+    assert_eq $indicator.position 12
+    assert_eq (reader.read_all()) b"world"
+    assert_eq $indicator.position 17
+
+    let out = BinBuf()
+    let writer = indicator.track (io.Cursor out)
+    assert_eq (writer.write "ab" b"cde") 5
+    assert_eq $indicator.position 22
+    assert_eq (out.freeze()) b"abcde"
+
+#[test]
+def track_counts_copies()
+  progress.show do |indicator|
+    let data = "0123456789".repeat 20000
+    let out = BinBuf()
+    let sink = MemIo()
+    assert_eq (io.copy indicator.track(io.Cursor data) out) $data.len
+    assert_eq $indicator.position $data.len
+    assert_eq (io.copy (io.Cursor data) indicator.track(io.Cursor(BinBuf()))) $data.len
+    assert_eq $indicator.position (2 * data.len)
+    # A subclass has every byte once the copy returns
+    assert_eq (io.copy (io.Cursor data) indicator.track(sink)) $data.len
+    assert_eq $sink.data (Bin data)
+    assert_eq $indicator.position (3 * data.len)
+
+#[test]
+def track_wraps_a_stream_subclass()
+  progress.with do progress.show do |indicator|
+    let source = MemIo b"hello, world"
+    let stream = indicator.track $source
+    assert_eq (stream.readable, stream.writable, stream.seekable) (true, true, true)
+    assert_eq (stream.read 5) b"hello"
+    stream.write "!"
+    assert_eq $indicator.position 6
+    stream.close()
+    assert (!source.closed)
+    assert_eq $source.data b"hello! world"
+
+#[test]
+def track_flushes_and_leaves_the_source_open()
+  fs.with_temp_dir do |dir|
+    let path = (dir / "out")
+    path.open w do |file| progress.show do |indicator|
+      let stream = indicator.track $file
+      stream.write "one"
+      stream.flush()
+      assert_eq (path.read()) b"one"
+      stream.close()
+      assert_throws $StateError do stream.write "two"
+      file.write "three"
+    assert_eq (path.read()) b"onethree"
+
+def track_then_leave() -> (progress.Indicator, io.Io)
+  progress.show do |indicator|
+    let stream = indicator.track (io.Cursor "hello, world")
+    assert_eq (stream.read 5) b"hello"
+    (indicator, stream)
+
+def check_left indicator@progress.Indicator stream@io.Io
+  assert_eq (stream.read_all()) b", world"
+  assert_throws $StateError do indicator.track (io.Cursor "")
+
+#[test]
+def track_outlives_the_indicator()
+  let indicator stream = track_then_leave()
+  check_left $indicator $stream
+  let shown rest = progress.with do track_then_leave()
+  check_left $shown $rest
+
+#[test]
+def track_rejects_other_values()
+  progress.show do |indicator|
+    assert_throws $TypeError do indicator.track (1 !@ std.Unknown)
+    assert_throws $ValueError do indicator.track (MemIo read: false write: false)
+
+#[test]
+def track_counts_a_request_body()
+  http.mock.Server do |server|
+    server.mock
+      - method: PUT
+        path: /upload
+        respond: do |req| $
+          status: 200
+          body: $req.body()
+      do |_handle| fs.with_temp_dir do |dir|
+        let path = (dir / "body")
+        let text = "0123456789".repeat 20000
+        path.write $text
+        progress.with do progress.show total: $text.len do |indicator|
+          path.open do |file|
+            http.put (server.url / "/upload") body: $indicator.track(file) do |response|
+              assert_eq (response.text()) $text
+          assert_eq $indicator.position $text.len
+
+#[test]
+def track_logs_copies <ScriptIn >ScriptOut
+  fs.with_temp_dir do |dir|
+    let path = (dir / "track.dol")
+    path.write r|
+      import io progress time
+      class Slow: io.Io
+        field left = 4
+        #[getter]
+        pub def readable _self => true
+        pub def read_some self _size
+          time.sleep 0.05
+          if (self.#left == 0) => return b""
+          self.#left = (self.#left - 1)
+          b"0123456789"
+      progress.with interval: 0.0 do
+        progress.show message: tracked total: 40 do |indicator|
+          io.copy $indicator.track(Slow()) $BinBuf()
+    let output @ Array[Str] = []
+    env DOLANG_CONSOLE: "tty=false,style=false" do
+      run $shell.exe --no-cache $path stderr: $output
+    let lines = [...("".join output).split("\n").filter(do |line| line.contains "tracked")]
+    assert (lines[0].contains "started")
+    assert (lines[1].contains "10/40")
+    assert (lines[-1].contains "finished")
+    assert (lines[-1].contains "40/40")
+    # One line for each read, except that the last completes the indicator
+    assert_eq $lines.len 5

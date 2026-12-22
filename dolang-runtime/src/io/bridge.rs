@@ -94,11 +94,12 @@ pub(crate) fn handle(caps: IoCaps) -> (ByteHandle, Lanes) {
         done: done_tx,
         dropped,
     };
-    let handle = if seek && caps.contains(IoCaps::FORK) {
+    let mut handle = if seek && caps.contains(IoCaps::FORK) {
         ByteHandle::forking(io, caps)
     } else {
         ByteHandle::with_caps(io, caps)
     };
+    handle.holds_writes = write;
     (handle, lanes)
 }
 

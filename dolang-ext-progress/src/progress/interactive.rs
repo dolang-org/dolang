@@ -344,6 +344,10 @@ impl Scope {
 
 // --- Bar ---
 
+/// What a stream holds to advance an interactive indicator, possibly off the
+/// VM's thread.
+pub(crate) type SharedBar = ix::ProgressBar;
+
 /// An indicator shown in an interactive scope.
 #[derive(Clone)]
 pub(super) struct Bar {
@@ -393,6 +397,11 @@ impl Bar {
 
     pub(super) fn dec(&self, n: u64) {
         self.bar.dec(n);
+    }
+
+    /// The bar, for a stream that advances it.
+    pub(super) fn shared(&self) -> SharedBar {
+        self.bar.clone()
     }
 
     /// Sets the total, or with `None` makes the indicator a spinner,
