@@ -1,7 +1,11 @@
 @check strict
 
 import compress
+  digest
   fs
+  http
+  http.mock
+  progress
   sys
   sys.linux
   zip
@@ -10,6 +14,7 @@ import compress
     - Concat
     - Cursor
     - Io
+    - Tee
     - Window
     - copy
   strand:
@@ -564,3 +569,38 @@ def copy_decompressed_stream_to_file()
     fs.open body w do |dst|
       assert_eq (copy stream dst) 15
   assert_eq (fs.read_str "body") "compressed body"
+
+#[test, vfs]
+def tee_hashes_and_tracks_a_copy()
+  let data = "0123456789".repeat 20000
+  fs.write source $data
+  let state = digest.Sha256()
+  progress.show do |indicator|
+    fs.open source do |src| fs.open target w do |dst|
+      assert_eq (copy src (Tee indicator.track(dst) state)) $data.len
+    assert_eq $indicator.position $data.len
+  assert_eq (fs.read_str "target") $data
+  assert_eq $state.digest() (digest.sha256 data)
+
+#[test]
+def tee_hashes_a_request_body()
+  http.mock.Server do |server|
+    server.mock
+      - method: PUT
+        path: /upload
+        respond: do |req| $
+          status: 200
+          body: $req.body()
+      do |_handle| fs.with_temp_dir do |dir|
+        let path = (dir / "body")
+        let text = "0123456789".repeat 20000
+        path.write $text
+        # A native second stream, and one served through its methods
+        let state = digest.Sha256()
+        let mem = MemIo()
+        for second @ Io = [state, mem]
+          path.open do |file|
+            http.put (server.url / "/upload") body: $Tee(file, second) do |response|
+              assert_eq (response.text()) $text
+        assert_eq $state.digest() (digest.sha256 text)
+        assert_eq $mem.data (Bin text)

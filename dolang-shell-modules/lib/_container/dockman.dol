@@ -384,8 +384,6 @@ pub class PushResult
   pub def digest self -> (Str | nil)
     self.#digest
 
-let COPY_BLOCK_SIZE = 1048576
-
 let PROGRAMS @ Dict[(:DOCKER: | :PODMAN:), Str] = $
   DOCKER: docker
   PODMAN: podman
@@ -1596,11 +1594,7 @@ pub class Builder
 
   def add_file self path@Path target@Path chmod@(Int | Mode | nil)
     path.open do |src| self.#copy_to_target $target $chmod do |dest|
-      loop
-        let chunk = src.read $COPY_BLOCK_SIZE
-        if (chunk.len == 0)
-          break
-        let _ = dest.write $chunk
+      let _ = src.copy_data $dest
 
   def add_content self content@(Str | Bin) target@Path chmod@(Int | Mode | nil)
     self.#copy_to_target $target $chmod do |dest|

@@ -47,9 +47,9 @@
 # a native module can keep its class, as [`sys.Error`](sys.Error) keeps its
 # class and code.
 #
-# A [`Window`](io.Window) or [`Buffered`](io.Buffered) over a Do subclass
-# instead calls its `read`, `read_some`, `write`, `write_some` and `seek` from
-# the caller's strand, and lets its exceptions through unchanged.
+# A [`Window`](io.Window), [`Buffered`](io.Buffered) or [`Tee`](io.Tee) over a
+# Do subclass instead calls its methods from the caller's strand, and lets its
+# exceptions through unchanged.
 #
 # ## Example
 #
@@ -874,6 +874,99 @@ pub class Window: Io
 
   # Closes the window after flushing the target. The target stays open.
   # Closing a closed window does nothing.
+  pub def close self
+    ...
+
+# Copies the bytes that pass through a stream to a second one.
+#
+# A `Tee` reads and writes as `stream` does, but doesn't seek. Each read or
+# write moves bytes on `stream`, then writes the same bytes to `second` in full
+# before it returns, so a slow `second` holds up `stream`. When `stream` both
+# reads and writes, `second` gets the bytes of both, in the order they move.
+#
+# Closing the tee flushes both streams and leaves them open.
+#
+# The tee calls the methods of a Do subclass of [`Io`](io.Io) directly, and its
+# exceptions propagate unchanged.
+#
+# ## Errors
+#
+# | Exception | Condition |
+# | --- | --- |
+# | [`TypeError`](std.TypeError) | `stream` or `second` is not an `Io` |
+# | [`ValueError`](std.ValueError) | `stream` neither reads nor writes, or `second` doesn't write |
+# | [`StateError`](std.StateError) | The tee is closed, or `stream` doesn't read or write as the method needs |
+# | [`RuntimeError`](std.RuntimeError) | `second` is full |
+#
+# An error from `second` is raised after the bytes have moved on `stream`.
+#
+# ## Example
+#
+# ```playground
+# #> import digest
+# #> import io:
+# #>   - copy
+# #>   - Cursor
+# #>   - Tee
+# #> let source = Cursor "hello, world"
+# #> let out = BinBuf()
+# # Hash data as it is copied
+# let state = digest.Sha256()
+# copy $source $ Tee (Cursor out) $state
+# echo "${state.digest():x}"
+# ```
+pub class Tee: Io
+  # Wraps `stream`.
+  pub def (init)
+    self
+    # Stream to read and write.
+    stream @ Io
+    # Stream that gets a copy of the bytes.
+    second @ Io
+  do
+    ...
+
+  # Whether the tee reads: while open, when `stream` reads.
+  #[getter]
+  pub def readable self -> Bool
+    ...
+
+  # Whether the tee writes: while open, when `stream` writes.
+  #[getter]
+  pub def writable self -> Bool
+    ...
+
+  # Reads some bytes, with one read of `stream`.
+  #
+  # ## Returns
+  #
+  # At least one byte and at most `size`. An empty result means the end of
+  # `stream`.
+  pub def read_some
+    self
+    # Most bytes to read.
+    size @ Int
+  do -> Bin
+    ...
+
+  # Writes some of `data`, with one write of `stream`.
+  #
+  # ## Returns
+  #
+  # The number of bytes written to `stream`, all of which `second` also got.
+  pub def write_some
+    self
+    # Data to write.
+    data @ (Str | Bin)
+  do -> Int
+    ...
+
+  # Flushes both streams.
+  pub def flush self
+    ...
+
+  # Closes the tee after flushing both streams, which stay open. Closing a
+  # closed tee does nothing.
   pub def close self
     ...
 
