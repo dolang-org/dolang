@@ -1,10 +1,13 @@
 @check strict
 
 import args exec strand term proc fs digest json
+  io:
+    - @Io
   std:
     - BaseArray
     - BaseDict
     - BaseRecord
+@import time
 
 # A task's handler, which runs with the script's input and output and takes
 # arguments of schema `S`
@@ -213,23 +216,130 @@ def highlight_arg arg @ Verbatim -> (term.Text | Str)
     else
       arg
 
-# Runs the external command `cmd`, first printing a highlighted
-# message showing the command to the terminal
-pub def show
+# Runs an external program, first printing a highlighted message showing the
+# command to the terminal.
+#
+# The `stdin:`, `stdout:`, `stderr:`, `policy:` and `mode:` keys apply as
+# [`run`](proc.run) takes them, and aren't shown.
+#
+# ## Example
+#
+# ```
+# dodo.show cargo build --release
+# ```
+@def show
+  # Program to run.
   prog @ (Str | fs.Path)
+  # Destination for standard error, or `:STDOUT:` to merge it with standard
+  # output.
+  :stderr @ (fs.Path | Str | BaseSinkable[Str] | :STDOUT:) = ...
+  # Per-launch termination overrides: `signal`, `grace` and `force`, as
+  # [`with_policy`](proc.with_policy) takes them.
+  :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
+  # Output framing: [`Str`](std.Str) lines by default, or
+  # [`Bin`](std.Bin) chunks with `:CHUNK:`.
+  :mode @ :LINE: = ...
+  # Arguments to pass to `prog`.
   *args @ Verbatim
-  **opts @ Value
   <Iter[Str | Bin]
   >Sink[Str]
 do -> nil
+
+# Runs a program as above, reading the strand's input and writing the strand's
+# output as chunks.
+@def show
+  prog @ (Str | fs.Path)
+  :stderr @ (fs.Path | Str | BaseSinkable[Bin] | :STDOUT:) = ...
+  :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
+  :mode @ :CHUNK:
+  *args @ Verbatim
+  <Iter[Str | Bin]
+  >Sink[Bin]
+do -> nil
+
+# Runs a program as above, reading the strand's input and writing `stdout:` as
+# lines.
+@def show
+  prog @ (Str | fs.Path)
+  # Destination for standard output.
+  :stdout @ (fs.Path | Str | BaseSinkable[Str])
+  :stderr @ (fs.Path | Str | BaseSinkable[Str] | :STDOUT:) = ...
+  :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
+  :mode @ :LINE: = ...
+  *args @ Verbatim
+  <Iter[Str | Bin]
+do -> nil
+
+# Runs a program as above, reading the strand's input and writing `stdout:` as
+# chunks.
+@def show
+  prog @ (Str | fs.Path)
+  :stdout @ (fs.Path | Str | BaseSinkable[Bin])
+  :stderr @ (fs.Path | Str | BaseSinkable[Bin] | :STDOUT:) = ...
+  :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
+  :mode @ :CHUNK:
+  *args @ Verbatim
+  <Iter[Str | Bin]
+do -> nil
+
+# Runs a program as above, reading `stdin:` and writing the strand's output as
+# lines.
+@def show
+  prog @ (Str | fs.Path)
+  # Source for standard input.
+  :stdin @ (fs.Path | Str | Io | BaseIterable[Str | Bin])
+  :stderr @ (fs.Path | Str | BaseSinkable[Str] | :STDOUT:) = ...
+  :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
+  :mode @ :LINE: = ...
+  *args @ Verbatim
+  >Sink[Str]
+do -> nil
+
+# Runs a program as above, reading `stdin:` and writing the strand's output as
+# chunks.
+@def show
+  prog @ (Str | fs.Path)
+  :stdin @ (fs.Path | Str | Io | BaseIterable[Str | Bin])
+  :stderr @ (fs.Path | Str | BaseSinkable[Bin] | :STDOUT:) = ...
+  :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
+  :mode @ :CHUNK:
+  *args @ Verbatim
+  >Sink[Bin]
+do -> nil
+
+# Runs a program as above, reading `stdin:` and writing `stdout:` as lines.
+@def show
+  prog @ (Str | fs.Path)
+  :stdin @ (fs.Path | Str | Io | BaseIterable[Str | Bin])
+  :stdout @ (fs.Path | Str | BaseSinkable[Str])
+  :stderr @ (fs.Path | Str | BaseSinkable[Str] | :STDOUT:) = ...
+  :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
+  :mode @ :LINE: = ...
+  *args @ Verbatim
+do -> nil
+
+# Runs a program as above, reading `stdin:` and writing `stdout:` as chunks.
+@def show
+  prog @ (Str | fs.Path)
+  :stdin @ (fs.Path | Str | Io | BaseIterable[Str | Bin])
+  :stdout @ (fs.Path | Str | BaseSinkable[Bin])
+  :stderr @ (fs.Path | Str | BaseSinkable[Bin] | :STDOUT:) = ...
+  :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
+  :mode @ :CHUNK:
+  *args @ Verbatim
+do -> nil
+
+pub def show prog *args **launch
   print
     (highlight_prog prog)
     for arg = args
       " " (highlight_arg arg)
     "\n"
-  # Options pass through to whichever `proc.run` overload they select
-  let run = (proc.run !@ (((Str | fs.Path), ..., <Iter[Str | Bin], >Sink[Str]) -> nil))
-  run $prog ...args ...opts
+  # Launch keys pass through to whichever `proc.run` overload they select. The
+  # body is checked under each overload above, and the strand input and output
+  # each go unused under some, so the forwarding call claims neither.
+  let run = (proc.run !@ (((Str | fs.Path), ...) -> nil))
+  run $prog ...args ...launch
 
 # Runs a dodo task from `dodo.dol` in the current directory,
 # equivalent to running `dolang -m dodo ...argv`, but correctly
