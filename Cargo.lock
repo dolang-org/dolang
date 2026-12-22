@@ -912,6 +912,13 @@ name = "dolang-ext-net"
 version = "0.1.1"
 dependencies = [
  "dolang",
+ "dolang-ext-shell",
+ "dolang-ext-time",
+ "futures",
+ "nix",
+ "socket2",
+ "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

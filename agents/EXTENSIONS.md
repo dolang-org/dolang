@@ -545,6 +545,12 @@ Convert foreign errors with a method that names the class:
   malformed input as `ErrorKind::Other` or truncated input as
   `UnexpectedEof`, as the tar crate does. Those become `DataError`s, and other
   errors map as with `into_do_io`.
+- `io::state_error` and `io::conflict_error` go the other way: a stream raises
+  the `io::Error` they make, and it reaches Do as a `StateError` or
+  `ConflictError`, also through a lent handle.
+- `sys_error_or` (`dolang_ext_shell`) raises the `sys` class that fits an
+  `io::Error`, or the module's own `sys.Error` subclass when none does.
+  `register_sys_error` registers one, as `net.ResolveError` is.
 - `into_do_value` / `into_do_data` for other errors, keeping only the message.
 - A conversion into the module's error class when the error carries structure
   callers need, such as a line and column.

@@ -55,7 +55,7 @@ pub mod io {
     pub use dolang_runtime::io::{
         AsyncFork, ByteHandle, ByteIo, IntoByteIo, IntoIoError, IoCaps, IoError, IoErrorExt,
         IoResultExt, Read, ReadSeek, ReadWrite, ReadWriteSeek, Shared, StaticBytes,
-        TakeStaticBytes, Write, WriteSeek, concat, error, get,
+        TakeStaticBytes, Write, WriteSeek, concat, conflict_error, error, get, state_error,
     };
 }
 

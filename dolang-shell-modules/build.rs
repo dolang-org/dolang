@@ -22,7 +22,6 @@ const TABLE: &[Row] = &[
             "stub/io",
             "stub/inspect",
             "stub/math",
-            "stub/net",
             "stub/strand",
             "stub/compile",
             "stub/digest",
@@ -37,6 +36,7 @@ const TABLE: &[Row] = &[
         sources: &[
             "stub/fs",
             "stub/fs/",
+            "stub/net",
             "stub/proc",
             "stub/proc/",
             "stub/security",
@@ -89,15 +89,15 @@ const TABLE: &[Row] = &[
         sources: &["stub/glob"],
     },
     Row {
-        when: &["http", "json", "url"],
+        when: &["shell", "http", "json", "url"],
         sources: &["stub/http"],
     },
     Row {
-        when: &["http_mock", "url"],
+        when: &["shell", "http_mock", "url"],
         sources: &["stub/http/mock"],
     },
     Row {
-        when: &["http_server", "url"],
+        when: &["shell", "http_server", "url"],
         sources: &["stub/http/_server"],
     },
     Row {
@@ -137,7 +137,7 @@ const TABLE: &[Row] = &[
         sources: &["stub/toml"],
     },
     Row {
-        when: &["url"],
+        when: &["shell", "url"],
         sources: &["stub/url"],
     },
     Row {

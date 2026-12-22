@@ -1,0 +1,323 @@
+@check strict
+
+import io strand sys
+  net:
+    - connect
+    - listen
+    - resolve
+    - sock_addr
+    - wait_port
+    - Ip4Addr
+    - Ip6Addr
+    - ResolveError
+    - @SockAddr
+    - @TcpStream
+  std:
+    - ConflictError
+    - StateError
+    - TimedOutError
+    - TypeError
+    - @Unknown
+    - ValueError
+  strand:
+    - spawn
+  test:
+    - assert
+    - assert_eq
+    - assert_throws
+    - assert_type
+    - test
+  time:
+    - sleep
+    - timeout
+    - @Duration
+
+# Runs `block` with both ends of one connection.
+def with_pair[R] block@((TcpStream, TcpStream) -> R) -> R
+  listen do |listener|
+    connect $listener.address do |client|
+      listener.accept().with do |server| block $client $server
+
+# A port nothing listens on.
+def closed_port() -> SockAddr
+  listen do |listener| listener.address
+
+#[test]
+def echo_until_half_close()
+  with_pair do |client server|
+    let serving = spawn do
+      let copied = io.copy $server $server
+      server.shutdown_write()
+      copied
+    client.write "hello, " b"world"
+    client.shutdown_write()
+    assert_eq $client.read_all_str() "hello, world"
+    assert_eq $serving.join() 12
+
+#[test]
+def stream_is_an_io()
+  with_pair do |client server|
+    assert $client.readable
+    assert $client.writable
+    assert $!client.seekable
+    assert_eq (client.write "one\ntwo\n" "three") 13
+    client.shutdown_write()
+    assert $client.readable
+    assert $!client.writable
+    let lines = [...io.Buffered(server).lines()]
+    assert_eq $lines ["one\n", "two\n", "three"]
+
+#[test]
+def read_waits_for_its_size()
+  with_pair do |client server|
+    let reading = spawn do server.read 6
+    client.write abc
+    sleep 0.05
+    client.write def
+    assert_eq $reading.join() b"abcdef"
+    client.write xyz
+    assert_eq (server.read_some 100) b"xyz"
+
+#[test]
+def addresses_match()
+  with_pair do |client server|
+    assert_eq $client.local $server.peer
+    assert_eq $client.peer $server.local
+    assert_eq $client.peer.addr $Ip4Addr.LOCALHOST
+
+#[test]
+def reads_while_writing()
+  let payload = "0123456789abcdef".repeat(262144)
+  with_pair do |client server|
+    # More than the sockets buffer, so this finishes only if both directions
+    # move at once.
+    fork
+      do client.write $payload
+      do server.write $payload
+      do assert (str(client.read(payload.len)) == payload)
+      do assert (str(server.read(payload.len)) == payload)
+    nil
+
+#[test]
+def shutdown_keeps_written_data()
+  let payload = "0123456789abcdef".repeat(262144)
+  with_pair do |client server|
+    # Both directions at once: `write` returns when the system has taken the
+    # data, and `shutdown_write` must not drop what it hasn't sent yet.
+    let send = do |stream @ TcpStream|
+      stream.write $payload
+      stream.shutdown_write()
+    fork
+      do send $client
+      do send $server
+      do assert_eq $client.read_all().len $payload.len
+      do assert_eq $server.read_all().len $payload.len
+    nil
+
+#[test]
+def conflicting_read_raises()
+  with_pair do |client server|
+    let reading = spawn do server.read 2
+    sleep 0.05
+    assert_throws $ConflictError do server.read 1
+    assert_throws $ConflictError do io.copy $server $io.Cursor(BinBuf())
+    client.write ok
+    assert_eq $reading.join() b"ok"
+    client.write "!"
+    assert_eq (server.read 1) b"!"
+
+#[test]
+def interrupted_read_releases_the_stream()
+  with_pair do |client server|
+    assert_throws $TimedOutError do timeout 0.05 do server.read 1
+    client.write "!"
+    assert_eq (server.read 1) b"!"
+
+#[test]
+def writes_do_not_interleave()
+  let size = 1048576
+  let run = do |letter @ Str| letter.repeat(size)
+  with_pair do |client server|
+    let writing = spawn do fork
+      do client.write (run "a") (run "a")
+      do client.write (run "b") (run "b")
+      do client.write (run "c") (run "c")
+    let seen @ Array[Str] = []
+    for _ = (0..3)
+      let text = str $server.read(size * 2)
+      let letter = text[..1]
+      seen.push $letter
+      assert (text == letter.repeat(size * 2))
+    writing.join()
+    seen.sort()
+    assert_eq $seen ["a", "b", "c"]
+
+#[test]
+def close_ends_operations_in_progress()
+  let payload = "x".repeat(1048576)
+  with_pair do |_client server|
+    let reading = spawn do assert_throws $StateError do server.read 1
+    let writing = spawn do
+      # Windows takes any one write whole, so fill the buffers with several.
+      assert_throws $StateError do loop => server.write $payload
+    sleep 0.05
+    server.close()
+    reading.join()
+    writing.join()
+    assert $!server.readable
+    assert $!server.writable
+    assert_throws $StateError do server.read 1
+    assert_throws $StateError do server.write x
+    server.close()
+
+#[test]
+def write_after_shutdown_raises()
+  with_pair do |client _server|
+    client.shutdown_write()
+    client.shutdown_write()
+    assert_throws $sys.BrokenPipeError do client.write x
+
+#[test]
+def socket_options()
+  with_pair do |client _server|
+    client.nodelay = true
+    assert $client.nodelay
+    client.nodelay = false
+    assert $!client.nodelay
+    assert_eq $client.keepalive nil
+    client.keepalive = 30
+    let idle = (client.keepalive !@ Duration)
+    assert_eq $idle.secs 30.0
+    client.keepalive = nil
+    assert_eq $client.keepalive nil
+    assert_throws $ValueError do client.keepalive = 0.5
+
+#[test]
+def stream_without_block()
+  listen do |listener|
+    let client = connect $Ip4Addr.LOCALHOST $listener.address.port
+    listener.accept().with do |server| server.write hi
+    assert_eq $client.read_all_str() "hi"
+    client.close()
+
+#[test]
+def accepted_is_claimed_once()
+  listen do |listener|
+    connect $listener.address do |client|
+      let accepted = listener.accept()
+      assert_eq $accepted.peer $client.local
+      assert_eq (accepted.with do |_stream| 7) 7
+      assert_throws $StateError str: "state error: connection already claimed" do
+        accepted.with do |_stream| nil
+    connect $listener.address do |client|
+      let accepted = listener.accept()
+      accepted.close()
+      assert_eq $client.read_all() b""
+      assert_throws $StateError str: "state error: connection closed" do
+        accepted.with do |_stream| nil
+
+#[test]
+def shutdown_then_close()
+  listen do |listener|
+    connect $listener.address do |first|
+      connect $listener.address do |second|
+        let one = listener.accept()
+        let two = listener.accept()
+        let accepting = spawn do [...listener]
+        sleep 0.05
+        listener.shutdown()
+        assert_eq $accepting.join().len 0
+        assert_throws $StateError do listener.accept()
+        # Accepted connections outlive `shutdown`, but not `close`.
+        one.with do |stream| stream.write still
+        assert_eq $first.read_all_str() "still"
+        listener.close()
+        assert_eq $second.read_all() b""
+        assert_throws $StateError do two.with do |_stream| nil
+
+#[test]
+def iteration_accepts()
+  listen do |listener|
+    let clients = spawn do
+      for i = (0..5)
+        connect $listener.address do |client|
+          client.write (str i)
+          client.shutdown_write()
+          # Ends once the connection was served, so `shutdown` drops none that
+          # still wait in the backlog.
+          client.read_all()
+      listener.shutdown()
+    let seen = [...listener.map(do |accepted|
+      accepted.with(do |stream| stream.read_all_str()))]
+    clients.join()
+    assert_eq $seen ["0", "1", "2", "3", "4"]
+
+#[test]
+def connect_falls_back_between_families()
+  let families = [...resolve("localhost").map(do |addr| type addr.addr)]
+  if (!families.contains(Ip6Addr) || !families.contains(Ip4Addr))
+    return
+  listen do |listener|
+    connect localhost $listener.address.port do |client|
+      assert_eq $client.peer.addr $Ip4Addr.LOCALHOST
+
+#[test]
+def dual_stack_peer_is_mapped()
+  let listener = try listen host: $Ip6Addr.UNSPECIFIED
+  # A host without IPv6 has nothing to test.
+  catch sys.Error: _
+    return
+  try
+    connect $Ip4Addr.LOCALHOST $listener.address.port do |client|
+      let peer = listener.accept().peer
+      assert_type $Ip6Addr $peer.addr
+      assert_eq $peer.addr.unmap() $Ip4Addr.LOCALHOST
+      assert_eq $peer.port $client.local.port
+  finally
+    listener.close()
+  listen host: $Ip6Addr.UNSPECIFIED v6_only: true do |listener|
+    assert_throws $sys.ConnectionRefusedError do
+      connect $Ip4Addr.LOCALHOST $listener.address.port
+
+#[test]
+def refused_and_taken_ports()
+  assert_throws $sys.ConnectionRefusedError do connect $closed_port()
+  listen do |listener|
+    assert_throws $sys.AddrInUseError do listen port: $listener.address.port
+
+#[test]
+def resolve_returns_addresses()
+  assert_eq (str resolve("127.0.0.1", 80)[0]) "127.0.0.1:80"
+  assert_eq (str resolve(Ip6Addr.LOCALHOST)[0]) "[::1]:0"
+  for addr = resolve localhost 9
+    assert_eq $addr.port 9
+
+#[test]
+def failed_lookup_raises()
+  # The `.invalid` domain never resolves.
+  assert_throws $sys.Error do resolve host.invalid
+  assert_throws $sys.Error do connect host.invalid 80
+  # An interface name is looked up when the address is used.
+  assert_throws $ResolveError do connect $sock_addr("[fe80::1%nonesuch0]:80")
+
+#[test]
+def bad_arguments_raise()
+  assert_throws $TypeError do connect (1 !@ Unknown) 80
+  assert_throws $ValueError do connect localhost 65536
+  assert_throws $ValueError do listen backlog: -1
+
+#[test]
+def wait_port_waits()
+  let address = closed_port()
+  let waiting = spawn do wait_port $address interval: 0.02
+  sleep 0.1
+  listen port: $address.port do |_listener| waiting.join()
+
+#[test]
+def timeout_interrupts_waits()
+  assert_throws $TimedOutError do
+    timeout 0.1 do wait_port $closed_port() interval: 0.02
+  listen do |listener|
+    assert_throws $TimedOutError do timeout 0.05 do listener.accept()
+    # The interrupted accept takes no connection with it.
+    connect $listener.address do |_client| listener.accept().close()

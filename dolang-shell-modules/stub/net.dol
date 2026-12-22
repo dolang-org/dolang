@@ -1,10 +1,8 @@
-# IP addresses and socket addresses.
+# IP addresses, socket addresses and TCP.
 #
-# These are immutable values. Nothing here opens a socket or looks anything up,
-# so the module works in every VFS context.
-#
-# The constructors take an address's parts and interpret nothing.
-# [`ip_addr`](net.ip_addr) and [`sock_addr`](net.sock_addr) parse text.
+# Addresses are immutable values. The constructors take an address's parts and
+# interpret nothing. [`ip_addr`](net.ip_addr) and
+# [`sock_addr`](net.sock_addr) parse text.
 #
 # ```playground
 # #> import net
@@ -14,8 +12,30 @@
 # assert_eq $addr.port 8080
 # assert_eq (str addr.with_port(443)) "192.0.2.7:443"
 # ```
+#
+# [`connect`](net.connect) opens a TCP connection, and
+# [`listen`](net.listen) accepts them:
+#
+# ```
+# net.listen port: 7000 do |listener|
+#   strand.scope do |s|
+#     for accepted = listener
+#       s.launch do
+#         accepted.with do |stream|
+#           io.copy $stream $stream
+# ```
+#
+# `connect`, `listen`, [`resolve`](net.resolve) and
+# [`wait_port`](net.wait_port) follow the [network route](vfs.with_network):
+# outside the host VFS context they raise
+# [`UnsupportedError`](std.UnsupportedError) unless split networking is
+# selected. A stream or listener that is already open works in any context, as
+# do addresses. None of them takes a timeout; use
+# [`time.timeout`](time.timeout).
 
 @check strict
+
+import io: {Io} sys time: {@Duration}
 
 # An IPv4 or IPv6 address.
 #
@@ -294,4 +314,297 @@ pub def ip_addr value @ (Str | Bin | IpAddr) -> IpAddr
 #
 # [`DataError`](std.DataError) if the text isn't a socket address.
 pub def sock_addr value @ (Str | SockAddr) -> SockAddr
+  ...
+
+# Raised when a host name or an interface name can't be resolved, and the system
+# gives no reason that another [`sys`](sys) class fits.
+pub class ResolveError: sys.Error
+
+# A TCP connection.
+#
+# One strand can read while another writes. Reads don't queue: a read while
+# another is in progress raises [`ConflictError`](std.ConflictError). Writes
+# do, and each [`write`](net.TcpStream.write) sends all of its data before the
+# next begins. The same holds for native code given the stream, such as
+# [`io.copy`](io.copy), except that each write that code makes counts by itself.
+pub class TcpStream: Io
+  # The address of this end.
+  #[getter]
+  pub def local self -> SockAddr
+    ...
+
+  # The address of the other end, as the system reports it. An IPv4 peer of a
+  # listener bound to an IPv6 address has an IPv4-mapped address, which
+  # [`unmap`](net.IpAddr.unmap) converts.
+  #[getter]
+  pub def peer self -> SockAddr
+    ...
+
+  # Whether small writes are sent at once rather than gathered while earlier
+  # data is unacknowledged (`TCP_NODELAY`).
+  #[getter]
+  pub def nodelay self -> Bool
+    ...
+
+  #[setter]
+  pub def nodelay self value @ Bool
+    ...
+
+  # How long the connection may be idle before the system checks that the peer
+  # is still there, or `nil`, the default, to never check. Set it to a
+  # [duration](time.duration-arguments) of at least a second. The system decides
+  # how often to check after that, and when to give up.
+  #[getter]
+  pub def keepalive self -> (Duration | nil)
+    ...
+
+  #[setter]
+  pub def keepalive self value @ (Duration | Int | Float | nil)
+    ...
+
+  # Writes data, given in pieces, and keeps it together: no other write to the
+  # stream comes between them.
+  #
+  # A `write` interrupted before it completes, such as by a timeout, may have
+  # sent part of the data.
+  #
+  # ## Returns
+  #
+  # The number of bytes written, which is all of them.
+  #
+  # ## Errors
+  #
+  # | Exception                                          | Condition                                         |
+  # | -------------------------------------------------- | ------------------------------------------------- |
+  # | [`BrokenPipeError`](sys.BrokenPipeError)           | The sending side was shut down, or the peer left  |
+  # | [`ConnectionResetError`](sys.ConnectionResetError) | The peer reset the connection                     |
+  # | [`StateError`](std.StateError)                     | The stream is closed                              |
+  pub def write
+    self
+    # Data to write.
+    *data @ (Str | Bin)
+  do -> Int
+    ...
+
+  # Ends the data this side sends, after any writes in progress. The peer reads
+  # the end of the stream, and this side can still read.
+  #
+  # ## Example
+  #
+  # ```
+  # net.connect $host 7 do |stream|
+  #   stream.write "hello"
+  #   stream.shutdown_write()
+  #   echo $stream.read_all_str()
+  # ```
+  pub def shutdown_write self
+    ...
+
+  # Closes the connection. A read or write in progress raises
+  # [`StateError`](std.StateError).
+  pub def close self
+    ...
+
+# A listening TCP socket. Iterating it accepts connections.
+#
+# Iteration ends once the listener is shut down or closed. A failure to accept
+# raises from the iteration, except one that concerns only the connection being
+# accepted, which is skipped. Several strands may accept from one listener.
+pub class TcpListener: std.Iter[Accepted]
+  # The bound address. Its port is the one the system picked when none was
+  # given.
+  #[getter]
+  pub def address self -> SockAddr
+    ...
+
+  # Accepts one connection.
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the listener was shut down or closed.
+  pub def accept self -> Accepted
+    ...
+
+  # Stops accepting. Connections accepted but not yet claimed stay open until
+  # the listener is closed.
+  pub def shutdown self
+    ...
+
+  # Stops accepting, and closes every accepted connection that nothing has
+  # claimed. Claimed connections are left to their blocks.
+  pub def close self
+    ...
+
+  pub def (next) self -> Accepted
+    ...
+
+# A connection a [`TcpListener`](net.TcpListener) accepted, which nothing uses
+# yet.
+#
+# It belongs to the listener, which closes it on exit, until
+# [`with`](net.Accepted.with) claims it.
+pub class Accepted
+  # The address of the other end; see [`TcpStream.peer`](net.TcpStream.peer).
+  #[getter]
+  pub def peer self -> SockAddr
+    ...
+
+  # Claims the connection and calls `block` with it. The connection is closed
+  # when the block exits.
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the connection was claimed before, or was
+  # closed, as it is once its listener exits.
+  pub def with[R]
+    self
+    # Called with the connection.
+    block @ (TcpStream -> R)
+  do -> R
+    ...
+
+  # Closes the connection without using it.
+  pub def close self
+    ...
+
+# Resolves a host name the way the system does for other programs, so
+# `/etc/hosts` and the like apply.
+#
+# ## Returns
+#
+# The name's addresses, each with `port`, in the system's order of preference.
+# There is at least one. An IP address gives itself.
+#
+# ## Errors
+#
+# [`ResolveError`](net.ResolveError), or another [`sys.Error`](sys.Error), if
+# the name can't be resolved.
+#
+# ## Example
+#
+# ```
+# for addr = resolve "example.com" 443
+#   echo $addr
+# ```
+pub def resolve
+  # A host name or an IP address.
+  host @ (Str | IpAddr)
+  # The port of the addresses returned. 0 by default.
+  port @ Int = ...
+do -> Array[SockAddr]
+  ...
+
+@def connect host@(Str | IpAddr) port@Int -> TcpStream
+@def connect addr@SockAddr -> TcpStream
+@def connect[R] host@(Str | IpAddr) port@Int block@(TcpStream -> R) -> R
+@def connect[R] addr@SockAddr block@(TcpStream -> R) -> R
+
+# Opens a TCP connection to a host and port, or to a
+# [`SockAddr`](net.SockAddr). With a block, calls it with the stream, and closes
+# the stream when the block exits.
+#
+# A host name may have several addresses. Each is tried in turn, a quarter of a
+# second after the one before or as soon as that fails, and the first to answer
+# is used.
+#
+# ## Errors
+#
+# If every address fails, the first failure is raised.
+#
+# | Exception                                              | Condition                                                      |
+# | ------------------------------------------------------ | -------------------------------------------------------------- |
+# | [`ResolveError`](net.ResolveError)                     | The host name can't be resolved                                |
+# | [`ConnectionRefusedError`](sys.ConnectionRefusedError) | Nothing listens on the port                                    |
+# | [`sys.Error`](sys.Error)                               | The connection fails in another way, raised as its own subclass |
+#
+# ## Example
+#
+# ```
+# connect "example.com" 80 do |stream|
+#   stream.write "HEAD / HTTP/1.0\r\n\r\n"
+#   echo $stream.read_all_str()
+# ```
+pub def connect ...args
+  ...
+
+@def listen
+  # Address to bind, or a host name to resolve. `127.0.0.1` by default.
+  :host @ (Str | IpAddr) = ...
+  # Port to bind. By default the system picks a free one.
+  :port @ Int = ...
+  # How many connections the system may hold until they are accepted. 1024 by
+  # default; the system may lower it.
+  :backlog @ Int = ...
+  # Whether to bind a port that closed connections still linger on. True by
+  # default. It has no effect on Windows, where such a port can always be bound.
+  :reuse @ Bool = ...
+  # Whether a listener bound to `::` accepts only IPv6 connections. False by
+  # default, so it accepts IPv4 connections too.
+  :v6_only @ Bool = ...
+do -> TcpListener
+
+# Binds a listening TCP socket. With a block, calls it with the listener, and
+# closes the listener when the block exits.
+#
+# A listener has one socket. A host name binds the first of its addresses that
+# works; to listen on all of them, call `listen` for each address
+# [`resolve`](net.resolve) returns.
+#
+# ## Errors
+#
+# | Exception                                    | Condition                       |
+# | -------------------------------------------- | ------------------------------- |
+# | [`AddrInUseError`](sys.AddrInUseError)       | The port is taken               |
+# | [`ResolveError`](net.ResolveError)           | The host name can't be resolved |
+@def listen[R]
+  # Called with the listener.
+  block @ (TcpListener -> R)
+  # Address to bind, or a host name to resolve. `127.0.0.1` by default.
+  :host @ (Str | IpAddr) = ...
+  # Port to bind. By default the system picks a free one.
+  :port @ Int = ...
+  # How many connections the system may hold until they are accepted. 1024 by
+  # default; the system may lower it.
+  :backlog @ Int = ...
+  # Whether to bind a port that closed connections still linger on. True by
+  # default. It has no effect on Windows, where such a port can always be bound.
+  :reuse @ Bool = ...
+  # Whether a listener bound to `::` accepts only IPv6 connections. False by
+  # default, so it accepts IPv4 connections too.
+  :v6_only @ Bool = ...
+do -> R
+
+pub def listen ...args
+  ...
+
+@def wait_port
+  # A host name or an IP address.
+  host @ (Str | IpAddr)
+  port @ Int
+  # How long to wait between attempts, as a
+  # [duration](time.duration-arguments). One second by default.
+  :interval @ (Duration | Int | Float) = ...
+do -> nil
+
+@def wait_port
+  addr @ SockAddr
+  # How long to wait between attempts, as a
+  # [duration](time.duration-arguments). One second by default.
+  :interval @ (Duration | Int | Float) = ...
+do -> nil
+
+# Waits until a port accepts TCP connections, such as one of a machine that is
+# booting.
+#
+# It tries again while the connection is refused, unreachable or unanswered, or
+# the host name can't be resolved, and raises any other failure. It waits
+# forever unless something stops it.
+#
+# ## Example
+#
+# ```
+# time.timeout 60 do
+#   net.wait_port $host 22
+# ```
+pub def wait_port ...args
   ...
