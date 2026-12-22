@@ -53,3 +53,15 @@ pub def literal c@Bool
     let _ = y
     #       ^: flow std.Str
   nil
+
+def cast[T] _t@Type[T] v@Value -> T
+  (v !@ T)
+
+# A block's own call that's left for defaulting defaults before the call the
+# block is passed to, though a call before that one is left for defaulting too
+pub def nested xs@Array[Value]
+  take 1
+  let ys = [...xs.map(do |x| cast(Str, x))]
+  let _ = ys
+  #       ^~: flow std.Array[std.Str]
+  nil

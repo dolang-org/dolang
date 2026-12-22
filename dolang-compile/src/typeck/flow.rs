@@ -62,8 +62,11 @@
 //! unpacking patterns are checking rules, each solved by a solver of its own (see
 //! [`rule`]). Rules that look up members give the dynamic type. When the queue
 //! empties, each function's earliest block whose latest run left a rule undecided
-//! runs again, once, defaulting the rules it leaves undecided, and iteration
-//! resumes, in rounds until no block has one. A rule with a check it couldn't
+//! runs again, with the rules it left undecided defaulting from then on, and
+//! iteration resumes, in rounds until no block has one. A rule the block reaches
+//! past those isn't defaulting until a round finds it left undecided in turn, so
+//! the `do` blocks it's passed run with what it determines before any default
+//! decides it. A rule with a check it couldn't
 //! resolve counts as undecided. Once none is left, the `do` block parameters and
 //! channels that nothing gave anything become dynamic, which may start more
 //! rounds. Then a final pass runs every block once more over its final state,
@@ -730,10 +733,11 @@ struct Flow<'a, 'u> {
     /// Take the queue's last entry rather than its first, to show that the result
     /// doesn't depend on the order
     reversed: bool,
-    /// The blocks whose latest run left a rule undecided
-    unsettled: FxHashSet<(BlockId, CtxId)>,
-    /// The blocks whose next run defaults the rules it leaves undecided
-    marked: FxHashSet<(BlockId, CtxId)>,
+    /// The rules, by span, that each block's latest run left undecided
+    unsettled: FxHashMap<(BlockId, CtxId), Vec<Span>>,
+    /// The rules, by block and span, that a round has left to default: each is
+    /// defaulting in every run from then on
+    defaulted: FxHashSet<(BlockId, CtxId, Span)>,
     /// What each `do` block's parameters and channels have been given
     given: FxHashMap<VarId, Given>,
     /// The `do` block each signature variable is a parameter or channel of
@@ -752,17 +756,12 @@ struct Flow<'a, 'u> {
     /// results of the `do` blocks it was passed: defaulting it can give those
     /// blocks more than it has
     gaps: FxHashSet<(BlockId, CtxId)>,
-    /// The rules, by block and span, that have passed the `do` blocks they're
-    /// given what they pass them: those blocks have since run with it
-    offered: FxHashSet<(BlockId, CtxId, Span)>,
     /// The `do` blocks whose values have waited for their parameters and
     /// channels outside a rule that types them: no rule types such a block, so
     /// nothing else gives them anything
     awaited: FxHashSet<FuncId>,
     /// The rules, by span, a run of which ran out of its budget
     exhausted: FxHashSet<Span>,
-    /// Whether the running block defaults the rules it leaves undecided
-    defaulting: bool,
     /// How many blocks have run
     epoch: u64,
     /// The first call in the running step or terminal that gave bottom, which
@@ -857,8 +856,8 @@ impl<'a, 'u> Flow<'a, 'u> {
             states: FxHashMap::default(),
             queue: BTreeSet::new(),
             reversed,
-            unsettled: FxHashSet::default(),
-            marked: FxHashSet::default(),
+            unsettled: FxHashMap::default(),
+            defaulted: FxHashSet::default(),
             given: FxHashMap::default(),
             signatures,
             result_funcs,
@@ -866,11 +865,9 @@ impl<'a, 'u> Flow<'a, 'u> {
             typed: FxHashMap::default(),
             passes: FxHashMap::default(),
             gaps: FxHashSet::default(),
-            offered: FxHashSet::default(),
             awaited: FxHashSet::default(),
             epoch: 0,
             exhausted: FxHashSet::default(),
-            defaulting: false,
             diverged: None,
             iteratee: None,
             results: None,
@@ -919,7 +916,8 @@ impl<'a, 'u> Flow<'a, 'u> {
     }
 
     /// Iterate to a fixed point from the states merged so far, in rounds that
-    /// default what each function's earliest undecided block leaves undecided
+    /// leave to default the rules each function's earliest undecided block left
+    /// undecided
     fn iterate(&mut self) {
         loop {
             loop {
@@ -947,7 +945,7 @@ impl<'a, 'u> Flow<'a, 'u> {
             // Upstream first: in each function, its earliest block with an undecided
             // rule. A later rule in that block runs after its inputs.
             let mut earliest: FxHashMap<FuncId, u32> = FxHashMap::default();
-            for &(block, _) in &self.unsettled {
+            for &(block, _) in self.unsettled.keys() {
                 let rank = self.layout.blocks.rank[block.index()];
                 let entry = earliest.entry(self.ir.block(block).func).or_insert(rank);
                 *entry = (*entry).min(rank);
@@ -1004,7 +1002,7 @@ impl<'a, 'u> Flow<'a, 'u> {
             };
             let candidates: Vec<_> = self
                 .unsettled
-                .iter()
+                .keys()
                 .copied()
                 .filter(|key| ranked(self, key))
                 .collect();
@@ -1042,7 +1040,9 @@ impl<'a, 'u> Flow<'a, 'u> {
                     .join("; ")
             );
             for (block, ctx) in marked {
-                self.marked.insert((block, ctx));
+                for &span in &self.unsettled[&(block, ctx)] {
+                    self.defaulted.insert((block, ctx, span));
+                }
                 self.enqueue(block, ctx);
             }
         }
@@ -1904,8 +1904,8 @@ impl<'a, 'u> Flow<'a, 'u> {
         };
         self.states.retain(|&(block, _), _| !within(block));
         self.queue.retain(|&(_, block, _)| !within(block));
-        self.unsettled.retain(|&(block, _)| !within(block));
-        self.marked.retain(|&(block, _)| !within(block));
+        self.unsettled.retain(|&(block, _), _| !within(block));
+        self.defaulted.retain(|&(block, _, _)| !within(block));
         self.gaps.retain(|&(block, _)| !within(block));
         self.passes.retain(|&(block, _), _| !within(block));
         let funcs: Vec<FuncId> = self
@@ -2046,16 +2046,11 @@ impl<'a, 'u> Flow<'a, 'u> {
             self.gaps.remove(&(block, ctx));
             self.passes.remove(&(block, ctx));
         }
-        self.defaulting = self.marked.remove(&(block, ctx));
         self.epoch += 1;
         trace!(
             "run {}{}: {}",
             self.place(block, ctx),
-            match (self.observing(), self.defaulting) {
-                (true, _) => " (final)",
-                (false, true) => " (defaulting)",
-                (false, false) => "",
-            },
+            if self.observing() { " (final)" } else { "" },
             self.render_state(block, &state)
         );
         let ir = self.ir;

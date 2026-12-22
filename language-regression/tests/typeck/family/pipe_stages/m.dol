@@ -112,7 +112,7 @@ pub def defaulted[R] block @ (() -> R) -> R
     do
       let x = strand.next()
       let _ = x
-      #       ^: flow Value
+      #       ^: flow std.Int
       strand.with_io :input :output do block()
 
 pub def empty()

@@ -261,8 +261,11 @@ retreating edges.
   with its own database fork. A run's inputs from enclosing runs are fixed
   before it starts.
 - **Undecided rules and defaulting.** A rule contributes only once decided.
-  Until then it gives bottom. When the queue empties, the earliest stuck block
-  of each function runs again, defaulting its undecided rules, in rounds. A
+  Until then it gives bottom. When the queue empties, the rules that the
+  earliest stuck block of each function left undecided become defaulting, and
+  that block runs again, in rounds. Defaulting is per rule, not per run: a
+  rule first reached past a defaulted one runs plain, so the `do` blocks it's
+  passed run with what it determines before a default decides anything. A
   final pass reruns every block to record judgments and report problems.
 - **Decorator settling** (`flow/settle.rs`) runs flow over a decorated
   declaration's region alone, to find what a public decorated declaration's

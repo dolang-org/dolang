@@ -1297,8 +1297,8 @@ impl<'a> Flow<'a, '_> {
     ///
     /// Each run solves what `build` makes before releasing the arguments it
     /// holds back, each as a sub-rule (see [`Flow::release`]). The rule is made
-    /// once: defaulting, when the pass defaults or observes, and otherwise
-    /// without, which leaves one that isn't decided to a pass that does.
+    /// once: defaulting, when a round left it to default or the pass observes,
+    /// and otherwise without, which leaves one that isn't decided to a round.
     /// `expected` bounds the first result without choosing how
     /// it's made (see [`Solver::expect`]). What contradicts it is left to
     /// whatever expects it, which checks the result as it's found apart from
@@ -1315,9 +1315,10 @@ impl<'a> Flow<'a, '_> {
     ) -> Decision {
         let gas = Gas::default();
         let template = self.step_template(at);
-        // A run that defaults or observes makes the rule defaulting at once: one
-        // that's decided without a default is made the same either way
-        let default = self.defaulting || self.observing();
+        // A rule a round left to default, or one in a run that observes, is made
+        // defaulting at once: one that's decided without a default is made the
+        // same either way
+        let default = self.defaulted.contains(&(at.block, at.ctx, span)) || self.observing();
         let run = {
             let gas = &gas;
             let mut solver = self.solver(gas);
@@ -1551,22 +1552,8 @@ impl<'a> Flow<'a, '_> {
             .collect();
         // Whether it's left for a defaulting round
         let mut left = false;
-        // A defaulting run that's the first to pass its blocks anything waits
-        // for them to run with it: until then a result that isn't known isn't
-        // one that never completes, and what the rule would conclude from it
-        // could stay in a join. It's left for the next round as a plain run
-        // leaves it.
-        let early = self.defaulting
-            && !self.observing()
-            && !run.pending.is_empty()
-            && !self.offered.contains(&(at.block, at.ctx, span));
         let (mut values, decided): (Vec<TypeId>, bool) = match reified {
             Some(values) if !default && !contradicted && !unresolved => (values, true),
-            _ if early => {
-                self.unsettled.insert((at.block, at.ctx));
-                left = true;
-                (vec![self.db.bottom(); run.results.len()], false)
-            }
             _ if default => {
                 apart = match run.expectation {
                     Some(id) if run.any(run.outcomes.len(), Status::Contradicted) => {
@@ -1650,7 +1637,10 @@ impl<'a> Flow<'a, '_> {
                 (values, decided && run.pending.is_empty())
             }
             _ => {
-                self.unsettled.insert((at.block, at.ctx));
+                let spans = self.unsettled.entry((at.block, at.ctx)).or_default();
+                if !spans.contains(&span) {
+                    spans.push(span);
+                }
                 left = true;
                 (vec![self.db.bottom(); run.results.len()], false)
             }
@@ -1717,9 +1707,6 @@ impl<'a> Flow<'a, '_> {
             // It runs again once a result it waits on is known
             for &(var, _) in &pending {
                 self.joined(var, at);
-            }
-            if !passed.is_empty() || !pending.is_empty() {
-                self.offered.insert((at.block, at.ctx, span));
             }
             let concluded = self::passed(
                 &mut solver,
