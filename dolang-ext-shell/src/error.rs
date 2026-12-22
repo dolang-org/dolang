@@ -1,4 +1,4 @@
-use crate::global::ErrorTag;
+use crate::global::{ErrorTag, Tag};
 
 use std::{io, marker::PhantomData};
 
@@ -17,7 +17,7 @@ use dolang::runtime::{
     object::{Request, TypeBuilder},
     unpack,
     value::{TypeObject, Value},
-    vm::Builder,
+    vm::{Builder, Register},
     with_slots,
 };
 
@@ -90,7 +90,8 @@ sys_error_types!(
     OutOfMemoryError => OutOfMemory,
 );
 
-pub(crate) struct SysErrorObject<T>(PhantomData<T>);
+/// An instance of the `sys.Error` subclass `T` describes.
+pub struct SysErrorObject<T>(PhantomData<T>);
 
 impl<T> Default for SysErrorObject<T> {
     fn default() -> Self {
@@ -98,7 +99,7 @@ impl<T> Default for SysErrorObject<T> {
     }
 }
 
-pub(crate) struct SysErrorAnnex {
+pub struct SysErrorAnnex {
     pub(crate) message: String,
     pub(crate) system_code: Option<(OperatingSystem, i32)>,
     /// The paths the error happened at: none, one, or the source and then
@@ -107,6 +108,16 @@ pub(crate) struct SysErrorAnnex {
 }
 
 impl SysErrorAnnex {
+    fn from_error(error: &VfsError) -> Self {
+        Self {
+            message: error.message().to_owned(),
+            system_code: error
+                .system_code()
+                .map(|code| (code.operating_system(), code.raw())),
+            paths: error.paths().to_vec(),
+        }
+    }
+
     fn message(&self) -> String {
         let mut message = match self.paths.as_slice() {
             [] => String::new(),
@@ -147,17 +158,19 @@ impl IntoIoError for SysIoError<'_> {
     }
 }
 
-trait SysErrorType<'v>: Sized + 'v {
+/// Describes a native class of the `sys.Error` family.
+pub trait SysErrorType<'v>: Sized + 'v {
     const NAME: &'v str;
+    const MODULE: &'v str = "sys";
     /// The kind the class answers with when it crosses a byte handle.
-    const KIND: ErrorKind;
+    const KIND: ErrorKind = ErrorKind::Other;
     /// Whether any module may inherit from the class.
     const UNSEALED: bool = false;
 }
 
 impl<'v, T: SysErrorType<'v>> Object<'v> for SysErrorObject<T> {
     const NAME: &'v str = T::NAME;
-    const MODULE: &'v str = "sys";
+    const MODULE: &'v str = T::MODULE;
     const UNSEALED: bool = T::UNSEALED;
     type Annex = SysErrorAnnex;
     type Type = ();
@@ -245,7 +258,7 @@ impl<'v, T: SysErrorType<'v>> Object<'v> for SysErrorObject<T> {
         strand: &'a mut Strand<'v, 's>,
         w: &mut dyn Format<'v>,
     ) -> Result<'v, 's, ()> {
-        fmt!(strand, w, "<sys.{} ", T::NAME)?;
+        fmt!(strand, w, "<{}.{} ", T::MODULE, T::NAME)?;
         Self::display(this, strand, w)?;
         fmt!(strand, w, ">")
     }
@@ -283,6 +296,40 @@ fn create_sys_error<'v, 's, T: SysErrorType<'v>>(
     annex: SysErrorAnnex,
 ) -> Error<'v, 's> {
     Error::object_with_annex(strand, ty, SysErrorObject::<T>::default(), annex)
+}
+
+/// Registers another module's direct subclass of `sys.Error`.
+///
+/// In a VM without the shell extension, which has no `sys.Error`, the class
+/// inherits from `std.RuntimeError` instead.
+pub fn register_sys_error<'v, T: SysErrorType<'v>>(
+    builder: &mut Register<'v>,
+) -> Type<'v, SysErrorObject<T>> {
+    if builder.try_state::<Tag>().is_none() {
+        return builder
+            .build_type::<SysErrorObject<T>>((), ())
+            .nominal_supertype(TypeObject::RuntimeError)
+            .build();
+    }
+    let sys_error = builder.force_state::<ErrorTag>().types.sys_error;
+    builder
+        .build_type::<SysErrorObject<T>>((), ())
+        .nominal_supertype(sys_error)
+        .build()
+}
+
+/// Raises `error` as the `sys` class for its kind, or as `fallback` when no
+/// class is more specific than `sys.Error`.
+pub fn sys_error_or<'v, 's, T: SysErrorType<'v>>(
+    strand: &mut Strand<'v, 's>,
+    error: io::Error,
+    fallback: Type<'v, SysErrorObject<T>>,
+) -> Error<'v, 's> {
+    let error = VfsError::from(error);
+    if error.kind() != ErrorKind::Other {
+        return sys_error(strand, error);
+    }
+    create_sys_error(strand, fallback, SysErrorAnnex::from_error(&error))
 }
 
 pub(crate) struct ProcError;
@@ -377,13 +424,7 @@ fn sys_error<'v, 's>(strand: &mut Strand<'v, 's>, error: VfsError) -> Error<'v, 
     if error.kind() == ErrorKind::Closed {
         return Error::state_error(strand, error.to_string());
     }
-    let annex = SysErrorAnnex {
-        message: error.message().to_owned(),
-        system_code: error
-            .system_code()
-            .map(|code| (code.operating_system(), code.raw())),
-        paths: error.paths().to_vec(),
-    };
+    let annex = SysErrorAnnex::from_error(&error);
     match error.kind() {
         ErrorKind::Other => create_sys_error(strand, global.types.sys_error, annex),
         ErrorKind::InvalidInput => create_sys_error(strand, global.types.invalid_input, annex),

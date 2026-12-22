@@ -33,6 +33,47 @@ pub(crate) struct Parts {
     scope: Option<Scope>,
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+impl Parts {
+    pub(crate) fn new(addr: net::IpAddr, port: u16) -> Self {
+        Self {
+            addr,
+            port,
+            scope: None,
+        }
+    }
+
+    /// The address for the system's use, looking up a scope given by name.
+    pub(crate) fn to_socket_addr(&self) -> std::io::Result<SocketAddr> {
+        let index = match &self.scope {
+            None => 0,
+            Some(Scope::Index(index)) => *index,
+            Some(Scope::Name(name)) => interface_index(name)?,
+        };
+        Ok(match self.addr {
+            net::IpAddr::V4(addr) => (addr, self.port).into(),
+            net::IpAddr::V6(addr) => net::SocketAddrV6::new(addr, self.port, 0, index).into(),
+        })
+    }
+}
+
+#[cfg(unix)]
+fn interface_index(name: &str) -> std::io::Result<u32> {
+    Ok(nix::net::if_::if_nametoindex(name)?)
+}
+
+#[cfg(windows)]
+fn interface_index(name: &str) -> std::io::Result<u32> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::if_nametoindex;
+
+    let name = std::ffi::CString::new(name)?;
+    // SAFETY: the name is a live C string.
+    match unsafe { if_nametoindex(name.as_ptr().cast()) } {
+        0 => Err(std::io::Error::other("no such network interface")),
+        index => Ok(index),
+    }
+}
+
 impl Display for Parts {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match (&self.addr, &self.scope) {
@@ -84,7 +125,10 @@ fn parse(text: &str) -> Option<Parts> {
     Some(Parts { addr, port, scope })
 }
 
-fn value_to_port<'v, 's>(strand: &mut Strand<'v, 's>, value: &Value<'v>) -> Result<'v, 's, u16> {
+pub(crate) fn value_to_port<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: &Value<'v>,
+) -> Result<'v, 's, u16> {
     let View::Int(port) = value.view(strand.vm()) else {
         return Err(Error::type_error(strand, "expected Int"));
     };
@@ -156,6 +200,20 @@ pub fn create_sock_addr<'v>(strand: &mut Strand<'v, '_>, addr: SocketAddr, out: 
     };
     let global = strand.force_state::<Tag>();
     create_with_global(global, strand, parts, out);
+}
+
+/// Returns the parts if `value` is a `net.SockAddr`.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub(crate) fn cast<'v>(
+    global: State<'v, Global<'v>>,
+    strand: &mut Strand<'v, '_>,
+    value: &Value<'v>,
+) -> Option<Parts> {
+    let inst = global.types.sock.cast(value)?;
+    Some(with_instance!(strand, inst, |inst| inst
+        .annex()
+        .parts
+        .clone()))
 }
 
 /// Converts a `Str` or an existing `net.SockAddr`.

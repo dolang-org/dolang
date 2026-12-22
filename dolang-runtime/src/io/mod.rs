@@ -246,6 +246,8 @@ enum CoreClass {
     Value,
     Data,
     TimedOut,
+    State,
+    Conflict,
     Runtime,
 }
 
@@ -266,6 +268,24 @@ impl fmt::Display for CoreError {
 }
 
 impl std::error::Error for CoreError {}
+
+/// Creates an [`io::Error`] that [`error`] maps to a `StateError`, for a stream that is
+/// closed.
+pub fn state_error(message: impl Into<String>) -> io::Error {
+    io::Error::other(CoreError {
+        class: CoreClass::State,
+        message: message.into(),
+    })
+}
+
+/// Creates an [`io::Error`] that [`error`] maps to a `ConflictError`, for an operation
+/// refused because another one holds the stream.
+pub fn conflict_error(message: impl Into<String>) -> io::Error {
+    io::Error::other(CoreError {
+        class: CoreClass::Conflict,
+        message: message.into(),
+    })
+}
 
 /// Converts a Do error raised by a stream method to an [`io::Error`].
 ///
@@ -361,6 +381,8 @@ fn core_error<'v, 's>(
         CoreClass::Value => Error::value(strand, message),
         CoreClass::Data => Error::data(strand, message),
         CoreClass::TimedOut => Error::timed_out(strand),
+        CoreClass::State => Error::state_error(strand, message),
+        CoreClass::Conflict => Error::conflict_msg(strand, message),
         CoreClass::Runtime => Error::runtime(strand, message),
     }
 }

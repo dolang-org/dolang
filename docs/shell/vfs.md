@@ -113,9 +113,10 @@ context, including its original working directory and environment.
 ## Network Route
 
 Network APIs follow the active context like files and programs do, but no VFS
-forwards networking yet. Outside the host context, connecting, binding or
-sending a request through [`http`](http) and its server and
-mock modules raises [`UnsupportedError`](std.UnsupportedError).
+forwards networking yet. Outside the host context, connecting, binding,
+resolving a name or sending a request raises
+[`UnsupportedError`](std.UnsupportedError). This covers [`net`](net) and
+[`http`](http) with its server and mock modules.
 [`vfs.with_network`](vfs.with_network) selects split networking, which sends
 network APIs to the host while files and programs go to the target:
 
@@ -125,8 +126,8 @@ ssh.with $host do
     transfer.get $url $dest
 ```
 
-Only opening consults the route. A client, listener or response created on
-the host stays usable inside any context, so a script can fetch on the host
+Only opening consults the route. A client, listener, stream or response created
+on the host stays usable inside any context, so a script can fetch on the host
 and write the body to a path on the target.
 
 ## Connections

@@ -1,14 +1,15 @@
 use dolang::runtime::{State, unpack, vm::Register};
 
-use crate::{addr, global::Global, sock_addr};
+use crate::{addr, global::Global, sock_addr, tcp};
 
 pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Global<'v>>) {
-    builder
+    let module = builder
         .module("net")
         .value("IpAddr", global.types.ip)
         .value("Ip4Addr", global.types.ip4)
         .value("Ip6Addr", global.types.ip6)
         .value("SockAddr", global.types.sock)
+        .value("ResolveError", global.types.resolve_error)
         .function("ip_addr", async move |strand, args, out| {
             unpack!(strand, args => value);
             let addr = addr::coerce(global, strand, &value)?;
@@ -18,6 +19,6 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
         .function("sock_addr", async move |strand, args, out| {
             unpack!(strand, args => value);
             sock_addr::coerce(global, strand, &value, out)
-        })
-        .commit();
+        });
+    tcp::configure(module, global).commit();
 }

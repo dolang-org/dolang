@@ -1,6 +1,6 @@
 @check strict
 
-import http http.mock
+import http http.mock net
   fs:
     - with_temp_dir
   http.server:
@@ -57,6 +57,10 @@ def target_route_refuses_to_open :remote@Bool
       assert_throws $UnsupportedError do http.Client()
       assert_throws $UnsupportedError do listen()
       assert_throws $UnsupportedError do http.mock.Server do |_server| nil
+      assert_throws $UnsupportedError do net.listen()
+      assert_throws $UnsupportedError do net.connect localhost 1
+      assert_throws $UnsupportedError do net.resolve localhost
+      assert_throws $UnsupportedError do net.wait_port localhost 1
       with_host do assert_eq (http.get(url).text()) hello
 
 #[test, matrix remote: [false, true]]
@@ -66,6 +70,15 @@ def host_route_opens_on_host :remote@Bool
       assert_eq (http.get(url).text()) hello
       http.Client do |client| assert_eq (client.get(url).text()) hello
       listen do |listener| assert (listener.address.port > 0)
+
+#[test, matrix remote: [false, true]]
+def sockets_work_in_any_context :remote@Bool
+  net.listen do |listener|
+    let client = net.connect $listener.address
+    with_vfs $remote do
+      listener.accept().with do |stream| stream.write hello
+      assert_eq $client.read_all_str() hello
+    client.close()
 
 #[test, matrix remote: [false, true]]
 def opened_objects_work_in_any_context :remote@Bool

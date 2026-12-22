@@ -34,7 +34,7 @@ use std::{
 use std::{io::stderr, os::fd::AsFd};
 
 pub use crate::{
-    error::{ErrorExt, ResultExt},
+    error::{ErrorExt, ResultExt, SysErrorObject, SysErrorType, register_sys_error, sys_error_or},
     extension::Shell,
     global::ProgramSource,
     network::{Network, NetworkRoute, network, require_host_network},
