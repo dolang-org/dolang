@@ -171,7 +171,7 @@ def put_and_flush()
   let file = fs.open out.txt w buffer: false
   let buf = Buffered $file
   buf.put "a"
-  buf.put 1
+  buf.put (1 !@ std.Unknown)
   buf.put b"b"
   assert_eq $fs.Path("out.txt").read() b""
   buf.flush()
@@ -258,7 +258,7 @@ def copy_between_native_streams()
     let source = fs.open in.txt
     assert_eq (stream.write(source.read_all())) 4
     source.close()
-    stream.(put) 42
+    stream.(put) (42 !@ std.Unknown)
     assert (type stream Sink)
     stream.precrimp().put "!"
   compress.decompress data.gz do |stream|
@@ -399,7 +399,7 @@ def interrupted_buffered_read_keeps_bytes()
 
 #[test]
 def concat_converts_items()
-  let stream = Concat ["a", b"b", 1, true]
+  let stream = Concat (["a", b"b", 1, true] !@ std.Unknown)
   assert_eq $stream.readable true
   assert_eq $stream.writable false
   assert_eq (stream.read_all()) b"ab1true"

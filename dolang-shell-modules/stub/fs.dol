@@ -1027,9 +1027,9 @@ pub class File: Iter[Str] BaseFile
 
   # Writes a value to the file, verbatim.
   #
-  # A [`Str`](std.Str) or [`Bin`](std.Bin) contributes its own
-  # bytes and nothing else, and anything else is converted to a string first.
-  # No line ending is appended, and none is translated.
+  # The value contributes its own bytes and nothing else: no line ending is
+  # appended, and none is translated. Any other value is treated as
+  # [`Io.(put)`](io.Io.(put)) treats it.
   #
   # Use [`precrimp`](std.Sink.precrimp) to terminate written values, with
   # [`shell.line_ending()`](shell.line_ending) for the target's
@@ -1050,7 +1050,7 @@ pub class File: Iter[Str] BaseFile
   pub def (put)
     self
     # Value to write.
-    value @ Value
+    value @ (Str | Bin)
   do
     ...
 
@@ -1081,7 +1081,7 @@ pub class RawFile: Iter[Bin] BaseFile
   pub def (put)
     self
     # Value to write.
-    value @ Value
+    value @ (Str | Bin)
   do
     ...
 

@@ -219,7 +219,7 @@ pub def show
   prog @ (Str | fs.Path)
   *args @ Value
   **opts @ Value
-  <Iter[Value]
+  <Iter[Str | Bin]
   >Sink[Str]
 do -> nil
   print
@@ -228,7 +228,7 @@ do -> nil
       " " (highlight_arg arg)
     "\n"
   # Options pass through to whichever `proc.run` overload they select
-  let run = (proc.run !@ (((Str | fs.Path), ..., <Iter[Value], >Sink[Str]) -> nil))
+  let run = (proc.run !@ (((Str | fs.Path), ..., <Iter[Str | Bin], >Sink[Str]) -> nil))
   run $prog ...args ...opts
 
 # Runs a dodo task from `dodo.dol` in the current directory,

@@ -69,7 +69,7 @@ pub def run
   :entrypoint @ Str = nil
   # Arguments passed to `cmd`.
   *args @ Value
-  <Iter[Value]
+  <Iter[Str | Bin]
   >Sink[Str]
 do
   docker.run $image $cmd :env :pull :mounts :labels :ports :networks :init ...args

@@ -797,7 +797,7 @@ def do_subclass_console()
   # It is an `Io`, so `put` comes from there and writes through `write`.
   assert (type recorder Io)
   assert_eq $recorder.writable true
-  recorder.put 42
+  recorder.put (42 !@ std.Unknown)
   let last = recorder.lines[recorder.lines.len - 1]
   assert_eq (Str last[0]) "42"
 

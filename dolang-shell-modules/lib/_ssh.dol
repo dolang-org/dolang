@@ -173,5 +173,5 @@ pub def open_program
 do -> Session
   # `build_command` gives `ssh` first, which `executable` replaces
   let args = build_command(host, ...options)[1..]
-  let remote = Vfs do run $executable ...args
+  let remote = Vfs do run $executable ...args mode: :CHUNK:
   Session $remote

@@ -68,7 +68,7 @@ def stdio_vfs_runs_over_strand_stream()
     let marker = (dir / "marker")
     let expected_exe = (Path vfs_bin).canonical()
     assert_eq $vfs_exe() nil
-    let vfs = Vfs do run $vfs_bin --stdio
+    let vfs = Vfs do run $vfs_bin --stdio mode: :CHUNK:
     try
       let called = false
       let block = do |..._args|
@@ -93,7 +93,7 @@ def stopping_stdio_vfs_joins_launcher :command@Tuple[Path, *Str]
   with_temp_dir do |dir|
     let marker = (dir / "stopped")
     let vfs = Vfs do
-      run ...command
+      run ...command mode: :CHUNK:
       open $marker w do |file| file.write "stopped"
     time.timeout 30 do vfs.stop()
     assert $marker.exists()
@@ -123,7 +123,7 @@ def filesystem_imports_load_on_host_and_execute_in_active_vfs <ScriptIn >ScriptO
         test:
           - assert_eq
       let remote = fs.Path $shell.args[1]
-      let agent = vfs.Vfs do run $shell.args[0] --stdio
+      let agent = vfs.Vfs do run $shell.args[0] --stdio mode: :CHUNK:
       try
         agent.with do
           cd $remote do

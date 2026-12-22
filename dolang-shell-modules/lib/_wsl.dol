@@ -35,7 +35,7 @@ do -> R
   # `command` items are passed verbatim, the program included
   let program *args = argv
   else throw std.ValueError "command: expected a program"
-  let vfs = Vfs do run (str program) ...args
+  let vfs = Vfs do run (str program) ...args mode: :CHUNK:
   try
     vfs.with do with_network $network $block
   finally

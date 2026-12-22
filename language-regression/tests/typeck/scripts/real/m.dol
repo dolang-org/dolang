@@ -1,7 +1,7 @@
 # The shell's standard streams and `null` are a script's input and output, and
 # running a script needs a caller with them.
 
-import load shell
+import load shell @io
 @import proc:
   - @PipeReceiver
   - @PipeSender
@@ -24,6 +24,9 @@ pub def null_input() -> shell.Input
 
 pub def null_output() -> shell.Output
   std.null
+
+pub def io_output stream@io.Io -> shell.Output
+  stream
 
 pub def narrow code @ Bin <Iter[Int] >Sink[Value] -> Value
   load.run $code

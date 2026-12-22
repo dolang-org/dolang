@@ -37,7 +37,8 @@ import sys
   vfs:
     - Vfs
 
-let remote = Vfs do run ssh -T -e none server.example.com dolang-vfs --stdio
+let remote = Vfs do
+  run ssh -T -e none server.example.com dolang-vfs --stdio mode: :CHUNK:
 try
   remote.with do
     echo $sys.os_info().os

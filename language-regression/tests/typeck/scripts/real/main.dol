@@ -3,6 +3,11 @@
 import load
 
 put 1
+# error: expected `Bin | Str`, found `1`
+#   --> main.dol:LL:LL
+#    |
+# LL | put 1
+#    |     ^
 put "x"
 
 for line

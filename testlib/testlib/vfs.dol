@@ -23,7 +23,7 @@ let vfs_bin = _vfs.bin()
 # different sessions.
 pub def with_vfs[R] remote@Bool block@(() -> R) -> R
   if remote
-    let vfs = Vfs do run $vfs_bin --stdio
+    let vfs = Vfs do run $vfs_bin --stdio mode: :CHUNK:
     try
       vfs.with $block
     finally

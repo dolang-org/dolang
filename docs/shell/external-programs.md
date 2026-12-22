@@ -233,8 +233,9 @@ reads from an [`Iter`](std.Iter) and writes to a
 in each direction:
 
 - For stdin, `run` takes values from the input `Iter` and writes each value's
-  bytes to the program. `Bin` values are written verbatim, while other types
-  are coerced to `Str`. It adds no separator or line ending.
+  bytes to the program. The type checker rejects values other than `Str` and
+  `Bin`, but at runtime they are converted to strings. It adds no separator or
+  line ending.
 - For stdout and stderr, `run` reads bytes from the program, divides them into
   values, and puts those values into the output `Sink`.
 

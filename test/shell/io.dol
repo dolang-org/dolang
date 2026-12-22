@@ -413,5 +413,5 @@ def sub_output_is_an_io()
 #[test]
 def sub_reads_null_unless_given_input()
   strand.redirect input: ["outer"] do
-    assert_eq (shell.sub do strand.put [...strand.input()].len) "0"
+    assert_eq (shell.sub do strand.put "$([...strand.input()].len)") "0"
     assert_eq (shell.sub input: ["inner"].iter() do strand.put strand.next()) "inner"

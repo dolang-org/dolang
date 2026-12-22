@@ -44,7 +44,7 @@ def resolution_errors_are_catchable()
 
 #[test]
 def remote_vfs_is_unsupported()
-  let vfs = Vfs do run $_vfs.bin() --stdio
+  let vfs = Vfs do run $_vfs.bin() --stdio mode: :CHUNK:
   try
     vfs.with do
       assert_throws $UnsupportedError do shell.exec echo

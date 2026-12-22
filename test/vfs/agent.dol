@@ -31,7 +31,7 @@ let windows = (sys.os_info().family == :WINDOWS:)
 
 # Query the real helper's startup snapshot, without changing the host context.
 def snapshot args@Array[Str | fs.Path] = [] <ScriptIn >ScriptOut -> Pack[...Snapshot]
-  let vfs = Vfs do run $agent ...args --stdio
+  let vfs = Vfs do run $agent ...args --stdio mode: :CHUNK:
   try
     return vfs.with do
       (env: {...env}, cwd: cd().canonical(), exe: vfs_exe(), os: sys.os_info(), cpu: sys.cpu_info())
@@ -55,7 +55,7 @@ def initial_snapshot <ScriptIn >ScriptOut
   assert_eq $got[:os:].os $current_os.os
   assert_eq $got[:os:].family $current_os.family
   assert_eq $got[:cpu:].arch $current_cpu.arch
-  let vfs = Vfs do run $agent --stdio
+  let vfs = Vfs do run $agent --stdio mode: :CHUNK:
   try
     if windows
       let expected = windows_security.token_info()
@@ -214,7 +214,7 @@ def login_environment_import_and_cleanup <ScriptIn >ScriptOut
       assert_eq $got[:env:].get("WEIRD") nil
       # Snapshot strings omit non-UTF-8 values, but spawned processes must
       # still inherit the original bytes from the imported environment.
-      let vfs = Vfs do run $agent "--login-env=$script" --stdio
+      let vfs = Vfs do run $agent "--login-env=$script" --stdio mode: :CHUNK:
       try
         let bytes @ Array[Bin] = []
         vfs.with do run sh -c r#"printf %s "$WEIRD""# stdout: $bytes mode: :CHUNK:
@@ -302,7 +302,7 @@ def login_probe_quotes_executable_path()
     fs.copy $agent $helper
     helper.update_metadata mode: 0o755
     let script = login_script $dir
-    let vfs = time.timeout 10 do Vfs do run $helper "--login-env=$script" --stdio
+    let vfs = time.timeout 10 do Vfs do run $helper "--login-env=$script" --stdio mode: :CHUNK:
     try
       vfs.with do assert_eq $env["FROM_PROFILE"] hello
     finally

@@ -975,7 +975,7 @@ pub class Runtime
   # without it.
   @def cli
     self
-    :stdin @ (Path | Str | BaseIterable[Value]) = nil
+    :stdin @ (Path | Str | BaseIterable[Str | Bin]) = nil
     :stdout @ (Path | Str | BaseSinkable[Str])
     :stderr @ (Path | Str | BaseSinkable[Str] | :STDOUT:) = nil
     *args @ Value
@@ -983,7 +983,7 @@ pub class Runtime
 
   @def cli
     self
-    :stdin @ (Path | Str | BaseIterable[Value]) = nil
+    :stdin @ (Path | Str | BaseIterable[Str | Bin]) = nil
     :stderr @ (Path | Str | BaseSinkable[Str] | :STDOUT:) = nil
     *args @ Value
     >Sink[Str]
@@ -1015,6 +1015,16 @@ pub class Runtime
         program ...args stdin: $input stdout: $out
           if (err != nil)
             stderr: $err
+
+  # Runs the CLI as `cli` does, writing its output as binary chunks
+  pub def binary_cli
+    self
+    :stdin @ (Path | Str | BaseIterable[Str | Bin])
+    *args @ Value
+    >Sink[Bin]
+  do
+    let program = self.#program
+    env LC_ALL: C LANG: C do program ...args :stdin mode: :CHUNK:
 
   # Runs the CLI with output captured, printing it only on failure
   pub def quiet_cli self *args @ Value
@@ -1104,7 +1114,7 @@ pub class Runtime
     :user @ (Str | nil)
     :init @ Bool
     :entrypoint @ (Str | nil)
-    <Iter[Value]
+    <Iter[Str | Bin]
     >Sink[Str]
   do
     ensure_image $self $ctr $pull
@@ -1137,7 +1147,7 @@ pub class Runtime
     :init @ Bool = false
     :entrypoint @ Str = nil
     *args @ Value
-    <Iter[Value]
+    <Iter[Str | Bin]
     >Sink[Str]
   do
     self.#run_direct $ctr $cmd
@@ -1928,7 +1938,7 @@ pub class Container
       let ctr_agent = Path "/tmp/dolang-vfs-$(subdir.name)"
       runtime.quiet_cli cp $(_vfs.bin()) "$id:$ctr_agent"
 
-      let vfs = Vfs do runtime.cli exec -i
+      let vfs = Vfs do runtime.binary_cli exec -i
         if (user != nil) => --user $user
         $id $ctr_agent
         ...(_vfs.vfs_args cd env) --stdio

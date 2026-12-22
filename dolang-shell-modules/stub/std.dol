@@ -2562,7 +2562,7 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
   pub def (assign) self key value
     ...
 
-  pub def (put) self value@Value -> nil
+  pub def (put) self value@(Str | Bin) -> nil
     ...
 
   # Buffers compare bytewise by their contents; a prefix sorts first.
@@ -4628,7 +4628,7 @@ pub class Nil
 # ```
 # run tool stdin: $null stdout: $null
 # ```
-pub class Null: Iter[Never] @UnpackIter[Never] Io
+pub class Null: Iter[Never] @UnpackIter[Never] Sink[Value] Io
   # Ends the iteration immediately without yielding a value.
   pub def (next) self -> Never
     ...
@@ -4643,6 +4643,10 @@ pub class Null: Iter[Never] @UnpackIter[Never] Io
 
   # Returns this iterator.
   pub def (iter) self -> UnpackIter[Never]
+    ...
+
+  # Returns this sink.
+  pub def (sink) self -> Null
     ...
 
   # Discards the value.

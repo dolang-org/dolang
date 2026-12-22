@@ -31,7 +31,7 @@ pub def run
   :env @ BaseDict[Str | Sym, Value] = {}
   # Arguments passed verbatim to `cmd`.
   *args @ Value
-  <Iter[Value]
+  <Iter[Str | Bin]
   >Sink[Str]
 do -> nil
   proc.run toolbox run
