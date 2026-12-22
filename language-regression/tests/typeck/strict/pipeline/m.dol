@@ -379,3 +379,17 @@ pub def optional_stages flags@Array[Bool]
   let _ = res
   #       ^~~: flow std.Array[std.Int]
   nil
+
+def ident[T] x@T -> T
+  x
+
+# A call that a defaulting run reaches first, after a call left for defaulting
+# ends its block's plain run, passes its stages nothing a default decided
+# before they ran
+pub def after_defaulted()
+  let _ = ident 1
+  pipeline
+    do put "x"
+    do for l
+      let _ = l
+      #       ^: flow std.Str
