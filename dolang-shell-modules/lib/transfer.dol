@@ -7,6 +7,9 @@
 # Results are published atomically: output is staged and renamed into place, so
 # an interrupted operation leaves no partial destination behind.
 #
+# Requests identify themselves with a `User-Agent` of `dolang/VERSION`, which an
+# upload's `headers` can replace.
+#
 # `dolang -m transfer` runs these from the command line, with a subcommand for
 # each and one flag for each key. Its downloads use the `transfer` application's
 # cache. `get` takes several sources, downloads up to `--jobs` of them at once,
@@ -33,6 +36,11 @@ import _vfs compress digest fs http io json progress shell std sys tar zip
     - DateTime
   url:
     - Url
+
+# Sent with every request. Some servers refuse a request that has no
+# `User-Agent`, and may do so with a `200` and an HTML page, which `get` can't
+# tell from the file it asked for.
+let USER_AGENT = "dolang/$(".".join(shell.VERSION.map(str)))"
 
 # An archive format [`pack`](transfer.pack) writes.
 pub @let ArchiveFormat = $
@@ -368,6 +376,7 @@ class Cache
         headers = range_headers $metadata $offset
     else if (type metadata Complete && digest_info == nil)
       headers = conditional_headers $metadata
+    headers["user-agent"] = USER_AGENT
 
     self.#client.get $identity :headers status: :IGNORE: do |response|
       if (response.status == 304)
@@ -565,13 +574,20 @@ def local_source value@(Str | Path) operation@Str -> Path
     Url(_) => throw std.ValueError "$operation source must be a local path"
     path => path
 
+# The caller's upload headers, with our `User-Agent` unless they include one.
+def upload_headers headers@(BaseDict[Str | Sym, Str] | nil) -> Dict[Str | Sym, Str]
+  let result @ Dict[Str | Sym, Str] = {if headers => ...headers}
+  if !result.keys().any(do |name| str(name).lower() == "user-agent")
+    result["user-agent"] = USER_AGENT
+  result
+
 def put_url source@Path destination@Url headers@(BaseDict[Str | Sym, Str] | nil) -> nil
   let total = source.metadata().size
   let message = (destination.name || str destination)
   progress.show :message :total icon: ⬆️ units: :BYTES: do |indicator|
     source.open buffer: false do |file|
       let response = http.put $destination
-        headers: (headers || ({} @ Dict[Str, Str]))
+        headers: $upload_headers(headers)
         body: $indicator.track(file)
       response.close()
 

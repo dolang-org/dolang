@@ -1,6 +1,6 @@
 @check strict
 
-import digest http libvirt progress rand regex std sys transfer @url
+import digest libvirt progress rand regex std sys transfer
   fs:
     - Path
     - with_temp_dir
@@ -274,11 +274,11 @@ def windows <ScriptIn >ScriptOut
         domain.destroy()
       domain.undefine()
 
-# Windows media is not redistributable, and neither source has a stable URL:
-# the Evaluation Center changes its fwlink with each media refresh and the
-# virtio "stable" URL redirects to each new driver release. Resolve both
-# redirectors so the transfer cache keys each ISO by its actual version.
-def windows_media -> Tuple[url.Url, url.Url]
+# Windows media is not redistributable, and the Evaluation Center changes its
+# fwlink with each media refresh, so the current one is read off its page. The
+# virtio "stable" URL redirects to each new driver release; `transfer` follows
+# it and revalidates what it cached.
+def windows_media -> Tuple[Str, Str]
   let page_url = "https://www.microsoft.com/en-us/evalcenter/download-windows-11-enterprise"
   # The anchor's `aria-label` is the link's visible text, and the only durable
   # handle on the page. This excludes the LTSC link, whose label puts `LTSC`
@@ -289,13 +289,8 @@ def windows_media -> Tuple[url.Url, url.Url]
   if !found
     throw std.ValueError "no Windows 11 Enterprise en-US 64-bit ISO link on $page_url"
 
-  def resolve address@Str -> url.Url
-    http.head $address do |resp| resp.url
-
-  let installer = resolve $ str $found[1]
-  let drivers = resolve
-    "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso"
-  (installer, drivers)
+  let drivers = "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso"
+  (str found[1], drivers)
 
 # Mints a bundle from the provisioned domain and brings a second domain up from
 # it, which is the whole point of the format: no seed, no cloud-init, no payload

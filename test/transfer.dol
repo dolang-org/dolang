@@ -52,12 +52,14 @@ def http_get_downloads_and_caches()
         respond:
           status: 200
           body: hello
-      do |_handle|
+      do |handle|
         # The directory name deliberately isn't `cache`, so that a `cache:`
         # that silently falls back to a default root fails here.
         let result = transfer.get (server.url / "/file.bin") cache: (Path "artifacts")
         assert_eq $result.read_str() hello
         assert_eq $assert_some(result.parent).parent (Path "artifacts")
+        let agent = handle.received()[0].headers.get "user-agent"
+        assert $str(agent).starts_with("dolang/")
 
 #[test, vfs network: :HOST:]
 def http_get_revalidates_with_etag()
@@ -387,6 +389,21 @@ def http_put_uploads_local_file()
         assert_eq $requests.len 1
         assert_eq $requests[0].method "PUT"
         assert_eq (str requests[0].body()) "payload-bytes"
+        let agent = requests[0].headers.get "user-agent"
+        assert $str(agent).starts_with("dolang/")
+
+#[test, vfs network: :HOST:]
+def http_put_keeps_caller_user_agent()
+  Path("upload.bin").write b"payload-bytes"
+  http.mock.Server do |server|
+    server.mock
+      - method: PUT
+        path: /upload
+        respond:
+          status: 201
+      do |handle|
+        transfer.put "upload.bin" (server.url / "/upload") headers: {"User-Agent": "custom/1.0"}
+        assert_eq (handle.received()[0].headers.get "user-agent") "custom/1.0"
 
 #[test, vfs network: :HOST:]
 def http_put_propagates_error_on_failure_status()
