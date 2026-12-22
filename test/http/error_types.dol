@@ -128,7 +128,7 @@ def bad_arguments_raise_std_errors()
     let url = (server.url / "/never")
     let err = assert_catch $ValueError do http.get "ftp://example.com/x"
     assert (!(type err http.Error))
-    assert_throws $ValueError do http.post $url body: x lines: ["y"]
+    assert_throws $ValueError do http.post $url body: x json: y
     assert_throws $ValueError do http.Client proxy: "x:y:z"
     let cert_err = assert_catch $DataError do http.Client ca_cert: garbage
     assert (!(type cert_err http.Error))

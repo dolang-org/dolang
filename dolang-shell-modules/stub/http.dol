@@ -28,7 +28,8 @@
 #   and only CORS-exposed response headers are visible.
 # - The browser controls forbidden headers such as `Cookie`, `Host` and
 #   `User-Agent`, and cookies follow its credentials rules.
-# - Request bodies are buffered, not streamed.
+# - Request bodies are buffered, not streamed. A request whose body is a block
+#   is sent once the block exits.
 # - The [`Client`](http.Client) options `unix_socket`, `proxy`, `cookies`,
 #   `ca_cert`, `identity`, `password` and `invalid_certs` raise
 #   [`UnsupportedError`](std.UnsupportedError).
@@ -285,11 +286,8 @@ pub class Event
 # An HTTP response.
 #
 # A response may hold an open connection while its body is still pending, so it
-# owns a resource until it is closed. Every method that reads the body whole --
-# [`body`](http.Response.body), [`text`](http.Response.text),
-# [`json`](http.Response.json) -- consumes the response and
-# closes it; the streaming methods hand ownership of the body to the iterator
-# they return. Once closed, most methods raise.
+# owns a resource until it is closed. The body can be read once, whole or as a
+# stream. Once the response is closed, most methods raise.
 #
 # The reliable way to bound that lifetime is the trailing block a request
 # accepts, which closes the response however the block exits:
@@ -327,13 +325,14 @@ pub class Response
 
   # Reads the whole body as bytes.
   #
-  # Reading the body consumes it: `body`, `text`, `json`, `io`, `chunks` and
-  # `lines` each take it, and a second raises [`StateError`](std.StateError).
+  # Reading the body consumes it: `body`, `text`, `json`, `io` and `events` each
+  # take it, and a second raises [`StateError`](std.StateError).
   # The status and headers stay readable until the response is closed.
   pub def body self -> Bin
     ...
 
-  # Reads the whole body as text, replacing invalid UTF-8 with U+FFFD.
+  # Reads the whole body as UTF-8 text. Use [`body`](http.Response.body) for
+  # other encodings.
   #
   # ## Errors
   #
@@ -342,6 +341,7 @@ pub class Response
   # | [`StateError`](std.StateError)          | The body was read or the response closed          |
   # | [`TransportError`](http.TransportError) | The connection breaks before the body is complete |
   # | [`DataError`](http.DataError)           | The body's framing is malformed                   |
+  # | [`std.DataError`](std.DataError)        | The body is not valid UTF-8                       |
   pub def text self -> Str
     ...
 
@@ -354,7 +354,7 @@ pub class Response
   # | [`StateError`](std.StateError)          | The body was read or the response closed          |
   # | [`TransportError`](http.TransportError) | The connection breaks before the body is complete |
   # | [`DataError`](http.DataError)           | The body's framing is malformed                   |
-  # | [`std.DataError`](std.DataError)        | The body is not valid JSON                        |
+  # | [`std.DataError`](std.DataError)        | The body is not valid UTF-8 or not valid JSON     |
   #
   # ## Example
   #
@@ -383,40 +383,16 @@ pub class Response
   #   compress.decompress $response.io() do |stream|
   #     echo (stream.read_all_str())
   # ```
-  pub def io self -> Io
-    ...
-
-  # Streams the body as byte chunks of at most 64 KiB each, as
-  # [`io().chunks()`](io.Io.chunks) does, so a large response need not be held
-  # in memory whole.
   #
-  # ## Example
-  #
-  # ```
-  # get https://api.example.com/large-file do |response|
-  #   let total = 0
-  #   for chunk = response.chunks()
-  #     total = (total + chunk.len)
-  #   echo "Downloaded $total bytes"
-  # ```
-  pub def chunks self -> Iter[Bin]
-    ...
-
-  # Streams the body as lines, split on `\n` or `\r\n` with the line ending
-  # stripped.
-  #
-  # The lines are read through an [`io.Buffered`](io.Buffered) over
-  # [`io()`](http.Response.io).
-  #
-  # ## Example
+  # Read lines through an [`io.Buffered`](io.Buffered):
   #
   # ```
   # get https://api.example.com/logs do |response|
-  #   for line = response.lines()
+  #   for line = io.Buffered(response.io()).chomp()
   #     if (line.contains "ERROR")
   #       echo $line
   # ```
-  pub def lines self -> Iter[Str]
+  pub def io self -> Io
     ...
 
   # Streams the body as a Server-Sent Events stream -- the shape LLM responses,
@@ -450,7 +426,7 @@ pub class Response
     ...
 
   # Closes the response, releasing the connection, and closes any stream
-  # [`io`](http.Response.io), `chunks` or `lines` returned.
+  # [`io`](http.Response.io) returned.
   #
   # Closing an already-closed response does nothing.
   pub def close self
@@ -465,20 +441,19 @@ pub @let RequestOptions = $
   ?query: BaseDict[Value, Value]
   # `:IGNORE:` to return a response whose status is outside `200..=299` instead
   # of raising [`StatusError`](http.StatusError)
-  ?status: (:IGNORE: | "IGNORE")
+  ?status: :IGNORE:
 
 # Options of a request with a body: those of
 # [`RequestOptions`](http.RequestOptions), and at most one of these.
-pub @let BodyOptions = $
+#
+# `I` and `O` are the ambient input and output of a block given as the body.
+pub @let BodyOptions[I, O] = $
   # Any of [`RequestOptions`](http.RequestOptions)
   ...RequestOptions
   # Request body -- see [`body`](http.Client.body)
-  ?body: (Str | Bin | Io | Iterable[Value])
+  ?body: (Str | Bin | Io | ((Io, <I, >O) -> Value))
   # Request body, JSON-serialized -- see [`json`](http.Client.json)
   ?json: JsonEncodeValue
-  # Request body streamed with a newline after each element -- see
-  # [`lines`](http.Client.lines)
-  ?lines: Iterable[Value]
   # Multipart form parts -- see [`multipart`](http.Client.multipart)
   ?multipart: Iterable[Dict[{name: Str, **}]]
 
@@ -487,25 +462,23 @@ pub @let BodyOptions = $
 # A client holds the configuration and any session state its requests share.
 #
 # A client's methods are named for HTTP verbs -- `get`, `head`, `post`, `put`,
-# `patch`, `delete`, `options`, `trace`, `connect` -- and take the arguments
-# documented on [`get`](http.get) and [`post`](http.post).
+# `patch`, `delete`, `options` -- and take the arguments documented on
+# [`get`](http.get) and [`post`](http.post). [`request`](http.Client.request)
+# takes any other method.
 #
 # ## Request options {: #http.Client.request-options }
 #
 # ### `body` {: #http.Client.body }
 #
-# Sends the request body as given. Mutually exclusive with `json`, `lines` and
+# Sends the request body as given. Mutually exclusive with `json` and
 # `multipart`.
 #
 # A [`Str`](std.Str) or [`Bin`](std.Bin) is sent as-is. An
-# [`io.Io`](io.Io), such as an open file, streams its bytes and stays open. A
-# stream that is also iterable, such as an [`io.Buffered`](io.Buffered), sends
-# its bytes, not its lines. Any other iterable is streamed, its values written
-# back to back with nothing between them, as [`io.Concat`](io.Concat) reads
-# them.
+# [`io.Io`](io.Io), such as an open file, streams its bytes and stays open. To
+# send the items of an iterable, wrap it in an [`io.Concat`](io.Concat).
 #
-# An exception from the stream or iterable fails the request, as it fails any
-# function that accepts an [`io.Io`](io.Io). A stream that does not read raises
+# An exception from the stream fails the request, as it fails any function that
+# accepts an [`io.Io`](io.Io). A stream that does not read raises
 # [`ValueError`](std.ValueError).
 #
 # ```
@@ -513,48 +486,51 @@ pub @let BodyOptions = $
 #   body: "raw text data"
 #   headers: {"content-type": "text/plain"}
 #
-# client.post https://api.example.com/stream
-#   body: ["chunk1", "chunk2", "chunk3"]
-#   headers: {"content-type": "application/octet-stream"}
+# client.post https://api.example.com/logs
+#   body: (io.Concat ["first line", "second line"] end: "\n")
 #
 # open report.bin do |file|
 #   client.put https://api.example.com/upload body: $file
 # ```
 #
+# A block writes the body to the [`io.Io`](io.Io) it is called with, while the
+# request is sent. The body ends when the block exits, and the block's value is
+# ignored. If the block raises, the request is aborted.
+#
+# ```
+# client.put https://api.example.com/upload.gz
+#   body: do |out|
+#     compress.compress $out :GZIP: do |packed|
+#       io.copy $file $packed
+# ```
+#
+# A server may respond, or disconnect, without reading the whole body. Writes
+# then raise a [`sys.BrokenPipeError`](sys.BrokenPipeError). If the block
+# doesn't catch it, the request ends as it would have without the error: with
+# the response, or with a [`TransportError`](http.TransportError) if there was
+# none.
+#
 # ### `json` {: #http.Client.json }
 #
 # Serializes a Do value as the JSON request body. Mutually exclusive with
-# `body`, `lines` and `multipart`.
+# `body` and `multipart`.
 #
 # ```
 # client.post https://api.example.com/users
 #   json: {name: "Alice", email: "alice@example.com"}
 # ```
 #
-# ### `lines` {: #http.Client.lines }
-#
-# Streams the body from an iterable, writing a newline after each element.
-# Mutually exclusive with `body`, `json` and `multipart`. Unlike `body`, this
-# requires an iterable.
-#
-# ```
-# client.post https://api.example.com/data
-#   lines:
-#     - first line
-#     - second line
-# # Sends: "first line\nsecond line\n"
-# ```
-#
 # ### `multipart` {: #http.Client.multipart }
 #
 # Builds a `multipart/form-data` body from an iterable of part specs. Mutually
-# exclusive with `body`, `json` and `lines`.
+# exclusive with `body` and `json`.
 #
 # Each part needs `name` and either `body` or `json`. `filename` and
 # `content_type` are optional; a `json` part's `content_type` defaults to
 # `application/json`.
 #
-# A part `body` accepts what [`body`](./Client.md#http.Client.body) does.
+# A part `body` accepts what [`body`](./Client.md#http.Client.body) does, except
+# a block.
 #
 # The `content-type` header, boundary included, is set automatically. Do not
 # set it yourself on a multipart request.
@@ -772,24 +748,28 @@ pub class Client: Func
   #     name: Alice
   #     age: 30
   # ```
-  @def post
+  @def post[I, O]
     self
     # URL to request.
     url @ (Str | Url)
     # Request options.
-    ...options @ BodyOptions
+    ...options @ BodyOptions[I, O]
+    <I
+    >O
   do -> Response
 
   # Makes a request with a body and calls `block` with the response. The
   # response is closed when `block` returns.
-  @def post[R]
+  @def post[R, I, O]
     self
     # URL to request.
     url @ (Str | Url)
     # Request options.
-    ...options @ BodyOptions
+    ...options @ BodyOptions[I, O]
     # Called with the [`Response`](http.Response).
     block @ (Response -> R)
+    <I
+    >O
   do -> R
 
   pub def post self url ...options
@@ -867,100 +847,101 @@ pub class Client: Func
   pub def options self url ...options
     ...
 
-  # Makes a `TRACE` request, as [`get`](http.Client.get) does.
-  @def trace
-    self
-    # URL to request.
-    url @ (Str | Url)
-    # Request options.
-    ...options @ RequestOptions
-  do -> Response
-
-  # Makes a `TRACE` request and calls `block` with the response, as
-  # [`get`](http.Client.get) does.
-  @def trace[R]
-    self
-    # URL to request.
-    url @ (Str | Url)
-    # Request options.
-    ...options @ RequestOptions
-    # Called with the [`Response`](http.Response).
-    block @ (Response -> R)
-  do -> R
-
-  pub def trace self url ...options
-    ...
-
-  # Makes a `CONNECT` request, as [`get`](http.Client.get) does.
-  @def connect
-    self
-    # URL to request.
-    url @ (Str | Url)
-    # Request options.
-    ...options @ RequestOptions
-  do -> Response
-
-  # Makes a `CONNECT` request and calls `block` with the response, as
-  # [`get`](http.Client.get) does.
-  @def connect[R]
-    self
-    # URL to request.
-    url @ (Str | Url)
-    # Request options.
-    ...options @ RequestOptions
-    # Called with the [`Response`](http.Response).
-    block @ (Response -> R)
-  do -> R
-
-  pub def connect self url ...options
-    ...
-
   # Makes a `PUT` request, as [`post`](http.Client.post) does.
-  @def put
+  @def put[I, O]
     self
     # URL to request.
     url @ (Str | Url)
     # Request options.
-    ...options @ BodyOptions
+    ...options @ BodyOptions[I, O]
+    <I
+    >O
   do -> Response
 
   # Makes a `PUT` request and calls `block` with the response, as
   # [`post`](http.Client.post) does.
-  @def put[R]
+  @def put[R, I, O]
     self
     # URL to request.
     url @ (Str | Url)
     # Request options.
-    ...options @ BodyOptions
+    ...options @ BodyOptions[I, O]
     # Called with the [`Response`](http.Response).
     block @ (Response -> R)
+    <I
+    >O
   do -> R
 
   pub def put self url ...options
     ...
 
   # Makes a `PATCH` request, as [`post`](http.Client.post) does.
-  @def patch
+  @def patch[I, O]
     self
     # URL to request.
     url @ (Str | Url)
     # Request options.
-    ...options @ BodyOptions
+    ...options @ BodyOptions[I, O]
+    <I
+    >O
   do -> Response
 
   # Makes a `PATCH` request and calls `block` with the response, as
   # [`post`](http.Client.post) does.
-  @def patch[R]
+  @def patch[R, I, O]
     self
     # URL to request.
     url @ (Str | Url)
     # Request options.
-    ...options @ BodyOptions
+    ...options @ BodyOptions[I, O]
     # Called with the [`Response`](http.Response).
     block @ (Response -> R)
+    <I
+    >O
   do -> R
 
   pub def patch self url ...options
+    ...
+
+  # Makes a request with any method, with
+  # the options of [`post`](http.Client.post).
+  #
+  # ## Example
+  #
+  # ```
+  # client.request PROPFIND https://dav.example.com/files headers: {depth: 1}
+  # ```
+  @def request[I, O]
+    self
+    # Method name, sent as given. Methods are case-sensitive, and the standard
+    # ones are uppercase. One that HTTP doesn't allow raises a
+    # [`ValueError`](std.ValueError).
+    method @ Str
+    # URL to request.
+    url @ (Str | Url)
+    # Request options.
+    ...options @ BodyOptions[I, O]
+    <I
+    >O
+  do -> Response
+
+  # Makes a request with any method and calls
+  # `block` with the response, which is closed when `block` returns.
+  @def request[R, I, O]
+    self
+    # Method name.
+    method @ Str
+    # URL to request.
+    url @ (Str | Url)
+    # Request options.
+    ...options @ BodyOptions[I, O]
+    # Called with the [`Response`](http.Response).
+    block @ (Response -> R)
+    <I
+    >O
+  do -> R
+
+  pub def request self method url ...options
     ...
 
   # Closes the client, releasing its connection pool.
@@ -1026,22 +1007,26 @@ pub def get url ...options
 # post https://api.example.com/users
 #   json: {name: "Alice"}
 # ```
-@def post
+@def post[I, O]
   # URL to request.
   url @ (Str | Url)
   # Request options.
-  ...options @ BodyOptions
+  ...options @ BodyOptions[I, O]
+  <I
+  >O
 do -> Response
 
 # Makes a `POST` request through a fresh stateless client and calls `block`
 # with the response. The response is closed when `block` returns.
-@def post[R]
+@def post[R, I, O]
   # URL to request.
   url @ (Str | Url)
   # Request options.
-  ...options @ BodyOptions
+  ...options @ BodyOptions[I, O]
   # Called with the [`Response`](http.Response).
   block @ (Response -> R)
+  <I
+  >O
 do -> R
 
 pub def post url ...options
@@ -1116,70 +1101,28 @@ do -> R
 pub def options url ...options
   ...
 
-# Makes a `TRACE` request through a fresh stateless client, as [`get`](http.get)
-# does.
-@def trace
-  # URL to request.
-  url @ (Str | Url)
-  # Request options.
-  ...options @ RequestOptions
-do -> Response
-
-# Makes a `TRACE` request through a fresh stateless client and calls `block`
-# with the response, as [`get`](http.get) does.
-@def trace[R]
-  # URL to request.
-  url @ (Str | Url)
-  # Request options.
-  ...options @ RequestOptions
-  # Called with the [`Response`](http.Response).
-  block @ (Response -> R)
-do -> R
-
-pub def trace url ...options
-  ...
-
-# Makes a `CONNECT` request through a fresh stateless client, as
-# [`get`](http.get) does.
-@def connect
-  # URL to request.
-  url @ (Str | Url)
-  # Request options.
-  ...options @ RequestOptions
-do -> Response
-
-# Makes a `CONNECT` request through a fresh stateless client and calls `block`
-# with the response, as [`get`](http.get) does.
-@def connect[R]
-  # URL to request.
-  url @ (Str | Url)
-  # Request options.
-  ...options @ RequestOptions
-  # Called with the [`Response`](http.Response).
-  block @ (Response -> R)
-do -> R
-
-pub def connect url ...options
-  ...
-
 # Makes a `PUT` request through a fresh stateless client, as [`post`](http.post)
 # does.
-@def put
+@def put[I, O]
   # URL to request.
   url @ (Str | Url)
   # Request options.
-  ...options @ BodyOptions
+  ...options @ BodyOptions[I, O]
+  <I
+  >O
 do -> Response
 
 # Makes a `PUT` request through a fresh stateless client and calls `block` with
 # the response, as [`post`](http.post) does.
-@def put[R]
+@def put[R, I, O]
   # URL to request.
   url @ (Str | Url)
   # Request options.
-  ...options @ BodyOptions
+  ...options @ BodyOptions[I, O]
   # Called with the [`Response`](http.Response).
   block @ (Response -> R)
+  <I
+  >O
 do -> R
 
 pub def put url ...options
@@ -1187,23 +1130,66 @@ pub def put url ...options
 
 # Makes a `PATCH` request through a fresh stateless client, as
 # [`post`](http.post) does.
-@def patch
+@def patch[I, O]
   # URL to request.
   url @ (Str | Url)
   # Request options.
-  ...options @ BodyOptions
+  ...options @ BodyOptions[I, O]
+  <I
+  >O
 do -> Response
 
 # Makes a `PATCH` request through a fresh stateless client and calls `block`
 # with the response, as [`post`](http.post) does.
-@def patch[R]
+@def patch[R, I, O]
   # URL to request.
   url @ (Str | Url)
   # Request options.
-  ...options @ BodyOptions
+  ...options @ BodyOptions[I, O]
   # Called with the [`Response`](http.Response).
   block @ (Response -> R)
+  <I
+  >O
 do -> R
 
 pub def patch url ...options
+  ...
+
+# Makes a request with any method through a fresh stateless client, with
+# the options of [`post`](http.post).
+#
+# ## Example
+#
+# ```
+# request PROPFIND https://dav.example.com/files headers: {depth: 1}
+# ```
+@def request[I, O]
+  # Method name, sent as given. Methods are case-sensitive, and the standard
+  # ones are uppercase. One that HTTP doesn't allow raises a
+  # [`ValueError`](std.ValueError).
+  method @ Str
+  # URL to request.
+  url @ (Str | Url)
+  # Request options.
+  ...options @ BodyOptions[I, O]
+  <I
+  >O
+do -> Response
+
+# Makes a request with any method through a fresh stateless client and calls
+# `block` with the response, which is closed when `block` returns.
+@def request[R, I, O]
+  # Method name.
+  method @ Str
+  # URL to request.
+  url @ (Str | Url)
+  # Request options.
+  ...options @ BodyOptions[I, O]
+  # Called with the [`Response`](http.Response).
+  block @ (Response -> R)
+  <I
+  >O
+do -> R
+
+pub def request method url ...options
   ...

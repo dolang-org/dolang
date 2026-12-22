@@ -3,6 +3,7 @@
 import fs: {open, with_temp_dir}
 import http
 import http.mock
+import io
 import std: {ValueError}
 import test: {assert, assert_cast, assert_eq, assert_some, fail, test}
 
@@ -74,7 +75,7 @@ def parts_of handle@http.mock.Mock -> Array[Part]
   let last = requests[-1]
   let content_type = assert_cast $Str $last.headers["content-type"]
   let boundary = assert_some $parse_boundary(content_type)
-  (parse_multipart last.body boundary)
+  (parse_multipart last.body() boundary)
 
 #[test]
 def string_body_parts_round_trip()
@@ -168,7 +169,7 @@ def binary_body_parts_round_trip()
         assert_eq $parts[1]["body"] b"\x00\x01hello\xff"
 
 #[test]
-def iterable_body_parts_round_trip()
+def concat_body_parts_round_trip()
   http.mock.Server do |server|
     server.mock
       - method: POST
@@ -181,7 +182,7 @@ def iterable_body_parts_round_trip()
           multipart:
             - name: chunks
               filename: chunks.txt
-              body: ["hello ", b"world"]
+              body: (io.Concat ["hello ", b"world"])
           do |res|
             assert_eq $res.status 201
             assert_eq $res.text() "iterable"
@@ -265,7 +266,7 @@ def body_and_multipart_are_mutually_exclusive()
                 body: ok
           false
         catch ValueError: err
-          assert ((str err).contains "at most one of `body`, `lines`, `json`, or `multipart` arguments may be specified")
+          assert ((str err).contains "at most one of `body`, `json`, or `multipart` arguments may be specified")
           true
         assert $caught
 

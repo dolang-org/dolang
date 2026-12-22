@@ -2,9 +2,11 @@
 
 import http
 import http.mock
+import std: {TypeError, ValueError}
 import test:
   - assert
   - assert_eq
+  - assert_throws
   - assert_type
   - test
 
@@ -97,3 +99,18 @@ def json_body()
         http.get (server.url / "/api/users") do |res|
           assert_eq $res.status 200
           assert_eq $res.json() [{"name": "alice"}, {"name": "bob"}]
+
+#[test]
+def request_takes_any_method()
+  http.mock.Server do |server|
+    server.mock
+      - respond: do |req| {body: "$(req.method) $(req.url.path) $(str req.body())"}
+      do |_handle|
+        let url = (server.url / "/any")
+        http.request PROPFIND $url body: depth do |res|
+          assert_eq $res.text() "PROPFIND /any depth"
+        http.Client do |client|
+          let res = client.request REPORT $url
+          assert_eq $res.text() "REPORT /any "
+        assert_throws $ValueError do http.request "BAD METHOD" $url
+        assert_throws $TypeError do http.get $url status: (:OTHER: !@ :IGNORE:)

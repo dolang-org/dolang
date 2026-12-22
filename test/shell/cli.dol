@@ -361,5 +361,5 @@ def transfer_get_put_entrypoint()
           transfer_entrypoint put -H "x-token: secret" $at("local.txt") $(str(server.url / "/upload"))
           let uploads = [...handle.received().filter(do |r| r.method == "PUT")]
           assert_eq $uploads.len 1
-          assert_eq (str uploads[0].body) hello
+          assert_eq (str uploads[0].body()) hello
           let _ = transfer_entrypoint put $at("local.txt") $(str(server.url / "/fail")) code: 1

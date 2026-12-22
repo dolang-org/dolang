@@ -219,7 +219,11 @@ pub def requests client @ http.Client >Sink[Str] -> Int
   let _response = response
   #   ^~~~~~~~~: flow http.Response
   response.close()
-  client.post "u" body: ["a", "b"] do |r| r.status
+  # A body block has the caller's ambient output.
+  client.post "u"
+    body: do |out|
+      put (str out.write("a"))
+    do |r| r.status
 
 # Standard input is an iterator framed as lines or chunks
 pub def stdin() -> nil

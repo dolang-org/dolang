@@ -29,7 +29,7 @@
 #   - path: /echo
 #     respond: do |req| $
 #       status: 200
-#       body: $req.body
+#       body: $req.body()
 # ```
 
 import
@@ -79,11 +79,10 @@ pub class Request
 
   # The full request URL.
   #[getter]
-  pub def url self -> Str
+  pub def url self -> Url
     ...
 
   # The raw request body.
-  #[getter]
   pub def body self -> Bin
     ...
 
@@ -268,7 +267,7 @@ pub class Server: Func
   #     path: /echo
   #     respond: do |req| $
   #       status: 200
-  #       body: $req.body
+  #       body: $req.body()
   # ```
   #
   # Two items in one call, the specific one first:

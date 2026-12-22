@@ -3,11 +3,15 @@
 import fs: {open, with_temp_dir}
 import http
 import http.mock
-import io: {Buffered}
-import std: {ValueError}
-import test: {assert_eq, assert_throws, test}
+import http.server: {dispatch, listen}
+import io: {Buffered, Concat, @Io, copy}
+import net
+import std: {StateError, TimedOutError, TypeError, ValueError}
+import sys
+import time
+import test: {assert, assert_catch, assert_eq, assert_throws, test}
 import testlib.memio: {MemIo}
-@import url: {Url}
+import url: {Url}
 
 class RequestBody
   pub field value @ Str = "custom body"
@@ -23,54 +27,35 @@ def string_and_binary_bodies_are_sent_as_is()
         path: /post
         respond: do |req| $
           status: 201
-          body: $req.body
+          body: $req.body()
       do |_handle|
-        # Backward compatibility with string body
         http.post (server.url / "/post") body: "simple string" do |res|
           assert_eq $res.status 201
           assert_eq $res.text() "simple string"
 
-        # Backward compatibility with binary body
         http.post (server.url / "/post") body: b"hello" do |res|
           assert_eq $res.status 201
           assert_eq $res.text() "hello"
 
 #[test]
-def array_bodies_stream_without_delimiters()
+def concat_bodies_stream_their_items()
   http.mock.Server do |server|
     server.mock
       - method: POST
         path: /post
         respond: do |req| $
           status: 201
-          body: $req.body
+          body: $req.body()
       do |_handle|
-        # Streaming from array of strings using body (no delimiters added)
-        http.post (server.url / "/post") body: ["hello", "world"] do |res|
+        http.post (server.url / "/post") body: (Concat ["hello", "world"]) do |res|
           assert_eq $res.status 201
           assert_eq $res.text() "helloworld"
 
-        # Streaming values formatted through the public runtime sink API
-        http.post (server.url / "/post") body: [RequestBody()] do |res|
+        http.post (server.url / "/post") body: (Concat [RequestBody()]) do |res|
           assert_eq $res.status 201
           assert_eq $res.text() "custom body"
 
-        # Streaming from array of binary data (no delimiters)
-        http.post (server.url / "/post") body: [b"hello", b"world"] do |res|
-          assert_eq $res.status 201
-          assert_eq $res.text() "helloworld"
-
-#[test]
-def lines_parameter_adds_newlines_between_items()
-  http.mock.Server do |server|
-    server.mock
-      - method: POST
-        path: /post
-        respond: do |req| $
-          status: 201
-          body: $req.body
-      do |_handle|
-        http.post (server.url / "/post") lines: ["hello", "world"] do |res|
+        http.post (server.url / "/post") body: (Concat [b"hello", b"world"] end: "\n") do |res|
           assert_eq $res.status 201
           assert_eq $res.text() "hello\nworld\n"
 
@@ -82,7 +67,7 @@ def echoing block@((Url) -> nil)
         path: /post
         respond: do |req| $
           status: 201
-          body: $req.body
+          body: $req.body()
       do |_handle| block (server.url / "/post")
 
 def failing_item item@Str -> Str
@@ -131,6 +116,147 @@ def body_errors_fail_the_request()
     assert_throws $ValueError str: "value error: read failed" do
       http.post $url body: (FailingIo b"unused")
     assert_throws $ValueError str: "value error: bad" do
-      http.post $url body: (["a", "boom"].map(failing_item))
-    assert_throws $ValueError str: "value error: bad" do
-      http.post $url lines: (["a", "boom"].map(failing_item))
+      http.post $url body: (Concat ["a", "boom"].map(failing_item))
+
+#[test]
+def other_body_types_raise()
+  echoing do |url|
+    for body = [42, nil, ["a"], {a: 1}, RequestBody()]
+      assert_throws $TypeError do http.post $url body: (body !@ Str)
+    assert_throws $TypeError do
+      http.post $url multipart: [{name: "part", body: (["a"] !@ Str)}]
+
+#[test]
+def block_writes_the_body()
+  echoing do |url|
+    let sent = http.post $url
+      body: do |out|
+        assert $out.writable
+        assert $!out.readable
+        out.write "one," b"two,"
+        out.write "three"
+        "ignored"
+      do |res| res.text()
+    assert_eq $sent "one,two,three"
+
+    # An empty body
+    let empty = http.post $url body: (do |_out| nil) do |res| res.text()
+    assert_eq $empty ""
+
+#[test]
+def block_copies_streams()
+  let payload = "0123456789abcdef".repeat(20000)
+  echoing do |url|
+    with_temp_dir do |dir|
+      let path = (dir / "body.txt")
+      path.write $payload
+      open $path buffer: false do |file|
+        let chunks = 0
+        let sent = http.post $url
+          body: do |out|
+            loop
+              if ((copy file out size: 65536) == 0) => break
+              chunks = (chunks + 1)
+          do |res| res.text()
+        assert (sent == payload)
+        assert_eq $chunks 5
+    let sent = http.post $url
+      body: do |out| copy (MemIo b"from Do") $out
+      do |res| res.text()
+    assert_eq $sent "from Do"
+
+#[test]
+def block_uses_ambient_io()
+  echoing do |url|
+    let seen @ Array[Str] = []
+    let sent = strand.redirect input: ["a", "b"] output: $seen do
+      http.post $url
+        body: do |out|
+          for item
+            out.write $item
+            put $item
+        do |res| res.text()
+    assert_eq $sent "ab"
+    assert_eq $seen ["a", "b"]
+
+#[test]
+def stream_ends_with_its_block()
+  echoing do |url|
+    let kept @ (Io | nil) = nil
+    let sent = http.post $url
+      body: do |out|
+        kept = out
+        out.write "kept"
+      do |res| res.text()
+    assert_eq $sent "kept"
+    let out = (kept !@ Io)
+    assert_eq $out.writable false
+    assert_throws $StateError do out.write "late"
+
+#[test]
+def failing_block_aborts_the_request()
+  let bodies @ Array[Bin] = []
+  listen do |listener|
+    strand.scope do |s|
+      s.launch do
+        dispatch $listener on_error: (do |_err| nil) do |req| bodies.push $req.body()
+      assert_throws $ValueError str: "value error: gave up" do
+        http.post $listener.url
+          body: do |out|
+            out.write "partial"
+            throw ValueError "gave up"
+      assert_throws $TimedOutError do
+        time.timeout 0.1 do
+          http.post $listener.url
+            body: do |out|
+              out.write "partial"
+              time.sleep 60
+      listener.shutdown()
+  # The server never takes the partial body for a whole one.
+  assert_eq $bodies.len 0
+
+# Runs `block` with the URL of a server that answers requests with a 413 and
+# disconnects, without reading their bodies.
+def refusing block@((Url) -> nil)
+  net.listen do |listener|
+    strand.scope do |s|
+      s.launch do
+        for accepted = listener => accepted.with do |stream|
+          stream.read_some 1024
+          stream.write "HTTP/1.1 413 Too Large\r\ncontent-length: 0\r\n\r\n"
+          # Resetting the connection at once could lose the response.
+          time.sleep 0.2
+      block (Url "http://$(listener.address)/")
+      listener.shutdown()
+
+#[test]
+def early_response_replaces_the_broken_pipe()
+  refusing do |url|
+    let broken = false
+    let err = assert_catch $http.StatusError do
+      http.post $url
+        body: do |out|
+          try
+            loop => out.write $b"x".repeat(65536)
+          catch sys.BrokenPipeError: err
+            broken = true
+            throw err
+    assert_eq $err.status 413
+    assert $broken
+
+    # Another error is the script's own.
+    assert_throws $ValueError str: "value error: stopped" do
+      http.post $url
+        body: do |out|
+          try
+            loop => out.write $b"x".repeat(65536)
+          catch sys.BrokenPipeError: _
+            throw ValueError "stopped"
+
+#[test]
+def disconnect_raises_the_transport_error()
+  let url = net.listen do |listener| listener.address
+  assert_throws $http.TransportError do
+    http.post "http://$url/"
+      body: do |out|
+        loop => out.write "x"

@@ -285,8 +285,8 @@ impl<'v> Object<'v> for EventIter {
                     let body = response_borrow
                         .inner
                         .as_mut()
-                        .ok_or_else(|| Error::state_error(strand, "closed"))?
-                        .body(strand)?;
+                        .and_then(|inner| inner.events.as_mut())
+                        .ok_or_else(|| Error::state_error(strand, "closed"))?;
 
                     chunk(body).await.into_http(strand)
                 })

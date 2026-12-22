@@ -4,7 +4,7 @@ import compress
 import http
 import http.mock
 import io: {Buffered}
-import std: {StateError}
+import std: {DataError, StateError}
 import test: {assert_eq, assert_throws, test}
 import testlib.memio: {MemIo}
 @import url: {Url}
@@ -36,9 +36,9 @@ def io_reads_the_body()
       assert_eq $lines.read_line() "one\r\n"
       assert_eq [...lines] ["two\n", "three"]
     http.get $url do |res|
-      assert_eq [...res.chunks()] [b"one\r\ntwo\nthree"]
+      assert_eq [...res.io().chunks()] [b"one\r\ntwo\nthree"]
     http.get $url do |res|
-      assert_eq [...res.lines()] ["one", "two", "three"]
+      assert_eq [...Buffered(res.io()).chomp()] ["one", "two", "three"]
 
 #[test]
 def io_feeds_native_consumers()
@@ -54,8 +54,32 @@ def body_is_read_once()
   serving "body" do |url|
     http.get $url do |res|
       res.io()
-      assert_throws $StateError str: "state error: closed" do res.text()
-      assert_throws $StateError str: "state error: closed" do res.chunks()
+      assert_throws $StateError str: "state error: body already read" do res.text()
+      assert_throws $StateError str: "state error: body already read" do res.io()
+    http.get $url do |res|
+      res.events()
+      assert_throws $StateError str: "state error: body already read" do res.text()
+    let closed = http.get $url
+    closed.close()
+    assert_throws $StateError str: "state error: closed" do closed.text()
+
+#[test]
+def text_and_json_are_strict()
+  serving b"{\"a\": \"\xff\"}" do |url|
+    http.get $url do |res|
+      assert_throws $DataError str: "data error: invalid UTF-8" do res.text()
+    http.get $url do |res|
+      assert_throws $DataError str: "data error: invalid UTF-8" do res.json()
+    http.get $url do |res|
+      assert_eq $res.body() b"{\"a\": \"\xff\"}"
+
+#[test]
+def closing_ends_events()
+  serving "data: one\n\ndata: two\n\n" do |url|
+    let res = http.get $url
+    let events = res.events()
+    res.close()
+    assert_throws $StateError str: "state error: closed" do events.next()
 
 #[test]
 def close_closes_the_stream()
