@@ -762,11 +762,8 @@ def data_root app @ Str -> Path
   root
 
 def file_digest path @ Path -> Str
-  let state = digest.Blake3()
-  path.open buffer: false do |file|
-    for chunk = file
-      state.update $chunk
-  "${state.digest():x}"
+  let hash = path.open buffer: false do |file| digest.blake3 $file
+  "${hash:x}"
 
 def find_child node@xml.Element tag@Str :namespace@(Str | nil) = nil -> (xml.Element | nil)
   for child = node.children

@@ -149,9 +149,7 @@ def digest_spec spec @ Str -> DigestSpec
 
 def digest_state path@Path constructor@(() -> digest.State) -> digest.State
   let state = constructor()
-  path.open buffer: false do |file|
-    for chunk = file
-      state.update $chunk
+  path.open buffer: false do |file| io.copy $file $state
   state
 
 def file_digest path@Path constructor@(() -> digest.State) -> Str
