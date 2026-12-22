@@ -23,7 +23,7 @@ pub @class Runtime
     :init @ Bool = ...
     :entrypoint @ Str = ...
     *args @ Value
-    <Iter[Value]
+    <Iter[Str | Bin]
     >Sink[Str]
   do -> nil
 

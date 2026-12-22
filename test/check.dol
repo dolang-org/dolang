@@ -209,7 +209,7 @@ def a_script_reads_and_writes_the_shells_channels <ScriptIn >ScriptOut
       import load
       put "out"
       for line
-        put $line.len
+        put "$(line.len)"
       strand.with_io input: $std.null output: $std.null do load.run b""
     let out = BinBuf()
     run $shell.exe -m compile check --fail warning $source stdout: $out stderr: :STDOUT: mode: :CHUNK:

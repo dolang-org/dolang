@@ -78,7 +78,7 @@ def remote_repl_keeps_history_on_the_host()
     script.write r|
       import _shell load shell time vfs
       let bytecode = _shell.resource "dolang.entrypoint" repl
-      let agent = vfs.Vfs do run $shell.args[0] --stdio
+      let agent = vfs.Vfs do run $shell.args[0] --stdio mode: :CHUNK:
       try
         agent.with do
           env XDG_STATE_HOME: relative XDG_DATA_HOME: relative do load.run $bytecode

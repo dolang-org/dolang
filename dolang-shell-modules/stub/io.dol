@@ -87,7 +87,7 @@
 #   echo (stream.read_all_str())
 # ```
 #[abstract, unsealed]
-pub class Io: Sink[Value]
+pub class Io: Sink[Str | Bin]
   # Whether the stream reads. A closed stream does not.
   #[getter]
   pub def readable self -> Bool
@@ -269,12 +269,14 @@ pub class Io: Sink[Value]
 
   # Writes a value with one [`write`](io.Io.write).
   #
-  # A [`Str`](std.Str) or [`Bin`](std.Bin) contributes its own bytes, and
-  # anything else is converted to a string first. No line ending is appended.
+  # The value contributes its own bytes. No line ending is appended.
+  #
+  # The type checker rejects any other value, but at runtime it is converted to a
+  # string. Convert it explicitly, as in `put "$n"`.
   pub def (put)
     self
     # Value to write.
-    value @ Value
+    value @ (Str | Bin)
   do
     ...
 
@@ -413,12 +415,14 @@ pub class Buffered: Iter[Str] Io
 
   # Writes a value.
   #
-  # A [`Str`](std.Str) or [`Bin`](std.Bin) contributes its own bytes, and
-  # anything else is converted to a string first. No line ending is appended.
+  # The value contributes its own bytes. No line ending is appended.
+  #
+  # The type checker rejects any other value, but at runtime it is converted to a
+  # string. Convert it explicitly, as in `put "$n"`.
   pub def (put)
     self
     # Value to write.
-    value @ Value
+    value @ (Str | Bin)
   do
     ...
 
@@ -466,9 +470,9 @@ pub class Buffered: Iter[Str] Io
 
 # Reads the items of an iterable as one byte stream.
 #
-# A [`Str`](std.Str) or [`Bin`](std.Bin) item contributes its own bytes, and
-# anything else is converted to a string first, as
-# [`Io.(put)`](io.Io.(put)) writes it. `end` follows every item.
+# Each item contributes its own bytes, and `end` follows every item. An item that
+# is neither a [`Str`](std.Str) nor a [`Bin`](std.Bin) is treated as
+# [`Io.(put)`](io.Io.(put)) treats it.
 #
 # Items are taken from the iterable only as reads need them, and bytes a read
 # leaves are kept for the next. A `Concat` reads, but does not write or seek. A
@@ -502,7 +506,7 @@ pub class Concat: Io
   pub def (init)
     self
     # Items to read.
-    items @ BaseIterable[Value]
+    items @ BaseIterable[Str | Bin]
     # Bytes to follow every item. None by default.
     :end @ (Str | Bin) = ...
   do

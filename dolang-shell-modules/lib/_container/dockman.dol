@@ -41,8 +41,8 @@ pub @let PullPolicy = $
   | :NEVER:
 
 # Environment variables to set. A value of `:INHERIT:` copies the variable from
-# the calling environment; any other value is converted to a string.
-pub @let Env = BaseDict[Str | Sym, Value]
+# the calling environment, and `nil` unsets it.
+pub @let Env = BaseDict[Str | Sym, Str | :INHERIT: | nil]
 
 # A mount for a container.
 pub @let ContainerMount = BaseDict $
@@ -708,7 +708,7 @@ def container_create_args
   :cd @ (Str | Path | nil)
   :entrypoint @ (Str | nil)
   :restart @ (RestartSpec | nil)
-do -> Array[Value]
+do -> Array[Str | Path]
   $
     if (name != nil) => --name $name
     ...(container_env_args env)
@@ -730,7 +730,7 @@ def container_run_args
   :networks @ Iterable[Str]
   :user @ (Str | nil)
   :init @ Bool
-do -> Array[Value]
+do -> Array[Str | Path]
   $
     if (name != nil) => --name $name
     ...(container_mount_args mounts)
@@ -975,17 +975,17 @@ pub class Runtime
   # without it.
   @def cli
     self
-    :stdin @ (Path | Str | BaseIterable[Value]) = nil
+    :stdin @ (Path | Str | BaseIterable[Str | Bin]) = nil
     :stdout @ (Path | Str | BaseSinkable[Str])
     :stderr @ (Path | Str | BaseSinkable[Str] | :STDOUT:) = nil
-    *args @ Value
+    *args @ Verbatim
   do
 
   @def cli
     self
-    :stdin @ (Path | Str | BaseIterable[Value]) = nil
+    :stdin @ (Path | Str | BaseIterable[Str | Bin]) = nil
     :stderr @ (Path | Str | BaseSinkable[Str] | :STDOUT:) = nil
-    *args @ Value
+    *args @ Verbatim
     >Sink[Str]
   do
 
@@ -1016,8 +1016,18 @@ pub class Runtime
           if (err != nil)
             stderr: $err
 
+  # Runs the CLI as `cli` does, writing its output as binary chunks
+  pub def binary_cli
+    self
+    :stdin @ (Path | Str | BaseIterable[Str | Bin])
+    *args @ Verbatim
+    >Sink[Bin]
+  do
+    let program = self.#program
+    env LC_ALL: C LANG: C do program ...args :stdin mode: :CHUNK:
+
   # Runs the CLI with output captured, printing it only on failure
-  pub def quiet_cli self *args @ Value
+  pub def quiet_cli self *args @ Verbatim
     let output = StrBuf()
     try
       self.cli ...args stdout: $output stderr: $output
@@ -1094,7 +1104,7 @@ pub class Runtime
     cmd @ Str
     :cd @ (Str | Path | nil)
     :env @ Env
-    :argv @ Tuple[*Value]
+    :argv @ Tuple[*Verbatim]
     :pull @ PullPolicy
     :name @ (Str | nil)
     :mounts @ Iterable[ContainerMount]
@@ -1104,7 +1114,7 @@ pub class Runtime
     :user @ (Str | nil)
     :init @ Bool
     :entrypoint @ (Str | nil)
-    <Iter[Value]
+    <Iter[Str | Bin]
     >Sink[Str]
   do
     ensure_image $self $ctr $pull
@@ -1136,8 +1146,8 @@ pub class Runtime
     :user @ Str = nil
     :init @ Bool = false
     :entrypoint @ Str = nil
-    *args @ Value
-    <Iter[Value]
+    *args @ Verbatim
+    <Iter[Str | Bin]
     >Sink[Str]
   do
     self.#run_direct $ctr $cmd
@@ -1160,7 +1170,7 @@ pub class Runtime
     :entrypoint @ Str = nil
     :restart @ RestartSpec = nil
     :pull @ PullPolicy = :MISSING:
-    *args @ Value
+    *args @ Verbatim
   do -> Container
     ensure_image $self $image $pull
     let config_args = container_create_args
@@ -1355,6 +1365,8 @@ def mount_args mounts @ Iterable[BuildMount] -> Array[Str]
           else rw
           if chown => U
           if (label != nil) => $label
+        if (source == nil)
+          throw ValueError "bind mount requires source"
         args.push -v $source:$target:$(",".join parts)
       :VOLUME: | :TMPFS:
         let parts = $
@@ -1928,7 +1940,7 @@ pub class Container
       let ctr_agent = Path "/tmp/dolang-vfs-$(subdir.name)"
       runtime.quiet_cli cp $(_vfs.bin()) "$id:$ctr_agent"
 
-      let vfs = Vfs do runtime.cli exec -i
+      let vfs = Vfs do runtime.binary_cli exec -i
         if (user != nil) => --user $user
         $id $ctr_agent
         ...(_vfs.vfs_args cd env) --stdio

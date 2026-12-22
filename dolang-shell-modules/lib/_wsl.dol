@@ -4,13 +4,13 @@ import _vfs time
 import vfs: {Vfs, with_network}
 import fs: {@Path}
 pub def build_linux_command
-  command @ Iterable[Value]
+  command @ Iterable[Verbatim]
   :distro @ Str = nil
   :user @ Str = nil
   :cd @ (Str | Path) = nil
-  :env @ BaseDict[Str | Sym, Value] = {}
-do -> Array[Value]
-  let argv @ Array[Value] = ["wsl.exe"]
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
+do -> Array[Verbatim]
+  let argv @ Array[Verbatim] = ["wsl.exe"]
   if (distro != nil)
     argv.push --distribution $distro
   if (user != nil)
@@ -19,23 +19,23 @@ do -> Array[Value]
   argv
 
 pub def build_windows_command
-  command @ Iterable[Value]
+  command @ Iterable[Verbatim]
   :cd @ (Str | Path) = nil
-  :env @ BaseDict[Str | Sym, Value] = {}
-do -> Array[Value]
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
+do -> Array[Verbatim]
   let argv = [...command.iter()]
   argv.push ...(_vfs.vfs_args cd env) --stdio
   argv
 
 pub def with_command[R]
-  argv @ Array[Value]
+  argv @ Array[Verbatim]
   block @ (() -> R)
   :network @ (:HOST: | :TARGET:) = :TARGET:
 do -> R
   # `command` items are passed verbatim, the program included
   let program *args = argv
   else throw std.ValueError "command: expected a program"
-  let vfs = Vfs do run (str program) ...args
+  let vfs = Vfs do run (str program) ...args mode: :CHUNK:
   try
     vfs.with do with_network $network $block
   finally

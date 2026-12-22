@@ -59,6 +59,15 @@ echo $hello$world
 # prints: hello world
 ```
 
+Each value is converted to its [verbatim](strings.md#string-representations)
+form. The checker rejects one that doesn't have it, such as `nil` or an array.
+Quote the argument to use the value's `str` form instead:
+
+```
+run tool --name=$name     # rejected if `name` may be `nil`
+echo "items=$items"
+```
+
 ## Expression Arguments
 
 Certain argument forms are always treated as expressions.

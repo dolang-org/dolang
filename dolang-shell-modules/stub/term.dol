@@ -766,7 +766,7 @@ do -> Text
 # ```
 pub def with[R]
   # Block to run.
-  block @ ((<Iter[Str], >Sink[Value]) -> R)
+  block @ ((<Iter[Str], >Sink[Str | Bin]) -> R)
 do -> R
   ...
 

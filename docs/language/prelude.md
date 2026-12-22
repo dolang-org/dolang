@@ -75,6 +75,7 @@ an explicit runtime import to use those classes as values.
 | [`Index`](std.Index), [`Assign`](std.Assign), [`Spread`](std.Spread), [`Unpack`](std.Unpack)                                   | Indexing, assignment, spreading, and destructuring  |
 | [`BaseIterable`](std.BaseIterable), [`BaseIter`](std.BaseIter), [`BaseSinkable`](std.BaseSinkable), [`BaseSink`](std.BaseSink) | Minimal iteration and sink protocols                |
 | [`UnpackIter`](std.UnpackIter), [`UnpackIterable`](std.UnpackIterable)                                                         | Iteration with read-only unpacking                  |
+| [`Verbatim`](std.Verbatim)                                                                                                     | Conversion to a program argument                    |
 | [`SeqRest`](std.SeqRest), [`MixedRest`](std.MixedRest)                                                                         | Pattern rests of values and of entries              |
 | [`BaseArray`](std.BaseArray), [`BaseDict`](std.BaseDict), [`BaseRecord`](std.BaseRecord)                                       | Native container read-only interfaces               |
 

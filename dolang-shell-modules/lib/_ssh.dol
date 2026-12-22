@@ -55,11 +55,11 @@ pub @let Options = $
   # Override the known-hosts file
   ?known_hosts: (Str | Path)
   # Remote VFS launcher command and arguments; `["dolang-vfs"]` by default
-  ?command: Iterable[Value]
+  ?command: Iterable[Verbatim]
   # Initial remote working directory
   ?cd: (Str | Path)
   # Initial remote environment overrides
-  ?env: BaseDict[Str | Sym, Value]
+  ?env: BaseDict[Str | Sym, Str | :INHERIT: | nil]
   # Import the remote login environment; `true` by default. `false` skips it
   # entirely; a path names the login shell to use instead of the one in the
   # passwd database, and is ignored on Windows hosts, which have no login
@@ -82,14 +82,14 @@ pub def build_command
   :batch @ Bool = false
   :host_key @ HostKeyPolicy = :DEFAULT:
   :known_hosts @ (Str | Path) = nil
-  :command @ Iterable[Value] = ["dolang-vfs"]
+  :command @ Iterable[Verbatim] = ["dolang-vfs"]
   :cd @ (Str | Path) = nil
-  :env @ BaseDict[Str | Sym, Value] = {}
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
   :login_env @ (Bool | Str) = true
   ...options @ (Str | Path)
-do -> Array[Value]
-  let identities @ Array[Value] = []
-  let jumps @ Array[Value] = []
+do -> Array[Verbatim]
+  let identities @ Array[Str | Path] = []
+  let jumps @ Array[Str | Path] = []
   for entry = options
     match entry
       (:identity: v) => identities.push $v
@@ -173,5 +173,5 @@ pub def open_program
 do -> Session
   # `build_command` gives `ssh` first, which `executable` replaces
   let args = build_command(host, ...options)[1..]
-  let remote = Vfs do run $executable ...args
+  let remote = Vfs do run $executable ...args mode: :CHUNK:
   Session $remote

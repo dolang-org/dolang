@@ -71,7 +71,7 @@ def sink_put_is_verbatim_for_every_value_type()
     open $test_path w do |file|
       file.put "line"
       file.put b"BIN"
-      file.put 42
+      file.put (42 !@ std.Unknown)
 
     open $test_path do |file|
       assert_eq $file.read() b"lineBIN42"
@@ -298,7 +298,7 @@ def raw_write_accepts_utf8_strings()
     assert_eq $file.tell() 3
     file.seek start: 0
     assert_eq $file.read() b"\xc3\xa9\xa9"
-    file.put 42
+    file.put (42 !@ std.Unknown)
     file.put "text"
     file.put b"bytes"
     file.seek start: 3

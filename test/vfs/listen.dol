@@ -220,7 +220,7 @@ def opaque_context_accepts_remotely <ScriptIn >ScriptOut
   require_unix()
   let expected = (fs.Path agent).canonical()
   with_socket do |socket|
-    let outer = Vfs do run $agent --stdio
+    let outer = Vfs do run $agent --stdio mode: :CHUNK:
     try
       outer.with do
         listen_unix $socket :key do |listener|

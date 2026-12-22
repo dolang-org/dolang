@@ -263,7 +263,7 @@ pub def joins_silent sep @ term.Text -> term.Text
 # A VFS launcher runs with the connection as its channels
 pub def launches() -> vfs.Vfs
   vfs.Vfs do
-    put "x"
+    put b"x"
     nil
 
 # Muted and directory scopes run with their caller's channels

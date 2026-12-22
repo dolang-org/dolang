@@ -141,7 +141,7 @@ impl Flow<'_, '_> {
                 // A `Type[C]` may hold a subclass's object, whose `(init)` needn't
                 // conform, so only its class-level `(call)` is called
                 Constructor::Init(_) if !exact => {
-                    self.missing(ty, None, self.special("call"), span, Vec::new());
+                    self.missing(ty, None, self.special("call"), span, Vec::new(), true);
                     CallTarget::new(None)
                 }
                 Constructor::Init(_) if self.is_abstract(class) => {
@@ -167,7 +167,7 @@ impl Flow<'_, '_> {
                 isolated: false,
             },
             Resolved::Missing => {
-                self.missing(ty, None, member, span, Vec::new());
+                self.missing(ty, None, member, span, Vec::new(), true);
                 CallTarget::new(None)
             }
             Resolved::Dynamic => CallTarget::new(None),
@@ -554,7 +554,8 @@ impl Flow<'_, '_> {
     /// Report a missing member, of an alternative of the union `within` if given,
     /// with the reasons a fallback refused its name. The alternatives a use finds
     /// without it are reported together. Without `(spread)` or `(unpack)`, the
-    /// value isn't spreadable or unpackable.
+    /// value isn't spreadable or unpackable. A use not written in source, so that
+    /// it doesn't `logs`, converts a part of an unquoted word with `(verbatim)`.
     fn missing(
         &mut self,
         receiver: TypeId,
@@ -562,6 +563,7 @@ impl Flow<'_, '_> {
         member: Member,
         span: Span,
         reasons: Vec<String>,
+        logs: bool,
     ) {
         self.failures += 1;
         if !self.observing() {
@@ -570,6 +572,7 @@ impl Flow<'_, '_> {
         let misfit = match member.key {
             key if key == self.special("spread").key => Some(Misfit::Spreadable),
             key if key == self.special("unpack").key => Some(Misfit::Unpackable),
+            key if !logs && key == self.special("verbatim").key => Some(Misfit::Verbatim),
             _ => None,
         };
         if let Some(misfit) = misfit {
@@ -819,7 +822,7 @@ impl Flow<'_, '_> {
         match self.resolve(receiver, member, span, true) {
             Resolved::Dynamic => unknown,
             Resolved::Missing | Resolved::Fallback { get: None, .. } => {
-                self.missing(receiver, within, member, span, Vec::new());
+                self.missing(receiver, within, member, span, Vec::new(), true);
                 unknown
             }
             Resolved::Field(ty) => ty,
@@ -857,7 +860,7 @@ impl Flow<'_, '_> {
             Resolved::Fallback { get: Some(get), .. } => {
                 let reasons = self.refusals(at, state, &get, leading[0], member, false, span);
                 if !reasons.is_empty() {
-                    self.missing(receiver, within, member, span, reasons);
+                    self.missing(receiver, within, member, span, reasons, true);
                     return unknown;
                 }
                 let name = (self.name_literal(member), span);
@@ -895,7 +898,7 @@ impl Flow<'_, '_> {
             expected,
             span: expr.span,
             callee: None,
-            logs: true,
+            logs: !expr.synthetic,
             isolated: false,
         };
         // `C.(call) ...` calls the class object, as `C ...` does, so it's typed
@@ -1345,7 +1348,7 @@ impl Flow<'_, '_> {
         match self.resolve(receiver.0, member, span, logs) {
             Resolved::Dynamic => vec![CallTarget::dynamic(leading)],
             Resolved::Missing | Resolved::Fallback { get: None, .. } => {
-                self.missing(receiver.0, within, member, span, Vec::new());
+                self.missing(receiver.0, within, member, span, Vec::new(), logs);
                 vec![CallTarget::dynamic(leading)]
             }
             Resolved::Field(ty) => self.value_targets((ty, receiver.1), leading, span),
@@ -1383,7 +1386,7 @@ impl Flow<'_, '_> {
             Resolved::Fallback { get: Some(get), .. } => {
                 let reasons = self.refusals(at, state, &get, receiver, member, false, span);
                 if !reasons.is_empty() {
-                    self.missing(receiver.0, within, member, span, reasons);
+                    self.missing(receiver.0, within, member, span, reasons, logs);
                     return vec![CallTarget::dynamic(leading)];
                 }
                 let name = (self.name_literal(member), span);
@@ -1550,7 +1553,7 @@ impl Flow<'_, '_> {
         let (signature, receivers, called, isolated) = match resolved {
             Resolved::Dynamic => return None,
             Resolved::Missing | Resolved::Fallback { set: None, .. } => {
-                self.missing(receiver.0, within, member, span, Vec::new());
+                self.missing(receiver.0, within, member, span, Vec::new(), true);
                 return None;
             }
             Resolved::Field(_) => unreachable!("a field is stored"),
@@ -1573,7 +1576,7 @@ impl Flow<'_, '_> {
             Resolved::Fallback { set: Some(set), .. } => {
                 let reasons = self.refusals(at, state, &set, receiver, member, true, span);
                 if !reasons.is_empty() {
-                    self.missing(receiver.0, within, member, span, reasons);
+                    self.missing(receiver.0, within, member, span, reasons, true);
                     return None;
                 }
                 let name = (self.name_literal(member), span);

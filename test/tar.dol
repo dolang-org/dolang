@@ -259,7 +259,7 @@ def entries_are_io()
       assert_throws $TypeError do entry.write "a" (1 !@ std.Unknown)
       # A write that would go past the size writes none of its pieces.
       assert_throws $ValueError do entry.write "de" "fg"
-      entry.put 42
+      entry.put (42 !@ std.Unknown)
       assert_eq (entry.write()) 0
       assert $entry.writable
     archive.entry next size: 0 do |_| nil

@@ -221,7 +221,7 @@ def add_swap vm
 # cache carries `.rustup` and `.cargo`, which is a working toolchain already,
 # and rustup's download is a large share of what provisioning costs.
 #
-# `http.get` runs on the runner and its chunks are piped into the guest's
+# `http.get` runs on the runner and its body is piped into the guest's
 # `sh`, so the download uses the runner's network rather than the domain's
 # comparatively slow user-mode networking.
 # `--no-modify-path` because `gold.PROFILE` already puts the toolchain on
@@ -234,7 +234,7 @@ def install_rust vm
     # `vfs.with_network :HOST:`, which that release requires here and the
     # current bootstrap lacks.
     http.get https://sh.rustup.rs do |resp|
-      run sh -s -- -y --no-modify-path --profile default stdin: $resp.chunks()
+      run sh -s -- -y --no-modify-path --profile default stdin: $resp.io()
 
 # Uploads a snapshot of the workspace into the VM's home directory.
 def upload_workspace vm

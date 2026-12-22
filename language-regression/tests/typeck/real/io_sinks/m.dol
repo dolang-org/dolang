@@ -1,0 +1,76 @@
+# An `Io` takes text and binary data, while `null` and a `StrBuf` take any value
+
+@check strict
+
+import io: {., @Io}
+
+pub def text_and_bytes stream@Io buf@BinBuf -> nil
+  stream.put "text"
+  stream.put b"bytes"
+  buf.put "text"
+  buf.put b"bytes"
+
+pub def other_values stream@Io other@Io buf@BinBuf -> nil
+  stream.put 42
+  # error: expected `Bin | Str`, found `42`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   stream.put 42
+  #    |              ^^
+  stream.put $other
+  # error: expected `Bin | Str`, found `io.Io`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   stream.put $other
+  #    |               ^^^^^
+  buf.put 42
+# error: expected `Bin | Str`, found `42`
+#   --> m.dol:LL:LL
+#    |
+# LL |   buf.put 42
+#    |           ^^
+
+pub def anything stream@Io buf@StrBuf -> nil
+  std.null.put 42
+  std.null.put $stream
+  buf.put 42
+  buf.put $stream
+
+pub def takes_any sink @ Sink[Value] -> nil
+  sink.put 42
+
+pub def as_any stream@Io buf@StrBuf -> nil
+  takes_any $std.null
+  takes_any $buf
+  takes_any $stream
+# error: expected `Sink[Value]`, found `io.Io`
+#   --> m.dol:LL:LL
+#    |
+# LL |   takes_any $stream
+#    |              ^^^^^^
+#    |
+#    = note: `Bin | Str` doesn't accept `Value`
+
+# `null` is still a stream
+pub def null_stream() -> Io
+  std.null
+
+# A sink of any value takes text
+pub def as_text sink@Sink[Value] -> Sink[Str | Bin]
+  sink
+
+# The bytes of a stream made from items come from text and binary data too
+pub def joined other@Io -> nil
+  let _ = io.Concat ["text", b"bytes"]
+  let _ = io.Concat [42]
+  # error: expected `Bin | Str`, found `42`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = io.Concat [42]
+  #    |                      ^^
+  let _ = io.Concat [other]
+# error: expected `Bin | Str`, found `io.Io`
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _ = io.Concat [other]
+#    |                      ^^^^^

@@ -278,11 +278,11 @@ def pipe_send_side_value_flush()
 
 #[test, vfs]
 def formatted_values_stream_to_capture_and_pipe()
-  let res = sub do strand.put (Rendered())
+  let res = sub do strand.put (Rendered() !@ std.Unknown)
   assert_eq $res rendered
 
   res = sub do pipeline
-    do strand.put (Rendered())
+    do strand.put (Rendered() !@ std.Unknown)
     do cat()
   assert_eq $res rendered
 
@@ -294,6 +294,12 @@ def stdout_takes_any_sinkable_value()
   let lines = Lines()
   cat stdin: (["foo", "bar"].crimp()) stdout: $lines
   assert_eq $lines.items ["foo\n", "bar\n"]
+
+def through_cat value@Str -> Array[Str]
+  pipeline
+    do strand.put $value
+    do cat()
+    do collect()
 
 #[test, vfs]
 def redirect_framing_is_lossless_in_both_modes <ScriptIn >ScriptOut
@@ -322,21 +328,12 @@ def redirect_framing_is_lossless_in_both_modes <ScriptIn >ScriptOut
 
   # A pipeline stage's `put` reaches the next stage byte for byte, so the
   # reader's framing is the only thing that decides the shape.
-  let res = pipeline
-    do strand.put "foo\n"
-    do cat()
-    do collect()
-  assert_eq $res ["foo\n"]
-
-  res = pipeline
-    do strand.put "foo"
-    do cat()
-    do collect()
-  assert_eq $res ["foo"]
+  assert_eq (through_cat "foo\n") ["foo\n"]
+  assert_eq (through_cat "foo") ["foo"]
 
   # `echo`'s terminator goes into the byte stream, so it is there to be read
   # back under either framing.
-  res = pipeline
+  let res = pipeline
     do echo foo
     do collect()
   assert_eq $res ["foo\n"]
@@ -576,7 +573,7 @@ def proc_error_is_caught_by_runtime_error <ScriptIn >ScriptOut
 # a single domain per run) and instead register directly with `#[test]`.
 
 def with_remote_vfs[R] block@(() -> R) -> R
-  let vfs = Vfs do run $vfs_bin --stdio
+  let vfs = Vfs do run $vfs_bin --stdio mode: :CHUNK:
   try
     vfs.with $block
   finally

@@ -829,8 +829,11 @@ assert_eq (dbg (Node 1)) "Node(1)"
 
 ### `(verbatim)`: Verbatim Representation
 
-Runs when an instance is passed to an external command or to `echo`. Forwards
-to `(str)` by default:
+Runs when an instance is passed to an external program or to `echo`, or is part
+of an [implicit concatenation](commands.md#implicit-concatenation). Forwards to
+`(str)` by default, but the checker accepts an instance as a program argument,
+or in a concatenation, only if its class defines `(verbatim)` (see
+[`Verbatim`](std.Verbatim)):
 
 ```playground
 #> import test:

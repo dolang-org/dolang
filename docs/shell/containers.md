@@ -21,8 +21,8 @@ echo $release["PRETTY_NAME"]
 ```
 
 `run`, `with`, and `build` accept `cd:` and `env:`. Environment keys may be
-strings or symbols; `nil` unsets a variable and `:INHERIT:` copies its current
-strand value into the container.
+strings or symbols, and values are strings; `nil` unsets a variable and
+`:INHERIT:` copies its current strand value into the container.
 
 `run`, `with`, and `build` also accept a `pull:` policy.
 Starting a container waits for its VFS agent to come up with no built-in

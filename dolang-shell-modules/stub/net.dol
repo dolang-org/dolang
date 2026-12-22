@@ -73,6 +73,10 @@ pub class IpAddr
   pub def unmap self -> IpAddr
     ...
 
+  # Returns the same text as `str`.
+  pub def (verbatim) self -> Str
+    ...
+
 # A 32-bit IPv4 address.
 #[final]
 pub class Ip4Addr: IpAddr
@@ -272,6 +276,10 @@ pub class SockAddr
   # Returns the text form: `192.0.2.7:80`, `[2001:db8::1]:80` or, with a
   # scope, `[fe80::1%eth0]:80`.
   pub def (str) self -> Str
+    ...
+
+  # Returns the same text as `str`.
+  pub def (verbatim) self -> Str
     ...
 
 # Converts a value to an IP address.

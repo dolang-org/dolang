@@ -21,7 +21,8 @@ pub class Vfs
   # `func` must launch a program that speaks the VFS protocol. The `--stdio`
   # mode reads the protocol from standard input and writes it to standard
   # output, so the launched program must not write anything else there;
-  # diagnostics may use standard error. If the launcher exits before the
+  # diagnostics may use standard error. The protocol is binary, so run the
+  # program with `mode: :CHUNK:`. If the launcher exits before the
   # handshake completes, its error is reported instead of the resulting VFS
   # disconnect.
   #
@@ -30,12 +31,12 @@ pub class Vfs
   # ## Example
   #
   # ```
-  # let remote = Vfs do run ssh host dolang-vfs --stdio
+  # let remote = Vfs do run ssh host dolang-vfs --stdio mode: :CHUNK:
   # ```
   pub def (init)
     self
     # VFS server launcher. Its input and output are the connection.
-    func @ ((<PipeReceiver[Value], >PipeSender[Value]) -> Value)
+    func @ ((<PipeReceiver[Bin], >PipeSender[Bin]) -> Value)
   do
     ...
 
@@ -295,7 +296,7 @@ pub def windows_admin
   # Environment overrides. Keys may be strings or
   # symbols; `nil` unsets a variable and `:INHERIT:` captures the calling
   # strand's current value.
-  :env @ BaseDict[Str | Sym, Value] = ...
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
 do -> Vfs
   ...
 

@@ -148,7 +148,7 @@ pub def with[R]
   :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
   # Network route for the block; see [`vfs.with_network`](vfs.with_network).
   :network @ (:HOST: | :TARGET:) = :TARGET:
-  <Iter[Value]
+  <Iter[Str | Bin]
 do -> R
   if query()
     return shell.env $env do

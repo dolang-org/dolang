@@ -51,7 +51,7 @@ def concat_bodies_stream_their_items()
           assert_eq $res.status 201
           assert_eq $res.text() "helloworld"
 
-        http.post (server.url / "/post") body: (Concat [RequestBody()]) do |res|
+        http.post (server.url / "/post") body: (Concat [(RequestBody() !@ std.Unknown)]) do |res|
           assert_eq $res.status 201
           assert_eq $res.text() "custom body"
 

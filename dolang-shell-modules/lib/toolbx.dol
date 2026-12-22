@@ -28,10 +28,10 @@ pub def run
   :cd @ (Str | Path) = nil
   # Environment overrides. `nil` unsets a variable, and `:INHERIT:` copies it
   # from the calling context.
-  :env @ BaseDict[Str | Sym, Value] = {}
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
   # Arguments passed verbatim to `cmd`.
-  *args @ Value
-  <Iter[Value]
+  *args @ Verbatim
+  <Iter[Str | Bin]
   >Sink[Str]
 do -> nil
   proc.run toolbox run
@@ -102,7 +102,7 @@ pub class Session
   :cd @ (Str | Path) = ...
   # Initial environment overrides. `nil` unsets a variable, and `:INHERIT:`
   # copies it from the calling context.
-  :env @ BaseDict[Str | Sym, Value] = ...
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
 do -> R
 
 # Starts an agent in a toolbox container and returns the session.
@@ -127,14 +127,14 @@ do -> R
   :cd @ (Str | Path) = ...
   # Initial environment overrides. `nil` unsets a variable, and `:INHERIT:`
   # copies it from the calling context.
-  :env @ BaseDict[Str | Sym, Value] = ...
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
 do -> Session
 
 pub def session
   func = nil
   :name = nil
   :cd = nil
-  :env = ({} @ BaseDict[Str | Sym, Value])
+  :env = ({} @ BaseDict[Str | Sym, Str | :INHERIT: | nil])
 do
   let s = open $name $cd $env
   if (type func std.Nil) => return s
@@ -144,7 +144,7 @@ do
 def open
   name @ (Str | nil)
   cd @ (Str | Path | nil)
-  env @ BaseDict[Str | Sym, Value]
+  env @ BaseDict[Str | Sym, Str | :INHERIT: | nil]
 do -> Session
   let agent = _vfs.bin()
   let console = term.output()
@@ -209,7 +209,7 @@ pub def with[R]
   :cd @ (Str | Path) = nil
   # Initial environment overrides. `nil` unsets a variable, and `:INHERIT:`
   # copies it from the calling context.
-  :env @ BaseDict[Str | Sym, Value] = {}
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
   # Network route for the block; see [`vfs.with_network`](vfs.with_network).
   :network @ (:HOST: | :TARGET:) = :TARGET:
 do -> R

@@ -474,8 +474,8 @@ pub class Program: Func
     # [`Bin`](std.Bin) chunks with `:CHUNK:`.
     :mode @ :LINE: = ...
     # Command-line arguments.
-    *args @ Value
-    < Iter[Value]
+    *args @ Verbatim
+    < Iter[Str | Bin]
     > Sink[Str]
   do -> nil
 
@@ -486,8 +486,8 @@ pub class Program: Func
     :stderr @ (Path | Str | BaseSinkable[Bin] | :STDOUT:) = ...
     :policy @ BaseDict[{?signal: Signal | Int, ?grace: Duration | Int | Float, ?force: Bool}] = ...
     :mode @ :CHUNK:
-    *args @ Value
-    < Iter[Value]
+    *args @ Verbatim
+    < Iter[Str | Bin]
     > Sink[Bin]
   do -> nil
 
@@ -502,8 +502,8 @@ pub class Program: Func
     :stderr @ (Path | Str | BaseSinkable[Str] | :STDOUT:) = ...
     :policy @ BaseDict[{?signal: Signal | Int, ?grace: Duration | Int | Float, ?force: Bool}] = ...
     :mode @ :LINE: = ...
-    *args @ Value
-    < Iter[Value]
+    *args @ Verbatim
+    < Iter[Str | Bin]
   do -> nil
 
   # Runs the program, reading the strand's input and writing `stdout:` as
@@ -514,8 +514,8 @@ pub class Program: Func
     :stderr @ (Path | Str | BaseSinkable[Bin] | :STDOUT:) = ...
     :policy @ BaseDict[{?signal: Signal | Int, ?grace: Duration | Int | Float, ?force: Bool}] = ...
     :mode @ :CHUNK:
-    *args @ Value
-    < Iter[Value]
+    *args @ Verbatim
+    < Iter[Str | Bin]
   do -> nil
 
   # Runs the program, reading `stdin:` and writing the strand's output as lines.
@@ -525,11 +525,11 @@ pub class Program: Func
     # standard input.
     #
     # A stream is read as bytes, even when it is also iterable.
-    :stdin @ (Path | Str | Io | BaseIterable[Value])
+    :stdin @ (Path | Str | Io | BaseIterable[Str | Bin])
     :stderr @ (Path | Str | BaseSinkable[Str] | :STDOUT:) = ...
     :policy @ BaseDict[{?signal: Signal | Int, ?grace: Duration | Int | Float, ?force: Bool}] = ...
     :mode @ :LINE: = ...
-    *args @ Value
+    *args @ Verbatim
     > Sink[Str]
   do -> nil
 
@@ -537,34 +537,34 @@ pub class Program: Func
   # chunks.
   @def (call)
     self
-    :stdin @ (Path | Str | Io | BaseIterable[Value])
+    :stdin @ (Path | Str | Io | BaseIterable[Str | Bin])
     :stderr @ (Path | Str | BaseSinkable[Bin] | :STDOUT:) = ...
     :policy @ BaseDict[{?signal: Signal | Int, ?grace: Duration | Int | Float, ?force: Bool}] = ...
     :mode @ :CHUNK:
-    *args @ Value
+    *args @ Verbatim
     > Sink[Bin]
   do -> nil
 
   # Runs the program, reading `stdin:` and writing `stdout:` as lines.
   @def (call)
     self
-    :stdin @ (Path | Str | Io | BaseIterable[Value])
+    :stdin @ (Path | Str | Io | BaseIterable[Str | Bin])
     :stdout @ (Path | Str | BaseSinkable[Str])
     :stderr @ (Path | Str | BaseSinkable[Str] | :STDOUT:) = ...
     :policy @ BaseDict[{?signal: Signal | Int, ?grace: Duration | Int | Float, ?force: Bool}] = ...
     :mode @ :LINE: = ...
-    *args @ Value
+    *args @ Verbatim
   do -> nil
 
   # Runs the program, reading `stdin:` and writing `stdout:` as chunks.
   @def (call)
     self
-    :stdin @ (Path | Str | Io | BaseIterable[Value])
+    :stdin @ (Path | Str | Io | BaseIterable[Str | Bin])
     :stdout @ (Path | Str | BaseSinkable[Bin])
     :stderr @ (Path | Str | BaseSinkable[Bin] | :STDOUT:) = ...
     :policy @ BaseDict[{?signal: Signal | Int, ?grace: Duration | Int | Float, ?force: Bool}] = ...
     :mode @ :CHUNK:
-    *args @ Value
+    *args @ Verbatim
   do -> nil
 
   pub def (call) self ...args
@@ -750,8 +750,8 @@ pub @class Run: Func
     # [`Bin`](std.Bin) chunks with `:CHUNK:`.
     :mode @ :LINE: = ...
     # Command-line arguments.
-    *args @ Value
-    < Iter[Value]
+    *args @ Verbatim
+    < Iter[Str | Bin]
     > Sink[Str]
   do -> nil
 
@@ -763,8 +763,8 @@ pub @class Run: Func
     :stderr @ (Path | Str | BaseSinkable[Bin] | :STDOUT:) = ...
     :policy @ BaseDict[{?signal: Signal | Int, ?grace: Duration | Int | Float, ?force: Bool}] = ...
     :mode @ :CHUNK:
-    *args @ Value
-    < Iter[Value]
+    *args @ Verbatim
+    < Iter[Str | Bin]
     > Sink[Bin]
   do -> nil
 
@@ -780,8 +780,8 @@ pub @class Run: Func
     :stderr @ (Path | Str | BaseSinkable[Str] | :STDOUT:) = ...
     :policy @ BaseDict[{?signal: Signal | Int, ?grace: Duration | Int | Float, ?force: Bool}] = ...
     :mode @ :LINE: = ...
-    *args @ Value
-    < Iter[Value]
+    *args @ Verbatim
+    < Iter[Str | Bin]
   do -> nil
 
   # Runs the program, reading the strand's input and writing `stdout:` as
@@ -793,8 +793,8 @@ pub @class Run: Func
     :stderr @ (Path | Str | BaseSinkable[Bin] | :STDOUT:) = ...
     :policy @ BaseDict[{?signal: Signal | Int, ?grace: Duration | Int | Float, ?force: Bool}] = ...
     :mode @ :CHUNK:
-    *args @ Value
-    < Iter[Value]
+    *args @ Verbatim
+    < Iter[Str | Bin]
   do -> nil
 
   # Runs the program, reading `stdin:` and writing the strand's output as lines.
@@ -805,11 +805,11 @@ pub @class Run: Func
     # standard input.
     #
     # A stream is read as bytes, even when it is also iterable.
-    :stdin @ (Path | Str | Io | BaseIterable[Value])
+    :stdin @ (Path | Str | Io | BaseIterable[Str | Bin])
     :stderr @ (Path | Str | BaseSinkable[Str] | :STDOUT:) = ...
     :policy @ BaseDict[{?signal: Signal | Int, ?grace: Duration | Int | Float, ?force: Bool}] = ...
     :mode @ :LINE: = ...
-    *args @ Value
+    *args @ Verbatim
     > Sink[Str]
   do -> nil
 
@@ -818,11 +818,11 @@ pub @class Run: Func
   @def (call)
     self
     program @ (Str | Path)
-    :stdin @ (Path | Str | Io | BaseIterable[Value])
+    :stdin @ (Path | Str | Io | BaseIterable[Str | Bin])
     :stderr @ (Path | Str | BaseSinkable[Bin] | :STDOUT:) = ...
     :policy @ BaseDict[{?signal: Signal | Int, ?grace: Duration | Int | Float, ?force: Bool}] = ...
     :mode @ :CHUNK:
-    *args @ Value
+    *args @ Verbatim
     > Sink[Bin]
   do -> nil
 
@@ -830,24 +830,24 @@ pub @class Run: Func
   @def (call)
     self
     program @ (Str | Path)
-    :stdin @ (Path | Str | Io | BaseIterable[Value])
+    :stdin @ (Path | Str | Io | BaseIterable[Str | Bin])
     :stdout @ (Path | Str | BaseSinkable[Str])
     :stderr @ (Path | Str | BaseSinkable[Str] | :STDOUT:) = ...
     :policy @ BaseDict[{?signal: Signal | Int, ?grace: Duration | Int | Float, ?force: Bool}] = ...
     :mode @ :LINE: = ...
-    *args @ Value
+    *args @ Verbatim
   do -> nil
 
   # Runs the program, reading `stdin:` and writing `stdout:` as chunks.
   @def (call)
     self
     program @ (Str | Path)
-    :stdin @ (Path | Str | Io | BaseIterable[Value])
+    :stdin @ (Path | Str | Io | BaseIterable[Str | Bin])
     :stdout @ (Path | Str | BaseSinkable[Bin])
     :stderr @ (Path | Str | BaseSinkable[Bin] | :STDOUT:) = ...
     :policy @ BaseDict[{?signal: Signal | Int, ?grace: Duration | Int | Float, ?force: Bool}] = ...
     :mode @ :CHUNK:
-    *args @ Value
+    *args @ Verbatim
   do -> nil
 
   pub def (call) self ...args

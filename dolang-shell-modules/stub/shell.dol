@@ -19,11 +19,11 @@ pub @class Input: Iter[Str]
   # Returns the input's byte view.
   pub def io self -> Io
 
-# The output a script runs with: any value, with bytes written through
-# [`io`](shell.Output.io). [`stdout`](shell.stdout), [`null`](std.null) and
-# any other [`Io`](io.Io) are outputs, as is the sender of a
-# [`stream`](strand.stream) strand writing any value.
-pub @class Output: Sink[Value]
+# The output a script runs with: strings and binary data, with bytes written
+# through [`io`](shell.Output.io). [`stdout`](shell.stdout),
+# [`null`](std.null) and any other [`Io`](io.Io) are outputs, as is the sender
+# of a [`stream`](strand.stream) strand that accepts strings and binary data.
+pub @class Output: Sink[Str | Bin]
   # Returns the output's byte view.
   pub def io self -> Io
 
@@ -179,10 +179,10 @@ pub class Stdout: Io
   # target of a pipeline or of [`strand.put`](strand.put).
   #
   # A value contributes exactly its own bytes and nothing else: no line ending
-  # is appended and none is translated. `put` differs from
-  # [`write`](shell.Stdout.write) only in stringifying values that are neither a
-  # [`Str`](std.Str) nor a [`Bin`](std.Bin) rather than rejecting
-  # them, so `put 42` writes `42` the way `echo` would.
+  # is appended and none is translated. The type checker rejects a value that
+  # is neither a [`Str`](std.Str) nor a [`Bin`](std.Bin). At runtime, `put`
+  # converts it to a string, while [`write`](shell.Stdout.write) raises an error.
+  # Convert it explicitly, as in `put "$n"`.
   #
   # To terminate values, say so with
   # [`precrimp`](std.Sink.precrimp):
@@ -361,7 +361,7 @@ pub def exec
   # Program to execute.
   program @ (Str | Path)
   # Program arguments.
-  *args @ Value
+  *args @ Verbatim
 do -> Never
   ...
 
@@ -459,7 +459,7 @@ pub def with_override[R]
   # Arguments seen as
   # [`shell.args`](shell.args), converted with
   # [`verbatim`](std.verbatim).
-  :args @ BaseIterable[Value] = ...
+  :args @ BaseIterable[Verbatim] = ...
   # Identity seen as
   # [`shell.program`](shell.program).
   :program @ (Str | Path) = ...
@@ -500,8 +500,9 @@ pub @class Env: MutMap[Str, Str] Func
   # returns.
   @def (call)[R]
     self
-    # The overrides, as for key arguments.
-    vars @ BaseDict[Str | Sym, Value]
+    # The overrides. `nil` unsets a variable, and `:INHERIT:` keeps its current
+    # value.
+    vars @ BaseDict[Str | Sym, Str | :INHERIT: | nil]
     # The block to call.
     body @ (() -> R)
   do -> R
@@ -526,7 +527,7 @@ pub @class Env: MutMap[Str, Str] Func
     # The block to call.
     body @ (() -> R)
     # Overrides by variable name.
-    ...vars @ Value
+    ...vars @ (Verbatim | nil)
   do -> R
 
   # Calls a block with variables overridden in place, restoring them when it

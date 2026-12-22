@@ -7,7 +7,7 @@ import std proc shell strand term fs:
   - @Path
 
 # Unredirected output is written as lines, which a def without `>` lacks
-pub def writes_silent <Iter[Value] -> nil
+pub def writes_silent <Iter[Str | Bin] -> nil
   proc.run echo x
   # error: expected output `Sink[Str]`, found the output of `writes_silent`
   #   --> m.dol:LL:LL
@@ -16,12 +16,12 @@ pub def writes_silent <Iter[Value] -> nil
   #    |   ^^^^^^^^^^^^^^^
   nil
 
-pub def writes_lines <Iter[Value] >Sink[Str] -> nil
+pub def writes_lines <Iter[Str | Bin] >Sink[Str] -> nil
   proc.run echo x
   nil
 
 # Chunk mode writes `Bin`
-pub def writes_chunks_as_lines <Iter[Value] >Sink[Str] -> nil
+pub def writes_chunks_as_lines <Iter[Str | Bin] >Sink[Str] -> nil
   proc.run cat mode: :CHUNK:
   # error: expected output `Sink[Bin]`, found `Sink[Str]`
   #   --> m.dol:LL:LL
@@ -32,7 +32,7 @@ pub def writes_chunks_as_lines <Iter[Value] >Sink[Str] -> nil
   #    = note: `Str` doesn't accept `Bin`
   nil
 
-pub def writes_chunks <Iter[Value] >Sink[Bin] -> nil
+pub def writes_chunks <Iter[Str | Bin] >Sink[Bin] -> nil
   proc.run cat mode: :CHUNK:
   nil
 
@@ -40,7 +40,7 @@ pub def writes_chunks <Iter[Value] >Sink[Bin] -> nil
 pub def reads_silent() -> nil
   let out = ([] @ Array[Str])
   proc.run cat stdout: $out
-  # error: expected input `Iter[Value]`, found the input of `reads_silent`
+  # error: expected input `Iter[Bin | Str]`, found the input of `reads_silent`
   #   --> m.dol:LL:LL
   #    |
   # LL |   proc.run cat stdout: $out
@@ -54,7 +54,7 @@ pub def redirected path @ Path -> nil
   nil
 
 # A program proxy takes the same overloads
-pub def proxy <Iter[Value] >Sink[Str] -> nil
+pub def proxy <Iter[Str | Bin] >Sink[Str] -> nil
   let git = proc.run["git"]
   let _ = git
   #       ^~~: flow proc.Program
@@ -66,7 +66,7 @@ pub def captures() -> Str
   shell.sub do proc.run echo x
 
 # With `input:`, the block reads that input
-pub def captures_input <Iter[Value] -> Str
+pub def captures_input <Iter[Str | Bin] -> Str
   shell.sub input: $strand.input() do proc.run cat
 
 # `term.with` gives its block the terminal's input and output
@@ -133,12 +133,12 @@ pub def removed_operations() -> nil
   # LL |   proc.run :git: stdin: $std.null stdout: $std.null
   #    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   #    |
-  #    = note: `(proc.Run, Str | fs.Path, ?stderr: :STDOUT: | BaseSinkable[Str] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], ?mode: :LINE:, *, <Iter[Value], >Sink[Str]) -> nil`: the callee takes no such argument; expected `Str | fs.Path`, found `:git:`
-  #    = note: `(proc.Run, Str | fs.Path, ?stderr: :STDOUT: | BaseSinkable[Bin] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], mode: :CHUNK:, *, <Iter[Value], >Sink[Bin]) -> nil`: this call is missing an argument; expected `Str | fs.Path`, found `:git:`
-  #    = note: `(proc.Run, Str | fs.Path, stdout: BaseSinkable[Str] | Str | fs.Path, ?stderr: :STDOUT: | BaseSinkable[Str] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], ?mode: :LINE:, *, <Iter[Value]) -> nil`: the callee takes no such argument; expected `Str | fs.Path`, found `:git:`
-  #    = note: `(proc.Run, Str | fs.Path, stdout: BaseSinkable[Bin] | Str | fs.Path, ?stderr: :STDOUT: | BaseSinkable[Bin] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], mode: :CHUNK:, *, <Iter[Value]) -> nil`: this call is missing an argument; expected `Str | fs.Path`, found `:git:`
-  #    = note: `(proc.Run, Str | fs.Path, stdin: BaseIterable[Value] | Str | fs.Path | io.Io, ?stderr: :STDOUT: | BaseSinkable[Str] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], ?mode: :LINE:, *, >Sink[Str]) -> nil`: the callee takes no such argument; expected `Str | fs.Path`, found `:git:`
-  #    = note: `(proc.Run, Str | fs.Path, stdin: BaseIterable[Value] | Str | fs.Path | io.Io, ?stderr: :STDOUT: | BaseSinkable[Bin] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], mode: :CHUNK:, *, >Sink[Bin]) -> nil`: this call is missing an argument; expected `Str | fs.Path`, found `:git:`
-  #    = note: `(proc.Run, Str | fs.Path, stdin: BaseIterable[Value] | Str | fs.Path | io.Io, stdout: BaseSinkable[Str] | Str | fs.Path, ?stderr: :STDOUT: | BaseSinkable[Str] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], ?mode: :LINE:, *) -> nil`: expected `Str | fs.Path`, found `:git:`
-  #    = note: `(proc.Run, Str | fs.Path, stdin: BaseIterable[Value] | Str | fs.Path | io.Io, stdout: BaseSinkable[Bin] | Str | fs.Path, ?stderr: :STDOUT: | BaseSinkable[Bin] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], mode: :CHUNK:, *) -> nil`: this call is missing an argument; expected `Str | fs.Path`, found `:git:`
+  #    = note: `(proc.Run, Str | fs.Path, ?stderr: :STDOUT: | BaseSinkable[Str] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], ?mode: :LINE:, *Verbatim, <Iter[Bin | Str], >Sink[Str]) -> nil`: the callee takes no such argument; expected `Str | fs.Path`, found `:git:`
+  #    = note: `(proc.Run, Str | fs.Path, ?stderr: :STDOUT: | BaseSinkable[Bin] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], mode: :CHUNK:, *Verbatim, <Iter[Bin | Str], >Sink[Bin]) -> nil`: this call is missing an argument; expected `Str | fs.Path`, found `:git:`
+  #    = note: `(proc.Run, Str | fs.Path, stdout: BaseSinkable[Str] | Str | fs.Path, ?stderr: :STDOUT: | BaseSinkable[Str] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], ?mode: :LINE:, *Verbatim, <Iter[Bin | Str]) -> nil`: the callee takes no such argument; expected `Str | fs.Path`, found `:git:`
+  #    = note: `(proc.Run, Str | fs.Path, stdout: BaseSinkable[Bin] | Str | fs.Path, ?stderr: :STDOUT: | BaseSinkable[Bin] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], mode: :CHUNK:, *Verbatim, <Iter[Bin | Str]) -> nil`: this call is missing an argument; expected `Str | fs.Path`, found `:git:`
+  #    = note: `(proc.Run, Str | fs.Path, stdin: BaseIterable[Bin | Str] | Str | fs.Path | io.Io, ?stderr: :STDOUT: | BaseSinkable[Str] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], ?mode: :LINE:, *Verbatim, >Sink[Str]) -> nil`: the callee takes no such argument; expected `Str | fs.Path`, found `:git:`
+  #    = note: `(proc.Run, Str | fs.Path, stdin: BaseIterable[Bin | Str] | Str | fs.Path | io.Io, ?stderr: :STDOUT: | BaseSinkable[Bin] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], mode: :CHUNK:, *Verbatim, >Sink[Bin]) -> nil`: this call is missing an argument; expected `Str | fs.Path`, found `:git:`
+  #    = note: `(proc.Run, Str | fs.Path, stdin: BaseIterable[Bin | Str] | Str | fs.Path | io.Io, stdout: BaseSinkable[Str] | Str | fs.Path, ?stderr: :STDOUT: | BaseSinkable[Str] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], ?mode: :LINE:, *Verbatim) -> nil`: expected `Str | fs.Path`, found `:git:`
+  #    = note: `(proc.Run, Str | fs.Path, stdin: BaseIterable[Bin | Str] | Str | fs.Path | io.Io, stdout: BaseSinkable[Bin] | Str | fs.Path, ?stderr: :STDOUT: | BaseSinkable[Bin] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], mode: :CHUNK:, *Verbatim) -> nil`: this call is missing an argument; expected `Str | fs.Path`, found `:git:`
   nil
