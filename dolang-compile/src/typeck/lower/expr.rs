@@ -20,7 +20,7 @@ use crate::{
             Against, Assume, BlockId, Collection, EscapeKind, Expr, ExprKind, FmtSpec, Item,
             Member, Relation, Step, Terminal, VarFlags, VarId,
         },
-        r#type::{Literal, MemberKey},
+        r#type::{Intrinsic, Literal, MemberKey},
     },
 };
 
@@ -51,7 +51,9 @@ impl<'u> Scope<'_, '_, 'u> {
             // Raises an error instead of giving a value
             ast::Expr::Stub(_) => ExprKind::Never,
             ast::Expr::BinConcat { exprs, .. } => self.bin_concat(exprs, span),
-            ast::Expr::Concat { exprs, .. } => self.concat(exprs, span),
+            ast::Expr::Concat {
+                exprs, verbatim, ..
+            } => self.concat(exprs, span, *verbatim),
             ast::Expr::Fmt { value, spec, .. } => ExprKind::FmtValue {
                 value: Box::new(self.expr(value)),
                 spec: self.spec(spec),
@@ -196,9 +198,11 @@ impl<'u> Scope<'_, '_, 'u> {
         (parts, text)
     }
 
-    /// A string built from parts
-    fn concat(&mut self, nodes: &'u [ast::Expr], span: Span) -> ExprKind {
-        let (mut parts, text) = self.text_parts(nodes, span, Self::expr);
+    /// A string built from parts, each converted with `(verbatim)` when it's
+    /// written without quotes
+    fn concat(&mut self, nodes: &'u [ast::Expr], span: Span, verbatim: bool) -> ExprKind {
+        let interp = if verbatim { Self::verbatim } else { Self::expr };
+        let (mut parts, text) = self.text_parts(nodes, span, interp);
         if parts.is_empty() {
             return str_literal(&text);
         }
@@ -206,6 +210,35 @@ impl<'u> Scope<'_, '_, 'u> {
             parts.push(synthetic(str_literal(&text), self.locate(span)));
         }
         ExprKind::Concat(parts.into())
+    }
+
+    /// The `(verbatim)` form of an unquoted part, checked to be a `Str`, which a
+    /// quoted one already is
+    fn verbatim(&mut self, node: &'u ast::Expr) -> Expr {
+        if let ast::Expr::Concat { .. } = node {
+            return self.expr(node);
+        }
+        let span = self.locate(node.span());
+        let call = ExprKind::Invoke {
+            receiver: Box::new(self.expr(node)),
+            member: Member {
+                key: MemberKey {
+                    name: self.lower.symbol("verbatim"),
+                    special: true,
+                    private: false,
+                },
+                class: None,
+            },
+            args: Vec::new().into(),
+        };
+        let db = self.lower.db;
+        let cast = ExprKind::Cast {
+            value: Box::new(synthetic(call, span)),
+            ty: db.intrinsic(Intrinsic::Str).unwrap_or_else(|| db.unknown()),
+            checked: true,
+            dynamic: false,
+        };
+        synthetic(cast, span)
     }
 
     /// A `t"..."` sequence, in which an interpolation stating no specification is

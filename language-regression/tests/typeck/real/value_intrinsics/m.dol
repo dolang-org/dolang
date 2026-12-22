@@ -26,9 +26,9 @@ pub class Plain
 pub def plain p @ Plain -> Str
   let d = p.(dbg)()
   #   ^: flow std.Str
-  let v = impl(Plain).(verbatim)(p)
+  let s = impl(Plain).(str)(p)
   #   ^: flow std.Str
-  "$d$v"
+  "$d$s"
 
 # A protocol requiring one is satisfied by a class that inherits it from `Value`
 pub @class Hashes

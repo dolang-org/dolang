@@ -203,7 +203,7 @@ def highlight_prog prog @ (Str | fs.Path) -> term.Text
     prog = std.verbatim $prog
   term.text bold: true "▶ " $ term.text fg: :BLUE: $prog
 
-def highlight_arg arg @ Value -> (term.Text | Str)
+def highlight_arg arg @ Verbatim -> (term.Text | Str)
   if (type arg fs.Path)
     term.text fg: :MAGENTA: $arg.shorten()
   else
@@ -217,7 +217,7 @@ def highlight_arg arg @ Value -> (term.Text | Str)
 # message showing the command to the terminal
 pub def show
   prog @ (Str | fs.Path)
-  *args @ Value
+  *args @ Verbatim
   **opts @ Value
   <Iter[Str | Bin]
   >Sink[Str]

@@ -108,7 +108,8 @@ print_verbatim (042) # prints "42"
 ```
 
 [Implicit concatenation](commands.md#implicit-concatenation) uses the verbatim
-form.
+form. The checker requires a type that declares it, [`Verbatim`](std.Verbatim),
+while `std.verbatim` takes any value.
 
 ### Formatted Interpolation
 

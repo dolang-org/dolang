@@ -361,7 +361,7 @@ pub def exec
   # Program to execute.
   program @ (Str | Path)
   # Program arguments.
-  *args @ Value
+  *args @ Verbatim
 do -> Never
   ...
 
@@ -459,7 +459,7 @@ pub def with_override[R]
   # Arguments seen as
   # [`shell.args`](shell.args), converted with
   # [`verbatim`](std.verbatim).
-  :args @ BaseIterable[Value] = ...
+  :args @ BaseIterable[Verbatim] = ...
   # Identity seen as
   # [`shell.program`](shell.program).
   :program @ (Str | Path) = ...
@@ -500,8 +500,9 @@ pub @class Env: MutMap[Str, Str] Func
   # returns.
   @def (call)[R]
     self
-    # The overrides, as for key arguments.
-    vars @ BaseDict[Str | Sym, Value]
+    # The overrides. `nil` unsets a variable, and `:INHERIT:` keeps its current
+    # value.
+    vars @ BaseDict[Str | Sym, Str | :INHERIT: | nil]
     # The block to call.
     body @ (() -> R)
   do -> R
@@ -526,7 +527,7 @@ pub @class Env: MutMap[Str, Str] Func
     # The block to call.
     body @ (() -> R)
     # Overrides by variable name.
-    ...vars @ Value
+    ...vars @ (Verbatim | nil)
   do -> R
 
   # Calls a block with variables overridden in place, restoring them when it

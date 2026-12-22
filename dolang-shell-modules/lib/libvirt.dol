@@ -500,10 +500,10 @@ pub class NoDomainError: std.RuntimeError
     self.name = name
     impl(std.RuntimeError).(init) $self "libvirt domain does not exist: $name"
 
-def virsh connect_uri@Str *args@Value -> Str
+def virsh connect_uri@Str *args@Verbatim -> Str
   cli virsh --quiet --connect $connect_uri ...args
 
-def capture_virsh connect_uri@Str stderr@Array[Str] *args@Value -> Str
+def capture_virsh connect_uri@Str stderr@Array[Str] *args@Verbatim -> Str
   capture virsh $stderr --quiet --connect $connect_uri ...args
 
 def error_text lines @ Array[Str] -> Str
@@ -990,7 +990,7 @@ class Guest
     self
     block @ (() -> R)
     :cd @ (Str | Path | nil) = nil
-    :env @ BaseDict[Str | Sym, Value] = {}
+    :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
   do -> R
     ssh.with 127.0.0.1 $block
       user: $self.#user
@@ -1907,7 +1907,7 @@ class DomainImpl
     self
     block @ (() -> R)
     :cd @ (Str | Path | nil) = nil
-    :env @ BaseDict[Str | Sym, Value] = {}
+    :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
   do -> R
     let guest = self.#guest()
     if (self.state() != :RUNNING:)
@@ -2064,14 +2064,15 @@ do -> DomainImpl
       let overlay = progress.show message: "create disk" icon: 💾 do |_|
         let overlay = (workdir / "disk.qcow2").absolute()
         let base = source.image
-        if (base == nil)
-          # An unattended install has nothing to lay an overlay over: Setup
-          # partitions and writes the disk itself, from blank.
-          cli qemu-img create -q -f qcow2 $overlay $disk_size
-        else if (disk_size != nil)
-          cli qemu-img create -q -f qcow2 -F $source.format -b $base $overlay $disk_size
-        else
-          cli qemu-img create -q -f qcow2 -F $source.format -b $base $overlay
+        let format = source.format
+        # An unattended install has nothing to lay an overlay over: Setup
+        # partitions and writes the disk itself, from blank.
+        cli qemu-img create -q -f qcow2
+          if (base != nil)
+            if (format != nil) => -F $format
+            -b $base
+          $overlay
+          if (disk_size != nil) => $disk_size
         overlay
 
       # Both live in the workdir, which `undefine --nvram` and the failure path
@@ -2327,7 +2328,7 @@ pub class Domain
     :cd @ (Str | Path) = nil
     # Environment overrides for the block. `nil` unsets a variable, and
     # `:INHERIT:` copies it from the calling context.
-    :env @ BaseDict[Str | Sym, Value] = {}
+    :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
   do -> R
     self.#impl.with $block :cd :env
 

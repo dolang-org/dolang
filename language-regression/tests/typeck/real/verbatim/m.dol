@@ -1,0 +1,158 @@
+# Program arguments and the parts of an unquoted word need a `(verbatim)` form,
+# which `nil`, collections and most classes don't have
+
+@check strict
+
+import proc shlex
+@import fs url uuid
+
+pub class Plain
+  pub def (str) _self -> Str
+    "plain"
+
+pub class Flag
+  pub def (verbatim) _self -> Str
+    "--flag"
+
+pub class Broken
+  pub def (verbatim) _self -> Int
+    1
+
+def say *words @ Value -> nil
+  let _ = words
+  nil
+
+pub def accepted path@fs.Path link@url.Url id@uuid.Uuid flag@Flag n@Int
+  proc.run git $path $link $id $flag $n 1.50 true
+    stdin: $std.null
+    stdout: $std.null
+  say $path/x $link/x --id=$id $flag=$n v1.50 $(n > 0)-
+  #    ^~~~: flow fs.Path
+  # Quoting asks for the `str` form, which every value has
+  say "x=$nil" x"$nil"
+
+pub def arguments maybe@(Str | nil) items@Array[Str] plain@Plain
+  proc.run git ...items stdin: $std.null stdout: $std.null
+  proc.run git $maybe stdin: $std.null stdout: $std.null
+  # error: no overload of `(call)` accepts these arguments
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   proc.run git $maybe stdin: $std.null stdout: $std.null
+  #    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  #    |
+  #    = note: `(proc.Run, Str | fs.Path, ?stderr: :STDOUT: | BaseSinkable[Str] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], ?mode: :LINE:, *Verbatim, <Iter[Bin | Str], >Sink[Str]) -> nil`: the callee takes no such argument; expected `Verbatim`, found `Str | nil`
+  #    = note: `(proc.Run, Str | fs.Path, ?stderr: :STDOUT: | BaseSinkable[Bin] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], mode: :CHUNK:, *Verbatim, <Iter[Bin | Str], >Sink[Bin]) -> nil`: this call is missing an argument; expected `Verbatim`, found `Str | nil`
+  #    = note: `(proc.Run, Str | fs.Path, stdout: BaseSinkable[Str] | Str | fs.Path, ?stderr: :STDOUT: | BaseSinkable[Str] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], ?mode: :LINE:, *Verbatim, <Iter[Bin | Str]) -> nil`: the callee takes no such argument; expected `Verbatim`, found `Str | nil`
+  #    = note: `(proc.Run, Str | fs.Path, stdout: BaseSinkable[Bin] | Str | fs.Path, ?stderr: :STDOUT: | BaseSinkable[Bin] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], mode: :CHUNK:, *Verbatim, <Iter[Bin | Str]) -> nil`: this call is missing an argument; expected `Verbatim`, found `Str | nil`
+  #    = note: `(proc.Run, Str | fs.Path, stdin: BaseIterable[Bin | Str] | Str | fs.Path | io.Io, ?stderr: :STDOUT: | BaseSinkable[Str] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], ?mode: :LINE:, *Verbatim, >Sink[Str]) -> nil`: the callee takes no such argument; expected `Verbatim`, found `Str | nil`
+  #    = note: `(proc.Run, Str | fs.Path, stdin: BaseIterable[Bin | Str] | Str | fs.Path | io.Io, ?stderr: :STDOUT: | BaseSinkable[Bin] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], mode: :CHUNK:, *Verbatim, >Sink[Bin]) -> nil`: this call is missing an argument; expected `Verbatim`, found `Str | nil`
+  #    = note: `(proc.Run, Str | fs.Path, stdin: BaseIterable[Bin | Str] | Str | fs.Path | io.Io, stdout: BaseSinkable[Str] | Str | fs.Path, ?stderr: :STDOUT: | BaseSinkable[Str] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], ?mode: :LINE:, *Verbatim) -> nil`: expected `Verbatim`, found `Str | nil`
+  #    = note: `(proc.Run, Str | fs.Path, stdin: BaseIterable[Bin | Str] | Str | fs.Path | io.Io, stdout: BaseSinkable[Bin] | Str | fs.Path, ?stderr: :STDOUT: | BaseSinkable[Bin] | Str | fs.Path, ?policy: BaseDict[{?signal: Int | proc.Signal, ?grace: Float | Int | time.Duration, ?force: Bool}], mode: :CHUNK:, *Verbatim) -> nil`: this call is missing an argument; expected `Verbatim`, found `Str | nil`
+  shlex.join $items
+  shlex.quote $maybe
+  # error: expected `Verbatim`, found `Str | nil`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   shlex.quote $maybe
+  #    |                ^^^^^
+  #    |
+  #    = note: `nil` has no `(verbatim)`, which `Verbatim` requires
+  shlex.quote $items
+  # error: expected `Verbatim`, found `Array[Str]`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   shlex.quote $items
+  #    |                ^^^^^
+  #    |
+  #    = note: `Array[Str]` has no `(verbatim)`, which `Verbatim` requires
+  shlex.quote $plain
+  # error: expected `Verbatim`, found `Plain`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   shlex.quote $plain
+  #    |                ^^^^^
+  #    |
+  #    = note: `Plain` has no `(verbatim)`, which `Verbatim` requires
+  shlex.quote :sym:
+  # error: expected `Verbatim`, found `:sym:`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   shlex.quote :sym:
+  #    |               ^^^^^
+  #    |
+  #    = note: `:sym:` has no `(verbatim)`, which `Verbatim` requires
+  shlex.quote b"bytes"
+  # error: expected `Verbatim`, found `Bin`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   shlex.quote b"bytes"
+  #    |               ^^^^^^^^
+  #    |
+  #    = note: `Bin` has no `(verbatim)`, which `Verbatim` requires
+  nil
+
+pub def words maybe@(Str | nil) items@Array[Str] plain@Plain mode@(:A: | :B:)
+  say x=$maybe
+  # error: `Str | nil` is not `Verbatim`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   say x=$maybe
+  #    |         ^^^^^^
+  #    |
+  #    = help: to insert its `str` form, quote the word or convert the value with `str`
+  say x=$items
+  # error: `Array[Str]` is not `Verbatim`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   say x=$items
+  #    |         ^^^^^^
+  #    |
+  #    = help: to insert its `str` form, quote the word or convert the value with `str`
+  say x=$plain
+  # error: `Plain` is not `Verbatim`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   say x=$plain
+  #    |         ^^^^^^
+  #    |
+  #    = help: to insert its `str` form, quote the word or convert the value with `str`
+  say x=$mode
+  # error: `:A: | :B:` is not `Verbatim`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   say x=$mode
+  #    |         ^^^^^
+  #    |
+  #    = help: to insert its `str` form, quote the word or convert the value with `str`
+  if (maybe != nil) => say x=$maybe
+
+pub def not_text broken@Broken
+  say x=$broken
+# error: `Int` does not fit the cast's type `Str`
+#   --> m.dol:LL:LL
+#    |
+# LL |   say x=$broken
+#    |         ^^^^^^^
+
+# A type variable needs a bound
+pub def bounded[T @ Verbatim] x@T
+  say x=$x
+
+pub def unbounded[T] x@T
+  say x=$x
+  # error: `T` is not `Verbatim`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   say x=$x
+  #    |         ^^
+  #    |
+  #    = help: to insert its `str` form, quote the word or convert the value with `str`
+  x.(verbatim)()
+# error: `T` has no member `(verbatim)`
+#   --> m.dol:LL:LL
+#    |
+# LL |   x.(verbatim)()
+#    |   ^^^^^^^^^^^^^^
+
+pub def dynamic x @ std.Unknown
+  say x=$x

@@ -2587,6 +2587,10 @@ pub class Bool
   pub def (bool) self -> Bool
     ...
 
+  # Returns `true` or `false`.
+  pub def (verbatim) self -> Str
+    ...
+
 
 # Raised when a strand is canceled. During `finally` blocks, cancellation is
 # masked so cleanup can complete. See
@@ -3354,6 +3358,11 @@ pub class Float
 
   # Tests whether the value is subnormal.
   pub def is_subnormal self -> Bool
+    ...
+
+  # Returns the source text of a literal that keeps it, and otherwise the same as
+  # `str`.
+  pub def (verbatim) self -> Str
     ...
 
 # A fill for formatted output: a single character, or `:ZERO:` for numeric
@@ -4259,6 +4268,11 @@ pub class Int
     ...
 
   pub def (rshr) self other @ Int -> Int
+    ...
+
+  # Returns the source text of a literal that keeps it, and otherwise the decimal
+  # form.
+  pub def (verbatim) self -> Str
     ...
 
 # Error raised to signal that an iterator is exhausted. This is used
@@ -5715,6 +5729,10 @@ pub class Str: @Index[Range[Int], Str]
   pub def (lt) self other @ Str -> Bool
     ...
 
+  # Returns the string itself.
+  pub def (verbatim) self -> Str
+    ...
+
 
 # Mutable UTF-8 string buffer; the mutable counterpart to [`Str`](std.Str).
 #
@@ -6482,9 +6500,17 @@ pub class Value
   pub def (dbg) self -> Str
     ...
 
-  # Returns the representation as written in source.
+# A value with a form to pass to an external program.
+#
+# Program arguments take this type, and
+# [implicit concatenation](../../language/commands.md#implicit-concatenation)
+# requires it of each part. A class conforms by defining `(verbatim)`. The
+# checker reports any other value, since passing `nil` or a collection is usually
+# a mistake, but the runtime still converts it. To pass one deliberately, convert
+# it with [`str`](std.str) or [`verbatim`](std.verbatim).
+pub @class Verbatim
+  # Returns the form to pass to an external program.
   pub def (verbatim) self -> Str
-    ...
 
 # Raised on integer division or modulo by zero.
 #[mixable, unsealed]

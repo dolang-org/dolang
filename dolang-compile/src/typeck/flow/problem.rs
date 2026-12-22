@@ -288,6 +288,8 @@ pub(crate) enum Misfit {
     Int,
     Spreadable,
     Unpackable,
+    /// A part of an unquoted word
+    Verbatim,
     /// The class object `impl(Type).(call)` constructs
     Class,
 }
@@ -402,6 +404,14 @@ impl Report for Problem {
             Problem::NeverUnpacks { .. } => vec![(
                 NoteKind::Help,
                 "test the type first, as in `Array(...)`, or match it in an earlier arm".to_owned(),
+            )],
+            Problem::Misfit {
+                misfit: Misfit::Verbatim,
+                ..
+            } => vec![(
+                NoteKind::Help,
+                "to insert its `str` form, quote the word or convert the value with `str`"
+                    .to_owned(),
             )],
             Problem::Undetermined(_) => vec![(
                 NoteKind::Help,
@@ -537,6 +547,7 @@ impl Report for Problem {
                     Misfit::Int => "an `Int`",
                     Misfit::Spreadable => "spreadable",
                     Misfit::Unpackable => "unpackable",
+                    Misfit::Verbatim => "`Verbatim`",
                     Misfit::Class => "a class's own object",
                 };
                 write!(w, "{found} is not {required}")

@@ -41,6 +41,25 @@ else
   echo "git is not installed"
 ```
 
+## Arguments
+
+Each argument is converted to its verbatim form, which keeps a number as it was
+written. The checker accepts strings, numbers, booleans, paths, URLs, UUIDs,
+network addresses, and any class that defines
+[`(verbatim)`](../language/classes.md#verbatim-verbatim-representation). It
+rejects `nil` and collections. Spread a collection to pass its items, and use
+`if` to leave out an optional argument:
+
+```
+run git commit
+  if (author != nil) => --author $author
+  -- ...files
+```
+
+At runtime, any other value is still converted, as
+[`std.verbatim`](std.verbatim) does. Call `str` or `std.verbatim` to pass one
+deliberately.
+
 ## Working Directory and Environment
 
 Programs inherit the current strand's working directory and environment. Use

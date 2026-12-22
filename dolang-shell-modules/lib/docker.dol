@@ -68,7 +68,7 @@ pub def run
   # Entrypoint override.
   :entrypoint @ Str = nil
   # Arguments passed to `cmd`.
-  *args @ Value
+  *args @ Verbatim
   <Iter[Str | Bin]
   >Sink[Str]
 do
@@ -113,7 +113,7 @@ pub def create
   # Restart policy.
   :restart @ RestartSpec = nil
   # Arguments passed to `cmd`.
-  *args @ Value
+  *args @ Verbatim
 do -> Container
   docker.create $image $cmd :env :pull :mounts :labels :ports :networks :init ...args
     if (cd != nil)

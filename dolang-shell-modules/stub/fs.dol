@@ -2004,6 +2004,10 @@ pub class Path
   do
     ...
 
+  # Returns the path as a string.
+  pub def (verbatim) self -> Str
+    ...
+
 # An extended attribute of a filesystem entry.
 #
 # Yielded by [`xattrs`](fs.xattrs), and accepted in place of a name by

@@ -50,7 +50,7 @@ def windows_admin_captures_current_cwd()
         elevate: false
         cd: $dir
         env:
-          "TEST_DOLANG_WINDOWS_STRING": 42
+          "TEST_DOLANG_WINDOWS_STRING": (42 !@ std.Unknown)
           TEST_DOLANG_WINDOWS_UNSET: nil
           TEST_DOLANG_WINDOWS_INHERIT: :INHERIT:
       try

@@ -43,7 +43,7 @@ import _vfs proc term time vfs
   # [`Bin`](std.Bin) chunks with `:CHUNK:`.
   :mode @ :LINE: = ...
   # Arguments passed verbatim to `cmd`.
-  *args @ Value
+  *args @ Verbatim
   <Iter[Str | Bin]
   >Sink[Str]
 do -> nil
@@ -58,7 +58,7 @@ do -> nil
   :stderr @ (Path | Str | BaseSinkable[Bin] | :STDOUT:) = ...
   :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
   :mode @ :CHUNK:
-  *args @ Value
+  *args @ Verbatim
   <Iter[Str | Bin]
   >Sink[Bin]
 do -> nil
@@ -78,7 +78,7 @@ do -> nil
   :stderr @ (Path | Str | BaseSinkable[Str] | :STDOUT:) = ...
   :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
   :mode @ :LINE: = ...
-  *args @ Value
+  *args @ Verbatim
   <Iter[Str | Bin]
 do -> nil
 
@@ -93,7 +93,7 @@ do -> nil
   :stderr @ (Path | Str | BaseSinkable[Bin] | :STDOUT:) = ...
   :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
   :mode @ :CHUNK:
-  *args @ Value
+  *args @ Verbatim
   <Iter[Str | Bin]
 do -> nil
 
@@ -112,7 +112,7 @@ do -> nil
   :stderr @ (Path | Str | BaseSinkable[Str] | :STDOUT:) = ...
   :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
   :mode @ :LINE: = ...
-  *args @ Value
+  *args @ Verbatim
   >Sink[Str]
 do -> nil
 
@@ -127,7 +127,7 @@ do -> nil
   :stderr @ (Path | Str | BaseSinkable[Bin] | :STDOUT:) = ...
   :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
   :mode @ :CHUNK:
-  *args @ Value
+  *args @ Verbatim
   >Sink[Bin]
 do -> nil
 
@@ -143,7 +143,7 @@ do -> nil
   :stderr @ (Path | Str | BaseSinkable[Str] | :STDOUT:) = ...
   :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
   :mode @ :LINE: = ...
-  *args @ Value
+  *args @ Verbatim
 do -> nil
 
 # Runs a command through `sudo`, reading `stdin:` and writing `stdout:` as
@@ -158,7 +158,7 @@ do -> nil
   :stderr @ (Path | Str | BaseSinkable[Bin] | :STDOUT:) = ...
   :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
   :mode @ :CHUNK:
-  *args @ Value
+  *args @ Verbatim
 do -> nil
 
 pub def run
@@ -242,7 +242,7 @@ pub class Session
   # Initial elevated directory.
   :cd @ (Str | Path) = ...
   # Initial environment overrides.
-  :env @ BaseDict[Str | Sym, Value] = ...
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
 do -> R
 
 # Authenticates through `sudo` and returns an elevated session.
@@ -266,14 +266,14 @@ do -> R
   # Initial elevated directory.
   :cd @ (Str | Path) = ...
   # Initial environment overrides.
-  :env @ BaseDict[Str | Sym, Value] = ...
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
 do -> Session
 
 pub def session
   func = nil
   :user = nil
   :cd = nil
-  :env = ({} @ BaseDict[Str | Sym, Value])
+  :env = ({} @ BaseDict[Str | Sym, Str | :INHERIT: | nil])
 do
   let s = open $user $cd $env
   if (type func std.Nil) => return s
@@ -283,7 +283,7 @@ do
 def open
   user @ (Str | nil)
   cd @ (Str | Path | nil)
-  env @ BaseDict[Str | Sym, Value]
+  env @ BaseDict[Str | Sym, Str | :INHERIT: | nil]
 do -> Session
   let agent = _vfs.bin()
   # PAM modules may write to stdout, so send it where the user sees it without
@@ -353,7 +353,7 @@ pub def with[R]
   # Initial elevated directory.
   :cd @ (Str | Path) = nil
   # Initial environment overrides.
-  :env @ BaseDict[Str | Sym, Value] = {}
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
   # Network route for the block; see [`vfs.with_network`](vfs.with_network).
   :network @ (:HOST: | :TARGET:) = :TARGET:
 do -> R

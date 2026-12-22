@@ -100,6 +100,10 @@ pub class Uuid
   pub def (str) self -> Str
     ...
 
+  # Returns the same text as `str`.
+  pub def (verbatim) self -> Str
+    ...
+
 # Windows globally unique identifier mirroring the native `GUID` fields.
 pub class Guid
   # The nil `Guid`, `00000000-0000-0000-0000-000000000000`.
@@ -173,4 +177,8 @@ pub class Guid
 
   # Returns the canonical hyphenated GUID text.
   pub def (str) self -> Str
+    ...
+
+  # Returns the same text as `str`.
+  pub def (verbatim) self -> Str
     ...

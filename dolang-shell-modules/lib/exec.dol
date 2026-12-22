@@ -95,7 +95,7 @@ pub class Program
     # to its [`identity`](exec.Program.identity).
     :program @ (Str | fs.Path) = ...
     # Arguments the program sees as [`shell.args`](shell.args).
-    *args @ Value
+    *args @ Verbatim
     <ScriptIn
     >ScriptOut
   do -> Value
@@ -192,7 +192,7 @@ pub def load path :module = nil **options
   # `path`.
   :program @ (Str | fs.Path) = ...
   # Arguments the program sees as [`shell.args`](shell.args).
-  *args @ Value
+  *args @ Verbatim
   # Compile options.
   **options @ {...Compile}
   <ScriptIn

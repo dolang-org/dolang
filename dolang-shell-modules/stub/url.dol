@@ -267,3 +267,7 @@ pub class Url
   # Returns the canonical serialized URL.
   pub def (str) self -> Str
     ...
+
+  # Returns the same text as `str`.
+  pub def (verbatim) self -> Str
+    ...

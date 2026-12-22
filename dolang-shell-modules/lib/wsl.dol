@@ -40,11 +40,11 @@ pub def with_linux[R]
   # Linux user. Defaults to WSL's configured default.
   :user @ Str = nil
   # Linux VFS launcher command and arguments.
-  :command @ Iterable[Value] = ["dolang-vfs"]
+  :command @ Iterable[Verbatim] = ["dolang-vfs"]
   # Initial Linux working directory.
   :cd @ (Str | Path) = nil
   # Initial Linux environment overrides.
-  :env @ BaseDict[Str | Sym, Value] = {}
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
   # Network route for the block; see [`vfs.with_network`](vfs.with_network).
   :network @ (:HOST: | :TARGET:) = :TARGET:
 do -> R
@@ -70,11 +70,11 @@ pub def with_windows[R]
   # Windows VFS launcher command and arguments.
   # Defaults to `dolang-vfs.exe`, preferring `dolang.exe --vfs` as a
   # fallback.
-  :command @ Iterable[Value] = find_windows_command()
+  :command @ Iterable[Verbatim] = find_windows_command()
   # Initial Windows working directory.
   :cd @ (Str | Path) = nil
   # Initial Windows environment overrides.
-  :env @ BaseDict[Str | Sym, Value] = {}
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
   # Network route for the block; see [`vfs.with_network`](vfs.with_network).
   :network @ (:HOST: | :TARGET:) = :TARGET:
 do -> R

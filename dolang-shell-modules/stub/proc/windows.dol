@@ -22,7 +22,7 @@
 pub def join
   # Values, each converted to a string as
   # [`std.verbatim`](std.verbatim) would.
-  iterable @ BaseIterable[Value]
+  iterable @ BaseIterable[Verbatim]
 do -> Str
   ...
 
@@ -42,7 +42,7 @@ do -> Str
 pub def quote
   # Value to quote, converted to a string as
   # [`std.verbatim`](std.verbatim) would.
-  arg @ Value
+  arg @ Verbatim
 do -> Str
   ...
 

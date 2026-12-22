@@ -117,13 +117,15 @@ def env_key key @ (Str | Sym) -> Str
     return str $key
   throw std.TypeError "env key: expected Str or Sym"
 
-def validate_env overrides @ BaseDict[(Str | Sym), Value] -> nil
+def validate_env overrides @ BaseDict[Str | Sym, Str | :INHERIT: | nil] -> nil
   if !(type overrides Dict)
     throw std.TypeError "env: expected Dict"
 
-def env_pairs overrides @ BaseDict[(Str | Sym), Value] -> Array[Tuple[Str, Value]]
+def env_pairs
+  overrides @ BaseDict[Str | Sym, Str | :INHERIT: | nil]
+do -> Array[Tuple[Str, Str | nil]]
   validate_env $overrides
-  let pairs @ Array[Tuple[Str, Value]] = []
+  let pairs @ Array[Tuple[Str, Str | nil]] = []
   for key value = overrides
     let key = env_key $key
     if (value == :INHERIT:)
@@ -133,7 +135,7 @@ def env_pairs overrides @ BaseDict[(Str | Sym), Value] -> Array[Tuple[Str, Value
 
 pub def env_args
   cd @ (Path | Str | nil)
-  overrides @ BaseDict[(Str | Sym), Value]
+  overrides @ BaseDict[Str | Sym, Str | :INHERIT: | nil]
 do -> Array[Str | Path]
   let unsets @ Array[Str] = []
   let sets @ Array[Str] = []
@@ -150,7 +152,7 @@ do -> Array[Str | Path]
 
 pub def vfs_args
   cd @ (Path | Str | nil)
-  overrides @ BaseDict[(Str | Sym), Value]
+  overrides @ BaseDict[Str | Sym, Str | :INHERIT: | nil]
   :login @ (Bool | Str) = false
   :encode @ Value = false
 do -> Array[Str]
