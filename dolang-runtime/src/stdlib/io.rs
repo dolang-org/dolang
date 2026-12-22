@@ -1,7 +1,7 @@
 //! The `io` module, `io.Buffered`, a buffer over a [`ByteHandle`], [`Stream`], the
 //! anonymous `io.Io` a handle becomes as an [`Input`], `io.Concat`, an iterable read as
-//! bytes, [`Cursor`], a stream over in-memory data, and [`Window`], a window of a seekable
-//! stream.
+//! bytes, [`Cursor`], a stream over in-memory data, [`Window`], a window of a seekable
+//! stream, and [`Tee`], which copies what passes through a stream to a second one.
 //!
 //! A seekable handle that reads and writes holds read-ahead or pending writes, never both:
 //! a write first moves the handle back over unread bytes, and a read or seek first flushes.
@@ -25,11 +25,13 @@ use dolang_util::{shared::Locked, utf8};
 
 mod copy;
 mod methods;
+mod tee;
 
 use futures::io::{
     AsyncBufRead, AsyncRead, AsyncReadExt, AsyncSeek, AsyncSeekExt, AsyncWrite, AsyncWriteExt,
 };
 use methods::Source;
+use tee::Tee;
 
 use crate::{
     BYTE_STREAM_CHUNK_SIZE,
@@ -548,6 +550,7 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
         reg.register_state::<ConcatType>(concat);
         let cursor = reg.register_type::<Cursor>();
         let window = reg.register_type::<Window>();
+        let tee = reg.register_type::<Tee>();
         let io = &reg.singletons().io;
         let size = reg.sym("size");
         reg.module("io")
@@ -556,6 +559,7 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
             .value("Concat", concat)
             .value("Cursor", cursor)
             .value("Window", window)
+            .value("Tee", tee)
             .function("copy", async move |strand, args, out| {
                 unpack!(strand, args => src, dst, ?:size);
                 let size = size_arg(strand, size.filter(|size| !size.is_nil()))?;

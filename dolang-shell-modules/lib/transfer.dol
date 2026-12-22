@@ -427,11 +427,10 @@ class Cache
       else
         "w"
       part.open $mode do |file|
-        for chunk = response.io().chunks()
-          file.write $chunk
-          if state
-            state.update $chunk
-          indicator.delta $chunk.len
+        let out = indicator.track $file
+        if state
+          out = io.Tee $out $state
+        io.copy $response.io() $out
 
       let size = part.metadata().size
       if (total != nil && size != total)

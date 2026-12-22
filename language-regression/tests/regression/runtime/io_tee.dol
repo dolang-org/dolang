@@ -1,0 +1,181 @@
+import std: error
+import io:
+  - Io
+  - Cursor
+  - Tee
+  - Window
+  - copy
+import regression2: {byte_read, byte_write}
+
+# An in-memory stream that reads and writes at most `most` bytes at a time.
+# Reads and writes have separate positions.
+class Slow: Io
+  pub field source out = BinBuf()
+  pub field most = 4
+  pub field flushes = 0
+
+  def (init) self source = b""
+    self.source = source
+
+  #[getter]
+  pub def readable _self
+    true
+
+  #[getter]
+  pub def writable _self
+    true
+
+  pub def read_some self size
+    let n = size.min(self.most).min(self.source.len)
+    let chunk = (self.source[..n])
+    self.source = (self.source[n..])
+    chunk
+
+  pub def write_some self data
+    let bytes = (Bin data)
+    let n = bytes.len.min(self.most)
+    self.out.extend (bytes[..n])
+    n
+
+  pub def flush self
+    self.flushes = (self.flushes + 1)
+
+  pub def data self
+    self.out.freeze()
+
+# Runs `scenario` with a constructor for each kind of second stream: native, and
+# served through its methods. `data` gives what the stream got.
+def seconds scenario
+  let buf = BinBuf()
+  scenario (Cursor buf) (do buf.freeze())
+  let slow = Slow()
+  scenario $slow (do slow.data())
+
+# Reads copy what they return, whichever kind each stream is
+for make = [(do Cursor b"0123456789"), (do Slow b"0123456789")]
+  seconds do |second data|
+    let tee = Tee $make() $second
+    assert_eq (tee.read_some 3) b"012"
+    assert_eq (tee.read 5) b"34567"
+    assert_eq (tee.read_all()) b"89"
+    assert_eq (tee.read_some 3) b""
+    assert_eq $data() b"0123456789"
+
+  # A native consumer reads through the tee
+  seconds do |second data|
+    assert_eq (byte_read (Tee make() second)) b"0123456789"
+    assert_eq $data() b"0123456789"
+
+# Writes copy what the stream took, in full
+seconds do |out written|
+  seconds do |second data|
+    let tee = Tee $out $second
+    assert_eq (tee.write "abcdef" b"gh") 8
+    assert_eq (tee.write "") 0
+    tee.put 12
+    assert_eq $data() b"abcdefgh12"
+  # Once for each kind of second stream
+  assert_eq $written() b"abcdefgh12abcdefgh12"
+
+seconds do |out written|
+  seconds do |second data|
+    copy (Cursor b"0123456789") (Tee out second)
+    assert_eq $data() b"0123456789"
+  assert_eq $written() b"01234567890123456789"
+
+# A native consumer writes through the tee
+seconds do |second data|
+  let buf = BinBuf()
+  byte_write (Tee (Cursor buf) second) b"0123456789"
+  assert_eq [buf.freeze(), data()] [b"0123456789", b"0123456789"]
+
+# Only the bytes a short write took are copied
+seconds do |second data|
+  let tee = Tee $Slow() $second
+  assert_eq (tee.write_some "abcdef") 4
+  assert_eq $data() b"abcd"
+seconds do |second data|
+  let tee = Tee (Window (Cursor BinBuf()) (..3)) $second
+  assert_eq (tee.write "abcdef") 3
+  assert_eq $data() b"abc"
+
+# Both directions are copied, in order
+let both = Slow b"response"
+seconds do |second data|
+  both.source = b"response"
+  let tee = Tee $both $second
+  tee.write "request "
+  assert_eq (tee.read_all()) b"response"
+  assert_eq $data() b"request response"
+
+# It has the stream's directions, and never seeks
+def caps tee => (tee.readable, tee.writable, tee.seekable, tee.forkable)
+let sink = Cursor $BinBuf()
+assert_eq (caps (Tee (Cursor b"") sink)) (true, false, false, false)
+assert_eq (caps (Tee (Cursor BinBuf()) sink)) (true, true, false, false)
+assert_eq (caps (Tee Slow() sink)) (true, true, false, false)
+assert_eq (type (Tee Slow() sink)) $Tee
+assert (type (Tee Slow() sink) Io)
+assert_throws $error.UnsupportedError do Tee(Cursor(b""), sink).seek(0)
+assert_throws $error.StateError str: "state error: stream is not writable" do
+  Tee(Cursor(b""), sink).write("a")
+
+# Flushing and closing flush both streams, and leave them open
+let first = Slow()
+let second = Slow()
+let tee = Tee $first $second
+tee.flush()
+assert_eq [first.flushes, second.flushes] [1, 1]
+tee.close()
+tee.close()
+assert_eq [first.flushes, second.flushes] [2, 2]
+assert_eq (caps tee) (false, false, false, false)
+for ends = [(first, second), (first, sink), (sink, first), (sink, Cursor(BinBuf()))]
+  let tee = Tee ...ends
+  tee.close()
+  assert_throws $error.StateError str: "state error: stream is closed" do tee.read_some 1
+  assert_throws $error.StateError do tee.flush()
+  for stream = ends => assert_eq (stream.write "x") 1
+
+# A failure of the second stream comes after the bytes moved
+let full = do Window (Cursor BinBuf()) (..2)
+let source = Cursor b"abcdef"
+assert_throws $error.RuntimeError do Tee(source, full()).read_some(4)
+assert_eq (source.read_all()) b"ef"
+let source = Slow b"abcdef"
+assert_throws $error.RuntimeError do Tee(source, full()).read_some(4)
+assert_eq (source.read_all()) b"ef"
+
+# An exception from a stream's method propagates unchanged
+class Failing: Slow
+  pub def read_some _self _size
+    throw error.StateError "read failed"
+
+  pub def write_some _self _data
+    throw error.StateError "write failed"
+
+for other = [Cursor(BinBuf()), Slow()]
+  assert_throws $error.StateError str: "state error: read failed" do
+    Tee(Failing(), other).read(1)
+  assert_throws $error.StateError str: "state error: write failed" do
+    Tee(Failing(), other).write("a")
+for other = [Cursor(b"abc"), Slow(b"abc")]
+  assert_throws $error.StateError str: "state error: write failed" do
+    Tee(other, Failing()).read(1)
+
+# Unsuitable streams are refused
+class Neither: Io
+  pub field unused = nil
+
+assert_throws $error.TypeError str: "type error: expected `io.Io` for `stream`" do Tee 1 $sink
+assert_throws $error.TypeError str: "type error: expected `io.Io` for `second`" do Tee $sink 1
+assert_throws $error.ValueError do Tee $Neither() $sink
+assert_throws $error.ValueError str: "value error: second must be writable" do
+  Tee $sink (Cursor b"")
+
+# A tee of a tee
+let one = BinBuf()
+let two = BinBuf()
+let nested = Tee (Tee (Cursor b"abc") (Cursor one)) (Cursor two)
+assert_eq (nested.read_all()) b"abc"
+assert_eq [one.freeze(), two.freeze()] [b"abc", b"abc"]
