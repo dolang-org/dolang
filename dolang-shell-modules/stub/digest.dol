@@ -2,19 +2,35 @@
 
 @check strict
 
-import io: {@Io}
+import io: {Io}
 
 # Supertype for stateful digest handles.
 #
-# Putting a [`Str`](std.Str), [`Bin`](std.Bin) or [`Io`](io.Io) value
-# updates the digest state with its bytes, as [`update`](digest.State.update)
-# does.
-pub class State: Sink[Str | Bin | Io]
+# A state is a write-only [`Io`](io.Io) that hashes the bytes written to it, so
+# it can be the destination of [`io.copy`](io.copy) or of anything else that
+# writes to a stream. Bytes written from several strands are hashed in the
+# order they arrive, and those given to one call stay together.
+#
+# ## Example
+#
+# ```playground
+# #> import digest:
+# #>   - Sha256
+# #>   - sha256
+# #> import io
+# #> import test:
+# #>   - assert_eq
+# let state = Sha256()
+# io.copy (io.Cursor b"abc") $state
+# assert_eq $state.digest() (sha256 "abc")
+# ```
+pub class State: Io
   # Returns the current digest bytes without consuming the handle.
   #
   # ## Returns
   #
-  # A snapshot of the digest so far.
+  # A snapshot of the digest so far, which includes everything already written.
+  # The state doesn't need a [`flush`](io.Io.flush) first.
   #
   # ## Example
   #
@@ -46,7 +62,6 @@ pub class State: Sink[Str | Bin | Io]
   # ```playground
   # #> import digest:
   # #>   - Blake3
-  # #>   - blake3
   # #> import test:
   # #>   - assert_eq
   # let state = Blake3()
@@ -54,22 +69,12 @@ pub class State: Sink[Str | Bin | Io]
   # state.update b"c"
   # assert_eq "${state.digest():x}"
   #   6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85
-  #
-  # let sink = Blake3()
-  # sink.put "ab"
-  # sink.put b"c"
-  # assert_eq $sink.digest() (blake3 "abc")
   # ```
   pub def update
     self
-    # Input to hash. An [`Io`](io.Io) is read to its end and stays open.
-    data @ (Str | Bin | Io)
+    # Input to hash. To hash the rest of a stream, use [`io.copy`](io.copy).
+    data @ (Str | Bin)
   do -> State
-    ...
-
-  # Updates the digest state with the value's bytes, as
-  # [`update`](digest.State.update) does.
-  pub def (put) self value @ (Str | Bin | Io)
     ...
 
 # [`State`](digest.State) handle for BLAKE3.

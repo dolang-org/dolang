@@ -1,6 +1,7 @@
 @check strict
 
-import digest
+import compress
+  digest
   fs
   io
   strand:
@@ -10,13 +11,11 @@ import digest
     - vfs
   test:
     - assert
-    - assert_catch
     - assert_eq
     - assert_type
     - assert_throws
     - test
   std:
-    - ConflictError
     - TypeError
     - ValueError
 
@@ -80,6 +79,9 @@ def test_state func@Hash ty@(() -> digest.State) expected_abc@Str
   let state = ty()
   assert_eq (type state) $ty
   assert_type $digest.State $state
+  assert_type $io.Io $state
+  assert $state.writable
+  assert !state.readable
 
   let same = state.update "a"
   assert_eq $same $state
@@ -98,6 +100,11 @@ def test_state func@Hash ty@(() -> digest.State) expected_abc@Str
   sink.put "ab"
   sink.put b"c"
   assert_eq (sink.digest()) (func "abc")
+
+  let stream = ty()
+  assert_eq (stream.write "a" b"b") 2
+  assert_eq (stream.write_some "c") 1
+  assert_eq (stream.digest()) (func "abc")
 
 #[test]
 def blake3()
@@ -139,8 +146,13 @@ def state_type_is_not_instantiable()
 #[test]
 def update_rejects_non_string_non_binary()
   let bad = digest.Blake3()
-  assert_throws $TypeError str: "type error: expected `Str`, `Bin`, or a byte I/O provider" do
-    bad.update (123 !@ std.Unknown)
+  for value = [123, io.Cursor(b"abc")]
+    assert_throws $TypeError str: "type error: expected `Str` or `Bin`" do
+      bad.update (value !@ std.Unknown)
+    assert_throws $TypeError str: "type error: expected `Str` or `Bin`" do
+      bad.write "a" (value !@ std.Unknown)
+  # A rejected write hashes none of its pieces.
+  assert_eq (bad.digest()) (digest.blake3 "")
 
 #[test]
 def digest_functions_reject_non_string_non_binary()
@@ -158,7 +170,7 @@ def hashes_open_files()
       assert $file.readable
     def updates file @ (fs.File | fs.RawFile)
       let state = ty()
-      state.update $file
+      assert_eq (io.copy file state) $data.len
       assert_eq (state.digest()) (func data)
       assert $file.readable
     for check = [hashes, updates]
@@ -181,32 +193,63 @@ def hashes_do_streams()
     assert_eq (func (io.Cursor data)) $expected
 
     let state = ty()
-    state.update (Pieces data)
+    assert_eq (state.update data) $state
     assert_eq (state.digest()) $expected
-    let sink = ty()
-    sink.put (Pieces data)
-    assert_eq (sink.digest()) $expected
+    for source = [Pieces(data), io.Cursor(data)]
+      let state = ty()
+      assert_eq (io.copy source state) $data.len
+      assert_eq (state.digest()) $expected
 
 #[test]
-def concurrent_update_is_rejected()
+def writes_and_copies_are_hashed_in_order()
+  let data = join $lines()
+  for func ty = ALGORITHMS
+    let state = ty()
+    state.update "head"
+    io.copy (io.Cursor data) $state
+    # A digest partway through leaves the state as it was.
+    assert_eq (state.digest()) (func (join ["head", str(data)]))
+    state.write "mid" "dle"
+    io.copy (Pieces data) $state
+    state.put "tail"
+    let all = join ["head", str(data), "middle", str(data), "tail"]
+    assert_eq (state.digest()) (func all)
+
+#[test]
+def compresses_into_state()
+  let data = join $lines()
+  let packed = BinBuf()
+  let state = digest.Sha256()
+  for out = [io.Cursor(packed), state]
+    compress.compress $out :GZIP: do |stream| io.copy (io.Cursor data) $stream
+  assert_eq (state.digest()) (digest.sha256 packed.freeze())
+
+#[test]
+def overlapping_updates_both_land()
   let state = digest.Sha256()
   let stream = Pieces b"abc"
-  let errors @ Array[ConflictError] = []
   stream.on_read = do
-    if (errors.len == 0)
-      errors.push $ assert_catch $ConflictError do state.update "x"
-  state.update $stream
-  assert_eq $errors.len 1
-  assert_eq (state.digest()) (digest.sha256 "abc")
+    if (stream.pos == 0)
+      state.update "x"
+  io.copy $stream $state
+  assert_eq (state.digest()) (digest.sha256 "xabc")
+
+  # Each call's bytes stay together, whichever is first.
+  let data = join $lines()
+  let state = digest.Sha256()
+  fork
+    do state.update $data
+    do state.update $data
+    do state.update $data
+  assert_eq (state.digest()) (digest.sha256 (join [str(data), str(data), str(data)]))
 
 #[test]
 def unreadable_stream_is_rejected()
   assert_throws $ValueError str: "value error: data must be readable" do
     digest.blake3 (Drain())
-  assert_throws $ValueError do digest.Md5().update (Drain())
 
 #[test]
-def canceled_update_keeps_state()
+def canceled_copy_keeps_state()
   let data = join $lines()
   let started_send started = channel()
   let go_send go = channel()
@@ -216,11 +259,12 @@ def canceled_update_keeps_state()
       started_send.put true
       go.next()
   let state = digest.Blake3()
-  let worker = spawn do state.update $stream
+  let worker = spawn do io.copy $stream $state
   started.next()
   worker.cancel()
   worker.wait()
   go_send.close()
-  # The chunks hashed before the cancel stay in the state, which is usable.
-  assert (state.digest() != digest.blake3(b""))
-  let _ = state.update "more"
+  # What was written before the cancel stays in the state, which is usable.
+  let kept = data[..stream.pos]
+  state.update "more"
+  assert_eq (state.digest()) (digest.blake3 (join [str(kept), "more"]))
