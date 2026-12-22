@@ -1,6 +1,8 @@
 use std::{
     cell::{Cell, RefCell},
+    pin::pin,
     rc::Rc,
+    sync::Arc,
     time::Duration,
 };
 
@@ -10,19 +12,24 @@ use dolang::runtime::value::fmt::Format;
 use dolang::runtime::object::fmt;
 
 use dolang::runtime::{
-    Error, Instance, Object, Result, State, Strand, Sym, Value, call, method,
+    Error, Instance, Object, Result, State, Strand, Sym, Value, call,
+    error::ErrorKind,
+    io::{self, IoCaps},
+    method,
     object::TypeBuilder,
     strand::{self, Local},
     unpack,
-    value::{DictPairs, RecordPairs, Singleton, Slot, View},
+    value::{DictPairs, Nil, RecordPairs, Root, Singleton, Slot, View},
     vm::Register,
     with_instance, with_slots,
 };
+use futures::future::{Either, select};
 
 use crate::{
     global::Global,
     plain::{self, PlainBar},
     style::{self, Attr, AttrKeys, Color, ColorKeys, DEFAULT_ICON, Style, StyleKeys, Units},
+    track::{Activity, Position, Tally, track},
 };
 
 // The browser has no terminal for indicatif, so there stand-ins replace
@@ -32,6 +39,8 @@ mod interactive;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #[path = "progress/web.rs"]
 mod interactive;
+
+pub(crate) use interactive::SharedBar;
 
 // --- Strand-local state ---
 
@@ -69,8 +78,8 @@ impl<'v> Local<'v> for ProgressLocal {
 
 // --- Helpers ---
 
-fn check_closed<'v, 's>(strand: &mut Strand<'v, 's>, closed: &Cell<bool>) -> Result<'v, 's, ()> {
-    if closed.get() {
+fn check_closed<'v, 's>(strand: &mut Strand<'v, 's>, tally: &Tally) -> Result<'v, 's, ()> {
+    if tally.is_closed() {
         Err(Error::state_error(strand, "closed"))
     } else {
         Ok(())
@@ -247,6 +256,14 @@ impl IndicatorBar {
             Self::Interactive(bar) => bar.dec(n),
         }
     }
+
+    /// The position, for the streams that advance it.
+    fn shared_position(&self) -> Position {
+        match self {
+            Self::Plain(bar) => Position::Plain(bar.shared_position()),
+            Self::Interactive(bar) => Position::Interactive(bar.shared()),
+        }
+    }
 }
 
 /// How to take down an indicator when its block ends.
@@ -332,13 +349,13 @@ async fn install_indicator<'v, 's>(
 
     let annex = IndicatorAnnex {
         global,
+        tally: Arc::new(Tally::new(bar.shared_position())),
         bar,
         plain: match &kind {
             ShowKind::Plain { info, .. } => Some(info.clone()),
             _ => None,
         },
-        closed: Cell::new(false),
-        progressed: Cell::new(false),
+        reporter: RefCell::new(None),
     };
     global
         .types
@@ -360,12 +377,23 @@ async fn finish_indicator<'v, 's>(
     active: ShowKind,
     slot: &Value<'v>,
 ) -> Result<'v, 's, ()> {
-    with_instance!(strand, global.types.indicator.cast(slot).unwrap(), |inst| {
-        inst.annex().closed.set(true);
+    let reporter = with_instance!(strand, global.types.indicator.cast(slot).unwrap(), |inst| {
+        let annex = inst.annex();
+        annex.tally.close();
+        annex.reporter.take()
     });
+    // A line the reporter has begun ends before the closing one starts.
+    let reported = match reporter {
+        Some(reporter) => {
+            with_slots!(strand, |mut out| {
+                method!(strand, &*reporter, global.join, &mut out)
+            })
+        }
+        None => Ok(()),
+    };
 
     match active {
-        ShowKind::None => Ok(()),
+        ShowKind::None => reported,
         ShowKind::Interactive {
             bar,
             prev_depth,
@@ -375,7 +403,7 @@ async fn finish_indicator<'v, 's>(
             local.depth.set(prev_depth);
             local.parent_id.set(prev_parent_id);
             bar.finish();
-            Ok(())
+            reported
         }
         ShowKind::Plain {
             bar,
@@ -387,10 +415,11 @@ async fn finish_indicator<'v, 's>(
             local.depth.set(prev_depth);
             local.parent_id.set(prev_parent_id);
 
-            match plain::maybe_format(&bar, &info, true, plain::LineEvent::End) {
+            let finished = match plain::maybe_format(&bar, &info, true, plain::LineEvent::End) {
                 Some(line) => write_plain_line(strand, global, &info, &line).await,
                 None => Ok(()),
-            }
+            };
+            reported.and(finished)
         }
     }
 }
@@ -762,10 +791,17 @@ pub(crate) struct IndicatorAnnex<'v> {
     global: State<'v, Global<'v>>,
     bar: IndicatorBar,
     plain: Option<Rc<plain::PlainInfo>>,
-    closed: Cell<bool>,
-    /// Whether this indicator has been given any progress yet — see
-    /// [`set_position`](IndicatorAnnex::set_position).
-    progressed: Cell<bool>,
+    tally: Arc<Tally>,
+    /// The task of the strand that writes status lines for the indicator's
+    /// streams, once a plain indicator has one.
+    reporter: RefCell<Option<Root<'v>>>,
+}
+
+/// Ends the reporter of an indicator whose block never finished.
+impl Drop for IndicatorAnnex<'_> {
+    fn drop(&mut self) {
+        self.tally.close();
+    }
 }
 
 impl IndicatorAnnex<'_> {
@@ -775,7 +811,7 @@ impl IndicatorAnnex<'_> {
     /// ground it just covered, so it isn't counted toward the throughput
     /// estimate.
     fn set_position(&self, pos: u64) {
-        let first = !self.progressed.replace(true);
+        let first = !self.tally.progress();
         self.bar.set_position(pos, first);
         if first && let Some(info) = &self.plain {
             info.reset_rate();
@@ -791,7 +827,7 @@ impl IndicatorAnnex<'_> {
         } else {
             self.bar.dec(n.unsigned_abs());
         }
-        self.progressed.set(true);
+        self.tally.progress();
     }
 }
 
@@ -823,6 +859,51 @@ async fn maybe_emit_plain<'v, 's>(
     Ok(())
 }
 
+/// Writes rate-limited status lines as an indicator's streams move bytes, until
+/// the indicator closes.
+async fn report<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    global: State<'v, Global<'v>>,
+    bar: &IndicatorBar,
+    info: Rc<plain::PlainInfo>,
+    tally: &Tally,
+) -> Result<'v, 's, ()> {
+    let info = Some(info);
+    while tally.activity().await == Activity::Moved {
+        let due = info
+            .as_ref()
+            .map_or(Duration::ZERO, |info| info.until_due());
+        if !due.is_zero() {
+            let sleep = pin!(dolang_ext_time::sleep(due));
+            if let Either::Left(_) = select(pin!(tally.closed()), sleep).await {
+                break;
+            }
+        }
+        maybe_emit_plain(strand, global, bar, &info, false).await?;
+    }
+    Ok(())
+}
+
+/// Starts the reporter of a plain indicator that has none.
+fn start_reporter<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    annex: &IndicatorAnnex<'v>,
+) -> Result<'v, 's, ()> {
+    let Some(info) = annex.plain.clone() else {
+        return Ok(());
+    };
+    if annex.reporter.borrow().is_some() {
+        return Ok(());
+    }
+    let (global, bar, tally) = (annex.global, annex.bar.clone(), annex.tally.clone());
+    let mut task = Root::new(strand);
+    strand.spawn_background(Nil, None, &mut task, async move |strand, _, _| {
+        report(strand, global, &bar, info, &tally).await
+    })?;
+    annex.reporter.replace(Some(task));
+    Ok(())
+}
+
 impl<'v> Object<'v> for Indicator {
     const NAME: &'v str = "Indicator";
     const MODULE: &'v str = "progress";
@@ -848,30 +929,30 @@ impl<'v> Object<'v> for Indicator {
         builder
             // --- Getters (read-only; see `update` for writes) ---
             .get("message", |this, strand, out| {
-                check_closed(strand, &this.annex().closed)?;
+                check_closed(strand, &this.annex().tally)?;
                 strand.store(out, this.annex().bar.message().as_str());
                 Ok(())
             })
             .get("icon", |this, strand, out| {
-                check_closed(strand, &this.annex().closed)?;
+                check_closed(strand, &this.annex().tally)?;
                 strand.store(out, this.annex().bar.prefix().as_str());
                 Ok(())
             })
             .get("total", |this, strand, out| {
-                check_closed(strand, &this.annex().closed)?;
+                check_closed(strand, &this.annex().tally)?;
                 if let Some(n) = this.annex().bar.length() {
                     strand.store(out, n);
                 }
                 Ok(())
             })
             .get("position", |this, strand, out| {
-                check_closed(strand, &this.annex().closed)?;
+                check_closed(strand, &this.annex().tally)?;
                 strand.store(out, this.annex().bar.position());
                 Ok(())
             })
             // --- Methods ---
             .method("delta", async move |this, strand, args, _out| {
-                check_closed(strand, &this.annex().closed)?;
+                check_closed(strand, &this.annex().tally)?;
                 unpack!(strand, args => ?amount);
                 let n = match amount {
                     Some(v) => v
@@ -883,8 +964,33 @@ impl<'v> Object<'v> for Indicator {
                 annex.advance(n);
                 maybe_emit_plain(strand, annex.global, &annex.bar, &annex.plain, false).await
             })
+            .method("track", async move |this, strand, args, out| {
+                let annex = this.annex();
+                check_closed(strand, &annex.tally)?;
+                unpack!(strand, args => stream);
+                let handle = io::get(strand, &stream, |strand, caps| {
+                    if caps.intersects(IoCaps::READ | IoCaps::WRITE) {
+                        Ok(())
+                    } else {
+                        Err(Error::value(strand, "stream must be readable or writable"))
+                    }
+                })
+                .map_err(|err| {
+                    if err.kind() == ErrorKind::Unsupported {
+                        Error::type_error(strand, "expected `io.Io`")
+                    } else {
+                        err
+                    }
+                })?;
+                let Ok(tracked) = track(handle, annex.tally.clone()) else {
+                    return Err(Error::value(strand, "stream must be readable or writable"));
+                };
+                start_reporter(strand, &annex)?;
+                strand.store(out, tracked);
+                Ok(())
+            })
             .method("update", async move |this, strand, args, _out| {
-                check_closed(strand, &this.annex().closed)?;
+                check_closed(strand, &this.annex().tally)?;
                 unpack!(strand, args => ?:icon, ?:message, ?:total, ?:position, ?:delta, ?:units);
 
                 if position.is_some() && delta.is_some() {

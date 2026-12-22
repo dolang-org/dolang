@@ -1058,6 +1058,13 @@ impl<'v> Object<'v> for Stream {
                 strand.store(out, pos);
                 Ok(())
             })
+            .method("flush", async move |this, strand, args, _out| {
+                unpack!(strand, args =>);
+                let mut borrow = this.borrow_mut(strand)?;
+                borrow.check(strand, IoCaps::empty())?;
+                let res = borrow.lock(strand).await?.flush().await;
+                res.into_do_io(strand)
+            })
             .method("close", async move |this, strand, args, _out| {
                 unpack!(strand, args =>);
                 let mut borrow = this.borrow_mut(strand)?;

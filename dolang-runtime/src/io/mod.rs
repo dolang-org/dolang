@@ -620,6 +620,7 @@ pub struct ByteHandle {
     prefix: Vec<u8>,
     /// The static bytes the handle reads, for [`StaticBytes`].
     origin: Option<&'static [u8]>,
+    holds_writes: bool,
 }
 
 impl ByteHandle {
@@ -629,6 +630,7 @@ impl ByteHandle {
             caps,
             prefix: Vec::new(),
             origin: None,
+            holds_writes: false,
         }
     }
 
@@ -747,12 +749,22 @@ impl ByteHandle {
             caps: caps & (IoCaps::READ | IoCaps::WRITE) | IoCaps::SEEK | IoCaps::FORK,
             prefix: Vec::new(),
             origin: None,
+            holds_writes: false,
         }
     }
 
     /// The handle's capabilities.
     pub fn caps(&self) -> IoCaps {
         self.caps
+    }
+
+    /// Whether the handle reports a write as done while it still holds the bytes, and loses
+    /// them if it is dropped without flushing or closing.
+    ///
+    /// This is so for a stream served through its own `Io` methods. A holder that lends the
+    /// handle to consumers that may not flush it has to flush after each write.
+    pub fn holds_writes(&self) -> bool {
+        self.holds_writes
     }
 
     /// Creates a [fork](AsyncFork) whose position starts at the absolute `offset`. Without

@@ -7,7 +7,7 @@ downloads files concurrently with progress reporting:
 
 ```
 #!/usr/bin/env -S dolang --fail warning
-import args progress http fs url strand
+import args fs http io progress strand url
 
 def download client url
   let name = url.name
@@ -21,9 +21,7 @@ def download client url
         message: $name
         total: (len && int len)
         units: :BYTES:
-        do |w| for chunk = resp.io().chunks()
-          file.write $chunk
-          w.delta $chunk.len
+        do |w| io.copy $w.track(resp.io()) $file
       success = true
     finally
       if !success

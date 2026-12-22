@@ -41,6 +41,14 @@ impl Scope {
     }
 }
 
+pub(crate) enum SharedBar {}
+
+impl SharedBar {
+    pub(crate) fn inc(&self, _n: u64) {
+        match *self {}
+    }
+}
+
 #[derive(Clone)]
 pub(super) enum Bar {}
 
@@ -78,6 +86,10 @@ impl Bar {
     }
 
     pub(super) fn dec(&self, _n: u64) {
+        match *self {}
+    }
+
+    pub(super) fn shared(&self) -> SharedBar {
         match *self {}
     }
 

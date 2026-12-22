@@ -569,11 +569,7 @@ def put_url source@Path destination@Url headers@(BaseDict[Str | Sym, Str] | nil)
     source.open buffer: false do |file|
       let response = http.put $destination
         headers: (headers || ({} @ Dict[Str, Str]))
-        body: do |out|
-          loop
-            let copied = io.copy $file $out size: 65536
-            if (copied == 0) => break
-            indicator.delta $copied
+        body: $indicator.track(file)
       response.close()
 
 # Uploads a local file to an HTTP(S) URL with a `PUT` request.
@@ -781,9 +777,7 @@ do -> nil
         let values = (filesystem_metadata path :FILE: metadata)
         archive.entry $name size: $file_metadata.size ...values do |entry|
           path.open buffer: false do |file|
-            for chunk = file
-              entry.write $chunk
-              indicator.delta $chunk.len
+            io.copy $indicator.track(file) $entry
       else
         throw std.ValueError "unsupported file type while packing: $path"
 
@@ -812,9 +806,7 @@ do -> nil
         # without which an entry over 4 GiB cannot be written at all.
         archive.open (str name) mode: $values[:mode:] size: $file_metadata.size do |entry|
           path.open buffer: false do |file|
-            for chunk = file
-              entry.write $chunk
-              indicator.delta $chunk.len
+            io.copy $indicator.track(file) $entry
       else
         throw std.ValueError "unsupported file type while packing: $path"
 
@@ -1153,9 +1145,7 @@ class TarUnpack
           if (item != nil && item.kind == :FILE:)
             let destination = (output_path root item)
             destination.open w do |file|
-              for chunk = entry
-                file.write $chunk
-                indicator.delta $chunk.len
+              io.copy $entry $indicator.track(file)
     finish_links $root $placed $outputs
     finish_metadata $root $placed
 
@@ -1207,18 +1197,9 @@ class ZipUnpack
             archive.open $item.raw do |entry|
               let destination = (output_path root item)
               destination.open w do |file|
-                let remaining = item.size
-                while (remaining > 0)
-                  let amount = if (remaining < 65536)
-                    remaining
-                  else
-                    65536
-                  let chunk = (entry.read amount)
-                  if (chunk.len == 0)
-                    throw std.ValueError "truncated ZIP entry: $(item.raw)"
-                  file.write $chunk
-                  indicator.delta $chunk.len
-                  remaining = (remaining - chunk.len)
+                let copied = io.copy $entry $indicator.track(file) size: $item.size
+                if (copied < item.size)
+                  throw std.ValueError "truncated ZIP entry: $(item.raw)"
                 entry.read 1
     finish_links $root $placed $outputs
     finish_metadata $root $placed

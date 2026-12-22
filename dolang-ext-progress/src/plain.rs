@@ -2,6 +2,10 @@ use std::{
     cell::{Cell, RefCell},
     fmt::{self, Display, Formatter},
     rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -28,7 +32,9 @@ struct PlainBarState {
     prefix: RefCell<String>,
     message: RefCell<String>,
     length: Cell<Option<u64>>,
-    position: Cell<u64>,
+    /// Shared with the streams that advance the indicator, which may be polled
+    /// off the VM's thread.
+    position: Arc<AtomicU64>,
     started: Instant,
 }
 
@@ -38,7 +44,7 @@ impl PlainBar {
             prefix: RefCell::default(),
             message: RefCell::default(),
             length: Cell::new(length),
-            position: Cell::new(0),
+            position: Arc::default(),
             started: Instant::now(),
         }))
     }
@@ -68,23 +74,41 @@ impl PlainBar {
     }
 
     pub(crate) fn position(&self) -> u64 {
-        self.0.position.get()
+        self.0.position.load(Ordering::Relaxed)
     }
 
     pub(crate) fn set_position(&self, position: u64) {
-        self.0.position.set(position);
+        self.0.position.store(position, Ordering::Relaxed);
     }
 
     pub(crate) fn inc(&self, n: u64) {
-        self.set_position(self.position().saturating_add(n));
+        advance(&self.0.position, n);
     }
 
     pub(crate) fn dec(&self, n: u64) {
-        self.set_position(self.position().saturating_sub(n));
+        change(&self.0.position, |pos| pos.saturating_sub(n));
+    }
+
+    /// The position, for a stream that advances it.
+    pub(crate) fn shared_position(&self) -> Arc<AtomicU64> {
+        self.0.position.clone()
     }
 
     fn elapsed(&self) -> Duration {
         self.0.started.elapsed()
+    }
+}
+
+/// Advances a [`PlainBar`]'s position.
+pub(crate) fn advance(position: &AtomicU64, n: u64) {
+    change(position, |pos| pos.saturating_add(n));
+}
+
+fn change(position: &AtomicU64, f: impl Fn(u64) -> u64) {
+    let (set, fetch) = (Ordering::Relaxed, Ordering::Relaxed);
+    let mut pos = position.load(fetch);
+    while let Err(current) = position.compare_exchange_weak(pos, f(pos), set, fetch) {
+        pos = current;
     }
 }
 
@@ -228,6 +252,13 @@ impl PlainInfo {
     pub(crate) fn reset_rate(&self) {
         self.rate_sample.set(None);
         self.rate_smoothed.set(None);
+    }
+
+    /// How long until the rate limit allows another line.
+    pub(crate) fn until_due(&self) -> Duration {
+        self.last_emit.get().map_or(Duration::ZERO, |last| {
+            self.config.interval.saturating_sub(last.elapsed())
+        })
     }
 
     pub(crate) fn line_ending(&self) -> &[u8] {

@@ -13,6 +13,7 @@ use std::{io, time::SystemTime};
 use dolang::runtime::{AllocExt, Error, Output, Result, Strand, Value};
 
 pub use extension::TimeExt;
+pub use time::sleep;
 
 // Functions that only inspect values use `try_state`: no `time` object can exist before the
 // extension is initialized. Functions that create objects force initialization.

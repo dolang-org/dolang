@@ -22,6 +22,7 @@ pub(crate) struct Types<'v> {
 pub(crate) struct Global<'v> {
     pub(crate) types: Types<'v>,
     pub(crate) units: UnitSymbols<'v>,
+    pub(crate) join: Sym<'v, 'v>,
     pub(crate) local: LocalKey<'v, ProgressLocal>,
     /// The output captured when the sole active plain progress context begins.
     pub(crate) output: RefCell<Root<'v>>,
@@ -45,6 +46,7 @@ impl<'v> Global<'v> {
                 bytes: builder.sym("BYTES"),
                 percent: builder.sym("PERCENT"),
             },
+            join: builder.sym("join"),
             local,
             output: RefCell::new(Root::new(builder)),
             plain_active: Cell::new(false),

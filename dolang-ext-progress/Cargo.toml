@@ -10,6 +10,9 @@ rust-version.workspace = true
 [lib]
 doctest = false
 
+[dependencies.futures]
+workspace = true
+
 [dependencies.tokio]
 workspace = true
 features = ["io-util"]
@@ -27,6 +30,9 @@ workspace = true
 workspace = true
 
 [dependencies.dolang-ext-term]
+workspace = true
+
+[dependencies.dolang-ext-time]
 workspace = true
 
 # indicatif draws to a terminal, which the browser doesn't have; there every
