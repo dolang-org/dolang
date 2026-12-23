@@ -1,0 +1,64 @@
+@check strict
+
+# An argument that doesn't fit is reported alone: one beside it that solves a
+# variable they share isn't reported with it.
+
+@match Code[T]
+  type: :U16: => Code[Int]
+  type: :F32: => Code[Float]
+
+def ints n@Int -> Array[Int]
+  [n]
+
+def same[T] _a@Array[T] _b@Int -> T
+  (nil !@ T)
+
+def two[T] _a@Array[T] _b@Array[T] _c@Int -> T
+  (nil !@ T)
+
+def mapped[*K @ Sym, *T] **_fields @ {...(K): Array[T]} -> Struct[...(K): T]
+  (nil !@ Struct[...(K): T])
+
+def layout[*K @ Sym, *T] **_fields @ {...(K): BaseDict[Code[T]]} -> Struct[...(K): T]
+  (nil !@ Struct[...(K): T])
+
+pub def calls()
+  let _ = same $ints(1) x
+  # error: expected `Int`, found `"x"`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = same $ints(1) x
+  #    |                         ^
+  let _ = two $ints(1) $ints(2) x
+  # error: expected `Int`, found `"x"`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = two $ints(1) $ints(2) x
+  #    |                                 ^
+  let _ = mapped good: $ints(1) bad: x
+  # error: expected `Array[Value]`, found `"x"`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = mapped good: $ints(1) bad: x
+  #    |                                      ^
+
+# A nested call's own argument is still reported.
+pub def nested()
+  let _ = same $ints("x") 1
+# error: expected `Int`, found `"x"`
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _ = same $ints("x") 1
+#    |                      ^^^
+
+pub def cases()
+  let _ = layout version: {type: :U61:} ratio: {type: :F32:}
+# error: expected `Code`, found `{type: :U61:}`
+#   --> m.dol:LL:LL
+#    |
+# LL |   let _ = layout version: {type: :U61:} ratio: {type: :F32:}
+#    |                           ^^^^^^^^^^^^^
+#    |
+#    = note: `{type: :U61:}` fits no case of `Code`
+#    = note: case 1: `:U61:` does not fit `:U16:`
+#    = note: case 2: `:U61:` does not fit `:F32:`
