@@ -1,0 +1,94 @@
+# A decorated test is rejected where a layer gives what the one below doesn't
+# take, or leaves a parameter unsupplied.
+
+@check strict
+
+import test:
+  - @TestFn
+  - fixture
+  - matrix
+  - tagged
+  - test
+
+#[fixture]
+def mistyped[R @ {*(Sym): Value}]
+  func @ TestFn[{extra: Int, ...R}]
+  ...args @ R
+  <ScriptIn >ScriptOut
+do
+  func extra: 1 ...args
+
+# Takes `kind`, keeping it from the test
+#[fixture]
+def consume[R @ {*(Sym): Value}]
+  func @ TestFn[R]
+  :kind @ Str
+  ...args @ R
+  <ScriptIn >ScriptOut
+do
+  let _ @ Str = kind
+  func ...args
+
+#[test]
+#[matrix kind: [1]]
+def axis_type :kind@Str
+  # error: expected `test.TestFn[{kind: Int}]`, found `(kind: Str) -> nil`
+  #   --> main.dol:LL:LL
+  #    |
+  # LL | def axis_type :kind@Str
+  #    |     ^^^^^^^^^
+  #    |
+  #    = note: `Str` doesn't accept `Int`
+  #    = note: in `{kind: Str}`
+  let _ @ Str = kind
+
+#[test]
+#[matrix kind: ["a", tagged(1)]]
+def tagged_type :kind@Str
+  # error: expected `test.TestFn[{kind: Str | test.Tagged[Int]}]`, found `(kind: Str) -> nil`
+  #   --> main.dol:LL:LL
+  #    |
+  # LL | def tagged_type :kind@Str
+  #    |     ^^^^^^^^^^^
+  #    |
+  #    = note: `Str` doesn't accept `test.Tagged[Int]`
+  #    = note: in `{kind: Str}`
+  let _ @ Str = kind
+
+#[test]
+#[matrix kind: ["a"]]
+def unsupplied :kind@Str :other@Int
+  # error: `test.TestFn[{}]` does not fit this parameter
+  #   --> main.dol:LL:LL
+  #    |
+  # LL | #[matrix kind: ["a"]]
+  #    | ^^^^^^^^^^^^^^^^^^^^^
+  #    |
+  #    = note: `{other: Int}` requires `other: Int`, which `{}` may be missing
+  let _ @ (Str, Int) = (kind, other)
+
+#[test]
+#[mistyped]
+def injected_type :extra@Str
+  # error: expected `test.TestFn[{extra: Int}]`, found `(extra: Str) -> nil`
+  #   --> main.dol:LL:LL
+  #    |
+  # LL | def injected_type :extra@Str
+  #    |     ^^^^^^^^^^^^^
+  #    |
+  #    = note: `Str` doesn't accept `Int`
+  #    = note: in `{extra: Str}`
+  let _ @ Str = extra
+
+#[test]
+#[matrix kind: ["a"]]
+#[consume]
+def consumed_kind :kind@Str
+  # error: expected `test.TestFn[{kind: Str}]`, found `test.TestFn[{kind: Str, kind: Str}]`
+  #   --> main.dol:LL:LL
+  #    |
+  # LL | #[consume]
+  #    | ^^^^^^^^^^
+  #    |
+  #    = note: `{kind: Str, kind: Str}` requires `kind: Str, kind: Str`, which `{kind: Str}` may be missing
+  let _ @ Str = kind

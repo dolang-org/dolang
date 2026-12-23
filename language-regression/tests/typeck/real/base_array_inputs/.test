@@ -1,1 +1,1 @@
-repo-stubs: std rand compile term progress json toml yaml
+repo-modules: std rand compile term progress json toml yaml

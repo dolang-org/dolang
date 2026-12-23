@@ -92,10 +92,12 @@ use crate::{
 /// What a rule is blamed for of `outcome`, a contradiction it diagnoses: its
 /// causes, if any remain. What derives from what's expected of the rule's
 /// result is left to whatever expects it, and what derives from what's
-/// expected of an argument held back, to the argument.
+/// expected of an argument held back, to the argument. What another of
+/// `outcomes` derives is that check's.
 fn blamed(
     solver: &Solver<'_>,
     outcome: &Outcome,
+    outcomes: &[Outcome],
     apart: &FxHashSet<ObligationId>,
     isolated: &FxHashMap<ObligationId, Vec<ObligationId>>,
 ) -> Option<Vec<Contradicted>> {
@@ -111,6 +113,26 @@ fn blamed(
             !apart.contains(&node.obligation) && !seeded.contains(&node.obligation)
         })
     });
+    // A contradiction that another check derives, and this one only reaches
+    // through a variable's assignment, is that check's to report
+    if !causes.is_empty() {
+        let own = solver.derived(root(outcome));
+        let others: Vec<_> = outcomes
+            .iter()
+            .filter(|other| {
+                other.status == Status::Contradicted
+                    && diagnosed(&other.provenance).is_some()
+                    && root(other) != root(outcome)
+            })
+            .map(|other| solver.derived(root(other)))
+            .collect();
+        causes.retain(|cause| {
+            cause.path.last().is_none_or(|node| {
+                own.contains(&node.obligation)
+                    || !others.iter().any(|other| other.contains(&node.obligation))
+            })
+        });
+    }
     (all == 0 || !causes.is_empty()).then_some(causes)
 }
 
@@ -1660,7 +1682,7 @@ impl<'a> Flow<'a, '_> {
             && run.outcomes.iter().any(|outcome| {
                 outcome.status == Status::Contradicted
                     && diagnosed(&outcome.provenance).is_some()
-                    && blamed(&run.solver, outcome, &apart, &run.isolated).is_some()
+                    && blamed(&run.solver, outcome, &run.outcomes, &apart, &run.isolated).is_some()
             })
         {
             self.failures += 1;
@@ -1774,7 +1796,7 @@ impl<'a> Flow<'a, '_> {
             if outcome.status == Status::Contradicted
                 && let Some((_, OriginKind::Expression)) = diagnosed(&outcome.provenance)
                 && isolated.contains_key(&root(outcome))
-                && blamed(solver, outcome, apart, isolated).is_some()
+                && blamed(solver, outcome, outcomes, apart, isolated).is_some()
             {
                 held.extend(solver.derived(root(outcome)));
             }
@@ -1785,7 +1807,7 @@ impl<'a> Flow<'a, '_> {
         let contradicted = outcomes.iter().any(|outcome| {
             outcome.status == Status::Contradicted
                 && diagnosed(&outcome.provenance).is_some()
-                && blamed(solver, outcome, apart, isolated).is_some()
+                && blamed(solver, outcome, outcomes, apart, isolated).is_some()
         });
         for outcome in outcomes {
             let Some((span, kind)) = diagnosed(&outcome.provenance) else {
@@ -1804,7 +1826,8 @@ impl<'a> Flow<'a, '_> {
                     self.settle_unresolved(unsettled);
                 }
                 (kind, Status::Contradicted) => {
-                    let Some(mut causes) = blamed(solver, outcome, apart, isolated) else {
+                    let Some(mut causes) = blamed(solver, outcome, outcomes, apart, isolated)
+                    else {
                         continue;
                     };
                     if let OriginKind::Call { .. } = kind {

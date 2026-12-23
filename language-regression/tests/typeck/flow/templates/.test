@@ -1,1 +1,1 @@
-repo-stubs: std sqlite
+repo-modules: std sqlite

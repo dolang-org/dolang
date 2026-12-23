@@ -1,2 +1,2 @@
-repo-stubs: std json toml yaml
+repo-modules: std json toml yaml
 validated: false

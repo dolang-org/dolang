@@ -1,2 +1,2 @@
-repo-stubs: std strand regex
+repo-modules: std strand regex
 validated: true

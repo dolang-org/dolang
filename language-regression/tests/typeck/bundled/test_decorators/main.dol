@@ -5,11 +5,6 @@
 
 import load
 import test:
-  # error: module `test` not found
-  #   --> m.dol:LL:LL
-  #    |
-  # LL | import test:
-  #    |        ^^^^
   - @TestFn
   - fixture
   - matrix

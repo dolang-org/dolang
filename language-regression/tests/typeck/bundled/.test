@@ -1,0 +1,2 @@
+pipes: proc.PipeSender proc.PipeReceiver
+scripts: shell.Input shell.Output

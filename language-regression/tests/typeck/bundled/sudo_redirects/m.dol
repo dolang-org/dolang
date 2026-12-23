@@ -1,0 +1,29 @@
+# Redirects given to `sudo.run` replace the strand's streams. Without them, the
+# call needs the streams the function lacks.
+
+@check strict
+
+import sudo
+
+pub def lines() -> Array[Str]
+  let lines @ Array[Str] = []
+  sudo.run tee /etc/example stdin: ["x"] stdout: $lines.prechomp()
+  lines
+
+pub def chunks() -> BinBuf
+  let out = BinBuf()
+  sudo.run cat /etc/example stdin: /dev/null stdout: $out stderr: :STDOUT: mode: :CHUNK:
+  out
+
+pub def plain()
+  sudo.run cat /etc/example
+# error: expected output `Sink[Str]`, found the output of `plain`
+#   --> m.dol:LL:LL
+#    |
+# LL |   sudo.run cat /etc/example
+#    |   ^^^^^^^^^^^^^^^^^^^^^^^^^
+# error: expected input `Iter[Bin | Str]`, found the input of `plain`
+#   --> m.dol:LL:LL
+#    |
+# LL |   sudo.run cat /etc/example
+#    |   ^^^^^^^^^^^^^^^^^^^^^^^^^
