@@ -40,7 +40,7 @@ impl Extension for NetExt {
     }
 
     fn apply_vm<'v>(&self, builder: &mut Builder<'v>) -> Result<(), Infallible> {
-        builder.lazy::<global::Tag>(&["net", "net.unix"], |reg| {
+        builder.lazy::<global::Tag>(&["net", "net.unix", "net.windows"], |reg| {
             let global = Global::new(reg);
             let global = reg.register_state::<global::Tag>(global);
             module::configure_vm(reg, global);

@@ -1,4 +1,4 @@
-//! Listeners for every kind of socket, and the connections they accept but
+//! Listeners for every kind of connection, and the connections they accept but
 //! nothing claims yet.
 
 use std::{
@@ -20,13 +20,17 @@ use crate::{family::Family, global::Global, stream};
 /// Connections the system may hold for a listener by default.
 const BACKLOG: u32 = 1024;
 
-/// A listening socket registered with the reactor.
+/// Something that accepts connections, registered with the reactor.
 pub(crate) trait Accept: 'static {
     type Stream;
-    type Addr;
+    type Peer;
 
     /// Accepts a connection. Several calls may wait at once.
-    async fn accept(&self) -> io::Result<(Self::Stream, Self::Addr)>;
+    async fn accept(&self) -> io::Result<(Self::Stream, Self::Peer)>;
+
+    /// Frees what the listener holds, for one that can't when it is dropped.
+    /// Every call to `accept` has been dropped or is about to be.
+    async fn stop(&self) {}
 }
 
 /// An accepted connection's progress.
@@ -66,7 +70,7 @@ struct Shared<F: Family> {
     /// The socket, while the listener accepts. An accept holds its own
     /// reference, so none borrows the cell while it waits.
     listener: RefCell<Option<Rc<F::Listener>>>,
-    address: F::Addr,
+    address: F::Address,
     /// Held while the listener accepts, and dropped to clean up after it.
     bound: RefCell<Option<F::Bound>>,
     /// Turns true when the listener stops, to end the accepts in progress.
@@ -76,14 +80,27 @@ struct Shared<F: Family> {
 }
 
 impl<F: Family> Shared<F> {
-    fn shutdown(&self) {
+    /// Ends the accepts in progress and returns what they accepted from, unless
+    /// that happened before.
+    fn end(&self) -> Option<Rc<F::Listener>> {
         self.bound.take();
-        self.listener.take();
+        let listener = self.listener.take();
         self.stopped.send_replace(true);
+        listener
     }
 
-    fn close(&self) {
-        self.shutdown();
+    async fn shutdown(&self) {
+        if let Some(listener) = self.end() {
+            listener.stop().await;
+        }
+    }
+
+    async fn close(&self) {
+        self.close_pending();
+        self.shutdown().await;
+    }
+
+    fn close_pending(&self) {
         for pending in self.pending.take() {
             if let Some(pending) = pending.upgrade() {
                 pending.borrow_mut().close();
@@ -92,7 +109,7 @@ impl<F: Family> Shared<F> {
     }
 
     /// Accepts a connection, or returns `None` once the listener stops.
-    async fn accept(&self) -> io::Result<Option<(F::Stream, F::Addr)>> {
+    async fn accept(&self) -> io::Result<Option<(F::Stream, F::Peer)>> {
         let mut stopped = self.stopped.subscribe();
         loop {
             let Some(listener) = self.listener.borrow().clone() else {
@@ -145,6 +162,12 @@ pub(crate) struct ListenerAnnex<'v, F: Family> {
     shared: Rc<Shared<F>>,
 }
 
+impl<F: Family> ListenerAnnex<'_, F> {
+    pub(crate) fn address(&self) -> &F::Address {
+        &self.shared.address
+    }
+}
+
 /// Accepts a connection into `out`, returning whether there was one.
 async fn accept<'v, 's, F: Family>(
     this: Instance<'v, '_, Listener<F>>,
@@ -179,11 +202,8 @@ impl<'v, F: Family> Object<'v> for Listener<F> {
     type TypeAnnex = ();
 
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
-        builder
+        let builder = builder
             .supertype(TypeObject::Iter)
-            .get("address", |this, strand, out| {
-                F::create_addr(strand, &this.annex().shared.address, out)
-            })
             .method("accept", async move |this, strand, args, out| {
                 unpack!(strand, args =>);
                 if !accept(this, strand, out).await? {
@@ -200,14 +220,17 @@ impl<'v, F: Family> Object<'v> for Listener<F> {
             })
             .method("shutdown", async move |this, strand, args, _out| {
                 unpack!(strand, args =>);
-                this.annex().shared.shutdown();
+                let shared = this.annex().shared.clone();
+                shared.shutdown().await;
                 Ok(())
             })
             .method("close", async move |this, strand, args, _out| {
                 unpack!(strand, args =>);
-                this.annex().shared.close();
+                let shared = this.annex().shared.clone();
+                shared.close().await;
                 Ok(())
-            })
+            });
+        F::listener_members(builder)
     }
 
     async fn iter<'a, 's>(
@@ -234,7 +257,7 @@ pub(crate) struct Accepted<F>(PhantomData<F>);
 pub(crate) struct AcceptedAnnex<'v, F: Family> {
     global: State<'v, Global<'v>>,
     pending: Rc<Pending<F::Stream>>,
-    pub(crate) peer: F::Addr,
+    pub(crate) peer: F::Peer,
 }
 
 impl<F: Family> AcceptedAnnex<'_, F> {
@@ -252,10 +275,7 @@ impl<'v, F: Family> Object<'v> for Accepted<F> {
     type TypeAnnex = ();
 
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
-        builder
-            .get("peer", |this, strand, out| {
-                F::create_addr(strand, &this.annex().peer, out)
-            })
+        let builder = builder
             .method("with", async move |this, strand, args, out| {
                 unpack!(strand, args => block);
                 let (global, peer) = (this.annex().global, this.annex().peer.clone());
@@ -266,7 +286,8 @@ impl<'v, F: Family> Object<'v> for Accepted<F> {
                 unpack!(strand, args =>);
                 this.annex().pending.borrow_mut().close();
                 Ok(())
-            })
+            });
+        F::accepted_members(builder)
     }
 }
 
@@ -291,7 +312,7 @@ pub(crate) async fn open<'v, 's, F: Family>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, Global<'v>>,
     listener: F::Listener,
-    address: F::Addr,
+    address: F::Address,
     bound: F::Bound,
     block: Option<&Value<'v>>,
     out: Slot<'v, '_>,
@@ -316,7 +337,9 @@ pub(crate) async fn open<'v, 's, F: Family>(
     let _close = CloseOnDrop(&shared);
     with_slots!(strand, |mut handle| {
         ty.create_with_annex(strand, Listener(PhantomData), annex, &mut handle);
-        call!(strand, block, &handle, out)
+        let res = call!(strand, block, &handle, out);
+        shared.close().await;
+        res
     })
 }
 
@@ -324,6 +347,7 @@ struct CloseOnDrop<'a, F: Family>(&'a Shared<F>);
 
 impl<F: Family> Drop for CloseOnDrop<'_, F> {
     fn drop(&mut self) {
-        self.0.close();
+        self.0.end();
+        self.0.close_pending();
     }
 }

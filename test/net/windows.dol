@@ -1,0 +1,310 @@
+@check strict
+
+import io net strand sys uuid
+  fs.windows:
+    - AccessMask
+  net.windows:
+    - connect
+    - listen
+    - @Pipe
+  security.windows:
+    - @SecDescSpec
+  std:
+    - ConflictError
+    - StateError
+    - TypeError
+    - @Unknown
+    - UnsupportedError
+    - ValueError
+  strand:
+    - spawn
+  test:
+    - assert
+    - assert_eq
+    - assert_throws
+    - ignore
+    - test
+  time:
+    - sleep
+    - timeout
+
+let windows = (sys.os_info().family == :WINDOWS:)
+let wine = (windows && sys.os_info().is_wine)
+
+# Skips a test outside Windows, or gives it the name of a pipe nothing has.
+def pipe_name() -> Str
+  if !windows => ignore "requires Windows"
+  "dolang-test-$(uuid.Uuid.generate())"
+
+# Runs `block` with both ends of one connection.
+def with_pair[R] block@((Pipe, Pipe) -> R) -> R
+  let name = pipe_name()
+  listen $name do |listener|
+    connect $name do |client|
+      listener.accept().with do |server| block $client $server
+
+#[test]
+def unsupported_elsewhere()
+  if windows => return nil
+  assert_throws $UnsupportedError do connect x
+  assert_throws $UnsupportedError do listen x
+
+#[test]
+def both_directions()
+  with_pair do |client server|
+    assert_eq (client.write "hel" b"lo") 5
+    assert_eq (server.read 5) b"hello"
+    server.write world
+    assert_eq (client.read 5) b"world"
+    assert $!(std.type(client, net.Stream))
+
+#[test]
+def reads_while_writing()
+  with_pair do |client server|
+    let data = "0123456789abcdef".repeat 65536
+    let echoing = spawn do io.copy $server $server size: $data.len
+    let sending = spawn do client.write $data
+    assert (std.str(client.read data.len) == data)
+    assert_eq $sending.join() $data.len
+    assert_eq $echoing.join() $data.len
+
+#[test]
+def conflicting_read_raises()
+  with_pair do |client server|
+    let reading = spawn do client.read 1
+    sleep 0.05
+    assert_throws $ConflictError do client.read 1
+    server.write x
+    assert_eq $reading.join() b"x"
+
+#[test]
+def close_ends_a_read()
+  with_pair do |client _server|
+    let reading = spawn do assert_throws $StateError do client.read 1
+    sleep 0.05
+    client.close()
+    timeout 5 do reading.join()
+    assert_throws $StateError do client.write x
+
+#[test]
+def closed_end_reads_as_the_end()
+  with_pair do |client server|
+    client.write bye
+    client.close()
+    assert_eq $server.read_all_str() bye
+    assert_throws $sys.BrokenPipeError do
+      # The system may notice only after the first.
+      server.write x
+      sleep 0.05
+      server.write x
+
+#[test]
+def server_data_outlives_its_end()
+  let name = pipe_name()
+  listen $name do |listener|
+    connect $name do |client|
+      listener.accept().with do |server| server.write hello
+      assert_eq $client.read_all_str() hello
+
+#[test]
+def close_waits_until_data_is_sent()
+  let name = pipe_name()
+  let data = "x".repeat 1000000
+  listen $name do |listener|
+    connect $name do |client|
+      let closed = false
+      let serving = spawn do
+        listener.accept().with do |server| server.write $data
+        closed = true
+      sleep 0.1
+      assert $!closed
+      assert_eq $client.read_all().len $data.len
+      serving.join()
+
+#[test]
+def close_reports_data_cut_off()
+  let name = pipe_name()
+  listen $name do |listener|
+    connect $name do |client|
+      let serving = spawn do
+        assert_throws $sys.BrokenPipeError do
+          # Taken at once, but more than the pipe holds.
+          listener.accept().with do |server|
+            server.write_some $("x".repeat(60000))
+            server.write_some $("x".repeat(60000))
+            server.write_some $("x".repeat(60000))
+      sleep 0.1
+      client.close()
+      timeout 5 do serving.join()
+
+#[test]
+def close_ignores_a_client_that_read_everything()
+  let name = pipe_name()
+  listen $name do |listener|
+    for _ = (0..20)
+      let client = connect $name
+      listener.accept().with do |server|
+        server.write hello
+        assert_eq (client.read 5) b"hello"
+        client.close()
+
+#[test]
+def names()
+  let name = pipe_name()
+  let prefix = r"\\.\pipe\"
+  let full = "$prefix$name"
+  listen $name do |listener|
+    assert_eq $listener.name $full
+    connect $full do |_client| nil
+    connect "//./pipe/$name" do |_client| nil
+  for bad = ["", "a\0b", "a/b", r"C:\x", r"\\.\C:\x", r"\\.\pipe", r"\\.\pipe\", r"\\.\pipe\..\C:\x", r"\\host\share\x"]
+    assert_throws $ValueError do connect $bad
+    assert_throws $ValueError do listen $bad
+  assert_throws $ValueError do listen r"\\server\pipe\x"
+  assert_throws $TypeError do connect (1 !@ Unknown)
+
+#[test]
+def missing_and_taken_names()
+  let name = pipe_name()
+  assert_throws $sys.NotFoundError do connect $name
+  listen $name do |_listener|
+    # Wine lets any server add instances to a pipe.
+    if !wine => assert_throws $sys.PermissionDeniedError do listen $name
+  # The name is free again.
+  listen $name do |_listener| nil
+
+#[test]
+def name_is_free_once_the_listener_closes()
+  let name = pipe_name()
+  if wine => ignore "requires Windows outside Wine"
+  for _ = (0..20)
+    listen $name do |listener|
+      let accepting = spawn do assert_throws $StateError do listener.accept()
+      sleep 0.001
+      listener.close()
+      accepting.join()
+  # Neither does a client that was never accepted hold the name.
+  for data = ["", "x"]
+    listen $name do |listener|
+      let first = connect $name
+      listener.accept().close()
+      let second = connect $name
+      second.write $data
+      listener.close()
+      first.close()
+      second.close()
+
+#[test]
+def bad_options()
+  let name = pipe_name()
+  for backlog = [0, -1, 256] => assert_throws $ValueError do listen $name :backlog
+  assert_throws $ValueError do connect $name impersonate: (:NOBODY: !@ Unknown)
+  assert_throws $TypeError do listen $name remote: (1 !@ Unknown)
+
+#[test]
+def impersonation_levels()
+  let name = pipe_name()
+  listen $name do |listener|
+    for level = [:ANONYMOUS:, :IDENTIFICATION:, :IMPERSONATION:, :DELEGATION:]
+      connect $name impersonate: $level do |client|
+        client.write x
+        listener.accept().with do |server| assert_eq (server.read 1) b"x"
+
+#[test]
+def clients_connect_before_they_are_accepted()
+  let name = pipe_name()
+  listen $name backlog: 3 do |listener|
+    let clients = [...(0..3).map(do |_| connect name)]
+    for client = clients => client.write x
+    for _ = (0..3)
+      listener.accept().with do |server| assert_eq (server.read 1) b"x"
+    for client = clients => client.close()
+
+#[test]
+def connect_waits_for_a_free_instance()
+  let name = pipe_name()
+  listen $name backlog: 1 do |listener|
+    strand.scope do |s|
+      for _ = (0..12)
+        s.launch do connect $name do |client| assert_eq $client.read_all_str() x
+      sleep 0.1
+      for _ = (0..12) => listener.accept().with do |server| server.write x
+
+#[test]
+def several_strands_accept()
+  let name = pipe_name()
+  listen $name do |listener|
+    strand.scope do |s|
+      for _ = (0..6)
+        s.launch do
+          listener.accept().with do |server| server.write x
+          nil
+      for _ = (0..6)
+        connect $name do |client| assert_eq $client.read_all_str() x
+
+#[test]
+def client_that_left_is_accepted()
+  let name = pipe_name()
+  listen $name do |listener|
+    connect $name do |client| client.write bye
+    listener.accept().with do |server| assert_eq $server.read_all_str() bye
+    connect $name do |_client| nil
+    listener.accept().with do |server| assert_eq $server.read_all_str() ""
+
+#[test]
+def accepted_is_claimed_once()
+  let name = pipe_name()
+  listen $name do |listener|
+    connect $name do |client|
+      let accepted = listener.accept()
+      accepted.with do |server| server.write x
+      assert_eq $client.read_all_str() x
+      assert_throws $StateError do accepted.with do |_server| nil
+
+#[test]
+def iteration_ends_on_shutdown()
+  let name = pipe_name()
+  listen $name do |listener|
+    let count = spawn do
+      let count = 0
+      for accepted = listener
+        accepted.close()
+        count = (count + 1)
+      count
+    for _ = (0..3) => connect $name do |client| client.read_all()
+    listener.shutdown()
+    assert_eq $count.join() 3
+    assert_throws $StateError do listener.accept()
+    # Wine still finds the pipe.
+    if !wine => assert_throws $sys.NotFoundError do connect $name
+
+#[test]
+def security_descriptor_applies_to_every_instance()
+  let name = pipe_name()
+  if wine => ignore "requires Windows outside Wine"
+  # Everyone may connect, and so may the server.
+  let desc @ SecDescSpec = {dacl: [{allow: "S-1-1-0", mask: :GENERIC_ALL:}]}
+  listen $name backlog: 1 sec_desc: $desc do |listener|
+    for _ = (0..3)
+      connect $name do |client|
+        client.write x
+        listener.accept().with do |server| assert_eq (server.read 1) b"x"
+
+#[test]
+def clients_need_no_right_to_create_instances()
+  let name = pipe_name()
+  if wine => ignore "requires Windows outside Wine"
+  let mask = AccessMask :GENERIC_READ: :WRITE_DATA:
+  let desc @ SecDescSpec = {dacl: [{allow: "S-1-1-0", mask: mask}]}
+  # The server needs the right only for a second instance.
+  listen $name backlog: 1 sec_desc: $desc do |_listener|
+    connect $name do |client| client.write x
+  assert_throws $sys.PermissionDeniedError do listen $name sec_desc: $desc
+
+#[test]
+def security_descriptor_refuses_a_client()
+  let name = pipe_name()
+  if wine => ignore "requires Windows outside Wine"
+  let desc @ SecDescSpec = {dacl: [{allow: "S-1-1-0", mask: :GENERIC_READ:}]}
+  listen $name backlog: 1 sec_desc: $desc do |_listener|
+    assert_throws $sys.PermissionDeniedError do connect $name

@@ -7,7 +7,7 @@ use socket2::{Domain, SockAddr, Socket, Type};
 use tokio::time::sleep;
 
 use super::{addr::Name, sys};
-use crate::stream::Transport as _;
+use crate::socket::SocketTransport as _;
 
 /// Time between attempts to connect to a listener whose backlog is full.
 const RETRY_INTERVAL: Duration = Duration::from_millis(10);

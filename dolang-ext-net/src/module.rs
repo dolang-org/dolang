@@ -1,6 +1,6 @@
 use dolang::runtime::{State, unpack, vm::Register};
 
-use crate::{addr, global::Global, sock_addr, tcp, unix};
+use crate::{addr, global::Global, sock_addr, tcp, unix, windows};
 
 pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Global<'v>>) {
     let module = builder
@@ -23,4 +23,5 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
         });
     tcp::configure(module, global).commit();
     unix::configure(builder.module("net.unix"), global).commit();
+    windows::configure(builder.module("net.windows"), global).commit();
 }

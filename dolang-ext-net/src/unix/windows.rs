@@ -18,7 +18,7 @@ use windows_sys::Win32::Networking::WinSock::{
 };
 
 use super::{addr::Name, cred::CredAnnex};
-use crate::{listener::Accept, stream::Transport};
+use crate::{listener::Accept, socket::SocketTransport, stream::Transport};
 
 fn register(socket: Socket) -> io::Result<TcpStream> {
     // SAFETY: the socket is valid, and its owner gives it up.
@@ -60,7 +60,9 @@ impl Transport for UnixStream {
     fn try_write_vectored(&self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
         self.0.try_write_vectored(bufs)
     }
+}
 
+impl SocketTransport for UnixStream {
     fn sock_ref(&self) -> SockRef<'_> {
         SockRef::from(&self.0)
     }
@@ -68,7 +70,7 @@ impl Transport for UnixStream {
 
 impl Accept for UnixListener {
     type Stream = UnixStream;
-    type Addr = Name;
+    type Peer = Name;
 
     async fn accept(&self) -> io::Result<(UnixStream, Name)> {
         let accept = || SockRef::from(&self.0).accept();

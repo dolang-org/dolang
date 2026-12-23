@@ -21,7 +21,7 @@ pub(super) fn listener(socket: Socket) -> io::Result<UnixListener> {
 
 impl Accept for UnixListener {
     type Stream = UnixStream;
-    type Addr = Name;
+    type Peer = Name;
 
     async fn accept(&self) -> io::Result<(UnixStream, Name)> {
         let (stream, peer) = self.accept().await?;
