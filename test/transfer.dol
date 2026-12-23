@@ -90,6 +90,85 @@ def http_get_revalidates_with_etag()
         assert_eq $requests.len 2
         assert_eq (requests[1].headers.get "if-none-match") "v1"
 
+def redirect_name path@Str target@Str -> (Str | nil)
+  http.mock.Server do |server|
+    server.mock
+      - method: GET
+        path: $path
+        respond:
+          status: 302
+          headers:
+            location: $target
+      - method: GET
+        path: $target
+        respond:
+          status: 200
+          body: hello
+      do |_handle|
+        let result = transfer.get (server.url / path) cache: (Path "cache")
+        assert_eq $result.read_str() hello
+        result.name
+
+#[test, vfs network: :HOST:]
+def http_get_names_file_after_redirect_target()
+  assert_eq (redirect_name "/fwlink/" "/images/disk.iso") "disk.iso"
+
+#[test, vfs network: :HOST:]
+def http_get_prefers_requested_name_over_redirect_target()
+  assert_eq (redirect_name "/release/tool.tar.gz" "/blobs/0123abcd") "tool.tar.gz"
+
+#[test, vfs network: :HOST:]
+def http_get_keeps_cache_files_apart_from_payload()
+  http.mock.Server do |server|
+    server.mock
+      - method: GET
+        path: /metadata.json
+        respond:
+          status: 200
+          body: hello
+      do |_handle|
+        let cache = Path "cache"
+        let url = (server.url / "/metadata.json")
+        let result = transfer.get $url cache: $cache
+        assert_eq $result.name "metadata.json"
+        assert_eq $result.read_str() hello
+        let names = [for item = assert_some(result.parent).entries() => item.name]
+        assert_eq $names ["metadata.json"]
+
+#[test, vfs network: :HOST:]
+def http_get_renames_replaced_payload()
+  http.mock.Server do |server|
+    let cache = Path "cache"
+    let url = (server.url / "/latest/")
+    let entry = (cache_entry cache url)
+    (entry / "data").write b"stale"
+    let identity = (str url)
+    let metadata = $
+      version: 1
+      url: $identity
+      payload: data
+      etag: v1
+      size: 5
+    write_cache_metadata $entry $metadata
+    server.mock
+      - method: GET
+        path: /latest/
+        respond:
+          status: 302
+          headers:
+            location: /v2.iso
+      - method: GET
+        path: /v2.iso
+        respond:
+          status: 200
+          body: hello
+      do |_handle|
+        let result = transfer.get $url cache: $cache
+        assert_eq $result (entry / "v2.iso")
+        assert_eq $result.read_str() hello
+        assert (!(entry / "data").exists())
+        assert_eq (read_cache_metadata(entry).get "payload") "v2.iso"
+
 #[test, vfs network: :HOST:]
 def http_get_verifies_digest()
   http.mock.Server do |server|
@@ -119,10 +198,10 @@ def cache_entry cache@Path url@Url -> Path
   entry
 
 def write_cache_metadata entry@Path metadata@json.EncodeValue
-  let _ = (entry / "metadata.json").write $ json.encode $metadata
+  let _ = entry.add_ext("json").write $ json.encode $metadata
 
 def read_cache_metadata entry@Path -> Dict[Str, json.DecodeValue]
-  let text = (entry / "metadata.json").read_str()
+  let text = entry.add_ext("json").read_str()
   let Dict(metadata) = json.decode(text)
   else fail()
   metadata
@@ -266,7 +345,7 @@ def http_get_verifies_digest_across_resumed_data()
           transfer.get $url cache: $bad_cache digest: $bad
         assert (!(bad_entry / "file.bin.part").exists())
         assert (!(bad_entry / "file.bin").exists())
-        assert (!(bad_entry / "metadata.json").exists())
+        assert (!bad_entry.add_ext("json").exists())
 
 #[test, vfs network: :HOST:]
 def http_get_retains_partial_on_short_body()

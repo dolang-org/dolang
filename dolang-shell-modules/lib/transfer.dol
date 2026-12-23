@@ -144,6 +144,12 @@ def safe_leaf name @ (Str | nil) -> Str
     return "data"
   name.replace("/", "_").replace("\\", "_")
 
+# The file name to store a response body under. The requested URL's name wins,
+# since a redirect often ends at a storage URL with an opaque one; the resolved
+# URL supplies the name when the requested URL has none.
+def payload_name requested@Url resolved@Url -> Str
+  safe_leaf (requested.name || resolved.name)
+
 def digest_spec spec @ Str -> DigestSpec
   let algorithm expected = spec.lower().split ":" limit: 1
   else throw std.ValueError "digest: expected `algorithm:hex`"
@@ -339,6 +345,10 @@ do -> Complete
       if digest_info
         $digest_info.algorithm: $digest_info.expected
 
+# Each URL has an entry directory named for its hash, holding only the payload
+# and, during a download, its `.part` sidecar. `HASH.json` (metadata) and
+# `HASH.lock` sit beside the directory, so no name a server gives can clash with
+# them.
 class Cache
   field root @ Path
   field client @ http.Client = http.Client()
@@ -356,18 +366,22 @@ class Cache
   # Streams the body into the `.part` sidecar, appending to it when resuming.
   # Returns the payload, or `:RETRY:` when the request has to be reissued
   # without the range and validators it was conditioned on.
+  #
+  # `name` is what the payload is called so far. A body that doesn't resume a
+  # partial is stored under the name its own response gives.
   def fetch
     self
+    url @ Url
     identity @ Str
     entry @ Path
     name @ Str
-    part @ Path
     metadata @ (Partial | Complete | nil)
     digest_info @ (DigestSpec | nil)
     indicator @ progress.Indicator
   do -> (Path | :RETRY:)
     let payload = (entry / name)
-    let metadata_path = (entry / "metadata.json")
+    let part = payload.add_ext part
+    let metadata_path = entry.add_ext json
     let offset @ (Int | nil) = nil
     let headers @ Dict[Str, Str | DateTime] = {}
     if (type metadata Partial)
@@ -420,6 +434,11 @@ class Cache
         if (type length Str)
           total = int $length
 
+        name = payload_name $url $response.url
+        payload = (entry / name)
+        part = payload.add_ext part
+        indicator.update message: $name
+
       if (resume_from != nil)
         indicator.update :total position: $resume_from units: :BYTES:
       else
@@ -457,28 +476,32 @@ class Cache
         throw std.ValueError "digest mismatch for $identity"
 
       part.rename $payload
+      # An earlier payload or partial may have had another name.
+      for item = entry.entries()
+        if (item.name != name)
+          (entry / item.name).remove ignore: true
       let updated = (response_metadata identity response payload name digest_info)
       write_metadata $metadata_path $updated
       payload
 
   def download
     self
+    url @ Url
     identity @ Str
     entry @ Path
     name @ Str
     metadata @ (Partial | Complete | nil)
     digest_info @ (DigestSpec | nil)
   do -> Path
-    let part = (entry / name).add_ext part
     progress.show message: $name icon: ⬇️ do |indicator|
-      let result = self.#fetch $identity $entry $name $part $metadata $digest_info $indicator
+      let result = self.#fetch $url $identity $entry $name $metadata $digest_info $indicator
       if (type result Path)
         result
       else
         # Retry with no metadata as well as no offset: what we knew about the
         # entry is exactly what the server just refused to honor, so sending
         # its validators again would only repeat the same answer.
-        let retried = self.#fetch $identity $entry $name $part nil $digest_info $indicator
+        let retried = self.#fetch $url $identity $entry $name nil $digest_info $indicator
         if (type retried Path)
           retried
         else
@@ -487,9 +510,8 @@ class Cache
   pub def get self url@Url digest@(Str | nil) -> Path
     url = (normalized_url url)
     let identity entry = (self.#entry url)
-    let payload_name = (safe_leaf url.name)
-    let metadata_path = (entry / "metadata.json")
-    let lock_path = (entry / "lock")
+    let metadata_path = entry.add_ext json
+    let lock_path = entry.add_ext lock
     let digest_info = if digest
       digest_spec $digest
     else
@@ -497,7 +519,7 @@ class Cache
 
     lock_path.open a+ do |lock| lock.lock (..) do |_|
       let metadata = (read_metadata metadata_path identity)
-      let name = (metadata && metadata.payload || payload_name)
+      let name = (metadata && metadata.payload || safe_leaf(url.name))
       let payload = (entry / name)
       if (type metadata Complete && intact_payload payload metadata)
         if digest_info
@@ -509,12 +531,7 @@ class Cache
             verified[digest_info.algorithm] = digest_info.expected
             write_metadata $metadata_path $metadata
             return payload
-        self.#download $identity $entry $name $metadata $digest_info
-      else if (type metadata Partial)
-        # Resume against the name the interrupted download was using.
-        self.#download $identity $entry $name $metadata $digest_info
-      else
-        self.#download $identity $entry $payload_name $metadata $digest_info
+      self.#download $url $identity $entry $name $metadata $digest_info
 
 # Resolves a local file or downloads an HTTP(S) URL into the application cache.
 #
@@ -522,6 +539,9 @@ class Cache
 # for it. An interrupted download is kept and resumed with a range request on
 # the next call, falling back to a full download when the server ignores the
 # range or the representation has changed.
+#
+# A downloaded file takes the last path component of the URL, or of the URL it
+# redirects to if the original has none, or else is named `data`.
 #
 # ## Errors
 #
