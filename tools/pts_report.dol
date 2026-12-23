@@ -1,12 +1,11 @@
 #!/usr/bin/env dolang
-# dolang: strict
-# FIXME(#1970): replace with `@check strict` once the bootstrap release
-# supports it.
 # Summarizes the async future layouts that `pts.dol` recorded.
 #
 # Reads every `*.json` report in a `PTS_OUT` directory and prints the largest
 # futures. For the largest few, it also prints the suspend point that sets the
 # future's size and the biggest things held across it.
+
+@check strict
 
 import args
 import fs

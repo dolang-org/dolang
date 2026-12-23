@@ -196,14 +196,10 @@ def zero_fill()
     run dd if=/dev/zero of=$fill bs=1m status=none
   catch proc.Error: _
     nil
-  # `fsync(1)` rather than `sync(1)`: FreeBSD's `sync(2)` walks the mounts
+  # `fs.sync` rather than `sync(1)`: FreeBSD's `sync(2)` walks the mounts
   # with `MNT_NOWAIT` and returns without waiting for the I/O to land, while
-  # `fsync` names the one file that matters and blocks until it has.
-  #
-  # `fs.sync` does the same thing without leaving the VFS, but this module
-  # runs under the pinned bootstrap release, which predates it. Worth
-  # switching once .github/dolang-version moves past it.
-  run fsync $fill
+  # `fs.sync` names the one file that matters and blocks until it has.
+  fs.sync $fill
   fs.remove $fill ignore: true
   # The data is already down; this is for the removal's own metadata.
   run sync

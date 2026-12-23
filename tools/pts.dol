@@ -1,7 +1,4 @@
 #!/usr/bin/env dolang
-# dolang: strict
-# FIXME(#1970): replace with `@check strict` once the bootstrap release
-# supports it.
 # A `RUSTC_WRAPPER` that records async future layouts.
 #
 # Cargo runs it as `pts.dol RUSTC ARGS...`. For each compile of a primary
@@ -17,6 +14,8 @@
 #
 # Use a fresh `CARGO_TARGET_DIR`: cached crates are never recompiled, so they
 # produce no report.
+
+@check strict
 
 import fs proc json regex:
   - Captures
