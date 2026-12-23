@@ -8,16 +8,17 @@ use dolang::runtime::{
     vm::{ModuleBuilder, Register},
 };
 
-use crate::global::Global;
+use crate::{base::BaseStream, global::Global};
 
+/// Defines native types with no members, all in one module.
 macro_rules! types {
-    ($($name:ident: $super:expr),+ $(,)?) => {
+    ($module:literal, $($name:ident: $super:expr),+ $(,)?) => {
         $(
             pub(crate) struct $name;
 
             impl<'v> Object<'v> for $name {
                 const NAME: &'v str = stringify!($name);
-                const MODULE: &'v str = "net";
+                const MODULE: &'v str = $module;
                 type Annex = ();
                 type Type = ();
                 type TypeAnnex = ();
@@ -33,7 +34,10 @@ macro_rules! types {
     };
 }
 
+pub(crate) use types;
+
 types!(
+    "net",
     TcpStream: Some(TypeObject::Io),
     TcpListener: Some(TypeObject::Iter),
     Accepted: None::<TypeObject>,
@@ -46,9 +50,12 @@ pub(crate) struct Tcp<'v> {
 }
 
 impl<'v> Tcp<'v> {
-    pub(crate) fn new(builder: &mut Register<'v>) -> Self {
+    pub(crate) fn new(builder: &mut Register<'v>, base: Type<'v, BaseStream>) -> Self {
         Self {
-            stream: builder.register_type(),
+            stream: builder
+                .build_type::<TcpStream>((), ())
+                .nominal_supertype(base)
+                .build(),
             listener: builder.register_type(),
             accepted: builder.register_type(),
         }

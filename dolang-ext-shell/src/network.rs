@@ -5,6 +5,8 @@
 //! network API raises unless the code that set up the context asked for split
 //! networking, which routes network APIs to the host.
 
+use std::path::PathBuf;
+
 use dolang::runtime::{Error, Result, Strand};
 use dolang_vfs::Vfs;
 
@@ -67,4 +69,18 @@ pub fn network(strand: &Strand<'_, '_>) -> Network {
 /// [`network`], then [`Network::require_host`].
 pub fn require_host_network<'v, 's>(strand: &mut Strand<'v, 's>) -> Result<'v, 's, ()> {
     network(strand).require_host(strand)
+}
+
+/// Returns the strand's current directory if it is one of the host's, which
+/// it isn't in a context that reroutes files. A network API that takes the
+/// path of a host object, such as a Unix socket, resolves it against this.
+pub fn host_cwd(strand: &Strand<'_, '_>) -> Option<PathBuf> {
+    let Some(global) = strand.try_state::<Tag>() else {
+        return std::env::current_dir().ok();
+    };
+    let local = global.local.get(strand);
+    if !local.vfs().is_direct() {
+        return None;
+    }
+    local.cwd().to_native().ok()
 }

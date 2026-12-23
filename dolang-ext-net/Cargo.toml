@@ -45,4 +45,8 @@ features = ["net"]
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 workspace = true
-features = ["Win32_NetworkManagement_IpHelper"]
+features = [
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_Networking_WinSock",
+  "Win32_System_IO",
+]

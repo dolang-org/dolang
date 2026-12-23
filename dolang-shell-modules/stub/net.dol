@@ -1,4 +1,5 @@
-# IP addresses, socket addresses and TCP.
+# IP addresses, socket addresses and TCP. [`net.unix`](net.unix) has Unix domain
+# sockets.
 #
 # Addresses are immutable values. The constructors take an address's parts and
 # interpret nothing. [`ip_addr`](net.ip_addr) and
@@ -328,48 +329,16 @@ pub def sock_addr value @ (Str | SockAddr) -> SockAddr
 # gives no reason that another [`sys`](sys) class fits.
 pub class ResolveError: sys.Error
 
-# A TCP connection.
+# A connection: a [`TcpStream`](net.TcpStream) or a
+# [`net.unix.Stream`](net.unix.Stream).
 #
 # One strand can read while another writes. Reads don't queue: a read while
 # another is in progress raises [`ConflictError`](std.ConflictError). Writes
-# do, and each [`write`](net.TcpStream.write) sends all of its data before the
+# do, and each [`write`](net.Stream.write) sends all of its data before the
 # next begins. The same holds for native code given the stream, such as
 # [`io.copy`](io.copy), except that each write that code makes counts by itself.
-pub class TcpStream: Io
-  # The address of this end.
-  #[getter]
-  pub def local self -> SockAddr
-    ...
-
-  # The address of the other end, as the system reports it. An IPv4 peer of a
-  # listener bound to an IPv6 address has an IPv4-mapped address, which
-  # [`unmap`](net.IpAddr.unmap) converts.
-  #[getter]
-  pub def peer self -> SockAddr
-    ...
-
-  # Whether small writes are sent at once rather than gathered while earlier
-  # data is unacknowledged (`TCP_NODELAY`).
-  #[getter]
-  pub def nodelay self -> Bool
-    ...
-
-  #[setter]
-  pub def nodelay self value @ Bool
-    ...
-
-  # How long the connection may be idle before the system checks that the peer
-  # is still there, or `nil`, the default, to never check. Set it to a
-  # [duration](time.duration-arguments) of at least a second. The system decides
-  # how often to check after that, and when to give up.
-  #[getter]
-  pub def keepalive self -> (Duration | nil)
-    ...
-
-  #[setter]
-  pub def keepalive self value @ (Duration | Int | Float | nil)
-    ...
-
+#[abstract, unsealed "net.unix"]
+pub class Stream: Io
   # Writes data, given in pieces, and keeps it together: no other write to the
   # stream comes between them.
   #
@@ -411,6 +380,42 @@ pub class TcpStream: Io
   # Closes the connection. A read or write in progress raises
   # [`StateError`](std.StateError).
   pub def close self
+    ...
+
+# A TCP connection.
+pub class TcpStream: Stream
+  # The address of this end.
+  #[getter]
+  pub def local self -> SockAddr
+    ...
+
+  # The address of the other end, as the system reports it. An IPv4 peer of a
+  # listener bound to an IPv6 address has an IPv4-mapped address, which
+  # [`unmap`](net.IpAddr.unmap) converts.
+  #[getter]
+  pub def peer self -> SockAddr
+    ...
+
+  # Whether small writes are sent at once rather than gathered while earlier
+  # data is unacknowledged (`TCP_NODELAY`).
+  #[getter]
+  pub def nodelay self -> Bool
+    ...
+
+  #[setter]
+  pub def nodelay self value @ Bool
+    ...
+
+  # How long the connection may be idle before the system checks that the peer
+  # is still there, or `nil`, the default, to never check. Set it to a
+  # [duration](time.duration-arguments) of at least a second. The system decides
+  # how often to check after that, and when to give up.
+  #[getter]
+  pub def keepalive self -> (Duration | nil)
+    ...
+
+  #[setter]
+  pub def keepalive self value @ (Duration | Int | Float | nil)
     ...
 
 # A listening TCP socket. Iterating it accepts connections.

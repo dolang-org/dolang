@@ -1,0 +1,249 @@
+# Unix domain sockets, on Unix and Windows.
+#
+# [`connect`](net.unix.connect) opens a connection, and
+# [`listen`](net.unix.listen) accepts them:
+#
+# ```
+# net.unix.listen /run/user/1000/echo.sock do |listener|
+#   strand.scope do |s|
+#     for accepted = listener
+#       s.launch do
+#         accepted.with do |stream|
+#           io.copy $stream $stream
+# ```
+#
+# Both follow the [network route](vfs.with_network), like the functions of
+# [`net`](net): outside the host VFS context they raise
+# [`UnsupportedError`](std.UnsupportedError) unless split networking is
+# selected. A path always names a socket on the host. With split networking it
+# must be absolute, since the current directory belongs to the context's target.
+#
+# A path can be about 100 bytes long, or a little more or less depending on the
+# system, and a relative path counts with the current directory joined to it. A
+# longer one raises [`InvalidInputError`](sys.InvalidInputError).
+
+@check strict
+
+import fs: {@Path} net std
+
+# The address of a Unix socket: a path, an abstract name, or neither for a socket
+# that was never bound, as a client's usually isn't.
+#
+# Two addresses are equal when their path or name is. A path is compared as it
+# is written.
+#[final]
+pub class Addr
+  @def (init)
+    self
+    # A path, which may be relative.
+    path @ (Str | Path)
+  do
+
+  @def (init)
+    self
+    # A name in Linux's abstract namespace, without the leading NUL. No file
+    # stands for it, and it is free again once its socket closes.
+    :name @ (Str | Bin)
+  do
+
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if the path or name is empty, or the path
+  # contains a NUL.
+  #
+  # ## Example
+  #
+  # ```
+  # connect $Addr(name: "my-service") do |stream|
+  #   stream.write "hello"
+  # ```
+  pub def (init) self ...args
+    ...
+
+  # The path, or `nil` for an abstract or unnamed address.
+  #[getter]
+  pub def path self -> (Path | nil)
+    ...
+
+  # The abstract name, or `nil` for a path or an unnamed address.
+  #[getter]
+  pub def name self -> (Bin | nil)
+    ...
+
+  # Compares two addresses.
+  pub def (eq) self other @ Value -> Bool
+    ...
+
+  # Returns a form for display: the path, the abstract name after an `@`, or
+  # `(unnamed)`.
+  pub def (str) self -> Str
+    ...
+
+# The process at the other end of a connection, as the system identified it when
+# the connection was made.
+#
+# Windows gives only the process ID.
+#[final]
+pub class Cred
+  # The effective user ID, or `nil` where the system doesn't give one.
+  #[getter]
+  pub def uid self -> (Int | nil)
+    ...
+
+  # The effective group ID, or `nil` where the system doesn't give one.
+  #[getter]
+  pub def gid self -> (Int | nil)
+    ...
+
+  # The process ID, or `nil` where the system doesn't give one. The process may
+  # have exited since, and its ID may have been reused.
+  #[getter]
+  pub def pid self -> (Int | nil)
+    ...
+
+# A Unix socket connection.
+pub class Stream: net.Stream
+  # The address of this end.
+  #[getter]
+  pub def local self -> Addr
+    ...
+
+  # The address of the other end.
+  #[getter]
+  pub def peer self -> Addr
+    ...
+
+  # Identifies the process at the other end.
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the stream is closed.
+  #[getter]
+  pub def peer_cred self -> Cred
+    ...
+
+# A listening Unix socket. Iterating it accepts connections, as with a
+# [`TcpListener`](net.TcpListener).
+#
+# A socket bound to a path is a file, which the listener removes once it is shut
+# down or closed. On Unix it leaves the file alone if something else has replaced
+# it.
+pub class Listener: std.Iter[Accepted]
+  # The bound address, with an absolute path.
+  #[getter]
+  pub def address self -> Addr
+    ...
+
+  # Accepts one connection.
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the listener was shut down or closed.
+  pub def accept self -> Accepted
+    ...
+
+  # Stops accepting. Connections accepted but not yet claimed stay open until
+  # the listener is closed.
+  pub def shutdown self
+    ...
+
+  # Stops accepting, and closes every accepted connection that nothing has
+  # claimed. Claimed connections are left to their blocks.
+  pub def close self
+    ...
+
+  pub def (next) self -> Accepted
+    ...
+
+# A connection a [`Listener`](net.unix.Listener) accepted, which nothing uses
+# yet.
+#
+# It belongs to the listener, which closes it on exit, until
+# [`with`](net.unix.Accepted.with) claims it.
+pub class Accepted
+  # The address of the other end.
+  #[getter]
+  pub def peer self -> Addr
+    ...
+
+  # Claims the connection and calls `block` with it. The connection is closed
+  # when the block exits.
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the connection was claimed before, or was
+  # closed, as it is once its listener exits.
+  pub def with[R]
+    self
+    # Called with the connection.
+    block @ (Stream -> R)
+  do -> R
+    ...
+
+  # Closes the connection without using it.
+  pub def close self
+    ...
+
+@def connect addr@(Str | Path | Addr) -> Stream
+@def connect[R] addr@(Str | Path | Addr) block@(Stream -> R) -> R
+
+# Opens a connection to a Unix socket. With a block, calls it with the stream,
+# and closes the stream when the block exits.
+#
+# It waits while the listener has as many connections as its backlog holds,
+# except on macOS and FreeBSD, where the connection is refused.
+#
+# ## Errors
+#
+# | Exception                                              | Condition                                                                  |
+# | ------------------------------------------------------ | -------------------------------------------------------------------------- |
+# | [`NotFoundError`](sys.NotFoundError)                   | Nothing is at the path; on Windows, the connection is refused instead      |
+# | [`ConnectionRefusedError`](sys.ConnectionRefusedError) | Nothing listens on the socket                                              |
+# | [`PermissionDeniedError`](sys.PermissionDeniedError)   | The socket's permissions don't allow it                                    |
+# | [`UnsupportedError`](std.UnsupportedError)             | The address is an abstract name, outside Linux                             |
+# | [`ValueError`](std.ValueError)                         | The address is unnamed, or a relative path outside the host VFS context    |
+#
+# ## Example
+#
+# ```
+# connect /run/user/1000/echo.sock do |stream|
+#   stream.write "hello"
+#   stream.shutdown_write()
+#   echo $stream.read_all_str()
+# ```
+pub def connect ...args
+  ...
+
+@def listen
+  # Path or address to bind.
+  addr @ (Str | Path | Addr)
+  # How many connections the system may hold until they are accepted. 1024 by
+  # default; the system may lower it.
+  :backlog @ Int = ...
+do -> Listener
+
+# Binds a listening Unix socket. With a block, calls it with the listener, and
+# closes the listener when the block exits.
+#
+# The path must be free. A server that was killed leaves its socket's file
+# behind; remove it before binding the path again.
+#
+# ## Errors
+#
+# | Exception                                  | Condition                                                               |
+# | ------------------------------------------ | ----------------------------------------------------------------------- |
+# | [`AddrInUseError`](sys.AddrInUseError)     | A file is at the path, or the abstract name is taken                    |
+# | [`UnsupportedError`](std.UnsupportedError) | The address is an abstract name, outside Linux                          |
+# | [`ValueError`](std.ValueError)             | The address is unnamed, or a relative path outside the host VFS context |
+@def listen[R]
+  # Path or address to bind.
+  addr @ (Str | Path | Addr)
+  # Called with the listener.
+  block @ (Listener -> R)
+  # How many connections the system may hold until they are accepted. 1024 by
+  # default; the system may lower it.
+  :backlog @ Int = ...
+do -> R
+
+pub def listen ...args
+  ...

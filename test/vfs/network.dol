@@ -1,6 +1,7 @@
 @check strict
 
 import _vfs http http.mock net sys time
+  net.unix: net_unix
   fs:
     - with_temp_dir
   http.server:
@@ -66,6 +67,8 @@ def target_route_refuses_to_open :remote@Bool
       assert_throws $UnsupportedError do net.connect localhost 1
       assert_throws $UnsupportedError do net.resolve localhost
       assert_throws $UnsupportedError do net.wait_port localhost 1
+      assert_throws $UnsupportedError do net_unix.listen /nonexistent/s
+      assert_throws $UnsupportedError do net_unix.connect /nonexistent/s
       with_host do assert_eq (http.get(url).text()) hello
 
 #[test, matrix remote: [false, true]]
@@ -75,6 +78,37 @@ def host_route_opens_on_host :remote@Bool
       assert_eq (http.get(url).text()) hello
       http.Client do |client| assert_eq (client.get(url).text()) hello
       listen do |listener| assert (listener.address.port > 0)
+
+#[test, matrix remote: [false, true]]
+def host_route_opens_unix_sockets_on_host :remote@Bool
+  with_temp_dir do |dir|
+    let path = (dir / "s")
+    with_vfs $remote do with_network :HOST: do
+      net_unix.listen $path do |listener|
+        net_unix.connect $listener.address do |client|
+          listener.accept().with do |server| server.write hello
+          assert_eq $client.read_all_str() hello
+      # The current directory isn't the host's.
+      assert_throws $ValueError do net_unix.listen s
+      assert_throws $ValueError do net_unix.connect s
+
+#[test, matrix remote: [false, true]]
+def http_unix_socket_follows_the_route :remote@Bool
+  if (sys.os_info().family == :WINDOWS:) => return nil
+  with_temp_dir do |dir|
+    let path = (dir / "s")
+    net_unix.listen $path do |listener|
+      let serving = spawn do
+        listener.accept().with do |server|
+          server.read_some 4096
+          server.write "HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nhello"
+          nil
+      with_vfs $remote do
+        assert_throws $UnsupportedError do http.Client unix_socket: $str(path)
+        with_network :HOST: do
+          http.Client unix_socket: $str(path) do |client|
+            assert_eq (client.get("http://localhost/").text()) hello
+      serving.join()
 
 #[test, matrix remote: [false, true]]
 def sockets_work_in_any_context :remote@Bool
