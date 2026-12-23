@@ -2277,9 +2277,38 @@ impl Database {
     /// [`Self::project`]), a projection of `{...S}` being one of `S`. A union
     /// with `Top` is `Top`, and one with a single member is it. A mapping whose
     /// packs are known is reduced, and the identity over one pack is the pack
-    /// (see [`Self::reduce_map`]). Children are
+    /// (see [`Self::reduce_map`]). A schema's key that is a fresh literal is its
+    /// regular twin, since a key never decays. Children are
     /// assumed canonical already.
     pub(crate) fn normalize(&self, ty: Type) -> Type {
+        let fresh = |key: TypeId| matches!(self.ty(key), Type::Fresh(_));
+        let ty = match ty {
+            Type::Schema(items)
+                if items.iter().any(|item| match item.element {
+                    Element::Keyed { key, .. } => fresh(key),
+                    Element::Map(ref mapping) => mapping.key.is_some_and(fresh),
+                    _ => false,
+                }) =>
+            {
+                let items = items.iter().map(|item| SchemaItem {
+                    multiplicity: item.multiplicity,
+                    element: match item.element {
+                        Element::Keyed { key, value } => Element::Keyed {
+                            key: self.regular(key),
+                            value,
+                        },
+                        Element::Map(ref mapping) => Element::Map(Mapping {
+                            packs: mapping.packs.clone(),
+                            key: mapping.key.map(|key| self.regular(key)),
+                            value: mapping.value,
+                        }),
+                        ref element => element.clone(),
+                    },
+                });
+                Type::Schema(items.collect())
+            }
+            ty => ty,
+        };
         match ty {
             Type::Quantified { binders, body } if binders.is_empty() => self.ty(body).clone(),
             // A mapping whose packs are known is the schema it stands for. Alone,

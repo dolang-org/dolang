@@ -19,6 +19,7 @@ pub(crate) mod io;
 
 pub(crate) mod inspect;
 mod math;
+mod packed;
 mod strand;
 
 /// A module name given to `unsealed`.
@@ -358,5 +359,6 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
     inspect::configure(builder);
     io::configure(builder);
     math::configure(builder);
+    packed::configure(builder);
     strand::configure(builder);
 }

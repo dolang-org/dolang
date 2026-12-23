@@ -27,12 +27,12 @@ The library modules that need no real OS, `args` and `test`, run from their
 bundled bytecode, so documentation examples that use `test`'s assertions run
 unchanged.
 
-The adapter carries the typelibs of exactly these modules: std, `io`,
-`math`, `strand`, the extensions above, and the library modules. They come
+The adapter carries the typelibs of exactly these modules: std, `io`, `math`,
+`packed`, `strand`, the extensions above, and the library modules. They come
 from `dolang-shell-modules`, whose features select them; its `wasm` feature
-leaves out the modules that need a real OS. Analysis type checks the
-source against the typelibs of the modules it imports, as the LSP does; an
-import of any other module is unknown to the checker.
+leaves out the modules that need a real OS. Analysis type checks the source
+against the typelibs of the modules it imports, as the LSP does; an import of
+any other module is unknown to the checker.
 
 Hover shows checked types and doc comments as the LSP does. Docs of bundled
 items come from the doc JSON that `dodo` extracts into `docs/` beside the page,

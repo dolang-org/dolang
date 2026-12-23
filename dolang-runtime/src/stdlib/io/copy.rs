@@ -35,7 +35,7 @@ enum Dst {
 
 /// Takes the stream `value`, the argument `name`, which must have `need`: its handle, or
 /// `None` for a stream served through its methods.
-pub(super) fn take<'v, 's>(
+pub(in crate::stdlib) fn take<'v, 's>(
     strand: &mut Strand<'v, 's>,
     value: &Value<'v>,
     name: &str,
@@ -67,7 +67,10 @@ pub(super) fn take<'v, 's>(
 
 /// Writes `bytes` to `writer` and returns the count, which is short only if a write took
 /// nothing: a bounded output is full.
-pub(super) async fn write_native(writer: &mut Prefixed, bytes: &[u8]) -> io::Result<usize> {
+pub(in crate::stdlib) async fn write_native(
+    writer: &mut Prefixed,
+    bytes: &[u8],
+) -> io::Result<usize> {
     let mut done = 0;
     while done < bytes.len() {
         let n = writer.write(&bytes[done..]).await?;

@@ -1,0 +1,200 @@
+# Reads and writes fixed binary layouts: records whose items sit at fixed
+# offsets, as in a file header or a network packet.
+#
+# A [`Layout`](packed.Layout) lists the items of a record. It converts between
+# a record's bytes and a [`Struct`](std.Struct) of its values, and reads and
+# writes records on a stream.
+#
+# ```playground
+# #> import packed:
+# #>   - layout
+# #> import test:
+# #>   - assert_eq
+# let header = layout order: :BIG:
+#   - {name: :magic:, type: :BYTES:, len: 4}
+#   - {name: :version:, type: :U16:}
+#   - pad: 2
+#   - {name: :length:, type: :U32:, order: :LITTLE:}
+#
+# let raw = header.encode magic: b"DOL1" version: 1 length: 512
+# assert_eq $raw b"DOL1\x00\x01\x00\x00\x00\x02\x00\x00"
+#
+# let h = header.decode $raw
+# assert_eq $h.version 1
+# assert_eq $h.length 512
+# ```
+#
+# ## Items
+#
+# Each item of a layout is a dict. A named item has a `name` and a `type`:
+#
+# | Type | Value | Bytes |
+# | --- | --- | --- |
+# | `:U8:`, `:U16:`, `:U32:`, `:U64:` | Unsigned [`Int`](std.Int) | 1, 2, 4, 8 |
+# | `:I8:`, `:I16:`, `:I32:`, `:I64:` | Signed [`Int`](std.Int), two's complement | 1, 2, 4, 8 |
+# | `:F32:`, `:F64:` | [`Float`](std.Float), IEEE 754 | 4, 8 |
+# | `:BYTES:` | [`Bin`](std.Bin) | The item's `len` |
+#
+# An integer or float item may give its own `order`, `:BIG:` or `:LITTLE:`,
+# in place of the layout's.
+#
+# An item `{pad: n}` is `n` bytes of padding. It has no name and no value:
+# encoding writes zeros, and decoding skips the bytes.
+#
+# Items follow one another with no alignment between them.
+
+@check strict
+
+import io: {@Io}
+
+# An integer item type.
+pub @let Ints = (:U8: | :U16: | :U32: | :U64: | :I8: | :I16: | :I32: | :I64:)
+
+# A float item type.
+pub @let Floats = (:F32: | :F64:)
+
+# A byte order: most significant byte first, or least.
+pub @let Order = (:BIG: | :LITTLE:)
+
+# The value an item of a layout contributes to a record: none for padding.
+pub @match Item[...S @ {*(Sym): Value}]
+  pad: Int => Item[]
+  @[K @ Sym] name: K type: :BYTES: len: Int => Item[(K): Bin]
+  @[K @ Sym] name: K type: Ints ?order: Order => Item[(K): Int]
+  @[K @ Sym] name: K type: Floats ?order: Order => Item[(K): Float]
+
+# The values of a layout's items, in order.
+pub @match Items[...S @ {*(Sym): Value}]
+  {} => Items[]
+  @[...A @ {*(Sym): Value}, ...R @ {*(Sym): Value}] BaseDict[Item[...A]] ...Items[...R] => Items[...A, ...R]
+
+# The items of a fixed-size record, made by [`layout`](packed.layout). Its type
+# arguments are the record's values by name.
+pub class Layout[...S @ {*(Sym): Value}]
+  # The number of bytes in a record, padding included.
+  #[getter]
+  pub def size self -> Int
+    ...
+
+  # Decodes a record.
+  #
+  # ## Errors
+  #
+  # Raises [`DataError`](std.DataError) unless `data` is exactly
+  # [`size`](packed.Layout.size) bytes.
+  pub def decode
+    self
+    # The record's bytes.
+    data @ Bin
+  do -> Struct[...S]
+    ...
+
+  @def encode self source@Index[S] -> Bin
+  @def encode self ...values@S -> Bin
+
+  # Encodes a record from a key argument for each named item, or from one
+  # value indexed by each item's name, such as a dict or the struct
+  # [`decode`](packed.Layout.decode) returns. Keys of such a value that name no
+  # item are ignored.
+  #
+  # ```playground
+  # #> import packed:
+  # #>   - layout
+  # #> import test:
+  # #>   - assert_eq
+  # let point = layout order: :LITTLE:
+  #   - {name: :x:, type: :I16:}
+  #   - {name: :y:, type: :I16:}
+  #
+  # assert_eq (point.encode x: 1 y: -1) b"\x01\x00\xff\xff"
+  # assert_eq (point.encode {x: 1, y: -1}) b"\x01\x00\xff\xff"
+  # ```
+  #
+  # ## Errors
+  #
+  # | Exception | Condition |
+  # | --- | --- |
+  # | [`ValueError`](std.ValueError) | An integer or float doesn't fit its item, or a `Bin` isn't its item's length |
+  # | [`TypeError`](std.TypeError) | A value isn't of its item's type |
+  # | [`MissingKeyError`](std.MissingKeyError) | No key argument names an item |
+  # | [`UnexpectedKeyError`](std.UnexpectedKeyError) | A key argument names no item |
+  pub def encode self ...values
+    ...
+
+  # Reads one record from a stream, leaving the stream just after it.
+  #
+  # ## Errors
+  #
+  # Raises [`DataError`](std.DataError) if the stream ends before the record
+  # does.
+  pub def read
+    self
+    # Stream to read [`size`](packed.Layout.size) bytes from.
+    stream @ Io
+  do -> Struct[...S]
+    ...
+
+  @def write self stream@Io source@Index[S] -> Int
+  @def write self stream@Io ...values@S -> Int
+
+  # Encodes a record as [`encode`](packed.Layout.encode) does and writes it to
+  # a stream with one write.
+  #
+  # ## Returns
+  #
+  # The number of bytes written, which is the whole record except at the end of
+  # a bounded output.
+  pub def write
+    self
+    # Stream to write to.
+    stream
+    # The record's values.
+    ...values
+  do
+    ...
+
+  # Returns an iterator that reads a record from a stream for each item, until
+  # the stream ends.
+  #
+  # ```playground
+  # #> import io:
+  # #>   - Cursor
+  # #> import packed:
+  # #>   - layout
+  # let point = layout order: :LITTLE:
+  #   - {name: :x:, type: :I16:}
+  #   - {name: :y:, type: :I16:}
+  #
+  # for p = point.records (Cursor b"\x01\x00\x02\x00\x03\x00\x04\x00")
+  #   echo "$(p.x), $(p.y)"
+  # ```
+  #
+  # ## Errors
+  #
+  # | Exception | Condition |
+  # | --- | --- |
+  # | [`ValueError`](std.ValueError) | The layout's [`size`](packed.Layout.size) is zero |
+  # | [`DataError`](std.DataError) | The stream ends inside a record; raised by the iterator |
+  pub def records
+    self
+    # Stream to read from.
+    stream @ Io
+  do -> Iter[Struct[...S]]
+    ...
+
+# Makes a layout from its items, which are described
+# [above](./index.md#items).
+#
+# ## Errors
+#
+# | Exception | Condition |
+# | --- | --- |
+# | [`ValueError`](std.ValueError) | An item has an unknown type or key, lacks a key its type needs, or repeats a name |
+# | [`TypeError`](std.TypeError) | An item isn't a dict, or one of its values is of the wrong type |
+pub def layout[...S @ {*(Sym): Value}]
+  # Byte order of the items that give none.
+  :order @ Order
+  # The items, in the order their bytes appear.
+  *items @ Items[...S]
+do -> Layout[...S]
+  ...
