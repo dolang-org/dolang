@@ -6,8 +6,10 @@ use dolang_ext_shell::{SysErrorObject, SysErrorType, register_sys_error};
 
 use crate::{
     addr::{Ip4Addr, Ip6Addr, IpAddr},
+    base::BaseStream,
     sock_addr::SockAddr,
     tcp::Tcp,
+    unix::Unix,
 };
 
 /// `net.ResolveError`, for a failed lookup no other `sys.Error` class fits.
@@ -23,6 +25,7 @@ pub(crate) struct Types<'v> {
     pub(crate) ip4: Type<'v, Ip4Addr>,
     pub(crate) ip6: Type<'v, Ip6Addr>,
     pub(crate) sock: Type<'v, SockAddr>,
+    pub(crate) stream: Type<'v, BaseStream>,
     pub(crate) resolve_error: Type<'v, SysErrorObject<ResolveError>>,
 }
 
@@ -34,6 +37,7 @@ pub(crate) struct Global<'v> {
     pub(crate) types: Types<'v>,
     pub(crate) syms: Syms<'v>,
     pub(crate) tcp: Tcp<'v>,
+    pub(crate) unix: Unix<'v>,
 }
 
 pub(crate) struct Tag;
@@ -45,6 +49,7 @@ impl StateTag for Tag {
 impl<'v> Global<'v> {
     pub(crate) fn new(builder: &mut Register<'v>) -> Self {
         let ip = builder.register_type();
+        let stream = builder.register_type();
         Self {
             types: Types {
                 ip,
@@ -57,12 +62,14 @@ impl<'v> Global<'v> {
                     .nominal_supertype(ip)
                     .build(),
                 sock: builder.register_type(),
+                stream,
                 resolve_error: register_sys_error(builder),
             },
             syms: Syms {
                 scope: builder.sym("scope"),
             },
-            tcp: Tcp::new(builder),
+            tcp: Tcp::new(builder, stream),
+            unix: Unix::new(builder, stream),
         }
     }
 }

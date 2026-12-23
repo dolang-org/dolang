@@ -7,22 +7,76 @@ mod listener;
 mod resolve;
 mod stream;
 
+use std::{cell::Cell, io, net::SocketAddr, time::Duration};
+
 use dolang::runtime::{
-    Error, Result, State, Strand, Sym, Type,
+    Result, Slot, State, Strand, Sym, Type,
+    object::TypeBuilder,
     vm::{ModuleBuilder, Register},
 };
+use tokio::net;
 
 pub use self::listener::claim_accepted;
-use self::{
-    listener::{Accepted, TcpListener},
-    stream::TcpStream,
+use crate::{
+    base::BaseStream,
+    family::{Family, Types},
+    global::Global,
+    listener::Accept,
+    sock_addr::create_sock_addr,
+    stream::Stream,
 };
-use crate::global::Global;
+
+/// TCP, as `net` exposes it.
+pub(crate) struct TcpFamily;
+
+impl Family for TcpFamily {
+    const MODULE: &'static str = "net";
+    const STREAM: &'static str = "TcpStream";
+    const LISTENER: &'static str = "TcpListener";
+    type Stream = net::TcpStream;
+    type Listener = net::TcpListener;
+    type Addr = SocketAddr;
+    type Bound = ();
+    /// The keepalive idle time last set, since not every system reports it.
+    type Extra = Cell<Option<Duration>>;
+
+    fn types<'a, 'v>(global: &'a Global<'v>) -> &'a Types<'v, Self> {
+        &global.tcp.types
+    }
+
+    fn local_addr(stream: &net::TcpStream) -> io::Result<SocketAddr> {
+        stream.local_addr()
+    }
+
+    fn create_addr<'v, 's>(
+        strand: &mut Strand<'v, 's>,
+        addr: &SocketAddr,
+        out: Slot<'v, '_>,
+    ) -> Result<'v, 's, ()> {
+        create_sock_addr(strand, *addr, out);
+        Ok(())
+    }
+
+    fn stream_members<'v, 'a>(
+        builder: TypeBuilder<'v, 'a, Stream<Self>>,
+    ) -> TypeBuilder<'v, 'a, Stream<Self>> {
+        stream::members(builder)
+    }
+}
+
+impl Accept for net::TcpListener {
+    type Stream = net::TcpStream;
+    type Addr = SocketAddr;
+
+    async fn accept(&self) -> io::Result<(net::TcpStream, SocketAddr)> {
+        // Unlike `poll_accept`, which wakes only its latest caller, this wakes
+        // every strand waiting on the listener.
+        self.accept().await
+    }
+}
 
 pub(crate) struct Tcp<'v> {
-    stream: Type<'v, TcpStream>,
-    listener: Type<'v, TcpListener>,
-    accepted: Type<'v, Accepted>,
+    types: Types<'v, TcpFamily>,
     syms: Syms<'v>,
 }
 
@@ -36,11 +90,9 @@ struct Syms<'v> {
 }
 
 impl<'v> Tcp<'v> {
-    pub(crate) fn new(builder: &mut Register<'v>) -> Self {
+    pub(crate) fn new(builder: &mut Register<'v>, base: Type<'v, BaseStream>) -> Self {
         Self {
-            stream: builder.register_type(),
-            listener: builder.register_type(),
-            accepted: builder.register_type(),
+            types: Types::new(builder, base),
             syms: Syms {
                 host: builder.sym("host"),
                 port: builder.sym("port"),
@@ -58,19 +110,10 @@ pub(crate) fn configure<'v, 'a>(
     global: State<'v, Global<'v>>,
 ) -> ModuleBuilder<'v, 'a> {
     let module = module
-        .value("TcpStream", global.tcp.stream)
-        .value("TcpListener", global.tcp.listener)
-        .value("Accepted", global.tcp.accepted);
+        .value("TcpStream", global.tcp.types.stream)
+        .value("TcpListener", global.tcp.types.listener)
+        .value("Accepted", global.tcp.types.accepted);
     let module = resolve::configure(module, global);
     let module = stream::configure(module, global);
     listener::configure(module, global)
-}
-
-/// Refuses to open a socket where none can be: outside the host's network, or
-/// without the reactor that drives it.
-fn require_network<'v, 's>(strand: &mut Strand<'v, 's>) -> Result<'v, 's, ()> {
-    if tokio::runtime::Handle::try_current().is_err() {
-        return Err(Error::runtime(strand, "net requires a tokio runtime"));
-    }
-    dolang_ext_shell::require_host_network(strand)
 }

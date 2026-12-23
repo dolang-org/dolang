@@ -37,7 +37,7 @@ pub use crate::{
     error::{ErrorExt, ResultExt, SysErrorObject, SysErrorType, register_sys_error, sys_error_or},
     extension::Shell,
     global::ProgramSource,
-    network::{Network, NetworkRoute, network, require_host_network},
+    network::{Network, NetworkRoute, host_cwd, network, require_host_network},
     security::AccessMask as WindowsAccessMask,
 };
 use dolang::runtime::{Alloc, AllocExt, Error, Output, Result, Strand, Value, vm::Builder};

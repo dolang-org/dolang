@@ -10,10 +10,10 @@ use dolang::runtime::{
 };
 use dolang_ext_shell::sys_error_or;
 
-use super::require_network;
 use crate::{
     addr,
     global::Global,
+    require_network,
     sock_addr::{self, Parts},
 };
 

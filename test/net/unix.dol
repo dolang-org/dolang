@@ -1,0 +1,256 @@
+@check strict
+
+import io net proc strand sys
+  fs:
+    - with_temp_dir
+    - @Path
+  net.unix:
+    - connect
+    - listen
+    - Addr
+    - @Stream
+  shell:
+    - cd
+  std:
+    - ConflictError
+    - StateError
+    - TypeError
+    - @Unknown
+    - UnsupportedError
+    - ValueError
+  strand:
+    - spawn
+  test:
+    - assert
+    - assert_eq
+    - assert_throws
+    - assert_type
+    - test
+  time:
+    - sleep
+    - timeout
+
+let windows = (sys.os_info().family == :WINDOWS:)
+let linux = (sys.os_info().os == :LINUX:)
+
+# Runs `block` with a path to bind.
+def with_path[R] block@(Path -> R) -> R
+  with_temp_dir do |dir| block (dir / "s")
+
+# Runs `block` with both ends of one connection.
+def with_pair[R] block@((Stream, Stream) -> R) -> R
+  with_path do |path|
+    listen $path do |listener|
+      connect $path do |client|
+        listener.accept().with do |server| block $client $server
+
+# Sends `data` and returns what the other end answers, over any connection.
+def exchange stream@net.Stream data@Str -> Str
+  stream.write $data
+  stream.shutdown_write()
+  stream.read_all_str()
+
+#[test]
+def echo_until_half_close()
+  with_pair do |client server|
+    let serving = spawn do
+      let copied = io.copy $server $server
+      server.shutdown_write()
+      copied
+    assert_eq (exchange client "hello") hello
+    assert_eq $serving.join() 5
+
+#[test]
+def either_kind_is_a_net_stream()
+  with_pair do |client server|
+    assert_type $net.Stream $client
+    let serving = spawn do
+      io.copy $server $server
+      server.shutdown_write()
+    assert_eq (exchange client "unix") unix
+    serving.join()
+  net.listen do |listener|
+    let serving = spawn do
+      listener.accept().with do |server| io.copy $server $server
+    net.connect $listener.address do |client|
+      assert_type $net.Stream $client
+      assert_eq (exchange client "tcp") tcp
+    assert_eq $serving.join() 3
+
+#[test]
+def reads_while_writing()
+  with_pair do |client server|
+    let data = "0123456789abcdef".repeat 65536
+    let echoing = spawn do
+      io.copy $server $server
+      server.shutdown_write()
+    let sending = spawn do
+      client.write $data
+      client.shutdown_write()
+    assert_eq $client.read_all_str() $data
+    sending.join()
+    echoing.join()
+
+#[test]
+def conflicting_read_raises()
+  with_pair do |client server|
+    let reading = spawn do client.read 1
+    sleep 0.05
+    assert_throws $ConflictError do client.read 1
+    server.write x
+    assert_eq $reading.join() b"x"
+
+#[test]
+def close_ends_operations_in_progress()
+  with_pair do |client _server|
+    let reading = spawn do assert_throws $StateError do client.read 1
+    sleep 0.05
+    client.close()
+    timeout 5 do reading.join()
+    assert_throws $StateError do client.write x
+    assert_throws $StateError do client.peer_cred
+
+#[test]
+def addresses()
+  with_path do |path|
+    listen $path do |listener|
+      assert_eq $listener.address $Addr(path)
+      assert_eq $listener.address.path $path
+      connect $listener.address do |client|
+        assert_eq $client.peer $Addr(path)
+        assert_eq $client.local.path $nil
+        assert_eq $client.local.name $nil
+        let accepted = listener.accept()
+        assert_eq $accepted.peer.path $nil
+        accepted.with do |server|
+          assert_eq $server.local $Addr(path)
+          assert_eq $server.peer $client.local
+
+#[test]
+def address_values()
+  let path = Addr "a/b"
+  assert_eq (str path) "a/b"
+  assert_eq $path.name $nil
+  let name = Addr name: "x"
+  assert_eq $name $Addr(name: b"x")
+  assert_eq $name.name b"x"
+  assert_eq $name.path $nil
+  assert_eq (str name) "@x"
+  assert (name != Addr("x"))
+  let by_addr = {(name): "found"}
+  assert_eq $by_addr[Addr(name: "x")] found
+  assert_throws $ValueError do Addr ""
+  assert_throws $ValueError do Addr "a\0b"
+  assert_throws $ValueError do Addr name: ""
+  assert_throws $TypeError do Addr (1 !@ Unknown)
+  assert_throws $TypeError do (Addr !@ Unknown)()
+
+#[test]
+def relative_paths_use_the_current_directory()
+  with_temp_dir do |dir|
+    cd $dir do
+      listen s do |listener|
+        assert_eq $listener.address.path (dir / "s")
+        connect s do |_client| nil
+
+#[test]
+def abstract_names()
+  let addr = Addr name: "dolang-test-$(proc.info().pid)"
+  if !linux
+    assert_throws $UnsupportedError do listen $addr
+    assert_throws $UnsupportedError do connect $addr
+    return nil
+  listen $addr do |listener|
+    assert_eq $listener.address $addr
+    assert_throws $sys.AddrInUseError do listen $addr
+    connect $addr do |client|
+      assert_eq $client.peer $addr
+      listener.accept().with do |server| assert_eq $server.local $addr
+  assert_throws $sys.ConnectionRefusedError do connect $addr
+
+#[test]
+def peer_credentials()
+  with_pair do |client server|
+    for stream = [client, server]
+      let cred = stream.peer_cred
+      assert_eq $cred.pid $proc.info().pid
+      assert_eq (cred.uid == nil) $windows
+      assert_eq (cred.gid == nil) $windows
+
+#[test]
+def socket_file_is_removed()
+  with_path do |path|
+    listen $path do |_listener| assert $path.exists()
+    assert $!path.exists()
+    let listener = listen $path
+    listener.shutdown()
+    assert $!path.exists()
+    assert_throws $StateError do listener.accept()
+    # The path is free for another listener, which closing the first spares.
+    listen $path do |_next|
+      listener.close()
+      assert $path.exists()
+
+#[test]
+def replaced_socket_file_is_kept()
+  # Windows can't tell the files apart.
+  if windows => return nil
+  with_temp_dir do |dir|
+    let path = (dir / "s")
+    listen $path do |_old|
+      # Keeps the old file's inode from being reused.
+      path.rename (dir / "old")
+      path.write mine
+    assert_eq $path.read_str() mine
+
+#[test]
+def taken_and_missing_paths()
+  with_path do |path|
+    let missing = (windows && sys.ConnectionRefusedError || sys.NotFoundError)
+    assert_throws $missing do connect $path
+    path.write ""
+    assert_throws $sys.AddrInUseError do listen $path
+    assert $path.exists()
+
+#[test]
+def long_path_raises()
+  with_temp_dir do |dir|
+    let long = (dir / "x".repeat(120))
+    assert_throws $sys.InvalidInputError do listen $long
+    assert_throws $sys.InvalidInputError do connect $long
+
+#[test]
+def accepted_is_claimed_once()
+  with_path do |path|
+    listen $path do |listener|
+      connect $path do |client|
+        let accepted = listener.accept()
+        accepted.with do |server| server.write x
+        assert_eq $client.read_all_str() x
+        assert_throws $StateError do accepted.with do |_server| nil
+
+#[test]
+def iteration_ends_on_shutdown()
+  with_path do |path|
+    listen $path do |listener|
+      let count = spawn do
+        let count = 0
+        for accepted = listener
+          accepted.close()
+          count = (count + 1)
+        count
+      for _ = (0..3) => connect $path do |client| client.read_all()
+      listener.shutdown()
+      assert_eq $count.join() 3
+
+#[test]
+def connect_waits_for_a_full_backlog()
+  # The other systems refuse the connection.
+  if (!windows && !linux) => return nil
+  with_path do |path|
+    listen $path backlog: 1 do |listener|
+      strand.scope do |s|
+        for _ = (0..12)
+          s.launch do connect $path do |client| assert_eq $client.read_all_str() x
+        sleep 0.1
+        for _ = (0..12) => listener.accept().with do |server| server.write x
