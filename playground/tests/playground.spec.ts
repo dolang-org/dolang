@@ -36,6 +36,8 @@ const exampleTitles = readdirSync(new URL('../src/examples/', import.meta.url), 
     return title[1];
   })
   .sort();
+// The examples that run until stopped
+const endless = new Set(['Strand Garden']);
 
 // The HTTP example calls a public API; answer it locally to keep tests offline.
 // Returns how many requests were answered so far.
@@ -72,11 +74,13 @@ async function routeJsonPlaceholder(page: Page): Promise<() => number> {
   return () => routed;
 }
 
+// Under a subdirectory too, which only relative asset URLs allow
 for (const path of ['/', '/repo/playground/']) {
   test(`production assets at ${path} list every example`, async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(path);
+    await expect(page.locator('#problems')).toHaveAttribute('data-checked');
     await run(page);
     await expect(page.locator('#output')).toHaveText('Hello, world!\n');
     const names = await page.locator('#examples [data-example]').evaluateAll(entries =>
@@ -84,27 +88,38 @@ for (const path of ['/', '/repo/playground/']) {
     expect(names.filter(name => name !== 'Blank').sort()).toEqual(exampleTitles);
     expect(errors).toEqual([]);
   });
+}
 
-  for (const name of exampleTitles) {
-    test(`example ${name} at ${path} checks clean and runs`, async ({ page }) => {
-      const errors: string[] = [];
-      page.on('pageerror', error => errors.push(error.message));
-      const routed = await routeJsonPlaceholder(page);
-      await page.goto(path);
-      await pick(page, name);
-      await expect(page.locator('#problems')).toHaveAttribute('data-checked');
-      await expect(page.locator('#problems'), name).toBeEmpty();
+for (const name of exampleTitles) {
+  test(`example ${name} checks clean and runs`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const routed = await routeJsonPlaceholder(page);
+    await page.goto('/');
+    await pick(page, name);
+    await expect(page.locator('#problems')).toHaveAttribute('data-checked');
+    await expect(page.locator('#problems'), name).toBeEmpty();
+    if (endless.has(name)) {
+      await page.getByRole('button', { name: 'Run', exact: true }).click();
+      await page.getByRole('tab', { name: 'Strands' }).click();
+      await expect(page.locator('#strands [role=treeitem]').first()).toBeVisible();
+      await expect(page.locator('#output')).not.toBeEmpty();
+      // Stopping it raises the cancellation
+      await expect(page.locator('#error')).toBeEmpty();
+      await page.getByRole('button', { name: 'Stop', exact: true }).click();
+      await expect(page.locator('#run-summary')).toHaveText(/^Cancelled after /);
+    } else {
       await run(page);
       await expect(page.locator('#error')).toBeEmpty();
-      await expect(page.locator('#output')).not.toBeEmpty();
-      if (await page.evaluate(() =>
-        (window as unknown as { playground: { view: EditorView } }).playground.view.state.doc.toString()
-          .includes('jsonplaceholder.typicode.com'))) {
-        expect(routed()).toBeGreaterThan(0);
-      }
-      expect(errors).toEqual([]);
-    });
-  }
+    }
+    await expect(page.locator('#output')).not.toBeEmpty();
+    if (await page.evaluate(() =>
+      (window as unknown as { playground: { view: EditorView } }).playground.view.state.doc.toString()
+        .includes('jsonplaceholder.typicode.com'))) {
+      expect(routed()).toBeGreaterThan(0);
+    }
+    expect(errors).toEqual([]);
+  });
 }
 
 test.beforeEach(async ({ page }) => {
@@ -276,6 +291,34 @@ test('the Strands tab shows the running strands as a tree, and empties when the 
   await expect(page.locator('#run-summary')).toHaveText(/^Finished/);
   await expect(page.locator('#strands [role=treeitem]')).toHaveCount(0);
 });
+
+for (const width of [1280, 600]) {
+  test(`the Strands and Files tabs scroll what doesn't fit at ${width} pixels wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await source(page, `import fs time
+for n = (0..60)
+  fs.write "/f$n.txt" x
+fork
+  for _ = (0..40)
+    do time.sleep 1000`);
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    for (const [tab, rows] of [['Strands', 40], ['Files', 60]] as const) {
+      await page.getByRole('tab', { name: tab }).click();
+      const panel = page.locator(`#${tab.toLowerCase()}-panel`);
+      await expect.poll(() => panel.locator('[role=treeitem]').count()).toBeGreaterThanOrEqual(rows);
+      // It scrolls to its last row, and a later snapshot leaves it there
+      await panel.evaluate(element => {
+        element.scrollIntoView({ block: 'end' });
+        element.scrollTop = element.scrollHeight;
+      });
+      await page.waitForTimeout(600);
+      expect(await panel.evaluate(element => element.scrollTop), tab).toBeGreaterThan(0);
+      await expect(panel.locator('[role=treeitem]').last()).toBeInViewport();
+    }
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect(page.locator('#run-summary')).toHaveText(/^Cancelled after /);
+  });
+}
 
 test('a stuck run keeps its last strands once stopped', async ({ page }) => {
   await page.addInitScript(() => {
