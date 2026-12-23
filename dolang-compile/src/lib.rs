@@ -1705,7 +1705,7 @@ impl Unit<'_> {
 
     /// Whether the unit's own top level binds `name`, as a variable or a type,
     /// shadowing any prelude item of that name
-    pub(crate) fn binds(&self, name: &str) -> bool {
+    pub fn binds(&self, name: &str) -> bool {
         let body = &self.ast.0.body;
         let file = &self.file;
         let var = (body.vars.iter())

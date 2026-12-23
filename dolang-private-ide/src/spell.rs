@@ -1,5 +1,6 @@
 //! How a unit's source names the declarations a checked type refers to, so
-//! the type can be written into it as an annotation.
+//! the type can be shown as the source would write it, or written into it as an
+//! annotation.
 use std::collections::HashMap;
 
 use dolang_compile::{Kind, Unit, typeck};
@@ -58,12 +59,12 @@ impl<'u> Spelling<'u> {
     /// - its own top-level declaration by its name
     /// - an item it imports by the name it binds
     /// - an item of a module it imports whole through the module
-    /// - a prelude item by its bare name, and another `std` item through the
-    ///   prelude's `std`
+    /// - a prelude item by its bare name, unless the unit's top level binds
+    ///   that name, and another `std` item through the prelude's `std`
     ///
     /// A declaration nested in another, or an item of a module the unit
-    /// doesn't import, has none. A local that shadows a name isn't accounted
-    /// for.
+    /// doesn't import, has none. A name shadowed below the top level isn't
+    /// accounted for.
     pub fn spell(&self, module: Option<&str>, name: &str) -> Option<String> {
         if name.contains('.') {
             return None;
@@ -79,10 +80,20 @@ impl<'u> Spelling<'u> {
         if let Some(path) = self.modules.get(module) {
             return Some(format!("{path}.{name}"));
         }
-        if let Some(bare) = self.unit.prelude_name(module, name) {
+        let bare = self.unit.prelude_name(module, name);
+        if let Some(bare) = bare.filter(|bare| !self.unit.binds(bare)) {
             return Some(bare.to_owned());
         }
         (module == "std").then(|| format!("std.{name}"))
+    }
+
+    /// A judgment's type for a reader, parenthesized where an annotation needs
+    /// it to be, with what the source can't name by its qualified name (see
+    /// [`Judged::annotation`](typeck::Judged::annotation))
+    pub fn shown(&self, judged: typeck::Judged<'_>) -> String {
+        judged.annotation(typeck::Style::Reader, &|declaration| {
+            self.spell(declaration.module(), declaration.name())
+        })
     }
 
     /// A judgment's type as an annotation at its span writes it, if one can
@@ -137,6 +148,13 @@ pub class A
         assert_eq!(spell("yaml", "Value"), None);
         assert_eq!(spell("std", "Int").as_deref(), Some("Int"));
         assert_eq!(spell("std", "Str").as_deref(), Some("std.Str"));
+        // The unit's own top level shadows the prelude
+        for source in ["class Int\n", "import a:\n  - Int\n"] {
+            let unit = config.unit(Path::new("m.dol"), source);
+            let spelling = Spelling::new(&unit, Some("m"));
+            let spelled = spelling.spell(Some("std"), "Int");
+            assert_eq!(spelled.as_deref(), Some("std.Int"), "{source}");
+        }
         // A script's own declarations have no module
         let script = Spelling::new(&unit, None);
         assert_eq!(script.spell(None, "A").as_deref(), Some("A"));
