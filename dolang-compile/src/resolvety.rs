@@ -32,7 +32,7 @@ struct UnboundType(Span);
 
 impl Diagnose for UnboundType {
     fn severity(&self) -> Severity {
-        Severity::Warning
+        Severity::Error
     }
 
     fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
@@ -54,7 +54,7 @@ struct UnboundUnderAlts {
 
 impl Diagnose for UnboundUnderAlts {
     fn severity(&self) -> Severity {
-        Severity::Warning
+        Severity::Error
     }
 
     fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {

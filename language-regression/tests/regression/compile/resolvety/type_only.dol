@@ -18,7 +18,7 @@ pub @class Shape
 #    |        ^^^^^^
 
 pub class Square: @Shape @Missing
-  # warning: unbound type name
+  # error: unbound type name
   #   --> type_only.dol:LL:LL
   #    |
   # LL | pub class Square: @Shape @Missing

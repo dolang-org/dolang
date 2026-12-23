@@ -4,7 +4,7 @@ let f @((Str, ?port: Int, ...Str) -> Conn) = nil
 #     ^: annotation
 #      ^: delim
 #       ^: delim
-#        ^~~: type_token, node=none
+#        ^~~: type_token, node=prelude_item
 #           ^: delim
 #             ^: operator
 #              ^~~~: type_key
@@ -12,7 +12,7 @@ let f @((Str, ?port: Int, ...Str) -> Conn) = nil
 #                         ^~~: sigil
 #                               ^: delim
 #                                 ^~: operator
-#                                    ^~~~: type_token, node=none
+#                                    ^~~~: type_token, node=class
 #                                        ^: delim
 
 let c = (1 !@ (Int | Str))
@@ -200,3 +200,8 @@ let g = (do @[T] |x @T| -> T x)
 #                   ^: annotation
 #                    ^: type_token, node=binder
 #                          ^: type_token, node=binder
+
+# Names used above
+@import time
+@class Conn
+@class Value

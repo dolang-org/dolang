@@ -47,3 +47,6 @@ pub @let Schema = $
   | Int
   #: operator
   | Str
+
+# Named above
+@class Bar[T, ...R]

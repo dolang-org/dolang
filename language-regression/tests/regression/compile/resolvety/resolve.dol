@@ -83,12 +83,12 @@ let _tree @_Tree = nil
 @let _Forest = Dict[{*(Str): _Tree}]
 
 def _nested x @_Local -> _Local
-  # warning: unbound type name
+  # error: unbound type name
   #   --> resolve.dol:LL:LL
   #    |
   # LL | def _nested x @_Local -> _Local
   #    |                ^^^^^^
-  # warning: unbound type name
+  # error: unbound type name
   #   --> resolve.dol:LL:LL
   #    |
   # LL | def _nested x @_Local -> _Local
