@@ -36,6 +36,8 @@ const exampleTitles = readdirSync(new URL('../src/examples/', import.meta.url), 
     return title[1];
   })
   .sort();
+// The examples that run until stopped
+const endless = new Set(['Strand Garden']);
 
 // The HTTP example calls a public API; answer it locally to keep tests offline.
 // Returns how many requests were answered so far.
@@ -97,8 +99,19 @@ for (const name of exampleTitles) {
     await pick(page, name);
     await expect(page.locator('#problems')).toHaveAttribute('data-checked');
     await expect(page.locator('#problems'), name).toBeEmpty();
-    await run(page);
-    await expect(page.locator('#error')).toBeEmpty();
+    if (endless.has(name)) {
+      await page.getByRole('button', { name: 'Run', exact: true }).click();
+      await page.getByRole('tab', { name: 'Strands' }).click();
+      await expect(page.locator('#strands [role=treeitem]').first()).toBeVisible();
+      await expect(page.locator('#output')).not.toBeEmpty();
+      // Stopping it raises the cancellation
+      await expect(page.locator('#error')).toBeEmpty();
+      await page.getByRole('button', { name: 'Stop', exact: true }).click();
+      await expect(page.locator('#run-summary')).toHaveText(/^Cancelled after /);
+    } else {
+      await run(page);
+      await expect(page.locator('#error')).toBeEmpty();
+    }
     await expect(page.locator('#output')).not.toBeEmpty();
     if (await page.evaluate(() =>
       (window as unknown as { playground: { view: EditorView } }).playground.view.state.doc.toString()

@@ -13,6 +13,7 @@ const groupLabels: Record<string, string> = {
   language: 'Language',
   modules: 'Modules',
   types: 'Type Checking',
+  playground: 'Playground',
 };
 
 const titleLine = /^# title: (.+)\n/;

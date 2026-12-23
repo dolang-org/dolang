@@ -1,0 +1,84 @@
+# title: Strand Garden
+import rand
+import strand: {from}
+import time: {sleep}
+
+# This script runs until you press Stop. Open the Strands tab to watch its
+# strands start, wait on each other and finish.
+
+# Sleeps for a random time, long enough to see
+def dawdle()
+  sleep $rand.float(0.4..1.6)
+
+# A background strand has no parent, so it gets a tree of its own
+def heartbeat period
+  loop
+    sleep $period
+
+# Branches at random, then folds back up as the leaves finish
+def grow depth
+  dawdle()
+  if (depth > 0)
+    fork
+      for _ = (0..rand.int(1..4))
+        do grow (depth - 1)
+  dawdle()
+
+# Keeps a few strands running, starting another whenever one finishes
+def churn()
+  strand.scope do |s|
+    for _ = (0..4)
+      s.spawn $dawdle
+    for _ = (0..10)
+      s.next().join()
+      s.spawn $dawdle
+
+# Each stage is a strand that waits for the stage before it
+def assembly_line()
+  pipeline
+    do from (0..6)
+    do for part
+      dawdle()
+      put $part
+    do for part
+      dawdle()
+      put $part
+    do for _
+      dawdle()
+
+# Every strand wants the lock, but only one at a time can hold it
+def queue_up()
+  let lock = strand.Mutex nil
+  fork
+    for _ = (0..5)
+      do lock.with do |_| dawdle()
+
+# The first to finish cancels the rest, along with the strands they started
+def race()
+  strand.scope do |s|
+    for _ = (0..4)
+      s.spawn do grow 1
+    s.next().join()
+    s.cancel()
+
+let scenes = $
+  - ("grow a tree", do grow 3)
+  - ("churn", churn)
+  - ("assembly line", assembly_line)
+  - ("queue for a lock", queue_up)
+  - ("race", race)
+
+# Background strands are canceled once nothing refers to their tasks
+let hearts = [for period = [0.5, 0.8] => spawn(do heartbeat period)]
+echo "$(hearts.len) heartbeats in the background"
+
+# Two strands each run one scene after another, so the mix keeps changing
+def perform stage
+  loop
+    let name scene = rand.pick $scenes
+    echo "$stage: $name"
+    scene()
+
+fork
+  do perform left
+  do perform right
