@@ -92,7 +92,7 @@ button.example[aria-current=true] { background: #2a3150; border-left-color: #718
 #problems:empty::before { content: "No problems found"; display: block; padding: .5rem 1rem; color: #8d97ae; font-size: .9rem; }
 #problems.stale { opacity: .55; }
 #problems.stale button { pointer-events: none; }
-#files-panel { overflow-y: auto; }
+#files-panel, #strands-panel { overflow-y: auto; }
 .tree { flex: 1 0 auto; padding: .4rem 0; font: 13px "JetBrains Mono", ui-monospace, monospace; outline: none; }
 #files:empty::before { content: "No files yet. Upload some, or write them from a script with fs."; display: block; padding: .3rem 1rem; color: #8d97ae; font: .9rem system-ui, sans-serif; }
 #strands:empty::before { content: "No script is running. While one runs, its strands show here."; display: block; padding: .3rem 1rem; color: #8d97ae; font: .9rem system-ui, sans-serif; }
@@ -223,7 +223,7 @@ footer { margin-top: 2rem; font-size: .85rem; }
 .ansi-bright-magenta-fg { color: #dcc4ff; } .ansi-bright-magenta-bg { background: #8a63bd; }
 .ansi-bright-cyan-fg { color: #a8ece4; } .ansi-bright-cyan-bg { background: #45948c; }
 .ansi-bright-white-fg { color: #ffffff; } .ansi-bright-white-bg { background: #e6e8f0; }
-@media (max-width: 720px) { .workspace { grid-template-columns: 1fr; } .fold { left: auto; right: 0; transform: translateY(-50%); border-right: 0; border-radius: 6px 0 0 6px; } .panel-title.source-bar { padding-right: calc(.6rem + 20px); } .divider { display: none; } #execution { border-top: 1px solid #363b50; } #output { flex: none; height: var(--panel-height); } .tabpanel { flex: none; height: auto; } #problems-panel, #files-panel { height: var(--panel-height); } }
+@media (max-width: 720px) { .workspace { grid-template-columns: 1fr; } .fold { left: auto; right: 0; transform: translateY(-50%); border-right: 0; border-radius: 6px 0 0 6px; } .panel-title.source-bar { padding-right: calc(.6rem + 20px); } .divider { display: none; } #execution { border-top: 1px solid #363b50; } #output { flex: none; height: var(--panel-height); } .tabpanel { flex: none; height: auto; } #problems-panel, #files-panel, #strands-panel { height: var(--panel-height); } }
 
 #help-dialog { width: min(52rem, calc(100vw - 2rem)); max-height: min(44rem, calc(100vh - 2rem)); padding: 0; border: 1px solid #454b65; border-radius: 8px; background: #1d202d; color: #e6e8f0; }
 #help-dialog[open] { display: flex; flex-direction: column; }

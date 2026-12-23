@@ -279,6 +279,34 @@ test('the Strands tab shows the running strands as a tree, and empties when the 
   await expect(page.locator('#strands [role=treeitem]')).toHaveCount(0);
 });
 
+for (const width of [1280, 600]) {
+  test(`the Strands and Files tabs scroll what doesn't fit at ${width} pixels wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await source(page, `import fs time
+for n = (0..60)
+  fs.write "/f$n.txt" x
+fork
+  for _ = (0..40)
+    do time.sleep 1000`);
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    for (const [tab, rows] of [['Strands', 40], ['Files', 60]] as const) {
+      await page.getByRole('tab', { name: tab }).click();
+      const panel = page.locator(`#${tab.toLowerCase()}-panel`);
+      await expect.poll(() => panel.locator('[role=treeitem]').count()).toBeGreaterThanOrEqual(rows);
+      // It scrolls to its last row, and a later snapshot leaves it there
+      await panel.evaluate(element => {
+        element.scrollIntoView({ block: 'end' });
+        element.scrollTop = element.scrollHeight;
+      });
+      await page.waitForTimeout(600);
+      expect(await panel.evaluate(element => element.scrollTop), tab).toBeGreaterThan(0);
+      await expect(panel.locator('[role=treeitem]').last()).toBeInViewport();
+    }
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect(page.locator('#run-summary')).toHaveText(/^Cancelled after /);
+  });
+}
+
 test('a stuck run keeps its last strands once stopped', async ({ page }) => {
   await page.addInitScript(() => {
     const Original = Worker;
