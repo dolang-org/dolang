@@ -14,10 +14,10 @@ import sys _vfs time
     - test
   shell:
     - exe
+  vfs.windows: vfs_windows
   vfs:
-    - Vfs
+    - launch
     - with_host
-    - windows_admin
     exe: vfs_exe
   fs:
     - Path
@@ -40,13 +40,13 @@ def resets_context_to_defaults()
     assert_eq $cd() $launch_cwd
 
 #[test]
-def windows_admin_captures_current_cwd()
+def admin_captures_current_cwd()
   if (sys.os_info().family != :WINDOWS:)
     ignore "requires Windows"
 
   with_temp_dir do |dir|
     env TEST_DOLANG_WINDOWS_INHERIT: inherited TEST_DOLANG_WINDOWS_UNSET: present do
-      let vfs = windows_admin
+      let vfs = vfs_windows.admin
         elevate: false
         cd: $dir
         env:
@@ -68,7 +68,7 @@ def stdio_vfs_runs_over_strand_stream()
     let marker = (dir / "marker")
     let expected_exe = (Path vfs_bin).canonical()
     assert_eq $vfs_exe() nil
-    let vfs = Vfs do run $vfs_bin --stdio mode: :CHUNK:
+    let vfs = launch do run $vfs_bin --stdio mode: :CHUNK:
     try
       let called = false
       let block = do |..._args|
@@ -92,7 +92,7 @@ def stdio_vfs_runs_over_strand_stream()
 def stopping_stdio_vfs_joins_launcher :command@Tuple[Path, *Str]
   with_temp_dir do |dir|
     let marker = (dir / "stopped")
-    let vfs = Vfs do
+    let vfs = launch do
       run ...command mode: :CHUNK:
       open $marker w do |file| file.write "stopped"
     time.timeout 30 do vfs.stop()
@@ -101,7 +101,7 @@ def stopping_stdio_vfs_joins_launcher :command@Tuple[Path, *Str]
 #[test]
 def stdio_vfs_reports_launcher_error()
   assert_throws $RuntimeError str: "launcher failed" do
-    Vfs do throw RuntimeError "launcher failed"
+    launch do throw RuntimeError "launcher failed"
 
 #[test]
 def filesystem_imports_load_on_host_and_execute_in_active_vfs <ScriptIn >ScriptOut
@@ -123,7 +123,7 @@ def filesystem_imports_load_on_host_and_execute_in_active_vfs <ScriptIn >ScriptO
         test:
           - assert_eq
       let remote = fs.Path $shell.args[1]
-      let agent = vfs.Vfs do run $shell.args[0] --stdio mode: :CHUNK:
+      let agent = vfs.launch do run $shell.args[0] --stdio mode: :CHUNK:
       try
         agent.with do
           cd $remote do

@@ -228,6 +228,8 @@ def add_swap vm
 # `PATH`; letting rustup append its own line as well would leave two sources of
 # truth for the same thing, only one of which survives into a cached run.
 def install_rust vm
+  # FIXME: use `vm.with network: :HOST: do` once the bootstrap release
+  # has it.
   vm.with do vfs.with_network :HOST: do
     http.get https://sh.rustup.rs do |resp|
       run sh -s -- -y --no-modify-path --profile default stdin: $resp.io()

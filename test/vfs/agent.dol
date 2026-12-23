@@ -3,9 +3,10 @@
 import _vfs base64 fs proc shell sys time strand
   security.unix: unix_security
   security.windows: windows_security
+  vfs.unix: vfs_unix
   vfs:
-    - Vfs
-    - connect_unix
+    - @Vfs
+    - launch
     exe: vfs_exe
   testlib.polyfill:
     - unix_connect
@@ -31,7 +32,7 @@ let windows = (sys.os_info().family == :WINDOWS:)
 
 # Query the real helper's startup snapshot, without changing the host context.
 def snapshot args@Array[Str | fs.Path] = [] <ScriptIn >ScriptOut -> Pack[...Snapshot]
-  let vfs = Vfs do run $agent ...args --stdio mode: :CHUNK:
+  let vfs = launch do run $agent ...args --stdio mode: :CHUNK:
   try
     return vfs.with do
       (env: {...env}, cwd: cd().canonical(), exe: vfs_exe(), os: sys.os_info(), cpu: sys.cpu_info())
@@ -55,7 +56,7 @@ def initial_snapshot <ScriptIn >ScriptOut
   assert_eq $got[:os:].os $current_os.os
   assert_eq $got[:os:].family $current_os.family
   assert_eq $got[:cpu:].arch $current_cpu.arch
-  let vfs = Vfs do run $agent --stdio mode: :CHUNK:
+  let vfs = launch do run $agent --stdio mode: :CHUNK:
   try
     if windows
       let expected = windows_security.token_info()
@@ -137,7 +138,7 @@ def listener_signal_cleanup :signal@(:INT: | :TERM:) <ScriptIn >ScriptOut
     ignore "requires Unix sockets and signals"
   fs.with_temp_dir do |dir|
     listening $dir do |socket process|
-      let vfs = connect_unix $socket
+      let vfs = vfs_unix.connect $socket
       try
         vfs.with do assert (({...env}.len > 0))
         process.signal $signal
@@ -158,9 +159,9 @@ def listener_multiple_clients_and_shutdown :stale@Bool <ScriptIn >ScriptOut
       let clients @ Array[Vfs] = []
       try
         # Also exercise the polyfill as a bidirectional socket relay.
-        clients.push (Vfs do unix_connect socket)
+        clients.push (launch do unix_connect socket)
         for _ = (0..5)
-          clients.push (connect_unix socket)
+          clients.push (vfs_unix.connect socket)
         let workers = $
           for client = clients
             - do client.with do sub do run "true"
@@ -169,7 +170,7 @@ def listener_multiple_clients_and_shutdown :stale@Bool <ScriptIn >ScriptOut
         for client = clients
           time.timeout 10 do client.stop()
     assert_eq $(dir / "socket").exists() false
-    assert_throws $sys.Error do connect_unix (dir / "socket")
+    assert_throws $sys.Error do vfs_unix.connect (dir / "socket")
 
 #[test]
 def connect_to_missing_socket_fails <ScriptIn >ScriptOut
@@ -214,7 +215,7 @@ def login_environment_import_and_cleanup <ScriptIn >ScriptOut
       assert_eq $got[:env:].get("WEIRD") nil
       # Snapshot strings omit non-UTF-8 values, but spawned processes must
       # still inherit the original bytes from the imported environment.
-      let vfs = Vfs do run $agent "--login-env=$script" --stdio mode: :CHUNK:
+      let vfs = launch do run $agent "--login-env=$script" --stdio mode: :CHUNK:
       try
         let bytes @ Array[Bin] = []
         vfs.with do run sh -c r#"printf %s "$WEIRD""# stdout: $bytes mode: :CHUNK:
@@ -302,7 +303,7 @@ def login_probe_quotes_executable_path()
     fs.copy $agent $helper
     helper.update_metadata mode: 0o755
     let script = login_script $dir
-    let vfs = time.timeout 10 do Vfs do run $helper "--login-env=$script" --stdio mode: :CHUNK:
+    let vfs = time.timeout 10 do launch do run $helper "--login-env=$script" --stdio mode: :CHUNK:
     try
       vfs.with do assert_eq $env["FROM_PROFILE"] hello
     finally

@@ -31,8 +31,8 @@ stdout line splitting, exit code handling) is shared.
 
 The container context (`Context` in `shell.rs`) holds a shell VFS `Client`,
 container-local cwd, and a scoped `Env`. It is stored in `Local` and accessed
-via `local.vfs()`. The `vfs` module (`vfs.rs`) defines `Vfs`, whose
-`vfs.connect_unix()` function asks the active
+via `local.vfs()`. The `vfs` module (`vfs.rs`) defines `Vfs`; its
+`vfs.unix.connect()` function asks the active
 VFS to connect to the shell VFS Unix socket and queries its environment/cwd
 before installing that context for the strand. A direct connection uses native
 handle transfer; an opaque outer session retains the inner client and forwards

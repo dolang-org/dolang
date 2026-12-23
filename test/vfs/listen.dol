@@ -5,11 +5,10 @@ import _vfs fs proc sys time strand
     - @Path
   testlib.polyfill:
     - unix_connect
+  vfs.unix: vfs_unix
   vfs:
-    - @Listener
-    - Vfs
-    - connect_unix
-    - listen_unix
+    - @Vfs
+    - launch
     - with_host
     exe: vfs_exe
   test:
@@ -35,7 +34,7 @@ def connect socket@Path >ScriptOut
   run $agent --key-stdin --connect $socket stdin: (_vfs.key_input key)
 
 # Accepts one agent and reports the executable its context sees.
-def accept_exe listener@Listener -> (Path | nil)
+def accept_exe listener@vfs_unix.Listener -> (Path | nil)
   let a = listener.accept()
   try
     return a.with do vfs_exe()
@@ -62,7 +61,7 @@ def with_listening_agent[R] block@((Vfs) -> R) >ScriptOut -> R
           while !socket.exists()
             time.sleep 0.01
         # Relative, to check that it follows the strand's working directory.
-        let outer = cd $dir do connect_unix "socket"
+        let outer = cd $dir do vfs_unix.connect "socket"
         try
           block $outer
         finally
@@ -74,7 +73,7 @@ def accepts_connecting_agent <ScriptIn >ScriptOut
   require_unix()
   let expected = (fs.Path agent).canonical()
   with_socket do |socket|
-    listen_unix $socket :key do |listener|
+    vfs_unix.listen $socket :key do |listener|
       assert $socket.exists()
       let results = fork
         do connect $socket
@@ -86,7 +85,7 @@ def failed_handshake_keeps_listener <ScriptIn >ScriptOut
   require_unix()
   let expected = (fs.Path agent).canonical()
   with_socket do |socket|
-    listen_unix $socket :key do |listener|
+    vfs_unix.listen $socket :key do |listener|
       let results = fork
         do
           assert_throws $proc.Error do
@@ -103,7 +102,7 @@ def silent_peer_keeps_listener <ScriptIn >ScriptOut
   require_unix()
   let expected = (fs.Path agent).canonical()
   with_socket do |socket|
-    listen_unix $socket :key do |listener|
+    vfs_unix.listen $socket :key do |listener|
       let results = fork
         do
           # The relay reports once connected, then holds the connection open
@@ -121,7 +120,7 @@ def cancelled_accept_keeps_listener <ScriptIn >ScriptOut
   require_unix()
   let expected = (fs.Path agent).canonical()
   with_socket do |socket|
-    listen_unix $socket :key do |listener|
+    vfs_unix.listen $socket :key do |listener|
       assert_throws $std.TimedOutError do
         time.timeout 0.1 do listener.accept()
       assert $socket.exists()
@@ -135,16 +134,16 @@ def block_exit_unlinks_socket()
   require_unix()
   with_socket do |socket|
     assert_throws $RuntimeError do
-      listen_unix $socket do |_listener|
+      vfs_unix.listen $socket do |_listener|
         assert $socket.exists()
         throw RuntimeError boom
   with_socket do |socket|
     assert_throws $std.TimedOutError do
       time.timeout 0.1 do
-        listen_unix $socket do |listener| listener.accept()
+        vfs_unix.listen $socket do |listener| listener.accept()
   fs.with_temp_dir do |dir|
     cd $dir do
-      listen_unix "socket" do |_listener|
+      vfs_unix.listen "socket" do |_listener|
         assert $(dir / "socket").exists()
     assert_eq $(dir / "socket").exists() false
 
@@ -153,7 +152,7 @@ def launcher_exit_without_connecting_cancels_accept()
   require_unix()
   with_socket do |socket|
     assert_throws $RuntimeError str: "agent exited without connecting" do
-      listen_unix $socket :key do |listener|
+      vfs_unix.listen $socket :key do |listener|
         let connected = false
         fork
           do
@@ -166,7 +165,7 @@ def launcher_exit_without_connecting_cancels_accept()
 def close_unlinks_and_ends_accepting()
   require_unix()
   with_socket do |socket|
-    let listener = listen_unix $socket
+    let listener = vfs_unix.listen $socket
     assert $socket.exists()
     listener.close()
     assert_eq $socket.exists() false
@@ -179,7 +178,7 @@ def existing_path_is_refused()
   fs.with_temp_dir do |dir|
     let socket = (dir / "socket")
     socket.write taken
-    assert_throws $sys.AddrInUseError do listen_unix $socket
+    assert_throws $sys.AddrInUseError do vfs_unix.listen $socket
     assert_eq $socket.read_str() taken
 
 #[test]
@@ -188,7 +187,7 @@ def accepted_session_outlives_listener <ScriptIn >ScriptOut
   let expected = (fs.Path agent).canonical()
   with_socket do |socket|
     let launcher @ (strand.Task[nil] | nil) = nil
-    let a = listen_unix $socket :key do |listener|
+    let a = vfs_unix.listen $socket :key do |listener|
       launcher = spawn do connect $socket
       listener.accept()
     try
@@ -205,7 +204,7 @@ def native_context_hands_over_socket <ScriptIn >ScriptOut
     let launcher @ (strand.Task[nil] | nil) = nil
     let a = with_listening_agent do |outer|
       outer.with do
-        listen_unix $socket :key do |listener|
+        vfs_unix.listen $socket :key do |listener|
           launcher = with_host do spawn do connect $socket
           listener.accept()
     # The outer session is gone; a session relayed through it would be too.
@@ -220,10 +219,10 @@ def opaque_context_accepts_remotely <ScriptIn >ScriptOut
   require_unix()
   let expected = (fs.Path agent).canonical()
   with_socket do |socket|
-    let outer = Vfs do run $agent --stdio mode: :CHUNK:
+    let outer = launch do run $agent --stdio mode: :CHUNK:
     try
       outer.with do
-        listen_unix $socket :key do |listener|
+        vfs_unix.listen $socket :key do |listener|
           assert_throws $std.TimedOutError do
             time.timeout 0.1 do listener.accept()
           assert $socket.exists()

@@ -2,7 +2,7 @@
 
 @check strict
 
-import _ssh vfs
+import _ssh
 
 pub import _ssh: {Session, @HostKeyPolicy, @Options}
 
@@ -61,8 +61,8 @@ pub def with[R]
   # Connection options.
   ...options @ Options
 do -> R
-  let s = _ssh.open_program ssh $host ...options
-  try s.with do vfs.with_network $network $block
+  let s = _ssh.open_program ssh $host :network ...options
+  try s.with $block
   finally s.stop()
 
 # Connects to `host` and runs a block with the open session.
@@ -84,6 +84,9 @@ do -> R
   host @ Str
   # Block receiving the [`Session`](ssh.Session).
   func @ (Session -> R)
+  # Network route that entering the session selects by default; see
+  # [`vfs.with_network`](vfs.with_network). `:TARGET:` by default.
+  :network @ (:HOST: | :TARGET:) = ...
   # Connection options.
   ...options @ Options
 do -> R
@@ -106,6 +109,9 @@ do -> R
 @def session
   # SSH destination.
   host @ Str
+  # Network route that entering the session selects by default; see
+  # [`vfs.with_network`](vfs.with_network). `:TARGET:` by default.
+  :network @ (:HOST: | :TARGET:) = ...
   # Connection options.
   ...options @ Options
 do -> Session
@@ -113,9 +119,10 @@ do -> Session
 pub def session
   host
   func = nil
+  :network = :TARGET:
   ...options
 do
-  let s = _ssh.open_program ssh $host ...options
+  let s = _ssh.open_program ssh $host :network ...options
   if (type func std.Nil) => return s
   try func(s)
   finally s.stop()

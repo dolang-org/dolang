@@ -3,7 +3,7 @@
 
 @check strict
 
-import _vfs proc term time vfs
+import _vfs proc term time vfs vfs.unix
   fs:
     - @Path
   io:
@@ -203,8 +203,11 @@ pub class Session
     self
     # Block to run.
     func @ (() -> R)
+    # Network route for this entry; see [`vfs.with_network`](vfs.with_network).
+    # The session's own route by default, as with `nil`.
+    :network @ (:HOST: | :TARGET: | nil) = nil
   do -> R
-    self.#vfs.with $func
+    self.#vfs.with $func :network
 
   # Ends the session and waits for `sudo` to exit. Stopping again does nothing.
   pub def stop self
@@ -243,6 +246,9 @@ pub class Session
   :cd @ (Str | Path) = ...
   # Initial environment overrides.
   :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
+  # Network route that entering the session selects by default; see
+  # [`vfs.with_network`](vfs.with_network). `:TARGET:` by default.
+  :network @ (:HOST: | :TARGET:) = ...
 do -> R
 
 # Authenticates through `sudo` and returns an elevated session.
@@ -267,6 +273,9 @@ do -> R
   :cd @ (Str | Path) = ...
   # Initial environment overrides.
   :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
+  # Network route that entering the session selects by default; see
+  # [`vfs.with_network`](vfs.with_network). `:TARGET:` by default.
+  :network @ (:HOST: | :TARGET:) = ...
 do -> Session
 
 pub def session
@@ -274,8 +283,9 @@ pub def session
   :user = nil
   :cd = nil
   :env = ({} @ BaseDict[Str | Sym, Str | :INHERIT: | nil])
+  :network = :TARGET:
 do
-  let s = open $user $cd $env
+  let s = open $user $cd $env $network
   if (type func std.Nil) => return s
   try func(s)
   finally s.stop()
@@ -284,6 +294,7 @@ def open
   user @ (Str | nil)
   cd @ (Str | Path | nil)
   env @ BaseDict[Str | Sym, Str | :INHERIT: | nil]
+  network @ (:HOST: | :TARGET:)
 do -> Session
   let agent = _vfs.bin()
   # PAM modules may write to stdout, so send it where the user sees it without
@@ -304,7 +315,7 @@ do -> Session
       # identifies the real agent: the listener takes the first connection
       # that proves it, and unlinks the socket once it has.
       let key = _vfs.key()
-      vfs.listen_unix $socket :key do |listener|
+      vfs.unix.listen $socket :key do |listener|
         socket.update_metadata mode: 0o666
         let connected = false
         fork
@@ -317,7 +328,7 @@ do -> Session
               stdout: $console
             if !connected => throw RuntimeError "sudo agent exited without connecting"
           do
-            let elevated = listener.accept()
+            let elevated = listener.accept :network
             connected = true
             put $elevated
   # A failed launch surfaces here: the output channel re-raises the strand's
@@ -357,6 +368,6 @@ pub def with[R]
   # Network route for the block; see [`vfs.with_network`](vfs.with_network).
   :network @ (:HOST: | :TARGET:) = :TARGET:
 do -> R
-  let s = open $user $cd $env
-  try s.with do vfs.with_network $network $func
+  let s = open $user $cd $env $network
+  try s.with $func
   finally s.stop()

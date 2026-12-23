@@ -3,7 +3,7 @@
 
 @check strict
 
-import _vfs proc term time vfs
+import _vfs proc term time vfs vfs.unix
   fs:
     - @Path
     - with_temp_dir
@@ -60,8 +60,11 @@ pub class Session
     self
     # Block to run.
     func @ (() -> R)
+    # Network route for this entry; see [`vfs.with_network`](vfs.with_network).
+    # The session's own route by default, as with `nil`.
+    :network @ (:HOST: | :TARGET: | nil) = nil
   do -> R
-    self.#vfs.with $func
+    self.#vfs.with $func :network
 
   # Ends the session and waits for `toolbox run` to exit. Stopping again does
   # nothing.
@@ -103,6 +106,9 @@ pub class Session
   # Initial environment overrides. `nil` unsets a variable, and `:INHERIT:`
   # copies it from the calling context.
   :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
+  # Network route that entering the session selects by default; see
+  # [`vfs.with_network`](vfs.with_network). `:TARGET:` by default.
+  :network @ (:HOST: | :TARGET:) = ...
 do -> R
 
 # Starts an agent in a toolbox container and returns the session.
@@ -128,6 +134,9 @@ do -> R
   # Initial environment overrides. `nil` unsets a variable, and `:INHERIT:`
   # copies it from the calling context.
   :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
+  # Network route that entering the session selects by default; see
+  # [`vfs.with_network`](vfs.with_network). `:TARGET:` by default.
+  :network @ (:HOST: | :TARGET:) = ...
 do -> Session
 
 pub def session
@@ -135,8 +144,9 @@ pub def session
   :name = nil
   :cd = nil
   :env = ({} @ BaseDict[Str | Sym, Str | :INHERIT: | nil])
+  :network = :TARGET:
 do
-  let s = open $name $cd $env
+  let s = open $name $cd $env $network
   if (type func std.Nil) => return s
   try func(s)
   finally s.stop()
@@ -145,6 +155,7 @@ def open
   name @ (Str | nil)
   cd @ (Str | Path | nil)
   env @ BaseDict[Str | Sym, Str | :INHERIT: | nil]
+  network @ (:HOST: | :TARGET:)
 do -> Session
   let agent = _vfs.bin()
   let console = term.output()
@@ -161,7 +172,7 @@ do -> Session
     with_temp_dir parent: $runtime_dir() do |subdir|
       subdir.update_metadata mode: 0o700
       let socket = (subdir / "socket")
-      vfs.listen_unix $socket :key do |listener|
+      vfs.unix.listen $socket :key do |listener|
         let connected = false
         fork
           do
@@ -172,7 +183,7 @@ do -> Session
                 if (cd != nil) => :cd
             if !connected => throw RuntimeError "toolbox agent exited without connecting"
           do
-            let agent = listener.accept()
+            let agent = listener.accept :network
             connected = true
             put $agent
   # A failed launch surfaces here: the output channel re-raises the strand's
@@ -213,6 +224,6 @@ pub def with[R]
   # Network route for the block; see [`vfs.with_network`](vfs.with_network).
   :network @ (:HOST: | :TARGET:) = :TARGET:
 do -> R
-  let s = open $name $cd $env
-  try s.with do vfs.with_network $network $block
+  let s = open $name $cd $env $network
+  try s.with $block
   finally s.stop()

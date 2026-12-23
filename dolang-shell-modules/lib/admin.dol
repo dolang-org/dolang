@@ -2,15 +2,15 @@
 
 @check strict
 
-import sudo sys shell time
+import sudo sys shell time vfs
   fs:
     - @Path
   security.unix: security_unix
   security.windows: security_windows
   vfs:
     - Vfs
-    - windows_admin
     - with_network
+  vfs.windows: vfs_windows
 
 # Reports whether the active target has effective administrator privileges.
 #
@@ -41,8 +41,11 @@ pub class Session
     self
     # Block to run.
     func @ (() -> R)
+    # Network route for this entry; see [`vfs.with_network`](vfs.with_network).
+    # The session's own route by default, as with `nil`.
+    :network @ (:HOST: | :TARGET: | nil) = nil
   do -> R
-    self.#inner.with $func
+    self.#inner.with $func :network
 
   # Ends the session and waits for the elevated process to exit. Stopping
   # again does nothing.
@@ -78,6 +81,9 @@ pub class Session
   :cd @ (Str | Path) = ...
   # Initial environment overrides.
   :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
+  # Network route that entering the session selects by default; see
+  # [`vfs.with_network`](vfs.with_network). `:TARGET:` by default.
+  :network @ (:HOST: | :TARGET:) = ...
 do -> R
 
 # Elevates to administrator privileges and returns the session.
@@ -99,14 +105,18 @@ do -> R
   :cd @ (Str | Path) = ...
   # Initial environment overrides.
   :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
+  # Network route that entering the session selects by default; see
+  # [`vfs.with_network`](vfs.with_network). `:TARGET:` by default.
+  :network @ (:HOST: | :TARGET:) = ...
 do -> Session
 
 pub def session
   func = nil
   :cd = nil
   :env = ({} @ BaseDict[Str | Sym, Str | :INHERIT: | nil])
+  :network = :TARGET:
 do
-  let s = open $cd $env
+  let s = open $cd $env $network
   if (type func std.Nil) => return s
   try func(s)
   finally s.stop()
@@ -114,13 +124,14 @@ do
 def open
   cd @ (Str | Path | nil)
   env @ BaseDict[Str | Sym, Str | :INHERIT: | nil]
+  network @ (:HOST: | :TARGET:)
 do -> Session
   if (sys.os_info().family == :WINDOWS:)
-    Session $ windows_admin :env
+    Session $ vfs_windows.admin :env :network
       if cd
         :cd
   else
-    Session $ sudo.session :env
+    Session $ sudo.session :env :network
       if cd
         :cd
 
@@ -147,17 +158,20 @@ pub def with[R]
   # Initial environment overrides.
   :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
   # Network route for the block; see [`vfs.with_network`](vfs.with_network).
-  :network @ (:HOST: | :TARGET:) = :TARGET:
+  # When omitted, a block that runs directly keeps the current route, and any
+  # other uses `:TARGET:`.
+  :network @ (:HOST: | :TARGET:) = nil
   <Iter[Str | Bin]
 do -> R
   if query()
-    return shell.env $env do
+    let route = (network || vfs.network())
+    return with_network $route do shell.env $env do
       # A local, since a test of what a block captures doesn't narrow it
       let dir = cd
       if (dir != nil)
         shell.cd $dir $block
       else
         block()
-  let s = open $cd $env
-  try s.with do with_network $network $block
+  let s = open $cd $env (network || :TARGET:)
+  try s.with $block
   finally s.stop()

@@ -7,7 +7,7 @@ import sys vfs testlib.polyfill: polyfill
 
 #[test]
 def prompt_connection_close()
-  assert_throws $sys.ConnectionResetError do vfs.Vfs do
+  assert_throws $sys.ConnectionResetError do vfs.launch do
 
     strand.output().close()
     polyfill.cat stdout: $std.null

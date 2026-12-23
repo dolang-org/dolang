@@ -20,9 +20,10 @@ import progress json patch rand shlex strand proc sys term transfer _vfs time
   url:
     - Url
   vfs:
-    - Vfs
-    - listen_unix
-    - with_network
+    - launch
+    - @Vfs
+  vfs.unix:
+    - listen
   _container.common:
     - runtime_dir
     - cache_dir
@@ -1068,7 +1069,7 @@ pub class Runtime
       # pull chatter leaking to the real terminal) is safe.
       let lines @ Array[Str] = []
       let selinux_context = agent_socket_context()
-      try listen_unix $socket :key :selinux_context do |listener|
+      try listen $socket :key :selinux_context do |listener|
         socket.update_metadata mode: 0o666
         let connected = false
         let results = fork
@@ -1087,7 +1088,7 @@ pub class Runtime
             let agent = listener.accept()
             connected = true
             try
-              agent.with do with_network $network $thunk
+              agent.with $thunk :network
             finally
               time.timeout 30 do agent.stop()
         results[1]
@@ -1509,7 +1510,7 @@ pub class Builder
     # output. The launcher throwing when it exits unconnected is what ends a
     # wait that nothing would otherwise end.
     let handle @ strand.Stream[Value, Vfs, Value] = stream do
-      listen_unix $socket :key selinux_context: $agent_socket_context() do |listener|
+      listen $socket :key selinux_context: $agent_socket_context() do |listener|
         socket.update_metadata mode: 0o666
         let connected = false
         fork
@@ -1927,6 +1928,8 @@ pub class Container
     :env @ Env = {}
     # User, or `user:group`, to run as instead of the container's.
     :user @ Str = nil
+    # Network route for the block; see [`vfs.with_network`](vfs.with_network).
+    :network @ (:HOST: | :TARGET:) = :TARGET:
   do -> R
     let runtime = self.#runtime
     let id = self.id
@@ -1934,7 +1937,7 @@ pub class Container
       let ctr_agent = Path "/tmp/dolang-vfs-$(subdir.name)"
       runtime.quiet_cli cp $(_vfs.bin()) "$id:$ctr_agent"
 
-      let vfs = Vfs do runtime.binary_cli exec -i
+      let vfs = launch :network do runtime.binary_cli exec -i
         if (user != nil) => --user $user
         $id $ctr_agent
         ...(_vfs.vfs_args cd env) --stdio

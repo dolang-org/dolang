@@ -1,12 +1,13 @@
 @check strict
 
-import http http.mock net
+import _vfs http http.mock net sys time
   fs:
     - with_temp_dir
   http.server:
     - listen
   std:
     - UnsupportedError
+    - ValueError
   testlib.vfs:
     - with_vfs
   test:
@@ -15,7 +16,11 @@ import http http.mock net
     - assert_throws
     - matrix
     - test
+  vfs.unix: vfs_unix
+  vfs.windows: vfs_windows
   vfs:
+    - @Vfs
+    - launch
     - network
     - with_host
     - with_network
@@ -92,3 +97,87 @@ def opened_objects_work_in_any_context :remote@Bool
         body.write $response.text()
       let body = (dir / "body.txt")
       assert_eq $body.read_str() hello
+
+# A function that makes a `Vfs`.
+@let Maker = $
+  | :LAUNCH:
+  | :CONNECT:
+  | :ACCEPT:
+  | :ADMIN:
+
+let makers = if (sys.os_info().family == :WINDOWS:)
+  ([:LAUNCH:, :ADMIN:] @ Array[Maker])
+else
+  ([:LAUNCH:, :CONNECT:, :ACCEPT:] @ Array[Maker])
+
+let agent = _vfs.bin()
+
+# Runs `block` with a `Vfs`, and stops it afterwards.
+def using made@Vfs block@(Vfs -> nil)
+  try block(made)
+  finally time.timeout 30 do made.stop()
+
+# Runs `block` with a `Vfs` from `maker`, made with `options`.
+def with_made
+  maker @ Maker
+  block @ (Vfs -> nil)
+  ...options @ {?network: (:HOST: | :TARGET:)}
+do
+  match maker
+    :LAUNCH:
+      let made = launch ...options do run $agent --stdio mode: :CHUNK:
+      using $made $block
+    :ADMIN:
+      using $vfs_windows.admin(elevate: false, ...options) $block
+    :CONNECT:
+      with_temp_dir do |dir|
+        dir.update_metadata mode: 0o700
+        let socket = (dir / "socket")
+        fork
+          do run $agent --listen $socket stdin: $std.null stdout: $std.null
+          do
+            time.timeout 10 do
+              while !socket.exists() => time.sleep 0.01
+            using $vfs_unix.connect(socket, ...options) $block
+    :ACCEPT:
+      with_temp_dir do |dir|
+        dir.update_metadata mode: 0o700
+        let socket = (dir / "socket")
+        vfs_unix.listen $socket do |listener|
+          fork
+            do run $agent --connect $socket stdin: $std.null stdout: $std.null
+            do time.timeout 30 do using $listener.accept(...options) $block
+  nil
+
+#[test, matrix maker: makers]
+def made_vfs_defaults_to_target :maker@Maker
+  with_made $maker do |made|
+    assert_eq (made.with network) :TARGET:
+    assert_eq (made.with network network: nil) :TARGET:
+    assert_eq (made.with network network: :HOST:) :HOST:
+    # An entry's route doesn't change the handle's.
+    assert_eq (made.with network) :TARGET:
+
+#[test, matrix maker: makers]
+def made_vfs_keeps_its_route :maker@Maker
+  with_made $maker network: :HOST: do |made|
+    assert_eq (made.with network) :HOST:
+    assert_eq (made.with network network: nil) :HOST:
+    assert_eq (made.with network network: :TARGET:) :TARGET:
+    assert_eq (made.with network) :HOST:
+    # The handle's route applies whatever the surrounding one is.
+    with_network :TARGET: do assert_eq (made.with network) :HOST:
+  assert_eq $network() :HOST:
+
+#[test]
+def invalid_routes_are_rejected()
+  let bad = (:ELSEWHERE: !@ std.Unknown)
+  assert_throws $ValueError do launch network: $bad do nil
+  assert_throws $ValueError do vfs_windows.admin network: $bad
+  assert_throws $ValueError do vfs_unix.connect /nonexistent network: $bad
+  with_made :LAUNCH: do |made|
+    assert_throws $ValueError do made.with $network network: $bad
+  if (sys.os_info().family != :WINDOWS:)
+    with_temp_dir do |dir|
+      vfs_unix.listen (dir / "socket") do |listener|
+        assert_throws $ValueError do listener.accept network: $bad

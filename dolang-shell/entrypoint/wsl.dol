@@ -1,4 +1,4 @@
-import _boot_options exec args shlex sys wsl vfs
+import _boot_options exec args shlex sys wsl
 
 # Resolves the target, a local script or bundled entrypoint, before crossing.
 def load_target main target
@@ -109,8 +109,7 @@ args.with
         throw args.Error "--user applies only when entering Linux from Windows"
     let destination_env = parse_env $p.env $p.unset_env
     let target = load_target $p.main $p.script
-    let block = do vfs.with_network $p.network do
-      target.run ...p.script_args
+    let block = do target.run ...p.script_args
 
     if to_linux
       wsl.with_linux $block
@@ -118,11 +117,13 @@ args.with
         user: $p.user
         cd: $p.cd
         env: $destination_env
+        network: $p.network
         if p.command
           command: $p.command
     else
       wsl.with_windows $block
         cd: $p.cd
         env: $destination_env
+        network: $p.network
         if p.command
           command: $p.command

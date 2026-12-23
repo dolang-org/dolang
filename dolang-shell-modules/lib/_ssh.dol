@@ -5,7 +5,8 @@ import
   fs:
     - @Path
   vfs:
-    - Vfs
+    - launch
+    - @Vfs
   std:
     - UnexpectedKeyError
     - UnexpectedPosError
@@ -153,8 +154,11 @@ pub class Session
     self
     # Block to run.
     func @ (() -> R)
+    # Network route for this entry; see [`vfs.with_network`](vfs.with_network).
+    # The session's own route by default, as with `nil`.
+    :network @ (:HOST: | :TARGET: | nil) = nil
   do -> R
-    self.#vfs.with $func
+    self.#vfs.with $func :network
 
   # Stops the remote VFS and waits for SSH to exit. Stopping again does
   # nothing.
@@ -169,9 +173,10 @@ pub class Session
 pub def open_program
   executable @ (Str | Path)
   host @ Str
+  :network @ (:HOST: | :TARGET:) = :TARGET:
   ...options @ Options
 do -> Session
   # `build_command` gives `ssh` first, which `executable` replaces
   let args = build_command(host, ...options)[1..]
-  let remote = Vfs do run $executable ...args mode: :CHUNK:
+  let remote = launch :network do run $executable ...args mode: :CHUNK:
   Session $remote

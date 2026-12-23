@@ -120,13 +120,13 @@ current executable and communicates with it via a private named pipe. It also
 also works when the Windows context was entered from WSL. Cancelling the UAC
 prompt raises a permission error.
 
-[`vfs.windows_admin()`](vfs.windows_admin) exposes the
+[`vfs.windows.admin()`](vfs.windows.admin) exposes the
 lower-level context when its lifetime must be controlled directly:
 
 ```
-import vfs
+import vfs.windows
 
-let elevated = vfs.windows_admin()
+let elevated = vfs.windows.admin()
 try
   elevated.with do
     run sc.exe query example

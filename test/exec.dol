@@ -200,7 +200,7 @@ def bundles_elsewhere_are_copied_to_the_host <ScriptIn >ScriptOut
       "main.dol": "import a\na.value\n"
       "lib/a.dol": "pub let value = 5\n"
     let agent = _vfs.bin()
-    let remote = vfs.Vfs do run $agent --stdio mode: :CHUNK:
+    let remote = vfs.launch do run $agent --stdio mode: :CHUNK:
     let program = try
       remote.with do exec.load $app
     finally

@@ -964,7 +964,7 @@ impl<'v> ShellGlobal<'v> {
     }
 }
 
-/// State for the `vfs` module.
+/// State for the `vfs` modules.
 pub(crate) struct VfsGlobal<'v> {
     pub(crate) local: LocalKey<'v, Local>,
     pub(crate) types: VfsTypes<'v>,
@@ -981,6 +981,7 @@ pub(crate) struct VfsSyms<'v> {
     pub(crate) host: Sym<'v, 'v>,
     pub(crate) inherit: Sym<'v, 'v>,
     pub(crate) join: Sym<'v, 'v>,
+    pub(crate) network: Sym<'v, 'v>,
     pub(crate) target: Sym<'v, 'v>,
 }
 
@@ -1003,6 +1004,7 @@ impl<'v> VfsGlobal<'v> {
                 host: builder.sym("HOST"),
                 inherit: builder.sym("INHERIT"),
                 join: builder.sym("join"),
+                network: builder.sym("network"),
                 target: builder.sym("TARGET"),
             },
         }

@@ -194,13 +194,13 @@ managed container, the same setup can be performed manually:
 1. Make the `dolang-vfs` binary available inside the container.
 2. Bind mount a shared private directory in the container.
 3. Start `dolang-vfs` in the container with a socket path in that directory.
-4. Connect with [`vfs.connect_unix`](vfs.connect_unix) and the socket path on
+4. Connect with [`vfs.unix.connect`](vfs.unix.connect) and the socket path on
    the host
 
 ```
-import vfs
+import vfs.unix
 
-let agent = vfs.connect_unix /run/container-vfs/socket
+let agent = vfs.unix.connect /run/container-vfs/socket
 try
   agent.with do run cat /etc/os-release
 finally

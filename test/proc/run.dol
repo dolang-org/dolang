@@ -29,7 +29,7 @@ import proc sys sys.unix sys.windows _vfs
   shell:
     - exe
   vfs:
-    - Vfs
+    - launch
     - with_host
   std:
     - CanceledError
@@ -573,7 +573,7 @@ def proc_error_is_caught_by_runtime_error <ScriptIn >ScriptOut
 # a single domain per run) and instead register directly with `#[test]`.
 
 def with_remote_vfs[R] block@(() -> R) -> R
-  let vfs = Vfs do run $vfs_bin --stdio mode: :CHUNK:
+  let vfs = launch do run $vfs_bin --stdio mode: :CHUNK:
   try
     vfs.with $block
   finally

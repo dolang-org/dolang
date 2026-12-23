@@ -2,8 +2,9 @@
 # filesystem access, external programs, and the rest of the
 # [shell context](../shell/index.md) can be routed through.
 #
-# For how contexts are created and entered, see the
-# [VFS guide](../../shell/vfs.md).
+# [`vfs.unix`](vfs.unix) connects over Unix sockets, and
+# [`vfs.windows`](vfs.windows) elevates on Windows. For how contexts are
+# created and entered, see the [VFS guide](../../shell/vfs.md).
 
 @check strict
 
@@ -15,31 +16,6 @@ import proc: {@PipeReceiver, @PipeSender}
 # Filesystem access, external programs, environment, working directory, target
 # system information, and security identity all follow the selected context.
 pub class Vfs
-  # Runs `func` on a background stream and connects to a VFS server over its
-  # input and output.
-  #
-  # `func` must launch a program that speaks the VFS protocol. The `--stdio`
-  # mode reads the protocol from standard input and writes it to standard
-  # output, so the launched program must not write anything else there;
-  # diagnostics may use standard error. The protocol is binary, so run the
-  # program with `mode: :CHUNK:`. If the launcher exits before the
-  # handshake completes, its error is reported instead of the resulting VFS
-  # disconnect.
-  #
-  # The `Vfs` retains the background stream for its lifetime.
-  #
-  # ## Example
-  #
-  # ```
-  # let remote = Vfs do run ssh host dolang-vfs --stdio mode: :CHUNK:
-  # ```
-  pub def (init)
-    self
-    # VFS server launcher. Its input and output are the connection.
-    func @ ((<PipeReceiver[Bin], >PipeSender[Bin]) -> Value)
-  do
-    ...
-
   # Runs a function in this context.
   #
   # Each entry starts from the context's initial working directory. That value
@@ -73,230 +49,42 @@ pub class Vfs
     self
     # Function to run.
     func @ (() -> R)
+    # Network route for this entry; see [`with_network`](vfs.with_network). The
+    # route chosen when the `Vfs` was made by default, as with `nil`.
+    :network @ (:HOST: | :TARGET: | nil) = ...
   do -> R
     ...
 
   # Sends a stop request to the connected VFS server.
   #
-  # A function-backed `Vfs` then closes and joins its launcher stream. On
-  # Windows, it also waits for the elevated process to exit.
+  # A `Vfs` made by [`launch`](vfs.launch) then closes and joins its launcher
+  # stream. On Windows, it also waits for the elevated process to exit.
   pub def stop self
     ...
 
-# Connects to a running `dolang-vfs` daemon on Unix.
+# Runs `func` on a background stream and connects to a VFS server over its
+# input and output.
 #
-# The socket path is resolved in the active VFS context, so this can reach a
-# daemon visible only from another remote or container VFS. A direct
-# non-Unix context reports that Unix VFS connections are unsupported.
+# `func` must launch a program that speaks the VFS protocol. The `--stdio`
+# mode reads the protocol from standard input and writes it to standard
+# output, so the launched program must not write anything else there;
+# diagnostics may use standard error. The protocol is binary, so run the
+# program with `mode: :CHUNK:`. If the launcher exits before the handshake
+# completes, its error is reported instead of the resulting VFS disconnect.
 #
-# The working directory in which the `dolang-vfs` process started becomes the
-# context's initial working directory.
-#
-# ## Errors
-#
-# | Exception                    | Condition                                                           |
-# | ---------------------------- | ------------------------------------------------------------------- |
-# | `sys.NotFoundError`          | The socket path does not exist                                      |
-# | `sys.ConnectionRefusedError` | The endpoint is unavailable                                         |
-# | `sys.PermissionDeniedError`  | Authentication fails or only one endpoint was configured with a key |
-# | `sys.InvalidInputError`      | The key is shorter than 16 bytes                                    |
+# The `Vfs` retains the background stream for its lifetime.
 #
 # ## Example
 #
 # ```
-# let a = vfs.connect_unix /tmp/agent/socket
+# let remote = vfs.launch do run ssh host dolang-vfs --stdio mode: :CHUNK:
 # ```
-#
-# Authenticated, with a freshly generated key:
-#
-# ```
-# let key = rand.str 32
-# let a = vfs.connect_unix /tmp/agent/socket :key
-# ```
-pub def connect_unix
-  # Unix socket path. A relative path is relative
-  # to the current working directory.
-  path @ (Str | Path)
-  # Pre-shared key that both
-  # ends prove knowledge of during the handshake.
-  #
-  # Supply it when the socket's permissions cannot identify the peer. An
-  # agent inside a container binds its socket `0666`, because the uid that
-  # will connect is not knowable in advance, leaving it reachable by anything
-  # that can traverse the containing directory.
-  #
-  # The agent must have been started with `--key-stdin` and given the same
-  # key, and the requirement is mutual: a key here fails against an agent
-  # without one, and an agent expecting one refuses a connection without it.
-  # Keys must be at least 16 bytes and must carry sufficient entropy on their
-  # own, so generate one with
-  # [`rand.str`](rand.str) rather than choosing it.
-  #
-  # This authenticates the connection; it does not encrypt or
-  # integrity-protect the session that follows.
-  :key @ (Str | Bin) = ...
-do -> Vfs
-  ...
-
-# A Unix socket bound for a VFS agent to connect to.
-#
-# Created by [`listen_unix`](vfs.listen_unix). The listener produces one
-# session: the first agent to connect and complete the handshake.
-pub class Listener
-  # Waits for an agent to connect and complete the handshake, and returns its
-  # context.
-  #
-  # The socket is unlinked as soon as an agent authenticates. A connection that
-  # fails the handshake, such as one with the wrong key, is dropped and the
-  # wait continues, so a stray connection cannot take the slot. Cancelling the
-  # wait leaves the listener usable.
-  #
-  # The returned `Vfs` is independent of the listener and stays usable after
-  # the listener is closed.
-  #
-  # ## Errors
-  #
-  # | Exception               | Condition                                                  |
-  # | ----------------------- | ---------------------------------------------------------- |
-  # | `sys.NotConnectedError` | The listener is closed or has already returned its session |
-  pub def accept self -> Vfs
-    ...
-
-  # Stops listening and unlinks the socket. A pending
-  # [`accept`](vfs.Listener.accept) fails. Closing again does nothing.
-  pub def close self
-    ...
-
-# Binds a Unix socket and runs a function with a listener for an agent to
-# connect to.
-#
-# ## Returns
-#
-# The block's result.
-#
-# The listener is closed and the socket unlinked when the block exits, whether
-# it returns, raises an error, or is cancelled. A `Vfs` returned by
-# [`accept`](vfs.Listener.accept) outlives the listener, so the block may
-# return it.
-#
-# ## Example
-#
-# Nothing has to report that the agent is ready, but something has to notice
-# when it never connects. Run the launcher and the accepting side together, so
-# that a launcher failure cancels the wait, and a launcher that exits without
-# the agent connecting raises an error of its own:
-#
-# ```
-# vfs.listen_unix $socket :key do |listener|
-#   let connected = false
-#   fork
-#     do
-#       run sudo dolang-vfs --key-stdin --connect $socket stdin: $key_input
-#       if !connected => throw RuntimeError "agent exited without connecting"
-#     do
-#       let agent = listener.accept()
-#       connected = true
-#       try agent.with do run id
-#       finally agent.stop()
-# ```
-@def listen_unix[R]
-  # Unix socket path, relative to the current
-  # working directory if not absolute. Nothing may exist there yet.
-  path @ (Str | Path)
-  # Block receiving the [`Listener`](vfs.Listener).
-  func @ (Listener -> R)
-  # Pre-shared key the agent must prove; see
-  # [`connect_unix`](vfs.connect_unix).
-  :key @ (Str | Bin) = ...
-  # SELinux context to create the socket with, instead of the process's own.
-  # Linux only.
-  :selinux_context @ (Str | nil) = ...
-do -> R
-
-# Binds a Unix socket for a VFS agent to connect to, and returns the listener.
-#
-# This reverses [`connect_unix`](vfs.connect_unix): the socket is bound and
-# connectable before any agent starts, so an agent started with
-# `--connect <path>` can connect straight away, and nothing has to report when
-# it is ready. Start the agent with `--key-stdin` when a key is given.
-#
-# The path is resolved in the active VFS context, like `connect_unix`. When
-# that context can pass the socket back to the interpreter, the handshake runs
-# here and the session is direct; otherwise the context accepts on the
-# interpreter's behalf. A direct non-Unix context reports that Unix VFS
-# listeners are unsupported.
-#
-# The socket gets the mode the process umask gives it. To let an agent running
-# as another user connect, widen it with
-# [`update_metadata`](fs.Path.update_metadata) before starting the agent, and
-# use a key, since the mode then no longer identifies the peer.
-#
-# Close the listener with [`close`](vfs.Listener.close) to unlink the socket,
-# or use the block form, which always does.
-#
-# ## Errors
-#
-# | Exception                | Condition                        |
-# | ------------------------ | -------------------------------- |
-# | `sys.AddrInUseError`     | Something already exists at path |
-# | `sys.InvalidInputError`  | The key is shorter than 16 bytes |
-#
-# ## Example
-#
-# ```
-# let listener = vfs.listen_unix $socket :key
-# ```
-@def listen_unix
-  # Unix socket path, relative to the current
-  # working directory if not absolute. Nothing may exist there yet.
-  path @ (Str | Path)
-  # Pre-shared key the agent must prove; see
-  # [`connect_unix`](vfs.connect_unix).
-  :key @ (Str | Bin) = ...
-  # SELinux context to create the socket with, instead of the process's own.
-  # Linux only.
-  #
-  # SELinux checks an agent's connection against the socket's context, not the
-  # socket file's, so relabeling the file cannot let a confined agent connect.
-  # For an agent in a container, `system_u:system_r:container_t:s0` admits
-  # every container.
-  :selinux_context @ (Str | nil) = ...
-do -> Listener
-
-pub def listen_unix ...args
-  ...
-
-# Launches an elevated copy of the active Windows VFS target's current
-# executable.
-#
-# This can cross an existing VFS connection, such as a connection from WSL to
-# its Windows host. The target resolves its own executable; callers cannot
-# select another program.
-#
-# Windows displays a User Account Control prompt, and cancelling it raises
-# [`sys.PermissionDeniedError`](sys.PermissionDeniedError).
-#
-# Windows does not reliably allow the elevated process to use console handles
-# from the non-elevated caller, so console programs using inherited terminal
-# I/O may hang, fail, or produce no output. Redirected and captured output
-# uses ordinary handles and works across the elevated VFS boundary.
-#
-# ## Example
-#
-# ```
-# let admin = vfs.windows_admin()
-# ```
-pub def windows_admin
-  # Whether to launch elevated. `false` launches without a User Account Control
-  # prompt, which only tests need.
-  :elevate @ Bool = true
-  # Initial working directory. Defaults to the
-  # calling strand's.
-  :cd @ (Str | Path) = ...
-  # Environment overrides. Keys may be strings or
-  # symbols; `nil` unsets a variable and `:INHERIT:` captures the calling
-  # strand's current value.
-  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
+pub def launch
+  # VFS server launcher. Its input and output are the connection.
+  func @ ((<PipeReceiver[Bin], >PipeSender[Bin]) -> Value)
+  # Network route that entering the context selects; see
+  # [`with_network`](vfs.with_network). `:TARGET:` by default.
+  :network @ (:HOST: | :TARGET:) = ...
 do -> Vfs
   ...
 
@@ -332,8 +120,11 @@ pub def network() -> (:HOST: | :TARGET:)
 # Runs a function with network APIs routed to the host or to the target.
 #
 # A context routes networking to its target by default, like files and
-# programs. No VFS forwards networking yet, so outside the host context,
-# connecting, binding or sending a request raises
+# programs. To choose the route on entry instead, pass `network:` to
+# [`Vfs.with`](vfs.Vfs.with), or to the function that makes the `Vfs`.
+#
+# No VFS forwards networking yet, so outside the host context, connecting,
+# binding or sending a request raises
 # [`UnsupportedError`](std.UnsupportedError). `:HOST:` selects split
 # networking: network APIs use the interpreter's own network while files and
 # programs still go to the target. The VFS, working directory and environment
@@ -346,8 +137,8 @@ pub def network() -> (:HOST: | :TARGET:)
 #
 # ```
 # ssh.with $host do
-#   vfs.with_network :HOST: do
-#     transfer.get $url $dest
+#   vfs.with_network :HOST: do transfer.get $url $dest
+#   run systemctl restart app
 # ```
 pub def with_network[R]
   # Route for network APIs.

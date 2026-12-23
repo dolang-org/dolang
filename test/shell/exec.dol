@@ -3,7 +3,7 @@
 import _vfs
 import proc
 import time
-import vfs: {Vfs}
+import vfs: {launch}
 import fs: {@Path, with_temp_dir}
 import sys: {NotFoundError, UnsupportedError}
 import test: {assert_catch, assert_eq, assert_throws, test}
@@ -44,7 +44,7 @@ def resolution_errors_are_catchable()
 
 #[test]
 def remote_vfs_is_unsupported()
-  let vfs = Vfs do run $_vfs.bin() --stdio mode: :CHUNK:
+  let vfs = launch do run $_vfs.bin() --stdio mode: :CHUNK:
   try
     vfs.with do
       assert_throws $UnsupportedError do shell.exec echo
