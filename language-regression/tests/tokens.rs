@@ -235,6 +235,9 @@ fn tokenize(path: &Path, source: &str) -> Vec<Tok> {
         .import_module("std")
         .import_items("std")
         .items(["str", "type", "dbg", "getter", "class", "static", "Pack"])
+        .items([
+            "Array", "Bool", "Dict", "Int", "Iter", "Sink", "Str", "Tuple",
+        ])
         .commit();
     config.recover(true);
 

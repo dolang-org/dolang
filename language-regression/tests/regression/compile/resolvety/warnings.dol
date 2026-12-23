@@ -1,6 +1,6 @@
 # document
 let _missing @Missing = nil
-# warning: unbound type name
+# error: unbound type name
 #   --> warnings.dol:LL:LL
 #    |
 # LL | let _missing @Missing = nil
@@ -42,7 +42,7 @@ def _dotted_binder[T] x @T.Field
   x
 
 let _before @_After = nil
-# warning: unbound type name
+# error: unbound type name
 #   --> warnings.dol:LL:LL
 #    |
 # LL | let _before @_After = nil
@@ -50,7 +50,7 @@ let _before @_After = nil
 let _After = nil
 
 def _param_hidden x @_Hidden
-  # warning: unbound type name
+  # error: unbound type name
   #   --> warnings.dol:LL:LL
   #    |
   # LL | def _param_hidden x @_Hidden
@@ -68,7 +68,7 @@ import import_fixture:
   - @_Ignored
 
 def _import_hidden x @Local
-  # warning: unbound type name
+  # error: unbound type name
   #   --> warnings.dol:LL:LL
   #    |
   # LL | def _import_hidden x @Local
@@ -105,7 +105,7 @@ let _shadow_late = do
 # A key given by a type resolves like any other type, and a later binder is in
 # scope of an earlier one's bound
 def _schema_key[U @ {(K): V, (_MissingKey): V, ...}, K, V] x @U -> V
-  # warning: unbound type name
+  # error: unbound type name
   #   --> warnings.dol:LL:LL
   #    |
   # LL | def _schema_key[U @ {(K): V, (_MissingKey): V, ...}, K, V] x @U -> V
@@ -115,7 +115,7 @@ def _schema_key[U @ {(K): V, (_MissingKey): V, ...}, K, V] x @U -> V
 # A binder used only in an implicit parameter is used, and a name in one
 # resolves like any other type
 def _implicits[T] < Iter[T] > Sink[_MissingImplicit] -> nil
-  # warning: unbound type name
+  # error: unbound type name
   #   --> warnings.dol:LL:LL
   #    |
   # LL | def _implicits[T] < Iter[T] > Sink[_MissingImplicit] -> nil
@@ -123,7 +123,7 @@ def _implicits[T] < Iter[T] > Sink[_MissingImplicit] -> nil
   nil
 
 let _cast = (1 @ MissingCast)
-# warning: unbound type name
+# error: unbound type name
 #   --> warnings.dol:LL:LL
 #    |
 # LL | let _cast = (1 @ MissingCast)

@@ -50,7 +50,7 @@ pub @match Partial[T]
     value: P
   | kind: :B:
   => Partial[P]
-# warning: unbound type name under some alternatives
+# error: unbound type name under some alternatives
 #   --> m.dol:LL:LL
 #    |
 # LL |   | kind: :B:

@@ -50,7 +50,7 @@ pub def known ...values @ ...Box[Known]
 # one that does is dynamic
 pub def unnamed *values @ ...Box[Nope]
   #     ^~~~~~~: decl [in -, out -] (...Unknown{}, <in, >out) -> Unknown
-  # warning: unbound type name
+  # error: unbound type name
   #   --> m.dol:LL:LL
   #    |
   # LL | pub def unnamed *values @ ...Box[Nope]
@@ -64,7 +64,7 @@ pub def unnamed *values @ ...Box[Nope]
 
 pub def partly[*Us] *values @ ...Pair[Us, Nope]
   #     ^~~~~~: decl [Us, in -, out -] (...m.Pair[Us, Unknown], <in, >out) -> Unknown
-  # warning: unbound type name
+  # error: unbound type name
   #   --> m.dol:LL:LL
   #    |
   # LL | pub def partly[*Us] *values @ ...Pair[Us, Nope]

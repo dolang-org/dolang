@@ -1038,8 +1038,8 @@ def a_module_import_names_types_in_that_module_alone()
     pub @let Far = not_loaded.deeper.Thing
     pub @let Runtime = loaded.nested.Thing
   let unit = compile.compile "reach.dol" $source document: true
-  assert_no_errors $unit
-  let unbound = [...unit.diagnostics.filter(do |d| (d.message == "unbound type name"))]
+  let unbound = [...unit.diagnostics.filter(do |d| (d.severity == :ERROR:))]
+  assert $unbound.all(do |d| (d.message == "unbound type name"))
   # The module is what is unbound, so each is reported over its whole path
   assert_eq [...unbound.map(do |d| span_text(unit, d.span.span))] ["not_loaded.deeper", "loaded.nested"]
 
