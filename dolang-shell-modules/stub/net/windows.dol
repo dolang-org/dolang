@@ -1,0 +1,231 @@
+# Windows named pipes.
+#
+# [`connect`](net.windows.connect) opens a connection, and
+# [`listen`](net.windows.listen) accepts them:
+#
+# ```
+# net.windows.listen echo do |listener|
+#   strand.scope do |s|
+#     for accepted = listener
+#       s.launch do accepted.with do |pipe| io.copy $pipe $pipe
+# ```
+#
+# A pipe carries bytes in both directions, but unlike a
+# [`net.Stream`](net.Stream), it can't end one direction and keep the other.
+# Programs that use pipes tell where a message ends in some other way, such as
+# by its length.
+#
+# A pipe on this machine is named by a string without slashes, such as
+# `docker_engine`, or in full, as in `\\.\pipe\docker_engine`. The full form also
+# names one on another machine, as in `\\server\pipe\name`.
+#
+# Outside Windows, both functions raise
+# [`UnsupportedError`](std.UnsupportedError). They follow the
+# [network route](vfs.with_network), like the functions of [`net`](net): outside
+# the host VFS context they raise it too, unless split networking is selected.
+
+@check strict
+
+import std
+  io:
+    - Io
+  security.windows:
+    - @SecDescSpec
+
+# How far a server may take on the identity of a client that connects to it.
+pub @let ImpersonationLevel = $
+  # The server can't tell who the client is
+  | :ANONYMOUS:
+  # The server can see who the client is, but not act as them
+  | :IDENTIFICATION:
+  # The server can act as the client on its own machine
+  | :IMPERSONATION:
+  # The server can also act as the client on other machines
+  | :DELEGATION:
+
+# Either end of a named pipe connection.
+#
+# One strand can read while another writes. Reads don't queue: a read while
+# another is in progress raises [`ConflictError`](std.ConflictError). Writes do,
+# and each [`write`](net.windows.Pipe.write) sends all of its data before the
+# next begins.
+pub class Pipe: Io
+  # Writes data, given in pieces, and keeps it together: no other write to the
+  # pipe comes between them.
+  #
+  # The last of the data may still be on its way to the system when this returns.
+  # [`close`](net.windows.Pipe.close) waits for it.
+  #
+  # ## Returns
+  #
+  # The number of bytes written, which is all of them.
+  #
+  # ## Errors
+  #
+  # | Exception                                | Condition            |
+  # | ---------------------------------------- | -------------------- |
+  # | [`BrokenPipeError`](sys.BrokenPipeError) | The other end closed |
+  # | [`StateError`](std.StateError)           | The pipe is closed   |
+  pub def write
+    self
+    # Data to write.
+    *data @ (Str | Bin)
+  do -> Int
+    ...
+
+  # Closes the connection, once the system has all the data written to it. That
+  # takes until the other end reads enough, if there is more than the pipe holds.
+  # The end of a block given the pipe closes it the same way.
+  #
+  # A read or write in progress raises [`StateError`](std.StateError).
+  #
+  # ## Errors
+  #
+  # [`BrokenPipeError`](sys.BrokenPipeError) if the other end closed while data
+  # was waiting to be sent.
+  pub def close self
+    ...
+
+# Accepts connections to a named pipe. Iterating it accepts them, as with a
+# [`TcpListener`](net.TcpListener).
+pub class Listener: std.Iter[Accepted]
+  # The full name of the pipe.
+  #[getter]
+  pub def name self -> Str
+    ...
+
+  # Accepts one connection.
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the listener was shut down or closed.
+  pub def accept self -> Accepted
+    ...
+
+  # Stops accepting, and drops clients that connected but weren't accepted.
+  # Connections accepted but not yet claimed stay open until the listener is
+  # closed.
+  pub def shutdown self
+    ...
+
+  # Stops accepting, and closes every accepted connection that nothing has
+  # claimed. Claimed connections are left to their blocks.
+  pub def close self
+    ...
+
+  pub def (next) self -> Accepted
+    ...
+
+# A connection a [`Listener`](net.windows.Listener) accepted, which nothing uses
+# yet.
+#
+# It belongs to the listener, which closes it on exit, until
+# [`with`](net.windows.Accepted.with) claims it.
+pub class Accepted
+  # Claims the connection and calls `block` with it. The connection is closed
+  # when the block exits.
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the connection was claimed before, or was
+  # closed, as it is once its listener exits.
+  pub def with[R]
+    self
+    # Called with the connection.
+    block @ (Pipe -> R)
+  do -> R
+    ...
+
+  # Closes the connection without using it.
+  pub def close self
+    ...
+
+@def connect
+  # Name of the pipe.
+  name @ Str
+  # How far the server may take on this process's identity. `:IDENTIFICATION:` by
+  # default.
+  :impersonate @ ImpersonationLevel = ...
+do -> Pipe
+
+# Opens a connection to a named pipe, for both reading and writing. With a block,
+# calls it with the pipe, and closes the pipe when the block exits.
+#
+# It waits while the server has no instance of the pipe free.
+#
+# ## Errors
+#
+# | Exception                                            | Condition                                       |
+# | ---------------------------------------------------- | ----------------------------------------------- |
+# | [`NotFoundError`](sys.NotFoundError)                 | No server has a pipe of this name               |
+# | [`PermissionDeniedError`](sys.PermissionDeniedError) | The pipe's security descriptor doesn't allow it |
+# | [`ValueError`](std.ValueError)                       | The name isn't one of a pipe                    |
+#
+# ## Example
+#
+# ```
+# connect docker_engine do |pipe|
+#   pipe.write "GET /_ping HTTP/1.0\r\n\r\n"
+#   echo $pipe.read_all_str()
+# ```
+@def connect[R]
+  # Name of the pipe.
+  name @ Str
+  # Called with the pipe.
+  block @ (Pipe -> R)
+  # How far the server may take on this process's identity. `:IDENTIFICATION:` by
+  # default.
+  :impersonate @ ImpersonationLevel = ...
+do -> R
+
+pub def connect ...args
+  ...
+
+@def listen
+  # Name of the pipe, which must be on this machine.
+  name @ Str
+  # How many clients can connect before they are accepted, from 1 to 255. 4 by
+  # default. The system holds an instance of the pipe for each.
+  :backlog @ Int = ...
+  # Who may connect. The system's default lets other users read from the pipe,
+  # but not write to it, so they can't [`connect`](net.windows.connect).
+  :sec_desc @ SecDescSpec = ...
+  # Whether clients on other machines may connect. False by default. The security
+  # descriptor still applies to them, so give `sec_desc` too.
+  :remote @ Bool = ...
+do -> Listener
+
+# Creates a named pipe and listens for connections to it. With a block, calls it
+# with the listener, and closes the listener when the block exits.
+#
+# In `sec_desc`, a client needs `:GENERIC_READ:` and `:WRITE_DATA:`, both of
+# which [`fs.windows.AccessMask`](fs.windows.AccessMask) names. The descriptor
+# also applies to the server, which needs `:APPEND_DATA:` too: for a pipe, that is
+# the right to create more instances. Don't grant it to clients, since they could
+# then pose as the server. `:GENERIC_WRITE:` includes it, and some other programs
+# won't connect without that.
+#
+# ## Errors
+#
+# | Exception                                            | Condition                                                             |
+# | ---------------------------------------------------- | --------------------------------------------------------------------- |
+# | [`PermissionDeniedError`](sys.PermissionDeniedError) | A pipe has this name already, or `sec_desc` doesn't let the server in |
+# | [`ValueError`](std.ValueError)                       | The name isn't one of a pipe on this machine                          |
+@def listen[R]
+  # Name of the pipe, which must be on this machine.
+  name @ Str
+  # Called with the listener.
+  block @ (Listener -> R)
+  # How many clients can connect before they are accepted, from 1 to 255. 4 by
+  # default. The system holds an instance of the pipe for each.
+  :backlog @ Int = ...
+  # Who may connect. The system's default lets other users read from the pipe,
+  # but not write to it, so they can't [`connect`](net.windows.connect).
+  :sec_desc @ SecDescSpec = ...
+  # Whether clients on other machines may connect. False by default. The security
+  # descriptor still applies to them, so give `sec_desc` too.
+  :remote @ Bool = ...
+do -> R
+
+pub def listen ...args
+  ...

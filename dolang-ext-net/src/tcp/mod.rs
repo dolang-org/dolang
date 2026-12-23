@@ -21,8 +21,9 @@ use crate::{
     base::BaseStream,
     family::{Family, Types},
     global::Global,
-    listener::Accept,
+    listener::{Accept, Accepted, Listener},
     sock_addr::create_sock_addr,
+    socket::{self, SocketExtra, SocketFamily},
     stream::Stream,
 };
 
@@ -35,14 +36,42 @@ impl Family for TcpFamily {
     const LISTENER: &'static str = "TcpListener";
     type Stream = net::TcpStream;
     type Listener = net::TcpListener;
-    type Addr = SocketAddr;
+    type Address = SocketAddr;
+    type Peer = SocketAddr;
     type Bound = ();
-    /// The keepalive idle time last set, since not every system reports it.
-    type Extra = Cell<Option<Duration>>;
+    type Extra = SocketExtra<Self>;
 
     fn types<'a, 'v>(global: &'a Global<'v>) -> &'a Types<'v, Self> {
         &global.tcp.types
     }
+
+    fn extra(stream: &Self::Stream, peer: SocketAddr) -> io::Result<SocketExtra<Self>> {
+        SocketExtra::new(stream, peer)
+    }
+
+    fn stream_members<'v, 'a>(
+        builder: TypeBuilder<'v, 'a, Stream<Self>>,
+    ) -> TypeBuilder<'v, 'a, Stream<Self>> {
+        stream::members(socket::stream_members(builder))
+    }
+
+    fn listener_members<'v, 'a>(
+        builder: TypeBuilder<'v, 'a, Listener<Self>>,
+    ) -> TypeBuilder<'v, 'a, Listener<Self>> {
+        socket::listener_members(builder)
+    }
+
+    fn accepted_members<'v, 'a>(
+        builder: TypeBuilder<'v, 'a, Accepted<Self>>,
+    ) -> TypeBuilder<'v, 'a, Accepted<Self>> {
+        socket::accepted_members(builder)
+    }
+}
+
+impl SocketFamily for TcpFamily {
+    type Addr = SocketAddr;
+    /// The keepalive idle time last set, since not every system reports it.
+    type Options = Cell<Option<Duration>>;
 
     fn local_addr(stream: &net::TcpStream) -> io::Result<SocketAddr> {
         stream.local_addr()
@@ -56,17 +85,11 @@ impl Family for TcpFamily {
         create_sock_addr(strand, *addr, out);
         Ok(())
     }
-
-    fn stream_members<'v, 'a>(
-        builder: TypeBuilder<'v, 'a, Stream<Self>>,
-    ) -> TypeBuilder<'v, 'a, Stream<Self>> {
-        stream::members(builder)
-    }
 }
 
 impl Accept for net::TcpListener {
     type Stream = net::TcpStream;
-    type Addr = SocketAddr;
+    type Peer = SocketAddr;
 
     async fn accept(&self) -> io::Result<(net::TcpStream, SocketAddr)> {
         // Unlike `poll_accept`, which wakes only its latest caller, this wakes
@@ -92,7 +115,7 @@ struct Syms<'v> {
 impl<'v> Tcp<'v> {
     pub(crate) fn new(builder: &mut Register<'v>, base: Type<'v, BaseStream>) -> Self {
         Self {
-            types: Types::new(builder, base),
+            types: Types::new(builder, Some(base)),
             syms: Syms {
                 host: builder.sym("host"),
                 port: builder.sym("port"),

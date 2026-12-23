@@ -5,7 +5,7 @@
 
 mod addr;
 mod cred;
-mod socket;
+mod open;
 #[cfg(unix)]
 #[path = "tokio.rs"]
 mod sys;
@@ -26,15 +26,16 @@ use dolang::runtime::{
 use self::{
     addr::{Addr, Name},
     cred::Cred,
-    socket::Bound,
+    open::Bound,
 };
 use crate::{
     base::BaseStream,
     family::{Family, Types},
     global::Global,
-    listener::{self, value_to_backlog},
+    listener::{self, Accepted, Listener, value_to_backlog},
     require_network,
-    stream::{self, Stream, Transport as _},
+    socket::{self, SocketExtra, SocketFamily, SocketTransport as _},
+    stream::{self, Stream},
 };
 
 /// Unix sockets, as `net.unix` exposes them.
@@ -46,13 +47,46 @@ impl Family for UnixFamily {
     const LISTENER: &'static str = "Listener";
     type Stream = sys::UnixStream;
     type Listener = sys::UnixListener;
-    type Addr = Name;
+    type Address = Name;
+    type Peer = Name;
     type Bound = Bound;
-    type Extra = ();
+    type Extra = SocketExtra<Self>;
 
     fn types<'a, 'v>(global: &'a Global<'v>) -> &'a Types<'v, Self> {
         &global.unix.types
     }
+
+    fn extra(stream: &Self::Stream, peer: Name) -> io::Result<SocketExtra<Self>> {
+        SocketExtra::new(stream, peer)
+    }
+
+    fn stream_members<'v, 'a>(
+        builder: TypeBuilder<'v, 'a, Stream<Self>>,
+    ) -> TypeBuilder<'v, 'a, Stream<Self>> {
+        socket::stream_members(builder).get("peer_cred", |this, strand, out| {
+            let cred = this.annex().socket.with(sys::peer_cred);
+            let cred = cred.into_do_io(strand)?;
+            cred::create(strand, cred, out);
+            Ok(())
+        })
+    }
+
+    fn listener_members<'v, 'a>(
+        builder: TypeBuilder<'v, 'a, Listener<Self>>,
+    ) -> TypeBuilder<'v, 'a, Listener<Self>> {
+        socket::listener_members(builder)
+    }
+
+    fn accepted_members<'v, 'a>(
+        builder: TypeBuilder<'v, 'a, Accepted<Self>>,
+    ) -> TypeBuilder<'v, 'a, Accepted<Self>> {
+        socket::accepted_members(builder)
+    }
+}
+
+impl SocketFamily for UnixFamily {
+    type Addr = Name;
+    type Options = ();
 
     fn local_addr(stream: &sys::UnixStream) -> io::Result<Name> {
         Ok(sys::name(&stream.sock_ref().local_addr()?))
@@ -65,17 +99,6 @@ impl Family for UnixFamily {
     ) -> Result<'v, 's, ()> {
         addr::create(strand, addr.clone(), out);
         Ok(())
-    }
-
-    fn stream_members<'v, 'a>(
-        builder: TypeBuilder<'v, 'a, Stream<Self>>,
-    ) -> TypeBuilder<'v, 'a, Stream<Self>> {
-        builder.get("peer_cred", |this, strand, out| {
-            let cred = this.annex().socket.with(sys::peer_cred);
-            let cred = cred.into_do_io(strand)?;
-            cred::create(strand, cred, out);
-            Ok(())
-        })
     }
 }
 
@@ -94,7 +117,7 @@ struct Syms<'v> {
 impl<'v> Unix<'v> {
     pub(crate) fn new(builder: &mut Register<'v>, base: Type<'v, BaseStream>) -> Self {
         Self {
-            types: Types::new(builder, base),
+            types: Types::new(builder, Some(base)),
             addr: builder.register_type(),
             cred: builder.register_type(),
             syms: Syms {
@@ -121,7 +144,7 @@ pub(crate) fn configure<'v, 'a>(
             let name = addr::coerce(strand, global, &addr)?;
             require_network(strand)?;
             let name = name.resolve(strand)?;
-            let stream = socket::connect(&name).await.into_do_io(strand)?;
+            let stream = open::connect(&name).await.into_do_io(strand)?;
             stream::open::<UnixFamily>(strand, global, stream, name, block.as_deref(), out).await
         })
         .function("listen", async move |strand, args, out| {
@@ -130,7 +153,7 @@ pub(crate) fn configure<'v, 'a>(
             let backlog = value_to_backlog(strand, backlog)?;
             require_network(strand)?;
             let name = name.resolve(strand)?;
-            let (listener, bound) = socket::listen(&name, backlog).into_do_io(strand)?;
+            let (listener, bound) = open::listen(&name, backlog).into_do_io(strand)?;
             let block = block.as_deref();
             listener::open::<UnixFamily>(strand, global, listener, name, bound, block, out).await
         })

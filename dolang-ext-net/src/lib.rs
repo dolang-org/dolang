@@ -11,6 +11,8 @@ mod listener;
 mod module;
 mod sock_addr;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod socket;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod stream;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod tcp;
@@ -22,6 +24,13 @@ mod unix;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #[path = "unix_web.rs"]
 mod unix;
+#[cfg(not(windows))]
+mod unsupported;
+#[cfg(windows)]
+mod windows;
+#[cfg(not(windows))]
+#[path = "windows_unsupported.rs"]
+mod windows;
 
 pub use self::addr::{cast_ip_addr, create_ip_addr};
 pub use self::sock_addr::create_sock_addr;

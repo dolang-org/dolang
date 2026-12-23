@@ -2,39 +2,12 @@
 //! every function that would open a socket raises.
 
 use dolang::runtime::{
-    Error, Object, State, Type,
-    object::TypeBuilder,
+    Error, State, Type,
     value::TypeObject,
     vm::{ModuleBuilder, Register},
 };
 
-use crate::{base::BaseStream, global::Global};
-
-/// Defines native types with no members, all in one module.
-macro_rules! types {
-    ($module:literal, $($name:ident: $super:expr),+ $(,)?) => {
-        $(
-            pub(crate) struct $name;
-
-            impl<'v> Object<'v> for $name {
-                const NAME: &'v str = stringify!($name);
-                const MODULE: &'v str = $module;
-                type Annex = ();
-                type Type = ();
-                type TypeAnnex = ();
-
-                fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
-                    match $super {
-                        Some(supertype) => builder.supertype(supertype),
-                        None => builder,
-                    }
-                }
-            }
-        )+
-    };
-}
-
-pub(crate) use types;
+use crate::{base::BaseStream, global::Global, unsupported::types};
 
 types!(
     "net",

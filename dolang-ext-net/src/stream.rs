@@ -1,11 +1,10 @@
-//! Streams over a connected socket, for every kind of socket.
+//! Streams over a connection, for every kind of connection.
 
 use std::{
     future::poll_fn,
     io::{self, IoSlice},
     marker::PhantomData,
     mem::MaybeUninit,
-    net::Shutdown,
     pin::Pin,
     sync::{
         Arc, RwLock,
@@ -29,15 +28,13 @@ use futures::{
     io::{AsyncRead, AsyncWrite},
     task::AtomicWaker,
 };
-use socket2::SockRef;
-use tokio::{io::Interest, net};
 
 use crate::{family::Family, global::Global};
 
 /// Most bytes one receive asks for.
 const CHUNK: usize = 64 * 1024;
 
-/// A connected nonblocking socket registered with the reactor.
+/// A connected nonblocking handle registered with the reactor.
 ///
 /// The `try_` operations fail with `WouldBlock` when they would wait, and then
 /// clear the readiness the `poll_` ones report.
@@ -46,39 +43,14 @@ pub(crate) trait Transport: Send + Sync + 'static {
     fn poll_write_ready(&self, cx: &mut Context<'_>) -> Poll<io::Result<()>>;
     fn try_recv(&self, buf: &mut [MaybeUninit<u8>]) -> io::Result<usize>;
     fn try_write_vectored(&self, bufs: &[IoSlice<'_>]) -> io::Result<usize>;
-    fn sock_ref(&self) -> SockRef<'_>;
+
+    /// Waits until the system has the data written so far, for a transport
+    /// whose writes only start sending. Fails if sending did. Only closing a
+    /// stream waits for this.
+    fn poll_flush(&self, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
 }
-
-/// Implements [`Transport`] for a Tokio stream.
-macro_rules! tokio_transport {
-    ($ty:ty) => {
-        impl Transport for $ty {
-            fn poll_read_ready(&self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-                self.poll_read_ready(cx)
-            }
-
-            fn poll_write_ready(&self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-                self.poll_write_ready(cx)
-            }
-
-            fn try_recv(&self, buf: &mut [MaybeUninit<u8>]) -> io::Result<usize> {
-                self.try_io(Interest::READABLE, || SockRef::from(self).recv(buf))
-            }
-
-            fn try_write_vectored(&self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
-                self.try_write_vectored(bufs)
-            }
-
-            fn sock_ref(&self) -> SockRef<'_> {
-                SockRef::from(self)
-            }
-        }
-    };
-}
-
-tokio_transport!(net::TcpStream);
-#[cfg(unix)]
-tokio_transport!(net::UnixStream);
 
 /// A connection shared by a stream object and the handles it lends.
 ///
@@ -115,10 +87,21 @@ impl<T: Transport> Socket<T> {
         self.is_open() && !self.write_shut.load(Ordering::Relaxed)
     }
 
-    fn close(&self) {
-        self.stream.write().expect("no operation panics").take();
+    /// Ends every operation, and returns the transport unless it was closed
+    /// before.
+    fn take(&self) -> Option<T> {
+        let stream = self.stream.write().expect("no operation panics").take();
         self.read_waker.wake();
         self.write_waker.wake();
+        stream
+    }
+
+    /// Closes the stream once the system has the data written to it.
+    async fn close(&self) -> io::Result<()> {
+        match self.take() {
+            Some(stream) => poll_fn(|cx| stream.poll_flush(cx)).await,
+            None => Ok(()),
+        }
     }
 
     /// Receives into `buf` for the holder of the [`ReadGuard`].
@@ -166,16 +149,13 @@ impl<T: Transport> Socket<T> {
         }
     }
 
-    fn shutdown_write(&self) -> io::Result<()> {
+    /// Runs `op` to end the sending side, unless it ended before.
+    pub(crate) fn end_write(&self, op: impl FnOnce(&T) -> io::Result<()>) -> io::Result<()> {
         self.with(|stream| {
             if self.write_shut.swap(true, Ordering::Relaxed) {
                 return Ok(());
             }
-            match stream.sock_ref().shutdown(Shutdown::Write) {
-                // The connection already broke, so there is nothing to end.
-                Err(error) if error.kind() == io::ErrorKind::NotConnected => Ok(()),
-                res => res,
-            }
+            op(stream)
         })
     }
 }
@@ -206,7 +186,7 @@ impl<T: Transport> Drop for ReadGuard<T> {
 }
 
 /// The sending side of a [`Socket`], for the holder of its lock.
-struct WriteHalf<T>(Arc<Socket<T>>);
+pub(crate) struct WriteHalf<T>(pub(crate) Arc<Socket<T>>);
 
 impl<T: Transport> WriteHalf<T> {
     /// Sends all of `bufs`.
@@ -306,15 +286,13 @@ pub(crate) struct Stream<F>(PhantomData<F>);
 
 pub(crate) struct StreamAnnex<F: Family> {
     pub(crate) socket: Arc<Socket<F::Stream>>,
-    writer: Shared<WriteHalf<F::Stream>>,
-    local: F::Addr,
-    peer: F::Addr,
+    pub(crate) writer: Shared<WriteHalf<F::Stream>>,
     pub(crate) extra: F::Extra,
 }
 
 impl<F: Family> StreamAnnex<F> {
-    fn new(stream: F::Stream, peer: F::Addr) -> io::Result<Self> {
-        let local = F::local_addr(&stream)?;
+    fn new(stream: F::Stream, peer: F::Peer) -> io::Result<Self> {
+        let extra = F::extra(&stream, peer)?;
         let socket = Arc::new(Socket {
             stream: RwLock::new(Some(stream)),
             reading: AtomicBool::new(false),
@@ -325,9 +303,7 @@ impl<F: Family> StreamAnnex<F> {
         Ok(Self {
             writer: Shared::new(WriteHalf(socket.clone())),
             socket,
-            local,
-            peer,
-            extra: F::Extra::default(),
+            extra,
         })
     }
 }
@@ -477,12 +453,6 @@ impl<'v, F: Family> Object<'v> for Stream<F> {
                 strand.store(out, this.annex().socket.is_writable());
                 Ok(())
             })
-            .get("local", |this, strand, out| {
-                F::create_addr(strand, &this.annex().local, out)
-            })
-            .get("peer", |this, strand, out| {
-                F::create_addr(strand, &this.annex().peer, out)
-            })
             .method("read", async move |this, strand, args, out| {
                 read(this, strand, args, false, out).await
             })
@@ -505,17 +475,10 @@ impl<'v, F: Family> Object<'v> for Stream<F> {
                 strand.store(out, sent);
                 Ok(())
             })
-            .method("shutdown_write", async move |this, strand, args, _out| {
-                unpack!(strand, args =>);
-                let mut writer = this.annex().writer.clone();
-                async { writer.lock().await?.0.shutdown_write() }
-                    .await
-                    .into_do_io(strand)
-            })
             .method("close", async move |this, strand, args, _out| {
                 unpack!(strand, args =>);
-                this.annex().socket.close();
-                Ok(())
+                let socket = this.annex().socket.clone();
+                socket.close().await.into_do_io(strand)
             });
         F::stream_members(builder)
     }
@@ -527,7 +490,7 @@ pub(crate) async fn open<'v, 's, F: Family>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, Global<'v>>,
     stream: F::Stream,
-    peer: F::Addr,
+    peer: F::Peer,
     block: Option<&Value<'v>>,
     out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
@@ -538,11 +501,12 @@ pub(crate) async fn open<'v, 's, F: Family>(
         return Ok(());
     };
     let socket = annex.socket.clone();
-    // Closes the socket even if the strand is dropped inside the block.
+    // Closes the socket if the block raises, or the strand is dropped inside it.
     let _close = CloseOnDrop(&socket);
     with_slots!(strand, |mut handle| {
         ty.create_with_annex(strand, Stream(PhantomData), annex, &mut handle);
-        call!(strand, block, &handle, out)
+        call!(strand, block, &handle, out)?;
+        socket.close().await.into_do_io(strand)
     })
 }
 
@@ -550,6 +514,6 @@ struct CloseOnDrop<'a, T: Transport>(&'a Socket<T>);
 
 impl<T: Transport> Drop for CloseOnDrop<'_, T> {
     fn drop(&mut self) {
-        self.0.close();
+        self.0.take();
     }
 }

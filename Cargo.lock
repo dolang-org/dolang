@@ -914,6 +914,7 @@ dependencies = [
  "dolang",
  "dolang-ext-shell",
  "dolang-ext-time",
+ "dolang-winterop",
  "futures",
  "nix",
  "socket2",

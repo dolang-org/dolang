@@ -1,7 +1,8 @@
 @check strict
 
-import _vfs http http.mock net sys time
+import _vfs http http.mock net sys time uuid
   net.unix: net_unix
+  net.windows: net_windows
   fs:
     - with_temp_dir
   http.server:
@@ -69,6 +70,8 @@ def target_route_refuses_to_open :remote@Bool
       assert_throws $UnsupportedError do net.wait_port localhost 1
       assert_throws $UnsupportedError do net_unix.listen /nonexistent/s
       assert_throws $UnsupportedError do net_unix.connect /nonexistent/s
+      assert_throws $UnsupportedError do net_windows.listen nonexistent
+      assert_throws $UnsupportedError do net_windows.connect nonexistent
       with_host do assert_eq (http.get(url).text()) hello
 
 #[test, matrix remote: [false, true]]
@@ -91,6 +94,16 @@ def host_route_opens_unix_sockets_on_host :remote@Bool
       # The current directory isn't the host's.
       assert_throws $ValueError do net_unix.listen s
       assert_throws $ValueError do net_unix.connect s
+
+#[test, matrix remote: [false, true]]
+def host_route_opens_named_pipes_on_host :remote@Bool
+  if (sys.os_info().family != :WINDOWS:) => return nil
+  let name = "dolang-test-$(uuid.Uuid.generate())"
+  with_vfs $remote do with_network :HOST: do
+    net_windows.listen $name do |listener|
+      net_windows.connect $name do |client|
+        listener.accept().with do |server| server.write hello
+        assert_eq $client.read_all_str() hello
 
 #[test, matrix remote: [false, true]]
 def http_unix_socket_follows_the_route :remote@Bool

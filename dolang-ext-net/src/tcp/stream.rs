@@ -113,7 +113,7 @@ pub(super) fn members<'v, 'a>(
             set.into_do_io(strand)
         })
         .get("keepalive", |this, strand, out| {
-            match this.annex().extra.get() {
+            match this.annex().extra.options.get() {
                 Some(idle) => duration(strand, idle, out),
                 None => {
                     strand.store(out, Nil);
@@ -140,7 +140,7 @@ pub(super) fn members<'v, 'a>(
                 }
             });
             set.into_do_io(strand)?;
-            annex.extra.set(idle);
+            annex.extra.options.set(idle);
             Ok(())
         })
 }

@@ -1,13 +1,12 @@
 //! Stands in for Unix sockets in the browser, as `tcp_web.rs` does for TCP.
 
 use dolang::runtime::{
-    Error, Object, State, Type,
-    object::TypeBuilder,
+    Error, State, Type,
     value::TypeObject,
     vm::{ModuleBuilder, Register},
 };
 
-use crate::{base::BaseStream, global::Global, tcp::types};
+use crate::{base::BaseStream, global::Global, unsupported::types};
 
 types!(
     "net.unix",

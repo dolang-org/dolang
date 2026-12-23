@@ -10,6 +10,7 @@ use crate::{
     sock_addr::SockAddr,
     tcp::Tcp,
     unix::Unix,
+    windows::Windows,
 };
 
 /// `net.ResolveError`, for a failed lookup no other `sys.Error` class fits.
@@ -38,6 +39,7 @@ pub(crate) struct Global<'v> {
     pub(crate) syms: Syms<'v>,
     pub(crate) tcp: Tcp<'v>,
     pub(crate) unix: Unix<'v>,
+    pub(crate) windows: Windows<'v>,
 }
 
 pub(crate) struct Tag;
@@ -70,6 +72,7 @@ impl<'v> Global<'v> {
             },
             tcp: Tcp::new(builder, stream),
             unix: Unix::new(builder, stream),
+            windows: Windows::new(builder),
         }
     }
 }
