@@ -72,11 +72,13 @@ async function routeJsonPlaceholder(page: Page): Promise<() => number> {
   return () => routed;
 }
 
+// Under a subdirectory too, which only relative asset URLs allow
 for (const path of ['/', '/repo/playground/']) {
   test(`production assets at ${path} list every example`, async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(path);
+    await expect(page.locator('#problems')).toHaveAttribute('data-checked');
     await run(page);
     await expect(page.locator('#output')).toHaveText('Hello, world!\n');
     const names = await page.locator('#examples [data-example]').evaluateAll(entries =>
@@ -84,27 +86,27 @@ for (const path of ['/', '/repo/playground/']) {
     expect(names.filter(name => name !== 'Blank').sort()).toEqual(exampleTitles);
     expect(errors).toEqual([]);
   });
+}
 
-  for (const name of exampleTitles) {
-    test(`example ${name} at ${path} checks clean and runs`, async ({ page }) => {
-      const errors: string[] = [];
-      page.on('pageerror', error => errors.push(error.message));
-      const routed = await routeJsonPlaceholder(page);
-      await page.goto(path);
-      await pick(page, name);
-      await expect(page.locator('#problems')).toHaveAttribute('data-checked');
-      await expect(page.locator('#problems'), name).toBeEmpty();
-      await run(page);
-      await expect(page.locator('#error')).toBeEmpty();
-      await expect(page.locator('#output')).not.toBeEmpty();
-      if (await page.evaluate(() =>
-        (window as unknown as { playground: { view: EditorView } }).playground.view.state.doc.toString()
-          .includes('jsonplaceholder.typicode.com'))) {
-        expect(routed()).toBeGreaterThan(0);
-      }
-      expect(errors).toEqual([]);
-    });
-  }
+for (const name of exampleTitles) {
+  test(`example ${name} checks clean and runs`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const routed = await routeJsonPlaceholder(page);
+    await page.goto('/');
+    await pick(page, name);
+    await expect(page.locator('#problems')).toHaveAttribute('data-checked');
+    await expect(page.locator('#problems'), name).toBeEmpty();
+    await run(page);
+    await expect(page.locator('#error')).toBeEmpty();
+    await expect(page.locator('#output')).not.toBeEmpty();
+    if (await page.evaluate(() =>
+      (window as unknown as { playground: { view: EditorView } }).playground.view.state.doc.toString()
+        .includes('jsonplaceholder.typicode.com'))) {
+      expect(routed()).toBeGreaterThan(0);
+    }
+    expect(errors).toEqual([]);
+  });
 }
 
 test.beforeEach(async ({ page }) => {
