@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use dolang_compile::{
     Kind, Node, NodeId, Unit,
     diag::Span,
-    typeck::{Judged, Role, Style},
+    typeck::{Judged, Role},
 };
 
 use crate::{Checked, Spelling};
@@ -119,7 +119,7 @@ fn site(unit: &Unit<'_>, node: Node<'_>) -> Option<Site> {
 fn hint(name: Span, judged: Judged<'_>, spelling: &Spelling<'_>, shared: bool) -> Hint {
     let sep = if shared { "@" } else { " @ " };
     let written = spelling.written(judged);
-    let ty = (written.clone()).unwrap_or_else(|| judged.annotation(Style::Reader));
+    let ty = (written.clone()).unwrap_or_else(|| spelling.shown(judged));
     let edit = written.map(|written| format!("{sep}{written}"));
     let (label, tooltip) = match ty.char_indices().nth(MAX_LABEL - 1) {
         Some((cut, _)) if ty.chars().count() > MAX_LABEL => {

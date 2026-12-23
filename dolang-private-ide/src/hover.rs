@@ -2,10 +2,11 @@
 use dolang_compile::{
     Kind, NodeId, Unit, UnitId,
     diag::Span,
-    typeck::{self, Role, Style},
+    typeck::{self, Role},
 };
 
 use crate::{
+    Spelling,
     lookup::{self, Target},
     signature::{Signature, class_header, signature},
     unit::{self, Reference, normalize_doc, overloads, reference_at},
@@ -173,7 +174,8 @@ where
         let named = reference
             .filter(|reference| same(reference.span, span))
             .map(|_| unit.text(span));
-        Some((span, type_lines(node, named)?))
+        let spelling = Spelling::new(unit, checked?.name);
+        Some((span, type_lines(node, named, &spelling)?))
     });
     let (targets, chosen) = match checked {
         Some(checked) => targets(unit, checked, node, reference.map(|reference| reference.id)),
@@ -221,7 +223,13 @@ where
 /// - the type of the member a member use reached, by its name in its class;
 /// - the type of the item a path through a module names, by its module;
 /// - its value, by `named` where given.
-fn type_lines(node: typeck::Node<'_>, named: Option<&str>) -> Option<Vec<TypeLine>> {
+///
+/// Types are shown as `spelling` names their declarations.
+fn type_lines(
+    node: typeck::Node<'_>,
+    named: Option<&str>,
+    spelling: &Spelling<'_>,
+) -> Option<Vec<TypeLine>> {
     let find = |role| node.judgments().find(|judged| judged.role() == role);
     let variable = node
         .judgments()
@@ -230,7 +238,7 @@ fn type_lines(node: typeck::Node<'_>, named: Option<&str>) -> Option<Vec<TypeLin
         return Some(vec![TypeLine {
             role: LineRole::Variable,
             name: Some(judged.name()?.to_owned()),
-            ty: judged.annotation(Style::Reader),
+            ty: spelling.shown(judged),
             overload: None,
         }]);
     }
@@ -265,7 +273,7 @@ fn type_lines(node: typeck::Node<'_>, named: Option<&str>) -> Option<Vec<TypeLin
         .map(|judged| TypeLine {
             role: LineRole::Callee,
             name: member.clone(),
-            ty: judged.annotation(Style::Reader),
+            ty: spelling.shown(judged),
             overload: judged.overload(),
         })
         .collect();
@@ -276,7 +284,7 @@ fn type_lines(node: typeck::Node<'_>, named: Option<&str>) -> Option<Vec<TypeLin
     Some(vec![TypeLine {
         role: LineRole::Value,
         name: member.or(named.map(str::to_owned)),
-        ty: value.annotation(Style::Reader),
+        ty: spelling.shown(value),
         overload: None,
     }])
 }

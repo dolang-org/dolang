@@ -34,13 +34,6 @@ impl Types {
         Database::fork(&self.db).render_in(ty, binders, &self.labels, style)
     }
 
-    /// `ty` as an annotation writes it, parenthesized unless it's compact
-    pub(crate) fn annotation(&self, ty: TypeId, binders: &[String], style: Style) -> String {
-        let db = Database::fork(&self.db);
-        let rendered = db.render_in(ty, binders, &self.labels, style);
-        compact(&db, ty, rendered)
-    }
-
     /// A declaration: its outer group's binders, each with its origin, name,
     /// variance, bound and default, then a class's supertypes, an alias's
     /// definition, or a function's type
@@ -122,7 +115,8 @@ fn compact(db: &Database, ty: TypeId, rendered: String) -> String {
     }
 }
 
-/// A check's names, with each declaration spelled as a site names it
+/// A check's names, with each declaration spelled as a site names it, or by its
+/// qualified name where the site has none for it
 struct Spelled<'a> {
     analysis: &'a Analysis,
     spell: &'a dyn Fn(Declaration<'_>) -> Option<String>,
@@ -130,7 +124,8 @@ struct Spelled<'a> {
 
 impl Names for Spelled<'_> {
     fn declaration(&self, id: DeclId) -> Cow<'_, str> {
-        self.analysis.types.labels.declaration(id)
+        self.spelled(id)
+            .unwrap_or_else(|| self.analysis.types.labels.declaration(id))
     }
 
     fn collection(&self, id: DeclId) -> Option<Collection> {
@@ -423,15 +418,24 @@ impl<'a> Judged<'a> {
     }
 
     /// Its type as [`ty`](Self::ty) shows it, parenthesized where an
-    /// annotation would need it to be
-    pub fn annotation(self, style: Style) -> String {
-        match (self.entry.role, self.entry.decl) {
-            (Role::Declaration, Some(_)) => self.ty(style),
-            _ => self
-                .analysis
-                .types
-                .annotation(self.entry.ty, self.binders(), style),
+    /// annotation would need it to be, and with each declaration named as
+    /// `spell` says source there names it, or by its qualified name where
+    /// `spell` has none. A declaration's is just as `ty` shows it.
+    pub fn annotation(
+        self,
+        style: Style,
+        spell: &dyn Fn(Declaration<'_>) -> Option<String>,
+    ) -> String {
+        if self.entry.role == Role::Declaration {
+            return self.ty(style);
         }
+        let names = Spelled {
+            analysis: self.analysis,
+            spell,
+        };
+        let db = Database::fork(&self.analysis.types.db);
+        let rendered = db.render_in(self.entry.ty, self.binders(), &names, style);
+        compact(&db, self.entry.ty, rendered)
     }
 
     /// Its type as an annotation at its span would write it, parenthesized

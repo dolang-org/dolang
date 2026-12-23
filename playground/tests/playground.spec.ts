@@ -684,6 +684,13 @@ test('hover shows checked types before the check delay ends', async ({ page }) =
   await expect(tip.locator('pre .token-keyword')).toHaveText('let');
 });
 
+test('hover names prelude types bare', async ({ page }) => {
+  const text = 'let n = [1 + 1]\necho $n';
+  await source(page, text);
+  const tip = await hoverAt(page, text.length - 1);
+  await expect(tip).toHaveText('let n @ Array[Int] = ...');
+});
+
 test('hover shows a local function signature and doc comment', async ({ page }) => {
   const text = 'let n = 2\n# Doubles a *number*.\ndef double x@Int -> Int\n  (x * 2)\ndouble $n';
   await source(page, text);
@@ -693,7 +700,7 @@ test('hover shows a local function signature and doc comment', async ({ page }) 
   await expect(tip.locator('em')).toHaveText('number');
   await expect(tip).toContainText('Doubles a number.');
   // Its signature says what the checked type would
-  await expect(tip).not.toContainText('std.Int');
+  await expect(tip).not.toContainText('let _ @');
 });
 
 test('hover shows a local alias where a type names it', async ({ page }) => {

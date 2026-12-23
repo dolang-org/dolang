@@ -3762,7 +3762,7 @@ pub @match Spec[T]
         assert_eq!(read, typed);
         // Without a doc comment, the type is all there is
         let y = hover_text(&mut harness, uri.clone(), 3, 4).await.unwrap();
-        assert_eq!(y, "```dolang\nlet y @ std.Int = ...\n```");
+        assert_eq!(y, "```dolang\nlet y @ Int = ...\n```");
         // A keyword has no node
         assert_eq!(hover_text(&mut harness, uri, 3, 1).await, None);
     }
@@ -3824,9 +3824,9 @@ def h x @ Int
             hover.lines().nth(1).unwrap().to_owned()
         };
         let param = hover_text(&mut harness, uri.clone(), 0, 6).await;
-        assert_eq!(typed(param), "let v @ (std.Int | std.Str) = ...");
+        assert_eq!(typed(param), "let v @ (Int | Str) = ...");
         let narrowed = hover_text(&mut harness, uri, 2, 10).await;
-        assert_eq!(typed(narrowed), "let v @ std.Int = ...");
+        assert_eq!(typed(narrowed), "let v @ Int = ...");
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -3849,10 +3849,7 @@ let failures = pipeline input: [\"disk full\"]
 
         // The space of the call: the overload that takes `:input`
         let hover = hover_text(&mut harness, uri, 2, 23).await.unwrap();
-        assert!(
-            hover.contains("input: std.BaseIterable[std.Str]"),
-            "{hover}"
-        );
+        assert!(hover.contains("input: BaseIterable[Str]"), "{hover}");
         assert!(hover.contains("# overload 2"), "{hover}");
     }
 
@@ -3913,15 +3910,15 @@ def uses b @ Box n @ Int
         // The paren of a call to an overloaded function
         assert_eq!(
             typed(&mut harness, 13, 24).await,
-            "let _ @ (std.Str -> std.Str) = ...  # overload 2"
+            "let _ @ (Str -> Str) = ...  # overload 2"
         );
         // The space of a juxtaposed call
         assert_eq!(
             typed(&mut harness, 14, 20).await,
-            "let _ @ (std.Int -> std.Int) = ..."
+            "let _ @ (Int -> Int) = ..."
         );
         // An operator's value
-        assert_eq!(typed(&mut harness, 15, 15).await, "let _ @ std.Int = ...");
+        assert_eq!(typed(&mut harness, 15, 15).await, "let _ @ Int = ...");
     }
 
     #[tokio::test(flavor = "current_thread")]
