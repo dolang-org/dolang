@@ -63,11 +63,10 @@ class Drain: io.Io
   pub def write_some _self _data @ (Str | Bin) -> Int
     0
 
-# Lines that together span more than two hash chunks.
-def lines() -> Array[Str]
-  $
-    for i = (0..120000)
-      - "line $i\n"
+# `PIECE` repeated to span more than two hash chunks.
+let PIECE = b"the quick brown fox jumps over the lazy dog\n".repeat 23
+let PIECES = 1200
+let DATA = PIECE.repeat $PIECES
 
 def join items @ Array[Str] -> Bin
   let out = BinBuf()
@@ -179,12 +178,10 @@ def hashes_open_files()
 
 #[test]
 def hashes_do_streams()
-  let items = lines()
-  let data = join $items
+  let data = DATA
   for func ty = ALGORITHMS
     let expected = ty()
-    for item = items
-      expected.update $item
+    for _ = (0..PIECES) => expected.update $PIECE
     let expected = expected.digest()
 
     assert_eq (func data) $expected
@@ -202,7 +199,7 @@ def hashes_do_streams()
 
 #[test]
 def writes_and_copies_are_hashed_in_order()
-  let data = join $lines()
+  let data = DATA
   for func ty = ALGORITHMS
     let state = ty()
     state.update "head"
@@ -217,7 +214,7 @@ def writes_and_copies_are_hashed_in_order()
 
 #[test]
 def compresses_into_state()
-  let data = join $lines()
+  let data = DATA
   let packed = BinBuf()
   let state = digest.Sha256()
   for out = [io.Cursor(packed), state]
@@ -235,7 +232,7 @@ def overlapping_updates_both_land()
   assert_eq (state.digest()) (digest.sha256 "xabc")
 
   # Each call's bytes stay together, whichever is first.
-  let data = join $lines()
+  let data = DATA
   let state = digest.Sha256()
   fork
     do state.update $data
@@ -250,7 +247,7 @@ def unreadable_stream_is_rejected()
 
 #[test]
 def canceled_copy_keeps_state()
-  let data = join $lines()
+  let data = DATA
   let started_send started = channel()
   let go_send go = channel()
   let stream = Pieces $data
