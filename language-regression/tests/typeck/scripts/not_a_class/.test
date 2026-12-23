@@ -1,2 +1,2 @@
-repo-stubs: std
+repo-modules: std
 scripts: strand.send strand.Receiving

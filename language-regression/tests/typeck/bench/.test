@@ -1,3 +1,3 @@
 bench: source typelib compile
-repo-stubs: std
+repo-modules: std
 validated: true

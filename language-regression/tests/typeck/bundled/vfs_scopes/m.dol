@@ -1,0 +1,23 @@
+# A block run in another VFS needs no input of the function running it.
+
+@check strict
+
+import docker podman sudo toolbx
+
+pub def in_docker() -> Int
+  docker.with alpine do 42
+
+pub def in_podman() -> Int
+  podman.with alpine do 42
+
+pub def elevated() -> Int
+  sudo.with do 42
+
+pub def in_toolbox() -> Int
+  toolbx.with do 42
+
+pub def in_toolbox_session() -> Int
+  toolbx.session do |s| s.with do 42
+
+pub def toolbox_session() -> toolbx.Session
+  toolbx.session name: example

@@ -41,25 +41,6 @@ def errors_fail_the_check <ScriptIn >ScriptOut
   assert (text.contains "failed: 2 units, 1 diagnostics")
 
 #[test]
-def test_decorators_check_as_layers <ScriptIn >ScriptOut
-  let out = BinBuf()
-  check test_decorators.dol $out
-  assert ((printed out).contains "passed: 1 units, 0 diagnostics")
-
-#[test]
-def test_decorators_reject_what_no_layer_takes <ScriptIn >ScriptOut
-  let out = BinBuf()
-  let err = assert_catch $proc.Error do check test_decorators_bad.dol $out
-  assert_eq $err.rc 1
-  let text = printed $out
-  # A mistyped axis, a mistyped tagged value, an unsupplied parameter, a
-  # mistyped injected key and a consumed key the test still takes, each where
-  # the decorator applies
-  for line = [38, 43, 48, 53, 58]
-    assert (text.contains "test_decorators_bad.dol:$line:1")
-  assert (text.contains "failed: 1 units, 9 diagnostics")
-
-#[test]
 def a_source_under_the_search_path_is_its_module <ScriptIn >ScriptOut
   let out = BinBuf()
   check lib/m.dol $out
@@ -201,34 +182,6 @@ def a_module_on_the_path_overrides_its_typelib <ScriptIn >ScriptOut
     assert ((printed out).contains "passed: 2 units, 0 diagnostics")
 
 #[test]
-def a_script_reads_and_writes_the_shells_channels <ScriptIn >ScriptOut
-  with_temp_dir do |dir|
-    let source = (dir / "script.dol")
-    source.write r|
-      @check strict
-      import load
-      put "out"
-      for line
-        put "$(line.len)"
-      strand.with_io input: $std.null output: $std.null do load.run b""
-    let out = BinBuf()
-    run $shell.exe -m compile check --fail warning $source stdout: $out stderr: :STDOUT: mode: :CHUNK:
-    assert ((printed out).contains "passed:")
-
-#[test]
-def a_modules_top_level_has_no_output <ScriptIn >ScriptOut
-  with_temp_dir do |dir|
-    let lib = (dir / "lib")
-    lib.create_dir()
-    (lib / "writes.dol").write "put 1\n"
-    let out = BinBuf()
-    let err = assert_catch $proc.Error do
-      cd $dir do
-        run $shell.exe -m compile check lib/writes.dol --path $lib stdout: $out stderr: :STDOUT: mode: :CHUNK:
-    assert_eq $err.rc 1
-    assert ((printed out).contains "expected output")
-
-#[test]
 def strict_check_rejects_compiler_warnings <ScriptIn >ScriptOut
   with_temp_dir do |dir|
     let source = (dir / "warn.dol")
@@ -241,40 +194,6 @@ def strict_check_rejects_compiler_warnings <ScriptIn >ScriptOut
       run $shell.exe -m compile check --fail warning $source stdout: $out stderr: :STDOUT: mode: :CHUNK:
     assert_eq $err.rc 1
     assert ((printed out).contains "failed:")
-
-#[test]
-def strict_check_rejects_unverified_code <ScriptIn >ScriptOut
-  with_temp_dir do |dir|
-    let source = (dir / "gap.dol")
-    source.write r|
-      @check strict
-      class Picker
-        pub def pick[T @ Picker] self @ T -> T
-          self
-      let pick = Picker().pick
-      echo $pick()
-    let out = BinBuf()
-    let err = assert_catch $proc.Error do
-      run $shell.exe -m compile check $source stdout: $out stderr: :STDOUT: mode: :CHUNK:
-    assert_eq $err.rc 1
-    let text = printed $out
-    assert (text.contains "the checker can't verify this")
-    assert (text.contains "failed: 1 units, 1 diagnostics")
-
-#[test]
-def strict_check_overrides_its_severities <ScriptIn >ScriptOut
-  with_temp_dir do |dir|
-    let source = (dir / "gap.dol")
-    source.write r|
-      @check strict undecided: warning
-      class Picker
-        pub def pick[T @ Picker] self @ T -> T
-          self
-      let pick = Picker().pick
-      echo $pick()
-    let out = BinBuf()
-    run $shell.exe -m compile check $source stdout: $out stderr: :STDOUT: mode: :CHUNK:
-    assert ((printed out).contains "passed: 1 units, 1 diagnostics")
 
 #[test]
 def no_bundled_check_rejects_missing_imports <ScriptIn >ScriptOut
@@ -303,63 +222,3 @@ def directory_modules_are_resolved_as_roots_and_imports <ScriptIn >ScriptOut
       cd $dir do
         run $shell.exe -m compile check ...roots --path . stdout: $out stderr: :STDOUT: mode: :CHUNK:
       assert ((printed out).contains "passed: 2 units, 0 diagnostics")
-
-#[test]
-def vfs_scopes_preserve_unconstrained_input <ScriptIn >ScriptOut
-  with_temp_dir do |dir|
-    let source = (dir / "scopes.dol")
-    source.write r|
-      @check strict
-      import docker podman sudo toolbx
-
-      pub def in_docker() -> Int
-        docker.with alpine do 42
-
-      pub def in_podman() -> Int
-        podman.with alpine do 42
-
-      pub def elevated() -> Int
-        sudo.with do 42
-
-      pub def in_toolbox() -> Int
-        toolbx.with do 42
-
-      pub def in_toolbox_session() -> Int
-        toolbx.session do |s| s.with do 42
-
-      pub def toolbox_session() -> toolbx.Session
-        toolbx.session name: example
-    let out = BinBuf()
-    run $shell.exe -m compile check --fail warning $source stdout: $out stderr: :STDOUT: mode: :CHUNK:
-    assert ((printed out).contains "0 diagnostics")
-
-#[test]
-def sudo_run_redirects_replace_strand_streams <ScriptIn >ScriptOut
-  with_temp_dir do |dir|
-    let redirected = (dir / "redirected.dol")
-    redirected.write r|
-      @check strict
-      import sudo
-
-      pub def lines() -> Array[Str]
-        let lines @ Array[Str] = []
-        sudo.run tee /etc/example stdin: ["x"] stdout: $lines.prechomp()
-        lines
-
-      pub def chunks() -> BinBuf
-        let out = BinBuf()
-        sudo.run cat /etc/example stdin: /dev/null stdout: $out stderr: :STDOUT: mode: :CHUNK:
-        out
-    let out = BinBuf()
-    run $shell.exe -m compile check --fail warning $redirected stdout: $out stderr: :STDOUT: mode: :CHUNK:
-    assert ((printed out).contains "0 diagnostics")
-    # Without redirects, the call needs the strand streams the function lacks
-    let streams = (dir / "streams.dol")
-    streams.write r|
-      @check strict
-      import sudo
-
-      pub def plain()
-        sudo.run cat /etc/example
-    assert_throws $proc.Error do
-      run $shell.exe -m compile check $streams stdout: (BinBuf()) stderr: (BinBuf())

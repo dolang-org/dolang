@@ -29,7 +29,7 @@
 //! | Key | Meaning | Default |
 //! | --- | ------- | ------- |
 //! | `stubs` | Modules to add from `tests/typeck/stub/`; `std` is added whenever the case has no other | none |
-//! | `repo-stubs` | Modules to add from the repository's native module stubs | none |
+//! | `repo-modules` | Modules to add from those the shell bundles: a native module's stub, or a Do module | none |
 //! | `prelude` | `default` for the default prelude, `none` for an empty one | `default` |
 //! | `pipes` | The types `strand`'s pipe placeholders stand for, sender then receiver, each `module.Item` | `strand.Sender strand.Receiver` |
 //! | `scripts` | The types `strand`'s script channel placeholders stand for, input then output, each `module.Item` | none (dynamic) |
@@ -45,6 +45,7 @@ use std::{
 };
 
 use dolang::compile::{Config, ErrorKind, Mode, Pos, Severity, UnitId, typeck};
+use dolang_private_bundle::shell_prelude;
 use dolang_private_test::{Directive, annotate};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/typeck");
@@ -53,7 +54,7 @@ const WORKSPACE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
 #[derive(Default)]
 struct Settings {
     stubs: Vec<String>,
-    repo_stubs: Vec<String>,
+    repo_modules: Vec<String>,
     prelude_none: bool,
     /// Each nominee's module and item, sender first
     pipes: Option<[(String, String); 2]>,
@@ -97,7 +98,7 @@ impl Settings {
             let names = || value.split_whitespace().map(str::to_owned).collect();
             match key.trim() {
                 "stubs" => self.stubs = names(),
-                "repo-stubs" => self.repo_stubs = names(),
+                "repo-modules" => self.repo_modules = names(),
                 "prelude" => {
                     self.prelude_none = match value {
                         "default" => false,
@@ -144,8 +145,11 @@ pub struct Source {
     content: Vec<u8>,
     /// The module name, or `None` for the script
     pub module: Option<String>,
-    /// Whether the file belongs to the case, rather than being a stub it selected
+    /// Whether the file belongs to the case, rather than being a module it selected
     pub case: bool,
+    /// Whether it compiles under the shell's prelude, as the Do modules the shell
+    /// bundles do
+    shell: bool,
 }
 
 impl Source {
@@ -157,6 +161,17 @@ impl Source {
             content,
             module,
             case,
+            shell: false,
+        }
+    }
+
+    /// Read a module the shell bundles.
+    fn bundled(name: &str) -> Self {
+        let (path, file, shell) =
+            find_repo_module(name).unwrap_or_else(|| panic!("no repository module `{name}`"));
+        Source {
+            shell,
+            ..Source::read(path, file, Some(name.to_owned()), false)
         }
     }
 
@@ -192,9 +207,9 @@ fn sources(case: &Path, settings: &Settings) -> Vec<Source> {
             false,
         ));
     }
-    // A repository stub's imports are met by their own repository stubs, as the
+    // A repository module's imports are met by other repository modules, as the
     // shell's check finds them. `std` is the fixtures' own.
-    let mut queue = settings.repo_stubs.clone();
+    let mut queue = settings.repo_modules.clone();
     let mut next = 0;
     while let Some(name) = queue.get(next).cloned() {
         next += 1;
@@ -204,18 +219,20 @@ fn sources(case: &Path, settings: &Settings) -> Vec<Source> {
         {
             continue;
         }
-        let (path, file) = repo_stub(&name);
-        let source = Source::read(path, file, Some(name.clone()), false);
+        let source = Source::bundled(&name);
         let mut config = Config::new();
         config
             .typecheck(true)
             .mode(Mode::Module { name: name.into() });
+        if source.shell {
+            shell_prelude(&mut config);
+        }
         let unit = config.unit(&source.path, source.text());
         let mut checker = typeck::Check::new();
-        let id = checker.unit(&unit).expect("repository stubs compile");
+        let id = checker.unit(&unit).expect("repository modules compile");
         queue.extend(
             (checker.depends(id).into_iter())
-                .filter(|module| *module != "std" && find_repo_stub(module).is_some())
+                .filter(|module| *module != "std" && find_repo_module(module).is_some())
                 .map(str::to_owned),
         );
         sources.push(source);
@@ -248,16 +265,16 @@ fn sources(case: &Path, settings: &Settings) -> Vec<Source> {
     sources
 }
 
-/// Find a native module's stub: module `x.y` is `x/y.dol` in a stub directory.
-fn repo_stub(name: &str) -> (PathBuf, String) {
-    find_repo_stub(name).unwrap_or_else(|| panic!("no repository stub for module `{name}`"))
-}
-
-/// Find a native module's stub, if it has one.
-fn find_repo_stub(name: &str) -> Option<(PathBuf, String)> {
-    let file = format!("dolang-shell-modules/stub/{}.dol", name.replace('.', "/"));
-    let path = Path::new(WORKSPACE).join(&file);
-    path.exists().then_some((path, file))
+/// Find a module the shell bundles, and whether it's a Do module rather than a
+/// native one's stub: module `x.y` is `x/y.dol` in either directory.
+fn find_repo_module(name: &str) -> Option<(PathBuf, String, bool)> {
+    [("stub", false), ("lib", true)]
+        .into_iter()
+        .find_map(|(dir, shell)| {
+            let file = format!("dolang-shell-modules/{dir}/{}.dol", name.replace('.', "/"));
+            let path = Path::new(WORKSPACE).join(&file);
+            path.exists().then_some((path, file, shell))
+        })
 }
 
 /// Loaded inputs shared by correctness tests and benchmarks.
@@ -283,6 +300,9 @@ impl Case {
         config.typecheck(true).document(document).recover(document);
         if self.settings.prelude_none {
             config.prelude().clear();
+        }
+        if source.shell {
+            shell_prelude(&mut config);
         }
         if let Some(name) = &source.module {
             config.mode(Mode::Module {
@@ -378,10 +398,17 @@ pub fn validate(case: &Case) {
     for (index, source) in sources.iter().enumerate() {
         let diags = &diags[index];
         if !source.case {
-            for diag in diags {
+            // As the shell's build does, which checks these too, allow lints
+            for diag in diags
+                .iter()
+                .filter(|diag| diag.diag.severity() > Severity::Lint)
+            {
                 let display =
                     dolang_private_test::render_diag_display(&source.file, source.text(), diag);
-                let _ = write!(failures, "\nunexpected diagnostic in a stub:\n{display}");
+                let _ = write!(
+                    failures,
+                    "\nunexpected diagnostic in a module the case selected:\n{display}"
+                );
             }
             continue;
         }
