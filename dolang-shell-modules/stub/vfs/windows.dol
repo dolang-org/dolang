@@ -1,0 +1,43 @@
+# Privilege elevation on Windows VFS targets.
+
+@check strict
+
+import fs: {@Path}
+import vfs: {@Vfs}
+
+# Launches an elevated copy of the active Windows VFS target's current
+# executable.
+#
+# This can cross an existing VFS connection, such as a connection from WSL to
+# its Windows host. The target resolves its own executable; callers cannot
+# select another program.
+#
+# Windows displays a User Account Control prompt, and cancelling it raises
+# [`sys.PermissionDeniedError`](sys.PermissionDeniedError).
+#
+# Windows does not reliably allow the elevated process to use console handles
+# from the non-elevated caller, so console programs using inherited terminal
+# I/O may hang, fail, or produce no output. Redirected and captured output
+# uses ordinary handles and works across the elevated VFS boundary.
+#
+# ## Example
+#
+# ```
+# let admin = vfs.windows.admin()
+# ```
+pub def admin
+  # Whether to launch elevated. `false` launches without a User Account Control
+  # prompt, which only tests need.
+  :elevate @ Bool = true
+  # Initial working directory. Defaults to the
+  # calling strand's.
+  :cd @ (Str | Path) = ...
+  # Environment overrides. Keys may be strings or
+  # symbols; `nil` unsets a variable and `:INHERIT:` captures the calling
+  # strand's current value.
+  :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = ...
+  # Network route that entering the context selects; see
+  # [`vfs.with_network`](vfs.with_network). `:TARGET:` by default.
+  :network @ (:HOST: | :TARGET:) = ...
+do -> Vfs
+  ...

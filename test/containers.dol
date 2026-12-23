@@ -1,6 +1,6 @@
 @check strict
 
-import sys sqlite systemd strand progress docker
+import sys sqlite systemd strand progress docker vfs
   fs:
     - with_temp_dir
     - Path
@@ -138,6 +138,8 @@ def entrypoint_execs_in_running_container()
 #[test, matrix backend: backends, backend]
 def read_fedora_packages()
   let runtime = runtime()
+  assert_eq (runtime.with "fedora:43" vfs.network) :TARGET:
+  assert_eq (runtime.with "fedora:43" vfs.network network: :HOST:) :HOST:
   let pkgs = runtime.with fedora:43 do
     sqlite.open /var/lib/rpm/rpmdb.sqlite do |conn|
       conn.prepare t"SELECT key from Name" do |stmt|
@@ -385,6 +387,8 @@ def container_inspect_lifecycle()
             assert_eq (str e) "container with unwind"
             true
           assert $unwound
+          assert_eq (ctr.with vfs.network) :TARGET:
+          assert_eq (ctr.with vfs.network network: :HOST:) :HOST:
           let reentered = ctr.with do sub do run printf reentered
           assert_eq $reentered "reentered"
       - name: stop and list stopped

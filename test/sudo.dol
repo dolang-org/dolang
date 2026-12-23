@@ -1,6 +1,6 @@
 @check strict
 
-import admin sys strand progress docker proc sudo
+import admin sys strand progress docker proc sudo vfs
   fs:
     - read_str
     - append
@@ -205,3 +205,26 @@ def admin_session_elevates_from_root <ScriptIn >ScriptOut
       [for pid = sudo_pids() => if !before.contains(pid) => pid]
     assert_eq $launched.len 1
     assert_eq $sudo_pids() $before
+
+#[test, matrix backend: backends, backend]
+def network_route <ScriptIn >ScriptOut
+  with_sudo_image dolang-test-sudo-network-route:latest do
+    # Already elevated, so the block runs directly
+    assert_eq (admin.with vfs.network) :TARGET:
+    assert_eq (admin.with vfs.network network: :HOST:) :HOST:
+    vfs.with_network :HOST: do
+      assert_eq (admin.with vfs.network) :HOST:
+      assert_eq (admin.with vfs.network network: :TARGET:) :TARGET:
+
+    sudo.with user: tester do
+      assert_eq (sudo.with vfs.network) :TARGET:
+      assert_eq (sudo.with vfs.network network: :HOST:) :HOST:
+      assert_eq (admin.with vfs.network) :TARGET:
+      assert_eq (admin.with vfs.network network: :HOST:) :HOST:
+      sudo.session network: :HOST: do |s|
+        assert_eq (s.with vfs.network) :HOST:
+        assert_eq (s.with vfs.network network: :TARGET:) :TARGET:
+      admin.session network: :HOST: do |s|
+        assert_eq (s.with vfs.network) :HOST:
+        assert_eq (s.with vfs.network network: :TARGET:) :TARGET:
+      admin.session do |s| assert_eq (s.with vfs.network) :TARGET:

@@ -1,4 +1,4 @@
-import _boot_options exec args podman vfs
+import _boot_options exec args podman
 
 # Resolves the target, a local script or bundled entrypoint, before starting
 # the container.
@@ -105,11 +105,10 @@ args.with
       throw args.Error "--user applies only with --exec"
     let container_env = parse_env $p.env $p.unset_env
     let target = load_target $p.main $p.script
-    let block = do vfs.with_network $p.network do
-      target.run ...p.script_args
+    let block = do target.run ...p.script_args
 
     if p.exec
       let ctr = podman.container $p.image
-      ctr.with $block cd: $p.cd env: $container_env user: $p.user
+      ctr.with $block cd: $p.cd env: $container_env user: $p.user network: $p.network
     else
-      podman.with $p.image $block cd: $p.cd env: $container_env pull: (p.pull || :MISSING:)
+      podman.with $p.image $block cd: $p.cd env: $container_env pull: (p.pull || :MISSING:) network: $p.network

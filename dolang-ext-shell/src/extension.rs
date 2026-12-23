@@ -89,7 +89,7 @@ impl Extension for Shell {
             let state = reg.register_state::<ShellTag>(state);
             shell::configure_vm(reg, global, state);
         });
-        builder.lazy::<VfsTag>(&["vfs"], move |reg| {
+        builder.lazy::<VfsTag>(&["vfs", "vfs.unix", "vfs.windows"], move |reg| {
             let state = VfsGlobal::new(reg, local);
             let state = reg.register_state::<VfsTag>(state);
             vfs::configure_vm(reg, state);

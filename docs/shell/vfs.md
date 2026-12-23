@@ -35,9 +35,9 @@ import sys
   fs:
     - Path
   vfs:
-    - Vfs
+    - launch
 
-let remote = Vfs do
+let remote = launch do
   run ssh -T -e none server.example.com dolang-vfs --stdio mode: :CHUNK:
 try
   remote.with do
@@ -118,14 +118,26 @@ forwards networking yet. Outside the host context, connecting, binding,
 resolving a name or sending a request raises
 [`UnsupportedError`](std.UnsupportedError). This covers [`net`](net) and
 [`http`](http) with its server and mock modules.
-[`vfs.with_network`](vfs.with_network) selects split networking, which sends
+Passing `network: :HOST:` on entry selects split networking, which sends
 network APIs to the host while files and programs go to the target:
 
 ```
-ssh.with $host do
-  vfs.with_network :HOST: do
-    transfer.get $url $dest
+ssh.with $host network: :HOST: do
+  transfer.get $url $dest
 ```
+
+[`Vfs.with`](vfs.Vfs.with), the `with` methods of sessions, domains and
+containers, and the module functions such as `ssh.with` and `docker.with` all
+take `network:`. It also goes to the functions that make a `Vfs` or a session,
+where it sets the route that later entries use unless they choose their own:
+
+```
+let s = ssh.session $host network: :HOST:
+s.with do transfer.get $url $dest
+s.with network: :TARGET: do run make install
+```
+
+[`vfs.with_network`](vfs.with_network) changes the route for part of a block.
 
 Only opening consults the route. A client, listener, stream or response created
 on the host stays usable inside any context, so a script can fetch on the host
@@ -133,20 +145,20 @@ and write the body to a path on the target.
 
 ## Connections
 
-[`Vfs func`](vfs.Vfs.(init)) connects to any strand which
+[`vfs.launch`](vfs.launch) connects to any strand which
 speaks the VFS protocol on its input and output pipe, typically by immediately
 running `dolang-vfs --stdio`.
-[`vfs.connect_unix`](vfs.connect_unix) connects to a
+[`vfs.unix.connect`](vfs.unix.connect) connects to a
 `dolang-vfs --listen SOCKET` instance on Unix,
-[`vfs.listen_unix`](vfs.listen_unix) waits for an agent to connect to it, and
-[`vfs.windows_admin`](vfs.windows_admin)
+[`vfs.unix.listen`](vfs.unix.listen) waits for an agent to connect to it, and
+[`vfs.windows.admin`](vfs.windows.admin)
 performs Windows UAC elevation.
 
-To start an agent of your own, bind a socket with `vfs.listen_unix` and run
+To start an agent of your own, bind a socket with `vfs.unix.listen` and run
 `dolang-vfs --connect SOCKET` against it. The socket is connectable before the
 agent starts, so nothing has to report that the agent is ready, and anything
 the launcher writes to standard output, such as `sudo` prompts, stays out of
-the way. The listener's [`accept`](vfs.Listener.accept) returns the first
+the way. The listener's [`accept`](vfs.unix.Listener.accept) returns the first
 agent that completes the handshake and unlinks the socket.
 
 The connection can be authenticated with a pre-shared key, which both ends
@@ -155,9 +167,9 @@ permissions on the socket cannot adequately gate access to it, as when the
 agent runs as another user or in a container with ambiguous or incorrect UID
 mapping. Start the agent with `dolang-vfs --key-stdin --connect SOCKET`, write
 the key to its standard input as a single length byte followed by that many
-bytes, and pass the same key to `vfs.listen_unix`. A connection that fails to
+bytes, and pass the same key to `vfs.unix.listen`. A connection that fails to
 prove the key is dropped without using up the listener. `--key-stdin` works
-the same way with `--listen` and `vfs.connect_unix`.
+the same way with `--listen` and `vfs.unix.connect`.
 
 The helpers that start an agent for you — `docker.with`, `podman.with`, their
 `build` counterparts, `toolbx.with`, `toolbx.session`, `sudo.with` and

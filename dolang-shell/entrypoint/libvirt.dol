@@ -1,4 +1,4 @@
-import _boot_options exec args libvirt vfs
+import _boot_options exec args libvirt
   fs:
     - Path
 
@@ -92,5 +92,6 @@ args.with
     domain.with
       cd: $p.cd
       env: $remote_env
-      do vfs.with_network $p.network do
+      network: $p.network
+      do
         target.run ...p.script_args

@@ -92,7 +92,7 @@
 
 @check strict
 
-import _shell _vfs base64 digest io json proc progress rand shell shlex ssh std strand sys tar term time transfer vfs xdg xml @yaml zip
+import _shell _vfs base64 digest io json proc progress rand shell shlex ssh std strand sys tar term time transfer xdg xml @yaml zip
   fs:
     - Path
     - with_temp_dir
@@ -988,6 +988,7 @@ class Guest
     block @ (() -> R)
     :cd @ (Str | Path | nil) = nil
     :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
+    :network @ (:HOST: | :TARGET:) = :TARGET:
   do -> R
     ssh.with 127.0.0.1 $block
       user: $self.#user
@@ -998,6 +999,7 @@ class Guest
       host_key: :ACCEPT_NEW:
       batch: true
       identities_only: true
+      :network
       if (cd != nil)
         cd: $cd
       :env
@@ -1905,11 +1907,12 @@ class DomainImpl
     block @ (() -> R)
     :cd @ (Str | Path | nil) = nil
     :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
+    :network @ (:HOST: | :TARGET:) = :TARGET:
   do -> R
     let guest = self.#guest()
     if (self.state() != :RUNNING:)
       throw std.ValueError "libvirt domain is not running: $(self.name)"
-    guest.with $block :cd :env
+    guest.with $block :cd :env :network
 
 # Creates, starts and provisions a domain, for `create`.
 #
@@ -2326,8 +2329,10 @@ pub class Domain
     # Environment overrides for the block. `nil` unsets a variable, and
     # `:INHERIT:` copies it from the calling context.
     :env @ BaseDict[Str | Sym, Str | :INHERIT: | nil] = {}
+    # Network route for the block; see [`vfs.with_network`](vfs.with_network).
+    :network @ (:HOST: | :TARGET:) = :TARGET:
   do -> R
-    self.#impl.with $block :cd :env
+    self.#impl.with $block :cd :env :network
 
 
 # Attaches to an existing domain.
@@ -3578,7 +3583,7 @@ pub def with[R, I, O]
 do -> R
   let domain = create ...options
   try
-    domain.with do vfs.with_network $network $block
+    domain.with $block :network
   finally
     if (domain.state() != :SHUTOFF:)
       domain.destroy()

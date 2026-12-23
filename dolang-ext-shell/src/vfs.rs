@@ -1,4 +1,4 @@
-//! The `vfs` module: VFS contexts and the connections that create them.
+//! The `vfs` modules: VFS contexts and the connections that create them.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -23,7 +23,7 @@ use crate::{
         path::{create_path, path_from_value},
         resolve::{Resolution, resolve_relative},
     },
-    global::{FsTag, Tag, VfsGlobal, VfsTag},
+    global::{FsTag, Tag, VfsGlobal},
     local::Local,
     network::{self, NetworkRoute},
     pipe_channel, util,
@@ -36,7 +36,7 @@ use crate::{
 const REMOTE_VFS_PIPE_BUFFER_SIZE: usize = 1024 * 1024;
 
 /// Negotiates both ends of a `vfs.Vfs` stream's pipe channel into real OS
-/// pipes. Factored out of `Vfs::new` so the caller can unconditionally
+/// pipes. Factored out of `vfs.launch` so the caller can unconditionally
 /// clear the pending pipe-buffer-size hint afterward, success or failure.
 async fn negotiate_stream_pipes<'v, 's>(
     strand: &mut Strand<'v, 's>,
@@ -73,7 +73,7 @@ pub(crate) struct Vfs;
 
 pub(crate) struct VfsAnnex<'v> {
     vfs: VfsVfs,
-    /// The network route entering the context establishes.
+    /// The network route entering the context establishes by default.
     network: NetworkRoute,
     source: VfsSource,
     global: State<'v, VfsGlobal<'v>>,
@@ -113,122 +113,18 @@ impl<'v> Object<'v> for Vfs {
         }
     }
 
-    async fn new<'a, 's>(
-        _this: dolang::runtime::Type<'v, Self>,
-        strand: &'a mut Strand<'v, 's>,
-        args: dolang::runtime::Args<'v, 'a>,
-        mut out: Slot<'v, 'a>,
-    ) -> Result<'v, 's, ()> {
-        unpack!(strand, args => callable);
-        let global = strand.state::<VfsTag>();
-        with_slots!(strand, |mut to_bg_send,
-                             mut to_bg_recv,
-                             mut from_bg_send,
-                             mut from_bg_recv,
-                             mut handle,
-                             mut tmp| {
-            // The remote VFS connection's RPC framing runs over these
-            // pipes, so they want a generous kernel buffer to make
-            // short reads/writes (and the fragment-size backoff they
-            // trigger) rare rather than routine. Fixed at
-            // construction time so it can't be forgotten when the
-            // channel is later negotiated into a real OS pipe.
-            pipe_channel::make_pair(
-                strand,
-                Slot::reborrow(&mut to_bg_send),
-                Slot::reborrow(&mut to_bg_recv),
-                Some(REMOTE_VFS_PIPE_BUFFER_SIZE),
-            );
-            pipe_channel::make_pair(
-                strand,
-                Slot::reborrow(&mut from_bg_send),
-                Slot::reborrow(&mut from_bg_recv),
-                Some(REMOTE_VFS_PIPE_BUFFER_SIZE),
-            );
-
-            // Bundled into a plain tuple so `callable`/the background
-            // strand's input/output stay rooted together as the
-            // single `arg` value `spawn_background` keeps alive until
-            // the background strand starts running.
-            let close_sym = global.syms.close;
-            with_slots!(strand, |mut arg| {
-                strand.tuple([&callable, &to_bg_recv, &from_bg_send], &mut arg);
-                strand.spawn_background(&arg, None, &mut handle, async move |strand, arg, out| {
-                    let Some(tuple) = arg.as_tuple(strand) else {
-                        unreachable!("spawn_background arg is not a tuple")
-                    };
-                    with_slots!(strand, |mut callable, mut input, mut output, mut tmp| {
-                        tuple.get(strand, 0, &mut callable)?;
-                        tuple.get(strand, 1, &mut input)?;
-                        tuple.get(strand, 2, &mut output)?;
-                        let res = redirect!(
-                            strand,
-                            input: &input,
-                            output: &output,
-                            call!(strand, &callable, out)
-                        );
-                        // Plain close, no poisoning: these pipe
-                        // ends get negotiated into a raw OS
-                        // pipe before any RPC framing runs
-                        // over them, which loses Do object-
-                        // passing semantics anyway. `Vfs.stop`
-                        // always joins and checks status, and a
-                        // dead server surfaces its own errors
-                        // on the next VFS operation.
-                        let _ = method!(strand, &input, close_sym, &mut tmp);
-                        let _ = method!(strand, &output, close_sym, &mut tmp);
-                        res
-                    })
-                })
-            })?;
-
-            let (recv_guard, recv, send_guard, send) =
-                negotiate_stream_pipes(strand, &from_bg_recv, &to_bg_send).await?;
-
-            let vfs = match VfsVfs::new_split(recv, send).await {
-                Ok(client) => client,
-                Err(negotiate_error) => {
-                    let join = global.syms.join;
-                    return match method!(strand, &handle, join, &mut tmp) {
-                        Ok(()) => Err(negotiate_error.into_sys(strand)),
-                        Err(launcher_error) => Err(launcher_error),
-                    };
-                }
-            };
-            drop((recv_guard, send_guard));
-            global.types.vfs.create_with_annex(
-                strand,
-                Vfs,
-                VfsAnnex {
-                    vfs,
-                    network: NetworkRoute::Target,
-                    source: VfsSource::Stream,
-                    global,
-                },
-                &mut out,
-            );
-            with_instance!(strand, global.types.vfs.cast(&out).unwrap(), |this| {
-                strand.store(Mut::slot_mut::<0>(&mut this.borrow_mut_unwrap()), &handle);
-            });
-            Ok(())
-        })
-    }
-
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
         builder
-            .method("with", async move |this, strand, mut args, out| {
-                let func = match args.next() {
-                    None => return Err(Error::missing_positional(strand, 0)),
-                    Some(Arg::Pos(slot)) => slot,
-                    Some(Arg::Key(sym, _)) => return Err(Error::unexpected_key(strand, sym)),
-                };
-                unpack!(strand, args =>);
+            .method("with", async move |this, strand, args, out| {
                 let borrow = this.annex();
+                let network_sym = borrow.global.syms.network;
+                unpack!(strand, args => func, ?network_sym: network);
+                let network = route_arg(strand, borrow.global, network.as_deref(), borrow.network)?;
                 Local::with_vfs(
                     strand,
                     borrow.global.local,
                     borrow.vfs.clone(),
-                    borrow.network,
+                    network,
                     async move |strand| call!(strand, func, out),
                 )
                 .await
@@ -263,11 +159,11 @@ impl<'v> Object<'v> for Vfs {
     }
 }
 
-/// A socket bound for an agent to connect to; see `vfs.listen_unix`.
+/// A socket bound for an agent to connect to; see `vfs.unix.listen`.
 pub(crate) struct Listener;
 
 pub(crate) struct ListenerAnnex<'v> {
-    /// Shared with the scoped form of `listen_unix`, which closes it without
+    /// Shared with the scoped form of `vfs.unix.listen`, which closes it without
     /// going through the object.
     listener: Arc<VfsListener>,
     path: vfs_path::PathBuf,
@@ -276,7 +172,7 @@ pub(crate) struct ListenerAnnex<'v> {
 
 impl<'v> Object<'v> for Listener {
     const NAME: &'v str = "Listener";
-    const MODULE: &'v str = "vfs";
+    const MODULE: &'v str = "vfs.unix";
     type Annex = ListenerAnnex<'v>;
     type Type = ();
     type TypeAnnex = ();
@@ -287,21 +183,28 @@ impl<'v> Object<'v> for Listener {
         w: &mut dyn Format<'v>,
     ) -> Result<'v, 's, ()> {
         let path = &this.annex().path;
-        fmt!(strand, w, "<vfs.Listener socket: {path:?}>")
+        fmt!(strand, w, "<vfs.unix.Listener socket: {path:?}>")
     }
 
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
         builder
             .method("accept", async move |this, strand, args, out| {
-                unpack!(strand, args =>);
                 let annex = this.annex();
+                let network_sym = annex.global.syms.network;
+                unpack!(strand, args => ?network_sym: network);
+                let network = route_arg(
+                    strand,
+                    annex.global,
+                    network.as_deref(),
+                    NetworkRoute::Target,
+                )?;
                 let vfs = error::io_result(strand, annex.listener.accept().await)?;
                 annex.global.types.vfs.create_with_annex(
                     strand,
                     Vfs,
                     VfsAnnex {
                         vfs,
-                        network: NetworkRoute::Target,
+                        network,
                         source: VfsSource::Accepted(annex.path.clone()),
                         global: annex.global,
                     },
@@ -313,6 +216,31 @@ impl<'v> Object<'v> for Listener {
                 unpack!(strand, args =>);
                 error::io_result(strand, this.annex().listener.close().await)
             })
+    }
+}
+
+fn route_from_value<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    global: State<'v, VfsGlobal<'v>>,
+    value: &Value<'v>,
+) -> Result<'v, 's, NetworkRoute> {
+    match value.as_sym(strand) {
+        Some(sym) if sym == global.syms.host => Ok(NetworkRoute::Host),
+        Some(sym) if sym == global.syms.target => Ok(NetworkRoute::Target),
+        _ => Err(Error::value(strand, "expected :HOST: or :TARGET:")),
+    }
+}
+
+/// Extracts a `network:` argument, where `nil` means the same as omitting it.
+fn route_arg<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    global: State<'v, VfsGlobal<'v>>,
+    value: Option<&Value<'v>>,
+    default: NetworkRoute,
+) -> Result<'v, 's, NetworkRoute> {
+    match value {
+        Some(value) if !value.is_nil() => route_from_value(strand, global, value),
+        _ => Ok(default),
     }
 }
 
@@ -339,12 +267,182 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
     let elevate = builder.sym("elevate");
     let cd = builder.sym("cd");
     let env_sym = builder.sym("env");
+    let network_sym = global.syms.network;
     let selinux_context = builder.sym("selinux_context");
 
     builder
         .module("vfs")
-        .function("connect_unix", async move |strand, args, out| {
-            unpack!(strand, args => path, ?key_sym: key);
+        .function("launch", async move |strand, args, mut out| {
+            unpack!(strand, args => callable, ?network_sym: network);
+            let network = route_arg(strand, global, network.as_deref(), NetworkRoute::Target)?;
+            with_slots!(strand, |mut to_bg_send,
+                                 mut to_bg_recv,
+                                 mut from_bg_send,
+                                 mut from_bg_recv,
+                                 mut handle,
+                                 mut tmp| {
+                // The remote VFS connection's RPC framing runs over these
+                // pipes, so they want a generous kernel buffer to make
+                // short reads/writes (and the fragment-size backoff they
+                // trigger) rare rather than routine. Fixed at
+                // construction time so it can't be forgotten when the
+                // channel is later negotiated into a real OS pipe.
+                pipe_channel::make_pair(
+                    strand,
+                    Slot::reborrow(&mut to_bg_send),
+                    Slot::reborrow(&mut to_bg_recv),
+                    Some(REMOTE_VFS_PIPE_BUFFER_SIZE),
+                );
+                pipe_channel::make_pair(
+                    strand,
+                    Slot::reborrow(&mut from_bg_send),
+                    Slot::reborrow(&mut from_bg_recv),
+                    Some(REMOTE_VFS_PIPE_BUFFER_SIZE),
+                );
+
+                // Bundled into a plain tuple so `callable`/the background
+                // strand's input/output stay rooted together as the
+                // single `arg` value `spawn_background` keeps alive until
+                // the background strand starts running.
+                let close_sym = global.syms.close;
+                with_slots!(strand, |mut arg| {
+                    strand.tuple([&callable, &to_bg_recv, &from_bg_send], &mut arg);
+                    strand.spawn_background(
+                        &arg,
+                        None,
+                        &mut handle,
+                        async move |strand, arg, out| {
+                            let Some(tuple) = arg.as_tuple(strand) else {
+                                unreachable!("spawn_background arg is not a tuple")
+                            };
+                            with_slots!(strand, |mut callable, mut input, mut output, mut tmp| {
+                                tuple.get(strand, 0, &mut callable)?;
+                                tuple.get(strand, 1, &mut input)?;
+                                tuple.get(strand, 2, &mut output)?;
+                                let res = redirect!(
+                                    strand,
+                                    input: &input,
+                                    output: &output,
+                                    call!(strand, &callable, out)
+                                );
+                                // Plain close, no poisoning: these pipe
+                                // ends get negotiated into a raw OS
+                                // pipe before any RPC framing runs
+                                // over them, which loses Do object-
+                                // passing semantics anyway. `Vfs.stop`
+                                // always joins and checks status, and a
+                                // dead server surfaces its own errors
+                                // on the next VFS operation.
+                                let _ = method!(strand, &input, close_sym, &mut tmp);
+                                let _ = method!(strand, &output, close_sym, &mut tmp);
+                                res
+                            })
+                        },
+                    )
+                })?;
+
+                let (recv_guard, recv, send_guard, send) =
+                    negotiate_stream_pipes(strand, &from_bg_recv, &to_bg_send).await?;
+
+                let vfs = match VfsVfs::new_split(recv, send).await {
+                    Ok(client) => client,
+                    Err(negotiate_error) => {
+                        let join = global.syms.join;
+                        return match method!(strand, &handle, join, &mut tmp) {
+                            Ok(()) => Err(negotiate_error.into_sys(strand)),
+                            Err(launcher_error) => Err(launcher_error),
+                        };
+                    }
+                };
+                drop((recv_guard, send_guard));
+                global.types.vfs.create_with_annex(
+                    strand,
+                    Vfs,
+                    VfsAnnex {
+                        vfs,
+                        network,
+                        source: VfsSource::Stream,
+                        global,
+                    },
+                    &mut out,
+                );
+                with_instance!(strand, global.types.vfs.cast(&out).unwrap(), |this| {
+                    strand.store(Mut::slot_mut::<0>(&mut this.borrow_mut_unwrap()), &handle);
+                });
+                Ok(())
+            })
+        })
+        .function("exe", async move |strand, args, out| {
+            unpack!(strand, args =>);
+            match global.local.get(strand).vfs_exe() {
+                Some(path) => {
+                    let fs = strand.force_state::<FsTag>();
+                    create_path(strand, fs, path, out)?;
+                }
+                None => strand.store(out, Nil),
+            }
+            Ok(())
+        })
+        .function("is_host", async move |strand, args, out| {
+            unpack!(strand, args =>);
+            let is_host = global.local.get(strand).is_host();
+            strand.store(out, is_host);
+            Ok(())
+        })
+        .function("with_host", async move |strand, mut args, out| {
+            let func = match args.next() {
+                None => return Err(Error::missing_positional(strand, 0)),
+                Some(Arg::Pos(slot)) => slot,
+                Some(Arg::Key(sym, _)) => return Err(Error::unexpected_key(strand, sym)),
+            };
+
+            unpack!(strand, args =>);
+            let host_vfs = strand.state::<Tag>().host().into_sys(strand)?;
+            Local::with_vfs(
+                strand,
+                global.local,
+                host_vfs,
+                NetworkRoute::Target,
+                async move |strand| call!(strand, func, out),
+            )
+            .await
+        })
+        .function("network", async move |strand, args, out| {
+            unpack!(strand, args =>);
+            let sym = match network::network(strand) {
+                network::Network::Host => global.syms.host,
+                network::Network::Target(_) => global.syms.target,
+            };
+            strand.store(out, sym);
+            Ok(())
+        })
+        .function("with_network", async move |strand, mut args, out| {
+            let route = match args.next() {
+                None => return Err(Error::missing_positional(strand, 0)),
+                Some(Arg::Pos(slot)) => slot,
+                Some(Arg::Key(sym, _)) => return Err(Error::unexpected_key(strand, sym)),
+            };
+            let route = route_from_value(strand, global, &route)?;
+            let func = match args.next() {
+                None => return Err(Error::missing_positional(strand, 1)),
+                Some(Arg::Pos(slot)) => slot,
+                Some(Arg::Key(sym, _)) => return Err(Error::unexpected_key(strand, sym)),
+            };
+            unpack!(strand, args =>);
+            let local = global.local.get(strand);
+            let orig = local.replace_network(route);
+            let result = call!(strand, func, out);
+            global.local.get(strand).replace_network(orig);
+            result
+        })
+        .value("Vfs", global.types.vfs)
+        .commit();
+
+    builder
+        .module("vfs.unix")
+        .function("connect", async move |strand, args, out| {
+            unpack!(strand, args => path, ?key_sym: key, ?network_sym: network);
+            let network = route_arg(strand, global, network.as_deref(), NetworkRoute::Target)?;
             let path = path_from_value(strand, &path, Resolution::Lexical)?;
             let path = resolve_relative(strand, global.local, path.to_path())?;
             let key = key
@@ -362,7 +460,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
                 Vfs,
                 VfsAnnex {
                     vfs,
-                    network: NetworkRoute::Target,
+                    network,
                     source,
                     global,
                 },
@@ -370,7 +468,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
             );
             Ok(())
         })
-        .function("listen_unix", async move |strand, args, out| {
+        .function("listen", async move |strand, args, out| {
             unpack!(strand, args => path, ?block, ?key_sym: key, ?:selinux_context);
             let path = path_from_value(strand, &path, Resolution::Lexical)?;
             let path = resolve_relative(strand, global.local, path.to_path())?;
@@ -422,8 +520,14 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
                 }
             })
         })
-        .function("windows_admin", async move |strand, args, out| {
-            unpack!(strand, args => ?:elevate, ?:cd, ?env_sym: env_value);
+        .value("Listener", global.types.listener)
+        .commit();
+
+    builder
+        .module("vfs.windows")
+        .function("admin", async move |strand, args, out| {
+            unpack!(strand, args => ?:elevate, ?:cd, ?env_sym: env_value, ?network_sym: network);
+            let network = route_arg(strand, global, network.as_deref(), NetworkRoute::Target)?;
             let elevate = match elevate {
                 Some(elevate) => util::bool(strand, elevate, "elevate")?,
                 None => true,
@@ -481,7 +585,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
                 Vfs,
                 VfsAnnex {
                     vfs,
-                    network: NetworkRoute::Target,
+                    network,
                     source: VfsSource::WindowsAdmin,
                     global,
                 },
@@ -489,76 +593,5 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
             );
             Ok(())
         })
-        .function("exe", async move |strand, args, out| {
-            unpack!(strand, args =>);
-            match global.local.get(strand).vfs_exe() {
-                Some(path) => {
-                    let fs = strand.force_state::<FsTag>();
-                    create_path(strand, fs, path, out)?;
-                }
-                None => strand.store(out, Nil),
-            }
-            Ok(())
-        })
-        .function("is_host", async move |strand, args, out| {
-            unpack!(strand, args =>);
-            let is_host = global.local.get(strand).is_host();
-            strand.store(out, is_host);
-            Ok(())
-        })
-        .function("with_host", async move |strand, mut args, out| {
-            let func = match args.next() {
-                None => return Err(Error::missing_positional(strand, 0)),
-                Some(Arg::Pos(slot)) => slot,
-                Some(Arg::Key(sym, _)) => return Err(Error::unexpected_key(strand, sym)),
-            };
-
-            unpack!(strand, args =>);
-            let host_vfs = strand.state::<Tag>().host().into_sys(strand)?;
-            Local::with_vfs(
-                strand,
-                global.local,
-                host_vfs,
-                NetworkRoute::Target,
-                async move |strand| call!(strand, func, out),
-            )
-            .await
-        })
-        .function("network", async move |strand, args, out| {
-            unpack!(strand, args =>);
-            let sym = match network::network(strand) {
-                network::Network::Host => global.syms.host,
-                network::Network::Target(_) => global.syms.target,
-            };
-            strand.store(out, sym);
-            Ok(())
-        })
-        .function("with_network", async move |strand, mut args, out| {
-            let route = match args.next() {
-                None => return Err(Error::missing_positional(strand, 0)),
-                Some(Arg::Pos(slot)) => slot,
-                Some(Arg::Key(sym, _)) => return Err(Error::unexpected_key(strand, sym)),
-            };
-            let route = match route.as_sym(strand) {
-                Some(sym) if sym == global.syms.host => NetworkRoute::Host,
-                Some(sym) if sym == global.syms.target => NetworkRoute::Target,
-                _ => {
-                    return Err(Error::value(strand, "expected :HOST: or :TARGET:"));
-                }
-            };
-            let func = match args.next() {
-                None => return Err(Error::missing_positional(strand, 1)),
-                Some(Arg::Pos(slot)) => slot,
-                Some(Arg::Key(sym, _)) => return Err(Error::unexpected_key(strand, sym)),
-            };
-            unpack!(strand, args =>);
-            let local = global.local.get(strand);
-            let orig = local.replace_network(route);
-            let result = call!(strand, func, out);
-            global.local.get(strand).replace_network(orig);
-            result
-        })
-        .value("Vfs", global.types.vfs)
-        .value("Listener", global.types.listener)
         .commit();
 }

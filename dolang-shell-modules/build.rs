@@ -48,6 +48,7 @@ const TABLE: &[Row] = &[
             "stub/sys",
             "stub/sys/",
             "stub/vfs",
+            "stub/vfs/",
         ],
     },
     Row {

@@ -1,7 +1,6 @@
 @check strict
 
-import _vfs time
-import vfs: {Vfs, with_network}
+import _vfs time vfs
 import fs: {@Path}
 pub def build_linux_command
   command @ Iterable[Verbatim]
@@ -35,8 +34,8 @@ do -> R
   # `command` items are passed verbatim, the program included
   let program *args = argv
   else throw std.ValueError "command: expected a program"
-  let vfs = Vfs do run (str program) ...args mode: :CHUNK:
+  let agent = vfs.launch :network do run (str program) ...args mode: :CHUNK:
   try
-    vfs.with do with_network $network $block
+    agent.with $block
   finally
-    time.timeout 30 do vfs.stop()
+    time.timeout 30 do agent.stop()

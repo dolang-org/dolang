@@ -1,6 +1,6 @@
 @check strict
 
-import _ssh base64 proc ssh sys
+import _ssh base64 proc ssh sys vfs
   test:
     - assert_catch
     - assert_eq
@@ -172,6 +172,25 @@ def session_reuses_connection()
       assert_eq $read_str(dir / "b") b
       s.stop()
       s.stop()
+
+#[test]
+def session_network_route()
+  if (sys.os_info().family == :WINDOWS:)
+    ignore "requires the Unix SSH test shim"
+
+  with_temp_dir do |dir|
+    write_shim $dir
+    env PATH: "$dir:$(env["PATH"])" do
+      let command = [_vfs.bin()]
+      ssh.session example :command do |s|
+        assert_eq (s.with vfs.network) :TARGET:
+        assert_eq (s.with vfs.network network: :HOST:) :HOST:
+        assert_eq (s.with vfs.network) :TARGET:
+      ssh.session example :command network: :HOST: do |s|
+        assert_eq (s.with vfs.network) :HOST:
+        assert_eq (s.with vfs.network network: :TARGET:) :TARGET:
+      assert_eq (ssh.with "example" vfs.network :command) :TARGET:
+      assert_eq (ssh.with "example" vfs.network :command network: :HOST:) :HOST:
 
 #[test]
 def session_block_stops()

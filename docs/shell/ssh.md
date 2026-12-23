@@ -62,7 +62,8 @@ ssh.session build.example.com user: builder do |s|
 ```
 
 `ssh.session` takes the same options as `ssh.with`, which is a session entered
-once.
+once. Both also take `network:`, which selects the
+[network route](vfs.md#network-route).
 
 ## Connection Options
 

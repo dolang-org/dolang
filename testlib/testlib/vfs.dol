@@ -1,10 +1,10 @@
 @check strict
 
 import test: unittest _vfs
+  vfs.unix: vfs_unix
+  vfs.windows: vfs_windows
   vfs:
-    - Vfs
-    - listen_unix
-    - windows_admin
+    - launch
     - with_network
   std:
     - RuntimeError
@@ -23,13 +23,13 @@ let vfs_bin = _vfs.bin()
 # different sessions.
 pub def with_vfs[R] remote@Bool block@(() -> R) -> R
   if remote
-    let vfs = Vfs do run $vfs_bin --stdio mode: :CHUNK:
+    let vfs = launch do run $vfs_bin --stdio mode: :CHUNK:
     try
       vfs.with $block
     finally
       time.timeout 30 do vfs.stop()
   else if (sys.os_info().family == :WINDOWS:)
-    let vfs = windows_admin elevate: false
+    let vfs = vfs_windows.admin elevate: false
     try
       vfs.with $block
     finally
@@ -38,7 +38,7 @@ pub def with_vfs[R] remote@Bool block@(() -> R) -> R
     fs.with_temp_dir do |dir|
       dir.update_metadata mode: 0o700
       let socket = (dir / "socket")
-      listen_unix $socket do |listener|
+      vfs_unix.listen $socket do |listener|
         let connected = false
         let results = fork
           do
