@@ -22,6 +22,7 @@ const TABLE: &[Row] = &[
             "stub/io",
             "stub/inspect",
             "stub/math",
+            "stub/packed",
             "stub/strand",
             "stub/compile",
             "stub/digest",

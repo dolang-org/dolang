@@ -169,6 +169,30 @@ fn literals_are_exact_values_not_builtin_types() {
 
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn a_fresh_schema_key_is_interned_as_its_regular_twin() {
+    let mut db = Database::new();
+    let name = db.intern_symbol("name");
+    let value = intern(&mut db, Type::Fresh(Literal::Int(1)));
+    let keyed = |db: &mut Database, key| {
+        let key = intern(db, key);
+        intern(
+            db,
+            Type::Schema(
+                vec![SchemaItem {
+                    multiplicity: Multiplicity::Required,
+                    element: Element::Keyed { key, value },
+                }]
+                .into(),
+            ),
+        )
+    };
+    let fresh = keyed(&mut db, Type::Fresh(Literal::Sym(name)));
+    let regular = keyed(&mut db, Type::Literal(Literal::Sym(name)));
+    assert_eq!(fresh, regular);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn decay_keeps_regular_literals_exact_keys_and_binder_bounds() {
     let mut db = Database::new();
     let (int, int_ty, int_source) = declare(&mut db, DeclKind::Class, "Int");

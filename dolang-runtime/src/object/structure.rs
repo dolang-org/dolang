@@ -92,6 +92,39 @@ impl<'v> Struct<'v> {
         Ok(())
     }
 
+    /// Store a struct of the elements of the array `values` into `out`, keyed in order by
+    /// the elements of the array `keys`, which must be distinct symbols.
+    pub(crate) fn from_columns<'s>(
+        strand: &mut Strand<'v, 's>,
+        keys: &Value<'v>,
+        values: &Value<'v>,
+        out: impl Output<'v>,
+    ) -> Result<'v, 's, ()> {
+        let array = strand.builtin_types().array;
+        let keys = keys.downcast_ref(array).expect("`keys` is an array");
+        let values = values.downcast_ref(array).expect("`values` is an array");
+        with_pin!(strand, keys, |keys| {
+            with_pin!(strand, values, |values| {
+                let keys = keys.borrow().ok_or_else(|| Error::conflict(strand))?;
+                let values = values.borrow().ok_or_else(|| Error::conflict(strand))?;
+                let vm = strand.vm();
+                let embryo = strand.builtin_types().structure.embryo(strand);
+                // SAFETY: the struct is allocated; the copies move straight into it
+                let items = keys
+                    .inner
+                    .iter()
+                    .zip(&values.inner)
+                    .map(|(key, value)| unsafe {
+                        let key = key.as_sym(vm).expect("`keys` holds symbols");
+                        (Some(vm.sym_obj(key)), value.dup())
+                    })
+                    .collect();
+                embryo.finish(strand, Self { items }, out);
+                Ok(())
+            })
+        })
+    }
+
     pub(crate) fn items(&self) -> &[ArgItem<'v>] {
         &self.items
     }

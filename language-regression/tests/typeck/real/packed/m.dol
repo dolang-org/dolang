@@ -1,0 +1,117 @@
+import io: {@Io}
+import packed
+
+# A layout's items type the struct it decodes and the values it encodes.
+let header = packed.layout order: :BIG:
+  - {name: :magic:, type: :BYTES:, len: 4}
+  - {name: :version:, type: :U16:}
+  - pad: 2
+  - {name: :ratio:, type: :F32:, order: :LITTLE:}
+
+def version_of n@Int -> Int
+  n
+
+pub def decoded data@Bin stream@Io
+  let h = header.decode $data
+  #   ^: flow std.Struct[magic: std.Bin, version: std.Int, ratio: std.Float]
+  let r = header.read $stream
+  #   ^: flow std.Struct[magic: std.Bin, version: std.Int, ratio: std.Float]
+  for item = header.records $stream
+    version_of $item.version
+  (h, r)
+
+pub def encoded stream@Io -> Bin
+  header.write $stream magic: b"DOL1" version: 1 ratio: 0.5
+  header.write $stream {magic: b"DOL1", version: 1, ratio: 0.5}
+  header.write $stream (header.read stream)
+  header.encode (header.read stream)
+  header.encode {magic: b"DOL1", version: 1, ratio: 0.5}
+  header.encode magic: b"DOL1" version: 1 ratio: 0.5
+
+pub def rejected stream@Io
+  header.encode magic: b"DOL1" version: 1
+  # error: this call is missing an argument
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   header.encode magic: b"DOL1" version: 1
+  #    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  header.encode magic: b"DOL1" version: "1" ratio: 0.5
+  # error: no overload of `encode` accepts these arguments
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   header.encode magic: b"DOL1" version: "1" ratio: 0.5
+  #    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  #    |
+  #    = note: `(packed.Layout[magic: Bin, version: Int, ratio: Float], Index[{magic: Bin, version: Int, ratio: Float}]) -> Bin`: this call is missing an argument
+  #    = note: `(packed.Layout[magic: Bin, version: Int, ratio: Float], magic: Bin, version: Int, ratio: Float) -> Bin`: expected `Int`, found `"1"`
+  header.encode magic: b"DOL1" version: 1 ratio: 0.5 extra: 1
+  # error: no overload of `encode` accepts these arguments
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   header.encode magic: b"DOL1" version: 1 ratio: 0.5 extra: 1
+  #    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  #    |
+  #    = note: `(packed.Layout[magic: Bin, version: Int, ratio: Float], Index[{magic: Bin, version: Int, ratio: Float}]) -> Bin`: this call is missing an argument
+  #    = note: `(packed.Layout[magic: Bin, version: Int, ratio: Float], magic: Bin, version: Int, ratio: Float) -> Bin`: the callee takes no such argument
+  header.encode {magic: b"DOL1", version: 1}
+  # error: expected `{magic: Bin, version: Int, ratio: Float}`, found `{magic: Bin, version: 1}`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   header.encode {magic: b"DOL1", version: 1}
+  #    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  #    |
+  #    = note: `{magic: Bin, version: 1}` may be missing `ratio: Float`
+  header.write $stream {magic: b"DOL1", version: 1.5, ratio: 0.5}
+  # error: expected `{magic: Bin, version: Int, ratio: Float}`, found `{magic: Bin, version: Float, ratio: Float}`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   header.write $stream {magic: b"DOL1", version: 1.5, ratio: 0.5}
+  #    |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  #    |
+  #    = note: `Float` does not fit `Int`
+  (header.decode b"").length
+# error: `Struct[magic: Bin, version: Int, ratio: Float]` has no member `length`
+#   --> m.dol:LL:LL
+#    |
+# LL |   (header.decode b"").length
+#    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+#    |
+#    = note: `(get)`: expected `:magic: | :ratio: | :version:`, found `:length:`
+
+pub def bad_items()
+  packed.layout order: :BIG: {name: :a:, type: :U24:}
+  # error: expected `packed.Item`, found `{name: :a:, type: :U24:}`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   packed.layout order: :BIG: {name: :a:, type: :U24:}
+  #    |                              ^^^^^^^^^^^^^^^^^^^^^^^^
+  #    |
+  #    = note: `{name: :a:, type: :U24:}` fits no case of `packed.Item`
+  #    = note: case 1: `{name: :a:, type: :U24:}` may be missing `pad: Int`
+  #    = note: case 2: `{name: :a:, type: :U24:}` may be missing `len: Int`; `:U24:` does not fit `:BYTES:`
+  #    = note: case 3: `:U24:` does not fit `packed.Ints`
+  #    = note: case 4: `:U24:` does not fit `packed.Floats`
+  packed.layout order: :BIG: {name: :a:, type: :BYTES:}
+  # error: expected `packed.Item`, found `{name: :a:, type: :BYTES:}`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   packed.layout order: :BIG: {name: :a:, type: :BYTES:}
+  #    |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  #    |
+  #    = note: `{name: :a:, type: :BYTES:}` fits no case of `packed.Item`
+  #    = note: case 1: `{name: :a:, type: :BYTES:}` may be missing `pad: Int`
+  #    = note: case 2: `{name: :a:, type: :BYTES:}` may be missing `len: Int`
+  #    = note: case 3: `:BYTES:` does not fit `packed.Ints`
+  #    = note: case 4: `:BYTES:` does not fit `packed.Floats`
+  packed.layout order: :NATIVE: {name: :a:, type: :U8:}
+  # error: expected `packed.Order`, found `:NATIVE:`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   packed.layout order: :NATIVE: {name: :a:, type: :U8:}
+  #    |                        ^^^^^^^^
+  packed.layout {name: :a:, type: :U8:}
+# error: this call is missing an argument
+#   --> m.dol:LL:LL
+#    |
+# LL |   packed.layout {name: :a:, type: :U8:}
+#    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

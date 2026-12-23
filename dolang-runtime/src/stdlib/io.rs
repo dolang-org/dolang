@@ -23,7 +23,7 @@ use std::{
 
 use dolang_util::{shared::Locked, utf8};
 
-mod copy;
+pub(super) mod copy;
 mod methods;
 mod tee;
 
@@ -489,7 +489,7 @@ fn one_piece<'v, 's>(strand: &mut Strand<'v, 's>, args: Args<'v, '_>) -> Result<
 }
 
 /// The error of a write that took nothing.
-fn write_zero<'v, 's>(strand: &mut Strand<'v, 's>) -> Error<'v, 's> {
+pub(super) fn write_zero<'v, 's>(strand: &mut Strand<'v, 's>) -> Error<'v, 's> {
     io::Error::from(io::ErrorKind::WriteZero).into_do_io(strand)
 }
 
