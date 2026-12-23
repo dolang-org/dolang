@@ -1,4 +1,6 @@
-# Unix domain sockets, on Unix and Windows.
+# Unix domain sockets.
+#
+# Also available on Windows 10 Build 17063 or later.
 #
 # [`connect`](net.unix.connect) opens a connection, and
 # [`listen`](net.unix.listen) accepts them:
@@ -12,14 +14,13 @@
 #           io.copy $stream $stream
 # ```
 #
-# Both follow the [network route](vfs.with_network), like the functions of
-# [`net`](net): outside the host VFS context they raise
-# [`UnsupportedError`](std.UnsupportedError) unless split networking is
+# Both follow the [network route](vfs.with_network): outside the host VFS context
+# they raise [`UnsupportedError`](std.UnsupportedError) unless split networking is
 # selected. A path always names a socket on the host. With split networking it
 # must be absolute, since the current directory belongs to the context's target.
 #
 # A path can be about 100 bytes long, or a little more or less depending on the
-# system, and a relative path counts with the current directory joined to it. A
+# system; a relative path has the current directory joined to it. A
 # longer one raises [`InvalidInputError`](sys.InvalidInputError).
 
 @check strict
@@ -122,8 +123,7 @@ pub class Stream: net.Stream
   pub def peer_cred self -> Cred
     ...
 
-# A listening Unix socket. Iterating it accepts connections, as with a
-# [`TcpListener`](net.TcpListener).
+# A listening Unix socket. Iterating it accepts connections.
 #
 # A socket bound to a path is a file, which the listener removes once it is shut
 # down or closed. On Unix it leaves the file alone if something else has replaced
@@ -155,8 +155,7 @@ pub class Listener: std.Iter[Accepted]
   pub def (next) self -> Accepted
     ...
 
-# A connection a [`Listener`](net.unix.Listener) accepted, which nothing uses
-# yet.
+# A connection a [`Listener`](net.unix.Listener) accepted.
 #
 # It belongs to the listener, which closes it on exit, until
 # [`with`](net.unix.Accepted.with) claims it.
@@ -222,8 +221,8 @@ pub def connect ...args
   :backlog @ Int = ...
 do -> Listener
 
-# Binds a listening Unix socket. With a block, calls it with the listener, and
-# closes the listener when the block exits.
+# Binds a listening Unix socket. A block is invoked with the listener;
+# the listener is closed when the block exits.
 #
 # The path must be free. A server that was killed leaves its socket's file
 # behind; remove it before binding the path again.

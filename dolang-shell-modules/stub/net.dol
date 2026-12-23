@@ -1,4 +1,7 @@
-# IP addresses, socket addresses and TCP. [`net.unix`](net.unix) has Unix domain
+# Internet protocol sockets and addresses.
+#
+# See [`net.unix`](net.unix) for Unix sockets (also
+# available on Windows) and [`net.windows`](net.windows) for Windows named pipes.
 # sockets.
 #
 # Addresses are immutable values. The constructors take an address's parts and
@@ -36,14 +39,13 @@
 
 @check strict
 
-import io: {Io} sys time: {@Duration}
+import io: {Io} sys time: {@Duration} std: {@Repeat}
 
 # An IPv4 or IPv6 address.
 #
-# [`Ip4Addr`](net.Ip4Addr) and [`Ip6Addr`](net.Ip6Addr) are the only subclasses,
-# so a `match` over both is complete. Addresses of different families are never
-# equal and don't order against each other; an address orders numerically
-# against another of its own family.
+# [`Ip4Addr`](net.Ip4Addr) and [`Ip6Addr`](net.Ip6Addr) are the only subclasses.
+# Addresses of different families are never equal and don't order against each other;
+# an address orders numerically against another of its own family.
 #[abstract, exhaustive]
 pub class IpAddr
   # The address in network byte order: 4 bytes for IPv4, 16 for IPv6.
@@ -51,8 +53,7 @@ pub class IpAddr
   pub def bytes self -> Bin
     ...
 
-  # Returns the IPv4 address an IPv4-mapped IPv6 address stands for, and any
-  # other address unchanged.
+  # Returns the IPv4 address an IPv4-mapped IPv6 address stands for, or else `self`.
   #
   # A listener that accepts both families reports an IPv4 peer as an
   # IPv4-mapped address such as `::ffff:192.0.2.7`. Unmap it before comparing it
@@ -78,7 +79,7 @@ pub class IpAddr
   pub def (verbatim) self -> Str
     ...
 
-# A 32-bit IPv4 address.
+# An IPv4 address.
 #[final]
 pub class Ip4Addr: IpAddr
   # The limited broadcast address, `255.255.255.255`.
@@ -136,7 +137,7 @@ pub class Ip4Addr: IpAddr
   pub def (str) self -> Str
     ...
 
-# A 128-bit IPv6 address.
+# An IPv6 address.
 #
 # It carries no zone. The interface a link-local address belongs to is the
 # [`scope`](net.SockAddr.scope) of a [`SockAddr`](net.SockAddr).
@@ -150,8 +151,9 @@ pub class Ip6Addr: IpAddr
   #[class]
   pub field UNSPECIFIED @ Ip6Addr = ...
 
-  # Builds an address from its 16 bytes. Use [`ip_addr`](net.ip_addr) to parse
-  # text.
+  # Builds an address from 16 bytes in network order.
+  #
+  # Use [`ip_addr`](net.ip_addr) to parse text.
   #
   # ## Errors
   #
@@ -163,14 +165,14 @@ pub class Ip6Addr: IpAddr
   do
     ...
 
-  # The address as 16 bytes in network byte order.
+  # The address as 16 bytes in network order.
   #[getter]
   pub def bytes self -> Bin
     ...
 
   # The address's eight 16-bit groups, first to last.
   #[getter]
-  pub def segments self -> Tuple[Int, Int, Int, Int, Int, Int, Int, Int]
+  pub def segments self -> (...Repeat[Int, 8])
     ...
 
   # Returns the [`Ip4Addr`](net.Ip4Addr) an IPv4-mapped address stands for, and
