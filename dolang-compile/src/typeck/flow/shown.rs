@@ -11,15 +11,12 @@ impl<'u> Flow<'_, 'u> {
     pub(super) fn names(&self) -> Scoped<'_, 'u> {
         let tables = self.tables;
         let mut scope = Vec::new();
-        let mut func = self.current;
+        let mut func = self.step.current;
         while let Some(id) = func {
             let data = self.ir.func(id);
             if let Some(decl) = data.kind.scope() {
                 let key = (decl, tables.primary_sig(decl));
-                for binder in tables.group(key).into_iter().flatten() {
-                    let owner = tables
-                        .sig_decl((binder.decl, binder.sig))
-                        .expect("every signature is declared");
+                for (owner, _) in super::scope_owners(tables, key) {
                     if !scope.contains(&owner) {
                         scope.push(owner);
                     }

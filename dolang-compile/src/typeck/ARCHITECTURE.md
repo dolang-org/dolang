@@ -241,7 +241,7 @@ retreating edges.
 
 - **Flow steps are a hard solver boundary.** Each checking rule (call, member
   use, collection literal, template, `for` item, unpacking) is solved by a
-  fresh solver on each run (`flow/rule.rs`), and only reified types leave it.
+  fresh solver on each run (`flow/rule/`), and only reified types leave it.
   No solver spans steps. Inference within one expression comes from **held
   arguments**: an argument whose expectation depends on the callee's binders
   is evaluated after the call solves them (`Flow::release`).

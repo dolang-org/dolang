@@ -5,7 +5,7 @@ use std::fmt::{self, Write};
 use crate::{
     diag::{AnnotationKind, NoteKind, Severity, Span},
     typeck::{
-        cfg::EscapeKind,
+        cfg::{ElseKind, EscapeKind},
         report::{Annotation, Report},
         r#type::Shown,
     },
@@ -222,7 +222,7 @@ pub(crate) enum Problem {
     },
     ElseFallthrough {
         span: Span,
-        kind: usize,
+        kind: ElseKind,
     },
     /// An irrefutable pattern that some value of its type doesn't match, by
     /// whether it may lack an item the pattern requires or have one it doesn't
@@ -677,8 +677,7 @@ impl Report for Problem {
             }
             Problem::Unreachable { .. } => write!(w, "unreachable code"),
             Problem::ElseFallthrough { kind, .. } => {
-                let statement = if *kind == 0 { "let" } else { "bind" };
-                write!(w, "`{statement}` else block may not diverge")
+                write!(w, "`{}` else block may not diverge", kind.keyword())
             }
         }
     }

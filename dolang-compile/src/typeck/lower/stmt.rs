@@ -24,9 +24,9 @@ use crate::{
     source::Span,
     typeck::{
         cfg::{
-            Against, Assume, BlockId, Collection, EscapeKind, Expr, ExprKind, FuncId, FuncKind,
-            GroupId, Item, Member, Origin, Owner, Pattern, PatternItem, PatternKey, Region,
-            Relation, Signature, Step, Tag, Target, Terminal, VarFlags, VarId,
+            Against, Assume, BlockId, Collection, ElseKind, EscapeKind, Expr, ExprKind, FuncId,
+            FuncKind, GroupId, Item, Member, Origin, Owner, Pattern, PatternItem, PatternKey,
+            Region, Relation, Signature, Step, Tag, Target, Terminal, VarFlags, VarId,
         },
         elab::{
             DeclNode, Designated, Referent,
@@ -359,7 +359,7 @@ impl<'u> Scope<'_, '_, 'u> {
             Stmt::Let(node) => {
                 let value = self.prim_value(&node.rhs);
                 if let Some((body, span)) = &node.else_branch {
-                    self.binding_else(&node.bind, value, body, *span, 0, dest);
+                    self.binding_else(&node.bind, value, body, *span, ElseKind::Let, dest);
                 } else {
                     self.bind(&node.bind, value, dest);
                 }
@@ -367,7 +367,7 @@ impl<'u> Scope<'_, '_, 'u> {
             Stmt::Bind(node) => {
                 let value = self.expr(&node.expr);
                 if let Some((body, span)) = &node.else_branch {
-                    self.binding_else(&node.bind, value, body, *span, 1, dest);
+                    self.binding_else(&node.bind, value, body, *span, ElseKind::Bind, dest);
                 } else {
                     self.bind(&node.bind, value, dest);
                 }
@@ -491,7 +491,7 @@ impl<'u> Scope<'_, '_, 'u> {
         value: Expr,
         body: &'u Block,
         span: Span,
-        kind: usize,
+        kind: ElseKind,
         dest: Option<VarId>,
     ) {
         let success = self.block();

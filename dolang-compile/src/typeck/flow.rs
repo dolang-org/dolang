@@ -90,10 +90,13 @@ macro_rules! trace {
 }
 
 mod eval;
+mod interproc;
 mod live;
 mod member;
+mod narrow;
 mod overload;
 mod problem;
+mod results;
 mod rule;
 mod settle;
 mod shown;
@@ -102,6 +105,7 @@ mod state;
 mod tests;
 #[cfg(feature = "debug")]
 mod trace;
+mod tree;
 
 use dolang_util::sort::SortDyn;
 
@@ -110,566 +114,41 @@ use std::{
     cell::RefCell,
     collections::{BTreeSet, VecDeque},
     mem,
-    ops::ControlFlow,
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
-use bitvec::{bitbox, boxed::BitBox};
+use bitvec::boxed::BitBox;
+use eval::Eval;
 pub(crate) use eval::{class_object, function_value};
+use interproc::{Ambient, Interproc, Source, Template, instantiate_block};
 use problem::MemberUse;
 pub(super) use problem::Misfit;
 pub(crate) use problem::Problem;
+pub use results::Role;
+pub(crate) use results::{Detail, Results, Seen, Subject, collate, sort};
 use rustc_hash::{FxHashMap, FxHashSet};
 use settle::{Blocked, Settling};
 pub(crate) use settle::{Settle, settle};
 pub(crate) use state::Fact;
 use state::{Contexts, CtxId, Group, Link, May, Operand, State, VarState};
+#[cfg(test)]
+use tree::Tree;
+pub(crate) use tree::{Layout, analyze};
 
 use super::{
     cfg::{
-        Against, Assume, BlockId, EscapeKind, Expr, ExprKind, FuncId, FuncKind, Ir, Origin,
-        Pattern, PatternItem, PatternKey, Run, RunId, Step, Tag, Target, Terminal, VarFlags, VarId,
+        BlockId, EscapeKind, Expr, ExprKind, FuncId, FuncKind, Ir, Origin, Pattern, PatternItem,
+        PatternKey, Run, Step, Tag, Target, Terminal, VarFlags, VarId,
     },
     elab::{Designated, Tables},
     settings::{Level, Settings, Unions},
-    solver::{
-        Diagnostic, Gas, NarrowTarget, Outcome, Presence, Provenance, Residual, Solver, Status,
-        Verdicts, Widening,
-    },
+    solver::{Gas, Outcome, Presence, Provenance, Residual, Solver, Status, Verdicts, Widening},
     r#type::{
-        Argument, Copies, Database, DeclId, Element, Function, Intrinsic, Kind, Literal, MemberKey,
-        Multiplicity, SchemaItem, Shared, SymbolId, Type, TypeId, UnitId,
+        Argument, Database, DeclId, Element, Function, Intrinsic, Kind, Literal, Multiplicity,
+        SchemaItem, Type, TypeId, UnitId,
     },
 };
-use crate::{Mode, RestKind, diag::Span, typeck::report::Report};
-
-/// What flow concluded about a unit
-#[derive(Clone, Default, Debug, PartialEq, Eq)]
-pub(crate) struct Results {
-    /// What each variable reference read and each binding bound. A run logs them
-    /// as the reporting pass sees them, once for each context; once collated (see
-    /// [`collate`]), they're sorted by span and role, one for each.
-    pub(crate) facts: Vec<((Span, Role), Seen)>,
-    /// What the reporting pass diagnosed, each once
-    pub(crate) problems: Vec<Problem>,
-    /// The checks it couldn't decide, each once
-    pub(crate) unresolved: Vec<(Span, Residual)>,
-    /// A value a check at a span turns on whose type the checker can't follow
-    /// (see [`Subject`]). One at a span with no undecided check says nothing,
-    /// so they aren't rewound.
-    pub(crate) subjects: Vec<(Span, Subject)>,
-}
-
-/// A value typed by a schema family or a mapped schema, which a check that
-/// uses it may be left undecided for
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Subject {
-    /// The value's span
-    pub(crate) value: Span,
-    /// What types it, as a diagnostic says it
-    pub(crate) what: Box<str>,
-}
-
-/// What [`Results::rewind`] restores
-pub(crate) struct Mark {
-    facts: usize,
-    problems: Vec<Problem>,
-    unresolved: Vec<(Span, Residual)>,
-}
-
-impl Results {
-    /// Where to rewind to. Facts are only appended, but a problem can be
-    /// amended in place.
-    pub(crate) fn mark(&self) -> Mark {
-        Mark {
-            facts: self.facts.len(),
-            problems: self.problems.clone(),
-            unresolved: self.unresolved.clone(),
-        }
-    }
-
-    /// Forget what was recorded since `mark`
-    pub(crate) fn rewind(&mut self, mark: Mark) {
-        self.facts.truncate(mark.facts);
-        self.problems = mark.problems;
-        self.unresolved = mark.unresolved;
-    }
-}
-
-/// What a fact at a span is about
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Role {
-    /// A variable reference, which sees its variable's narrowed type
-    Read,
-    /// A binding, which sees the value it bound
-    Bind,
-    /// An expression's type; a `do` block's is its instantiated function type
-    Value,
-    /// The type an expression was evaluated against, where one was expected of
-    /// it
-    Expected,
-    /// A member use written in source, which sees the class declaring the
-    /// member it reached; a union receiver's reaches one in each alternative
-    Member,
-    /// A call written in source, which sees the signature it reached,
-    /// instantiated, and the overload it chose
-    Callee,
-    /// A module's item, named by a path through the module, which sees the
-    /// item's value
-    Item,
-    /// A name written in a type, which refers to a declaration or a binder. A
-    /// path through a module is judged at the name ending it.
-    Reference,
-    /// A type written in source: an annotation, a return type, a bound or
-    /// default, an alias's definition or a supertype
-    Annotation,
-    /// A class's, alias's, def's or method's name, which sees the declaration:
-    /// one of a def's or method's `@def` signatures each sees its own
-    Declaration,
-}
-
-/// What a reference, binding, expression, member use or call saw, joined over
-/// every context. A member use's type is its class's declaration, and a call's
-/// is the signature it reached.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Seen {
-    pub(crate) fact: Fact,
-    pub(crate) detail: Detail,
-}
-
-/// What else a fact says, by its role
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Detail {
-    None,
-    /// The variable a reference read or a binding bound, when it has a name
-    Var(VarId),
-    /// The key of the member a member use reached
-    Member(MemberKey),
-    /// The index of the overload a call chose among its function's `@def`
-    /// signatures
-    Overload(u32),
-    /// The module an item is named through, and the item's name
-    Item(UnitId, SymbolId),
-}
-
-impl Seen {
-    /// What an expression saw of type `ty`
-    pub(crate) fn ty(ty: TypeId) -> Self {
-        Self {
-            fact: Fact {
-                ty,
-                unassigned: false,
-            },
-            detail: Detail::None,
-        }
-    }
-
-    /// What keeps it apart from what else has its span and role: a member use's
-    /// class and member and a call's signature and overload don't join
-    fn apart(&self, role: Role) -> Option<(TypeId, Detail)> {
-        matches!(role, Role::Member | Role::Callee).then_some((self.fact.ty, self.detail))
-    }
-
-    /// Join what was seen at the same span and role
-    pub(crate) fn join(&mut self, other: Self, lub: impl FnOnce(TypeId, TypeId) -> TypeId) {
-        self.fact.ty = lub(self.fact.ty, other.fact.ty);
-        self.fact.unassigned |= other.fact.unassigned;
-        // A match's scrutinee is read through a variable without a name at the
-        // span of the one it was copied from
-        if self.detail == Detail::None {
-            self.detail = other.detail;
-        }
-    }
-}
-
-/// What flow needs of a unit's graph before it sees any type, which each of its
-/// runs reads
-pub(crate) struct Layout {
-    unit: UnitId,
-    blocks: Blocks,
-    /// By function, the variable in each slot of its states: those it owns, then
-    /// those it caches
-    vars: Box<[Box<[VarId]>]>,
-    /// Each variable's slot in a function's states
-    slots: FxHashMap<(FuncId, VarId), usize>,
-    /// By block, the slots of its function live at its entry
-    live: Box<[BitBox]>,
-}
-
-impl Layout {
-    pub(crate) fn new(ir: &Ir) -> Self {
-        let blocks = order(ir);
-        let mut slots = FxHashMap::default();
-        let mut vars = Vec::new();
-        for (id, func) in ir.funcs() {
-            let cached = ir
-                .block(func.entry)
-                .steps
-                .first()
-                .and_then(|step| match step {
-                    Step::Cache(vars) => Some(&vars[..]),
-                    _ => None,
-                });
-            let func_vars: Box<[VarId]> = func
-                .vars
-                .iter()
-                .chain(cached.into_iter().flatten())
-                .copied()
-                .collect();
-            for (slot, &var) in func_vars.iter().enumerate() {
-                slots.insert((id, var), slot);
-            }
-            vars.push(func_vars);
-        }
-        let unit = ir
-            .funcs()
-            .find_map(|(_, func)| match func.kind {
-                FuncKind::Module(unit) => Some(unit),
-                FuncKind::Decl(_) | FuncKind::DefaultInit(_) | FuncKind::ClassDefaults(_) => None,
-            })
-            .expect("a unit's graph has its module function");
-        let live = live::live(ir, &vars, &slots, &blocks.rank);
-        Self {
-            unit,
-            blocks,
-            vars: vars.into(),
-            slots,
-            live,
-        }
-    }
-}
-
-/// Analyze each of a unit's `runs` in a fork of its own of the unit's `layer`,
-/// giving each run's fork and what it concluded, by run ID. Facts are logged only
-/// when `logging`, for an analysis.
-pub(crate) fn analyze(
-    ir: &Ir,
-    layout: &Layout,
-    runs: &[Run],
-    layer: &Arc<Shared>,
-    tables: &Tables<'_>,
-    logging: bool,
-) -> Vec<(Database, Results)> {
-    Tree::new(ir, layout, runs, layer, tables, false, logging).finish()
-}
-
-/// Analyzes a unit's runs, each as a rayon task spawned once the run it's
-/// detached from is forked, if early, or finished, if late
-struct Tree<'a, 'u> {
-    ir: &'a Ir,
-    layout: &'a Layout,
-    runs: &'a [Run],
-    layer: &'a Arc<Shared>,
-    tables: &'a Tables<'u>,
-    /// Whether each run takes its queue's last entry rather than its first
-    reversed: bool,
-    /// Whether each run's final pass logs facts
-    logging: bool,
-    /// Each run's fork and results, by run ID, set by the task that analyzed it
-    #[expect(clippy::type_complexity, reason = "one slot per run")]
-    outputs: Box<[Mutex<Option<(Database, Results)>>]>,
-    /// What each run concluded under an overload, by run and the overload's
-    /// name, which [`Tree::finish`] folds into the run's results
-    variants: Mutex<Vec<(RunId, Span, Results)>>,
-}
-
-impl<'a, 'u> Tree<'a, 'u> {
-    fn new(
-        ir: &'a Ir,
-        layout: &'a Layout,
-        runs: &'a [Run],
-        layer: &'a Arc<Shared>,
-        tables: &'a Tables<'u>,
-        reversed: bool,
-        logging: bool,
-    ) -> Self {
-        Self {
-            ir,
-            layout,
-            runs,
-            layer,
-            tables,
-            reversed,
-            logging,
-            outputs: runs.iter().map(|_| Mutex::new(None)).collect(),
-            variants: Mutex::new(Vec::new()),
-        }
-    }
-
-    /// Analyze every run, gathering their outputs by run ID, whichever thread
-    /// finished first
-    fn finish(self) -> Vec<(Database, Results)> {
-        let root = Database::fork(self.layer);
-        rayon::scope(|scope| {
-            self.run(scope, RunId::module(), root, FxHashMap::default(), false);
-        });
-        let mut outputs: Vec<(Database, Results)> = self
-            .outputs
-            .into_iter()
-            .map(|output| {
-                output
-                    .into_inner()
-                    .expect("no run panicked")
-                    .expect("every run is analyzed")
-            })
-            .collect();
-        // In run and overload order, whichever thread finished first
-        let mut variants = self.variants.into_inner().expect("no run panicked");
-        variants.sort_by_key_dyn(&mut |&(id, span, _)| (id.index(), span));
-        let mut variants = variants.into_iter().peekable();
-        while let Some((id, span, results)) = variants.next() {
-            let mut folded = vec![(span, results)];
-            while let Some((_, span, results)) = variants.next_if(|(next, ..)| *next == id) {
-                folded.push((span, results));
-            }
-            overload::fold(&mut outputs[id.index()].1, folded);
-        }
-        outputs
-    }
-
-    /// Analyze a run in `db` from what it `inherited`, spawning the runs detached
-    /// from it. A run that is `varied`, being late below an overloaded def, is
-    /// checked under each overload instead: what it finds here is only its
-    /// facts.
-    fn run<'s>(
-        &'s self,
-        scope: &rayon::Scope<'s>,
-        id: RunId,
-        db: Database,
-        inherited: FxHashMap<VarId, TypeId>,
-        varied: bool,
-    ) {
-        let run = &self.runs[id.index()];
-        for &child in &run.early {
-            let (db, inherited) = self.fork(&db, &inherited, child);
-            scope.spawn(move |scope| self.run(scope, child, db, inherited, false));
-        }
-        // Its solvers share their probes' verdicts, which hold only for its
-        // database and assumptions
-        let verdicts = Verdicts::default();
-        let mut flow = Flow::new(
-            self.ir,
-            self.layout,
-            run,
-            &db,
-            &verdicts,
-            self.tables,
-            self.reversed,
-        );
-        flow.logging = self.logging;
-        let overloads = overload::overloads(self.ir, self.tables, run);
-        let kept = (!overloads.is_empty()).then(|| inherited.clone());
-        let (mut results, accumulators) = flow.analyze(inherited);
-        // An overloaded def's implementation's signature isn't its type, so its
-        // body is checked only under its overloads (see `overload::fold`)
-        let varied = varied || kept.is_some();
-        if varied {
-            results.problems.clear();
-            results.unresolved.clear();
-        }
-        // Each overload's variant, and the late runs below it, which inherit
-        // what it concluded; early runs depend on nothing it concludes
-        if let Some(inherited) = kept {
-            for (sig, span) in overloads {
-                let (db, inherited) = self.fork(&db, &inherited, id);
-                scope.spawn(move |scope| {
-                    self.variant(scope, id, db, inherited, Some(sig), span);
-                });
-            }
-        }
-        for &child in &run.late {
-            let (db, inherited) = self.fork(&db, &accumulators, child);
-            scope.spawn(move |scope| self.run(scope, child, db, inherited, varied));
-        }
-        *self.outputs[id.index()].lock().expect("no run panicked") = Some((db, results));
-    }
-
-    /// Analyze a run under an overload named at `span`: the overloaded root's
-    /// variant under its signature `sig`, or with `None`, a late run below one,
-    /// as it is, from what the variant concluded. Its results are folded into
-    /// the run's once every run is analyzed.
-    fn variant<'s>(
-        &'s self,
-        scope: &rayon::Scope<'s>,
-        id: RunId,
-        db: Database,
-        inherited: FxHashMap<VarId, TypeId>,
-        sig: Option<usize>,
-        span: Span,
-    ) {
-        let run = &self.runs[id.index()];
-        let verdicts = Verdicts::default();
-        let mut flow = Flow::new(
-            self.ir,
-            self.layout,
-            run,
-            &db,
-            &verdicts,
-            self.tables,
-            self.reversed,
-        );
-        if let Some(sig) = sig {
-            flow.vary(&db, sig, span);
-        }
-        let (results, accumulators) = flow.analyze(inherited);
-        dolang_util::debug_eprintln!(
-            topic: "typeck.overload",
-            "variant {span:?} of run {}: {} functions, {} problems",
-            id.index(),
-            run.funcs.len(),
-            results.problems.len()
-        );
-        for &child in &run.late {
-            let (db, inherited) = self.fork(&db, &accumulators, child);
-            scope.spawn(move |scope| self.variant(scope, child, db, inherited, None, span));
-        }
-        self.variants
-            .lock()
-            .expect("no run panicked")
-            .push((id, span, results));
-    }
-
-    /// A fork for a run detached from one analyzed in `parent`, with what it
-    /// inherits copied from `types`: the parent's inherited types for an early
-    /// run, and its final accumulators for a late one, bottom where it has none
-    fn fork(
-        &self,
-        parent: &Database,
-        types: &FxHashMap<VarId, TypeId>,
-        child: RunId,
-    ) -> (Database, FxHashMap<VarId, TypeId>) {
-        let mut db = Database::fork(self.layer);
-        let mut copies = Copies::default();
-        let mut copier = db.copier(parent, &mut copies);
-        let inherited = self.runs[child.index()]
-            .inherited
-            .iter()
-            .map(|&var| {
-                let ty = types.get(&var).copied().unwrap_or(parent.bottom());
-                (var, copier.ty(ty))
-            })
-            .collect();
-        (db, inherited)
-    }
-}
-
-/// Put the problems and undecided checks a unit's runs gave, each run's in turn,
-/// in source order. Those at one span keep their order.
-pub(crate) fn sort(problems: &mut [Problem], unresolved: &mut [(Span, Residual)]) {
-    problems.sort_by_key_dyn(&mut |problem| problem.span());
-    unresolved.sort_by_key_dyn(&mut |&(span, _)| span);
-}
-
-/// Sort logged facts by span and role, joining those at the same span and role,
-/// except what [`Seen::apart`] keeps apart
-pub(crate) fn collate(
-    facts: &mut Vec<((Span, Role), Seen)>,
-    lub: impl Fn(TypeId, TypeId) -> TypeId,
-) {
-    facts.sort_by_key_dyn(&mut |&((span, role), seen)| (span, role, seen.apart(role)));
-    facts.dedup_by(|((span, role), seen), ((kept_span, kept_role), kept)| {
-        let same =
-            (*span, *role) == (*kept_span, *kept_role) && seen.apart(*role) == kept.apart(*role);
-        if same {
-            kept.join(*seen, &lub);
-        }
-        same
-    });
-}
-
-/// The type a variable is read as by functions that don't cache it, which every
-/// value that reaches them joins
-struct Accumulator {
-    ty: TypeId,
-    widening: Widening,
-    /// The blocks that read it, queued again when it grows
-    readers: FxHashSet<(BlockId, CtxId)>,
-}
-
-/// What a `do` block's output is when the call it's passed to leaves the item
-/// types of the sink it gives open, for the block's writes to infer them: the
-/// sink, with a reference at depth 0 to slot `i` for the `i`th open item, and
-/// each slot's kind. A call may expect other outputs of the block as well, as a
-/// pipeline's stage that may be last is given both a pipe and the pipeline's
-/// own output. Its body is then the union of them all, so a write has to fit
-/// each, and `sink` is the union of those that are sinks with items left
-/// unsolved, which share the slots: what's written goes to each.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Template {
-    pub(super) body: TypeId,
-    pub(super) sink: TypeId,
-    pub(super) kinds: Vec<Kind>,
-}
-
-/// What a call gives a `do` block's output as a template
-#[derive(Default)]
-enum Templated {
-    #[default]
-    None,
-    Some(Template),
-    /// Calls gave it different ones, so its output is inferred as it would be
-    /// without one
-    Conflicting,
-}
-
-/// A `do` block's output that its writes infer (see [`Template`]), by its
-/// signature variable
-#[derive(Default)]
-struct Written {
-    template: Templated,
-    /// By slot, the join of what the block's steps wrote, `Never` until one
-    /// does, with the spans of the calls that wrote it
-    items: Vec<(TypeId, Vec<Span>)>,
-    /// The blocks that read it, queued again when it changes
-    readers: FxHashSet<(BlockId, CtxId)>,
-}
-
-/// The output a call passes its callee
-#[derive(Clone, Debug)]
-pub(super) enum Ambient {
-    Closed(Option<TypeId>),
-    /// The running `do` block's, which its calls infer the items of
-    Open(Template),
-}
-
-/// Where each block falls in the queue
-struct Blocks {
-    /// Each block's place in the queue: its reverse postorder index
-    rank: Box<[u32]>,
-    /// The blocks an edge that retreats in that order targets: the widening points
-    widens: BitBox,
-}
-
-/// What gives a `do` block's parameter or channel its type
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Source {
-    /// The rule at a span, run in a block and context, that the block is
-    /// passed to
-    Rule(BlockId, CtxId, Span),
-    /// Nothing: it's dynamic (see [`Flow::dynamic_signatures`])
-    Dynamic,
-}
-
-/// What a `do` block's parameter or channel has been given (see [`Flow::give`])
-#[derive(Default)]
-struct Given {
-    /// What each source last gave it, with the run of a block that gave it
-    sources: Vec<(Source, u64, TypeId)>,
-    /// How often what it's given has replaced, rather than grown, what it was
-    replaced: u32,
-}
-
-/// What the rules a `do` block is passed to expect of its result (see
-/// [`Flow::expect_result`])
-#[derive(Default)]
-struct Expected {
-    /// What each source last expected, with the run of a block that expected it
-    sources: Vec<(Source, u64, Option<TypeId>)>,
-    /// What all of them expect alike, if they do
-    ty: Option<TypeId>,
-    /// How often that has changed
-    changed: u32,
-}
+use crate::{RestKind, diag::Span, typeck::report::Report};
 
 /// A block's state in a context
 struct Entry {
@@ -699,6 +178,60 @@ struct At {
 /// the argument's kind and what's expected of it
 type Candidates = FxHashMap<(DeclId, Kind, TypeId), Vec<(TypeId, TypeId)>>;
 
+/// Fixed-point worklist, block states, contexts, and defaulting rounds
+struct Worklist {
+    contexts: Contexts,
+    states: FxHashMap<(BlockId, CtxId), Entry>,
+    /// Deduplicating priority queue ordered by reverse-postorder rank; both
+    /// forward and reversed traversal need its order.
+    queue: BTreeSet<(u32, BlockId, CtxId)>,
+    /// Take the queue's last entry rather than its first, to show that the result
+    /// doesn't depend on the order
+    reversed: bool,
+    /// The rules, by span, that each block's latest run left undecided
+    unsettled: FxHashMap<(BlockId, CtxId), Vec<Span>>,
+    /// The rules, by block and span, that a round has left to default: each is
+    /// defaulting in every run from then on
+    defaulted: FxHashSet<(BlockId, CtxId, Span)>,
+    /// The blocks whose latest run left a rule undecided for more than the
+    /// results of the `do` blocks it was passed: defaulting it can give those
+    /// blocks more than it has
+    gaps: FxHashSet<(BlockId, CtxId)>,
+    /// The `do` blocks that the rules of each block's latest run were passed
+    passes: FxHashMap<(BlockId, CtxId), Vec<FuncId>>,
+    /// The block a rule last ran in that was passed each `do` block, which
+    /// types it
+    typed: FxHashMap<FuncId, (BlockId, CtxId)>,
+    /// The rules, by span, a run of which ran out of its budget
+    exhausted: FxHashSet<Span>,
+    /// How many blocks have run
+    epoch: u64,
+}
+
+/// Transient state for the currently executing block, step, or union trial
+#[derive(Default)]
+struct StepState {
+    /// The function of the running block
+    current: Option<FuncId>,
+    /// The running function's variables that may have escaped at the running
+    /// step, starting from its block's [`Block::escaped`](super::cfg::Block::escaped)
+    escaped: BitBox,
+    /// The first call in the running step or terminal that gave bottom, which
+    /// ends its path
+    diverged: Option<Divergence>,
+    /// The span of the iteratee the running step binds, whose rule locks none
+    /// of its literals in (see [`VarFlags::ITERATEE`])
+    iteratee: Option<Span>,
+    /// How many uses flow has found invalid, in any pass: a missing member, a
+    /// misused one, or, while `trying`, a rule blamed for a contradiction. An
+    /// alternative of a union fails if it adds to it (see
+    /// [`Flow::each_alternative`]).
+    failures: usize,
+    /// How deeply alternatives of a union are being tried, each of which fails
+    /// if `failures` grows while it's used
+    trying: usize,
+}
+
 struct Flow<'a, 'u> {
     ir: &'a Ir,
     layout: &'a Layout,
@@ -715,80 +248,20 @@ struct Flow<'a, 'u> {
     /// By function, its declared type under its rigids, if it's a function type;
     /// known only for the run's functions
     declared: Box<[Option<Function>]>,
-    /// The accumulator of each ivar, and of each result a non-local return gives
-    /// a value, once a value joins it or a block reads it
-    accumulators: FxHashMap<VarId, Accumulator>,
-    /// The `do` block outputs its writes infer, by signature variable
-    written: FxHashMap<VarId, Written>,
-    /// The function of the running block
-    current: Option<FuncId>,
     /// The declarations whose rigids states may hold, which every solver assumes,
     /// each with the rigids its group is checked under
     scope: Vec<(DeclId, Arc<[TypeId]>)>,
-    contexts: Contexts,
-    states: FxHashMap<(BlockId, CtxId), Entry>,
-    /// Deduplicating priority queue ordered by reverse-postorder rank; both
-    /// forward and reversed traversal need its order.
-    queue: BTreeSet<(u32, BlockId, CtxId)>,
-    /// Take the queue's last entry rather than its first, to show that the result
-    /// doesn't depend on the order
-    reversed: bool,
-    /// The rules, by span, that each block's latest run left undecided
-    unsettled: FxHashMap<(BlockId, CtxId), Vec<Span>>,
-    /// The rules, by block and span, that a round has left to default: each is
-    /// defaulting in every run from then on
-    defaulted: FxHashSet<(BlockId, CtxId, Span)>,
-    /// What each `do` block's parameters and channels have been given
-    given: FxHashMap<VarId, Given>,
-    /// The `do` block each signature variable is a parameter or channel of
-    signatures: FxHashMap<VarId, FuncId>,
-    /// The `do` block each signature variable is the result of
-    result_funcs: FxHashMap<VarId, FuncId>,
-    /// What's expected of each `do` block's result, by its result's signature
-    /// variable
-    expected: FxHashMap<VarId, Expected>,
-    /// The block a rule last ran in that was passed each `do` block, which
-    /// types it
-    typed: FxHashMap<FuncId, (BlockId, CtxId)>,
-    /// The `do` blocks that the rules of each block's latest run were passed
-    passes: FxHashMap<(BlockId, CtxId), Vec<FuncId>>,
-    /// The blocks whose latest run left a rule undecided for more than the
-    /// results of the `do` blocks it was passed: defaulting it can give those
-    /// blocks more than it has
-    gaps: FxHashSet<(BlockId, CtxId)>,
-    /// The `do` blocks whose values have waited for their parameters and
-    /// channels outside a rule that types them: no rule types such a block, so
-    /// nothing else gives them anything
-    awaited: FxHashSet<FuncId>,
-    /// The rules, by span, a run of which ran out of its budget
-    exhausted: FxHashSet<Span>,
-    /// How many blocks have run
-    epoch: u64,
-    /// The first call in the running step or terminal that gave bottom, which
-    /// ends its path
-    diverged: Option<Divergence>,
-    /// The span of the iteratee the running step binds, whose rule locks none
-    /// of its literals in (see [`VarFlags::ITERATEE`])
-    iteratee: Option<Span>,
-    /// Filled by the final pass, which leaves states alone
-    results: Option<Results>,
-    /// How many uses flow has found invalid, in any pass: a missing member, a
-    /// misused one, or, while `trying`, a rule blamed for a contradiction. An
-    /// alternative of a union fails if it adds to it (see
-    /// [`Flow::each_alternative`]).
-    failures: usize,
-    /// How deeply alternatives of a union are being tried, each of which fails
-    /// if `failures` grows while it's used
-    trying: usize,
     /// Whether the final pass logs facts, for an analysis
     logging: bool,
-    /// The running function's variables that may have escaped at the running
-    /// step, starting from its block's [`Block::escaped`](super::cfg::Block::escaped)
-    escaped: BitBox,
+    /// Filled by the final pass, which leaves states alone
+    results: Option<Results>,
     /// In a settle run, the region it settles
     settling: Option<Settling<'a>>,
     /// In a variant, the overload it checks its root under
     variant: Option<overload::Variant>,
+    worklist: Worklist,
+    interproc: Interproc,
+    step: StepState,
 }
 
 fn build_solver<'g>(
@@ -839,14 +312,7 @@ impl<'a, 'u> Flow<'a, 'u> {
         let mut scope = Vec::new();
         for id in run.funcs.iter().copied().chain(ancestors) {
             if let Some(decl) = ir.func(id).kind.scope() {
-                let key = (decl, tables.primary_sig(decl));
-                for binder in tables.group(key).into_iter().flatten() {
-                    let key = (binder.decl, binder.sig);
-                    let owner = tables.sig_decl(key).expect("every signature is declared");
-                    if !scope.iter().any(|(decl, _)| *decl == owner) {
-                        scope.push((owner, tables.group_rigids(db, key).into()));
-                    }
-                }
+                extend_scope(&mut scope, db, tables, (decl, tables.primary_sig(decl)));
             }
         }
         let signatures = run
@@ -874,35 +340,34 @@ impl<'a, 'u> Flow<'a, 'u> {
             tables,
             unit: layout.unit,
             declared: declared.into(),
-            accumulators: FxHashMap::default(),
-            written: FxHashMap::default(),
-            current: None,
             scope,
-            contexts: Contexts::new(),
-            states: FxHashMap::default(),
-            queue: BTreeSet::new(),
-            reversed,
-            unsettled: FxHashMap::default(),
-            defaulted: FxHashSet::default(),
-            given: FxHashMap::default(),
-            signatures,
-            result_funcs,
-            expected: FxHashMap::default(),
-            typed: FxHashMap::default(),
-            passes: FxHashMap::default(),
-            gaps: FxHashSet::default(),
-            awaited: FxHashSet::default(),
-            epoch: 0,
-            exhausted: FxHashSet::default(),
-            diverged: None,
-            iteratee: None,
-            results: None,
-            failures: 0,
-            trying: 0,
             logging: false,
-            escaped: BitBox::default(),
+            results: None,
             settling: None,
             variant: None,
+            worklist: Worklist {
+                contexts: Contexts::new(),
+                states: FxHashMap::default(),
+                queue: BTreeSet::new(),
+                reversed,
+                unsettled: FxHashMap::default(),
+                defaulted: FxHashSet::default(),
+                gaps: FxHashSet::default(),
+                passes: FxHashMap::default(),
+                typed: FxHashMap::default(),
+                exhausted: FxHashSet::default(),
+                epoch: 0,
+            },
+            interproc: Interproc {
+                accumulators: FxHashMap::default(),
+                written: FxHashMap::default(),
+                given: FxHashMap::default(),
+                expected: FxHashMap::default(),
+                signatures,
+                result_funcs,
+                awaited: FxHashSet::default(),
+            },
+            step: StepState::default(),
         }
     }
 
@@ -934,6 +399,7 @@ impl<'a, 'u> Flow<'a, 'u> {
         let mut results = self.final_pass();
         sort(&mut results.problems, &mut results.unresolved);
         let accumulators = self
+            .interproc
             .accumulators
             .into_iter()
             .map(|(var, accumulator)| (var, accumulator.ty))
@@ -947,10 +413,10 @@ impl<'a, 'u> Flow<'a, 'u> {
     fn iterate(&mut self) {
         loop {
             loop {
-                let next = if self.reversed {
-                    self.queue.pop_last()
+                let next = if self.worklist.reversed {
+                    self.worklist.queue.pop_last()
                 } else {
-                    self.queue.pop_first()
+                    self.worklist.queue.pop_first()
                 };
                 let Some((_, block, ctx)) = next else {
                     break;
@@ -964,14 +430,14 @@ impl<'a, 'u> Flow<'a, 'u> {
             // A `do` block value waiting for its parameters and channels waits on
             // nothing a defaulting round would decide, which could instead see the
             // blocks its call is passed before that call types them
-            let awaited: Vec<FuncId> = self.awaited.iter().copied().collect();
+            let awaited: Vec<FuncId> = self.interproc.awaited.iter().copied().collect();
             if self.dynamic_signatures(&awaited) {
                 continue;
             }
             // Upstream first: in each function, its earliest block with an undecided
             // rule. A later rule in that block runs after its inputs.
             let mut earliest: FxHashMap<FuncId, u32> = FxHashMap::default();
-            for &(block, _) in self.unsettled.keys() {
+            for &(block, _) in self.worklist.unsettled.keys() {
                 let rank = self.layout.blocks.rank[block.index()];
                 let entry = earliest.entry(self.ir.block(block).func).or_insert(rank);
                 *entry = (*entry).min(rank);
@@ -997,8 +463,8 @@ impl<'a, 'u> Flow<'a, 'u> {
             let waits = |this: &Self, func: FuncId| {
                 let mut next = Some(func);
                 while let Some(id) = next {
-                    let typing = this.typed.get(&id);
-                    if typing.is_some_and(|site| this.gaps.contains(site))
+                    let typing = this.worklist.typed.get(&id);
+                    if typing.is_some_and(|site| this.worklist.gaps.contains(site))
                         || this.awaits_signature(id)
                             && earliest.keys().any(|&other| !within(other, id))
                     {
@@ -1027,6 +493,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                 earliest.get(&ir.block(block).func) == Some(&this.layout.blocks.rank[block.index()])
             };
             let candidates: Vec<_> = self
+                .worklist
                 .unsettled
                 .keys()
                 .copied()
@@ -1048,8 +515,8 @@ impl<'a, 'u> Flow<'a, 'u> {
                 .iter()
                 .copied()
                 .filter(|key| {
-                    let passes = self.passes.get(key);
-                    self.gaps.contains(key)
+                    let passes = self.worklist.passes.get(key);
+                    self.worklist.gaps.contains(key)
                         || !passes.is_some_and(|funcs| funcs.iter().any(|&func| inner(func)))
                 })
                 .collect();
@@ -1066,8 +533,8 @@ impl<'a, 'u> Flow<'a, 'u> {
                     .join("; ")
             );
             for (block, ctx) in marked {
-                for &span in &self.unsettled[&(block, ctx)] {
-                    self.defaulted.insert((block, ctx, span));
+                for &span in &self.worklist.unsettled[&(block, ctx)] {
+                    self.worklist.defaulted.insert((block, ctx, span));
                 }
                 self.enqueue(block, ctx);
             }
@@ -1080,7 +547,7 @@ impl<'a, 'u> Flow<'a, 'u> {
     fn final_pass(&mut self) -> Results {
         trace!("final pass");
         self.results = Some(Results::default());
-        let mut keys: Vec<_> = self.states.keys().copied().collect();
+        let mut keys: Vec<_> = self.worklist.states.keys().copied().collect();
         keys.sort_by_key_dyn(&mut |&(block, ctx)| {
             (self.layout.blocks.rank[block.index()], block, ctx)
         });
@@ -1276,231 +743,153 @@ impl<'a, 'u> Flow<'a, 'u> {
         status
     }
 
-    /// The declared result a function's result variable is checked against: a
-    /// def's, or a `do` block's written one
-    fn result_annotation(&mut self, var: VarId, at: At) -> Option<TypeId> {
-        let data = self.ir.var(var);
-        if data.origin != Origin::Result {
-            return None;
-        }
-        let func = self.ir.func(data.owner);
-        if func
-            .signature
-            .as_ref()
-            .is_some_and(|sig| sig.result.is_some())
+    /// Report a missing member. The alternatives of a union a use finds
+    /// without it are reported together, with every reason a fallback refused
+    /// its name.
+    pub(super) fn missing_problem(&mut self, problem: Problem) {
+        if let Problem::MissingMember {
+            span,
+            receivers: ref found,
+            within: Some(ref within),
+            ref name,
+            reasons: ref refusals,
+        } = problem
+            && let Some(results) = &mut self.results
+            && let Some((receivers, refused)) =
+                results
+                    .problems
+                    .iter_mut()
+                    .find_map(|problem| match problem {
+                        Problem::MissingMember {
+                            span: at,
+                            receivers,
+                            within: Some(union),
+                            name: missing,
+                            reasons,
+                        } if (*at, &*union, &*missing) == (span, within, name) => {
+                            Some((receivers, reasons))
+                        }
+                        _ => None,
+                    })
         {
-            return None;
-        }
-        let result = self.declared_at(data.owner, at)?.result;
-        (result != self.db.unknown()).then_some(result)
-    }
-
-    /// What a function's result variable is expected to be: its declared result,
-    /// or for a `do` block whose result is inferred, what the rules it's passed
-    /// to expect alike (see [`Flow::expect_result`])
-    fn result_expectation(&mut self, var: VarId, at: At) -> Option<TypeId> {
-        if let Some(result) = self.result_annotation(var, at) {
-            return Some(result);
-        }
-        let data = self.ir.var(var);
-        if data.origin != Origin::Result {
-            return None;
-        }
-        let signature = self.ir.func(data.owner).signature.as_ref()?;
-        self.expected.get(&signature.result?)?.ty
-    }
-
-    /// A function's declared type, a `do` block's with its omitted channels as
-    /// their signature variables are joined at `at`
-    fn declared_at(&mut self, func: FuncId, at: At) -> Option<Function> {
-        let declared = self.declared[func.index()].as_ref()?.clone();
-        let ir = self.ir;
-        let Some(signature) = &ir.func(func).signature else {
-            return Some(declared);
-        };
-        let own: Vec<TypeId> = [signature.input, signature.output]
-            .into_iter()
-            .flatten()
-            .map(|var| self.joined(var, at))
-            .collect();
-        Some(instantiate_block(self.db, &declared, &own))
-    }
-
-    /// The ambient channels a function's calls pass, when it declares them. A `do`
-    /// block's omitted channels are inferred like its parameters, as what the
-    /// calls it's passed to give them, which its block then depends on. A unit's
-    /// top level has those of its mode (see [`Flow::top_channels`]).
-    fn channels(&mut self, at: At) -> (Option<TypeId>, Option<TypeId>) {
-        let Some(declared) = self.declared_at(at.func, at) else {
-            return match self.ir.func(at.func).kind {
-                FuncKind::Module(unit) => self.top_channels(unit),
-                _ => (None, None),
-            };
-        };
-        let signature = self.ir.func(at.func).signature.as_ref();
-        let (input, output) = signature.map_or((None, None), |sig| (sig.input, sig.output));
-        let written = output.and_then(|var| Some((var, self.template(var, at)?)));
-        let mut channel = |var: Option<VarId>, declared| match var {
-            Some(var) => Some(self.joined(var, at)),
-            None => declared,
-        };
-        let input = channel(input, declared.input);
-        let output = match written {
-            None => channel(output, declared.output),
-            Some((var, template)) => {
-                let written = self.written_items(var, at);
-                let items: Vec<TypeId> = written.iter().map(|&(ty, _)| ty).collect();
-                Some(self.db.instantiate(template.body, &items))
-            }
-        };
-        (input, output)
-    }
-
-    /// A unit's top-level channels. A module has none, as `Value`: any strand may
-    /// import it, and the runtime isolates its body. A script or REPL turn has the
-    /// embedding's script channels, `strand.ScriptIn` and `strand.ScriptOut`,
-    /// which are dynamic when nothing is nominated or `strand` isn't checked.
-    fn top_channels(&self, unit: UnitId) -> (Option<TypeId>, Option<TypeId>) {
-        let module = (self.tables.info(unit).source)
-            .is_none_or(|source| matches!(source.mode, Mode::Module { .. }));
-        if module {
-            let top = Some(self.db.top());
-            return (top, top);
-        }
-        let channel = |role| {
-            let decl = self.designated(role)?;
-            Some(self.db.intern(Type::Decl(decl)))
-        };
-        (
-            channel(Designated::ScriptIn),
-            channel(Designated::ScriptOut),
-        )
-    }
-
-    /// The ambient channels a call passes: the caller's, or `Value` for each to
-    /// a callee that runs without them. A `do` block's output whose writes
-    /// infer its items is passed open.
-    fn passed_channels(&mut self, at: At, isolated: bool) -> (Option<TypeId>, Ambient) {
-        if isolated {
-            return (Some(self.db.top()), Ambient::Closed(Some(self.db.top())));
-        }
-        if let Some(template) = self.step_template(at) {
-            return (self.channels(at).0, Ambient::Open(template));
-        }
-        let (input, output) = self.channels(at);
-        (input, Ambient::Closed(output))
-    }
-
-    /// The template of the running `do` block's output, if its writes infer its
-    /// items, making the block depend on it
-    fn step_template(&mut self, at: At) -> Option<Template> {
-        let var = self.step_output(at)?;
-        self.template(var, at)
-    }
-
-    /// The signature variable of the running `do` block's output, if its
-    /// signature leaves that to the call it's passed to
-    fn step_output(&self, at: At) -> Option<VarId> {
-        self.ir.func(at.func).signature.as_ref()?.output
-    }
-
-    /// Whether a signature variable is a `do` block's output
-    fn block_output(&self, var: VarId) -> bool {
-        self.signatures.get(&var).is_some_and(|&func| {
-            self.ir
-                .func(func)
-                .signature
-                .as_ref()
-                .is_some_and(|signature| signature.output == Some(var))
-        })
-    }
-
-    /// The template a call gave a `do` block's output, by its signature
-    /// variable, unless calls gave it different ones, making the block depend on
-    /// it
-    fn template(&mut self, var: VarId, at: At) -> Option<Template> {
-        let written = self.written.entry(var).or_default();
-        written.readers.insert((at.block, at.ctx));
-        match &written.template {
-            Templated::Some(template) => Some(template.clone()),
-            Templated::None | Templated::Conflicting => None,
-        }
-    }
-
-    /// What a `do` block's writes gave each slot of its output's template, by
-    /// its signature variable, making the block depend on it
-    fn written_items(&mut self, var: VarId, at: At) -> Vec<(TypeId, Vec<Span>)> {
-        let written = self.written.entry(var).or_default();
-        written.readers.insert((at.block, at.ctx));
-        written.items.clone()
-    }
-
-    /// Join a template a call gives a `do` block's output into what calls gave
-    /// it, queueing its readers if that changed
-    fn join_template(&mut self, var: VarId, template: Template) {
-        if self.observing() {
-            return;
-        }
-        let bottom = self.db.bottom();
-        let written = self.written.entry(var).or_default();
-        let joined = match &written.template {
-            Templated::None => {
-                written.items = vec![(bottom, Vec::new()); template.kinds.len()];
-                Templated::Some(template)
-            }
-            Templated::Some(other) if *other == template => return,
-            Templated::Some(_) => Templated::Conflicting,
-            Templated::Conflicting => return,
-        };
-        trace!(
-            "template of {}: {}",
-            self.var_name(var),
-            match &joined {
-                Templated::Some(template) => self.show(template.body),
-                _ => "conflicting".into(),
-            }
-        );
-        let written = self.written.get_mut(&var).expect("just entered");
-        written.template = joined;
-        let readers = written.readers.clone();
-        for (block, ctx) in readers {
-            self.enqueue(block, ctx);
-        }
-    }
-
-    /// Join what a step of a `do` block wrote into each slot of its output's
-    /// template, with the spans of the calls that wrote it, queueing its readers
-    /// if that grew
-    fn join_written(&mut self, var: VarId, items: Vec<(TypeId, Vec<Span>)>) {
-        if self.observing() {
-            return;
-        }
-        let gas = Gas::default();
-        let solver = self.solver(&gas);
-        let Some(written) = self.written.get_mut(&var) else {
-            return;
-        };
-        let mut grew = false;
-        for ((joined, spans), (ty, written)) in written.items.iter_mut().zip(items) {
-            let new = solver.lub(*joined, ty);
-            if new != *joined {
-                *joined = new;
-                grew = true;
-            }
-            for span in written {
-                if !spans.contains(&span) {
-                    spans.push(span);
+            for receiver in found {
+                if let Err(at) = receivers.binary_search(receiver) {
+                    receivers.insert(at, receiver.clone());
                 }
             }
-        }
-        if !grew {
+            for reason in refusals {
+                if !refused.contains(reason) {
+                    refused.push(reason.clone());
+                }
+            }
             return;
         }
-        let readers = written.readers.clone();
-        trace!("written into {}", self.var_name(var));
-        for (block, ctx) in readers {
-            self.enqueue(block, ctx);
+        self.problem(problem);
+    }
+
+    /// Make a use of each of a union's alternatives with `each`. A unit that
+    /// needs every alternative to take it keeps them all. Otherwise, the
+    /// alternatives whose use fails (see [`StepState::failures`]) are dropped,
+    /// with what they report, unless every one fails. What a dropped alternative
+    /// joined or changed of the state is kept: it only widens what's found.
+    pub(super) fn each_alternative<I, T>(
+        &mut self,
+        items: impl IntoIterator<Item = I>,
+        mut each: impl FnMut(&mut Self, I) -> T,
+    ) -> Vec<T> {
+        if self.settings().unions() == Unions::All {
+            return items.into_iter().map(|item| each(self, item)).collect();
         }
+        let before = self.step.failures;
+        let mut tried = Vec::new();
+        self.step.trying += 1;
+        for item in items {
+            let start = self.step.failures;
+            let (value, own) = self.probe_results(false, |flow| each(flow, item));
+            let failed = self.step.failures - start;
+            tried.push((value, failed, own));
+        }
+        self.step.trying -= 1;
+        let held = tried.iter().any(|&(_, failed, _)| failed == 0);
+        self.step.failures = before;
+        let mut kept = Vec::new();
+        for (value, failed, own) in tried {
+            if held && failed > 0 {
+                continue;
+            }
+            self.step.failures += failed;
+            if let Some(own) = own {
+                let Results {
+                    facts,
+                    problems,
+                    unresolved,
+                    subjects,
+                } = own;
+                if let Some(results) = &mut self.results {
+                    results.facts.extend(facts);
+                    results.subjects.extend(subjects);
+                }
+                for problem in problems {
+                    self.missing_problem(problem);
+                }
+                for (span, residual) in unresolved {
+                    self.undecided(span, residual);
+                }
+            }
+            kept.push(value);
+        }
+        kept
+    }
+
+    /// Run `each` on every alternative of a union use and join what they give.
+    /// An alternative that never returns ends the path only if they all do.
+    pub(super) fn join_alternatives<I>(
+        &mut self,
+        items: impl IntoIterator<Item = I>,
+        each: impl FnMut(&mut Self, I) -> TypeId,
+    ) -> TypeId {
+        let diverged = self.step.diverged;
+        let given = self.each_alternative(items, each);
+        let result = self.lub_all(given);
+        if result != self.db.bottom() {
+            self.step.diverged = diverged;
+        }
+        result
+    }
+
+    /// Add a union's alternatives to `alternatives`, as the solver exposes them
+    /// (see [`Solver::closed_alternatives`]). Whether `ty` is a union.
+    ///
+    /// [`Solver::closed_alternatives`]: crate::typeck::solver::Solver::closed_alternatives
+    pub(super) fn expand(&self, ty: TypeId, alternatives: &mut Vec<Option<TypeId>>) -> bool {
+        let Some(found) = self.solver(&Gas::default()).closed_alternatives(ty) else {
+            return false;
+        };
+        for alternative in found {
+            if !alternatives.contains(&alternative) {
+                alternatives.push(alternative);
+            }
+        }
+        true
+    }
+
+    /// Run `run` with an isolated `Results` buffer, restoring the previous one
+    /// afterward. When `force` is true, always records into a temporary
+    /// `Results` even outside the reporting pass; otherwise only isolates when
+    /// already observing.
+    pub(super) fn probe_results<T>(
+        &mut self,
+        force: bool,
+        run: impl FnOnce(&mut Self) -> T,
+    ) -> (T, Option<Results>) {
+        let saved = match force {
+            true => Some(self.results.replace(Results::default())),
+            false => self.results.as_mut().map(|r| Some(std::mem::take(r))),
+        };
+        let value = run(self);
+        let probed =
+            saved.map(|saved| std::mem::replace(&mut self.results, saved).unwrap_or_default());
+        (value, probed)
     }
 
     fn observing(&self) -> bool {
@@ -1511,7 +900,8 @@ impl<'a, 'u> Flow<'a, 'u> {
         // A settle run stops where its region ends
         let exit = self.settling.as_ref().map(|settling| settling.region.exit);
         if !self.observing() && exit != Some(block) {
-            self.queue
+            self.worklist
+                .queue
                 .insert((self.layout.blocks.rank[block.index()], block, ctx));
         }
     }
@@ -1547,7 +937,7 @@ impl<'a, 'u> Flow<'a, 'u> {
     /// target isn't in
     fn flow(&mut self, ctx: CtxId, target: BlockId, state: State) {
         let depth = self.ir.block(target).depth;
-        let ctx = self.contexts.truncate(ctx, depth);
+        let ctx = self.worklist.contexts.truncate(ctx, depth);
         self.merge(target, ctx, state);
     }
 
@@ -1567,7 +957,7 @@ impl<'a, 'u> Flow<'a, 'u> {
             self.mask(block, &mut state);
         }
         let key = (block, ctx);
-        let Some(entry) = self.states.get_mut(&key) else {
+        let Some(entry) = self.worklist.states.get_mut(&key) else {
             trace!(
                 "enter {}: {}",
                 self.place(block, ctx),
@@ -1577,7 +967,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                 true => vec![Widening::default(); state.vars.len()].into(),
                 false => Box::default(),
             };
-            self.states.insert(key, Entry { state, widenings });
+            self.worklist.states.insert(key, Entry { state, widenings });
             self.enqueue(block, ctx);
             return;
         };
@@ -1730,7 +1120,7 @@ impl<'a, 'u> Flow<'a, 'u> {
             trace!(
                 "grow {}: {}",
                 self.place(block, ctx),
-                self.render_state(block, &self.states[&key].state)
+                self.render_state(block, &self.worklist.states[&key].state)
             );
             self.enqueue(block, ctx);
         }
@@ -1787,34 +1177,6 @@ impl<'a, 'u> Flow<'a, 'u> {
         }
     }
 
-    /// Join a value into a variable's joined type, queueing its readers if it grew.
-    /// It widens as a join at a widening point does, an annotated variable to its
-    /// annotation.
-    fn join(&mut self, var: VarId, ty: TypeId) {
-        if self.observing() {
-            return;
-        }
-        let gas = Gas::default();
-        let solver = self.solver(&gas);
-        let annotation = self.annotation(var);
-        let accumulator = self.accumulator(var);
-        let old = accumulator.ty;
-        let joined = solver.lub(old, ty);
-        let new = match (accumulator.widening.join(&solver, old, ty), annotation) {
-            (widened, Some(annotation)) if widened != joined => annotation,
-            (widened, _) => widened,
-        };
-        if new == old {
-            return;
-        }
-        accumulator.ty = new;
-        let readers = accumulator.readers.clone();
-        trace!("accumulate {}: {}", self.var_name(var), self.show(new));
-        for (block, ctx) in readers {
-            self.enqueue(block, ctx);
-        }
-    }
-
     /// A variable's slot in its owner's states
     fn slot(&self, var: VarId) -> usize {
         let owner = self.ir.var(var).owner;
@@ -1827,151 +1189,6 @@ impl<'a, 'u> Flow<'a, 'u> {
             return None;
         }
         self.layout.slots.get(&(at.func, var)).copied()
-    }
-
-    /// A variable's accumulator, made bottom if it has none yet
-    fn accumulator(&mut self, var: VarId) -> &mut Accumulator {
-        let bottom = self.db.bottom();
-        self.accumulators.entry(var).or_insert_with(|| Accumulator {
-            ty: bottom,
-            widening: Widening::default(),
-            readers: FxHashSet::default(),
-        })
-    }
-
-    /// Give a `do` block's parameter or channel what `source` concludes for it,
-    /// in place of what it concluded before: a rule passes a block what it
-    /// finds while the block's result isn't known, and again once it is, and
-    /// only the last stands. The variable's type is the join of what each
-    /// source last gave. If that's no longer above what it was, what the block
-    /// found with the earlier type is forgotten, and it runs again from its
-    /// entry. A variable replaced too often joins what it's given from then on,
-    /// which widens.
-    fn give(&mut self, var: VarId, source: Source, ty: TypeId) {
-        /// How often a variable is replaced
-        const REPLACED: u32 = 16;
-        if self.observing() {
-            return;
-        }
-        let epoch = self.epoch;
-        let gas = Gas::default();
-        let solver = self.solver(&gas);
-        let given = self.given.entry(var).or_default();
-        if given.replaced >= REPLACED {
-            return self.join(var, ty);
-        }
-        // What one run of a block gives it more than once, as each alternative
-        // of a callee's union does, is joined
-        match given.sources.iter_mut().find(|(from, ..)| *from == source) {
-            Some((_, at, given)) => {
-                let new = match *at == epoch {
-                    true => solver.lub(*given, ty),
-                    false => ty,
-                };
-                *at = epoch;
-                if *given == new {
-                    return;
-                }
-                *given = new;
-            }
-            None => given.sources.push((source, epoch, ty)),
-        }
-        let bottom = self.db.bottom();
-        let new = given
-            .sources
-            .iter()
-            .fold(bottom, |joined, &(.., ty)| solver.lub(joined, ty));
-        let old = self.accumulator(var).ty;
-        if new == old {
-            return;
-        }
-        let grew = self.below(old, new);
-        let accumulator = self.accumulator(var);
-        accumulator.ty = new;
-        let readers = accumulator.readers.clone();
-        trace!(
-            "{} {}: {}",
-            if grew { "accumulate" } else { "replace" },
-            self.var_name(var),
-            self.show(new)
-        );
-        if !grew {
-            self.given.entry(var).or_default().replaced += 1;
-            if let Some(&block) = self.signatures.get(&var) {
-                self.restart(block);
-            }
-        }
-        for (block, ctx) in readers {
-            self.enqueue(block, ctx);
-        }
-    }
-
-    /// Have a `do` block's result, by its signature variable, be checked against
-    /// what `source` expects of it, in place of what it expected before. The
-    /// result is checked against what every source expects alike, or nothing if
-    /// they differ. When that changes, what the block found is forgotten, its
-    /// result included, and it runs again from its entry. One that changes too
-    /// often is checked against nothing from then on.
-    fn expect_result(&mut self, var: VarId, source: Source, ty: Option<TypeId>) {
-        /// How often what's expected of a result changes
-        const CHANGED: u32 = 16;
-        if self.observing() {
-            return;
-        }
-        let epoch = self.epoch;
-        let expected = self.expected.entry(var).or_default();
-        if expected.changed >= CHANGED {
-            return;
-        }
-        // What one run of a block expects more than once is expected only if
-        // it's expected alike
-        match expected
-            .sources
-            .iter_mut()
-            .find(|(from, ..)| *from == source)
-        {
-            Some((_, at, old)) => {
-                let new = match *at == epoch && *old != ty {
-                    true => None,
-                    false => ty,
-                };
-                *at = epoch;
-                if *old == new {
-                    return;
-                }
-                *old = new;
-            }
-            None => expected.sources.push((source, epoch, ty)),
-        }
-        let mut sources = expected.sources.iter().map(|&(.., ty)| ty);
-        let first = sources.next().flatten();
-        let new = first.filter(|&first| sources.all(|ty| ty == Some(first)));
-        if new == expected.ty {
-            return;
-        }
-        expected.changed += 1;
-        let new = match expected.changed >= CHANGED {
-            true => None,
-            false => new,
-        };
-        expected.ty = new;
-        trace!(
-            "expect {}: {}",
-            self.var_name(var),
-            new.map_or("nothing".into(), |ty| self.show(ty))
-        );
-        let Some(&func) = self.result_funcs.get(&var) else {
-            return;
-        };
-        let bottom = self.db.bottom();
-        let accumulator = self.accumulator(var);
-        accumulator.ty = bottom;
-        accumulator.widening = Widening::default();
-        let readers = accumulator.readers.clone();
-        self.restart(func);
-        for (block, ctx) in readers {
-            self.enqueue(block, ctx);
-        }
     }
 
     /// Forget what a function's blocks, and those of the functions in it, have
@@ -1988,12 +1205,16 @@ impl<'a, 'u> Flow<'a, 'u> {
             }
             false
         };
-        self.states.retain(|&(block, _), _| !within(block));
-        self.queue.retain(|&(_, block, _)| !within(block));
-        self.unsettled.retain(|&(block, _), _| !within(block));
-        self.defaulted.retain(|&(block, _, _)| !within(block));
-        self.gaps.retain(|&(block, _)| !within(block));
-        self.passes.retain(|&(block, _), _| !within(block));
+        self.worklist.states.retain(|&(block, _), _| !within(block));
+        self.worklist.queue.retain(|&(_, block, _)| !within(block));
+        self.worklist
+            .unsettled
+            .retain(|&(block, _), _| !within(block));
+        self.worklist
+            .defaulted
+            .retain(|&(block, _, _)| !within(block));
+        self.worklist.gaps.retain(|&(block, _)| !within(block));
+        self.worklist.passes.retain(|&(block, _), _| !within(block));
         let funcs: Vec<FuncId> = self
             .run
             .funcs
@@ -2035,92 +1256,9 @@ impl<'a, 'u> Flow<'a, 'u> {
         self.merge(func.entry, CtxId::ROOT, state);
     }
 
-    /// Whether `func` is a `do` block with a parameter or channel left to the
-    /// calls it's passed to that's still bottom, other than an output its writes
-    /// infer
-    fn awaits_signature(&self, func: FuncId) -> bool {
-        let Some(signature) = &self.ir.func(func).signature else {
-            return false;
-        };
-        let bottom = self.db.bottom();
-        signature
-            .params
-            .iter()
-            .copied()
-            .chain([signature.input, signature.output])
-            .flatten()
-            .filter(|var| {
-                !self
-                    .written
-                    .get(var)
-                    .is_some_and(|written| matches!(written.template, Templated::Some(_)))
-            })
-            .any(|var| {
-                self.accumulators
-                    .get(&var)
-                    .is_none_or(|accumulator| accumulator.ty == bottom)
-            })
-    }
-
-    /// Make each parameter and channel of the given `do` blocks that's still
-    /// bottom dynamic, saying whether there was one. In a sound body, each
-    /// instead takes `Value`, as a def's omitted channel is seen there.
-    fn dynamic_signatures(&mut self, funcs: &[FuncId]) -> bool {
-        let bottom = self.db.bottom();
-        let unknown = match self.settings().sound_bodies() {
-            true => self.db.top(),
-            false => self.db.unknown(),
-        };
-        let [input, output] = [unknown; 2];
-        let ir = self.ir;
-        let vars: Vec<(VarId, TypeId)> = self
-            .run
-            .funcs
-            .iter()
-            .filter(|func| funcs.contains(func))
-            .filter_map(|&id| ir.func(id).signature.as_ref())
-            .flat_map(|signature| {
-                signature
-                    .params
-                    .iter()
-                    .map(|&var| (var, unknown))
-                    .chain([(signature.input, input), (signature.output, output)])
-                    .filter_map(|(var, ty)| Some((var?, ty)))
-            })
-            // An output its writes infer has no other source
-            .filter(|(var, _)| {
-                !self
-                    .written
-                    .get(var)
-                    .is_some_and(|written| matches!(written.template, Templated::Some(_)))
-            })
-            .filter(|(var, _)| {
-                self.accumulators
-                    .get(var)
-                    .is_none_or(|acc| acc.ty == bottom)
-            })
-            .collect();
-        for &(var, ty) in &vars {
-            trace!("no call gives {}", self.var_name(var));
-            self.give(var, Source::Dynamic, ty);
-        }
-        !vars.is_empty()
-    }
-
-    /// A variable's joined type, without making a block depend on it
-    fn peek(&mut self, var: VarId) -> TypeId {
-        self.accumulator(var).ty
-    }
-
-    /// A variable's joined type, making the block depend on it
-    fn joined(&mut self, var: VarId, at: At) -> TypeId {
-        let accumulator = self.accumulator(var);
-        accumulator.readers.insert((at.block, at.ctx));
-        accumulator.ty
-    }
-
     fn run(&mut self, block: BlockId, ctx: CtxId) {
         let Some(mut state) = self
+            .worklist
             .states
             .get(&(block, ctx))
             .map(|entry| entry.state.clone())
@@ -2128,11 +1266,11 @@ impl<'a, 'u> Flow<'a, 'u> {
             return;
         };
         if !self.observing() {
-            self.unsettled.remove(&(block, ctx));
-            self.gaps.remove(&(block, ctx));
-            self.passes.remove(&(block, ctx));
+            self.worklist.unsettled.remove(&(block, ctx));
+            self.worklist.gaps.remove(&(block, ctx));
+            self.worklist.passes.remove(&(block, ctx));
         }
-        self.epoch += 1;
+        self.worklist.epoch += 1;
         trace!(
             "run {}{}: {}",
             self.place(block, ctx),
@@ -2142,8 +1280,8 @@ impl<'a, 'u> Flow<'a, 'u> {
         let ir = self.ir;
         let data = ir.block(block);
         let func = ir.func(data.func);
-        self.current = Some(data.func);
-        self.escaped.clone_from(&data.escaped);
+        self.step.current = Some(data.func);
+        self.step.escaped.clone_from(&data.escaped);
         let at = At {
             block,
             ctx,
@@ -2188,7 +1326,7 @@ impl<'a, 'u> Flow<'a, 'u> {
         let Some(Divergence {
             span: call,
             decided: true,
-        }) = self.diverged
+        }) = self.step.diverged
         else {
             return;
         };
@@ -2264,7 +1402,7 @@ impl<'a, 'u> Flow<'a, 'u> {
     /// path: for good if it's `decided` never to return, and otherwise until what
     /// it waits on grows. The first such call is the one it stops at.
     fn diverge(&mut self, span: Span, decided: bool) {
-        if self.diverged.is_none() {
+        if self.step.diverged.is_none() {
             trace!(
                 "{}: {}",
                 self.tables.locate(self.unit, span),
@@ -2273,7 +1411,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                     false => "gives nothing yet",
                 }
             );
-            self.diverged = Some(Divergence { span, decided });
+            self.step.diverged = Some(Divergence { span, decided });
         }
     }
 
@@ -2281,7 +1419,7 @@ impl<'a, 'u> Flow<'a, 'u> {
     /// can't match, its narrowing leaves nothing, or a call in it gives bottom.
     fn step(&mut self, at: At, state: &mut State, step: &Step) -> bool {
         state.dup = false;
-        self.diverged = None;
+        self.step.diverged = None;
         match step {
             Step::Let { pattern, value } => {
                 let link = self.source_link(at, state, value);
@@ -2297,10 +1435,10 @@ impl<'a, 'u> Flow<'a, 'u> {
                     }
                     _ => None,
                 };
-                let outer = mem::replace(&mut self.iteratee, iteratee);
+                let outer = mem::replace(&mut self.step.iteratee, iteratee);
                 let ty = self.expect(at, state, &mut operands, value, expected);
-                self.iteratee = outer;
-                if self.diverged.is_some() {
+                self.step.iteratee = outer;
+                if self.step.diverged.is_some() {
                     return false;
                 }
                 let bound = self.bind(at, state, pattern, (ty, source), value.span, true);
@@ -2325,7 +1463,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                             None => self.result_expectation(var, at),
                         };
                         let ty = self.expect(at, state, &mut operands, value, expected);
-                        if self.diverged.is_some() {
+                        if self.step.diverged.is_some() {
                             return false;
                         }
                         self.assign(at, state, var, ty, value.span);
@@ -2337,21 +1475,26 @@ impl<'a, 'u> Flow<'a, 'u> {
                         value: ref item,
                         span,
                     } => {
-                        self.set(at, state, &mut operands, object, member, item, span);
+                        self.eval_ctx(at, state, &mut operands)
+                            .set(object, member, item, span);
                     }
                     Target::Index {
                         ref object,
                         ref args,
                         span,
                     } => {
-                        self.assign_index(at, state, &mut operands, object, &args[..], span);
+                        self.eval_ctx(at, state, &mut operands).assign_index(
+                            object,
+                            &args[..],
+                            span,
+                        );
                     }
                     Target::Import {
                         module, item, span, ..
                     } => {
                         let expected = self.written_import(module, item, span);
                         let ty = self.expect(at, state, &mut operands, value, expected);
-                        if self.diverged.is_some() {
+                        if self.step.diverged.is_some() {
                             return false;
                         }
                         match expected {
@@ -2383,17 +1526,19 @@ impl<'a, 'u> Flow<'a, 'u> {
                     .then(|| state.vars[self.slot(*var)].ty)
                     .filter(|&ty| ty != self.db.bottom() && !self.db.contains_unknown(ty));
                 let ty = match present {
-                    Some(present) => self.default_above(at, state, &mut operands, value, present),
+                    Some(present) => self
+                        .eval_ctx(at, state, &mut operands)
+                        .default_above(value, present),
                     None => self.expect(at, state, &mut operands, value, annotation),
                 };
-                if self.diverged.is_some() {
+                if self.step.diverged.is_some() {
                     return false;
                 }
                 let ty = match (presence, self.db.literal(ty)) {
                     (Some(Presence::Absent), Some(Literal::Nil | Literal::Sym(_))) => ty,
                     _ => self.default(*var, ty, value.span),
                 };
-                trace!("default {}: {}", self.var_name(*var), self.show(ty));
+                trace!("default {}: {}", self.var_name(*var), self.trace_type(ty));
                 let data = self.ir.var(*var);
                 if data.owner == at.func {
                     let slot = self.slot(*var);
@@ -2435,7 +1580,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                     for &var in &self.ir.func(func).escapes {
                         self.escape(state, var);
                         let slot = self.slot(var);
-                        self.escaped.set(slot, true);
+                        self.step.escaped.set(slot, true);
                     }
                 }
             }
@@ -2463,22 +1608,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                 }
             }
         }
-        self.diverged.is_none()
-    }
-
-    /// A variable escapes through a function being created: what its owner holds
-    /// joins its accumulator, and every assignment after does too. A type that
-    /// doesn't fit its annotation, such as one with a default's sentinel, joins
-    /// with the annotation.
-    fn escape(&mut self, state: &State, var: VarId) {
-        let ty = state.vars[self.slot(var)].ty;
-        let ty = match self.annotation(var) {
-            Some(annotation) if self.holds(ty, annotation) == Status::Contradicted => {
-                self.lub(annotation, ty)
-            }
-            _ => ty,
-        };
-        self.join(var, ty);
+        self.step.diverged.is_none()
     }
 
     /// An `(init)`'s receiver becomes observable at `span` while a field's variable
@@ -2533,32 +1663,6 @@ impl<'a, 'u> Flow<'a, 'u> {
             self.problem(Problem::SuperUninitialized { span, class, kind });
         }
         state.vars[slot].ty = initialized;
-    }
-
-    /// Whether assigning a variable joins its accumulator: an ivar's assignment by
-    /// another function, or by its owner where it may have escaped
-    fn publishes(&self, at: At, var: VarId) -> bool {
-        let data = self.ir.var(var);
-        data.flags.contains(VarFlags::INTERPROCEDURAL)
-            && (data.owner != at.func || self.escaped(var))
-    }
-
-    /// Whether the running function, which owns a variable, reads it from its
-    /// accumulator: it's exported, or volatile and may have escaped, so another
-    /// function may have assigned it
-    fn reads_through(&self, var: VarId) -> bool {
-        let flags = self.ir.var(var).flags;
-        flags.contains(VarFlags::EXPORTED)
-            || (flags.contains(VarFlags::VOLATILE) && self.escaped(var))
-    }
-
-    /// Whether a variable the running function owns may have escaped at the
-    /// running step: an exported variable or a `do` block's signature always may
-    fn escaped(&self, var: VarId) -> bool {
-        let data = self.ir.var(var);
-        data.flags.contains(VarFlags::EXPORTED)
-            || data.origin == Origin::Signature
-            || self.escaped[self.slot(var)]
     }
 
     /// The type an assignment stores: a literal assigned to a declared local or a
@@ -2625,21 +1729,13 @@ impl<'a, 'u> Flow<'a, 'u> {
         if let Some(Literal::Nil | Literal::Sym(_)) = self.db.literal(ty) {
             return self.lub(annotation, ty);
         }
-        let (status, unsettled) = self.relate(ty, annotation, false, |solver, outcome| {
-            let unsettled = (outcome.status == Status::Unresolved)
-                .then(|| self.unsettled(span, solver, &outcome));
-            (outcome.status, unsettled)
-        });
-        if status == Status::Contradicted {
+        if self.conform(ty, annotation, false, span) == Status::Contradicted {
             let (found, annotation) = self.pair(ty, annotation);
             self.problem(Problem::Default {
                 span,
                 found,
                 annotation,
             });
-        }
-        if let Some(unsettled) = unsettled {
-            self.settle_unresolved(unsettled);
         }
         annotation
     }
@@ -2668,46 +1764,6 @@ impl<'a, 'u> Flow<'a, 'u> {
             self.join(var, joined);
         }
         ty
-    }
-
-    /// A value a function gives a variable of an enclosing one, if its type
-    /// holds only binders that function declares or is lifted over. Any other is
-    /// a binder of a function between them, which means nothing outside it: the
-    /// value is reported and is dynamic there. A `do` block's result is exempt,
-    /// since it's only read as the result of the block's type, which is generic
-    /// over the binders the block writes.
-    fn contained(&mut self, at: At, var: VarId, ty: TypeId, span: Span) -> TypeId {
-        let (db, ir, tables) = (self.db, self.ir, self.tables);
-        let owner = ir.var(var).owner;
-        let signature = ir.func(at.func).signature.as_ref();
-        if owner == at.func || signature.is_some_and(|signature| signature.result == Some(var)) {
-            return ty;
-        }
-        let mut scope = None;
-        let escaped = db.walk(ty, |id, _| {
-            if !matches!(db.ty(id), Type::Rigid { .. }) {
-                return ControlFlow::Continue(());
-            }
-            let scope = scope.get_or_insert_with(|| match ir.func(owner).kind.scope() {
-                Some(decl) => tables.group_rigids(db, (decl, tables.primary_sig(decl))),
-                None => Vec::new(),
-            });
-            match scope.contains(&id) {
-                true => ControlFlow::Continue(()),
-                false => ControlFlow::Break(id),
-            }
-        });
-        let ControlFlow::Break(binder) = escaped else {
-            return ty;
-        };
-        let found = self.subject(ty);
-        let binder = (binder != ty).then(|| self.subject(binder));
-        self.problem(Problem::Escaped {
-            span,
-            found,
-            binder,
-        });
-        db.unknown()
     }
 
     /// Bind a pattern to a value at `span`, recording each binding, and linking
@@ -2821,7 +1877,7 @@ impl<'a, 'u> Flow<'a, 'u> {
         if data.owner == at.func && !data.flags.contains(VarFlags::HOISTED) {
             // A fresh cell, which no function has captured yet
             let slot = self.slot(var);
-            self.escaped.set(slot, false);
+            self.step.escaped.set(slot, false);
         }
         let ty = self.assign(at, state, var, ty, span);
         if let Origin::Source(span, _) = self.ir.var(var).origin {
@@ -2958,174 +2014,12 @@ impl<'a, 'u> Flow<'a, 'u> {
         }
     }
 
-    /// Narrow a variable whose type the running function caches. Returns whether
-    /// anything is left.
-    fn assume(&mut self, at: At, state: &mut State, assume: &Assume) -> bool {
-        let data = self.ir.var(assume.var);
-        let slot = if data.owner == at.func {
-            if self.reads_through(assume.var) {
-                // An accumulator isn't narrowed
-                return true;
-            }
-            self.slot(assume.var)
-        } else {
-            match self.cached(at, assume.var) {
-                Some(slot) => slot,
-                None => return true,
-            }
-        };
-        let mut none = VecDeque::new();
-        let bottom = self.db.bottom();
-        // An operand with no value yet, such as a captured variable whose
-        // accumulator hasn't grown, leaves nothing: narrowing nothing would let the
-        // edge's state join a wider type than the operand later narrows to
-        let shape;
-        let target = match &assume.against {
-            &Against::Decl(decl) => Some(NarrowTarget::Class(decl)),
-            Against::Shape(items) => match self.designated(Designated::Unpack) {
-                Some(unpack) => {
-                    shape = self.pattern_shape(at, state, items);
-                    Some(NarrowTarget::Shape {
-                        unpack,
-                        pattern: &shape,
-                    })
-                }
-                None => None,
-            },
-            Against::Class(class) => {
-                let ty = self.eval(at, state, &mut none, class);
-                if ty == bottom {
-                    return false;
-                }
-                match self.object_target(ty) {
-                    // A failed test against a `Type[C]` may leave a `C`
-                    Some((_, false)) if assume.negated => return true,
-                    target => target.map(|(target, _)| target),
-                }
-            }
-            Against::Value(value) => {
-                let ty = self.eval(at, state, &mut none, value);
-                if ty == bottom {
-                    return false;
-                }
-                let literal = self.db.literal(ty).is_some();
-                literal.then(|| NarrowTarget::Literal(self.db.regular(ty)))
-            }
-        };
-        let Some(target) = target else {
-            return true;
-        };
-        if matches!(target, NarrowTarget::Literal(_))
-            && assume.relation != super::cfg::Relation::Exact
-        {
-            return true;
-        }
-        let fact = &mut state.vars[slot];
-        if fact.ty == bottom {
-            return true;
-        }
-        let gas = Gas::default();
-        let narrowed = self
-            .solver(&gas)
-            .narrow(fact.ty, assume.relation, assume.negated, target);
-        trace!(
-            "assume {}{} {:?} {}: {} to {}{}",
-            if assume.negated { "not " } else { "" },
-            self.var_name(assume.var),
-            assume.relation,
-            match target {
-                NarrowTarget::Class(decl) => self.tables.qualified(decl),
-                NarrowTarget::Literal(ty) | NarrowTarget::Instance(ty) => self.show(ty),
-                NarrowTarget::Shape { .. } => "a pattern".into(),
-            },
-            self.show(fact.ty),
-            self.show(narrowed),
-            if narrowed == bottom {
-                " (unreachable)"
-            } else {
-                ""
-            }
-        );
-        fact.ty = narrowed;
-        let link = fact.link;
-        narrowed != bottom && link.is_none_or(|link| self.correlate(state, link, narrowed))
-    }
-
-    /// Drop the columns of a group where a value narrowed to `narrowed` can't lie,
-    /// by its row, and refine each value linked to the group by what its row's
-    /// remaining columns give, which hold it on their own. Returns whether any
-    /// column is left.
-    fn correlate(&self, state: &mut State, link: Link, narrowed: TypeId) -> bool {
-        let bottom = self.db.bottom();
-        let gas = Gas::default();
-        let solver = self.solver(&gas);
-        let group = &mut state.groups[link.group.index()];
-        if group.columns.is_empty() {
-            return true;
-        }
-        let row = link.row as usize;
-        let mut dropped = false;
-        for column in &mut group.columns {
-            if column[row] != bottom && solver.disjoint_types(column[row], narrowed) {
-                column.fill(bottom);
-                dropped = true;
-            }
-        }
-        if !dropped {
-            return true;
-        }
-        trace!(
-            "correlate g{}.{}: dropped columns",
-            link.group.index(),
-            link.row
-        );
-        let rows = group.columns.first().map_or(0, |column| column.len());
-        let rows: Vec<TypeId> = (0..rows)
-            .map(|row| {
-                group
-                    .columns
-                    .iter()
-                    .fold(bottom, |joined, column| solver.lub(joined, column[row]))
-            })
-            .collect();
-        if rows.iter().all(|&ty| ty == bottom) {
-            return false;
-        }
-        let refined = |ty: &mut TypeId, linked: Option<Link>| {
-            if let Some(other) = linked
-                && other.group == link.group
-            {
-                *ty = solver.refine(*ty, rows[other.row as usize]);
-            }
-        };
-        for var in &mut state.vars {
-            refined(&mut var.ty, var.link);
-        }
-        for operand in &mut state.stack {
-            refined(&mut operand.ty, operand.link);
-        }
-        true
-    }
-
-    /// A type narrowed to its truthy values: without `nil` and `false`, the only
-    /// values always falsy
-    fn truthy(&self, ty: TypeId) -> TypeId {
-        let gas = Gas::default();
-        let solver = self.solver(&gas);
-        [Literal::Nil, Literal::Bool(false)]
-            .into_iter()
-            .fold(ty, |ty, literal| {
-                let target = NarrowTarget::Literal(self.db.intern(Type::Literal(literal)));
-                solver.narrow(ty, super::cfg::Relation::Exact, true, target)
-            })
-    }
-
     /// Continue from a block's end along the edges its terminal takes. None is
     /// taken if a call in it gives bottom, though the handler still is where it
     /// can throw first.
     fn terminal(&mut self, at: At, mut state: State) {
         let data = self.ir.block(at.block);
-        self.diverged = None;
+        self.step.diverged = None;
         match &data.terminal {
             &Terminal::Branch { target, .. } => self.flow(at.ctx, target, state),
             Terminal::If { cond, then, else_ } => {
@@ -3136,7 +2030,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                 state.dup = false;
                 let mut operands = Self::operands(&mut state, holes(cond));
                 self.eval(at, &mut state, &mut operands, cond);
-                if self.diverged.is_some() {
+                if self.step.diverged.is_some() {
                     return;
                 }
                 let mut truthy = state.clone();
@@ -3165,7 +2059,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                 let mut operands = Self::operands(&mut state, holes(value));
                 self.raise(at.ctx, data.handler, &state);
                 let ty = self.eval(at, &mut state, &mut operands, value);
-                if self.diverged.is_some() {
+                if self.step.diverged.is_some() {
                     return;
                 }
                 let mut bound = state.clone();
@@ -3193,7 +2087,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                 let mut rest = state.stack.last().expect("the exception").ty;
                 for (class, clause) in clauses {
                     let ty = self.eval(at, &mut state, &mut operands, class);
-                    if self.diverged.is_some() {
+                    if self.step.diverged.is_some() {
                         return;
                     }
                     let caught = match self.object_target(ty) {
@@ -3228,7 +2122,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                 self.raise(at.ctx, data.handler, &state);
                 let iteratee = iter.map(|iter| self.read(at, &state, iter).ty);
                 let item = self.next(at, &mut state, iteratee, *span);
-                if self.diverged.is_some() {
+                if self.step.diverged.is_some() {
                     return;
                 }
                 let mut bound = state.clone();
@@ -3249,20 +2143,20 @@ impl<'a, 'u> Flow<'a, 'u> {
                 }
                 let mut operands = Self::operands(&mut state, holes(value));
                 self.eval(at, &mut state, &mut operands, value);
-                if self.diverged.is_some() {
+                if self.step.diverged.is_some() {
                     return;
                 }
                 self.raise(at.ctx, data.handler, &state);
             }
             &Terminal::Leave { entry, tag } => {
-                let ctx = self.contexts.push(at.ctx, tag);
+                let ctx = self.worklist.contexts.push(at.ctx, tag);
                 self.merge(entry, ctx, state);
             }
             Terminal::EndFinally => {
-                let tags = self.contexts.tags(at.ctx);
+                let tags = self.worklist.contexts.tags(at.ctx);
                 let tag = *tags.last().expect("a `finally` is entered with a tag");
                 let depth = u32::try_from(tags.len() - 1).expect("depths fit");
-                let outer = self.contexts.truncate(at.ctx, depth);
+                let outer = self.worklist.contexts.truncate(at.ctx, depth);
                 match tag {
                     Tag::Goto(target) => self.flow(outer, target, state),
                     Tag::Rethrow => self.raise(outer, data.handler, &state),
@@ -3285,7 +2179,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                 let expected = self.result_expectation(result, at);
                 let mut operands = Self::operands(&mut state, holes(value));
                 let ty = self.expect(at, &mut state, &mut operands, value, expected);
-                if self.diverged.is_some() {
+                if self.step.diverged.is_some() {
                     return;
                 }
                 self.check(at, result, ty, value.span);
@@ -3316,6 +2210,37 @@ impl<'a, 'u> Flow<'a, 'u> {
     }
 }
 
+/// Each signature owner that `key`'s binder group refers to, with its signature
+/// key
+pub(super) fn scope_owners<'a>(
+    tables: &'a Tables<'_>,
+    key: (DeclId, usize),
+) -> impl Iterator<Item = (DeclId, (DeclId, usize))> + 'a {
+    tables.group(key).into_iter().flatten().map(move |binder| {
+        let key = (binder.decl, binder.sig);
+        let owner = tables.sig_decl(key).expect("every signature is declared");
+        (owner, key)
+    })
+}
+
+/// Add the rigid groups referenced by `key`'s binder group to `scope`,
+/// returning whether any new group was added
+pub(super) fn extend_scope(
+    scope: &mut Vec<(DeclId, Arc<[TypeId]>)>,
+    db: &Database,
+    tables: &Tables<'_>,
+    key: (DeclId, usize),
+) -> bool {
+    let mut added = false;
+    for (owner, key) in scope_owners(tables, key) {
+        if !scope.iter().any(|(decl, _)| *decl == owner) {
+            scope.push((owner, tables.group_rigids(db, key).into()));
+            added = true;
+        }
+    }
+    added
+}
+
 /// A declaration's type under its rigids, if it's a function type. An overloaded
 /// def's implementation isn't described by its type until overloads are resolved.
 fn declared_function(db: &Database, tables: &Tables<'_>, decl: DeclId) -> Option<Function> {
@@ -3325,45 +2250,6 @@ fn declared_function(db: &Database, tables: &Tables<'_>, decl: DeclId) -> Option
         return None;
     }
     tables.declared_signature(db, decl, tables.primary_sig(decl))
-}
-
-/// A `do` block's declared type with `own`, a type for each channel it omits,
-/// in place of its references to them. A function type its signature writes
-/// without a channel shares the block's.
-///
-/// The block isn't generic over a channel even when nothing at a use
-/// constrains it: generalizing that one is #743's.
-pub(super) fn instantiate_block(db: &Database, declared: &Function, own: &[TypeId]) -> Function {
-    if own.is_empty() {
-        return declared.clone();
-    }
-    let instantiate = |ty| db.instantiate(ty, own);
-    Function {
-        params: instantiate(declared.params),
-        result: instantiate(declared.result),
-        input: declared.input.map(instantiate),
-        output: declared.output.map(instantiate),
-    }
-}
-
-/// Why an undecided check's outcome is undecided, each reason once
-fn residuals<'a>(diagnostics: impl IntoIterator<Item = &'a Diagnostic>) -> Vec<Residual> {
-    let mut residuals = Vec::new();
-    for diagnostic in diagnostics {
-        if let super::solver::Issue::Residual(residual) = diagnostic.issue
-            && !residuals.contains(&residual)
-        {
-            residuals.push(residual);
-        }
-    }
-    // Running out of work leaves what it didn't get to undecided too
-    if residuals.contains(&Residual::Exhausted) {
-        return vec![Residual::Exhausted];
-    }
-    if residuals.is_empty() {
-        residuals.push(Residual::Unsupported("no reason recorded"));
-    }
-    residuals
 }
 
 /// How many operand holes an expression has
@@ -3412,67 +2298,6 @@ fn throws(step: &Step) -> bool {
         | Step::Capture(_)
         | Step::Cache(_)
         | Step::Escape { .. } => false,
-    }
-}
-
-/// Each block's place in the queue, its reverse postorder index over every edge
-/// from each function's entry in turn, and whether an edge to it retreats in that
-/// order, which makes it a widening point. Blocks no edge reaches come last.
-fn order(ir: &Ir) -> Blocks {
-    let count = ir.blocks().count();
-    let successors = |block: BlockId| {
-        let data = ir.block(block);
-        let mut next: Vec<BlockId> = data.terminal.successors().collect();
-        if let Terminal::Leave {
-            tag: Tag::Goto(target),
-            ..
-        } = data.terminal
-        {
-            next.push(target);
-        }
-        next.extend(data.handler);
-        next
-    };
-    let mut visited = vec![false; count];
-    let mut postorder = Vec::with_capacity(count);
-    let roots = ir
-        .funcs()
-        .map(|(_, func)| func.entry)
-        .chain(ir.blocks().map(|(id, _)| id));
-    for root in roots {
-        if visited[root.index()] {
-            continue;
-        }
-        visited[root.index()] = true;
-        let mut stack = vec![(root, successors(root), 0)];
-        while let Some((block, next, index)) = stack.last_mut() {
-            if let Some(&target) = next.get(*index) {
-                *index += 1;
-                if !visited[target.index()] {
-                    visited[target.index()] = true;
-                    stack.push((target, successors(target), 0));
-                }
-            } else {
-                postorder.push(*block);
-                stack.pop();
-            }
-        }
-    }
-    let mut rank = vec![0; count];
-    for (index, block) in postorder.iter().rev().enumerate() {
-        rank[block.index()] = u32::try_from(index).expect("graph too large");
-    }
-    let mut widens = bitbox![0; count];
-    for (block, _) in ir.blocks() {
-        for target in successors(block) {
-            if rank[target.index()] <= rank[block.index()] {
-                widens.set(target.index(), true);
-            }
-        }
-    }
-    Blocks {
-        rank: rank.into(),
-        widens,
     }
 }
 

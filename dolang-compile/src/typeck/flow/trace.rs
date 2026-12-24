@@ -10,8 +10,8 @@ use crate::typeck::{
 };
 
 impl Flow<'_, '_> {
-    /// A type as diagnostics show it
-    pub(super) fn show(&self, ty: TypeId) -> String {
+    /// A type as the flow trace shows it
+    pub(super) fn trace_type(&self, ty: TypeId) -> String {
         self.tables.render_type(self.db, ty)
     }
 
@@ -34,7 +34,7 @@ impl Flow<'_, '_> {
             }
         };
         let mut out = format!("b{} of f{} {name}", block.index(), func.index());
-        let tags = self.contexts.tags(ctx);
+        let tags = self.worklist.contexts.tags(ctx);
         if !tags.is_empty() {
             let tags: Vec<String> = tags
                 .iter()
@@ -65,9 +65,9 @@ impl Flow<'_, '_> {
             .filter(|(_, fact, _, _)| fact.ty != bottom || fact.unassigned)
             .map(|(var, fact, escaped, link)| {
                 let ty = match (fact.unassigned, fact.ty == bottom) {
-                    (false, _) => self.show(fact.ty),
+                    (false, _) => self.trace_type(fact.ty),
                     (true, true) => "unassigned".to_owned(),
-                    (true, false) => format!("{} | unassigned", self.show(fact.ty)),
+                    (true, false) => format!("{} | unassigned", self.trace_type(fact.ty)),
                 };
                 let mark = if escaped { "^" } else { "" };
                 format!("{}{mark}{}: {ty}", self.var_name(var), show_link(link))
@@ -77,7 +77,9 @@ impl Flow<'_, '_> {
             let stack: Vec<String> = state
                 .stack
                 .iter()
-                .map(|operand| format!("{}{}", self.show(operand.ty), show_link(operand.link)))
+                .map(|operand| {
+                    format!("{}{}", self.trace_type(operand.ty), show_link(operand.link))
+                })
                 .collect();
             parts.push(format!("stack [{}]", stack.join(", ")));
         }
@@ -89,7 +91,8 @@ impl Flow<'_, '_> {
                 .columns
                 .iter()
                 .map(|column| {
-                    let entries: Vec<String> = column.iter().map(|&ty| self.show(ty)).collect();
+                    let entries: Vec<String> =
+                        column.iter().map(|&ty| self.trace_type(ty)).collect();
                     format!("[{}]", entries.join(", "))
                 })
                 .collect();
