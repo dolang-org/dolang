@@ -50,7 +50,7 @@ def cached[R @ {*(Sym): Value}]
   block@TestFn[R] ...rest@R <ScriptIn >ScriptOut
 do
   CACHE_DIR.create_dir all: true
-  env XDG_CACHE_HOME: $CACHE_DIR XDG_DATA_HOME: (CACHE_DIR / "local") do block(...rest)
+  env XDG_CACHE_HOME: $CACHE_DIR XDG_DATA_HOME: (CACHE_DIR / "local") XDG_CONFIG_HOME: (CACHE_DIR / "config") do block(...rest)
 
 # A digest that nothing hashes to, for asserting that a pin is checked at all.
 let WRONG_DIGEST = "blake3:0000000000000000000000000000000000000000000000000000000000000000"
@@ -86,7 +86,7 @@ def artifacts_are_fetched_before_anything_is_created()
   # which is the only part of this that touches libvirt.
   require_programs ["virsh", "libvirtd"]
   with_temp_dir do |dir|
-    env XDG_CACHE_HOME: (dir / "cache") XDG_DATA_HOME: (dir / "data") do
+    env XDG_CACHE_HOME: (dir / "cache") XDG_DATA_HOME: (dir / "data") XDG_CONFIG_HOME: (dir / "config") do
       let name = "dolang-libvirt-artifact-$(rand.str 8)"
       let workdir = (dir / "data" / APP / "libvirt" / "domains" / name)
       let image = (dir / "image.qcow2")
