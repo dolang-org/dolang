@@ -222,12 +222,13 @@ def login_environment_import_and_cleanup <ScriptIn >ScriptOut
         assert_eq (b"".join bytes) b"a\xffb"
       finally
         time.timeout 10 do vfs.stop()
-      let pid = (fs.Path "$script.daemon").read_str().trim()
+      let pid = int((fs.Path "$script.daemon").read_str().trim())
       time.timeout 10 do
         loop
           try
-            run sh -c "kill -0 $pid" stderr: $std.null
-          catch proc.Error: _
+            if (proc.info(pid).status != nil)
+              break
+          catch sys.NotFoundError: _
             break
           time.sleep 0.02
       let overridden = snapshot ["--login-env=$script", "--set", "FROM_PROFILE=override"]

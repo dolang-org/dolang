@@ -199,6 +199,20 @@ mod platform {
         }
     }
 
+    pub(super) fn group_alive(pgid: u32) -> Result<bool> {
+        let mib = [
+            libc::CTL_KERN,
+            libc::KERN_PROC,
+            libc::KERN_PROC_PGRP,
+            pgid as libc::c_int,
+        ];
+        match sysctl(&mib) {
+            Ok(bytes) => Ok(parse_table(&bytes).into_iter().any(|listed| !listed.exited)),
+            Err(error) if error.raw_os_error() == Some(libc::ESRCH) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     pub(super) fn exe(pid: u32) -> Option<path::PathBuf> {
         let mib = [
             libc::CTL_KERN,
@@ -509,6 +523,17 @@ mod platform {
         Ok(bsdinfo(pid).as_ref().map(listed_from))
     }
 
+    pub(super) fn group_alive(pgid: u32) -> Result<bool> {
+        for listed in scan()? {
+            if bsdinfo(listed.pid)
+                .is_some_and(|info| info.pbi_pgid == pgid && info.pbi_status != libc::SZOMB)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn exe(pid: u32) -> Option<path::PathBuf> {
         let mut buffer = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
         // SAFETY: `buffer` is as long as the length passed.
@@ -591,6 +616,12 @@ fn describe(session: Uuid, listed: Listed) -> ProcessInfo {
         // reported as gone and nothing more.
         exit: listed.exited.then_some(ProcessExit { code: None }),
     }
+}
+
+pub(super) async fn group_alive(pgid: u32) -> Result<bool> {
+    tokio::task::spawn_blocking(move || platform::group_alive(pgid))
+        .await
+        .map_err(Error::other)?
 }
 
 impl Processes {

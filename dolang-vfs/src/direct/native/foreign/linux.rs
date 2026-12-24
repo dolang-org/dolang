@@ -74,6 +74,7 @@ struct Stat {
     /// the process has exited.
     state: char,
     ppid: Option<u32>,
+    pgrp: Option<u32>,
     start: StartTime,
 }
 
@@ -90,12 +91,14 @@ fn parse_stat(text: &str) -> Option<Stat> {
     // Fields are 1-based and `comm` is field 2, so `rest` starts at field 3.
     let state = rest.next()?.chars().next()?;
     let ppid = rest.next()?.parse().ok();
-    // `starttime` is field 22, four past `ppid`'s field 4.
-    let start = rest.nth(17)?.parse().ok()?;
+    let pgrp = rest.next()?.parse().ok();
+    // `starttime` is field 22; skip fields 6..=21.
+    let start = rest.nth(16)?.parse().ok()?;
     Some(Stat {
         name,
         state,
         ppid,
+        pgrp,
         start: StartTime(start),
     })
 }
@@ -192,6 +195,7 @@ fn read_info(session: Uuid, pid: u32) -> Result<Option<ProcessInfo>> {
         name,
         state,
         ppid,
+        pgrp: _,
         start,
     }) = parse_stat(&stat)
     else {
@@ -215,6 +219,38 @@ fn read_info(session: Uuid, pid: u32) -> Result<Option<ProcessInfo>> {
         // the fact and nothing else.
         exit: matches!(state, 'Z' | 'X').then_some(ProcessExit { code: None }),
     }))
+}
+
+pub(super) async fn group_alive(pgid: u32) -> Result<bool> {
+    tokio::task::spawn_blocking(move || {
+        for entry in fs::read_dir("/proc")? {
+            let name = OsString::from_vec(entry?.file_name().into_vec());
+            let Some(pid) = name.to_str().and_then(|name| name.parse::<u32>().ok()) else {
+                continue;
+            };
+            let stat = match fs::read_to_string(format!("/proc/{pid}/stat")) {
+                Ok(text) => text,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        IoErrorKind::NotFound | IoErrorKind::PermissionDenied
+                    ) || error.raw_os_error() == Some(libc::ESRCH) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if let Some(Stat { state, pgrp, .. }) = parse_stat(&stat)
+                && pgrp == Some(pgid)
+                && !matches!(state, 'Z' | 'X')
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    })
+    .await
+    .map_err(Error::other)?
 }
 
 impl Processes {
@@ -432,5 +468,24 @@ mod tests {
 
         let status = child.wait().await.unwrap();
         assert_eq!(status.code(), Some(3));
+    }
+
+    #[tokio::test]
+    async fn group_alive_ignores_unreaped_zombies() {
+        let mut child = tokio::process::Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let pgid = child.id().expect("a spawned child has a PID");
+        let process = Process::open(Uuid::new_v4(), pgid, None).await.unwrap();
+
+        process.wait().await.unwrap();
+        // The child has exited but has not been reaped, so kill(-pgid, 0) still
+        // succeeds while group_alive recognizes the zombie as exited.
+        assert_eq!(unsafe { libc::kill(-(pgid as libc::pid_t), 0) }, 0);
+        assert!(!group_alive(pgid).await.unwrap());
+
+        child.wait().await.unwrap();
     }
 }

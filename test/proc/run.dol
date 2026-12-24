@@ -131,17 +131,19 @@ def background_strand_process_groups <ScriptIn >ScriptOut
       sleep 0.01
       attempts = (attempts + 1)
     assert $pid_path.exists()
-    let pid = pid_path.read_str().trim()
+    let pid = int(pid_path.read_str().trim())
 
     worker.cancel()
     assert_throws $CanceledError do worker.join()
     # Wait for process group to exit
-    loop
-      try
-        run sh -c "kill -0 $pid" stderr: $null
-      catch proc.Error: _
-        break
-      sleep 0.1
+    timeout 10 do
+      loop
+        try
+          if (proc.info(pid).status != nil)
+            break
+        catch sys.NotFoundError: _
+          break
+        sleep 0.02
 
 #[test, vfs]
 def echo_sub()

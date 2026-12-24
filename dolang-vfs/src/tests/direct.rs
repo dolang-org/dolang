@@ -129,8 +129,13 @@ async fn wait_for_pid(path: &Path) -> libc::pid_t {
 }
 
 #[cfg(unix)]
-fn process_exists(pid: libc::pid_t) -> bool {
-    (unsafe { libc::kill(pid, 0) }) == 0
+async fn process_exists(vfs: &Vfs, pid: libc::pid_t) -> bool {
+    let pid = u32::try_from(pid).expect("pid should be positive");
+    match vfs.describe_process(pid).await {
+        Ok(info) => info.exit().is_none(),
+        Err(err) if err.kind() == ErrorKind::NotFound => false,
+        Err(err) => panic!("unexpected error describing process {pid}: {err}"),
+    }
 }
 
 #[cfg(unix)]
@@ -155,7 +160,7 @@ async fn background_termination_signals_the_process_group() {
 
     assert!(child.terminate().await.unwrap().is_some());
     for _ in 0..100 {
-        if !process_exists(descendant) {
+        if !process_exists(&direct, descendant).await {
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -188,13 +193,13 @@ async fn kill_ends_a_child_whose_terminate_was_cut_short() {
     let cut_short =
         tokio::time::timeout(std::time::Duration::from_millis(100), child.terminate()).await;
     assert!(cut_short.is_err());
-    assert!(process_exists(pid));
+    assert!(process_exists(&direct, pid).await);
     let status = tokio::time::timeout(std::time::Duration::from_secs(10), child.kill())
         .await
         .unwrap()
         .unwrap();
     assert!(!status.unwrap().success());
-    assert!(!process_exists(pid));
+    assert!(!process_exists(&direct, pid).await);
 }
 
 #[cfg(unix)]
@@ -221,7 +226,7 @@ async fn force_false_orphans_the_background_process_group() {
     let group = wait_for_pid(&pid_path).await;
 
     assert_eq!(child.terminate().await.unwrap(), None);
-    assert!(process_exists(group));
+    assert!(process_exists(&direct, group).await);
     unsafe {
         libc::kill(-group, libc::SIGKILL);
     }

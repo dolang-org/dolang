@@ -147,6 +147,26 @@ impl Process {
     }
 }
 
+/// Reports whether any non-exited process belongs to process group `pgid`.
+///
+/// Unlike `kill(-pgid, 0)`, unreaped zombies do not count as alive.
+#[cfg(unix)]
+pub(crate) async fn process_group_alive(pgid: u32) -> Result<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::group_alive(pgid).await
+    }
+    #[cfg(any(target_os = "freebsd", target_os = "macos"))]
+    {
+        bsd::group_alive(pgid).await
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "macos")))]
+    {
+        let _ = pgid;
+        Ok(true)
+    }
+}
+
 /// Reports a PID whose identity no longer matches what the caller expected.
 ///
 /// Distinct from a plain "no such process": the PID exists, it is simply not
