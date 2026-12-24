@@ -84,10 +84,7 @@ pub class Indicator
   #
   # ## Example
   #
-  # ```playground
-  # #> import io progress
-  # #> let src = io.Cursor "hello, world"
-  # #> let dst = BinBuf()
+  # ```
   # progress.with do
   #   progress.show total: 12 units: :BYTES: message: "copying" do |w|
   #     io.copy $w.track(src) $dst
@@ -163,9 +160,7 @@ pub @let Units = $
 #
 # ## Example
 #
-# ```playground
-# #> import progress
-# #> def do_step_1() => nil
+# ```
 # progress.with do
 #   progress.show total: 3 message: "building" do |w|
 #     progress.show message: "step 1" do |_|
@@ -363,8 +358,7 @@ pub @let Style = BaseDict $
 #
 # ## Example
 #
-# ```playground
-# #> import progress
+# ```
 # progress.with do
 #   progress.show total: 100 message: "downloading" do |w|
 #     for _ = Range 100
