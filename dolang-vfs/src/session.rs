@@ -78,42 +78,6 @@ pub(crate) fn current_environment() -> impl Iterator<Item = (String, String)> {
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::extension::ExtensionSet;
-
-    #[test]
-    fn extension_versions_are_collated_and_negotiated() {
-        let extensions = ExtensionSet::from_pairs([
-            ("example".to_owned(), 3),
-            ("other".to_owned(), 4),
-            ("example".to_owned(), 1),
-            ("example".to_owned(), 2),
-        ])
-        .unwrap();
-
-        assert_eq!(extensions.versions("example"), Some([1, 2, 3].as_slice()));
-        assert!(extensions.supports("example", 2));
-        assert!(!extensions.supports("example", 4));
-        assert_eq!(
-            extensions.maximum_common_version("example", &[2, 7, 1]),
-            Some(2)
-        );
-        assert_eq!(extensions.maximum_common_version("missing", &[1]), None);
-    }
-
-    #[test]
-    fn duplicate_extension_version_is_rejected() {
-        let error = ExtensionSet::from_pairs([
-            ("example".to_owned(), 2),
-            ("example".to_owned(), 1),
-            ("example".to_owned(), 2),
-        ])
-        .unwrap_err();
-        assert!(error.message().contains("example version 2"));
-    }
-}
-
 /// Marker for a regular file retained by a VFS RPC session.
 #[cfg(not(web))]
 #[derive(Debug)]
@@ -156,3 +120,39 @@ pub(crate) struct ProcessEnumMarker;
 #[cfg(not(web))]
 #[derive(Debug)]
 pub(crate) struct ListenerMarker;
+
+#[cfg(test)]
+mod tests {
+    use crate::extension::ExtensionSet;
+
+    #[test]
+    fn extension_versions_are_collated_and_negotiated() {
+        let extensions = ExtensionSet::from_pairs([
+            ("example".to_owned(), 3),
+            ("other".to_owned(), 4),
+            ("example".to_owned(), 1),
+            ("example".to_owned(), 2),
+        ])
+        .unwrap();
+
+        assert_eq!(extensions.versions("example"), Some([1, 2, 3].as_slice()));
+        assert!(extensions.supports("example", 2));
+        assert!(!extensions.supports("example", 4));
+        assert_eq!(
+            extensions.maximum_common_version("example", &[2, 7, 1]),
+            Some(2)
+        );
+        assert_eq!(extensions.maximum_common_version("missing", &[1]), None);
+    }
+
+    #[test]
+    fn duplicate_extension_version_is_rejected() {
+        let error = ExtensionSet::from_pairs([
+            ("example".to_owned(), 2),
+            ("example".to_owned(), 1),
+            ("example".to_owned(), 2),
+        ])
+        .unwrap_err();
+        assert!(error.message().contains("example version 2"));
+    }
+}

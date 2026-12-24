@@ -915,28 +915,6 @@ impl Default for TerminationPolicy {
     }
 }
 
-#[cfg(test)]
-mod policy_tests {
-    use super::{Signal, TerminationPolicy};
-    use std::time::Duration;
-
-    #[test]
-    fn termination_policy_construction_and_mutation() {
-        let mut policy = TerminationPolicy::new(Signal::Int, Duration::from_secs(2), false);
-        assert_eq!(policy.signal(), Signal::Int);
-        assert_eq!(policy.grace(), Duration::from_secs(2));
-        assert!(!policy.force());
-        policy
-            .set_signal(Signal::Term)
-            .set_grace(Duration::from_secs(3))
-            .set_force(true);
-        assert_eq!(
-            policy,
-            TerminationPolicy::new(Signal::Term, Duration::from_secs(3), true)
-        );
-    }
-}
-
 #[cfg(unix)]
 use std::os::fd::{AsFd, OwnedFd};
 #[cfg(windows)]
@@ -1500,5 +1478,27 @@ impl TokioRead for NativePipeRecv {
                 Poll::Ready(Err(io::Error::other(error)))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::{Signal, TerminationPolicy};
+    use std::time::Duration;
+
+    #[test]
+    fn termination_policy_construction_and_mutation() {
+        let mut policy = TerminationPolicy::new(Signal::Int, Duration::from_secs(2), false);
+        assert_eq!(policy.signal(), Signal::Int);
+        assert_eq!(policy.grace(), Duration::from_secs(2));
+        assert!(!policy.force());
+        policy
+            .set_signal(Signal::Term)
+            .set_grace(Duration::from_secs(3))
+            .set_force(true);
+        assert_eq!(
+            policy,
+            TerminationPolicy::new(Signal::Term, Duration::from_secs(3), true)
+        );
     }
 }
