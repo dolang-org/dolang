@@ -98,13 +98,17 @@ impl Database {
                 self.allocate_unit();
             }
         }
-        let intrinsics = Intrinsic::ALL
-            .into_iter()
-            .filter_map(|intrinsic| match *from.ty(from.intrinsic(intrinsic)?) {
-                Type::Decl(decl) => Some((decl, intrinsic)),
-                _ => None,
-            })
-            .collect();
+        let intrinsics = if shared.is_some() {
+            FxHashMap::default()
+        } else {
+            Intrinsic::ALL
+                .into_iter()
+                .filter_map(|intrinsic| match *from.ty(from.intrinsic(intrinsic)?) {
+                    Type::Decl(decl) => Some((decl, intrinsic)),
+                    _ => None,
+                })
+                .collect()
+        };
         Copier {
             from,
             into: self,

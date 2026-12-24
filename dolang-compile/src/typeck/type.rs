@@ -1348,11 +1348,23 @@ impl Shared {
         self.symbol_count - self.symbols.len()
     }
 
-    fn ty(&self, id: TypeId) -> &Type {
+    pub(in crate::typeck) fn ty(&self, id: TypeId) -> &Type {
         match &self.parent {
             Some(parent) if id.index() < parent.type_count => parent.ty(id),
             _ => &self.types[TypeId::new(id.index() - self.type_offset())],
         }
+    }
+
+    pub(in crate::typeck) fn declaration(&self, id: DeclId) -> &Declaration {
+        &self.declared().declarations[id.index()]
+    }
+
+    pub(in crate::typeck) fn bottom(&self) -> TypeId {
+        self.fixed.bottom
+    }
+
+    pub(in crate::typeck) fn unknown(&self) -> TypeId {
+        self.fixed.unknown
     }
 
     fn contains_unknown(&self, id: TypeId) -> bool {
@@ -1379,7 +1391,7 @@ impl Shared {
             })
     }
 
-    fn symbol(&self, id: SymbolId) -> &str {
+    pub(in crate::typeck) fn symbol(&self, id: SymbolId) -> &str {
         match &self.parent {
             Some(parent) if id.index() < parent.symbol_count => parent.symbol(id),
             _ => &self.symbols[SymbolId::new(id.index() - self.symbol_offset())],
@@ -1929,11 +1941,6 @@ impl Database {
     /// Whether a class has an instance `(init)`, its own or one it inherits at
     /// runtime. A runtime supertype is a class's value, never an alias.
     pub(crate) fn has_init(&self, class: DeclId) -> bool {
-        let init = MemberKey {
-            name: self.intern_symbol("init"),
-            special: true,
-            private: false,
-        };
         let mut visited = FxHashSet::default();
         let mut pending = vec![class];
         while let Some(class) = pending.pop() {
@@ -1943,11 +1950,12 @@ impl Database {
             let Some(declaration) = self.try_declaration(class) else {
                 continue;
             };
-            if declaration
-                .members
-                .iter()
-                .any(|(key, member)| *key == init && member.scope() == Scope::Instance)
-            {
+            if declaration.members.iter().any(|(key, member)| {
+                key.special
+                    && !key.private
+                    && self.symbol(key.name) == "init"
+                    && member.scope() == Scope::Instance
+            }) {
                 return true;
             }
             for supertype in declaration.supertypes.iter().filter(|s| s.runtime) {
@@ -3187,7 +3195,11 @@ impl Database {
         cutoff: u16,
         amount: i32,
     ) -> Result<TypeId, RemovedBinder> {
-        self.shift_inner(root, u32::from(cutoff), amount, &mut FxHashMap::default())
+        let cutoff = u32::from(cutoff);
+        if amount == 0 || self.open_groups(root) <= cutoff {
+            return Ok(root);
+        }
+        self.shift_inner(root, cutoff, amount, &mut FxHashMap::default())
     }
 
     fn shift_inner(
@@ -3197,38 +3209,44 @@ impl Database {
         amount: i32,
         memo: &mut FxHashMap<(TypeId, u32), TypeId>,
     ) -> Result<TypeId, RemovedBinder> {
+        if self.open_groups(id) <= cutoff {
+            return Ok(id);
+        }
         if let Some(result) = memo.get(&(id, cutoff)) {
             return Ok(*result);
         }
         let ty = self.ty(id);
-        let mapped = if let Type::Bound { reference, kind } = *ty {
+        let result = if let Type::Bound { reference, kind } = *ty {
             let depth = u32::from(reference.depth);
             if depth < cutoff {
-                ty.clone()
+                id
             } else {
                 let shifted = i64::from(depth) + i64::from(amount);
                 if shifted < i64::from(cutoff) {
                     return Err(RemovedBinder(reference));
                 }
-                Type::Bound {
+                self.intern(Type::Bound {
                     reference: BoundRef {
                         depth: shifted.try_into().expect("binder depth overflow"),
                         ..reference
                     },
                     kind,
-                }
+                })
             }
         } else {
-            ty.map_children(|child, groups| {
-                self.shift_inner(
+            let mut changed = false;
+            let mapped = ty.map_children(|child, groups| {
+                let next = self.shift_inner(
                     child,
                     cutoff.checked_add(groups).expect("binder cutoff overflow"),
                     amount,
                     memo,
-                )
-            })?
+                )?;
+                changed |= next != child;
+                Ok(next)
+            })?;
+            if changed { self.intern(mapped) } else { id }
         };
-        let result = self.intern(mapped);
         memo.insert((id, cutoff), result);
         Ok(result)
     }
@@ -3269,6 +3287,9 @@ impl Database {
     /// declaration's binder bounds, defaults and body are, with `args`. The result
     /// is interpreted where `args` are.
     pub(crate) fn substitute(&self, root: TypeId, args: &[TypeId]) -> TypeId {
+        if self.open_groups(root) == 0 {
+            return root;
+        }
         self.substitute_inner(root, 0, args, false, &mut FxHashMap::default())
     }
 
@@ -3277,6 +3298,9 @@ impl Database {
     /// result is interpreted where `items` are: the groups outside the replaced one
     /// are one nearer.
     pub(crate) fn instantiate(&self, root: TypeId, items: &[TypeId]) -> TypeId {
+        if self.open_groups(root) == 0 {
+            return root;
+        }
         self.substitute_inner(root, 0, items, true, &mut FxHashMap::default())
     }
 
@@ -3413,6 +3437,9 @@ impl Database {
         open: bool,
         memo: &mut FxHashMap<(TypeId, u32), TypeId>,
     ) -> TypeId {
+        if self.open_groups(id) <= cutoff {
+            return id;
+        }
         if let Some(result) = memo.get(&(id, cutoff)) {
             return *result;
         }
@@ -3440,18 +3467,21 @@ impl Database {
                 }
             }
             _ => {
+                let mut changed = false;
                 let mapped = ty
                     .map_children(|child, groups| {
-                        Ok::<_, std::convert::Infallible>(self.substitute_inner(
+                        let next = self.substitute_inner(
                             child,
                             cutoff.checked_add(groups).expect("binder cutoff overflow"),
                             args,
                             open,
                             memo,
-                        ))
+                        );
+                        changed |= next != child;
+                        Ok::<_, std::convert::Infallible>(next)
                     })
                     .unwrap_or_else(|never| match never {});
-                self.intern(mapped)
+                if changed { self.intern(mapped) } else { id }
             }
         };
         memo.insert((id, cutoff), result);
@@ -3463,7 +3493,7 @@ impl Database {
     /// keys, the keys item projections select by, and binder bounds and defaults,
     /// since decaying them would change what they mean.
     pub(crate) fn decay(&self, root: TypeId) -> TypeId {
-        self.decay_inner(root, &mut FxHashMap::default())
+        self.decay_inner(root, false, &mut FxHashMap::default())
     }
 
     /// A type with the literals decayed that a value of it could be written
@@ -3472,56 +3502,96 @@ impl Database {
     /// scalar, a union's member or a tuple's item is, is kept. A form it can't
     /// see into decays whole.
     pub(crate) fn decay_locked(&self, root: TypeId) -> TypeId {
-        let mut memo = FxHashMap::default();
-        self.decay_locked_inner(root, &mut memo)
+        self.decay_inner(root, true, &mut FxHashMap::default())
     }
 
-    fn decay_locked_inner(&self, id: TypeId, memo: &mut FxHashMap<TypeId, TypeId>) -> TypeId {
-        match self.ty(id) {
-            Type::Fresh(_) | Type::Literal(_) => id,
+    fn decay_inner(
+        &self,
+        id: TypeId,
+        locked: bool,
+        memo: &mut FxHashMap<(TypeId, bool), TypeId>,
+    ) -> TypeId {
+        if let Some(&result) = memo.get(&(id, locked)) {
+            return result;
+        }
+        let result = match self.ty(id) {
+            Type::Fresh(literal) => {
+                if locked {
+                    id
+                } else {
+                    self.intrinsic(literal.intrinsic()).unwrap_or(id)
+                }
+            }
+            Type::Literal(_) => id,
             Type::Union(members) => {
+                let mut changed = false;
                 let members = members
                     .iter()
-                    .map(|member| match *member {
-                        UnionMember::Type(ty) => member.with(self.decay_locked_inner(ty, memo)),
-                        _ => member.with(self.decay_inner(member.id(), memo)),
+                    .map(|member| {
+                        let member_locked = locked && matches!(*member, UnionMember::Type(_));
+                        let next = self.decay_inner(member.id(), member_locked, memo);
+                        changed |= next != member.id();
+                        member.with(next)
                     })
                     .collect();
-                self.intern(Type::Union(members))
+                if changed {
+                    self.intern(Type::Union(members))
+                } else {
+                    id
+                }
             }
             Type::Schema(items) => {
+                let mut changed = false;
                 let items = items
                     .iter()
                     .map(|item| SchemaItem {
                         multiplicity: item.multiplicity,
                         element: match item.element {
                             Element::Positional(ty) => {
-                                Element::Positional(self.decay_locked_inner(ty, memo))
+                                let next = self.decay_inner(ty, locked, memo);
+                                changed |= next != ty;
+                                Element::Positional(next)
                             }
                             Element::Include(ty) => {
-                                Element::Include(self.decay_locked_inner(ty, memo))
+                                let next = self.decay_inner(ty, locked, memo);
+                                changed |= next != ty;
+                                Element::Include(next)
                             }
-                            Element::Keyed { key, value } => Element::Keyed {
-                                key,
-                                value: self.decay_locked_inner(value, memo),
-                            },
-                            Element::Map(ref mapping) => Element::Map(Mapping {
-                                packs: (mapping.packs.iter())
-                                    .map(|&pack| self.decay_locked_inner(pack, memo))
-                                    .collect(),
-                                key: mapping.key,
-                                value: self.decay_locked_inner(mapping.value, memo),
-                            }),
+                            Element::Keyed { key, value } => {
+                                let next = self.decay_inner(value, locked, memo);
+                                changed |= next != value;
+                                Element::Keyed { key, value: next }
+                            }
+                            Element::Map(ref mapping) => {
+                                let packs = (mapping.packs.iter())
+                                    .map(|&pack| {
+                                        let next = self.decay_inner(pack, locked, memo);
+                                        changed |= next != pack;
+                                        next
+                                    })
+                                    .collect();
+                                let value = self.decay_inner(mapping.value, locked, memo);
+                                changed |= value != mapping.value;
+                                Element::Map(Mapping {
+                                    packs,
+                                    key: mapping.key,
+                                    value,
+                                })
+                            }
                         },
                     })
                     .collect();
-                self.intern(Type::Schema(items))
+                if changed {
+                    self.intern(Type::Schema(items))
+                } else {
+                    id
+                }
             }
             &Type::Apply {
                 base,
                 ref args,
                 kind,
-            } => {
+            } if locked => {
                 let binders = match *self.ty(base) {
                     Type::Decl(decl) if self.declaration(decl).source.kind.nominal() => {
                         match self.ty(self.declaration(decl).ty) {
@@ -3533,96 +3603,87 @@ impl Database {
                     }
                     _ => None,
                 };
-                let Some(binders) = binders else {
-                    return self.decay_inner(id, memo);
-                };
-                let args = args
-                    .iter()
-                    .zip(binders.iter())
-                    .map(|(arg, binder)| match *arg {
-                        Argument::Positional(ty) if binder.variance == Variance::Covariant => {
-                            Argument::Positional(self.decay_locked_inner(ty, memo))
+                match binders {
+                    None => self.decay_inner(id, false, memo),
+                    Some(binders) => {
+                        let mut changed = false;
+                        let args = args
+                            .iter()
+                            .zip(binders.iter())
+                            .map(|(arg, binder)| match *arg {
+                                Argument::Positional(ty) => {
+                                    let arg_locked = binder.variance == Variance::Covariant;
+                                    let next = self.decay_inner(ty, arg_locked, memo);
+                                    changed |= next != ty;
+                                    Argument::Positional(next)
+                                }
+                                Argument::Keyword(key, ty) => {
+                                    let next = self.decay_inner(ty, false, memo);
+                                    changed |= next != ty;
+                                    Argument::Keyword(key, next)
+                                }
+                                Argument::Expand(ty) => {
+                                    let next = self.decay_inner(ty, false, memo);
+                                    changed |= next != ty;
+                                    Argument::Expand(next)
+                                }
+                            })
+                            .collect();
+                        if changed {
+                            self.intern(Type::Apply { base, args, kind })
+                        } else {
+                            id
                         }
-                        Argument::Positional(ty) => {
-                            Argument::Positional(self.decay_inner(ty, memo))
-                        }
-                        Argument::Keyword(key, ty) => {
-                            Argument::Keyword(key, self.decay_inner(ty, memo))
-                        }
-                        Argument::Expand(ty) => Argument::Expand(self.decay_inner(ty, memo)),
-                    })
-                    .collect();
-                self.intern(Type::Apply { base, args, kind })
+                    }
+                }
             }
             // Only the result is covariant
-            Type::Function(function) => {
+            Type::Function(function) if locked => {
                 let function = function.clone();
-                let decayed = Function {
-                    params: self.decay_inner(function.params, memo),
-                    result: self.decay_locked_inner(function.result, memo),
-                    input: function.input.map(|ty| self.decay_inner(ty, memo)),
-                    output: function.output.map(|ty| self.decay_inner(ty, memo)),
-                };
-                self.intern(Type::Function(decayed))
+                let params = self.decay_inner(function.params, false, memo);
+                let result = self.decay_inner(function.result, true, memo);
+                let input = function.input.map(|ty| self.decay_inner(ty, false, memo));
+                let output = function.output.map(|ty| self.decay_inner(ty, false, memo));
+                if params == function.params
+                    && result == function.result
+                    && input == function.input
+                    && output == function.output
+                {
+                    id
+                } else {
+                    self.intern(Type::Function(Function {
+                        params,
+                        result,
+                        input,
+                        output,
+                    }))
+                }
             }
-            _ => self.decay_inner(id, memo),
-        }
-    }
-
-    fn decay_inner(&self, id: TypeId, memo: &mut FxHashMap<TypeId, TypeId>) -> TypeId {
-        if let Some(result) = memo.get(&id) {
-            return *result;
-        }
-        let result = match self.ty(id) {
-            Type::Fresh(literal) => self.intrinsic(literal.intrinsic()).unwrap_or(id),
-            Type::Literal(_) => id,
-            Type::Schema(items) => {
-                let items = items
-                    .iter()
-                    .map(|item| SchemaItem {
-                        multiplicity: item.multiplicity,
-                        element: match item.element {
-                            Element::Positional(ty) => {
-                                Element::Positional(self.decay_inner(ty, memo))
-                            }
-                            Element::Include(ty) => Element::Include(self.decay_inner(ty, memo)),
-                            Element::Keyed { key, value } => Element::Keyed {
-                                key,
-                                value: self.decay_inner(value, memo),
-                            },
-                            Element::Map(ref mapping) => Element::Map(Mapping {
-                                packs: (mapping.packs.iter())
-                                    .map(|&pack| self.decay_inner(pack, memo))
-                                    .collect(),
-                                key: mapping.key,
-                                value: self.decay_inner(mapping.value, memo),
-                            }),
-                        },
+            _ if locked => self.decay_inner(id, false, memo),
+            Type::Quantified { binders, body } => {
+                let next = self.decay_inner(*body, false, memo);
+                if next == *body {
+                    id
+                } else {
+                    self.intern(Type::Quantified {
+                        binders: binders.clone(),
+                        body: next,
                     })
-                    .collect();
-                self.intern(Type::Schema(items))
-            }
-            Type::Quantified { binders, body } => self.intern(Type::Quantified {
-                binders: binders.clone(),
-                body: self.decay_inner(*body, memo),
-            }),
-            Type::Union(members) => {
-                let members = members
-                    .iter()
-                    .map(|member| member.with(self.decay_inner(member.id(), memo)))
-                    .collect();
-                self.intern(Type::Union(members))
+                }
             }
             ty => {
+                let mut changed = false;
                 let mapped = ty
                     .map_children(|child, _| {
-                        Ok::<_, std::convert::Infallible>(self.decay_inner(child, memo))
+                        let next = self.decay_inner(child, false, memo);
+                        changed |= next != child;
+                        Ok::<_, std::convert::Infallible>(next)
                     })
                     .unwrap_or_else(|never| match never {});
-                self.intern(mapped)
+                if changed { self.intern(mapped) } else { id }
             }
         };
-        memo.insert(id, result);
+        memo.insert((id, locked), result);
         result
     }
 
@@ -3799,40 +3860,51 @@ impl Database {
         count: usize,
         memo: &mut FxHashMap<(TypeId, u32), TypeId>,
     ) -> TypeId {
+        if self.open_groups(id) <= cutoff {
+            return id;
+        }
         if let Some(result) = memo.get(&(id, cutoff)) {
             return *result;
         }
         let ty = self.ty(id);
-        let mapped = match *ty {
+        let result = match *ty {
             Type::Bound { reference, kind } => {
                 let depth = u32::from(reference.depth);
-                let reference = if depth < cutoff {
-                    reference
-                } else if depth == cutoff {
-                    BoundRef {
-                        slot: reference.slot + u16::try_from(count).expect("binder slot overflow"),
-                        ..reference
-                    }
+                if depth < cutoff {
+                    id
                 } else {
-                    BoundRef {
-                        depth: reference.depth - 1,
-                        ..reference
-                    }
-                };
-                Type::Bound { reference, kind }
+                    let reference = if depth == cutoff {
+                        BoundRef {
+                            slot: reference.slot
+                                + u16::try_from(count).expect("binder slot overflow"),
+                            ..reference
+                        }
+                    } else {
+                        BoundRef {
+                            depth: reference.depth - 1,
+                            ..reference
+                        }
+                    };
+                    self.intern(Type::Bound { reference, kind })
+                }
             }
-            _ => ty
-                .map_children(|child, groups| {
-                    Ok::<_, std::convert::Infallible>(self.merge_inner(
-                        child,
-                        cutoff.checked_add(groups).expect("binder cutoff overflow"),
-                        count,
-                        memo,
-                    ))
-                })
-                .unwrap_or_else(|never| match never {}),
+            _ => {
+                let mut changed = false;
+                let mapped = ty
+                    .map_children(|child, groups| {
+                        let next = self.merge_inner(
+                            child,
+                            cutoff.checked_add(groups).expect("binder cutoff overflow"),
+                            count,
+                            memo,
+                        );
+                        changed |= next != child;
+                        Ok::<_, std::convert::Infallible>(next)
+                    })
+                    .unwrap_or_else(|never| match never {});
+                if changed { self.intern(mapped) } else { id }
+            }
         };
-        let result = self.intern(mapped);
         memo.insert((id, cutoff), result);
         result
     }

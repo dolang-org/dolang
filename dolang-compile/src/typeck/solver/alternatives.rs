@@ -520,7 +520,9 @@ impl<'db> Solver<'db> {
                                 return Ok((Verdict::Chosen(index), vec![], vec![]));
                             }
                             Ok(Status::Contradicted) => {
-                                rejected.push((index, relation));
+                                if self.explain_rejections {
+                                    rejected.push((index, relation));
+                                }
                                 continue;
                             }
                             Ok(Status::Unresolved) => {
@@ -554,7 +556,9 @@ impl<'db> Solver<'db> {
                             if fork.seeded_only(&outcome) {
                                 seeded.push(index);
                             }
-                            rejected.push((index, relation));
+                            if self.explain_rejections {
+                                rejected.push((index, relation));
+                            }
                         }
                         // Overloads give different results, so another that also takes the
                         // call leaves it ambiguous
@@ -578,6 +582,7 @@ impl<'db> Solver<'db> {
         }
         Ok(match possible[..] {
             [index] => (Verdict::Chosen(index), vec![], vec![]),
+            [] if !self.explain_rejections => (Verdict::Failed(none), vec![], vec![]),
             [] => {
                 // What a trial found is only kept to say why no alternative is
                 // possible. Its fork is gone by then, so the trial is made

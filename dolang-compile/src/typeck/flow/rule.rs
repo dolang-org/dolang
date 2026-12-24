@@ -89,51 +89,105 @@ use crate::{
     },
 };
 
-/// What a rule is blamed for of `outcome`, a contradiction it diagnoses: its
-/// causes, if any remain. What derives from what's expected of the rule's
-/// result is left to whatever expects it, and what derives from what's
-/// expected of an argument held back, to the argument. What another of
-/// `outcomes` derives is that check's.
-fn blamed(
-    solver: &Solver<'_>,
-    outcome: &Outcome,
-    outcomes: &[Outcome],
-    apart: &FxHashSet<ObligationId>,
-    isolated: &FxHashMap<ObligationId, Vec<ObligationId>>,
-) -> Option<Vec<Contradicted>> {
-    let seeds = isolated.get(&root(outcome)).into_iter().flatten();
-    let mut seeded = FxHashSet::default();
-    for &seed in seeds {
-        seeded.extend(solver.derived(seed));
+/// Caches `derived` sets and blamed contradiction causes for a single rule's
+/// `decide` / `blame` pass.
+struct Blame<'a, 'g> {
+    solver: &'a Solver<'g>,
+    outcomes: &'a [Outcome],
+    apart: &'a FxHashSet<ObligationId>,
+    isolated: &'a FxHashMap<ObligationId, Vec<ObligationId>>,
+    derived: FxHashMap<ObligationId, FxHashSet<ObligationId>>,
+    causes: FxHashMap<usize, Option<Vec<Contradicted>>>,
+}
+
+impl<'a, 'g> Blame<'a, 'g> {
+    fn new(
+        solver: &'a Solver<'g>,
+        outcomes: &'a [Outcome],
+        apart: &'a FxHashSet<ObligationId>,
+        isolated: &'a FxHashMap<ObligationId, Vec<ObligationId>>,
+    ) -> Self {
+        Self {
+            solver,
+            outcomes,
+            apart,
+            isolated,
+            derived: FxHashMap::default(),
+            causes: FxHashMap::default(),
+        }
     }
-    let mut causes = solver.explain(outcome).to_vec();
-    let all = causes.len();
-    causes.retain(|cause| {
-        cause.path.last().is_none_or(|node| {
-            !apart.contains(&node.obligation) && !seeded.contains(&node.obligation)
-        })
-    });
-    // A contradiction that another check derives, and this one only reaches
-    // through a variable's assignment, is that check's to report
-    if !causes.is_empty() {
-        let own = solver.derived(root(outcome));
-        let others: Vec<_> = outcomes
-            .iter()
-            .filter(|other| {
-                other.status == Status::Contradicted
-                    && diagnosed(&other.provenance).is_some()
-                    && root(other) != root(outcome)
-            })
-            .map(|other| solver.derived(root(other)))
-            .collect();
+
+    fn derived(&mut self, id: ObligationId) -> &FxHashSet<ObligationId> {
+        self.derived
+            .entry(id)
+            .or_insert_with(|| self.solver.derived(id))
+    }
+
+    fn is_blamed(&mut self, index: usize) -> bool {
+        if !self.causes.contains_key(&index) {
+            let result = self.compute(index);
+            self.causes.insert(index, result);
+        }
+        self.causes[&index].is_some()
+    }
+
+    fn take(&mut self, index: usize) -> Option<Vec<Contradicted>> {
+        match self.causes.remove(&index) {
+            Some(cached) => cached,
+            None => self.compute(index),
+        }
+    }
+
+    /// What a rule is blamed for of `outcome`, a contradiction it diagnoses: its
+    /// causes, if any remain. What derives from what's expected of the rule's
+    /// result is left to whatever expects it, and what derives from what's
+    /// expected of an argument held back, to the argument. What another of
+    /// `outcomes` derives is that check's.
+    fn compute(&mut self, index: usize) -> Option<Vec<Contradicted>> {
+        let outcome = &self.outcomes[index];
+        let own_root = root(outcome);
+        let seeds = self.isolated.get(&own_root).into_iter().flatten();
+        let mut seeded = FxHashSet::default();
+        for &seed in seeds {
+            seeded.extend(self.derived(seed).iter().copied());
+        }
+        let mut causes = self.solver.explain(outcome).to_vec();
+        let all = causes.len();
         causes.retain(|cause| {
             cause.path.last().is_none_or(|node| {
-                own.contains(&node.obligation)
-                    || !others.iter().any(|other| other.contains(&node.obligation))
+                !self.apart.contains(&node.obligation) && !seeded.contains(&node.obligation)
             })
         });
+        // A contradiction that another check derives, and this one only reaches
+        // through a variable's assignment, is that check's to report
+        if !causes.is_empty() {
+            let other_roots: Vec<ObligationId> = self
+                .outcomes
+                .iter()
+                .filter(|other| {
+                    other.status == Status::Contradicted
+                        && diagnosed(&other.provenance).is_some()
+                        && root(other) != own_root
+                })
+                .map(root)
+                .collect();
+            self.derived(own_root);
+            for &other_root in &other_roots {
+                self.derived(other_root);
+            }
+            let own = &self.derived[&own_root];
+            let derived = &self.derived;
+            causes.retain(|cause| {
+                cause.path.last().is_none_or(|node| {
+                    own.contains(&node.obligation)
+                        || !other_roots
+                            .iter()
+                            .any(|other| derived[other].contains(&node.obligation))
+                })
+            });
+        }
+        (all == 0 || !causes.is_empty()).then_some(causes)
     }
-    (all == 0 || !causes.is_empty()).then_some(causes)
 }
 
 /// Where a constraint's actual side comes from, with nothing said of its
@@ -1676,17 +1730,6 @@ impl<'a> Flow<'a, '_> {
         if self.observing() && self.exhausted.contains(&span) {
             self.undecided(span, Residual::Exhausted);
         }
-        // A rule blamed for a contradiction fails the alternative of a union
-        // it checks a use of, where only one needs to hold
-        if self.trying > 0
-            && run.outcomes.iter().any(|outcome| {
-                outcome.status == Status::Contradicted
-                    && diagnosed(&outcome.provenance).is_some()
-                    && blamed(&run.solver, outcome, &run.outcomes, &apart, &run.isolated).is_some()
-            })
-        {
-            self.failures += 1;
-        }
         let Run {
             mut solver,
             results,
@@ -1701,6 +1744,20 @@ impl<'a> Flow<'a, '_> {
             starved,
             ..
         } = run;
+        // A rule blamed for a contradiction fails the alternative of a union
+        // it checks a use of, where only one needs to hold
+        let mut blame = (self.trying > 0 || self.observing())
+            .then(|| Blame::new(&solver, &outcomes, &apart, &isolated));
+        if self.trying > 0
+            && let Some(blame) = &mut blame
+            && (0..outcomes.len()).any(|index| {
+                outcomes[index].status == Status::Contradicted
+                    && diagnosed(&outcomes[index].provenance).is_some()
+                    && blame.is_blamed(index)
+            })
+        {
+            self.failures += 1;
+        }
         let bottom = self.db.bottom();
         let chosen = |solver: &Solver<'_>, term| solver.chosen(term).unwrap_or(false);
         for &(term, span, repeated) in &calls {
@@ -1717,7 +1774,8 @@ impl<'a> Flow<'a, '_> {
             .map(|(&ty, &term)| ty == bottom && chosen(&solver, term))
             .collect();
         if self.observing() {
-            self.blame(&solver, &outcomes, &apart, &isolated);
+            let blame = blame.as_mut().expect("created when observing");
+            self.blame(&solver, &outcomes, &apart, &isolated, blame);
             let unknown = self.db.unknown();
             let reify = |term| Some(solver.reify(term).unwrap_or(unknown));
             for pending in logged {
@@ -1784,6 +1842,7 @@ impl<'a> Flow<'a, '_> {
         outcomes: &[Outcome],
         apart: &FxHashSet<ObligationId>,
         isolated: &FxHashMap<ObligationId, Vec<ObligationId>>,
+        blame: &mut Blame<'_, '_>,
     ) {
         // What a value that doesn't fit is found as leaves out what's expected
         // of it
@@ -1792,24 +1851,24 @@ impl<'a> Flow<'a, '_> {
         // What derives from a check an argument held back makes of itself is
         // that check's to report, not also the call's it's passed to
         let mut held = FxHashSet::default();
-        for outcome in outcomes {
+        for (index, outcome) in outcomes.iter().enumerate() {
             if outcome.status == Status::Contradicted
                 && let Some((_, OriginKind::Expression)) = diagnosed(&outcome.provenance)
                 && isolated.contains_key(&root(outcome))
-                && blamed(solver, outcome, outcomes, apart, isolated).is_some()
+                && blame.is_blamed(index)
             {
-                held.extend(solver.derived(root(outcome)));
+                held.extend(blame.derived(root(outcome)).iter().copied());
             }
         }
         // A contradiction leaves undetermined what the contradicted check would
         // have determined, and is the run's diagnostic, so a type nothing
         // determines isn't also reported
-        let contradicted = outcomes.iter().any(|outcome| {
-            outcome.status == Status::Contradicted
-                && diagnosed(&outcome.provenance).is_some()
-                && blamed(solver, outcome, outcomes, apart, isolated).is_some()
+        let contradicted = (0..outcomes.len()).any(|index| {
+            outcomes[index].status == Status::Contradicted
+                && diagnosed(&outcomes[index].provenance).is_some()
+                && blame.is_blamed(index)
         });
-        for outcome in outcomes {
+        for (index, outcome) in outcomes.iter().enumerate() {
             let Some((span, kind)) = diagnosed(&outcome.provenance) else {
                 continue;
             };
@@ -1826,8 +1885,7 @@ impl<'a> Flow<'a, '_> {
                     self.settle_unresolved(unsettled);
                 }
                 (kind, Status::Contradicted) => {
-                    let Some(mut causes) = blamed(solver, outcome, outcomes, apart, isolated)
-                    else {
+                    let Some(mut causes) = blame.take(index) else {
                         continue;
                     };
                     if let OriginKind::Call { .. } = kind {
@@ -2836,10 +2894,7 @@ impl<'a> Flow<'a, '_> {
             );
             given
         });
-        let mut result = bottom;
-        for given in given {
-            result = self.solver(&Gas::default()).lub(result, given);
-        }
+        let result = self.lub_all(given);
         if result != bottom {
             self.diverged = diverged;
         }
@@ -5052,7 +5107,7 @@ impl<'a> Flow<'a, '_> {
                 vec![fmt_constraint(rule, &values, class, Some(value), schema)]
             })[0];
         }
-        let mut values = bottom;
+        let mut values = Vec::new();
         let mut never = false;
         for part in parts {
             let ty = self.eval(at, state, operands, part);
@@ -5062,12 +5117,13 @@ impl<'a> Flow<'a, '_> {
                     .designated(Designated::FmtValue)
                     .and_then(|class| self.applied(class, ty).map(|(_, value)| value))
                     .unwrap_or(self.db.unknown());
-                values = self.solver(&Gas::default()).lub(values, value);
+                values.push(value);
             }
         }
         if never {
             return bottom;
         }
+        let values = self.lub_all(values);
         self.contextual_fmt(
             self.fmt_application(Designated::Fmt, vec![values, schema]),
             expected,
@@ -5147,9 +5203,7 @@ impl<'a> Flow<'a, '_> {
         // What's unpacked is what the value's `(unpack)` gives
         let each = self.send_special_each(at, state, value, "unpack", span);
         let value = match &each {
-            Some(each) => each
-                .iter()
-                .fold(bottom, |joined, &(_, given)| self.lub(joined, given)),
+            Some(each) => self.lub_all(each.iter().map(|&(_, given)| given)),
             None => self.send_special(at, state, value, "unpack", span),
         };
         if value == bottom {

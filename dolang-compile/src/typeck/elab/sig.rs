@@ -511,7 +511,7 @@ fn designate(tables: &mut Tables<'_>, decl: DeclId, diags: &mut Vec<UnitDiag>) {
     let owner = tables.decl(decl);
     let name = owner.name.expect("a designated declaration is named");
     if owner.kind == expected {
-        tables.designated.insert(decl, designated);
+        tables.designate(decl, designated);
     } else {
         let expected = match expected {
             DeclKind::OpaqueAlias => "an opaque alias",

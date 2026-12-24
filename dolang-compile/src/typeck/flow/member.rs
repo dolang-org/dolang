@@ -789,10 +789,7 @@ impl Flow<'_, '_> {
             }
             None => flow.db.unknown(),
         });
-        let mut result = self.db.bottom();
-        for given in given {
-            result = self.solver(&Gas::default()).lub(result, given);
-        }
+        let result = self.lub_all(given);
         if result != self.db.bottom() {
             self.diverged = diverged;
         }
@@ -996,12 +993,11 @@ impl Flow<'_, '_> {
         let span = call.span;
         if !set {
             let got = Call { args: &[], ..call };
-            let mut result = bottom;
-            for member in members {
-                let given = self.read_member(at, state, operands, receiver, member, got);
-                result = self.solver(&Gas::default()).lub(result, given);
-            }
-            return result;
+            let given: Vec<TypeId> = members
+                .into_iter()
+                .map(|member| self.read_member(at, state, operands, receiver, member, got))
+                .collect();
+            return self.lub_all(given);
         }
         let value = &rest[1];
         if let [member] = members[..] {

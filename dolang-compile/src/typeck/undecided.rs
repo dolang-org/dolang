@@ -32,17 +32,10 @@ use crate::{
 struct Undecided {
     span: Span,
     residuals: Vec<Residual>,
+    internal: bool,
     severity: Severity,
     /// A value the checks turn on whose type the checker can't follow
     subject: Option<Subject>,
-}
-
-impl Undecided {
-    fn internal(&self) -> bool {
-        self.residuals
-            .iter()
-            .any(|residual| residual.class() == ResidualClass::Internal)
-    }
 }
 
 impl Report for Undecided {
@@ -55,7 +48,7 @@ impl Report for Undecided {
     }
 
     fn message(&self, w: &mut dyn Write) -> fmt::Result {
-        match self.internal() {
+        match self.internal {
             true => write!(
                 w,
                 "the checker couldn't decide this, which shouldn't happen"
@@ -66,7 +59,7 @@ impl Report for Undecided {
 
     fn annotations(&self) -> Vec<Annotation> {
         match &self.subject {
-            Some(subject) if !self.internal() && subject.value != self.span => vec![Annotation {
+            Some(subject) if !self.internal && subject.value != self.span => vec![Annotation {
                 kind: AnnotationKind::Context,
                 unit: None,
                 span: subject.value,
@@ -77,7 +70,7 @@ impl Report for Undecided {
     }
 
     fn notes(&self) -> Vec<(NoteKind, String)> {
-        if self.internal() {
+        if self.internal {
             let note = "this may come from an inconsistent or stale typelib (rebuild, or \
                         clear the build directory); otherwise it is a checker bug";
             return vec![(NoteKind::Info, note.to_owned())];
@@ -168,6 +161,10 @@ pub(crate) fn report(
             residuals.push(residual);
         }
     }
+    let mut by_span: FxHashMap<UnitSpan, &Subject> = FxHashMap::default();
+    for (at, subject) in subjects {
+        by_span.entry(*at).or_insert(subject);
+    }
     for (span, residuals) in groups {
         let internal = residuals
             .iter()
@@ -183,13 +180,11 @@ pub(crate) fn report(
             }
         };
         if let Some(severity) = severity {
-            let subject = subjects
-                .iter()
-                .find(|(at, _)| *at == span)
-                .map(|(_, subject)| subject.clone());
+            let subject = by_span.get(&span).copied().cloned();
             let undecided = Undecided {
                 span: span.span,
                 residuals,
+                internal,
                 severity,
                 subject,
             };

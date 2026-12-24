@@ -11,6 +11,7 @@ use std::{
 };
 
 use dolang_util::sort::SortDyn;
+use rustc_hash::FxHashMap;
 
 use super::{
     Argument, Binder, BinderOrigin, Binding, BoundRef, Database, DeclId, DeclKind, Element,
@@ -312,22 +313,43 @@ impl Database {
         implicit: &dyn Fn(u16) -> bool,
         depth: u32,
     ) -> TypeId {
-        let mapped = self.ty(ty).map_children(|child, groups| {
-            Ok::<_, Infallible>(self.without_channels(child, implicit, depth + groups))
+        self.without_channels_inner(ty, implicit, depth, &mut FxHashMap::default())
+    }
+
+    fn without_channels_inner(
+        &self,
+        ty: TypeId,
+        implicit: &dyn Fn(u16) -> bool,
+        depth: u32,
+        memo: &mut FxHashMap<(TypeId, u32), TypeId>,
+    ) -> TypeId {
+        if self.open_groups(ty) <= depth {
+            return ty;
+        }
+        if let Some(&result) = memo.get(&(ty, depth)) {
+            return result;
+        }
+        let mut changed = false;
+        let Ok(mut node) = self.ty(ty).map_children(|child, groups| {
+            let next = self.without_channels_inner(child, implicit, depth + groups, memo);
+            changed |= next != child;
+            Ok::<_, Infallible>(next)
         });
-        let Ok(mut node) = mapped;
         if let Type::Function(function) = &mut node {
             for channel in [&mut function.input, &mut function.output] {
-                if let Some(ty) = *channel
-                    && let Type::Bound { reference, .. } = *self.ty(ty)
+                if let Some(id) = *channel
+                    && let Type::Bound { reference, .. } = *self.ty(id)
                     && u32::from(reference.depth) == depth
                     && implicit(reference.slot)
                 {
                     *channel = None;
+                    changed = true;
                 }
             }
         }
-        self.intern(node)
+        let result = if changed { self.intern(node) } else { ty };
+        memo.insert((ty, depth), result);
+        result
     }
 }
 
@@ -409,10 +431,15 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    /// A metatype or implementation of the class whose instance is `instance`,
-    /// spelled as the `Meta` or `Impl` written of it, or as no type is without
-    /// them
-    fn metatype(&self, meta: bool, instance: TypeId, naming: Naming<'_>, out: &mut String) {
+    /// A metatype or implementation of a class or its application, rendered by
+    /// `render_instance` without interning it
+    fn metatype(
+        &self,
+        meta: bool,
+        naming: Naming<'_>,
+        out: &mut String,
+        render_instance: impl FnOnce(&mut String),
+    ) {
         let intrinsic = match meta {
             true => Intrinsic::Meta,
             false => Intrinsic::Impl,
@@ -423,13 +450,202 @@ impl<'a> Renderer<'a> {
                 true => "<type ",
                 false => "<impl ",
             });
-            self.render_into(instance, naming, out);
+            self.position.set(Variance::Invariant);
+            render_instance(out);
             out.push('>');
             return;
         };
         self.render_into(base, naming, out);
         out.push('[');
-        self.render_into(instance, naming, out);
+        self.position.set(Variance::Invariant);
+        render_instance(out);
+        out.push(']');
+    }
+
+    fn render_decl(&self, id: DeclId, out: &mut String) {
+        // A function's own type, which its name has, names no type
+        if self.style == Style::Source {
+            match self.names.spelled(id) {
+                Some(name) if self.typed(id) => out.push_str(&name),
+                _ => {
+                    self.unwritable();
+                    out.push_str(&self.names.declaration(id));
+                }
+            }
+        } else {
+            out.push_str(&self.names.declaration(id));
+        }
+    }
+
+    fn render_apply(
+        &self,
+        base: TypeId,
+        args: &[Argument],
+        here: Variance,
+        naming: Naming<'_>,
+        out: &mut String,
+    ) {
+        let db = self.db;
+        if let Type::Decl(id) = db.ty(base)
+            && self.collection(*id, args, naming, out)
+        {
+            return;
+        }
+        self.render_into(base, naming, out);
+        self.render_apply_args(db.ty(base), args, here, naming, out);
+    }
+
+    fn render_apply_decl(
+        &self,
+        id: DeclId,
+        args: &[Argument],
+        naming: Naming<'_>,
+        out: &mut String,
+    ) {
+        if self.collection(id, args, naming, out) {
+            return;
+        }
+        self.render_decl(id, out);
+        let base = Type::Decl(id);
+        self.render_apply_args(&base, args, Variance::Invariant, naming, out);
+    }
+
+    fn render_apply_args(
+        &self,
+        base: &Type,
+        args: &[Argument],
+        here: Variance,
+        naming: Naming<'_>,
+        out: &mut String,
+    ) {
+        let db = self.db;
+        // Lifted arguments are marked
+        let lifted = match base {
+            Type::Decl(id) => db
+                .declaration(*id)
+                .binders
+                .iter()
+                .take_while(|binder| binder.origin == BinderOrigin::Lifted)
+                .count(),
+            _ => 0,
+        };
+        let binders: &[Binder] = match base {
+            Type::Decl(id) => match db.ty(db.declaration(*id).ty) {
+                Type::Quantified { binders, .. } if binders.len() == args.len() => binders,
+                _ => &[],
+            },
+            _ => &[],
+        };
+        // A keyword binder's argument is named, and trailing arguments equal
+        // to their binders' defaults are left out
+        let mut shown = args.len();
+        if let Some(given) = args
+            .iter()
+            .map(|arg| match *arg {
+                Argument::Positional(ty) => Some(ty),
+                _ => None,
+            })
+            .collect::<Option<Vec<TypeId>>>()
+        {
+            while shown > lifted
+                && let Some(default) = binders.get(shown - 1).and_then(|b| b.default)
+                && if db.open_groups(default) == 0 {
+                    default == given[shown - 1]
+                } else {
+                    db.substitute(default, &given) == given[shown - 1]
+                }
+            {
+                shown -= 1;
+            }
+        }
+        // The argument for a lone positional schema binder is written as its
+        // only item's element when that item repeats
+        let mut positional = binders
+            .iter()
+            .enumerate()
+            .skip(lifted)
+            .filter(|(_, binder)| !matches!(binder.binding, Binding::Keyword(_)));
+        let schema = match (positional.next(), positional.next()) {
+            (Some((index, binder)), None)
+                if binder.kind == Kind::Schema && binder.binding == Binding::Positional =>
+            {
+                Some(index)
+            }
+            _ => None,
+        };
+        let mut shown_args = Vec::new();
+        for (index, arg) in args.iter().enumerate().take(shown) {
+            let mut out = String::new();
+            if index < lifted {
+                match self.style {
+                    Style::Full => out.push('^'),
+                    Style::Reader | Style::Channels | Style::Source => continue,
+                }
+            }
+            let binder = binders.get(index);
+            let variance = binder.map_or(Variance::Invariant, |binder| binder.variance);
+            let within = here.compose(variance);
+            match arg {
+                Argument::Positional(ty) => match binder.map(|binder| binder.binding) {
+                    Some(Binding::Keyword(name)) => {
+                        let _ = write!(out, "{}: ", db.symbol(name));
+                        self.at(here, variance, *ty, naming, &mut out)
+                    }
+                    Some(Binding::Rest(_)) if index >= lifted => {
+                        if let Some(items) = self.flat(*ty) {
+                            shown_args.extend(self.arguments(&items, within, naming));
+                            continue;
+                        }
+                        // A pack that isn't written out, such as a binder,
+                        // expands into the arguments
+                        self.expansion(*ty, naming, &mut out)
+                    }
+                    _ if schema == Some(index)
+                        && let Some(element) = self.repeated(*ty) =>
+                    {
+                        match element {
+                            Element::Keyed { key, value } => {
+                                self.at(here, variance, key, naming, &mut out);
+                                out.push_str(", ");
+                                self.at(here, variance, value, naming, &mut out);
+                            }
+                            Element::Positional(ty) | Element::Include(ty) => {
+                                self.at(here, variance, ty, naming, &mut out)
+                            }
+                            Element::Map(_) => unreachable!("a mapping is required"),
+                        }
+                    }
+                    _ => self.at(here, variance, *ty, naming, &mut out),
+                },
+                Argument::Keyword(name, ty) => {
+                    let _ = write!(out, "{}: ", db.symbol(*name));
+                    self.render_into(*ty, naming, &mut out);
+                }
+                Argument::Expand(ty) => {
+                    // Items that would read as plain arguments stay in
+                    // their schema
+                    if let Some(items) = self.flat(*ty)
+                        && !items.iter().any(|item| self.plain(item))
+                    {
+                        let invariant = Variance::Invariant;
+                        shown_args.extend(self.arguments(&items, invariant, naming));
+                        continue;
+                    }
+                    self.expansion(*ty, naming, &mut out);
+                }
+            }
+            shown_args.push(out);
+        }
+        // Nothing is shown of only lifted arguments
+        if lifted > 0 && shown == lifted && self.style != Style::Full {
+            return;
+        }
+        // Nor of only defaults
+        if shown == 0 {
+            return;
+        }
+        out.push('[');
+        out.push_str(&shown_args.join(", "));
         out.push(']');
     }
 
@@ -468,18 +684,10 @@ impl<'a> Renderer<'a> {
                     Literal::Sym(sym) => write!(out, ":{}:", db.symbol(*sym)),
                 };
             }
-            // A function's own type, which its name has, names no type
-            Type::Decl(id) if self.style == Style::Source => match self.names.spelled(*id) {
-                Some(name) if self.typed(*id) => out.push_str(&name),
-                _ => {
-                    self.unwritable();
-                    out.push_str(&self.names.declaration(*id))
-                }
-            },
-            Type::Decl(id) => out.push_str(&self.names.declaration(*id)),
+            Type::Decl(id) => self.render_decl(*id, out),
             &Type::Meta(id) | &Type::Impl(id) => {
                 let meta = matches!(db.ty(ty), Type::Meta(_));
-                self.metatype(meta, db.intern(Type::Decl(id)), naming, out);
+                self.metatype(meta, naming, out, |out| self.render_decl(id, out));
             }
             // Where it varies, an erased argument is written as what bounds it
             Type::Star(_) if self.style == Style::Source => match here {
@@ -499,149 +707,17 @@ impl<'a> Renderer<'a> {
                     let _ = write!(out, "#{}.{}", reference.depth, reference.slot);
                 }
             },
-            Type::Apply { base, args, kind } => {
+            Type::Apply { base, args, .. } => {
                 // A metatype's or implementation's application is spelled
                 // around its class's
                 if let &Type::Meta(id) | &Type::Impl(id) = db.ty(*base) {
-                    let instance = db.intern(Type::Apply {
-                        base: db.intern(Type::Decl(id)),
-                        args: args.clone(),
-                        kind: *kind,
-                    });
                     let meta = matches!(db.ty(*base), Type::Meta(_));
-                    self.metatype(meta, instance, naming, out);
+                    self.metatype(meta, naming, out, |out| {
+                        self.render_apply_decl(id, args, naming, out)
+                    });
                     return;
                 }
-                if let Type::Decl(id) = db.ty(*base)
-                    && self.collection(*id, args, naming, out)
-                {
-                    return;
-                }
-                self.render_into(*base, naming, out);
-                // Lifted arguments are marked
-                let lifted = match db.ty(*base) {
-                    Type::Decl(id) => db
-                        .declaration(*id)
-                        .binders
-                        .iter()
-                        .take_while(|binder| binder.origin == BinderOrigin::Lifted)
-                        .count(),
-                    _ => 0,
-                };
-                let binders: &[Binder] = match db.ty(*base) {
-                    Type::Decl(id) => match db.ty(db.declaration(*id).ty) {
-                        Type::Quantified { binders, .. } if binders.len() == args.len() => binders,
-                        _ => &[],
-                    },
-                    _ => &[],
-                };
-                // A keyword binder's argument is named, and trailing arguments equal
-                // to their binders' defaults are left out
-                let mut shown = args.len();
-                if let Some(given) = args
-                    .iter()
-                    .map(|arg| match *arg {
-                        Argument::Positional(ty) => Some(ty),
-                        _ => None,
-                    })
-                    .collect::<Option<Vec<TypeId>>>()
-                {
-                    while shown > lifted
-                        && let Some(default) = binders.get(shown - 1).and_then(|b| b.default)
-                        && db.substitute(default, &given) == given[shown - 1]
-                    {
-                        shown -= 1;
-                    }
-                }
-                // The argument for a lone positional schema binder is written as its
-                // only item's element when that item repeats
-                let mut positional = binders
-                    .iter()
-                    .enumerate()
-                    .skip(lifted)
-                    .filter(|(_, binder)| !matches!(binder.binding, Binding::Keyword(_)));
-                let schema = match (positional.next(), positional.next()) {
-                    (Some((index, binder)), None)
-                        if binder.kind == Kind::Schema && binder.binding == Binding::Positional =>
-                    {
-                        Some(index)
-                    }
-                    _ => None,
-                };
-                let mut shown_args = Vec::new();
-                for (index, arg) in args.iter().enumerate().take(shown) {
-                    let mut out = String::new();
-                    if index < lifted {
-                        match self.style {
-                            Style::Full => out.push('^'),
-                            Style::Reader | Style::Channels | Style::Source => continue,
-                        }
-                    }
-                    let binder = binders.get(index);
-                    let variance = binder.map_or(Variance::Invariant, |binder| binder.variance);
-                    let within = here.compose(variance);
-                    match arg {
-                        Argument::Positional(ty) => match binder.map(|binder| binder.binding) {
-                            Some(Binding::Keyword(name)) => {
-                                let _ = write!(out, "{}: ", db.symbol(name));
-                                self.at(here, variance, *ty, naming, &mut out)
-                            }
-                            Some(Binding::Rest(_)) if index >= lifted => {
-                                if let Some(items) = self.flat(*ty) {
-                                    shown_args.extend(self.arguments(&items, within, naming));
-                                    continue;
-                                }
-                                // A pack that isn't written out, such as a binder,
-                                // expands into the arguments
-                                self.expansion(*ty, naming, &mut out)
-                            }
-                            _ if schema == Some(index)
-                                && let Some(element) = self.repeated(*ty) =>
-                            {
-                                match element {
-                                    Element::Keyed { key, value } => {
-                                        self.at(here, variance, key, naming, &mut out);
-                                        out.push_str(", ");
-                                        self.at(here, variance, value, naming, &mut out);
-                                    }
-                                    Element::Positional(ty) | Element::Include(ty) => {
-                                        self.at(here, variance, ty, naming, &mut out)
-                                    }
-                                    Element::Map(_) => unreachable!("a mapping is required"),
-                                }
-                            }
-                            _ => self.at(here, variance, *ty, naming, &mut out),
-                        },
-                        Argument::Keyword(name, ty) => {
-                            let _ = write!(out, "{}: ", db.symbol(*name));
-                            self.render_into(*ty, naming, &mut out);
-                        }
-                        Argument::Expand(ty) => {
-                            // Items that would read as plain arguments stay in
-                            // their schema
-                            if let Some(items) = self.flat(*ty)
-                                && !items.iter().any(|item| self.plain(item))
-                            {
-                                let invariant = Variance::Invariant;
-                                shown_args.extend(self.arguments(&items, invariant, naming));
-                                continue;
-                            }
-                            self.expansion(*ty, naming, &mut out);
-                        }
-                    }
-                    shown_args.push(out);
-                }
-                // Nothing is shown of only lifted arguments
-                if lifted > 0 && shown == lifted && self.style != Style::Full {
-                    return;
-                }
-                // Nor of only defaults
-                if shown == 0 {
-                    return;
-                }
-                out.push('[');
-                out.push_str(&shown_args.join(", "));
-                out.push(']');
+                self.render_apply(*base, args, here, naming, out);
             }
             // Its signatures, any of which it's called as
             Type::Overloaded { overloads, .. } => {
@@ -809,8 +885,15 @@ impl<'a> Renderer<'a> {
     ) {
         let db = self.db;
         let here = self.position.replace(Variance::Invariant);
-        let implicit = |slot: u16| binders[usize::from(slot)].binding == Binding::Implicit;
-        let body = db.without_channels(body, &implicit, 0);
+        let body = if binders
+            .iter()
+            .any(|binder| binder.binding == Binding::Implicit)
+        {
+            let implicit = |slot: u16| binders[usize::from(slot)].binding == Binding::Implicit;
+            db.without_channels(body, &implicit, 0)
+        } else {
+            body
+        };
         if binders.is_empty() {
             return self.at(here, Variance::Covariant, body, naming, out);
         }

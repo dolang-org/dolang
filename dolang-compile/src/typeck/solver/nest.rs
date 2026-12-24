@@ -295,6 +295,7 @@ impl<'db> Solver<'db> {
             groups: self.groups.clone(),
             settings: self.settings,
             lenient: self.lenient && nesting == Nesting::Fork,
+            explain_rejections: self.explain_rejections && nesting == Nesting::Fork,
             rigid_bounds: RefCell::default(),
             closed: open && self.closed,
             alternatives: RefCell::default(),
