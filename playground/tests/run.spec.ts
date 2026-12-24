@@ -136,7 +136,7 @@ test('a probe snapshots the running strands, with frames in UTF-16 offsets', asy
 });
 
 test("http's client refuses the options the browser can't honor", async () => {
-  for (const option of ['unix_socket', 'proxy', 'cookies', 'ca_cert', 'identity', 'password', 'invalid_certs']) {
+  for (const option of ['unix_socket', 'named_pipe', 'proxy', 'cookies', 'ca_cert', 'identity', 'password', 'invalid_certs']) {
     const { error } = (await runSource(`import http\nhttp.Client ${option}: nil`)).result;
     expect(error?.message, option).toContain(`unsupported operation: \`${option}\` in the browser`);
   }

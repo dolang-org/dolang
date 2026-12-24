@@ -60,7 +60,20 @@ On `wasm32-unknown-unknown`, reqwest uses the browser's fetch API, which cannot
 stream request bodies, so each handle is read to the end, and a block run to its
 end, before sending. The
 browser build also rejects the `Client` options that fetch has no equivalent
-for: Unix sockets, proxies, cookie jars, and TLS configuration.
+for: Unix sockets, named pipes, proxies, cookie jars, and TLS configuration.
+
+## Named Pipes
+
+On Windows, `Client` accepts `named_pipe:` (mutually exclusive with
+`unix_socket:`), normalizing the name through
+`dolang_ext_net::resolve_pipe_name` and passing it to
+`reqwest::ClientBuilder::windows_named_pipe`. Because reqwest's `Unnameable`
+connector request is not `Clone`, `connector_layer` cannot re-invoke the inner
+connector after `ERROR_PIPE_BUSY`. `named_pipe.rs` therefore waits for an
+available instance with `WaitNamedPipeW` in a short `spawn_blocking` loop
+(keeping cancellation responsive) before delegating to reqwest, and configures
+`reqwest::ClientBuilder::retry` for `ERROR_PIPE_BUSY` as a fallback when another
+client takes the instance between `WaitNamedPipeW` and `open`.
 
 ## Errors
 

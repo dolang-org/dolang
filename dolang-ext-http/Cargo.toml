@@ -67,3 +67,25 @@ version = "1"
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.native-tls]
 version = "0.2"
+
+
+[target.'cfg(windows)'.dependencies.dolang-ext-net]
+workspace = true
+
+
+[target.'cfg(windows)'.dependencies.tokio]
+workspace = true
+features = ["rt", "time"]
+
+
+[target.'cfg(windows)'.dependencies.tower-layer]
+version = "0.3"
+
+
+[target.'cfg(windows)'.dependencies.tower-service]
+version = "0.3"
+
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+workspace = true
+features = ["Win32_Foundation", "Win32_System_Pipes"]

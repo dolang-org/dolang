@@ -6,7 +6,7 @@ const LOCAL: &str = r"\\.\pipe\";
 /// Returns a pipe's full name, `\\host\pipe\name`, given that or only the last
 /// part for a pipe on this machine. Refuses any other path, as opening one
 /// could open an ordinary file.
-pub(super) fn resolve(name: &str) -> Result<String, &'static str> {
+pub fn resolve(name: &str) -> Result<String, &'static str> {
     if name.contains('\0') {
         return Err("pipe name contains a NUL");
     }

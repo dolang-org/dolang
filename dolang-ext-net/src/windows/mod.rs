@@ -112,6 +112,8 @@ impl<'v> Windows<'v> {
     }
 }
 
+pub use self::name::resolve as resolve_pipe_name;
+
 fn value_to_name<'v, 's>(strand: &mut Strand<'v, 's>, value: &Value<'v>) -> Result<'v, 's, String> {
     let Some(name) = value.as_str(strand) else {
         return Err(Error::type_error(strand, "expected Str"));

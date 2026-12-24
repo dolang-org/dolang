@@ -1,0 +1,91 @@
+@check strict
+
+import http strand sys time uuid
+  net.windows:
+    - connect
+    - listen
+    - @Pipe
+  std:
+    - TimedOutError
+    - TypeError
+    - @Unknown
+    - UnsupportedError
+    - ValueError
+  strand:
+    - spawn
+  test:
+    - assert_eq
+    - assert_throws
+    - ignore
+    - test
+
+let windows = (sys.os_info().family == :WINDOWS:)
+
+def pipe_name() -> Str
+  if !windows => ignore "requires Windows"
+  "dolang-test-$(uuid.Uuid.generate())"
+
+def respond server@Pipe body@Str
+  server.read_some 4096
+  server.write "HTTP/1.1 200 OK\r\ncontent-length: $(body.len)\r\nconnection: close\r\n\r\n$body"
+  nil
+
+#[test]
+def unsupported_elsewhere()
+  if windows => return nil
+  assert_throws $UnsupportedError do http.Client named_pipe: x
+
+#[test]
+def both_transports_rejected()
+  assert_throws $ValueError do http.Client unix_socket: x named_pipe: y
+
+#[test]
+def bad_name_and_type()
+  if !windows => ignore "requires Windows"
+  for bad = ["", "a\0b", "a/b", r"C:\x", r"\\.\C:\x", r"\\.\pipe", r"\\.\pipe\", r"\\.\pipe\..\C:\x", r"\\host\share\x"]
+    assert_throws $ValueError do http.Client named_pipe: $bad
+  assert_throws $TypeError do http.Client named_pipe: (1 !@ Unknown)
+
+#[test]
+def get_and_post()
+  let name = pipe_name()
+  let prefix = r"\\.\pipe\"
+  let full = "$prefix$name"
+  listen $name do |listener|
+    let serving = spawn do
+      listener.accept().with do |server| respond $server hello
+      listener.accept().with do |server| respond $server received
+    http.Client named_pipe: $full do |client|
+      assert_eq (client.get("http://localhost/hello").text()) hello
+    http.Client named_pipe: $name do |client|
+      assert_eq (client.post("http://localhost/post", body: "payload").text()) received
+    serving.join()
+
+#[test]
+def busy_pipe_waits()
+  let name = pipe_name()
+  listen $name backlog: 1 do |listener|
+    strand.scope do |s|
+      for i = (0..6)
+        s.launch do
+          http.Client named_pipe: $name do |client|
+            assert_eq (client.get("http://localhost/$i").text()) ok
+      time.sleep 0.1
+      for _ = (0..6)
+        listener.accept().with do |server| respond $server ok
+
+#[test]
+def busy_pipe_timeout()
+  let name = pipe_name()
+  listen $name backlog: 1 do |_listener|
+    connect $name do |_holder|
+      assert_throws $TimedOutError do
+        time.timeout 0.2 do
+          http.Client named_pipe: $name do |client|
+            client.get "http://localhost/"
+
+#[test]
+def missing_pipe()
+  let name = pipe_name()
+  http.Client named_pipe: $name do |client|
+    assert_throws $http.TransportError do client.get "http://localhost/"

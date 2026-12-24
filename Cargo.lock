@@ -836,6 +836,7 @@ dependencies = [
  "bytes",
  "dolang",
  "dolang-ext-json",
+ "dolang-ext-net",
  "dolang-ext-shell",
  "dolang-ext-time",
  "dolang-ext-url",
@@ -844,7 +845,11 @@ dependencies = [
  "hyper",
  "native-tls",
  "reqwest",
+ "tokio",
+ "tower-layer",
+ "tower-service",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

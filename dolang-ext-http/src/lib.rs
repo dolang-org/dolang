@@ -10,6 +10,8 @@ mod error;
 mod extension;
 mod global;
 mod http;
+#[cfg(windows)]
+mod named_pipe;
 mod sse;
 
 pub use extension::HttpExt;
