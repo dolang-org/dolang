@@ -984,8 +984,6 @@ pub(crate) struct Sig {
 /// A declaration of `std` or `strand` the checker treats specially
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Designated {
-    /// `std.Value`, which is top
-    Value,
     /// `std.Never`, which is bottom
     Never,
     /// `std.Unknown`, the dynamic type
@@ -2323,7 +2321,20 @@ impl Report for KeyedPatternPacks {
 /// binder with would be impredicative
 struct QuantifiedArgument(Span);
 
-/// A `Repeat` written with a negative count
+impl Report for QuantifiedArgument {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "a generic function type can't be a type argument")
+    }
+
+    fn span(&self) -> Span {
+        self.0
+    }
+}
+
 /// A checked cast whose type brings in the dynamic type, which any value fits, so
 /// only an unchecked cast can assert it
 struct DynamicCast(Span);
@@ -2342,6 +2353,7 @@ impl Report for DynamicCast {
     }
 }
 
+/// A `Repeat` written with a negative count
 struct NegativeCount(Span);
 
 impl Report for NegativeCount {
@@ -2351,20 +2363,6 @@ impl Report for NegativeCount {
 
     fn message(&self, w: &mut dyn Write) -> fmt::Result {
         write!(w, "a repeated schema can't have a negative count")
-    }
-
-    fn span(&self) -> Span {
-        self.0
-    }
-}
-
-impl Report for QuantifiedArgument {
-    fn severity(&self) -> Severity {
-        Severity::Error
-    }
-
-    fn message(&self, w: &mut dyn Write) -> fmt::Result {
-        write!(w, "a generic function type can't be a type argument")
     }
 
     fn span(&self) -> Span {

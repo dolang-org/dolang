@@ -233,6 +233,13 @@ pub(crate) struct Function {
     pub(crate) output: Option<TypeId>,
 }
 
+impl Function {
+    /// Parameters and ambient channels (`<in`, `>out`) are all modeled as
+    /// contravariant inputs of a function type.
+    pub(crate) const PARAMS_VARIANCE: Variance = Variance::Contravariant;
+    pub(crate) const RESULT_VARIANCE: Variance = Variance::Covariant;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum UnionMember {
     Type(TypeId),
@@ -1075,6 +1082,7 @@ pub(crate) struct Exposure {
 /// sound.
 pub(crate) const REPEAT_LIMIT: usize = 64;
 
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Intrinsic {
     Union,
@@ -1130,8 +1138,18 @@ pub(crate) enum Intrinsic {
     Module,
 }
 
+/// Static metadata describing an [`Intrinsic`] declaration in `std`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct IntrinsicInfo {
+    pub(crate) name: &'static str,
+    pub(crate) decl_kind: DeclKind,
+    pub(crate) kind: Kind,
+    /// Synthetic binder variances for designated opaque aliases; empty for classes.
+    pub(crate) variances: &'static [Variance],
+}
+
 impl Intrinsic {
-    const ALL: [Self; 26] = [
+    pub(crate) const ALL: [Self; 26] = [
         Self::Union,
         Self::Keys,
         Self::IndexKeys,
@@ -1159,100 +1177,75 @@ impl Intrinsic {
         Self::Value,
         Self::Module,
     ];
+
+    /// Metadata for this intrinsic: its `std` name, expected declaration kind,
+    /// result kind, and (for opaque aliases) its synthetic binder variances.
+    pub(crate) const fn info(self) -> IntrinsicInfo {
+        use DeclKind::{Class, OpaqueAlias};
+        use Kind::{Schema, Type};
+        use Variance::{Contravariant as Contra, Covariant as Co, Invariant as Inv};
+        const fn entry(
+            name: &'static str,
+            decl_kind: DeclKind,
+            kind: Kind,
+            variances: &'static [Variance],
+        ) -> IntrinsicInfo {
+            IntrinsicInfo {
+                name,
+                decl_kind,
+                kind,
+                variances,
+            }
+        }
+        match self {
+            Self::Union => entry("Union", OpaqueAlias, Type, &[Co]),
+            Self::Keys => entry("Keys", OpaqueAlias, Type, &[Co]),
+            Self::IndexKeys => entry("IndexKeys", OpaqueAlias, Type, &[Co]),
+            Self::Values => entry("Values", OpaqueAlias, Type, &[Co]),
+            Self::Entries => entry("Entries", OpaqueAlias, Type, &[Co]),
+            Self::IndexItem => entry("IndexItem", OpaqueAlias, Type, &[Co, Co]),
+            Self::AssignItem => entry("AssignItem", OpaqueAlias, Type, &[Inv, Contra]),
+            Self::InsertItem => entry("InsertItem", OpaqueAlias, Type, &[Inv, Contra]),
+            Self::PushItem => entry("PushItem", OpaqueAlias, Type, &[Inv]),
+            Self::Deletable => entry("Deletable", OpaqueAlias, Schema, &[Inv, Contra]),
+            Self::Clearable => entry("Clearable", OpaqueAlias, Schema, &[Inv]),
+            Self::Fields => entry("Fields", OpaqueAlias, Schema, &[Co]),
+            Self::MutFields => entry("MutFields", OpaqueAlias, Schema, &[Contra]),
+            Self::Repeat => entry("Repeat", OpaqueAlias, Schema, &[Co, Inv]),
+            Self::Tuple => entry("Tuple", Class, Type, &[]),
+            Self::Func => entry("Func", Class, Type, &[]),
+            Self::Int => entry("Int", Class, Type, &[]),
+            Self::Bool => entry("Bool", Class, Type, &[]),
+            Self::Sym => entry("Sym", Class, Type, &[]),
+            Self::Nil => entry("Nil", Class, Type, &[]),
+            Self::Str => entry("Str", Class, Type, &[]),
+            Self::Type => entry("Type", Class, Type, &[]),
+            Self::Meta => entry("Meta", OpaqueAlias, Type, &[Inv]),
+            Self::Impl => entry("Impl", Class, Type, &[]),
+            Self::Value => entry("Value", Class, Type, &[]),
+            Self::Module => entry("Module", Class, Type, &[]),
+        }
+    }
+
+    /// Look up an intrinsic by its `std` declaration name.
+    pub(crate) fn by_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|intrinsic| intrinsic.info().name == name)
+    }
 }
 
 /// Optional associations to elaborated stub types, populated before sealing.
 #[derive(Default)]
-struct Intrinsics {
-    union: Option<TypeId>,
-    keys: Option<TypeId>,
-    index_keys: Option<TypeId>,
-    values: Option<TypeId>,
-    entries: Option<TypeId>,
-    index_item: Option<TypeId>,
-    assign_item: Option<TypeId>,
-    insert_item: Option<TypeId>,
-    push_item: Option<TypeId>,
-    deletable: Option<TypeId>,
-    clearable: Option<TypeId>,
-    fields: Option<TypeId>,
-    mut_fields: Option<TypeId>,
-    repeat: Option<TypeId>,
-    tuple: Option<TypeId>,
-    func: Option<TypeId>,
-    int: Option<TypeId>,
-    bool: Option<TypeId>,
-    sym: Option<TypeId>,
-    nil: Option<TypeId>,
-    str: Option<TypeId>,
-    ty: Option<TypeId>,
-    meta: Option<TypeId>,
-    implementation: Option<TypeId>,
-    value: Option<TypeId>,
-    module: Option<TypeId>,
-}
+struct Intrinsics([Option<TypeId>; Intrinsic::ALL.len()]);
 
 impl Intrinsics {
     fn get(&self, intrinsic: Intrinsic) -> Option<TypeId> {
-        match intrinsic {
-            Intrinsic::Union => self.union,
-            Intrinsic::Keys => self.keys,
-            Intrinsic::IndexKeys => self.index_keys,
-            Intrinsic::Values => self.values,
-            Intrinsic::Entries => self.entries,
-            Intrinsic::IndexItem => self.index_item,
-            Intrinsic::AssignItem => self.assign_item,
-            Intrinsic::InsertItem => self.insert_item,
-            Intrinsic::PushItem => self.push_item,
-            Intrinsic::Deletable => self.deletable,
-            Intrinsic::Clearable => self.clearable,
-            Intrinsic::Fields => self.fields,
-            Intrinsic::MutFields => self.mut_fields,
-            Intrinsic::Repeat => self.repeat,
-            Intrinsic::Tuple => self.tuple,
-            Intrinsic::Func => self.func,
-            Intrinsic::Int => self.int,
-            Intrinsic::Bool => self.bool,
-            Intrinsic::Sym => self.sym,
-            Intrinsic::Nil => self.nil,
-            Intrinsic::Str => self.str,
-            Intrinsic::Type => self.ty,
-            Intrinsic::Meta => self.meta,
-            Intrinsic::Impl => self.implementation,
-            Intrinsic::Value => self.value,
-            Intrinsic::Module => self.module,
-        }
+        self.0[intrinsic as usize]
     }
 
     fn slot_mut(&mut self, intrinsic: Intrinsic) -> &mut Option<TypeId> {
-        match intrinsic {
-            Intrinsic::Union => &mut self.union,
-            Intrinsic::Keys => &mut self.keys,
-            Intrinsic::IndexKeys => &mut self.index_keys,
-            Intrinsic::Values => &mut self.values,
-            Intrinsic::Entries => &mut self.entries,
-            Intrinsic::IndexItem => &mut self.index_item,
-            Intrinsic::AssignItem => &mut self.assign_item,
-            Intrinsic::InsertItem => &mut self.insert_item,
-            Intrinsic::PushItem => &mut self.push_item,
-            Intrinsic::Deletable => &mut self.deletable,
-            Intrinsic::Clearable => &mut self.clearable,
-            Intrinsic::Fields => &mut self.fields,
-            Intrinsic::MutFields => &mut self.mut_fields,
-            Intrinsic::Repeat => &mut self.repeat,
-            Intrinsic::Tuple => &mut self.tuple,
-            Intrinsic::Func => &mut self.func,
-            Intrinsic::Int => &mut self.int,
-            Intrinsic::Bool => &mut self.bool,
-            Intrinsic::Sym => &mut self.sym,
-            Intrinsic::Nil => &mut self.nil,
-            Intrinsic::Str => &mut self.str,
-            Intrinsic::Type => &mut self.ty,
-            Intrinsic::Meta => &mut self.meta,
-            Intrinsic::Impl => &mut self.implementation,
-            Intrinsic::Value => &mut self.value,
-            Intrinsic::Module => &mut self.module,
-        }
+        &mut self.0[intrinsic as usize]
     }
 }
 
@@ -1856,15 +1849,7 @@ impl Database {
             self.intrinsic(intrinsic).is_none(),
             "intrinsic already set: {intrinsic:?}"
         );
-        let kind = match intrinsic {
-            Intrinsic::Deletable
-            | Intrinsic::Clearable
-            | Intrinsic::Fields
-            | Intrinsic::MutFields
-            | Intrinsic::Repeat => Kind::Schema,
-            _ => Kind::Type,
-        };
-        self.expect_kind(ty, kind);
+        self.expect_kind(ty, intrinsic.info().kind);
         *self.local_mut().intrinsics.slot_mut(intrinsic) = Some(ty);
     }
 
@@ -3315,26 +3300,15 @@ impl Database {
         found
     }
 
-    fn slot_variance_inner(
+    /// Visit each immediate child of `id` with its variance relative to `id` and
+    /// how many binder groups it enters. Positions whose variance isn't tracked
+    /// directly (such as quantified types and projections) are visited as invariant.
+    pub(crate) fn visit_children_variance(
         &self,
         id: TypeId,
-        slot: u16,
-        local: u32,
-        variance: Variance,
-        found: &mut Option<Variance>,
+        mut visit: impl FnMut(TypeId, Variance, u32),
     ) {
-        let mut walk = |ty: TypeId, inner: Variance, groups: u32| {
-            self.slot_variance_inner(ty, slot, local + groups, variance.compose(inner), found)
-        };
         match *self.ty(id) {
-            Type::Bound { reference, .. } => {
-                if u32::from(reference.depth) == local && reference.slot == slot {
-                    *found = match *found {
-                        Some(seen) if seen != variance => Some(Variance::Invariant),
-                        _ => Some(variance),
-                    };
-                }
-            }
             Type::Apply { base, ref args, .. } => {
                 // A transparent alias's binders vary as its body uses them
                 let binders = match *self.ty(base) {
@@ -3354,15 +3328,15 @@ impl Database {
                         (Some(binders), Argument::Positional(_)) => binders[index].variance,
                         _ => Variance::Invariant,
                     };
-                    walk(ty, inner, 0);
+                    visit(ty, inner, 0);
                 }
             }
             Type::Function(ref function) => {
-                walk(function.params, Variance::Contravariant, 0);
+                visit(function.params, Function::PARAMS_VARIANCE, 0);
                 for channel in [function.input, function.output].into_iter().flatten() {
-                    walk(channel, Variance::Contravariant, 0);
+                    visit(channel, Function::PARAMS_VARIANCE, 0);
                 }
-                walk(function.result, Variance::Covariant, 0);
+                visit(function.result, Function::RESULT_VARIANCE, 0);
             }
             // A mapping's pack is where its pattern places its items, and its
             // count only adds items
@@ -3370,21 +3344,21 @@ impl Database {
                 for item in items.iter() {
                     match &item.element {
                         Element::Positional(ty) | Element::Include(ty) => {
-                            walk(*ty, Variance::Covariant, 0)
+                            visit(*ty, Variance::Covariant, 0)
                         }
                         Element::Keyed { key, value } => {
-                            walk(*key, Variance::Covariant, 0);
-                            walk(*value, Variance::Covariant, 0);
+                            visit(*key, Variance::Covariant, 0);
+                            visit(*value, Variance::Covariant, 0);
                         }
                         Element::Map(mapping) => {
                             for (index, &pack) in mapping.packs.iter().enumerate() {
                                 let index =
                                     u16::try_from(index).expect("a mapping's packs fit a group");
                                 let inner = self.pattern_variance(mapping, index);
-                                walk(pack, inner.unwrap_or(Variance::Covariant), 0);
+                                visit(pack, inner.unwrap_or(Variance::Covariant), 0);
                             }
                             for &ty in mapping.key.iter().chain([&mapping.value]) {
-                                walk(ty, Variance::Covariant, 1);
+                                visit(ty, Variance::Covariant, 1);
                             }
                         }
                     }
@@ -3393,18 +3367,40 @@ impl Database {
             Type::Union(ref members) => {
                 for member in members.iter() {
                     match *member {
-                        UnionMember::Type(ty) => walk(ty, Variance::Covariant, 0),
+                        UnionMember::Type(ty) => visit(ty, Variance::Covariant, 0),
                         _ => {
-                            walk(member.id(), Variance::Invariant, 0);
+                            visit(member.id(), Variance::Invariant, 0);
                             if let Some(key) = member.key() {
-                                walk(key, Variance::Invariant, 0);
+                                visit(key, Variance::Invariant, 0);
                             }
                         }
                     }
                 }
             }
-            ref ty => ty.visit_children(|ty, groups| walk(ty, Variance::Invariant, groups)),
+            ref ty => ty.visit_children(|ty, groups| visit(ty, Variance::Invariant, groups)),
         }
+    }
+
+    fn slot_variance_inner(
+        &self,
+        id: TypeId,
+        slot: u16,
+        local: u32,
+        variance: Variance,
+        found: &mut Option<Variance>,
+    ) {
+        if let Type::Bound { reference, .. } = *self.ty(id) {
+            if u32::from(reference.depth) == local && reference.slot == slot {
+                *found = match *found {
+                    Some(seen) if seen != variance => Some(Variance::Invariant),
+                    _ => Some(variance),
+                };
+            }
+            return;
+        }
+        self.visit_children_variance(id, |ty, inner, groups| {
+            self.slot_variance_inner(ty, slot, local + groups, variance.compose(inner), found)
+        });
     }
 
     /// Replace the references to the group at `cutoff` with `args`. References

@@ -1992,9 +1992,6 @@ impl<'a> Flow<'a, '_> {
         }
     }
 
-    /// Why each overload of an overloaded callee was rejected by a call: the
-    /// overload, and what its trial's contradictions say, as they would of a
-    /// call of it alone
     /// Whether each overload of a call none accepts is rejected only for an
     /// argument that isn't passed, which is then all there is to say
     fn unstaffed(&self, solver: &Solver<'_>, span: Span, overloaded: ObligationId) -> bool {
@@ -2015,6 +2012,9 @@ impl<'a> Flow<'a, '_> {
             })
     }
 
+    /// Why each overload of an overloaded callee was rejected by a call: the
+    /// overload, and what its trial's contradictions say, as they would of a
+    /// call of it alone
     fn rejections(&self, solver: &Solver<'_>, span: Span, overloaded: ObligationId) -> Vec<String> {
         let mut notes = Vec::new();
         for rejection in solver.rejections(overloaded).iter() {
@@ -5591,7 +5591,6 @@ fn merge(problems: &mut Vec<Problem>, problem: Problem) {
     }
 }
 
-/// The obligation of a contradicted constraint: the root of its diagnostics' paths
 /// The obligation of the argument a call's contradiction is in: the one past its
 /// arguments' list on the path, or the list itself if none is
 fn misfit_argument(path: &[Node]) -> Option<ObligationId> {
@@ -5603,6 +5602,7 @@ fn misfit_argument(path: &[Node]) -> Option<ObligationId> {
         .map(|node| node.obligation)
 }
 
+/// The obligation of a contradicted constraint: the root of its diagnostics' paths
 fn root(outcome: &Outcome) -> ObligationId {
     outcome
         .diagnostics
@@ -6037,8 +6037,6 @@ fn collection_role(kind: Collection) -> Designated {
     }
 }
 
-/// The constraints of a collection of `class` with `values`, as `shape` says to
-/// build it. Returns the term standing for its type.
 /// Where a constraint checking an item against what's expected of it comes
 /// from: the item, where it's written
 fn checked_item(span: Span) -> Provenance {
@@ -6088,6 +6086,8 @@ fn fmt_constraint<'p>(
     })
 }
 
+/// The constraints of a collection of `class` with `values`, as `shape` says to
+/// build it. Returns the term standing for its type.
 fn collection_constraint<'p>(
     rule: &mut Rule<'_, '_, 'p>,
     values: &'p Values,

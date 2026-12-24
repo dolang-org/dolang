@@ -1107,7 +1107,6 @@ impl<'db> Solver<'db> {
         ids
     }
 
-    /// What trials judge in place of `term`, if anything (see [`Solver::blind`])
     /// The item variables an inversion over the same packs created, if one has
     pub(super) fn pack_items_of(&self, key: &PackItems) -> Option<EnvironmentId> {
         self.pack_items
@@ -1117,6 +1116,7 @@ impl<'db> Solver<'db> {
             .or_else(|| self.open_parent()?.pack_items_of(key))
     }
 
+    /// What trials judge in place of `term`, if anything (see [`Solver::blind`])
     pub(super) fn blinded(&self, term: Term) -> Option<Term> {
         self.blinded
             .get(&term)

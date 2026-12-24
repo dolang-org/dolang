@@ -104,11 +104,8 @@ pub(crate) fn populate(db: &mut Database, tables: &mut Tables<'_>, diags: &mut V
     }
 
     for (&decl, designated) in &tables.designated {
-        let intrinsic = match *designated {
-            Designated::Intrinsic(intrinsic) => intrinsic,
-            // Its name is top, but its members are every value's
-            Designated::Value => Intrinsic::Value,
-            _ => continue,
+        let Designated::Intrinsic(intrinsic) = *designated else {
+            continue;
         };
         let ty = db.intern(Type::Decl(decl));
         db.set_intrinsic(intrinsic, ty);
@@ -854,7 +851,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                     return self.unknown(expected);
                 }
                 match (tables.designated.get(&decl), args) {
-                    (Some(Designated::Value), None) => return self.db.top(),
+                    (Some(Designated::Intrinsic(Intrinsic::Value)), None) => return self.db.top(),
                     (Some(Designated::Never), None) => return self.db.bottom(),
                     (Some(Designated::Unknown), None) => return self.db.unknown(),
                     _ => {}
@@ -1606,7 +1603,7 @@ impl<'t, 'u> Populate<'t, 'u> {
             return None;
         }
         // Every value is a `Value`'s receiver
-        if self.tables.designated.get(&class) == Some(&Designated::Value) {
+        if self.tables.designated.get(&class) == Some(&Designated::Intrinsic(Intrinsic::Value)) {
             return Some(self.db.top());
         }
         let count = self.groups[&(class, 0)].len();

@@ -2985,13 +2985,17 @@ impl<'db> Solver<'db> {
             }
             Type::Function(ref function) => {
                 if purpose.inputs() {
-                    let flipped = variance.compose(Variance::Contravariant);
+                    let flipped = variance.compose(Function::PARAMS_VARIANCE);
                     walk(function.params, flipped, 0)?;
                     for channel in [function.input, function.output].into_iter().flatten() {
                         walk(channel, flipped, 0)?;
                     }
                 }
-                walk(function.result, variance, 0)
+                walk(
+                    function.result,
+                    variance.compose(Function::RESULT_VARIANCE),
+                    0,
+                )
             }
             Type::Schema(ref items) => {
                 for item in items.iter() {
@@ -4380,7 +4384,6 @@ impl<'db> Solver<'db> {
         unreachable!()
     }
 
-    /// Whether an exposed head is the dynamic type or schema
     /// Whether a term is an erased argument, `*`
     fn is_star(&self, term: Term) -> Result<bool, Issue> {
         Ok(matches!(self.resolve(term)?, Term::View(view) if self.db.is_star(view.ty)))
@@ -4413,6 +4416,7 @@ impl<'db> Solver<'db> {
         Ok(false)
     }
 
+    /// Whether an exposed head is the dynamic type or schema
     fn is_unknown(&self, head: &Head) -> bool {
         matches!(head, Head::Structural(view) if matches!(self.db.ty(view.ty), Type::Unknown(_)))
     }
@@ -5922,7 +5926,7 @@ use alternatives::Alternatives;
 pub(crate) use callable::{Constructor, Signature, bound_method};
 pub(crate) use conform::{Inheritance, Masked, Requirement, RequirementKind};
 pub(crate) use lattice::Widening;
-pub(crate) use member::{FoundKind, Lookup, Signatures};
+pub(crate) use member::{ClassObject, FoundKind, Lookup, Signatures};
 pub(crate) use narrow::Target as NarrowTarget;
 pub(crate) use nest::{Gas, Verdicts};
 use nest::{Nesting, Parent, Revisit};

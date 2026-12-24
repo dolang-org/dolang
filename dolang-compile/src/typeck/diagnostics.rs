@@ -605,3 +605,53 @@ fn module_prelude_bindings_follow_type_only_configuration_order() {
         );
     }
 }
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn type_only_prelude_shadowing_runtime_prelude_does_not_trigger_has_value() {
+    let mut config = Config::new();
+    config.document(true).typecheck(true);
+    config
+        .prelude()
+        .import_items("custom")
+        .item_with_name("Runtime", "Name")
+        .type_item_with_name("TypeOnly", "Name")
+        .commit();
+    // `@let Name = Int` shadows the prelude's type-only `Name`, NOT its hidden
+    // runtime `Name`, so no value-shadowing diagnostic should be emitted.
+    let unit = config.unit(
+        Path::new("m.dol"),
+        "@let Name = Int\nlet value @ Name = 1\nvalue\n",
+    );
+    let messages: Vec<_> = unit
+        .diagnostics()
+        .map(|diag| diag.message().to_string())
+        .collect();
+    assert!(
+        messages.is_empty(),
+        "unexpected diagnostics when shadowing type-only prelude item: {messages:?}"
+    );
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn missing_intrinsics_checks_all_intrinsic_variants() {
+    // An empty source-checked `std` module must report every intrinsic,
+    // including the 6 previously omitted from `sig::INTRINSICS`.
+    let std = config(Mode::Module { name: "std".into() }).unit(Path::new("std.dol"), "");
+    let mut checker = typeck::Check::new();
+    checker.unit(&std).unwrap();
+    let messages: Vec<_> = checker
+        .run()
+        .diagnostics()
+        .map(|diag| diag.message().to_string())
+        .collect();
+    for name in ["IndexKeys", "PushItem", "Repeat", "Meta", "Impl", "Module"] {
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.contains(&format!("`std` doesn't declare `{name}`"))),
+            "missing diagnostic for `{name}` in: {messages:?}"
+        );
+    }
+}

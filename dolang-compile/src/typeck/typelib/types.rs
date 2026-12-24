@@ -677,15 +677,16 @@ impl Table {
     /// `resolve`, and reads as unknown unless it resolves to a declaration of the
     /// kind it was written as. So does an application whose positional arguments
     /// don't fit its declaration's binders, which the solver assumes they do.
-    pub(crate) fn intern(
-        &self,
+    pub(crate) fn intern<'a>(
+        &'a self,
         db: &Database,
         resolve: &impl Resolve,
-    ) -> (Vec<TypeId>, Vec<Stale<'_>>) {
+    ) -> (Vec<TypeId>, Vec<Stale<'a>>) {
         let mut ids: Vec<TypeId> = Vec::with_capacity(self.types.len());
-        let stale = std::cell::RefCell::new(Vec::new());
+        let mut resolved: Vec<Option<DeclId>> = Vec::with_capacity(self.types.len());
+        let mut stale = Vec::new();
         let text = |id: u32| &*self.strings[id as usize];
-        let found = |decl: &DeclRef| match *decl {
+        let found = |decl: &DeclRef, stale: &mut Vec<Stale<'a>>| match *decl {
             DeclRef::Local(index) => Some(resolve.local(index)),
             DeclRef::Named(named) => {
                 let (module, item) = (text(named.module), text(named.item));
@@ -695,7 +696,7 @@ impl Table {
                     decl_kind(decl_of) == Some(named.kind) && kind(result) == named.result
                 });
                 if fits.is_none() {
-                    stale.borrow_mut().push(Stale {
+                    stale.push(Stale {
                         module,
                         item,
                         exported: decl.is_some(),
@@ -704,61 +705,74 @@ impl Table {
                 fits
             }
         };
-        let fits = |base: u32, args: &[Arg]| {
-            let (Ty::Decl(base) | Ty::Meta(base) | Ty::Impl(base)) = &self.types[base as usize]
-            else {
-                return true;
-            };
-            let Some(decl) = found(base) else {
-                // An unresolved base reads as unknown, and so does its application,
-                // as the solver applies only a declaration
-                return false;
-            };
-            // Only a declaration with binders is applied, and positional arguments
-            // fill them in order
-            let positional = args.iter().all(|arg| matches!(arg, Arg::Pos(_)));
-            let fits = resolve.group(decl).is_some_and(|group| {
-                !positional
-                    || group.len() == args.len()
-                        && (args.iter().zip(&group)).all(|(arg, &of)| {
-                            let (Arg::Pos(ty) | Arg::Key(_, ty) | Arg::Expand(ty)) = *arg;
-                            self.kind(ty) == of
-                        })
-            });
-            if !fits && let DeclRef::Named(named) = base {
-                stale.borrow_mut().push(Stale {
-                    module: text(named.module),
-                    item: text(named.item),
-                    exported: true,
+        let fits =
+            |base: u32, args: &[Arg], resolved: &[Option<DeclId>], stale: &mut Vec<Stale<'a>>| {
+                let (Ty::Decl(base_ref) | Ty::Meta(base_ref) | Ty::Impl(base_ref)) =
+                    &self.types[base as usize]
+                else {
+                    return true;
+                };
+                let Some(decl) = resolved[base as usize] else {
+                    // An unresolved base reads as unknown, and so does its application,
+                    // as the solver applies only a declaration; its `Stale` entry was
+                    // already recorded when interning the base node
+                    return false;
+                };
+                // Only a declaration with binders is applied, and positional arguments
+                // fill them in order
+                let positional = args.iter().all(|arg| matches!(arg, Arg::Pos(_)));
+                let fits = resolve.group(decl).is_some_and(|group| {
+                    !positional
+                        || group.len() == args.len()
+                            && (args.iter().zip(&group)).all(|(arg, &of)| {
+                                let (Arg::Pos(ty) | Arg::Key(_, ty) | Arg::Expand(ty)) = *arg;
+                                self.kind(ty) == of
+                            })
                 });
-            }
-            fits
-        };
+                if !fits && let DeclRef::Named(named) = base_ref {
+                    stale.push(Stale {
+                        module: text(named.module),
+                        item: text(named.item),
+                        exported: true,
+                    });
+                }
+                fits
+            };
         for (index, node) in (0..).zip(&self.types) {
             let at = |id: u32| ids[id as usize];
+            let mut decl_id = None;
             let ty = match node {
                 Ty::Top => Type::Top,
                 Ty::Unknown(of) => Type::Unknown(unkind(*of)),
                 Ty::Star(of) => Type::Star(unkind(*of)),
                 Ty::Literal(lit) => Type::Literal(unliteral(db, lit, text)),
                 Ty::Fresh(lit) => Type::Fresh(unliteral(db, lit, text)),
-                Ty::Decl(decl) => match found(decl) {
-                    Some(decl) => Type::Decl(decl),
-                    None => Type::Unknown(self.kind(index)),
-                },
-                Ty::Meta(decl) => match found(decl) {
-                    Some(decl) => Type::Meta(decl),
-                    None => Type::Unknown(Kind::Type),
-                },
-                Ty::Impl(decl) => match found(decl) {
-                    Some(decl) => Type::Impl(decl),
-                    None => Type::Unknown(Kind::Type),
-                },
+                Ty::Decl(decl) => {
+                    decl_id = found(decl, &mut stale);
+                    match decl_id {
+                        Some(decl) => Type::Decl(decl),
+                        None => Type::Unknown(self.kind(index)),
+                    }
+                }
+                Ty::Meta(decl) => {
+                    decl_id = found(decl, &mut stale);
+                    match decl_id {
+                        Some(decl) => Type::Meta(decl),
+                        None => Type::Unknown(Kind::Type),
+                    }
+                }
+                Ty::Impl(decl) => {
+                    decl_id = found(decl, &mut stale);
+                    match decl_id {
+                        Some(decl) => Type::Impl(decl),
+                        None => Type::Unknown(Kind::Type),
+                    }
+                }
                 &Ty::Bound { depth, slot, kind } => Type::Bound {
                     reference: BoundRef { depth, slot },
                     kind: unkind(kind),
                 },
-                Ty::Apply { base, args, kind } if !fits(*base, args) => {
+                Ty::Apply { base, args, kind } if !fits(*base, args, &resolved, &mut stale) => {
                     Type::Unknown(unkind(*kind))
                 }
                 Ty::Apply { base, args, kind } => Type::Apply {
@@ -880,12 +894,13 @@ impl Table {
                             DeclRef::Local(_) => true,
                             DeclRef::Named(named) => named.kind == WireDeclKind::Function,
                         })
-                        .and_then(found),
+                        .and_then(|decl| found(decl, &mut stale)),
                 },
             };
+            resolved.push(decl_id);
             ids.push(db.intern(ty));
         }
-        (ids, stale.into_inner())
+        (ids, stale)
     }
 }
 

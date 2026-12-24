@@ -1769,3 +1769,65 @@ fn malformed_located() {
         Err(Invalid::Malformed("a string is out of range"))
     ));
 }
+
+/// An unresolved named declaration referenced by multiple `Ty::Apply` nodes is
+/// reported as `Stale` once (when interning the base `Ty::Decl`), not once per
+/// application.
+#[test]
+fn stale_base_in_multiple_applications_is_reported_once() {
+    use super::types::{Arg, DeclRef, Named, Table, Ty, WireDeclKind, WireKind};
+    use crate::typeck::r#type::{Database, DeclId, DeclKind, Kind};
+
+    let mut db = Database::new();
+    db.seal();
+
+    struct Missing;
+    impl super::types::Resolve for Missing {
+        fn local(&self, _: u32) -> DeclId {
+            unreachable!("no local decls")
+        }
+        fn decl(&self, _: &str, _: &str) -> Option<DeclId> {
+            None
+        }
+        fn source(&self, _: DeclId) -> (DeclKind, Kind) {
+            unreachable!("nothing resolves")
+        }
+        fn group(&self, _: DeclId) -> Option<Box<[Kind]>> {
+            unreachable!("nothing resolves")
+        }
+    }
+
+    let strings = vec!["dep".to_owned(), "Box".to_owned()];
+    let types = vec![
+        // 0: missing named class `dep.Box`
+        Ty::Decl(DeclRef::Named(Named {
+            module: 0,
+            item: 1,
+            kind: WireDeclKind::Class,
+            result: WireKind::Type,
+        })),
+        // 1: `Top`
+        Ty::Top,
+        // 2: `dep.Box[Top]`
+        Ty::Apply {
+            base: 0,
+            args: vec![Arg::Pos(1)],
+            kind: WireKind::Type,
+        },
+        // 3: `dep.Box[dep.Box[Top]]`
+        Ty::Apply {
+            base: 0,
+            args: vec![Arg::Pos(2)],
+            kind: WireKind::Type,
+        },
+    ];
+    let table = Table::read(types, &strings, &[]).unwrap();
+    let (interned, stale) = table.intern(&db, &Missing);
+    assert_eq!(stale.len(), 1, "expected 1 Stale entry, got {stale:?}");
+    assert_eq!(stale[0].module, "dep");
+    assert_eq!(stale[0].item, "Box");
+    assert!(!stale[0].exported);
+    assert_eq!(interned[0], db.unknown());
+    assert_eq!(interned[2], db.unknown());
+    assert_eq!(interned[3], db.unknown());
+}

@@ -1220,9 +1220,10 @@ fn export_dot(ir: &cfg::Ir, db: &r#type::Database, info: &elab::UnitInfo) -> std
 
 /// The result of checking a set of units.
 ///
-/// A check the checker couldn't decide in a strict unit is a warning; in a
-/// non-strict unit, which accepts `Unknown`, it isn't reported. Units that could
-/// not be checked at all are refused by [`Check::unit`].
+/// A check the checker couldn't decide in a strict unit is an error by default
+/// (configurable via `@check`'s `undecided:` override); in a gradual unit, which
+/// accepts `Unknown`, it isn't reported by default. Units that could not be
+/// checked at all are refused by [`Check::unit`].
 pub struct Checked {
     diagnostics: Vec<Diag>,
     /// Each unit's name and path, by [`UnitId`]

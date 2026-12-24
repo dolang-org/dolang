@@ -722,22 +722,19 @@ impl<'a> Renderer<'a> {
                 rendered.sort_dyn();
                 out.push_str(&rendered.join(" | "));
             }
-            // A function reads its parameters and input, and gives its result
-            // and output
+            // A function takes its parameters and ambient channels
+            // contravariantly, and gives its result covariantly
             Type::Function(func) => {
-                let params = here.compose(Variance::Contravariant);
+                let params = here.compose(Function::PARAMS_VARIANCE);
                 if let Some(param) = self.lone_param(func, params, naming) {
                     out.push_str(&param);
                     out.push_str(" -> ");
-                    self.at(here, Variance::Covariant, func.result, naming, out);
+                    self.at(here, Function::RESULT_VARIANCE, func.result, naming, out);
                     return;
                 }
                 out.push('(');
                 self.items(func.params, Keys::Sym, params, naming, out);
-                for (sigil, channel, variance) in [
-                    ('<', func.input, Variance::Contravariant),
-                    ('>', func.output, Variance::Covariant),
-                ] {
+                for (sigil, channel) in [('<', func.input), ('>', func.output)] {
                     if let Some(channel) = channel
                         && !self.omits(channel)
                     {
@@ -745,12 +742,12 @@ impl<'a> Renderer<'a> {
                             out.push_str(", ");
                         }
                         out.push(sigil);
-                        self.at(here, variance, channel, naming, out);
+                        self.at(here, Function::PARAMS_VARIANCE, channel, naming, out);
                     }
                 }
                 out.push(')');
                 out.push_str(" -> ");
-                self.at(here, Variance::Covariant, func.result, naming, out);
+                self.at(here, Function::RESULT_VARIANCE, func.result, naming, out);
             }
             Type::Schema(_) => {
                 out.push('{');

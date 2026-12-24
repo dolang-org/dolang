@@ -40,12 +40,14 @@ pub def calls()
   let _ = base
   #       ^~~~: flow m.Base
   let _ = Sub()
-  let _ = Box 1
+  let box = Box 1
   # error: `Box` is abstract
   #   --> m.dol:LL:LL
   #    |
-  # LL |   let _ = Box 1
-  #    |           ^^^^^
+  # LL |   let box = Box 1
+  #    |             ^^^^^
+  let _ = box
+  #       ^~~: flow Unknown
   let _ = IntBox 1
   let _ = (impl(Type).(call) Base 1)
 # error: `Base` is abstract

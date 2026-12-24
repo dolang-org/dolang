@@ -202,7 +202,7 @@ impl Check<'_, '_> {
                 }
             }
         }
-        if designated != Some(&Designated::Value) {
+        if designated != Some(&Designated::Intrinsic(Intrinsic::Value)) {
             self.value(&solver, instance, runtime, &spans, &mut pending);
         }
         for check in pending {

@@ -66,9 +66,8 @@ impl Collect<'_> {
         });
     }
 
-    /// A pattern's constant keys, then its bindings
+    /// A pattern's bindings
     fn pattern(&mut self, pattern: &Pattern) {
-        pattern.walk(&mut |expr| self.expr(expr));
         for var in pattern.vars() {
             self.write(var);
         }

@@ -35,7 +35,7 @@ pub let outline @ Outline = ...
 #                 ^~~~~~~: ref geo.Shape
 
 # A dotted name picks its module through the name the import binds
-pub let dotted @ g.Point = g
+pub let dotted @ g.Point = (g.Point())
 #                  ^~~~~: ref geo.Point
 pub let typed @ tg.Shape = ...
 #                  ^~~~~: ref geo.Shape

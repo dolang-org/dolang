@@ -23,7 +23,7 @@ use crate::{
     typeck::{
         elab::{DeclNode, Diag, UnitDiag, sig},
         report::Report,
-        r#type::{DeclId, DeclKind, Intrinsic, Kind, UnitId},
+        r#type::{DeclId, DeclKind, Kind, UnitId},
     },
 };
 
@@ -52,16 +52,7 @@ pub(crate) fn kinds(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
             DeclKind::Alias => infer.var(Var::Alias(decl), None),
             DeclKind::OpaqueAlias => {
                 let kind = match sig::designation(tables, decl) {
-                    Some((
-                        Designated::Intrinsic(
-                            Intrinsic::Deletable
-                            | Intrinsic::Clearable
-                            | Intrinsic::Fields
-                            | Intrinsic::MutFields
-                            | Intrinsic::Repeat,
-                        ),
-                        _,
-                    )) => Kind::Schema,
+                    Some((Designated::Intrinsic(intrinsic), _)) => intrinsic.info().kind,
                     // A schema family is the schemas of its cases
                     _ if matches!(tables.decl(decl).surface(), Some(DeclNode::Family(_))) => {
                         Kind::Schema

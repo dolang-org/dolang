@@ -28,6 +28,16 @@ pub class Box[T]
   def (init) self item @ T
     self.item = item
 
+pub class Wrapped[T]
+  pub field item @ T
+
+  def (init) self item @ T
+    self.item = item
+
+  #[class]
+  pub def (call) _cls item @ T -> Wrapped[T]
+    impl(Type).(call) $Wrapped $item
+
 pub class Base
   #[class]
   pub def (call) _cls n @ Int -> Int
@@ -74,6 +84,8 @@ do
   #   ^: flow std.Int
   let _ = Leaf 1
   #   ^: flow m.Leaf
+  let _ = Wrapped 1
+  #   ^: flow m.Wrapped[std.Int]
   let _ = shape "x"
   # error: `Type[Shape]` has no member `(call)`
   #   --> m.dol:LL:LL

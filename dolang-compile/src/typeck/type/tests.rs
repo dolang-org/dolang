@@ -3163,6 +3163,26 @@ fn erased_arguments_are_written_as_their_bounds_where_they_vary() {
     let held = cell(&mut db, star);
     let taken = function(&mut db, &[read], nil);
     let both = writer(&mut db, write);
+    let empty_params = intern(&mut db, Type::Schema(Vec::new().into()));
+    let channels_read = intern(
+        &mut db,
+        Type::Function(Function {
+            params: empty_params,
+            result: nil,
+            input: Some(read),
+            output: Some(read),
+        }),
+    );
+    let channels_write = intern(
+        &mut db,
+        Type::Function(Function {
+            params: empty_params,
+            result: nil,
+            input: Some(write),
+            output: Some(write),
+        }),
+    );
+    let nested_channels = function(&mut db, &[channels_read], nil);
     db.seal();
     let written = |ty| db.written(ty, &[], &Named(&db));
     assert_eq!(written(read).as_deref(), Some("Reader[Value]"));
@@ -3170,6 +3190,19 @@ fn erased_arguments_are_written_as_their_bounds_where_they_vary() {
     // A parameter's position is the reverse of the function's
     assert_eq!(written(taken).as_deref(), Some("Reader[Never] -> nil"));
     assert_eq!(written(both).as_deref(), Some("Writer[Writer[Value]]"));
+    // Both ambient input and output channels are contravariant
+    assert_eq!(
+        written(channels_read).as_deref(),
+        Some("(<Reader[Never], >Reader[Never]) -> nil")
+    );
+    assert_eq!(
+        written(channels_write).as_deref(),
+        Some("(<Writer[Value], >Writer[Value]) -> nil")
+    );
+    assert_eq!(
+        written(nested_channels).as_deref(),
+        Some("((<Reader[Value], >Reader[Value]) -> nil) -> nil")
+    );
     // An invariant position has no bound to write
     assert_eq!(written(held), None);
     // Other styles show the erasure

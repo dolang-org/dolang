@@ -322,18 +322,6 @@ impl Item {
 }
 
 impl Pattern {
-    /// Visit the expressions in its constant keys
-    pub(crate) fn walk<'a>(&'a self, visit: &mut dyn FnMut(&'a Expr)) {
-        let Pattern::Unpack { items, .. } = self else {
-            return;
-        };
-        for item in items {
-            if let super::PatternKey::ConstKey(key) = &item.key {
-                key.walk(visit);
-            }
-        }
-    }
-
     /// The variables it binds
     pub(crate) fn vars(&self) -> impl Iterator<Item = VarId> {
         let vars: Vec<VarId> = match self {

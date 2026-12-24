@@ -95,6 +95,18 @@ impl Signatures {
     }
 }
 
+/// A class object a type stands for, classified as [`Solver::receiver`] does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClassObject {
+    pub(crate) class: DeclId,
+    /// Whether it is the class's own object (`Meta[C]`), rather than a `Type[C]`
+    /// that may hold a subclass's
+    pub(crate) exact: bool,
+    /// The concrete instance type (`C` or `C[A]`), or `None` when arguments
+    /// are erased (`Meta[C[*]]`) or do not reify
+    pub(crate) instance: Option<TypeId>,
+}
+
 /// Where a receiver's members are looked up
 pub(super) enum Receiver {
     Instance(Nominal),
@@ -115,6 +127,50 @@ pub(super) enum Receiver {
 }
 
 impl Solver<'_> {
+    /// Classify `ty` as a class object, using [`Self::receiver`]. Returns
+    /// `None` if `ty` isn't a class object.
+    pub(crate) fn class_object(&self, ty: TypeId) -> Option<ClassObject> {
+        match self.receiver(self.closed(ty)).ok()? {
+            Receiver::Generic(class) => Some(ClassObject {
+                class,
+                exact: true,
+                instance: None,
+            }),
+            Receiver::Object { class, exact } => {
+                let instance = (!self.partly_erased(&class).unwrap_or(true))
+                    .then(|| self.reified_instance(&class))
+                    .flatten();
+                Some(ClassObject {
+                    class: class.declaration,
+                    exact,
+                    instance,
+                })
+            }
+            Receiver::Instance(_)
+            | Receiver::Impl(_)
+            | Receiver::ImplGeneric(_)
+            | Receiver::Missing
+            | Receiver::Dynamic => None,
+        }
+    }
+
+    fn reified_instance(&self, nominal: &Nominal) -> Option<TypeId> {
+        let base = self.db.intern(Type::Decl(nominal.declaration));
+        if nominal.arguments.is_empty() {
+            return Some(base);
+        }
+        let args = nominal
+            .arguments
+            .iter()
+            .map(|&arg| self.reify(arg).ok().map(Argument::Positional))
+            .collect::<Option<Vec<_>>>()?;
+        Some(self.db.intern(Type::Apply {
+            base,
+            args: args.into(),
+            kind: Kind::Type,
+        }))
+    }
+
     /// Look up an ordinary or special member of `receiver`. A private member is
     /// found with [`Self::private_member`].
     pub(crate) fn member(&self, receiver: Term, key: MemberKey) -> Result<Lookup, Issue> {
