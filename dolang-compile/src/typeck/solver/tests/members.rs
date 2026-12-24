@@ -173,7 +173,6 @@ impl Class {
         let binders = (0..self.binders.len())
             .map(|_| BinderSource {
                 name: self.source.name.unwrap(),
-                span: self.source.span,
                 bound: None,
                 default: None,
                 origin: BinderOrigin::Written,

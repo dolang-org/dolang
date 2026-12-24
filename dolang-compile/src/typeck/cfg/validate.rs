@@ -134,7 +134,6 @@ impl Ir {
                 match step {
                     Step::Let { pattern, value } => {
                         patterns.push(pattern);
-                        pattern.walk(&mut |expr| exprs.push(expr));
                         vars.extend(pattern.vars());
                         exprs.push(value);
                     }
@@ -161,7 +160,7 @@ impl Ir {
                         vars.push(assume.var);
                         match &assume.against {
                             Against::Class(expr) | Against::Value(expr) => exprs.push(expr),
-                            Against::Type(_) | Against::Decl(_) | Against::Shape(_) => {}
+                            Against::Decl(_) | Against::Shape(_) => {}
                         }
                     }
                 }
@@ -170,7 +169,6 @@ impl Ir {
                 Terminal::If { cond, .. } => exprs.push(cond),
                 Terminal::Unpack { pattern, value, .. } => {
                     patterns.push(pattern);
-                    pattern.walk(&mut |expr| exprs.push(expr));
                     vars.extend(pattern.vars());
                     exprs.push(value);
                 }
@@ -180,7 +178,6 @@ impl Ir {
                 Terminal::Next { iter, pattern, .. } => {
                     vars.extend(*iter);
                     patterns.push(pattern);
-                    pattern.walk(&mut |expr| exprs.push(expr));
                     vars.extend(pattern.vars());
                 }
                 Terminal::Throw(expr) => exprs.push(expr),
@@ -329,10 +326,21 @@ fn operands(expr: &Expr) -> usize {
 }
 
 #[cfg(any(test, debug_assertions))]
-fn pattern_operands(pattern: &Pattern) -> usize {
-    let mut count = 0;
-    pattern.walk(&mut |expr| count += operands(expr));
-    count
+fn assert_const_keys(pattern: &Pattern) {
+    let Pattern::Unpack { items, .. } = pattern else {
+        return;
+    };
+    for item in items {
+        if let super::PatternKey::ConstKey(key) = &item.key {
+            assert!(
+                matches!(
+                    key.kind,
+                    ExprKind::Literal(_) | ExprKind::Float | ExprKind::Bin | ExprKind::Error
+                ),
+                "const key must hold a folded constant"
+            );
+        }
+    }
 }
 
 #[cfg(any(test, debug_assertions))]
@@ -376,7 +384,8 @@ impl Ir {
             for step in &block.steps {
                 match step {
                     Step::Let { pattern, value } => {
-                        pop(&mut depth, operands(value) + pattern_operands(pattern))
+                        assert_const_keys(pattern);
+                        pop(&mut depth, operands(value));
                     }
                     Step::Assign(target) => {
                         let operands = match target {
@@ -405,7 +414,7 @@ impl Ir {
                         Against::Class(expr) | Against::Value(expr) => {
                             assert_eq!(operands(expr), 0)
                         }
-                        Against::Type(_) | Against::Decl(_) | Against::Shape(_) => {}
+                        Against::Decl(_) | Against::Shape(_) => {}
                     },
                 }
             }
@@ -423,7 +432,8 @@ impl Ir {
                     then,
                     else_,
                 } => {
-                    pop(&mut depth, operands(value) + pattern_operands(pattern));
+                    assert_const_keys(pattern);
+                    pop(&mut depth, operands(value));
                     enter(*then, depth);
                     enter(*else_, depth);
                 }
@@ -443,8 +453,7 @@ impl Ir {
                     exit,
                     ..
                 } => {
-                    // A comprehension's loop may run above a command's earlier arguments
-                    pop(&mut depth, pattern_operands(pattern));
+                    assert_const_keys(pattern);
                     enter(*body, depth);
                     enter(*exit, depth);
                 }

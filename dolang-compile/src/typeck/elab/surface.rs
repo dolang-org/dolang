@@ -254,37 +254,26 @@ impl TypeExpr {
 
     /// Visit the type and each type within it, outermost first.
     pub(crate) fn each_node<'a>(&'a self, f: &mut impl FnMut(&'a TypeExpr)) {
-        self.each_node_in(None, &mut |ty, _| f(ty));
-    }
-
-    /// Visit the type and each type within it, outermost first, with the
-    /// declaration signature whose binder group each is interpreted in, which for
-    /// the type is `group`
-    pub(crate) fn each_node_in<'a>(
-        &'a self,
-        group: Option<(DeclId, usize)>,
-        f: &mut impl FnMut(&'a TypeExpr, Option<(DeclId, usize)>),
-    ) {
-        f(self, group);
+        f(self);
         match self {
             TypeExpr::Name(_) | TypeExpr::Const { .. } | TypeExpr::Error { .. } => {}
             TypeExpr::App { base, args, .. } => {
-                base.each_node_in(group, f);
+                base.each_node(f);
                 for ty in args.iter().flat_map(TypeParam::tys) {
-                    ty.each_node_in(group, f);
+                    ty.each_node(f);
                 }
             }
             TypeExpr::Schema { params, .. }
             | TypeExpr::Tuple { params, .. }
             | TypeExpr::Pack { params, .. } => {
                 for ty in params.iter().flat_map(TypeParam::tys) {
-                    ty.each_node_in(group, f);
+                    ty.each_node(f);
                 }
             }
-            TypeExpr::Group { ty, .. } => ty.each_node_in(group, f),
+            TypeExpr::Group { ty, .. } => ty.each_node(f),
             TypeExpr::Union { members, .. } => {
                 for member in members {
-                    member.each_node_in(group, f);
+                    member.each_node(f);
                 }
             }
             TypeExpr::Func {
@@ -295,14 +284,14 @@ impl TypeExpr {
                 ..
             } => {
                 for ty in params.iter().flat_map(TypeParam::tys) {
-                    ty.each_node_in(group, f);
+                    ty.each_node(f);
                 }
                 for ty in [input, output].into_iter().flatten() {
-                    ty.each_node_in(group, f);
+                    ty.each_node(f);
                 }
-                ret.each_node_in(group, f);
+                ret.each_node(f);
             }
-            TypeExpr::Quantified { decl, func, .. } => func.each_node_in(Some((*decl, 0)), f),
+            TypeExpr::Quantified { func, .. } => func.each_node(f),
         }
     }
 

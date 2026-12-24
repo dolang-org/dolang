@@ -123,7 +123,7 @@ fn definition(source: DeclSource, ty: TypeId) -> Declaration {
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn structural_identity_is_not_source_identity() {
     let mut db = Database::new();
-    let src = source(&mut db, DeclKind::Annotation, "x");
+    let src = source(&mut db, DeclKind::Alias, "x");
     let a = db.allocate();
     let b = db.allocate();
     assert_ne!(a, b);
@@ -273,7 +273,6 @@ fn decay_locked_keeps_only_covariant_literals() {
         );
         let metadata = BinderSource {
             name: source.name.unwrap(),
-            span: source.span,
             bound: None,
             default: None,
             origin: BinderOrigin::Written,
@@ -446,7 +445,7 @@ fn declaration_lifecycle_and_post_seal_interning() {
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn exposure_retains_chains_and_reports_only_head_cycles() {
     let mut db = Database::new();
-    let (a, ar, a_source) = declare(&mut db, DeclKind::Annotation, "annotation");
+    let (a, ar, a_source) = declare(&mut db, DeclKind::Alias, "annotation");
     let (b, br, b_source) = declare(&mut db, DeclKind::Alias, "Alias");
     let (c, cr, c_source) = declare(&mut db, DeclKind::Class, "Class");
     db.populate(a, definition(a_source.clone(), br));
@@ -494,7 +493,6 @@ fn generic_definitions_remain_quantified_and_metadata_is_parallel() {
         assert_panics(|| {
             db.populate(id, definition(id_source.clone(), poly));
         });
-        let span = id_source.span;
         let binder_name = db.intern_symbol(name);
         db.populate(
             id,
@@ -503,7 +501,6 @@ fn generic_definitions_remain_quantified_and_metadata_is_parallel() {
                 ty: poly,
                 binders: vec![BinderSource {
                     name: binder_name,
-                    span,
                     bound: None,
                     default: None,
                     origin: BinderOrigin::Written,
@@ -559,7 +556,6 @@ fn nominal_supertypes_use_the_structural_binder_scope() {
         let ty = quantify(&mut db, vec![b], ty);
         let metadata = BinderSource {
             name: src.name.unwrap(),
-            span: src.span,
             bound: None,
             default: None,
             origin: BinderOrigin::Written,
@@ -1874,12 +1870,11 @@ fn intrinsic_associations_require_type_kind() {
 
 /// A generic declaration of `count` type binders
 fn generic(db: &mut Database, name: &str, count: usize, body: TypeId) -> DeclId {
-    let (id, _, source) = declare(db, DeclKind::Annotation, name);
+    let (id, _, source) = declare(db, DeclKind::Alias, name);
     let ty = quantify(db, vec![binder(Kind::Type); count], body);
     let binders = (0..count)
         .map(|_| BinderSource {
             name: source.name.unwrap(),
-            span: source.span,
             bound: None,
             default: None,
             origin: BinderOrigin::Written,
@@ -1955,7 +1950,7 @@ fn declarations_never_contain_rigids() {
     let t = reference(&mut db, 0, 0, Kind::Type);
     let f = generic(&mut db, "f", 1, t);
     let rigid = db.rigids(f)[0];
-    let (id, _, source) = declare(&mut db, DeclKind::Annotation, "leak");
+    let (id, _, source) = declare(&mut db, DeclKind::Alias, "leak");
     db.populate(id, definition(source, rigid));
 }
 
@@ -3130,7 +3125,6 @@ fn erased_arguments_are_written_as_their_bounds_where_they_vary() {
         );
         let metadata = BinderSource {
             name: source.name.unwrap(),
-            span: source.span,
             bound: None,
             default: None,
             origin: BinderOrigin::Written,
@@ -3163,6 +3157,26 @@ fn erased_arguments_are_written_as_their_bounds_where_they_vary() {
     let held = cell(&mut db, star);
     let taken = function(&mut db, &[read], nil);
     let both = writer(&mut db, write);
+    let empty_params = intern(&mut db, Type::Schema(Vec::new().into()));
+    let channels_read = intern(
+        &mut db,
+        Type::Function(Function {
+            params: empty_params,
+            result: nil,
+            input: Some(read),
+            output: Some(read),
+        }),
+    );
+    let channels_write = intern(
+        &mut db,
+        Type::Function(Function {
+            params: empty_params,
+            result: nil,
+            input: Some(write),
+            output: Some(write),
+        }),
+    );
+    let nested_channels = function(&mut db, &[channels_read], nil);
     db.seal();
     let written = |ty| db.written(ty, &[], &Named(&db));
     assert_eq!(written(read).as_deref(), Some("Reader[Value]"));
@@ -3170,8 +3184,215 @@ fn erased_arguments_are_written_as_their_bounds_where_they_vary() {
     // A parameter's position is the reverse of the function's
     assert_eq!(written(taken).as_deref(), Some("Reader[Never] -> nil"));
     assert_eq!(written(both).as_deref(), Some("Writer[Writer[Value]]"));
+    // Both ambient input and output channels are contravariant
+    assert_eq!(
+        written(channels_read).as_deref(),
+        Some("(<Reader[Never], >Reader[Never]) -> nil")
+    );
+    assert_eq!(
+        written(channels_write).as_deref(),
+        Some("(<Writer[Value], >Writer[Value]) -> nil")
+    );
+    assert_eq!(
+        written(nested_channels).as_deref(),
+        Some("((<Reader[Value], >Reader[Value]) -> nil) -> nil")
+    );
     // An invariant position has no bound to write
     assert_eq!(written(held), None);
     // Other styles show the erasure
     assert_eq!(db.render(held, &Named(&db), Style::Reader), "Cell[*]");
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn decay_locked_memoizes_deep_shared_covariant_dag() {
+    let mut db = Database::new();
+    let (int, int_ty, int_source) = declare(&mut db, DeclKind::Class, "Int");
+    db.populate(int, definition(int_source, int_ty));
+    db.set_intrinsic(Intrinsic::Int, int_ty);
+    let (pair_id, pair_ty, pair_source) = declare(&mut db, DeclKind::Class, "Pair");
+    let quantified = quantify(
+        &mut db,
+        vec![
+            Binder {
+                variance: Variance::Covariant,
+                ..binder(Kind::Type)
+            },
+            Binder {
+                variance: Variance::Covariant,
+                ..binder(Kind::Type)
+            },
+        ],
+        pair_ty,
+    );
+    let metadata = |db: &mut Database, name| BinderSource {
+        name: db.intern_symbol(name),
+        bound: None,
+        default: None,
+        origin: BinderOrigin::Written,
+    };
+    let binders = vec![metadata(&mut db, "A"), metadata(&mut db, "B")].into();
+    db.populate(
+        pair_id,
+        Declaration {
+            binders,
+            ..definition(pair_source, quantified)
+        },
+    );
+    let pair = |db: &mut Database, a, b| {
+        intern(
+            db,
+            Type::Apply {
+                base: pair_ty,
+                args: vec![Argument::Positional(a), Argument::Positional(b)].into(),
+                kind: Kind::Type,
+            },
+        )
+    };
+    let one = intern(&mut db, Type::Fresh(Literal::Int(1)));
+    let mut kept = one;
+    let one_schema = schema(&mut db, &[one]);
+    let int_schema = schema(&mut db, &[int_ty]);
+    let mut decayed_leaf = intern(
+        &mut db,
+        Type::Function(Function {
+            params: one_schema,
+            result: one,
+            input: None,
+            output: None,
+        }),
+    );
+    let mut expected_leaf = intern(
+        &mut db,
+        Type::Function(Function {
+            params: int_schema,
+            result: one,
+            input: None,
+            output: None,
+        }),
+    );
+    for _ in 0..40 {
+        kept = pair(&mut db, kept, kept);
+        decayed_leaf = pair(&mut db, decayed_leaf, decayed_leaf);
+        expected_leaf = pair(&mut db, expected_leaf, expected_leaf);
+    }
+    assert_eq!(db.decay_locked(kept), kept);
+    assert_eq!(db.decay_locked(decayed_leaf), expected_leaf);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn without_channels_memoizes_shared_dag_and_preserves_identity() {
+    let mut db = Database::new();
+    let input = reference(&mut db, 0, 0, Kind::Type);
+    let explicit = reference(&mut db, 0, 1, Kind::Type);
+    let empty_schema = schema(&mut db, &[]);
+    let top = db.top();
+    let mut unchanged = intern(
+        &mut db,
+        Type::Function(Function {
+            params: empty_schema,
+            result: top,
+            input: Some(explicit),
+            output: None,
+        }),
+    );
+    let mut stripped = intern(
+        &mut db,
+        Type::Function(Function {
+            params: empty_schema,
+            result: top,
+            input: Some(input),
+            output: None,
+        }),
+    );
+    let mut expected = intern(
+        &mut db,
+        Type::Function(Function {
+            params: empty_schema,
+            result: top,
+            input: None,
+            output: None,
+        }),
+    );
+    let (pair_id, pair_ty, pair_source) = declare(&mut db, DeclKind::Class, "Pair");
+    let quantified = quantify(
+        &mut db,
+        vec![binder(Kind::Type), binder(Kind::Type)],
+        pair_ty,
+    );
+    let metadata = |db: &mut Database, name| BinderSource {
+        name: db.intern_symbol(name),
+        bound: None,
+        default: None,
+        origin: BinderOrigin::Written,
+    };
+    let binders = vec![metadata(&mut db, "A"), metadata(&mut db, "B")].into();
+    db.populate(
+        pair_id,
+        Declaration {
+            binders,
+            ..definition(pair_source, quantified)
+        },
+    );
+    let pair = |db: &mut Database, a, b| {
+        intern(
+            db,
+            Type::Apply {
+                base: pair_ty,
+                args: vec![Argument::Positional(a), Argument::Positional(b)].into(),
+                kind: Kind::Type,
+            },
+        )
+    };
+    for _ in 0..40 {
+        unchanged = pair(&mut db, unchanged, unchanged);
+        stripped = pair(&mut db, stripped, stripped);
+        expected = pair(&mut db, expected, expected);
+    }
+    let implicit = |slot: u16| slot == 0;
+    assert_eq!(db.without_channels(unchanged, &implicit, 0), unchanged);
+    assert_eq!(db.without_channels(stripped, &implicit, 0), expected);
+    // Depth past open_groups short-circuits and preserves identity
+    assert_eq!(db.without_channels(stripped, &implicit, 1), stripped);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn open_groups_short_circuits_shift_substitute_and_merge() {
+    let mut db = Database::new();
+    let (int, int_ty, int_source) = declare(&mut db, DeclKind::Class, "Int");
+    db.populate(int, definition(int_source, int_ty));
+    let outer = reference(&mut db, 1, 0, Kind::Type);
+    let inner = reference(&mut db, 0, 0, Kind::Type);
+    let shifted_outer = reference(&mut db, 2, 0, Kind::Type);
+    let closed = schema(&mut db, &[int_ty]);
+    let mixed = schema(&mut db, &[int_ty, inner]);
+    let nested = schema(&mut db, &[int_ty, outer]);
+
+    // Closed subtree is unchanged by shift, substitute, and merge_groups
+    assert_eq!(db.shift(closed, 0, 1), Ok(closed));
+    assert_eq!(db.shift(closed, 0, -1), Ok(closed));
+    assert_eq!(db.substitute(closed, &[int_ty]), closed);
+    assert_eq!(db.instantiate(closed, &[int_ty]), closed);
+
+    // Cutoff at or above open_groups leaves the node untouched
+    assert_eq!(db.shift(mixed, 1, 1), Ok(mixed));
+    assert_eq!(db.shift(mixed, 0, 0), Ok(mixed));
+    assert_eq!(
+        db.shift(nested, 1, 1),
+        Ok(schema(&mut db, &[int_ty, shifted_outer]))
+    );
+
+    // merge_groups preserves closed children while shifting open ones
+    let outer_binders = vec![binder(Kind::Type)];
+    let q = quantify(&mut db, vec![binder(Kind::Type)], nested);
+    let merged = db.merge_groups(&outer_binders, q);
+    let merged_body = schema(&mut db, &[int_ty, inner]);
+    let expected = quantify(
+        &mut db,
+        vec![binder(Kind::Type), binder(Kind::Type)],
+        merged_body,
+    );
+    assert_eq!(merged, expected);
 }

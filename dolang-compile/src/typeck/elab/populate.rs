@@ -104,11 +104,8 @@ pub(crate) fn populate(db: &mut Database, tables: &mut Tables<'_>, diags: &mut V
     }
 
     for (&decl, designated) in &tables.designated {
-        let intrinsic = match *designated {
-            Designated::Intrinsic(intrinsic) => intrinsic,
-            // Its name is top, but its members are every value's
-            Designated::Value => Intrinsic::Value,
-            _ => continue,
+        let Designated::Intrinsic(intrinsic) = *designated else {
+            continue;
         };
         let ty = db.intern(Type::Decl(decl));
         db.set_intrinsic(intrinsic, ty);
@@ -843,10 +840,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                             .expect("every alias has a kind")
                             .kind
                     }
-                    DeclKind::Function
-                    | DeclKind::Closure
-                    | DeclKind::Quantifier
-                    | DeclKind::Annotation => {
+                    DeclKind::Function | DeclKind::Closure | DeclKind::Quantifier => {
                         return self.unknown(expected);
                     }
                 };
@@ -854,7 +848,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                     return self.unknown(expected);
                 }
                 match (tables.designated.get(&decl), args) {
-                    (Some(Designated::Value), None) => return self.db.top(),
+                    (Some(Designated::Intrinsic(Intrinsic::Value)), None) => return self.db.top(),
                     (Some(Designated::Never), None) => return self.db.bottom(),
                     (Some(Designated::Unknown), None) => return self.db.unknown(),
                     _ => {}
@@ -1207,7 +1201,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                 Some(_) => BinderOrigin::Written,
                 None => BinderOrigin::Implicit,
             };
-            let (name, name_span, binding) = match written {
+            let (name, _name_span, binding) = match written {
                 Some(written) => {
                     let name = self.db.intern_symbol(tables.name(owner, written.name));
                     // A lifted binder keeps its binding, so a rest binder keeps its
@@ -1263,7 +1257,6 @@ impl<'t, 'u> Populate<'t, 'u> {
             });
             sources.push(BinderSource {
                 name,
-                span: span(name_span),
                 bound: written
                     .and_then(|written| written.bound)
                     .filter(|_| origin == BinderOrigin::Written)
@@ -1606,7 +1599,7 @@ impl<'t, 'u> Populate<'t, 'u> {
             return None;
         }
         // Every value is a `Value`'s receiver
-        if self.tables.designated.get(&class) == Some(&Designated::Value) {
+        if self.tables.designated.get(&class) == Some(&Designated::Intrinsic(Intrinsic::Value)) {
             return Some(self.db.top());
         }
         let count = self.groups[&(class, 0)].len();

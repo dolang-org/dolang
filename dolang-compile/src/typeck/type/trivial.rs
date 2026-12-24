@@ -20,7 +20,7 @@ impl Database {
     pub(crate) fn required_member(&self, key: MemberKey, member: &Member) -> bool {
         !key.private
             && member.scope() != Scope::Static
-            && !(key.special && key.name == self.intern_symbol("init"))
+            && !(key.special && self.symbol(key.name) == "init")
     }
 
     /// Whether `decl` is a protocol whose required members `Value` declares

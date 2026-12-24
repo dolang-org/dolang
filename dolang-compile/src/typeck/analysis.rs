@@ -102,7 +102,7 @@ impl Types {
 
 /// `rendered`, the rendering of `ty`, parenthesized unless an annotation can
 /// write it bare
-fn compact(db: &Database, ty: TypeId, rendered: String) -> String {
+fn compact(db: &Shared, ty: TypeId, rendered: String) -> String {
     let compact = match db.ty(ty) {
         Type::Union(members) => members.len() < 2,
         Type::Function(_) | Type::Quantified { .. } | Type::Overloaded { .. } => false,
@@ -435,7 +435,7 @@ impl<'a> Judged<'a> {
         };
         let db = Database::fork(&self.analysis.types.db);
         let rendered = db.render_in(self.entry.ty, self.binders(), &names, style);
-        compact(&db, self.entry.ty, rendered)
+        compact(&self.analysis.types.db, self.entry.ty, rendered)
     }
 
     /// Its type as an annotation at its span would write it, parenthesized
@@ -455,7 +455,7 @@ impl<'a> Judged<'a> {
         };
         let db = Database::fork(&self.analysis.types.db);
         let rendered = db.written(self.entry.ty, self.binders(), &names)?;
-        Some(compact(&db, self.entry.ty, rendered))
+        Some(compact(&self.analysis.types.db, self.entry.ty, rendered))
     }
 
     fn binders(self) -> &'a [String] {
@@ -464,14 +464,14 @@ impl<'a> Judged<'a> {
 
     /// Whether it saw no value at all, as a read no path assigns doesn't
     pub fn none(self) -> bool {
-        self.entry.ty == Database::fork(&self.analysis.types.db).bottom()
+        self.entry.ty == self.analysis.types.db.bottom()
     }
 
     /// Whether its type says nothing of a value: `Value`, `Never`, the dynamic
     /// type, as an unannotated def parameter's is, or a function whose every
     /// part is one of them, as an unannotated `do` block's is
     pub fn vague(self) -> bool {
-        fn vague(db: &Database, id: TypeId) -> bool {
+        fn vague(db: &Shared, id: TypeId) -> bool {
             let ty = db.ty(id);
             let mut parts = true;
             match ty {
@@ -483,13 +483,15 @@ impl<'a> Judged<'a> {
                 _ => id == db.bottom(),
             }
         }
-        vague(&Database::fork(&self.analysis.types.db), self.entry.ty)
+        vague(&self.analysis.types.db, self.entry.ty)
     }
 
     /// Whether its type is a single literal, as `let x = 42` binds `42`
     pub fn literal(self) -> bool {
-        let db = Database::fork(&self.analysis.types.db);
-        matches!(db.ty(self.entry.ty), Type::Literal(_) | Type::Fresh(_))
+        matches!(
+            self.analysis.types.db.ty(self.entry.ty),
+            Type::Literal(_) | Type::Fresh(_)
+        )
     }
 }
 

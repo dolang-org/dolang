@@ -75,13 +75,8 @@ impl Signature {
 /// How a class object is called (see [`Solver::constructor`])
 #[derive(Clone, Debug)]
 pub(crate) enum Constructor {
-    /// Its `(call)`, as [`Signature::callee`] says it's called: a class-level
-    /// one, `bound` to the class object passed first, or the exact object's
-    /// static one. `None` if a signature doesn't reify.
-    Call {
-        callee: Option<TypeId>,
-        bound: bool,
-    },
+    /// Its class-level `(call)`, or the exact object's static `(call)`
+    Call,
     /// Instantiation, running `(init)`: functions from `(init)`'s arguments to
     /// the instance, quantified over the class's binders followed by
     /// `(init)`'s own. `None` if a signature doesn't take a receiver.
@@ -124,14 +119,7 @@ impl Solver<'_> {
             let solver = self.side_query(class);
             match solver.reach_member(solver.closed(object), None, self.call_key()) {
                 Ok(Lookup::Found(found)) if found.scope != Scope::Instance => {
-                    let signature = match &found.kind {
-                        FoundKind::Method(signatures) => solver.reified(signatures),
-                        _ => None,
-                    };
-                    return Constructor::Call {
-                        callee: signature.and_then(|signature| signature.callee(db)),
-                        bound: found.scope == Scope::Class,
-                    };
+                    return Constructor::Call;
                 }
                 Ok(Lookup::Found(_) | Lookup::Missing) => {}
                 Ok(Lookup::Dynamic | Lookup::Fallback { .. }) | Err(_) => {

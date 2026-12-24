@@ -12,7 +12,7 @@ use super::{
 use crate::typeck::{
     cfg::{Expr, ExprKind, FuncId, FuncKind, Origin},
     elab::{Designated, Referent, Tables, Target},
-    solver::{NarrowTarget, Status},
+    solver::{ClassObject, Gas, NarrowTarget, Status},
     r#type::{
         Argument, Binding, Database, DeclId, DeclKind, Intrinsic, Kind, SymbolId, Type, TypeId,
         UnitId, UnitSpan,
@@ -318,22 +318,10 @@ impl Flow<'_, '_> {
         }
     }
 
-    /// The class `C` a class object's type gives, `Type[C]` or `C`'s metatype,
-    /// and whether it's exactly `C`'s object: whether it's the metatype
-    pub(super) fn class_of(&self, ty: TypeId) -> Option<(DeclId, bool)> {
-        if let Some((class, _)) = self.db.meta_of(ty) {
-            return Some((class, true));
-        }
-        let class_type = self.db.intrinsic(Intrinsic::Type)?;
-        match self.db.ty(ty) {
-            Type::Apply { base, args, .. } if *base == class_type => match &args[..] {
-                [Argument::Positional(instance)] => self
-                    .class_of_instance(*instance)
-                    .map(|class| (class, false)),
-                _ => None,
-            },
-            _ => None,
-        }
+    /// The class object `ty` stands for (`Meta[C]`, `Meta[C[*]]`, or `Type[C]`),
+    /// classified as the solver's member lookup does.
+    pub(super) fn class_of(&self, ty: TypeId) -> Option<ClassObject> {
+        self.solver(&Gas::default()).class_object(ty)
     }
 
     /// The instance type `C[A]` whose methods `impl` gives, if `ty` is
@@ -356,9 +344,9 @@ impl Flow<'_, '_> {
     /// object, so failing its test subtracts nothing unless `X` is a final
     /// class. With no class for `X`, as for a rigid, it's the instance type `X`.
     pub(super) fn object_target(&self, ty: TypeId) -> Option<(NarrowTarget<'static>, bool)> {
-        if let Some((class, exact)) = self.class_of(ty) {
-            let exact = exact || self.db.declaration(class).source.is_final;
-            return Some((NarrowTarget::Class(class), exact));
+        if let Some(object) = self.class_of(ty) {
+            let exact = object.exact || self.db.declaration(object.class).source.is_final;
+            return Some((NarrowTarget::Class(object.class), exact));
         }
         let ty = match self.db.ty(ty) {
             Type::Quantified { body, .. } => *body,
@@ -491,11 +479,9 @@ impl Flow<'_, '_> {
         match declaration.source.kind {
             DeclKind::Class | DeclKind::Protocol => class_object(self.db, decl),
             DeclKind::Function => function_value(self.db, self.tables, decl),
-            DeclKind::OpaqueAlias
-            | DeclKind::Alias
-            | DeclKind::Closure
-            | DeclKind::Quantifier
-            | DeclKind::Annotation => self.db.unknown(),
+            DeclKind::OpaqueAlias | DeclKind::Alias | DeclKind::Closure | DeclKind::Quantifier => {
+                self.db.unknown()
+            }
         }
     }
 }

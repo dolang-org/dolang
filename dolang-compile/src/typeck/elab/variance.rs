@@ -426,65 +426,29 @@ impl<'t> Collect<'t, '_> {
             }
         }
 
-        // Designated opaque aliases take their binders covariantly, but for
-        // `AssignItem`, `InsertItem` and `PushItem`: a wider key selects more
-        // items, whose meet is lower, and its schema is invariant, since wider
-        // values raise the meet but more items lower it. `Deletable` and `Clearable` are their
-        // schema where every item they remove admits zero, which neither a wider
-        // nor a narrower schema keeps, and a wider key removes more items.
-        // `MutFields` takes its target contravariantly: a subclass sets the same
-        // members at the same types, and its own only optionally. `Repeat` is
-        // invariant in its count, since one that isn't exact may stand for
-        // several.
-        if let Some(
-            designated @ (Designated::Phantom
-            | Designated::Intrinsic(
-                Intrinsic::Union
-                | Intrinsic::Keys
-                | Intrinsic::IndexKeys
-                | Intrinsic::Values
-                | Intrinsic::Entries
-                | Intrinsic::IndexItem
-                | Intrinsic::AssignItem
-                | Intrinsic::InsertItem
-                | Intrinsic::PushItem
-                | Intrinsic::Deletable
-                | Intrinsic::Clearable
-                | Intrinsic::Fields
-                | Intrinsic::MutFields
-                | Intrinsic::Repeat
-                | Intrinsic::Meta,
-            )),
-        ) = tables.designated.get(&id)
-        {
-            let antitone = matches!(
-                designated,
-                Designated::Intrinsic(
-                    Intrinsic::AssignItem
-                        | Intrinsic::InsertItem
-                        | Intrinsic::PushItem
-                        | Intrinsic::Deletable
-                        | Intrinsic::Clearable
-                )
-            );
-            for slot in 0..tables.binder_count(id, 0) {
-                let binder = BinderRef {
-                    decl: id,
-                    sig: 0,
-                    slot,
-                };
-                let used = match slot {
-                    // An exact class object is invariant: only its own class's
-                    0 if antitone || *designated == Designated::Intrinsic(Intrinsic::Meta) => {
-                        Use::BOTH
-                    }
-                    0 if *designated == Designated::Intrinsic(Intrinsic::MutFields) => Use::CONTRA,
-                    1 if *designated == Designated::Intrinsic(Intrinsic::Repeat) => Use::BOTH,
-                    1 if antitone => Use::CONTRA,
-                    _ => Use::CO,
-                };
-                self.constraints
-                    .push(((id, binder), Source::Path(used, Vec::new())));
+        // Designated opaque aliases take the binder variances from
+        // `Intrinsic::info` (and `Phantom` takes every binder covariantly).
+        if let Some(designated) = tables.designated.get(&id) {
+            let variances = match *designated {
+                Designated::Phantom => Some(&[][..]),
+                Designated::Intrinsic(intrinsic)
+                    if intrinsic.info().decl_kind == DeclKind::OpaqueAlias =>
+                {
+                    Some(intrinsic.info().variances)
+                }
+                _ => None,
+            };
+            if let Some(variances) = variances {
+                for slot in 0..tables.binder_count(id, 0) {
+                    let binder = BinderRef {
+                        decl: id,
+                        sig: 0,
+                        slot,
+                    };
+                    let used = Use::of(variances.get(slot).copied().unwrap_or(Variance::Covariant));
+                    self.constraints
+                        .push(((id, binder), Source::Path(used, Vec::new())));
+                }
             }
         }
     }

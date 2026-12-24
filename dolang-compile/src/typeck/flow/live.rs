@@ -15,7 +15,7 @@
 
 use std::cmp::Reverse;
 
-use bitvec::{bitbox, boxed::BitBox};
+use bitvec::{bitbox, boxed::BitBox, vec::BitVec};
 use dolang_util::sort::SortDyn;
 use rustc_hash::FxHashMap;
 
@@ -28,8 +28,8 @@ use crate::typeck::cfg::{
 struct Transfer {
     /// Read before any write
     uses: BitBox,
-    /// Written
-    defs: BitBox,
+    /// Bits kept live across the transfer (complement of definitions)
+    keep: BitBox,
 }
 
 /// Collects a transfer in step order
@@ -47,7 +47,7 @@ impl Collect<'_> {
 
     fn read(&mut self, var: VarId) {
         if let Some(slot) = self.slot(var)
-            && !self.transfer.defs[slot]
+            && self.transfer.keep[slot]
         {
             self.transfer.uses.set(slot, true);
         }
@@ -55,7 +55,7 @@ impl Collect<'_> {
 
     fn write(&mut self, var: VarId) {
         if let Some(slot) = self.slot(var) {
-            self.transfer.defs.set(slot, true);
+            self.transfer.keep.set(slot, false);
         }
     }
 
@@ -66,9 +66,8 @@ impl Collect<'_> {
         });
     }
 
-    /// A pattern's constant keys, then its bindings
+    /// A pattern's bindings
     fn pattern(&mut self, pattern: &Pattern) {
-        pattern.walk(&mut |expr| self.expr(expr));
         for var in pattern.vars() {
             self.write(var);
         }
@@ -105,7 +104,7 @@ impl Collect<'_> {
             Step::Assume(assume) => {
                 match &assume.against {
                     Against::Class(expr) | Against::Value(expr) => self.expr(expr),
-                    Against::Decl(_) | Against::Type(_) | Against::Shape(_) => {}
+                    Against::Decl(_) | Against::Shape(_) => {}
                 }
                 self.read(assume.var);
             }
@@ -164,7 +163,7 @@ pub(super) fn live(
         func,
         transfer: Transfer {
             uses: bitbox![0; vars[func.index()].len()],
-            defs: bitbox![0; vars[func.index()].len()],
+            keep: bitbox![1; vars[func.index()].len()],
         },
     };
     // Each block's own transfer, and by block, the target and bindings of the edge
@@ -215,46 +214,42 @@ pub(super) fn live(
     let mut order: Vec<BlockId> = ir.blocks().map(|(id, _)| id).collect();
     order.sort_by_key_dyn(&mut |block| Reverse(rank[block.index()]));
     let mut live: Vec<BitBox> = ir.blocks().map(|(id, _)| bitbox![0; width(id)]).collect();
-    let union = |into: &mut BitBox, from: &BitBox| {
-        from.iter_ones().for_each(|slot| into.set(slot, true));
-    };
+    let mut out = BitVec::new();
+    let mut through = BitVec::new();
     let mut changed = true;
     while changed {
         changed = false;
         for &block in &order {
             let data = ir.block(block);
-            let mut out = bitbox![0; width(block)];
+            out.clear();
+            out.resize(width(block), false);
             let edge = edges.get(&block);
             for target in data.terminal.successors() {
                 match edge {
                     Some((bound, edge)) if *bound == target => {
-                        let mut through = live[target.index()].clone();
-                        edge.defs
-                            .iter_ones()
-                            .for_each(|slot| through.set(slot, false));
-                        union(&mut through, &edge.uses);
-                        union(&mut out, &through);
+                        through.clear();
+                        through.extend_from_bitslice(&live[target.index()]);
+                        through &= &edge.keep;
+                        through |= &edge.uses;
+                        out |= &through;
                     }
-                    _ => union(&mut out, &live[target.index()]),
+                    _ => out |= &live[target.index()],
                 }
             }
             if let Terminal::EndFinally = data.terminal {
                 let targets = ends.get(&(data.func, data.depth)).into_iter().flatten();
                 for target in targets {
-                    union(&mut out, &live[target.index()]);
+                    out |= &live[target.index()];
                 }
             }
             let transfer = &blocks[block.index()];
-            transfer
-                .defs
-                .iter_ones()
-                .for_each(|slot| out.set(slot, false));
-            union(&mut out, &transfer.uses);
+            out &= &transfer.keep;
+            out |= &transfer.uses;
             if let Some(handler) = data.handler {
-                union(&mut out, &live[handler.index()]);
+                out |= &live[handler.index()];
             }
-            if out != live[block.index()] {
-                live[block.index()] = out;
+            if out.as_bitslice() != *live[block.index()] {
+                live[block.index()].copy_from_bitslice(&out);
                 changed = true;
             }
         }

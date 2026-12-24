@@ -253,7 +253,7 @@ pub(crate) fn kind_word(kind: DeclKind) -> &'static str {
         DeclKind::Protocol => "protocol",
         DeclKind::OpaqueAlias => "opaque alias",
         DeclKind::Alias => "alias",
-        DeclKind::Function | DeclKind::Annotation => "function",
+        DeclKind::Function => "function",
         DeclKind::Closure => "closure",
         DeclKind::Quantifier => "quantified type",
     }

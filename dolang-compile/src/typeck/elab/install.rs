@@ -52,7 +52,6 @@ pub(crate) fn install(db: &mut Database, tables: &mut Tables<'_>, diags: &mut Ve
                 let binders = (record.binders.iter())
                     .map(|&(name, origin, default)| BinderSource {
                         name: symbol(db, name),
-                        span,
                         bound: None,
                         default: default.then_some(span),
                         origin,

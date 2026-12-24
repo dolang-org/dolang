@@ -514,6 +514,29 @@ impl Check<'_> {
             .map(|id| &self.bintab[*id])
     }
 
+    fn is_value_visible(
+        &self,
+        var: Var,
+        name: &str,
+        decl: Option<Decl>,
+        in_body: bool,
+        site: u32,
+    ) -> bool {
+        if self.sym_name(var.sym) != Some(name) {
+            return false;
+        }
+        if var.is_prelude() && self.type_only.contains(name) {
+            return false;
+        }
+        match var.origin {
+            Origin::Source(span) | Origin::SelfParam(span) | Origin::Import(span) => {
+                span.start < site || (decl.is_some() && in_body)
+            }
+            Origin::PreludeModule | Origin::PreludeItem { .. } | Origin::Repl => true,
+            Origin::Synthetic => false,
+        }
+    }
+
     fn has_value(&self, frame: &Frame<'_>, name: &str, site: u32) -> bool {
         let mut frame = Some(frame);
         while let Some(current) = frame {
@@ -524,18 +547,7 @@ impl Check<'_> {
                 ..
             } = &current.kind
                 && vars.iter().enumerate().rev().any(|(index, cell)| {
-                    let var = cell.get();
-                    if self.sym_name(var.sym) != Some(name) {
-                        return false;
-                    }
-                    let decl = decls.decl(index);
-                    match var.origin {
-                        Origin::Source(span) | Origin::SelfParam(span) | Origin::Import(span) => {
-                            span.start < site || (decl.is_some() && in_body.get())
-                        }
-                        Origin::PreludeModule | Origin::PreludeItem { .. } | Origin::Repl => true,
-                        Origin::Synthetic => false,
-                    }
+                    self.is_value_visible(cell.get(), name, decls.decl(index), in_body.get(), site)
                 })
             {
                 return true;
@@ -615,21 +627,8 @@ impl Check<'_> {
                 // A later binding of a name shadows an earlier one
                 for (index, cell) in vars.iter().enumerate().rev() {
                     let var = cell.get();
-                    if self.sym_name(var.sym) != Some(name) {
-                        continue;
-                    }
                     let decl = decls.decl(index);
-                    if var.is_prelude() && self.type_only.contains(name) {
-                        continue;
-                    }
-                    let visible = match var.origin {
-                        Origin::Source(span) | Origin::SelfParam(span) | Origin::Import(span) => {
-                            span.start < site || (decl.is_some() && in_body.get())
-                        }
-                        Origin::PreludeModule | Origin::PreludeItem { .. } | Origin::Repl => true,
-                        Origin::Synthetic => false,
-                    };
-                    if !visible {
+                    if !self.is_value_visible(var, name, decl, in_body.get(), site) {
                         continue;
                     }
                     // An import binds only the head of the module path it names, so the

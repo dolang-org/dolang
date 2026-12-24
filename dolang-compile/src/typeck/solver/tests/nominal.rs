@@ -619,3 +619,133 @@ fn written_metatypes_are_their_classes_metatypes() {
         Status::Contradicted
     );
 }
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn refuted_trials_match_closed_union_refutation() {
+    let mut db = Database::new();
+    let ty = nominal(&mut db, "Type", vec![binder(Variance::Covariant)], vec![]);
+    db.set_intrinsic(Intrinsic::Type, ty);
+    let tuple = nominal(&mut db, "Tuple", vec![], vec![]);
+    db.set_intrinsic(Intrinsic::Tuple, tuple);
+    let int = int(&mut db);
+    let str_ty = nominal(&mut db, "Str", vec![], vec![]);
+    let base = nominal(&mut db, "Base", vec![], vec![]);
+    let left = nominal(&mut db, "Left", vec![], vec![base]);
+    let right = nominal(&mut db, "Right", vec![], vec![base]);
+    let decl = |class| match *db.ty(class) {
+        Type::Decl(decl) => decl,
+        _ => unreachable!("a class"),
+    };
+    let base_meta = db.meta(decl(base), vec![]);
+    let left_meta = db.meta(decl(left), vec![]);
+    let right_meta = db.meta(decl(right), vec![]);
+    let base_object = apply(&db, ty, &[base]);
+    let subclasses = db.intern(Type::Union(
+        vec![UnionMember::Type(left_meta), UnionMember::Type(right_meta)].into(),
+    ));
+    let top = db.top();
+    let generic_rigid = generic(&mut db, vec![binder(Variance::Invariant)], top);
+    let schema_rigid = generic(
+        &mut db,
+        vec![Binder {
+            kind: Kind::Schema,
+            ..binder(Variance::Invariant)
+        }],
+        top,
+    );
+    let open_union = |db: &Database, first: UnionMember| {
+        db.intern(Type::Union(
+            vec![first, UnionMember::Type(reference(db, 0, 0))].into(),
+        ))
+    };
+    let meta_open = open_union(&db, UnionMember::Type(left_meta));
+    let left_open = open_union(&db, UnionMember::Type(left));
+    db.seal();
+
+    // `Meta[Base] <: Meta[Left] | ?X` with `?X = Meta[Right]` goes through
+    // `refuted` and must contradict with `Outside` (Meta is fixed).
+    {
+        let gas = Gas::default();
+        let mut s = Solver::new(&db, &gas);
+        let x = s.infer();
+        let e = s.intern_environment(s.empty_environment(), vec![x]);
+        let root = s.constrain(
+            s.closed(base_meta),
+            s.view(meta_open, e),
+            Provenance::default(),
+        );
+        s.constrain(x, s.closed(right_meta), Provenance::default());
+        s.constrain(s.closed(right_meta), x, Provenance::default());
+        let outcomes = s.solve();
+        assert_eq!(outcomes[root.index()].status, Status::Contradicted);
+        assert!(has(
+            &outcomes[root.index()],
+            Issue::Contradiction(Contradiction::Outside)
+        ));
+    }
+
+    // `?K <: Meta[Left] | Meta[Right]` where `?K` starts as an inference
+    // variable (marking the obligation as tried) and then solves to `Type[Base]`
+    // goes through `refuted` and must still refute via `own_object`.
+    {
+        let gas = Gas::default();
+        let mut s = Solver::new(&db, &gas);
+        let k = s.infer();
+        let root = s.constrain(k, s.closed(subclasses), Provenance::default());
+        s.solve();
+        s.constrain(s.closed(base_object), k, Provenance::default());
+        s.constrain(k, s.closed(base_object), Provenance::default());
+        let outcomes = s.solve();
+        assert_eq!(outcomes[root.index()].status, Status::Contradicted);
+        assert!(has(
+            &outcomes[root.index()],
+            Issue::Contradiction(Contradiction::Outside)
+        ));
+    }
+
+    // An unbounded rigid `T` against `Left | ?X` with `?X = Right` contradicts
+    // with `Outside` under `refuted`.
+    {
+        let gas = Gas::default();
+        let mut s = Solver::new(&db, &gas);
+        s.assume(generic_rigid);
+        let t = db.rigids(generic_rigid)[0];
+        let x = s.infer();
+        let e = s.intern_environment(s.empty_environment(), vec![x]);
+        let root = s.constrain(s.closed(t), s.view(left_open, e), Provenance::default());
+        s.constrain(x, s.closed(right), Provenance::default());
+        s.constrain(s.closed(right), x, Provenance::default());
+        let outcomes = s.solve();
+        assert_eq!(outcomes[root.index()].status, Status::Contradicted);
+        assert!(has(
+            &outcomes[root.index()],
+            Issue::Contradiction(Contradiction::Outside)
+        ));
+    }
+
+    // `Int <: Entries[S] | ?X` with `?X = Str` (where `Int` does not reach
+    // `Tuple`) contradicts with `Outside` under `refuted`.
+    {
+        let gas = Gas::default();
+        let mut s = Solver::new(&db, &gas);
+        s.assume(schema_rigid);
+        let schema = db.rigids(schema_rigid)[0];
+        let entries_open = open_union(&db, UnionMember::Entries(schema));
+        let x = s.infer();
+        let e = s.intern_environment(s.empty_environment(), vec![x]);
+        let root = s.constrain(
+            s.closed(int),
+            s.view(entries_open, e),
+            Provenance::default(),
+        );
+        s.constrain(x, s.closed(str_ty), Provenance::default());
+        s.constrain(s.closed(str_ty), x, Provenance::default());
+        let outcomes = s.solve();
+        assert_eq!(outcomes[root.index()].status, Status::Contradicted);
+        assert!(has(
+            &outcomes[root.index()],
+            Issue::Contradiction(Contradiction::Outside)
+        ));
+    }
+}

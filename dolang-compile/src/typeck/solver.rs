@@ -93,6 +93,7 @@ use std::{
     hash::Hash,
     ops::ControlFlow::{self, Break, Continue},
     rc::Rc,
+    sync::Arc,
 };
 
 use dolang_util::{
@@ -466,9 +467,6 @@ impl Residual {
         }
     }
 }
-
-/// What relating a [`Type::Unsupported`] stand-in is
-const UNREPRESENTED: Residual = Residual::Unsupported("a type the checker can't represent yet");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Contradiction {
@@ -1223,7 +1221,7 @@ pub(crate) struct Solver<'db> {
     /// The rigids an assumed declaration's group is checked under, where they
     /// aren't its own: a binder lifted from an enclosing declaration is that
     /// declaration's rigid (see [`Solver::assume_group`])
-    groups: FxHashMap<DeclId, Vec<TypeId>>,
+    groups: FxHashMap<DeclId, Arc<[TypeId]>>,
     /// How the unit whose code is checked is checked. Without
     /// [`sound_bodies`](Settings::sound_bodies), its body sees an omitted
     /// channel as `Unknown` rather than `Value`, and the solver makes up
@@ -1235,6 +1233,10 @@ pub(crate) struct Solver<'db> {
     /// side queries and trials, which stay strict unless a trial is retried
     /// leniently
     lenient: bool,
+    /// Whether failed alternatives re-run their trials to explain why none fit.
+    /// Disabled inside non-committing child solvers and non-observing flow
+    /// passes where rejections are never read.
+    explain_rejections: bool,
     /// Each rigid's bounds, once computed
     rigid_bounds: RefCell<FxHashMap<TypeId, Vec<(TypeId, Step)>>>,
     /// Whether the judgments own the root scope's variables, so solving settles
@@ -1369,6 +1371,7 @@ impl<'db> Solver<'db> {
             groups: FxHashMap::default(),
             settings: &STRICT,
             lenient: false,
+            explain_rejections: true,
             rigid_bounds: RefCell::new(FxHashMap::default()),
             closed: false,
             alternatives: RefCell::new(FxHashMap::default()),
@@ -1491,10 +1494,15 @@ impl<'db> Solver<'db> {
     /// Assume `decl` with its group checked as `rigids`, as a body is: a binder
     /// lifted from an enclosing declaration is that declaration's rigid, so its
     /// own binders' bounds refer to the rigids its body sees
-    pub(crate) fn assume_group(&mut self, decl: DeclId, rigids: Vec<TypeId>) {
+    pub(crate) fn assume_group(&mut self, decl: DeclId, rigids: impl Into<Arc<[TypeId]>>) {
         self.assume(decl);
-        self.groups.insert(decl, rigids);
+        self.groups.insert(decl, rigids.into());
         self.rigid_bounds.get_mut().clear();
+    }
+
+    /// Skip explaining rejected alternatives whose rejections won't be read
+    pub(crate) fn quiet(&mut self) {
+        self.explain_rejections = false;
     }
 
     /// Check the assumed declarations as a unit with `settings` would. Without
@@ -1609,24 +1617,27 @@ impl<'db> Solver<'db> {
             unreachable!("a rigid of a declaration without binders")
         };
         let binder = &binders[usize::from(slot)];
-        let rigids = self
-            .groups
-            .get(&decl)
-            .cloned()
-            .unwrap_or_else(|| self.db.rigids(decl));
+        let owned_rigids;
+        let rigids: &[TypeId] = match self.groups.get(&decl) {
+            Some(rigids) => rigids,
+            None => {
+                owned_rigids = self.db.rigids(decl);
+                &owned_rigids
+            }
+        };
         let (declared, step) = match binder.binding {
             Binding::Implicit if !self.settings.sound_bodies() && binder.bound.is_none() => {
                 (Some(self.db.unknown()), Step::ImplicitBound)
             }
-            Binding::Implicit => (self.db.binder_bound(binder, &rigids), Step::ImplicitBound),
-            _ => (self.db.binder_bound(binder, &rigids), Step::RigidBound),
+            Binding::Implicit => (self.db.binder_bound(binder, rigids), Step::ImplicitBound),
+            _ => (self.db.binder_bound(binder, rigids), Step::RigidBound),
         };
         let implied = self
             .db
             .implied_bounds(quantified)
             .into_iter()
             .filter(|&(implied, _)| implied == slot)
-            .map(|(_, bound)| (self.db.substitute(bound, &rigids), Step::ImpliedBound));
+            .map(|(_, bound)| (self.db.substitute(bound, rigids), Step::ImpliedBound));
         let bounds: Vec<_> = declared
             .map(|bound| (bound, step))
             .into_iter()
@@ -1685,7 +1696,7 @@ impl<'db> Solver<'db> {
                 let mut rigids = self
                     .groups
                     .get(&decl)
-                    .cloned()
+                    .map(|rigids| rigids.to_vec())
                     .unwrap_or_else(|| self.db.rigids(decl));
                 rigids[usize::from(slot)] = standin;
                 Some(self.closed(self.db.substitute(binder.bound?, &rigids)))
@@ -2945,7 +2956,6 @@ impl<'db> Solver<'db> {
             }
             Type::Top
             | Type::Unknown(_)
-            | Type::Unsupported { .. }
             | Type::Literal(_)
             | Type::Fresh(_)
             | Type::Decl(_)
@@ -2985,13 +2995,17 @@ impl<'db> Solver<'db> {
             }
             Type::Function(ref function) => {
                 if purpose.inputs() {
-                    let flipped = variance.compose(Variance::Contravariant);
+                    let flipped = variance.compose(Function::PARAMS_VARIANCE);
                     walk(function.params, flipped, 0)?;
                     for channel in [function.input, function.output].into_iter().flatten() {
                         walk(channel, flipped, 0)?;
                     }
                 }
-                walk(function.result, variance, 0)
+                walk(
+                    function.result,
+                    variance.compose(Function::RESULT_VARIANCE),
+                    0,
+                )
             }
             Type::Schema(ref items) => {
                 for item in items.iter() {
@@ -4380,7 +4394,6 @@ impl<'db> Solver<'db> {
         unreachable!()
     }
 
-    /// Whether an exposed head is the dynamic type or schema
     /// Whether a term is an erased argument, `*`
     fn is_star(&self, term: Term) -> Result<bool, Issue> {
         Ok(matches!(self.resolve(term)?, Term::View(view) if self.db.is_star(view.ty)))
@@ -4413,6 +4426,7 @@ impl<'db> Solver<'db> {
         Ok(false)
     }
 
+    /// Whether an exposed head is the dynamic type or schema
     fn is_unknown(&self, head: &Head) -> bool {
         matches!(head, Head::Structural(view) if matches!(self.db.ty(view.ty), Type::Unknown(_)))
     }
@@ -5922,7 +5936,7 @@ use alternatives::Alternatives;
 pub(crate) use callable::{Constructor, Signature, bound_method};
 pub(crate) use conform::{Inheritance, Masked, Requirement, RequirementKind};
 pub(crate) use lattice::Widening;
-pub(crate) use member::{FoundKind, Lookup, Signatures};
+pub(crate) use member::{ClassObject, FoundKind, Lookup, Signatures};
 pub(crate) use narrow::Target as NarrowTarget;
 pub(crate) use nest::{Gas, Verdicts};
 use nest::{Nesting, Parent, Revisit};

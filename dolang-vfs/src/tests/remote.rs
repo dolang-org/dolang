@@ -920,8 +920,16 @@ async fn server_kills_a_child_whose_terminate_was_cut_short() {
     // goes unreported
     assert_eq!(child.kill().await.unwrap(), None);
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        while unsafe { libc::kill(pid, 0) } == 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        let pid = u32::try_from(pid).expect("pid should be positive");
+        loop {
+            match client.describe_process(pid).await {
+                Ok(info) if info.exit().is_none() => {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+                Ok(_) => break,
+                Err(err) if err.kind() == ErrorKind::NotFound => break,
+                Err(err) => panic!("unexpected error describing process {pid}: {err}"),
+            }
         }
     })
     .await

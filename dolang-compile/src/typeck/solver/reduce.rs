@@ -43,6 +43,7 @@
 
 use std::ops::ControlFlow::{self, Break, Continue};
 
+use super::alternatives::UnionRefutation;
 use super::schema::{Atom, Collected, Opacity, Shape, Slot, range};
 use super::*;
 use crate::typeck::r#type::{Case, Projected};
@@ -153,7 +154,6 @@ impl Solver<'_> {
         self.structure(judgment)
     }
 
-    /// Record a bound for an inference variable that either side resolves to
     /// What an empty dict's schema must admit, once it's solved: the empty
     /// schema, related to its solution rather than to it, so that it bounds
     /// nothing
@@ -185,6 +185,7 @@ impl Solver<'_> {
         Ok(())
     }
 
+    /// Record a bound for an inference variable that either side resolves to
     fn record_bounds(
         &self,
         obligation: ObligationId,
@@ -234,16 +235,8 @@ impl Solver<'_> {
         Ok(if holds { Break(()) } else { Continue(()) })
     }
 
-    /// Past identity, a type the database can't represent can't be judged, and
-    /// a rigid of a declaration not being checked has escaped
+    /// Past identity, a rigid of a declaration not being checked has escaped
     fn judgeable(&self, j: &Judgment) -> Result<ControlFlow<()>, Issue> {
-        for head in [&j.a, &j.b] {
-            if let Head::Structural(view) = head
-                && let Type::Unsupported { .. } = self.db.ty(view.ty)
-            {
-                return Err(UNREPRESENTED.into());
-            }
-        }
         for head in [&j.a, &j.b] {
             if let Head::Structural(view) = head {
                 self.rigid(view.ty)?;
@@ -818,7 +811,7 @@ impl Solver<'_> {
         match closed {
             Some(actual) => self.closed_member(j.obligation, actual, *view, members)?,
             None => {
-                let refuted = self.refuted(j.actual, *view, members)?;
+                let refuted = self.refuted(j.obligation, j.actual, *view, members)?;
                 let step = Step::UnionMember;
                 self.choose(j.obligation, j.actual, alternatives, step, refuted)?;
             }
@@ -928,104 +921,36 @@ impl Solver<'_> {
     /// their inclusion. A projection that isn't evaluated may hold anything,
     /// except a schema's entries, which are tuples; one that is evaluated
     /// arrives as what it evaluates to (see [`Self::union_right`]).
-    fn closed_member(
+    pub(super) fn closed_member(
         &self,
         obligation: ObligationId,
         actual: TypeId,
         view: TypeView,
         members: &[UnionMember],
     ) -> Result<(), Issue> {
-        // Literals of these never cover the class
-        let infinite = [Intrinsic::Int, Intrinsic::Str, Intrinsic::Sym]
-            .into_iter()
-            .any(|intrinsic| self.db.intrinsic(intrinsic) == Some(actual));
-        let boolean = self.db.intrinsic(Intrinsic::Bool) == Some(actual);
-        // An alias of a function is one
-        let head = self.widened_head(self.closed(actual));
-        let function = matches!(&head, Ok(Head::Structural(view))
-            if matches!(self.db.ty(view.ty), Type::Function(_) | Type::Quantified { .. }));
-        let protocol = matches!(&head, Ok(Head::Nominal(nominal))
-            if self.db.declaration(nominal.declaration).source.kind == DeclKind::Protocol);
-        // No members but top and the dynamic type cover top, nor a rigid
-        // without a bound, which may be top
-        let top = actual == self.db.top()
-            || (self.rigid(actual)?.is_some()
-                && self.abstract_bounds(Abstract::Rigid(actual)).is_empty());
-        let mut outside = function || top || protocol || self.class_like(actual)?;
-        // A literal's, function's, top's or class object's rejections are final:
-        // a class object is one value
-        let fixed = function
-            || top
-            || self.db.literal(actual).is_some()
-            || self.db.meta_of(actual).is_some();
-        let class = match fixed {
-            true => None,
-            false => self.start(actual).ok().flatten(),
-        };
-        let mut reached = 0;
+        let mut state = UnionRefutation::new(self, self.closed(actual))?;
         let mut cycle = false;
-        let tuple = self.db.intrinsic_decl(Intrinsic::Tuple);
         for member in members.iter() {
             let UnionMember::Type(ty) = *member else {
-                // A schema's entries are tuples whatever its items are, so
-                // one that isn't evaluated still excludes a literal, a
-                // function, top, and a class that doesn't reach `Tuple`
-                let tuples = matches!(member, UnionMember::Entries(_)) && !protocol;
-                let excluded = tuples
-                    && (fixed
-                        || tuple.is_some_and(|tuple| {
-                            let reaches = class.as_ref();
-                            reaches.and_then(|class| self.reaches(class, tuple)) == Some(false)
-                        }));
-                if !excluded {
-                    outside = false;
-                }
+                state.observe_projection(self, member);
                 continue;
             };
             let Ok(expected) = self.reify(view.child(ty)) else {
-                outside = false;
+                state.mark_open();
                 continue;
             };
-            if infinite && self.db.literal(expected).is_some() {
+            if state.observe_type_before_probe(self, self.closed(expected)) {
                 continue;
-            }
-            if boolean && matches!(self.db.literal(expected), Some(Literal::Bool(_))) {
-                outside = false;
-                continue;
-            }
-            // Only literals leave a protocol's other implementations out
-            if protocol && !self.literals_only(view.child(ty)) {
-                outside = false;
             }
             let (status, recursive) = self.probe_cycle(actual, expected, Some(obligation))?;
             cycle |= recursive;
             match status {
                 Status::Proven => return Ok(()),
-                // A generic member whose class the actual class doesn't
-                // reach rejects it, as a non-generic member does: its own
-                // instances, or a subclass inheriting only it, are outside.
-                // Where it does reach, the actual class's values may fit
-                // several applications together without fitting any one, so
-                // its rejection is final only at the sole member it reaches.
-                Status::Contradicted => {
-                    if !fixed
-                        && let Some(member) = self.start(expected)?
-                        && !member.arguments.is_empty()
-                    {
-                        match class
-                            .as_ref()
-                            .and_then(|class| self.reaches(class, member.declaration))
-                        {
-                            Some(false) => {}
-                            Some(true) => reached += 1,
-                            None => outside = false,
-                        }
-                    }
-                }
-                Status::Unresolved => outside = false,
+                Status::Contradicted => state.observe_rejected_type(self, self.closed(expected))?,
+                Status::Unresolved => state.mark_open(),
             }
         }
-        if !(outside && reached < 2) && !cycle {
+        if !state.is_outside() && !cycle {
             // `Type[C]` holds `C`'s own object, `Meta[C]`, so it's outside where
             // that is
             if let Some(witness) = self.own_object(actual)
@@ -1035,7 +960,7 @@ impl Solver<'_> {
                 return Err(Issue::Contradiction(Contradiction::Outside));
             }
         }
-        Err(match (outside && reached < 2, cycle) {
+        Err(match (state.is_outside(), cycle) {
             (true, _) => Issue::Contradiction(Contradiction::Outside),
             (false, true) => Residual::Cycle.into(),
             (false, false) => {
@@ -1046,7 +971,7 @@ impl Solver<'_> {
 
     /// The object of the class a closed `Type[C[A]]` is of, `Meta[C[A]]`, one of
     /// its values: every class has its own object. `None` for anything else.
-    fn own_object(&self, ty: TypeId) -> Option<TypeId> {
+    pub(super) fn own_object(&self, ty: TypeId) -> Option<TypeId> {
         let Type::Apply { base, args, .. } = self.db.ty(ty) else {
             return None;
         };

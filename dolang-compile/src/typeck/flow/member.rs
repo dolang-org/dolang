@@ -127,35 +127,27 @@ impl Flow<'_, '_> {
         if self.callable(ty) || ty == self.db.bottom() {
             return CallTarget::new(Some(ty));
         }
-        if let Some((class, exact)) = self.class_of(ty) {
-            let generic = matches!(self.db.ty(ty), Type::Quantified { .. });
-            return match self.solver(&Gas::default()).constructor(class, exact) {
-                Constructor::Call {
-                    callee: Some(signature),
-                    bound,
-                } if !generic => CallTarget {
-                    receivers: if bound { vec![callee] } else { Vec::new() },
-                    member: Some(self.special("call")),
-                    ..CallTarget::new(Some(signature))
-                },
+        if let Some(object) = self.class_of(ty) {
+            match self
+                .solver(&Gas::default())
+                .constructor(object.class, object.exact)
+            {
+                Constructor::Call => {}
                 // A `Type[C]` may hold a subclass's object, whose `(init)` needn't
                 // conform, so only its class-level `(call)` is called
-                Constructor::Init(_) if !exact => {
+                Constructor::Init(_) if !object.exact => {
                     self.missing(ty, None, self.special("call"), span, Vec::new(), true);
-                    CallTarget::new(None)
+                    return CallTarget::new(None);
                 }
-                Constructor::Init(_) if self.is_abstract(class) => {
-                    self.abstract_target(class, generic, span)
+                Constructor::Init(_) if self.is_abstract(object.class) => {
+                    return self.abstract_target(object.class, object.instance, span);
                 }
                 Constructor::Init(signature) => {
                     let signature = signature.map(|signature| self.construction_at(ty, signature));
-                    self.init_target(class, signature, generic, span)
+                    return self.init_target(signature, object.instance, span);
                 }
-                _ => {
-                    self.gap(span, "a constructor the checker can't type");
-                    CallTarget::new(None)
-                }
-            };
+                Constructor::Dynamic => return CallTarget::new(None),
+            }
         }
         let member = self.special("call");
         match self.resolve(ty, member, span, false) {
@@ -207,13 +199,13 @@ impl Flow<'_, '_> {
         }
     }
 
-    /// How instantiating `class` reaches a signature: through its `(init)`'s, or
-    /// with unchecked arguments when it doesn't reify
+    /// How instantiating a class reaches a signature: through its `(init)`'s, or
+    /// with unchecked arguments when it doesn't reify and a concrete `instance`
+    /// type is known
     fn init_target(
         &mut self,
-        class: DeclId,
         signature: Option<Signature>,
-        generic: bool,
+        instance: Option<TypeId>,
         span: Span,
     ) -> CallTarget {
         match signature {
@@ -222,14 +214,16 @@ impl Flow<'_, '_> {
                 member: Some(self.special("init")),
                 ..CallTarget::new(None)
             },
-            _ if !generic => CallTarget {
-                instance: Some(self.db.intern(Type::Decl(class))),
-                ..CallTarget::new(None)
+            _ => match instance {
+                Some(instance) => CallTarget {
+                    instance: Some(instance),
+                    ..CallTarget::new(None)
+                },
+                None => {
+                    self.gap(span, "a constructor the checker can't type");
+                    CallTarget::new(None)
+                }
             },
-            _ => {
-                self.gap(span, "a constructor the checker can't type");
-                CallTarget::new(None)
-            }
         }
     }
 
@@ -238,16 +232,20 @@ impl Flow<'_, '_> {
     }
 
     /// Report instantiating an abstract class. Its arguments aren't checked, and the
-    /// result is still an instance.
-    fn abstract_target(&mut self, class: DeclId, generic: bool, span: Span) -> CallTarget {
+    /// result is still `instance` when a concrete instance type is known.
+    fn abstract_target(
+        &mut self,
+        class: DeclId,
+        instance: Option<TypeId>,
+        span: Span,
+    ) -> CallTarget {
         self.failures += 1;
-        let ty = self.db.intern(Type::Decl(class));
         if self.observing() {
-            let class = self.shown(ty);
+            let class = self.shown(self.db.intern(Type::Decl(class)));
             self.problem(Problem::Abstract { span, class });
         }
         CallTarget {
-            instance: (!generic).then_some(ty),
+            instance,
             ..CallTarget::new(None)
         }
     }
@@ -275,28 +273,27 @@ impl Flow<'_, '_> {
             return self.call_with(at, state, operands, callee, &[], call);
         }
         let target = match self.class_of(object) {
-            Some((class, true)) => {
+            Some(obj) if obj.exact => {
                 if matches!(
-                    self.solver(&Gas::default()).constructor(class, true),
-                    Constructor::Call { .. }
-                ) && !self.within(class)
+                    self.solver(&Gas::default()).constructor(obj.class, true),
+                    Constructor::Call
+                ) && !self.within(obj.class)
                     && self.observing()
                 {
-                    let class = self.shown(self.db.intern(Type::Decl(class)));
+                    let class = self.shown(self.db.intern(Type::Decl(obj.class)));
                     self.problem(Problem::BypassedFactory {
                         span: first.span,
                         class,
                     });
                 }
-                let generic = matches!(self.db.ty(object), Type::Quantified { .. });
-                match self.solver(&Gas::default()).default_construction(class) {
-                    _ if self.is_abstract(class) => {
-                        self.abstract_target(class, generic, first.span)
+                match self.solver(&Gas::default()).default_construction(obj.class) {
+                    _ if self.is_abstract(obj.class) => {
+                        self.abstract_target(obj.class, obj.instance, first.span)
                     }
                     Some(signature) => {
                         let signature =
                             signature.map(|signature| self.construction_at(object, signature));
-                        self.init_target(class, signature, generic, first.span)
+                        self.init_target(signature, obj.instance, first.span)
                     }
                     None => CallTarget::new(None),
                 }
@@ -792,10 +789,7 @@ impl Flow<'_, '_> {
             }
             None => flow.db.unknown(),
         });
-        let mut result = self.db.bottom();
-        for given in given {
-            result = self.solver(&Gas::default()).lub(result, given);
-        }
+        let result = self.lub_all(given);
         if result != self.db.bottom() {
             self.diverged = diverged;
         }
@@ -999,12 +993,11 @@ impl Flow<'_, '_> {
         let span = call.span;
         if !set {
             let got = Call { args: &[], ..call };
-            let mut result = bottom;
-            for member in members {
-                let given = self.read_member(at, state, operands, receiver, member, got);
-                result = self.solver(&Gas::default()).lub(result, given);
-            }
-            return result;
+            let given: Vec<TypeId> = members
+                .into_iter()
+                .map(|member| self.read_member(at, state, operands, receiver, member, got))
+                .collect();
+            return self.lub_all(given);
         }
         let value = &rest[1];
         if let [member] = members[..] {

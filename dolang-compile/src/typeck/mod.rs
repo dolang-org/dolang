@@ -28,18 +28,18 @@
 //! The design is in `ARCHITECTURE.md` in this directory.
 
 mod analysis;
-pub(crate) mod cfg;
+mod cfg;
 #[cfg(test)]
 mod diagnostics;
-pub(crate) mod elab;
+mod elab;
 mod flow;
 mod lower;
-pub(crate) mod report;
+mod report;
 pub(crate) mod settings;
-pub(crate) mod solver;
+mod solver;
 #[cfg(feature = "debug")]
 mod trace;
-pub(crate) mod r#type;
+mod r#type;
 pub(crate) mod typelib;
 mod undecided;
 
@@ -127,9 +127,9 @@ impl Typelib<'static> {
 /// it has already looked for, and then runs the check, which reports any module
 /// still missing as not found.
 pub struct Check<'u> {
-    /// Each unit's shard, collected when it was added, and what elaboration
-    /// concluded of it already, by [`UnitId`]
-    units: Vec<(elab::Shard<'u>, elab::UnitFacts<'u>)>,
+    /// Each unit's shard, collected when it was added, and its typelib if it has
+    /// no source, by [`UnitId`]
+    units: Vec<(elab::Shard<'u>, Option<&'u typelib::Library<'u>>)>,
     modules: FxHashSet<&'u str>,
     /// The types `strand`'s nominated placeholders stand for (see [`Check::pipes`]
     /// and [`Check::scripts`])
@@ -257,8 +257,7 @@ impl<'u> Check<'u> {
         if let Mode::Module { name } = &unit.mode {
             self.module(name)?;
         }
-        let facts = elab::UnitFacts::Own(Box::default());
-        self.units.push((elab::collect(unit), facts));
+        self.units.push((elab::collect(unit), None));
         Ok(UnitId::from_index(self.units.len() - 1))
     }
 
@@ -290,7 +289,7 @@ impl<'u> Check<'u> {
             }
         }
         self.module(typelib.module())?;
-        (self.units).push((library.shard(), elab::UnitFacts::Lent(library)));
+        (self.units).push((library.shard(), Some(library)));
         Ok(UnitId::from_index(self.units.len() - 1))
     }
 
@@ -409,108 +408,33 @@ impl<'u> Check<'u> {
             diags.append(&mut output.overrides.0);
             unresolved.append(&mut output.overrides.1);
         }
-        // Each run's logged facts are copied into a database of the check's own,
-        // which copies what the check's base holds once
-        let mut results = r#type::Database::new();
-        let mut copies = r#type::Copies::default();
-        let mut cfgs = Vec::with_capacity(outputs.len());
-        let mut layers = Vec::with_capacity(outputs.len());
-        let mut gathered = Vec::with_capacity(outputs.len());
         let mut subjects = Vec::new();
-        for (index, output) in outputs.into_iter().enumerate() {
-            let unit = UnitId::from_index(index);
-            let flow = output.cfg.is_some().then(|| {
-                let (facts, problems, undecided, turned) =
-                    gather(output.runs, &mut results, &mut copies);
-                subjects.extend(
-                    turned
-                        .into_iter()
-                        .map(|(span, subject)| (r#type::UnitSpan { unit, span }, subject)),
-                );
-                for problem in &problems {
-                    diags.push((unit, report::Diag::new(problem.clone())));
-                }
-                unresolved.extend(undecided.iter().map(|&(span, residual)| elab::Unresolved {
-                    span: r#type::UnitSpan { unit, span },
-                    residual,
-                }));
-                (facts, problems, undecided)
-            });
-            cfgs.push(output.cfg);
-            layers.push(output.layer);
-            gathered.push(flow);
-        }
-        // What elaboration concluded about each unit with source, copied in too
-        let elaborated: Vec<_> = {
-            let from = r#type::Database::fork(&shared);
-            let mut copier = results.copier(&from, &mut copies);
-            (0..tables.shards.len())
-                .map(|index| {
-                    let unit = UnitId::from_index(index);
-                    match self.analysis && tables.info(unit).source.is_some() {
-                        true => tables.entries(&from, &mut copier, unit),
-                        false => Vec::new(),
-                    }
-                })
-                .collect()
+        #[cfg(not(test))]
+        let analysis = if !self.analysis {
+            gather_diagnostics(outputs, &mut diags, &mut unresolved, &mut subjects);
+            None
+        } else {
+            let (_, _, _, _, analysis) = collect_full(
+                &shared,
+                &tables,
+                outputs,
+                true,
+                &mut diags,
+                &mut unresolved,
+                &mut subjects,
+            );
+            analysis
         };
-        results.seal();
-        // Named now, so the results render without the units
-        let labels = results
-            .declarations()
-            .map(|(copy, _)| {
-                let original = copies
-                    .origin(copy)
-                    .expect("every declaration in the results is a copy");
-                let name = r#type::Names::declaration(&tables, original).into_owned();
-                (
-                    name.into_boxed_str(),
-                    r#type::Names::collection(&tables, original),
-                )
-            })
-            .collect();
-        let flows: Vec<_> = gathered
-            .into_iter()
-            .map(|flow| {
-                flow.map(|(facts, problems, unresolved)| flow::Results {
-                    facts: merge(&results, facts),
-                    problems,
-                    unresolved,
-                    subjects: Vec::new(),
-                })
-            })
-            .collect();
-        let types = Arc::new(analysis::Types {
-            db: results.share(),
-            labels,
-        });
-        let analysis = self.analysis.then(|| {
-            let db = r#type::Database::fork(&types.db);
-            let units = flows
-                .iter()
-                .zip(&cfgs)
-                .zip(&layers)
-                .zip(elaborated)
-                .enumerate()
-                .map(|(index, (((flow, cfg), layer), elaborated))| {
-                    let unit = UnitId::from_index(index);
-                    let (flow, cfg, layer) = (flow.as_ref()?, cfg.as_ref()?, layer.as_ref()?);
-                    Some(tree(&tables, &db, unit, flow, cfg, layer, elaborated))
-                })
-                .collect();
-            // Placed now, so a member use's class is found without the units
-            let places = db
-                .declarations()
-                .map(|(copy, _)| {
-                    let original = copies
-                        .origin(copy)
-                        .expect("every declaration in the results is a copy");
-                    let (module, name) = tables.place(original)?;
-                    Some((module.map(String::into_boxed_str), name.into_boxed_str()))
-                })
-                .collect();
-            Analysis::new(Arc::clone(&types), units, places)
-        });
+        #[cfg(test)]
+        let (types, cfgs, layers, flows, analysis) = collect_full(
+            &shared,
+            &tables,
+            outputs,
+            self.analysis,
+            &mut diags,
+            &mut unresolved,
+            &mut subjects,
+        );
         #[cfg(feature = "debug")]
         if let Some(analysis) = &analysis {
             trace::elab(analysis, &tables);
@@ -518,8 +442,11 @@ impl<'u> Check<'u> {
         undecided::report(&tables, &unresolved, &subjects, &mut diags);
         report::merge_alternatives(&mut diags);
         let check = Checked {
+            #[cfg(test)]
             cfgs,
+            #[cfg(test)]
             layers,
+            #[cfg(test)]
             flows,
             diagnostics: diags
                 .iter()
@@ -535,12 +462,175 @@ impl<'u> Check<'u> {
                 .collect(),
             site_kinds: tables.site_kinds().collect(),
             shared,
+            #[cfg(test)]
             types,
             analysis,
             typelibs,
         };
         (check, tables)
     }
+}
+
+/// Collect only problems, undecided checks, and subjects when neither an
+/// analysis nor test inspection is requested
+#[cfg(not(test))]
+fn gather_diagnostics(
+    outputs: Vec<UnitOutput>,
+    diags: &mut Vec<elab::UnitDiag>,
+    unresolved: &mut Vec<elab::Unresolved>,
+    subjects: &mut Vec<(r#type::UnitSpan, flow::Subject)>,
+) {
+    for (index, output) in outputs.into_iter().enumerate() {
+        let unit = UnitId::from_index(index);
+        if output.cfg.is_none() {
+            continue;
+        }
+        let mut problems = Vec::new();
+        let mut undecided = Vec::new();
+        for (_, mut run) in output.runs {
+            problems.append(&mut run.problems);
+            undecided.append(&mut run.unresolved);
+            subjects.extend(
+                run.subjects
+                    .into_iter()
+                    .map(|(span, subject)| (r#type::UnitSpan { unit, span }, subject)),
+            );
+        }
+        flow::sort(&mut problems, &mut undecided);
+        for problem in problems {
+            diags.push((unit, report::Diag::new(problem)));
+        }
+        unresolved.extend(
+            undecided
+                .into_iter()
+                .map(|(span, residual)| elab::Unresolved {
+                    span: r#type::UnitSpan { unit, span },
+                    residual,
+                }),
+        );
+    }
+}
+
+/// Copy every flow run's facts into a database of the check's own, build
+/// declaration labels, merge facts, and construct `Analysis` if requested
+#[expect(clippy::type_complexity, reason = "internal check collection tuple")]
+fn collect_full(
+    shared: &Arc<r#type::Shared>,
+    tables: &elab::Tables<'_>,
+    outputs: Vec<UnitOutput>,
+    want_analysis: bool,
+    diags: &mut Vec<elab::UnitDiag>,
+    unresolved: &mut Vec<elab::Unresolved>,
+    subjects: &mut Vec<(r#type::UnitSpan, flow::Subject)>,
+) -> (
+    Arc<analysis::Types>,
+    Vec<Option<cfg::Ir>>,
+    Vec<Option<Arc<r#type::Shared>>>,
+    Vec<Option<flow::Results>>,
+    Option<Analysis>,
+) {
+    // Each run's logged facts are copied into a database of the check's own,
+    // which copies what the check's base holds once
+    let mut results = r#type::Database::new();
+    let mut copies = r#type::Copies::default();
+    let mut cfgs = Vec::with_capacity(outputs.len());
+    let mut layers = Vec::with_capacity(outputs.len());
+    let mut gathered = Vec::with_capacity(outputs.len());
+    for (index, output) in outputs.into_iter().enumerate() {
+        let unit = UnitId::from_index(index);
+        let flow = output.cfg.is_some().then(|| {
+            let (facts, problems, undecided, turned) =
+                gather(output.runs, &mut results, &mut copies);
+            subjects.extend(
+                turned
+                    .into_iter()
+                    .map(|(span, subject)| (r#type::UnitSpan { unit, span }, subject)),
+            );
+            for problem in &problems {
+                diags.push((unit, report::Diag::new(problem.clone())));
+            }
+            unresolved.extend(undecided.iter().map(|&(span, residual)| elab::Unresolved {
+                span: r#type::UnitSpan { unit, span },
+                residual,
+            }));
+            (facts, problems, undecided)
+        });
+        cfgs.push(output.cfg);
+        layers.push(output.layer);
+        gathered.push(flow);
+    }
+    // What elaboration concluded about each unit with source, copied in too
+    let elaborated: Vec<_> = {
+        let from = r#type::Database::fork(shared);
+        let mut copier = results.copier(&from, &mut copies);
+        (0..tables.shards.len())
+            .map(|index| {
+                let unit = UnitId::from_index(index);
+                match want_analysis && tables.info(unit).source.is_some() {
+                    true => tables.entries(&from, &mut copier, unit),
+                    false => Vec::new(),
+                }
+            })
+            .collect()
+    };
+    results.seal();
+    // Named now, so the results render without the units
+    let labels = results
+        .declarations()
+        .map(|(copy, _)| {
+            let original = copies
+                .origin(copy)
+                .expect("every declaration in the results is a copy");
+            let name = r#type::Names::declaration(tables, original).into_owned();
+            (
+                name.into_boxed_str(),
+                r#type::Names::collection(tables, original),
+            )
+        })
+        .collect();
+    let flows: Vec<_> = gathered
+        .into_iter()
+        .map(|flow| {
+            flow.map(|(facts, problems, unresolved)| flow::Results {
+                facts: merge(&results, facts),
+                problems,
+                unresolved,
+                subjects: Vec::new(),
+            })
+        })
+        .collect();
+    let types = Arc::new(analysis::Types {
+        db: results.share(),
+        labels,
+    });
+    let analysis = want_analysis.then(|| {
+        let db = r#type::Database::fork(&types.db);
+        let units = flows
+            .iter()
+            .zip(&cfgs)
+            .zip(&layers)
+            .zip(elaborated)
+            .enumerate()
+            .map(|(index, (((flow, cfg), layer), elaborated))| {
+                let unit = UnitId::from_index(index);
+                let (flow, cfg, layer) = (flow.as_ref()?, cfg.as_ref()?, layer.as_ref()?);
+                Some(tree(tables, &db, unit, flow, cfg, layer, elaborated))
+            })
+            .collect();
+        // Placed now, so a member use's class is found without the units
+        let places = db
+            .declarations()
+            .map(|(copy, _)| {
+                let original = copies
+                    .origin(copy)
+                    .expect("every declaration in the results is a copy");
+                let (module, name) = tables.place(original)?;
+                Some((module.map(String::into_boxed_str), name.into_boxed_str()))
+            })
+            .collect();
+        Analysis::new(Arc::clone(&types), units, places)
+    });
+    (types, cfgs, layers, flows, analysis)
 }
 
 /// Why a unit's typelib can't be written
@@ -725,16 +815,18 @@ fn gather(
     let mut unresolved = Vec::new();
     let mut subjects = Vec::new();
     for (db, mut run) in runs {
-        let mut copier = results.copier(&db, copies);
-        facts.extend(run.facts.into_iter().map(|(key, mut seen)| {
-            seen.fact.ty = copier.ty(seen.fact.ty);
-            match &mut seen.detail {
-                flow::Detail::Member(member) => member.name = copier.symbol(member.name),
-                flow::Detail::Item(_, name) => *name = copier.symbol(*name),
-                _ => {}
-            }
-            (key, seen)
-        }));
+        if !run.facts.is_empty() {
+            let mut copier = results.copier(&db, copies);
+            facts.extend(run.facts.into_iter().map(|(key, mut seen)| {
+                seen.fact.ty = copier.ty(seen.fact.ty);
+                match &mut seen.detail {
+                    flow::Detail::Member(member) => member.name = copier.symbol(member.name),
+                    flow::Detail::Item(_, name) => *name = copier.symbol(*name),
+                    _ => {}
+                }
+                (key, seen)
+            }));
+        }
         problems.append(&mut run.problems);
         unresolved.append(&mut run.unresolved);
         subjects.append(&mut run.subjects);
@@ -748,6 +840,9 @@ fn merge(
     db: &r#type::Database,
     mut facts: Vec<((diag::Span, flow::Role), flow::Seen)>,
 ) -> Vec<((diag::Span, flow::Role), flow::Seen)> {
+    if facts.is_empty() {
+        return facts;
+    }
     let gas = solver::Gas::default();
     let solver = solver::Solver::new(db, &gas);
     flow::collate(&mut facts, |old, new| solver.lub(old, new));
@@ -943,17 +1038,12 @@ fn settle_units(
     analysis: bool,
 ) -> (Vec<Lowered>, Settled) {
     let mut settled = Settled {
-        layer: r#type::Database::fork(shared).share(),
-        members: r#type::Settled::default(),
+        layer: Arc::clone(shared),
+        // A typelib's are given, so no region waits on them
+        members: given(tables, shared),
         public: FxHashSet::default(),
         cycles: FxHashSet::default(),
     };
-    // A typelib's are given, so no region waits on them
-    {
-        let db = r#type::Database::fork(shared);
-        settled.members = given(tables, &db);
-        settled.layer = db.share();
-    }
     while lowered.iter().any(|lowered| !lowered.pending.is_empty()) {
         lowered = each(tables, lowered, |_, lowered| {
             settle_round(tables, lowered, &settled, analysis)
@@ -1072,7 +1162,7 @@ fn public(tables: &elab::Tables<'_>, region: &cfg::Region) -> bool {
 /// What typelibs' decorated declarations settled to, interned in `db`: what each
 /// typelib records, and for a declaration it records nothing of, an unknown
 /// value
-fn given(tables: &elab::Tables<'_>, db: &r#type::Database) -> r#type::Settled {
+fn given(tables: &elab::Tables<'_>, db: &r#type::Shared) -> r#type::Settled {
     let mut members = r#type::Settled::default();
     for (index, shard) in tables.shards.iter().enumerate() {
         if shard.info.source.is_some() {
@@ -1220,9 +1310,10 @@ fn export_dot(ir: &cfg::Ir, db: &r#type::Database, info: &elab::UnitInfo) -> std
 
 /// The result of checking a set of units.
 ///
-/// A check the checker couldn't decide in a strict unit is a warning; in a
-/// non-strict unit, which accepts `Unknown`, it isn't reported. Units that could
-/// not be checked at all are refused by [`Check::unit`].
+/// A check the checker couldn't decide in a strict unit is an error by default
+/// (configurable via `@check`'s `undecided:` override); in a gradual unit, which
+/// accepts `Unknown`, it isn't reported by default. Units that could not be
+/// checked at all are refused by [`Check::unit`].
 pub struct Checked {
     diagnostics: Vec<Diag>,
     /// Each unit's name and path, by [`UnitId`]
@@ -1234,7 +1325,7 @@ pub struct Checked {
     shared: Arc<r#type::Shared>,
     /// A database of the check's own, which flow's facts are copied into, and the
     /// names of its declarations
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by tests"))]
+    #[cfg(test)]
     types: Arc<analysis::Types>,
     /// What the check concluded about its units' spans, if the check asked
     analysis: Option<Analysis>,
@@ -1242,15 +1333,15 @@ pub struct Checked {
     /// if the check asked
     typelibs: Option<Vec<Result<typelib::Written, Unwritten>>>,
     /// Each unit's typing CFG, by [`UnitId`], for a unit checked from source
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by tests"))]
+    #[cfg(test)]
     cfgs: Vec<Option<cfg::Ir>>,
     /// The layer each unit's flow runs forked, by [`UnitId`], for a unit checked
     /// from source
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by tests"))]
+    #[cfg(test)]
     layers: Vec<Option<Arc<r#type::Shared>>>,
     /// What flow analysis concluded about each unit, by [`UnitId`], for a unit checked
     /// from source, its facts' types interned in `types`
-    #[cfg_attr(not(test), expect(dead_code, reason = "read by tests"))]
+    #[cfg(test)]
     flows: Vec<Option<flow::Results>>,
 }
 

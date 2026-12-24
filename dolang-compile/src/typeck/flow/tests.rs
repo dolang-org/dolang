@@ -644,3 +644,43 @@ def f g
         assert!(live.contains(&"x".to_owned()), "{live:?}");
     }
 }
+
+/// A pattern constant key whose expression is a string with constant
+/// interpolation (`"k-$(3)"`) lowers from `key_const` without emitting
+/// sub-expressions or operand holes, passes CFG validation, and matches the
+/// folded literal key `"k-3"`.
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn folded_const_key_uses_key_const_without_operands() {
+    let mut config = Config::new();
+    config
+        .typecheck(true)
+        .mode(crate::Mode::Module { name: "std".into() });
+    let std = config.unit(
+        Path::new("std.dol"),
+        include_str!("../../../../dolang-shell-modules/stub/std.dol"),
+    );
+    config.mode(crate::Mode::Script);
+    let unit = config.unit(
+        Path::new("test.dol"),
+        "@check strict\ndef run d @ Dict[{\"k-3\": Int, \"other\": Str}]\n  let \"k-$(3)\": x \"other\": y = d\n  let _a @ Int = x\n  let _b @ Str = y\n  nil\n",
+    );
+    assert!(
+        !unit.failed,
+        "{:?}",
+        unit.diagnostics()
+            .map(|d| d.message().to_string())
+            .collect::<Vec<_>>()
+    );
+    let mut builder = Check::new();
+    builder.unit(&std).unwrap();
+    let id = builder.unit(&unit).unwrap();
+    let checked = builder.run();
+    checked.smoke();
+    let diags: Vec<_> = checked
+        .diagnostics()
+        .filter(|d| d.span().unit() == Some(id))
+        .map(|d| d.message().to_string())
+        .collect();
+    assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+}

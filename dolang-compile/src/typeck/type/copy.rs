@@ -15,8 +15,9 @@ use dolang_util::sort::SortDyn;
 use rustc_hash::FxHashMap;
 
 use super::{
-    Argument, BinderSource, Binding, Case, Database, DeclId, DeclSource, Declaration, Intrinsic,
-    Literal, Member, MemberKey, Phase, Shared, Supertype, SymbolId, Type, TypeId,
+    Argument, BinderSource, Binding, Case, Database, DeclId, DeclSource, Declaration, FieldAccess,
+    Intrinsic, Literal, Member, MemberKey, Phase, Restriction, Shared, Supertype, SymbolId, Type,
+    TypeId,
 };
 
 /// What copies into one database copied of the root base their sources are forks
@@ -97,13 +98,17 @@ impl Database {
                 self.allocate_unit();
             }
         }
-        let intrinsics = Intrinsic::ALL
-            .into_iter()
-            .filter_map(|intrinsic| match *from.ty(from.intrinsic(intrinsic)?) {
-                Type::Decl(decl) => Some((decl, intrinsic)),
-                _ => None,
-            })
-            .collect();
+        let intrinsics = if shared.is_some() {
+            FxHashMap::default()
+        } else {
+            Intrinsic::ALL
+                .into_iter()
+                .filter_map(|intrinsic| match *from.ty(from.intrinsic(intrinsic)?) {
+                    Type::Decl(decl) => Some((decl, intrinsic)),
+                    _ => None,
+                })
+                .collect()
+        };
         Copier {
             from,
             into: self,
@@ -155,12 +160,39 @@ impl Copier<'_> {
             .ty(ty)
             .map_children(|child, _| Ok::<_, Infallible>(self.copy(child)));
         match &mut node {
-            Type::Unsupported { .. } => panic!("an unsupported stand-in can't be copied"),
             Type::Literal(Literal::Sym(name)) | Type::Fresh(Literal::Sym(name)) => {
                 *name = self.symbol(*name)
             }
-            Type::Decl(decl) | Type::Meta(decl) | Type::Impl(decl) | Type::Rigid { decl, .. } => {
-                *decl = self.decl(*decl)
+            Type::Decl(decl) | Type::Rigid { decl, .. } => *decl = self.decl(*decl),
+            Type::Meta(decl) => {
+                *decl = self.decl(*decl);
+                self.copy_intrinsic(Intrinsic::Meta);
+            }
+            Type::Impl(decl) => {
+                *decl = self.decl(*decl);
+                self.copy_intrinsic(Intrinsic::Impl);
+            }
+            Type::Restricted { restriction, .. } => {
+                let intrinsic = match restriction {
+                    Restriction::Deletable(_) => Intrinsic::Deletable,
+                    Restriction::Clearable => Intrinsic::Clearable,
+                };
+                self.copy_intrinsic(intrinsic);
+            }
+            Type::Fields { access, .. } => {
+                let intrinsic = match access {
+                    FieldAccess::Read => Intrinsic::Fields,
+                    FieldAccess::Write => Intrinsic::MutFields,
+                };
+                self.copy_intrinsic(intrinsic);
+            }
+            Type::Repeat { .. } => self.copy_intrinsic(Intrinsic::Repeat),
+            Type::Union(members) => {
+                for member in members.iter() {
+                    if let Some(intrinsic) = member.intrinsic() {
+                        self.copy_intrinsic(intrinsic);
+                    }
+                }
             }
             Type::Apply { args, .. } => {
                 for arg in args.iter_mut() {
@@ -188,6 +220,16 @@ impl Copier<'_> {
             false => self.types.insert(ty, copy),
         };
         copy
+    }
+
+    /// Copy an intrinsic declaration that a copied node references implicitly
+    /// (for rendering or subtyping), if the source database designates it.
+    fn copy_intrinsic(&mut self, intrinsic: Intrinsic) {
+        if let Some(ty) = self.from.intrinsic(intrinsic)
+            && let &Type::Decl(decl) = self.from.ty(ty)
+        {
+            self.decl(decl);
+        }
     }
 
     /// A symbol's copy

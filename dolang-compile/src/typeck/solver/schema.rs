@@ -1794,7 +1794,6 @@ impl Solver<'_> {
                 opaque(shape, Opacity::Unknown, Rest::All);
                 Ok(())
             }
-            Type::Unsupported { .. } => Err(UNREPRESENTED.into()),
             Type::Schema(items) if multiplicity == Multiplicity::Required => {
                 self.flatten(view, items, Some(item), keep, shape, depth + 1)
             }
@@ -3155,17 +3154,6 @@ impl Solver<'_> {
         mut overflow: Option<&mut Vec<KeyedAtom>>,
         obligation: ObligationId,
     ) -> Result<(), Issue> {
-        // An actual atom that may be absent and fits no value admits no items
-        let bottom = self.db.bottom();
-        let mut admitting = Vec::with_capacity(xs.len());
-        for x in xs {
-            let vacuous = x.multiplicity != Multiplicity::Required
-                && matches!(self.head(x.value)?, Head::Structural(view) if view.ty == bottom);
-            if !vacuous {
-                admitting.push(*x);
-            }
-        }
-        let xs = &admitting[..];
         let (literals, domains): (Vec<_>, Vec<_>) = ys
             .iter()
             .map(|y| Ok((self.literal(y.key)?, y)))
@@ -3212,6 +3200,10 @@ impl Solver<'_> {
                 }
             }
         }
+        let x_literal: Vec<bool> = xs
+            .iter()
+            .map(|x| self.literal(x.key))
+            .collect::<Result<_, _>>()?;
         let mut claimed = vec![false; xs.len()];
         // The actual domains that may hold a key an expected literal takes, so
         // that no expected domain is sure of their items
@@ -3220,7 +3212,7 @@ impl Solver<'_> {
             .iter()
             .any(|d| d.multiplicity != Multiplicity::Repeated);
         for (i, x) in xs.iter().enumerate() {
-            if !bounded || self.literal(x.key)? {
+            if !bounded || x_literal[i] {
                 continue;
             }
             for chain in &chains {
@@ -3242,6 +3234,7 @@ impl Solver<'_> {
                         open_expected,
                         overflow.is_some(),
                         &mut claimed,
+                        &x_literal,
                         obligation,
                     )?;
                     continue;
@@ -3250,8 +3243,8 @@ impl Solver<'_> {
             // The actual side's own literals of the key take its first items,
             // so a domain of that side holds the key only once they're full
             let mut own = Some(0);
-            for x in xs {
-                if self.literal(x.key)? && self.same(x.key, y.key)? {
+            for (i, x) in xs.iter().enumerate() {
+                if x_literal[i] && self.same(x.key, y.key)? {
                     let (_, hi) = range(x.multiplicity);
                     own = own.zip(hi).map(|(a, b)| a + b);
                 }
@@ -3261,7 +3254,7 @@ impl Solver<'_> {
             let mut contributing = Vec::new();
             let (mut low, mut high) = (0, Some(0));
             for (i, x) in xs.iter().enumerate() {
-                let is_literal = self.literal(x.key)?;
+                let is_literal = x_literal[i];
                 let contributes = match is_literal {
                     true => self.same(x.key, y.key)?,
                     false => self.admits(x.key, y.key)?,
@@ -3270,10 +3263,12 @@ impl Solver<'_> {
                     continue;
                 }
                 match (is_literal, own) {
-                    (true, _) => contributing.push((x, Some(low), high)),
-                    (false, Some(own)) => contributing.push((x, Some(low.max(own)), high)),
+                    (true, _) => contributing.push((x, is_literal, Some(low), high)),
+                    (false, Some(own)) => {
+                        contributing.push((x, is_literal, Some(low.max(own)), high))
+                    }
                     // Never, beside a repeated literal
-                    (false, None) => contributing.push((x, None, high)),
+                    (false, None) => contributing.push((x, is_literal, None, high)),
                 }
                 // A domain may or may not hold the key, as many times as its
                 // multiplicity admits
@@ -3304,7 +3299,7 @@ impl Solver<'_> {
             }
             // The literal takes the first items of the key, as many as it admits,
             // and the domains take the rest
-            for &(x, before_low, before_high) in &contributing {
+            for &(x, is_literal, before_low, before_high) in &contributing {
                 if before_low.is_some_and(|low| max.is_none_or(|max| low < max)) {
                     self.derive(obligation, x.value, y.value, Step::Item(x.item));
                 }
@@ -3316,7 +3311,7 @@ impl Solver<'_> {
                     }
                     // Past the literal, or perhaps so
                     if let Some(overflow) = overflow.as_deref_mut()
-                        && self.literal(x.key)?
+                        && is_literal
                     {
                         let multiplicity = match max {
                             Some(max) if before_low.is_none_or(|low| low >= max) => x.multiplicity,
@@ -3334,7 +3329,7 @@ impl Solver<'_> {
                 return Err(Issue::Contradiction(Contradiction::Missing(y.item)));
             }
             if excess && absorbing.is_empty() && overflow.is_none() {
-                let (last, _, _) = contributing.last().unwrap();
+                let (last, _, _, _) = contributing.last().unwrap();
                 return Err(Issue::Contradiction(Contradiction::Excess(last.item)));
             }
         }
@@ -3352,7 +3347,7 @@ impl Solver<'_> {
             }
             let (reached, sole) = match domains[..] {
                 [] if open_expected => continue,
-                [] if self.literal(x.key)? || self.nominal_head(x.key)? => {
+                [] if x_literal[i] || self.nominal_head(x.key)? => {
                     return Err(Issue::Contradiction(Contradiction::Excess(x.item)));
                 }
                 [] => {
@@ -3409,6 +3404,7 @@ impl Solver<'_> {
         open_expected: bool,
         overflowing: bool,
         claimed: &mut [bool],
+        x_literal: &[bool],
         obligation: ObligationId,
     ) -> Result<(), Issue> {
         // The dynamic schema's items of the key could come before any shown
@@ -3418,7 +3414,7 @@ impl Solver<'_> {
         let key = chain[0].key;
         let mut atoms = Vec::new();
         for (i, x) in xs.iter().enumerate() {
-            let multiplicity = match self.literal(x.key)? {
+            let multiplicity = match x_literal[i] {
                 true if self.same(x.key, key)? => {
                     claimed[i] = true;
                     x.multiplicity

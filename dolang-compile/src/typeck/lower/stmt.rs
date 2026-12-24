@@ -1084,9 +1084,15 @@ impl<'u> Scope<'_, '_, 'u> {
                 self.item_binding(bind, ty.as_deref(), nested),
             ),
             PatItem::ConstKey {
-                key_expr, bind, ty, ..
+                key_expr,
+                key_const,
+                bind,
+                ty,
+                ..
             } => {
-                let key = PatternKey::ConstKey(self.expr(key_expr));
+                let key = PatternKey::ConstKey(
+                    self.pattern_constant(key_const, self.locate(key_expr.span())),
+                );
                 (key, self.item_binding(bind, ty.as_deref(), nested))
             }
             PatItem::Rest { kind, ident, .. } => {
@@ -2129,7 +2135,6 @@ impl<'u> Scope<'_, '_, 'u> {
     }
 }
 
-/// Whether a method is its class's `(init)` implementation
 /// The narrowing of `var` on the mismatch edge of `pattern`, which drops the
 /// members the pattern always matches. A pattern with a constant key has none.
 fn mismatch(var: VarId, pattern: &Pattern) -> Option<Assume> {
@@ -2160,6 +2165,7 @@ fn mismatch(var: VarId, pattern: &Pattern) -> Option<Assume> {
     })
 }
 
+/// Whether a method is its class's `(init)` implementation
 fn is_init(method: &Method) -> bool {
     !method.type_only
         && method.scope == MemberScope::Instance

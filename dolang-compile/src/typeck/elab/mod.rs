@@ -102,8 +102,12 @@ pub(crate) struct Tables<'u> {
     /// The start of each unit's ranges, in the order the units were linked, which
     /// is the order of their IDs
     bases: Vec<Bases>,
+    /// The start of each unit's ranges, indexed by [`UnitId`]
+    unit_bases: Vec<Bases>,
     /// The declarations of `std` and `strand` the checker treats specially
     pub(crate) designated: FxHashMap<DeclId, Designated>,
+    /// Reverse lookup of `designated`
+    designated_decls: FxHashMap<Designated, DeclId>,
     /// What each of `strand`'s nominated placeholders nominates, by name, resolved
     /// where the placeholder is exported
     pub(crate) nominees: FxHashMap<&'static str, Referent>,
@@ -314,6 +318,10 @@ impl<'u> Tables<'u> {
         bases: Vec<Bases>,
     ) -> Self {
         let count = shards.len();
+        let mut unit_bases = vec![Bases::local(); count];
+        for &b in &bases {
+            unit_bases[b.unit.index()] = b;
+        }
         Self {
             shards,
             facts,
@@ -321,7 +329,9 @@ impl<'u> Tables<'u> {
             given: vec![Vec::new(); count],
             discriminants: vec![Vec::new(); count],
             bases,
+            unit_bases,
             designated: FxHashMap::default(),
+            designated_decls: FxHashMap::default(),
             nominees: FxHashMap::default(),
             nominated: FxHashMap::default(),
         }
@@ -432,10 +442,7 @@ impl<'u> Tables<'u> {
 
     /// The bases of a unit
     pub(crate) fn base(&self, unit: UnitId) -> &Bases {
-        self.bases
-            .iter()
-            .find(|bases| bases.unit == unit)
-            .expect("every unit is linked")
+        &self.unit_bases[unit.index()]
     }
 
     /// What the unit of a declaration concludes of its declarations, and what its
@@ -603,12 +610,15 @@ impl<'u> Tables<'u> {
             .map(move |slot| self.written_binder(BinderRef { decl, sig, slot }))
     }
 
+    /// Record that `decl` is designated `role`
+    pub(crate) fn designate(&mut self, decl: DeclId, role: Designated) {
+        self.designated.insert(decl, role);
+        self.designated_decls.insert(role, decl);
+    }
+
     /// The declaration designated `role`, if it is checked
     pub(crate) fn designated_decl(&self, role: Designated) -> Option<DeclId> {
-        self.designated
-            .iter()
-            .find(|&(_, &designated)| designated == role)
-            .map(|(&decl, _)| decl)
+        self.designated_decls.get(&role).copied()
     }
 
     /// The first name written in a type that brings in the dynamic type: `std.Unknown`,
@@ -982,10 +992,8 @@ pub(crate) struct Sig {
 }
 
 /// A declaration of `std` or `strand` the checker treats specially
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Designated {
-    /// `std.Value`, which is top
-    Value,
     /// `std.Never`, which is bottom
     Never,
     /// `std.Unknown`, the dynamic type
@@ -1209,8 +1217,6 @@ pub(crate) struct LocatedParam {
 #[derive(Clone)]
 pub(crate) enum DeclAst<'u> {
     Class(&'u ast::Class),
-    Alias(#[expect(dead_code, reason = "an alias has no body to lower")] &'u ast::TypeAlias),
-    Family(#[expect(dead_code, reason = "a family has no body to lower")] &'u ast::TypeFamily),
     Defs(Vec<&'u ast::Def>),
     Methods(Vec<&'u ast::Method>),
     Closure(&'u ast::Function),
@@ -2323,7 +2329,20 @@ impl Report for KeyedPatternPacks {
 /// binder with would be impredicative
 struct QuantifiedArgument(Span);
 
-/// A `Repeat` written with a negative count
+impl Report for QuantifiedArgument {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "a generic function type can't be a type argument")
+    }
+
+    fn span(&self) -> Span {
+        self.0
+    }
+}
+
 /// A checked cast whose type brings in the dynamic type, which any value fits, so
 /// only an unchecked cast can assert it
 struct DynamicCast(Span);
@@ -2342,6 +2361,7 @@ impl Report for DynamicCast {
     }
 }
 
+/// A `Repeat` written with a negative count
 struct NegativeCount(Span);
 
 impl Report for NegativeCount {
@@ -2351,20 +2371,6 @@ impl Report for NegativeCount {
 
     fn message(&self, w: &mut dyn Write) -> fmt::Result {
         write!(w, "a repeated schema can't have a negative count")
-    }
-
-    fn span(&self) -> Span {
-        self.0
-    }
-}
-
-impl Report for QuantifiedArgument {
-    fn severity(&self) -> Severity {
-        Severity::Error
-    }
-
-    fn message(&self, w: &mut dyn Write) -> fmt::Result {
-        write!(w, "a generic function type can't be a type argument")
     }
 
     fn span(&self) -> Span {

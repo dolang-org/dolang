@@ -2119,6 +2119,11 @@ impl Child {
                             if error.raw_os_error() != Some(libc::EPERM) {
                                 return Err(error);
                             }
+                        } else if !super::foreign::process_group_alive((-target) as u32).await? {
+                            break match root_status {
+                                Some(status) => Ok(status),
+                                None => child.wait().await,
+                            };
                         }
                         tokio::time::sleep(Duration::from_millis(20)).await;
                     }

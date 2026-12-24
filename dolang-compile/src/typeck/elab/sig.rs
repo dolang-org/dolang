@@ -511,7 +511,7 @@ fn designate(tables: &mut Tables<'_>, decl: DeclId, diags: &mut Vec<UnitDiag>) {
     let owner = tables.decl(decl);
     let name = owner.name.expect("a designated declaration is named");
     if owner.kind == expected {
-        tables.designated.insert(decl, designated);
+        tables.designate(decl, designated);
     } else {
         let expected = match expected {
             DeclKind::OpaqueAlias => "an opaque alias",
@@ -528,31 +528,6 @@ fn designate(tables: &mut Tables<'_>, decl: DeclId, diags: &mut Vec<UnitDiag>) {
         ));
     }
 }
-
-/// The declarations of `std` behind each [`Intrinsic`], which the solver can't
-/// do without
-const INTRINSICS: [&str; 20] = [
-    "Value",
-    "Union",
-    "Keys",
-    "Values",
-    "Entries",
-    "IndexItem",
-    "AssignItem",
-    "InsertItem",
-    "Deletable",
-    "Clearable",
-    "Fields",
-    "MutFields",
-    "Tuple",
-    "Func",
-    "Int",
-    "Bool",
-    "Sym",
-    "Nil",
-    "Str",
-    "Type",
-];
 
 /// Report once each intrinsic a `std` checked from source doesn't declare, so
 /// the checks that need it can go unreported. One declared as the wrong kind is
@@ -571,7 +546,8 @@ fn missing_intrinsics(tables: &Tables<'_>, diags: &mut Vec<UnitDiag>) {
             .filter(|decl| decl.outer.is_none())
             .filter_map(|decl| decl.name.map(|name| tables.name(unit, name)))
             .collect();
-        for name in INTRINSICS {
+        for intrinsic in Intrinsic::ALL {
+            let name = intrinsic.info().name;
             if !declared.contains(&name) {
                 diags.push((
                     unit,
@@ -592,84 +568,20 @@ pub(super) fn designation(tables: &Tables<'_>, decl: DeclId) -> Option<(Designat
     let owner = tables.decl(decl);
     let module = tables.info(owner.unit).module?;
     let name = owner.name.filter(|_| owner.outer.is_none())?;
-    Some(match (module, tables.name(owner.unit, name)) {
+    let name = tables.name(owner.unit, name);
+    if module == "std"
+        && let Some(intrinsic) = Intrinsic::by_name(name)
+    {
+        return Some((Designated::Intrinsic(intrinsic), intrinsic.info().decl_kind));
+    }
+    Some(match (module, name) {
         ("strand", "PipeSender") => (Designated::PipeSender, DeclKind::OpaqueAlias),
         ("strand", "PipeReceiver") => (Designated::PipeReceiver, DeclKind::OpaqueAlias),
         ("strand", "ScriptIn") => (Designated::ScriptIn, DeclKind::OpaqueAlias),
         ("strand", "ScriptOut") => (Designated::ScriptOut, DeclKind::OpaqueAlias),
-        ("std", "Value") => (Designated::Value, DeclKind::Class),
         ("std", "Never") => (Designated::Never, DeclKind::Alias),
         ("std", "Unknown") => (Designated::Unknown, DeclKind::OpaqueAlias),
         ("std", "Phantom") => (Designated::Phantom, DeclKind::OpaqueAlias),
-        ("std", "Union") => (
-            Designated::Intrinsic(Intrinsic::Union),
-            DeclKind::OpaqueAlias,
-        ),
-        ("std", "Keys") => (
-            Designated::Intrinsic(Intrinsic::Keys),
-            DeclKind::OpaqueAlias,
-        ),
-        ("std", "IndexKeys") => (
-            Designated::Intrinsic(Intrinsic::IndexKeys),
-            DeclKind::OpaqueAlias,
-        ),
-        ("std", "Values") => (
-            Designated::Intrinsic(Intrinsic::Values),
-            DeclKind::OpaqueAlias,
-        ),
-        ("std", "Entries") => (
-            Designated::Intrinsic(Intrinsic::Entries),
-            DeclKind::OpaqueAlias,
-        ),
-        ("std", "IndexItem") => (
-            Designated::Intrinsic(Intrinsic::IndexItem),
-            DeclKind::OpaqueAlias,
-        ),
-        ("std", "AssignItem") => (
-            Designated::Intrinsic(Intrinsic::AssignItem),
-            DeclKind::OpaqueAlias,
-        ),
-        ("std", "InsertItem") => (
-            Designated::Intrinsic(Intrinsic::InsertItem),
-            DeclKind::OpaqueAlias,
-        ),
-        ("std", "PushItem") => (
-            Designated::Intrinsic(Intrinsic::PushItem),
-            DeclKind::OpaqueAlias,
-        ),
-        ("std", "Deletable") => (
-            Designated::Intrinsic(Intrinsic::Deletable),
-            DeclKind::OpaqueAlias,
-        ),
-        ("std", "Clearable") => (
-            Designated::Intrinsic(Intrinsic::Clearable),
-            DeclKind::OpaqueAlias,
-        ),
-        ("std", "Fields") => (
-            Designated::Intrinsic(Intrinsic::Fields),
-            DeclKind::OpaqueAlias,
-        ),
-        ("std", "MutFields") => (
-            Designated::Intrinsic(Intrinsic::MutFields),
-            DeclKind::OpaqueAlias,
-        ),
-        ("std", "Repeat") => (
-            Designated::Intrinsic(Intrinsic::Repeat),
-            DeclKind::OpaqueAlias,
-        ),
-        ("std", "Func") => (Designated::Intrinsic(Intrinsic::Func), DeclKind::Class),
-        ("std", "Int") => (Designated::Intrinsic(Intrinsic::Int), DeclKind::Class),
-        ("std", "Bool") => (Designated::Intrinsic(Intrinsic::Bool), DeclKind::Class),
-        ("std", "Sym") => (Designated::Intrinsic(Intrinsic::Sym), DeclKind::Class),
-        ("std", "Nil") => (Designated::Intrinsic(Intrinsic::Nil), DeclKind::Class),
-        ("std", "Str") => (Designated::Intrinsic(Intrinsic::Str), DeclKind::Class),
-        ("std", "Type") => (Designated::Intrinsic(Intrinsic::Type), DeclKind::Class),
-        ("std", "Meta") => (
-            Designated::Intrinsic(Intrinsic::Meta),
-            DeclKind::OpaqueAlias,
-        ),
-        ("std", "Impl") => (Designated::Intrinsic(Intrinsic::Impl), DeclKind::Class),
-        ("std", "Module") => (Designated::Intrinsic(Intrinsic::Module), DeclKind::Class),
         ("std", "Fmt") => (Designated::Fmt, DeclKind::Class),
         ("std", "FmtValue") => (Designated::FmtValue, DeclKind::Class),
         ("std", "FmtParam") => (Designated::FmtParam, DeclKind::Class),
@@ -677,7 +589,6 @@ pub(super) fn designation(tables: &Tables<'_>, decl: DeclId) -> Option<(Designat
         ("std", "Bin") => (Designated::Bin, DeclKind::Class),
         ("std", "Array") => (Designated::Array, DeclKind::Class),
         ("std", "Dict") => (Designated::Dict, DeclKind::Class),
-        ("std", "Tuple") => (Designated::Intrinsic(Intrinsic::Tuple), DeclKind::Class),
         ("std", "Pack") => (Designated::Pack, DeclKind::Class),
         ("std", "Record") => (Designated::Record, DeclKind::Class),
         ("std", "Range") => (Designated::Range, DeclKind::Class),

@@ -42,8 +42,12 @@ impl Database {
     /// Whether two classes have no instance in common: each has a nearest
     /// disjoint ancestor, and neither reaches the other's
     pub(crate) fn disjoint_apart(&self, a: DeclId, b: DeclId) -> bool {
-        let nearest = |decl| self.nearest(decl, &mut Memo::default(), &mut FxHashSet::default());
-        let (Ok(Some(a)), Ok(Some(b))) = (nearest(a), nearest(b)) else {
+        let mut memo = Memo::default();
+        let mut path = FxHashSet::default();
+        let (Ok(Some(a)), Ok(Some(b))) = (
+            self.nearest(a, &mut memo, &mut path),
+            self.nearest(b, &mut memo, &mut path),
+        ) else {
             return false;
         };
         a != b && !self.reaches_decl(a, b) && !self.reaches_decl(b, a)

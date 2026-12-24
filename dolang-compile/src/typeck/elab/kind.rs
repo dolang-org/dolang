@@ -23,7 +23,7 @@ use crate::{
     typeck::{
         elab::{DeclNode, Diag, UnitDiag, sig},
         report::Report,
-        r#type::{DeclId, DeclKind, Intrinsic, Kind, UnitId},
+        r#type::{DeclId, DeclKind, Kind, UnitId},
     },
 };
 
@@ -52,16 +52,7 @@ pub(crate) fn kinds(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
             DeclKind::Alias => infer.var(Var::Alias(decl), None),
             DeclKind::OpaqueAlias => {
                 let kind = match sig::designation(tables, decl) {
-                    Some((
-                        Designated::Intrinsic(
-                            Intrinsic::Deletable
-                            | Intrinsic::Clearable
-                            | Intrinsic::Fields
-                            | Intrinsic::MutFields
-                            | Intrinsic::Repeat,
-                        ),
-                        _,
-                    )) => Kind::Schema,
+                    Some((Designated::Intrinsic(intrinsic), _)) => intrinsic.info().kind,
                     // A schema family is the schemas of its cases
                     _ if matches!(tables.decl(decl).surface(), Some(DeclNode::Family(_))) => {
                         Kind::Schema
@@ -243,10 +234,7 @@ impl Infer {
                     DeclKind::Alias | DeclKind::OpaqueAlias => {
                         Term::Var(self.vars[&Var::Alias(*decl)])
                     }
-                    DeclKind::Function
-                    | DeclKind::Closure
-                    | DeclKind::Quantifier
-                    | DeclKind::Annotation => Term::Flexible,
+                    DeclKind::Function | DeclKind::Closure | DeclKind::Quantifier => Term::Flexible,
                 },
                 Some(Referent::Binder(binder)) => Term::Var(self.vars[&Var::Binder(*binder)]),
                 Some(Referent::Module(_) | Referent::Value(_) | Referent::Error) | None => {
@@ -421,10 +409,7 @@ impl<'t> Check<'_, 't, '_> {
                     DeclKind::Alias | DeclKind::OpaqueAlias => {
                         tables.alias_kind(*decl).expect("every alias has a kind")
                     }
-                    DeclKind::Function
-                    | DeclKind::Closure
-                    | DeclKind::Quantifier
-                    | DeclKind::Annotation => {
+                    DeclKind::Function | DeclKind::Closure | DeclKind::Quantifier => {
                         return Named::NotAType;
                     }
                 };
@@ -1029,10 +1014,7 @@ impl Tables<'_> {
                     DeclKind::Alias | DeclKind::OpaqueAlias => {
                         known(&self.alias_kind(*decl).expect("every alias has a kind"))
                     }
-                    DeclKind::Function
-                    | DeclKind::Closure
-                    | DeclKind::Quantifier
-                    | DeclKind::Annotation => None,
+                    DeclKind::Function | DeclKind::Closure | DeclKind::Quantifier => None,
                 },
                 Referent::Binder(binder) => {
                     known(&self.binder_kind(*binder).expect("every binder has a kind"))

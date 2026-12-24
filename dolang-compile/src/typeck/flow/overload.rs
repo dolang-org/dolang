@@ -126,7 +126,7 @@ impl Flow<'_, '_> {
             if !self.scope.iter().any(|(decl, _)| *decl == owner) {
                 self.candidates.get_mut().clear();
                 self.scope
-                    .push((owner, self.tables.group_rigids(self.db, key)));
+                    .push((owner, self.tables.group_rigids(self.db, key).into()));
             }
         }
         self.variant = Some(Variant {
