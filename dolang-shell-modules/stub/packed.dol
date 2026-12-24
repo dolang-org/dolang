@@ -11,10 +11,15 @@
 # #> import test:
 # #>   - assert_eq
 # let header = layout order: :BIG:
-#   - {name: :magic:, type: :BYTES:, len: 4}
-#   - {name: :version:, type: :U16:}
+#   - name: :magic:
+#     type: :BYTES:
+#     len: 4
+#   - name: :version:
+#     type: :U16:
 #   - pad: 2
-#   - {name: :length:, type: :U32:, order: :LITTLE:}
+#   - name: :length:
+#     type: :U32:
+#     order: :LITTLE:
 #
 # let raw = header.encode magic: b"DOL1" version: 1 length: 512
 # assert_eq $raw b"DOL1\x00\x01\x00\x00\x00\x02\x00\x00"
@@ -66,7 +71,10 @@ pub @match Item[...S @ {*(Sym): Value}]
 # The values of a layout's items, in order.
 pub @match Items[...S @ {*(Sym): Value}]
   {} => Items[]
-  @[...A @ {*(Sym): Value}, ...R @ {*(Sym): Value}] BaseDict[Item[...A]] ...Items[...R] => Items[...A, ...R]
+  | @[...A @ {*(Sym): Value}, ...R @ {*(Sym): Value}]
+    BaseDict[Item[...A]]
+    ...Items[...R]
+  => Items[...A, ...R]
 
 # The items of a fixed-size record, made by [`layout`](packed.layout). Its type
 # arguments are the record's values by name.
@@ -103,8 +111,10 @@ pub class Layout[...S @ {*(Sym): Value}]
   # #> import test:
   # #>   - assert_eq
   # let point = layout order: :LITTLE:
-  #   - {name: :x:, type: :I16:}
-  #   - {name: :y:, type: :I16:}
+  #   - name: :x:
+  #     type: :I16:
+  #   - name: :y:
+  #     type: :I16:
   #
   # assert_eq (point.encode x: 1 y: -1) b"\x01\x00\xff\xff"
   # assert_eq (point.encode {x: 1, y: -1}) b"\x01\x00\xff\xff"
@@ -162,8 +172,10 @@ pub class Layout[...S @ {*(Sym): Value}]
   # #> import packed:
   # #>   - layout
   # let point = layout order: :LITTLE:
-  #   - {name: :x:, type: :I16:}
-  #   - {name: :y:, type: :I16:}
+  #   - name: :x:
+  #     type: :I16:
+  #   - name: :y:
+  #     type: :I16:
   #
   # for p = point.records (Cursor b"\x01\x00\x02\x00\x03\x00\x04\x00")
   #   echo "$(p.x), $(p.y)"

@@ -4,6 +4,71 @@ Keep prose in `docs/` and in doc comments direct and technical. The recurring
 problems these address were AI-generated verbosity — if a sentence reads like
 filler, cut it.
 
+## Voice and Brevity
+
+### Audience and Order
+
+- **Write for linear reading.** Introduce every term, syntax form, and concept
+  before relying on it in prose or an example. If an early example must touch
+  a later topic, simplify the example or link forward.
+- **Progress from common to specialized.** Start with the basic form a reader
+  needs first; save variations, interactions, and edge cases for later
+  paragraphs or sections. (Inside a section whose terms are already known,
+  still lead with the rule.)
+- **Define once and link on first use.** Don't re-explain a concept documented
+  on another page; link to it where it first appears rather than assuming the
+  reader has already read that page.
+- **Describe the contract, not the implementation.** Write what a user observes
+  — inputs, outputs, errors, and rules — not how the parser, checker, VM, or
+  native crate produces them. Leave internals in `ARCHITECTURE.md` or source
+  comments (outside `docs/vm/` and `docs/rust-api.md`). Compare:
+    - Good: "Type annotations are checked statically and have no runtime
+      effect."
+    - Bad: "Type annotations are processed by the static checker and erased
+      before execution, so the VM never inspects them at runtime."
+
+### Narrative Docs
+
+Before editing a page under `docs/`, read a neighboring section (or
+[`docs/language/variables.md`](../docs/language/variables.md)) and match its
+density and tone.
+
+- **Lead with the rule.** Open each section and paragraph with the behavior or
+  rule; follow with exceptions and edge cases.
+- **Use short, active sentences with concrete subjects.** Write "The checker
+  rejects…", not "It should be noted that the checker will reject…".
+- **Default to prose for explanations.** Don't turn two sentences of prose into
+  bold-lead-in bullets. Use bullets for parallel rules and tables for mappings
+  or comparisons.
+- **Cut meta-commentary and hedges.** Drop "Note that", "It's worth noting",
+  "In this section", "simply", "just", "as mentioned above", and recap
+  sentences at the end of short sections.
+- **State current behavior.** Don't narrate history or past changes.
+- **Show, don't over-explain.** Compare:
+    - Good: "Assignment does not declare a variable; bind it first with
+      `let`, a parameter, `for`, or `bind`."
+    - Bad: "It's worth noting that assignment simply reassigns an existing
+      variable rather than declaring a new one. In other words, make sure the
+      variable has already been bound earlier (for example, via `let`, a
+      function parameter, `for`, or another binding form) before assigning to
+      it."
+
+### General and API Reference
+
+- **Lead with what it does, not what it is.** One-line descriptions should
+  state the function/type's purpose directly, not narrate it.
+    - Good: `Computes the BLAKE3 digest.`
+    - Bad: `Computes the BLAKE3 digest of a string or binary value and returns
+      the raw digest bytes.` (the signature already says what it takes and
+      returns)
+- **Don't restate what the annotations show.** Prose shouldn't repeat a
+  parameter's or return value's type.
+- **Don't list interface methods on every concrete type.** If `Blake3`
+  implements `State`, say so once — don't re-list `update`, `digest`, etc.
+  on the `Blake3` page. Link to `State` instead.
+- **Use Do-native terminology.** Say "callable" or "block", not "thunk". Say
+  "supertype", not "nominal base type".
+
 ## API Reference
 
 The API reference under `docs/api/` is generated from doc comments in Do
@@ -111,23 +176,7 @@ Link to another documented name by its identifier, as in
 ``[`Str`](std.Str)`` or ``[`Regex.match`](regex.Regex.match)``. A doc comment's
 relative links resolve against the page that renders it, not the source file.
 Link to a heading on the same page through the page itself
-(`](./index.md#anchor)`), never a bare `](#anchor)`.
-
-## Voice and Brevity
-
-- **Lead with what it does, not what it is.** One-line descriptions should
-  state the function/type's purpose directly, not narrate it.
-    - Good: `Computes the BLAKE3 digest.`
-    - Bad: `Computes the BLAKE3 digest of a string or binary value and returns
-      the raw digest bytes.` (the signature already says what it takes and
-      returns)
-- **Don't restate what the annotations show.** Prose shouldn't repeat a
-  parameter's or return value's type.
-- **Don't list interface methods on every concrete type.** If `Blake3`
-  implements `State`, say so once — don't re-list `update`, `digest`, etc.
-  on the `Blake3` page. Link to `State` instead.
-- **Use Do-native terminology.** Say "callable" or "block", not "thunk". Say
-  "supertype", not "nominal base type".
+(`[section](./index.md#anchor)`), never a bare `[section](#anchor)`.
 
 ## Code Examples
 
@@ -139,9 +188,9 @@ Link to a heading on the same page through the page itself
   exports are in scope. In a `playground` fence, write the imports the example
   needs on lines starting with `#>`, which the page hides but the playground
   runs.
-- **Use Do idioms in examples.** Prefer `$x.method()` and vertical layout
-  over wrapping everything in `(...)`. Break long lines with here strings
-  or vertical argument lists, not by cramming into one line.
+- **Use Do idioms in examples.** At statement level, prefer `$x.method()` and
+  vertical layout over wrapping everything in `(...)`. Break long lines with
+  here strings or vertical argument lists, not by cramming into one line.
 - **Module-qualify only when the reader might be confused.** Within a module's
   own doc page, use bare names: `Blake3()` not `digest.Blake3()`.
 
@@ -153,6 +202,6 @@ Link to a heading on the same page through the page itself
 - **Don't document removed or renamed features.** If the code doesn't have
   a "current directory" module search, don't document it. Check the
   implementation when uncertain.
-- **Avoid "notes" that merely re-explain the obvious.** E.g. if `[]` is a
-  full expression context, you don't need a parenthetical reminding the
-  reader that keys must be quoted strings.
+- **Avoid "notes" that merely re-explain the obvious.** E.g. after showing
+  `for i = (0..5)` with a comment giving its output, don't add a sentence
+  repeating that it counts from 0 to 4.

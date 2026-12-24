@@ -1,0 +1,81 @@
+# title: Binary Formats
+import fs math packed
+
+# A `packed` layout converts between a record's values and its bytes. These
+# describe a WAV file: a header, then chunks that each give their own size.
+let riff = packed.layout order: :LITTLE:
+  - name: :magic:
+    type: :BYTES:
+    len: 4
+  - name: :size:
+    type: :U32:
+  - name: :form:
+    type: :BYTES:
+    len: 4
+let chunk = packed.layout order: :LITTLE:
+  - name: :id:
+    type: :BYTES:
+    len: 4
+  - name: :size:
+    type: :U32:
+let format = packed.layout order: :LITTLE:
+  - name: :encoding:
+    type: :U16:
+  - name: :channels:
+    type: :U16:
+  - name: :rate:
+    type: :U32:
+  - name: :byte_rate:
+    type: :U32:
+  - name: :frame_size:
+    type: :U16:
+  - name: :bits:
+    type: :U16:
+let sample = packed.layout order: :LITTLE:
+  - name: :level:
+    type: :I16:
+
+# Four notes, each a sine wave that fades out. Download the file from the Files
+# tab to play it.
+let pitches = [261.63, 329.63, 392.0, 523.25]
+let rate = 8000
+let length = (rate // 4)
+
+let dir = fs.Path /examples/binary-formats
+fs.create_dir $dir all: true
+let path = (dir / "chime.wav")
+path.open w do |file|
+  let size = (pitches.len * length * sample.size)
+  riff.write $file
+    magic: b"RIFF"
+    size: (4 + chunk.size + format.size + chunk.size + size)
+    form: b"WAVE"
+  chunk.write $file id: b"fmt " size: $format.size
+  format.write $file
+    encoding: 1
+    channels: 1
+    rate: $rate
+    byte_rate: (rate * sample.size)
+    frame_size: $sample.size
+    bits: (sample.size * 8)
+  chunk.write $file id: b"data" :size
+  for pitch = pitches
+    for i = (0..length)
+      let wave = math.sin (math.TAU * pitch * i / rate)
+      let fade = (1.0 - i / length)
+      sample.write $file level: $int(12000 * wave * fade)
+
+# The same layouts read it back. `records` reads one after another until the
+# stream ends, which here is the end of the samples.
+path.open do |file|
+  let header = riff.read $file
+  echo "$(header.magic) $(header.form), $(header.size) bytes follow the size"
+
+  chunk.read $file
+  let :channels :rate :bits ... = format.read $file
+  echo "$channels channel, $rate Hz, $bits bits"
+
+  let data = chunk.read $file
+  let levels = [...sample.records(file).map(do |s| s.level)]
+  echo "$(levels.len) samples in $(data.size) bytes, $(levels.len / rate) s"
+  echo "levels from $(levels.min()) to $(levels.max())"

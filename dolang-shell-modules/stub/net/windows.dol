@@ -7,13 +7,12 @@
 # net.windows.listen echo do |listener|
 #   strand.scope do |s|
 #     for accepted = listener
-#       s.launch do accepted.with do |pipe| io.copy $pipe $pipe
+#       s.launch do accepted.with do |pipe|
+#         io.copy $pipe $pipe
 # ```
 #
-# A pipe carries bytes in both directions, but unlike a
-# [`net.Stream`](net.Stream), it can't end one direction and keep the other.
-# Programs that use pipes tell where a message ends in some other way, such as
-# by its length.
+# A pipe is a duplex stream, but unlike a
+# [`net.Stream`](net.Stream), it can't shut down the write direction independently.
 #
 # A pipe on this machine is named by a string without slashes, such as
 # `docker_engine`, or in full, as in `\\.\pipe\docker_engine`. The full form also
@@ -21,8 +20,7 @@
 #
 # Outside Windows, both functions raise
 # [`UnsupportedError`](std.UnsupportedError). They follow the
-# [network route](vfs.with_network), like the functions of [`net`](net): outside
-# the host VFS context they raise it too, unless split networking is selected.
+# [network route](vfs.with_network).
 
 @check strict
 
@@ -32,7 +30,7 @@ import std
   security.windows:
     - @SecDescSpec
 
-# How far a server may take on the identity of a client that connects to it.
+# How a server may use the identity of a client that connects to it.
 pub @let ImpersonationLevel = $
   # The server can't tell who the client is
   | :ANONYMOUS:
@@ -73,21 +71,18 @@ pub class Pipe: Io
   do -> Int
     ...
 
-  # Closes the connection, once the system has all the data written to it. That
-  # takes until the other end reads enough, if there is more than the pipe holds.
-  # The end of a block given the pipe closes it the same way.
+  # Closes the connection, flushing all data written to it.
   #
   # A read or write in progress raises [`StateError`](std.StateError).
   #
   # ## Errors
   #
   # [`BrokenPipeError`](sys.BrokenPipeError) if the other end closed while data
-  # was waiting to be sent.
+  # was waiting to be flushed.
   pub def close self
     ...
 
-# Accepts connections to a named pipe. Iterating it accepts them, as with a
-# [`TcpListener`](net.TcpListener).
+# Accepts connections to a named pipe by iteration.
 pub class Listener: std.Iter[Accepted]
   # The full name of the pipe.
   #[getter]
@@ -143,7 +138,7 @@ pub class Accepted
 @def connect
   # Name of the pipe.
   name @ Str
-  # How far the server may take on this process's identity. `:IDENTIFICATION:` by
+  # How the server may use this process's identity. `:IDENTIFICATION:` by
   # default.
   :impersonate @ ImpersonationLevel = ...
 do -> Pipe
@@ -200,10 +195,7 @@ do -> Listener
 #
 # In `sec_desc`, a client needs `:GENERIC_READ:` and `:WRITE_DATA:`, both of
 # which [`fs.windows.AccessMask`](fs.windows.AccessMask) names. The descriptor
-# also applies to the server, which needs `:APPEND_DATA:` too: for a pipe, that is
-# the right to create more instances. Don't grant it to clients, since they could
-# then pose as the server. `:GENERIC_WRITE:` includes it, and some other programs
-# won't connect without that.
+# also applies to the server, which needs `:APPEND_DATA:` too.
 #
 # ## Errors
 #
