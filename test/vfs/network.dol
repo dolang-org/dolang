@@ -124,6 +124,23 @@ def http_unix_socket_follows_the_route :remote@Bool
       serving.join()
 
 #[test, matrix remote: [false, true]]
+def http_named_pipe_follows_the_route :remote@Bool
+  if (sys.os_info().family != :WINDOWS:) => return nil
+  let name = "dolang-test-$(uuid.Uuid.generate())"
+  net_windows.listen $name do |listener|
+    let serving = spawn do
+      listener.accept().with do |server|
+        server.read_some 4096
+        server.write "HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nhello"
+        nil
+    with_vfs $remote do
+      assert_throws $UnsupportedError do http.Client named_pipe: $name
+      with_network :HOST: do
+        http.Client named_pipe: $name do |client|
+          assert_eq (client.get("http://localhost/").text()) hello
+    serving.join()
+
+#[test, matrix remote: [false, true]]
 def sockets_work_in_any_context :remote@Bool
   net.listen do |listener|
     let client = net.connect $listener.address

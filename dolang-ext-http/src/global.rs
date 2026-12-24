@@ -47,6 +47,7 @@ pub(crate) struct Syms<'v> {
     #[cfg(feature = "json")]
     pub(crate) encode: Sym<'v, 'v>,
     pub(crate) unix_socket: Sym<'v, 'v>,
+    pub(crate) named_pipe: Sym<'v, 'v>,
     pub(crate) proxy: Sym<'v, 'v>,
     pub(crate) ca_cert: Sym<'v, 'v>,
     pub(crate) identity: Sym<'v, 'v>,
@@ -133,6 +134,7 @@ impl<'v> Global<'v> {
                 #[cfg(feature = "json")]
                 encode: builder.sym("encode"),
                 unix_socket: builder.sym("unix_socket"),
+                named_pipe: builder.sym("named_pipe"),
                 proxy: builder.sym("proxy"),
                 ca_cert: builder.sym("ca_cert"),
                 identity: builder.sym("identity"),

@@ -54,12 +54,14 @@ enum Request {
 }
 
 /// The errors in `err`'s source chain, starting with `err` itself.
-fn chain(err: &reqwest::Error) -> impl Iterator<Item = &(dyn StdError + 'static)> {
-    iter::successors(Some(err as &(dyn StdError + 'static)), |&err| err.source())
+fn chain<'a>(
+    err: &'a (dyn StdError + 'static),
+) -> impl Iterator<Item = &'a (dyn StdError + 'static)> {
+    iter::successors(Some(err), |&err| err.source())
 }
 
 /// The innermost `io::Error` in `err`'s source chain.
-pub(crate) fn bottom_io(err: &reqwest::Error) -> Option<&io::Error> {
+pub(crate) fn bottom_io<'a>(err: &'a (dyn StdError + 'static)) -> Option<&'a io::Error> {
     chain(err)
         .filter_map(|err| err.downcast_ref::<io::Error>())
         .last()

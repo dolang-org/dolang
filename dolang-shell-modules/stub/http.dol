@@ -30,8 +30,8 @@
 #   `User-Agent`, and cookies follow its credentials rules.
 # - Request bodies are buffered, not streamed. A request whose body is a block
 #   is sent once the block exits.
-# - The [`Client`](http.Client) options `unix_socket`, `proxy`, `cookies`,
-#   `ca_cert`, `identity`, `password` and `invalid_certs` raise
+# - The [`Client`](http.Client) options `unix_socket`, `named_pipe`, `proxy`,
+#   `cookies`, `ca_cert`, `identity`, `password` and `invalid_certs` raise
 #   [`UnsupportedError`](std.UnsupportedError).
 #
 # ## Errors {: #http.errors }
@@ -605,6 +605,15 @@ pub class Client: Func
     # The path names a socket on the host running the Do process, not one in
     # the VFS context's filesystem.
     :unix_socket @ Str = ...
+    # Windows named pipe to connect through. Windows only; elsewhere it raises
+    # [`UnsupportedError`](std.UnsupportedError).
+    #
+    # Accepts a pipe name on this machine, such as `docker_engine`, or a full
+    # name such as `\\.\pipe\docker_engine`. Any other path raises
+    # [`ValueError`](std.ValueError), as does passing both `unix_socket` and
+    # `named_pipe`. The pipe is on the host running the Do process, not in the
+    # VFS context's filesystem.
+    :named_pipe @ Str = ...
     # Proxy for every
     # request made by this client.
     #
@@ -646,6 +655,8 @@ pub class Client: Func
     # Path to a Unix domain socket to connect
     # through. Unix only.
     :unix_socket @ Str = ...
+    # Windows named pipe to connect through. Windows only.
+    :named_pipe @ Str = ...
     # Proxy for every
     # request made by this client.
     :proxy @ (Str | (Url | nil)) = ...
@@ -676,6 +687,7 @@ pub class Client: Func
   pub def (init)
     self
     :unix_socket @ Str = ...
+    :named_pipe @ Str = ...
     :proxy @ (Str | (Url | nil)) = ...
     :cookies @ Bool = ...
     :ca_cert @ (Str | Bin) = ...

@@ -764,6 +764,7 @@ impl<'v> Object<'v> for Client {
         unpack!(strand, args =>
             ?func,
             ?(global.syms.unix_socket): unix_socket,
+            ?(global.syms.named_pipe): named_pipe,
             ?(global.syms.proxy): proxy,
             ?(global.syms.cookies): cookies,
             ?(global.syms.ca_cert): ca_cert,
@@ -779,6 +780,7 @@ impl<'v> Object<'v> for Client {
         let builder = {
             let options = [
                 ("unix_socket", unix_socket),
+                ("named_pipe", named_pipe),
                 ("proxy", proxy),
                 ("cookies", cookies),
                 ("ca_cert", ca_cert),
@@ -797,6 +799,13 @@ impl<'v> Object<'v> for Client {
 
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         let builder = {
+            if unix_socket.is_some() && named_pipe.is_some() {
+                return Err(Error::value(
+                    strand,
+                    "cannot specify both `unix_socket` and `named_pipe`",
+                ));
+            }
+
             let mut builder = reqwest::ClientBuilder::new();
 
             builder = if let Some(unix_socket) = unix_socket {
@@ -813,6 +822,29 @@ impl<'v> Object<'v> for Client {
                 {
                     let _ = unix_socket;
                     return Err(Error::unsupported(strand, "`unix_socket` outside Unix"));
+                }
+            } else {
+                builder
+            };
+
+            builder = if let Some(named_pipe) = named_pipe {
+                #[cfg(windows)]
+                {
+                    let pipe = named_pipe
+                        .as_str(strand)
+                        .ok_or_else(|| Error::type_error(strand, "named_pipe: expected Str"))?;
+                    let pipe = strand
+                        .access(|x| dolang_ext_net::resolve_pipe_name(pipe.as_str(x)))
+                        .map_err(|reason| Error::value(strand, reason))?;
+                    builder
+                        .connector_layer(crate::named_pipe::WaitNamedPipeLayer::new(&pipe))
+                        .retry(crate::named_pipe::retry_policy())
+                        .windows_named_pipe(pipe)
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = named_pipe;
+                    return Err(Error::unsupported(strand, "`named_pipe` outside Windows"));
                 }
             } else {
                 builder
