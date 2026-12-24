@@ -1,5 +1,5 @@
 use super::{ESCAPED, Unquotable, quoted};
-use crate::typeck::r#type::{
+use crate::typeck::types::{
     Binder, Binding, BoundRef, Database, DeclId, Element, Function, Kind, Multiplicity, SchemaItem,
     Type, TypeId, Variance,
 };

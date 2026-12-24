@@ -41,7 +41,7 @@ use crate::{
     ast::SpecialMethod,
     typeck::{
         elab::Fill,
-        r#type::{DeclId, DeclKind, Intrinsic, Scope, UnitId, Variance},
+        types::{DeclId, DeclKind, Intrinsic, Scope, UnitId, Variance},
     },
 };
 

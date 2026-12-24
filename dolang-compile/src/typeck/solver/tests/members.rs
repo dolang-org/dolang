@@ -6,7 +6,7 @@ use crate::typeck::{
         conform::RequirementKind,
         member::{Found, FoundKind, Lookup},
     },
-    r#type::{Member, MemberKey, Scope, SettledMember, Supertype},
+    types::{Member, MemberKey, Scope, SettledMember, Supertype},
 };
 
 /// A class whose members are added before it is populated

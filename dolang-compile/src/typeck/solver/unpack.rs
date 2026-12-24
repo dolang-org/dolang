@@ -33,7 +33,7 @@ use super::{
     schema::{Opacity, Shape, Slot},
     *,
 };
-use crate::{RestKind, typeck::r#type::BinderOrigin};
+use crate::{RestKind, typeck::types::BinderOrigin};
 
 /// A destructuring pattern, as the walk sees it
 #[derive(Debug)]

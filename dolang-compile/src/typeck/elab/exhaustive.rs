@@ -13,7 +13,7 @@
 use rustc_hash::FxHashMap;
 
 use super::{Diag, ExhaustiveUnsealed, PrivateCase, Tables, UnitDiag, sig::exported};
-use crate::typeck::r#type::{Database, DeclId, DeclKind, Heirs};
+use crate::typeck::types::{Database, DeclId, DeclKind, Heirs};
 
 pub(crate) fn exhaustive(db: &mut Database, tables: &Tables<'_>, diags: &mut Vec<UnitDiag>) {
     let marked: Vec<DeclId> = (tables.decl_ids())

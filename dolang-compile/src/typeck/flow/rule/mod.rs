@@ -77,7 +77,7 @@ use crate::{
             ConstraintId, Gas, InferVarId, ObligationId, Origin, OriginKind, Outcome, Provenance,
             Residual, Solver, Status, Term,
         },
-        r#type::{
+        types::{
             Argument, BoundRef, Database, DeclId, Element, Kind, Multiplicity, Rest, SchemaItem,
             Type, TypeId, UnionMember, Variance,
         },

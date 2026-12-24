@@ -43,7 +43,7 @@ use crate::{
         report::Report,
         settings::Level,
         solver::{EnvironmentId, Gas, Issue, Provenance, Residual, Solver, Status},
-        r#type::{
+        types::{
             Argument, Binder, Binding, BoundRef, Database, DeclId, DeclKind, Element, Function,
             Intrinsic, Kind, Literal, Multiplicity, Rest, SchemaItem, SettledMember, Style, Type,
             TypeId, UnionMember, UnitId, UnitSpan,
@@ -280,7 +280,7 @@ impl Check<'_, '_> {
         let mut solver = Solver::new(self.db, &gas);
         #[cfg(feature = "debug")]
         {
-            solver.named(self.tables, crate::typeck::r#type::Style::Full);
+            solver.named(self.tables, crate::typeck::types::Style::Full);
         }
         let environment = self.environment(&mut solver, scope);
         solver.constrain(

@@ -20,7 +20,7 @@ use crate::{
         cfg::{FuncId, FuncKind, Ir, Pattern, PatternItem, Run, VarId},
         elab::{DeclNode, Tables},
         solver::{Bound, Gas, Presence, Residual},
-        r#type::{Database, Element, Multiplicity, SchemaItem, Type, TypeId},
+        types::{Database, Element, Multiplicity, SchemaItem, Type, TypeId},
     },
 };
 

@@ -38,7 +38,7 @@ use super::{
         surface::{Name, StrId},
     },
     settings::Settings,
-    r#type::{
+    types::{
         BinderOrigin, Database, DeclId, DeclKind, Heirs, Kind, Scope, Settled as Members, UnitId,
     },
 };
@@ -325,4 +325,86 @@ fn content<'de, S: Deserialize<'de>>(bytes: &'de [u8]) -> Result<wire::Content<S
         return Err(Invalid::Malformed("trailing bytes"));
     }
     Ok(content)
+}
+
+/// Why a unit's typelib can't be written
+pub(super) enum Unwritten {
+    /// The unit was checked from its typelib
+    NoSource,
+    NotModule,
+    /// The module imports this module, which wasn't checked with it
+    MissingImport(String),
+    /// The module's facts depend on the pipes, and this module of a nominated
+    /// pipe type wasn't checked with it
+    MissingNominee(String),
+    /// The module's interface names a private declaration
+    NotExportable,
+}
+
+/// Each unit's typelib, or why it has none: the declarations of each module
+/// checked from source, all of whose imports are checked with it, as settled
+pub(super) fn typelibs(
+    tables: &Tables<'_>,
+    settled: &super::settle::Settled,
+    nominations: Nominations<&str>,
+) -> Vec<Result<Written, Unwritten>> {
+    let db = Database::fork(&settled.layer);
+    let names = exported(tables);
+    // The units whose facts can depend on the nominations: the one declaring the
+    // placeholders, and those importing it, directly or not
+    let mut depends = vec![false; tables.shards.len()];
+    if let Some(&placeholder) = tables.nominated.keys().next() {
+        depends[tables.unit_of(placeholder).index()] = true;
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for index in 0..tables.shards.len() {
+                let providers = &tables.linked[index].providers;
+                if !depends[index] && providers.iter().flatten().any(|p| depends[p.index()]) {
+                    depends[index] = true;
+                    changed = true;
+                }
+            }
+        }
+    }
+    // A nominee's module that isn't checked leaves its placeholder dynamic, which
+    // the facts would assume as a missing import's interface would be assumed
+    let unchecked = nominations.into_iter().flatten().find(|&(module, _)| {
+        !(tables.shards.iter()).any(|shard| shard.info.module == Some(module))
+    });
+    (tables.shards.iter().enumerate())
+        .map(|(index, shard)| {
+            if shard.info.source.is_none() {
+                return Err(Unwritten::NoSource);
+            }
+            if shard.info.module.is_none() {
+                return Err(Unwritten::NotModule);
+            }
+            let missing = (shard.modules.iter())
+                .zip(&tables.linked[index].providers)
+                .find(|(_, provider)| provider.is_none());
+            if let Some((module, _)) = missing {
+                return Err(Unwritten::MissingImport(
+                    shard.strings[module.name.index()].to_string(),
+                ));
+            }
+            if let (true, Some((module, _))) = (depends[index], unchecked) {
+                return Err(Unwritten::MissingNominee(module.to_owned()));
+            }
+            let Some(kept) = &tables.linked[index].kept else {
+                return Err(Unwritten::NotExportable);
+            };
+            let source = Source {
+                tables,
+                db: &db,
+                unit: UnitId::from_index(index),
+                kept,
+                names: &names,
+                members: &settled.members,
+                public: &settled.public,
+                nominations: depends[index].then_some(nominations),
+            };
+            write(&source).ok_or(Unwritten::NotExportable)
+        })
+        .collect()
 }

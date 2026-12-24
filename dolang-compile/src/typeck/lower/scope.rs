@@ -9,7 +9,7 @@ use crate::{
     ast::{self, Class, Def, Function, Ident, ImportElement, Method, Res, Stmt, VarFlags},
     typeck::{
         cfg::{FuncId, Origin, VarFlags as CfgFlags, VarId},
-        r#type::TypeId,
+        types::TypeId,
     },
 };
 

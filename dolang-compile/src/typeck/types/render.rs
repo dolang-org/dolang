@@ -258,7 +258,7 @@ impl Database {
             return None;
         }
         let source = declaration.binders.get(usize::from(slot))?;
-        Some(self.symbol(source.name) == "<")
+        Some(self.is_input_channel(source.name))
     }
 
     /// A type with the binders of the group it is interpreted in named by `binders`
@@ -492,7 +492,11 @@ impl<'a> Renderer<'a> {
             return;
         }
         self.render_into(base, naming, out);
-        self.render_apply_args(db.ty(base), args, here, naming, out);
+        let decl = match *db.ty(base) {
+            Type::Decl(id) => Some(id),
+            _ => None,
+        };
+        self.render_apply_args(decl, args, here, naming, out);
     }
 
     fn render_apply_decl(
@@ -506,13 +510,12 @@ impl<'a> Renderer<'a> {
             return;
         }
         self.render_decl(id, out);
-        let base = Type::Decl(id);
-        self.render_apply_args(&base, args, Variance::Invariant, naming, out);
+        self.render_apply_args(Some(id), args, Variance::Invariant, naming, out);
     }
 
     fn render_apply_args(
         &self,
-        base: &Type,
+        decl: Option<DeclId>,
         args: &[Argument],
         here: Variance,
         naming: Naming<'_>,
@@ -520,22 +523,18 @@ impl<'a> Renderer<'a> {
     ) {
         let db = self.db;
         // Lifted arguments are marked
-        let lifted = match base {
-            Type::Decl(id) => db
-                .declaration(*id)
+        let lifted = match decl {
+            Some(id) => db
+                .declaration(id)
                 .binders
                 .iter()
                 .take_while(|binder| binder.origin == BinderOrigin::Lifted)
                 .count(),
-            _ => 0,
+            None => 0,
         };
-        let binders: &[Binder] = match base {
-            Type::Decl(id) => match db.ty(db.declaration(*id).ty) {
-                Type::Quantified { binders, .. } if binders.len() == args.len() => binders,
-                _ => &[],
-            },
-            _ => &[],
-        };
+        let binders: &[Binder] = decl
+            .and_then(|id| db.decl_binders(id, args.len()))
+            .unwrap_or(&[]);
         // A keyword binder's argument is named, and trailing arguments equal
         // to their binders' defaults are left out
         let mut shown = args.len();
@@ -598,7 +597,7 @@ impl<'a> Renderer<'a> {
                         }
                         // A pack that isn't written out, such as a binder,
                         // expands into the arguments
-                        self.expansion(*ty, naming, &mut out)
+                        self.expansion(*ty, Variance::Invariant, naming, &mut out)
                     }
                     _ if schema == Some(index)
                         && let Some(element) = self.repeated(*ty) =>
@@ -631,7 +630,7 @@ impl<'a> Renderer<'a> {
                         shown_args.extend(self.arguments(&items, invariant, naming));
                         continue;
                     }
-                    self.expansion(*ty, naming, &mut out);
+                    self.expansion(*ty, Variance::Invariant, naming, &mut out);
                 }
             }
             shown_args.push(out);
@@ -666,9 +665,7 @@ impl<'a> Renderer<'a> {
                     Literal::Bool(value) => write!(out, "{value}"),
                     Literal::Int(value) => write!(out, "{value}"),
                     // `$` would interpolate
-                    Literal::Str(value) => {
-                        write!(out, "{}", format!("{value:?}").replace('$', "\\$"))
-                    }
+                    Literal::Str(value) => write!(EscapeDollar(out), "{value:?}"),
                     Literal::Sym(sym) => write!(out, ":{}:", db.symbol(*sym)),
                 };
             }
@@ -719,73 +716,7 @@ impl<'a> Renderer<'a> {
                     out.push(')');
                 }
             }
-            Type::Union(members) => {
-                if members.is_empty() {
-                    self.builtin("Never", out);
-                }
-                // Members are interned in ID order, which isn't stable across runs
-                let mut rendered: Vec<String> = members
-                    .iter()
-                    .map(|member| {
-                        let mut out = String::new();
-                        match member {
-                            // A function's result would take the members after it
-                            UnionMember::Type(ty)
-                                if matches!(
-                                    db.ty(*ty),
-                                    Type::Function(_) | Type::Quantified { .. }
-                                ) =>
-                            {
-                                out.push('(');
-                                self.at(here, Variance::Covariant, *ty, naming, &mut out);
-                                out.push(')');
-                            }
-                            UnionMember::Type(ty) => {
-                                self.at(here, Variance::Covariant, *ty, naming, &mut out)
-                            }
-                            UnionMember::Expand(ty) => {
-                                out.push_str("...");
-                                self.render_into(*ty, naming, &mut out);
-                            }
-                            UnionMember::Keys(ty)
-                            | UnionMember::IndexKeys(ty)
-                            | UnionMember::Values(ty)
-                            | UnionMember::Entries(ty)
-                            | UnionMember::PushItem(ty) => {
-                                let head = match member {
-                                    UnionMember::Keys(_) => Intrinsic::Keys,
-                                    UnionMember::IndexKeys(_) => Intrinsic::IndexKeys,
-                                    UnionMember::Values(_) => Intrinsic::Values,
-                                    UnionMember::PushItem(_) => Intrinsic::PushItem,
-                                    _ => Intrinsic::Entries,
-                                };
-                                self.head(head, naming, &mut out);
-                                out.push_str("[...");
-                                self.render_into(*ty, naming, &mut out);
-                                out.push(']');
-                            }
-                            UnionMember::IndexItem(schema, key)
-                            | UnionMember::AssignItem(schema, key)
-                            | UnionMember::InsertItem(schema, key) => {
-                                let head = match member {
-                                    UnionMember::IndexItem(..) => Intrinsic::IndexItem,
-                                    UnionMember::AssignItem(..) => Intrinsic::AssignItem,
-                                    _ => Intrinsic::InsertItem,
-                                };
-                                self.head(head, naming, &mut out);
-                                out.push('[');
-                                self.render_into(*schema, naming, &mut out);
-                                out.push_str(", ");
-                                self.render_into(*key, naming, &mut out);
-                                out.push(']');
-                            }
-                        }
-                        out
-                    })
-                    .collect();
-                rendered.sort_dyn();
-                out.push_str(&rendered.join(" | "));
-            }
+            Type::Union(members) => self.render_union(members, here, naming, out),
             // A function takes its parameters and ambient channels
             // contravariantly, and gives its result covariantly
             Type::Function(func) => {
@@ -858,6 +789,78 @@ impl<'a> Renderer<'a> {
                 out.push(']');
             }
         }
+    }
+
+    fn render_union(
+        &self,
+        members: &[UnionMember],
+        here: Variance,
+        naming: Naming<'_>,
+        out: &mut String,
+    ) {
+        let db = self.db;
+        if members.is_empty() {
+            self.builtin("Never", out);
+        }
+        // Members are interned in ID order, which isn't stable across runs
+        let mut rendered: Vec<String> = members
+            .iter()
+            .map(|member| {
+                let mut out = String::new();
+                match member {
+                    // A function's result would take the members after it
+                    UnionMember::Type(ty)
+                        if matches!(db.ty(*ty), Type::Function(_) | Type::Quantified { .. }) =>
+                    {
+                        out.push('(');
+                        self.at(here, Variance::Covariant, *ty, naming, &mut out);
+                        out.push(')');
+                    }
+                    UnionMember::Type(ty) => {
+                        self.at(here, Variance::Covariant, *ty, naming, &mut out)
+                    }
+                    UnionMember::Expand(ty) => {
+                        out.push_str("...");
+                        self.render_into(*ty, naming, &mut out);
+                    }
+                    UnionMember::Keys(ty)
+                    | UnionMember::IndexKeys(ty)
+                    | UnionMember::Values(ty)
+                    | UnionMember::Entries(ty)
+                    | UnionMember::PushItem(ty) => {
+                        let head = match member {
+                            UnionMember::Keys(_) => Intrinsic::Keys,
+                            UnionMember::IndexKeys(_) => Intrinsic::IndexKeys,
+                            UnionMember::Values(_) => Intrinsic::Values,
+                            UnionMember::PushItem(_) => Intrinsic::PushItem,
+                            _ => Intrinsic::Entries,
+                        };
+                        self.head(head, naming, &mut out);
+                        out.push_str("[...");
+                        self.render_into(*ty, naming, &mut out);
+                        out.push(']');
+                    }
+                    UnionMember::IndexItem(schema, key)
+                    | UnionMember::AssignItem(schema, key)
+                    | UnionMember::InsertItem(schema, key) => {
+                        let head = match member {
+                            UnionMember::IndexItem(..) => Intrinsic::IndexItem,
+                            UnionMember::AssignItem(..) => Intrinsic::AssignItem,
+                            _ => Intrinsic::InsertItem,
+                        };
+                        self.head(head, naming, &mut out);
+                        out.push('[');
+                        self.render_into(*schema, naming, &mut out);
+                        out.push_str(", ");
+                        self.render_into(*key, naming, &mut out);
+                        out.push(']');
+                    }
+                }
+                out
+            })
+            .collect();
+        rendered.sort_dyn();
+        out.push_str(&rendered.join(" | "));
     }
 
     /// A quantified type, its last binders named by `declared` and the others
@@ -1077,12 +1080,13 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    /// A schema expanded among type arguments: a mapping as its pattern
-    fn expansion(&self, ty: TypeId, naming: Naming<'_>, out: &mut String) {
+    /// A schema expanded among type arguments or included in a schema: a mapping
+    /// as its pattern
+    fn expansion(&self, ty: TypeId, position: Variance, naming: Naming<'_>, out: &mut String) {
         out.push_str("...");
         match self.db.mapping(ty) {
             Some(mapping) => self.pattern(mapping, naming, out),
-            None => self.render_into(ty, naming, out),
+            None => self.at(position, Variance::Covariant, ty, naming, out),
         }
     }
 
@@ -1106,6 +1110,28 @@ impl<'a> Renderer<'a> {
         Some(flat)
     }
 
+    /// Iterate `items`, coalescing adjacent `*, **` into `None` (rendered `...`)
+    fn each_item<'b>(
+        &self,
+        mut items: &'b [SchemaItem],
+        keys: Keys,
+        mut f: impl FnMut(Option<&'b SchemaItem>),
+    ) {
+        while let [item, after @ ..] = items {
+            // `*, **` together are `...`
+            if let [next, after @ ..] = after
+                && self.any_positional(item)
+                && self.any_keyed(next, keys) == Some(true)
+            {
+                f(None);
+                items = after;
+                continue;
+            }
+            f(Some(item));
+            items = after;
+        }
+    }
+
     /// A pack's items as the type arguments that give them, keyed by symbols as in
     /// parentheses
     fn arguments(
@@ -1115,22 +1141,14 @@ impl<'a> Renderer<'a> {
         naming: Naming<'_>,
     ) -> Vec<String> {
         let mut args = Vec::new();
-        let mut rest = items;
-        while let [item, after @ ..] = rest {
-            // `*, **` together are `...`
-            if let [next, after @ ..] = after
-                && self.any_positional(item)
-                && self.any_keyed(next, Keys::Sym) == Some(true)
-            {
-                args.push("...".to_owned());
-                rest = after;
-                continue;
+        self.each_item(items, Keys::Sym, |item| match item {
+            None => args.push("...".to_owned()),
+            Some(item) => {
+                let mut out = String::new();
+                self.item(item, Keys::Sym, position, naming, &mut out);
+                args.push(out);
             }
-            let mut out = String::new();
-            self.item(item, Keys::Sym, position, naming, &mut out);
-            args.push(out);
-            rest = after;
-        }
+        });
         args
     }
 
@@ -1186,25 +1204,17 @@ impl<'a> Renderer<'a> {
         naming: Naming<'_>,
         out: &mut String,
     ) {
-        let mut rest = items;
         let mut first = true;
-        while let [item, after @ ..] = rest {
+        self.each_item(items, keys, |item| {
             if !first {
                 out.push_str(", ");
             }
             first = false;
-            // `*, **` together are `...`
-            if let [next, after @ ..] = after
-                && self.any_positional(item)
-                && self.any_keyed(next, keys) == Some(true)
-            {
-                out.push_str("...");
-                rest = after;
-                continue;
+            match item {
+                None => out.push_str("..."),
+                Some(item) => self.item(item, keys, position, naming, out),
             }
-            self.item(item, keys, position, naming, out);
-            rest = after;
-        }
+        });
     }
 
     /// Whether `item` is written as a plain type argument: a lone type, or one keyed
@@ -1287,18 +1297,27 @@ impl<'a> Renderer<'a> {
                 out.push_str(": ");
                 self.at(position, co, value, naming, out);
             }
-            Element::Include(ty) => {
-                out.push_str("...");
-                match db.mapping(ty) {
-                    Some(mapping) => self.pattern(mapping, naming, out),
-                    None => self.at(position, co, ty, naming, out),
-                }
-            }
+            Element::Include(ty) => self.expansion(ty, position, naming, out),
             Element::Map(ref mapping) => {
                 out.push_str("...");
                 self.pattern(mapping, naming, out);
             }
         }
+    }
+}
+
+/// `fmt::Write` adapter that escapes `$` as `\$` for interpolated string literals.
+struct EscapeDollar<'a>(&'a mut String);
+
+impl fmt::Write for EscapeDollar<'_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        for (i, part) in s.split('$').enumerate() {
+            if i != 0 {
+                self.0.push_str("\\$");
+            }
+            self.0.push_str(part);
+        }
+        Ok(())
     }
 }
 

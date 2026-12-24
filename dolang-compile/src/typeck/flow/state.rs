@@ -4,7 +4,7 @@ use rustc_hash::FxHashMap;
 
 use crate::typeck::{
     cfg::{GroupId, Tag},
-    r#type::TypeId,
+    types::TypeId,
 };
 
 /// What a variable holds at a point

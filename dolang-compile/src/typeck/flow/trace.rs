@@ -6,7 +6,7 @@ use super::{
 };
 use crate::typeck::{
     cfg::{BlockId, FuncKind, Tag, VarId},
-    r#type::TypeId,
+    types::TypeId,
 };
 
 impl Flow<'_, '_> {

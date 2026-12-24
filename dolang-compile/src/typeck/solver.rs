@@ -100,7 +100,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::typeck::settings::{Settings, Unions};
 
-use super::r#type::{
+use super::types::{
     Argument, Binder, Binding, BoundRef, Database, DeclId, DeclKind, Element, FieldAccess,
     Function, Intrinsic, Kind, Literal, Mapping, Multiplicity, Promotion, Rest, Restriction,
     SchemaItem, SymbolId, Type, TypeId, UnionMember, Variance,
@@ -185,8 +185,8 @@ impl<'db> Solver<'db> {
     #[cfg(feature = "debug")]
     pub(crate) fn named(
         &mut self,
-        names: &'db dyn super::r#type::Names,
-        style: super::r#type::Style,
+        names: &'db dyn super::types::Names,
+        style: super::types::Style,
     ) {
         if dolang_util::debug_enabled!("typeck.solver") {
             self.ctx.names = Some((names, style));

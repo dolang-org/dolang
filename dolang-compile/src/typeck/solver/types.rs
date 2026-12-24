@@ -13,10 +13,10 @@ use rustc_hash::FxBuildHasher;
 
 use crate::{
     diag,
-    typeck::{flow::Misfit, r#type::UnitSpan},
+    typeck::{flow::Misfit, types::UnitSpan},
 };
 
-use super::super::r#type::{Binding, DeclId, Intrinsic, Kind, MemberKey, Rest, SymbolId, TypeId};
+use super::super::types::{Binding, DeclId, Intrinsic, Kind, MemberKey, Rest, SymbolId, TypeId};
 
 /// A member of a generic class's object, as it's looked up
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

@@ -38,7 +38,7 @@ use crate::typeck::{
     },
     flow::state::{CtxId, Group, May, State, VarState},
     solver::Verdicts,
-    r#type::{Database, DeclId, SettledMember, Shared, Type, TypeId},
+    types::{Database, DeclId, SettledMember, Shared, Type, TypeId},
 };
 
 /// What a settle run settles

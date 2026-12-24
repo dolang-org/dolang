@@ -11,7 +11,7 @@
 use super::{DeclNode, Diag, EmptyCase, OverlappingCases, Tables, UnadmittedCase, UnitDiag};
 use crate::typeck::{
     solver::{Gas, Hint, Solver, Vacancy},
-    r#type::{Database, Literal, TypeId},
+    types::{Database, Literal, TypeId},
 };
 
 pub(crate) fn families(db: &mut Database, tables: &Tables<'_>, diags: &mut Vec<UnitDiag>) {

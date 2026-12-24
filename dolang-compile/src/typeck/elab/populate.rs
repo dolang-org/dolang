@@ -35,11 +35,11 @@ use crate::{
     diag::Span,
     diag::{NoteKind, Severity},
     typeck::report::Report,
-    typeck::r#type::{
+    typeck::types::{
         Argument, Binder, BinderOrigin, BinderSource, Binding, BoundRef, Case, Database, DeclId,
-        DeclKind, DeclSource, Declaration, Element, Function, Heirs, Intrinsic, Kind, Literal,
-        Mapping, Member, MemberKey, Multiplicity, Rest, SchemaItem, Scope, Supertype, Type, TypeId,
-        UnionMember, UnitId, UnitSpan, Variance,
+        DeclKind, DeclSource, Declaration, Element, Function, Heirs, INPUT_CHANNEL, Intrinsic,
+        Kind, Literal, Mapping, Member, MemberKey, Multiplicity, OUTPUT_CHANNEL, Rest, SchemaItem,
+        Scope, Supertype, Type, TypeId, UnionMember, UnitId, UnitSpan, Variance,
     },
 };
 
@@ -1219,8 +1219,8 @@ impl<'t, 'u> Populate<'t, 'u> {
                 }
                 None => {
                     let sigil = match sig::channels(tables, binder.decl, binder.sig)[0] {
-                        Ambient::Implicit(input) if input == binder => "<",
-                        _ => ">",
+                        Ambient::Implicit(input) if input == binder => INPUT_CHANNEL,
+                        _ => OUTPUT_CHANNEL,
                     };
                     (
                         self.db.intern_symbol(sigil),

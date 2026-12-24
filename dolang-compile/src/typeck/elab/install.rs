@@ -18,11 +18,11 @@ use crate::{
     diag::{INVALID_SPAN, Severity, Span},
     typeck::{
         report::Report,
-        r#type::{
+        typelib::{MemberRecord, Resolve},
+        types::{
             BinderSource, Case, Database, DeclId, DeclKind, DeclSource, Declaration, Kind, Member,
             MemberKey, Supertype, TypeId, UnitId, UnitSpan,
         },
-        typelib::{MemberRecord, Resolve},
     },
 };
 

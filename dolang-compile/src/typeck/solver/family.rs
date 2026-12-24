@@ -5,7 +5,7 @@
 //! case their count selects (or summarizing optional/repeated items with fresh
 //! threaded-state variables).
 
-use crate::typeck::r#type::Case;
+use crate::typeck::types::Case;
 
 use super::schema::{Atom, Collected, Opacity, Shape, Slot, range};
 use super::*;

@@ -10,7 +10,7 @@ use crate::{
         cfg::VarId,
         report::Report,
         solver::Residual,
-        r#type::{MemberKey, SymbolId, TypeId, UnitId},
+        types::{MemberKey, SymbolId, TypeId, UnitId},
     },
 };
 

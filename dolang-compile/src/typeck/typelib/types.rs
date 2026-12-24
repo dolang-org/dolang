@@ -15,7 +15,7 @@
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
-use crate::typeck::r#type::{
+use crate::typeck::types::{
     Argument, Binder, Binding, BoundRef, Database, DeclId, DeclKind, Element, FieldAccess,
     Function, Kind, Literal, Mapping, Multiplicity, Rest, Restriction, SchemaItem, SettledMember,
     Type, TypeId, UnionMember, Variance,

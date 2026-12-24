@@ -143,7 +143,7 @@ use super::{
     elab::{Designated, Tables},
     settings::{Level, Settings, Unions},
     solver::{Gas, Outcome, Presence, Provenance, Residual, Solver, Status, Verdicts, Widening},
-    r#type::{
+    types::{
         Argument, Database, DeclId, Element, Function, Intrinsic, Kind, Literal, Multiplicity,
         SchemaItem, Type, TypeId, UnitId,
     },
@@ -285,7 +285,7 @@ fn build_solver<'g>(
     solver.share(verdicts);
     #[cfg(feature = "debug")]
     {
-        solver.named(tables, crate::typeck::r#type::Style::Full);
+        solver.named(tables, crate::typeck::types::Style::Full);
     }
     solver
 }

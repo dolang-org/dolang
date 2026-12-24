@@ -7,7 +7,7 @@ use super::{
         Decorator, LinkId, Member, Param, Signature, SiteId, Super, TypeExpr, TypeKey, TypeParam,
     },
 };
-use crate::typeck::r#type::{DeclId, UnitId};
+use crate::typeck::types::{DeclId, UnitId};
 
 /// Moves a shard's local unit, declarations, sites and links to where it is
 /// linked. Strings and modules stay its own.

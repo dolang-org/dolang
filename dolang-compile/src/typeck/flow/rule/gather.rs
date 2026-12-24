@@ -13,7 +13,7 @@ use crate::{
         cfg::{Expr, ExprKind, Item},
         elab::Designated,
         solver::{CallArgument, OriginKind, Provenance, Term},
-        r#type::{
+        types::{
             Database, DeclId, Element, Kind, Literal, Multiplicity, Rest, SymbolId, Type, TypeId,
         },
     },

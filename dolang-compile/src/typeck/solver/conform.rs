@@ -42,7 +42,7 @@
 
 use super::member::{Found, FoundKind, Receiver, unbind};
 use super::*;
-use crate::typeck::r#type::{MemberKey, Scope};
+use crate::typeck::types::{MemberKey, Scope};
 
 /// What a member of a supertype requires of a conforming declaration
 #[derive(Clone, Debug)]

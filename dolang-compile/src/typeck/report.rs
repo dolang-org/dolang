@@ -6,7 +6,7 @@ use std::fmt::{self, Write};
 
 use rustc_hash::FxHashMap;
 
-use super::r#type::UnitId;
+use super::types::UnitId;
 use crate::diag::{self, AnnotationKind, INVALID_SPAN, NoteKind, Severity, SourceSpan, Span};
 
 /// A problem the checker reports

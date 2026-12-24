@@ -16,7 +16,7 @@ use crate::{
         cfg::{PatternItem, PatternKey},
         elab::Designated,
         solver::{Gas, OriginKind, PatternShape, Reason, Term, Unpacked},
-        r#type::{DeclId, Element, Kind, Literal, Multiplicity, SchemaItem, Type, TypeId},
+        types::{DeclId, Element, Kind, Literal, Multiplicity, SchemaItem, Type, TypeId},
     },
 };
 impl Flow<'_, '_> {

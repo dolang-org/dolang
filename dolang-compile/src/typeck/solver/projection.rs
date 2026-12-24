@@ -39,7 +39,7 @@
 
 use super::item::Change;
 use super::*;
-use crate::typeck::r#type::Case;
+use crate::typeck::types::Case;
 
 /// Whether a caller of [`Solver::evaluate`] takes a term above the projection,
 /// as only the actual side of a judgment may, or below it, as only the

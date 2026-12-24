@@ -3,7 +3,7 @@
 use super::Flow;
 use crate::typeck::{
     elab::Scoped,
-    r#type::{Element, Names, Shown, Style, Type, TypeId},
+    types::{Element, Names, Shown, Style, Type, TypeId},
 };
 
 impl<'u> Flow<'_, 'u> {

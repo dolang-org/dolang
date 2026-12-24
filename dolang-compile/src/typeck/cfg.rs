@@ -86,7 +86,7 @@ use dolang_util::{alias, mono::MonoVec};
 pub(crate) use expr::{Collection, Expr, ExprKind, FmtSpec, Item, Member, Target};
 pub(crate) use split::Run;
 
-use super::r#type::{DeclId, MemberKey, SymbolId, TypeId, UnitId};
+use super::types::{DeclId, MemberKey, SymbolId, TypeId, UnitId};
 use crate::{RestKind, diag::Span};
 
 macro_rules! id {

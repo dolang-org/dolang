@@ -14,7 +14,7 @@ use crate::{
         cfg::{Collection, Expr, ExprKind},
         elab::Designated,
         solver::{CallArgument, Gas, OriginKind, Provenance, Status, Term},
-        r#type::{
+        types::{
             Argument, DeclId, Element, Intrinsic, Kind, Literal, Multiplicity, Rest, Type, TypeId,
         },
     },

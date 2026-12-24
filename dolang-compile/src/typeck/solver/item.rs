@@ -40,7 +40,7 @@
 //! unit's solver.
 
 use super::*;
-use crate::typeck::r#type::Promoted;
+use crate::typeck::types::Promoted;
 
 /// How an item a key selects occurs in its schema
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

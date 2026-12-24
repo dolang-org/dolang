@@ -45,7 +45,7 @@ use std::ops::ControlFlow::{self, Break, Continue};
 
 use super::alternatives::UnionRefutation;
 use super::*;
-use crate::typeck::r#type::Projected;
+use crate::typeck::types::Projected;
 
 /// A judgment being reduced, with the heads of its terms
 struct Judgment {

@@ -1,7 +1,7 @@
 use super::*;
 use crate::diag;
 use crate::typeck::settings::GRADUAL;
-use crate::typeck::r#type::{
+use crate::typeck::types::{
     BinderOrigin, BinderSource, BoundRef, DeclKind, DeclSource, Declaration, Heirs, Rest,
     SchemaItem, Supertype, UnionMember, UnitSpan,
 };

@@ -32,7 +32,7 @@ use crate::{
             Constructor, FoundKind, Gas, Issue, Lookup, Residual, Signature, Signatures,
             bound_method,
         },
-        r#type::{
+        types::{
             Argument, Binder, Binding, BoundRef, DeclId, Element, FieldAccess, Function, Intrinsic,
             Kind, Literal, MemberKey, Multiplicity, SchemaItem, Scope, Type, TypeId, UnionMember,
             Variance,

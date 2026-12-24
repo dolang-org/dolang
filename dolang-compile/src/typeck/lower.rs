@@ -30,7 +30,7 @@ use super::{
         VarId,
     },
     elab::{DeclAst, Tables, surface::SiteId},
-    r#type::{Database, DeclId, Literal, MemberKey, SymbolId, UnitId},
+    types::{Database, DeclId, Literal, MemberKey, SymbolId, UnitId},
 };
 use crate::{
     ast::{Class, Function, Stmt},

@@ -14,7 +14,7 @@ use crate::{
             Contradicted, Contradiction, Diagnostic, Issue, Node, ObligationId, Origin, OriginKind,
             Outcome, Provenance, Relation, Residual, Site, Solver, Status, Step as Derivation,
         },
-        r#type::{DeclId, Element, Multiplicity, Shown, Style, Type, TypeId},
+        types::{DeclId, Element, Multiplicity, Shown, Style, Type, TypeId},
     },
 };
 /// Caches `derived` sets and blamed contradiction causes for a single rule's

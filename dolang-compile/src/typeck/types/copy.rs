@@ -16,8 +16,8 @@ use rustc_hash::FxHashMap;
 
 use super::{
     Argument, BinderSource, Binding, Case, Database, DeclId, DeclSource, Declaration, FieldAccess,
-    Intrinsic, Literal, Member, MemberKey, Phase, Restriction, Shared, Supertype, SymbolId, Type,
-    TypeId,
+    Intrinsic, Literal, Member, MemberKey, Restriction, Shared, Supertype, SymbolId, Type, TypeId,
+    db::Phase,
 };
 
 /// What copies into one database copied of the root base their sources are forks
@@ -103,10 +103,7 @@ impl Database {
         } else {
             Intrinsic::ALL
                 .into_iter()
-                .filter_map(|intrinsic| match *from.ty(from.intrinsic(intrinsic)?) {
-                    Type::Decl(decl) => Some((decl, intrinsic)),
-                    _ => None,
-                })
+                .filter_map(|intrinsic| Some((from.intrinsic_decl(intrinsic)?, intrinsic)))
                 .collect()
         };
         Copier {
@@ -225,9 +222,7 @@ impl Copier<'_> {
     /// Copy an intrinsic declaration that a copied node references implicitly
     /// (for rendering or subtyping), if the source database designates it.
     fn copy_intrinsic(&mut self, intrinsic: Intrinsic) {
-        if let Some(ty) = self.from.intrinsic(intrinsic)
-            && let &Type::Decl(decl) = self.from.ty(ty)
-        {
+        if let Some(decl) = self.from.intrinsic_decl(intrinsic) {
             self.decl(decl);
         }
     }

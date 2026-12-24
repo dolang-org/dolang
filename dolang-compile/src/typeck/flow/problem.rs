@@ -7,7 +7,7 @@ use crate::{
     typeck::{
         cfg::{ElseKind, EscapeKind},
         report::{Annotation, Report},
-        r#type::Shown,
+        types::Shown,
     },
 };
 

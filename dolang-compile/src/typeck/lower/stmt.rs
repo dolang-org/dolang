@@ -33,7 +33,7 @@ use crate::{
             sig::{self, Form},
         },
         flow::{class_object, function_value},
-        r#type::{DeclId, DeclKind, Literal, TypeId},
+        types::{DeclId, DeclKind, Literal, TypeId},
     },
 };
 

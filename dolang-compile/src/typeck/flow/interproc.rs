@@ -16,7 +16,7 @@ use crate::{
         cfg::{BlockId, FuncId, FuncKind, Origin, VarFlags, VarId},
         elab::Designated,
         solver::{Gas, Status, Widening},
-        r#type::{Database, Function, Kind, Type, TypeId, UnitId},
+        types::{Database, Function, Kind, Type, TypeId, UnitId},
     },
 };
 

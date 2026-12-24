@@ -21,7 +21,7 @@ use crate::{
         solver::{
             Call as SolverCall, CallArgument, Gas, InferVarId, Origin, OriginKind, Provenance, Term,
         },
-        r#type::{
+        types::{
             BoundRef, Database, DeclId, Element, Function, Kind, Literal, Multiplicity, Rest,
             SymbolId, Type, TypeId, Variance,
         },

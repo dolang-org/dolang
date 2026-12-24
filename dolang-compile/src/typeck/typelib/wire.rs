@@ -35,7 +35,7 @@ use crate::{
             Nominations, Referent, SigHeader, Target, WrittenBinder, local,
             surface::{BinderKind, ModuleId, Name, ParamKind, StrId},
         },
-        r#type::{BinderOrigin, DeclId, DeclKind, Heirs, Kind, Member, Scope, Variance},
+        types::{BinderOrigin, DeclId, DeclKind, Heirs, Kind, Member, Scope, Variance},
     },
 };
 
@@ -1178,7 +1178,7 @@ where
                     _ => return Err("an export is out of range"),
                 },
                 WireTarget::Value { span } => {
-                    Target::Local(Referent::Value(crate::typeck::r#type::UnitSpan {
+                    Target::Local(Referent::Value(crate::typeck::types::UnitSpan {
                         unit: local(),
                         span,
                     }))

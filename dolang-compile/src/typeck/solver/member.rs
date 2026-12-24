@@ -28,7 +28,7 @@
 //! lifted over `C`'s binders the same way, each keeping its receiver parameter.
 
 use super::{callable::drop_receiver, *};
-use crate::typeck::r#type::{Member, MemberKey, Scope, SettledMember};
+use crate::typeck::types::{Member, MemberKey, Scope, SettledMember};
 
 /// What a receiver's member is
 #[derive(Clone, Debug)]

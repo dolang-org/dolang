@@ -1,6 +1,6 @@
 use super::{validate::Invalid, *};
 use crate::diag::INVALID_SPAN;
-use crate::typeck::r#type::{Database, Literal};
+use crate::typeck::types::{Database, Literal};
 
 /// The origin of a variable written in source
 fn source() -> Origin {

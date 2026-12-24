@@ -6,7 +6,7 @@ use std::io;
 use dot_writer::{Attributes, Color, DotWriter, Scope, Shape, Style};
 
 use super::{BlockId, Ir, Tag, Terminal, dump::Dump};
-use crate::typeck::r#type::Database;
+use crate::typeck::types::Database;
 
 impl Ir {
     /// Write the graph in DOT

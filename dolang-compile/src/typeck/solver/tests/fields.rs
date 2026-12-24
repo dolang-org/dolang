@@ -4,7 +4,7 @@ use super::{
     members::{Class, key, private, special},
     *,
 };
-use crate::typeck::r#type::{FieldAccess, Scope, SettledMember};
+use crate::typeck::types::{FieldAccess, Scope, SettledMember};
 
 fn sym(db: &Database, name: &str) -> TypeId {
     db.intern(Type::Literal(Literal::Sym(db.intern_symbol(name))))

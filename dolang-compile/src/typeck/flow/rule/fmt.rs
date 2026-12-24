@@ -15,7 +15,7 @@ use crate::{
         cfg::{Expr, ExprKind, FmtSpec},
         elab::Designated,
         solver::{Gas, ItemPlace, Provenance, Term},
-        r#type::{Argument, DeclId, Element, Intrinsic, Kind, Literal, Multiplicity, Type, TypeId},
+        types::{Argument, DeclId, Element, Intrinsic, Kind, Literal, Multiplicity, Type, TypeId},
     },
 };
 /// A template held back: its interpolated values, and the schema its holes

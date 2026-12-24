@@ -19,7 +19,7 @@
 //! [`narrow`]).
 
 use super::*;
-use crate::typeck::r#type::{MemberKey, Scope};
+use crate::typeck::types::{MemberKey, Scope};
 
 /// A method's signatures, each with its receiver parameter
 #[derive(Clone, Debug, Default)]

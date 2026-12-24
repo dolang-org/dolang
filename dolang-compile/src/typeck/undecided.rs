@@ -21,7 +21,7 @@ use super::{
     flow::Subject,
     report::{Annotation, Diag, Report, UnitDiag},
     solver::{Residual, ResidualClass},
-    r#type::UnitSpan,
+    types::UnitSpan,
 };
 use crate::{
     diag::Span,

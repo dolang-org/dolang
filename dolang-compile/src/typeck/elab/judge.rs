@@ -12,7 +12,7 @@ use crate::{
     typeck::{
         analysis::Entry,
         flow::Role,
-        r#type::{
+        types::{
             Collection, Copier, Database, DeclId, Intrinsic, Names, Style, Type, TypeId, UnitId,
         },
     },

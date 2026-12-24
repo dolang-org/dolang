@@ -20,7 +20,7 @@ use crate::{
             Against, Assume, BlockId, Collection, EscapeKind, Expr, ExprKind, FmtSpec, Item,
             Member, Relation, Step, Terminal, VarFlags, VarId,
         },
-        r#type::{Intrinsic, Literal, MemberKey},
+        types::{Intrinsic, Literal, MemberKey},
     },
 };
 

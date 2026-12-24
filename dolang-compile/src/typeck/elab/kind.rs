@@ -23,7 +23,7 @@ use crate::{
     typeck::{
         elab::{DeclNode, Diag, UnitDiag, sig},
         report::Report,
-        r#type::{DeclId, DeclKind, Kind, UnitId},
+        types::{DeclId, DeclKind, Kind, UnitId},
     },
 };
 

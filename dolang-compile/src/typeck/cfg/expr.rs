@@ -8,7 +8,7 @@ use super::{FuncId, Pattern, VarId};
 use crate::{
     diag::Span,
     lex::Op,
-    typeck::r#type::{DeclId, Literal, MemberKey, SymbolId, TypeId, UnitId},
+    typeck::types::{DeclId, Literal, MemberKey, SymbolId, TypeId, UnitId},
 };
 
 pub(crate) struct Expr {

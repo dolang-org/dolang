@@ -34,7 +34,7 @@ use crate::{
             Node, Provenance, Reach, Requirement, RequirementKind, Residual, Solver, Status, Step,
             Supertypes, Term,
         },
-        r#type::{
+        types::{
             Argument, Database, DeclId, DeclKind, Element, Heirs, Intrinsic, Kind, Literal,
             Member as Declared, MemberKey, Multiplicity, NoAncestor, Scope, Style, Type, TypeId,
             UnitId, UnitSpan,
@@ -138,7 +138,7 @@ impl Check<'_, '_> {
         let mut solver = Solver::new(db, &gas);
         #[cfg(feature = "debug")]
         {
-            solver.named(self.tables, crate::typeck::r#type::Style::Full);
+            solver.named(self.tables, crate::typeck::types::Style::Full);
         }
         let environment = solver.rigid_environment(self.id);
         solver.close();

@@ -37,7 +37,7 @@ use super::{
     member::{FoundKind, Receiver, Signatures},
     *,
 };
-use crate::typeck::r#type::Scope;
+use crate::typeck::types::Scope;
 
 /// The members a schema lists
 struct Members {

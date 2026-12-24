@@ -13,7 +13,7 @@ use crate::typeck::{
     cfg::{Expr, ExprKind, FuncId, FuncKind, Origin},
     elab::{Designated, Referent, Tables, Target},
     solver::{ClassObject, Gas, NarrowTarget, Status},
-    r#type::{
+    types::{
         Argument, Binding, Database, DeclId, DeclKind, Intrinsic, Kind, SymbolId, Type, TypeId,
         UnitId, UnitSpan,
     },

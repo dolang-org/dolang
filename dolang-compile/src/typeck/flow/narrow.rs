@@ -10,7 +10,7 @@ use crate::typeck::{
     cfg::{Against, Assume, Relation},
     elab::Designated,
     solver::{Gas, NarrowTarget},
-    r#type::{Literal, Type, TypeId},
+    types::{Literal, Type, TypeId},
 };
 
 impl Flow<'_, '_> {

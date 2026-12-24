@@ -15,7 +15,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{Database, DeclId, DeclKind, Intrinsic, Type, TypeId};
+use super::{Database, DeclId, DeclKind, Intrinsic};
 
 /// A nearest disjoint ancestor, with `None` standing for `Value`
 pub(crate) type Ancestor = Option<DeclId>;
@@ -141,51 +141,5 @@ impl Database {
             return Err(NoAncestor::Incoherent(first, second));
         };
         Ok(nearest)
-    }
-
-    /// The declaration a supertype applies, `None` for `Value`
-    pub(crate) fn supertype_decl(&self, ty: TypeId) -> Result<Option<DeclId>, NoAncestor> {
-        if ty == self.top() {
-            return Ok(None);
-        }
-        let head = match *self.ty(ty) {
-            Type::Apply { base, .. } => base,
-            _ => ty,
-        };
-        match *self.ty(head) {
-            Type::Decl(decl) if Some(decl) == self.intrinsic_decl(Intrinsic::Value) => Ok(None),
-            Type::Decl(decl) => Ok(Some(decl)),
-            _ => Err(NoAncestor::Unknown),
-        }
-    }
-
-    /// Whether `from` names `to` among its supertypes, directly or through
-    /// theirs, type arguments aside
-    pub(crate) fn reaches_decl(&self, from: DeclId, to: DeclId) -> bool {
-        let mut seen = FxHashSet::default();
-        let mut stack = vec![from];
-        while let Some(decl) = stack.pop() {
-            if decl == to {
-                return true;
-            }
-            if !seen.insert(decl) {
-                continue;
-            }
-            let supertypes = &self.declaration(decl).supertypes;
-            stack.extend(
-                supertypes
-                    .iter()
-                    .filter_map(|supertype| self.supertype_decl(supertype.ty).ok().flatten()),
-            );
-        }
-        false
-    }
-
-    /// The declaration an intrinsic is, when it is one
-    pub(crate) fn intrinsic_decl(&self, intrinsic: Intrinsic) -> Option<DeclId> {
-        match *self.ty(self.intrinsic(intrinsic)?) {
-            Type::Decl(decl) => Some(decl),
-            _ => None,
-        }
     }
 }

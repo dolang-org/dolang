@@ -445,8 +445,8 @@ pub(super) struct Context<'db> {
     /// How traces render a type (see [`Solver::named`])
     #[cfg(feature = "debug")]
     pub(super) names: Option<(
-        &'db dyn super::super::r#type::Names,
-        super::super::r#type::Style,
+        &'db dyn super::super::types::Names,
+        super::super::types::Style,
     )>,
     /// How many trials and side queries the solver is nested in, which indents
     /// its traces

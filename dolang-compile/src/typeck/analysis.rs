@@ -9,8 +9,9 @@ use std::{borrow::Cow, cmp::Reverse, fmt::Write, iter, ops::Range, sync::Arc};
 use dolang_util::sort::SortDyn;
 
 use super::{
-    flow::Role,
-    r#type::{
+    cfg, elab,
+    flow::{self, Role},
+    types::{
         BinderOrigin, Collection, Database, DeclId, Labels, Names, Shared, Style, Type, TypeId,
         Variance,
     },
@@ -43,10 +44,10 @@ impl Types {
         let names: Vec<String> = declaration
             .binders
             .iter()
-            .map(|binder| match (binder.origin, db.symbol(binder.name)) {
-                (BinderOrigin::Implicit, "<") => "in".to_owned(),
-                (BinderOrigin::Implicit, _) => "out".to_owned(),
-                (_, name) => name.to_owned(),
+            .map(|binder| match binder.origin {
+                BinderOrigin::Implicit if db.is_input_channel(binder.name) => "in".to_owned(),
+                BinderOrigin::Implicit => "out".to_owned(),
+                _ => db.symbol(binder.name).to_owned(),
             })
             .collect();
         let render = |ty| db.render_in(ty, &names, &self.labels, style);
@@ -255,6 +256,75 @@ pub(crate) struct Entry {
 }
 
 impl Tree {
+    /// A unit's judgments, each variable named by its unit's source, and each
+    /// member by `results`, the check's own database its facts are interned in,
+    /// with what elaboration concluded about the unit
+    pub(super) fn build(
+        tables: &elab::Tables<'_>,
+        results: &Database,
+        unit: UnitId,
+        flow: &flow::Results,
+        cfg: &cfg::Ir,
+        layer: &Arc<Shared>,
+        elaborated: Vec<(Span, Entry)>,
+    ) -> Self {
+        let db = Database::fork(layer);
+        let file = &tables
+            .info(unit)
+            .source
+            .expect("a unit judged has source")
+            .file;
+        let judgments = flow
+            .facts
+            .iter()
+            .map(|&((span, role), seen)| {
+                let (mut decl, mut overload, mut item) = (None, None, None);
+                let name = match seen.detail {
+                    flow::Detail::Var(var) => match cfg.var(var).origin {
+                        cfg::Origin::Source(_, name) => Some(Cow::Borrowed(db.symbol(name))),
+                        cfg::Origin::Field(key) => Some(Cow::Borrowed(db.symbol(key.name))),
+                        _ => None,
+                    },
+                    flow::Detail::Member(key) => {
+                        if let &Type::Decl(class) = results.ty(seen.fact.ty) {
+                            decl = Some(class);
+                        }
+                        let name = results.symbol(key.name);
+                        Some(match key.special {
+                            true => Cow::Owned(format!("({name})")),
+                            false => Cow::Borrowed(name),
+                        })
+                    }
+                    flow::Detail::Overload(index) => {
+                        overload = Some(index);
+                        None
+                    }
+                    flow::Detail::Item(module, name) => {
+                        let name = results.symbol(name);
+                        let module = tables.info(module).module.expect("only modules export");
+                        item = Some((Some(Box::from(module)), Box::from(name)));
+                        Some(Cow::Borrowed(name))
+                    }
+                    flow::Detail::None => None,
+                };
+                let entry = Entry {
+                    role,
+                    name: name.map(Box::from),
+                    ty: seen.fact.ty,
+                    unassigned: seen.fact.unassigned,
+                    decl,
+                    overload,
+                    item,
+                    group: None,
+                };
+                (span, entry)
+            })
+            .chain(elaborated)
+            .map(|(span, entry)| (span, span.start()..file.end(span), entry))
+            .collect();
+        Self::new(judgments)
+    }
+
     /// The tree of judgments at spans, each with where it starts and ends, which
     /// nest without crossing
     pub(crate) fn new(mut judgments: Vec<(Span, Range<Pos>, Entry)>) -> Self {

@@ -8,7 +8,7 @@ use super::{
     Origin, Pattern, PatternItem, PatternKey, Relation, Step, Tag, Target, Terminal, VarFlags,
     VarId,
 };
-use crate::typeck::r#type::{Database, Literal, SymbolId, UnitId};
+use crate::typeck::types::{Database, Literal, SymbolId, UnitId};
 
 impl Ir {
     /// Dump the graph

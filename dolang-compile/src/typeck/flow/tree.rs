@@ -13,7 +13,7 @@ use crate::{
         cfg::{BlockId, FuncId, FuncKind, Ir, Run, RunId, Step, Tag, Terminal, VarId},
         elab::Tables,
         solver::Verdicts,
-        r#type::{Copies, Database, Shared, TypeId, UnitId},
+        types::{Copies, Database, Shared, TypeId, UnitId},
     },
 };
 

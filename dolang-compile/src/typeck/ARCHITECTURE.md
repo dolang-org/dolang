@@ -29,15 +29,17 @@ typelibs. The passes, in `Check::elaborate` order:
 
 | Module                                     | Role                                                 |
 | ------------------------------------------ | ---------------------------------------------------- |
-| `type.rs`, `type/`                         | canonical type and declaration database              |
+| `types/`                                   | canonical type and declaration database              |
 | `solver.rs`, `solver/`                     | subtype solver: judgments, inference, member lookup  |
 | `elab/`                                    | declarations → database; declaration-level checks    |
 | `cfg.rs`, `cfg/`                           | typing CFG                                           |
 | `lower.rs`, `lower/`                       | elaborated AST → typing CFG                          |
 | `flow.rs`, `flow/`                         | flow analysis and checking rules                     |
+| `settle.rs`                                | parallel unit checks and decorator settling          |
 | `settings.rs`                              | per-unit strictness                                  |
 | `typelib.rs`, `typelib/`                   | serialized module interfaces                         |
 | `analysis.rs`, `report.rs`, `undecided.rs` | outputs: judgments by span, diagnostics              |
+| `smoke.rs`                                 | hidden no-panic solver smoke check                   |
 | `trace.rs`                                 | `DOLANG_DEBUG` topics `typeck.{elab,flow,solver,wf}` |
 
 ## Determinism
@@ -51,7 +53,7 @@ keep this property.
 
 ## The type database
 
-`type.rs` holds canonical types (`TypeId`) and declarations (`DeclId`).
+`types/` holds canonical types (`TypeId`) and declarations (`DeclId`).
 
 - **Lifecycle.** Declarations are allocated as empty slots, so forward
   references work, and populated once. Sealing checks that every slot is
