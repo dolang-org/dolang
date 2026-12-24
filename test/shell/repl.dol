@@ -12,11 +12,12 @@ import proc shell strand time
 
 def repl source@Str *options@(Str | Path) -> Str
   let out = BinBuf()
-  run $shell.exe --no-history ...options
-    stdin: [source]
-    stdout: $out
-    stderr: :STDOUT:
-    mode: :CHUNK:
+  env TERM: nil do
+    run $shell.exe --no-history ...options
+      stdin: [source]
+      stdout: $out
+      stderr: :STDOUT:
+      mode: :CHUNK:
   Str $out.freeze()
 
 #[test]
