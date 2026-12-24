@@ -18,8 +18,6 @@
 //! `(call)`'s parameters and narrow its result, matters only to narrowing (see
 //! [`narrow`]).
 
-use std::ops::ControlFlow;
-
 use super::*;
 use crate::typeck::r#type::{MemberKey, Scope};
 
@@ -90,11 +88,12 @@ impl Solver<'_> {
     /// on the class applied to its rigids, and the constructor's type abstracts
     /// them again.
     pub(crate) fn constructor(&self, class: DeclId, exact: bool) -> Constructor {
-        if let Some(constructor) = self.cached(|solver| &solver.constructors, &(class, exact)) {
+        if let Some(constructor) = self.cached(|caches| &caches.constructors, &(class, exact)) {
             return constructor;
         }
         let constructor = self.construct(class, exact);
-        self.constructors
+        self.caches
+            .constructors
             .borrow_mut()
             .insert((class, exact), constructor.clone());
         constructor
@@ -138,10 +137,7 @@ impl Solver<'_> {
     /// declaration's group interprets them
     pub(super) fn instance(&self, class: DeclId) -> TypeId {
         let db = self.db;
-        let binders: &[Binder] = match db.ty(db.declaration(class).ty) {
-            Type::Quantified { binders, .. } => binders,
-            _ => &[],
-        };
+        let binders = self.decl_binders(class);
         let base = db.intern(Type::Decl(class));
         if binders.is_empty() {
             return base;
@@ -169,11 +165,12 @@ impl Solver<'_> {
     /// `None` if it's dynamic, and `Some(None)` if a signature doesn't reify or
     /// take a receiver.
     pub(crate) fn default_construction(&self, class: DeclId) -> Option<Option<Signature>> {
-        if let Some(construction) = self.cached(|solver| &solver.default_constructions, &class) {
+        if let Some(construction) = self.cached(|caches| &caches.default_constructions, &class) {
             return construction;
         }
         let construction = self.construct_default(class);
-        self.default_constructions
+        self.caches
+            .default_constructions
             .borrow_mut()
             .insert(class, construction.clone());
         construction
@@ -182,17 +179,10 @@ impl Solver<'_> {
     fn construct_default(&self, class: DeclId) -> Option<Option<Signature>> {
         let db = self.db;
         db.intrinsic(Intrinsic::Type)?;
-        let binders: &[Binder] = match db.ty(db.declaration(class).ty) {
-            Type::Quantified { binders, .. } => binders,
-            _ => &[],
-        };
+        let binders = self.decl_binders(class);
         let instance = db.substitute(self.instance(class), &db.rigids(class));
         let solver = self.side_query(class);
-        let key = MemberKey {
-            name: db.intern_symbol("init"),
-            special: true,
-            private: false,
-        };
+        let key = MemberKey::special(db, "init");
         // A function quantified over the class's binders, with its rigids
         // abstracted
         let abstracted = |ty| Some(db.merge_groups(binders, db.abstract_rigids(ty, class).ok()?));
@@ -310,10 +300,7 @@ impl Solver<'_> {
         let Some(signatures) = self.call_signatures(callee)? else {
             return Ok(());
         };
-        let signatures = match signatures.overloads.is_empty() {
-            true => signatures.implementation.into_iter().collect(),
-            false => signatures.overloads,
-        };
+        let signatures = signatures.into_interface();
         let none = Issue::Contradiction(Contradiction::NoOverload);
         // Only what's passed chooses among several, as for an overloaded
         // function's value
@@ -402,10 +389,7 @@ impl Solver<'_> {
             None => return Ok(None),
         };
         // Applied to the class's arguments, as a method is
-        let count = match self.db.ty(self.db.declaration(class.declaration).ty) {
-            Type::Quantified { binders, .. } => binders.len(),
-            _ => 0,
-        };
+        let count = self.decl_binders(class.declaration).len();
         let applied = |ty| self.view(self.db.split(ty, count), class.environment);
         Ok(Some(Signatures {
             overloads: signatures.overloads.into_iter().map(applied).collect(),
@@ -416,11 +400,7 @@ impl Solver<'_> {
 
     /// `(call)`'s key
     fn call_key(&self) -> MemberKey {
-        MemberKey {
-            name: self.db.intern_symbol("call"),
-            special: true,
-            private: false,
-        }
+        MemberKey::special(self.db, "call")
     }
 
     /// A static method's signatures, which take no receiver. `None` if they're
@@ -483,13 +463,7 @@ pub(crate) fn bound_method(db: &Database, signature: TypeId) -> Option<TypeId> {
     let Some(binders) = binders else {
         return Some(function);
     };
-    let own = db.walk(receiver, |node, depth| match *db.ty(node) {
-        Type::Bound { reference, .. } if u32::from(reference.depth) == depth => {
-            ControlFlow::Break(())
-        }
-        _ => ControlFlow::Continue(()),
-    });
-    own.is_continue().then(|| {
+    (!super::reify::mentions_own_binder(db, receiver)).then(|| {
         db.intern(Type::Quantified {
             binders,
             body: function,

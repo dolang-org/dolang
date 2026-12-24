@@ -235,7 +235,7 @@ fn rest_shape_inclusions_of_rigids_and_unknown() {
         Provenance::default(),
     );
     assert_eq!(solver.solve()[0].status, Status::Proven);
-    let root = solver.progress(solver.roots[0].obligation);
+    let root = solver.progress(solver.tables.roots[0].obligation);
     let (child, _) = root
         .active
         .borrow()

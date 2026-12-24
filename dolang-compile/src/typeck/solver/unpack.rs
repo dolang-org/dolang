@@ -657,10 +657,8 @@ impl Solver<'_> {
 
     /// `Unpack`'s binders
     fn unpack_binders(&self, unpack: DeclId) -> Option<&[Binder]> {
-        match self.db.ty(self.db.declaration(unpack).ty) {
-            Type::Quantified { binders, .. } => Some(binders),
-            _ => None,
-        }
+        let binders = self.decl_binders(unpack);
+        (!binders.is_empty()).then_some(binders)
     }
 
     /// The rest of `kind` that leaves `tail` by default: its binder's default

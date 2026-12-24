@@ -211,7 +211,7 @@ fn bound_reductions_are_labeled() {
             Provenance::default(),
         );
         assert_eq!(s.solve()[0].status, Status::Proven);
-        let root = s.progress(s.roots[0].obligation);
+        let root = s.progress(s.tables.roots[0].obligation);
         assert!(root.active.borrow().iter().any(|(_, found)| *found == step));
     }
 }

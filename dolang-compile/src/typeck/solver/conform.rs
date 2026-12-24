@@ -40,8 +40,6 @@
 //! Every requirement is a set of ordinary subtype judgments for the caller to
 //! constrain, so no verdict is cached here.
 
-use std::ops::ControlFlow;
-
 use super::member::{Found, FoundKind, Receiver, unbind};
 use super::*;
 use crate::typeck::r#type::{MemberKey, Scope};
@@ -124,18 +122,21 @@ pub(crate) struct Masked {
 
 impl Solver<'_> {
     /// The requirements `supertype`'s members place on the declaration whose
-    /// instances have the closed type `instance`. With `runtime`, only what the
-    /// runtime inherits provides members, as for a class; a protocol provides
-    /// what it claims too. With `structural`, `instance` is judged below a
-    /// protocol it doesn't reach, so the required signatures take `instance`
-    /// itself as their receiver, and keep the supertype's arguments unsolved.
+    /// instances have the closed type `instance`. With [`Supertypes::Runtime`],
+    /// only what the runtime inherits provides members, as for a class; a
+    /// protocol provides what it claims too. With [`Conformance::Structural`],
+    /// `instance` is judged below a protocol it doesn't reach, so the required
+    /// signatures take `instance` itself as their receiver, and keep the
+    /// supertype's arguments unsolved.
     pub(crate) fn conformance(
         &self,
         instance: TypeId,
         supertype: Term,
-        runtime: bool,
-        structural: bool,
+        supertypes: Supertypes,
+        mode: Conformance,
     ) -> Result<Vec<Requirement>, Issue> {
+        let runtime = supertypes.runtime_only();
+        let structural = mode == Conformance::Structural;
         let mut keys = Vec::new();
         for decl in self.lineage(supertype)? {
             for (key, member) in self.db.declaration(decl).members.iter() {
@@ -234,7 +235,12 @@ impl Solver<'_> {
         protocol: Term,
         runtime: bool,
     ) -> Result<(), Issue> {
-        let requirements = self.conformance(actual, protocol, runtime, true)?;
+        let requirements = self.conformance(
+            actual,
+            protocol,
+            Supertypes::from_runtime(runtime),
+            Conformance::Structural,
+        )?;
         // A missing or changed member decides it whatever else is undecided
         let mut undecided = None;
         for requirement in &requirements {
@@ -382,11 +388,17 @@ impl Solver<'_> {
                 let field = match self.reify(field) {
                     Ok(field) => field,
                     Err(Residual::Inference) => {
+                        let receiver = match bound {
+                            true => super::fields::AccessorReceiver::Bound,
+                            false => super::fields::AccessorReceiver::Unbound,
+                        };
                         if let Some(getter) = getter {
-                            pairs.push((self.accessor_part(getter, bound, false)?, field, false));
+                            let ty = self.accessor_type(getter, FieldAccess::Read, receiver)?;
+                            pairs.push((self.closed(ty), field, false));
                         }
                         if let Some(setter) = setter {
-                            pairs.push((field, self.accessor_part(setter, bound, true)?, true));
+                            let ty = self.accessor_type(setter, FieldAccess::Write, receiver)?;
+                            pairs.push((field, self.closed(ty), true));
                         }
                         return Ok(RequirementKind::Relate(pairs));
                     }
@@ -557,55 +569,6 @@ impl Solver<'_> {
             kind,
             ..found
         })
-    }
-
-    /// A provided accessor's result, or with `value` a setter's value
-    /// parameter, after its receiver unless it's `bound`. An accessor may be
-    /// generic, as in its ambient channels, in what it neither reads nor sets.
-    fn accessor_part(&self, signature: Term, bound: bool, value: bool) -> Result<Term, Issue> {
-        let signature = self.reify(signature)?;
-        let (binders, body) = match self.db.ty(signature) {
-            Type::Quantified { binders, body } => (Some(binders), *body),
-            _ => (None, signature),
-        };
-        let Type::Function(function) = self.db.ty(body) else {
-            return Err(Residual::Unsupported("a method that isn't a function").into());
-        };
-        let part = match value {
-            false => function.result,
-            true => {
-                let Type::Schema(items) = self.db.ty(function.params) else {
-                    return Err(Residual::Unsupported("a method without a parameter list").into());
-                };
-                let mut positions = items.iter().filter_map(|item| match item.element {
-                    Element::Positional(ty) => Some(ty),
-                    _ => None,
-                });
-                positions
-                    .nth(usize::from(!bound))
-                    .ok_or(Residual::Unsupported(
-                        "an accessor without a value parameter",
-                    ))?
-            }
-        };
-        let Some(binders) = binders else {
-            return Ok(self.closed(part));
-        };
-        let own = self.db.walk(part, |node, depth| match *self.db.ty(node) {
-            Type::Bound { reference, .. } if u32::from(reference.depth) == depth => {
-                ControlFlow::Break(())
-            }
-            _ => ControlFlow::Continue(()),
-        });
-        if own.is_break() {
-            let generic = "an accessor generic in what it reads or sets";
-            return Err(Residual::Unsupported(generic).into());
-        }
-        let unknowns: Vec<_> = binders
-            .iter()
-            .map(|binder| self.db.unknown_of(binder.kind))
-            .collect();
-        Ok(self.closed(self.db.instantiate(part, &unknowns)))
     }
 
     /// A method signature with its receiver narrowed as [`Self::narrowed`] does,
@@ -1039,8 +1002,10 @@ impl Solver<'_> {
             let mut direct = true;
             self.mro_flagged(
                 next,
-                false,
-                supertype.runtime,
+                MroWalk {
+                    supertypes: Supertypes::All,
+                    inherited: supertype.runtime,
+                },
                 &mut path,
                 1,
                 &mut |visited, inherited| {
@@ -1114,9 +1079,10 @@ impl Solver<'_> {
 /// An accessor's one signature, related to a field's type as it reads or sets
 /// it. An overloaded accessor has no one signature to relate.
 fn accessor_signature(signatures: &Signatures) -> Result<Option<Term>, Issue> {
-    match signatures.overloads.is_empty() {
-        true => Ok(signatures.implementation),
-        false => Err(Residual::Unsupported("an overloaded accessor beside a field").into()),
+    match signatures.interface_slice() {
+        [] => Ok(None),
+        [only] if signatures.overloads.is_empty() => Ok(Some(*only)),
+        _ => Err(Residual::Unsupported("an overloaded accessor beside a field").into()),
     }
 }
 

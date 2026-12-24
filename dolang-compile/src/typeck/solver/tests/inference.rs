@@ -1403,7 +1403,7 @@ fn a_terms_leaves_are_walked_once_and_followed_through_assignments() {
     };
     // A closed view is answered without a walk
     assert!(s.own_leaves(none).unwrap().is_empty());
-    assert!(s.leaves.borrow().is_empty());
+    assert!(s.scratch.leaves.borrow().is_empty());
     let start = gas.used();
     let walked = s.own_leaves(term).unwrap();
     let first = gas.used() - start;
@@ -1431,15 +1431,15 @@ fn a_terms_leaves_are_walked_once_and_followed_through_assignments() {
             unreachable!()
         };
         assert_eq!(&*child.own_leaves(own).unwrap(), &[v]);
-        assert_eq!(child.leaves.borrow().len(), 1);
+        assert_eq!(child.scratch.leaves.borrow().len(), 1);
     }
-    assert_eq!(s.leaves.borrow().len(), 1);
+    assert_eq!(s.scratch.leaves.borrow().len(), 1);
     // What's remembered holds once the variable is solved
     s.constrain(s.closed(one), v, Provenance::default());
     s.constrain(v, s.closed(one), Provenance::default());
     assert!(s.solve().iter().all(|o| o.status == Status::Proven));
     assert!(unsolved(&s).is_empty());
-    assert_eq!(s.leaves.borrow().len(), 1);
+    assert_eq!(s.scratch.leaves.borrow().len(), 1);
 }
 
 #[test]
@@ -1454,7 +1454,7 @@ fn settling_retries_a_failed_default_only_once_its_bounds_change() {
     let work = |pairs: usize| {
         let gas = Gas::new(10_000_000);
         let mut s = Solver::new(&db, &gas);
-        s.owned = Some(0);
+        s.ctx.owned = Some(0);
         for _ in 0..pairs {
             let (below, above) = (s.infer(), s.infer());
             s.constrain(below, above, Provenance::default());

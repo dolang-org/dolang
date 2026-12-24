@@ -402,11 +402,11 @@ fn shared_insertion_preserves_borrowed_solver_state() {
     let bounds = s.bounds(id);
     let environment = s.intern_environment(s.empty_environment(), vec![variable]);
     let frame = s.frame(environment);
-    let obligation = s.relation(s.roots[root.index()].obligation);
+    let obligation = s.relation(s.tables.roots[root.index()].obligation);
     for next in variables {
         s.intern_environment(environment, vec![next]);
         s.derive(
-            s.roots[root.index()].obligation,
+            s.tables.roots[root.index()].obligation,
             variable,
             next,
             Step::BoundPropagation,

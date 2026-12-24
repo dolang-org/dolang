@@ -109,7 +109,7 @@ fn a_childs_ids_continue_from_its_parents() {
         child.closed(one),
         Provenance::default(),
     );
-    let root = child.roots[id.index()].obligation;
+    let root = child.tables.roots[id.index()].obligation;
     assert_eq!(root.index(), s.obligation_count());
 }
 
@@ -157,7 +157,7 @@ fn a_closed_child_sees_only_its_parents_environments() {
     // It solves from nothing, with its own obligations
     let id = child.constrain(child.closed(one), child.closed(one), Provenance::default());
     assert_eq!(
-        child.roots[id.index()].obligation.index(),
+        child.tables.roots[id.index()].obligation.index(),
         s.obligation_count()
     );
     assert_eq!(child.solve()[id.index()].status, Status::Proven);

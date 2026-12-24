@@ -148,7 +148,7 @@ covers.
   (`solver/alternatives.rs`). Each alternative is judged on a fork, and exactly
   one surviving alternative is chosen. Several survivors are ambiguous and
   record nothing. Neither an expected result nor channels choose an overload.
-- Schemas (`solver/schema.rs`) flatten into positional and keyed lanes.
+- Schemas (`solver/schema/`) flatten into positional and keyed lanes.
   Positions are distributed by count, as the runtime binds arguments. A schema
   that only includes `X` is `X`, decided only there.
 - Projections (`IndexItem`, `Keys`, `Values`, …) are evaluated in one place,
@@ -164,15 +164,19 @@ is explained along a path from a root. A contravariant step swaps the sides. A
 root made by `Solver::expect` bounds what a rule's result is expected to be.
 Contradictions derived from it belong to whoever set the expectation.
 
-| Submodule                                            | Concern                             |
-| ---------------------------------------------------- | ----------------------------------- |
-| `reduce.rs`                                          | one subtype judgment                |
-| `schema.rs`, `item.rs`, `projection.rs`, `fields.rs` | schemas and projections             |
-| `alternatives.rs`, `overlap.rs`                      | trials, disjointness of cases       |
-| `member.rs`, `conform.rs`, `callable.rs`, `call.rs`  | lookup, conformance, calls          |
-| `lattice.rs`, `narrow.rs`                            | joins, widening, narrowing for flow |
-| `unpack.rs`                                          | destructuring patterns              |
-| `nest.rs`                                            | state shared by nested solvers      |
+| Submodule                                            | Concern                                              |
+| ---------------------------------------------------- | ---------------------------------------------------- |
+| `types.rs`                                           | IDs, IR terms, diagnostics, provenance, layer types  |
+| `vars.rs`                                            | forcing, Tarjan SCC occurs check, variance, defaults |
+| `report.rs`                                          | outcomes, contradiction paths, origin propagation    |
+| `expose.rs`, `reify.rs`                              | head/schema exposure, MRO, reification, equality     |
+| `reduce.rs`, `family.rs`                             | subtype reduction, schema-family cases and folding   |
+| `schema/`, `item.rs`, `projection.rs`, `fields.rs`   | schemas, item selection, projections, member schemas |
+| `alternatives.rs`, `overlap.rs`                      | trials, disjointness of cases                        |
+| `member.rs`, `conform.rs`, `callable.rs`, `call.rs`  | lookup, conformance, calls                           |
+| `lattice.rs`, `narrow.rs`                            | joins, meets, widening, narrowing for flow           |
+| `unpack.rs`                                          | destructuring patterns                               |
+| `nest.rs`                                            | grouped tables/memos/caches, nested solver overlays  |
 
 ## Elaboration
 

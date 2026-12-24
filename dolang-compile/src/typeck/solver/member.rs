@@ -85,13 +85,27 @@ pub(crate) struct Signatures {
 }
 
 impl Signatures {
+    /// The signatures it is called with, borrowed: its overloads, or its
+    /// implementation's signature if it has none
+    pub(super) fn interface_slice(&self) -> &[Term] {
+        match self.overloads.is_empty() {
+            true => self.implementation.as_slice(),
+            false => &self.overloads,
+        }
+    }
+
+    /// The signatures it is called with, owned
+    pub(super) fn into_interface(self) -> Vec<Term> {
+        match self.overloads.is_empty() {
+            true => self.implementation.into_iter().collect(),
+            false => self.overloads,
+        }
+    }
+
     /// The signatures it is called with: its overloads, or its implementation's
     /// signature if it has none
     pub(super) fn interface(&self) -> Vec<Term> {
-        match self.overloads.is_empty() {
-            true => self.implementation.into_iter().collect(),
-            false => self.overloads.clone(),
-        }
+        self.interface_slice().to_vec()
     }
 }
 
@@ -417,7 +431,7 @@ impl Solver<'_> {
                     return Ok(Receiver::Impl(class));
                 }
                 Head::Nominal(nominal)
-                    if self.written_metatype(nominal.declaration) == Some(true) =>
+                    if self.written_metatype(nominal.declaration) == Some(MetaForm::Meta) =>
                 {
                     term = self.written_meta_reach(&nominal)?;
                     continue;
@@ -527,11 +541,12 @@ impl Solver<'_> {
     /// the class's object or implementation applied to its rigids and quantified
     /// over its binders again
     fn generic_member(&self, member: GenericMember) -> Result<Lookup, Issue> {
-        if let Some(lookup) = self.cached(|solver| &solver.generic_members, &member) {
+        if let Some(lookup) = self.cached(|caches| &caches.generic_members, &member) {
             return lookup;
         }
         let lookup = self.lift_member(member);
-        self.generic_members
+        self.caches
+            .generic_members
             .borrow_mut()
             .insert(member, lookup.clone());
         lookup
@@ -546,9 +561,8 @@ impl Solver<'_> {
             runtime,
         } = member;
         let db = self.db;
-        let Type::Quantified { binders, .. } = db.ty(db.declaration(class).ty) else {
-            unreachable!("a generic class without binders")
-        };
+        let binders = self.decl_binders(class);
+        assert!(!binders.is_empty(), "a generic class without binders");
         let args: Vec<_> = db
             .rigids(class)
             .into_iter()
@@ -646,11 +660,7 @@ impl Solver<'_> {
             return Ok(found);
         }
         let fallback = |name| {
-            let key = MemberKey {
-                name: self.db.intern_symbol(name),
-                special: true,
-                private: false,
-            };
+            let key = MemberKey::special(self.db, name);
             self.search(nominal.clone(), key, |_, member| {
                 member.scope() == Scope::Instance
             })
@@ -750,7 +760,7 @@ impl Solver<'_> {
         let start = nominal.clone();
         let found = self.mro(
             nominal,
-            runtime,
+            Supertypes::from_runtime(runtime),
             &mut FxHashSet::default(),
             0,
             &mut |visited| {
@@ -926,10 +936,7 @@ impl Solver<'_> {
     /// The signatures of a method of `nominal`'s class, with the class's binders
     /// split off and applied
     fn signatures(&self, nominal: &Nominal, decl: DeclId) -> Signatures {
-        let class = match self.db.ty(self.db.declaration(nominal.declaration).ty) {
-            Type::Quantified { binders, .. } => binders.len(),
-            _ => 0,
-        };
+        let class = self.decl_binders(nominal.declaration).len();
         let signature = |decl: DeclId| {
             let ty = self.db.split(self.db.declaration(decl).ty, class);
             self.view(ty, nominal.environment)

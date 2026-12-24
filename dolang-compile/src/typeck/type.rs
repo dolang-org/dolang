@@ -852,6 +852,17 @@ pub(crate) struct MemberKey {
     pub(crate) private: bool,
 }
 
+impl MemberKey {
+    /// A special (parenthesized) public member key, such as `(init)` or `(call)`
+    pub(crate) fn special(db: &Database, name: &str) -> Self {
+        Self {
+            name: db.intern_symbol(name),
+            special: true,
+            private: false,
+        }
+    }
+}
+
 /// A class member. Methods are function declarations, lifted over all of the
 /// class's binders.
 #[derive(Clone, Debug)]
