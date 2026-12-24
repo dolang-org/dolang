@@ -235,16 +235,8 @@ impl Solver<'_> {
         Ok(if holds { Break(()) } else { Continue(()) })
     }
 
-    /// Past identity, a type the database can't represent can't be judged, and
-    /// a rigid of a declaration not being checked has escaped
+    /// Past identity, a rigid of a declaration not being checked has escaped
     fn judgeable(&self, j: &Judgment) -> Result<ControlFlow<()>, Issue> {
-        for head in [&j.a, &j.b] {
-            if let Head::Structural(view) = head
-                && let Type::Unsupported { .. } = self.db.ty(view.ty)
-            {
-                return Err(UNREPRESENTED.into());
-            }
-        }
         for head in [&j.a, &j.b] {
             if let Head::Structural(view) = head {
                 self.rigid(view.ty)?;

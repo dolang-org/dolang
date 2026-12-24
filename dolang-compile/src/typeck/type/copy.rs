@@ -160,7 +160,6 @@ impl Copier<'_> {
             .ty(ty)
             .map_children(|child, _| Ok::<_, Infallible>(self.copy(child)));
         match &mut node {
-            Type::Unsupported { .. } => panic!("an unsupported stand-in can't be copied"),
             Type::Literal(Literal::Sym(name)) | Type::Fresh(Literal::Sym(name)) => {
                 *name = self.symbol(*name)
             }

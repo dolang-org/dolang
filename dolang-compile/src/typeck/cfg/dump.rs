@@ -264,7 +264,6 @@ impl Dump<'_> {
                     }
                     Against::Value(value) => self.expr(out, value),
                     Against::Decl(decl) => write!(out, "class{}", decl.index()),
-                    Against::Type(ty) => write!(out, "type{}", ty.index()),
                     Against::Shape(items) => {
                         write!(out, "shape ")?;
                         self.pattern_items(out, items)

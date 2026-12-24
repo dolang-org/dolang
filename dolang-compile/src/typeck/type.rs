@@ -31,7 +31,7 @@
 //! preserve that environment when instantiating or substituting an open type.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     num::NonZeroU32,
     ops::{ControlFlow, Range},
     sync::Arc,
@@ -428,15 +428,6 @@ pub(crate) enum Type {
     Top,
     /// The dynamic type or schema, consistent with every type or schema of its kind
     Unknown(Kind),
-    /// A written type the database can't represent yet. Judgments involving it
-    /// are unsupported rather than consistent, so it never passes for `Unknown`.
-    /// Each is unique (see [`Database::unsupported`]), since what it stands for
-    /// can't be compared.
-    #[expect(dead_code, reason = "no written type needs a stand-in now")]
-    Unsupported {
-        kind: Kind,
-        occurrence: u32,
-    },
     /// A literal type written in a type, or derived from one, which is exact
     Literal(Literal),
     /// A literal type a literal term gave, which decays to its class where a
@@ -530,7 +521,6 @@ impl Type {
         match self {
             Self::Top
             | Self::Unknown(_)
-            | Self::Unsupported { .. }
             | Self::Literal(_)
             | Self::Fresh(_)
             | Self::Decl(_)
@@ -728,7 +718,6 @@ impl Type {
         match &mut mapped {
             Self::Top
             | Self::Unknown(_)
-            | Self::Unsupported { .. }
             | Self::Literal(_)
             | Self::Fresh(_)
             | Self::Decl(_)
@@ -836,11 +825,6 @@ pub(crate) enum BinderOrigin {
 #[derive(Clone, Debug)]
 pub(crate) struct BinderSource {
     pub(crate) name: SymbolId,
-    #[expect(
-        dead_code,
-        reason = "diagnostics don't cite a binder's declaration yet"
-    )]
-    pub(crate) span: UnitSpan,
     /// Where its bound is written, in the declaration that owns it
     pub(crate) bound: Option<UnitSpan>,
     pub(crate) default: Option<UnitSpan>,
@@ -938,8 +922,6 @@ pub(crate) enum DeclKind {
     Closure,
     /// The binders of a quantified function type, which only elaboration declares
     Quantifier,
-    #[cfg_attr(not(test), expect(dead_code, reason = "declared by tests"))]
-    Annotation,
 }
 
 impl DeclKind {
@@ -1056,8 +1038,8 @@ impl Declarations {
 }
 
 /// Transparent declaration chain, including the repeated declaration closing it.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "used by tests"))]
 pub(crate) struct ExposureCycle(pub(crate) Vec<DeclId>);
 
 /// A reference that prevents removing its enclosing binder group.
@@ -1068,8 +1050,8 @@ pub(crate) struct RemovedBinder(pub(crate) BoundRef);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Escape(pub(crate) TypeId);
 
+#[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "used by tests"))]
 pub(crate) struct Exposure {
     pub(crate) ty: TypeId,
     /// Transparent wrappers traversed, in source-to-underlying order.
@@ -1277,7 +1259,6 @@ pub(crate) struct Shared {
     /// The root's alone, which its layers read
     declared: Option<Declared>,
     fixed: Fixed,
-    unsupported: u32,
     /// What its layer settled decorated members to, else its parent's
     settled: Option<Arc<Settled>>,
 }
@@ -1452,8 +1433,6 @@ pub(crate) struct Database {
     /// Every symbol, or in a fork, those its base lacks, as for types
     symbols: intern::Table<String, SymbolTag>,
     fixed: Fixed,
-    /// How many unsupported stand-ins have been interned
-    unsupported: Cell<u32>,
     /// In a fork, what it settled decorated members to, which its layer keeps
     settled: Option<Arc<Settled>>,
     /// What [`Self::split`] gave each type and count it was asked for, which
@@ -1497,7 +1476,6 @@ impl Default for Database {
             gradual,
             open,
             symbols: intern::Table::new(),
-            unsupported: Cell::new(0),
             settled: None,
             splits: RefCell::default(),
         }
@@ -1558,7 +1536,6 @@ impl Database {
             symbols: Frozen::new(self.symbols),
             declared,
             fixed: self.fixed,
-            unsupported: self.unsupported.get(),
             settled: self.settled,
         })
     }
@@ -1574,7 +1551,6 @@ impl Database {
             open: MonoVec::new(),
             symbols: intern::Table::new(),
             fixed: base.fixed,
-            unsupported: Cell::new(base.unsupported),
             settled: None,
             splits: RefCell::default(),
         }
@@ -1652,15 +1628,6 @@ impl Database {
     /// The dynamic schema, interned before any source declarations.
     pub(crate) fn unknown_schema(&self) -> TypeId {
         self.fixed.unknown_schema
-    }
-
-    /// A new stand-in for a written type the database can't represent, distinct
-    /// from every other
-    #[expect(dead_code, reason = "no written type needs a stand-in now")]
-    pub(crate) fn unsupported(&self, kind: Kind) -> TypeId {
-        let occurrence = self.unsupported.get();
-        self.unsupported.set(occurrence + 1);
-        self.intern(Type::Unsupported { kind, occurrence })
     }
 
     /// The dynamic type or schema of a kind
@@ -2211,7 +2178,7 @@ impl Database {
                 .try_declaration(*id)
                 .map(|decl| decl.source.result_kind),
             Type::Quantified { body, .. } => self.known_kind(*body),
-            Type::Unknown(kind) | Type::Unsupported { kind, .. } | Type::Star(kind) => Some(*kind),
+            Type::Unknown(kind) | Type::Star(kind) => Some(*kind),
             _ => Some(Kind::Type),
         }
     }
@@ -2996,7 +2963,6 @@ impl Database {
         match ty {
             Type::Top
             | Type::Unknown(_)
-            | Type::Unsupported { .. }
             | Type::Literal(_)
             | Type::Fresh(_)
             | Type::Star(_)
@@ -3117,7 +3083,7 @@ impl Database {
     }
 
     /// Expose one transparent declaration. No substitution or scope change occurs.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by tests"))]
+    #[cfg(test)]
     pub(crate) fn deref_one(&self, ty: TypeId) -> Option<TypeId> {
         let Type::Decl(id) = self.ty(ty) else {
             return None;
@@ -3129,7 +3095,7 @@ impl Database {
         Some(decl.ty)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by tests"))]
+    #[cfg(test)]
     pub(crate) fn expose(&self, mut ty: TypeId) -> Result<Exposure, ExposureCycle> {
         let mut declarations = Vec::new();
         let mut visited = FxHashSet::default();
@@ -4045,7 +4011,7 @@ impl Database {
     /// A class applied to `given` for its first binders and to its later binders'
     /// defaults, each of which sees the arguments before it; `None` if one of
     /// those has no default
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by tests"))]
+    #[cfg(test)]
     pub(crate) fn apply_defaults(&self, decl: DeclId, given: &[TypeId]) -> Option<TypeId> {
         let Type::Quantified { binders, .. } = self.ty(self.declaration(decl).ty) else {
             return None;

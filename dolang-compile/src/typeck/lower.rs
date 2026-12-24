@@ -114,7 +114,6 @@ impl<'t, 'u> Lower<'t, 'u> {
                 DeclAst::Closure(func) => {
                     decls.insert(DeclKey::closure(func), id);
                 }
-                DeclAst::Alias(_) | DeclAst::Family(_) => {}
             }
         }
         let modules = tables

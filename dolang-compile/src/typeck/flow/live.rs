@@ -104,7 +104,7 @@ impl Collect<'_> {
             Step::Assume(assume) => {
                 match &assume.against {
                     Against::Class(expr) | Against::Value(expr) => self.expr(expr),
-                    Against::Decl(_) | Against::Type(_) | Against::Shape(_) => {}
+                    Against::Decl(_) | Against::Shape(_) => {}
                 }
                 self.read(assume.var);
             }

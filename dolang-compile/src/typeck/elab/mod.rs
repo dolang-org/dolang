@@ -1217,8 +1217,6 @@ pub(crate) struct LocatedParam {
 #[derive(Clone)]
 pub(crate) enum DeclAst<'u> {
     Class(&'u ast::Class),
-    Alias(#[expect(dead_code, reason = "an alias has no body to lower")] &'u ast::TypeAlias),
-    Family(#[expect(dead_code, reason = "a family has no body to lower")] &'u ast::TypeFamily),
     Defs(Vec<&'u ast::Def>),
     Methods(Vec<&'u ast::Method>),
     Closure(&'u ast::Function),

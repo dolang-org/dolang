@@ -123,7 +123,7 @@ fn definition(source: DeclSource, ty: TypeId) -> Declaration {
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn structural_identity_is_not_source_identity() {
     let mut db = Database::new();
-    let src = source(&mut db, DeclKind::Annotation, "x");
+    let src = source(&mut db, DeclKind::Alias, "x");
     let a = db.allocate();
     let b = db.allocate();
     assert_ne!(a, b);
@@ -273,7 +273,6 @@ fn decay_locked_keeps_only_covariant_literals() {
         );
         let metadata = BinderSource {
             name: source.name.unwrap(),
-            span: source.span,
             bound: None,
             default: None,
             origin: BinderOrigin::Written,
@@ -446,7 +445,7 @@ fn declaration_lifecycle_and_post_seal_interning() {
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn exposure_retains_chains_and_reports_only_head_cycles() {
     let mut db = Database::new();
-    let (a, ar, a_source) = declare(&mut db, DeclKind::Annotation, "annotation");
+    let (a, ar, a_source) = declare(&mut db, DeclKind::Alias, "annotation");
     let (b, br, b_source) = declare(&mut db, DeclKind::Alias, "Alias");
     let (c, cr, c_source) = declare(&mut db, DeclKind::Class, "Class");
     db.populate(a, definition(a_source.clone(), br));
@@ -494,7 +493,6 @@ fn generic_definitions_remain_quantified_and_metadata_is_parallel() {
         assert_panics(|| {
             db.populate(id, definition(id_source.clone(), poly));
         });
-        let span = id_source.span;
         let binder_name = db.intern_symbol(name);
         db.populate(
             id,
@@ -503,7 +501,6 @@ fn generic_definitions_remain_quantified_and_metadata_is_parallel() {
                 ty: poly,
                 binders: vec![BinderSource {
                     name: binder_name,
-                    span,
                     bound: None,
                     default: None,
                     origin: BinderOrigin::Written,
@@ -559,7 +556,6 @@ fn nominal_supertypes_use_the_structural_binder_scope() {
         let ty = quantify(&mut db, vec![b], ty);
         let metadata = BinderSource {
             name: src.name.unwrap(),
-            span: src.span,
             bound: None,
             default: None,
             origin: BinderOrigin::Written,
@@ -1874,12 +1870,11 @@ fn intrinsic_associations_require_type_kind() {
 
 /// A generic declaration of `count` type binders
 fn generic(db: &mut Database, name: &str, count: usize, body: TypeId) -> DeclId {
-    let (id, _, source) = declare(db, DeclKind::Annotation, name);
+    let (id, _, source) = declare(db, DeclKind::Alias, name);
     let ty = quantify(db, vec![binder(Kind::Type); count], body);
     let binders = (0..count)
         .map(|_| BinderSource {
             name: source.name.unwrap(),
-            span: source.span,
             bound: None,
             default: None,
             origin: BinderOrigin::Written,
@@ -1955,7 +1950,7 @@ fn declarations_never_contain_rigids() {
     let t = reference(&mut db, 0, 0, Kind::Type);
     let f = generic(&mut db, "f", 1, t);
     let rigid = db.rigids(f)[0];
-    let (id, _, source) = declare(&mut db, DeclKind::Annotation, "leak");
+    let (id, _, source) = declare(&mut db, DeclKind::Alias, "leak");
     db.populate(id, definition(source, rigid));
 }
 
@@ -3130,7 +3125,6 @@ fn erased_arguments_are_written_as_their_bounds_where_they_vary() {
         );
         let metadata = BinderSource {
             name: source.name.unwrap(),
-            span: source.span,
             bound: None,
             default: None,
             origin: BinderOrigin::Written,
@@ -3233,7 +3227,6 @@ fn decay_locked_memoizes_deep_shared_covariant_dag() {
     );
     let metadata = |db: &mut Database, name| BinderSource {
         name: db.intern_symbol(name),
-        span: pair_source.span,
         bound: None,
         default: None,
         origin: BinderOrigin::Written,
@@ -3330,7 +3323,6 @@ fn without_channels_memoizes_shared_dag_and_preserves_identity() {
     );
     let metadata = |db: &mut Database, name| BinderSource {
         name: db.intern_symbol(name),
-        span: pair_source.span,
         bound: None,
         default: None,
         origin: BinderOrigin::Written,

@@ -181,7 +181,7 @@ pub(crate) fn collect<'u>(unit: &'u Unit<'u>) -> Shard<'u> {
 /// stand for.
 pub(crate) fn link<'u>(
     db: &mut Database,
-    units: Vec<(Shard<'u>, UnitFacts<'u>)>,
+    units: Vec<(Shard<'u>, Option<&'u crate::typeck::typelib::Library<'u>>)>,
     order: &[UnitId],
     nominations: Nominations<&'u str>,
 ) -> (Tables<'u>, Vec<UnitDiag>) {
@@ -195,8 +195,7 @@ pub(crate) fn link<'u>(
     let mut next = Bases::local();
     let mut leaks = Vec::new();
     for &id in order {
-        let (mut shard, mut unit_facts) =
-            units[id.index()].take().expect("each unit is linked once");
+        let (mut shard, library) = units[id.index()].take().expect("each unit is linked once");
         // A typelib leaves out private declarations, so only a unit with source can
         // name one in its interface
         if shard.info.source.is_some() {
@@ -207,17 +206,13 @@ pub(crate) fn link<'u>(
             }));
             linked[id.index()].kept = found.is_empty().then_some(kept);
         }
-        let mut rebase = Rebase {
+        Rebase {
             unit: id,
             decls: next.decls,
             sites: next.sites,
             links: next.links,
-        };
-        shard.visit_ids(&mut rebase);
-        // A typelib's facts stay local to it, and are moved as they are read
-        if let UnitFacts::Own(facts) = &mut unit_facts {
-            facts.visit_ids(&mut rebase);
         }
+        .shard(&mut shard);
         bases.push(Bases { unit: id, ..next });
         for _ in 0..shard.decls.len() {
             db.allocate();
@@ -246,7 +241,9 @@ pub(crate) fn link<'u>(
         next.sites += shard.sites.len();
         next.links += shard.links.len();
         shards[id.index()] = Some(shard);
-        facts[id.index()] = unit_facts;
+        if let Some(library) = library {
+            facts[id.index()] = UnitFacts::Lent(library);
+        }
     }
     let shards: Vec<Shard<'u>> = shards
         .into_iter()
@@ -506,11 +503,11 @@ impl<'u> Walk<'_, 'u> {
         kind: DeclKind,
         name: Option<Span>,
         node: DeclNode,
-        ast: DeclAst<'u>,
+        ast: Option<DeclAst<'u>>,
     ) -> DeclId {
         let id = DeclId::from_index(self.decls.len());
         let name = name.map(|span| self.name(span));
-        (self.decls).push(Decl::sourced(kind, name, node, self.owner, Some(ast)));
+        (self.decls).push(Decl::sourced(kind, name, node, self.owner, ast));
         id
     }
 
@@ -813,7 +810,12 @@ impl<'u> Walk<'_, 'u> {
                     members: Vec::new(),
                     decorators: Vec::new(),
                 });
-                let id = self.allocate(kind, Some(class.ident.span), node, DeclAst::Class(class));
+                let id = self.allocate(
+                    kind,
+                    Some(class.ident.span),
+                    node,
+                    Some(DeclAst::Class(class)),
+                );
                 self.declared.insert(class.ident.span, (id, 0));
                 block.var(&class.ident, Target::Local(Referent::Decl(id)));
             }
@@ -826,7 +828,7 @@ impl<'u> Walk<'_, 'u> {
                     binders: Vec::new(),
                     body: None,
                 });
-                let id = self.allocate(kind, Some(alias.ident.span), node, DeclAst::Alias(alias));
+                let id = self.allocate(kind, Some(alias.ident.span), node, None);
                 self.declared.insert(alias.ident.span, (id, 0));
             }
             Stmt::TypeFamily(family) => {
@@ -834,12 +836,7 @@ impl<'u> Walk<'_, 'u> {
                     binders: Vec::new(),
                     cases: Vec::new(),
                 });
-                let id = self.allocate(
-                    DeclKind::OpaqueAlias,
-                    Some(family.ident.span),
-                    node,
-                    DeclAst::Family(family),
-                );
+                let id = self.allocate(DeclKind::OpaqueAlias, Some(family.ident.span), node, None);
                 self.declared.insert(family.ident.span, (id, 0));
             }
             // A def's overloads and implementation are one function
@@ -858,7 +855,7 @@ impl<'u> Walk<'_, 'u> {
                             DeclKind::Function,
                             Some(def.ident.span),
                             DeclNode::Defs(Vec::new()),
-                            DeclAst::Defs(vec![def]),
+                            Some(DeclAst::Defs(vec![def])),
                         );
                         entry.insert(id);
                         (id, 0)
@@ -1202,7 +1199,7 @@ impl<'u> Walk<'_, 'u> {
                 binders: Vec::new(),
                 sig: empty,
             }),
-            DeclAst::Closure(func),
+            Some(DeclAst::Closure(func)),
         );
         // Function types written in its signature take its channels, as a def's do
         let outer = self.sig.replace((id, 0));
@@ -1642,7 +1639,7 @@ impl<'u> Walk<'_, 'u> {
                     DeclKind::Function,
                     Some(methods[0].name_span),
                     DeclNode::Methods(Vec::new()),
-                    DeclAst::Methods(methods.clone()),
+                    Some(DeclAst::Methods(methods.clone())),
                 );
                 for (sig, method) in methods.into_iter().enumerate() {
                     sigs.insert(method.name_span, (id, sig));

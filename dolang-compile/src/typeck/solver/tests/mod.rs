@@ -132,7 +132,6 @@ fn populate(
         Type::Quantified { binders, .. } => (0..binders.len())
             .map(|_| BinderSource {
                 name: source.name.unwrap(),
-                span: source.span,
                 bound: None,
                 default: None,
                 origin: BinderOrigin::Written,

@@ -156,7 +156,6 @@ impl Quote<'_> {
             // Written `Meta[C]` and `Impl[C]`, so quoted as their class is
             Type::Meta(decl) | Type::Impl(decl) => self.named(decl),
             Type::Star(_) => Err(Unquotable::Form("an erased argument")),
-            Type::Unsupported { .. } => Err(Unquotable::Form("a type the checker can't represent")),
             Type::Decl(decl) => match self.db.declaration(decl).source.kind {
                 DeclKind::Function => Err(Unquotable::Form(
                     "an overloaded function inside another type",

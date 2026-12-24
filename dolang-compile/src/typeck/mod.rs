@@ -28,18 +28,18 @@
 //! The design is in `ARCHITECTURE.md` in this directory.
 
 mod analysis;
-pub(crate) mod cfg;
+mod cfg;
 #[cfg(test)]
 mod diagnostics;
-pub(crate) mod elab;
+mod elab;
 mod flow;
 mod lower;
-pub(crate) mod report;
+mod report;
 pub(crate) mod settings;
-pub(crate) mod solver;
+mod solver;
 #[cfg(feature = "debug")]
 mod trace;
-pub(crate) mod r#type;
+mod r#type;
 pub(crate) mod typelib;
 mod undecided;
 
@@ -127,9 +127,9 @@ impl Typelib<'static> {
 /// it has already looked for, and then runs the check, which reports any module
 /// still missing as not found.
 pub struct Check<'u> {
-    /// Each unit's shard, collected when it was added, and what elaboration
-    /// concluded of it already, by [`UnitId`]
-    units: Vec<(elab::Shard<'u>, elab::UnitFacts<'u>)>,
+    /// Each unit's shard, collected when it was added, and its typelib if it has
+    /// no source, by [`UnitId`]
+    units: Vec<(elab::Shard<'u>, Option<&'u typelib::Library<'u>>)>,
     modules: FxHashSet<&'u str>,
     /// The types `strand`'s nominated placeholders stand for (see [`Check::pipes`]
     /// and [`Check::scripts`])
@@ -257,8 +257,7 @@ impl<'u> Check<'u> {
         if let Mode::Module { name } = &unit.mode {
             self.module(name)?;
         }
-        let facts = elab::UnitFacts::Own(Box::default());
-        self.units.push((elab::collect(unit), facts));
+        self.units.push((elab::collect(unit), None));
         Ok(UnitId::from_index(self.units.len() - 1))
     }
 
@@ -290,7 +289,7 @@ impl<'u> Check<'u> {
             }
         }
         self.module(typelib.module())?;
-        (self.units).push((library.shard(), elab::UnitFacts::Lent(library)));
+        (self.units).push((library.shard(), Some(library)));
         Ok(UnitId::from_index(self.units.len() - 1))
     }
 

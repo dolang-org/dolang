@@ -51,8 +51,8 @@ impl Form {
 /// from a typelib also holds what [`Table::read`] concluded of each node.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub(crate) struct Table {
-    pub(crate) types: Vec<Ty>,
-    pub(crate) strings: Vec<Box<str>>,
+    pub(super) types: Vec<Ty>,
+    pub(super) strings: Vec<Box<str>>,
     /// Each node's kind
     kinds: Vec<WireKind>,
     /// The binder references each node leaves free
@@ -89,7 +89,7 @@ pub(crate) struct Stale<'t> {
 /// A type node, whose children are nodes before it, and whose strings are its
 /// table's
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) enum Ty {
+pub(super) enum Ty {
     Top,
     Unknown(WireKind),
     Literal(Lit),
@@ -143,7 +143,7 @@ pub(crate) enum Ty {
 /// A declaration a type names: one the typelib declares, by its index among the
 /// typelib's declarations, or another
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) enum DeclRef {
+pub(super) enum DeclRef {
     Local(u32),
     Named(Named),
 }
@@ -151,21 +151,21 @@ pub(crate) enum DeclRef {
 /// A declaration of another unit, by its module and the name the module exports it
 /// by, with what it was, which what it resolves to must still be
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct Named {
-    pub(crate) module: u32,
-    pub(crate) item: u32,
-    pub(crate) kind: WireDeclKind,
-    pub(crate) result: WireKind,
+pub(super) struct Named {
+    pub(super) module: u32,
+    pub(super) item: u32,
+    pub(super) kind: WireDeclKind,
+    pub(super) result: WireKind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub(crate) enum WireKind {
+pub(super) enum WireKind {
     Type,
     Schema,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) enum WireDeclKind {
+pub(super) enum WireDeclKind {
     Class,
     Protocol,
     OpaqueAlias,
@@ -174,7 +174,7 @@ pub(crate) enum WireDeclKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) enum Lit {
+pub(super) enum Lit {
     Nil,
     Bool(bool),
     Int(i128),
@@ -183,14 +183,14 @@ pub(crate) enum Lit {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) enum Arg {
+pub(super) enum Arg {
     Pos(u32),
     Key(u32, u32),
     Expand(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) enum Member {
+pub(super) enum Member {
     Type(u32),
     Expand(u32),
     Keys(u32),
@@ -204,20 +204,20 @@ pub(crate) enum Member {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct Item {
+pub(super) struct Item {
     multiplicity: WireMultiplicity,
     element: Elem,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) enum WireMultiplicity {
+pub(super) enum WireMultiplicity {
     Required,
     Optional,
     Repeated,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) enum Elem {
+pub(super) enum Elem {
     Pos(u32),
     Keyed {
         key: u32,
@@ -232,16 +232,16 @@ pub(crate) enum Elem {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) struct WireBinder {
-    pub(crate) kind: WireKind,
-    pub(crate) binding: WireBinding,
-    pub(crate) bound: Option<u32>,
-    pub(crate) default: Option<u32>,
-    pub(crate) variance: WireVariance,
+pub(super) struct WireBinder {
+    pub(super) kind: WireKind,
+    pub(super) binding: WireBinding,
+    pub(super) bound: Option<u32>,
+    pub(super) default: Option<u32>,
+    pub(super) variance: WireVariance,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) enum WireBinding {
+pub(super) enum WireBinding {
     Pos,
     Key(u32),
     Rest(WireRest),
@@ -249,14 +249,14 @@ pub(crate) enum WireBinding {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) enum WireRest {
+pub(super) enum WireRest {
     All,
     Pos,
     Key,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(crate) enum WireVariance {
+pub(super) enum WireVariance {
     Invariant,
     Covariant,
     Contravariant,
@@ -264,7 +264,7 @@ pub(crate) enum WireVariance {
 
 impl Ty {
     /// The same node, each string mapped by `f`
-    pub(crate) fn map_strings<E>(
+    pub(super) fn map_strings<E>(
         &self,
         mut f: impl FnMut(u32) -> Result<u32, E>,
     ) -> Result<Self, E> {
@@ -401,7 +401,7 @@ impl Table {
     ///
     /// `locals` is the kind and result kind of each of the typelib's own
     /// declarations, by index.
-    pub(crate) fn read<S: AsRef<str>>(
+    pub(super) fn read<S: AsRef<str>>(
         types: Vec<Ty>,
         strings: &[S],
         locals: &[(WireDeclKind, WireKind)],
@@ -434,18 +434,18 @@ impl Table {
     }
 
     /// Whether `node` is a node of the table
-    pub(crate) fn has(&self, node: u32) -> bool {
+    pub(super) fn has(&self, node: u32) -> bool {
         (node as usize) < self.types.len()
     }
 
     /// The kind of a node of a table read from a typelib
-    pub(crate) fn kind(&self, node: u32) -> Kind {
+    pub(super) fn kind(&self, node: u32) -> Kind {
         unkind(self.kinds[node as usize])
     }
 
     /// The binders of a node, if it is a quantified type: the group its body is
     /// under
-    pub(crate) fn binders(&self, node: u32) -> &[WireBinder] {
+    pub(super) fn binders(&self, node: u32) -> &[WireBinder] {
         match &self.types[node as usize] {
             Ty::Quantified { binders, .. } => binders,
             _ => &[],
@@ -454,7 +454,7 @@ impl Table {
 
     /// Whether a node of a table read from a typelib refers to no binder but those
     /// of `group`, the group it is interpreted in, each of its kind
-    pub(crate) fn closed_under(&self, node: u32, group: &[Kind]) -> bool {
+    pub(super) fn closed_under(&self, node: u32, group: &[Kind]) -> bool {
         self.free[node as usize].iter().all(|&(depth, slot, of)| {
             depth == 0 && group.get(usize::from(slot)) == Some(&unkind(of))
         })
@@ -907,7 +907,7 @@ impl Table {
 /// Writes types of a database into a table. A declaration is named by its index if
 /// `locals` gives it one, as one of the typelib's own, and otherwise as `names`
 /// gives it, by its module and the name the module exports it by.
-pub(crate) struct Encode<'a> {
+pub(super) struct Encode<'a> {
     db: &'a Database,
     names: &'a FxHashMap<DeclId, (&'a str, &'a str)>,
     locals: &'a FxHashMap<DeclId, u32>,
@@ -918,7 +918,7 @@ pub(crate) struct Encode<'a> {
 }
 
 impl<'a> Encode<'a> {
-    pub(crate) fn new(
+    pub(super) fn new(
         db: &'a Database,
         names: &'a FxHashMap<DeclId, (&'a str, &'a str)>,
         locals: &'a FxHashMap<DeclId, u32>,
@@ -934,14 +934,14 @@ impl<'a> Encode<'a> {
         }
     }
 
-    pub(crate) fn finish(self) -> Table {
+    pub(super) fn finish(self) -> Table {
         self.table
     }
 
     /// The node of a type, if it is one a typelib can write: it has no rigid or
     /// stand-in, and it names only declarations it can name, but for an overloaded
     /// function's, which is written as its signatures instead
-    pub(crate) fn ty(&mut self, ty: TypeId) -> Option<u32> {
+    pub(super) fn ty(&mut self, ty: TypeId) -> Option<u32> {
         if let Some(&node) = self.memo.get(&ty) {
             return Some(node);
         }
@@ -950,7 +950,7 @@ impl<'a> Encode<'a> {
             Type::Top => Ty::Top,
             Type::Unknown(of) => Ty::Unknown(kind(*of)),
             Type::Star(of) => Ty::Star(kind(*of)),
-            Type::Unsupported { .. } | Type::Rigid { .. } => return None,
+            Type::Rigid { .. } => return None,
             Type::Literal(lit) => Ty::Literal(self.literal(lit)),
             Type::Fresh(lit) => Ty::Fresh(self.literal(lit)),
             &Type::Decl(decl) => match self.decl(decl) {
@@ -1142,7 +1142,7 @@ impl<'a> Encode<'a> {
     }
 
     /// How the table names a declaration, if it can
-    pub(crate) fn decl(&mut self, decl: DeclId) -> Option<DeclRef> {
+    pub(super) fn decl(&mut self, decl: DeclId) -> Option<DeclRef> {
         if let Some(&index) = self.locals.get(&decl) {
             return Some(DeclRef::Local(index));
         }
@@ -1199,7 +1199,7 @@ pub(super) fn decl_kind(kind: DeclKind) -> Option<WireDeclKind> {
         DeclKind::OpaqueAlias => WireDeclKind::OpaqueAlias,
         DeclKind::Alias => WireDeclKind::Alias,
         DeclKind::Function => WireDeclKind::Function,
-        DeclKind::Closure | DeclKind::Quantifier | DeclKind::Annotation => return None,
+        DeclKind::Closure | DeclKind::Quantifier => return None,
     })
 }
 

@@ -1,14 +1,13 @@
 //! The checker's diagnostics, which locate spans by line and column, so a unit
 //! checked without its source is reported like any other.
 
-use crate::diag::INVALID_SPAN;
+use std::collections::hash_map::Entry;
 use std::fmt::{self, Write};
 
 use rustc_hash::FxHashMap;
-use std::collections::hash_map::Entry;
 
 use super::r#type::UnitId;
-use crate::diag::{self, AnnotationKind, NoteKind, Severity, SourceSpan, Span};
+use crate::diag::{self, AnnotationKind, INVALID_SPAN, NoteKind, Severity, SourceSpan, Span};
 
 /// A problem the checker reports
 pub(crate) trait Report {
@@ -24,75 +23,16 @@ pub(crate) trait Report {
     fn notes(&self) -> Vec<(NoteKind, String)> {
         Vec::new()
     }
-
-    /// The report as made under alternatives that share a result
-    fn under_alternatives(&mut self) -> Option<&mut UnderAlternatives> {
-        None
-    }
 }
 
-/// A report about a result alternatives share, made under some of them. Each
-/// alternative elaborates the result on its own, so [`merge_alternatives`] combines
-/// the same report made under several.
-pub(crate) struct UnderAlternatives {
-    inner: Diag,
+/// Alternatives that share a result under which a report is made. Each
+/// alternative elaborates the result on its own, so [`merge_alternatives`]
+/// combines the same report made under several.
+struct Alternatives {
     /// The `|` of each alternative under which the report is made
     bars: Vec<Span>,
     /// How many alternatives share the result
     count: usize,
-}
-
-/// Stands in for a report while it's moved
-struct Moved;
-
-impl Report for Moved {
-    fn severity(&self) -> Severity {
-        Severity::Error
-    }
-
-    fn span(&self) -> Span {
-        INVALID_SPAN
-    }
-
-    fn message(&self, _w: &mut dyn Write) -> fmt::Result {
-        Ok(())
-    }
-}
-
-impl Report for UnderAlternatives {
-    fn severity(&self) -> Severity {
-        self.inner.0.severity()
-    }
-
-    fn span(&self) -> Span {
-        self.inner.0.span()
-    }
-
-    fn message(&self, w: &mut dyn Write) -> fmt::Result {
-        self.inner.0.message(w)
-    }
-
-    /// The alternatives it's made under, unless that's all of them
-    fn annotations(&self) -> Vec<Annotation> {
-        let mut annotations = self.inner.0.annotations();
-        if self.bars.len() < self.count {
-            annotations.extend(self.bars.iter().map(|&span| Annotation {
-                kind: AnnotationKind::Context,
-                unit: None,
-                span,
-                message: "under this alternative".to_string(),
-            }));
-        }
-        annotations
-    }
-
-    fn notes(&self) -> Vec<(NoteKind, String)> {
-        self.inner.0.notes()
-    }
-
-    fn under_alternatives(&mut self) -> Option<&mut UnderAlternatives> {
-        Some(self)
-    }
 }
 
 /// Combine each report made under several alternatives that share a result into the
@@ -101,22 +41,19 @@ pub(crate) fn merge_alternatives(diags: &mut Vec<UnitDiag>) {
     let mut first: FxHashMap<(UnitId, Span, String), usize> = FxHashMap::default();
     let mut kept = Vec::with_capacity(diags.len());
     for (unit, mut diag) in diags.drain(..) {
-        let Some(under) = diag.0.under_alternatives() else {
+        let Some(alternatives) = &mut diag.alternatives else {
             kept.push((unit, diag));
             continue;
         };
         let mut message = String::new();
-        let _ = under.message(&mut message);
-        match first.entry((unit, under.span(), message)) {
+        let _ = diag.report.message(&mut message);
+        match first.entry((unit, diag.report.span(), message)) {
             Entry::Occupied(entry) => {
-                let bars = std::mem::take(&mut under.bars);
+                let bars = std::mem::take(&mut alternatives.bars);
                 let (_, earlier) = &mut kept[*entry.get()];
-                let earlier: &mut Diag = earlier;
-                let earlier = earlier
-                    .0
-                    .under_alternatives()
-                    .expect("only reports under alternatives are merged");
-                earlier.bars.extend(bars);
+                if let Some(earlier) = &mut earlier.alternatives {
+                    earlier.bars.extend(bars);
+                }
             }
             Entry::Vacant(entry) => {
                 entry.insert(kept.len());
@@ -139,45 +76,62 @@ pub(crate) struct Annotation {
 /// A report, with the unit whose spans it points into
 pub(crate) type UnitDiag = (UnitId, Diag);
 
-pub(crate) struct Diag(Box<dyn Report + Send>);
+pub(crate) struct Diag {
+    report: Box<dyn Report + Send>,
+    alternatives: Option<Alternatives>,
+}
 
 impl Diag {
     pub(crate) fn new(info: impl Report + Send + 'static) -> Self {
-        Self(Box::new(info))
+        Self {
+            report: Box::new(info),
+            alternatives: None,
+        }
     }
 
     pub(crate) fn span(&self) -> Span {
-        self.0.span()
+        self.report.span()
     }
 
     /// Mark the report as made under the alternative at `bar`, one of `count` that
     /// share a result
     pub(crate) fn under_alternative(&mut self, bar: Span, count: usize) {
-        let inner = std::mem::replace(self, Diag::new(Moved));
-        *self = Diag::new(UnderAlternatives {
-            inner,
-            bars: vec![bar],
-            count,
-        });
+        match &mut self.alternatives {
+            Some(alternatives) => alternatives.bars.push(bar),
+            None => {
+                self.alternatives = Some(Alternatives {
+                    bars: vec![bar],
+                    count,
+                });
+            }
+        }
     }
 
     /// The report as a diagnostic of `unit`
     pub(crate) fn resolve(&self, unit: UnitId) -> diag::Diag {
         let mut message = String::new();
-        let _ = self.0.message(&mut message);
+        let _ = self.report.message(&mut message);
+        let mut annotations = self.report.annotations();
+        if let Some(alternatives) = &self.alternatives
+            && alternatives.bars.len() < alternatives.count
+        {
+            annotations.extend(alternatives.bars.iter().map(|&span| Annotation {
+                kind: AnnotationKind::Context,
+                unit: None,
+                span,
+                message: "under this alternative".to_string(),
+            }));
+        }
         diag::Diag::new(
-            self.0.severity(),
-            resolve_span(unit, self.0.span()),
+            self.report.severity(),
+            resolve_span(unit, self.report.span()),
             message,
-            self.0
-                .annotations()
-                .into_iter()
-                .map(|annotation| diag::Annotation {
-                    kind: annotation.kind,
-                    span: resolve_span(annotation.unit.unwrap_or(unit), annotation.span),
-                    message: annotation.message,
-                }),
-            self.0
+            annotations.into_iter().map(|annotation| diag::Annotation {
+                kind: annotation.kind,
+                span: resolve_span(annotation.unit.unwrap_or(unit), annotation.span),
+                message: annotation.message,
+            }),
+            self.report
                 .notes()
                 .into_iter()
                 .map(|(kind, message)| diag::Note { kind, message }),

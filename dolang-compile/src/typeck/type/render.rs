@@ -659,18 +659,6 @@ impl<'a> Renderer<'a> {
                 self.unwritable();
                 out.push_str("Unknown{}")
             }
-            Type::Unsupported {
-                kind: Kind::Type, ..
-            } => {
-                self.unwritable();
-                out.push_str("Unsupported")
-            }
-            Type::Unsupported {
-                kind: Kind::Schema, ..
-            } => {
-                self.unwritable();
-                out.push_str("Unsupported{}")
-            }
             // Freshness is the checker's concern, not the reader's
             Type::Literal(literal) | Type::Fresh(literal) => {
                 let _ = match literal {

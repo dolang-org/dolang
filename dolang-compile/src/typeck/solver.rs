@@ -468,9 +468,6 @@ impl Residual {
     }
 }
 
-/// What relating a [`Type::Unsupported`] stand-in is
-const UNREPRESENTED: Residual = Residual::Unsupported("a type the checker can't represent yet");
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Contradiction {
     DistinctLiterals,
@@ -2959,7 +2956,6 @@ impl<'db> Solver<'db> {
             }
             Type::Top
             | Type::Unknown(_)
-            | Type::Unsupported { .. }
             | Type::Literal(_)
             | Type::Fresh(_)
             | Type::Decl(_)

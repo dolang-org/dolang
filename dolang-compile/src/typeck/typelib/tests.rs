@@ -1522,18 +1522,16 @@ fn rich_from_typelib() {
     let from_typelib = check_rich(&bytes, &std).unwrap();
     let script = compile(USES_RICH, Mode::Script);
     let mut builder = Check::new();
-    builder.unit(&unit).unwrap();
+    let lib = builder.unit(&unit).unwrap();
     builder.unit(&std).unwrap();
     let id = builder.unit(&script).unwrap();
     let check = builder.run();
-    let all: Vec<_> = check
+    let module: Vec<_> = check
         .diagnostics()
+        .filter(|diag| diag.span().unit() == Some(lib))
         .map(|diag| diag.message().to_string())
         .collect();
-    assert!(
-        !all.iter().any(|message| message.contains("lib")),
-        "the module checks: {all:?}"
-    );
+    assert!(module.is_empty(), "the module checks: {module:?}");
     let from_source: Vec<_> = (check.diagnostics())
         .filter(|diag| diag.span().unit() == Some(id))
         .map(|diag| diag.message().to_string())

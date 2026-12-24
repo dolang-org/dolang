@@ -840,10 +840,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                             .expect("every alias has a kind")
                             .kind
                     }
-                    DeclKind::Function
-                    | DeclKind::Closure
-                    | DeclKind::Quantifier
-                    | DeclKind::Annotation => {
+                    DeclKind::Function | DeclKind::Closure | DeclKind::Quantifier => {
                         return self.unknown(expected);
                     }
                 };
@@ -1204,7 +1201,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                 Some(_) => BinderOrigin::Written,
                 None => BinderOrigin::Implicit,
             };
-            let (name, name_span, binding) = match written {
+            let (name, _name_span, binding) = match written {
                 Some(written) => {
                     let name = self.db.intern_symbol(tables.name(owner, written.name));
                     // A lifted binder keeps its binding, so a rest binder keeps its
@@ -1260,7 +1257,6 @@ impl<'t, 'u> Populate<'t, 'u> {
             });
             sources.push(BinderSource {
                 name,
-                span: span(name_span),
                 bound: written
                     .and_then(|written| written.bound)
                     .filter(|_| origin == BinderOrigin::Written)

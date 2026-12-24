@@ -234,10 +234,7 @@ impl Infer {
                     DeclKind::Alias | DeclKind::OpaqueAlias => {
                         Term::Var(self.vars[&Var::Alias(*decl)])
                     }
-                    DeclKind::Function
-                    | DeclKind::Closure
-                    | DeclKind::Quantifier
-                    | DeclKind::Annotation => Term::Flexible,
+                    DeclKind::Function | DeclKind::Closure | DeclKind::Quantifier => Term::Flexible,
                 },
                 Some(Referent::Binder(binder)) => Term::Var(self.vars[&Var::Binder(*binder)]),
                 Some(Referent::Module(_) | Referent::Value(_) | Referent::Error) | None => {
@@ -412,10 +409,7 @@ impl<'t> Check<'_, 't, '_> {
                     DeclKind::Alias | DeclKind::OpaqueAlias => {
                         tables.alias_kind(*decl).expect("every alias has a kind")
                     }
-                    DeclKind::Function
-                    | DeclKind::Closure
-                    | DeclKind::Quantifier
-                    | DeclKind::Annotation => {
+                    DeclKind::Function | DeclKind::Closure | DeclKind::Quantifier => {
                         return Named::NotAType;
                     }
                 };
@@ -1020,10 +1014,7 @@ impl Tables<'_> {
                     DeclKind::Alias | DeclKind::OpaqueAlias => {
                         known(&self.alias_kind(*decl).expect("every alias has a kind"))
                     }
-                    DeclKind::Function
-                    | DeclKind::Closure
-                    | DeclKind::Quantifier
-                    | DeclKind::Annotation => None,
+                    DeclKind::Function | DeclKind::Closure | DeclKind::Quantifier => None,
                 },
                 Referent::Binder(binder) => {
                     known(&self.binder_kind(*binder).expect("every binder has a kind"))

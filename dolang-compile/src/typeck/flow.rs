@@ -3011,10 +3011,6 @@ impl<'a, 'u> Flow<'a, 'u> {
                 let literal = self.db.literal(ty).is_some();
                 literal.then(|| NarrowTarget::Literal(self.db.regular(ty)))
             }
-            &Against::Type(ty) => match self.db.literal(ty) {
-                Some(_) => Some(NarrowTarget::Literal(self.db.regular(ty))),
-                _ => self.class_of_instance(ty).map(NarrowTarget::Class),
-            },
         };
         let Some(target) = target else {
             return true;

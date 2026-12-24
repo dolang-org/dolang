@@ -1794,7 +1794,6 @@ impl Solver<'_> {
                 opaque(shape, Opacity::Unknown, Rest::All);
                 Ok(())
             }
-            Type::Unsupported { .. } => Err(UNREPRESENTED.into()),
             Type::Schema(items) if multiplicity == Multiplicity::Required => {
                 self.flatten(view, items, Some(item), keep, shape, depth + 1)
             }

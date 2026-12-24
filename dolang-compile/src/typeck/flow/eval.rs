@@ -479,11 +479,9 @@ impl Flow<'_, '_> {
         match declaration.source.kind {
             DeclKind::Class | DeclKind::Protocol => class_object(self.db, decl),
             DeclKind::Function => function_value(self.db, self.tables, decl),
-            DeclKind::OpaqueAlias
-            | DeclKind::Alias
-            | DeclKind::Closure
-            | DeclKind::Quantifier
-            | DeclKind::Annotation => self.db.unknown(),
+            DeclKind::OpaqueAlias | DeclKind::Alias | DeclKind::Closure | DeclKind::Quantifier => {
+                self.db.unknown()
+            }
         }
     }
 }

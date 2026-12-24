@@ -44,9 +44,6 @@ impl Solver<'_> {
             Head::Impl(_) => return through(self.implementation_reach()?, Step::Metatype),
             Head::Structural(view) => view,
         };
-        if let Type::Unsupported { .. } = self.db.ty(view.ty) {
-            return Err(UNREPRESENTED.into());
-        }
         if view.ty == self.db.bottom() {
             return Ok(());
         }
