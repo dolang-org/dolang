@@ -927,7 +927,7 @@ mod tests {
 
         let waker = noop_waker();
         let mut context = Context::from_waker(&waker);
-        let mut sleep = Box::pin(Sleep {
+        let mut sleep = std::pin::pin!(Sleep {
             inner: &inner,
             id: None,
         });

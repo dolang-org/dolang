@@ -1211,7 +1211,7 @@ mod tests {
     fn spurious_acquire_poll_does_not_duplicate_waiter() {
         let resource = ResourceInner::new(0, 1);
         let held = resource.try_acquire().unwrap();
-        let mut acquire = Box::pin(acquire_resource(resource.clone()));
+        let mut acquire = std::pin::pin!(acquire_resource(resource.clone()));
         let waker = noop_waker();
         let mut context = Context::from_waker(&waker);
 
@@ -1233,8 +1233,8 @@ mod tests {
         let held = resource.try_acquire().unwrap();
         let waker = noop_waker();
         let mut context = Context::from_waker(&waker);
-        let mut first = Box::pin(acquire_resource(resource.clone()));
-        let mut second = Box::pin(acquire_resource(resource.clone()));
+        let mut first = std::pin::pin!(acquire_resource(resource.clone()));
+        let mut second = std::pin::pin!(acquire_resource(resource.clone()));
 
         assert!(first.as_mut().poll(&mut context).is_pending());
         assert!(second.as_mut().poll(&mut context).is_pending());
