@@ -6,7 +6,7 @@ use crate::{
     diag::{Pos, Span},
     typeck::{
         Check, Role, Style,
-        r#type::{Database, Labels},
+        types::{Database, Labels},
     },
 };
 

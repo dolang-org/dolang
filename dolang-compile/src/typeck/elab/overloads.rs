@@ -23,7 +23,7 @@ use crate::{
     diag::Span,
     typeck::{
         solver::{Gas, Hint, Solver},
-        r#type::{Database, Kind, Literal, Scope, TypeId},
+        types::{Database, Kind, Literal, Scope, TypeId},
     },
 };
 

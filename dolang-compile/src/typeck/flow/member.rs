@@ -15,26 +15,24 @@
 //!
 //! [`Solver::member`]: crate::typeck::solver::Solver::member
 
-use std::{cell::Cell, collections::VecDeque, iter, mem, slice};
+use std::{cell::Cell, collections::VecDeque, iter, slice};
 
 use super::{
-    At, Detail, Flow, Results, Role, Seen, State,
+    At, Detail, Eval, Flow, Role, Seen, State,
     problem::{MemberUse, Misfit, Problem},
-    rule::{Call, PreparedCall},
+    rule::Call,
 };
 use crate::{
     diag::Span,
     lex::Op,
     typeck::{
         cfg::{Expr, ExprKind, Item, Member},
-        elab::Designated,
         report::Report,
-        settings::Unions,
         solver::{
             Constructor, FoundKind, Gas, Issue, Lookup, Residual, Signature, Signatures,
             bound_method,
         },
-        r#type::{
+        types::{
             Argument, Binder, Binding, BoundRef, DeclId, Element, FieldAccess, Function, Intrinsic,
             Kind, Literal, MemberKey, Multiplicity, SchemaItem, Scope, Type, TypeId, UnionMember,
             Variance,
@@ -90,6 +88,28 @@ impl CallTarget {
             _ => given,
         }
     }
+}
+
+/// A single member access site on a concrete (non-union) receiver, or on one
+/// alternative of a union `within`
+#[derive(Clone, Copy)]
+struct Access {
+    receiver: (TypeId, Span),
+    within: Option<TypeId>,
+    member: Member,
+    span: Span,
+}
+
+/// What reading a resolved member produces before a read vs. call distinguishes
+/// bound methods from call targets
+enum Read {
+    /// A field value, or what a getter or `(get)` returned
+    Value(TypeId),
+    /// A method, with whether it is bound to the receiver
+    Method(Signature, bool),
+    /// Dynamic, missing, property without getter, or refused fallback (already
+    /// reported)
+    Dynamic,
 }
 
 /// A receiver's member, as a use sees it
@@ -239,7 +259,7 @@ impl Flow<'_, '_> {
         instance: Option<TypeId>,
         span: Span,
     ) -> CallTarget {
-        self.failures += 1;
+        self.step.failures += 1;
         if self.observing() {
             let class = self.shown(self.db.intern(Type::Decl(class)));
             self.problem(Problem::Abstract { span, class });
@@ -250,74 +270,9 @@ impl Flow<'_, '_> {
         }
     }
 
-    /// A call of `impl(Type).(call)`, which instantiates the class object it's passed
-    /// first, with the rest of its arguments, whatever `(call)` the class has. It
-    /// needs the class's own object, since a subclass's `(init)` needn't conform,
-    /// and may bypass a class's `(call)` only inside the class.
-    fn construct_with(
-        &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        first: &Expr,
-        call: Call<'_>,
-    ) -> TypeId {
-        let object = self.eval(at, state, operands, first);
-        let call = Call {
-            args: &call.args[1..],
-            ..call
-        };
-        let (bottom, unknown) = (self.db.bottom(), self.db.unknown());
-        if object == bottom || matches!(self.db.ty(object), Type::Unknown(_)) {
-            let callee = if object == bottom { bottom } else { unknown };
-            return self.call_with(at, state, operands, callee, &[], call);
-        }
-        let target = match self.class_of(object) {
-            Some(obj) if obj.exact => {
-                if matches!(
-                    self.solver(&Gas::default()).constructor(obj.class, true),
-                    Constructor::Call
-                ) && !self.within(obj.class)
-                    && self.observing()
-                {
-                    let class = self.shown(self.db.intern(Type::Decl(obj.class)));
-                    self.problem(Problem::BypassedFactory {
-                        span: first.span,
-                        class,
-                    });
-                }
-                match self.solver(&Gas::default()).default_construction(obj.class) {
-                    _ if self.is_abstract(obj.class) => {
-                        self.abstract_target(obj.class, obj.instance, first.span)
-                    }
-                    Some(signature) => {
-                        let signature =
-                            signature.map(|signature| self.construction_at(object, signature));
-                        self.init_target(signature, obj.instance, first.span)
-                    }
-                    None => CallTarget::new(None),
-                }
-            }
-            // Only a class's own object constructs: a `Type[C]` may hold a
-            // subclass's, whose `(init)` needn't conform
-            _ => {
-                let meta = self.db.intrinsic(Intrinsic::Meta).map(|base| {
-                    self.db.intern(Type::Apply {
-                        base,
-                        args: vec![Argument::Positional(unknown)].into(),
-                        kind: Kind::Type,
-                    })
-                });
-                self.fits(at, &[(object, first.span)], meta, Misfit::Class, unknown);
-                CallTarget::new(None)
-            }
-        };
-        self.call_targets(at, state, operands, vec![target], call)
-    }
-
     /// Whether the running block is inside `class`'s body
     fn within(&self, class: DeclId) -> bool {
-        let mut func = self.current;
+        let mut func = self.step.current;
         while let Some(id) = func {
             let data = self.ir.func(id);
             if let Some(decl) = data.kind.scope() {
@@ -463,88 +418,13 @@ impl Flow<'_, '_> {
         Some(alternatives)
     }
 
-    /// Make a use of each of a union's alternatives with `each`. A unit that
-    /// needs every alternative to take it keeps them all. Otherwise, the
-    /// alternatives whose use fails (see [`Flow::failures`]) are dropped, with
-    /// what they report, unless every one fails. What a dropped alternative
-    /// joined or changed of the state is kept: it only widens what's found.
-    pub(super) fn each_alternative<I, T>(
-        &mut self,
-        items: impl IntoIterator<Item = I>,
-        mut each: impl FnMut(&mut Self, I) -> T,
-    ) -> Vec<T> {
-        if self.settings().unions() == Unions::All {
-            return items.into_iter().map(|item| each(self, item)).collect();
-        }
-        let before = self.failures;
-        let mut tried = Vec::new();
-        self.trying += 1;
-        for item in items {
-            let saved = self.results.as_mut().map(mem::take);
-            let start = self.failures;
-            let value = each(self, item);
-            let failed = self.failures - start;
-            let own = saved.map(|saved| {
-                let results = self.results.as_mut().expect("still observing");
-                mem::replace(results, saved)
-            });
-            tried.push((value, failed, own));
-        }
-        self.trying -= 1;
-        let held = tried.iter().any(|&(_, failed, _)| failed == 0);
-        self.failures = before;
-        let mut kept = Vec::new();
-        for (value, failed, own) in tried {
-            if held && failed > 0 {
-                continue;
-            }
-            self.failures += failed;
-            if let Some(own) = own {
-                let Results {
-                    facts,
-                    problems,
-                    unresolved,
-                    subjects,
-                } = own;
-                if let Some(results) = &mut self.results {
-                    results.facts.extend(facts);
-                    results.subjects.extend(subjects);
-                }
-                for problem in problems {
-                    self.missing_problem(problem);
-                }
-                for (span, residual) in unresolved {
-                    self.undecided(span, residual);
-                }
-            }
-            kept.push(value);
-        }
-        kept
-    }
-
-    /// Add a union's alternatives to `alternatives`, as the solver exposes them
-    /// (see [`Solver::closed_alternatives`]). Whether `ty` is a union.
-    ///
-    /// [`Solver::closed_alternatives`]: crate::typeck::solver::Solver::closed_alternatives
-    pub(super) fn expand(&self, ty: TypeId, alternatives: &mut Vec<Option<TypeId>>) -> bool {
-        let Some(found) = self.solver(&Gas::default()).closed_alternatives(ty) else {
-            return false;
-        };
-        for alternative in found {
-            if !alternatives.contains(&alternative) {
-                alternatives.push(alternative);
-            }
-        }
-        true
-    }
-
     /// Whether a receiver certainly lacks a special member, as a value with no
     /// `(unpack)` does. Reports nothing; a dynamic receiver doesn't lack it.
     pub(super) fn lacks_special(&mut self, receiver: TypeId, name: &str, span: Span) -> bool {
         let member = self.special(name);
         matches!(
             self.resolve(receiver, member, span, false),
-            Resolved::Missing | Resolved::Fallback { get: None, .. }
+            Resolved::Missing
         )
     }
 
@@ -562,7 +442,7 @@ impl Flow<'_, '_> {
         reasons: Vec<String>,
         logs: bool,
     ) {
-        self.failures += 1;
+        self.step.failures += 1;
         if !self.observing() {
             return;
         }
@@ -578,9 +458,7 @@ impl Flow<'_, '_> {
                 found: self.subject(within.unwrap_or(receiver)),
                 misfit,
             };
-            if !(self.results.iter()).any(|results| results.problems.contains(&problem)) {
-                self.problem(problem);
-            }
+            self.problem(problem);
             return;
         }
         let receiver = self.subject(receiver);
@@ -595,52 +473,8 @@ impl Flow<'_, '_> {
         });
     }
 
-    /// Report a missing member. The alternatives of a union a use finds
-    /// without it are reported together, with every reason a fallback refused
-    /// its name.
-    fn missing_problem(&mut self, problem: Problem) {
-        if let Problem::MissingMember {
-            span,
-            receivers: ref found,
-            within: Some(ref within),
-            ref name,
-            reasons: ref refusals,
-        } = problem
-            && let Some(results) = &mut self.results
-            && let Some((receivers, refused)) =
-                results
-                    .problems
-                    .iter_mut()
-                    .find_map(|problem| match problem {
-                        Problem::MissingMember {
-                            span: at,
-                            receivers,
-                            within: Some(union),
-                            name: missing,
-                            reasons,
-                        } if (*at, &*union, &*missing) == (span, within, name) => {
-                            Some((receivers, reasons))
-                        }
-                        _ => None,
-                    })
-        {
-            for receiver in found {
-                if let Err(at) = receivers.binary_search(receiver) {
-                    receivers.insert(at, receiver.clone());
-                }
-            }
-            for reason in refusals {
-                if !refused.contains(reason) {
-                    refused.push(reason.clone());
-                }
-            }
-            return;
-        }
-        self.problem(problem);
-    }
-
     fn misuse(&mut self, member: Member, span: Span, misuse: MemberUse) {
-        self.failures += 1;
+        self.step.failures += 1;
         if !self.observing() {
             return;
         }
@@ -665,35 +499,33 @@ impl Flow<'_, '_> {
     /// name, as notes: what calling it with the name reports, on a copy of the
     /// state, in either pass. A `(set)` is passed the dynamic type as its value,
     /// so only the name is judged. Empty if it takes the name.
-    #[expect(clippy::too_many_arguments, reason = "a fallback call's parts")]
     fn refusals(
         &mut self,
         at: At,
         state: &State,
         signature: &Signature,
-        receiver: (TypeId, Span),
-        member: Member,
+        access: Access,
         set: bool,
-        span: Span,
     ) -> Vec<String> {
         let accessor = self.special(if set { "set" } else { "get" });
-        let mut leading = vec![receiver, (self.name_literal(member), span)];
+        let mut leading = vec![
+            access.receiver,
+            (self.name_literal(access.member), access.span),
+        ];
         if set {
-            leading.push((self.db.unknown(), span));
+            leading.push((self.db.unknown(), access.span));
         }
         let call = Call {
-            args: &[],
-            expected: None,
-            span,
             callee: Some(accessor),
-            logs: false,
-            isolated: false,
+            ..Call::empty(access.span)
         };
-        let saved = self.results.replace(Results::default());
-        let mut operands = VecDeque::new();
-        let state = &mut state.clone();
-        self.call_signature(at, state, &mut operands, signature, &leading, call);
-        let probed = mem::replace(&mut self.results, saved).unwrap_or_default();
+        let (_, probed) = self.probe_results(true, |flow| {
+            let mut operands = VecDeque::new();
+            let mut state = state.clone();
+            flow.eval_ctx(at, &mut state, &mut operands)
+                .call_signature(signature, &leading, call);
+        });
+        let probed = probed.unwrap_or_default();
         let accessor = self.member_name(accessor);
         probed
             .problems
@@ -705,335 +537,6 @@ impl Flow<'_, '_> {
                 iter::once(format!("`{accessor}`: {message}")).chain(notes)
             })
             .collect()
-    }
-
-    /// A call through a method's signatures, passing `receivers` first
-    pub(super) fn call_signature(
-        &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        signature: &Signature,
-        receivers: &[(TypeId, Span)],
-        call: Call<'_>,
-    ) -> TypeId {
-        let callee = signature.callee(self.db).unwrap_or(self.db.unknown());
-        self.call_with(at, state, operands, callee, receivers, call)
-    }
-
-    /// Reading a member: a field's value, a getter's or `(get)`'s result, or a
-    /// method bound to the receiver
-    pub(super) fn get(
-        &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        expr: &Expr,
-        expected: Option<TypeId>,
-    ) -> TypeId {
-        let ExprKind::Get { object, member } = &expr.kind else {
-            unreachable!("a member read")
-        };
-        let receiver = self.eval(at, state, operands, object);
-        if member.class.is_none() {
-            for (name, set) in [("get", false), ("set", true)] {
-                if member.key == self.special(name).key {
-                    return self.accessor(receiver, set, expr.span);
-                }
-            }
-        }
-        let call = Call {
-            args: &[],
-            expected,
-            span: expr.span,
-            callee: None,
-            logs: false,
-            isolated: false,
-        };
-        self.read_member(at, state, operands, (receiver, object.span), *member, call)
-    }
-
-    /// Reading a member of a receiver already evaluated, as [`Self::get`] does,
-    /// with `call` reaching a getter or `(get)`
-    fn read_member(
-        &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        receiver: (TypeId, Span),
-        member: Member,
-        call: Call<'_>,
-    ) -> TypeId {
-        let (receiver, object) = receiver;
-        if receiver == self.db.bottom() {
-            return receiver;
-        }
-        let span = call.span;
-        let Some(alternatives) = self.alternatives(receiver, span) else {
-            return self.got(at, state, operands, (receiver, object), None, member, call);
-        };
-        // An alternative that never returns ends the path only if they all do
-        let diverged = self.diverged;
-        let given = self.each_alternative(alternatives, |flow, alternative| match alternative {
-            Some(ty) => {
-                let alternative = (ty, object);
-                flow.got(
-                    at,
-                    state,
-                    operands,
-                    alternative,
-                    Some(receiver),
-                    member,
-                    call,
-                )
-            }
-            None => flow.db.unknown(),
-        });
-        let result = self.lub_all(given);
-        if result != self.db.bottom() {
-            self.diverged = diverged;
-        }
-        result
-    }
-
-    /// Reading a member of a receiver that isn't a union, or of an alternative of
-    /// the union `within`
-    #[expect(clippy::too_many_arguments, reason = "a member read's parts")]
-    fn got(
-        &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        receiver: (TypeId, Span),
-        within: Option<TypeId>,
-        member: Member,
-        call: Call<'_>,
-    ) -> TypeId {
-        let unknown = self.db.unknown();
-        let span = call.span;
-        let leading = [receiver];
-        let receiver = receiver.0;
-        match self.resolve(receiver, member, span, true) {
-            Resolved::Dynamic => unknown,
-            Resolved::Missing | Resolved::Fallback { get: None, .. } => {
-                self.missing(receiver, within, member, span, Vec::new(), true);
-                unknown
-            }
-            Resolved::Field(ty) => ty,
-            Resolved::Method(signature, bound) => match (signature.single(), bound) {
-                // A method that didn't reify is already a gap
-                (None, _) if signature.callee(self.db).is_none() => unknown,
-                (None, true) => match signature.bound_callee(self.db) {
-                    Some(bound) => bound,
-                    None => self.gap(span, "a method bound to a receiver it's generic in"),
-                },
-                (None, false) => signature.callee(self.db).unwrap_or(unknown),
-                (Some(signature), true) => match bound_method(self.db, signature) {
-                    Some(bound) => bound,
-                    None => self.gap(span, "a method bound to a receiver it's generic in"),
-                },
-                (Some(signature), false) => signature,
-            },
-            Resolved::Property {
-                getter: Some(getter),
-                passed,
-                ..
-            } => {
-                let leading = if passed { &leading[..] } else { &[] };
-                let call = Call {
-                    callee: Some(member),
-                    isolated: true,
-                    ..call
-                };
-                self.call_signature(at, state, operands, &getter, leading, call)
-            }
-            Resolved::Property { getter: None, .. } => {
-                self.misuse(member, span, MemberUse::Read);
-                unknown
-            }
-            Resolved::Fallback { get: Some(get), .. } => {
-                let reasons = self.refusals(at, state, &get, leading[0], member, false, span);
-                if !reasons.is_empty() {
-                    self.missing(receiver, within, member, span, reasons, true);
-                    return unknown;
-                }
-                let name = (self.name_literal(member), span);
-                let call = Call {
-                    callee: Some(self.special("get")),
-                    ..call
-                };
-                self.call_signature(at, state, operands, &get, &[leading[0], name], call)
-            }
-        }
-    }
-
-    /// A method call: the member got from the receiver, called with the call's
-    /// arguments. A method is passed the receiver first. A call of `(get)` or
-    /// `(set)` is field access by name instead (see [`Self::computed_access`]).
-    pub(super) fn invoke(
-        &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        expr: &Expr,
-        expected: Option<TypeId>,
-    ) -> TypeId {
-        let ExprKind::Invoke {
-            receiver: object,
-            member,
-            args,
-        } = &expr.kind
-        else {
-            unreachable!("a method call")
-        };
-        let receiver = self.eval(at, state, operands, object);
-        let call = Call {
-            args,
-            expected,
-            span: expr.span,
-            callee: None,
-            logs: !expr.synthetic,
-            isolated: false,
-        };
-        // `C.(call) ...` calls the class object, as `C ...` does, so it's typed
-        // by the class's `(call)` or `(init)`, not `Type`'s placeholder
-        if member.key == self.special("call").key
-            && member.class.is_none()
-            && self.class_of(receiver).is_some()
-        {
-            return self.call_value(at, state, operands, (receiver, object.span), &[], call);
-        }
-        // `impl(Type).(call) cls ...` constructs through `cls` as its default does
-        if member.key == self.special("call").key
-            && let Some(instance) = self.implementation_of(receiver)
-            && let Some(class) = self.class_of_instance(instance)
-            && self.db.intrinsic(Intrinsic::Type) == Some(self.db.intern(Type::Decl(class)))
-            && let [Item::Pos(first), ..] = &args[..]
-        {
-            return self.construct_with(at, state, operands, first, call);
-        }
-        if member.class.is_none() {
-            for (name, set) in [("get", false), ("set", true)] {
-                if member.key == self.special(name).key {
-                    let receiver = (receiver, object.span);
-                    return self.computed_access(at, state, operands, receiver, set, call);
-                }
-            }
-        }
-        self.send(
-            at,
-            state,
-            operands,
-            (receiver, object.span),
-            *member,
-            &[],
-            call,
-        )
-    }
-
-    /// A call of `(get)` or `(set)`, which the runtime makes as field access by
-    /// name: `x.(get) name` reads `x.name`, and `x.(set) name value` writes it,
-    /// so a class's own `(get)` and `(set)` are reached only as the fallback for a
-    /// name without a member. Through `impl`, `impl(C).(get) x name` takes the
-    /// instance first, which must be one of `C`'s. A name that's a symbol literal,
-    /// or a union of them, is the member or members it names; any other symbol is
-    /// dynamic. A call of another shape is checked as a call of [`Self::accessor`].
-    fn computed_access(
-        &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        receiver: (TypeId, Span),
-        set: bool,
-        call: Call<'_>,
-    ) -> TypeId {
-        let (bottom, unknown) = (self.db.bottom(), self.db.unknown());
-        if receiver.0 == bottom || matches!(self.db.ty(receiver.0), Type::Unknown(_)) {
-            return self.call_with(at, state, operands, receiver.0, &[], call);
-        }
-        let unbound = self.unbound_instance(receiver.0);
-        let arity = usize::from(unbound.is_some()) + 1 + usize::from(set);
-        // A call of another shape is checked against the accessor read without
-        // a call, which reports what it doesn't take or lacks
-        if call.args.len() != arity || !call.args.iter().all(|item| matches!(item, Item::Pos(_))) {
-            let accessor = self.accessor(receiver.0, set, call.span);
-            return self.call_with(at, state, operands, accessor, &[], call);
-        }
-        let (receiver, rest) = match unbound {
-            Some(instance) => {
-                let first = call.args[0].pos();
-                let object = self.eval(at, state, operands, first);
-                // The class's members are looked up, as the runtime does
-                let object = match instance {
-                    Some(instance) if object != bottom => {
-                        self.store(at, object, instance, first.span);
-                        instance
-                    }
-                    _ => object,
-                };
-                ((object, first.span), &call.args[1..])
-            }
-            None => (receiver, call.args),
-        };
-        let name = rest[0].pos();
-        let named = self.eval(at, state, operands, name);
-        if receiver.0 == bottom || named == bottom {
-            return bottom;
-        }
-        let Some(members) = self.named_members(named) else {
-            if let Some(sym) = self.db.intrinsic(Intrinsic::Sym) {
-                self.store(at, named, sym, name.span);
-            }
-            if !set {
-                return unknown;
-            }
-            let value = self.eval(at, state, operands, rest[1].pos());
-            return if value == bottom { bottom } else { self.nil() };
-        };
-        let span = call.span;
-        if !set {
-            let got = Call { args: &[], ..call };
-            let given: Vec<TypeId> = members
-                .into_iter()
-                .map(|member| self.read_member(at, state, operands, receiver, member, got))
-                .collect();
-            return self.lub_all(given);
-        }
-        let value = &rest[1];
-        if let [member] = members[..] {
-            self.write_member(at, state, operands, receiver, member, value, span);
-        } else {
-            // The value is written to each member, so none of them sets its
-            // expectation
-            let value = value.pos();
-            let written = (self.eval(at, state, operands, value), value.span);
-            if written.0 == bottom {
-                return bottom;
-            }
-            let (within, alternatives) = match self.alternatives(receiver.0, span) {
-                Some(alternatives) => (Some(receiver.0), alternatives),
-                None => (None, vec![Some(receiver.0)]),
-            };
-            for member in members {
-                let alternatives = alternatives.iter().flatten().copied();
-                self.each_alternative(alternatives, |flow, ty| {
-                    let resolved = flow.resolve(ty, member, span, true);
-                    let alternative = (ty, receiver.1);
-                    flow.written(
-                        at,
-                        state,
-                        operands,
-                        alternative,
-                        within,
-                        member,
-                        resolved,
-                        written,
-                        span,
-                    );
-                });
-            }
-        }
-        self.nil()
     }
 
     /// `x.(get)` or `x.(set)` read without a call: a function of the name it's
@@ -1183,25 +686,11 @@ impl Flow<'_, '_> {
         name: &str,
         span: Span,
     ) -> TypeId {
-        let call = Call {
-            args: &[],
-            expected: None,
-            span,
-            callee: None,
-            logs: false,
-            isolated: false,
-        };
+        let call = Call::empty(span);
         let member = self.special(name);
         let mut operands = VecDeque::new();
-        self.send(
-            at,
-            state,
-            &mut operands,
-            (receiver, span),
-            member,
-            &[],
-            call,
-        )
+        self.eval_ctx(at, state, &mut operands)
+            .send((receiver, span), member, &[], call)
     }
 
     /// Call a special member of each of a union's alternatives with no arguments,
@@ -1223,56 +712,415 @@ impl Flow<'_, '_> {
         {
             return None;
         }
-        let call = Call {
-            args: &[],
-            expected: None,
-            span,
-            callee: None,
-            logs: false,
-            isolated: false,
-        };
+        let call = Call::empty(span);
         let member = self.special(name);
         let given =
             self.each_alternative(alternatives.into_iter().flatten(), |flow, alternative| {
                 let mut operands = VecDeque::new();
-                let targets = flow.reached(
-                    at,
-                    state,
-                    &mut operands,
-                    (alternative, span),
-                    Some(receiver),
+                let mut eval = flow.eval_ctx(at, state, &mut operands);
+                let access = Access {
+                    receiver: (alternative, span),
+                    within: Some(receiver),
                     member,
-                    &[],
                     span,
-                    false,
-                );
-                let given = flow.call_targets(at, state, &mut operands, targets, call);
+                };
+                let targets = eval.reached(access, &[], false);
+                let given = eval.call_targets(targets, call);
                 (alternative, given)
             });
         Some(given)
     }
 
+    /// Whether `ty` lacks an operator: each alternative, if it's a union
+    fn lacks(&mut self, ty: TypeId, member: Member, span: Span) -> bool {
+        match self.alternatives(ty, span) {
+            Some(alternatives) => alternatives.into_iter().all(|alternative| {
+                alternative.is_some_and(|ty| {
+                    matches!(self.resolve(ty, member, span, false), Resolved::Missing)
+                })
+            }),
+            None => matches!(self.resolve(ty, member, span, false), Resolved::Missing),
+        }
+    }
+}
+
+impl Eval<'_, '_, '_> {
+    /// A call of `impl(Type).(call)`, which instantiates the class object it's
+    /// passed first, with the rest of its arguments, whatever `(call)` the class
+    /// has. It needs the class's own object, since a subclass's `(init)` needn't
+    /// conform, and may bypass a class's `(call)` only inside the class.
+    fn construct_with(&mut self, first: &Expr, call: Call<'_>) -> TypeId {
+        let object = self.eval(first);
+        let call = Call {
+            args: &call.args[1..],
+            ..call
+        };
+        let (bottom, unknown) = (self.flow.db.bottom(), self.flow.db.unknown());
+        if object == bottom || matches!(self.flow.db.ty(object), Type::Unknown(_)) {
+            let callee = if object == bottom { bottom } else { unknown };
+            return self.call_with(callee, &[], call);
+        }
+        let target = match self.flow.class_of(object) {
+            Some(obj) if obj.exact => {
+                if matches!(
+                    self.flow
+                        .solver(&Gas::default())
+                        .constructor(obj.class, true),
+                    Constructor::Call
+                ) && !self.flow.within(obj.class)
+                    && self.flow.observing()
+                {
+                    let class = self.flow.shown(self.flow.db.intern(Type::Decl(obj.class)));
+                    self.flow.problem(Problem::BypassedFactory {
+                        span: first.span,
+                        class,
+                    });
+                }
+                match self
+                    .flow
+                    .solver(&Gas::default())
+                    .default_construction(obj.class)
+                {
+                    _ if self.flow.is_abstract(obj.class) => {
+                        self.flow
+                            .abstract_target(obj.class, obj.instance, first.span)
+                    }
+                    Some(signature) => {
+                        let signature =
+                            signature.map(|signature| self.flow.construction_at(object, signature));
+                        self.flow.init_target(signature, obj.instance, first.span)
+                    }
+                    None => CallTarget::new(None),
+                }
+            }
+            // Only a class's own object constructs: a `Type[C]` may hold a
+            // subclass's, whose `(init)` needn't conform
+            _ => {
+                let meta = self.flow.db.intrinsic(Intrinsic::Meta).map(|base| {
+                    self.flow.db.intern(Type::Apply {
+                        base,
+                        args: vec![Argument::Positional(unknown)].into(),
+                        kind: Kind::Type,
+                    })
+                });
+                self.flow.fits(
+                    self.at,
+                    &[(object, first.span)],
+                    meta,
+                    Misfit::Class,
+                    unknown,
+                );
+                CallTarget::new(None)
+            }
+        };
+        self.call_targets(vec![target], call)
+    }
+
+    /// A call through a method's signatures, passing `receivers` first
+    pub(super) fn call_signature(
+        &mut self,
+        signature: &Signature,
+        receivers: &[(TypeId, Span)],
+        call: Call<'_>,
+    ) -> TypeId {
+        let callee = signature
+            .callee(self.flow.db)
+            .unwrap_or(self.flow.db.unknown());
+        self.call_with(callee, receivers, call)
+    }
+
+    /// Reading a member: a field's value, a getter's or `(get)`'s result, or a
+    /// method bound to the receiver
+    pub(super) fn get(&mut self, expr: &Expr, expected: Option<TypeId>) -> TypeId {
+        let ExprKind::Get { object, member } = &expr.kind else {
+            unreachable!("a member read")
+        };
+        let receiver = self.eval(object);
+        if member.class.is_none() {
+            for (name, set) in [("get", false), ("set", true)] {
+                if member.key == self.flow.special(name).key {
+                    return self.flow.accessor(receiver, set, expr.span);
+                }
+            }
+        }
+        let call = Call {
+            expected,
+            ..Call::empty(expr.span)
+        };
+        self.read_member((receiver, object.span), *member, call)
+    }
+
+    /// Reading a member of a receiver already evaluated, as [`Self::get`] does,
+    /// with `call` reaching a getter or `(get)`
+    fn read_member(&mut self, receiver: (TypeId, Span), member: Member, call: Call<'_>) -> TypeId {
+        let (receiver, object) = receiver;
+        if receiver == self.flow.db.bottom() {
+            return receiver;
+        }
+        let span = call.span;
+        let Some(alternatives) = self.flow.alternatives(receiver, span) else {
+            let access = Access {
+                receiver: (receiver, object),
+                within: None,
+                member,
+                span,
+            };
+            return self.got(access, call);
+        };
+        self.join_alternatives(alternatives, |eval, alternative| match alternative {
+            Some(ty) => {
+                let access = Access {
+                    receiver: (ty, object),
+                    within: Some(receiver),
+                    member,
+                    span,
+                };
+                eval.got(access, call)
+            }
+            None => eval.flow.db.unknown(),
+        })
+    }
+
+    /// Resolve and read a member of a concrete receiver (or an alternative of
+    /// `access.within`), handling fields, getters, `(get)` fallbacks, and
+    /// missing/misused members uniformly for both member reads (`got`) and
+    /// calls through members (`reached`).
+    fn read_resolved(&mut self, access: Access, call: Call<'_>, logs: bool) -> Read {
+        let Access {
+            receiver,
+            within,
+            member,
+            span,
+        } = access;
+        match self.flow.resolve(receiver.0, member, span, logs) {
+            Resolved::Dynamic => Read::Dynamic,
+            Resolved::Missing | Resolved::Fallback { get: None, .. } => {
+                self.flow
+                    .missing(receiver.0, within, member, span, Vec::new(), logs);
+                Read::Dynamic
+            }
+            Resolved::Field(ty) => Read::Value(ty),
+            Resolved::Method(signature, bound) => Read::Method(signature, bound),
+            Resolved::Property {
+                getter: Some(getter),
+                passed,
+                ..
+            } => {
+                let leading = if passed { &[receiver][..] } else { &[] };
+                let call = Call {
+                    callee: Some(member),
+                    isolated: true,
+                    ..call
+                };
+                Read::Value(self.call_signature(&getter, leading, call))
+            }
+            Resolved::Property { getter: None, .. } => {
+                self.flow.misuse(member, span, MemberUse::Read);
+                Read::Dynamic
+            }
+            Resolved::Fallback { get: Some(get), .. } => {
+                let reasons = self.flow.refusals(self.at, self.state, &get, access, false);
+                if !reasons.is_empty() {
+                    self.flow
+                        .missing(receiver.0, within, member, span, reasons, logs);
+                    return Read::Dynamic;
+                }
+                let name = (self.flow.name_literal(member), span);
+                let call = Call {
+                    callee: Some(self.flow.special("get")),
+                    ..call
+                };
+                Read::Value(self.call_signature(&get, &[receiver, name], call))
+            }
+        }
+    }
+
+    /// Reading a member of a receiver that isn't a union, or of an alternative of
+    /// the union `access.within`
+    fn got(&mut self, access: Access, call: Call<'_>) -> TypeId {
+        let unknown = self.flow.db.unknown();
+        match self.read_resolved(access, call, true) {
+            Read::Dynamic => unknown,
+            Read::Value(ty) => ty,
+            Read::Method(signature, bound) => match (signature.single(), bound) {
+                // A method that didn't reify is already a gap
+                (None, _) if signature.callee(self.flow.db).is_none() => unknown,
+                (None, true) => match signature.bound_callee(self.flow.db) {
+                    Some(bound) => bound,
+                    None => self
+                        .flow
+                        .gap(access.span, "a method bound to a receiver it's generic in"),
+                },
+                (None, false) => signature.callee(self.flow.db).unwrap_or(unknown),
+                (Some(signature), true) => match bound_method(self.flow.db, signature) {
+                    Some(bound) => bound,
+                    None => self
+                        .flow
+                        .gap(access.span, "a method bound to a receiver it's generic in"),
+                },
+                (Some(signature), false) => signature,
+            },
+        }
+    }
+
+    /// A method call: the member got from the receiver, called with the call's
+    /// arguments. A method is passed the receiver first. A call of `(get)` or
+    /// `(set)` is field access by name instead (see [`Self::computed_access`]).
+    pub(super) fn invoke(&mut self, expr: &Expr, expected: Option<TypeId>) -> TypeId {
+        let ExprKind::Invoke {
+            receiver: object,
+            member,
+            args,
+        } = &expr.kind
+        else {
+            unreachable!("a method call")
+        };
+        let receiver = self.eval(object);
+        let call = Call {
+            expected,
+            logs: !expr.synthetic,
+            ..Call::with_args(args, expr.span)
+        };
+        // `C.(call) ...` calls the class object, as `C ...` does, so it's typed
+        // by the class's `(call)` or `(init)`, not `Type`'s placeholder
+        if member.key == self.flow.special("call").key
+            && member.class.is_none()
+            && self.flow.class_of(receiver).is_some()
+        {
+            return self.call_value((receiver, object.span), &[], call);
+        }
+        // `impl(Type).(call) cls ...` constructs through `cls` as its default does
+        if member.key == self.flow.special("call").key
+            && let Some(instance) = self.flow.implementation_of(receiver)
+            && let Some(class) = self.flow.class_of_instance(instance)
+            && self.flow.db.intrinsic(Intrinsic::Type)
+                == Some(self.flow.db.intern(Type::Decl(class)))
+            && let [Item::Pos(first), ..] = &args[..]
+        {
+            return self.construct_with(first, call);
+        }
+        if member.class.is_none() {
+            for (name, set) in [("get", false), ("set", true)] {
+                if member.key == self.flow.special(name).key {
+                    let receiver = (receiver, object.span);
+                    return self.computed_access(receiver, set, call);
+                }
+            }
+        }
+        self.send((receiver, object.span), *member, &[], call)
+    }
+
+    /// A call of `(get)` or `(set)`, which the runtime makes as field access by
+    /// name: `x.(get) name` reads `x.name`, and `x.(set) name value` writes it,
+    /// so a class's own `(get)` and `(set)` are reached only as the fallback for a
+    /// name without a member. Through `impl`, `impl(C).(get) x name` takes the
+    /// instance first, which must be one of `C`'s. A name that's a symbol literal,
+    /// or a union of them, is the member or members it names; any other symbol is
+    /// dynamic. A call of another shape is checked as a call of [`Flow::accessor`].
+    fn computed_access(&mut self, receiver: (TypeId, Span), set: bool, call: Call<'_>) -> TypeId {
+        let (bottom, unknown) = (self.flow.db.bottom(), self.flow.db.unknown());
+        if receiver.0 == bottom || matches!(self.flow.db.ty(receiver.0), Type::Unknown(_)) {
+            return self.call_with(receiver.0, &[], call);
+        }
+        let unbound = self.flow.unbound_instance(receiver.0);
+        let arity = usize::from(unbound.is_some()) + 1 + usize::from(set);
+        // A call of another shape is checked against the accessor read without
+        // a call, which reports what it doesn't take or lacks
+        if call.args.len() != arity || !call.args.iter().all(|item| matches!(item, Item::Pos(_))) {
+            let accessor = self.flow.accessor(receiver.0, set, call.span);
+            return self.call_with(accessor, &[], call);
+        }
+        let (receiver, rest) = match unbound {
+            Some(instance) => {
+                let first = call.args[0].pos();
+                let object = self.eval(first);
+                // The class's members are looked up, as the runtime does
+                let object = match instance {
+                    Some(instance) if object != bottom => {
+                        self.flow.store(self.at, object, instance, first.span);
+                        instance
+                    }
+                    _ => object,
+                };
+                ((object, first.span), &call.args[1..])
+            }
+            None => (receiver, call.args),
+        };
+        let name = rest[0].pos();
+        let named = self.eval(name);
+        if receiver.0 == bottom || named == bottom {
+            return bottom;
+        }
+        let Some(members) = self.flow.named_members(named) else {
+            if let Some(sym) = self.flow.db.intrinsic(Intrinsic::Sym) {
+                self.flow.store(self.at, named, sym, name.span);
+            }
+            if !set {
+                return unknown;
+            }
+            let value = self.eval(rest[1].pos());
+            return if value == bottom {
+                bottom
+            } else {
+                self.flow.nil()
+            };
+        };
+        let span = call.span;
+        if !set {
+            let got = Call { args: &[], ..call };
+            let given: Vec<TypeId> = members
+                .into_iter()
+                .map(|member| self.read_member(receiver, member, got))
+                .collect();
+            return self.flow.lub_all(given);
+        }
+        let value = &rest[1];
+        if let [member] = members[..] {
+            self.write_member(receiver, member, value, span);
+        } else {
+            // The value is written to each member, so none of them sets its
+            // expectation
+            let value = value.pos();
+            let written = (self.eval(value), value.span);
+            if written.0 == bottom {
+                return bottom;
+            }
+            let (within, alternatives) = match self.flow.alternatives(receiver.0, span) {
+                Some(alternatives) => (Some(receiver.0), alternatives),
+                None => (None, vec![Some(receiver.0)]),
+            };
+            for member in members {
+                let alternatives = alternatives.iter().flatten().copied();
+                self.each_alternative(alternatives, |eval, ty| {
+                    let resolved = eval.flow.resolve(ty, member, span, true);
+                    let access = Access {
+                        receiver: (ty, receiver.1),
+                        within,
+                        member,
+                        span,
+                    };
+                    eval.written(access, resolved, written);
+                });
+            }
+        }
+        self.flow.nil()
+    }
+
     /// Call a receiver's member with `leading` arguments, already evaluated, and
     /// then `call`'s own
-    #[expect(clippy::too_many_arguments, reason = "a call through a member")]
     fn send(
         &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
         receiver: (TypeId, Span),
         member: Member,
         leading: &[(TypeId, Span)],
         call: Call<'_>,
     ) -> TypeId {
-        let bottom = self.db.bottom();
+        let bottom = self.flow.db.bottom();
         if receiver.0 == bottom {
-            return self.call_with(at, state, operands, bottom, leading, call);
+            return self.call_with(bottom, leading, call);
         }
-        let targets = self.member_targets(
-            at, state, operands, receiver, member, leading, call.span, call.logs,
-        );
-        self.call_targets(at, state, operands, targets, call)
+        let targets = self.member_targets(receiver, member, leading, call.span, call.logs);
+        self.call_targets(targets, call)
     }
 
     /// The targets a call through a receiver's member reaches, passing `leading`
@@ -1280,167 +1128,88 @@ impl Flow<'_, '_> {
     /// a member's value that is one. A getter or `(get)` is called here, with no
     /// arguments, for the value it gives. A use written in source `logs` the
     /// members it reaches.
-    #[expect(clippy::too_many_arguments, reason = "a call through a member")]
     fn member_targets(
         &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
         receiver: (TypeId, Span),
         member: Member,
         leading: &[(TypeId, Span)],
         span: Span,
         logs: bool,
     ) -> Vec<CallTarget> {
-        let Some(alternatives) = self.alternatives(receiver.0, span) else {
-            return self.reached(
-                at, state, operands, receiver, None, member, leading, span, logs,
-            );
-        };
-        let targets = self.each_alternative(alternatives, |flow, alternative| match alternative {
-            Some(ty) => flow.reached(
-                at,
-                state,
-                operands,
-                (ty, receiver.1),
-                Some(receiver.0),
+        let Some(alternatives) = self.flow.alternatives(receiver.0, span) else {
+            let access = Access {
+                receiver,
+                within: None,
                 member,
-                leading,
                 span,
-                logs,
-            ),
+            };
+            return self.reached(access, leading, logs);
+        };
+        let targets = self.each_alternative(alternatives, |eval, alternative| match alternative {
+            Some(ty) => {
+                let access = Access {
+                    receiver: (ty, receiver.1),
+                    within: Some(receiver.0),
+                    member,
+                    span,
+                };
+                eval.reached(access, leading, logs)
+            }
             None => vec![CallTarget::dynamic(leading)],
         });
         targets.into_iter().flatten().collect()
     }
 
     /// [`Self::member_targets`] for a receiver that isn't a union, or an
-    /// alternative of the union `within`
-    #[expect(clippy::too_many_arguments, reason = "a call through a member")]
+    /// alternative of the union `access.within`
     fn reached(
         &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        receiver: (TypeId, Span),
-        within: Option<TypeId>,
-        member: Member,
+        access: Access,
         leading: &[(TypeId, Span)],
-        span: Span,
         logs: bool,
     ) -> Vec<CallTarget> {
-        // A getter's result, or `(get)`'s, called with the arguments
-        let got = Call {
-            args: &[],
-            expected: None,
-            span,
-            callee: None,
-            logs: false,
-            isolated: false,
-        };
-        match self.resolve(receiver.0, member, span, logs) {
-            Resolved::Dynamic => vec![CallTarget::dynamic(leading)],
-            Resolved::Missing | Resolved::Fallback { get: None, .. } => {
-                self.missing(receiver.0, within, member, span, Vec::new(), logs);
-                vec![CallTarget::dynamic(leading)]
+        match self.read_resolved(access, Call::empty(access.span), logs) {
+            Read::Dynamic => vec![CallTarget::dynamic(leading)],
+            Read::Value(ty) => {
+                self.flow
+                    .value_targets((ty, access.receiver.1), leading, access.span)
             }
-            Resolved::Field(ty) => self.value_targets((ty, receiver.1), leading, span),
-            Resolved::Method(signature, bound) => {
+            Read::Method(signature, bound) => {
                 let receivers = match bound {
-                    true => [receiver].iter().chain(leading).copied().collect(),
+                    true => [access.receiver].iter().chain(leading).copied().collect(),
                     false => leading.to_vec(),
                 };
                 vec![CallTarget {
                     signature,
                     receivers,
-                    member: Some(member),
+                    member: Some(access.member),
                     instance: None,
                     isolated: false,
                 }]
-            }
-            Resolved::Property {
-                getter: Some(getter),
-                passed,
-                ..
-            } => {
-                let receivers = if passed { &[receiver][..] } else { &[] };
-                let got = Call {
-                    callee: Some(member),
-                    isolated: true,
-                    ..got
-                };
-                let value = self.call_signature(at, state, operands, &getter, receivers, got);
-                self.value_targets((value, receiver.1), leading, span)
-            }
-            Resolved::Property { getter: None, .. } => {
-                self.misuse(member, span, MemberUse::Read);
-                vec![CallTarget::dynamic(leading)]
-            }
-            Resolved::Fallback { get: Some(get), .. } => {
-                let reasons = self.refusals(at, state, &get, receiver, member, false, span);
-                if !reasons.is_empty() {
-                    self.missing(receiver.0, within, member, span, reasons, logs);
-                    return vec![CallTarget::dynamic(leading)];
-                }
-                let name = (self.name_literal(member), span);
-                let got = Call {
-                    callee: Some(self.special("get")),
-                    ..got
-                };
-                let value = self.call_signature(at, state, operands, &get, &[receiver, name], got);
-                self.value_targets((value, receiver.1), leading, span)
             }
         }
     }
 
     /// Writing a member: a field's type must admit the value, and a setter or
     /// `(set)` is called with it as its argument
-    #[expect(clippy::too_many_arguments, reason = "a write's parts")]
-    pub(super) fn set(
-        &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        object: &Expr,
-        member: Member,
-        value: &Item,
-        span: Span,
-    ) {
-        let receiver = self.eval(at, state, operands, object);
-        self.write_member(
-            at,
-            state,
-            operands,
-            (receiver, object.span),
-            member,
-            value,
-            span,
-        );
+    pub(super) fn set(&mut self, object: &Expr, member: Member, value: &Item, span: Span) {
+        let receiver = self.eval(object);
+        self.write_member((receiver, object.span), member, value, span);
     }
 
     /// Writing a member of a receiver already evaluated, as [`Self::set`] does
-    #[expect(clippy::too_many_arguments, reason = "a write's parts")]
-    fn write_member(
-        &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        receiver: (TypeId, Span),
-        member: Member,
-        value: &Item,
-        span: Span,
-    ) {
+    fn write_member(&mut self, receiver: (TypeId, Span), member: Member, value: &Item, span: Span) {
         let (receiver, object) = receiver;
         // Each alternative's member, as a union's alternatives are written
-        let (within, alternatives) = match self.alternatives(receiver, span) {
-            _ if receiver == self.db.bottom() => (None, Vec::new()),
+        let (within, alternatives) = match self.flow.alternatives(receiver, span) {
+            _ if receiver == self.flow.db.bottom() => (None, Vec::new()),
             Some(alternatives) => (Some(receiver), alternatives),
             None => (None, vec![Some(receiver)]),
         };
         let resolved: Vec<_> = alternatives
             .into_iter()
             .flatten()
-            .map(|ty| (ty, self.resolve(ty, member, span, true)))
+            .map(|ty| (ty, self.flow.resolve(ty, member, span, true)))
             .collect();
         let field = |resolved: &Resolved| matches!(resolved, Resolved::Field(_));
         let accessor = |resolved: &Resolved| {
@@ -1456,20 +1225,18 @@ impl Flow<'_, '_> {
         if resolved.iter().any(|(_, resolved)| accessor(resolved))
             && !resolved.iter().any(|(_, resolved)| field(resolved))
         {
-            let targets = self.each_alternative(resolved, |flow, (receiver, resolved)| {
-                let receiver = (receiver, object);
-                flow.write_target(at, state, receiver, within, member, resolved, span)
+            let targets = self.each_alternative(resolved, |eval, (receiver, resolved)| {
+                let access = Access {
+                    receiver: (receiver, object),
+                    within,
+                    member,
+                    span,
+                };
+                eval.write_target(access, resolved)
                     .unwrap_or_else(|| CallTarget::dynamic(&[]))
             });
-            let call = Call {
-                args: slice::from_ref(value),
-                expected: None,
-                span,
-                callee: None,
-                logs: false,
-                isolated: false,
-            };
-            self.call_targets(at, state, operands, targets, call);
+            let call = Call::with_args(slice::from_ref(value), span);
+            self.call_targets(targets, call);
             return;
         }
         // The value is expected to be what every field takes, if they agree
@@ -1482,80 +1249,57 @@ impl Flow<'_, '_> {
             .flatten()
             .filter(|&ty| fields.all(|other| other == Some(ty)));
         let value = value.pos();
-        let written = self.expect(at, state, operands, value, expected);
-        let written = (written, value.span);
-        self.each_alternative(resolved, |flow, (receiver, resolved)| {
-            let receiver = (receiver, object);
-            flow.written(
-                at, state, operands, receiver, within, member, resolved, written, span,
-            );
+        let written = (self.expect(value, expected), value.span);
+        self.each_alternative(resolved, |eval, (receiver, resolved)| {
+            let access = Access {
+                receiver: (receiver, object),
+                within,
+                member,
+                span,
+            };
+            eval.written(access, resolved, written);
         });
     }
 
     /// Writing `written`, already evaluated, to a resolved member of a receiver
-    /// that isn't a union, or of an alternative of the union `within`
-    #[expect(clippy::too_many_arguments, reason = "a write's parts")]
-    fn written(
-        &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        receiver: (TypeId, Span),
-        within: Option<TypeId>,
-        member: Member,
-        resolved: Resolved,
-        written: (TypeId, Span),
-        span: Span,
-    ) {
+    /// that isn't a union, or of an alternative of the union `access.within`
+    fn written(&mut self, access: Access, resolved: Resolved, written: (TypeId, Span)) {
         if let Resolved::Field(ty) = resolved {
-            self.store(at, written.0, ty, written.1);
+            self.flow.store(self.at, written.0, ty, written.1);
             return;
         }
-        let Some(mut target) =
-            self.write_target(at, state, receiver, within, member, resolved, span)
-        else {
+        let Some(mut target) = self.write_target(access, resolved) else {
             return;
         };
         target.receivers.push(written);
-        let call = Call {
-            args: &[],
-            expected: None,
-            span,
-            callee: None,
-            logs: false,
-            isolated: false,
-        };
-        self.call_targets(at, state, operands, vec![target], call);
+        self.call_targets(vec![target], Call::empty(access.span));
     }
 
     /// What writing a resolved member that isn't a field calls, passing the value
     /// after its receivers: a setter, which runs without the caller's channels, or
     /// `(set)` passed the member's name first.
     /// `None` if the member is dynamic, or can't be written, which is reported.
-    #[expect(clippy::too_many_arguments, reason = "a write's parts")]
-    fn write_target(
-        &mut self,
-        at: At,
-        state: &State,
-        receiver: (TypeId, Span),
-        within: Option<TypeId>,
-        member: Member,
-        resolved: Resolved,
-        span: Span,
-    ) -> Option<CallTarget> {
+    fn write_target(&mut self, access: Access, resolved: Resolved) -> Option<CallTarget> {
+        let Access {
+            receiver,
+            within,
+            member,
+            span,
+        } = access;
         let (signature, receivers, called, isolated) = match resolved {
             Resolved::Dynamic => return None,
             Resolved::Missing | Resolved::Fallback { set: None, .. } => {
-                self.missing(receiver.0, within, member, span, Vec::new(), true);
+                self.flow
+                    .missing(receiver.0, within, member, span, Vec::new(), true);
                 return None;
             }
             Resolved::Field(_) => unreachable!("a field is stored"),
             Resolved::Method(..) => {
-                self.misuse(member, span, MemberUse::Method);
+                self.flow.misuse(member, span, MemberUse::Method);
                 return None;
             }
             Resolved::Property { setter: None, .. } => {
-                self.misuse(member, span, MemberUse::Write);
+                self.flow.misuse(member, span, MemberUse::Write);
                 return None;
             }
             Resolved::Property {
@@ -1567,13 +1311,14 @@ impl Flow<'_, '_> {
                 (setter, receivers, member, true)
             }
             Resolved::Fallback { set: Some(set), .. } => {
-                let reasons = self.refusals(at, state, &set, receiver, member, true, span);
+                let reasons = self.flow.refusals(self.at, self.state, &set, access, true);
                 if !reasons.is_empty() {
-                    self.missing(receiver.0, within, member, span, reasons, true);
+                    self.flow
+                        .missing(receiver.0, within, member, span, reasons, true);
                     return None;
                 }
-                let name = (self.name_literal(member), span);
-                (set, vec![receiver, name], self.special("set"), false)
+                let name = (self.flow.name_literal(member), span);
+                (set, vec![receiver, name], self.flow.special("set"), false)
             }
         };
         Some(CallTarget {
@@ -1586,123 +1331,66 @@ impl Flow<'_, '_> {
     }
 
     /// Indexing: `(index)` called with the index
-    pub(super) fn index(
-        &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        expr: &Expr,
-        expected: Option<TypeId>,
-    ) -> TypeId {
+    pub(super) fn index(&mut self, expr: &Expr, expected: Option<TypeId>) -> TypeId {
         let ExprKind::Index { object, index } = &expr.kind else {
             unreachable!("an index")
         };
-        let receiver = self.eval(at, state, operands, object);
+        let receiver = self.eval(object);
         let call = Call {
-            args: slice::from_ref(&**index),
             expected,
-            span: expr.span,
-            callee: None,
-            logs: false,
-            isolated: false,
+            ..Call::with_args(slice::from_ref(&**index), expr.span)
         };
-        let member = self.special("index");
-        let receiver = (receiver, object.span);
-        self.send(at, state, operands, receiver, member, &[], call)
+        let member = self.flow.special("index");
+        self.send((receiver, object.span), member, &[], call)
     }
 
     /// Assigning at an index: `(assign)` called with `args`, the index and the
     /// value
-    pub(super) fn assign_index(
-        &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        object: &Expr,
-        args: &[Item],
-        span: Span,
-    ) {
-        let receiver = self.eval(at, state, operands, object);
-        let call = Call {
-            args,
-            expected: None,
-            span,
-            callee: None,
-            logs: false,
-            isolated: false,
-        };
-        let member = self.special("assign");
-        let receiver = (receiver, object.span);
-        self.send(at, state, operands, receiver, member, &[], call);
+    pub(super) fn assign_index(&mut self, object: &Expr, args: &[Item], span: Span) {
+        let receiver = self.eval(object);
+        let call = Call::with_args(args, span);
+        let member = self.flow.special("assign");
+        self.send((receiver, object.span), member, &[], call);
     }
 
     /// A unary operator: `!` is a `Bool`, and the others call the operand's
     /// special method
-    pub(super) fn unary(
-        &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        expr: &Expr,
-    ) -> TypeId {
+    pub(super) fn unary(&mut self, expr: &Expr) -> TypeId {
         let ExprKind::Unary { op, operand } = &expr.kind else {
             unreachable!("a unary operator")
         };
         let operand = operand.pos();
-        let value = self.eval(at, state, operands, operand);
-        if value == self.db.bottom() {
+        let value = self.eval(operand);
+        if value == self.flow.db.bottom() {
             return value;
         }
         let name = match op {
-            Op::Bang => return self.intrinsic(Intrinsic::Bool),
+            Op::Bang => return self.flow.intrinsic(Intrinsic::Bool),
             Op::Minus => "neg",
             Op::Tilde => "bnot",
-            _ => return self.gap(expr.span, "an operator without a rule"),
+            _ => return self.flow.gap(expr.span, "an operator without a rule"),
         };
-        let call = Call {
-            args: &[],
-            expected: None,
-            span: expr.span,
-            callee: None,
-            logs: false,
-            isolated: false,
-        };
-        let member = self.special(name);
-        let targets = self.member_targets(
-            at,
-            state,
-            operands,
-            (value, operand.span),
-            member,
-            &[],
-            call.span,
-            call.logs,
-        );
-        self.call_targets(at, state, operands, targets, call)
+        let call = Call::empty(expr.span);
+        let member = self.flow.special(name);
+        self.send((value, operand.span), member, &[], call)
     }
 
     /// A binary operator: `==` and `!=` are `Bool`s, and the comparisons require
     /// `(lt)` and are `Bool`s. The others call their special methods. As the
     /// runtime does, an operator its left operand lacks is dispatched on its right:
     /// its reflected method, such as `(radd)` for `(add)`.
-    pub(super) fn binary(
-        &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        expr: &Expr,
-    ) -> TypeId {
+    pub(super) fn binary(&mut self, expr: &Expr) -> TypeId {
         let ExprKind::Binary { op, operands: pair } = &expr.kind else {
             unreachable!("a binary operator")
         };
-        let bottom = self.db.bottom();
+        let bottom = self.flow.db.bottom();
         let [left, right] = pair.each_ref().map(Item::pos);
-        let lhs = self.eval(at, state, operands, left);
-        let rhs = self.eval(at, state, operands, right);
+        let lhs = self.eval(left);
+        let rhs = self.eval(right);
         if lhs == bottom || rhs == bottom {
             return bottom;
         }
-        let boolean = self.intrinsic(Intrinsic::Bool);
+        let boolean = self.flow.intrinsic(Intrinsic::Bool);
         // The method, the one the right operand is dispatched to, and whether it's a
         // comparison
         let (name, reflected, compared) = match op {
@@ -1720,24 +1408,17 @@ impl Flow<'_, '_> {
             Op::Caret => ("bxor", "rbxor", false),
             Op::LtLt => ("shl", "rshl", false),
             Op::GtGt => ("shr", "rshr", false),
-            _ => return self.gap(expr.span, "an operator without a rule"),
+            _ => return self.flow.gap(expr.span, "an operator without a rule"),
         };
-        let call = Call {
-            args: &[],
-            expected: None,
-            span: expr.span,
-            callee: None,
-            logs: false,
-            isolated: false,
-        };
-        let (member, reflected) = (self.special(name), self.special(reflected));
+        let call = Call::empty(expr.span);
+        let (member, reflected) = (self.flow.special(name), self.flow.special(reflected));
         let (lhs, rhs) = ((lhs, left.span), (rhs, right.span));
         // Each alternative of the left operand dispatches on its own
-        let (within, alternatives) = match self.alternatives(lhs.0, call.span) {
+        let (within, alternatives) = match self.flow.alternatives(lhs.0, call.span) {
             Some(alternatives) => (Some(lhs.0), alternatives),
             None => (None, vec![Some(lhs.0)]),
         };
-        let targets = self.each_alternative(alternatives, |flow, alternative| {
+        let targets = self.each_alternative(alternatives, |eval, alternative| {
             let Some(ty) = alternative else {
                 return vec![CallTarget::dynamic(&[])];
             };
@@ -1746,113 +1427,32 @@ impl Flow<'_, '_> {
             let reflected_member = if matches!(
                 op,
                 Op::Plus | Op::Star | Op::Amp | Op::Bar | Op::Caret | Op::EqEq | Op::BangEq
-            ) && flow.lacks(rhs.0, reflected, span)
+            ) && eval.flow.lacks(rhs.0, reflected, span)
             {
                 member
             } else {
                 reflected
             };
-            let reflect =
-                flow.lacks(ty, member, span) && !flow.lacks(rhs.0, reflected_member, span);
+            let reflect = eval.flow.lacks(ty, member, span)
+                && !eval.flow.lacks(rhs.0, reflected_member, span);
             match reflect {
-                true => flow.member_targets(
-                    at,
-                    state,
-                    operands,
-                    rhs,
-                    reflected_member,
-                    &[alternative],
-                    span,
-                    false,
-                ),
-                false => flow.reached(
-                    at,
-                    state,
-                    operands,
-                    alternative,
-                    within,
-                    member,
-                    &[rhs],
-                    span,
-                    false,
-                ),
+                true => eval.member_targets(rhs, reflected_member, &[alternative], span, false),
+                false => {
+                    let access = Access {
+                        receiver: alternative,
+                        within,
+                        member,
+                        span,
+                    };
+                    eval.reached(access, &[rhs], false)
+                }
             }
         });
         let targets = targets.into_iter().flatten().collect();
-        let result = self.call_targets(at, state, operands, targets, call);
+        let result = self.call_targets(targets, call);
         match compared && result != bottom {
             true => boolean,
             false => result,
-        }
-    }
-
-    /// Whether `ty` lacks an operator: each alternative, if it's a union
-    fn lacks(&mut self, ty: TypeId, member: Member, span: Span) -> bool {
-        match self.alternatives(ty, span) {
-            Some(alternatives) => alternatives.into_iter().all(|alternative| {
-                alternative.is_some_and(|ty| {
-                    matches!(self.resolve(ty, member, span, false), Resolved::Missing)
-                })
-            }),
-            None => matches!(self.resolve(ty, member, span, false), Resolved::Missing),
-        }
-    }
-
-    /// A range: a `Range` constructed from its bounds, solved toward what's
-    /// expected of it
-    pub(super) fn range(
-        &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        expr: &Expr,
-        expected: Option<TypeId>,
-    ) -> TypeId {
-        match self.prepare_range(at, state, operands, expr) {
-            Ok(call) => self.finish_prepared(at, call, expected),
-            Err(ty) => ty,
-        }
-    }
-
-    /// A range's construction, its bounds evaluated: since both have the same
-    /// type, the bounds present are passed first. Its type instead, if it
-    /// constructs nothing.
-    pub(super) fn prepare_range(
-        &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        expr: &Expr,
-    ) -> Result<PreparedCall, TypeId> {
-        let ExprKind::Range { bounds } = &expr.kind else {
-            unreachable!("a range")
-        };
-        let bottom = self.db.bottom();
-        let bounds: Vec<_> = bounds
-            .iter()
-            .flatten()
-            .map(|bound| (self.eval(at, state, operands, bound), bound.span))
-            .collect();
-        if bounds.iter().any(|&(ty, _)| ty == bottom) {
-            return Err(bottom);
-        }
-        let Some(class) = self.designated(Designated::Range) else {
-            return Err(self.db.unknown());
-        };
-        let call = Call {
-            args: &[],
-            expected: None,
-            span: expr.span,
-            callee: None,
-            logs: false,
-            isolated: false,
-        };
-        // The VM builds a range literal itself, without calling `Range`
-        match self.solver(&Gas::default()).default_construction(class) {
-            Some(Some(signature)) if let Some(constructor) = signature.callee(self.db) => {
-                Ok(self.prepare_call(at, state, operands, constructor, &bounds, call))
-            }
-            _ => Err(self.gap(expr.span, "a range without a constructor")),
         }
     }
 }

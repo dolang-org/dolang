@@ -56,7 +56,7 @@ fn generic_callees_are_instantiated_once_per_use() {
     assert!(s.solve().iter().all(|o| o.status == Status::Unresolved));
     // Two results and one binder variable for each call
     assert_eq!(s.variable_count(), 4);
-    assert_eq!(s.instantiations.borrow().len(), 2);
+    assert_eq!(s.memos.instantiations.borrow().len(), 2);
     let mut binders = FxHashSet::default();
     for (result, arg) in results.into_iter().zip([int, str]) {
         let lower: Vec<_> = s.bounds(variable_id(result)).lower().collect();
@@ -109,7 +109,7 @@ fn invariant_arguments_force_instantiated_binders() {
     s.constrain(result, s.closed(int), Provenance::default());
     assert!(s.solve().iter().all(|o| o.status == Status::Proven));
     assert_eq!(s.variable_count(), variables);
-    assert_eq!(s.instantiations.borrow().len(), 1);
+    assert_eq!(s.memos.instantiations.borrow().len(), 1);
     assert_eq!(s.reify(result), Ok(int));
 }
 

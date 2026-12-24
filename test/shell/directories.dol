@@ -85,7 +85,7 @@ def remote_repl_keeps_history_on_the_host()
       finally
         time.timeout 30 do agent.stop()
     let output = BinBuf()
-    env XDG_STATE_HOME: $state do
+    env XDG_STATE_HOME: $state TERM: nil do
       run $shell.exe --no-cache $script $(_vfs.bin())
         stdin: ["echo remote-repl\n"]
         stdout: $output

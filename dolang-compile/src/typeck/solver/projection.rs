@@ -39,7 +39,7 @@
 
 use super::item::Change;
 use super::*;
-use crate::typeck::r#type::Case;
+use crate::typeck::types::Case;
 
 /// Whether a caller of [`Solver::evaluate`] takes a term above the projection,
 /// as only the actual side of a judgment may, or below it, as only the
@@ -150,6 +150,21 @@ impl Solver<'_> {
         )
     }
 
+    /// Evaluate a closed item projection, restriction, or member schema one
+    /// step. Returns `Ok(None)` when `ty` is none of those or an item
+    /// projection does not reduce.
+    pub(super) fn evaluate_closed(&self, ty: TypeId) -> Result<Option<TypeId>, Issue> {
+        match *self.db.ty(ty) {
+            Type::Union(_) => self.evaluate_items(ty),
+            Type::Restricted {
+                schema,
+                restriction,
+            } => self.restricted(schema, restriction).map(Some),
+            Type::Fields { target, access } => self.fields(target, access).map(Some),
+            _ => Ok(None),
+        }
+    }
+
     /// The exact step of [`Self::evaluate`]
     fn exact(&self, view: TypeView) -> Result<Evaluation, Issue> {
         let open = view.environment != self.empty_environment();
@@ -179,6 +194,33 @@ impl Solver<'_> {
                 },
                 Err(residual) => Err(residual.into()),
             },
+            // A restriction is evaluated once its schema and key are
+            // substituted
+            Type::Restricted { .. } if open => match self.reify(Term::View(view)) {
+                Ok(reified) => exact(reified),
+                // A skolem key is known only by its bounds
+                Err(Residual::Escape) => match self.evaluate_skolem_restriction(view)? {
+                    Some(schema) => exact(schema),
+                    None => stuck(false),
+                },
+                Err(residual) => Err(residual.into()),
+            },
+            // A member schema is evaluated once its target is substituted. A
+            // rigid or skolem target's relates only as itself.
+            Type::Fields { .. } if open => match self.reify(Term::View(view)) {
+                Ok(reified) => exact(reified),
+                Err(Residual::Escape) => stuck(false),
+                Err(residual) => Err(residual.into()),
+            },
+            // A repeated schema is reduced once its count is substituted (see
+            // `Database::reduce_repeat`). One whose count is rigid or a skolem
+            // relates only as itself, or by what it exposes.
+            Type::Repeat { .. } if open => match self.reify(Term::View(view)) {
+                Ok(reified) => exact(reified),
+                Err(Residual::Escape) => stuck(false),
+                Err(Residual::Inference) => stuck(true),
+                Err(residual) => Err(residual.into()),
+            },
             Type::Union(ref members) => {
                 // Interning evaluates a projection only of a schema written
                 // out, so one of a transparent declaration is evaluated once
@@ -196,53 +238,19 @@ impl Solver<'_> {
                 }
                 // An item projection takes the solver to select by its key.
                 // One that can't be evaluated is left for the rules of unions.
-                match self.evaluate_items(view.ty) {
+                match self.evaluate_closed(view.ty) {
                     Ok(Some(evaluated)) => exact(evaluated),
                     Ok(None) | Err(Issue::Residual(_)) => stuck(false),
                     Err(issue) => Err(issue),
                 }
             }
-            // A restriction is evaluated once its schema and key are
-            // substituted
-            Type::Restricted { .. } if open => match self.reify(Term::View(view)) {
-                Ok(reified) => exact(reified),
-                // A skolem key is known only by its bounds
-                Err(Residual::Escape) => match self.evaluate_skolem_restriction(view)? {
-                    Some(schema) => exact(schema),
-                    None => stuck(false),
-                },
-                Err(residual) => Err(residual.into()),
-            },
-            // A restriction that holds is its schema. One that can't be
-            // evaluated relates only as itself.
-            Type::Restricted {
-                schema,
-                restriction,
-            } => match self.restricted(schema, restriction) {
-                Ok(schema) => exact(schema),
-                Err(Issue::Residual(_)) => stuck(false),
+            // A restriction that holds is its schema, and a member schema is
+            // the schema it lists. One that can't be evaluated relates only as
+            // itself.
+            Type::Restricted { .. } | Type::Fields { .. } => match self.evaluate_closed(view.ty) {
+                Ok(Some(evaluated)) => exact(evaluated),
+                Ok(None) | Err(Issue::Residual(_)) => stuck(false),
                 Err(issue) => Err(issue),
-            },
-            // A member schema is evaluated once its target is substituted. A
-            // rigid or skolem target's relates only as itself.
-            Type::Fields { .. } if open => match self.reify(Term::View(view)) {
-                Ok(reified) => exact(reified),
-                Err(Residual::Escape) => stuck(false),
-                Err(residual) => Err(residual.into()),
-            },
-            Type::Fields { target, access } => match self.fields(target, access) {
-                Ok(schema) => exact(schema),
-                Err(Issue::Residual(_)) => stuck(false),
-                Err(issue) => Err(issue),
-            },
-            // A repeated schema is reduced once its count is substituted (see
-            // `Database::reduce_repeat`). One whose count is rigid or a skolem
-            // relates only as itself, or by what it exposes.
-            Type::Repeat { .. } if open => match self.reify(Term::View(view)) {
-                Ok(reified) => exact(reified),
-                Err(Residual::Escape) => stuck(false),
-                Err(Residual::Inference) => stuck(true),
-                Err(residual) => Err(residual.into()),
             },
             _ => stuck(false),
         }

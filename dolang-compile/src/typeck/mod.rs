@@ -36,15 +36,16 @@ mod flow;
 mod lower;
 mod report;
 pub(crate) mod settings;
+mod settle;
+mod smoke;
 mod solver;
 #[cfg(feature = "debug")]
 mod trace;
-mod r#type;
 pub(crate) mod typelib;
+mod types;
 mod undecided;
 
 use std::{
-    borrow::Cow,
     io::Write,
     num::NonZeroUsize,
     path::{Path, PathBuf},
@@ -52,7 +53,7 @@ use std::{
 };
 
 use dolang_util::sort::SortDyn;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 use crate::{
     Error, ErrorInfo, Mode, Unit, UnitId,
@@ -61,7 +62,7 @@ use crate::{
 
 pub use analysis::{Analysis, Declaration, Judged, Node};
 pub use flow::Role;
-pub use r#type::Style;
+pub use types::Style;
 
 /// A module's typelib, as [`Checked::typelib`] wrote it, decoded and found to be one this
 /// checker reads. It borrows its text from the bytes it was read from, or owns it
@@ -356,7 +357,7 @@ impl<'u> Check<'u> {
     }
 
     fn elaborate(self) -> (Checked, elab::Tables<'u>) {
-        let mut db = r#type::Database::new();
+        let mut db = types::Database::new();
         for index in 0..self.units.len() {
             assert_eq!(
                 db.allocate_unit().index(),
@@ -391,11 +392,12 @@ impl<'u> Check<'u> {
         // Every later pass runs in a fork per unit, so no unit's results depend on
         // what another interned
         let shared = db.share();
-        let (mut outputs, settled) = check_units(&shared, &tables, self.threads, self.analysis);
+        let (mut outputs, settled) =
+            settle::check_units(&shared, &tables, self.threads, self.analysis);
         // Written once settled, with what public declarations settled to
         let typelibs = self
             .typelibs
-            .then(|| typelibs(&tables, &settled, self.nominations));
+            .then(|| typelib::typelibs(&tables, &settled, self.nominations));
         // Gather each kind of output across units, in the order the passes ran
         let mut unresolved = Vec::new();
         for output in &mut outputs {
@@ -475,10 +477,10 @@ impl<'u> Check<'u> {
 /// analysis nor test inspection is requested
 #[cfg(not(test))]
 fn gather_diagnostics(
-    outputs: Vec<UnitOutput>,
+    outputs: Vec<settle::UnitOutput>,
     diags: &mut Vec<elab::UnitDiag>,
     unresolved: &mut Vec<elab::Unresolved>,
-    subjects: &mut Vec<(r#type::UnitSpan, flow::Subject)>,
+    subjects: &mut Vec<(types::UnitSpan, flow::Subject)>,
 ) {
     for (index, output) in outputs.into_iter().enumerate() {
         let unit = UnitId::from_index(index);
@@ -493,7 +495,7 @@ fn gather_diagnostics(
             subjects.extend(
                 run.subjects
                     .into_iter()
-                    .map(|(span, subject)| (r#type::UnitSpan { unit, span }, subject)),
+                    .map(|(span, subject)| (types::UnitSpan { unit, span }, subject)),
             );
         }
         flow::sort(&mut problems, &mut undecided);
@@ -504,7 +506,7 @@ fn gather_diagnostics(
             undecided
                 .into_iter()
                 .map(|(span, residual)| elab::Unresolved {
-                    span: r#type::UnitSpan { unit, span },
+                    span: types::UnitSpan { unit, span },
                     residual,
                 }),
         );
@@ -515,24 +517,24 @@ fn gather_diagnostics(
 /// declaration labels, merge facts, and construct `Analysis` if requested
 #[expect(clippy::type_complexity, reason = "internal check collection tuple")]
 fn collect_full(
-    shared: &Arc<r#type::Shared>,
+    shared: &Arc<types::Shared>,
     tables: &elab::Tables<'_>,
-    outputs: Vec<UnitOutput>,
+    outputs: Vec<settle::UnitOutput>,
     want_analysis: bool,
     diags: &mut Vec<elab::UnitDiag>,
     unresolved: &mut Vec<elab::Unresolved>,
-    subjects: &mut Vec<(r#type::UnitSpan, flow::Subject)>,
+    subjects: &mut Vec<(types::UnitSpan, flow::Subject)>,
 ) -> (
     Arc<analysis::Types>,
     Vec<Option<cfg::Ir>>,
-    Vec<Option<Arc<r#type::Shared>>>,
+    Vec<Option<Arc<types::Shared>>>,
     Vec<Option<flow::Results>>,
     Option<Analysis>,
 ) {
     // Each run's logged facts are copied into a database of the check's own,
     // which copies what the check's base holds once
-    let mut results = r#type::Database::new();
-    let mut copies = r#type::Copies::default();
+    let mut results = types::Database::new();
+    let mut copies = types::Copies::default();
     let mut cfgs = Vec::with_capacity(outputs.len());
     let mut layers = Vec::with_capacity(outputs.len());
     let mut gathered = Vec::with_capacity(outputs.len());
@@ -544,13 +546,13 @@ fn collect_full(
             subjects.extend(
                 turned
                     .into_iter()
-                    .map(|(span, subject)| (r#type::UnitSpan { unit, span }, subject)),
+                    .map(|(span, subject)| (types::UnitSpan { unit, span }, subject)),
             );
             for problem in &problems {
                 diags.push((unit, report::Diag::new(problem.clone())));
             }
             unresolved.extend(undecided.iter().map(|&(span, residual)| elab::Unresolved {
-                span: r#type::UnitSpan { unit, span },
+                span: types::UnitSpan { unit, span },
                 residual,
             }));
             (facts, problems, undecided)
@@ -561,7 +563,7 @@ fn collect_full(
     }
     // What elaboration concluded about each unit with source, copied in too
     let elaborated: Vec<_> = {
-        let from = r#type::Database::fork(shared);
+        let from = types::Database::fork(shared);
         let mut copier = results.copier(&from, &mut copies);
         (0..tables.shards.len())
             .map(|index| {
@@ -581,10 +583,10 @@ fn collect_full(
             let original = copies
                 .origin(copy)
                 .expect("every declaration in the results is a copy");
-            let name = r#type::Names::declaration(tables, original).into_owned();
+            let name = types::Names::declaration(tables, original).into_owned();
             (
                 name.into_boxed_str(),
-                r#type::Names::collection(tables, original),
+                types::Names::collection(tables, original),
             )
         })
         .collect();
@@ -604,7 +606,7 @@ fn collect_full(
         labels,
     });
     let analysis = want_analysis.then(|| {
-        let db = r#type::Database::fork(&types.db);
+        let db = types::Database::fork(&types.db);
         let units = flows
             .iter()
             .zip(&cfgs)
@@ -614,7 +616,9 @@ fn collect_full(
             .map(|(index, (((flow, cfg), layer), elaborated))| {
                 let unit = UnitId::from_index(index);
                 let (flow, cfg, layer) = (flow.as_ref()?, cfg.as_ref()?, layer.as_ref()?);
-                Some(tree(tables, &db, unit, flow, cfg, layer, elaborated))
+                Some(analysis::Tree::build(
+                    tables, &db, unit, flow, cfg, layer, elaborated,
+                ))
             })
             .collect();
         // Placed now, so a member use's class is found without the units
@@ -633,177 +637,13 @@ fn collect_full(
     (types, cfgs, layers, flows, analysis)
 }
 
-/// Why a unit's typelib can't be written
-enum Unwritten {
-    /// The unit was checked from its typelib
-    NoSource,
-    NotModule,
-    /// The module imports this module, which wasn't checked with it
-    MissingImport(String),
-    /// The module's facts depend on the pipes, and this module of a nominated
-    /// pipe type wasn't checked with it
-    MissingNominee(String),
-    /// The module's interface names a private declaration
-    NotExportable,
-}
-
-/// Each unit's typelib, or why it has none: the declarations of each module
-/// checked from source, all of whose imports are checked with it, as settled
-fn typelibs(
-    tables: &elab::Tables<'_>,
-    settled: &Settled,
-    nominations: elab::Nominations<&str>,
-) -> Vec<Result<typelib::Written, Unwritten>> {
-    let db = r#type::Database::fork(&settled.layer);
-    let names = typelib::exported(tables);
-    // The units whose facts can depend on the nominations: the one declaring the
-    // placeholders, and those importing it, directly or not
-    let mut depends = vec![false; tables.shards.len()];
-    if let Some(&placeholder) = tables.nominated.keys().next() {
-        depends[tables.unit_of(placeholder).index()] = true;
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for index in 0..tables.shards.len() {
-                let providers = &tables.linked[index].providers;
-                if !depends[index] && providers.iter().flatten().any(|p| depends[p.index()]) {
-                    depends[index] = true;
-                    changed = true;
-                }
-            }
-        }
-    }
-    // A nominee's module that isn't checked leaves its placeholder dynamic, which
-    // the facts would assume as a missing import's interface would be assumed
-    let unchecked = nominations.into_iter().flatten().find(|&(module, _)| {
-        !(tables.shards.iter()).any(|shard| shard.info.module == Some(module))
-    });
-    (tables.shards.iter().enumerate())
-        .map(|(index, shard)| {
-            if shard.info.source.is_none() {
-                return Err(Unwritten::NoSource);
-            }
-            if shard.info.module.is_none() {
-                return Err(Unwritten::NotModule);
-            }
-            let missing = (shard.modules.iter())
-                .zip(&tables.linked[index].providers)
-                .find(|(_, provider)| provider.is_none());
-            if let Some((module, _)) = missing {
-                return Err(Unwritten::MissingImport(
-                    shard.strings[module.name.index()].to_string(),
-                ));
-            }
-            if let (true, Some((module, _))) = (depends[index], unchecked) {
-                return Err(Unwritten::MissingNominee(module.to_owned()));
-            }
-            let Some(kept) = &tables.linked[index].kept else {
-                return Err(Unwritten::NotExportable);
-            };
-            let source = typelib::Source {
-                tables,
-                db: &db,
-                unit: UnitId::from_index(index),
-                kept,
-                names: &names,
-                members: &settled.members,
-                public: &settled.public,
-                nominations: depends[index].then_some(nominations),
-            };
-            typelib::write(&source).ok_or(Unwritten::NotExportable)
-        })
-        .collect()
-}
-
-/// What checking a unit in forks of its own concludes
-struct UnitOutput {
-    wellformed: (Vec<elab::UnitDiag>, Vec<elab::Unresolved>),
-    overrides: (Vec<elab::UnitDiag>, Vec<elab::Unresolved>),
-    cfg: Option<cfg::Ir>,
-    /// The layer over the one lowering interned in that settles decorated
-    /// members, which each flow run's fork is of
-    layer: Option<Arc<r#type::Shared>>,
-    /// Each flow run's fork, which its results are interned in, and its results,
-    /// by run ID
-    runs: Vec<(r#type::Database, flow::Results)>,
-}
-
-/// A unit's judgments, each variable named by its unit's source, and each
-/// member by `results`, the check's own database its facts are interned in,
-/// with what elaboration concluded about the unit
-fn tree(
-    tables: &elab::Tables<'_>,
-    results: &r#type::Database,
-    unit: UnitId,
-    flow: &flow::Results,
-    cfg: &cfg::Ir,
-    layer: &Arc<r#type::Shared>,
-    elaborated: Vec<(diag::Span, analysis::Entry)>,
-) -> analysis::Tree {
-    let db = r#type::Database::fork(layer);
-    let file = &tables
-        .info(unit)
-        .source
-        .expect("a unit judged has source")
-        .file;
-    let judgments = flow
-        .facts
-        .iter()
-        .map(|&((span, role), seen)| {
-            let (mut decl, mut overload, mut item) = (None, None, None);
-            let name = match seen.detail {
-                flow::Detail::Var(var) => match cfg.var(var).origin {
-                    cfg::Origin::Source(_, name) => Some(Cow::Borrowed(db.symbol(name))),
-                    cfg::Origin::Field(key) => Some(Cow::Borrowed(db.symbol(key.name))),
-                    _ => None,
-                },
-                flow::Detail::Member(key) => {
-                    if let &r#type::Type::Decl(class) = results.ty(seen.fact.ty) {
-                        decl = Some(class);
-                    }
-                    let name = results.symbol(key.name);
-                    Some(match key.special {
-                        true => Cow::Owned(format!("({name})")),
-                        false => Cow::Borrowed(name),
-                    })
-                }
-                flow::Detail::Overload(index) => {
-                    overload = Some(index);
-                    None
-                }
-                flow::Detail::Item(module, name) => {
-                    let name = results.symbol(name);
-                    let module = tables.info(module).module.expect("only modules export");
-                    item = Some((Some(Box::from(module)), Box::from(name)));
-                    Some(Cow::Borrowed(name))
-                }
-                flow::Detail::None => None,
-            };
-            let entry = analysis::Entry {
-                role,
-                name: name.map(Box::from),
-                ty: seen.fact.ty,
-                unassigned: seen.fact.unassigned,
-                decl,
-                overload,
-                item,
-                group: None,
-            };
-            (span, entry)
-        })
-        .chain(elaborated)
-        .map(|(span, entry)| (span, span.start()..file.end(span), entry))
-        .collect();
-    analysis::Tree::new(judgments)
-}
-
 /// A unit's flow runs' facts, copied into `results` through `copies`, then their
 /// problems and undecided checks, each run's in turn, in source order
 #[expect(clippy::type_complexity, reason = "taken apart by the caller")]
 fn gather(
-    runs: Vec<(r#type::Database, flow::Results)>,
-    results: &mut r#type::Database,
-    copies: &mut r#type::Copies,
+    runs: Vec<(types::Database, flow::Results)>,
+    results: &mut types::Database,
+    copies: &mut types::Copies,
 ) -> (
     Vec<((diag::Span, flow::Role), flow::Seen)>,
     Vec<flow::Problem>,
@@ -837,7 +677,7 @@ fn gather(
 
 /// Facts by span and role, joined where runs logged facts at one
 fn merge(
-    db: &r#type::Database,
+    db: &types::Database,
     mut facts: Vec<((diag::Span, flow::Role), flow::Seen)>,
 ) -> Vec<((diag::Span, flow::Role), flow::Seen)> {
     if facts.is_empty() {
@@ -854,11 +694,9 @@ const _: () = {
     const fn send<T: Send>() {}
     const fn sync<T: Sync>() {}
     const fn owned<T: Send + 'static>() {}
-    send::<UnitOutput>();
-    send::<Lowered>();
     sync::<elab::Tables<'_>>();
     // A unit's runs are analyzed on other threads than the one that lowered it
-    send::<r#type::Database>();
+    send::<types::Database>();
     send::<flow::Results>();
     sync::<cfg::Ir>();
     sync::<flow::Layout>();
@@ -867,446 +705,6 @@ const _: () = {
     owned::<Analysis>();
     sync::<Analysis>();
 };
-
-/// Check every unit, on a pool of `threads` threads, else the global pool,
-/// giving their outputs by [`UnitId`]: each unit is lowered by [`lower_unit`],
-/// every unit's decorator regions settled by [`settle_units`], and each
-/// unit finished by [`finish_unit`] with what they settled to, which it gives too. Flow logs facts
-/// only for an `analysis`.
-fn check_units(
-    shared: &Arc<r#type::Shared>,
-    tables: &elab::Tables<'_>,
-    threads: Option<NonZeroUsize>,
-    analysis: bool,
-) -> (Vec<UnitOutput>, Settled) {
-    let count = tables.shards.len();
-    let run = || {
-        let lowered = each(tables, vec![(); count], |unit, ()| {
-            lower_unit(shared, tables, unit)
-        });
-        let (lowered, settled) = settle_units(shared, tables, lowered, analysis);
-        let outputs = each(tables, lowered, |unit, lowered| {
-            finish_unit(tables, unit, lowered, &settled, analysis)
-        });
-        (outputs, settled)
-    };
-    // With traces, one thread, so that they don't interleave
-    let threads = if cfg!(feature = "debug") && std::env::var_os("DOLANG_DEBUG").is_some() {
-        NonZeroUsize::new(1)
-    } else {
-        threads
-    };
-    match threads {
-        Some(threads) if !cfg!(target_family = "wasm") => rayon::ThreadPoolBuilder::new()
-            .num_threads(threads.get().min(count).max(1))
-            .build()
-            .expect("the pool's threads start")
-            .install(run),
-        // The global pool, which runs everything on this thread without threads to
-        // spawn
-        _ => run(),
-    }
-}
-
-/// `f` of each unit and its item, `items` and the results both by [`UnitId`], in
-/// tasks on the current pool, returning once all are done
-fn each<I: Send, T: Send>(
-    tables: &elab::Tables<'_>,
-    items: Vec<I>,
-    f: impl Fn(UnitId, I) -> T + Sync,
-) -> Vec<T> {
-    let mut slots: Vec<Option<T>> = items.iter().map(|_| None).collect();
-    let mut work: Vec<_> = items
-        .into_iter()
-        .zip(slots.iter_mut())
-        .enumerate()
-        .map(|(index, (item, slot))| (UnitId::from_index(index), item, slot))
-        .collect();
-    // Largest first, so that no large unit starts last; typelibs have nothing of
-    // their own to check
-    work.sort_by_key_dyn(&mut |(unit, ..)| {
-        let info = tables.info(*unit);
-        std::cmp::Reverse(info.source.map_or(0, |source| source.file.newlines().len()))
-    });
-    // FIFO, so that the worker spawning the units takes them largest first too
-    let f = &f;
-    rayon::scope_fifo(|scope| {
-        for (unit, item, slot) in work {
-            scope.spawn_fifo(move |_| *slot = Some(f(unit, item)));
-        }
-    });
-    slots
-        .into_iter()
-        .map(|slot| slot.expect("every unit is done"))
-        .collect()
-}
-
-/// What checking a unit concludes before its decorated members and exports settle
-struct Lowered {
-    wellformed: (Vec<elab::UnitDiag>, Vec<elab::Unresolved>),
-    /// A unit with source's CFG, and the layer lowering interned in
-    lowered: Option<(cfg::Ir, Arc<r#type::Shared>)>,
-    /// Each region that settled, by its index: what its declaration settled to,
-    /// and its settle run's fork, which that type is interned in, with what the
-    /// run concluded
-    settled: Vec<RegionSettled>,
-    /// How many of `settled` came before the current round
-    gathered: usize,
-    /// The regions to settle in the next round, by index
-    pending: Vec<usize>,
-    /// Each region, by index, whose last settle run reached the declaration not
-    /// settled yet
-    blocked: Vec<(usize, r#type::DeclId)>,
-}
-
-/// A region that settled
-struct RegionSettled {
-    index: usize,
-    member: r#type::SettledMember,
-    /// Whether its declaration is public, so that its typelib writes what it
-    /// settled to
-    public: bool,
-    /// Why what its public declaration settled to can't be quoted, if it can't,
-    /// which leaves it unknown
-    unquotable: Option<elab::quote::Unquotable>,
-    db: r#type::Database,
-    results: flow::Results,
-}
-
-/// What every unit's decorated members and exports settled to, in a layer over
-/// the shared base that holds their types, and those whose regions block on each
-/// other
-struct Settled {
-    layer: Arc<r#type::Shared>,
-    members: r#type::Settled,
-    /// The public declarations among them, settled from source
-    public: FxHashSet<r#type::DeclId>,
-    cycles: FxHashSet<r#type::DeclId>,
-}
-
-/// Check a unit's well-formedness and lower its bodies, each in a new fork of
-/// `shared`; a typelib's well-formedness was checked with its source, and it has
-/// no bodies
-fn lower_unit(shared: &Arc<r#type::Shared>, tables: &elab::Tables<'_>, unit: UnitId) -> Lowered {
-    if tables.info(unit).source.is_none() {
-        // The solver copes with an ill-formed type
-        return Lowered {
-            wellformed: (Vec::new(), Vec::new()),
-            lowered: None,
-            settled: Vec::new(),
-            gathered: 0,
-            pending: Vec::new(),
-            blocked: Vec::new(),
-        };
-    }
-    // A fork of its own, so that what it interns isn't in the layer
-    let mut wellformed = Vec::new();
-    let unresolved = elab::wellformed(
-        &r#type::Database::fork(shared),
-        tables,
-        unit,
-        &mut wellformed,
-    );
-    let db = r#type::Database::fork(shared);
-    let ir = lower::lower(tables, &db, unit);
-    debug_assert_eq!(ir.validate(), Ok(()), "lowering builds a valid graph");
-    #[cfg(debug_assertions)]
-    ir.check_stack_depths();
-    #[cfg(feature = "debug")]
-    if let Err(e) = export_dot(&ir, &db, tables.info(unit)) {
-        dolang_util::debug_eprintln!(topic: "dot", "Typing CFG DOT export failed: {e}");
-    }
-    let pending = (0..ir.regions().len()).collect();
-    Lowered {
-        wellformed: (wellformed, unresolved),
-        lowered: Some((ir, db.share())),
-        settled: Vec::new(),
-        gathered: 0,
-        pending,
-        blocked: Vec::new(),
-    }
-}
-
-/// Settle every unit's decorator regions, in rounds until none settles more. A
-/// region blocked on a declaration not settled yet runs again in the round after
-/// that declaration settles; one that otherwise can't settle stays, for flow to
-/// check. Then splice out the regions that settled.
-fn settle_units(
-    shared: &Arc<r#type::Shared>,
-    tables: &elab::Tables<'_>,
-    mut lowered: Vec<Lowered>,
-    analysis: bool,
-) -> (Vec<Lowered>, Settled) {
-    let mut settled = Settled {
-        layer: Arc::clone(shared),
-        // A typelib's are given, so no region waits on them
-        members: given(tables, shared),
-        public: FxHashSet::default(),
-        cycles: FxHashSet::default(),
-    };
-    while lowered.iter().any(|lowered| !lowered.pending.is_empty()) {
-        lowered = each(tables, lowered, |_, lowered| {
-            settle_round(tables, lowered, &settled, analysis)
-        });
-        // Copied into a layer over the last, so that each round copies only
-        // what it settled
-        let mut db = r#type::Database::fork(&settled.layer);
-        let mut fresh = FxHashSet::default();
-        for lowered in &mut lowered {
-            let Some((ir, _)) = &lowered.lowered else {
-                continue;
-            };
-            for region in &lowered.settled[lowered.gathered..] {
-                let decl = ir.regions()[region.index].decl;
-                let mut copies = r#type::Copies::default();
-                let mut copier = db.copier(&region.db, &mut copies);
-                // What a typelib can't write, every importer reads as unknown
-                let member = match region.unquotable {
-                    Some(_) => region.member.map(|_| db.unknown()),
-                    None => region.member.map(|ty| copier.ty(ty)),
-                };
-                settled.members.insert(decl, member);
-                if region.public {
-                    settled.public.insert(decl);
-                }
-                fresh.insert(decl);
-            }
-            lowered.gathered = lowered.settled.len();
-        }
-        settled.layer = db.share();
-        for lowered in &mut lowered {
-            let (retry, blocked) = std::mem::take(&mut lowered.blocked)
-                .into_iter()
-                .partition(|(_, decl)| fresh.contains(decl));
-            lowered.blocked = blocked;
-            lowered.pending = retry.into_iter().map(|(index, _)| index).collect();
-        }
-    }
-    settled.cycles = cycles(&lowered);
-    for lowered in &mut lowered {
-        let Some((ir, _)) = &mut lowered.lowered else {
-            continue;
-        };
-        for region in &lowered.settled {
-            ir.splice(region.index);
-        }
-        debug_assert_eq!(ir.validate(), Ok(()), "splicing keeps a valid graph");
-    }
-    (lowered, settled)
-}
-
-/// Settle a lowered unit's pending regions, each in a fork of its own of the
-/// unit's layer with the members `settled` so far
-fn settle_round(
-    tables: &elab::Tables<'_>,
-    mut lowered: Lowered,
-    settled: &Settled,
-    analysis: bool,
-) -> Lowered {
-    let Some((ir, layer)) = &lowered.lowered else {
-        return lowered;
-    };
-    if lowered.pending.is_empty() {
-        return lowered;
-    }
-    let layer = with_settled(layer, settled);
-    let layout = flow::Layout::new(ir);
-    let runs = ir.runs();
-    let run = &runs[cfg::RunId::module().index()];
-    for index in std::mem::take(&mut lowered.pending) {
-        let region = &ir.regions()[index];
-        match flow::settle(ir, &layout, run, region, &layer, tables, analysis) {
-            flow::Settle::Settled(settled) => {
-                let (db, results, member, escaped) = *settled;
-                let public = public(tables, region);
-                let unquotable = escaped.or_else(|| {
-                    let (_, ty) = typelib::Form::of(member);
-                    public
-                        .then(|| elab::quote::unquotable(&db, tables, ty))
-                        .flatten()
-                });
-                lowered.settled.push(RegionSettled {
-                    index,
-                    member,
-                    public,
-                    unquotable,
-                    db,
-                    results,
-                });
-            }
-            flow::Settle::Blocked(decl) => lowered.blocked.push((index, decl)),
-            flow::Settle::Failed => {}
-        }
-    }
-    lowered
-}
-
-/// Whether a region's declaration is public, so that what it settles to is
-/// quoted in its unit's typelib: an export, or a public or special method of an
-/// exported class, as the typelib keeps
-fn public(tables: &elab::Tables<'_>, region: &cfg::Region) -> bool {
-    match region.owner {
-        cfg::Owner::Export { .. } => true,
-        cfg::Owner::Method { class, .. } => {
-            let Some(elab::DeclNode::Methods(methods)) = tables.decl(region.decl).surface() else {
-                unreachable!("a method is declared as one")
-            };
-            let primary = (methods.iter())
-                .find(|method| !method.overload)
-                .unwrap_or(&methods[0]);
-            elab::sig::exported(tables, class) && (primary.public || primary.special.is_some())
-        }
-    }
-}
-
-/// What typelibs' decorated declarations settled to, interned in `db`: what each
-/// typelib records, and for a declaration it records nothing of, an unknown
-/// value
-fn given(tables: &elab::Tables<'_>, db: &r#type::Shared) -> r#type::Settled {
-    let mut members = r#type::Settled::default();
-    for (index, shard) in tables.shards.iter().enumerate() {
-        if shard.info.source.is_some() {
-            continue;
-        }
-        members.extend(tables.given[index].iter().copied());
-        // What a typelib couldn't write is unknown
-        let base = tables.base(UnitId::from_index(index)).decls;
-        for decl in (base..base + shard.decls.len()).map(r#type::DeclId::from_index) {
-            if db.declaration(decl).source.decorated {
-                members
-                    .entry(decl)
-                    .or_insert(r#type::SettledMember::Value(db.unknown()));
-            }
-        }
-    }
-    members
-}
-
-/// A layer over a unit's `layer` with the members `settled` copied into it
-fn with_settled(layer: &Arc<r#type::Shared>, settled: &Settled) -> Arc<r#type::Shared> {
-    let mut db = r#type::Database::fork(layer);
-    let from = r#type::Database::fork(&settled.layer);
-    let mut copies = r#type::Copies::default();
-    let mut copier = db.copier(&from, &mut copies);
-    let members = settled
-        .members
-        .iter()
-        .map(|(&decl, &member)| (decl, member.map(|ty| copier.ty(ty))))
-        .collect();
-    db.settle(Arc::new(members));
-    db.share()
-}
-
-/// The declarations of regions still blocked that block on each other, each
-/// region blocked on the declaration it reached first, or its own
-fn cycles(lowered: &[Lowered]) -> FxHashSet<r#type::DeclId> {
-    let waits: FxHashMap<r#type::DeclId, r#type::DeclId> = lowered
-        .iter()
-        .filter_map(|lowered| Some((lowered.lowered.as_ref()?, &lowered.blocked)))
-        .flat_map(|((ir, _), blocked)| {
-            blocked
-                .iter()
-                .map(|&(index, on)| (ir.regions()[index].decl, on))
-        })
-        .collect();
-    let mut cycles = FxHashSet::default();
-    let mut done = FxHashSet::default();
-    for &start in waits.keys() {
-        // Follow what each waits on until it ends, or comes back to the path
-        let mut path = Vec::new();
-        let mut at = start;
-        while !done.contains(&at) && !path.contains(&at) {
-            path.push(at);
-            match waits.get(&at) {
-                Some(&next) => at = next,
-                None => break,
-            }
-        }
-        if let Some(from) = path.iter().position(|&decl| decl == at) {
-            cycles.extend(path[from..].iter().copied());
-        }
-        done.extend(path);
-    }
-    cycles
-}
-
-/// Check a lowered unit's overrides and bodies with every unit's decorated members
-/// and exports `settled`, copied into a layer over the one it was lowered in that
-/// each check forks; a typelib's overrides were checked with its source, and it has no bodies
-fn finish_unit(
-    tables: &elab::Tables<'_>,
-    unit: UnitId,
-    lowered: Lowered,
-    settled: &Settled,
-    analysis: bool,
-) -> UnitOutput {
-    let Lowered {
-        wellformed,
-        lowered,
-        settled: regions,
-        ..
-    } = lowered;
-    let Some((ir, layer)) = lowered else {
-        // A nonconforming member only misleads checks against it
-        return UnitOutput {
-            wellformed,
-            overrides: (Vec::new(), Vec::new()),
-            cfg: None,
-            layer: None,
-            runs: Vec::new(),
-        };
-    };
-    let layer = with_settled(&layer, settled);
-    let unquotable = regions
-        .iter()
-        .filter_map(|settled| {
-            let region = &ir.regions()[settled.index];
-            Some((region.decl, (region.decorator, settled.unquotable?)))
-        })
-        .collect();
-    let mut overrides = Vec::new();
-    let mut unresolved = elab::settled_members(
-        &r#type::Database::fork(&layer),
-        tables,
-        unit,
-        &settled.cycles,
-        &unquotable,
-        &mut overrides,
-    );
-    unresolved.extend(elab::overrides(
-        &r#type::Database::fork(&layer),
-        tables,
-        unit,
-        &mut overrides,
-    ));
-    // Each run has a fork of the layer of its own
-    let layout = flow::Layout::new(&ir);
-    let mut runs = flow::analyze(&ir, &layout, &ir.runs(), &layer, tables, analysis);
-    // A settled region's run is the only one that saw its blocks
-    runs.extend(
-        regions
-            .into_iter()
-            .map(|region| (region.db, region.results)),
-    );
-    UnitOutput {
-        wellformed,
-        overrides: (overrides, unresolved),
-        cfg: Some(ir),
-        layer: Some(layer),
-        runs,
-    }
-}
-
-/// Export a unit's typing CFG to a DOT file under `DOLANG_EXPORT_DOT`, if it is set
-#[cfg(feature = "debug")]
-fn export_dot(ir: &cfg::Ir, db: &r#type::Database, info: &elab::UnitInfo) -> std::io::Result<()> {
-    let Some(out) = crate::dot_path(info.path, "typeck.dot")? else {
-        return Ok(());
-    };
-    ir.dot(db, &mut std::fs::File::create(&out)?)?;
-    dolang_util::debug_eprintln!(topic: "dot", "Typing CFG DOT exported to: {}", out.display());
-    Ok(())
-}
 
 /// The result of checking a set of units.
 ///
@@ -1320,9 +718,9 @@ pub struct Checked {
     units: Vec<Located>,
     /// Each written type, with the kinds of its binder group's binders, for
     /// [`Checked::smoke`]
-    site_kinds: Vec<(r#type::TypeId, Vec<r#type::Kind>)>,
+    site_kinds: Vec<(types::TypeId, Vec<types::Kind>)>,
     /// The database every unit's fork is of
-    shared: Arc<r#type::Shared>,
+    shared: Arc<types::Shared>,
     /// A database of the check's own, which flow's facts are copied into, and the
     /// names of its declarations
     #[cfg(test)]
@@ -1331,14 +729,14 @@ pub struct Checked {
     analysis: Option<Analysis>,
     /// Each unit's typelib, or why it has none, by [`UnitId`],
     /// if the check asked
-    typelibs: Option<Vec<Result<typelib::Written, Unwritten>>>,
+    typelibs: Option<Vec<Result<typelib::Written, typelib::Unwritten>>>,
     /// Each unit's typing CFG, by [`UnitId`], for a unit checked from source
     #[cfg(test)]
     cfgs: Vec<Option<cfg::Ir>>,
     /// The layer each unit's flow runs forked, by [`UnitId`], for a unit checked
     /// from source
     #[cfg(test)]
-    layers: Vec<Option<Arc<r#type::Shared>>>,
+    layers: Vec<Option<Arc<types::Shared>>>,
     /// What flow analysis concluded about each unit, by [`UnitId`], for a unit checked
     /// from source, its facts' types interned in `types`
     #[cfg(test)]
@@ -1413,15 +811,15 @@ impl Checked {
             .ok_or(Error(ErrorInfo::NotRequested))?;
         match &typelibs[unit.index()] {
             Ok(written) => Ok(written),
-            Err(Unwritten::NoSource) => Err(Error(ErrorInfo::NoSource)),
-            Err(Unwritten::NotModule) => Err(Error(ErrorInfo::NotModule)),
-            Err(Unwritten::MissingImport(name)) => {
+            Err(typelib::Unwritten::NoSource) => Err(Error(ErrorInfo::NoSource)),
+            Err(typelib::Unwritten::NotModule) => Err(Error(ErrorInfo::NotModule)),
+            Err(typelib::Unwritten::MissingImport(name)) => {
                 Err(Error(ErrorInfo::MissingImport(name.clone())))
             }
-            Err(Unwritten::MissingNominee(name)) => {
+            Err(typelib::Unwritten::MissingNominee(name)) => {
                 Err(Error(ErrorInfo::MissingNominee(name.clone())))
             }
-            Err(Unwritten::NotExportable) => Err(Error(ErrorInfo::NotExportable)),
+            Err(typelib::Unwritten::NotExportable) => Err(Error(ErrorInfo::NotExportable)),
         }
     }
 
@@ -1439,133 +837,7 @@ impl Checked {
 
     /// A fact's type, interned in the results
     #[cfg(test)]
-    fn render_fact(&self, ty: r#type::TypeId) -> String {
+    fn render_fact(&self, ty: types::TypeId) -> String {
         self.types.render(ty, &[], Style::Full)
-    }
-
-    /// Relate every type the database holds to itself and to top, interpreting each
-    /// binder as the dynamic type or schema of its kind, to show that the solver can
-    /// judge the sealed database without panicking. The outcomes are discarded.
-    #[doc(hidden)]
-    pub fn smoke(&self) {
-        use solver::{Gas, Provenance, Solver};
-
-        let db = &r#type::Database::fork(&self.shared);
-        let gas = Gas::default();
-        let mut solver = Solver::new(db, &gas);
-        let relate = |solver: &mut Solver<'_>, ty, kinds: &[r#type::Kind]| {
-            let group = kinds
-                .iter()
-                .map(|&kind| solver.closed(db.unknown_of(kind)))
-                .collect();
-            let environment = solver.environment(solver.empty_environment(), group);
-            let view = solver.view(ty, environment);
-            solver.constrain(view, view, Provenance::probe());
-            if db.kind(ty) == r#type::Kind::Type {
-                solver.constrain(view, solver.closed(db.top()), Provenance::probe());
-            }
-        };
-        for (_, declaration) in db.declarations() {
-            let kinds: Vec<_> = match db.ty(declaration.ty) {
-                r#type::Type::Quantified { binders, .. } => {
-                    binders.iter().map(|binder| binder.kind).collect()
-                }
-                _ => Vec::new(),
-            };
-            let body = match db.ty(declaration.ty) {
-                r#type::Type::Quantified { body, .. } => *body,
-                _ => declaration.ty,
-            };
-            relate(&mut solver, body, &kinds);
-            for supertype in declaration.supertypes.iter() {
-                relate(&mut solver, supertype.ty, &kinds);
-            }
-            for (_, member) in declaration.members.iter() {
-                if let r#type::Member::Field { ty, .. } = member {
-                    relate(&mut solver, *ty, &kinds);
-                }
-            }
-            // A case is closed over its family's binders and its own
-            for case in declaration.cases.iter() {
-                relate(&mut solver, case.body, &[]);
-                relate(&mut solver, case.result, &[]);
-            }
-        }
-        for (ty, kinds) in &self.site_kinds {
-            relate(&mut solver, *ty, kinds);
-        }
-        solver.quiesce();
-        self.smoke_members();
-    }
-
-    /// Look up every member a class or its direct supertypes declare, through the
-    /// receiver of one of its instance methods under that method's rigids.
-    fn smoke_members(&self) {
-        use solver::{Gas, Solver};
-        use r#type::{Element, Member, Scope, Type};
-
-        let db = &r#type::Database::fork(&self.shared);
-        let declared = |ty| match *db.ty(ty) {
-            Type::Decl(decl) => Some(decl),
-            Type::Apply { base, .. } => match *db.ty(base) {
-                Type::Decl(decl) => Some(decl),
-                _ => None,
-            },
-            _ => None,
-        };
-        for (class, declaration) in db.declarations() {
-            let mut keys: Vec<_> = declaration.members.iter().map(|(key, _)| *key).collect();
-            for decl in declaration
-                .supertypes
-                .iter()
-                .filter_map(|supertype| declared(supertype.ty))
-            {
-                let members = &db.declaration(decl).members;
-                keys.extend(
-                    members
-                        .iter()
-                        .map(|(key, _)| *key)
-                        .filter(|key| !key.private),
-                );
-            }
-            let receiver = declaration.members.iter().find_map(|(_, member)| {
-                let Member::Method {
-                    decl,
-                    scope: Scope::Instance,
-                    ..
-                } = *member
-                else {
-                    return None;
-                };
-                let mut ty = db.declaration(decl).ty;
-                if let Type::Quantified { body, .. } = db.ty(ty) {
-                    ty = *body;
-                }
-                let Type::Function(function) = db.ty(ty) else {
-                    return None;
-                };
-                let Type::Schema(items) = db.ty(function.params) else {
-                    return None;
-                };
-                match items.first()?.element {
-                    Element::Positional(receiver) => Some((decl, receiver)),
-                    _ => None,
-                }
-            });
-            let Some((method, receiver)) = receiver else {
-                continue;
-            };
-            let gas = Gas::default();
-            let mut solver = Solver::new(db, &gas);
-            let environment = solver.rigid_environment(method);
-            let receiver = solver.view(receiver, environment);
-            for key in keys {
-                let _ = if key.private {
-                    solver.private_member(receiver, class, key)
-                } else {
-                    solver.member(receiver, key)
-                };
-            }
-        }
     }
 }

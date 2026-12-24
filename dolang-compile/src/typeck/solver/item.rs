@@ -40,7 +40,7 @@
 //! unit's solver.
 
 use super::*;
-use crate::typeck::r#type::Promoted;
+use crate::typeck::types::Promoted;
 
 /// How an item a key selects occurs in its schema
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -672,114 +672,5 @@ impl Solver<'_> {
             }
         }
         Ok(selected)
-    }
-
-    /// The meet of two closed types, where it needs no intersection: the lower
-    /// of two that are ordered, and otherwise the dynamic type, or unresolved for
-    /// a strict unit's solver. Unions meet member by member, so `Str | Int` and
-    /// `Str | Bin` meet in `Str`, and need an intersection only where a pair of
-    /// their members does. Two classes neither below the other share the
-    /// values of a subclass of both, so they meet in the bottom type only when
-    /// one is a literal, or final and doesn't reach the other, or when their
-    /// nearest disjoint ancestors are unrelated.
-    pub(super) fn meet(&self, a: TypeId, b: TypeId) -> Result<TypeId, Issue> {
-        self.meet_tracked(a, b, &mut true)
-    }
-
-    /// [`Self::meet`], clearing `exact` where it falls back to the dynamic type
-    pub(super) fn meet_tracked(
-        &self,
-        a: TypeId,
-        b: TypeId,
-        exact: &mut bool,
-    ) -> Result<TypeId, Issue> {
-        if a == b {
-            return Ok(a);
-        }
-        let below = self.probe(a, b)?;
-        if below == Status::Proven {
-            return Ok(a);
-        }
-        let above = self.probe(b, a)?;
-        if above == Status::Proven {
-            return Ok(b);
-        }
-        // An exposed member exposes only itself, so this recurses one level
-        let (left, right) = (self.exposed(a), self.exposed(b));
-        if left.len() > 1 || right.len() > 1 {
-            let bottom = self.db.bottom();
-            let mut met = bottom;
-            for &x in &left {
-                for &y in &right {
-                    let pair = self.meet_tracked(x, y, exact)?;
-                    met = match (met == bottom, pair == bottom) {
-                        (_, true) => met,
-                        (true, false) => pair,
-                        (false, false) => self.lub(met, pair),
-                    };
-                }
-            }
-            return Ok(met);
-        }
-        // A literal is one value, so one that isn't below a type is outside it,
-        // whatever the type is: a protocol its class doesn't conform to, too
-        let literal = self.db.literal(a).is_some() || self.db.literal(b).is_some();
-        let disjoint = below == Status::Contradicted
-            && above == Status::Contradicted
-            && (literal
-                || self.class_like(a)?
-                    && self.class_like(b)?
-                    && (self.final_outside(a, b) || self.final_outside(b, a))
-                || self.disjoint_apart(a, b));
-        match (disjoint, self.settings.sound_bodies()) {
-            (true, _) => Ok(self.db.bottom()),
-            (false, false) => {
-                *exact = false;
-                Ok(self.db.unknown())
-            }
-            (false, true) => {
-                Err(Residual::Unsupported("a meet of types neither ordered nor disjoint").into())
-            }
-        }
-    }
-
-    /// Whether a type is a literal or an instance of a class. A class has values
-    /// outside every class it doesn't reach, its own instances or those of a
-    /// subclass inheriting only it, so it isn't below one. That doesn't make the
-    /// two disjoint: a subclass of both is in each.
-    pub(super) fn class_like(&self, ty: TypeId) -> Result<bool, Issue> {
-        if self.db.literal(ty).is_some() {
-            return Ok(true);
-        }
-        // A metatype's values are `Type`'s
-        Ok(match self.widened_head(self.closed(ty))? {
-            Head::Nominal(nominal) => {
-                self.db.declaration(nominal.declaration).source.kind == DeclKind::Class
-            }
-            _ => false,
-        })
-    }
-
-    /// Whether two types' classes have unrelated nearest disjoint ancestors.
-    /// Unknown when either has none.
-    fn disjoint_apart(&self, a: TypeId, b: TypeId) -> bool {
-        let (Ok(Some(a)), Ok(Some(b))) = (self.start(a), self.start(b)) else {
-            return false;
-        };
-        self.db.disjoint_apart(a.declaration, b.declaration)
-    }
-
-    /// Whether `actual` is an instance of a final class that doesn't reach
-    /// `expected`'s class. A final class has no subclasses but those declared
-    /// with it, so none of its values is also an instance of another class,
-    /// however that class is applied. Unknown when either has no class, or the
-    /// ancestor search can't finish.
-    pub(super) fn final_outside(&self, actual: TypeId, expected: TypeId) -> bool {
-        let (Ok(Some(actual)), Ok(Some(expected))) = (self.start(actual), self.start(expected))
-        else {
-            return false;
-        };
-        self.db.declaration(actual.declaration).source.is_final
-            && self.reaches(&actual, expected.declaration) == Some(false)
     }
 }

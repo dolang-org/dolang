@@ -79,7 +79,7 @@ impl<'db> Solver<'db> {
     /// has a twin leaving the result to a variable, so that what the block gives
     /// doesn't choose: the choice is then checked with what it gives.
     pub(crate) fn blind(&mut self, term: Term, twin: Term) {
-        self.blinded.insert(term, twin);
+        self.memos.blinded.get_mut().insert(term, twin);
     }
 
     /// What trials judge in place of `term`: its twin, if it has one
@@ -162,14 +162,10 @@ impl<'db> Solver<'db> {
     /// An alternative's judgment, `actual <: expected`, reading schemas as its
     /// parent's does
     fn alternative(&self, obligation: ObligationId, actual: Term, expected: Term) -> Relation {
-        let fill = match self.relation(obligation) {
-            Relation::Subtype { fill, .. } | Relation::Case { fill, .. } => fill,
-            Relation::Call(_) | Relation::Empty(_) | Relation::Assigned(_) => Fill::Arguments,
-        };
         Relation::Subtype {
             actual,
             expected,
-            fill,
+            fill: self.relation(obligation).fill(),
         }
     }
 
@@ -185,10 +181,7 @@ impl<'db> Solver<'db> {
         family: DeclId,
     ) -> Result<(), Issue> {
         let count = self.db.declaration(family).cases.len();
-        let fill = match self.relation(obligation) {
-            Relation::Subtype { fill, .. } | Relation::Case { fill, .. } => fill,
-            Relation::Call(_) | Relation::Empty(_) | Relation::Assigned(_) => Fill::Arguments,
-        };
+        let fill = self.relation(obligation).fill();
         let judgments = (0..count)
             .map(|index| Relation::Case {
                 actual,
@@ -210,15 +203,11 @@ impl<'db> Solver<'db> {
         expected: Term,
         index: usize,
     ) {
-        let fill = match self.relation(obligation) {
-            Relation::Subtype { fill, .. } | Relation::Case { fill, .. } => fill,
-            Relation::Call(_) | Relation::Empty(_) | Relation::Assigned(_) => Fill::Arguments,
-        };
         let judgment = Relation::Case {
             actual,
             expected,
             index,
-            fill,
+            fill: self.relation(obligation).fill(),
         };
         self.derive_relation(obligation, judgment, Step::Case(index), None);
     }
@@ -395,9 +384,9 @@ impl<'db> Solver<'db> {
         if self.trial_depth() >= TRIAL_DEPTH {
             return false;
         }
-        let generation = self.generation.get();
+        let generation = self.tables.generation.get();
         let mut pending: Vec<ObligationId> = self
-            .alternative_ids(self.trials_from)
+            .alternative_ids(self.ctx.trials_from)
             .into_iter()
             .filter(|&id| {
                 self.alternative_record(id, |record| {
@@ -473,7 +462,7 @@ impl<'db> Solver<'db> {
         // reject every alternative, and chooses the one that leaves possible,
         // if only one; otherwise the strict rejections say why.
         for lenient in [false, true] {
-            if lenient && (!self.lenient || !possible.is_empty()) {
+            if lenient && (!self.ctx.lenient || !possible.is_empty()) {
                 break;
             }
             for (pass, indexes) in passes.iter().enumerate() {
@@ -520,7 +509,7 @@ impl<'db> Solver<'db> {
                                 return Ok((Verdict::Chosen(index), vec![], vec![]));
                             }
                             Ok(Status::Contradicted) => {
-                                if self.explain_rejections {
+                                if self.ctx.explain_rejections {
                                     rejected.push((index, relation));
                                 }
                                 continue;
@@ -533,10 +522,13 @@ impl<'db> Solver<'db> {
                             Err(_) => {}
                         }
                     }
-                    let (status, free, fork, outcome) = self.trial(relation, owned, lenient)?;
+                    let (status, free, fork, outcome) =
+                        self.trial(relation, TrialOptions { owned, lenient })?;
                     match status {
                         // What's expected of a result alone doesn't reject
-                        Status::Contradicted if fork.expected_only(&outcome) => {
+                        Status::Contradicted
+                            if fork.contradictions_within(&outcome, &fork.expected()) =>
+                        {
                             possible.push(index)
                         }
                         // Only what tells a case from the others rejects it: one
@@ -553,10 +545,10 @@ impl<'db> Solver<'db> {
                         }
                         Status::Contradicted if lenient => {}
                         Status::Contradicted => {
-                            if fork.seeded_only(&outcome) {
+                            if fork.contradictions_within(&outcome, &fork.seeded()) {
                                 seeded.push(index);
                             }
-                            if self.explain_rejections {
+                            if self.ctx.explain_rejections {
                                 rejected.push((index, relation));
                             }
                         }
@@ -582,7 +574,7 @@ impl<'db> Solver<'db> {
         }
         Ok(match possible[..] {
             [index] => (Verdict::Chosen(index), vec![], vec![]),
-            [] if !self.explain_rejections => (Verdict::Failed(none), vec![], vec![]),
+            [] if !self.ctx.explain_rejections => (Verdict::Failed(none), vec![], vec![]),
             [] => {
                 // What a trial found is only kept to say why no alternative is
                 // possible. Its fork is gone by then, so the trial is made
@@ -590,13 +582,19 @@ impl<'db> Solver<'db> {
                 rejected.sort_by_key_dyn(&mut |&(index, _)| index);
                 let mut rejections = Vec::new();
                 for (index, relation) in rejected {
-                    let (_, _, mut fork, mut outcome) = self.trial(relation, owned, false)?;
+                    let (_, _, mut fork, mut outcome) = self.trial(
+                        relation,
+                        TrialOptions {
+                            owned,
+                            lenient: false,
+                        },
+                    )?;
                     // The trial's root is in its judgment's place, as its
                     // contradictions are explained
                     let provenance = self.root_provenance(id);
-                    fork.roots[outcome.constraint.index()].provenance = provenance.clone();
+                    fork.tables.roots[outcome.constraint.index()].provenance = provenance.clone();
                     outcome.provenance = provenance;
-                    let root = fork.roots[outcome.constraint.index()].obligation;
+                    let root = fork.tables.roots[outcome.constraint.index()].obligation;
                     let overload = fork.reify(fork.relation(root).checked());
                     // A case is rejected by what tells it from the others
                     if matches!(judgments[index], Relation::Case { .. }) {
@@ -679,36 +677,19 @@ impl<'db> Solver<'db> {
         true
     }
 
-    /// Whether each of an outcome's contradictions derives from what's
-    /// expected of a rule's result (see [`Solver::expect`])
-    fn expected_only(&self, outcome: &Outcome) -> bool {
+    /// Whether every contradiction in `outcome` has its leaf obligation in `set`
+    /// (used for both expected-result roots and seeded held-argument roots)
+    fn contradictions_within(&self, outcome: &Outcome, set: &FxHashSet<ObligationId>) -> bool {
+        if set.is_empty() {
+            return false;
+        }
         let mut leaves = outcome
             .diagnostics
             .iter()
             .filter(|diagnostic| matches!(diagnostic.issue, Issue::Contradiction(_)))
             .filter_map(|diagnostic| diagnostic.path.last())
             .peekable();
-        if leaves.peek().is_none() {
-            return false;
-        }
-        let expected = self.expected();
-        !expected.is_empty() && leaves.all(|leaf| expected.contains(leaf))
-    }
-
-    /// Whether each of an outcome's contradictions derives from what's
-    /// expected of an argument held back (see [`Solver::seed`])
-    fn seeded_only(&self, outcome: &Outcome) -> bool {
-        let mut leaves = outcome
-            .diagnostics
-            .iter()
-            .filter(|diagnostic| matches!(diagnostic.issue, Issue::Contradiction(_)))
-            .filter_map(|diagnostic| diagnostic.path.last())
-            .peekable();
-        if leaves.peek().is_none() {
-            return false;
-        }
-        let seeded = self.seeded();
-        !seeded.is_empty() && leaves.all(|leaf| seeded.contains(leaf))
+        leaves.peek().is_some() && leaves.all(|leaf| set.contains(leaf))
     }
 
     /// Whether a call's arguments may fit its callee's parameters by their
@@ -883,31 +864,29 @@ impl<'db> Solver<'db> {
     /// Solve `relation` on a solver nested in this one, whose work is charged to
     /// this one. Returns the judgment's status, whether the fork's bounds and
     /// assignments stayed as they were, the fork, and the judgment's outcome
-    /// there. If `owned`, the fork settles the variables it creates; if
-    /// `lenient`, it relates unions as a lenient solver does (see
-    /// [`Solver::lenient`]). A fork that
-    /// exhausts the budget exhausts this solver too, since they share it.
+    /// there. If `options.owned`, the fork settles the variables it creates; if
+    /// `options.lenient`, it relates unions as a lenient solver does. A fork
+    /// that exhausts the budget exhausts this solver too, since they share it.
     fn trial(
         &self,
         relation: Relation,
-        owned: bool,
-        lenient: bool,
+        options: TrialOptions,
     ) -> Result<(Status, bool, Solver<'_>, Outcome), Residual> {
         self.spend()?;
         self.gas.count(|counts| counts.trials += 1);
         trace!(self, "trial {}", self.render_relation(relation));
         let mut fork = self.child(Nesting::Trial, self.gas);
-        fork.lenient = lenient;
-        fork.trials_from = fork.obligation_count();
+        fork.ctx.lenient = options.lenient;
+        fork.ctx.trials_from = fork.obligation_count();
         // An enclosing trial's variables are its own to settle: one judged here
         // would default them for every judgment beside this one
-        fork.owned = owned.then(|| fork.variable_count());
-        let generation = fork.generation.get();
+        fork.ctx.owned = options.owned.then(|| fork.variable_count());
+        let generation = fork.tables.generation.get();
         // Alternatives choose through variables, whose recursion is the occurs
         // check's, so a trial starts unguarded
         let obligation = fork.enqueue(relation, fork.root_route());
-        let constraint = ConstraintId::new(fork.roots.len());
-        fork.roots.push(Root {
+        let constraint = ConstraintId::new(fork.tables.roots.len());
+        fork.tables.roots.push(Root {
             obligation,
             provenance: Provenance::probe(),
             expectation: false,
@@ -920,9 +899,16 @@ impl<'db> Solver<'db> {
         let outcome = fork.outcome(constraint);
         let status = outcome.status;
         trace!(self, "trial: {status:?}");
-        let free = fork.generation.get() == generation;
+        let free = fork.tables.generation.get() == generation;
         Ok((status, free, fork, outcome))
     }
+}
+
+/// Options controlling a trial fork
+#[derive(Clone, Copy, Debug)]
+struct TrialOptions {
+    owned: bool,
+    lenient: bool,
 }
 
 /// Shared classifier for whether failing every member of an RHS union proves
@@ -973,7 +959,7 @@ impl UnionRefutation {
                 return Ok(state);
             }
             Ok(Head::Nominal(nominal))
-                if solver.written_metatype(nominal.declaration) == Some(true) =>
+                if solver.written_metatype(nominal.declaration) == Some(MetaForm::Meta) =>
             {
                 state.fixed = true;
                 state.outside = true;

@@ -30,7 +30,7 @@ use super::{
 };
 use crate::typeck::{
     solver::{Gas, Provenance, Reach, Solver, Status, Term},
-    r#type::{
+    types::{
         Argument, Binder, Binding, Database, DeclId, Element, Function, Kind, Rest, Scope, Type,
         TypeId,
     },

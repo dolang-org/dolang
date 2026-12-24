@@ -19,7 +19,7 @@ use super::{
     Ambient, BinderRef, DeclNode, Referent, Role, Tables, sig,
     surface::{Ref, TypeExpr, TypeParam},
 };
-use crate::typeck::r#type::{DeclId, DeclKind, UnitId};
+use crate::typeck::types::{DeclId, DeclKind, UnitId};
 
 /// Find the binders every declaration is lifted over.
 pub(crate) fn captures(tables: &mut Tables<'_>) {

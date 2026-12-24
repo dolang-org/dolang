@@ -10,14 +10,17 @@
 //! takes its default's own type, and a present one skips its default. What the variants report is merged, each
 //! problem once, under the overloads that found it.
 
-use super::{At, Flow, Problem, Results, State};
+use super::{
+    At, Flow, Problem, Results, State,
+    rule::{format_reason, map_pattern_items},
+};
 use crate::{
     diag::{INVALID_SPAN, Span},
     typeck::{
-        cfg::{FuncId, FuncKind, Ir, Pattern, PatternItem, PatternKey, Run, VarId},
+        cfg::{FuncId, FuncKind, Ir, Pattern, PatternItem, Run, VarId},
         elab::{DeclNode, Tables},
-        solver::{Bound, Gas, Presence, Reason, Residual},
-        r#type::{Database, Element, Multiplicity, SchemaItem, Type, TypeId},
+        solver::{Bound, Gas, Presence, Residual},
+        types::{Database, Element, Multiplicity, SchemaItem, Type, TypeId},
     },
 };
 
@@ -116,18 +119,8 @@ impl Flow<'_, '_> {
             unreachable!("only a def's run varies")
         };
         self.declared[func.index()] = self.tables.declared_signature(db, decl, sig);
-        let key = (decl, sig);
-        for binder in self.tables.group(key).into_iter().flatten() {
-            let key = (binder.decl, binder.sig);
-            let owner = self
-                .tables
-                .sig_decl(key)
-                .expect("every signature is declared");
-            if !self.scope.iter().any(|(decl, _)| *decl == owner) {
-                self.candidates.get_mut().clear();
-                self.scope
-                    .push((owner, self.tables.group_rigids(self.db, key).into()));
-            }
+        if super::extend_scope(&mut self.scope, self.db, self.tables, (decl, sig)) {
+            self.candidates.get_mut().clear();
         }
         self.variant = Some(Variant {
             func,
@@ -162,12 +155,12 @@ impl Flow<'_, '_> {
             return false;
         };
         if let Some(reason) = bound.rejection {
-            let (missing, example) = match reason {
-                Reason::Fewer(count) => (true, format!("passes {}", positionals(count))),
-                Reason::More(count) => (false, format!("passes {}", positionals(count))),
-                Reason::Lacks(key) => (true, format!("doesn't pass `{}`", self.shown(key))),
-                Reason::Extra(key) => (false, format!("passes `{}`", self.shown(key))),
-            };
+            let (missing, example) = format_reason(
+                reason,
+                |key| self.shown(key),
+                ("passes", "doesn't pass", "passes"),
+                ("positional argument", "positional arguments"),
+            );
             self.problem(Problem::OverloadUncovered {
                 span,
                 missing,
@@ -195,39 +188,24 @@ impl Flow<'_, '_> {
         positional: usize,
         bound: &Bound,
     ) -> (Vec<TypeId>, Vec<Presence>) {
-        let mut next_positional = 0;
-        let mut next_keyed = positional;
-        let mut next_rest = 0;
-        let mut types = Vec::with_capacity(items.len());
-        let mut presence = Vec::with_capacity(items.len());
-        for item in items {
-            match item.key {
-                PatternKey::Pos => {
-                    types.push(bound.slots[next_positional]);
-                    presence.push(bound.presence[next_positional]);
-                    next_positional += 1;
-                }
-                PatternKey::Key(_) | PatternKey::ConstKey(_) => {
-                    types.push(bound.slots[next_keyed]);
-                    presence.push(bound.presence[next_keyed]);
-                    next_keyed += 1;
-                }
-                PatternKey::Rest(kind) => {
-                    let schema = bound.rests[next_rest];
-                    next_rest += 1;
-                    let items = match self.db.ty(schema) {
-                        Type::Schema(items) => items.to_vec(),
-                        _ => vec![SchemaItem {
-                            multiplicity: Multiplicity::Required,
-                            element: Element::Include(schema),
-                        }],
-                    };
-                    types.push(self.rest_type(kind, &items));
-                    presence.push(Presence::Present);
-                }
-            }
-        }
-        (types, presence)
+        map_pattern_items(
+            items,
+            positional,
+            |slot| (bound.slots[slot], bound.presence[slot]),
+            |rest, kind| {
+                let schema = bound.rests[rest];
+                let items = match self.db.ty(schema) {
+                    Type::Schema(items) => items.to_vec(),
+                    _ => vec![SchemaItem {
+                        multiplicity: Multiplicity::Required,
+                        element: Element::Include(schema),
+                    }],
+                };
+                (self.rest_type(kind, &items), Presence::Present)
+            },
+        )
+        .into_iter()
+        .unzip()
     }
 
     /// Whether a variant's root's parameter `var` is filled by every call its
@@ -242,13 +220,5 @@ impl Flow<'_, '_> {
         };
         let index = items.iter().position(|item| item.var == Some(var))?;
         variant.presence.get(index).copied()
-    }
-}
-
-fn positionals(count: usize) -> String {
-    match count {
-        0 => "no positional arguments".to_owned(),
-        1 => "1 positional argument".to_owned(),
-        _ => format!("{count} positional arguments"),
     }
 }

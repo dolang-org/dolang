@@ -20,7 +20,7 @@ use crate::{
     RestKind,
     ast::SpecialMethod,
     diag::Span,
-    typeck::r#type::{DeclId, TypeTag, UnitId},
+    typeck::types::{DeclId, TypeTag, UnitId},
 };
 
 /// A string of a unit's string table

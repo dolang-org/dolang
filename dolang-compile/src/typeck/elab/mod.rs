@@ -37,11 +37,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::report::{Annotation, Report};
 use super::settings::Settings;
 use super::solver::Unadmitted;
-use super::r#type::{
+use super::typelib;
+use super::types::{
     BoundRef, Database, DeclId, DeclKind, Function, Intrinsic, Kind, Rest, Scope, SettledMember,
     Type, TypeId, UnitId, UnitSpan, Variance,
 };
-use super::typelib;
 use crate::{
     RestKind, Unit, ast,
     diag::{AnnotationKind, NoteKind, Severity, Span},

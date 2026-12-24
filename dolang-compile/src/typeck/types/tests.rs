@@ -1,4 +1,10 @@
+use std::{ops::ControlFlow, sync::Arc};
+
+use dolang_util::alias;
+use rustc_hash::{FxHashMap, FxHashSet};
+
 use super::*;
+use crate::diag::Span;
 
 fn assert_panics(f: impl FnOnce()) {
     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err());

@@ -15,7 +15,7 @@ use crate::{
     diag::{NoteKind, Severity},
     typeck::{
         report::Report,
-        r#type::{DeclId, DeclKind},
+        types::{DeclId, DeclKind},
     },
 };
 

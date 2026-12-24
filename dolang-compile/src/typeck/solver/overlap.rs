@@ -23,7 +23,7 @@ use super::{
     schema::{self, KeyedAtom, Shape, Slot, range},
     *,
 };
-use crate::typeck::r#type::Case;
+use crate::typeck::types::Case;
 
 /// What is found of a family's cases
 pub(crate) struct Overlaps {

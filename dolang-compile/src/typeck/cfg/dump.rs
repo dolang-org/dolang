@@ -8,7 +8,7 @@ use super::{
     Origin, Pattern, PatternItem, PatternKey, Relation, Step, Tag, Target, Terminal, VarFlags,
     VarId,
 };
-use crate::typeck::r#type::{Database, Literal, SymbolId, UnitId};
+use crate::typeck::types::{Database, Literal, SymbolId, UnitId};
 
 impl Ir {
     /// Dump the graph
@@ -343,7 +343,7 @@ impl Dump<'_> {
                 write!(out, "return from f{} ", func.index())?;
                 self.expr(out, value)
             }
-            Terminal::ElseFallthrough { kind, .. } => write!(out, "elsefall {kind}"),
+            Terminal::ElseFallthrough { kind, .. } => write!(out, "elsefall {}", kind.keyword()),
             Terminal::Unreachable => write!(out, "unreachable"),
         }
     }

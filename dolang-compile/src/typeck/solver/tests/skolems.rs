@@ -233,7 +233,7 @@ fn skolemizing_is_repeatable() {
     s.constrain(s.closed(int), v, Provenance::default());
     assert!(s.solve().iter().all(|o| o.status == Status::Proven));
     assert_eq!(s.skolem_count(), 2);
-    assert_eq!(s.skolemizations.borrow().len(), 1);
+    assert_eq!(s.memos.skolemizations.borrow().len(), 1);
 }
 
 #[test]

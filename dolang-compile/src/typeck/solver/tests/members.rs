@@ -6,7 +6,7 @@ use crate::typeck::{
         conform::RequirementKind,
         member::{Found, FoundKind, Lookup},
     },
-    r#type::{Member, MemberKey, Scope, SettledMember, Supertype},
+    types::{Member, MemberKey, Scope, SettledMember, Supertype},
 };
 
 /// A class whose members are added before it is populated
@@ -210,10 +210,7 @@ pub(super) fn private(db: &Database, name: &str) -> MemberKey {
 }
 
 pub(super) fn special(db: &Database, name: &str) -> MemberKey {
-    MemberKey {
-        special: true,
-        ..key(db, name)
-    }
+    MemberKey::special(db, name)
 }
 
 fn found(lookup: Result<Lookup, Issue>) -> Found {
@@ -929,7 +926,12 @@ fn settled_members_meet_requirements() {
         let gas = Gas::default();
         let solver = Solver::new(db, &gas);
         solver
-            .conformance(wrapper, solver.closed(wrapping), true, false)
+            .conformance(
+                wrapper,
+                solver.closed(wrapping),
+                Supertypes::Runtime,
+                Conformance::Declared,
+            )
             .unwrap()
     };
     let settled = |member| {

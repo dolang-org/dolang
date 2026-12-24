@@ -6,20 +6,44 @@ use std::collections::VecDeque;
 use crate::diag::Span;
 
 use super::{
-    At, Detail, Flow, Results, Role, Seen, State, instantiate_block, problem::Problem,
+    At, Detail, Flow, Role, Seen, State, instantiate_block, problem::Problem,
     rule::passed_signature,
 };
 use crate::typeck::{
     cfg::{Expr, ExprKind, FuncId, FuncKind, Origin},
     elab::{Designated, Referent, Tables, Target},
     solver::{ClassObject, Gas, NarrowTarget, Status},
-    r#type::{
+    types::{
         Argument, Binding, Database, DeclId, DeclKind, Intrinsic, Kind, SymbolId, Type, TypeId,
         UnitId, UnitSpan,
     },
 };
 
-impl Flow<'_, '_> {
+/// Context for evaluating expressions, member uses, and rule operands in a step
+/// or terminal
+pub(super) struct Eval<'f, 'a, 'u> {
+    pub(super) flow: &'f mut Flow<'a, 'u>,
+    pub(super) at: At,
+    pub(super) state: &'f mut State,
+    pub(super) operands: &'f mut VecDeque<TypeId>,
+}
+
+impl<'a, 'u> Flow<'a, 'u> {
+    /// Create an evaluation context for a step or terminal
+    pub(super) fn eval_ctx<'f>(
+        &'f mut self,
+        at: At,
+        state: &'f mut State,
+        operands: &'f mut VecDeque<TypeId>,
+    ) -> Eval<'f, 'a, 'u> {
+        Eval {
+            flow: self,
+            at,
+            state,
+            operands,
+        }
+    }
+
     /// An expression's type, popping an operand for each hole in evaluation order
     pub(super) fn eval(
         &mut self,
@@ -28,14 +52,10 @@ impl Flow<'_, '_> {
         operands: &mut VecDeque<TypeId>,
         expr: &Expr,
     ) -> TypeId {
-        self.expect(at, state, operands, expr, None)
+        self.eval_ctx(at, state, operands).eval(expr)
     }
 
-    /// An expression's type, where a type is expected of it that the fixed point
-    /// can't revise: a local's annotation, or the parameter of a callee known from
-    /// its signature alone. The expression's rule may solve toward it. A source
-    /// expression's type and expectation are logged, except a variable reference,
-    /// which logs what it read, and an operand, whose span its push logged.
+    /// An expression's type with an optional fixed expectation
     pub(super) fn expect(
         &mut self,
         at: At,
@@ -44,43 +64,99 @@ impl Flow<'_, '_> {
         expr: &Expr,
         expected: Option<TypeId>,
     ) -> TypeId {
-        let unknown = self.db.unknown();
+        self.eval_ctx(at, state, operands).expect(expr, expected)
+    }
+}
+
+impl Eval<'_, '_, '_> {
+    /// Run `each` on every alternative of a union use, forwarding to
+    /// [`Flow::each_alternative`]
+    pub(super) fn each_alternative<I, T>(
+        &mut self,
+        items: impl IntoIterator<Item = I>,
+        mut each: impl FnMut(&mut Eval<'_, '_, '_>, I) -> T,
+    ) -> Vec<T> {
+        let at = self.at;
+        let state = &mut *self.state;
+        let operands = &mut *self.operands;
+        self.flow.each_alternative(items, |flow, item| {
+            let mut eval = Eval {
+                flow,
+                at,
+                state,
+                operands,
+            };
+            each(&mut eval, item)
+        })
+    }
+
+    /// Run `each` on every alternative of a union use and join what they give,
+    /// forwarding to [`Flow::join_alternatives`]
+    pub(super) fn join_alternatives<I>(
+        &mut self,
+        items: impl IntoIterator<Item = I>,
+        mut each: impl FnMut(&mut Eval<'_, '_, '_>, I) -> TypeId,
+    ) -> TypeId {
+        let at = self.at;
+        let state = &mut *self.state;
+        let operands = &mut *self.operands;
+        self.flow.join_alternatives(items, |flow, item| {
+            let mut eval = Eval {
+                flow,
+                at,
+                state,
+                operands,
+            };
+            each(&mut eval, item)
+        })
+    }
+
+    /// An expression's type, popping an operand for each hole in evaluation order
+    pub(super) fn eval(&mut self, expr: &Expr) -> TypeId {
+        self.expect(expr, None)
+    }
+
+    /// An expression's type, where a type is expected of it that the fixed point
+    /// can't revise: a local's annotation, or the parameter of a callee known from
+    /// its signature alone. The expression's rule may solve toward it. A source
+    /// expression's type and expectation are logged, except a variable reference,
+    /// which logs what it read, and an operand, whose span its push logged.
+    pub(super) fn expect(&mut self, expr: &Expr, expected: Option<TypeId>) -> TypeId {
+        let unknown = self.flow.db.unknown();
         let ty = match &expr.kind {
-            ExprKind::Literal(literal) => self.literal(literal),
-            ExprKind::Float => self.designated_type(Designated::Float),
-            ExprKind::Bin => self.designated_type(Designated::Bin),
+            ExprKind::Literal(literal) => self.flow.literal(literal),
+            ExprKind::Float => self.flow.designated_type(Designated::Float),
+            ExprKind::Bin => self.flow.designated_type(Designated::Bin),
             ExprKind::Concat(parts) => {
                 for part in parts {
-                    self.eval(at, state, operands, part);
+                    self.eval(part);
                 }
-                self.intrinsic(Intrinsic::Str)
+                self.flow.intrinsic(Intrinsic::Str)
             }
-            ExprKind::BinConcat { parts, .. } => self.bin_concat(at, state, operands, parts),
-            ExprKind::Fmt(parts) => self.fmt_seq(at, state, operands, parts, expr.span, expected),
-            ExprKind::FmtValue { .. } | ExprKind::FmtParam { .. } => {
-                self.fmt(at, state, operands, expr)
-            }
+            ExprKind::BinConcat { parts, .. } => self.bin_concat(parts),
+            ExprKind::Fmt(parts) => self.fmt_seq(parts, expr.span, expected),
+            ExprKind::FmtValue { .. } | ExprKind::FmtParam { .. } => self.fmt(expr),
             &ExprKind::Var(var) => {
-                let fact = self.read(at, state, var);
-                self.record(expr.span, Role::Read, var, fact);
-                if fact.unassigned && self.observing() && expr.span != INVALID_SPAN {
-                    let name = match self.ir.var(var).origin {
-                        Origin::Source(_, name) => self.db.symbol(name),
-                        Origin::Field(key) => self.db.symbol(key.name),
+                let fact = self.flow.read(self.at, self.state, var);
+                self.flow.record(expr.span, Role::Read, var, fact);
+                if fact.unassigned && self.flow.observing() && expr.span != INVALID_SPAN {
+                    let name = match self.flow.ir.var(var).origin {
+                        Origin::Source(_, name) => self.flow.db.symbol(name),
+                        Origin::Field(key) => self.flow.db.symbol(key.name),
                         _ => "?",
                     };
-                    self.problem(Problem::Unassigned {
+                    self.flow.problem(Problem::Unassigned {
                         span: expr.span,
                         name: name.to_owned(),
-                        definitely: fact.ty == self.db.bottom(),
+                        definitely: fact.ty == self.flow.db.bottom(),
                     });
                 }
                 fact.ty
             }
-            &ExprKind::Copy(var) => self.read(at, state, var).ty,
+            &ExprKind::Copy(var) => self.flow.read(self.at, self.state, var).ty,
             ExprKind::TypeTest { value, .. } => {
-                self.eval(at, state, operands, value);
-                self.intrinsic(Intrinsic::Bool)
+                self.eval(value);
+                self.flow.intrinsic(Intrinsic::Bool)
             }
             &ExprKind::Cast {
                 ref value,
@@ -91,25 +167,27 @@ impl Flow<'_, '_> {
                 // An unchecked cast warns where the check would pass, unless
                 // what it asserts is dynamic, which no check can show
                 if !checked && !dynamic {
-                    self.assertion(at, state, operands, value, ty);
+                    self.assertion(value, ty);
                 }
-                self.cast(at, state, operands, value, ty, checked)
+                self.cast(value, ty, checked)
             }
-            &ExprKind::Class(decl) => class_object(self.db, decl),
-            &ExprKind::Settled(decl) => self.settled_decl(decl).unwrap_or(unknown),
-            ExprKind::Import { module, item } => self.import(*module, *item, expr.span),
-            &ExprKind::Lambda(func) => self.expected_lambda(at, func, expected, expr.span),
-            ExprKind::Call { .. } => self.call(at, state, operands, expr, expected),
-            ExprKind::Invoke { .. } => self.invoke(at, state, operands, expr, expected),
-            ExprKind::Get { .. } => self.get(at, state, operands, expr, expected),
-            ExprKind::Index { .. } => self.index(at, state, operands, expr, expected),
-            ExprKind::Unary { .. } => self.unary(at, state, operands, expr),
-            ExprKind::Binary { .. } => self.binary(at, state, operands, expr),
-            ExprKind::Range { .. } => self.range(at, state, operands, expr, expected),
-            ExprKind::Collection { .. } => self.collection(at, state, operands, expr, expected),
-            ExprKind::Operand => operands.pop_front().expect("an operand for each hole"),
-            ExprKind::Never => self.db.bottom(),
-            ExprKind::Namespace => self.module(),
+            &ExprKind::Class(decl) => class_object(self.flow.db, decl),
+            &ExprKind::Settled(decl) => self.flow.settled_decl(decl).unwrap_or(unknown),
+            ExprKind::Import { module, item } => self.flow.import(*module, *item, expr.span),
+            &ExprKind::Lambda(func) => self
+                .flow
+                .expected_lambda(self.at, func, expected, expr.span),
+            ExprKind::Call { .. } => self.call(expr, expected),
+            ExprKind::Invoke { .. } => self.invoke(expr, expected),
+            ExprKind::Get { .. } => self.get(expr, expected),
+            ExprKind::Index { .. } => self.index(expr, expected),
+            ExprKind::Unary { .. } => self.unary(expr),
+            ExprKind::Binary { .. } => self.binary(expr),
+            ExprKind::Range { .. } => self.range(expr, expected),
+            ExprKind::Collection { .. } => self.collection(expr, expected),
+            ExprKind::Operand => self.operands.pop_front().expect("an operand for each hole"),
+            ExprKind::Never => self.flow.db.bottom(),
+            ExprKind::Namespace => self.flow.module(),
             ExprKind::Error => unknown,
         };
         if !expr.synthetic
@@ -122,7 +200,7 @@ impl Flow<'_, '_> {
                     | ExprKind::Error
             )
         {
-            self.log(expr.span, Role::Value, Seen::ty(ty));
+            self.flow.log(expr.span, Role::Value, Seen::ty(ty));
             if let ExprKind::Import {
                 module,
                 item: Some(item),
@@ -132,59 +210,42 @@ impl Flow<'_, '_> {
                     detail: Detail::Item(module, item),
                     ..Seen::ty(ty)
                 };
-                self.log(expr.span, Role::Item, seen);
+                self.flow.log(expr.span, Role::Item, seen);
             }
             if let Some(expected) = expected {
-                self.log(expr.span, Role::Expected, Seen::ty(expected));
+                self.flow.log(expr.span, Role::Expected, Seen::ty(expected));
             }
         }
         ty
     }
 
     /// When reporting, warn of an unchecked cast whose check would pass
-    fn assertion(
-        &mut self,
-        at: At,
-        state: &State,
-        operands: &VecDeque<TypeId>,
-        value: &Expr,
-        ty: TypeId,
-    ) {
+    fn assertion(&mut self, value: &Expr, ty: TypeId) {
         let span = value.span;
-        if self.observing() && span != INVALID_SPAN && self.trial(at, state, operands, value, ty) {
-            self.problem(Problem::Assertion {
-                span,
-                ty: self.subject(ty),
-            });
+        if self.flow.observing() && span != INVALID_SPAN && self.trial(value, ty) {
+            let ty = self.flow.subject(ty);
+            self.flow.problem(Problem::Assertion { span, ty });
         }
     }
 
     /// A cast's type, unless its value never arrives. A checked cast gives its value
     /// the type as an expectation, and reports a value that doesn't fit it.
-    fn cast(
-        &mut self,
-        at: At,
-        state: &mut State,
-        operands: &mut VecDeque<TypeId>,
-        value: &Expr,
-        ty: TypeId,
-        checked: bool,
-    ) -> TypeId {
+    fn cast(&mut self, value: &Expr, ty: TypeId, checked: bool) -> TypeId {
         let span = value.span;
         let found = match checked {
-            true => self.expect(at, state, operands, value, Some(ty)),
-            false => self.eval(at, state, operands, value),
+            true => self.expect(value, Some(ty)),
+            false => self.eval(value),
         };
-        if found == self.db.bottom() {
+        if found == self.flow.db.bottom() {
             return found;
         }
         if checked
-            && self.observing()
+            && self.flow.observing()
             && span != INVALID_SPAN
-            && self.conform(found, ty, false, span) == Status::Contradicted
+            && self.flow.conform(found, ty, false, span) == Status::Contradicted
         {
-            let (found, ty) = self.pair(found, ty);
-            self.problem(Problem::Cast { span, found, ty });
+            let (found, ty) = self.flow.pair(found, ty);
+            self.flow.problem(Problem::Cast { span, found, ty });
         }
         ty
     }
@@ -193,30 +254,30 @@ impl Flow<'_, '_> {
     /// its operands and state, leaving nothing the trial reports or records. An
     /// unknown value fits any type, which says nothing of whether better
     /// information would show it to fit.
-    fn trial(
-        &mut self,
-        at: At,
-        state: &State,
-        operands: &VecDeque<TypeId>,
-        value: &Expr,
-        ty: TypeId,
-    ) -> bool {
-        let (mark, diverged) = (self.results.as_ref().map(Results::mark), self.diverged);
-        let mut operands = operands.iter().take(super::holes(value)).copied().collect();
-        let found = self.expect(at, &mut state.clone(), &mut operands, value, Some(ty));
-        let mut fits =
-            found != self.db.bottom() && found != self.db.unknown() && self.below(found, ty);
-        if let (Some(results), Some(mark)) = (&mut self.results, mark) {
-            // A collection checked against the type is that type, so it fits
-            // only if checking its items found nothing
-            fits &= results.problems.len() == mark.problems.len()
-                && results.unresolved.len() == mark.unresolved.len();
-            results.rewind(mark);
-        }
-        self.diverged = diverged;
+    fn trial(&mut self, value: &Expr, ty: TypeId) -> bool {
+        let diverged = self.flow.step.diverged;
+        let at = self.at;
+        let mut state = self.state.clone();
+        let mut operands = self
+            .operands
+            .iter()
+            .take(super::holes(value))
+            .copied()
+            .collect();
+        let (found, probed) = self.flow.probe_results(false, |flow| {
+            flow.eval_ctx(at, &mut state, &mut operands)
+                .expect(value, Some(ty))
+        });
+        let fits = found != self.flow.db.bottom()
+            && found != self.flow.db.unknown()
+            && self.flow.below(found, ty)
+            && probed.is_none_or(|p| p.problems.is_empty() && p.unresolved.is_empty());
+        self.flow.step.diverged = diverged;
         fits
     }
+}
 
+impl Flow<'_, '_> {
     /// Instantiate a closure outside a rule that types it. Nothing here gives a
     /// `do` block's parameters and channels anything; once the analysis is stuck,
     /// those still bottom are dynamic (see [`Flow::analyze`]). Its value is
@@ -249,7 +310,7 @@ impl Flow<'_, '_> {
                     ty
                 });
                 if pending {
-                    self.awaited.insert(func);
+                    self.interproc.awaited.insert(func);
                     return bottom;
                 }
                 if let Some(passed) = passed {
@@ -315,6 +376,36 @@ impl Flow<'_, '_> {
                     && !self.db.overloads(decl).is_empty()
             }
             _ => false,
+        }
+    }
+
+    /// The overload signature types of an overloaded function type or def
+    /// declaration, if `ty` is one
+    pub(super) fn overload_tys(&self, ty: TypeId) -> Option<Vec<TypeId>> {
+        match self.db.ty(ty) {
+            Type::Overloaded { overloads, .. } => Some(overloads.to_vec()),
+            &Type::Decl(decl) => {
+                let overloads = self.db.overloads(decl);
+                if overloads.is_empty() {
+                    return None;
+                }
+                Some(
+                    overloads
+                        .iter()
+                        .map(|&overload| self.db.declaration(overload).ty)
+                        .collect(),
+                )
+            }
+            _ => None,
+        }
+    }
+
+    /// The overloaded function declaration behind `ty`, if any
+    pub(super) fn overloaded_function(&self, ty: TypeId) -> Option<DeclId> {
+        match *self.db.ty(ty) {
+            Type::Overloaded { function, .. } => function,
+            Type::Decl(decl) => Some(decl),
+            _ => None,
         }
     }
 

@@ -260,11 +260,8 @@ impl Solver<'_> {
         let Some(signatures) = self.call_signatures(callee)? else {
             return Ok(());
         };
-        let signatures = match signatures.overloads.is_empty() {
-            true => signatures.implementation.into_iter().collect(),
-            false => signatures.overloads,
-        };
         let calls = signatures
+            .into_interface()
             .into_iter()
             .map(|callee| Call { callee, ..call })
             .collect();

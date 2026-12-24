@@ -38,7 +38,7 @@ use crate::typeck::{
     },
     flow::state::{CtxId, Group, May, State, VarState},
     solver::Verdicts,
-    r#type::{Database, DeclId, SettledMember, Shared, Type, TypeId},
+    types::{Database, DeclId, SettledMember, Shared, Type, TypeId},
 };
 
 /// What a settle run settles
@@ -180,34 +180,31 @@ impl Flow<'_, '_> {
         let bottom = self.db.bottom();
         let module = self.ir.block(region.entry).func;
         // An annotated variable reads as its annotation, wherever it's read from
-        let vars: Box<[VarState]> = self.layout.vars[module.index()]
-            .iter()
-            .map(|&var| {
-                let data = self.ir.var(var);
-                match self.annotation(var) {
-                    Some(ty) => VarState {
+        let module_vars = &self.layout.vars[module.index()];
+        let mut vars = Vec::with_capacity(module_vars.len());
+        for &var in module_vars {
+            let slot = match self.annotation(var) {
+                Some(ty) => {
+                    self.accumulator(var).ty = ty;
+                    VarState {
                         ty,
                         may: May::empty(),
                         link: None,
-                    },
-                    None => VarState {
-                        ty: bottom,
-                        may: match data.flags.contains(VarFlags::BOTTOM) {
-                            true => May::empty(),
-                            false => May::UNASSIGNED,
-                        },
-                        link: None,
-                    },
+                    }
                 }
-            })
-            .collect();
-        for &var in &self.layout.vars[module.index()] {
-            if let Some(ty) = self.annotation(var) {
-                self.accumulator(var).ty = ty;
-            }
+                None => VarState {
+                    ty: bottom,
+                    may: match self.ir.var(var).flags.contains(VarFlags::BOTTOM) {
+                        true => May::empty(),
+                        false => May::UNASSIGNED,
+                    },
+                    link: None,
+                },
+            };
+            vars.push(slot);
         }
         let state = State {
-            vars: vars.into_vec(),
+            vars,
             stack: Vec::new(),
             dup: false,
             groups: vec![Group::default(); self.ir.func(module).groups as usize],
@@ -219,7 +216,7 @@ impl Flow<'_, '_> {
         }
         let mut results = self.final_pass();
         sort(&mut results.problems, &mut results.unresolved);
-        let Some(entry) = self.states.get(&(region.exit, CtxId::ROOT)) else {
+        let Some(entry) = self.worklist.states.get(&(region.exit, CtxId::ROOT)) else {
             return Ok(None);
         };
         let ty = entry.state.vars[self.slot(region.result)].ty;

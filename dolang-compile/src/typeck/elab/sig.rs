@@ -24,7 +24,7 @@ use super::{
 };
 use crate::diag::Span;
 use crate::typeck::settings::Settings;
-use crate::typeck::r#type::{DeclId, DeclKind, Heirs, Intrinsic, Kind, Scope, UnitId, UnitSpan};
+use crate::typeck::types::{DeclId, DeclKind, Heirs, Intrinsic, Kind, Scope, UnitId, UnitSpan};
 
 /// Complete every def and method signature, record every field's type, and find
 /// the designated declarations of `std`.

@@ -86,7 +86,7 @@ use dolang_util::{alias, mono::MonoVec};
 pub(crate) use expr::{Collection, Expr, ExprKind, FmtSpec, Item, Member, Target};
 pub(crate) use split::Run;
 
-use super::r#type::{DeclId, MemberKey, SymbolId, TypeId, UnitId};
+use super::types::{DeclId, MemberKey, SymbolId, TypeId, UnitId};
 use crate::{RestKind, diag::Span};
 
 macro_rules! id {
@@ -348,6 +348,22 @@ pub(crate) enum EscapeKind {
     Default,
 }
 
+/// Which binding statement an `else` fallthrough belongs to
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ElseKind {
+    Let,
+    Bind,
+}
+
+impl ElseKind {
+    pub(crate) fn keyword(self) -> &'static str {
+        match self {
+            Self::Let => "let",
+            Self::Bind => "bind",
+        }
+    }
+}
+
 pub(crate) enum Terminal {
     /// Continue at `target`. A `return`, `break` or `continue` has its
     /// statement's span; a synthetic branch, `INVALID_SPAN`.
@@ -393,7 +409,7 @@ pub(crate) enum Terminal {
     /// A binding failure body returned normally; raises a runtime error.
     ElseFallthrough {
         span: Span,
-        kind: usize,
+        kind: ElseKind,
     },
     /// Enter a `finally` at `entry`, pushing a tag
     Leave {

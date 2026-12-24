@@ -33,7 +33,7 @@ use crate::{
     diag,
     resolvety::names_type_in,
     source::{File, Span},
-    typeck::r#type::{Database, DeclId, DeclKind, UnitId, UnitSpan},
+    typeck::types::{Database, DeclId, DeclKind, UnitId, UnitSpan},
 };
 
 /// Something a unit's names refer to, as far as the unit can tell, shared by every

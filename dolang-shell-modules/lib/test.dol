@@ -434,13 +434,14 @@ class Harness
   do
     self.#errors.push $Failure(error, backtrace, path, test, output)
 
-  # Runs `func`, with `output` in place of the caller's output when redirecting.
-  def with_capture[R, O] self output@BinBuf func@((>(O | BinBuf)) -> R) >O -> R
+  # Runs `func`, with `term.default` in place of the caller's output when
+  # redirecting so writes follow the active capture console.
+  def with_capture[R, O] self output@BinBuf func@((>(O | term.Console)) -> R) >O -> R
     if !self.#capture
       return func()
     let console = term.IoConsole $output can_style: $!self.#plain
     if self.#redirect
-      strand.with_io :output do term.capture $console $func
+      strand.with_io output: $term.default do term.capture $console $func
     else
       term.capture $console $func
 

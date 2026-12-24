@@ -32,14 +32,12 @@
 //! the supertype side. Neither is an equation, so as an expected type a member
 //! schema of a rigid is still proven only by itself.
 
-use std::ops::ControlFlow;
-
 use super::{
     callable::drop_receiver,
     member::{FoundKind, Receiver, Signatures},
     *,
 };
-use crate::typeck::r#type::Scope;
+use crate::typeck::types::Scope;
 
 /// The members a schema lists
 struct Members {
@@ -57,12 +55,20 @@ impl Solver<'_> {
     /// [`Self::widened_fields`]).
     pub(super) fn fields(&self, target: TypeId, access: FieldAccess) -> Result<TypeId, Issue> {
         // A member's type may mention the schema it's listed in
-        if self.fields_active.borrow().contains(&(target, access)) {
+        if self
+            .scratch
+            .fields_active
+            .borrow()
+            .contains(&(target, access))
+        {
             return Err(Residual::Recursive.into());
         }
-        self.fields_active.borrow_mut().push((target, access));
+        self.scratch
+            .fields_active
+            .borrow_mut()
+            .push((target, access));
         let members = self.target_members(target, access);
-        self.fields_active.borrow_mut().pop();
+        self.scratch.fields_active.borrow_mut().pop();
         let Some(members) = members? else {
             return Ok(self.db.unknown_schema());
         };
@@ -299,99 +305,57 @@ impl Solver<'_> {
         };
         let mut seen = FxHashSet::default();
         let mut path = FxHashSet::default();
-        self.mro(nominal.clone(), false, &mut path, 0, &mut |visited| {
-            let Visited::Nominal(nominal) = visited else {
-                members.open = true;
-                return Ok(None::<()>);
-            };
-            for (key, member) in self.members(nominal) {
-                // A member hides those of its name later in the MRO, even where
-                // it isn't listed
-                if key.special
-                    || key.private
-                    || member.scope() != Scope::Instance
-                    || !seen.insert(key)
-                    || !member.public()
-                {
-                    continue;
-                }
-                let value = match self.found(nominal, member).kind {
-                    FoundKind::Field(ty) => Some(self.reify(ty)?),
-                    FoundKind::Method(_) => None,
-                    FoundKind::Property { getter, setter } => match access {
-                        FieldAccess::Read => getter,
-                        FieldAccess::Write => setter,
-                    }
-                    .map(|accessor| self.accessed(&accessor, access))
-                    .transpose()?,
-                    FoundKind::Unknown(_) => {
-                        members.open = true;
-                        None
-                    }
+        self.mro(
+            nominal.clone(),
+            Supertypes::All,
+            &mut path,
+            0,
+            &mut |visited| {
+                let Visited::Nominal(nominal) = visited else {
+                    members.open = true;
+                    return Ok(None::<()>);
                 };
-                if let Some(value) = value {
-                    members.items.push((key.name, value, true));
+                for (key, member) in self.members(nominal) {
+                    // A member hides those of its name later in the MRO, even where
+                    // it isn't listed
+                    if key.special
+                        || key.private
+                        || member.scope() != Scope::Instance
+                        || !seen.insert(key)
+                        || !member.public()
+                    {
+                        continue;
+                    }
+                    let value = match self.found(nominal, member).kind {
+                        FoundKind::Field(ty) => Some(self.reify(ty)?),
+                        FoundKind::Method(_) => None,
+                        FoundKind::Property { getter, setter } => match access {
+                            FieldAccess::Read => getter,
+                            FieldAccess::Write => setter,
+                        }
+                        .map(|accessor| self.accessed(&accessor, access))
+                        .transpose()?,
+                        FoundKind::Unknown(_) => {
+                            members.open = true;
+                            None
+                        }
+                    };
+                    if let Some(value) = value {
+                        members.items.push((key.name, value, true));
+                    }
                 }
-            }
-            Ok(None)
-        })?;
+                Ok(None)
+            },
+        )?;
         Ok(members)
     }
 
     /// What a property's getter reads or its setter takes: the union over its
     /// overloads
     fn accessed(&self, accessor: &Signatures, access: FieldAccess) -> Result<TypeId, Issue> {
-        let signatures = match accessor.overloads.is_empty() {
-            true => accessor.implementation.as_slice(),
-            false => &accessor.overloads,
-        };
         let mut accessed = None;
-        for &signature in signatures {
-            let signature = self.reify(signature)?;
-            // An accessor may be generic, as in its ambient channels, in what it
-            // neither reads nor sets
-            let (binders, body) = match self.db.ty(signature) {
-                Type::Quantified { binders, body } => (Some(binders), *body),
-                _ => (None, signature),
-            };
-            let unsupported = Residual::Unsupported("an accessor without a receiver");
-            let (function, _) = drop_receiver(self.db, body).ok_or(unsupported)?;
-            let Type::Function(function) = self.db.ty(function) else {
-                unreachable!("a receiver is a function's parameter")
-            };
-            let value = match access {
-                FieldAccess::Read => function.result,
-                FieldAccess::Write => match self.db.ty(function.params) {
-                    Type::Schema(items) => match items.first() {
-                        Some(SchemaItem {
-                            multiplicity: Multiplicity::Required,
-                            element: Element::Positional(value),
-                        }) => *value,
-                        _ => return Err(Residual::Unsupported("a setter without a value").into()),
-                    },
-                    _ => return Err(Residual::Unsupported("a setter without a value").into()),
-                },
-            };
-            let value = match binders {
-                Some(binders) => {
-                    let own = self.db.walk(value, |node, depth| match *self.db.ty(node) {
-                        Type::Bound { reference, .. } if u32::from(reference.depth) == depth => {
-                            ControlFlow::Break(())
-                        }
-                        _ => ControlFlow::Continue(()),
-                    });
-                    if own.is_break() {
-                        let generic = "an accessor generic in what it reads or sets";
-                        return Err(Residual::Unsupported(generic).into());
-                    }
-                    let unknowns: Vec<_> = binders
-                        .iter()
-                        .map(|binder| self.db.unknown_of(binder.kind))
-                        .collect();
-                    self.db.instantiate(value, &unknowns)
-                }
-                None => value,
-            };
+        for &signature in accessor.interface_slice() {
+            let value = self.accessor_type(signature, access, AccessorReceiver::Required)?;
             accessed = Some(match accessed {
                 Some(previous) => self.lub(previous, value),
                 None => value,
@@ -399,4 +363,95 @@ impl Solver<'_> {
         }
         accessed.ok_or_else(|| Residual::Unsupported("an accessor without a signature").into())
     }
+
+    /// What a property accessor reads ([`FieldAccess::Read`]) or sets
+    /// ([`FieldAccess::Write`]), instantiating binders that the extracted type
+    /// does not mention (such as ambient channels) with `Unknown`.
+    pub(super) fn accessor_type(
+        &self,
+        signature: Term,
+        access: FieldAccess,
+        receiver: AccessorReceiver,
+    ) -> Result<TypeId, Issue> {
+        let signature = self.reify(signature)?;
+        let (binders, body) = match self.db.ty(signature) {
+            Type::Quantified { binders, body } => (Some(binders), *body),
+            _ => (None, signature),
+        };
+        let value = match receiver {
+            AccessorReceiver::Required => {
+                let unsupported = Residual::Unsupported("an accessor without a receiver");
+                let (function, _) = drop_receiver(self.db, body).ok_or(unsupported)?;
+                let Type::Function(function) = self.db.ty(function) else {
+                    unreachable!("a receiver is a function's parameter")
+                };
+                match access {
+                    FieldAccess::Read => function.result,
+                    FieldAccess::Write => match self.db.ty(function.params) {
+                        Type::Schema(items) => match items.first() {
+                            Some(SchemaItem {
+                                multiplicity: Multiplicity::Required,
+                                element: Element::Positional(value),
+                            }) => *value,
+                            _ => {
+                                return Err(
+                                    Residual::Unsupported("a setter without a value").into()
+                                );
+                            }
+                        },
+                        _ => return Err(Residual::Unsupported("a setter without a value").into()),
+                    },
+                }
+            }
+            AccessorReceiver::Unbound | AccessorReceiver::Bound => {
+                let Type::Function(function) = self.db.ty(body) else {
+                    return Err(Residual::Unsupported("a method that isn't a function").into());
+                };
+                match access {
+                    FieldAccess::Read => function.result,
+                    FieldAccess::Write => {
+                        let Type::Schema(items) = self.db.ty(function.params) else {
+                            return Err(
+                                Residual::Unsupported("a method without a parameter list").into()
+                            );
+                        };
+                        let skip = usize::from(receiver == AccessorReceiver::Unbound);
+                        items
+                            .iter()
+                            .filter_map(|item| match item.element {
+                                Element::Positional(ty) => Some(ty),
+                                _ => None,
+                            })
+                            .nth(skip)
+                            .ok_or(Residual::Unsupported(
+                                "an accessor without a value parameter",
+                            ))?
+                    }
+                }
+            }
+        };
+        let Some(binders) = binders else {
+            return Ok(value);
+        };
+        if super::reify::mentions_own_binder(self.db, value) {
+            let generic = "an accessor generic in what it reads or sets";
+            return Err(Residual::Unsupported(generic).into());
+        }
+        let unknowns: Vec<_> = binders
+            .iter()
+            .map(|binder| self.db.unknown_of(binder.kind))
+            .collect();
+        Ok(self.db.instantiate(value, &unknowns))
+    }
+}
+
+/// How an accessor signature carries its receiver parameter
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AccessorReceiver {
+    /// Unbound method whose required receiver parameter must be present
+    Required,
+    /// Unbound method whose leading positional receiver is skipped for setters
+    Unbound,
+    /// Already bound to its receiver
+    Bound,
 }

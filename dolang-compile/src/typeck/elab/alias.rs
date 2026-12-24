@@ -5,7 +5,7 @@
 use rustc_hash::FxHashMap;
 
 use super::{AliasCycle, DeclNode, Diag, Head, Referent, Tables, UnitDiag, surface::TypeExpr};
-use crate::typeck::r#type::{DeclId, DeclKind};
+use crate::typeck::types::{DeclId, DeclKind};
 
 /// Find the head of every transparent alias.
 pub(crate) fn aliases(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {

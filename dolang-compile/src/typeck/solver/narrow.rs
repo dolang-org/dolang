@@ -426,7 +426,7 @@ impl Solver<'_> {
     /// conformance alike
     fn excludes(&self, class: DeclId, member: TypeId) -> bool {
         self.db.declaration(class).source.is_final
-            && self.binders(class).is_none()
+            && self.decl_binders(class).is_empty()
             && matches!(
                 self.probe(self.db.intern(Type::Decl(class)), member),
                 Ok(Status::Contradicted)
@@ -473,7 +473,7 @@ impl Solver<'_> {
     /// A gradual solver applies it to `Unknown`; a strict one approximates its
     /// arguments soundly, or keeps the member when it can't.
     fn whole(&self, class: DeclId, kept: TypeId) -> TypeId {
-        if !self.settings.sound_bodies() {
+        if !self.ctx.settings.sound_bodies() {
             return self.apply_unknown(class);
         }
         self.approximate(class, &|_| None).unwrap_or(kept)
@@ -488,9 +488,10 @@ impl Solver<'_> {
         carried: &dyn Fn(usize) -> Option<TypeId>,
     ) -> Option<TypeId> {
         let base = self.db.intern(Type::Decl(class));
-        let Some(binders) = self.binders(class) else {
+        let binders = self.decl_binders(class);
+        if binders.is_empty() {
             return Some(base);
-        };
+        }
         let args = binders
             .iter()
             .enumerate()
@@ -545,17 +546,19 @@ impl Solver<'_> {
     /// `class`, which a value of `member` is an instance of, with the arguments
     /// that carry down from `member`, and the rest as for [`Solver::whole`]
     pub(super) fn below(&self, class: DeclId, member: &Nominal, kept: TypeId) -> TypeId {
-        let Some(binders) = self.binders(class) else {
+        let binders = self.decl_binders(class);
+        if binders.is_empty() {
             return self.whole(class, kept);
-        };
-        let (Ok(Some(descent)), Ok(arguments), Some(member_binders)) = (
+        }
+        let member_binders = self.decl_binders(member.declaration);
+        let (Ok(Some(descent)), Ok(arguments), false) = (
             self.descent(class, member.declaration),
             member
                 .arguments
                 .iter()
                 .map(|&term| self.reify(term))
                 .collect::<Result<Vec<_>, _>>(),
-            self.binders(member.declaration),
+            member_binders.is_empty(),
         ) else {
             return self.whole(class, kept);
         };
@@ -580,7 +583,7 @@ impl Solver<'_> {
                 first.filter(|&first| carried.all(|other| other == Some(first)))
             })
             .collect();
-        if self.settings.sound_bodies() {
+        if self.ctx.settings.sound_bodies() {
             return self
                 .approximate(class, &|slot| carried[slot])
                 .unwrap_or(kept);
@@ -602,9 +605,10 @@ impl Solver<'_> {
     /// `class` applied to `Unknown` for each binder
     fn apply_unknown(&self, class: DeclId) -> TypeId {
         let base = self.db.intern(Type::Decl(class));
-        let Some(binders) = self.binders(class) else {
+        let binders = self.decl_binders(class);
+        if binders.is_empty() {
             return base;
-        };
+        }
         let args = binders
             .iter()
             .map(|binder| Argument::Positional(self.db.unknown_of(binder.kind)))
@@ -614,13 +618,5 @@ impl Solver<'_> {
             args,
             kind: Kind::Type,
         })
-    }
-
-    /// A generic declaration's binders
-    fn binders(&self, decl: DeclId) -> Option<&[Binder]> {
-        match self.db.ty(self.db.declaration(decl).ty) {
-            Type::Quantified { binders, .. } if !binders.is_empty() => Some(binders),
-            _ => None,
-        }
     }
 }

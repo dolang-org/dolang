@@ -13,7 +13,7 @@
 //! What a typelib can't write, an importer reads as `Unknown`.
 
 use super::{Tables, sig};
-use crate::typeck::r#type::{Argument, Database, DeclId, DeclKind, Type, TypeId};
+use crate::typeck::types::{Argument, Database, DeclId, DeclKind, Type, TypeId};
 
 /// Why a settled value can't be quoted
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

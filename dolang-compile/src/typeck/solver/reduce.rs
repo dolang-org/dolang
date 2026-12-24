@@ -44,9 +44,8 @@
 use std::ops::ControlFlow::{self, Break, Continue};
 
 use super::alternatives::UnionRefutation;
-use super::schema::{Atom, Collected, Opacity, Shape, Slot, range};
 use super::*;
-use crate::typeck::r#type::{Case, Projected};
+use crate::typeck::types::Projected;
 
 /// A judgment being reduced, with the heads of its terms
 struct Judgment {
@@ -1032,83 +1031,11 @@ impl Solver<'_> {
         {
             return Err(Residual::Unsupported("an erased argument").into());
         }
+        let (a, b) = match self.structure_metatype(a, b, actual, expected, obligation)? {
+            Break(()) => return Ok(()),
+            Continue(pair) => pair,
+        };
         match (a, b) {
-            (Head::Meta(a), Head::Meta(b)) | (Head::Impl(a), Head::Impl(b)) => {
-                self.metatypes(a, b, obligation)
-            }
-            // A metatype or implementation fits `Meta[X]` or `Impl[X]` written of
-            // what isn't yet a class, such as a variable, when its class's
-            // instance is exactly `X`
-            (Head::Meta(a), Head::Nominal(b))
-                if self.written_metatype(b.declaration) == Some(true) =>
-            {
-                self.written_argument(self.instance_of(&a), b, false, obligation)
-            }
-            (Head::Impl(a), Head::Nominal(b))
-                if self.written_metatype(b.declaration) == Some(false) =>
-            {
-                self.written_argument(self.instance_of(&a), b, false, obligation)
-            }
-            (Head::Nominal(a), Head::Meta(b))
-                if self.written_metatype(a.declaration) == Some(true) =>
-            {
-                self.written_argument(self.instance_of(&b), a, true, obligation)
-            }
-            (Head::Nominal(a), Head::Impl(b))
-                if self.written_metatype(a.declaration) == Some(false) =>
-            {
-                self.written_argument(self.instance_of(&b), a, true, obligation)
-            }
-            // `Meta[X]` of a rigid reaches `Type[X]`, as a metatype does
-            (Head::Nominal(a), Head::Nominal(b))
-                if self.written_metatype(a.declaration) == Some(true)
-                    && a.declaration == b.declaration =>
-            {
-                self.nominal(a, b, obligation)
-            }
-            (Head::Nominal(a), _) if self.written_metatype(a.declaration) == Some(true) => {
-                let widened = self.written_meta_reach(&a)?;
-                self.derive(obligation, widened, expected, Step::Metatype);
-                Ok(())
-            }
-            (_, Head::Nominal(b)) if self.written_metatype(b.declaration) == Some(true) => {
-                Err(Issue::Contradiction(Contradiction::Outside))
-            }
-            // Only `impl` of a class's object is its implementation
-            (_, Head::Impl(_)) => Err(Issue::Contradiction(Contradiction::Outside)),
-            (Head::Impl(_), _) => {
-                let widened = self.implementation_reach()?;
-                self.derive(obligation, widened, expected, Step::Metatype);
-                Ok(())
-            }
-            (Head::Structural(view), Head::Meta(_)) => {
-                self.structural_below_class(view, expected, obligation)
-            }
-            // Only a class's own metatype is exactly its object
-            (_, Head::Meta(_)) => Err(Issue::Contradiction(Contradiction::Outside)),
-            // Only the exact object constructs, so it's called as its own. A
-            // generic class's is instantiated, as a call instantiates it.
-            (Head::Meta(a), Head::Structural(view))
-                if self.db.literal(view.ty).is_none() && self.callee(view.ty) =>
-            {
-                if let Some(object) = self.erased_object(&a)? {
-                    self.derive(obligation, object, expected, Step::Instantiation);
-                    return Ok(());
-                }
-                self.callable(Head::Meta(a), actual, view, expected, obligation)
-            }
-            // A class object conforms to a protocol `Type` doesn't reach by the
-            // members it's accessed with, which `Type[C]` would lose its static
-            // ones from
-            (Head::Meta(a), Head::Nominal(b)) if self.object_protocol(&a, &b)? => {
-                let closed = self.reify(actual)?;
-                self.structural_conformance(obligation, closed, expected, true)
-            }
-            (Head::Meta(a), _) => {
-                let widened = self.metatype_reach(&a)?;
-                self.derive(obligation, widened, expected, Step::Metatype);
-                Ok(())
-            }
             (Head::Nominal(a), Head::Nominal(b)) => self.nominal(a, b, obligation),
             // A schema fits a family by fitting one of its cases, which trials
             // choose
@@ -1116,29 +1043,7 @@ impl Solver<'_> {
                 if self.kind(actual) == Kind::Schema
                     && !self.db.declaration(family.declaration).cases.is_empty() =>
             {
-                let Type::Schema(items) = self.db.ty(view.ty) else {
-                    return Err(Residual::Unsupported("this schema below a schema family").into());
-                };
-                if self.inductive(family.declaration)
-                    && self
-                        .fold(obligation, actual, expected, view, items, &family)?
-                        .is_break()
-                {
-                    return Ok(());
-                }
-                match self.choose_case(obligation, actual, expected, family.declaration) {
-                    // A schema with dynamic parts may fit several cases, and which
-                    // one isn't known
-                    Err(Issue::Residual(Residual::Ambiguous))
-                        if self
-                            .reify(actual)
-                            .is_ok_and(|actual| self.db.contains_unknown(actual)) =>
-                    {
-                        self.dynamic_case(obligation, family.declaration, expected);
-                        Ok(())
-                    }
-                    chosen => chosen,
-                }
+                self.schema_below_family(obligation, actual, expected, view, &family)
             }
             // A family is below a schema that each of its cases' schemas is below,
             // whatever the case's binders are
@@ -1146,17 +1051,7 @@ impl Solver<'_> {
                 if matches!(self.db.ty(view.ty), Type::Schema(_))
                     && !self.db.declaration(family.declaration).cases.is_empty() =>
             {
-                let cases = &self.db.declaration(family.declaration).cases;
-                let inductive = self.inductive(family.declaration);
-                for (index, case) in cases.iter().enumerate() {
-                    let body = match inductive {
-                        true => self.own_items(family.declaration, case, view)?,
-                        false => case.body,
-                    };
-                    let body = self.closed(body);
-                    self.derive(obligation, body, expected, Step::CaseBody(index));
-                }
-                Ok(())
+                self.family_below_schema(obligation, &family, expected, view)
             }
             (Head::Nominal(nominal), Head::Structural(view)) => {
                 if let Some(literal) = self.db.literal(view.ty) {
@@ -1174,6 +1069,110 @@ impl Solver<'_> {
                 self.structural_below_class(view, expected, obligation)
             }
             _ => Err(Residual::Unsupported("these kinds of type").into()),
+        }
+    }
+
+    /// Handle metatype (`Meta` / `Impl`) heads in [`Self::structure`],
+    /// returning `Break(())` when handled or `Continue((a, b))` for other heads.
+    fn structure_metatype(
+        &self,
+        a: Head,
+        b: Head,
+        actual: Term,
+        expected: Term,
+        obligation: ObligationId,
+    ) -> Result<ControlFlow<(), (Head, Head)>, Issue> {
+        match (a, b) {
+            (Head::Meta(a), Head::Meta(b)) | (Head::Impl(a), Head::Impl(b)) => {
+                self.metatypes(a, b, obligation)?;
+                Ok(Break(()))
+            }
+            // A metatype or implementation fits `Meta[X]` or `Impl[X]` written of
+            // what isn't yet a class, such as a variable, when its class's
+            // instance is exactly `X`
+            (Head::Meta(a), Head::Nominal(b))
+                if self.written_metatype(b.declaration) == Some(MetaForm::Meta) =>
+            {
+                self.written_argument(self.instance_of(&a), b, false, obligation)?;
+                Ok(Break(()))
+            }
+            (Head::Impl(a), Head::Nominal(b))
+                if self.written_metatype(b.declaration) == Some(MetaForm::Impl) =>
+            {
+                self.written_argument(self.instance_of(&a), b, false, obligation)?;
+                Ok(Break(()))
+            }
+            (Head::Nominal(a), Head::Meta(b))
+                if self.written_metatype(a.declaration) == Some(MetaForm::Meta) =>
+            {
+                self.written_argument(self.instance_of(&b), a, true, obligation)?;
+                Ok(Break(()))
+            }
+            (Head::Nominal(a), Head::Impl(b))
+                if self.written_metatype(a.declaration) == Some(MetaForm::Impl) =>
+            {
+                self.written_argument(self.instance_of(&b), a, true, obligation)?;
+                Ok(Break(()))
+            }
+            // `Meta[X]` of a rigid reaches `Type[X]`, as a metatype does
+            (Head::Nominal(a), Head::Nominal(b))
+                if self.written_metatype(a.declaration) == Some(MetaForm::Meta)
+                    && a.declaration == b.declaration =>
+            {
+                self.nominal(a, b, obligation)?;
+                Ok(Break(()))
+            }
+            (Head::Nominal(a), _)
+                if self.written_metatype(a.declaration) == Some(MetaForm::Meta) =>
+            {
+                let widened = self.written_meta_reach(&a)?;
+                self.derive(obligation, widened, expected, Step::Metatype);
+                Ok(Break(()))
+            }
+            (_, Head::Nominal(b))
+                if self.written_metatype(b.declaration) == Some(MetaForm::Meta) =>
+            {
+                Err(Issue::Contradiction(Contradiction::Outside))
+            }
+            // Only `impl` of a class's object is its implementation
+            (_, Head::Impl(_)) => Err(Issue::Contradiction(Contradiction::Outside)),
+            (Head::Impl(_), _) => {
+                let widened = self.implementation_reach()?;
+                self.derive(obligation, widened, expected, Step::Metatype);
+                Ok(Break(()))
+            }
+            (Head::Structural(view), Head::Meta(_)) => {
+                self.structural_below_class(view, expected, obligation)?;
+                Ok(Break(()))
+            }
+            // Only a class's own metatype is exactly its object
+            (_, Head::Meta(_)) => Err(Issue::Contradiction(Contradiction::Outside)),
+            // Only the exact object constructs, so it's called as its own. A
+            // generic class's is instantiated, as a call instantiates it.
+            (Head::Meta(a), Head::Structural(view))
+                if self.db.literal(view.ty).is_none() && self.callee(view.ty) =>
+            {
+                if let Some(object) = self.erased_object(&a)? {
+                    self.derive(obligation, object, expected, Step::Instantiation);
+                    return Ok(Break(()));
+                }
+                self.callable(Head::Meta(a), actual, view, expected, obligation)?;
+                Ok(Break(()))
+            }
+            // A class object conforms to a protocol `Type` doesn't reach by the
+            // members it's accessed with, which `Type[C]` would lose its static
+            // ones from
+            (Head::Meta(a), Head::Nominal(b)) if self.object_protocol(&a, &b)? => {
+                let closed = self.reify(actual)?;
+                self.structural_conformance(obligation, closed, expected, true)?;
+                Ok(Break(()))
+            }
+            (Head::Meta(a), _) => {
+                let widened = self.metatype_reach(&a)?;
+                self.derive(obligation, widened, expected, Step::Metatype);
+                Ok(Break(()))
+            }
+            pair => Ok(Continue(pair)),
         }
     }
 
@@ -1453,7 +1452,7 @@ impl Solver<'_> {
             Continue(())
         })?;
         self.dirty(id, None, || false);
-        self.generation.set(self.generation.get() + 1);
+        self.tables.generation.set(self.tables.generation.get() + 1);
         let edge = matches!(self.resolve(term)?, Term::Infer(_));
         for (other, other_sources) in self.bound_sources(id, !lower) {
             self.spend()?;
@@ -1714,11 +1713,8 @@ impl Solver<'_> {
         if actual.arguments.is_empty() {
             return Ok(());
         }
-        let Type::Quantified { binders, .. } =
-            self.db.ty(self.db.declaration(expected.declaration).ty)
-        else {
-            unreachable!()
-        };
+        let binders = self.decl_binders(expected.declaration);
+        assert!(!binders.is_empty());
         for (index, ((a, b), binder)) in actual
             .arguments
             .into_iter()
@@ -1927,433 +1923,6 @@ impl Solver<'_> {
     /// under fresh variables for the binders of the case: `actual` is below the
     /// case's schema, and the application the case builds is below `expected`,
     /// argument by argument as the family's binders vary
-    fn case(
-        &self,
-        obligation: ObligationId,
-        actual: Term,
-        expected: Term,
-        index: usize,
-    ) -> Result<(), Issue> {
-        let Head::Nominal(family) = self.head(expected)? else {
-            return Err(Residual::Malformed.into());
-        };
-        let case = &self.db.declaration(family.declaration).cases[index];
-        let closed = TypeView {
-            ty: case.body,
-            environment: EnvironmentId::new(0),
-        };
-        let (body, result) = match (self.db.ty(case.body), self.db.ty(case.result)) {
-            (Type::Quantified { binders, body }, &Type::Quantified { body: result, .. }) => {
-                // A family binder the case's result passes through as it is
-                // stands for the family's own argument: the body varies with
-                // it as the family does, so a copy of it could only be solved
-                // to the argument
-                let passed = match self.db.ty(result) {
-                    Type::Apply { args, .. } if args.len() == family.arguments.len() => args
-                        .iter()
-                        .zip(&family.arguments)
-                        .enumerate()
-                        .filter_map(|(slot, (argument, &given))| {
-                            let (Argument::Positional(ty)
-                            | Argument::Keyword(_, ty)
-                            | Argument::Expand(ty)) = *argument;
-                            match *self.db.ty(ty) {
-                                Type::Bound { reference, .. }
-                                    if reference.depth == 0
-                                        && usize::from(reference.slot) == slot =>
-                                {
-                                    Some((slot, given))
-                                }
-                                _ => None,
-                            }
-                        })
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                let environment = self.instantiate_binders(
-                    closed,
-                    binders,
-                    &passed,
-                    &[actual, expected],
-                    obligation,
-                )?;
-                (
-                    self.view(*body, environment),
-                    self.view(result, environment),
-                )
-            }
-            _ => (self.closed(case.body), self.closed(case.result)),
-        };
-        self.derive(obligation, actual, body, Step::CaseBody(index));
-        self.derive(obligation, result, expected, Step::CaseResult);
-        Ok(())
-    }
-
-    /// A step of folding a schema over the inductive family `expected`
-    /// applies. Where each of the schema's items is required and positional,
-    /// and their count leaves one case, the schema is related to that case
-    /// without a trial. The case's own items take the leading ones, and what
-    /// is left is related to the family as the case applies it, so each step
-    /// solves the case's binders from the items before the rest. Any other
-    /// count is left to trials. A schema that may be anything fits a case
-    /// that isn't known.
-    ///
-    /// An application of the same family may end the schema: alone it is
-    /// related to `expected` as it is, and after items its count is at least
-    /// that of the family's shortest case. A schema with optional or repeated
-    /// items is folded by [`Self::fold_quantified`].
-    fn fold(
-        &self,
-        obligation: ObligationId,
-        actual: Term,
-        expected: Term,
-        view: TypeView,
-        items: &[SchemaItem],
-        family: &Nominal,
-    ) -> Result<ControlFlow<()>, Issue> {
-        let mut shape = Shape::default();
-        self.flatten(view, items, None, None, &mut shape, 0)?;
-        self.drop_vacuous(&mut shape)?;
-        if !shape.keyed.is_empty() {
-            return Ok(Continue(()));
-        }
-        let mut atoms = Vec::new();
-        let mut more = None;
-        for (position, slot) in shape.positional.iter().enumerate() {
-            let index = match *slot {
-                Slot::Atom(atom) => {
-                    atoms.push(atom);
-                    continue;
-                }
-                Slot::Opaque(index) => index,
-            };
-            let included = shape.opaque[index];
-            match included.opacity {
-                Opacity::Unknown => {
-                    self.dynamic_case(obligation, family.declaration, expected);
-                    return Ok(Break(()));
-                }
-                Opacity::Infer(_) | Opacity::Mapped(_) => {
-                    return Err(Residual::Inference.into());
-                }
-                Opacity::Rest(term)
-                    if position + 1 == shape.positional.len()
-                        && matches!(self.head(term)?, Head::Nominal(ended)
-                            if ended.declaration == family.declaration) =>
-                {
-                    more = Some((term, included.item));
-                }
-                Opacity::Rigid(_) | Opacity::Rest(_) => {
-                    return Err(Residual::Unsupported(
-                        "an included schema below a schema family that includes itself",
-                    )
-                    .into());
-                }
-            }
-        }
-        let required = |atom: &Atom| atom.multiplicity == Multiplicity::Required;
-        if let (Some((term, item)), []) = (more, &atoms[..]) {
-            self.derive(obligation, term, expected, Step::Item(item));
-            return Ok(Break(()));
-        }
-        if !atoms.iter().all(required) {
-            if more.is_some() {
-                return Err(Residual::Unsupported(
-                    "optional or repeated items before a schema family included in the schema \
-                     being checked",
-                )
-                .into());
-            }
-            return self.fold_quantified(obligation, actual, expected, &atoms, family);
-        }
-        let count = atoms.len();
-        let chosen = self.counted_case(family.declaration, count, Some(count), more.is_some());
-        let Some(index) = chosen else {
-            return Ok(Continue(()));
-        };
-        // Each step is the work of an item of the schema, so a fold's budget
-        // grows with what it folds over, and not with how often a trial or a
-        // shorter schema derived from this one folds the same items again
-        self.gas.grant_items(count);
-        self.derive_case(obligation, actual, expected, index);
-        Ok(Break(()))
-    }
-
-    /// A step of folding a schema with optional or repeated items over the
-    /// inductive family `expected` applies, where the family has the form
-    /// [`Self::threaded`] reads. Every schema the items may make has to
-    /// fit, so an item that may be absent or repeat is summarized by a state:
-    /// an application `F[u]` of the family to a fresh variable for each
-    /// binder the fold threads. Items that fit `F[u]` after it fit what
-    /// precedes them whether the item is there or not:
-    ///
-    /// - the state fits the family as it stood before the item, which is the
-    ///   item absent;
-    /// - the item followed by the state fits the family as it stood before
-    ///   an optional item, and the state itself for a repeated one, which then
-    ///   takes what it gives.
-    ///
-    /// The family's variance turns these into the variable's bounds. An item
-    /// that may be the last, since each after it may be absent, also fits the
-    /// family alone, which its count sends to the case that ends the schema.
-    ///
-    /// A required first item takes the case its count leaves, as in a schema
-    /// without such items. Where each item after it may be absent, those are
-    /// all summarized here: what is left of them when one is present isn't a
-    /// schema to relate.
-    fn fold_quantified(
-        &self,
-        obligation: ObligationId,
-        actual: Term,
-        expected: Term,
-        atoms: &[Atom],
-        family: &Nominal,
-    ) -> Result<ControlFlow<()>, Issue> {
-        let required = |atom: &Atom| atom.multiplicity == Multiplicity::Required;
-        let Some(passes) = self.threaded(family.declaration) else {
-            return Err(Residual::Unsupported(
-                "optional or repeated items below this schema family",
-            )
-            .into());
-        };
-        let declaration = self.db.declaration(family.declaration);
-        let binders: &[Binder] = match self.db.ty(declaration.ty) {
-            Type::Quantified { binders, .. } => binders,
-            _ => &[],
-        };
-        let threaded = |slot: usize| passes[slot];
-        if (0..binders.len())
-            .any(|slot| threaded(slot) && binders[slot].variance != Variance::Contravariant)
-        {
-            return Err(Residual::Unsupported(
-                "optional or repeated items below a schema family that passes on a binder \
-                 that isn't contravariant",
-            )
-            .into());
-        }
-        let (head, rest) = atoms.split_first().expect("an optional or repeated item");
-        let absent = !rest.iter().any(required);
-        if required(head) {
-            let low = atoms.iter().filter(|atom| required(atom)).count();
-            let high = atoms
-                .iter()
-                .try_fold(0, |total, atom| Some(total + range(atom.multiplicity).1?));
-            if let Some(index) = self.counted_case(family.declaration, low, high, false) {
-                self.gas.grant_items(atoms.len());
-                self.derive_case(obligation, actual, expected, index);
-                return Ok(Break(()));
-            }
-            if !absent {
-                return Ok(Continue(()));
-            }
-        } else if absent {
-            // It may be empty, which fits no case
-            return Ok(Continue(()));
-        }
-        // The states, one for the first item and one for each after it that
-        // has a next state
-        let states = match required(head) {
-            true => {
-                1 + rest
-                    .iter()
-                    .enumerate()
-                    .filter(|&(at, atom)| {
-                        atom.multiplicity == Multiplicity::Repeated || at + 1 < rest.len()
-                    })
-                    .count()
-            }
-            false => 1,
-        };
-        // Each state's arguments are recorded whole, the family's own with the
-        // fresh variables, so a later reduction builds the same terms: an
-        // obligation is interned by its terms, and `family`'s arguments are
-        // resolved, so a state built from them once one is assigned would
-        // be folded against as another one
-        let environment = match self.instantiation_of(obligation) {
-            Some(environment) => environment,
-            None => {
-                let scope = self.scope(&[actual, expected])?;
-                let group = (0..states)
-                    .flat_map(|_| 0..binders.len())
-                    .map(|slot| match threaded(slot) {
-                        true => self.fresh(binders[slot].kind, Rest::All, scope),
-                        false => family.arguments[slot],
-                    })
-                    .collect();
-                let environment = self.intern_environment(self.empty_environment(), group);
-                self.record_instantiation(obligation, environment);
-                environment
-            }
-        };
-        let variables = self.frame(environment).group.clone();
-        if variables.len() != states * binders.len() {
-            debug_assert!(false, "a fold's items changed in count");
-            return Err(Residual::Inference.into());
-        }
-        self.gas.grant_items(atoms.len());
-        let base = self.db.intern(Type::Decl(family.declaration));
-        let state = |number: usize| -> Term {
-            let group = variables[number * binders.len()..][..binders.len()].to_vec();
-            let args = binders
-                .iter()
-                .enumerate()
-                .map(|(slot, binder)| {
-                    let ty = self.db.intern(Type::Bound {
-                        reference: BoundRef::new(0, slot),
-                        kind: binder.kind,
-                    });
-                    match binder.binding {
-                        Binding::Keyword(name) => Argument::Keyword(name, ty),
-                        Binding::Rest(_) => Argument::Expand(ty),
-                        Binding::Positional | Binding::Implicit => Argument::Positional(ty),
-                    }
-                })
-                .collect();
-            let applied = self.db.intern(Type::Apply {
-                base,
-                args,
-                kind: Kind::Schema,
-            });
-            self.view(
-                applied,
-                self.intern_environment(self.empty_environment(), group),
-            )
-        };
-        let alone = |atom: &Atom| {
-            Collected::Atom(Atom {
-                multiplicity: Multiplicity::Required,
-                ..*atom
-            })
-        };
-        // The item alone, where it may be the last
-        let last = |atom: &Atom, before: Term| {
-            let schema = self.synthetic(&[alone(atom)]);
-            self.derive(
-                obligation,
-                schema,
-                before,
-                Step::Rest(vec![atom.item].into()),
-            );
-        };
-        // The item followed by a state
-        let prefix = |atom: &Atom, after: Term, before: Term| {
-            let schema = self.synthetic(&[alone(atom), Collected::Include(after, atom.item)]);
-            let items = vec![atom.item, atom.item].into();
-            let step = match after == before {
-                true => Step::Repeat(items),
-                false => Step::Rest(items),
-            };
-            self.derive(obligation, schema, before, step);
-        };
-        let skip = |atom: &Atom, after: Term, before: Term| {
-            self.derive(obligation, after, before, Step::Item(atom.item));
-        };
-        if !required(head) {
-            let next = state(0);
-            skip(head, next, expected);
-            match head.multiplicity {
-                Multiplicity::Repeated => prefix(head, next, next),
-                _ => prefix(head, next, expected),
-            }
-            let left: Vec<Collected> = rest.iter().map(|&atom| Collected::Atom(atom)).collect();
-            let items = rest.iter().map(|atom| atom.item).collect();
-            self.derive(obligation, self.synthetic(&left), next, Step::Rest(items));
-            return Ok(Break(()));
-        }
-        last(head, expected);
-        let mut before = state(0);
-        prefix(head, before, expected);
-        let mut number = 1;
-        for (at, atom) in rest.iter().enumerate() {
-            if atom.multiplicity == Multiplicity::Repeated {
-                let next = state(number);
-                number += 1;
-                skip(atom, next, before);
-                last(atom, next);
-                prefix(atom, next, next);
-                before = next;
-                continue;
-            }
-            last(atom, before);
-            if at + 1 < rest.len() {
-                let next = state(number);
-                number += 1;
-                skip(atom, next, before);
-                prefix(atom, next, before);
-                before = next;
-            }
-        }
-        Ok(Break(()))
-    }
-
-    /// The body of a case of the inductive family `family` without its
-    /// inclusion of the family, to relate to `expected`, a schema that admits
-    /// any number of the items it admits: the family is below such a schema if
-    /// each case's own items are, by induction on how many cases a schema of it
-    /// goes through
-    fn own_items(&self, family: DeclId, case: &Case, expected: TypeView) -> Result<TypeId, Issue> {
-        let unsupported = || -> Issue {
-            Residual::Unsupported("a schema family that includes itself below this schema").into()
-        };
-        let Type::Schema(wanted) = self.db.ty(expected.ty) else {
-            return Err(unsupported());
-        };
-        if !self.rest_shaped_schema(wanted) {
-            return Err(unsupported());
-        }
-        let (binders, body) = match self.db.ty(case.body) {
-            Type::Quantified { binders, body } => (Some(binders), *body),
-            _ => (None, case.body),
-        };
-        let Type::Schema(items) = self.db.ty(body) else {
-            return Err(unsupported());
-        };
-        let own: Vec<SchemaItem> = items
-            .iter()
-            .filter(|item| !self.includes_family(item, family))
-            .cloned()
-            .collect();
-        if own.len() == items.len() {
-            return Ok(case.body);
-        }
-        let body = self.db.intern(Type::Schema(own.into()));
-        Ok(match binders {
-            Some(binders) => self.db.intern(Type::Quantified {
-                binders: binders.clone(),
-                body,
-            }),
-            None => body,
-        })
-    }
-
-    /// Relate the schema family `family` applied to dynamic arguments to `expected`,
-    /// which applies it: what a schema that isn't known fits of the family gives
-    fn dynamic_case(&self, obligation: ObligationId, family: DeclId, expected: Term) {
-        let base = self.db.intern(Type::Decl(family));
-        let result = match self.db.ty(self.db.declaration(family).ty) {
-            Type::Quantified { binders, .. } => {
-                let args = binders
-                    .iter()
-                    .map(|binder| {
-                        let ty = self.db.unknown_of(binder.kind);
-                        match binder.binding {
-                            Binding::Keyword(name) => Argument::Keyword(name, ty),
-                            Binding::Rest(_) => Argument::Expand(ty),
-                            Binding::Positional | Binding::Implicit => Argument::Positional(ty),
-                        }
-                    })
-                    .collect();
-                self.db.intern(Type::Apply {
-                    base,
-                    args,
-                    kind: Kind::Schema,
-                })
-            }
-            _ => base,
-        };
-        self.derive(obligation, self.closed(result), expected, Step::CaseResult);
-    }
-
     /// The environment of fresh variables for a quantified type's binders, each
     /// below its bound, related by `obligation` to `others`
     pub(super) fn instantiate_binders(

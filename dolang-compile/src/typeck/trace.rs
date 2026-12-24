@@ -6,7 +6,7 @@ use dolang_util::{debug_enabled, debug_eprintln};
 use super::{
     Analysis, Role, Style,
     elab::{Tables, UnitInfo},
-    r#type::UnitId,
+    types::UnitId,
 };
 use crate::{diag, source};
 

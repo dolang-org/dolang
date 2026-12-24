@@ -4,7 +4,7 @@ use super::{
     members::{Class, special},
     *,
 };
-use crate::typeck::r#type::Scope;
+use crate::typeck::types::Scope;
 
 /// Bare `Func`, registered as the intrinsic
 fn bare_func(db: &mut Database) -> TypeId {

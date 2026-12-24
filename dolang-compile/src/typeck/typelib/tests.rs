@@ -10,7 +10,7 @@ use crate::{
             surface::{Name, ParamKind, StrId},
         },
         report::resolve_span,
-        r#type::{DeclKind, Variance},
+        types::{DeclKind, Variance},
     },
 };
 
@@ -885,7 +885,7 @@ fn lifted_is_kept() {
     let lib = compile(VARIANT, Mode::Module { name: "lib".into() });
     // Each declaration's name, and the slots of the binders it is lifted over
     let lifted = |tables: &Tables<'_>, unit: UnitId| {
-        let name = |decl: crate::typeck::r#type::DeclId| {
+        let name = |decl: crate::typeck::types::DeclId| {
             let text = tables.decl(decl).name.map(|name| name.text);
             text.map_or("", |text| &*tables.shard(unit).strings[text.index()])
         };
@@ -1381,7 +1381,7 @@ fn settled_declaration_out_of_range() {
 #[test]
 #[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
 fn checker_types_round_trip() {
-    use crate::typeck::r#type::{
+    use crate::typeck::types::{
         Binder, Binding, BoundRef, Database, Element, Function, Kind, Literal, Multiplicity,
         SchemaItem, Type, Variance,
     };
@@ -1427,19 +1427,19 @@ fn checker_types_round_trip() {
     /// Resolves nothing, as the type names no declaration
     struct Nothing;
     impl super::Resolve for Nothing {
-        fn local(&self, _: u32) -> crate::typeck::r#type::DeclId {
+        fn local(&self, _: u32) -> crate::typeck::types::DeclId {
             unreachable!("the type names no declaration")
         }
-        fn decl(&self, _: &str, _: &str) -> Option<crate::typeck::r#type::DeclId> {
+        fn decl(&self, _: &str, _: &str) -> Option<crate::typeck::types::DeclId> {
             None
         }
         fn source(
             &self,
-            _: crate::typeck::r#type::DeclId,
-        ) -> (crate::typeck::r#type::DeclKind, Kind) {
+            _: crate::typeck::types::DeclId,
+        ) -> (crate::typeck::types::DeclKind, Kind) {
             unreachable!("the type names no declaration")
         }
-        fn group(&self, _: crate::typeck::r#type::DeclId) -> Option<Box<[Kind]>> {
+        fn group(&self, _: crate::typeck::types::DeclId) -> Option<Box<[Kind]>> {
             unreachable!("the type names no declaration")
         }
     }
@@ -1774,7 +1774,7 @@ fn malformed_located() {
 #[test]
 fn stale_base_in_multiple_applications_is_reported_once() {
     use super::types::{Arg, DeclRef, Named, Table, Ty, WireDeclKind, WireKind};
-    use crate::typeck::r#type::{Database, DeclId, DeclKind, Kind};
+    use crate::typeck::types::{Database, DeclId, DeclKind, Kind};
 
     let mut db = Database::new();
     db.seal();

@@ -30,10 +30,11 @@ use crate::{
     diag::Span,
     typeck::{
         solver::{
-            Contradicted, Contradiction, Gas, Inheritance, Issue, Lookup, Masked, Node, Provenance,
-            Reach, Requirement, RequirementKind, Residual, Solver, Status, Step, Term,
+            Conformance, Contradicted, Contradiction, Gas, Inheritance, Issue, Lookup, Masked,
+            Node, Provenance, Reach, Requirement, RequirementKind, Residual, Solver, Status, Step,
+            Supertypes, Term,
         },
-        r#type::{
+        types::{
             Argument, Database, DeclId, DeclKind, Element, Heirs, Intrinsic, Kind, Literal,
             Member as Declared, MemberKey, Multiplicity, NoAncestor, Scope, Style, Type, TypeId,
             UnitId, UnitSpan,
@@ -137,7 +138,7 @@ impl Check<'_, '_> {
         let mut solver = Solver::new(db, &gas);
         #[cfg(feature = "debug")]
         {
-            solver.named(self.tables, crate::typeck::r#type::Style::Full);
+            solver.named(self.tables, crate::typeck::types::Style::Full);
         }
         let environment = solver.rigid_environment(self.id);
         solver.close();
@@ -158,13 +159,18 @@ impl Check<'_, '_> {
                 continue;
             };
             let supertype = solver.view(ty, environment);
-            let requirements = match solver.conformance(instance, supertype, runtime, false) {
-                Ok(requirements) => requirements,
-                Err(issue) => {
-                    self.undecided(span, issue);
-                    continue;
-                }
+            let supertypes = match runtime {
+                true => Supertypes::Runtime,
+                false => Supertypes::All,
             };
+            let requirements =
+                match solver.conformance(instance, supertype, supertypes, Conformance::Declared) {
+                    Ok(requirements) => requirements,
+                    Err(issue) => {
+                        self.undecided(span, issue);
+                        continue;
+                    }
+                };
             for requirement in requirements {
                 // A claimed class's member, as the class inherits it, agrees with
                 // itself unless the class is inherited with other arguments, which
@@ -541,7 +547,16 @@ impl Check<'_, '_> {
         let Some(name) = self.tables.decl(self.id).name else {
             return;
         };
-        match solver.conformance(instance, solver.closed(db.top()), runtime, false) {
+        let supertypes = match runtime {
+            true => Supertypes::Runtime,
+            false => Supertypes::All,
+        };
+        match solver.conformance(
+            instance,
+            solver.closed(db.top()),
+            supertypes,
+            Conformance::Declared,
+        ) {
             Ok(requirements) => {
                 for requirement in requirements {
                     if requirement.provider == Some(self.id) {

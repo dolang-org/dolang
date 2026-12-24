@@ -9,7 +9,7 @@ use crate::{
         cfg::{BlockId, FuncKind, Ir, Origin, Terminal},
         elab::Tables,
         solver::{Gas, Residual, Solver},
-        r#type::{TypeId, UnitId},
+        types::{TypeId, UnitId},
     },
 };
 

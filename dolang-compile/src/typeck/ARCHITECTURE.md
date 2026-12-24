@@ -29,15 +29,17 @@ typelibs. The passes, in `Check::elaborate` order:
 
 | Module                                     | Role                                                 |
 | ------------------------------------------ | ---------------------------------------------------- |
-| `type.rs`, `type/`                         | canonical type and declaration database              |
+| `types/`                                   | canonical type and declaration database              |
 | `solver.rs`, `solver/`                     | subtype solver: judgments, inference, member lookup  |
 | `elab/`                                    | declarations → database; declaration-level checks    |
 | `cfg.rs`, `cfg/`                           | typing CFG                                           |
 | `lower.rs`, `lower/`                       | elaborated AST → typing CFG                          |
 | `flow.rs`, `flow/`                         | flow analysis and checking rules                     |
+| `settle.rs`                                | parallel unit checks and decorator settling          |
 | `settings.rs`                              | per-unit strictness                                  |
 | `typelib.rs`, `typelib/`                   | serialized module interfaces                         |
 | `analysis.rs`, `report.rs`, `undecided.rs` | outputs: judgments by span, diagnostics              |
+| `smoke.rs`                                 | hidden no-panic solver smoke check                   |
 | `trace.rs`                                 | `DOLANG_DEBUG` topics `typeck.{elab,flow,solver,wf}` |
 
 ## Determinism
@@ -51,7 +53,7 @@ keep this property.
 
 ## The type database
 
-`type.rs` holds canonical types (`TypeId`) and declarations (`DeclId`).
+`types/` holds canonical types (`TypeId`) and declarations (`DeclId`).
 
 - **Lifecycle.** Declarations are allocated as empty slots, so forward
   references work, and populated once. Sealing checks that every slot is
@@ -148,7 +150,7 @@ covers.
   (`solver/alternatives.rs`). Each alternative is judged on a fork, and exactly
   one surviving alternative is chosen. Several survivors are ambiguous and
   record nothing. Neither an expected result nor channels choose an overload.
-- Schemas (`solver/schema.rs`) flatten into positional and keyed lanes.
+- Schemas (`solver/schema/`) flatten into positional and keyed lanes.
   Positions are distributed by count, as the runtime binds arguments. A schema
   that only includes `X` is `X`, decided only there.
 - Projections (`IndexItem`, `Keys`, `Values`, …) are evaluated in one place,
@@ -164,15 +166,19 @@ is explained along a path from a root. A contravariant step swaps the sides. A
 root made by `Solver::expect` bounds what a rule's result is expected to be.
 Contradictions derived from it belong to whoever set the expectation.
 
-| Submodule                                            | Concern                             |
-| ---------------------------------------------------- | ----------------------------------- |
-| `reduce.rs`                                          | one subtype judgment                |
-| `schema.rs`, `item.rs`, `projection.rs`, `fields.rs` | schemas and projections             |
-| `alternatives.rs`, `overlap.rs`                      | trials, disjointness of cases       |
-| `member.rs`, `conform.rs`, `callable.rs`, `call.rs`  | lookup, conformance, calls          |
-| `lattice.rs`, `narrow.rs`                            | joins, widening, narrowing for flow |
-| `unpack.rs`                                          | destructuring patterns              |
-| `nest.rs`                                            | state shared by nested solvers      |
+| Submodule                                            | Concern                                              |
+| ---------------------------------------------------- | ---------------------------------------------------- |
+| `types.rs`                                           | IDs, IR terms, diagnostics, provenance, layer types  |
+| `vars.rs`                                            | forcing, Tarjan SCC occurs check, variance, defaults |
+| `report.rs`                                          | outcomes, contradiction paths, origin propagation    |
+| `expose.rs`, `reify.rs`                              | head/schema exposure, MRO, reification, equality     |
+| `reduce.rs`, `family.rs`                             | subtype reduction, schema-family cases and folding   |
+| `schema/`, `item.rs`, `projection.rs`, `fields.rs`   | schemas, item selection, projections, member schemas |
+| `alternatives.rs`, `overlap.rs`                      | trials, disjointness of cases                        |
+| `member.rs`, `conform.rs`, `callable.rs`, `call.rs`  | lookup, conformance, calls                           |
+| `lattice.rs`, `narrow.rs`                            | joins, meets, widening, narrowing for flow           |
+| `unpack.rs`                                          | destructuring patterns                               |
+| `nest.rs`                                            | grouped tables/memos/caches, nested solver overlays  |
 
 ## Elaboration
 
@@ -241,7 +247,7 @@ retreating edges.
 
 - **Flow steps are a hard solver boundary.** Each checking rule (call, member
   use, collection literal, template, `for` item, unpacking) is solved by a
-  fresh solver on each run (`flow/rule.rs`), and only reified types leave it.
+  fresh solver on each run (`flow/rule/`), and only reified types leave it.
   No solver spans steps. Inference within one expression comes from **held
   arguments**: an argument whose expectation depends on the callee's binders
   is evaluated after the call solves them (`Flow::release`).

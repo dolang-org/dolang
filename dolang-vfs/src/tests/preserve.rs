@@ -497,6 +497,20 @@ async fn merging_copy_keeps_metadata() {
     make_writable(&dst);
 }
 
+/// Whether `rename` itself moves a symlink's access time on the filesystem
+/// holding `dir`, as happens under some sandboxes.
+fn rename_moves_symlink_atime(dir: &Path) -> bool {
+    let from = dir.join("probe-from");
+    let to = dir.join("probe-to");
+    std::os::unix::fs::symlink("target", &from).unwrap();
+    set_times(&from, 0);
+    let before = kept(&from);
+    std::fs::rename(&from, &to).unwrap();
+    let after = kept(&to);
+    std::fs::remove_file(&to).unwrap();
+    (before.1, before.2) != (after.1, after.2)
+}
+
 #[tokio::test]
 async fn merging_move_renames_into_place() {
     let direct = Vfs::direct().unwrap();
@@ -507,17 +521,16 @@ async fn merging_move_renames_into_place() {
     let paths = build_tree(&src, &dir.path().join("outside"));
     make_writable(&src);
     build_merge_target(&dst, &outside);
-    #[cfg_attr(not(target_os = "freebsd"), allow(unused_mut))]
     let mut before = kept_below(&src, &paths);
     let ino = |root: &Path, path: &str| std::fs::metadata(root.join(path)).unwrap().ino();
     let inode = ino(&src, "linked");
+    let link_inode = std::fs::symlink_metadata(src.join("link")).unwrap().ino();
 
     direct
         .move_(typed(&src), typed(&dst), true, Stop::Cross, true)
         .await
         .unwrap();
     assert!(!src.exists());
-    #[cfg_attr(not(target_os = "freebsd"), allow(unused_mut))]
     let mut after = kept_below(&dst, &paths);
     // A rename that moves a directory to a new parent rewrites its `..`,
     // which UFS, as FreeBSD CI runs on, counts as a change to it
@@ -528,9 +541,22 @@ async fn merging_move_renames_into_place() {
             (after.3, after.4) = (0, 0);
         }
     }
+    if rename_moves_symlink_atime(dir.path()) {
+        eprintln!("not checking link atime: rename moves a symlink's access time here");
+        for (path, (before, after)) in paths.iter().zip(before.iter_mut().zip(&mut after)) {
+            if *path == "link" {
+                (before.1, before.2) = (0, 0);
+                (after.1, after.2) = (0, 0);
+            }
+        }
+    }
     assert_eq!(before, after);
     assert_eq!(ino(&dst, "linked"), inode);
     assert_eq!(ino(&dst, "sub/also-linked"), inode);
+    assert_eq!(
+        std::fs::symlink_metadata(dst.join("link")).unwrap().ino(),
+        link_inode
+    );
     assert_merged(&dst, &outside);
 }
 
