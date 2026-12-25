@@ -1460,7 +1460,6 @@ struct ActiveSend {
     kind: Kind,
     payload: Bytes,
     offset: usize,
-    #[cfg(unix)]
     handles: OutgoingHandles,
     #[cfg(unix)]
     handle_offset: usize,
@@ -1616,8 +1615,6 @@ impl Scheduler {
         let handles_fit = handles.fds.len() <= self.max_handles_per_fragment;
         #[cfg(not(unix))]
         let handles_fit = true;
-        #[cfg(not(unix))]
-        let _ = handles;
         let multi_fragment =
             !(trailer.is_none() && payload.len() <= self.max_fragment_size && handles_fit);
         let send = ActiveSend {
@@ -1625,7 +1622,6 @@ impl Scheduler {
             kind,
             payload,
             offset: 0,
-            #[cfg(unix)]
             handles,
             #[cfg(unix)]
             handle_offset: 0,
@@ -1879,6 +1875,19 @@ impl Scheduler {
         self.promote_waiting();
     }
 
+    /// Drops all unstarted sends waiting for payload quota on `lane`,
+    /// rescinding their opaque ledgers and discarding any stream trailers.
+    pub(crate) fn discard_waiting(&mut self, lane: Lane) {
+        for mut send in self.waiting[lane.index()].drain(..) {
+            if let Trailer::Stream(shared) = &send.trailer {
+                SendShared::discard(shared);
+            }
+            if let Some(ledger) = send.ledger.take() {
+                ledger.rescind();
+            }
+        }
+    }
+
     /// Whether the scheduler holds work it has already committed to the
     /// wire and must finish.
     ///
@@ -2034,6 +2043,10 @@ impl Scheduler {
             }
             #[cfg(target_os = "macos")]
             if postcard_done && handles_done && send.handles.escrow_tracking() {
+                flags = flags | Flags::WANT_ACK;
+            }
+            #[cfg(windows)]
+            if postcard_done && handles_done && send.handles.needs_ack() {
                 flags = flags | Flags::WANT_ACK;
             }
             let header = FragmentHeader {
@@ -4240,11 +4253,17 @@ mod tests {
         let Event::Message(message) = reassembler.accept(header, &mut frame).await.unwrap() else {
             panic!("expected a complete message");
         };
-        assert_eq!(reassembler.payload_credit[Lane::Client.index()].available(), 12);
+        assert_eq!(
+            reassembler.payload_credit[Lane::Client.index()].available(),
+            12
+        );
         assert!(sink.0.lock().unwrap().is_empty(), "not released yet");
 
         drop(message);
-        assert_eq!(reassembler.payload_credit[Lane::Client.index()].available(), 16);
+        assert_eq!(
+            reassembler.payload_credit[Lane::Client.index()].available(),
+            16
+        );
         assert_eq!(*sink.0.lock().unwrap(), vec![(Lane::Client, 4)]);
     }
 
@@ -4264,12 +4283,18 @@ mod tests {
         let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 2, Kind::Message, b"AAAA"));
         let header = read_fragment_header(&mut frame).await.unwrap();
         reassembler.accept(header, &mut frame).await.unwrap();
-        assert_eq!(reassembler.payload_credit[Lane::Client.index()].available(), 12);
+        assert_eq!(
+            reassembler.payload_credit[Lane::Client.index()].available(),
+            12
+        );
 
         let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::ABORT, 2, Kind::Message, b""));
         let header = read_fragment_header(&mut frame).await.unwrap();
         reassembler.accept(header, &mut frame).await.unwrap();
-        assert_eq!(reassembler.payload_credit[Lane::Client.index()].available(), 16);
+        assert_eq!(
+            reassembler.payload_credit[Lane::Client.index()].available(),
+            16
+        );
     }
 
     /// The id field carries the lane (0 or 1); any other id is rejected.
@@ -4462,7 +4487,10 @@ mod tests {
         let header = read_fragment_header(&mut frame).await.unwrap();
         reassembler.accept(header, &mut frame).await.unwrap();
         assert_eq!(reassembler.payload_incomplete(Lane::Client), 1);
-        assert_eq!(reassembler.payload_credit[Lane::Client.index()].available(), 0);
+        assert_eq!(
+            reassembler.payload_credit[Lane::Client.index()].available(),
+            0
+        );
 
         // Server lane still has its full concurrency and payload quota.
         let mut frame = FakeRecvFrame::new(fast_path_bytes(1, Kind::Message, b"BBBB"));
@@ -4471,9 +4499,15 @@ mod tests {
             panic!("expected server-lane message to succeed");
         };
         assert_eq!(msg.id, 1);
-        assert_eq!(reassembler.payload_credit[Lane::Server.index()].available(), 0);
+        assert_eq!(
+            reassembler.payload_credit[Lane::Server.index()].available(),
+            0
+        );
         drop(msg);
-        assert_eq!(reassembler.payload_credit[Lane::Server.index()].available(), 4);
+        assert_eq!(
+            reassembler.payload_credit[Lane::Server.index()].available(),
+            4
+        );
     }
 
     #[test]

@@ -55,8 +55,7 @@ use crate::{
         SetJunctionRequest, SetXattrRequest, SpawnRequest, StdioRecvTarget, StdioSendTarget,
         StreamsRequest, SymlinkKind, SymlinkRequest, UnixVfsRequest, UpdateMetadataRequest,
         UpdateSecDescRequest, VfsCallContext, VfsProtocol, WellKnownPathRequest,
-        WindowsAdminRequest,
-        XattrNamespaceRequest, XattrRequest, XattrsRequest, rpc_builder,
+        WindowsAdminRequest, XattrNamespaceRequest, XattrRequest, XattrsRequest, rpc_builder,
     },
     security::{Acl, AclKind},
     session::{
@@ -620,11 +619,7 @@ async fn serve_connection(
 }
 
 impl Connection {
-    fn select(
-        &self,
-        context: &VfsCallContext,
-        vfs: Option<Cite<VfsMarker>>,
-    ) -> Result<Self> {
+    fn select(&self, context: &VfsCallContext, vfs: Option<Cite<VfsMarker>>) -> Result<Self> {
         let Some(vfs) = vfs else {
             return Ok(self.clone());
         };
@@ -1519,9 +1514,7 @@ impl Connection {
         Ok((written, end))
     }
 
-    fn write_trailer(
-        context: &mut VfsCallContext,
-    ) -> Result<dolang_rpc::trailer::TrailerRecv> {
+    fn write_trailer(context: &mut VfsCallContext) -> Result<dolang_rpc::trailer::TrailerRecv> {
         context.trailer().ok_or_else(|| {
             Error::new(
                 ErrorKind::InvalidInput,
@@ -1814,10 +1807,7 @@ impl Connection {
         Ok(ResponseKind::ReadDirClose)
     }
 
-    async fn handle_process_enumerate(
-        &self,
-        context: &VfsCallContext,
-    ) -> Result<ResponseKind> {
+    async fn handle_process_enumerate(&self, context: &VfsCallContext) -> Result<ResponseKind> {
         let processes = self.server.vfs.processes().await?;
         Ok(ResponseKind::ProcessEnumerate(
             context.register(RetainedProcesses(Mutex::new(processes))),

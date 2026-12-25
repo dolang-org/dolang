@@ -2145,16 +2145,14 @@ where
             .await
             .unwrap()
             .bind::<Test>()
-            .serve(
-                async move |context: TestContext, request| match request {
-                    Request::Bulk(_) => context.respond(Response(0)),
-                    Request::Echo(value) => context.respond(Response(value)),
-                    // Answers nothing and drops the context, which must still
-                    // release the request's quota.
-                    Request::Delay(_) => drop(context),
-                    _ => unreachable!(),
-                },
-            )
+            .serve(async move |context: TestContext, request| match request {
+                Request::Bulk(_) => context.respond(Response(0)),
+                Request::Echo(value) => context.respond(Response(value)),
+                // Answers nothing and drops the context, which must still
+                // release the request's quota.
+                Request::Delay(_) => drop(context),
+                _ => unreachable!(),
+            })
             .await
     });
     let client = unbound_client_with_builder::<_, Test>(make(), client_io).await;
@@ -2355,12 +2353,10 @@ async fn many_small_calls_are_admitted_concurrently() {
             .await
             .unwrap()
             .bind::<Test>()
-            .serve(
-                async move |context: TestContext, request| match request {
-                    Request::Echo(value) => context.respond(Response(value)),
-                    _ => unreachable!(),
-                },
-            )
+            .serve(async move |context: TestContext, request| match request {
+                Request::Echo(value) => context.respond(Response(value)),
+                _ => unreachable!(),
+            })
             .await
     });
     let client = Arc::new(unbound_client::<_, Test>(client_io).await);

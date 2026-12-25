@@ -53,6 +53,7 @@
 pub mod auth;
 pub mod client;
 mod driver;
+mod endpoint;
 #[cfg(target_os = "macos")]
 mod escrow;
 mod fragment;
