@@ -21,6 +21,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::{
     Error, Limits, Protocol,
+    client::Caller,
     driver::{Drain, DrainSignal, DrainWatch, drain_signal},
     fragment::{self, ErrorCode, Event, Kind, Lane, Message},
     serde::{decode_payload, encode_payload},
@@ -376,7 +377,12 @@ impl<P: Protocol> Server<P> {
     /// responding reports a per-request error to the peer.
     pub async fn serve<H>(self, handler: H) -> Result<(), Error>
     where
-        H: AsyncFn(CallContext<P>, P::Request) + Send + Sync + 'static,
+        H: AsyncFn(
+                CallContext<P::Response, Caller<P::CallbackRequest, P::CallbackResponse>>,
+                P::Request,
+            ) + Send
+            + Sync
+            + 'static,
     {
         let (drain_signal, drain_watch) = self.drain;
         let send = SendDriver::<P>::new(
@@ -387,7 +393,7 @@ impl<P: Protocol> Server<P> {
         )
         .run();
         tokio::pin!(send);
-        let recv = RecvDriver::new(
+        let recv = RecvDriver::<P, H>::new(
             self.receiver,
             self.outgoing,
             self.shutdown_rx,
@@ -444,7 +450,12 @@ struct RecvDriver<P: Protocol, H> {
 
 impl<P: Protocol, H> RecvDriver<P, H>
 where
-    H: AsyncFn(CallContext<P>, P::Request) + Send + Sync + 'static,
+    H: AsyncFn(
+            CallContext<P::Response, Caller<P::CallbackRequest, P::CallbackResponse>>,
+            P::Request,
+        ) + Send
+        + Sync
+        + 'static,
 {
     fn new(
         transport: transport::AnyReceiver,
@@ -667,6 +678,7 @@ where
                         let (abort, registration) = AbortHandle::new_pair();
                         tasks.push(Abortable::new(
                             async move {
+                                let caller = Caller::new(task_shared.session.clone());
                                 let context = CallContext {
                                     id,
                                     shared: task_shared,
@@ -675,7 +687,7 @@ where
                                     responded: false,
                                     shutdown_on_respond: false,
                                     charge: Some(charge),
-                                    marker: PhantomData,
+                                    caller,
                                 };
                                 handler(context, request).await;
                             },
@@ -938,16 +950,16 @@ impl<P: Protocol> SendDriver<P> {
     }
 }
 
-/// Request-scoped services supplied to a server handler.
+/// Request-scoped services supplied to a handler.
 ///
 /// A context is not cloneable and must be consumed to send a response.
-pub struct CallContext<P: Protocol> {
+pub struct CallContext<R, C = ()> {
     id: u64,
     shared: Arc<Shared>,
     request_trailer: Option<TrailerRecv>,
     /// A strong sender, so a live handler keeps the writer's channel — and
     /// with it the connection — open until it has answered.
-    outgoing: mpsc::UnboundedSender<Outgoing<P::Response>>,
+    outgoing: mpsc::UnboundedSender<Outgoing<R>>,
     responded: bool,
     shutdown_on_respond: bool,
     /// This request's share of the payload quota, returned to the peer when
@@ -955,10 +967,15 @@ pub struct CallContext<P: Protocol> {
     /// including a handler that never responds, one aborted by a peer
     /// cancellation, and one that panics.
     charge: Option<PayloadCharge>,
-    marker: PhantomData<fn() -> P>,
+    caller: C,
 }
 
-impl<P: Protocol> CallContext<P> {
+impl<R, C> CallContext<R, C> {
+    /// Returns the caller handle associated with this session, when available.
+    pub fn caller(&self) -> &C {
+        &self.caller
+    }
+
     /// Takes this request's raw-byte trailer, if present.
     ///
     /// The returned value implements [`AsyncRead`](futures::io::AsyncRead).
@@ -1002,7 +1019,7 @@ impl<P: Protocol> CallContext<P> {
     ///
     /// A request trailer this context still holds is discarded; one already
     /// taken by [`trailer`](Self::trailer) is untouched and stays readable.
-    pub fn respond(mut self, response: P::Response) {
+    pub fn respond(mut self, response: R) {
         drop(self.request_trailer.take());
         self.responded = true;
         self.shared
@@ -1027,7 +1044,7 @@ impl<P: Protocol> CallContext<P> {
     /// this context still holds is discarded; one already taken by
     /// [`trailer`](Self::trailer) is untouched, which is what makes the two
     /// directions a duplex pipe.
-    pub fn respond_with_trailer(mut self, response: P::Response) -> TrailerSend<()> {
+    pub fn respond_with_trailer(mut self, response: R) -> TrailerSend<()> {
         drop(self.request_trailer.take());
         let shared = SendShared::new(
             Kind::Message,
@@ -1095,7 +1112,7 @@ impl<P: Protocol> CallContext<P> {
     /// panics.
     pub async fn cancel_guard<T, F>(&mut self, operation: F) -> Result<T, RequestCancelled>
     where
-        F: AsyncFnOnce(&mut CallContext<P>) -> T,
+        F: AsyncFnOnce(&mut CallContext<R, C>) -> T,
     {
         struct Reset {
             id: u64,
@@ -1203,7 +1220,7 @@ impl<P: Protocol> CallContext<P> {
     }
 }
 
-impl<P: Protocol> Drop for CallContext<P> {
+impl<R, C> Drop for CallContext<R, C> {
     fn drop(&mut self) {
         if !self.responded {
             self.shared
@@ -1242,6 +1259,8 @@ mod tests {
     impl Protocol for Test {
         type Request = u32;
         type Response = u32;
+        type CallbackRequest = crate::Never;
+        type CallbackResponse = crate::Never;
     }
 
     /// A peer that speaks the wire format directly, so a test can send what
@@ -1368,7 +1387,7 @@ mod tests {
         let server =
             Server::<Test>::from_transport(server_sender, server_receiver, server.unwrap().limits);
         let (dispatched_tx, dispatched) = mpsc::unbounded_channel();
-        let serve = tokio::spawn(server.serve(async move |_: CallContext<Test>, _: u32| {
+        let serve = tokio::spawn(server.serve(async move |_, _: u32| {
             let _ = dispatched_tx.send(());
             future::pending::<()>().await
         }));

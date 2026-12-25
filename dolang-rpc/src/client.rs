@@ -8,6 +8,7 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     future::Future,
+    marker::PhantomData,
     mem,
     pin::Pin,
     sync::{Arc, Mutex, Weak},
@@ -35,7 +36,10 @@ use crate::{
         Scheduler, Trailer,
     },
     serde::{decode_payload, encode_payload},
-    session::{Ledger, ReleaseSink, Session, SessionFrame},
+    session::{
+        Cite, Gift, InvalidOpaque, Ledger, OpaqueGuard, OpaqueResource, ReleaseSink, Session,
+        SessionFrame,
+    },
     trailer::{RecvShared, SendShared, TrailerRecv, TrailerSend},
     transport::{self, EncodeHandles, Receiver, Sender},
     window::{ControlSink, PayloadBudget, PayloadCharge, SessionWindow},
@@ -529,6 +533,77 @@ impl<P: Protocol> Inner<P> {
     }
 }
 
+/// Type-erased cancel/pending hook held by [`Call<R>`] so the future depends
+/// only on the response type `R`.
+pub(crate) trait CancelSink: Send + Sync + 'static {
+    fn send_cancel(&self, id: u64);
+    fn remove_pending(&self, id: u64) -> bool;
+}
+
+impl<P: Protocol> CancelSink for Inner<P> {
+    fn send_cancel(&self, id: u64) {
+        self.send(Outgoing::Cancel { id });
+    }
+
+    fn remove_pending(&self, id: u64) -> bool {
+        self.pending.lock().unwrap().remove(id).is_some()
+    }
+}
+
+/// Cloneable handle for issuing calls in one direction of an RPC session and
+/// managing session opaques.
+pub struct Caller<Req, Resp> {
+    session: Arc<Session>,
+    _marker: PhantomData<fn(Req) -> Resp>,
+}
+
+impl<Req, Resp> Clone for Caller<Req, Resp> {
+    fn clone(&self) -> Self {
+        Self {
+            session: self.session.clone(),
+            _marker: PhantomData,
+        }
+    }
+}
+
+impl<Req, Resp> Caller<Req, Resp> {
+    pub(crate) fn new(session: Arc<Session>) -> Self {
+        Self {
+            session,
+            _marker: PhantomData,
+        }
+    }
+
+    /// Registers an opaque handle on this session.
+    pub fn register<T: OpaqueResource>(&self, value: T) -> Gift<T::Marker> {
+        self.session.register(value)
+    }
+
+    /// Acquires a guard for an opaque handle citation.
+    pub fn acquire<T: OpaqueResource>(
+        &self,
+        value: Cite<T::Marker>,
+    ) -> Result<OpaqueGuard<T>, InvalidOpaque> {
+        self.session.acquire(value)
+    }
+
+    /// Unregisters an opaque handle.
+    pub fn unregister<T: OpaqueResource>(
+        &self,
+        value: Cite<T::Marker>,
+    ) -> Result<Option<T>, InvalidOpaque> {
+        self.session.unregister::<T>(value)
+    }
+
+    /// Unregisters an opaque handle if not busy.
+    pub fn try_unregister<T: OpaqueResource>(
+        &self,
+        value: Cite<T::Marker>,
+    ) -> Result<Option<T>, InvalidOpaque> {
+        self.session.try_unregister::<T>(value)
+    }
+}
+
 /// RPC client handle.
 pub struct Client<P: Protocol> {
     inner: Arc<Inner<P>>,
@@ -682,7 +757,7 @@ impl<P: Protocol> Client<P> {
     }
 
     /// Issue a call request.
-    pub fn call(&self, request: P::Request) -> Call<P> {
+    pub fn call(&self, request: P::Request) -> Call<P::Response> {
         let ((id, rx, cancel_sent), ()) = self.begin(|id| {
             (
                 Outgoing::Request {
@@ -696,7 +771,7 @@ impl<P: Protocol> Client<P> {
         Call {
             id,
             rx,
-            inner: self.inner.clone(),
+            cancel: self.inner.clone(),
             cancel_sent,
         }
     }
@@ -707,7 +782,7 @@ impl<P: Protocol> Client<P> {
     /// [`TrailerSend::finish`] to obtain the
     /// [`Call`]. Dropping it sender without finishing aborts the trailer and
     /// cancels the partially sent request.
-    pub fn call_with_trailer(&self, request: P::Request) -> TrailerSend<Call<P>> {
+    pub fn call_with_trailer(&self, request: P::Request) -> TrailerSend<Call<P::Response>> {
         let ((id, rx, cancel_sent), shared) = self.begin(|id| {
             let shared = SendShared::new(
                 Kind::Message,
@@ -732,10 +807,47 @@ impl<P: Protocol> Client<P> {
             Call {
                 id,
                 rx,
-                inner: self.inner.clone(),
+                cancel: self.inner.clone(),
                 cancel_sent,
             },
         )
+    }
+
+    /// Registers an opaque handle on this session.
+    ///
+    /// See [`CallContext::register`](crate::server::CallContext::register).
+    pub fn register<T: OpaqueResource>(&self, value: T) -> Gift<T::Marker> {
+        self.inner.shared.session.register(value)
+    }
+
+    /// Acquires a guard for an opaque handle citation.
+    ///
+    /// See [`CallContext::acquire`](crate::server::CallContext::acquire).
+    pub fn acquire<T: OpaqueResource>(
+        &self,
+        value: Cite<T::Marker>,
+    ) -> Result<OpaqueGuard<T>, InvalidOpaque> {
+        self.inner.shared.session.acquire(value)
+    }
+
+    /// Unregisters an opaque handle.
+    ///
+    /// See [`CallContext::unregister`](crate::server::CallContext::unregister).
+    pub fn unregister<T: OpaqueResource>(
+        &self,
+        value: Cite<T::Marker>,
+    ) -> Result<Option<T>, InvalidOpaque> {
+        self.inner.shared.session.unregister::<T>(value)
+    }
+
+    /// Unregisters an opaque handle if not busy.
+    ///
+    /// See [`CallContext::try_unregister`](crate::server::CallContext::try_unregister).
+    pub fn try_unregister<T: OpaqueResource>(
+        &self,
+        value: Cite<T::Marker>,
+    ) -> Result<Option<T>, InvalidOpaque> {
+        self.inner.shared.session.try_unregister::<T>(value)
     }
 
     /// Shared id-allocation/pending-registration logic for `call` and
@@ -862,14 +974,14 @@ impl<R> CallResult<R> {
 /// Await this future to receive the response and its optional trailer, or an
 /// [`Error`]. Dropping it before completion sends best-effort cancellation to
 /// the peer.
-pub struct Call<P: Protocol> {
+pub struct Call<R> {
     id: u64,
-    rx: oneshot::Receiver<Result<CallResult<P::Response>, Error>>,
-    inner: Arc<Inner<P>>,
+    rx: oneshot::Receiver<Result<CallResult<R>, Error>>,
+    cancel: Arc<dyn CancelSink>,
     cancel_sent: bool,
 }
 
-impl<P: Protocol> Call<P> {
+impl<R> Call<R> {
     /// Requests best-effort cancellation and leaves the call awaitable.
     ///
     /// Idempotent. A call that races with cancellation may still
@@ -877,13 +989,13 @@ impl<P: Protocol> Call<P> {
     pub fn cancel(&mut self) {
         if !self.cancel_sent {
             self.cancel_sent = true;
-            self.inner.send(Outgoing::Cancel { id: self.id });
+            self.cancel.send_cancel(self.id);
         }
     }
 }
 
-impl<P: Protocol> Future for Call<P> {
-    type Output = Result<CallResult<P::Response>, Error>;
+impl<R> Future for Call<R> {
+    type Output = Result<CallResult<R>, Error>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         match Pin::new(&mut self.rx).poll(cx) {
@@ -895,9 +1007,9 @@ impl<P: Protocol> Future for Call<P> {
     }
 }
 
-impl<P: Protocol> Drop for Call<P> {
+impl<R> Drop for Call<R> {
     fn drop(&mut self) {
-        if self.inner.pending.lock().unwrap().remove(self.id).is_some() {
+        if self.cancel.remove_pending(self.id) {
             self.cancel();
         }
     }
@@ -1378,6 +1490,8 @@ mod tests {
     impl Protocol for Test {
         type Request = u8;
         type Response = u8;
+        type CallbackRequest = crate::Never;
+        type CallbackResponse = crate::Never;
     }
 
     fn header(kind: Kind, flags: Flags, id: u64) -> FragmentHeader {
@@ -1434,12 +1548,16 @@ mod tests {
         })
     }
 
-    fn pending_call() -> (Call<Test>, mpsc::UnboundedReceiver<Outgoing<u8>>) {
+    fn pending_call() -> (
+        Call<u8>,
+        Arc<Inner<Test>>,
+        mpsc::UnboundedReceiver<Outgoing<u8>>,
+    ) {
         let (outgoing, outgoing_rx) = mpsc::unbounded_channel();
         let inner = Arc::new(Inner {
             outgoing: Mutex::new(Some(outgoing.clone())),
             pending: Mutex::new(Pending::new()),
-            next_id: Mutex::new(1),
+            next_id: Mutex::new(2),
             reader_shutdown: Mutex::new(None),
             tasks: Mutex::new(None),
             requires_full_close: false,
@@ -1453,18 +1571,18 @@ mod tests {
             Call {
                 id: 0,
                 rx,
-                inner,
+                cancel: inner.clone(),
                 cancel_sent: false,
             },
+            inner,
             outgoing_rx,
         )
     }
 
     #[tokio::test]
     async fn completed_call_does_not_send_cancel_when_dropped() {
-        let (call, mut outgoing) = pending_call();
-        let inner = call.inner.clone();
-        call.inner.complete(
+        let (call, inner, mut outgoing) = pending_call();
+        inner.complete(
             call.id,
             Ok(CallResult {
                 response: 7,
@@ -1482,7 +1600,7 @@ mod tests {
 
     #[test]
     fn dropped_pending_call_sends_cancel() {
-        let (call, mut outgoing) = pending_call();
+        let (call, _inner, mut outgoing) = pending_call();
         drop(call);
         assert!(matches!(
             outgoing.try_recv(),

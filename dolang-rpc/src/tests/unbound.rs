@@ -4,6 +4,8 @@ struct Test;
 impl Protocol for Test {
     type Request = u32;
     type Response = u32;
+    type CallbackRequest = crate::Never;
+    type CallbackResponse = crate::Never;
 }
 
 #[tokio::test]

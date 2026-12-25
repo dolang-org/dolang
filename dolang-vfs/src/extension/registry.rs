@@ -12,7 +12,6 @@ use std::{
 
 use dolang_rpc::{
     handle::DefaultHandle,
-    server::CallContext,
     session::{Cite, Gift, InvalidOpaque, OpaqueGuard, OpaqueResource},
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -20,7 +19,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use super::ExtensionSet;
 use crate::{
     error::{Error, ErrorKind, Result},
-    protocol::VfsProtocol,
+    protocol::VfsCallContext,
 };
 
 #[doc(hidden)]
@@ -245,7 +244,7 @@ pub struct ExtContext<'a> {
 enum Inner<'a> {
     Direct(&'a mut DirectContext),
     Remote {
-        context: &'a mut CallContext<VfsProtocol>,
+        context: &'a mut VfsCallContext,
         native_capable: bool,
     },
 }
@@ -257,7 +256,7 @@ impl<'a> ExtContext<'a> {
         }
     }
 
-    pub(crate) fn remote(context: &'a mut CallContext<VfsProtocol>, native_capable: bool) -> Self {
+    pub(crate) fn remote(context: &'a mut VfsCallContext, native_capable: bool) -> Self {
         Self {
             inner: Inner::Remote {
                 context,

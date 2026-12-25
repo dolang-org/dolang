@@ -7,7 +7,7 @@
 //! calls; [`Server::serve`](server::Server::serve) dispatches concurrent request handlers.
 //!
 //! ```no_run
-//! use dolang_rpc::{Builder, Protocol, server::CallContext};
+//! use dolang_rpc::{Builder, Never, Protocol};
 //! use serde::{Deserialize, Serialize};
 //! use tokio_util::compat::TokioAsyncReadCompatExt as _;
 //!
@@ -19,6 +19,8 @@
 //! impl Protocol for Example {
 //!     type Request = Request;
 //!     type Response = Response;
+//!     type CallbackRequest = Never;
+//!     type CallbackResponse = Never;
 //! }
 //!
 //! async fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -29,7 +31,7 @@
 //!     )?;
 //!
 //!     let server = async {
-//!         server.bind::<Example>().serve(async |mut context: CallContext<Example>, request| {
+//!         server.bind::<Example>().serve(async |mut context, request| {
 //!             context.shutdown();
 //!             match request {
 //!                 Request::Ping => context.respond(Response::Pong),
@@ -240,6 +242,11 @@ pub(crate) const NEGOTIATE_FRAGMENT_SIZE: usize = 1024;
 /// Not configurable, for the same reason as `NEGOTIATE_FRAGMENT_SIZE`.
 pub(crate) const NEGOTIATE_MAX_PAYLOAD_SIZE: usize = 64 * 1024;
 
+/// Uninhabited message type for one-way [`Protocol`]s that do not support
+/// server-initiated callbacks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
+pub enum Never {}
+
 /// A family of messages exchanged by one RPC session.
 ///
 /// Implement this marker trait once for each application protocol version
@@ -252,6 +259,13 @@ pub trait Protocol: Send + Sync + 'static {
     /// Messages returned by [`server::Server`] handlers and yielded by
     /// completed [`client::Call`]s.
     type Response: Serialize + DeserializeOwned + Send + 'static;
+    /// Messages sent by server-initiated callbacks and received by client
+    /// callback handlers. Set to [`Never`] for one-way protocols.
+    type CallbackRequest: Serialize + DeserializeOwned + Send + 'static;
+    /// Messages returned by client callback handlers and yielded by completed
+    /// server-initiated [`client::Call`]s. Set to [`Never`] for one-way
+    /// protocols.
+    type CallbackResponse: Serialize + DeserializeOwned + Send + 'static;
 }
 
 /// An error from session establishment, transport, or an individual call.

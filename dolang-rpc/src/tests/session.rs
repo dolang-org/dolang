@@ -111,10 +111,14 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for ShortWriter<W> {
     }
 }
 
+type TestContext = CallContext<Response, crate::client::Caller<crate::Never, crate::Never>>;
+
 struct Test;
 impl Protocol for Test {
     type Request = Request;
     type Response = Response;
+    type CallbackRequest = crate::Never;
+    type CallbackResponse = crate::Never;
 }
 
 #[derive(Serialize, Deserialize)]
@@ -240,6 +244,8 @@ async fn a_request_that_fails_to_encode_does_not_hold_its_call_slot() {
     impl Protocol for Fallible1 {
         type Request = Fallible;
         type Response = Fallible;
+        type CallbackRequest = crate::Never;
+        type CallbackResponse = crate::Never;
     }
 
     // A leaked slot leaves a later call queued for admission forever, and
@@ -253,7 +259,7 @@ async fn a_request_that_fails_to_encode_does_not_hold_its_call_slot() {
                 .await
                 .unwrap()
                 .bind::<Fallible1>()
-                .serve(async |context: CallContext<Fallible1>, _request| {
+                .serve(async |context, _request| {
                     context.respond(Fallible(false));
                 })
                 .await
@@ -790,7 +796,7 @@ async fn resource_limits_enforced_end_to_end() {
     ));
 }
 
-async fn trailer_echo_handler(mut context: CallContext<Test>, request: Request) {
+async fn trailer_echo_handler(mut context: TestContext, request: Request) {
     match request {
         Request::TrailerRoundTrip(value) => {
             let mut data = None;
@@ -959,7 +965,7 @@ async fn trailer_call_cancelled_mid_transmission_completes_without_hanging() {
             .await
             .unwrap()
             .bind::<Test>()
-            .serve(async |mut context: CallContext<Test>, request| {
+            .serve(async |mut context: TestContext, request| {
                 let response = match request {
                     Request::TrailerRoundTrip(value) => Response(value),
                     Request::Echo(value) => Response(value),
@@ -1201,6 +1207,8 @@ mod unix_handles {
     impl Protocol for HandlesProtocol {
         type Request = HandleRequest;
         type Response = HandleResponse;
+        type CallbackRequest = crate::Never;
+        type CallbackResponse = crate::Never;
     }
 
     #[derive(Serialize, Deserialize)]
@@ -1394,6 +1402,8 @@ mod windows_handles {
     impl Protocol for HandlesProtocol {
         type Request = HandleRequest;
         type Response = HandleResponse;
+        type CallbackRequest = crate::Never;
+        type CallbackResponse = crate::Never;
     }
 
     #[derive(Serialize, Deserialize)]
@@ -1484,6 +1494,8 @@ struct Gifts;
 impl Protocol for Gifts {
     type Request = GiftRequest;
     type Response = GiftResponse;
+    type CallbackRequest = crate::Never;
+    type CallbackResponse = crate::Never;
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1728,7 +1740,7 @@ async fn manual_release_gates_the_sender() {
             .await
             .unwrap()
             .bind::<Test>()
-            .serve(move |mut context: CallContext<Test>, request| {
+            .serve(move |mut context: TestContext, request| {
                 let gate = server_gate.clone();
                 async move {
                     let value = match request {
@@ -1915,7 +1927,7 @@ async fn many_concurrent_long_lived_trailers_all_progress() {
 
 /// Drains a request trailer and answers without one, the shape a bulk write
 /// takes: data flows one way and the response is a bare acknowledgement.
-async fn trailer_sink_handler(mut context: CallContext<Test>, request: Request) {
+async fn trailer_sink_handler(mut context: TestContext, request: Request) {
     match request {
         Request::TrailerRoundTrip(value) => {
             if let Some(mut trailer) = context.trailer() {
@@ -2134,7 +2146,7 @@ where
             .unwrap()
             .bind::<Test>()
             .serve(
-                async move |context: CallContext<Test>, request| match request {
+                async move |context: TestContext, request| match request {
                     Request::Bulk(_) => context.respond(Response(0)),
                     Request::Echo(value) => context.respond(Response(value)),
                     // Answers nothing and drops the context, which must still
@@ -2237,7 +2249,7 @@ async fn releasing_early_lets_a_pending_call_stop_holding_its_quota() {
             .await
             .unwrap()
             .bind::<Test>()
-            .serve(async move |mut context: CallContext<Test>, _| {
+            .serve(async move |mut context: TestContext, _| {
                 context.release_payload();
                 let _ = pending_tx.send(());
                 std::future::pending::<()>().await
@@ -2290,7 +2302,7 @@ async fn concurrent_uploads_do_not_deadlock_payload_quota_against_trailer_credit
             .await
             .unwrap()
             .bind::<Test>()
-            .serve(async move |mut context: CallContext<Test>, request| {
+            .serve(async move |mut context: TestContext, request| {
                 let Request::Bulk(payload) = request else {
                     unreachable!()
                 };
@@ -2344,7 +2356,7 @@ async fn many_small_calls_are_admitted_concurrently() {
             .unwrap()
             .bind::<Test>()
             .serve(
-                async move |context: CallContext<Test>, request| match request {
+                async move |context: TestContext, request| match request {
                     Request::Echo(value) => context.respond(Response(value)),
                     _ => unreachable!(),
                 },
@@ -2388,6 +2400,8 @@ struct DrainProtocol;
 impl Protocol for DrainProtocol {
     type Request = DrainRequest;
     type Response = DrainResponse;
+    type CallbackRequest = crate::Never;
+    type CallbackResponse = crate::Never;
 }
 
 /// How many oversized responses to have in flight. Any two of them exceed
