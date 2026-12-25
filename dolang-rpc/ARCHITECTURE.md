@@ -14,34 +14,38 @@ The API, the limits and their defaults are documented in rustdoc; `Limits` in
 
 ## Endpoints
 
-A `Protocol` is a marker type naming a request and a response type. A client
-sends requests and receives the correlated responses; the server receives
-requests and responds. The roles also decide the direction of native-handle
-duplication on Windows.
+A `Protocol` is a marker type naming forward (`Request`/`Response`) and
+reverse callback (`CallbackRequest`/`CallbackResponse`, or `Never` for one-way
+protocols) message pairs. Both endpoints run the same symmetric send/receive
+driver core (`endpoint.rs`); the client/server role determines the message-id
+lane and the direction of native-handle duplication on Windows.
 
 `Client<P>` and `Server<P>` have no public constructors. `Builder` runs the
 handshake and returns an unbound endpoint (`client::Unbound`,
 `server::Unbound`) that reports the negotiated application-protocol name and
-version, and `bind::<P>()` turns it into an endpoint. Every endpoint has
-therefore completed the handshake, and a listener can choose `P` after seeing
-what the peer offered instead of guessing before the handshake runs.
+version. `Unbound::bind::<P>()` binds a one-way client or a server;
+`client::Unbound::bind_with_handler` installs a callback handler so the client
+also accepts server-initiated calls. On the server side, `Server::caller` and
+`CallContext::caller` hand out cloneable `Caller` handles for issuing
+callbacks either inside a request handler or out of band.
 
 Per-variant request/response typing is left to an application-level macro
 that generates the dispatch enum; the session core stays untyped beyond
-`P::Request`/`P::Response`. Server-initiated callbacks would be a separate
-reverse-direction protocol with its own limits, so that handlers waiting on
-callbacks cannot deadlock against client calls (#2304).
+`Protocol`'s associated types. Forward and reverse calls track concurrency,
+payload quota, and trailer credit independently so handlers waiting on
+callbacks cannot deadlock against saturated forward limits.
 
-## Server Dispatch
+## Request Dispatch
 
-`Server::serve` owns the receive loop and runs each request as an
-independently cancellable future of a shared, concurrently called handler. The
-handler gets a `CallContext<P>` by value. The context is not cloneable, so
-request-scoped state is linear. The handler answers by consuming it
-(`respond`, `respond_with_trailer`); application failures belong in
-`P::Response`. Dropping the context without responding sends `Error { id }`.
-`CallContext::shutdown` stops new requests without severing the transport
-under in-flight ones.
+`Server::serve` and a callback-enabled `Client` share the same receive loop
+and dispatch each incoming request as an independently cancellable future of a
+concurrently called handler. The handler gets a `CallContext<R, C>` by value
+(carrying `Caller` on the server, `()` on a client callback). The context is
+not cloneable, so request-scoped state is linear. The handler answers by
+consuming it (`respond`, `respond_with_trailer`); application failures belong
+in the response type. Dropping the context without responding sends
+`Error { id, Cancelled }`. `CallContext::shutdown` stops accepting new peer
+requests without severing the transport under in-flight ones.
 
 ### Cancellation
 
@@ -67,26 +71,30 @@ and never produces a second terminal message.
 
 The session's writer owns all frame writes, so concurrent callers cannot
 interleave frame bytes. Every fragment has a 16-byte header: flags, kind, two
-reserved bytes, payload length, and a `u64` message id. Ids are never reused
-within a session. Reserved bytes are written as zero and never validated, so
-they remain available for a header extension without a breaking wire change.
+reserved bytes, payload length, and a `u64` message id. Ids are partitioned by
+LSB — even ids (`Lane::Client`) for client-initiated calls, odd ids
+(`Lane::Server`) for server-initiated calls, allocated in steps of 2 — and are
+never reused within a session. Reserved bytes are written as zero and never
+validated, so they remain available for a header extension without a breaking
+wire change.
 
-| Kind                  | Purpose                                                       |
-| --------------------- | ------------------------------------------------------------- |
-| `Request`, `Response` | Ordinary RPC correlation                                      |
-| `Error { id, kind }`  | Terminal failure of one request, including cancellation       |
-| `Cancel { id }`       | Cancels a request in flight                                   |
-| `Discard { id }`      | Advisory: the receiver no longer wants this trailer           |
-| `Negotiate`           | The handshake; must finish before any other kind is valid     |
-| `Ack { id }`          | Confirms a `WANT_ACK` boundary                                |
-| `Release { id, n }`   | Drops references to an [opaque](#opaque-objects)              |
-| `Credit { id, n }`    | Returns [trailer credit](#trailer-flow-control)               |
-| `PayloadCredit { n }` | Returns [payload quota](#payload-quota); `id` must be zero    |
+| Kind                        | Purpose                                                           |
+| --------------------------- | ----------------------------------------------------------------- |
+| `Message`                   | Ordinary RPC request or response; lane and role determine which   |
+| `Error { id, code }`        | Terminal failure of one request (`Cancelled` or `ShuttingDown`)   |
+| `Cancel { id }`             | Cancels a request in flight                                       |
+| `Discard { id }`            | Advisory: the receiver no longer wants this trailer               |
+| `Negotiate`                 | The handshake; must finish before any other kind is valid         |
+| `Ack { id }`                | Confirms a `WANT_ACK` boundary                                    |
+| `Release { id, n }`         | Drops references to an [opaque](#opaque-objects)                  |
+| `Credit { id, n }`          | Returns [trailer credit](#trailer-flow-control)                   |
+| `PayloadCredit { lane, n }` | Returns [payload quota](#payload-quota) for `id` (`0` or `1`)     |
 
 `Release` and `Credit` tolerate an unknown id, because the sender may have
-retired the thing named while the message was in flight. `PayloadCredit` has
-no id: quota is charged per message but released per call, and dropping the
-attribution lets any number of releases coalesce into one count.
+retired the thing named while the message was in flight. `PayloadCredit`
+carries only the lane id (`0` for client, `1` for server): quota is charged
+per message but released per call, and dropping call attribution lets any
+number of releases on a lane coalesce into one count.
 
 The envelope must keep frame boundaries and associate native-handle
 serialization state with exactly one frame. Attachment counts are not in the
@@ -117,11 +125,13 @@ of the three it was.
 Each side drives its own write and its peer's read concurrently, so a
 handshake payload too large for one pass cannot deadlock.
 
-Limits are clamped field by field to the stricter of the two ends.
-Negotiation then keeps `max_outstanding_payload` at least `max_payload_size`,
-since a peer with a small quota could otherwise break the relationship even
-when both ends are individually valid. That is a peer decision, not a
-misconfiguration, so it is normalized rather than rejected.
+Limits are clamped field by field to the stricter of the two ends, including
+the reverse-lane limits (`reverse_max_concurrent_calls`,
+`reverse_max_outstanding_payload`, and `reverse_trailer_session_window`).
+Negotiation then keeps each lane's `max_outstanding_payload` at least
+`max_payload_size`, since a peer with a small quota could otherwise break the
+relationship even when both ends are individually valid. That is a peer
+decision, not a misconfiguration, so it is normalized rather than rejected.
 
 ### Pre-Shared Key Authentication
 
@@ -183,24 +193,24 @@ same mechanism.
 
 ### Call Admission
 
-`max_concurrent_calls` counts calls from a request's first fragment to its
-response. The client leaves excess requests unencoded in its queue and keeps
-sending control fragments. A slot is taken when the request reaches the
-scheduler and freed on `Response`, `Error`, or an abort before dispatch, never
-earlier, so a request that fails to encode cannot strand one.
+`max_concurrent_calls` (and `reverse_max_concurrent_calls` on the server lane)
+counts calls from a request's first fragment to its response. The initiating
+endpoint leaves excess requests unencoded in its queue and keeps sending
+control fragments. A slot is taken when the request reaches the scheduler and
+freed on its response, `Error`, or an abort before dispatch, never earlier, so
+a request that fails to encode cannot strand one.
 
-On the server a call has two custodians in turn: the reassembler while its
-payload arrives, then the server from dispatch to response. A message leaves
-payload phase in the same step that dispatches it, so the two are disjoint and
-the limit applies to their **sum**. Separate budgets would admit twice the
-limit, and twice the worst-case reassembly memory that sizes the default.
-`check_call_admission` runs where the sum can grow: when the reassembler opens
-a multi-fragment payload, and at dispatch. Single-fragment requests are checked
-at dispatch only.
-
-The client needs none of this: its header gate refuses any fragment that does
-not belong to one of its calls, so its reassembler is bounded where calls are
-issued.
+On the handling side a call has two custodians in turn: the reassembler while
+its payload arrives, then the receive driver from dispatch to response. A
+message leaves payload phase in the same step that dispatches it, so the two
+are disjoint and the limit applies to their **sum**. Separate budgets would
+admit twice the limit, and twice the worst-case reassembly memory that sizes
+the default. `check_call_admission` runs where the sum can grow: when the
+reassembler opens a multi-fragment payload in the peer's lane, and at
+dispatch. Single-fragment requests are checked at dispatch only. Responses
+need none of this: the header gate refuses any response fragment that does
+not belong to an active outgoing call, so response reassembly is bounded where
+calls are issued.
 
 Messages in their trailer phase are not counted on either side. A trailer may
 outlive its call and stream indefinitely, so counting it would let a few
@@ -210,11 +220,13 @@ counts bytes and does not care how many trailers are open.
 
 ### Header Gates
 
-Each reader validates a header against its direction before the reassembler
-buffers anything. A client refuses any `Request`, and any first `Response`
-fragment naming an id it has no call for: ids are minted locally, so such an
-id is fabricated. A server refuses any `Response`. Later fragments are not
-gated; the reassembler rejects ids it has no entry for.
+Each reader validates a `Kind::Message` header against its lane and role
+before the reassembler buffers anything. A message in the local lane is a
+response, so its `FIRST` fragment must name an active outgoing call: ids are
+minted locally, so any other id is fabricated. A message in the peer's lane is
+a request, accepted only when the endpoint has a handler installed (refused on
+a one-way client). Later fragments are not gated; the reassembler rejects ids
+it has no entry for.
 
 ### Discard
 
@@ -239,19 +251,26 @@ closed with the message.
 
 `WANT_ACK` marks the last non-trailer fragment of a message. The receiver
 queues an `Ack` as soon as reassembly accepts that boundary, before it reads
-any trailer. One acknowledgement per message at most; `Ack` cannot request
-one; an unsolicited or duplicate `Ack` is a protocol error. On macOS, messages
-carrying descriptors request one because XNU can collect reachable sockets
-while processing `SCM_RIGHTS`: the scheduler escrows every transmitted
-`OwnedFd` until the `Ack` arrives. Windows does not use it for its own handle
-escrow.
+any trailer (and on Windows, after decoding the message's handles). One
+acknowledgement per message at most; `Ack` cannot request one; an unsolicited
+or duplicate `Ack` is a protocol error. On macOS, messages carrying
+descriptors request one because XNU can collect reachable sockets while
+processing `SCM_RIGHTS`: the scheduler escrows every transmitted `OwnedFd`
+until the `Ack` arrives. On Windows, the client requests one on any message
+carrying handles (forward request or reverse response) so the server's
+post-decode `Ack` releases the client's handle escrow even when no further RPC
+reply follows.
 
 ## Trailer Flow Control
 
-All trailers share one session-wide credit pool. Across every trailer, the
-peer may have at most `trailer_session_window` bytes outstanding that this end
-has not **retired**; `Credit { id, n }` returns retired bytes. A sender that
-exhausts the pool parks until credit arrives. A trailer has no total size cap.
+All trailers on a lane share one session-wide credit pool
+(`trailer_session_window` for forward calls, `reverse_trailer_session_window`
+for reverse calls). Keeping the two lanes separate ensures a handler waiting
+on a reverse trailer cannot deadlock when forward trailer credit is exhausted.
+Across every trailer on a lane, the peer may have at most that lane's window
+of bytes outstanding that this end has not **retired**; `Credit { id, n }`
+returns retired bytes. A sender that exhausts the pool parks until credit
+arrives. A trailer has no total size cap.
 
 Retiring is later than reading. Bytes in the consumer's buffer still occupy
 memory until the consumer has written them on, so a consumer blocked writing
@@ -412,12 +431,15 @@ long and released once), and a shared pool would let one bulk trailer starve
 call admission, breaking the "starves only its own trailers" property. The
 cost is that peer-attributable receiver memory is the sum of two limits.
 
-The shape matches trailer credit, with two differences. `PayloadCredit`
-carries no id, so queued returns merge into one fragment, sent with `Credit`'s
-priority. Every release flushes, with no coalescing threshold and so no
-threshold deadlock. The receiver checks the aggregate just before it extends a
-reassembly buffer, and a breach is fatal. It fires only when the peer exceeds
-issued credit, not because the local application was slow to release.
+The shape matches trailer credit, with two differences. Forward and reverse
+lanes have separate payload-quota pools (`max_outstanding_payload` and
+`reverse_max_outstanding_payload`) so saturating forward quota cannot deadlock
+reverse callbacks; `PayloadCredit` carries only the lane id, so queued returns
+on a lane merge into one fragment, sent with `Credit`'s priority. Every
+release flushes, with no coalescing threshold and so no threshold deadlock.
+The receiver checks the lane's aggregate just before it extends a reassembly
+buffer, and a breach is fatal. It fires only when the peer exceeds issued
+credit, not because the local application was slow to release.
 
 ### Scheduling
 
@@ -480,9 +502,10 @@ way round.
   `has_work` and abandons the rest. This is what keeps a lost peer from
   becoming a hang.
 
-Between the shutdown request and the seal, arriving requests are refused, and
-dropping their charge returns their quota; this end is still reading, so the
-credit is still worth sending.
+Between the shutdown request and the seal, arriving peer requests are NACKed
+with `Error { id, ShuttingDown }` (which surfaces to the peer as
+`Error::ConnectionClosed`), and dropping their charge returns their quota;
+this end is still reading, so the credit is still worth sending.
 
 `Graceful` is unbounded: a peer that never closes holds this end open. The
 caller bounds it by wrapping the driving future in a timeout, which aborts
@@ -490,12 +513,16 @@ both halves. The crate has no timer and imposes no policy.
 
 ### The Client
 
-`Client::close` rejects new calls, fails pending ones with `ConnectionClosed`,
-and closes the writer's work channel. The writer drains committed writes and
-closes the client-to-server direction; the reader stays alive through that to
-deliver credit, then reads until the peer closes. Windows named pipes cannot
-half-close, so there `close` stops the reader after the writer drains, and
-releasing the shared handle gives the peer EOF.
+`Client::close` rejects new calls, fails pending client-initiated calls with
+`ConnectionClosed`, discards unstarted client-lane sends, and requests graceful
+shutdown on the receive driver. While draining, in-flight reverse callback
+handlers may still finish and send their responses, while new reverse requests
+are NACKed with `Error { id, ShuttingDown }`. Once no reverse handlers remain,
+the writer drains committed writes and closes the client-to-server direction;
+the reader stays alive through that to deliver credit, then reads until the
+peer closes. Windows named pipes cannot half-close, so there `close` stops the
+reader after the writer drains, and releasing the shared handle gives the peer
+EOF.
 
 `close` is unbounded too. `Client::abort` is the abrupt path: it fails pending
 calls and signals the reader at once; the writer finishes fragments already
@@ -554,14 +581,16 @@ take a trusted peer process handle, verify its pid against the pipe's, and
 keep it for the session, with synchronization access so a future reclamation
 scheme can fence on peer exit.
 
-The Windows client escrows the handles stolen from each request until its
-response or error, so the numeric values stay valid while the server decodes
-them. Server-to-client adoption is not acknowledged: if serialization fails the
-server tries to close what it duplicated, but once transmission starts a
-client-local handle may stay open until the client exits. That bounded leak is
-safer than remotely closing an ambiguously delivered handle whose slot may
-have been reused. An acknowledgement over the same fallible connection would
-not help: a lost ack either leaks or closes a reused slot.
+The Windows client escrows the handles stolen from each outgoing message
+(forward request or reverse response) and marks the message `WANT_ACK`, so the
+numeric values stay valid until the server's post-decode `Ack` (or an error or
+teardown) releases them. Server-to-client adoption is not acknowledged: if
+serialization fails the server tries to close what it duplicated, but once
+transmission starts a client-local handle may stay open until the client
+exits. That bounded leak is safer than remotely closing an ambiguously
+delivered handle whose slot may have been reused. An acknowledgement over the
+same fallible connection would not help: a lost ack either leaks or closes a
+reused slot.
 
 Closing that gap needs a channel outside the connection: a shared-memory ring
 of handle slots, fenced on peer process exit (#2302). Winsock sockets cannot

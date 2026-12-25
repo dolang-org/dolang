@@ -83,6 +83,16 @@ impl<P: Protocol> Server<P> {
         }
     }
 
+    /// Returns a cloneable handle for issuing server-initiated callbacks on
+    /// this session.
+    ///
+    /// The handle may be cloned and used before or during
+    /// [`serve`](Self::serve), including outside the scope of any
+    /// client-initiated request.
+    pub fn caller(&self) -> Caller<P::CallbackRequest, P::CallbackResponse> {
+        Caller::new(self.caller.clone())
+    }
+
     /// Serves requests until the peer disconnects, the session fails, or a
     /// handler requests graceful shutdown.
     ///

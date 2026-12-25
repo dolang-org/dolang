@@ -114,16 +114,36 @@ impl<Req, Resp> Clone for Caller<Req, Resp> {
     }
 }
 
+impl<Req, Resp> std::fmt::Debug for Caller<Req, Resp> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Caller").finish_non_exhaustive()
+    }
+}
+
+impl<Req, Resp> Caller<Req, Resp> {
+    /// Returns whether both callers refer to the same RPC session.
+    pub fn is_same_session(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
+}
+
 impl<Req: Send + 'static, Resp: Send + 'static> Caller<Req, Resp> {
     pub(crate) fn new(inner: Arc<CallerInner<Req, Resp>>) -> Self {
         Self { inner }
     }
 
-    pub(crate) fn call(&self, request: Req) -> Call<Resp> {
+    /// Issue a call request.
+    pub fn call(&self, request: Req) -> Call<Resp> {
         self.inner.call(request)
     }
 
-    pub(crate) fn call_with_trailer(&self, request: Req) -> TrailerSend<Call<Resp>> {
+    /// Issue a call request with a byte trailer.
+    ///
+    /// Write the trailer through the returned [`TrailerSend`], then call
+    /// [`TrailerSend::finish`] to obtain the [`Call`]. Dropping the sender
+    /// without finishing aborts the trailer and cancels the partially sent
+    /// request.
+    pub fn call_with_trailer(&self, request: Req) -> TrailerSend<Call<Resp>> {
         self.inner.call_with_trailer(request)
     }
 

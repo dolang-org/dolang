@@ -628,7 +628,9 @@ impl UnboundClient {
     /// Consumes this endpoint and binds it to a concrete protocol type.
     ///
     /// The caller is responsible for choosing a `P` compatible with the
-    /// negotiated application protocol name and version.
+    /// negotiated application protocol name and version. A client bound with
+    /// this method refuses server-initiated callbacks; use
+    /// [`bind_with_handler`](Self::bind_with_handler) to handle them.
     pub fn bind<P: Protocol>(self) -> Client<P> {
         Client::from_transport(
             self.sender,
@@ -636,6 +638,35 @@ impl UnboundClient {
             self.limits,
             #[cfg(windows)]
             self.peer_process,
+        )
+    }
+
+    /// Consumes this endpoint, binds it to a concrete protocol type, and
+    /// installs a handler for server-initiated callbacks.
+    ///
+    /// The handler may be called concurrently for independent callbacks. Each
+    /// invocation must consume its
+    /// [`CallContext`](crate::server::CallContext) with
+    /// [`respond`](crate::server::CallContext::respond) or
+    /// [`respond_with_trailer`](crate::server::CallContext::respond_with_trailer);
+    /// dropping the context without responding reports a per-request error to
+    /// the server.
+    pub fn bind_with_handler<P: Protocol, H, F>(self, handler: H) -> Client<P>
+    where
+        H: Fn(crate::server::CallContext<P::CallbackResponse>, P::CallbackRequest) -> F
+            + Send
+            + Sync
+            + 'static,
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        Client::from_transport_with_handler(
+            self.sender,
+            self.receiver,
+            self.limits,
+            #[cfg(windows)]
+            self.peer_process,
+            true,
+            handler,
         )
     }
 }
