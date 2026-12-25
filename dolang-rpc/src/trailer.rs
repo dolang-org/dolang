@@ -1520,7 +1520,7 @@ mod tests {
     }
 
     impl ControlSink for Arc<RecordingSink> {
-        fn payload_credit(&self, _count: u32) {
+        fn payload_credit(&self, _lane: crate::fragment::Lane, _count: u32) {
             unreachable!("trailer tests never release payload quota")
         }
 

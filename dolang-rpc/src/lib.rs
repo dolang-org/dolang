@@ -68,6 +68,24 @@ use std::io;
 use ::serde::{Serialize, de::DeserializeOwned};
 pub use unbound::Builder;
 
+/// Per-lane concurrency, payload-quota, and trailer-window limits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct LaneLimits {
+    pub max_concurrent_calls: usize,
+    pub max_outstanding_payload: usize,
+    pub trailer_session_window: usize,
+}
+
+impl Default for LaneLimits {
+    fn default() -> Self {
+        Self {
+            max_concurrent_calls: 1024,
+            max_outstanding_payload: 16 * 1024 * 1024,
+            trailer_session_window: 16 * 1024 * 1024,
+        }
+    }
+}
+
 /// Configurable size and concurrency limits for a session. Not public — set
 /// via [`Builder`]'s chainable setters instead.
 #[derive(Clone, Copy, Debug)]
@@ -166,10 +184,28 @@ pub(crate) struct Limits {
     /// local scheduling choice rather than a protocol rule. Only zero is a
     /// deadlock, and negotiation floors it at 1.
     pub trailer_session_window: usize,
+    /// Per-lane limits for server-initiated (reverse) calls.
+    pub reverse: LaneLimits,
+}
+
+impl Limits {
+    /// Returns the concurrency, payload-quota, and trailer-window limits for
+    /// `lane`.
+    pub(crate) fn lane(&self, lane: fragment::Lane) -> LaneLimits {
+        match lane {
+            fragment::Lane::Client => LaneLimits {
+                max_concurrent_calls: self.max_concurrent_calls,
+                max_outstanding_payload: self.max_outstanding_payload,
+                trailer_session_window: self.trailer_session_window,
+            },
+            fragment::Lane::Server => self.reverse,
+        }
+    }
 }
 
 impl Default for Limits {
     fn default() -> Self {
+        let forward = LaneLimits::default();
         Self {
             max_fragment_size: 512 * 1024,
             max_payload_size: 2 * 1024 * 1024,
@@ -178,10 +214,11 @@ impl Default for Limits {
             trailer_recv_copy_threshold: 64 * 1024,
             trailer_recv_demand_copy_threshold: 256 * 1024,
             trailer_send_copy_threshold: 64 * 1024,
-            max_concurrent_calls: 1024,
-            max_outstanding_payload: 16 * 1024 * 1024,
+            max_concurrent_calls: forward.max_concurrent_calls,
+            max_outstanding_payload: forward.max_outstanding_payload,
             trailer_credit_interval: 256 * 1024,
-            trailer_session_window: 16 * 1024 * 1024,
+            trailer_session_window: forward.trailer_session_window,
+            reverse: LaneLimits::default(),
         }
     }
 }

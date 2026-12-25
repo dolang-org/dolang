@@ -47,6 +47,10 @@ impl Lane {
     pub(crate) const fn as_id(self) -> u64 {
         self as u64
     }
+
+    pub(crate) const fn index(self) -> usize {
+        self as usize
+    }
 }
 
 /// Reason code carried in a [`Kind::Error`] fragment's 1-byte payload.
@@ -365,6 +369,9 @@ struct HandshakeV1 {
     max_concurrent_calls: u32,
     trailer_session_window: u32,
     max_outstanding_payload: u32,
+    reverse_max_concurrent_calls: u32,
+    reverse_trailer_session_window: u32,
+    reverse_max_outstanding_payload: u32,
 }
 
 impl fmt::Debug for HandshakeV1 {
@@ -378,6 +385,18 @@ impl fmt::Debug for HandshakeV1 {
             .field("max_concurrent_calls", &self.max_concurrent_calls)
             .field("trailer_session_window", &self.trailer_session_window)
             .field("max_outstanding_payload", &self.max_outstanding_payload)
+            .field(
+                "reverse_max_concurrent_calls",
+                &self.reverse_max_concurrent_calls,
+            )
+            .field(
+                "reverse_trailer_session_window",
+                &self.reverse_trailer_session_window,
+            )
+            .field(
+                "reverse_max_outstanding_payload",
+                &self.reverse_max_outstanding_payload,
+            )
             .finish()
     }
 }
@@ -400,6 +419,9 @@ impl HandshakeV1 {
             max_concurrent_calls: clamp(limits.max_concurrent_calls),
             trailer_session_window: clamp(limits.trailer_session_window),
             max_outstanding_payload: clamp(limits.max_outstanding_payload),
+            reverse_max_concurrent_calls: clamp(limits.reverse.max_concurrent_calls),
+            reverse_trailer_session_window: clamp(limits.reverse.trailer_session_window),
+            reverse_max_outstanding_payload: clamp(limits.reverse.max_outstanding_payload),
         }
     }
 
@@ -454,6 +476,19 @@ impl HandshakeV1 {
             .max_outstanding_payload
             .min(self.max_outstanding_payload as usize);
         limits.max_payload_size = limits.max_payload_size.min(limits.max_outstanding_payload);
+        limits.reverse.max_concurrent_calls = limits
+            .reverse
+            .max_concurrent_calls
+            .min(self.reverse_max_concurrent_calls as usize);
+        limits.reverse.trailer_session_window = limits
+            .reverse
+            .trailer_session_window
+            .min(self.reverse_trailer_session_window as usize)
+            .max(1);
+        limits.reverse.max_outstanding_payload = limits
+            .reverse
+            .max_outstanding_payload
+            .min(self.reverse_max_outstanding_payload as usize);
     }
 }
 
@@ -855,8 +890,8 @@ pub(crate) struct Reassembler {
     limits: Limits,
     incomplete: HashMap<u64, Incomplete>,
     /// Number of `incomplete` entries still assembling their postcard
-    /// payload, i.e. not yet in their trailer phase. Read by endpoints
-    /// through [`Reassembler::payload_incomplete`].
+    /// payload per lane, i.e. not yet in their trailer phase. Read by
+    /// endpoints through [`Reassembler::payload_incomplete`].
     ///
     /// This, not `incomplete.len()`, is the counter `max_concurrent_calls` is
     /// enforced against here: a trailer-phase entry holds no payload buffer
@@ -864,25 +899,25 @@ pub(crate) struct Reassembler {
     /// at the call limit.
     ///
     /// It is not the only enforcement of that limit. This check is skipped for
-    /// a message that arrives whole in one fragment, which the server bounds
+    /// a message that arrives whole in one fragment, which the endpoint bounds
     /// instead in `check_call_admission` — that one counts live calls, from
-    /// dispatch to response head. The client applies the same number to its
+    /// dispatch to response head. The caller applies the same number to its
     /// own outgoing calls (`active_calls`), as flow control rather than as a
     /// protocol error.
-    payload_phase: usize,
-    /// Unretired trailer bytes across every open trailer, bounded by
-    /// `Limits::trailer_session_window`. Shared with each trailer's
+    payload_phase: [usize; 2],
+    /// Unretired trailer bytes across every open trailer per lane, bounded by
+    /// `Limits::lane(lane).trailer_session_window`. Shared with each trailer's
     /// `RecvShared` so credit emission and this check see one number.
-    session_credit: Arc<SessionWindow>,
-    /// Charged postcard bytes across every call this end has not released,
-    /// bounded by `Limits::max_outstanding_payload`. Shared with the
-    /// `PayloadCharge` handed out with each completed message, since a
-    /// payload's charge outlives the reassembler entry that took it.
+    session_credit: [Arc<SessionWindow>; 2],
+    /// Charged postcard bytes across every call this end has not released per
+    /// lane, bounded by `Limits::lane(lane).max_outstanding_payload`. Shared
+    /// with the `PayloadCharge` handed out with each completed message, since
+    /// a payload's charge outlives the reassembler entry that took it.
     ///
     /// A separate pool from `session_credit` on purpose: a handler that must
     /// consume a trailer before it can release its payload would deadlock
     /// against a shared one. See [`crate::window`].
-    payload_credit: Arc<SessionWindow>,
+    payload_credit: [Arc<SessionWindow>; 2],
     /// The route back to the peer handed to every trailer this reassembler
     /// opens and every charge it hands out, so either can credit or discard
     /// itself. Connection-scoped like the pools above, and erased to a trait
@@ -892,34 +927,47 @@ pub(crate) struct Reassembler {
 }
 
 impl Reassembler {
-    /// Messages whose postcard payload is still arriving.
+    /// Messages whose postcard payload is still arriving on `lane`.
     ///
     /// Half of the concurrency an endpoint is responsible for bounding: a
     /// call is counted here until its payload completes and by the endpoint
     /// itself from then until its response. The check below bounds this
     /// count alone, which is all a reassembler can do on its own; an endpoint
     /// that knows the other half enforces the sum.
-    pub(crate) fn payload_incomplete(&self) -> usize {
-        self.payload_phase
+    pub(crate) fn payload_incomplete(&self, lane: Lane) -> usize {
+        self.payload_phase[lane.index()]
     }
 
-    /// A handle on message `id`'s share of the payload quota, releasing it
-    /// when dropped.
+    /// A handle on message `id`'s share of its lane's payload quota, releasing
+    /// it when dropped.
     ///
     /// Cheap and idempotent, because the debt lives in the pool keyed by id
     /// rather than in the handle: two of these for one id release the same
     /// bytes once, not twice.
     fn charge(&self, id: u64) -> PayloadCharge {
-        PayloadCharge::new(self.payload_credit.clone(), self.sink.clone(), id)
+        let lane = Lane::from_id(id);
+        PayloadCharge::new(
+            self.payload_credit[lane.index()].clone(),
+            self.sink.clone(),
+            id,
+        )
     }
 
     pub(crate) fn new(limits: Limits, sink: Arc<dyn ControlSink>) -> Self {
+        let client = limits.lane(Lane::Client);
+        let server = limits.lane(Lane::Server);
         Self {
             limits,
             incomplete: HashMap::new(),
-            payload_phase: 0,
-            session_credit: Arc::new(SessionWindow::new(limits.trailer_session_window)),
-            payload_credit: Arc::new(SessionWindow::new(limits.max_outstanding_payload)),
+            payload_phase: [0, 0],
+            session_credit: [
+                Arc::new(SessionWindow::new(client.trailer_session_window)),
+                Arc::new(SessionWindow::new(server.trailer_session_window)),
+            ],
+            payload_credit: [
+                Arc::new(SessionWindow::new(client.max_outstanding_payload)),
+                Arc::new(SessionWindow::new(server.max_outstanding_payload)),
+            ],
             sink,
         }
     }
@@ -1042,6 +1090,14 @@ impl Reassembler {
             return Err(Error::Protocol("invalid WANT_ACK fragment".into()));
         }
 
+        let lane = Lane::from_id(id);
+        let lane_idx = lane.index();
+        let lane_limits = self.limits.lane(lane);
+        let max_payload_size = self
+            .limits
+            .max_payload_size
+            .min(lane_limits.max_outstanding_payload);
+
         if abort {
             if kind == Kind::Negotiate {
                 return Err(Error::Auth(
@@ -1074,7 +1130,7 @@ impl Reassembler {
                 Error::Protocol(format!("ABORT for message {id} with no active fragments"))
             })?;
             if !entry.trailer_phase {
-                self.payload_phase -= 1;
+                self.payload_phase[lane_idx] -= 1;
             }
             if let Some(shared) = entry.trailer {
                 RecvShared::fail(
@@ -1126,11 +1182,11 @@ impl Reassembler {
                     "duplicate FIRST fragment for message {id}"
                 )));
             }
-            // Counts only payload-phase entries: a message in its trailer
-            // phase has finished the postcard reassembly this bounds, and
-            // may legitimately stay resident for the life of a long-lived
+            // Counts only payload-phase entries on this lane: a message in its
+            // trailer phase has finished the postcard reassembly this bounds,
+            // and may legitimately stay resident for the life of a long-lived
             // trailer. See `Reassembler::payload_phase`.
-            if !last && self.payload_phase >= self.limits.max_concurrent_calls {
+            if !last && self.payload_phase[lane_idx] >= lane_limits.max_concurrent_calls {
                 return Err(Error::Protocol("too many incomplete messages".into()));
             }
         } else {
@@ -1179,7 +1235,7 @@ impl Reassembler {
         }
 
         let fragment_limit = if first && last {
-            self.limits.max_payload_size
+            max_payload_size
         } else {
             self.limits.max_fragment_size
         };
@@ -1194,7 +1250,7 @@ impl Reassembler {
             // does hold a deserialized payload for as long as the call runs,
             // which is what the quota actually bounds. Charged before the
             // bytes are read, exactly as the multi-fragment path below does.
-            if !self.payload_credit.accept_bytes(id, payload_len) {
+            if !self.payload_credit[lane_idx].accept_bytes(id, payload_len) {
                 return Err(Error::Protocol(format!(
                     "message {id} exceeded the session payload quota"
                 )));
@@ -1250,7 +1306,7 @@ impl Reassembler {
                     want_ack_boundary: false,
                 },
             );
-            self.payload_phase += 1;
+            self.payload_phase[lane_idx] += 1;
         }
         let entry = self.incomplete.get_mut(&id).unwrap();
 
@@ -1274,7 +1330,7 @@ impl Reassembler {
             });
         }
 
-        if entry.postcard.len() + payload_len > self.limits.max_payload_size {
+        if entry.postcard.len() + payload_len > max_payload_size {
             return Err(Error::Protocol(format!(
                 "message {id} exceeds the maximum payload size"
             )));
@@ -1286,7 +1342,7 @@ impl Reassembler {
         // flow control to fall back on, and the healthy path never reaches
         // it. Charged here rather than at completion because the buffer is
         // occupied from this fragment onward, not from the last one.
-        if !self.payload_credit.accept_bytes(id, payload_len) {
+        if !self.payload_credit[lane_idx].accept_bytes(id, payload_len) {
             return Err(Error::Protocol(format!(
                 "message {id} exceeded the session payload quota"
             )));
@@ -1328,7 +1384,7 @@ impl Reassembler {
                 self.limits.trailer_recv_copy_threshold,
                 self.limits.trailer_recv_demand_copy_threshold,
                 self.limits.trailer_credit_interval,
-                self.session_credit.clone(),
+                self.session_credit[lane_idx].clone(),
                 id,
                 self.sink.clone(),
             );
@@ -1337,7 +1393,7 @@ impl Reassembler {
             entry.dispatched = true;
             // Leaving payload phase: from here the entry is bounded by the
             // credit windows, not by `max_concurrent_calls`.
-            self.payload_phase -= 1;
+            self.payload_phase[lane_idx] -= 1;
             let message = Message {
                 kind,
                 id,
@@ -1352,7 +1408,7 @@ impl Reassembler {
 
         if last {
             let entry = self.incomplete.remove(&id).unwrap();
-            self.payload_phase -= 1;
+            self.payload_phase[lane_idx] -= 1;
             let message = Message {
                 kind,
                 id,
@@ -1481,23 +1537,23 @@ pub(crate) enum AdvanceOutcome {
 /// it asked for.
 pub(crate) struct Scheduler {
     active: VecDeque<ActiveSend>,
-    /// Sends admitted but not yet started, because no concurrency slot or no
-    /// payload quota was free at admission time. Nothing here has reached the
-    /// wire or charged anything, so a send can be cancelled out of it with no
-    /// trace and no settlement.
+    /// Per-lane sends admitted but not yet started, because no concurrency
+    /// slot or no payload quota on that lane was free at admission time.
+    /// Kept separate per lane so a parked forward send never head-of-line
+    /// blocks a reverse response (or vice versa).
     ///
-    /// Drained strictly in order (see [`Scheduler::promote_waiting`]), which
-    /// is starvation-free on its own and is the whole scheduling policy under
-    /// quota constraint. Anything smarter is a separate concern.
-    waiting: VecDeque<ActiveSend>,
+    /// Drained strictly in order per lane (see [`Scheduler::promote_waiting`]),
+    /// which is starvation-free on its own and is the whole scheduling policy
+    /// under quota constraint.
+    waiting: [VecDeque<ActiveSend>; 2],
     control: VecDeque<ControlSend>,
-    /// This end's remaining share of the peer's payload quota. A message is
+    /// Per-lane remaining share of the peer's payload quota. A message is
     /// charged its whole payload before its first fragment goes out and holds
     /// it until the peer's application releases, so what is left here is what
-    /// may still be started.
-    payload_budget: Arc<PayloadBudget>,
-    active_fragmented: usize,
-    max_active_fragmented: usize,
+    /// may still be started on that lane.
+    payload_budget: [Arc<PayloadBudget>; 2],
+    active_fragmented: [usize; 2],
+    max_active_fragmented: [usize; 2],
     /// Payload budget per fragment write, already reduced from
     /// `limits.max_fragment_size` by `RawFragmentHeader::LEN` so that
     /// `limits.max_fragment_size` bounds the whole wire fragment (header +
@@ -1508,14 +1564,17 @@ pub(crate) struct Scheduler {
 }
 
 impl Scheduler {
-    pub(crate) fn new(limits: &Limits, payload_budget: Arc<PayloadBudget>) -> Self {
+    pub(crate) fn new(limits: &Limits, payload_budget: [Arc<PayloadBudget>; 2]) -> Self {
         Self {
             active: VecDeque::new(),
-            waiting: VecDeque::new(),
+            waiting: [VecDeque::new(), VecDeque::new()],
             control: VecDeque::new(),
             payload_budget,
-            active_fragmented: 0,
-            max_active_fragmented: limits.max_concurrent_calls.max(1),
+            active_fragmented: [0, 0],
+            max_active_fragmented: [
+                limits.lane(Lane::Client).max_concurrent_calls.max(1),
+                limits.lane(Lane::Server).max_concurrent_calls.max(1),
+            ],
             max_fragment_size: limits
                 .max_fragment_size
                 .saturating_sub(RawFragmentHeader::LEN)
@@ -1576,37 +1635,42 @@ impl Scheduler {
             ledger: Some(ledger),
             charged: 0,
         };
-        // A message may only jump the queue if nothing is already waiting.
-        // Admission out of `waiting` is FIFO, and letting a small message
-        // past a large one that is only short of quota would starve the
-        // large one for as long as small ones keep arriving.
-        if self.waiting.is_empty() && self.try_charge(&send) {
+        // A message may only jump its lane's queue if nothing on that lane is
+        // already waiting. Admission out of `waiting` is FIFO per lane, and
+        // letting a small message past a large one that is only short of quota
+        // would starve the large one for as long as small ones keep arriving.
+        let lane_idx = Lane::from_id(id).index();
+        if self.waiting[lane_idx].is_empty() && self.try_charge(&send) {
             self.start(send);
         } else {
-            self.waiting.push_back(send);
+            self.waiting[lane_idx].push_back(send);
         }
     }
 
     /// Takes what `send` needs to start — a concurrency slot if it needs one,
-    /// and quota for its whole payload — reporting whether both were
-    /// available.
+    /// and quota for its whole payload on its lane — reporting whether both
+    /// were available.
     ///
     /// The quota debit happens here rather than in `start` because it is the
     /// half that can fail. It is all-or-nothing, so a `false` return has
     /// charged nothing; the slot is claimed in `start`, once both are known
     /// to be in hand.
     fn try_charge(&self, send: &ActiveSend) -> bool {
-        if send.multi_fragment && self.active_fragmented >= self.max_active_fragmented {
+        let lane_idx = Lane::from_id(send.id).index();
+        if send.multi_fragment
+            && self.active_fragmented[lane_idx] >= self.max_active_fragmented[lane_idx]
+        {
             return false;
         }
-        self.payload_budget.try_debit(send.payload.len())
+        self.payload_budget[lane_idx].try_debit(send.payload.len())
     }
 
     /// Moves a send `try_charge` has already paid for into `active`.
     fn start(&mut self, mut send: ActiveSend) {
+        let lane_idx = Lane::from_id(send.id).index();
         send.charged = send.payload.len();
         if send.multi_fragment {
-            self.active_fragmented += 1;
+            self.active_fragmented[lane_idx] += 1;
         }
         // Only now may its trailer producer start spending trailer credit.
         // Until a message is being driven, a trailer fragment it staged could
@@ -1619,19 +1683,24 @@ impl Scheduler {
         self.active.push_back(send);
     }
 
-    /// Starts as many head-of-queue waiting sends as now fit.
+    /// Starts as many head-of-queue waiting sends as now fit, independently on
+    /// each lane.
     ///
-    /// Stops at the first one that does not, rather than looking past it for
-    /// something smaller: skipping ahead is what would let a large message
-    /// wait forever. Called whenever either constraint loosens — a send
-    /// completing or being cancelled, or the peer returning quota.
+    /// Stops at the first one on a lane that does not, rather than looking
+    /// past it for something smaller: skipping ahead is what would let a large
+    /// message wait forever. Called whenever either constraint loosens — a
+    /// send completing or being cancelled, or the peer returning quota.
     pub(crate) fn promote_waiting(&mut self) {
-        while let Some(send) = self.waiting.front() {
-            if !self.try_charge(send) {
-                break;
+        for lane_idx in 0..2 {
+            while let Some(send) = self.waiting[lane_idx].front() {
+                if !self.try_charge(send) {
+                    break;
+                }
+                let send = self.waiting[lane_idx]
+                    .pop_front()
+                    .expect("front was just observed");
+                self.start(send);
             }
-            let send = self.waiting.pop_front().expect("front was just observed");
-            self.start(send);
         }
     }
 
@@ -1722,8 +1791,11 @@ impl Scheduler {
     /// never come again (the `ActiveSend` itself, and its clone of the
     /// `Arc`, are gone after this call).
     pub(crate) fn try_cancel_active(&mut self, id: u64) -> AbortOutcome {
-        if let Some(pos) = self.waiting.iter().position(|s| s.id == id) {
-            let mut send = self.waiting.remove(pos).expect("position was just found");
+        let lane_idx = Lane::from_id(id).index();
+        if let Some(pos) = self.waiting[lane_idx].iter().position(|s| s.id == id) {
+            let mut send = self.waiting[lane_idx]
+                .remove(pos)
+                .expect("position was just found");
             if let Trailer::Stream(shared) = &send.trailer {
                 SendShared::discard(shared);
             }
@@ -1759,9 +1831,9 @@ impl Scheduler {
             // it credits that part back when it retires the aborted message.
             // Together they are exactly `charged`, with no byte counted twice
             // and none stranded.
-            self.payload_budget.credit(send.charged - send.offset);
+            self.payload_budget[lane_idx].credit(send.charged - send.offset);
             if send.multi_fragment {
-                self.active_fragmented -= 1;
+                self.active_fragmented[lane_idx] -= 1;
             }
             self.promote_waiting();
             return AbortOutcome::Discarded {
@@ -1802,8 +1874,8 @@ impl Scheduler {
     /// payload is on the wire and about to be buffered by the peer, which is
     /// precisely the memory the pool is bounding; it comes back as a
     /// `PayloadCredit` once the peer's application is done with the call.
-    fn free_fragmented_slot(&mut self) {
-        self.active_fragmented -= 1;
+    fn free_fragmented_slot(&mut self, lane: Lane) {
+        self.active_fragmented[lane.index()] -= 1;
         self.promote_waiting();
     }
 
@@ -1830,7 +1902,7 @@ impl Scheduler {
     /// half is still running and the credit that releases a waiting send can
     /// still arrive.
     pub(crate) fn has_pending(&self) -> bool {
-        self.has_work() || !self.waiting.is_empty()
+        self.has_work() || self.waiting.iter().any(|w| !w.is_empty())
     }
 
     /// Waits until advancing the scheduler would not block on a trailer
@@ -1842,13 +1914,15 @@ impl Scheduler {
             if !self.control.is_empty() {
                 return Poll::Ready(());
             }
-            // Register on the pool *before* trying to spend it. Quota
+            // Register on every lane's pool *before* trying to spend it. Quota
             // returned by the peer lands there from the reader, and a credit
             // arriving between a failed debit and a later park would be lost:
             // the wake it triggered would find no one registered, and the
             // writer would park on credit it had already been given.
-            if !self.waiting.is_empty() {
-                self.payload_budget.park(cx.waker());
+            for lane_idx in 0..2 {
+                if !self.waiting[lane_idx].is_empty() {
+                    self.payload_budget[lane_idx].park(cx.waker());
+                }
             }
             // The reader can only wake this poll, not reshuffle the queues,
             // so the promotion has to happen here for a wake-up to become
@@ -1995,7 +2069,7 @@ impl Scheduler {
             let id = send.id;
             if postcard_done && handles_done && send.trailer.is_none() {
                 if send.multi_fragment {
-                    self.free_fragmented_slot();
+                    self.free_fragmented_slot(Lane::from_id(send.id));
                 }
             } else {
                 self.active.push_back(send);
@@ -2020,7 +2094,7 @@ impl Scheduler {
                         id: send.id,
                     });
                     if send.multi_fragment {
-                        self.free_fragmented_slot();
+                        self.free_fragmented_slot(Lane::from_id(send.id));
                     }
                     return Ok(AdvanceOutcome::Aborted(send.id));
                 }
@@ -2045,7 +2119,7 @@ impl Scheduler {
                                 id: send.id,
                             });
                             if send.multi_fragment {
-                                self.free_fragmented_slot();
+                                self.free_fragmented_slot(Lane::from_id(send.id));
                             }
                             return Ok(AdvanceOutcome::Aborted(send.id));
                         }
@@ -2068,7 +2142,7 @@ impl Scheduler {
         let mut buffer = header.encode();
         transport.send().finish(&mut buffer).await?;
         if send.multi_fragment {
-            self.free_fragmented_slot();
+            self.free_fragmented_slot(Lane::from_id(send.id));
         }
         Ok(AdvanceOutcome::None)
     }
@@ -2160,7 +2234,7 @@ mod tests {
     struct NullSink;
     impl ControlSink for NullSink {
         fn credit(&self, _id: u64, _count: u32) {}
-        fn payload_credit(&self, _count: u32) {}
+        fn payload_credit(&self, _lane: Lane, _count: u32) {}
         fn discard(&self, _id: u64) {}
     }
 
@@ -2169,7 +2243,10 @@ mod tests {
     fn new_scheduler(limits: &Limits) -> Scheduler {
         Scheduler::new(
             limits,
-            Arc::new(PayloadBudget::new(limits.max_outstanding_payload)),
+            [
+                Arc::new(PayloadBudget::new(limits.max_outstanding_payload)),
+                Arc::new(PayloadBudget::new(limits.reverse.max_outstanding_payload)),
+            ],
         )
     }
     use std::io;
@@ -2446,20 +2523,20 @@ mod tests {
             reassembler.accept(header, &mut frame).await.unwrap(),
             Event::PayloadIncomplete { id: 1 }
         ));
-        assert_eq!(reassembler.payload_incomplete(), 1);
+        assert_eq!(reassembler.payload_incomplete(Lane::Server), 1);
         let header = read_fragment_header(&mut frame).await.unwrap();
         assert!(matches!(
             reassembler.accept(header, &mut frame).await.unwrap(),
             Event::None
         ));
-        assert_eq!(reassembler.payload_incomplete(), 1);
+        assert_eq!(reassembler.payload_incomplete(Lane::Server), 1);
         let header = read_fragment_header(&mut frame).await.unwrap();
         let Event::Message(msg) = reassembler.accept(header, &mut frame).await.unwrap() else {
             panic!("LAST completes the message");
         };
         assert_eq!(&msg.payload[..], b"hello, world!");
         assert_eq!(
-            reassembler.payload_incomplete(),
+            reassembler.payload_incomplete(Lane::Server),
             0,
             "the completed message hands its accounting to the endpoint"
         );
@@ -2623,11 +2700,11 @@ mod tests {
             ..Limits::default()
         };
         let mut reassembler = new_reassembler(limits);
-        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 1, Kind::Message, b"a"));
+        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 2, Kind::Message, b"a"));
         let header = read_fragment_header(&mut frame).await.unwrap();
         reassembler.accept(header, &mut frame).await.unwrap();
 
-        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 2, Kind::Message, b"a"));
+        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 4, Kind::Message, b"a"));
         let header = read_fragment_header(&mut frame).await.unwrap();
         assert!(matches!(
             reassembler.accept(header, &mut frame).await,
@@ -2647,10 +2724,10 @@ mod tests {
             ..Limits::default()
         };
         let mut reassembler = new_reassembler(limits);
-        for id in 1..=3 {
+        for i in 1..=3 {
             let mut frame = FakeRecvFrame::new(fragment_bytes(
                 Flags::FIRST | Flags::TRAILER,
-                id,
+                i * 2,
                 Kind::Message,
                 b"a",
             ));
@@ -2660,15 +2737,15 @@ mod tests {
                 Event::Message(_)
             ));
         }
-        assert_eq!(reassembler.payload_phase, 0);
+        assert_eq!(reassembler.payload_phase[Lane::Client.index()], 0);
         assert_eq!(reassembler.incomplete.len(), 3);
 
         // The budget is still fully available to an ordinary payload-phase
         // message even with three trailers open.
-        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 4, Kind::Message, b"a"));
+        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 8, Kind::Message, b"a"));
         let header = read_fragment_header(&mut frame).await.unwrap();
         reassembler.accept(header, &mut frame).await.unwrap();
-        assert_eq!(reassembler.payload_phase, 1);
+        assert_eq!(reassembler.payload_phase[Lane::Client.index()], 1);
     }
 
     #[tokio::test]
@@ -2970,29 +3047,43 @@ mod tests {
             trailer_session_window: 6,
             ..Limits::default()
         };
-        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 1, Kind::Message, b"");
+        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 2, Kind::Message, b"");
         bytes.extend(fragment_bytes(
             Flags::FIRST | Flags::TRAILER,
-            2,
+            4,
             Kind::Message,
             b"",
         ));
-        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Message, b"abcd"));
+        bytes.extend(fragment_bytes(
+            Flags::FIRST | Flags::TRAILER,
+            1,
+            Kind::Message,
+            b"",
+        ));
         bytes.extend(fragment_bytes(Flags::NONE, 2, Kind::Message, b"abcd"));
+        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Message, b"abcd"));
+        bytes.extend(fragment_bytes(Flags::NONE, 4, Kind::Message, b"abcd"));
         let mut frame = FakeRecvFrame::new(bytes);
         let mut reassembler = new_reassembler(limits);
-        for _ in 0..2 {
+        for _ in 0..3 {
             let header = read_fragment_header(&mut frame).await.unwrap();
             reassembler.accept(header, &mut frame).await.unwrap();
         }
-        // Trailer 1 fits within the pool.
+        // Client-lane trailer 2 fits within the client pool.
         let header = read_fragment_header(&mut frame).await.unwrap();
         let Event::Trailer { len, .. } = reassembler.accept(header, &mut frame).await.unwrap()
         else {
             panic!("expected a trailer-data fragment");
         };
         drain_trailer_bytes(&mut frame, len).await;
-        // Trailer 2 does not fit what is left of the pool.
+        // Server-lane trailer 1 uses its own independent pool and succeeds.
+        let header = read_fragment_header(&mut frame).await.unwrap();
+        let Event::Trailer { len, .. } = reassembler.accept(header, &mut frame).await.unwrap()
+        else {
+            panic!("expected a server-lane trailer-data fragment");
+        };
+        drain_trailer_bytes(&mut frame, len).await;
+        // Client-lane trailer 4 does not fit what is left of the client pool.
         let header = read_fragment_header(&mut frame).await.unwrap();
         let Err(error) = reassembler.accept(header, &mut frame).await else {
             panic!("expected the overrun to be rejected");
@@ -3163,7 +3254,7 @@ mod tests {
         let mut scheduler = new_scheduler(&limits);
         scheduler.admit_message(
             Kind::Message,
-            1,
+            2,
             Bytes::from_static(b"AAAAAAAA"),
             Default::default(),
             Trailer::None,
@@ -3171,15 +3262,15 @@ mod tests {
         );
         scheduler.admit_message(
             Kind::Message,
-            2,
+            4,
             Bytes::from_static(b"BBBBBBBB"),
             Default::default(),
             Trailer::None,
             Default::default(),
         );
         assert_eq!(scheduler.active.len(), 1);
-        assert_eq!(scheduler.waiting.len(), 1);
-        assert_eq!(scheduler.active_fragmented, 1);
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 1);
+        assert_eq!(scheduler.active_fragmented[Lane::Client.index()], 1);
     }
 
     #[tokio::test]
@@ -3218,7 +3309,7 @@ mod tests {
         let mut scheduler = new_scheduler(&limits);
         scheduler.admit_message(
             Kind::Message,
-            1,
+            2,
             Bytes::from_static(b"AAAAAAAA"),
             Default::default(),
             Trailer::None,
@@ -3226,27 +3317,27 @@ mod tests {
         );
         scheduler.admit_message(
             Kind::Message,
-            2,
+            4,
             Bytes::from_static(b"BBBBBBBB"),
             Default::default(),
             Trailer::None,
             Default::default(),
         );
-        assert_eq!(scheduler.waiting.len(), 1);
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 1);
         let (mut sender, mut reader) = sender_pair();
 
         scheduler.advance(&mut sender).await.unwrap();
         let (flags, _, id, _) = read_wire_fragment(&mut reader).await;
-        assert_eq!(id, 1);
+        assert_eq!(id, 2);
         assert!(flags.contains(Flags::FIRST) && !flags.contains(Flags::LAST));
-        assert_eq!(scheduler.waiting.len(), 1);
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 1);
 
         scheduler.advance(&mut sender).await.unwrap();
         let (flags, _, id, _) = read_wire_fragment(&mut reader).await;
-        assert_eq!(id, 1);
+        assert_eq!(id, 2);
         assert!(flags.contains(Flags::LAST));
-        assert_eq!(scheduler.waiting.len(), 0);
-        assert_eq!(scheduler.active_fragmented, 1);
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 0);
+        assert_eq!(scheduler.active_fragmented[Lane::Client.index()], 1);
     }
 
     #[test]
@@ -3319,7 +3410,7 @@ mod tests {
         let mut scheduler = new_scheduler(&limits);
         scheduler.admit_message(
             Kind::Message,
-            1,
+            2,
             Bytes::from_static(b"AAAAAAAA"),
             Default::default(),
             Trailer::None,
@@ -3327,19 +3418,19 @@ mod tests {
         );
         scheduler.admit_message(
             Kind::Message,
-            2,
+            4,
             Bytes::from_static(b"BBBBBBBB"),
             Default::default(),
             Trailer::None,
             Default::default(),
         );
-        assert_eq!(scheduler.waiting.len(), 1);
-        match scheduler.try_cancel_active(2) {
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 1);
+        match scheduler.try_cancel_active(4) {
             AbortOutcome::Discarded { started, .. } => assert!(!started),
             AbortOutcome::NotActive => panic!("expected Discarded"),
         }
-        assert_eq!(scheduler.waiting.len(), 0);
-        assert_eq!(scheduler.active_fragmented, 1);
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 0);
+        assert_eq!(scheduler.active_fragmented[Lane::Client.index()], 1);
     }
 
     // --- Trailer scheduling tests ---
@@ -3356,31 +3447,31 @@ mod tests {
         // the only concurrency slot even with a tiny postcard payload.
         scheduler.admit_message(
             Kind::Message,
-            1,
+            2,
             Bytes::from_static(b"hi"),
             Default::default(),
             Trailer::Stream(SendShared::new(
                 Kind::Message,
-                1,
+                2,
                 &Limits { ..limits },
                 Arc::new(SessionWindow::new(usize::MAX)),
             )),
             Default::default(),
         );
         assert_eq!(scheduler.active.len(), 1);
-        assert_eq!(scheduler.active_fragmented, 1);
+        assert_eq!(scheduler.active_fragmented[Lane::Client.index()], 1);
         // A second, ordinary small message with no trailer must not be
         // starved by the trailer message occupying the only slot.
         scheduler.admit_message(
             Kind::Message,
-            2,
+            4,
             Bytes::from_static(b"hi"),
             Default::default(),
             Trailer::None,
             Default::default(),
         );
         assert_eq!(scheduler.active.len(), 2);
-        assert_eq!(scheduler.waiting.len(), 0);
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 0);
     }
 
     /// Trailer fragments that arrive after a local discard are sunk without
@@ -3874,7 +3965,8 @@ mod tests {
     /// A budget a test can watch, and the scheduler that spends it.
     fn quota_scheduler(limits: &Limits) -> (Scheduler, Arc<PayloadBudget>) {
         let budget = Arc::new(PayloadBudget::new(limits.max_outstanding_payload));
-        (Scheduler::new(limits, budget.clone()), budget)
+        let reverse = Arc::new(PayloadBudget::new(limits.reverse.max_outstanding_payload));
+        (Scheduler::new(limits, [budget.clone(), reverse]), budget)
     }
 
     fn quota_limits(quota: usize) -> Limits {
@@ -3905,12 +3997,16 @@ mod tests {
         let limits = quota_limits(8);
         let (mut scheduler, budget) = quota_scheduler(&limits);
 
-        admit(&mut scheduler, 1, b"AAAAAA");
+        admit(&mut scheduler, 2, b"AAAAAA");
         assert_eq!(budget.available(), 2, "charged its whole payload at once");
         assert_eq!(scheduler.active.len(), 1);
 
-        admit(&mut scheduler, 2, b"BBBB");
-        assert_eq!(scheduler.waiting.len(), 1, "does not fit in the remainder");
+        admit(&mut scheduler, 4, b"BBBB");
+        assert_eq!(
+            scheduler.waiting[Lane::Client.index()].len(),
+            1,
+            "does not fit in the remainder"
+        );
         assert_eq!(budget.available(), 2, "and so was charged nothing");
     }
 
@@ -3923,9 +4019,9 @@ mod tests {
     async fn a_quota_blocked_send_is_pending_but_not_drainable_work() {
         let limits = quota_limits(4);
         let (mut scheduler, _budget) = quota_scheduler(&limits);
-        admit(&mut scheduler, 1, b"AAAAAAAA");
+        admit(&mut scheduler, 2, b"AAAAAAAA");
 
-        assert!(scheduler.waiting.len() == 1 && scheduler.active.is_empty());
+        assert!(scheduler.waiting[Lane::Client.index()].len() == 1 && scheduler.active.is_empty());
         assert!(
             scheduler.has_pending(),
             "`ready` must be polled, or the credit that would start this send              arrives with nobody registered on the pool"
@@ -3949,15 +4045,15 @@ mod tests {
     async fn returned_quota_starts_a_waiting_send() {
         let limits = quota_limits(4);
         let (mut scheduler, budget) = quota_scheduler(&limits);
-        admit(&mut scheduler, 1, b"AAAAAAAA");
-        assert_eq!(scheduler.waiting.len(), 1);
+        admit(&mut scheduler, 2, b"AAAAAAAA");
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 1);
 
         budget.credit(4);
         tokio::time::timeout(Duration::from_millis(50), scheduler.ready())
             .await
             .expect("credit should have made the send ready");
         assert_eq!(scheduler.active.len(), 1);
-        assert_eq!(scheduler.waiting.len(), 0);
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 0);
         assert_eq!(budget.available(), 0);
     }
 
@@ -3969,19 +4065,27 @@ mod tests {
         let limits = quota_limits(8);
         let (mut scheduler, budget) = quota_scheduler(&limits);
 
-        admit(&mut scheduler, 1, b"AAAAAAAA");
-        admit(&mut scheduler, 2, b"BBBBBBBB");
-        admit(&mut scheduler, 3, b"C");
-        assert_eq!(scheduler.waiting.len(), 2, "the short one queues behind");
+        admit(&mut scheduler, 2, b"AAAAAAAA");
+        admit(&mut scheduler, 4, b"BBBBBBBB");
+        admit(&mut scheduler, 6, b"C");
+        assert_eq!(
+            scheduler.waiting[Lane::Client.index()].len(),
+            2,
+            "the short one queues behind"
+        );
 
         budget.credit(8);
         scheduler.promote_waiting();
         assert_eq!(
             scheduler.active.iter().map(|s| s.id).collect::<Vec<_>>(),
-            vec![1, 2],
+            vec![2, 4],
             "the large message that was waiting first goes first"
         );
-        assert_eq!(scheduler.waiting.len(), 1, "and 3 still waits its turn");
+        assert_eq!(
+            scheduler.waiting[Lane::Client.index()].len(),
+            1,
+            "and 6 still waits its turn"
+        );
     }
 
     /// Cancellation splits the charge, because the two halves come back from
@@ -3993,7 +4097,7 @@ mod tests {
         let (mut scheduler, budget) = quota_scheduler(&limits);
         let (mut transport, mut wire) = sender_pair();
 
-        admit(&mut scheduler, 1, b"AAAAAAAA");
+        admit(&mut scheduler, 2, b"AAAAAAAA");
         assert_eq!(budget.available(), 0);
 
         // One 4-byte fragment out of eight.
@@ -4002,7 +4106,7 @@ mod tests {
         assert_eq!(payload.len(), 4);
 
         assert!(matches!(
-            scheduler.try_cancel_active(1),
+            scheduler.try_cancel_active(2),
             AbortOutcome::Discarded { started: true, .. }
         ));
         assert_eq!(
@@ -4018,15 +4122,15 @@ mod tests {
     fn cancelling_a_waiting_message_settles_nothing() {
         let limits = quota_limits(4);
         let (mut scheduler, budget) = quota_scheduler(&limits);
-        admit(&mut scheduler, 1, b"AAAA");
-        admit(&mut scheduler, 2, b"BBBB");
+        admit(&mut scheduler, 2, b"AAAA");
+        admit(&mut scheduler, 4, b"BBBB");
         assert_eq!(budget.available(), 0);
 
         assert!(matches!(
-            scheduler.try_cancel_active(2),
+            scheduler.try_cancel_active(4),
             AbortOutcome::Discarded { started: false, .. }
         ));
-        assert_eq!(budget.available(), 0, "message 1 still holds all of it");
+        assert_eq!(budget.available(), 0, "message 2 still holds all of it");
     }
 
     /// Control fragments must never be gated by the quota. A peer parked on an
@@ -4039,9 +4143,9 @@ mod tests {
         let (mut scheduler, _budget) = quota_scheduler(&limits);
         let (mut transport, mut wire) = sender_pair();
 
-        admit(&mut scheduler, 1, b"AAAA");
-        admit(&mut scheduler, 2, b"BBBB");
-        assert_eq!(scheduler.waiting.len(), 1);
+        admit(&mut scheduler, 2, b"AAAA");
+        admit(&mut scheduler, 4, b"BBBB");
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 1);
         scheduler.admit_credit(9, 64);
 
         scheduler.advance(&mut transport).await.unwrap();
@@ -4094,13 +4198,13 @@ mod tests {
         };
         let mut reassembler = new_reassembler(limits);
 
-        let mut frame = FakeRecvFrame::new(fast_path_bytes(1, Kind::Message, b"AAAA"));
+        let mut frame = FakeRecvFrame::new(fast_path_bytes(2, Kind::Message, b"AAAA"));
         let header = read_fragment_header(&mut frame).await.unwrap();
         // Held, not dropped: the first message's charge is what leaves no room
         // for the second, and dropping it here would release it.
         let _first = reassembler.accept(header, &mut frame).await.unwrap();
 
-        let mut frame = FakeRecvFrame::new(fast_path_bytes(2, Kind::Message, b"BBBB"));
+        let mut frame = FakeRecvFrame::new(fast_path_bytes(4, Kind::Message, b"BBBB"));
         let header = read_fragment_header(&mut frame).await.unwrap();
         let Err(error) = reassembler.accept(header, &mut frame).await else {
             panic!("expected a protocol error");
@@ -4116,11 +4220,11 @@ mod tests {
     /// can end goes through this one drop.
     #[tokio::test]
     async fn retiring_a_message_returns_its_quota_to_the_peer() {
-        struct Sink(std::sync::Mutex<Vec<u32>>);
+        struct Sink(std::sync::Mutex<Vec<(Lane, u32)>>);
         impl ControlSink for Arc<Sink> {
             fn credit(&self, _id: u64, _count: u32) {}
-            fn payload_credit(&self, count: u32) {
-                self.0.lock().unwrap().push(count);
+            fn payload_credit(&self, lane: Lane, count: u32) {
+                self.0.lock().unwrap().push((lane, count));
             }
             fn discard(&self, _id: u64) {}
         }
@@ -4131,17 +4235,17 @@ mod tests {
         };
         let mut reassembler = Reassembler::new(limits, Arc::new(sink.clone()));
 
-        let mut frame = FakeRecvFrame::new(fast_path_bytes(1, Kind::Message, b"AAAA"));
+        let mut frame = FakeRecvFrame::new(fast_path_bytes(2, Kind::Message, b"AAAA"));
         let header = read_fragment_header(&mut frame).await.unwrap();
         let Event::Message(message) = reassembler.accept(header, &mut frame).await.unwrap() else {
             panic!("expected a complete message");
         };
-        assert_eq!(reassembler.payload_credit.available(), 12);
+        assert_eq!(reassembler.payload_credit[Lane::Client.index()].available(), 12);
         assert!(sink.0.lock().unwrap().is_empty(), "not released yet");
 
         drop(message);
-        assert_eq!(reassembler.payload_credit.available(), 16);
-        assert_eq!(*sink.0.lock().unwrap(), vec![4]);
+        assert_eq!(reassembler.payload_credit[Lane::Client.index()].available(), 16);
+        assert_eq!(*sink.0.lock().unwrap(), vec![(Lane::Client, 4)]);
     }
 
     /// A message cancelled before its last fragment never reaches the
@@ -4157,15 +4261,15 @@ mod tests {
         };
         let mut reassembler = new_reassembler(limits);
 
-        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 1, Kind::Message, b"AAAA"));
+        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 2, Kind::Message, b"AAAA"));
         let header = read_fragment_header(&mut frame).await.unwrap();
         reassembler.accept(header, &mut frame).await.unwrap();
-        assert_eq!(reassembler.payload_credit.available(), 12);
+        assert_eq!(reassembler.payload_credit[Lane::Client.index()].available(), 12);
 
-        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::ABORT, 1, Kind::Message, b""));
+        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::ABORT, 2, Kind::Message, b""));
         let header = read_fragment_header(&mut frame).await.unwrap();
         reassembler.accept(header, &mut frame).await.unwrap();
-        assert_eq!(reassembler.payload_credit.available(), 16);
+        assert_eq!(reassembler.payload_credit[Lane::Client.index()].available(), 16);
     }
 
     /// The id field carries the lane (0 or 1); any other id is rejected.
@@ -4297,5 +4401,116 @@ mod tests {
         generous.clamp_limits(&mut limits);
         assert_eq!(limits.max_outstanding_payload, 2048);
         assert_eq!(limits.max_payload_size, 1024);
+    }
+
+    /// Saturating the client lane's payload quota or concurrency slots in the
+    /// scheduler must never head-of-line block a server-lane send.
+    #[tokio::test]
+    async fn scheduler_lanes_are_independent() {
+        let limits = Limits {
+            max_fragment_size: 4 + RawFragmentHeader::LEN,
+            max_concurrent_calls: 1,
+            max_outstanding_payload: 4,
+            reverse: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                max_outstanding_payload: 8,
+                trailer_session_window: 16,
+            },
+            ..Limits::default()
+        };
+        let client_budget = Arc::new(PayloadBudget::new(limits.max_outstanding_payload));
+        let server_budget = Arc::new(PayloadBudget::new(limits.reverse.max_outstanding_payload));
+        let mut scheduler = Scheduler::new(&limits, [client_budget.clone(), server_budget.clone()]);
+        let (mut transport, mut wire) = sender_pair();
+
+        // Park a client-lane send on exhausted client quota.
+        admit(&mut scheduler, 2, b"AAAAAAAA");
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 1);
+        assert!(scheduler.active.is_empty());
+
+        // A server-lane send starts immediately despite the parked client send.
+        admit(&mut scheduler, 1, b"BBBB");
+        assert_eq!(scheduler.active.len(), 1);
+        assert_eq!(server_budget.available(), 4);
+
+        scheduler.advance(&mut transport).await.unwrap();
+        let (_, kind, id, payload) = read_wire_fragment(&mut wire).await;
+        assert_eq!(kind, Kind::Message);
+        assert_eq!(id, 1);
+        assert_eq!(&payload[..], b"BBBB");
+    }
+
+    /// Saturating the client lane's payload quota and incomplete-message limit
+    /// in the reassembler must not reject server-lane messages.
+    #[tokio::test]
+    async fn reassembler_lanes_are_independent() {
+        let limits = Limits {
+            max_concurrent_calls: 1,
+            max_payload_size: 8,
+            max_outstanding_payload: 4,
+            reverse: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                max_outstanding_payload: 4,
+                trailer_session_window: 16,
+            },
+            ..Limits::default()
+        };
+        let mut reassembler = new_reassembler(limits);
+
+        // Fill client lane's incomplete count and payload quota.
+        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 2, Kind::Message, b"AAAA"));
+        let header = read_fragment_header(&mut frame).await.unwrap();
+        reassembler.accept(header, &mut frame).await.unwrap();
+        assert_eq!(reassembler.payload_incomplete(Lane::Client), 1);
+        assert_eq!(reassembler.payload_credit[Lane::Client.index()].available(), 0);
+
+        // Server lane still has its full concurrency and payload quota.
+        let mut frame = FakeRecvFrame::new(fast_path_bytes(1, Kind::Message, b"BBBB"));
+        let header = read_fragment_header(&mut frame).await.unwrap();
+        let Event::Message(msg) = reassembler.accept(header, &mut frame).await.unwrap() else {
+            panic!("expected server-lane message to succeed");
+        };
+        assert_eq!(msg.id, 1);
+        assert_eq!(reassembler.payload_credit[Lane::Server.index()].available(), 0);
+        drop(msg);
+        assert_eq!(reassembler.payload_credit[Lane::Server.index()].available(), 4);
+    }
+
+    #[test]
+    fn handshake_clamps_reverse_limits_independently() {
+        let peer = HandshakeV1::from_limits(
+            &Limits {
+                max_concurrent_calls: 100,
+                max_outstanding_payload: 4096,
+                trailer_session_window: 2048,
+                reverse: crate::LaneLimits {
+                    max_concurrent_calls: 0,
+                    max_outstanding_payload: 512,
+                    trailer_session_window: 0,
+                },
+                ..Limits::default()
+            },
+            None,
+        );
+        let mut local = Limits {
+            max_concurrent_calls: 200,
+            max_payload_size: 2048,
+            max_outstanding_payload: 8192,
+            trailer_session_window: 4096,
+            reverse: crate::LaneLimits {
+                max_concurrent_calls: 50,
+                max_outstanding_payload: 4096,
+                trailer_session_window: 4096,
+            },
+            ..Limits::default()
+        };
+        peer.clamp_limits(&mut local);
+        assert_eq!(local.max_concurrent_calls, 100);
+        assert_eq!(local.max_outstanding_payload, 4096);
+        assert_eq!(local.max_payload_size, 2048);
+        assert_eq!(local.trailer_session_window, 2048);
+        assert_eq!(local.reverse.max_concurrent_calls, 0);
+        assert_eq!(local.reverse.max_outstanding_payload, 512);
+        assert_eq!(local.reverse.trailer_session_window, 1);
     }
 }

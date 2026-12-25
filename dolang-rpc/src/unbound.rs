@@ -247,6 +247,47 @@ impl Builder {
         self
     }
 
+    /// Sets the maximum number of concurrent server-initiated (reverse) calls.
+    ///
+    /// Tracked independently from [`max_concurrent_calls`](Self::max_concurrent_calls)
+    /// so saturating forward concurrency cannot deadlock reverse callbacks.
+    /// Set to `0` to disable server-initiated calls on this session.
+    ///
+    /// Defaults to 1024; the peer and local endpoint use the smaller
+    /// advertised value.
+    pub fn reverse_max_concurrent_calls(mut self, value: usize) -> Self {
+        self.limits.reverse.max_concurrent_calls = value;
+        self
+    }
+
+    /// Sets the session-wide postcard payload quota for server-initiated
+    /// (reverse) calls, in bytes.
+    ///
+    /// Tracked independently from
+    /// [`max_outstanding_payload`](Self::max_outstanding_payload) so saturating
+    /// forward payload quota cannot deadlock reverse callbacks.
+    ///
+    /// Defaults to 16 MiB; the peer and local endpoint use the smaller
+    /// advertised value.
+    pub fn reverse_max_outstanding_payload(mut self, value: usize) -> Self {
+        self.limits.reverse.max_outstanding_payload = value;
+        self
+    }
+
+    /// Sets the session-wide trailer credit pool for server-initiated
+    /// (reverse) calls, in bytes.
+    ///
+    /// Tracked independently from
+    /// [`trailer_session_window`](Self::trailer_session_window) so saturating
+    /// forward trailer credit cannot deadlock reverse callbacks.
+    ///
+    /// Defaults to 16 MiB; the peer and local endpoint use the smaller
+    /// advertised value, floored at 1.
+    pub fn reverse_trailer_session_window(mut self, value: usize) -> Self {
+        self.limits.reverse.trailer_session_window = value;
+        self
+    }
+
     fn app_protocol(&self) -> (&str, &[u16]) {
         (&self.name, &self.versions)
     }

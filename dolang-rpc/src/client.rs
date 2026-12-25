@@ -358,9 +358,10 @@ enum Outgoing<Q> {
         count: u32,
     },
     /// A call released its request payload and is returning `count` bytes of
-    /// quota. Always results in a wire `Kind::PayloadCredit`, which names no
-    /// message: several of these coalesce into one fragment.
+    /// quota on `lane`. Always results in a wire `Kind::PayloadCredit`:
+    /// several of these on the same lane coalesce into one fragment.
     PayloadCredit {
+        lane: Lane,
         count: u32,
     },
     /// A call ended, freeing a slot. The reader has already dropped the id
@@ -387,12 +388,12 @@ impl<Q: Send + 'static> ControlSink for mpsc::WeakUnboundedSender<Outgoing<Q>> {
         }
     }
 
-    fn payload_credit(&self, count: u32) {
+    fn payload_credit(&self, lane: Lane, count: u32) {
         // Reached from `PayloadCharge::drop`, which runs on every path a call
         // can end on — including ones where the session is already tearing
         // down, where there is no one left to credit.
         if let Some(outgoing) = self.upgrade() {
-            let _ = outgoing.send(Outgoing::PayloadCredit { count });
+            let _ = outgoing.send(Outgoing::PayloadCredit { lane, count });
         }
     }
 
@@ -590,7 +591,13 @@ impl<P: Protocol> Client<P> {
                 outgoing: outgoing_rx,
                 inner: Arc::downgrade(&inner),
                 shared: shared.clone(),
-                scheduler: Scheduler::new(&limits, shared.payload_budget.clone()),
+                scheduler: Scheduler::new(
+                    &limits,
+                    [
+                        shared.payload_budget.clone(),
+                        Arc::new(PayloadBudget::new(limits.reverse.max_outstanding_payload)),
+                    ],
+                ),
                 waiting: VecDeque::new(),
             }
             .run(),
@@ -945,8 +952,8 @@ impl<P: Protocol> SendDriver<P> {
                 self.scheduler.admit_credit(id, count);
                 Ok(())
             }
-            Outgoing::PayloadCredit { count } => {
-                self.scheduler.admit_payload_credit(Lane::Client, count);
+            Outgoing::PayloadCredit { lane, count } => {
+                self.scheduler.admit_payload_credit(lane, count);
                 Ok(())
             }
             Outgoing::Terminal => unreachable!("handled by the writer loop"),
@@ -1513,9 +1520,14 @@ mod tests {
             shared: shared.clone(),
             scheduler: Scheduler::new(
                 &Limits::default(),
-                Arc::new(PayloadBudget::new(
-                    Limits::default().max_outstanding_payload,
-                )),
+                [
+                    Arc::new(PayloadBudget::new(
+                        Limits::default().max_outstanding_payload,
+                    )),
+                    Arc::new(PayloadBudget::new(
+                        Limits::default().reverse.max_outstanding_payload,
+                    )),
+                ],
             ),
             waiting: VecDeque::new(),
         };

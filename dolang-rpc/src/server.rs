@@ -124,9 +124,10 @@ enum Outgoing<R> {
         count: u32,
     },
     /// A call released its request payload and is returning `count` bytes of
-    /// quota. Always results in a wire `Kind::PayloadCredit`, which names no
-    /// message: several of these coalesce into one fragment.
+    /// quota on `lane`. Always results in a wire `Kind::PayloadCredit`:
+    /// several of these on the same lane coalesce into one fragment.
     PayloadCredit {
+        lane: Lane,
         count: u32,
     },
     /// Drops `count` of this endpoint's references to the peer's opaque `id`.
@@ -156,12 +157,12 @@ impl<R: Send + 'static> ControlSink for mpsc::WeakUnboundedSender<Outgoing<R>> {
         }
     }
 
-    fn payload_credit(&self, count: u32) {
+    fn payload_credit(&self, lane: Lane, count: u32) {
         // Reached from `PayloadCharge::drop`, which runs on every path a call
         // can end on — including ones where the session is already tearing
         // down, where there is no one left to credit.
         if let Some(outgoing) = self.upgrade() {
-            let _ = outgoing.send(Outgoing::PayloadCredit { count });
+            let _ = outgoing.send(Outgoing::PayloadCredit { lane, count });
         }
     }
 
@@ -557,8 +558,8 @@ where
                 // budget as one already dispatched, so it is admitted on the
                 // same rule, at the earliest point this end knows about it.
                 Event::PayloadIncomplete { id } => {
-                    if let Err(error) =
-                        self.check_call_admission(id, self.reassembler.payload_incomplete())
+                    if let Err(error) = self
+                        .check_call_admission(id, self.reassembler.payload_incomplete(Lane::Client))
                     {
                         break 'main Err(error);
                     }
@@ -646,9 +647,10 @@ where
                         // This message has already left payload phase, so it
                         // is no longer in the reassembler's count and has to
                         // be added back.
-                        if let Err(error) =
-                            self.check_call_admission(id, self.reassembler.payload_incomplete() + 1)
-                        {
+                        if let Err(error) = self.check_call_admission(
+                            id,
+                            self.reassembler.payload_incomplete(Lane::Client) + 1,
+                        ) {
                             break Err(error);
                         }
                         let request = match self.shared.decode(&payload, handles, &self.transport) {
@@ -786,7 +788,15 @@ impl<P: Protocol> SendDriver<P> {
         shared: Arc<Shared>,
         drain: DrainWatch,
     ) -> Self {
-        let scheduler = fragment::Scheduler::new(&shared.limits, shared.payload_budget.clone());
+        let scheduler = fragment::Scheduler::new(
+            &shared.limits,
+            [
+                shared.payload_budget.clone(),
+                Arc::new(PayloadBudget::new(
+                    shared.limits.reverse.max_outstanding_payload,
+                )),
+            ],
+        );
         Self {
             transport,
             outgoing,
@@ -920,8 +930,8 @@ impl<P: Protocol> SendDriver<P> {
             Outgoing::Ack { id } => self.scheduler.admit_empty(Kind::Ack, id),
             Outgoing::Release { id, count } => self.scheduler.admit_release(id, count),
             Outgoing::Credit { id, count } => self.scheduler.admit_credit(id, count),
-            Outgoing::PayloadCredit { count } => {
-                self.scheduler.admit_payload_credit(Lane::Client, count)
+            Outgoing::PayloadCredit { lane, count } => {
+                self.scheduler.admit_payload_credit(lane, count)
             }
         }
         Ok(())
@@ -1372,7 +1382,10 @@ mod tests {
                 // and a peer that honoured it could never reach them.
                 scheduler: fragment::Scheduler::new(
                     &peer_limits,
-                    Arc::new(PayloadBudget::new(usize::MAX)),
+                    [
+                        Arc::new(PayloadBudget::new(usize::MAX)),
+                        Arc::new(PayloadBudget::new(usize::MAX)),
+                    ],
                 ),
                 _receiver: peer_receiver,
             },
