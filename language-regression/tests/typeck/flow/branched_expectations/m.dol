@@ -1,0 +1,102 @@
+@check strict
+
+# A `let` or assignment annotation is carried as an expectation into the leaves
+# of `if`, `match`, and `try` RHSs, including nested ones.
+
+pub def branched_if c @ Bool -> Int
+  let f @ ((Int) -> Int) = if c
+    do |x| (x + 1)
+  else
+    do |x| (x + 2)
+  f 1
+
+pub def branched_match n @ Int -> Int
+  let f @ ((Int) -> Int) = match n
+    0 => do |x| (x + 1)
+    1
+      let _ = 0
+      do |x| (x + 2)
+    _ => do |x| (x + 3)
+  f 1
+
+def may_throw() -> nil
+  ...
+
+pub def branched_try() -> Int
+  let f @ ((Int) -> Int) = try
+    may_throw()
+    do |x| (x + 1)
+  catch _
+    do |x| (x + 2)
+  finally
+    nil
+  f 1
+
+pub def nested c @ Bool n @ Int -> Int
+  let f @ ((Int) -> Int) = try
+    match n
+      0
+        if c
+          do |x| (x + 1)
+        else
+          do |x| (x + 2)
+      _ => do |x| (x + 3)
+  catch _
+    do |x| (x + 4)
+  f 1
+
+pub def empty_collections c @ Bool -> Array[Int]
+  let xs @ Array[Int] = if c
+    []
+  else
+    [1, 2]
+  xs
+
+pub def assigned c @ Bool -> Int
+  let f @ ((Int) -> Int) = do |x| x
+  f = if c
+    do |x| (x + 1)
+  else
+    do |x| (x + 2)
+  f = try
+    may_throw()
+    do |x| (x + 3)
+  catch _
+    do |x| (x + 4)
+  f 1
+
+pub class Holder
+  pub field f @ ((Int) -> Int)
+
+  def (init) self c @ Bool
+    self.f = if c
+      do |x| (x + 1)
+    else
+      do |x| (x + 2)
+
+# `let ... else` still filters out falsy branches without reporting an
+# annotation error at the leaf, while passing the expectation to the other arm
+pub def let_else n @ Int -> Int
+  let f @ ((Int) -> Int) = match n
+    0 => do |x| (x + 1)
+    _ => nil
+  else
+    return 0
+  f 1
+
+# A branch that doesn't fit is still reported once, at the binding
+pub def mismatch c @ Bool -> nil
+  let _x @ Int = if c
+    "bad"
+  else
+    1
+  # error: `"bad" | 1` does not fit the annotation `Int`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |     let _x @ Int = if c
+  #    |  __________________^
+  # LL | |     "bad"
+  # LL | |   else
+  # LL | |     1
+  #    | |_____^
+  nil

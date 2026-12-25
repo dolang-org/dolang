@@ -200,6 +200,10 @@ pub(crate) enum Origin {
     Source(Span, SymbolId),
     /// Introduced by lowering, such as a `for` loop's iterator or a caught exception
     Synthetic,
+    /// Synthetic temporary carrying a binding's or assignment's expectation to
+    /// the leaves of an `if`/`match`/`try` RHS. Its `annotation` is an
+    /// expectation only, never checked or settled on the temporary itself.
+    Expect,
     /// The state of one of `self`'s fields in `(init)`
     Field(MemberKey),
     /// Whether `(init)` initialized a superclass of `self`'s class: `true` once

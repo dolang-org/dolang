@@ -31,7 +31,7 @@ use rustc_hash::FxHashSet;
 
 use super::{Flow, Layout, Results, sort};
 use crate::typeck::{
-    cfg::{FuncId, Ir, Owner, Region, Run, Step, VarFlags, VarId},
+    cfg::{FuncId, Ir, Origin, Owner, Region, Run, Step, VarFlags, VarId},
     elab::{
         Tables,
         quote::{self, Unquotable},
@@ -288,9 +288,11 @@ impl Flow<'_, '_> {
     /// for an export's variable that its region binds, what its decorators
     /// settled to, once they have
     pub(super) fn annotation(&self, var: VarId) -> Option<TypeId> {
-        self.ir
-            .var(var)
-            .annotation
+        let data = self.ir.var(var);
+        if data.origin == Origin::Expect {
+            return None;
+        }
+        data.annotation
             .or_else(|| self.settled_decl(self.ir.settled_var(var)?))
     }
 }

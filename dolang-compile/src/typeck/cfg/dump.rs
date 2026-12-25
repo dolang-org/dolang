@@ -33,7 +33,7 @@ impl Ir {
                 Some(name) => format!("super {}", db.symbol(name)),
                 None => format!("super decl{}", class.index()),
             },
-            Origin::Synthetic | Origin::Signature => format!("t{}", var.index()),
+            Origin::Synthetic | Origin::Expect | Origin::Signature => format!("t{}", var.index()),
         }
     }
 }
