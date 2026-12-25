@@ -38,7 +38,10 @@ use crate::{
     },
     serde::{decode_payload, encode_payload},
     server::CallContext,
-    session::{Ledger, ReleaseSink, Session, SessionFrame},
+    session::{
+        Cite, Gift, InvalidOpaque, Ledger, OpaqueGuard, OpaqueResource, ReleaseSink, Session,
+        SessionFrame,
+    },
     trailer::{RecvShared, SendShared, TrailerRecv, TrailerSend},
     transport::{self, EncodeHandles, Receiver, Sender},
     window::{ControlSink, PayloadBudget, SessionWindow},
@@ -302,11 +305,11 @@ impl Shared {
             role,
             session,
             trailer_session: [
-                Arc::new(SessionWindow::new(limits.trailer_session_window)),
+                Arc::new(SessionWindow::new(limits.forward.trailer_session_window)),
                 Arc::new(SessionWindow::new(limits.reverse.trailer_session_window)),
             ],
             payload_budget: [
-                Arc::new(PayloadBudget::new(limits.max_outstanding_payload)),
+                Arc::new(PayloadBudget::new(limits.forward.max_outstanding_payload)),
                 Arc::new(PayloadBudget::new(limits.reverse.max_outstanding_payload)),
             ],
             active_calls: Default::default(),
@@ -532,8 +535,84 @@ impl TakeHandle for ServerDecodeHandles<'_> {
     }
 }
 
-/// Core state backing [`crate::client::Caller`] and [`crate::client::Client`]
-/// call issuance.
+/// Cloneable handle for issuing calls in one direction of an RPC session and
+/// managing session opaques.
+pub struct Caller<Req, Resp> {
+    pub(crate) inner: Arc<CallerInner<Req, Resp>>,
+}
+
+impl<Req, Resp> Clone for Caller<Req, Resp> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+        }
+    }
+}
+
+impl<Req, Resp> std::fmt::Debug for Caller<Req, Resp> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Caller").finish_non_exhaustive()
+    }
+}
+
+impl<Req, Resp> Caller<Req, Resp> {
+    /// Returns whether both callers refer to the same RPC session.
+    pub fn is_same_session(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
+}
+
+impl<Req: Send + 'static, Resp: Send + 'static> Caller<Req, Resp> {
+    pub(crate) fn new(inner: Arc<CallerInner<Req, Resp>>) -> Self {
+        Self { inner }
+    }
+
+    /// Issue a call request.
+    pub fn call(&self, request: Req) -> Call<Resp> {
+        self.inner.call(request)
+    }
+
+    /// Issue a call request with a byte trailer.
+    ///
+    /// Write the trailer through the returned [`TrailerSend`], then call
+    /// [`TrailerSend::finish`] to obtain the [`Call`]. Dropping the sender
+    /// without finishing aborts the trailer and cancels the partially sent
+    /// request.
+    pub fn call_with_trailer(&self, request: Req) -> TrailerSend<Call<Resp>> {
+        self.inner.call_with_trailer(request)
+    }
+
+    /// Registers an opaque handle on this session.
+    pub fn register<T: OpaqueResource>(&self, value: T) -> Gift<T::Marker> {
+        self.inner.session().register(value)
+    }
+
+    /// Acquires a guard for an opaque handle citation.
+    pub fn acquire<T: OpaqueResource>(
+        &self,
+        value: Cite<T::Marker>,
+    ) -> Result<OpaqueGuard<T>, InvalidOpaque> {
+        self.inner.session().acquire(value)
+    }
+
+    /// Unregisters an opaque handle.
+    pub fn unregister<T: OpaqueResource>(
+        &self,
+        value: Cite<T::Marker>,
+    ) -> Result<Option<T>, InvalidOpaque> {
+        self.inner.session().unregister::<T>(value)
+    }
+
+    /// Unregisters an opaque handle if not busy.
+    pub fn try_unregister<T: OpaqueResource>(
+        &self,
+        value: Cite<T::Marker>,
+    ) -> Result<Option<T>, InvalidOpaque> {
+        self.inner.session().try_unregister::<T>(value)
+    }
+}
+
+/// Core state backing [`Caller`] and [`crate::client::Client`] call issuance.
 pub(crate) struct CallerInner<Req, Resp> {
     outgoing: Arc<dyn RequestSink<Req>>,
     pending: Mutex<Pending<Resp>>,
@@ -995,6 +1074,13 @@ async fn wait_abort(abort: &mut Option<oneshot::Receiver<()>>) {
     }
 }
 
+/// Shutdown, abort, and drain channels for [`RecvDriver`].
+pub(crate) struct RecvControl {
+    pub(crate) shutdown: oneshot::Receiver<()>,
+    pub(crate) abort: Option<oneshot::Receiver<()>>,
+    pub(crate) drain: DrainSignal,
+}
+
 /// Drives the receive half of a bidirectional connection.
 pub(crate) struct RecvDriver<OutReq, OutResp, InReq, InResp, H, C> {
     transport: transport::AnyReceiver,
@@ -1003,12 +1089,9 @@ pub(crate) struct RecvDriver<OutReq, OutResp, InReq, InResp, H, C> {
     caller: Arc<CallerInner<OutReq, InResp>>,
     outgoing: mpsc::UnboundedSender<Outgoing<OutReq, OutResp>>,
     response_sink: Arc<dyn ResponseSink<OutResp>>,
-    handler: Arc<H>,
+    handler: Option<Arc<H>>,
     caller_handle: C,
-    accept_peer_calls: bool,
-    shutdown: oneshot::Receiver<()>,
-    abort: Option<oneshot::Receiver<()>>,
-    drain: DrainSignal,
+    control: RecvControl,
     _in_req: std::marker::PhantomData<fn(InReq)>,
 }
 
@@ -1021,18 +1104,14 @@ where
     H: AsyncFn(CallContext<OutResp, C>, InReq) + Send + Sync + 'static,
     C: Clone + Send + Sync + 'static,
 {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         transport: transport::AnyReceiver,
         outgoing: mpsc::UnboundedSender<Outgoing<OutReq, OutResp>>,
-        shutdown: oneshot::Receiver<()>,
-        abort: Option<oneshot::Receiver<()>>,
         shared: Arc<Shared>,
         caller: Arc<CallerInner<OutReq, InResp>>,
-        handler: H,
+        handler: Option<H>,
         caller_handle: C,
-        accept_peer_calls: bool,
-        drain: DrainSignal,
+        control: RecvControl,
     ) -> Self {
         let reassembler = Reassembler::new(shared.limits, shared.sink.clone());
         let response_sink: Arc<dyn ResponseSink<OutResp>> = Arc::new(outgoing.clone());
@@ -1043,12 +1122,9 @@ where
             caller,
             outgoing,
             response_sink,
-            handler: Arc::new(handler),
+            handler: handler.map(Arc::new),
             caller_handle,
-            accept_peer_calls,
-            shutdown,
-            abort,
-            drain,
+            control,
             _in_req: std::marker::PhantomData,
         }
     }
@@ -1077,12 +1153,13 @@ where
         let mut aborted = false;
         let result = 'main: loop {
             let mut frame = self.transport.recv();
+            let accept_peer_calls = self.handler.is_some();
             let complete = {
                 let step = async {
                     let header = fragment::read_fragment_header(&mut frame).await?;
                     check_header(
                         self.shared.role,
-                        self.accept_peer_calls,
+                        accept_peer_calls,
                         &self.shared.active_calls,
                         &header,
                     )?;
@@ -1093,15 +1170,15 @@ where
                     tokio::select! {
                         result = &mut step => break result,
                         Some(_) = tasks.next(), if !tasks.is_empty() => {
-                            self.drain.seal_if_idle(draining, tasks.is_empty());
+                            self.control.drain.seal_if_idle(draining, tasks.is_empty());
                             continue;
                         }
-                        _ = &mut self.shutdown, if !draining => {
+                        _ = &mut self.control.shutdown, if !draining => {
                             draining = true;
-                            self.drain.seal_if_idle(draining, tasks.is_empty());
+                            self.control.drain.seal_if_idle(draining, tasks.is_empty());
                             continue;
                         }
-                        _ = wait_abort(&mut self.abort) => {
+                        _ = wait_abort(&mut self.control.abort) => {
                             aborted = true;
                             break 'main Ok(());
                         }
@@ -1229,7 +1306,10 @@ where
                             let _ = self.outgoing.send(Outgoing::Ack { id });
                         }
                         let trailer = trailer.map(TrailerRecv::new);
-                        let handler = self.handler.clone();
+                        let handler = self
+                            .handler
+                            .clone()
+                            .expect("header gate refuses peer requests without a handler");
                         let task_shared = self.shared.clone();
                         let task_sink = self.response_sink.clone();
                         let task_caller = self.caller_handle.clone();
@@ -1293,15 +1373,15 @@ where
                     tokio::select! {
                         result = RecvShared::wait_fragment(&trailer) => break result,
                         Some(_) = tasks.next(), if !tasks.is_empty() => {
-                            self.drain.seal_if_idle(draining, tasks.is_empty());
+                            self.control.drain.seal_if_idle(draining, tasks.is_empty());
                             continue;
                         }
-                        _ = &mut self.shutdown, if !draining => {
+                        _ = &mut self.control.shutdown, if !draining => {
                             draining = true;
-                            self.drain.seal_if_idle(draining, tasks.is_empty());
+                            self.control.drain.seal_if_idle(draining, tasks.is_empty());
                             continue;
                         }
-                        _ = wait_abort(&mut self.abort) => {
+                        _ = wait_abort(&mut self.control.abort) => {
                             aborted = true;
                             break 'main Ok(());
                         }
@@ -1322,7 +1402,7 @@ where
             Ok(()) => Error::ConnectionClosed,
         };
         self.caller.fail(fail_err);
-        self.drain.set(Drain::Abrupt);
+        self.control.drain.set(Drain::Abrupt);
         if draining && matches!(&result, Err(Error::ConnectionClosed)) {
             Ok(())
         } else {

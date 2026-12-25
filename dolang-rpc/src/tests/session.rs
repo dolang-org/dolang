@@ -111,7 +111,7 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for ShortWriter<W> {
     }
 }
 
-type TestContext = CallContext<Response, crate::client::Caller<crate::Never, crate::Never>>;
+type TestContext = CallContext<Response, crate::Caller<crate::Never, crate::Never>>;
 
 struct Test;
 impl Protocol for Test {

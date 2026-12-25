@@ -9,10 +9,11 @@ use std::{marker::PhantomData, sync::Arc};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::{
-    Error, Limits, Protocol,
-    client::Caller,
+    Caller, Error, Limits, Protocol,
     driver::{DrainSignal, DrainWatch, drain_signal},
-    endpoint::{CallerInner, Outgoing, RecvDriver, ResponseSink, Role, SendDriver, Shared},
+    endpoint::{
+        CallerInner, Outgoing, RecvControl, RecvDriver, ResponseSink, Role, SendDriver, Shared,
+    },
     fragment::{self, ErrorCode, Kind},
     session::{Cite, Gift, InvalidOpaque, OpaqueGuard, OpaqueResource, Session},
     trailer::{SendShared, TrailerRecv, TrailerSend},
@@ -129,14 +130,15 @@ impl<P: Protocol> Server<P> {
         >::new(
             self.receiver,
             self.outgoing,
-            self.shutdown_rx,
-            None,
             self.shared,
             self.caller.clone(),
-            handler,
+            Some(handler),
             Caller::new(self.caller),
-            true,
-            drain_sig,
+            RecvControl {
+                shutdown: self.shutdown_rx,
+                abort: None,
+                drain: drain_sig,
+            },
         )
         .run();
         tokio::pin!(recv);
@@ -555,7 +557,10 @@ mod tests {
         mpsc::UnboundedReceiver<()>,
     ) {
         hostile_session_with(Limits {
-            max_concurrent_calls,
+            forward: crate::LaneLimits {
+                max_concurrent_calls,
+                ..crate::LaneLimits::default()
+            },
             max_fragment_size: FRAGMENT_SIZE,
             ..Limits::default()
         })
@@ -741,13 +746,16 @@ mod tests {
     async fn a_peer_that_ignores_its_payload_quota_is_refused() {
         bounded(async {
             let (mut peer, serve, _dispatched) = hostile_session_with(Limits {
-                max_concurrent_calls: 64,
                 max_fragment_size: FRAGMENT_SIZE,
                 // Both, because negotiation raises the quota to at least the
                 // per-message cap: a pool that could not carry one legal
                 // message would be a configuration with no legal traffic.
                 max_payload_size: 4 * FRAGMENT_SIZE,
-                max_outstanding_payload: 4 * FRAGMENT_SIZE,
+                forward: crate::LaneLimits {
+                    max_concurrent_calls: 64,
+                    max_outstanding_payload: 4 * FRAGMENT_SIZE,
+                    ..crate::LaneLimits::default()
+                },
                 ..Limits::default()
             })
             .await;

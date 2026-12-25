@@ -41,7 +41,7 @@ pub(crate) struct VfsProtocol;
 pub(crate) type VfsResponse = Result<ResponseKind, Error>;
 pub(crate) type VfsCallContext = dolang_rpc::server::CallContext<
     VfsResponse,
-    dolang_rpc::client::Caller<dolang_rpc::Never, dolang_rpc::Never>,
+    dolang_rpc::Caller<dolang_rpc::Never, dolang_rpc::Never>,
 >;
 
 impl Protocol for VfsProtocol {

@@ -25,9 +25,9 @@ use tokio::sync::{mpsc, oneshot};
 use windows_sys::Win32::System::Threading::GetProcessId;
 
 use crate::{
-    Error, Limits, Protocol,
+    Caller, Error, Limits, Protocol,
     driver::drain_signal,
-    endpoint::{CallerInner, Outgoing, RecvDriver, Role, SendDriver, Shared},
+    endpoint::{CallerInner, Outgoing, RecvControl, RecvDriver, Role, SendDriver, Shared},
     session::{Cite, Gift, InvalidOpaque, OpaqueGuard, OpaqueResource, Session},
     trailer::{TrailerRecv, TrailerSend},
     transport,
@@ -100,83 +100,6 @@ pub(crate) trait CancelSink: Send + Sync + 'static {
     fn remove_pending(&self, id: u64) -> bool;
 }
 
-/// Cloneable handle for issuing calls in one direction of an RPC session and
-/// managing session opaques.
-pub struct Caller<Req, Resp> {
-    pub(crate) inner: Arc<CallerInner<Req, Resp>>,
-}
-
-impl<Req, Resp> Clone for Caller<Req, Resp> {
-    fn clone(&self) -> Self {
-        Self {
-            inner: self.inner.clone(),
-        }
-    }
-}
-
-impl<Req, Resp> std::fmt::Debug for Caller<Req, Resp> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Caller").finish_non_exhaustive()
-    }
-}
-
-impl<Req, Resp> Caller<Req, Resp> {
-    /// Returns whether both callers refer to the same RPC session.
-    pub fn is_same_session(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.inner, &other.inner)
-    }
-}
-
-impl<Req: Send + 'static, Resp: Send + 'static> Caller<Req, Resp> {
-    pub(crate) fn new(inner: Arc<CallerInner<Req, Resp>>) -> Self {
-        Self { inner }
-    }
-
-    /// Issue a call request.
-    pub fn call(&self, request: Req) -> Call<Resp> {
-        self.inner.call(request)
-    }
-
-    /// Issue a call request with a byte trailer.
-    ///
-    /// Write the trailer through the returned [`TrailerSend`], then call
-    /// [`TrailerSend::finish`] to obtain the [`Call`]. Dropping the sender
-    /// without finishing aborts the trailer and cancels the partially sent
-    /// request.
-    pub fn call_with_trailer(&self, request: Req) -> TrailerSend<Call<Resp>> {
-        self.inner.call_with_trailer(request)
-    }
-
-    /// Registers an opaque handle on this session.
-    pub fn register<T: OpaqueResource>(&self, value: T) -> Gift<T::Marker> {
-        self.inner.session().register(value)
-    }
-
-    /// Acquires a guard for an opaque handle citation.
-    pub fn acquire<T: OpaqueResource>(
-        &self,
-        value: Cite<T::Marker>,
-    ) -> Result<OpaqueGuard<T>, InvalidOpaque> {
-        self.inner.session().acquire(value)
-    }
-
-    /// Unregisters an opaque handle.
-    pub fn unregister<T: OpaqueResource>(
-        &self,
-        value: Cite<T::Marker>,
-    ) -> Result<Option<T>, InvalidOpaque> {
-        self.inner.session().unregister::<T>(value)
-    }
-
-    /// Unregisters an opaque handle if not busy.
-    pub fn try_unregister<T: OpaqueResource>(
-        &self,
-        value: Cite<T::Marker>,
-    ) -> Result<Option<T>, InvalidOpaque> {
-        self.inner.session().try_unregister::<T>(value)
-    }
-}
-
 /// RPC client handle.
 pub struct Client<P: Protocol> {
     inner: Arc<Inner<P>>,
@@ -212,8 +135,12 @@ impl<P: Protocol> Client<P> {
             limits,
             #[cfg(windows)]
             peer_process,
-            false,
-            async |_, _: P::CallbackRequest| {},
+            None::<
+                fn(
+                    crate::server::CallContext<P::CallbackResponse>,
+                    P::CallbackRequest,
+                ) -> std::future::Ready<()>,
+            >,
         )
     }
 
@@ -222,8 +149,7 @@ impl<P: Protocol> Client<P> {
         receiver: transport::AnyReceiver,
         limits: Limits,
         #[cfg(windows)] peer_process: Option<OwnedHandle>,
-        accept_peer_calls: bool,
-        handler: H,
+        handler: Option<H>,
     ) -> Self
     where
         H: Fn(crate::server::CallContext<P::CallbackResponse>, P::CallbackRequest) -> F
@@ -264,14 +190,16 @@ impl<P: Protocol> Client<P> {
             RecvDriver::new(
                 receiver,
                 outgoing,
-                shutdown_rx,
-                Some(reader_abort_rx),
                 shared.clone(),
                 caller_inner.clone(),
-                async move |context, request| handler(context, request).await,
+                handler
+                    .map(|handler| async move |context, request| handler(context, request).await),
                 (),
-                accept_peer_calls,
-                drain_sig,
+                RecvControl {
+                    shutdown: shutdown_rx,
+                    abort: Some(reader_abort_rx),
+                    drain: drain_sig,
+                },
             )
             .run(),
         );

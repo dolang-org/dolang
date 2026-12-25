@@ -17,11 +17,7 @@ mod support;
 use std::sync::Arc;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use dolang_rpc::{
-    Builder, Never, Protocol,
-    client::{Caller, Client},
-    server::CallContext,
-};
+use dolang_rpc::{Builder, Caller, Never, Protocol, client::Client, server::CallContext};
 use futures::io::{AsyncReadExt, AsyncWriteExt};
 use serde::{Deserialize, Serialize};
 use tokio_util::compat::{TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt as _};

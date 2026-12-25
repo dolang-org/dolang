@@ -1470,10 +1470,9 @@ mod tests {
     /// Limits whose credit pool never binds, for tests about anything other
     /// than flow control.
     fn unbounded_limits() -> Limits {
-        Limits {
-            trailer_session_window: usize::MAX,
-            ..zero_copy_limits()
-        }
+        let mut limits = zero_copy_limits();
+        limits.forward.trailer_session_window = usize::MAX;
+        limits
     }
 
     /// Limits under which every write is large enough to demand a token
@@ -1503,7 +1502,7 @@ mod tests {
     }
 
     fn send_shared_id(id: u64, limits: Limits) -> Arc<Mutex<SendShared>> {
-        let session = Arc::new(SessionWindow::new(limits.trailer_session_window));
+        let session = Arc::new(SessionWindow::new(limits.forward.trailer_session_window));
         let shared = SendShared::new(Kind::Message, id, &limits, session);
         // These tests stand in for a message the scheduler has already
         // admitted; the unstarted case has its own test below.
@@ -1534,7 +1533,7 @@ mod tests {
     }
 
     fn recv_shared(limits: Limits) -> (Arc<Mutex<RecvShared>>, Arc<RecordingSink>) {
-        let session = Arc::new(SessionWindow::new(limits.trailer_session_window));
+        let session = Arc::new(SessionWindow::new(limits.forward.trailer_session_window));
         let sink = Arc::new(RecordingSink::default());
         let shared = RecvShared::new(
             limits.trailer_recv_copy_threshold,
@@ -2079,7 +2078,10 @@ mod tests {
     fn credit_is_coalesced_below_half_an_interval() {
         let (shared, sink) = recv_shared(Limits {
             trailer_credit_interval: 64,
-            trailer_session_window: 1024,
+            forward: crate::LaneLimits {
+                trailer_session_window: 1024,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         });
         RecvShared::accept_bytes(&shared, 32);
@@ -2103,7 +2105,10 @@ mod tests {
     fn credit_is_flushed_when_the_peer_is_starved() {
         let (shared, sink) = recv_shared(Limits {
             trailer_credit_interval: 64,
-            trailer_session_window: 64,
+            forward: crate::LaneLimits {
+                trailer_session_window: 64,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         });
         // The peer has spent the entire pool and is certainly parked.
@@ -2127,7 +2132,10 @@ mod tests {
     fn credit_is_flushed_when_the_consumer_starts_waiting() {
         let (shared, sink) = recv_shared(Limits {
             trailer_credit_interval: 64,
-            trailer_session_window: 1024,
+            forward: crate::LaneLimits {
+                trailer_session_window: 1024,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         });
         RecvShared::accept_bytes(&shared, 8);
@@ -2157,7 +2165,10 @@ mod tests {
     fn credit_released_while_waiting_is_flushed_immediately() {
         let (shared, sink) = recv_shared(Limits {
             trailer_credit_interval: 64,
-            trailer_session_window: 1024,
+            forward: crate::LaneLimits {
+                trailer_session_window: 1024,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         });
         RecvShared::accept_bytes(&shared, 8);
@@ -2193,10 +2204,13 @@ mod tests {
     fn credit_is_flushed_when_another_trailer_drained_the_pool() {
         let limits = Limits {
             trailer_credit_interval: 1024,
-            trailer_session_window: 64,
+            forward: crate::LaneLimits {
+                trailer_session_window: 64,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
-        let session = Arc::new(SessionWindow::new(limits.trailer_session_window));
+        let session = Arc::new(SessionWindow::new(limits.forward.trailer_session_window));
         let make = |id| {
             let sink = Arc::new(RecordingSink::default());
             let shared = RecvShared::new(
@@ -2265,10 +2279,13 @@ mod tests {
     fn reading_staged_bytes_after_a_discard_does_not_double_refund() {
         let limits = Limits {
             trailer_credit_interval: 8,
-            trailer_session_window: 64,
+            forward: crate::LaneLimits {
+                trailer_session_window: 64,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
-        let session = Arc::new(SessionWindow::new(limits.trailer_session_window));
+        let session = Arc::new(SessionWindow::new(limits.forward.trailer_session_window));
         let sink = Arc::new(RecordingSink::default());
         let shared = RecvShared::new(
             limits.trailer_recv_copy_threshold,

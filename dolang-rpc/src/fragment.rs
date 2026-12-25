@@ -416,9 +416,9 @@ impl HandshakeV1 {
             max_handles_per_fragment: clamp(max_handles_per_fragment),
             max_handles_per_message: clamp(limits.max_handles_per_message),
             key: auth.map(|auth| auth.advertise()),
-            max_concurrent_calls: clamp(limits.max_concurrent_calls),
-            trailer_session_window: clamp(limits.trailer_session_window),
-            max_outstanding_payload: clamp(limits.max_outstanding_payload),
+            max_concurrent_calls: clamp(limits.forward.max_concurrent_calls),
+            trailer_session_window: clamp(limits.forward.trailer_session_window),
+            max_outstanding_payload: clamp(limits.forward.max_outstanding_payload),
             reverse_max_concurrent_calls: clamp(limits.reverse.max_concurrent_calls),
             reverse_trailer_session_window: clamp(limits.reverse.trailer_session_window),
             reverse_max_outstanding_payload: clamp(limits.reverse.max_outstanding_payload),
@@ -465,17 +465,22 @@ impl HandshakeV1 {
         limits.max_handles_per_message = limits
             .max_handles_per_message
             .min(self.max_handles_per_message as usize);
-        limits.max_concurrent_calls = limits
+        limits.forward.max_concurrent_calls = limits
+            .forward
             .max_concurrent_calls
             .min(self.max_concurrent_calls as usize);
-        limits.trailer_session_window = limits
+        limits.forward.trailer_session_window = limits
+            .forward
             .trailer_session_window
             .min(self.trailer_session_window as usize)
             .max(1);
-        limits.max_outstanding_payload = limits
+        limits.forward.max_outstanding_payload = limits
+            .forward
             .max_outstanding_payload
             .min(self.max_outstanding_payload as usize);
-        limits.max_payload_size = limits.max_payload_size.min(limits.max_outstanding_payload);
+        limits.max_payload_size = limits
+            .max_payload_size
+            .min(limits.forward.max_outstanding_payload);
         limits.reverse.max_concurrent_calls = limits
             .reverse
             .max_concurrent_calls
@@ -580,7 +585,10 @@ pub(crate) async fn negotiate(
     // rather than refuse the configuration. `clamp_limits` handles the
     // mirror case, where the *peer's* quota is what breaks the relationship.
     let mut limits = *limits;
-    limits.max_outstanding_payload = limits.max_outstanding_payload.max(limits.max_payload_size);
+    limits.forward.max_outstanding_payload = limits
+        .forward
+        .max_outstanding_payload
+        .max(limits.max_payload_size);
     let limits = &limits;
     let local_blob =
         postcard::to_stdvec(&HandshakeV1::from_limits(limits, auth)).map_err(postcard_err)?;
@@ -2257,7 +2265,7 @@ mod tests {
         Scheduler::new(
             limits,
             [
-                Arc::new(PayloadBudget::new(limits.max_outstanding_payload)),
+                Arc::new(PayloadBudget::new(limits.forward.max_outstanding_payload)),
                 Arc::new(PayloadBudget::new(limits.reverse.max_outstanding_payload)),
             ],
         )
@@ -2355,8 +2363,8 @@ mod tests {
         // A count rather than a memory bound: what stops a peer turning this
         // into gigabytes of reassembly is `max_outstanding_payload`, which is
         // why the count can afford to be generous.
-        assert_eq!(limits.max_concurrent_calls, 1024);
-        assert_eq!(limits.max_outstanding_payload, 16 * 1024 * 1024);
+        assert_eq!(limits.forward.max_concurrent_calls, 1024);
+        assert_eq!(limits.forward.max_outstanding_payload, 16 * 1024 * 1024);
         assert_eq!(limits.max_handles_per_fragment, 8);
         assert_eq!(limits.max_handles_per_message, 8);
     }
@@ -2709,7 +2717,10 @@ mod tests {
     #[tokio::test]
     async fn rejects_too_many_incomplete_messages() {
         let limits = Limits {
-            max_concurrent_calls: 1,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut reassembler = new_reassembler(limits);
@@ -2733,7 +2744,10 @@ mod tests {
     #[tokio::test]
     async fn trailer_phase_messages_do_not_hold_concurrency_slots() {
         let limits = Limits {
-            max_concurrent_calls: 1,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut reassembler = new_reassembler(limits);
@@ -3028,7 +3042,10 @@ mod tests {
         let limits = Limits {
             max_fragment_size: 4,
             max_payload_size: 8,
-            trailer_session_window: 3,
+            forward: crate::LaneLimits {
+                trailer_session_window: 3,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut bytes = fragment_bytes(Flags::FIRST, 1, Kind::Message, b"abcd");
@@ -3057,7 +3074,10 @@ mod tests {
     async fn rejects_trailers_exceeding_session_window() {
         let limits = Limits {
             max_fragment_size: 8,
-            trailer_session_window: 6,
+            forward: crate::LaneLimits {
+                trailer_session_window: 6,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 2, Kind::Message, b"");
@@ -3222,7 +3242,10 @@ mod tests {
     async fn scheduler_single_fragment_message_bypasses_concurrency_gate() {
         let limits = Limits {
             max_fragment_size: 4 + RawFragmentHeader::LEN,
-            max_concurrent_calls: 1,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut scheduler = new_scheduler(&limits);
@@ -3261,7 +3284,10 @@ mod tests {
     fn scheduler_defers_multi_fragment_message_when_active_fragmented_is_full() {
         let limits = Limits {
             max_fragment_size: 4 + RawFragmentHeader::LEN,
-            max_concurrent_calls: 1,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut scheduler = new_scheduler(&limits);
@@ -3316,7 +3342,10 @@ mod tests {
     async fn scheduler_promotes_waiting_message_when_a_slot_frees() {
         let limits = Limits {
             max_fragment_size: 4 + RawFragmentHeader::LEN,
-            max_concurrent_calls: 1,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut scheduler = new_scheduler(&limits);
@@ -3417,7 +3446,10 @@ mod tests {
     fn scheduler_try_cancel_active_discards_waiting_message_without_abort() {
         let limits = Limits {
             max_fragment_size: 4 + RawFragmentHeader::LEN,
-            max_concurrent_calls: 1,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut scheduler = new_scheduler(&limits);
@@ -3452,7 +3484,10 @@ mod tests {
     fn scheduler_trailer_forces_multi_fragment_even_with_small_payload() {
         let limits = Limits {
             max_fragment_size: 1024 + RawFragmentHeader::LEN,
-            max_concurrent_calls: 1,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut scheduler = new_scheduler(&limits);
@@ -3493,7 +3528,10 @@ mod tests {
     #[tokio::test]
     async fn fragments_arriving_after_a_discard_cost_no_credit() {
         let limits = Limits {
-            trailer_session_window: 1,
+            forward: crate::LaneLimits {
+                trailer_session_window: 1,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 1, Kind::Message, b"");
@@ -3977,7 +4015,7 @@ mod tests {
 
     /// A budget a test can watch, and the scheduler that spends it.
     fn quota_scheduler(limits: &Limits) -> (Scheduler, Arc<PayloadBudget>) {
-        let budget = Arc::new(PayloadBudget::new(limits.max_outstanding_payload));
+        let budget = Arc::new(PayloadBudget::new(limits.forward.max_outstanding_payload));
         let reverse = Arc::new(PayloadBudget::new(limits.reverse.max_outstanding_payload));
         (Scheduler::new(limits, [budget.clone(), reverse]), budget)
     }
@@ -3985,7 +4023,10 @@ mod tests {
     fn quota_limits(quota: usize) -> Limits {
         Limits {
             max_fragment_size: 4 + RawFragmentHeader::LEN,
-            max_outstanding_payload: quota,
+            forward: crate::LaneLimits {
+                max_outstanding_payload: quota,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         }
     }
@@ -4206,7 +4247,10 @@ mod tests {
     async fn rejects_messages_exceeding_the_session_payload_quota() {
         let limits = Limits {
             max_payload_size: 4,
-            max_outstanding_payload: 6,
+            forward: crate::LaneLimits {
+                max_outstanding_payload: 6,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut reassembler = new_reassembler(limits);
@@ -4243,7 +4287,10 @@ mod tests {
         }
         let sink = Arc::new(Sink(Default::default()));
         let limits = Limits {
-            max_outstanding_payload: 16,
+            forward: crate::LaneLimits {
+                max_outstanding_payload: 16,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut reassembler = Reassembler::new(limits, Arc::new(sink.clone()));
@@ -4275,7 +4322,10 @@ mod tests {
     async fn aborting_a_partial_message_returns_its_quota() {
         let limits = Limits {
             max_fragment_size: 4 + RawFragmentHeader::LEN,
-            max_outstanding_payload: 16,
+            forward: crate::LaneLimits {
+                max_outstanding_payload: 16,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut reassembler = new_reassembler(limits);
@@ -4392,7 +4442,10 @@ mod tests {
         let generous = HandshakeV1::from_limits(
             &Limits {
                 max_payload_size: 1024,
-                max_outstanding_payload: 64 * 1024,
+                forward: crate::LaneLimits {
+                    max_outstanding_payload: 64 * 1024,
+                    ..crate::LaneLimits::default()
+                },
                 ..Limits::default()
             },
             None,
@@ -4400,7 +4453,10 @@ mod tests {
         let stingy = HandshakeV1::from_limits(
             &Limits {
                 max_payload_size: 1024,
-                max_outstanding_payload: 512,
+                forward: crate::LaneLimits {
+                    max_outstanding_payload: 512,
+                    ..crate::LaneLimits::default()
+                },
                 ..Limits::default()
             },
             None,
@@ -4410,21 +4466,27 @@ mod tests {
         // the cap down with it.
         let mut limits = Limits {
             max_payload_size: 1024,
-            max_outstanding_payload: 64 * 1024,
+            forward: crate::LaneLimits {
+                max_outstanding_payload: 64 * 1024,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         stingy.clamp_limits(&mut limits);
-        assert_eq!(limits.max_outstanding_payload, 512);
+        assert_eq!(limits.forward.max_outstanding_payload, 512);
         assert_eq!(limits.max_payload_size, 512);
 
         // And a generous peer leaves the relationship alone.
         let mut limits = Limits {
             max_payload_size: 1024,
-            max_outstanding_payload: 2048,
+            forward: crate::LaneLimits {
+                max_outstanding_payload: 2048,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         generous.clamp_limits(&mut limits);
-        assert_eq!(limits.max_outstanding_payload, 2048);
+        assert_eq!(limits.forward.max_outstanding_payload, 2048);
         assert_eq!(limits.max_payload_size, 1024);
     }
 
@@ -4434,8 +4496,11 @@ mod tests {
     async fn scheduler_lanes_are_independent() {
         let limits = Limits {
             max_fragment_size: 4 + RawFragmentHeader::LEN,
-            max_concurrent_calls: 1,
-            max_outstanding_payload: 4,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                max_outstanding_payload: 4,
+                ..crate::LaneLimits::default()
+            },
             reverse: crate::LaneLimits {
                 max_concurrent_calls: 1,
                 max_outstanding_payload: 8,
@@ -4443,7 +4508,7 @@ mod tests {
             },
             ..Limits::default()
         };
-        let client_budget = Arc::new(PayloadBudget::new(limits.max_outstanding_payload));
+        let client_budget = Arc::new(PayloadBudget::new(limits.forward.max_outstanding_payload));
         let server_budget = Arc::new(PayloadBudget::new(limits.reverse.max_outstanding_payload));
         let mut scheduler = Scheduler::new(&limits, [client_budget.clone(), server_budget.clone()]);
         let (mut transport, mut wire) = sender_pair();
@@ -4470,9 +4535,12 @@ mod tests {
     #[tokio::test]
     async fn reassembler_lanes_are_independent() {
         let limits = Limits {
-            max_concurrent_calls: 1,
             max_payload_size: 8,
-            max_outstanding_payload: 4,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                max_outstanding_payload: 4,
+                ..crate::LaneLimits::default()
+            },
             reverse: crate::LaneLimits {
                 max_concurrent_calls: 1,
                 max_outstanding_payload: 4,
@@ -4514,9 +4582,11 @@ mod tests {
     fn handshake_clamps_reverse_limits_independently() {
         let peer = HandshakeV1::from_limits(
             &Limits {
-                max_concurrent_calls: 100,
-                max_outstanding_payload: 4096,
-                trailer_session_window: 2048,
+                forward: crate::LaneLimits {
+                    max_concurrent_calls: 100,
+                    max_outstanding_payload: 4096,
+                    trailer_session_window: 2048,
+                },
                 reverse: crate::LaneLimits {
                     max_concurrent_calls: 0,
                     max_outstanding_payload: 512,
@@ -4527,10 +4597,12 @@ mod tests {
             None,
         );
         let mut local = Limits {
-            max_concurrent_calls: 200,
             max_payload_size: 2048,
-            max_outstanding_payload: 8192,
-            trailer_session_window: 4096,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 200,
+                max_outstanding_payload: 8192,
+                trailer_session_window: 4096,
+            },
             reverse: crate::LaneLimits {
                 max_concurrent_calls: 50,
                 max_outstanding_payload: 4096,
@@ -4539,10 +4611,10 @@ mod tests {
             ..Limits::default()
         };
         peer.clamp_limits(&mut local);
-        assert_eq!(local.max_concurrent_calls, 100);
-        assert_eq!(local.max_outstanding_payload, 4096);
+        assert_eq!(local.forward.max_concurrent_calls, 100);
+        assert_eq!(local.forward.max_outstanding_payload, 4096);
         assert_eq!(local.max_payload_size, 2048);
-        assert_eq!(local.trailer_session_window, 2048);
+        assert_eq!(local.forward.trailer_session_window, 2048);
         assert_eq!(local.reverse.max_concurrent_calls, 0);
         assert_eq!(local.reverse.max_outstanding_payload, 512);
         assert_eq!(local.reverse.trailer_session_window, 1);

@@ -131,7 +131,7 @@ impl Builder {
     /// local endpoint use the smaller advertised value, raised to at least
     /// this endpoint's own `max_payload_size` before it is advertised.
     pub fn max_outstanding_payload(mut self, value: usize) -> Self {
-        self.limits.max_outstanding_payload = value;
+        self.limits.forward.max_outstanding_payload = value;
         self
     }
 
@@ -174,7 +174,7 @@ impl Builder {
     /// [`max_fragment_size`](Self::max_fragment_size) is legal but merely
     /// produces short fragments.
     pub fn trailer_session_window(mut self, value: usize) -> Self {
-        self.limits.trailer_session_window = value;
+        self.limits.forward.trailer_session_window = value;
         self
     }
 
@@ -243,7 +243,7 @@ impl Builder {
     /// Defaults to 1024; the peer and local endpoint use the smaller
     /// advertised value.
     pub fn max_concurrent_calls(mut self, value: usize) -> Self {
-        self.limits.max_concurrent_calls = value;
+        self.limits.forward.max_concurrent_calls = value;
         self
     }
 
@@ -665,8 +665,7 @@ impl UnboundClient {
             self.limits,
             #[cfg(windows)]
             self.peer_process,
-            true,
-            handler,
+            Some(handler),
         )
     }
 }
