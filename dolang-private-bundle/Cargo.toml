@@ -32,11 +32,6 @@ workspace = true
 workspace = true
 features = ["serde"]
 
-[dependencies.either]
-version = "1"
-default-features = false
-features = ["use_std"]
-
 [dependencies.fastrand]
 version = "2"
 default-features = false
