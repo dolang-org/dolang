@@ -329,9 +329,63 @@ def long_header_values_round_trip()
     assert_eq (str second.path) $long
     assert_eq (second.read 2) b"yz"
 
+def write_one
+  path @ Str
+  :mode @ Int = 0o644
+  :uid @ Int = 0
+  :gid @ Int = 0
+  :mtime @ time.DateTime = (time.DateTime.from_unix 0)
+  :owner_name @ Str = ""
+  :group_name @ Str = ""
+do -> Bin
+  let sink = MemIo read: false seek: false
+  tar.write $sink do |archive|
+    archive.entry $path size: 0 :mode :uid :gid :mtime :owner_name :group_name do |_| nil
+  sink.data
+
+#[test]
+def pax_header_only_when_a_value_does_not_fit()
+  # Maximum values that still fit in ustar header fields (no pax header).
+  let max_owner = ("o".repeat 32)
+  let max_group = ("g".repeat 32)
+  let max_name = ("n".repeat 100)
+  let max_split = "$("p".repeat 155)/$max_name"
+  let max_mtime = time.DateTime.from_unix 0o77777777777
+  for path = [max_name, max_split]
+    let data = write_one $path mode: 0o755 uid: 0o7777777 gid: 0o7777777 mtime: $max_mtime owner_name: $max_owner group_name: $max_group
+    # One 512-byte ustar header plus the 1024-byte end marker.
+    assert_eq $data.len 1536
+    assert_eq $data[100..108] b"0000755\u{0}"
+    assert_eq $data[156..157] b"0"
+
+  # Each value one step past its ustar field emits a pax header.
+  let long_owner = ("o".repeat 33)
+  let long_name = ("n".repeat 101)
+  let long_prefix = "$("p".repeat 156)/x"
+  let long_mtime = time.DateTime.from_unix 0o100000000000
+  let cases @ Array[Bin] = $
+    - (write_one long_name)
+    - (write_one long_prefix)
+    - (write_one "a" owner_name: long_owner)
+    - (write_one "a" uid: 0o10000000)
+    - (write_one "a" mtime: long_mtime)
+  for data = cases
+    assert_eq $data[156..157] b"x"
+    assert_eq (data.len % 512) 0
+    let member_offset = (data.len - 1536)
+    assert_eq $data[(member_offset + 156)..(member_offset + 157)] b"0"
+
+  # Confirm the 12-byte octal overflow round-trips through pax.
+  tar.read (MemIo cases[-1] write: false) do |archive|
+    assert_eq $archive.next().mtime $long_mtime
+
 #[test, vfs]
 def bad_header_values_raise_value_errors()
   tar.write bad_values.tar do |archive|
+    assert_throws $ValueError do
+      archive.create_dir "a\u{0}b"
+    assert_throws $ValueError do
+      archive.entry "a\u{0}b" size: 0 do |_| nil
     assert_throws $ValueError do
       archive.create_dir dir owner_name: "a\u{0}b"
     assert_throws $ValueError do
