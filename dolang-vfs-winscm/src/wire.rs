@@ -9,7 +9,7 @@
 //! route and (de)serialize through the VFS extension mechanism.
 
 use dolang_vfs::error::Error;
-use dolang_vfs::extension::{ExtCite, ExtContext, ExtGift, VfsExtension};
+use dolang_vfs::extension::{ExtCite, ExtContext, ExtGift, Extension};
 use dolang_winterop::security::AccessMask;
 use dolang_winterop::security::{SecDesc, SecInfo};
 use serde::{Deserialize, Serialize};
@@ -364,7 +364,7 @@ pub(crate) enum WinScmResponse {
 
 pub(crate) struct WinScmExt;
 
-impl VfsExtension for WinScmExt {
+impl Extension for WinScmExt {
     type Request = WinScmRequest;
     type Response = Result<WinScmResponse, Error>;
 
@@ -383,4 +383,4 @@ impl VfsExtension for WinScmExt {
     }
 }
 
-dolang_vfs::extension::vfs_extension!(WinScmExt);
+dolang_vfs::extension::extension!(WinScmExt);

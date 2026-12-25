@@ -17,7 +17,7 @@ mod test_temp;
 
 use dolang_winterop::security::{SecDesc, Sid};
 #[cfg(not(web))]
-use extension::VfsExtension;
+use extension::Extension;
 use futures::io::{AsyncRead, AsyncWrite};
 use std::collections::HashMap;
 /// Remote VFS client implementation.
@@ -362,7 +362,7 @@ impl Vfs {
     /// Calls a registered VFS extension, dispatching directly in-process or
     /// over RPC depending on which backend this `Vfs` wraps.
     #[cfg(not(web))]
-    pub async fn call_extension<T: VfsExtension>(
+    pub async fn call_extension<T: Extension>(
         &self,
         request: T::Request,
     ) -> error::Result<T::Response> {

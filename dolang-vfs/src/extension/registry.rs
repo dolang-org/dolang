@@ -19,7 +19,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use super::ExtensionSet;
 use crate::{
     error::{Error, ErrorKind, Result},
-    protocol::VfsCallContext,
+    protocol::CallContext,
 };
 
 #[doc(hidden)]
@@ -33,7 +33,7 @@ pub mod __private {
 /// Implement this trait for a zero-sized extension descriptor, then register
 /// it with the `vfs_extension!` macro. The extension
 /// must be linked into both the caller and the server for remote dispatch.
-pub trait VfsExtension: Send + Sync + 'static {
+pub trait Extension: Send + Sync + 'static {
     /// Extension request payload.
     type Request: Serialize + for<'de> Deserialize<'de> + Send + 'static;
     /// Extension response payload.
@@ -54,12 +54,12 @@ pub trait VfsExtension: Send + Sync + 'static {
     ) -> impl Future<Output = Self::Response> + Send;
 }
 
-/// Object-safe, type-erased view of a [`VfsExtension`].
+/// Object-safe, type-erased view of a [`Extension`].
 ///
-/// Generated automatically for every `T: VfsExtension` by a blanket impl;
+/// Generated automatically for every `T: Extension` by a blanket impl;
 /// extension authors never implement this directly.
 #[doc(hidden)]
-pub trait ErasedVfsExtension: Send + Sync + 'static {
+pub trait ErasedExtension: Send + Sync + 'static {
     fn name(&self) -> &'static str;
     fn version(&self) -> u16;
     fn available(&self) -> bool;
@@ -86,7 +86,7 @@ pub trait ErasedVfsExtension: Send + Sync + 'static {
     ) -> Pin<Box<dyn Future<Output = Box<dyn Any + Send>> + Send + 'a>>;
 }
 
-impl<T: VfsExtension> ErasedVfsExtension for T {
+impl<T: Extension> ErasedExtension for T {
     fn name(&self) -> &'static str {
         T::NAME
     }
@@ -146,11 +146,11 @@ impl<T: VfsExtension> ErasedVfsExtension for T {
 /// Registry of linked VFS extensions.
 #[doc(hidden)]
 #[linkme::distributed_slice]
-pub static VFS_EXTENSIONS: [&'static dyn ErasedVfsExtension];
+pub static VFS_EXTENSIONS: [&'static dyn ErasedExtension];
 
 struct Registry {
     capabilities: ExtensionSet,
-    handlers: HashMap<(&'static str, u16), &'static dyn ErasedVfsExtension>,
+    handlers: HashMap<(&'static str, u16), &'static dyn ErasedExtension>,
 }
 
 static REGISTERED: OnceLock<Result<Registry>> = OnceLock::new();
@@ -193,23 +193,23 @@ pub(crate) fn registered() -> Result<&'static ExtensionSet> {
     Ok(&registry()?.capabilities)
 }
 
-/// Links a [`VfsExtension`]'s wire codec and, when
-/// [`AVAILABLE`](VfsExtension::AVAILABLE), its backend handler.
+/// Links a [`Extension`]'s wire codec and, when
+/// [`AVAILABLE`](Extension::AVAILABLE), its backend handler.
 #[macro_export]
-macro_rules! vfs_extension {
+macro_rules! extension {
     ($expr:expr) => {
         #[$crate::extension::__private::linkme::distributed_slice(
             $crate::extension::VFS_EXTENSIONS
         )]
         #[linkme(crate = $crate::extension::__private::linkme)]
-        static _VFS_EXTENSION: &'static dyn $crate::extension::ErasedVfsExtension = &$expr;
+        static _VFS_EXTENSION: &'static dyn $crate::extension::ErasedExtension = &$expr;
     };
 }
 
-pub use crate::vfs_extension;
+pub use crate::extension;
 
 /// Looks up a registered extension by name and version.
-pub(crate) fn lookup(name: &str, version: u16) -> Option<&'static dyn ErasedVfsExtension> {
+pub(crate) fn lookup(name: &str, version: u16) -> Option<&'static dyn ErasedExtension> {
     registry().ok()?.handlers.get(&(name, version)).copied()
 }
 
@@ -227,7 +227,7 @@ pub struct DirectContext {
     _private: (),
 }
 
-/// Backend-agnostic context passed to [`VfsExtension::handle`].
+/// Backend-agnostic context passed to [`Extension::handle`].
 ///
 /// Presents the same register/acquire/unregister/cancel_guard surface
 /// regardless of whether the call arrived directly (in-process) or over a
@@ -244,7 +244,7 @@ pub struct ExtContext<'a> {
 enum Inner<'a> {
     Direct(&'a mut DirectContext),
     Remote {
-        context: &'a mut VfsCallContext,
+        context: &'a mut CallContext,
         native_capable: bool,
     },
 }
@@ -256,7 +256,7 @@ impl<'a> ExtContext<'a> {
         }
     }
 
-    pub(crate) fn remote(context: &'a mut VfsCallContext, native_capable: bool) -> Self {
+    pub(crate) fn remote(context: &'a mut CallContext, native_capable: bool) -> Self {
         Self {
             inner: Inner::Remote {
                 context,

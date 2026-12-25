@@ -47,8 +47,8 @@ use crate::{
     GlobOptions, MAX_FILE_READ, STREAM_CHUNK_SIZE, SessionMode, Vfs, client, direct,
     directory::{self, DirEntry},
     error::{Error, ErrorKind, Result},
+    extension::Extension,
     extension::ExtensionSet,
-    extension::VfsExtension,
     file::{
         self, AccessFlags, CopyDest, CopyMode, File as VfsFile, FileInner, FileLockRequest,
         OpenCaps, OpenExtra, StreamEntry,
@@ -1671,10 +1671,7 @@ impl Client {
     /// serving the connection (whether that peer is a remote `dolang-vfs`
     /// process or, when `mode == SessionMode::Native`, this same process's
     /// direct backend).
-    pub async fn call_extension<T: VfsExtension>(
-        &self,
-        request: T::Request,
-    ) -> Result<T::Response> {
+    pub async fn call_extension<T: Extension>(&self, request: T::Request) -> Result<T::Response> {
         let wire = RequestKind::Extension(ExtensionRequest {
             name: T::NAME.to_string(),
             version: T::VERSION,

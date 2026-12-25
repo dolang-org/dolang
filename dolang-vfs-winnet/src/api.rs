@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use dolang_vfs::{
     Vfs,
     error::{Error, ErrorKind},
-    extension::VfsExtension,
+    extension::Extension,
 };
 
 use crate::wire::{WinNetExt, WinNetRequest, WinNetResponse};

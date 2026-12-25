@@ -46,16 +46,17 @@ use crate::{
         StartTime,
     },
     protocol::{
-        AccessRequest, AclRequest, CanonicalizeRequest, ChildExit, CopyRequest, CreateDirRequest,
-        CreateJunctionRequest, ExtensionRequest, ExtensionResponse, FsMetadataRequest, GlobRequest,
-        HardLinkRequest, ListenUnixRequest, MetadataRequest, MoveRequest, OpenFlags, OpenHandle,
-        OpenListenerHandle, OpenRequest, OpenVfsHandle, PipeResponse, ProcessPage, QueryResponse,
-        ReadDirPage, ReadJunctionRequest, ReadLinkRequest, RemoveDirRequest, RemoveRequest,
-        RenameRequest, Request, RequestKind, ResponseKind, SecDescRequest, SetAclRequest,
-        SetJunctionRequest, SetXattrRequest, SpawnRequest, StdioRecvTarget, StdioSendTarget,
-        StreamsRequest, SymlinkKind, SymlinkRequest, UnixVfsRequest, UpdateMetadataRequest,
-        UpdateSecDescRequest, VfsCallContext, VfsProtocol, WellKnownPathRequest,
-        WindowsAdminRequest, XattrNamespaceRequest, XattrRequest, XattrsRequest, rpc_builder,
+        AccessRequest, AclRequest, CallContext, CanonicalizeRequest, ChildExit, CopyRequest,
+        CreateDirRequest, CreateJunctionRequest, ExtensionRequest, ExtensionResponse,
+        FsMetadataRequest, GlobRequest, HardLinkRequest, ListenUnixRequest, MetadataRequest,
+        MoveRequest, OpenFlags, OpenHandle, OpenListenerHandle, OpenRequest, OpenVfsHandle,
+        PipeResponse, ProcessPage, QueryResponse, ReadDirPage, ReadJunctionRequest,
+        ReadLinkRequest, RemoveDirRequest, RemoveRequest, RenameRequest, Request, RequestKind,
+        ResponseKind, SecDescRequest, SetAclRequest, SetJunctionRequest, SetXattrRequest,
+        SpawnRequest, StdioRecvTarget, StdioSendTarget, StreamsRequest, SymlinkKind,
+        SymlinkRequest, UnixVfsRequest, UpdateMetadataRequest, UpdateSecDescRequest, VfsProtocol,
+        WellKnownPathRequest, WindowsAdminRequest, XattrNamespaceRequest, XattrRequest,
+        XattrsRequest, rpc_builder,
     },
     security::{Acl, AclKind},
     session::{
@@ -619,7 +620,7 @@ async fn serve_connection(
 }
 
 impl Connection {
-    fn select(&self, context: &VfsCallContext, vfs: Option<Cite<VfsMarker>>) -> Result<Self> {
+    fn select(&self, context: &CallContext, vfs: Option<Cite<VfsMarker>>) -> Result<Self> {
         let Some(vfs) = vfs else {
             return Ok(self.clone());
         };
@@ -638,7 +639,7 @@ impl Connection {
 
     async fn handle_stop(
         &self,
-        context: &mut VfsCallContext,
+        context: &mut CallContext,
         vfs: Option<Cite<VfsMarker>>,
     ) -> Result<ResponseKind> {
         let Some(vfs) = vfs else {
@@ -673,11 +674,7 @@ impl Connection {
         Error::new(ErrorKind::InvalidInput, format!("invalid opaque {kind}"))
     }
 
-    async fn handle(
-        &self,
-        context: &mut VfsCallContext,
-        kind: RequestKind,
-    ) -> Result<ResponseKind> {
+    async fn handle(&self, context: &mut CallContext, kind: RequestKind) -> Result<ResponseKind> {
         match kind {
             RequestKind::Query => self.handle_query().await,
             RequestKind::UserName { uid } => Ok(ResponseKind::UserName(
@@ -925,7 +922,7 @@ impl Connection {
 
     async fn handle_extension(
         &self,
-        context: &mut VfsCallContext,
+        context: &mut CallContext,
         request: ExtensionRequest,
     ) -> Result<ResponseKind> {
         let ExtensionRequest {
@@ -977,7 +974,7 @@ impl Connection {
 
     async fn handle_spawn_rpc(
         &self,
-        context: &mut VfsCallContext,
+        context: &mut CallContext,
         req: SpawnRequest,
     ) -> Result<ResponseKind> {
         let mut cmd = self.server.vfs.command(Into::into(&req.program));
@@ -1015,7 +1012,7 @@ impl Connection {
 
     fn spawn_stdio_recv(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         target: StdioRecvTarget,
     ) -> Result<Option<SpawnStdio<PipeRecv>>> {
         match target {
@@ -1047,7 +1044,7 @@ impl Connection {
     /// Positions a retained file at `pos`, the peer's cursor, for a child.
     fn spawn_stdio_file<P>(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         file: Cite<FileMarker>,
         pos: u64,
     ) -> Result<Option<SpawnStdio<P>>> {
@@ -1058,7 +1055,7 @@ impl Connection {
 
     fn spawn_stdio_send(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         target: StdioSendTarget,
     ) -> Result<Option<SpawnStdio<PipeSend>>> {
         match target {
@@ -1091,7 +1088,7 @@ impl Connection {
     /// them in stdin, stdout, stderr order.
     async fn configure_spawn_stdio(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         command: &mut Command<'_>,
         stdin: StdioRecvTarget,
         stdout: StdioSendTarget,
@@ -1144,11 +1141,7 @@ impl Connection {
         Ok(files)
     }
 
-    fn take_child(
-        &self,
-        context: &VfsCallContext,
-        child: Cite<ChildMarker>,
-    ) -> Result<RetainedChild> {
+    fn take_child(&self, context: &CallContext, child: Cite<ChildMarker>) -> Result<RetainedChild> {
         context
             .unregister::<RetainedChild>(child)
             .map_err(|_| Error::new(ErrorKind::InvalidInput, "invalid opaque child"))?
@@ -1157,7 +1150,7 @@ impl Connection {
 
     async fn handle_child_wait(
         &self,
-        context: &mut VfsCallContext,
+        context: &mut CallContext,
         child: Cite<ChildMarker>,
     ) -> Result<ResponseKind> {
         let RetainedChild { child, files } = self.take_child(context, child)?;
@@ -1174,7 +1167,7 @@ impl Connection {
 
     async fn handle_child_terminate(
         &self,
-        context: &mut VfsCallContext,
+        context: &mut CallContext,
         child: Cite<ChildMarker>,
     ) -> Result<ResponseKind> {
         let RetainedChild { child, files } = self.take_child(context, child)?;
@@ -1195,7 +1188,7 @@ impl Connection {
 
     async fn handle_child_kill(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         child: Cite<ChildMarker>,
     ) -> Result<ResponseKind> {
         let RetainedChild { child, files } = self.take_child(context, child)?;
@@ -1207,7 +1200,7 @@ impl Connection {
 
     fn handle_child_close(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         child: Cite<ChildMarker>,
     ) -> Result<ResponseKind> {
         context
@@ -1233,7 +1226,7 @@ impl Connection {
 
     async fn handle_pipe(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         buf_size: Option<usize>,
     ) -> Result<PipeResponse> {
         let (send, recv) = self.server.vfs.pipe(buf_size).await?;
@@ -1249,7 +1242,7 @@ impl Connection {
 
     fn retained_stdio_send(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         stdio: Cite<StdioSendMarker>,
     ) -> Result<OpaqueGuard<RetainedStdioSend>> {
         context
@@ -1259,7 +1252,7 @@ impl Connection {
 
     fn retained_stdio_recv(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         stdio: Cite<StdioRecvMarker>,
     ) -> Result<OpaqueGuard<RetainedStdioRecv>> {
         context
@@ -1274,22 +1267,14 @@ impl Connection {
     /// alive until that operation finishes, and the registration alive until
     /// the peer drops its last reference. Neither is worth reporting: a peer
     /// closing while its own I/O is in flight has no flush guarantee to lose.
-    fn close_stdio_send(
-        &self,
-        context: &VfsCallContext,
-        stdio: Cite<StdioSendMarker>,
-    ) -> Result<()> {
+    fn close_stdio_send(&self, context: &CallContext, stdio: Cite<StdioSendMarker>) -> Result<()> {
         context
             .unregister::<RetainedStdioSend>(stdio)
             .map_err(|_| Self::invalid_opaque("stdio send"))?;
         Ok(())
     }
 
-    fn close_stdio_recv(
-        &self,
-        context: &VfsCallContext,
-        stdio: Cite<StdioRecvMarker>,
-    ) -> Result<()> {
+    fn close_stdio_recv(&self, context: &CallContext, stdio: Cite<StdioRecvMarker>) -> Result<()> {
         context
             .unregister::<RetainedStdioRecv>(stdio)
             .map_err(|_| Self::invalid_opaque("stdio receive"))?;
@@ -1298,7 +1283,7 @@ impl Connection {
 
     async fn handle_stdio_send_write(
         &self,
-        context: &mut VfsCallContext,
+        context: &mut CallContext,
         stdio: Cite<StdioSendMarker>,
     ) -> Result<usize> {
         let stdio = self.retained_stdio_send(context, stdio)?;
@@ -1320,7 +1305,7 @@ impl Connection {
 
     async fn handle_stdio_send_clone(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         stdio: Cite<StdioSendMarker>,
     ) -> Result<Gift<StdioSendMarker>> {
         let stdio = self.retained_stdio_send(context, stdio)?;
@@ -1332,7 +1317,7 @@ impl Connection {
 
     async fn handle_stdio_recv_read(
         &self,
-        context: VfsCallContext,
+        context: CallContext,
         stdio: Cite<StdioRecvMarker>,
         len: usize,
     ) {
@@ -1369,7 +1354,7 @@ impl Connection {
 
     async fn handle_stdio_recv_clone(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         stdio: Cite<StdioRecvMarker>,
     ) -> Result<Gift<StdioRecvMarker>> {
         let stdio = self.retained_stdio_recv(context, stdio)?;
@@ -1379,11 +1364,7 @@ impl Connection {
         }))
     }
 
-    async fn handle_open(
-        &self,
-        context: &VfsCallContext,
-        req: OpenRequest,
-    ) -> Result<ResponseKind> {
+    async fn handle_open(&self, context: &CallContext, req: OpenRequest) -> Result<ResponseKind> {
         let mut opts = self.server.vfs.open_options();
         opts.read(req.flags.contains(OpenFlags::READ))
             .write(req.flags.contains(OpenFlags::WRITE))
@@ -1406,7 +1387,7 @@ impl Connection {
 
     fn retained_file(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         file: Cite<FileMarker>,
     ) -> Result<OpaqueGuard<RetainedFile>> {
         context
@@ -1416,7 +1397,7 @@ impl Connection {
 
     async fn handle_file_read(
         &self,
-        context: VfsCallContext,
+        context: CallContext,
         file: Cite<FileMarker>,
         offset: u64,
         len: usize,
@@ -1457,7 +1438,7 @@ impl Connection {
 
     async fn handle_file_write(
         &self,
-        context: &mut VfsCallContext,
+        context: &mut CallContext,
         file: Cite<FileMarker>,
         offset: u64,
     ) -> Result<usize> {
@@ -1486,7 +1467,7 @@ impl Connection {
 
     async fn handle_file_append(
         &self,
-        context: &mut VfsCallContext,
+        context: &mut CallContext,
         file: Cite<FileMarker>,
     ) -> Result<(usize, u64)> {
         let file = self.retained_file(context, file)?;
@@ -1514,7 +1495,7 @@ impl Connection {
         Ok((written, end))
     }
 
-    fn write_trailer(context: &mut VfsCallContext) -> Result<dolang_rpc::trailer::TrailerRecv> {
+    fn write_trailer(context: &mut CallContext) -> Result<dolang_rpc::trailer::TrailerRecv> {
         context.trailer().ok_or_else(|| {
             Error::new(
                 ErrorKind::InvalidInput,
@@ -1523,18 +1504,14 @@ impl Connection {
         })
     }
 
-    async fn handle_file_size(
-        &self,
-        context: &VfsCallContext,
-        file: Cite<FileMarker>,
-    ) -> Result<u64> {
+    async fn handle_file_size(&self, context: &CallContext, file: Cite<FileMarker>) -> Result<u64> {
         let file = self.retained_file(context, file)?;
         Ok(file.0.metadata().await?.len)
     }
 
     async fn handle_file_set_size(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         file: Cite<FileMarker>,
         size: u64,
     ) -> Result<()> {
@@ -1559,7 +1536,7 @@ impl Connection {
     #[allow(clippy::too_many_arguments)]
     async fn handle_file_copy_data(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         src: Cite<FileMarker>,
         dst: Cite<FileMarker>,
         src_offset: u64,
@@ -1574,7 +1551,7 @@ impl Connection {
 
     async fn handle_file_sync(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         file: Cite<FileMarker>,
         data: bool,
     ) -> Result<()> {
@@ -1584,7 +1561,7 @@ impl Connection {
 
     async fn handle_file_metadata(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         file: Cite<FileMarker>,
     ) -> Result<Metadata> {
         let file = self.retained_file(context, file)?;
@@ -1593,7 +1570,7 @@ impl Connection {
 
     async fn handle_file_fs_metadata(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         file: Cite<FileMarker>,
     ) -> Result<FsMetadata> {
         let file = self.retained_file(context, file)?;
@@ -1602,7 +1579,7 @@ impl Connection {
 
     async fn handle_file_sec_desc(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         file: Cite<FileMarker>,
         mask: dolang_winterop::security::SecInfo,
     ) -> Result<SecDesc> {
@@ -1612,7 +1589,7 @@ impl Connection {
 
     async fn handle_file_acl(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         file: Cite<FileMarker>,
         kind: AclKind,
         default: bool,
@@ -1623,7 +1600,7 @@ impl Connection {
 
     async fn handle_file_set_acl(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         file: Cite<FileMarker>,
         kind: AclKind,
         acl: Option<Acl>,
@@ -1635,7 +1612,7 @@ impl Connection {
 
     async fn handle_file_update_sec_desc(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         file: Cite<FileMarker>,
         sec_desc: SecDesc,
     ) -> Result<()> {
@@ -1645,7 +1622,7 @@ impl Connection {
 
     async fn handle_file_xattrs(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         file: Cite<FileMarker>,
         namespace: XattrNamespaceRequest,
     ) -> Result<Vec<XattrEntry>> {
@@ -1655,7 +1632,7 @@ impl Connection {
 
     async fn handle_file_xattr(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         file: Cite<FileMarker>,
         name: String,
         namespace: Option<String>,
@@ -1666,7 +1643,7 @@ impl Connection {
 
     async fn handle_file_streams(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         file: Cite<FileMarker>,
     ) -> Result<Vec<StreamEntry>> {
         let file = self.retained_file(context, file)?;
@@ -1675,7 +1652,7 @@ impl Connection {
 
     async fn handle_file_set_xattr(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         file: Cite<FileMarker>,
         name: String,
         namespace: Option<String>,
@@ -1687,7 +1664,7 @@ impl Connection {
 
     async fn handle_file_remove_xattr(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         file: Cite<FileMarker>,
         name: String,
         namespace: Option<String>,
@@ -1698,7 +1675,7 @@ impl Connection {
 
     async fn handle_file_lock(
         &self,
-        context: &mut VfsCallContext,
+        context: &mut CallContext,
         file: Cite<FileMarker>,
         request: FileLockRequest,
     ) -> Result<ResponseKind> {
@@ -1729,7 +1706,7 @@ impl Connection {
 
     async fn handle_file_unlock(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         lock: Cite<FileLockMarker>,
     ) -> Result<ResponseKind> {
         // Releasing consumes the lock, so a handle that is unknown or already
@@ -1744,7 +1721,7 @@ impl Connection {
 
     async fn handle_file_close(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         file: Cite<FileMarker>,
     ) -> Result<ResponseKind> {
         // A clone closes the file for every operation still holding the
@@ -1759,7 +1736,7 @@ impl Connection {
 
     async fn handle_read_dir(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         path: path::PathBuf,
     ) -> Result<ResponseKind> {
         let read_dir = self.server.vfs.read_dir(Into::into(&path)).await?;
@@ -1770,7 +1747,7 @@ impl Connection {
 
     async fn handle_read_dir_next(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         read_dir: Cite<ReadDirMarker>,
     ) -> Result<ResponseKind> {
         let retained = context
@@ -1798,7 +1775,7 @@ impl Connection {
 
     fn handle_read_dir_close(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         read_dir: Cite<ReadDirMarker>,
     ) -> Result<ResponseKind> {
         context
@@ -1807,7 +1784,7 @@ impl Connection {
         Ok(ResponseKind::ReadDirClose)
     }
 
-    async fn handle_process_enumerate(&self, context: &VfsCallContext) -> Result<ResponseKind> {
+    async fn handle_process_enumerate(&self, context: &CallContext) -> Result<ResponseKind> {
         let processes = self.server.vfs.processes().await?;
         Ok(ResponseKind::ProcessEnumerate(
             context.register(RetainedProcesses(Mutex::new(processes))),
@@ -1816,7 +1793,7 @@ impl Connection {
 
     async fn handle_process_enumerate_next(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         processes: Cite<ProcessEnumMarker>,
     ) -> Result<ResponseKind> {
         let retained = context
@@ -1851,7 +1828,7 @@ impl Connection {
 
     fn handle_process_enumerate_close(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         processes: Cite<ProcessEnumMarker>,
     ) -> Result<ResponseKind> {
         context
@@ -1868,7 +1845,7 @@ impl Connection {
 
     async fn handle_process_open(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         pid: u32,
         start: Option<StartTime>,
     ) -> Result<ResponseKind> {
@@ -1880,7 +1857,7 @@ impl Connection {
 
     async fn handle_process_info(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         process: Cite<ProcessMarker>,
     ) -> Result<ResponseKind> {
         let retained = context
@@ -1891,7 +1868,7 @@ impl Connection {
 
     async fn handle_process_signal(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         process: Cite<ProcessMarker>,
         signal: Signal,
     ) -> Result<ResponseKind> {
@@ -1904,7 +1881,7 @@ impl Connection {
 
     async fn handle_process_terminate(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         process: Cite<ProcessMarker>,
     ) -> Result<ResponseKind> {
         let retained = context
@@ -1916,7 +1893,7 @@ impl Connection {
 
     async fn handle_process_kill(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         process: Cite<ProcessMarker>,
     ) -> Result<ResponseKind> {
         let retained = context
@@ -1928,7 +1905,7 @@ impl Connection {
 
     async fn handle_process_wait(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         process: Cite<ProcessMarker>,
     ) -> Result<ResponseKind> {
         let retained = context
@@ -1939,7 +1916,7 @@ impl Connection {
 
     fn handle_process_close(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         process: Cite<ProcessMarker>,
     ) -> Result<ResponseKind> {
         context
@@ -1950,7 +1927,7 @@ impl Connection {
 
     async fn handle_unix_vfs(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         req: UnixVfsRequest,
     ) -> Result<ResponseKind> {
         #[cfg(unix)]
@@ -1978,7 +1955,7 @@ impl Connection {
 
     async fn handle_listen_unix(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         req: ListenUnixRequest,
     ) -> Result<ResponseKind> {
         // Hand over the socket when the peer can take it, as `handle_unix_vfs`
@@ -2015,7 +1992,7 @@ impl Connection {
 
     async fn handle_listener_accept(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         listener: Cite<ListenerMarker>,
     ) -> Result<ResponseKind> {
         // Acquired rather than taken: an accept that fails or is cancelled
@@ -2031,7 +2008,7 @@ impl Connection {
 
     async fn handle_listener_close(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         listener: Cite<ListenerMarker>,
     ) -> Result<ResponseKind> {
         // Closed in place before unregistering, so the path is gone by the
@@ -2052,7 +2029,7 @@ impl Connection {
 
     async fn handle_windows_admin(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         req: WindowsAdminRequest,
     ) -> Result<ResponseKind> {
         let vfs = self
@@ -2279,7 +2256,7 @@ impl Connection {
 
     async fn handle_glob_open(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         req: GlobRequest,
     ) -> Result<ResponseKind> {
         let mut stream = self
@@ -2295,7 +2272,7 @@ impl Connection {
 
     async fn handle_glob_next(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         glob: Cite<GlobMarker>,
     ) -> Result<ResponseKind> {
         let retained = context
@@ -2312,7 +2289,7 @@ impl Connection {
 
     fn handle_glob_close(
         &self,
-        context: &VfsCallContext,
+        context: &CallContext,
         glob: Cite<GlobMarker>,
     ) -> Result<ResponseKind> {
         context

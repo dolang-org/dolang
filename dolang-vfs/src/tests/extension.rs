@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use crate::Vfs;
-use crate::extension::{ExtCite, ExtContext, ExtGift, ExtResource, VfsExtension, vfs_extension};
+use crate::extension::{ExtCite, ExtContext, ExtGift, ExtResource, Extension, extension};
 use crate::test_temp::tempdir;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinHandle;
@@ -31,7 +31,7 @@ enum CounterResponse {
 
 struct CounterExt;
 
-impl VfsExtension for CounterExt {
+impl Extension for CounterExt {
     type Request = CounterRequest;
     type Response = CounterResponse;
 
@@ -63,7 +63,7 @@ impl VfsExtension for CounterExt {
     }
 }
 
-vfs_extension!(CounterExt);
+extension!(CounterExt);
 
 async fn open(vfs: &Vfs, initial: i64) -> ExtGift<CounterMarker> {
     match vfs
@@ -138,7 +138,7 @@ async fn remote_dispatch_rejects_unknown_extension_version() {
     // registered extension to encode the request against) or server-side
     // (registered on the client but not found by the peer).
     struct UnknownVersionExt;
-    impl VfsExtension for UnknownVersionExt {
+    impl Extension for UnknownVersionExt {
         type Request = CounterRequest;
         type Response = CounterResponse;
         const NAME: &'static str = "dolang-vfs-test-counter";

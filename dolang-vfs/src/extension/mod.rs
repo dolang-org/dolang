@@ -8,8 +8,8 @@
 //! protocol,
 //! routed to the right handler by `(name, version)`.
 //!
-//! Extension authors implement [`VfsExtension`] and register it with
-//! `vfs_extension!`. The macro links a `&'static dyn ErasedVfsExtension`
+//! Extension authors implement [`Extension`] and register it with
+//! `extension!`. The macro links a `&'static dyn ErasedExtension`
 //! into a `linkme` distributed slice, so registration only requires linking
 //! the extension crate into the binary — no explicit call site is needed,
 //! and the same registration is picked up whether the binary serves direct
@@ -35,8 +35,8 @@ mod registry;
 
 #[cfg(not(web))]
 pub use registry::{
-    __private, DirectContext, ErasedVfsExtension, ExtCite, ExtContext, ExtGift, ExtGuard,
-    ExtOsHandle, ExtResource, InvalidHandle, VFS_EXTENSIONS, VfsExtension, vfs_extension,
+    __private, DirectContext, ErasedExtension, ExtCite, ExtContext, ExtGift, ExtGuard, ExtOsHandle,
+    ExtResource, Extension, InvalidHandle, VFS_EXTENSIONS, extension,
 };
 #[cfg(not(web))]
 pub(crate) use registry::{lookup, registered};

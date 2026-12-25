@@ -10,7 +10,7 @@
 use dolang_vfs::{
     Vfs,
     error::{Error, ErrorKind},
-    extension::{ExtCite, ExtGift, VfsExtension},
+    extension::{ExtCite, ExtGift, Extension},
     path,
 };
 use dolang_winterop::security::SecDesc;

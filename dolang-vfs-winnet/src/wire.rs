@@ -1,6 +1,6 @@
 use dolang_vfs::{
     error::Error,
-    extension::{ExtContext, VfsExtension},
+    extension::{ExtContext, Extension},
     path,
 };
 use dolang_winterop::security::{SecDesc, Sid};
@@ -1135,7 +1135,7 @@ pub(crate) enum WinNetResponse {
 }
 
 pub(crate) struct WinNetExt;
-impl VfsExtension for WinNetExt {
+impl Extension for WinNetExt {
     type Request = WinNetRequest;
     type Response = Result<WinNetResponse, Error>;
     const NAME: &'static str = "dolang-vfs-winnet";
@@ -1151,4 +1151,4 @@ impl VfsExtension for WinNetExt {
         }
     }
 }
-dolang_vfs::extension::vfs_extension!(WinNetExt);
+dolang_vfs::extension::extension!(WinNetExt);

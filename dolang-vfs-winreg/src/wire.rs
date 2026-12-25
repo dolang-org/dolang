@@ -6,7 +6,7 @@
 //! (de)serialize through the VFS extension mechanism.
 
 use dolang_vfs::error::Error;
-use dolang_vfs::extension::{ExtCite, ExtContext, ExtGift, ExtOsHandle, VfsExtension};
+use dolang_vfs::extension::{ExtCite, ExtContext, ExtGift, ExtOsHandle, Extension};
 use dolang_vfs::path;
 use dolang_winterop::security::{AccessMask, SecDesc, SecInfo};
 use serde::{Deserialize, Serialize};
@@ -248,7 +248,7 @@ pub(crate) enum WinRegResponse {
 
 pub(crate) struct WinRegExt;
 
-impl VfsExtension for WinRegExt {
+impl Extension for WinRegExt {
     type Request = WinRegRequest;
     type Response = Result<WinRegResponse, Error>;
 
@@ -267,4 +267,4 @@ impl VfsExtension for WinRegExt {
     }
 }
 
-dolang_vfs::extension::vfs_extension!(WinRegExt);
+dolang_vfs::extension::extension!(WinRegExt);

@@ -17,7 +17,7 @@ use crate::{
     directory::DirEntry,
     error::Error,
     extension::ExtensionSet,
-    extension::{self, ErasedVfsExtension},
+    extension::{self, ErasedExtension},
     file::{CopyDataResult, CopyDest, CopyMode, FileLockRequest, OpenExtra, StreamEntry},
     file::{XattrEntry, XattrNamespace},
     metadata::{FsMetadata, Metadata, MetadataPatch, Resolve, Stop},
@@ -39,7 +39,7 @@ use uuid::Uuid;
 pub(crate) struct VfsProtocol;
 
 pub(crate) type VfsResponse = Result<ResponseKind, Error>;
-pub(crate) type VfsCallContext = dolang_rpc::server::CallContext<
+pub(crate) type CallContext = dolang_rpc::server::CallContext<
     VfsResponse,
     dolang_rpc::Caller<dolang_rpc::Never, dolang_rpc::Never>,
 >;
@@ -559,7 +559,7 @@ impl Serialize for ExtensionRequest {
     }
 }
 
-struct ExtensionRequestSeed(&'static dyn ErasedVfsExtension);
+struct ExtensionRequestSeed(&'static dyn ErasedExtension);
 
 impl<'de> serde::de::DeserializeSeed<'de> for ExtensionRequestSeed {
     type Value = Box<dyn Any + Send>;
@@ -637,7 +637,7 @@ impl Serialize for ExtensionResponse {
     }
 }
 
-struct ExtensionResponseSeed(&'static dyn ErasedVfsExtension);
+struct ExtensionResponseSeed(&'static dyn ErasedExtension);
 
 impl<'de> serde::de::DeserializeSeed<'de> for ExtensionResponseSeed {
     type Value = Box<dyn Any + Send>;

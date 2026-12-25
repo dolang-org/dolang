@@ -12,7 +12,7 @@ use crate::{
 };
 
 #[cfg(not(web))]
-use crate::extension::{self, DirectContext, ExtContext, VfsExtension};
+use crate::extension::{self, DirectContext, ExtContext, Extension};
 
 #[cfg(not(web))]
 mod native;
@@ -120,10 +120,7 @@ impl Direct {
     /// Calls a registered VFS extension in-process, with no RPC session or
     /// serialization involved.
     #[cfg(not(web))]
-    pub async fn call_extension<T: VfsExtension>(
-        &self,
-        request: T::Request,
-    ) -> Result<T::Response> {
+    pub async fn call_extension<T: Extension>(&self, request: T::Request) -> Result<T::Response> {
         let ext = extension::lookup(T::NAME, T::VERSION)
             .filter(|extension| extension.available())
             .ok_or_else(|| {
